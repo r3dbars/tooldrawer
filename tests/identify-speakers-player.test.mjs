@@ -3,11 +3,20 @@ import test from "node:test";
 import { SAMPLE_RATE } from "../src/tools/identify-speakers/core.js";
 import { installPcmFallbackPlayer } from "../src/tools/identify-speakers/player.js";
 
-function createHarness({ initialState = "suspended", deferResume = false, durationSec = 4 } = {}) {
+function createHarness(
+  t,
+  {
+    initialState = "suspended",
+    deferResume = false,
+    deferSuspend = false,
+    durationSec = 4,
+    onStart = null,
+    onResume = null,
+  } = {},
+) {
   const contexts = [];
   const events = [];
   const cleanups = [];
-  const listeners = new Map();
 
   class MockAudioContext {
     constructor() {
@@ -16,6 +25,8 @@ function createHarness({ initialState = "suspended", deferResume = false, durati
       this.destination = {};
       this.sources = [];
       this.resumes = [];
+      this.suspends = [];
+      this.resumeCalls = 0;
       this.suspendCalls = 0;
       this.closeCalls = 0;
       contexts.push(this);
@@ -26,6 +37,7 @@ function createHarness({ initialState = "suspended", deferResume = false, durati
     }
 
     createBufferSource() {
+      const idx = this.sources.length;
       const node = {
         playbackRate: { value: 1 },
         buffer: null,
@@ -39,6 +51,7 @@ function createHarness({ initialState = "suspended", deferResume = false, durati
           this.disconnected = true;
         },
         start(when, offset) {
+          onStart?.(idx, when, offset, node);
           this.startedWhen = when;
           this.startedAt = offset;
         },
@@ -54,6 +67,8 @@ function createHarness({ initialState = "suspended", deferResume = false, durati
     }
 
     resume() {
+      this.resumeCalls++;
+      if (onResume) return onResume(this, this.resumeCalls);
       if (!deferResume) {
         if (this.state !== "closed") this.state = "running";
         return Promise.resolve();
@@ -71,8 +86,19 @@ function createHarness({ initialState = "suspended", deferResume = false, durati
 
     suspend() {
       this.suspendCalls++;
-      if (this.state !== "closed") this.state = "suspended";
-      return Promise.resolve();
+      if (!deferSuspend) {
+        if (this.state !== "closed") this.state = "suspended";
+        return Promise.resolve();
+      }
+      return new Promise((resolve, reject) => {
+        this.suspends.push({
+          resolve: () => {
+            if (this.state !== "closed") this.state = "suspended";
+            resolve();
+          },
+          reject,
+        });
+      });
     }
 
     close() {
@@ -87,27 +113,26 @@ function createHarness({ initialState = "suspended", deferResume = false, durati
   globalThis.AudioContext = MockAudioContext;
   delete globalThis.webkitAudioContext;
 
-  const media = {
+  const restore = () => {
+    for (const fn of cleanups.splice(0)) fn();
+    if (prevAudioCtx === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = prevAudioCtx;
+    if (prevWebkitAudioCtx === undefined) delete globalThis.webkitAudioContext;
+    else globalThis.webkitAudioContext = prevWebkitAudioCtx;
+  };
+  t.after(restore);
+
+  // Use real EventTarget + dispatchEvent(new Event(type)) to match browser DOM behavior.
+  const media = Object.assign(new EventTarget(), {
     dataset: {},
     controls: true,
     removeAttribute() {},
     load() {},
-    addEventListener(type, fn, opts) {
-      if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push({ fn, once: Boolean(opts?.once) });
-    },
-    dispatch(type) {
-      events.push(type);
-      const list = listeners.get(type);
-      if (!list?.length) return;
-      for (const entry of [...list]) {
-        if (entry.once) {
-          const idx = list.indexOf(entry);
-          if (idx !== -1) list.splice(idx, 1);
-        }
-        entry.fn({ type });
-      }
-    },
+  });
+  const nativeDispatch = EventTarget.prototype.dispatchEvent;
+  media.dispatchEvent = (ev) => {
+    events.push(ev.type);
+    return nativeDispatch.call(media, ev);
   };
 
   // Silent zero-filled buffer: tests playback state transitions without generating sound.
@@ -130,19 +155,11 @@ function createHarness({ initialState = "suspended", deferResume = false, durati
     cleanup() {
       for (const fn of cleanups.splice(0)) fn();
     },
-    restore() {
-      for (const fn of cleanups.splice(0)) fn();
-      if (prevAudioCtx === undefined) delete globalThis.AudioContext;
-      else globalThis.AudioContext = prevAudioCtx;
-      if (prevWebkitAudioCtx === undefined) delete globalThis.webkitAudioContext;
-      else globalThis.webkitAudioContext = prevWebkitAudioCtx;
-    },
   };
 }
 
 test("pause() while audioCtx.resume() is pending prevents stale playback from starting", async (t) => {
-  const h = createHarness({ initialState: "suspended", deferResume: true });
-  t.after(() => h.restore());
+  const h = createHarness(t, { initialState: "suspended", deferResume: true });
 
   h.media.currentTime = 1.25;
   h.events.length = 0;
@@ -171,8 +188,7 @@ test("pause() while audioCtx.resume() is pending prevents stale playback from st
 });
 
 test("synchronous pause() immediately after play() on a running AudioContext cancels pending microtask start", async (t) => {
-  const h = createHarness({ initialState: "running", deferResume: false });
-  t.after(() => h.restore());
+  const h = createHarness(t, { initialState: "running", deferResume: false });
 
   h.media.currentTime = 0.5;
   h.events.length = 0;
@@ -188,9 +204,36 @@ test("synchronous pause() immediately after play() on a running AudioContext can
   assert.equal(h.media.currentTime, 0.5);
 });
 
+test("pause() -> play() while async audioCtx.suspend() is still in flight queues resume() and stays running", async (t) => {
+  const h = createHarness(t, { initialState: "running", deferResume: true, deferSuspend: true });
+
+  await h.media.play();
+  assert.equal(h.media.paused, false);
+  assert.equal(h.ctx.state, "running");
+
+  // pause() starts async suspend(); per Web Audio spec, state stays "running" until it settles.
+  h.media.pause();
+  assert.equal(h.media.paused, true);
+  assert.equal(h.ctx.state, "running");
+  assert.equal(h.ctx.suspends.length, 1);
+
+  // User immediately clicks Play before suspend() finishes.
+  const replay = h.media.play();
+  assert.equal(h.ctx.resumeCalls, 1, "play() must queue resume() behind an in-flight suspend()");
+
+  // Web Audio control queue completes suspend(), then resume() behind it.
+  h.ctx.suspends[0].resolve();
+  assert.equal(h.ctx.state, "suspended");
+  h.ctx.resumes[0].resolve();
+  await replay;
+
+  assert.equal(h.media.paused, false);
+  assert.equal(h.ctx.state, "running");
+  assert.equal(h.ctx.sources.length, 2);
+});
+
 test("play -> pause while pending -> play recovers without stale resume hijacking or suspending", async (t) => {
-  const h = createHarness({ initialState: "suspended", deferResume: true });
-  t.after(() => h.restore());
+  const h = createHarness(t, { initialState: "suspended", deferResume: true });
 
   h.media.currentTime = 2.0;
   h.events.length = 0;
@@ -234,34 +277,195 @@ test("play -> pause while pending -> play recovers without stale resume hijackin
   assert.equal(h.ctx.sources[1].startedAt, 2.75);
 });
 
-test("re-entrant play() inside a pause listener is not suspended by the finishing pause()", async (t) => {
-  const h = createHarness({ initialState: "running", deferResume: false });
-  t.after(() => h.restore());
+test("double play() while resume() is pending starts only the latest request", async (t) => {
+  const h = createHarness(t, { initialState: "suspended", deferResume: true });
 
-  await h.media.play();
+  h.media.currentTime = 0.5;
+  const first = h.media.play();
+  h.media.currentTime = 2.5;
+  const second = h.media.play();
+  h.events.length = 0;
+
+  h.ctx.resumes[0].resolve();
+  await first;
+  assert.equal(h.media.paused, true);
+  assert.equal(h.ctx.sources.length, 0);
+
+  h.ctx.resumes[1].resolve();
+  await second;
   assert.equal(h.media.paused, false);
-
-  let restarted;
-  h.media.addEventListener(
-    "pause",
-    () => {
-      restarted = h.media.play();
-    },
-    { once: true },
-  );
-
-  h.media.pause();
-  await restarted;
-
-  assert.equal(h.media.paused, false);
-  assert.equal(h.ctx.state, "running");
-  assert.equal(h.ctx.suspendCalls, 0);
-  assert.equal(h.ctx.sources.length, 2);
+  assert.equal(h.ctx.sources.length, 1);
+  assert.equal(h.ctx.sources[0].startedAt, 2.5);
+  assert.deepEqual(h.events, ["play", "playing"]);
 });
 
-test("resume() rejections propagate when active but stay quiet once superseded by pause() or cleanup()", async (t) => {
-  const h = createHarness({ initialState: "suspended", deferResume: true });
-  t.after(() => h.restore());
+test("startNode() failure in play() or seek() rolls back state cleanly instead of wedging", async (t) => {
+  let failIdx = 0;
+  const h = createHarness(t, {
+    initialState: "running",
+    deferResume: false,
+    onStart(idx) {
+      if (idx === failIdx) throw Object.assign(new Error("start failed"), { name: "InvalidStateError" });
+    },
+  });
+
+  h.events.length = 0;
+  await assert.rejects(() => h.media.play(), { name: "InvalidStateError" });
+  assert.equal(h.media.paused, true);
+  assert.equal(h.ctx.sources[0].disconnected, true);
+  assert.deepEqual(h.events, []);
+  h.ctx.currentTime += 2;
+  assert.equal(h.media.currentTime, 0, "currentTime must not drift after failed play()");
+
+  // Recovery: next play() succeeds.
+  failIdx = 2;
+  await h.media.play();
+  assert.equal(h.media.paused, false);
+  assert.equal(h.ctx.sources.length, 2);
+  assert.deepEqual(h.events, ["play", "playing"]);
+
+  // Failure during active seek() rolls back playing state, disconnects failed node, emits pause + seeked.
+  h.events.length = 0;
+  assert.throws(() => {
+    h.media.currentTime = 1.5;
+  }, { name: "InvalidStateError" });
+  assert.equal(h.media.paused, true);
+  assert.equal(h.ctx.sources[2].disconnected, true);
+  assert.deepEqual(h.events, ["seeking", "pause", "seeked"]);
+
+  // Recovery after failed seek(): play() starts from 1.5.
+  failIdx = -1;
+  await h.media.play();
+  assert.equal(h.media.paused, false);
+  assert.equal(h.ctx.sources[3].startedAt, 1.5);
+});
+
+test("synchronous audioCtx.resume() throw rejects play() as a Promise and clears wantPlay", async (t) => {
+  let throwOnSecond = true;
+  const h = createHarness(t, {
+    initialState: "suspended",
+    deferResume: true,
+    onResume(ctx, call) {
+      if (call === 2 && throwOnSecond) {
+        throw Object.assign(new Error("sync resume error"), { name: "InvalidStateError" });
+      }
+      return new Promise((resolve, reject) => {
+        ctx.resumes.push({
+          resolve: () => {
+            if (ctx.state !== "closed") ctx.state = "running";
+            resolve();
+          },
+          reject,
+        });
+      });
+    },
+  });
+
+  const first = h.media.play();
+  const second = h.media.play();
+  assert.ok(second instanceof Promise, "play() must return a rejected Promise on sync resume() throw");
+  await assert.rejects(second, { name: "InvalidStateError" });
+
+  // When superseded first resume settles, wantPlay is false so the idle AudioContext is suspended.
+  h.ctx.resumes[0].resolve();
+  await first;
+  assert.equal(h.media.paused, true);
+  assert.equal(h.ctx.state, "suspended");
+  assert.equal(h.ctx.sources.length, 0);
+});
+
+test("seeking to >= duration during pending resume() cancels start cleanly without zero-length play", async (t) => {
+  const h = createHarness(t, { initialState: "suspended", deferResume: true, durationSec: 4 });
+
+  h.events.length = 0;
+  const pendingPlay = h.media.play();
+  h.media.currentTime = 4;
+
+  assert.equal(h.media.paused, true);
+  assert.equal(h.media.ended, true);
+  assert.equal(h.media.currentTime, 4);
+  assert.deepEqual(h.events, ["seeking", "seeked", "ended"]);
+
+  h.ctx.resumes[0].resolve();
+  await pendingPlay;
+  assert.equal(h.media.paused, true);
+  assert.equal(h.media.ended, true);
+  assert.equal(h.ctx.sources.length, 0);
+  assert.equal(h.ctx.state, "suspended");
+  assert.deepEqual(h.events, ["seeking", "seeked", "ended"]);
+});
+
+test("re-entrant listeners across play, pause, seek, and onended preserve coherent events and context state", async (t) => {
+  // 1. Re-entrant play() inside pause listener must not be suspended by finishing pause().
+  {
+    const h = createHarness(t, { initialState: "running", deferResume: false });
+    await h.media.play();
+    let restarted;
+    h.media.addEventListener("pause", () => { restarted = h.media.play(); }, { once: true });
+    h.media.pause();
+    await restarted;
+    assert.equal(h.media.paused, false);
+    assert.equal(h.ctx.state, "running");
+    assert.equal(h.ctx.suspendCalls, 0);
+    assert.equal(h.ctx.sources.length, 2);
+  }
+
+  // 2. Re-entrant seek(< duration) inside play listener still emits playing; pause inside play suppresses it.
+  {
+    const h = createHarness(t, { initialState: "running", deferResume: false });
+    h.events.length = 0;
+    h.media.addEventListener("play", () => { h.media.currentTime = 1.5; }, { once: true });
+    await h.media.play();
+    assert.equal(h.media.paused, false);
+    assert.deepEqual(h.events, ["play", "seeking", "seeked", "playing"]);
+
+    h.media.pause();
+    h.events.length = 0;
+    h.media.addEventListener("play", () => { h.media.pause(); }, { once: true });
+    await h.media.play();
+    assert.equal(h.media.paused, true);
+    assert.deepEqual(h.events, ["play", "pause"]);
+  }
+
+  // 3. Re-entrant play() inside pause listener during onended suppresses stale ended event.
+  {
+    const h = createHarness(t, { initialState: "running", deferResume: false, durationSec: 4 });
+    await h.media.play();
+    h.events.length = 0;
+    let replayed;
+    h.media.addEventListener("pause", () => { replayed = h.media.play(); }, { once: true });
+    h.ctx.sources[0].triggerEnded();
+    await replayed;
+    assert.equal(h.media.paused, false);
+    assert.equal(h.media.ended, false);
+    assert.deepEqual(h.events, ["pause", "play", "playing"]);
+  }
+
+  // 4. Seeking to >= duration while playing emits seeked/pause/ended, and suppresses stale events if replayed on seeked.
+  {
+    const h = createHarness(t, { initialState: "running", deferResume: false, durationSec: 4 });
+    await h.media.play();
+    h.events.length = 0;
+    h.media.currentTime = 4;
+    assert.equal(h.media.paused, true);
+    assert.equal(h.media.ended, true);
+    assert.equal(h.ctx.state, "suspended");
+    assert.deepEqual(h.events, ["seeking", "seeked", "pause", "ended"]);
+
+    await h.media.play();
+    h.events.length = 0;
+    let replayed;
+    h.media.addEventListener("seeked", () => { replayed = h.media.play(); }, { once: true });
+    h.media.currentTime = 4;
+    await replayed;
+    assert.equal(h.media.paused, false);
+    assert.equal(h.media.ended, false);
+    assert.deepEqual(h.events, ["seeking", "seeked", "play", "playing"]);
+  }
+});
+
+test("resume() rejections propagate when active, stay quiet once superseded, and external close recovers on next play()", async (t) => {
+  const h = createHarness(t, { initialState: "suspended", deferResume: true });
 
   // Active play() rejection (e.g. autoplay blocked) still propagates.
   const blocked = h.media.play();
@@ -276,20 +480,36 @@ test("resume() rejections propagate when active but stay quiet once superseded b
   h.ctx.resumes[1].reject(Object.assign(new Error("Context suspended"), { name: "InvalidStateError" }));
   await pausedPlay;
   assert.equal(h.media.paused, true);
-  assert.equal(h.ctx.sources.length, 0);
+
+  // External AudioContext close during pending resume() bails out cleanly and recreates context on next play().
+  const closedPlay = h.media.play();
+  const firstCtx = h.ctx;
+  firstCtx.state = "closed";
+  firstCtx.resumes[2].resolve();
+  await closedPlay;
+  assert.equal(h.media.paused, true);
+  assert.equal(firstCtx.sources.length, 0);
+
+  const recoveredPlay = h.media.play();
+  assert.equal(h.contexts.length, 2, "closed AudioContext should be replaced by ensureGraph()");
+  h.ctx.resumes[0].resolve();
+  await recoveredPlay;
+  assert.equal(h.media.paused, false);
+  assert.equal(h.ctx.sources.length, 1);
 
   // Stale play() interrupted by cleanup() ignores late resume() rejection.
+  h.media.pause();
   const disposedPlay = h.media.play();
+  const secondCtx = h.ctx;
   h.cleanup();
-  h.ctx.resumes[2].reject(Object.assign(new Error("Context closed"), { name: "InvalidStateError" }));
+  secondCtx.resumes[1].reject(Object.assign(new Error("Context closed"), { name: "InvalidStateError" }));
   await disposedPlay;
-  assert.equal(h.ctx.closeCalls, 1);
+  assert.equal(secondCtx.closeCalls, 1);
   assert.equal(h.media.paused, true);
 });
 
 test("pause() when idle or disposed is a safe no-op and natural onended restarts from 0", async (t) => {
-  const h = createHarness({ initialState: "running", deferResume: false, durationSec: 4 });
-  t.after(() => h.restore());
+  const h = createHarness(t, { initialState: "running", deferResume: false, durationSec: 4 });
 
   // Idle pause before any play() does not construct an AudioContext or emit pause.
   h.events.length = 0;

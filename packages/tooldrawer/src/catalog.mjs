@@ -700,7 +700,7 @@ export const LOCAL_TOOLS = Object.freeze([
             },
           },
           frozenSeconds: { type: "number", minimum: 0, description: "Seconds of still picture substituted for unreadable frames in the source." },
-          warning: { type: "string", description: "What to check before sharing when the speaker check failed (so scenes with several people follow the largest face, or FFmpeg kept the whole picture), the picture froze, or the --analysis-out file was not saved." },
+          warning: { type: "string", description: "What to check before sharing when the speaker check failed (so scenes with several people follow the largest face), FFmpeg kept the whole picture without speaker tracking, or the picture froze." },
           scenes: {
             type: "array",
             description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason. Left out of the short receipt.",

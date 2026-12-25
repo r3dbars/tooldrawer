@@ -62,7 +62,7 @@ describe("reframe-video command", () => {
     assert.equal(suggestCommand("reframe video"), "reframe-video");
   });
 
-  it("documents every reframe-video warning meaning in catalog and CLI schema without duplicate-key loss", async () => {
+  it("documents every reframe-video warning path in catalog and CLI schema and aligns with resultNotice()", async () => {
     let stdout = "";
     const code = await runCli(["schema", "reframe-video"], {
       stdout: { write: (chunk) => { stdout += chunk; } },
@@ -74,12 +74,11 @@ describe("reframe-video command", () => {
     assert.deepEqual(cliSchema.output.properties.warning, catalogWarning);
     assert.equal(catalogWarning?.type, "string");
     const desc = catalogWarning.description;
-    assert.match(desc, /before sharing/i);
     assert.match(desc, /speaker check failed/i);
     assert.match(desc, /largest face/i);
     assert.match(desc, /whole picture/i);
     assert.match(desc, /picture froze/i);
-    assert.match(desc, /--analysis-out/);
+    assert.doesNotMatch(desc, /--analysis-out/);
 
     const props = findTool("reframe-video").jsonSchema.output.properties;
     const cases = [
