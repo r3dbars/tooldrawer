@@ -150,10 +150,13 @@ test("a failed denoiser start reports each load stage and the original error", a
   assert.match(error.fields.err_msg, /invalid magic number/);
 });
 
-test("a failed denoiser download reports model_fetch and lets the next run try again", async () => {
+test("a failed denoiser download reports model_fetch and lets the next run try again", async t => {
   globalThis.__failDownload = true;
-  const entries = await logged(() => assert.rejects(run().done));
-  globalThis.__failDownload = false;
+  t.after(() => { globalThis.__failDownload = false; });
+  const entries = await logged(() => assert.rejects(run().done, error => {
+    assert.equal(error[Symbol.for("td.reported")], true, "the drawer must not report the load failure again");
+    return true;
+  }));
   assert.deepEqual(find(entries, "model_load").map((e) => e.action), ["start", "fetch_start", "failed"]);
   const [error] = find(entries, "error", "model_fetch");
   assert.equal(error.fields.err_name, "TypeError");

@@ -158,6 +158,35 @@ test("detailed web report: bounded error fields, scrubbed message, active run, b
   assert.equal(events().filter(e => e.event === "error").length, 25, "at most 25 error events per view");
 });
 
+for (const basic of [true, false]) test(`a quick retry reports its own failure once (${basic ? "basic" : "detailed"})`, async t => {
+  const clock = { now: 1000 };
+  const { m, events } = await page(t, { basic, consent: !basic, clock });
+  m.opened("transcribe", "route");
+  for (const retry of [undefined, true, true]) {
+    const finish = m.begin("transcribe", "file", { retry });
+    const error = new TypeError("Failed to fetch https://example.com/private-take.wav");
+    m.reportError("model_fetch", error);
+    m.reportError("model_fetch", error);
+    finish("failed", {}, error);
+    clock.now += 300;
+  }
+  const sent = events();
+  assert.ok(sent.every(validEvent));
+  assert.doesNotMatch(JSON.stringify(sent), /private-take|example\.com/);
+  const starts = sent.filter(e => e.event === "run_started");
+  assert.equal(starts.length, 3);
+  assert.deepEqual(sent.filter(e => e.event === "error").map(e => e.run), starts.map(e => e.run));
+  for (const [i, start] of starts.entries()) {
+    const end = sent.find(e => e.event === "run_finished" && e.run === start.run);
+    assert.equal(end.action, "failed");
+    assert.equal(end.err_code, "fetch_failed");
+    for (const e of [start, end]) {
+      assert.equal(e.retry_of, basic ? undefined : starts[i - 1]?.run);
+      assert.equal(e.workflow, basic ? undefined : starts[0].run);
+    }
+  }
+});
+
 test("a recovered error does not hide the final failure that follows it inside 2 s", async t => {
   const clock = { now: 1000 };
   const { m, events } = await page(t, { consent: true, clock });
