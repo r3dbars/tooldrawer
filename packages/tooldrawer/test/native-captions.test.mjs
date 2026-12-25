@@ -201,16 +201,21 @@ test("native captions show speech that starts before the first picture", async t
     { text: "red", start: 0.38, end: 0.64 },
     { text: "sky", start: 1.6, end: 2.07 },
   ]));
-  const { stdout } = await run(process.execPath, [bin, "add-captions", input, "--offline", "--json",
-    "--transcript", transcript, "--highlight-color", "#00ff00", "-o", join(dir, "saved.mp4")],
-    { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } });
-  const saved = JSON.parse(stdout);
+  const render = async (name, ...flags) => JSON.parse((await run(process.execPath,
+    [bin, "add-captions", input, "--offline", "--json", "--transcript", transcript,
+      "--highlight-color", "#00ff00", "-o", join(dir, name), ...flags],
+    { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } })).stdout);
+  const saved = await render("saved.mp4");
   assert.equal(saved.wordCount, 2);
-  const highlighted = async at => {
+  const frame = async (at, path = saved.path) => {
     // Bound the actual frame PTS. Seeking alone can return the first later picture.
-    const { stdout: rgb } = await run("ffmpeg", ["-v", "error", "-i", saved.path,
+    const { stdout: rgb } = await run("ffmpeg", ["-v", "error", "-i", path,
       "-vf", "select='between(t," + at + "," + (at + 0.1) + ")',scale=400:-2",
       "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    return rgb;
+  };
+  const highlighted = async (at, path) => {
+    const rgb = await frame(at, path);
     let green = 0;
     for (let i = 0; i < rgb.length; i += 3) {
       if (rgb[i] < 90 && rgb[i + 1] > 160 && rgb[i + 2] < 90) green++;
@@ -220,4 +225,15 @@ test("native captions show speech that starts before the first picture", async t
   assert.ok(await highlighted(1.8), "sky should appear after the picture starts");
   assert.equal(await highlighted(1.35), false, "no highlight between words");
   assert.ok(await highlighted(0.5), "red should appear during the audio lead-in");
+  // The top of the story clip is white. Keep it hidden until its real onset.
+  assert.ok((await frame(1.18))[0] < 20);
+  assert.ok((await frame(1.25))[0] > 200);
+  const { videoPcm } = await import("../src/core/local-video.mjs");
+  const original = await videoPcm(input), exported = await videoPcm(saved.path);
+  assert.equal(exported.length, original.length);
+  assert.ok(exported.every((sample, i) => sample === original[i]));
+  const preview = await render("preview.mp4", "--preview-start", "0.2", "--preview-duration", "0.6");
+  assert.ok(await highlighted(0.3, preview.path));
+  const sound = await videoPcm(preview.path);
+  assert.ok(Math.abs(sound.length / 16000 - 0.6) < 0.05 && sound.some(x => Math.abs(x) > 0.025));
 });
