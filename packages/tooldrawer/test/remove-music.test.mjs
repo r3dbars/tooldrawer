@@ -575,3 +575,40 @@ test("removeMusic rolls back both stems on cancellation or full disk and reports
     assert.equal(await readFile(backup ? join(dir, backup) : outputPath, "utf8"), "previous voice");
   }
 });
+
+test("removeMusic closes the WAV input even when setup stops before the first sample", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-stems-setup-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { open } = fs;
+  const inputs = [];
+  fs.open = async (path, ...args) => {
+    const file = await open(path, ...args);
+    if (path === recording) inputs.push(file);
+    if (args[0] === "wx" && path.includes(".side.wav.")) {
+      file.write = async () => { throw Object.assign(new Error("Disk full"), { code: "ENOSPC" }); };
+    }
+    return file;
+  };
+  syncBuiltinESMExports();
+  try {
+    const options = {
+      inputPath: recording, outputPath: join(dir, "voice.wav"), musicOutputPath: join(dir, "side.wav"),
+      stem: "both", offline: true,
+    };
+    const stop = new AbortController();
+    await assert.rejects(removeMusic({
+      ...options, signal: stop.signal,
+      onProgress: event => { if (event.stage === "model") stop.abort(); },
+    }), { name: "AbortError" });
+    assert.deepEqual(inputs.map(file => file.fd), [-1]);
+    if ((await removeMusicCacheStatus()).ready) {
+      await assert.rejects(removeMusic(options), { code: "ENOSPC" });
+      assert.deepEqual(inputs.map(file => file.fd), [-1, -1]);
+    }
+    assert.deepEqual(await readdir(dir), []);
+  } finally {
+    fs.open = open;
+    syncBuiltinESMExports();
+    for (const file of inputs) await file.close();
+  }
+});

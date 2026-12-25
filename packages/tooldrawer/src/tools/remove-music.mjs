@@ -215,45 +215,13 @@ export async function removeMusic({
     ? await assertOutputPathAllowed(musicTarget, { overwrite, inputPaths: [absInput] })
     : null;
 
-  onProgress({ stage: "decode", message: "Opening 44.1 kHz stereo audio stream", progress: 0 });
-  const audioStream = await stageStep("input_decode", () =>
-    openStereo44kStream(absInput, probeInfo, signal),
-  );
-  signal?.throwIfAborted();
-
-  onProgress({ stage: "model", message: "Loading SCNet music separation model", progress: 0.05 });
-  const { ort, session } = await loadScnetSession({ offline, signal, onProgress });
-  signal?.throwIfAborted();
-
   const sampleRate = SCNET_SAMPLE_RATE;
   const primaryUsesMusic = stem === "music";
   const { segSamples, overlap, stride } = scnetChunkLayout(chunkSec, SCNET_OVERLAP_RATIO, sampleRate);
 
-  const runModelChunk = (specData, dims) =>
-    enqueueInference(async () => {
-      signal?.throwIfAborted();
-      let inputTensor = null;
-      let outputs = null;
-      try {
-        inputTensor = new ort.Tensor("float32", specData, dims);
-        outputs = await session.run({ spec: inputTensor });
-        const outKey = outputs.y ? "y" : Object.keys(outputs)[0];
-        const outTensor = outputs[outKey];
-        return new Float32Array(outTensor.data);
-      } finally {
-        if (outputs && typeof outputs === "object") {
-          for (const t of Object.values(outputs)) {
-            t?.dispose?.();
-          }
-        }
-        inputTensor?.dispose?.();
-      }
-    });
-
   let remuxTmpDir = null;
   let primaryWavWriter = null;
   let musicWavWriter = null;
-  const queue = new StereoSampleQueue(audioStream.blocks);
 
   let totalFrames = 0;
   let mixEnergy = 0;
@@ -261,7 +229,40 @@ export async function removeMusic({
   let voicePeak = 0;
   let saved;
 
+  onProgress({ stage: "decode", message: "Opening 44.1 kHz stereo audio stream", progress: 0 });
+  const audioStream = await stageStep("input_decode", () =>
+    openStereo44kStream(absInput, probeInfo, signal),
+  );
+  const queue = new StereoSampleQueue(audioStream.blocks);
   try {
+    signal?.throwIfAborted();
+
+    onProgress({ stage: "model", message: "Loading SCNet music separation model", progress: 0.05 });
+    signal?.throwIfAborted();
+    const { ort, session } = await loadScnetSession({ offline, signal, onProgress });
+    signal?.throwIfAborted();
+
+    const runModelChunk = (specData, dims) =>
+      enqueueInference(async () => {
+        signal?.throwIfAborted();
+        let inputTensor = null;
+        let outputs = null;
+        try {
+          inputTensor = new ort.Tensor("float32", specData, dims);
+          outputs = await session.run({ spec: inputTensor });
+          const outKey = outputs.y ? "y" : Object.keys(outputs)[0];
+          const outTensor = outputs[outKey];
+          return new Float32Array(outTensor.data);
+        } finally {
+          if (outputs && typeof outputs === "object") {
+            for (const t of Object.values(outputs)) {
+              t?.dispose?.();
+            }
+          }
+          inputTensor?.dispose?.();
+        }
+      });
+
     let remuxTmpWavPath = null;
     if (copyVideo) {
       remuxTmpDir = await mkdtemp(join(tmpdir(), "tooldrawer-remove-music-"));
@@ -430,6 +431,7 @@ export async function removeMusic({
     throw err;
   } finally {
     await queue.close();
+    await audioStream.close?.();
     if (primaryWavWriter) await primaryWavWriter.abort();
     if (musicWavWriter) await musicWavWriter.abort();
     if (remuxTmpDir) {

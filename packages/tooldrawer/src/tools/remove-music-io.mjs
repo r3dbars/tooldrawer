@@ -186,6 +186,10 @@ async function openNativeWavStereoStream(filePath, signal) {
   const reader = (isFloat ? FLOAT_READERS : PCM_READERS)[fmt.bits];
   const durationSec = frames / fmt.sampleRate;
 
+  // A generator that never started won't run its finally block. The caller
+  // can also close the input if setup fails before the first read.
+  const close = () => file.close().catch(() => {});
+
   async function* rawStereoBlocks() {
     const raw = Buffer.alloc(WAV_READ_FRAMES * frameBytes);
     try {
@@ -218,12 +222,8 @@ async function openNativeWavStereoStream(filePath, signal) {
         yield { left, right };
       }
     } finally {
-      await file.close().catch(() => {});
+      await close();
     }
-  }
-
-  if (fmt.sampleRate === SCNET_SAMPLE_RATE) {
-    return { durationSec, blocks: rawStereoBlocks() };
   }
 
   // Stream-resample L and R in lockstep using the shared windowed-sinc resampler
@@ -265,7 +265,8 @@ async function openNativeWavStereoStream(filePath, signal) {
     }
   }
 
-  return { durationSec, blocks: resampledStereoBlocks() };
+  const blocks = fmt.sampleRate === SCNET_SAMPLE_RATE ? rawStereoBlocks() : resampledStereoBlocks();
+  return { durationSec, blocks, close };
 }
 
 // Stream-decode any audio/video/multichannel input via ffmpeg into bounded-memory
