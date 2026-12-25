@@ -383,6 +383,18 @@ test("coalesceRun collapses per-set discovery commands in order and leaves other
   ];
   assert.deepEqual(coalesceRun(duplicate), duplicate);
 
+  const paddedDuplicate = [
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries"],
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", " queries "],
+  ];
+  assert.deepEqual(coalesceRun(paddedDuplicate), paddedDuplicate);
+
+  const leadingDash = [
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries"],
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "-bad"],
+  ];
+  assert.deepEqual(coalesceRun(leadingDash), leadingDash);
+
   const commaInSet = [
     ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries,holdout"],
     ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "dev-2"],

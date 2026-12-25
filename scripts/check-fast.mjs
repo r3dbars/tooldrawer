@@ -481,7 +481,7 @@ export function coalesceRun(run) {
     }
     for (let i = 0; i < flags.length; i++) if (args[i + 2] !== flags[i]) return run;
     const set = args.at(-1);
-    if (typeof set !== "string" || !set.trim() || set.includes(",") || seen.has(set)) return run;
+    if (typeof set !== "string" || !set.trim() || set !== set.trim() || set.startsWith("-") || set.includes(",") || seen.has(set)) return run;
     seen.add(set);
     sets.push(set);
   }

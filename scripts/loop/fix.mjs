@@ -127,7 +127,7 @@ export function fixerSettings(worktree, { root = ROOT, protect = [], sealed = []
       deny: ["WebFetch", "WebSearch", "Agent", "Task", ...bash(DENY_BASH), `Edit(${abs(".git")})`, `Edit(${abs(".git", true)})`,
         ...gate.map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`),
         ...unreadable.map(p => `Read(${p})`),
-        ...(sealed.length ? [...bash(SEALED_DENY_BASH), "Bash(*--guard*)", ...sealedTokens(sealed).map(t => `Bash(*${t}*)`)] : [])],
+        ...(sealed.length ? [...bash(SEALED_DENY_BASH), "Bash(*--guard*)", "Bash(*--all-sets*)", ...sealedTokens(sealed).map(t => `Bash(*${t}*)`)] : [])],
     },
     // check:fast in the agent's sandbox skips what reads a sealed path (scripts/check-fast.mjs).
     ...(sealed.length && { env: { [SEALED_ENV]: sealed.join(",") } }),

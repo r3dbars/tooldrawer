@@ -10,7 +10,7 @@
 //   --check      exit 1 below the set's minimum
 //   --no-scores  do not save score records
 import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { isMain, readArgs } from "../scripts/args.mjs";
+import { isMain, readArgs, refuse } from "../scripts/args.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
@@ -102,9 +102,10 @@ function report(label, { top1, top3, total }) {
 }
 
 export function resolveSets(values, available = DISCOVERY_SETS) {
+  const hasSet = values.set !== undefined && (!Array.isArray(values.set) || values.set.length > 0);
   const selectors = [
     values["all-sets"] && "--all-sets",
-    values.set !== undefined && "--set",
+    hasSet && "--set",
     values.holdout && "--holdout",
   ].filter(Boolean);
   if (selectors.length > 1) {
@@ -114,12 +115,16 @@ export function resolveSets(values, available = DISCOVERY_SETS) {
   let folders;
   if (values["all-sets"]) {
     folders = names;
-  } else if (values.set !== undefined) {
-    const parts = String(values.set).split(",").map((s) => s.trim());
-    if (!parts.length || parts.some((s) => !s)) {
-      throw new Error(`Invalid --set list ${JSON.stringify(values.set)}. Sets: ${names.join(", ")}`);
+  } else if (hasSet) {
+    const rawItems = Array.isArray(values.set) ? values.set : [values.set];
+    folders = [];
+    for (const raw of rawItems) {
+      const parts = String(raw).split(",").map((s) => s.trim());
+      if (!parts.length || parts.some((s) => !s)) {
+        throw new Error(`Invalid --set list ${JSON.stringify(raw)}. Sets: ${names.join(", ")}`);
+      }
+      folders.push(...parts);
     }
-    folders = parts;
   } else {
     folders = [values.holdout ? "holdout" : "queries"];
   }
@@ -133,9 +138,30 @@ export function resolveSets(values, available = DISCOVERY_SETS) {
   return folders;
 }
 
+export function assertUnsealed(folders, env = process.env) {
+  const sealed = String(env.LOOP_FIX_SEALED ?? "")
+    .split(",")
+    .map((s) => s.trim().replace(/^\.\//, ""))
+    .filter(Boolean);
+  if (!sealed.length) return;
+  const blocked = folders.some((folder) => {
+    const dir = `tests/${folder}`;
+    return sealed.some((p) => {
+      const norm = p.replace(/\/+$/, "");
+      return norm === "tests" || norm === dir || p.startsWith(`${dir}/`) || norm === folder;
+    });
+  });
+  if (blocked) {
+    throw new Error("Refused: sealed discovery sets cannot run while LOOP_FIX_SEALED is set.");
+  }
+}
+
 export function checkThresholds(results, available = DISCOVERY_SETS) {
   const failures = [];
   for (const { folder, result } of results) {
+    if (!Object.hasOwn(available, folder)) {
+      throw new Error(`Unknown set ${folder}. Sets: ${Object.keys(available).join(", ")}`);
+    }
     const min = available[folder];
     const { top1, top3, total } = result.combined;
     if (!total || top1 / total < min.top1 || top3 / total < min.top3) {
@@ -147,14 +173,28 @@ export function checkThresholds(results, available = DISCOVERY_SETS) {
 
 async function main() {
   const values = readArgs("bench:discovery", import.meta, {
-    check: { type: "boolean" }, holdout: { type: "boolean" }, set: { type: "string" },
+    check: { type: "boolean" }, holdout: { type: "boolean" }, set: { type: "string", multiple: true },
     "all-sets": { type: "boolean" },
     verbose: { type: "boolean" }, scores: { type: "boolean" }, "no-scores": { type: "boolean" }, quiet: { type: "boolean" },
   });
+  if (values.set?.some((v) => v === "")) {
+    refuse("--set is empty. Give it a value or leave it out.", import.meta);
+  }
   const folders = resolveSets(values);
+  assertUnsealed(folders);
   for (const folder of folders) {
     if (!existsSync(new URL(`./${folder}/`, import.meta.url))) throw new Error(`Missing tests/${folder}`);
   }
+  // Load score writers and snapshot git state before scoring so contracts.mjs captures RUN_START.head
+  // and mid-run dirty edits cannot produce clean score records.
+  const scoreWriters = values["no-scores"]
+    ? null
+    : {
+        fromDiscovery: (await import("../scripts/loop/collect.mjs")).fromDiscovery,
+        writeGateScores: (await import("../scripts/loop/gate-scores.mjs")).writeGateScores,
+        readGitState: (await import("../scripts/loop/contracts.mjs")).readGitState,
+      };
+  const gitBefore = scoreWriters ? scoreWriters.readGitState(process.cwd()) : null;
   const results = [];
   for (const folder of folders) {
     const misses = new Map();
@@ -176,14 +216,14 @@ async function main() {
     }
     report("Combined", result.combined);
   }
-  if (!values["no-scores"]) {
+  if (scoreWriters) {
     // Score records for agent loops (docs/agent-loop.md). Written by default (--scores is kept for
     // older callers) and before the threshold check, so a failing run is recorded too.
-    const { fromDiscovery } = await import("../scripts/loop/collect.mjs");
-    const { writeGateScores } = await import("../scripts/loop/gate-scores.mjs");
+    const gitAfter = scoreWriters.readGitState(process.cwd());
+    const git = { commit: gitAfter.commit, dirty: gitBefore.dirty || gitAfter.dirty };
     const at = new Date().toISOString();
-    const records = results.flatMap(({ folder, result }) => fromDiscovery(result, { at, thresholds: DISCOVERY_SETS[folder] }));
-    console.log(`Scores: ${writeGateScores("discovery", records).files.join(", ") || "already stored"}`);
+    const records = results.flatMap(({ folder, result }) => scoreWriters.fromDiscovery(result, { git, at, thresholds: DISCOVERY_SETS[folder] }));
+    console.log(`Scores: ${scoreWriters.writeGateScores("discovery", records).files.join(", ") || "already stored"}`);
   }
   if (values.check) {
     const failures = checkThresholds(results);
