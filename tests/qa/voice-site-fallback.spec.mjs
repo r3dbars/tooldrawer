@@ -80,6 +80,11 @@ for (const action of ["retry", "switch", "dispose", "reject"]) {
     await panel.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     if (action === "dispose" || action === "switch") {
       expect(await panel.evaluate(() => window.listeners)).toBe(0);
+      // A chat host may retain the old DOM after hiding or disposing a tool.
+      await retry.click();
+      await panel.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await panel.evaluate(() => [window.attempts, window.listeners, window.spoken])).toEqual([1, 0, []]);
+      await expect(listen).toBeHidden();
       if (action === "switch") await panel.evaluate(() => window.tool.onActivate());
     }
     if (action === "reject") {
@@ -101,6 +106,26 @@ for (const action of ["retry", "switch", "dispose", "reject"]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("@voice site device preview ignores stale taps and works on return", async ({ page }) => {
+  const { panel, alt } = await restricted(page);
+  const listen = alt.locator(".preview"), retry = alt.locator(".retry");
+  await expect(listen).toBeVisible();
+  await panel.evaluate(() => window.tool.onDeactivate());
+  await listen.click();
+  await retry.click();
+  expect(await panel.evaluate(() => [window.attempts, window.spoken])).toEqual([1, []]);
+  await panel.evaluate(() => window.tool.onActivate());
+  await listen.click();
+  await retry.click();
+  await expect.poll(() => panel.evaluate(() => window.attempts)).toBe(2);
+  await expect(retry).toBeFocused();
+  await panel.evaluate(() => window.tool.dispose());
+  await listen.click();
+  await retry.click();
+  expect(await panel.evaluate(() => [window.attempts, window.listeners, window.spoken]))
+    .toEqual([2, 0, [["Local", "A red kite."], "stop"]]);
+});
 
 // Load the actual framed page and its styles. Locator clicks would follow
 // Try again if the delayed preview moved it out from under the user's finger.

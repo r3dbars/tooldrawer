@@ -1712,6 +1712,96 @@ test("@e2e @voice @mcp simulated Links-only host recovers when the speech frame 
   await site.close();
 });
 
+// A locator click would follow Retry if Listen replaced it under a finger.
+// Count real blocked player starts and intercept every device utterance.
+async function delayedVoice(page, request, phone = false) {
+  await page.addInitScript(phone => {
+    if (phone) {
+      Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)" });
+      Object.defineProperty(navigator, "gpu", { value: undefined });
+    }
+    const synth = new EventTarget();
+    window.spoken = window.stops = window.attempts = 0;
+    if (!phone) document.addEventListener("securitypolicyviolation", e => { if (e.effectiveDirective === "frame-src") window.attempts++; });
+    synth.getVoices = () => [];
+    synth.speak = u => { window.spoken++; u.onstart(); };
+    synth.cancel = () => window.stops++;
+    Object.defineProperty(window, "speechSynthesis", { value: synth });
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    window.addVoice = () => {
+      synth.getVoices = () => [{ name: "Local", localService: true, lang: "en-US" }];
+      synth.dispatchEvent(new Event("voiceschanged"));
+    };
+  }, phone);
+  const frame = await restrictedVoice(page, request, false, false, phone ? "Grok Bot" : "Restricted");
+  await frame.locator("#v-playBtn").click();
+  const alt = frame.locator("#v-alternate"), retry = alt.locator(".retry"), listen = alt.locator(".preview");
+  await expect(retry).toHaveText(phone ? "Try selected voice" : "Try again");
+  if (phone) {
+    await retry.focus();
+    // Grok retries the selected voice inline, without requesting an engine frame.
+    await alt.evaluate(el => {
+      new MutationObserver(changes => {
+        for (const change of changes) if (change.oldValue === null) window.attempts++;
+      }).observe(el, { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true });
+    });
+  }
+  await expect(retry).toBeFocused();
+  await expect(listen).toBeHidden();
+  return { alt, retry, listen };
+}
+
+for (const mode of ["tap", "held", "Grok iPhone"]) for (const width of [320, 390, mode === "Grok iPhone" ? 430 : 800]) {
+  test(`@voice @mcp restricted Voice keeps Retry during delayed voices at ${width} (${mode})`, async ({ page, request }, info) => {
+    const phone = mode === "Grok iPhone";
+    await page.setViewportSize({ width, height: 980 });
+    const { alt, retry, listen } = await delayedVoice(page, request, phone);
+    await retry.evaluate(el => document.fonts.ready.then(() => el.scrollIntoView({ block: "center" })));
+    const before = await retry.boundingBox(), x = before.x + before.width / 2, y = before.y + before.height / 2;
+    const touch = mode === "held" && await page.context().newCDPSession(page);
+    if (touch) await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await alt.evaluate(() => window.addVoice());
+    await expect(listen).toBeVisible();
+    await expect(retry).toBeFocused();
+    const after = await retry.boundingBox();
+    if (touch) await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    else await page.touchscreen.tap(x, y);
+    const spoken = await alt.evaluate(() => window.spoken);
+    await info.attach("retry-target", { body: JSON.stringify({ width, mode, before, after, spoken }), contentType: "application/json" });
+    expect(spoken).toBe(0);
+    if (!touch) expect(after).toEqual(before);
+    await expect.poll(() => alt.evaluate(() => window.attempts)).toBe(phone ? 1 : 2);
+    await expect(retry).toBeFocused();
+    await expect.poll(() => retry.boundingBox()).toEqual(before);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => alt.evaluate(() => window.attempts)).toBe(phone ? 2 : 3);
+    await expect(retry).toBeFocused();
+    await expect.poll(() => retry.boundingBox()).toEqual(before);
+    await expect(listen).toBeVisible();
+    expect(await alt.evaluate(() => window.spoken)).toBe(0);
+  });
+}
+
+test("@voice @mcp restricted Voice ignores retained controls after teardown", async ({ page, request }) => {
+  const { alt, retry, listen } = await delayedVoice(page, request);
+  const state = () => alt.evaluate(() => [window.attempts, window.spoken, window.stops]);
+  await alt.evaluate(() => window.addVoice());
+  await listen.click();
+  await expect.poll(state).toEqual([1, 1, 0]);
+  const ack = await page.evaluate(() => new Promise(resolve => {
+    const target = document.querySelector("iframe").contentWindow;
+    window.addEventListener("message", e => {
+      if (e.source === target && e.data?.id === "end" && !e.data.method) resolve(e.data);
+    });
+    target.postMessage({ jsonrpc: "2.0", id: "end", method: "ui/resource-teardown", params: {} }, "*");
+  }));
+  expect(ack.result).toEqual({});
+  await alt.evaluate(() => window.addVoice());
+  await listen.click();
+  await retry.click();
+  expect(await state()).toEqual([1, 1, 1]);
+});
+
 test("@voice @mcp restricted Voice refuses cloud speech and offers an explicit device preview", async ({ page, request }) => {
   const frame = await restrictedVoice(page, request, false);
   await frame.locator("body").evaluate(() => {
