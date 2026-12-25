@@ -261,9 +261,10 @@ function parseSentryDsn(raw) {
 }
 
 // An envelope is three lines of JSON: a header, the item's type and the event.
+// Sentry binds envelope header event_id to a single event item, so each event
+// keeps its own 3-line envelope.
 function sentryEnvelope(dsn, item) {
-  const lines = [{ event_id: item.event_id, dsn: dsn.href }, { type: "event" }, item];
-  return lines.map((line) => JSON.stringify(line) + "\n").join("");
+  return JSON.stringify({ event_id: item.event_id, dsn: dsn.href }) + '\n{"type":"event"}\n' + JSON.stringify(item) + "\n";
 }
 
 function buildSentryBody(dsn, e, environment, release) {
@@ -360,8 +361,9 @@ function statusClass(status) {
 
 async function sendTelemetry(service, url, body, send) {
   const start = Date.now();
+  let r;
   try {
-    const r = await send(url, {
+    r = await send(url, {
       method: "POST",
       body,
       headers: { "Content-Type": service === "posthog" ? "application/json" : "application/x-sentry-envelope" },
@@ -374,6 +376,9 @@ async function sendTelemetry(service, url, body, send) {
   } catch (err) {
     noteUpstream("background", service, upstreamOutcome(0, err), Date.now() - start);
     deliveryFailed(service, err?.name === "TimeoutError" ? "timeout" : "transport");
+  } finally {
+    // Release the upstream stream/connection promptly in workerd and Node undici.
+    try { await r?.body?.cancel?.(); } catch {}
   }
 }
 
@@ -407,25 +412,33 @@ export const postHogBody = (env, batch) => JSON.stringify({ api_key: env.POSTHOG
 
 // Accepted reports go to PostHog, and the failures among them to Sentry too.
 export async function forward(env, events, send = fetch) {
-  if (env.PROBE === "smoke") return;
+  if (env.PROBE === "smoke" || !events?.length) return;
   const jobs = [];
-  try {
-    const batch = events.map(({ event, id, visit, ...fields }) => postHogRecord(env, "td_" + event, id, visit, fields));
-    jobs.push(deliverPostHogRaw(env, postHogBody(env, batch), send));
-  } catch {
-    deliveryFailed("posthog", "build");
+  const region = env.POSTHOG_REGION;
+  if (env.POSTHOG_PROJECT_TOKEN && (region === "us" || region === "eu")) {
+    try {
+      const batch = events.map(({ event, id, visit, ...fields }) => postHogRecord(env, "td_" + event, id, visit, fields));
+      jobs.push(deliverPostHogRaw(env, postHogBody(env, batch), send));
+    } catch {
+      deliveryFailed("posthog", "build");
+    }
   }
   if (env.SENTRY_DSN) {
     const environment = env.PROBE === "audit" ? "audit" : env.RELEASE_SHA ? "production" : "development";
     const release = env.RELEASE_SHA || "local";
-    for (const e of events.filter(sentryWorthy)) {
+    let dsn;
+    for (const e of events) {
+      if (!sentryWorthy(e)) continue;
       try {
-        const dsn = parseSentryDsn(env.SENTRY_DSN);
-        if (!dsn) throw Error();
+        if (dsn === undefined) {
+          dsn = parseSentryDsn(env.SENTRY_DSN);
+          if (!dsn) throw Error();
+        }
         const build = e.event === "error" ? buildSentryErrorBody : buildSentryBody;
         jobs.push(sendTelemetry("sentry", dsn.endpoint, build(dsn, e, environment, release), send));
       } catch {
         deliveryFailed("sentry", "build");
+        if (!dsn) break;
       }
     }
   }

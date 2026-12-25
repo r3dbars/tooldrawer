@@ -1,6 +1,6 @@
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 
-export function install({ metric, reporting, flush, control }) {
+export function install({ metric, reporting, control }) {
   // Count fixed actions only. Never inspect text, key presses, filenames, links or field values.
   const doc = globalThis.document;
   const edits = new WeakSet();
@@ -40,10 +40,6 @@ export function install({ metric, reporting, flush, control }) {
       if (reporting() && e.isTrusted && e.dataTransfer?.files.length)
         interaction("file_dropped", {files:Math.min(1000,e.dataTransfer.files.length)});
     }, true);
-    doc.addEventListener("visibilitychange", () => {
-      metric("lifecycle", doc.hidden ? "hidden" : "visible");
-      if (doc.hidden) flush(true);
-    });
     for (const action of ["online","offline"]) window.addEventListener(action, () => metric("lifecycle",action));
     window.addEventListener("pageshow", e => { if (e.persisted) metric("lifecycle","restored"); });
   }
