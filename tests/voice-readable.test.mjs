@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { canRead, readable, splitSentences, unreadableNote, voiceParts } from "../src/tools/voice-sentences.js";
+import { phonemes } from "../src/tools/kokoro-js/english.js";
 
 test("English as people type it is never flagged", () => {
   for (const text of [
@@ -44,4 +45,42 @@ test("a panel keeps unreadable sentences beside readable ones and changes nothin
   assert.deepEqual(voiceParts("Привет! Как дела?"), ["Привет! Как дела?"]);
   const english = "Dr. Lee keeps a log. “Quite right,” she said! It cost €5.";
   assert.deepEqual(voiceParts(english), splitSentences(english));
+});
+
+test("length cuts keep units and dollar scales with the numbers they change", () => {
+  // An empty dictionary spells each word, so the comparison checks the exact expansion.
+  const say = text => phonemes(readable(text).text, {});
+  for (const [quantity, words] of [
+    ["100 %", "one hundred percent"],
+    ["20 ℃", "twenty degrees Celsius"],
+    ["72 ℉", "seventy two degrees Fahrenheit"],
+    ["90 °", "ninety degrees"],
+    ["20 °C", "twenty degrees Celsius"],
+    ["20 ° C", "twenty degrees Celsius"],
+    ["72° F", "seventy two degrees Fahrenheit"],
+    ["$3.50 million", "three point five zero million dollars"],
+    ["$1,250.25 Billion", "one thousand two hundred fifty point two five billion dollars"],
+    ["$5 thousand", "five thousand dollars"],
+    ["$2 trillion", "two trillion dollars"],
+  ]) {
+    for (let start = 219 - quantity.length; start <= 221; start++) {
+      const prefix = "read ".repeat(39) + "x".repeat(start - 196) + " ";
+      const text = prefix + quantity + ".";
+      const parts = splitSentences(text);
+      const label = quantity + " at " + start;
+      assert.equal(parts.join(" "), text, label);
+      assert.ok(parts.every(p => p.length <= 220 && canRead(p)), label);
+      assert.ok(parts.at(-1).endsWith(quantity + "."), label);
+      assert.deepEqual(voiceParts(text), parts, label);
+      assert.equal(parts.map(say).join(" "), say(prefix + words + "."), label);
+    }
+  }
+});
+
+test("ordinary cuts still use the last space and ignore punctuation alone", () => {
+  for (const [left, right] of [["100", "days."], ["3.50", "million."], ["$3.50", "millionaires."], ["Plan", "C."]]) {
+    const first = "x".repeat(219 - left.length) + " " + left;
+    assert.deepEqual(splitSentences(first + " " + right), [first, right]);
+  }
+  assert.deepEqual(splitSentences("... %. ℃. ℉. Done."), ["Done."]);
 });
