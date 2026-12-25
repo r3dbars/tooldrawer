@@ -373,6 +373,87 @@ describe("output path safety", () => {
     });
   }
 
+  for (const fault of [
+    "stat", "stat-stuck", "stuck", "cancel", "cancel-sync", "edit", "edit-write", "edit-fail", "edit-close", "combined",
+  ]) {
+    it(`protects a fresh exclusive copy if it cannot finish (${fault})`, async () => {
+      const folder = await mkdtemp(path.join(dir, "exclusive-"));
+      const first = path.join(folder, "first.txt"), target = path.join(folder, "new.txt");
+      await writeFile(first, "old");
+      const stop = new AbortController();
+      const { open, rm, rename, link } = fs;
+      const fail = code => { throw Object.assign(new Error(code), { code }); };
+      const edit = async () => {
+        await writeFile(target, "EDIT");
+        await fs.utimes(target, 1234567800, 1234567800);
+      };
+      fs.link = async (from, to) => to === target ? fail("ENOTSUP") : link(from, to);
+      fs.rm = async (file, ...args) => {
+        if (file === target && ["stat-stuck", "stuck", "cancel", "combined"].includes(fault)) fail("EACCES");
+        return rm(file, ...args);
+      };
+      fs.rename = async (from, to) => {
+        if (fault === "combined" && from.endsWith(".bak")) fail("EIO");
+        return rename(from, to);
+      };
+      fs.open = async (file, ...args) => {
+        const handle = await open(file, ...args);
+        if (file !== target || args[0] !== "wx") return handle;
+        if (fault.startsWith("stat")) handle.stat = async () => fail("EIO");
+        if (fault === "cancel-sync") {
+          handle.sync = async () => stop.abort();
+        } else if (fault.startsWith("edit")) {
+          const method = fault === "edit-close" ? "close" : fault === "edit-write" ? "writeFile" : "sync";
+          const finish = handle[method].bind(handle);
+          handle[method] = async (...args) => {
+            await finish(...args);
+            await edit();
+            if (fault === "edit-fail") fail("EIO");
+          };
+        } else {
+          handle.writeFile = async bytes => {
+            await handle.write(bytes.subarray(0, 1));
+            if (fault === "stuck") fail("ENOSPC");
+            stop.abort();
+          };
+        }
+        return handle;
+      };
+      syncBuiltinESMExports();
+      let error;
+      try {
+        const signal = stop.signal;
+        const run = withOutputGroup({ overwrite: true, signal }, async stage => {
+          await writeOutputFile(first, "new", { overwrite: true, signal, stage });
+          await writeOutputFile(target, "COPY", { overwrite: true, signal, stage });
+        });
+        await assert.rejects(run, err => { error = err; return true; });
+      } finally {
+        Object.assign(fs, { open, rm, rename, link });
+        syncBuiltinESMExports();
+      }
+      const extras = (await readdir(folder)).filter(name => name.startsWith("."));
+      if (fault === "combined") {
+        assert.equal(extras.length, 1);
+        const backup = path.join(folder, extras[0]);
+        assert.ok(error.hint.includes(backup));
+        assert.equal(await readFile(backup, "utf8"), "old");
+      } else {
+        assert.deepEqual(extras, []);
+        assert.equal(await readFile(first, "utf8"), "old");
+      }
+      if (fault === "stat" || fault === "cancel-sync") {
+        if (fault === "stat") assert.equal(error.code, "EIO");
+        else assert.equal(error.name, "AbortError");
+        await assert.rejects(readFile(target), { code: "ENOENT" });
+      } else {
+        if (fault === "stuck") assert.equal(error.code, "ENOSPC");
+        assert.equal(await readFile(target, "utf8"), fault.startsWith("edit") ? "EDIT" : fault === "stat-stuck" ? "" : "C");
+        assert.ok(error.hint?.includes(target), "the recovery hint names the unconfirmed output");
+      }
+    });
+  }
+
   it("keeps the older analysis file when a scenes-only run is cancelled", async () => {
     const { reframeVideo } = await import("../src/tools/reframe-video.mjs");
     const { videoSource, writeExternalAnalysis } = await import("../src/core/reframe-analysis-cache.mjs");

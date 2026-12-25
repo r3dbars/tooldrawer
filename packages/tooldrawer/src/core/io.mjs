@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, statSync } from "node:fs";
+import { createReadStream, fstatSync, statSync } from "node:fs";
 import { access, constants, link, lstat, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
@@ -182,48 +182,103 @@ const sameVersion = (a, b) => sameFileStats(a, b) && a.size === b.size &&
 const changedOutput = target => inputError(`The output changed while saving: ${target}`,
   "Check the changed file and choose a different output path before retrying.");
 
-// Copy only from a verified regular file. Opening the destination exclusively
-// protects a competing creator even on drives where hard links don't work.
-// On those drives readers may see an unfinished *new* file during this copy.
+const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+// A fresh destination is visible while it is being copied. An edit during
+// writeFile could otherwise become our baseline for both success and cleanup.
+// Check even a partial write against the corresponding prefix of the source.
+async function matchesPrefix(source, path, version) {
+  if (!version.size) return true;
+  const reader = await open(path, readFlags);
+  try {
+    if (!sameVersion(version, await reader.stat({ bigint: true }))) return false;
+    const expected = Buffer.allocUnsafe(64 * 1024), actual = Buffer.allocUnsafe(expected.length);
+    for (let at = 0; at < Number(version.size);) {
+      const length = Math.min(expected.length, Number(version.size) - at);
+      const a = await source.read(expected, 0, length, at);
+      const b = await reader.read(actual, 0, length, at);
+      const n = Math.min(a.bytesRead, b.bytesRead);
+      if (!n || !expected.subarray(0, n).equals(actual.subarray(0, n))) return false;
+      at += n;
+    }
+    return true;
+  } finally {
+    await reader.close();
+  }
+}
+
+async function copyBytes(source, copy, original, signal, preserve) {
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  signal?.throwIfAborted();
+  for (let left = Number(original.size); left > 0;) {
+    const { bytesRead } = await source.read(buffer, 0, Math.min(left, buffer.length));
+    if (!bytesRead) break;
+    await copy.writeFile(buffer.subarray(0, bytesRead));
+    signal?.throwIfAborted();
+    left -= bytesRead;
+  }
+  if (preserve) {
+    await copy.chmod(Number(original.mode & 0o777n));
+    await copy.utimes(Number(original.atimeNs) / 1e9, Number(original.mtimeNs) / 1e9);
+  }
+}
+
+// Opening the destination exclusively protects a competing creator even on
+// drives without hard links. Never remove an entry whose ownership is unclear.
 async function copyExclusive(from, to, original, signal, preserve) {
   signal?.throwIfAborted();
-  const source = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  let created;
+  const source = await open(from, readFlags);
+  let opened = false, version;
   try {
     try {
       if (!sameVersion(original, await source.stat({ bigint: true }))) throw changedOutput(from);
       const copy = await open(to, "wx", 0o600);
+      opened = true;
       try {
-        created = await copy.stat({ bigint: true });
-        const buffer = Buffer.allocUnsafe(64 * 1024);
-        signal?.throwIfAborted();
-        for (let left = Number(original.size); left > 0;) {
-          const { bytesRead } = await source.read(buffer, 0, Math.min(left, buffer.length));
-          if (!bytesRead) break;
-          await copy.writeFile(buffer.subarray(0, bytesRead));
-          signal?.throwIfAborted();
-          left -= bytesRead;
+        try {
+          if ((await copy.stat({ bigint: true })).size !== 0n) throw changedOutput(to);
+        } catch (err) {
+          // A path lookup alone could mistake another writer's empty file for ours.
+          const initial = fstatSync(copy.fd, { bigint: true });
+          if (initial.size === 0n) version = initial;
+          throw err;
         }
-        if (preserve) {
-          await copy.chmod(Number(original.mode & 0o777n));
-          await copy.utimes(Number(original.atimeNs) / 1e9, Number(original.mtimeNs) / 1e9);
+        try {
+          await copyBytes(source, copy, original, signal, preserve);
+        } finally {
+          // Keep this snapshot through sync and close, even if either fails.
+          const written = await copy.stat({ bigint: true });
+          if (written.size <= original.size && (preserve || await matchesPrefix(source, to, written))) version = written;
         }
-        await copy.sync();
-        const saved = await copy.stat({ bigint: true });
-        if (saved.size !== original.size) throw new ToolError(preserve ?
+        if (!version) throw changedOutput(to);
+        if (version.size !== original.size) throw new ToolError(preserve ?
           "Could not make a complete backup of the previous export." : "Could not save the complete file.");
-        if (!sameVersion(original, await entry(from))) throw changedOutput(from);
-        if (!sameVersion(saved, await entry(to))) throw changedOutput(to);
-        return saved;
+        signal?.throwIfAborted();
+        await copy.sync();
+        signal?.throwIfAborted();
       } finally {
         await copy.close();
       }
     } finally {
       await source.close();
     }
+    if (!sameVersion(original, await entry(from))) throw changedOutput(from);
+    if (!sameVersion(version, await entry(to))) throw changedOutput(to);
+    return version;
   } catch (err) {
-    if (created && sameFileStats(created, await entry(to).catch(() => null))) {
-      await rm(to, { force: true }).catch(() => {});
+    if (opened) {
+      try {
+        const current = await statOrNull(to, entry);
+        if (current) {
+          if (!sameVersion(version, current)) throw changedOutput(to);
+          await rm(to, { force: true });
+        }
+      } catch {
+        throw new OutputRecoveryError("The copy could not be confirmed.", {
+          code: err.code === "ENOSPC" ? "ENOSPC" : "error",
+          hint: `Check ${to} before retrying. It may be incomplete or have changed during the save.`, cause: err,
+        });
+      }
     }
     throw err;
   }
@@ -307,9 +362,12 @@ export function withOutputGroup({ overwrite, signal }, write) {
           file.backup = null;
         }
       }
-      if (unrestored.length) throw new OutputRecoveryError("Some files could not be restored.", {
-        hint: `Check the files before retrying. ${unrestored.join(". ")}`, cause: err,
-      });
+      if (unrestored.length) {
+        const hint = err instanceof OutputRecoveryError ? err.hint : "Check the files before retrying.";
+        throw new OutputRecoveryError("Some files could not be restored.", {
+          hint: `${hint} ${unrestored.join(". ")}`, cause: err,
+        });
+      }
       throw err;
     } finally {
       for (const file of files) {
