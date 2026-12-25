@@ -275,6 +275,8 @@ test("preflight reads the code: pending adapters, blob locations, name keys and 
     'export async function run(x) { writeFileSync(x.out, encode(x)); return null; }',
     'let infer = () => { throw new Error("Not loaded"); };\nasync function load() { infer = (await import("./m.mjs")).infer; }\nexport async function run(x) { await load(); return infer(x); }',
     'async function finish(x) { await writeFile(x.out, infer(x)); }\nexport async function run(x) { await finish(x); return { warnings: [] }; }',
+    ...["await fetchAndSave(x);", "await createExport(x);", "console.log(await readText(x.in));"].map((line) => `export async function run(x) { ${line} return null; }`),
+    "async function save(f) { await writeFile(f, infer(f)); }\nexport async function run(x) { await Promise.all(x.map(save)); return null; }",
     "export async function run(x) { await sharp(x.in).toFile(x.out); return null; }",
     "export async function run(x) { await Promise.all(x.map(async (f) => { await writeFile(f, infer(f)); })); return null; }",
     'const model = { infer() { throw new Error("Load first"); } };\nexport async function run(x) { Object.assign(model, await import("./m.mjs")); return model.infer(x); }',

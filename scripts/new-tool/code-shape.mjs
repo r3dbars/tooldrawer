@@ -114,6 +114,7 @@ const constant = (node) => {
   return undefined;
 };
 // Calls that only fetch or check something. Any other call may have saved the result.
+const SAVES_RE = /(?:write|save|export|output|emit|print|post|send|rename|copy|pipe|store|upload)/i;
 const ONLY_READS_RE = /^(?:open|load|read|fetch|get|create|init|import|check|validate|parse|log|info|warn|debug|start|now|stat|exists|resolve|require|map|filter|join|push|all)(?![a-z])/;
 
 const isEmptyValue = (node) => {
@@ -189,11 +190,20 @@ function neverSucceeds(fn, seen = new Set(), needsResult = false) {
   // Looks inside callbacks and helpers of this file, since the save may be there.
   const handsOver = (node, helpers = new Set()) => {
     if (!node) return false;
+    const inside = (fn) => isFunction(fn) && !helpers.has(fn) && handsOver(fn.body, helpers.add(fn));
+    if (node.type === "NewExpression") {
+      const made = resolve(node.callee);
+      if (/^Class/.test(made?.type) && inside(made.body.body.find((m) => m.kind === "constructor")?.value)) return true;
+    }
     if (node.type === "CallExpression") {
+      const name = keyName(unwrap(node.callee)) ?? node.callee.name ?? "";
       const helper = calledFunction(node.callee);
+      if (SAVES_RE.test(name) && !isFunction(helper)) return true;
+      if (node.callee.object?.name === "console" && node.arguments.some(calls)) return true;
+      if (node.arguments.some((arg) => arg.type === "Identifier" && inside(resolve(arg)))) return true;
       if (isFunction(helper)) {
-        if (!helpers.has(helper) && handsOver(helper.body, helpers.add(helper))) return true;
-      } else if (!ONLY_READS_RE.test(keyName(unwrap(node.callee)) ?? node.callee.name ?? "")) return true;
+        if (inside(helper)) return true;
+      } else if (!ONLY_READS_RE.test(name)) return true;
     }
     return [...children(node)].some((c) => handsOver(c, helpers));
   };
