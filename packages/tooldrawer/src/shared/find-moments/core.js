@@ -244,8 +244,13 @@ export function sampleTimestamps(durationSec, fps, { startSec = 0, endSec } = {}
     if (t >= end - 0.05) break;
     out.push(round2(t));
   }
-  if (!out.length) out.push(round2(start + windowDur * 0.5));
-  return out;
+  if (out.length) return out;
+
+  const midpoint = start + windowDur * 0.5;
+  const rounded = round2(midpoint);
+  if (rounded >= start && rounded < end) return [rounded];
+  // Even the unrounded midpoint can land on the excluded end for adjacent floats.
+  return [midpoint < end ? midpoint : start];
 }
 
 /** Half-window in seconds around each frame timestamp for audio RMS calculation. */
