@@ -168,6 +168,11 @@ export function outputName(source, ending, fallback = ending) {
     .slice(0, 60);
   return base ? base + "-" + ending : fallback;
 }
+// The browser may still be reading a download. Keep only the URL alive
+// during the grace period, not the detached link or its dialog and handlers.
+export function revokeAfterDownload(url) {
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 export function save(blob, name) {
   // Time to first value, when a saved file is the first result after an input.
   firstValue(undefined, "export_ready");
@@ -196,7 +201,7 @@ export function save(blob, name) {
     throw err;
   }
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  revokeAfterDownload(a.href);
   report("browser_started", { ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))) });
   return showSave(true);
 }
