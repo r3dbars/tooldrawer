@@ -12,6 +12,7 @@ import {
   localPath,
   resolveOutputPath,
   sha256,
+  withOutputGroup,
   writeOutputFile,
 } from "../core/io.mjs";
 import {
@@ -586,74 +587,73 @@ export async function findMoments({
   // Strip internal frameIndex so receipts stay compact and clean.
   const moments = rankedMoments.map(({ frameIndex: _unused, ...rest }) => rest);
 
-  const exportedClips = [];
-  if (clipsDir && moments.length) {
-    await mkdir(clipsDir, { recursive: true });
-    for (let i = 0; i < moments.length; i++) {
-      signal?.throwIfAborted();
-      const m = moments[i];
-      const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.start)}.mp4`;
-      const clipOut = join(clipsDir, name);
-      emitProgress(onProgress, {
-        stage: "export_clips",
-        message: `Exporting clip ${i + 1}/${moments.length}`,
-        progress: 0.9 + 0.06 * ((i + 1) / moments.length),
-      });
-      const saved = await exportMomentClip(input, clipOut, m.start, m.end, { overwrite, signal });
-      m.clipPath = saved.path;
-      exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes });
+  const result = await withOutputGroup({ overwrite, signal }, async stage => {
+    const exportedClips = [];
+    if (clipsDir && moments.length) {
+      await mkdir(clipsDir, { recursive: true });
+      for (let i = 0; i < moments.length; i++) {
+        signal?.throwIfAborted();
+        const m = moments[i];
+        const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.start)}.mp4`;
+        const clipOut = join(clipsDir, name);
+        emitProgress(onProgress, {
+          stage: "export_clips",
+          message: `Exporting clip ${i + 1}/${moments.length}`,
+          progress: 0.9 + 0.06 * ((i + 1) / moments.length),
+        });
+        const saved = await exportMomentClip(input, clipOut, m.start, m.end, { overwrite, signal, stage });
+        m.clipPath = saved.path;
+        exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes });
+      }
     }
-  }
 
-  const thumbnails = [];
-  if (thumbsDir && moments.length) {
-    await mkdir(thumbsDir, { recursive: true });
-    for (let i = 0; i < moments.length; i++) {
-      signal?.throwIfAborted();
-      const m = moments[i];
-      const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.peakSec)}.jpg`;
-      const thumbOut = join(thumbsDir, name);
-      const saved = await exportMomentThumbnail(input, thumbOut, m.peakSec, { overwrite, signal });
-      m.thumbnailPath = saved.path;
-      thumbnails.push({ rank: m.rank, path: saved.path, peakSec: m.peakSec, bytes: saved.bytes });
+    const thumbnails = [];
+    if (thumbsDir && moments.length) {
+      await mkdir(thumbsDir, { recursive: true });
+      for (let i = 0; i < moments.length; i++) {
+        signal?.throwIfAborted();
+        const m = moments[i];
+        const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.peakSec)}.jpg`;
+        const thumbOut = join(thumbsDir, name);
+        const saved = await exportMomentThumbnail(input, thumbOut, m.peakSec, { overwrite, signal, stage });
+        m.thumbnailPath = saved.path;
+        thumbnails.push({ rank: m.rank, path: saved.path, peakSec: m.peakSec, bytes: saved.bytes });
+      }
     }
-  }
 
-  const chapters = formatChapters(moments);
-  const receiptBase = {
-    tool: "find-moments",
-    inputPath: input,
-    outputPath: jsonOutputPath,
-    mode,
-    query: mode === "query" ? trimmedQuery : mode === "queries" ? normalizedQueries.join("; ") : null,
-    ...(mode === "image" ? { imagePath: resolvedImagePath } : {}),
-    durationSec: round2(durationSec),
-    fps: resolvedFps,
-    sampledFrames: frames.length,
-    matchCount: moments.length,
-    topScore: moments.length ? moments[0].score : null,
-    moments,
-    ...(full && queryResults ? { results: queryResults.map((r) => ({ ...r, moments: r.moments.map(({ frameIndex: _u, ...m }) => m) })) } : {}),
-    ...(full ? { chapters } : {}),
-    exportedClips,
-    thumbnails,
-    indexCached,
-  };
-
-  let writtenFileFields = {};
-  if (jsonOutputPath) {
-    const jsonBuffer = Buffer.from(JSON.stringify({ ...receiptBase, chapters }, null, 2) + "\n", "utf8");
-    await writeOutputFile(jsonOutputPath, jsonBuffer, { overwrite, inputPaths: [input], signal });
-    writtenFileFields = {
-      bytes: jsonBuffer.length,
-      sha256: sha256(jsonBuffer),
+    const chapters = formatChapters(moments);
+    const receiptBase = {
+      tool: "find-moments",
+      inputPath: input,
+      outputPath: jsonOutputPath,
+      mode,
+      query: mode === "query" ? trimmedQuery : mode === "queries" ? normalizedQueries.join("; ") : null,
+      ...(mode === "image" ? { imagePath: resolvedImagePath } : {}),
+      durationSec: round2(durationSec),
+      fps: resolvedFps,
+      sampledFrames: frames.length,
+      matchCount: moments.length,
+      topScore: moments.length ? moments[0].score : null,
+      moments,
+      ...(full && queryResults ? { results: queryResults.map((r) => ({ ...r, moments: r.moments.map(({ frameIndex: _u, ...m }) => m) })) } : {}),
+      ...(full ? { chapters } : {}),
+      exportedClips,
+      thumbnails,
+      indexCached,
     };
-  }
 
+    let writtenFileFields = {};
+    if (jsonOutputPath) {
+      const jsonBuffer = Buffer.from(JSON.stringify({ ...receiptBase, chapters }, null, 2) + "\n", "utf8");
+      await writeOutputFile(jsonOutputPath, jsonBuffer, { overwrite, inputPaths: [input], signal, stage });
+      writtenFileFields = {
+        bytes: jsonBuffer.length,
+        sha256: sha256(jsonBuffer),
+      };
+    }
+
+    return { ...receiptBase, ...writtenFileFields };
+  });
   emitProgress(onProgress, { stage: "done", message: "Done", progress: 1 });
-
-  return {
-    ...receiptBase,
-    ...writtenFileFields,
-  };
+  return result;
 }

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -1385,6 +1386,100 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     assert.deepEqual(await readFile(outputPath), MP4);
     assert.deepEqual(await readFile(analysisOut), await readFile(analysisIn));
   });
+
+  for (const cancel of [false, true]) {
+    it(`scratch cleanup failure preserves the ${cancel ? "recovery path after cancellation" : "committed result"}`, async () => {
+      const analysisIn = path.join(dir, "input.json");
+      await writeExternalAnalysis(analysisIn, makeInterviewAnalysis(), await videoSource(clip));
+      await writeFile(path.join(dir, "out.mp4"), "earlier");
+      await writeFile(path.join(dir, "out.json"), "previous");
+      // Isolate the fake native renderer and filesystem faults in the CLI process.
+      const script = `
+        import fs from "node:fs/promises";
+        import { registerHooks, syncBuiltinESMExports } from "node:module";
+        import { basename } from "node:path";
+        registerHooks({ load(url, ctx, next) {
+          if (!url.endsWith("/core/native-reframe.mjs")) return next(url, ctx);
+          return { shortCircuit: true, format: "module", source:
+            'import { writeFile } from "node:fs/promises";' +
+            'export const inspectVideo = () => ({ video: { width: 1920, height: 1080, duration: 16 } });' +
+            'export const renderPlan = (_, output) => writeFile(output, "0000ftypisom0000");' };
+        } });
+        const { rename, rm } = fs;
+        const fail = () => { throw Object.assign(new Error("Failed"), { code: "EIO" }); };
+        fs.rm = async (p, ...args) => basename(p).startsWith("td-video-") ? fail() : rm(p, ...args);
+        fs.rename = async (from, to) => {
+          if (from.endsWith(".bak")) fail();
+          await rename(from, to);
+          if (${cancel} && to.endsWith("out.mp4")) process.emit("SIGINT");
+        };
+        syncBuiltinESMExports();
+        const { runCli } = await import(${JSON.stringify(new URL("../packages/tooldrawer/src/cli.mjs", import.meta.url).href)});
+        process.exitCode = await runCli(process.argv.slice(1));
+      `;
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, "reframe-video", clip,
+        "--analysis-in", analysisIn, "--analysis-out", "out.json", "-o", "out.mp4", "--overwrite", "--offline", "--json"], {
+        cwd: dir, encoding: "utf8", timeout: 10000,
+        env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" },
+      });
+      const reply = JSON.parse(result.stdout);
+      assert.equal(result.status, cancel ? 1 : 0, result.stdout);
+      assert.equal(reply.ok, !cancel);
+      assert.ok((await readdir(dir)).some(name => name.startsWith("td-video-")), "cleanup fault fired");
+      assert.equal(await readFile(path.join(dir, "out.mp4"), "utf8"), "0000ftypisom0000");
+      if (cancel) {
+        const backup = (await readdir(dir)).find(name => name.endsWith(".bak"));
+        assert.ok(backup && reply.error.hint?.includes(path.join(dir, backup)), result.stdout);
+        assert.equal(await readFile(path.join(dir, backup), "utf8"), "earlier");
+        assert.equal(await readFile(path.join(dir, "out.json"), "utf8"), "previous");
+      } else {
+        assert.deepEqual(await readFile(path.join(dir, "out.json")), await readFile(analysisIn));
+      }
+    });
+  }
+
+  for (const fault of ["ENOSPC", "cancel"]) {
+    it(`keeps both earlier files after ${fault} between publishing the MP4 and analysis`, async () => {
+      const [analysisIn, analysisOut, outputPath] = ["input.json", "scenes.json", "vertical.mp4"].map(name => path.join(dir, name));
+      const source = await videoSource(clip);
+      await writeExternalAnalysis(analysisIn, makeInterviewAnalysis(), source);
+      await writeExternalAnalysis(analysisOut, { ...makeInterviewAnalysis(), speakerChecked: false }, source);
+      const oldAnalysis = await readFile(analysisOut);
+      const oldVideo = Buffer.concat([MP4, Buffer.from("earlier")]);
+      await writeFile(outputPath, oldVideo);
+      const stop = new AbortController(), events = [];
+      const job = { inputPath: clip, analysisIn, analysisOut, outputPath, overwrite: true };
+      const rename = fs.rename;
+      let fired = false;
+      fs.rename = async (from, to) => {
+        if (fault === "ENOSPC" && to === analysisOut) {
+          fired = true;
+          throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+        }
+        await rename(from, to);
+        if (fault === "cancel" && to === outputPath) {
+          fired = true;
+          stop.abort();
+        }
+      };
+      syncBuiltinESMExports();
+      try {
+        const run = reframeVideo({ ...job, signal: stop.signal, onProgress: e => events.push(e.stage) }, stage().parts);
+        await assert.rejects(run, fault === "cancel" ? { name: "AbortError" } : { code: fault });
+      } finally {
+        fs.rename = rename;
+        syncBuiltinESMExports();
+      }
+      assert.ok(fired);
+      assert.ok(!events.includes("done"));
+      assert.ok((await readFile(outputPath)).equals(oldVideo));
+      assert.deepEqual(await readFile(analysisOut), oldAnalysis);
+      assert.deepEqual((await readdir(dir)).filter(name => name.startsWith(".")), []);
+      const retry = await reframeVideo(job, stage().parts);
+      assert.deepEqual(await readFile(retry.path), MP4);
+      assert.deepEqual(await readFile(retry.analysisPath), await readFile(analysisIn));
+    });
+  }
 
   it("keeps only times when an unreliable analysis is used, even with a finished speaker check", () => {
     const uncertain = { ...FACTS, speakerChecked: true, doubtful: true };
