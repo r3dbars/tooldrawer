@@ -1,4 +1,4 @@
-import { NO_TOOL, cutsVideoSpeech, searchCatalog, wantsVerticalVideo } from "../worker/catalog.js";
+import { NO_TOOL, cutsVideoSpeech, searchCatalog, transcriptionFirst, wantsVerticalVideo } from "../worker/catalog.js";
 
 export function intentFor(query) {
   const q = String(query).toLowerCase().replace(/[\W_]+/g, " ").trim();
@@ -39,9 +39,13 @@ export function rankTools(query, tools) {
   if (clear === undefined && liveMatches.length === tools.length) return { tools, matched: tools.length, message: "" };
   // Pauses and words cut from a video are an edit. From sound alone, pauses are Clean Up Audio's job.
   // Checked here, not in intentFor, which must stay free of imports.
-  const video = clear && ["add-captions", "edit-video", "reframe-video"].includes(liveMatches[0]?.id);
-  const intent = boundary || video || strongCatalog ? null : cutsVideoSpeech(q.toLowerCase()) ? "edit-video" :
-    wantsVerticalVideo(q.toLowerCase()) ? "reframe-video" : intentFor(q);
+  const lower = q.toLowerCase();
+  const first = liveMatches[0]?.id;
+  const video = clear && ["add-captions", "edit-video", "reframe-video"].includes(first);
+  // Let the catalog keep the requested order of transcription and speaker labeling.
+  const wordsFirst = first === "transcribe" && transcriptionFirst(lower);
+  const intent = boundary || video || wordsFirst || strongCatalog ? null : cutsVideoSpeech(lower) ? "edit-video" :
+    wantsVerticalVideo(lower) ? "reframe-video" : intentFor(q);
   const likely = [...new Set([intent, ...liveMatches.map(t => t.id)])].map(id => byId[id]).filter(Boolean);
   // One or two letters are a word being typed, not a miss.
   const message = boundary?.message ?? (likely.length && (intent || clear) || q.length < 3 ? "" : NO_TOOL.message);

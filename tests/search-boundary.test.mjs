@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 import { rankTools } from "../src/tools/intent.js";
 import { startingTools } from "../src/tools/registry.js";
-import { searchBoundary } from "../src/tools/search-boundary.js";
+import { matchingBoundaries, searchBoundary } from "../src/tools/search-boundary.js";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 
 // Both searches people meet: find_tool in chat, and the search box on the website and in the chat panel.
@@ -14,6 +14,15 @@ const web = (q) => likely(rankTools(q, startingTools));
 
 // Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
+  "remove background music from my video and save as MOV": "remove-music",
+  "find highlights in my video and save a JPEG": "find-moments",
+  "remove noise and add captions to this video and export as MP4": "add-captions",
+  "save a JPEG as a transparent PNG": "cutout",
+  "save MP3 interview as text": "transcribe",
+  "remove music and save a WAV, not an MP3": "remove-music",
+  "add captions to a music video": "add-captions",
+  "add noise reduction to my voice memo": "clean-audio",
+  "label speakers without separate audio tracks": "identify-speakers",
   "make a video vertical and follow the speaker": "reframe-video",
   "make a video of my interview vertical": "reframe-video",
   "make a video about gardening show captions": "add-captions",
@@ -209,6 +218,17 @@ for (const [query, [id, instead]] of Object.entries(unsupported)) {
     assert.deepEqual(found.tools, startingTools);
   });
 }
+
+test("the first boundary stops early while a growing catalog can review every match", () => {
+  const seen = [];
+  const rules = ["one", "two"].map(id => ({ id, message: id, test: () => seen.push(id) }));
+  assert.deepEqual(searchBoundary("example", rules), { id: "one", message: "one", instead: [] });
+  assert.deepEqual(seen, ["one"]);
+  assert.deepEqual(matchingBoundaries("example", rules).map(hit => hit.rule), rules);
+  const query = "make my video square";
+  assert.deepEqual(searchCatalog(query, { transcribe: true }).boundary.instead, []);
+  assert.deepEqual(searchCatalog(query).boundary.instead, ["reframe-video"]);
+});
 
 test("a scoped search only offers related tools that are on screen", () => {
   const result = searchCatalog("convert a PDF to Word", { transcribe: true });
