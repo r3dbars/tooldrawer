@@ -69,7 +69,10 @@ export const GATES = [
 
 // Specs the default config ignores (its testIgnore) because they run under their own config,
 // such as the opt-in tool latency pass. They are not listed as flows.
-export const OWN_CONFIG = { "perf/tool-latency.spec.mjs": "tests/qa/perf/latency.config.mjs" };
+export const OWN_CONFIG = {
+  "e2e-delivery.spec.mjs": "tests/qa/e2e-delivery.config.mjs",
+  "perf/tool-latency.spec.mjs": "tests/qa/perf/latency.config.mjs",
+};
 
 // The harness itself: Chrome only, emulated viewports, a loopback Worker.
 export const HARNESS = {

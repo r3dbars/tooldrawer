@@ -134,6 +134,8 @@ export function createVoiceTool({
   // pause, seek and new take. After an await, compare the number you started
   // with before you touch the page. If it moved, something newer owns the page.
   let revision = 0, playRevision = 0;
+  // The words of the last run, when it failed. Making them again is a retry, however it starts.
+  let failedText;
   let progressTimer;
   let pendingTouch = null;
 
@@ -1441,7 +1443,8 @@ export function createVoiceTool({
     // One time-to-first-value clock per Generate. Text the chat supplied and nobody edited counts as prefill.
     askedWarm = !!engine.ready;
     inputGiven("voice", script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text");
-    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,...assignment});
+    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,retry:raw === failedText || undefined,...assignment});
+    failedText = undefined;
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
     // Playback continuity while this run streams: buffering stalls plus late
@@ -1841,6 +1844,7 @@ export function createVoiceTool({
       if (loading) loadEvent("load_failed");
       loading = false;
       finish("failed",stats,err);
+      failedText = raw;
       setSynthesizingVisual(false);
       setProgress(null);
       syncDeckHeader();

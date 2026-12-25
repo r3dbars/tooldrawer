@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { verifyDelivery } from "../scripts/qa/verify-delivery.mjs";
+import { deliveryCells, verifyDelivery } from "../scripts/qa/verify-delivery.mjs";
 
 const run = "abcd123456";
 const row = () => ({ id: randomUUID(), status: "passed", event: "td_run_finished", surface: "web", tool: "voice", action: "ready" });
@@ -35,4 +35,33 @@ test("a receipt it cannot read exits 2 with the reason, so exit 1 only means eve
   const { status, stderr } = spawnSync(process.execPath, [script, "missing.jsonl", run], { encoding: "utf8" });
   assert.equal(status, 2);
   assert.match(stderr.trimEnd().split("\n").at(-1), /^ENOENT: .*missing\.jsonl/);
+});
+
+test("cells say which of run, failure, retry and save arrived, and how a retry is known", async () => {
+  const at = (event, action, run, seq, extra) => ({ event, action, run, seq, surface: "web", tool: "cutout", view: "v1", ...extra });
+  const failed = at("td_run_finished", "failed", "a", 2), retried = at("td_run_started", "sample", "b", 3);
+  assert.deepEqual(deliveryCells([at("td_run_started", "sample", "a", 1), failed]),
+    { "web cutout": { run: false, failure: true, retry: false, export: false } });
+  assert.equal(deliveryCells([failed, retried])["web cutout"].retry, "after_failure");
+  assert.equal(deliveryCells([failed, { ...retried, retry_of: "a" }])["web cutout"].retry, "linked");
+  // A run in another view, another tool or before the failure is not its retry.
+  for (const other of [{ view: "v2" }, { seq: 1 }, { tool: "upscale" }, { surface: "panel" }])
+    assert.equal(deliveryCells([failed, { ...retried, ...other }])["web cutout"].retry, false);
+  // Asking to save is not a save.
+  assert.equal(deliveryCells([at("td_export", "requested", "b", 4)])["web cutout"].export, false);
+  assert.equal(deliveryCells([at("td_export", "browser_started", "b", 5)])["web cutout"].export, true);
+});
+
+test("only events that matched count toward cells, and a release is part of the match", async () => {
+  const r = row(), arrived = [], release = "a".repeat(40);
+  const wrong = result(r);
+  wrong[5] = 0;
+  await verifyDelivery([r], run, async sql => {
+    assert.match(sql, new RegExp("audit_release = '" + release + "'"));
+    return { results: [wrong] };
+  }, { release, arrived });
+  assert.deepEqual(arrived, []);
+  await verifyDelivery([r], run, async () => ({ results: [[...result(r), "run", null, "view", 3]] }), { arrived });
+  assert.deepEqual(arrived.map(e => [e.action, e.run, e.view, e.seq]), [["ready", "run", "view", 3]]);
+  await assert.rejects(verifyDelivery([r], run, () => assert.fail(), { release: "HEAD" }), /full release commit/);
 });

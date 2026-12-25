@@ -18,8 +18,8 @@ if (!validQaRun(process.env.QA_RUN)) throw Error("Invalid QA_RUN");
 
 export default defineConfig({
   testDir: ".", workers: 1, retries: 0, forbidOnly: true,
-  // The tool latency pass has its own config (perf/latency.config.mjs).
-  testIgnore: ["**/perf/tool-latency.spec.mjs"],
+  // These have their own configs (perf/latency.config.mjs, e2e-delivery.config.mjs).
+  testIgnore: ["**/perf/tool-latency.spec.mjs", "**/e2e-delivery.spec.mjs"],
   metadata: { qa_run: process.env.QA_RUN },
   timeout: 180_000, expect: { timeout: 10_000 },
   outputDir: out + "/results",
