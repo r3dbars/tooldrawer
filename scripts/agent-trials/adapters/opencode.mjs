@@ -12,7 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, addShell, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, addShell, baseEnv, headlessCheck, installSkill, jsonLines, panelFailed, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp } from "./isolate.mjs";
 
 export const cli = "opencode";
@@ -92,7 +92,10 @@ export function parse(text, servers = SERVER_NAMES) {
     const input = p.state?.input || {};
     if (p.tool === "bash" && input.command) { addShell(out, input.command, p.state.output, p.state.status === "error" || p.state.metadata?.exit); continue; }
     const server = known.find(s => p.tool?.startsWith(s + "_"));
-    if (server) out.toolCalls.push({ server: server.replace(/_/g, "-") === LOCAL_SERVER ? LOCAL_SERVER : server, name: p.tool.slice(server.length + 1), args: input, error: p.state?.status === "error" });
+    if (server) {
+      const call = { server: server.replace(/_/g, "-") === LOCAL_SERVER ? LOCAL_SERVER : server, name: p.tool.slice(server.length + 1), args: input };
+      out.toolCalls.push({ ...call, error: p.state?.status === "error" || (server === HOSTED_SERVER && p.state?.status !== "completed") || panelFailed(call, p.state?.output) });
+    }
   }
   out.finalText = texts.join("\n");
   return out;
