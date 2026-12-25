@@ -343,9 +343,9 @@ function soleModelId(cell) {
 
 // Words that make one model out of another. One of these anywhere outside the tables could
 // be about the listed model, so the row is not excused.
-const DERIVED_RE = /\b(?:fine-?\s?tun\w*|quanti[sz]\w*|convert\w*|conversion|adapt\w*|distil\w*|compress\w*|slimm\w*|shr[aiu]nk\w*|retrain\w*|continu\w*|transfer\w*|redistribut\w*|re-?packag\w*|re-?upload\w*|mirror\w*|modif\w*|lora|teacher|students?|init\w*|bootstrap\w*|upstream|origin\w*|extend\w*|deriv\w*|port(?:ed|s)?|fork\w*|prun\w*|merg\w*|pseudo\w*|parent|backbone|warm-?start\w*|start(?:s|ed|ing)?\s+(?:from|with|point)|(?:based|built|building|on\s+top)\s+(?:up)?(?:on|of)|base[\s_-]models?|(?:export\w*|trained|labell?ed|generated)\s+(?:\w+\s+){0,3}?(?:from|by|with|using)|(?:build|version|copy|export)\s+of|(?:weights?|labels?|checkpoints?)\s+(?:\w+\s+){0,2}?(?:from|by)|(?:uses?|includes?|bundles?|embeds?|reuses?|contains?|ships?|wraps?)\s+(?:\w+\s+){0,3}?(?:baselines?|weights|checkpoints?|encoders?|decoders?))\b/i;
+const DERIVED_RE = /\b(?:fine-?\s?tun\w*|quanti[sz]\w*|convert\w*|conversion|adapt\w*|distil\w*|compress\w*|slimm\w*|shr[aiu]nk\w*|retrain\w*|continu\w*|transfer\w*|redistribut\w*|re-?packag\w*|re-?upload\w*|mirror\w*|modif\w*|lora|teacher|students?(?!\s+(?:can|may|and|who)\b)|same\s+(?:\w+\s+)?(?:weights|model|network|checkpoint)|weights\s+(?:are|were)\s+(?:the\s+)?(?:same|identical|shared)|identical|init\w*|bootstrap\w*|upstream|origin\w*|extend\w*|deriv\w*|port(?:ed|s)?|fork\w*|prun\w*|merg\w*|pseudo\w*|parent|backbone|warm-?start\w*|start(?:s|ed|ing)?\s+(?:from|with|point)|(?:based|built|building|on\s+top)\s+(?:up)?(?:on|of)|base[\s_-]models?|(?:export\w*|trained|labell?ed|generated)\s+(?:\w+\s+){0,3}?(?:from|by|with|using)|(?:build|version|copy|export)\s+of|(?:weights?|labels?|checkpoints?)\s+(?:\w+\s+){0,2}?(?:from|by)|(?:uses?|includes?|bundles?|embeds?|reuses?|contains?|ships?|wraps?)\s+(?:\w+\s+){0,3}?(?:baselines?|weights|checkpoints?|encoders?|decoders?))\b/i;
 // Statements about how this model was made that name no other model.
-const OWN_WORK_RE = /\btrained\s+(?:with|using)\s+(?:pytorch|tensorflow|jax|keras)\b|\bexported\s+to\s+onnx\s+(?:using|with)\s+opset\s+\d+\b|\bthe\s+backbone\s+is\s+an?\s+(?:\w+\s+){1,3}trained\s+from\s+scratch\b|^\s*you\s+(?:can|may)\s+fine-?tune\s+this\s+model\b.*$/gi;
+const OWN_WORK_RE = /^\s*(?:converted|exported|quanti[sz]ed)\s+to\s+(?:onnx|int\d+|fp\d+)(?:\s+for\s+(?:the\s+)?(?:browsers?|web|phones?|mobile))?\s*\.?\s*$|^\s*see\s+the\s+table\s+(?:below|above)\s*\.?\s*$|\btrained\s+from\s+scratch\b|\btrained\s+(?:with|using)\s+(?:pytorch|tensorflow|jax|keras)\b|\bexported\s+to\s+onnx\s+(?:using|with)\s+opset\s+\d+\b|\bthe\s+backbone\s+is\s+an?\s+(?:\w+\s+){1,3}trained\s+from\s+scratch\b|^\s*you\s+(?:can|may)\s+fine-?tune\s+this\s+model\b.*$/gi;
 const POINTS_AT_TABLE_RE = /\b(?:baselines?|below|above|tables?|listed)\b/i;
 const COMPARES_RE = /\b(?:compar\w+|versus|vs|benchmark\w*|outperform\w*|evaluat\w+|scores?|scored|results?|faster|slower|accuracy|leaderboard)\b/i;
 const SIZE_OR_FORMAT_RE = /^(?:v?\d[\d.]*[a-z]?|base|large|small|tiny|mini|medium|nano|big|xl|onnx|int\d+|fp\d+|q\d\w*|gguf|safetensors|quantized|model|en|ai|lab|labs|hf|the)$/;
@@ -356,7 +356,7 @@ const isBaselineHeader = h => /^(?:baselines?|competitors?|other\s+models?|compa
 const modelColumn = headers => headers.findIndex(h => isBaselineHeader(h) || /^(?:models?(?:\s+name)?|systems?|methods?)$/i.test(h));
 
 // A license cell or a measurement. "starting point" is neither, and needs a person.
-const isPlainCell = (cell, header) => /^(?:[-\u2013\u2014]|[<>~\u2248]?\s*[-+]?\d[\d.,]*\s*(?:%|[a-z]{1,3}|[a-z]+\/s)?)?$/i.test(cell.replace(/[*_`]/g, ""))
+const isPlainCell = (cell, header) => /^(?:[-\u2013\u2014]|[<>~\u2248]?\s*[-+]?\d[\d.,]*(?:\s*\u00b1\s*\d[\d.]*)?\s*(?:%|[a-z]{1,3}|[a-z]+\/s)?)?$/i.test(cell.replace(/[*_`]/g, ""))
   || (/^licen[cs]e\b/i.test(header) && cell.length <= 60);
 
 // A restricted row is somebody else's model only when the table compares models, the row
@@ -383,7 +383,7 @@ function isUnrelatedBaseline(row, table, tables, proseText, modelId) {
   for (const text of sentences) {
     if (DERIVED_RE.test(text)) return false;
     const named = plainName(text).includes(core) || (ownerCore.length >= 4 && plainName(text).includes(ownerCore));
-    if ((named || POINTS_AT_TABLE_RE.test(text)) && !COMPARES_RE.test(text) && !/^\s*#/.test(text)) return false;
+    if ((named || POINTS_AT_TABLE_RE.test(text)) && !COMPARES_RE.test(text) && (named || !/^\s*#/.test(text))) return false;
   }
   // Every other table row naming it must be a plain comparison as well.
   let listed = 0;
