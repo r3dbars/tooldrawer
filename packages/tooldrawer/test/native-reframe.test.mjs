@@ -128,6 +128,66 @@ test("saved framing must include speech before the first picture, even without f
   }
 });
 
+test("native framing measures delayed pictures from the start of playback", async t => {
+  if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and the CLI video runtime");
+  const { inspectVideo } = await import("../src/core/native-reframe.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "reframe-clock-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const speech = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const env = { ...process.env, TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" };
+  const ffmpeg = (...args) => run("ffmpeg", ["-v", "error", ...args]);
+  const check = async (input, expected, lead) => {
+    const { video } = await inspectVideo(input, t.signal);
+    assert.ok(Math.abs(video.duration - expected) < 0.000002, String(video.duration));
+    assert.ok(Math.abs(video.pictureStart - lead) < 0.000002, String(video.pictureStart));
+    const file = input + ".json", output = input + ".out.mp4";
+    const source = await videoSource(input);
+    const save = duration => writeExternalAnalysis(file, { width: video.width, height: video.height, duration,
+      shots: [{ id: 0, start: 0, end: duration }], tracks: [] }, source, { overwrite: true });
+    const cli = (...flags) => run(process.execPath, [bin, "reframe-video", input, "--offline", "--json", "--full",
+      "--analysis-in", file, ...flags], { env });
+    if (lead) {
+      await save(video.duration - lead);
+      await assert.rejects(cli("--analyze-only"), e => e.code === 2 && /misses speech/.test(e.stdout));
+    }
+    await save(video.duration);
+    assert.equal(JSON.parse((await cli("--analyze-only")).stdout).analysisCached, true);
+    assert.equal(JSON.parse((await cli("-o", output)).stdout).engine, "ffmpeg");
+    const { frames } = JSON.parse((await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_frames",
+      "-show_entries", "frame=pts_time,duration_time", "-of", "json", output])).stdout);
+    assert.ok(Math.abs(Number(frames[0].pts_time) - lead) < 0.000002);
+    const last = frames.at(-1);
+    assert.ok(Math.abs(Number(last.pts_time) + Number(last.duration_time) - expected) <= 1 / video.fps);
+  };
+  const fixture = async (name, filter, delay, offset, timescale, webm = false) => {
+    const base = join(dir, "base-" + name), input = join(dir, name);
+    const times = webm ? [] : ["-movie_timescale", String(timescale), "-video_track_timescale", "24000"];
+    await ffmpeg("-f", "lavfi", "-i", "testsrc2=s=160x90:r=60:d=1.2", "-i", speech, "-map", "0:v", "-map", "1:a",
+      "-t", "1.2", "-vf", filter, "-fps_mode", "passthrough", "-c:v", webm ? "libvpx" : "libx264",
+      "-threads", "1", "-c:a", webm ? "libopus" : "aac", "-ar", webm ? "48000" : "44100", ...times, base);
+    await ffmpeg("-itsoffset", String(offset + delay), "-i", base, "-itsoffset", String(offset), "-i", base,
+      "-map", "0:v", "-map", "1:a", "-c", "copy", ...times, input);
+    return input;
+  };
+  await t.test("5 to 60 fps MP4 counts a delayed start once", async () => {
+    const input = await fixture("mixed.mp4", "select='if(lt(t,0.6),not(mod(n,12)),1)'", 0.21, 0, 1000000);
+    await check(input, 1.41, 0.21);
+  });
+  await t.test("a nonzero WebM origin is outside the playback span", async t => {
+    const { stdout } = await run("ffmpeg", ["-hide_banner", "-encoders"]);
+    if (!/\blibvpx\b/.test(stdout) || !/\blibopus\b/.test(stdout)) return t.skip("Requires libvpx and libopus");
+    await check(await fixture("origin.webm", "fps=25", 0.089, 0.33, 1000, true), 1.289, 0.089);
+  });
+  await t.test("a fractional movie tick may be absent on the native clock", async () => {
+    const input = await fixture("edit.mp4", "fps=24000/1001", 0.0005, 0, 1000);
+    await check(input, 29 * 1001 / 24000, 0);
+  });
+  await t.test("a real half millisecond lead still invalidates a short plan", async () => {
+    const input = await fixture("lead.mp4", "fps=24000/1001", 0.0005, 0, 1000000);
+    await check(input, 29 * 1001 / 24000 + 0.0005, 0.0005);
+  });
+});
+
 test("speaker scoring windows start on the same frames as uninterrupted 25 Hz decoding", async t => {
   if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and the CLI video runtime");
   const { scoringFrames } = await import("../src/core/native-reframe.mjs");

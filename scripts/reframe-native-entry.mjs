@@ -9,6 +9,19 @@ export { TALKSET_CROP } from "../src/tools/reframe-video/asd.js";
 export { boxReader, putScores } from "../src/tools/reframe-video/analyze.js";
 export { settle } from "../src/tools/reframe-video/settle.js";
 
+// A variable-rate MP4's reported stream duration can already contain
+// part of the lead. Measure the span of the pictures alone.
+export async function pictureSpan(file) {
+  const input = new Input({ source: new BlobSource(file), formats: [MP4, QTFF] });
+  try {
+    const [video] = await input.getVideoTracks();
+    const [first, end] = await Promise.all([video.getFirstTimestamp(), video.computeDuration()]);
+    return end - first;
+  } finally {
+    input.dispose();
+  }
+}
+
 // Node can read the movie clock from this same bundle without Chrome,
 // ffprobe, or a decoder. Older native plans could omit the entire lead,
 // even when it was shorter than one frame.
