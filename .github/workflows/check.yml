@@ -117,7 +117,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/tooldrawer
-          key: tooldrawer-models-v2-${{ runner.os }}-${{ hashFiles('src/tools/model-files.json', 'packages/tooldrawer/src/core/origin-models.json', 'packages/tooldrawer/src/shared/*.json') }}
+          key: tooldrawer-models-v2-${{ runner.os }}-${{ hashFiles('src/tools/model-files.json', 'src/tools/*/*origin*.json', 'packages/tooldrawer/src/core/origin-models.json', 'packages/tooldrawer/src/shared/*.json') }}
 
       - name: Check (package tests)
         run: npm run check -- --part package
@@ -141,7 +141,7 @@ jobs:
                 } else if (entry.isDirectory()) {
                   prune(full, false);
                   if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
-                } else if (!keep.test(entry.name)) {
+                } else if (!entry.isFile() || !keep.test(entry.name)) {
                   fs.rmSync(full, { force: true });
                 }
               }

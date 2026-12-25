@@ -49,33 +49,67 @@ test("npm publish works only in the CLI's folder", () => {
   assert.equal(JSON.parse(read("packages/tooldrawer/package.json")).private, undefined);
 });
 
-test("CI runs every check step with SHA-pinned actions, cache safety and read-only permissions", () => {
-  const ci = read(".github/workflows/check.yml");
-  assert.match(ci, /^permissions:\n {2}contents: read$/m);
-  assert.match(ci, /^ {2}push:\n {4}branches: \[dev, main\]/m);
-  assert.match(ci, /^ {2}pull_request:\n {4}branches: \[dev, main\]/m);
-  assert.match(ci, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
-  assert.match(ci, /bun-version-file: \.bun-version/);
-  assert.doesNotMatch(ci, /npm ci[^\n]*&\s*$/m, "npm ci must not run concurrently against shared cache");
+// Verify every active job/matrix shard in check.yml executes and covers all of STEPS.
+function assertCheckWorkflowCoverage(ci) {
+  const jobsSection = ci.split(/^jobs:\n/m)[1];
+  assert.ok(jobsSection, "check.yml must define jobs");
+  const jobBlocks = [...jobsSection.matchAll(/^ {2}([\w-]+):\n([\s\S]*?)(?=^ {2}[\w-]+:\n|(?![\s\S]))/gm)];
+  assert.ok(jobBlocks.length >= 1, "check.yml must define at least one job");
 
-  const runs = [...ci.matchAll(/run: npm run check(?: -- --part ([\w-]+)(?: --shard (\d+\/\d+))?)?$/gm)];
-  assert.ok(runs.length >= 1, "check.yml must invoke npm run check");
   const covered = new Set();
   const unitShards = [];
-  for (const [, part, shard] of runs) {
-    if (!part) {
-      for (const step of STEPS) covered.add(step);
-    } else {
-      assert.ok(Object.hasOwn(CI_PARTS, part), "unknown CI part in check.yml: " + part);
-      for (const step of CI_PARTS[part]) {
-        assert.ok(STEPS.includes(step), "CI_PARTS step not in STEPS: " + step);
-        covered.add(step);
-      }
-      if (CI_PARTS[part].includes("unit-tests")) {
-        assert.ok(shard, `part ${part} runs unit-tests without a shard`);
-        unitShards.push(parseShard(shard));
+  for (const [, jobName, body] of jobBlocks) {
+    assert.doesNotMatch(body, /^ {4}if:/m, `job ${jobName} must not be conditionally skipped`);
+    assert.doesNotMatch(body, /^\s+exclude:/m, `job ${jobName} matrix must not exclude shards`);
+    assert.doesNotMatch(body, /^\s+continue-on-error:/m, `job ${jobName} must not swallow failures`);
+    const matrixMatch = body.match(/^ {8}shard:\s*\[([^\]]+)\]/m);
+    const matrixShards = matrixMatch
+      ? matrixMatch[1].split(",").map(s => Number(s.trim())).filter(Number.isInteger)
+      : null;
+    const stepsPart = body.split(/^ {4}steps:\n/m)[1] ?? "";
+    const stepBlocks = stepsPart.split(/^ {6}- /m).slice(1);
+    const activeRuns = [];
+    for (const step of stepBlocks) {
+      const runMatch = step.match(/^\s*run:\s*npm run check(?: -- --part ([\w-]+)(?: --shard (\d+\/\d+))?)?$/m);
+      if (!runMatch) continue;
+      const [, part, shard] = runMatch;
+      const ifMatch = step.match(/^\s*if:\s*(.+)$/m);
+      if (matrixShards) {
+        if (!ifMatch) {
+          for (const _ of matrixShards) activeRuns.push({ part, shard });
+        } else {
+          const cond = ifMatch[1].trim();
+          const eq = /^matrix\.shard == (\d+)$/.exec(cond);
+          assert.ok(eq, `unexpected step condition for check in ${jobName}: ${cond}`);
+          const target = Number(eq[1]);
+          assert.ok(matrixShards.includes(target), `step condition references shard ${target} missing from matrix [${matrixShards}]`);
+          activeRuns.push({ part, shard, matrixShard: target });
+        }
       } else {
-        assert.equal(shard, undefined, `part ${part} must not pass --shard`);
+        assert.equal(ifMatch, null, `check step in ${jobName} must not be conditional`);
+        activeRuns.push({ part, shard });
+      }
+    }
+    if (matrixShards) {
+      assert.equal(activeRuns.length, matrixShards.length, `every matrix shard in ${jobName} must run check once`);
+    }
+    for (const { part, shard, matrixShard } of activeRuns) {
+      if (!part) {
+        for (const step of STEPS) covered.add(step);
+      } else {
+        assert.ok(Object.hasOwn(CI_PARTS, part), "unknown CI part in check.yml: " + part);
+        for (const step of CI_PARTS[part]) {
+          assert.ok(STEPS.includes(step), "CI_PARTS step not in STEPS: " + step);
+          covered.add(step);
+        }
+        if (CI_PARTS[part].includes("unit-tests")) {
+          assert.ok(shard, `part ${part} runs unit-tests without a shard`);
+          const parsed = parseShard(shard);
+          if (matrixShard !== undefined) assert.equal(parsed.index, matrixShard, "matrix.shard must match --shard index");
+          unitShards.push(parsed);
+        } else {
+          assert.equal(shard, undefined, `part ${part} must not pass --shard`);
+        }
       }
     }
   }
@@ -90,8 +124,26 @@ test("CI runs every check step with SHA-pinned actions, cache safety and read-on
       "unit shards must cover 1..N without gaps or duplicates",
     );
   }
+}
+
+test("CI runs every check step with SHA-pinned actions, cache safety and read-only permissions", () => {
+  const ci = read(".github/workflows/check.yml");
+  assert.match(ci, /^permissions:\n {2}contents: read$/m);
+  assert.match(ci, /^ {2}push:\n {4}branches: \[dev, main\]/m);
+  assert.match(ci, /^ {2}pull_request:\n {4}branches: \[dev, main\]/m);
+  assert.match(ci, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
+  assert.match(ci, /bun-version-file: \.bun-version/);
+  assert.doesNotMatch(ci, /npm ci[^\n]*(?<!&)&\s*$/m, "npm ci must not run concurrently against shared cache");
+
+  assertCheckWorkflowCoverage(ci);
+  // Prove disabling or weakening a shard in matrix, step `if:`, `exclude:`, or `continue-on-error:` fails.
+  assert.throws(() => assertCheckWorkflowCoverage(ci.replace("shard: [1, 2]", "shard: [1]")));
+  assert.throws(() => assertCheckWorkflowCoverage(ci.replace("if: matrix.shard == 2", "if: false && matrix.shard == 2")));
+  assert.throws(() => assertCheckWorkflowCoverage(ci.replace("shard: [1, 2]", "shard: [1, 2]\n        exclude:\n          - shard: 2")));
+  assert.throws(() => assertCheckWorkflowCoverage(ci.replace("if: matrix.shard == 2", "if: matrix.shard == 2\n        continue-on-error: true")));
 
   // Cache safety: full keys (including OS + lockfile / all model manifests), push-only saves, transient prune.
+  assert.doesNotMatch(ci, /uses:\s*actions\/cache@/, "check.yml must use cache/restore + conditional cache/save");
   const runtimeKeys = [...ci.matchAll(/key:\s*(edit-video-runtime-[^\n]+)/g)].map(m => m[1]);
   assert.ok(runtimeKeys.length >= 2);
   for (const key of runtimeKeys) {
@@ -101,14 +153,33 @@ test("CI runs every check step with SHA-pinned actions, cache safety and read-on
   }
   const modelKey = ci.match(/key:\s*(tooldrawer-models-[^\n]+)/)?.[1];
   assert.ok(modelKey, "check.yml caches pinned local models");
-  for (const required of ["${{ runner.os }}", "'src/tools/model-files.json'", "'packages/tooldrawer/src/core/origin-models.json'", "'packages/tooldrawer/src/shared/*.json'"]) {
+  for (const required of [
+    "${{ runner.os }}",
+    "'src/tools/model-files.json'",
+    "'src/tools/*/*origin*.json'",
+    "'packages/tooldrawer/src/core/origin-models.json'",
+    "'packages/tooldrawer/src/shared/*.json'",
+  ]) {
     assert.ok(modelKey.includes(required), `model cache key missing ${required}: ${modelKey}`);
+  }
+  // Dynamically verify every JSON model manifest imported by assets.mjs is covered by modelKey globs.
+  const assetsSrc = read("packages/tooldrawer/src/core/assets.mjs");
+  const manifestImports = [...assetsSrc.matchAll(/from\s+"(\.\.?\/[^"]+\.json)"/g)].map(m => m[1]);
+  assert.ok(manifestImports.length >= 8, "assets.mjs imports pinned model manifests");
+  for (const rel of manifestImports) {
+    const resolved = rel.startsWith("../shared/") ? "packages/tooldrawer/src/shared/" + rel.slice("../shared/".length)
+      : "packages/tooldrawer/src/core/" + rel.slice("./".length);
+    const coveredByKey = modelKey.includes(`'${resolved}'`) ||
+      (resolved.startsWith("packages/tooldrawer/src/shared/") && modelKey.includes("'packages/tooldrawer/src/shared/*.json'"));
+    assert.ok(coveredByKey, `model cache key omits manifest ${resolved}`);
   }
   assert.match(ci, /Prune transient files before saving model cache/);
   assert.match(ci, /caption-analysis.*reframe-analysis.*find-moments-index/);
-  const saves = [...ci.matchAll(/if:\s*([^\n]+)\n\s+uses:\s*actions\/cache\/save@/g)].map(m => m[1]);
-  assert.equal(saves.length, 2, "only shard 1 runtime and package models save on push");
-  for (const cond of saves) assert.match(cond, /github\.event_name == 'push'/, cond);
+  const totalSaves = [...ci.matchAll(/uses:\s*actions\/cache\/save@/g)].length;
+  const saves = [...ci.matchAll(/^\s+if:\s*([^\n]+)\n\s+uses:\s*actions\/cache\/save@/gm)].map(m => m[1].trim());
+  assert.equal(totalSaves, 2, "only shard 1 runtime and package models save on push");
+  assert.equal(saves.length, totalSaves, "every actions/cache/save must have an immediately preceding if:");
+  for (const cond of saves) assert.match(cond, /^github\.event_name == 'push'(?: && [^|]+)?$/, cond);
 
   const uses = [...ci.matchAll(/uses: (\S+)/g)].map(m => m[1]);
   assert.ok(uses.length >= 6);
@@ -139,19 +210,61 @@ test("sharded unit tests place --test-shard before sorted file paths and partiti
   writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: "node --test tests/*.test.mjs" } }));
   assert.throws(() => unitTestArgs("1/2", { root: dir }), /No unit test files/);
 
-  // Prove Node actually splits files across 1/2 and 2/2 with zero overlap or drops.
+  // Prove Node actually splits files across 1/2 and 2/2 with zero overlap or drops,
+  // and preserves space-separated option values (e.g. --test-concurrency 4) before following options.
   writeFileSync(join(dir, "tests/a.test.mjs"), 'import test from "node:test"; test("only-a", () => { console.log("RAN:A"); });\n');
   writeFileSync(join(dir, "tests/b.test.mjs"), 'import test from "node:test"; test("only-b", () => { console.log("RAN:B"); });\n');
-  // Keep space-separated option values beside their flags, even before other options.
-  const cmd = "node --test --test-concurrency 1 --test-timeout=10000 tests/*.test.mjs";
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: cmd } }));
-  assert.deepEqual(unitTestArgs("1/2", { root: dir }).slice(0, 5),
-    ["--test", "--test-shard=1/2", "--test-concurrency", "1", "--test-timeout=10000"]);
-  // Nested node --test needs its own runner, independent of this test process.
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
-  const r1 = spawnSync(process.execPath, unitTestArgs("1/2", { root: dir }), { cwd: dir, env, encoding: "utf8" });
-  const r2 = spawnSync(process.execPath, unitTestArgs("2/2", { root: dir }), { cwd: dir, env, encoding: "utf8" });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({
+    scripts: { test: "node --test --test-concurrency 4 --test-timeout=300000 tests/*.test.mjs" },
+  }));
+  const withVal = unitTestArgs("1/2", { root: dir });
+  assert.deepEqual(withVal, [
+    "--test", "--test-shard=1/2", "--test-concurrency", "4", "--test-timeout=300000",
+    join("tests", "a.test.mjs"), join("tests", "b.test.mjs"),
+  ]);
+  writeFileSync(join(dir, "package.json"), JSON.stringify({
+    scripts: { test: "node --test --test-timeout=300000 --test-concurrency 4 --test-isolation none tests/*.test.mjs" },
+  }));
+  assert.deepEqual(unitTestArgs("1/2", { root: dir }), [
+    "--test", "--test-shard=1/2", "--test-timeout=300000", "--test-concurrency", "4", "--test-isolation", "none",
+    join("tests", "a.test.mjs"), join("tests", "b.test.mjs"),
+  ]);
+  // Boolean flags before positional directories must not swallow the directory path.
+  writeFileSync(join(dir, "package.json"), JSON.stringify({
+    scripts: { test: "node --test --test-only tests --test-timeout=300000" },
+  }));
+  assert.deepEqual(unitTestArgs("1/2", { root: dir }), [
+    "--test", "--test-shard=1/2", "--test-only", "--test-timeout=300000", "tests",
+  ]);
+  // `--` separator and post-`--` args are preserved verbatim.
+  writeFileSync(join(dir, "package.json"), JSON.stringify({
+    scripts: { test: "node --test tests/*.test.mjs -- --custom-arg" },
+  }));
+  assert.deepEqual(unitTestArgs("1/2", { root: dir }), [
+    "--test", "--test-shard=1/2", join("tests", "a.test.mjs"), join("tests", "b.test.mjs"), "--", "--custom-arg",
+  ]);
+  writeFileSync(join(dir, "package.json"), JSON.stringify({
+    scripts: { test: "node --test -- -dash.test.mjs" },
+  }));
+  assert.deepEqual(unitTestArgs("1/2", { root: dir }), ["--test", "--test-shard=1/2", "--", "-dash.test.mjs"]);
+  // Reject shell operators, quotes, missing option values, and duplicate --test-shard.
+  for (const [script, pattern] of [
+    ["node --test --test-concurrency --test-timeout=300000 tests/*.test.mjs", /Missing value for --test-concurrency/],
+    ["node --test --test-shard=1/3 tests/*.test.mjs", /already specifies --test-shard/],
+    ['node --test --test-name-pattern "foo bar" tests/*.test.mjs', /Unsupported shell syntax/],
+    ["node --test tests/*.test.mjs && echo done", /Unsupported shell syntax/],
+  ]) {
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: script } }));
+    assert.throws(() => unitTestArgs("1/2", { root: dir }), pattern, script);
+  }
+
+  writeFileSync(join(dir, "package.json"), JSON.stringify({
+    scripts: { test: "node --test --test-concurrency 4 --test-timeout=300000 tests/*.test.mjs" },
+  }));
+  const childEnv = { ...process.env };
+  delete childEnv.NODE_TEST_CONTEXT;
+  const r1 = spawnSync(process.execPath, unitTestArgs("1/2", { root: dir }), { cwd: dir, encoding: "utf8", env: childEnv });
+  const r2 = spawnSync(process.execPath, unitTestArgs("2/2", { root: dir }), { cwd: dir, encoding: "utf8", env: childEnv });
   assert.equal(r1.status, 0, r1.stderr);
   assert.equal(r2.status, 0, r2.stderr);
   const ran1 = (r1.stdout + r1.stderr).match(/RAN:[AB]/g) ?? [];

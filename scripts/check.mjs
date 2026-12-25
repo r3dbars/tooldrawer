@@ -42,35 +42,73 @@ export function parseShard(spec) {
   return { index, total, flag: `--test-shard=${index}/${total}` };
 }
 
+// Node/test flags that take the next argv token as a value when written without `=`.
+const NODE_TEST_VALUE_FLAGS = new Set([
+  "-C", "--conditions", "--env-file", "--env-file-if-exists", "--experimental-test-isolation",
+  "--import", "-r", "--require", "--loader", "--test-concurrency", "--test-coverage-branches",
+  "--test-coverage-exclude", "--test-coverage-functions", "--test-coverage-include",
+  "--test-coverage-lines", "--test-global-setup", "--test-isolation", "--test-name-pattern",
+  "--test-random-seed", "--test-reporter", "--test-reporter-destination",
+  "--test-rerun-failures", "--test-shard", "--test-skip-pattern", "--test-timeout",
+]);
+
 // Node ignores --test-shard when placed after file paths, so sharded runs build the exact
 // node --test argv from package.json with --test-shard placed before the sorted test files.
 export function unitTestArgs(shard, { root = cwd } = {}) {
   const { flag } = parseShard(shard);
   const cmd = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts?.test ?? "";
+  if (/[;&|<>`$'"(){}]/.test(cmd)) {
+    throw Error("Unsupported shell syntax in package.json test script: " + cmd);
+  }
   const tokens = cmd.trim().split(/\s+/);
-  if (tokens[0] !== "node" || !tokens.includes("--test")) throw Error("Unexpected package.json test script: " + cmd);
-  // Expand in place. Moving flags ahead of their values breaks options like --test-concurrency 4.
-  const args = tokens.slice(1);
-  args.splice(args.indexOf("--test") + 1, 0, flag);
-  let hasTests = false;
-  const expanded = [];
-  for (const token of args) {
-    if (token.startsWith("-")) {
-      expanded.push(token);
-    } else if (token.endsWith("/*.test.mjs") && !/[*?[\]]/.test(token.slice(0, -"/*.test.mjs".length))) {
+  const rest = tokens.slice(1);
+  const endOfOptions = rest.indexOf("--");
+  const optLimit = endOfOptions >= 0 ? endOfOptions : rest.length;
+  if (tokens[0] !== "node" || !rest.slice(0, optLimit).includes("--test")) {
+    throw Error("Unexpected package.json test script: " + cmd);
+  }
+  const flags = [];
+  const files = [];
+  const afterArgs = [];
+  const pushTarget = (target, token) => {
+    if (token.endsWith("/*.test.mjs") && !/[*?[\]]/.test(token.slice(0, -"/*.test.mjs".length))) {
       const dir = token.slice(0, -"/*.test.mjs".length);
       const found = readdirSync(join(root, dir)).filter(name => name.endsWith(".test.mjs")).sort();
-      if (found.length) hasTests = true;
-      for (const name of found) expanded.push(join(dir, name));
+      for (const name of found) target.push(join(dir, name));
     } else if (/[*?[\]]/.test(token)) {
       throw Error("Unsupported glob in package.json test script: " + token);
     } else {
-      if (token.endsWith(".test.mjs")) hasTests = true;
-      expanded.push(token);
+      target.push(token);
+    }
+  };
+  let addedShard = false;
+  for (let i = 0; i < optLimit; i++) {
+    const token = rest[i];
+    if (token.startsWith("-")) {
+      if (token === "--test-shard" || token.startsWith("--test-shard=")) {
+        throw Error("package.json test script already specifies --test-shard: " + cmd);
+      }
+      flags.push(token);
+      if (token === "--test" && !addedShard) {
+        flags.push(flag);
+        addedShard = true;
+      } else if (NODE_TEST_VALUE_FLAGS.has(token)) {
+        const value = rest[i + 1];
+        if (value === undefined || i + 1 >= optLimit || value.startsWith("-")) {
+          throw Error(`Missing value for ${token} in package.json test script: ${cmd}`);
+        }
+        flags.push(value);
+        i++;
+      }
+    } else {
+      pushTarget(files, token);
     }
   }
-  if (!hasTests) throw Error("No unit test files found for package.json test script: " + cmd);
-  return expanded;
+  for (let i = optLimit + 1; i < rest.length; i++) {
+    pushTarget(afterArgs, rest[i]);
+  }
+  if (!files.length && !afterArgs.length) throw Error("No unit test files found for package.json test script: " + cmd);
+  return endOfOptions >= 0 ? [...flags, ...files, "--", ...afterArgs] : [...flags, ...files];
 }
 
 async function runSteps(steps, { only, shard } = {}) {
@@ -108,13 +146,17 @@ async function runSteps(steps, { only, shard } = {}) {
   }
   // Build first: tests read the generated bundle and must see this checkout's output.
   if (wants("build-ui")) await step("build-ui", () => run("npm", "run", "build:ui"));
-  else if (wants("package-tests")) await run("npm", "run", "build:video-cli");
   if (wants("unit-tests")) {
     await step("unit-tests", () => shard ? run(process.execPath, ...unitTestArgs(shard)) : run("npm", "test"));
   }
   if (wants("add-model")) await step("add-model", () => run("node", "scripts/add-model.mjs", "--check"));
   if (wants("sync-cli")) await step("sync-cli", () => run("node", "scripts/sync-cli-shared.mjs", "--check"));
-  if (wants("package-tests")) await step("package-tests", () => run("npm", "test", "--prefix", "packages/tooldrawer"));
+  if (wants("package-tests")) {
+    await step("package-tests", async () => {
+      if (!wants("build-ui")) await run("npm", "run", "build:video-cli");
+      await run("npm", "test", "--prefix", "packages/tooldrawer");
+    });
+  }
   if (wants("search-model")) await step("search-model", () => run("node", "scripts/build-search-model.mjs", "--check"));
   if (wants("discovery")) await step("discovery", () => run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--all-sets"));
   if (wants("metrics-smoke")) await step("metrics-smoke", () => run("node", "tests/metrics-smoke.mjs"));
