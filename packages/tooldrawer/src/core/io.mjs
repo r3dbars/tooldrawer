@@ -182,7 +182,7 @@ async function publishNew(tmp, target, signal) {
   } catch (err) {
     if (err?.code === "EEXIST") throw outputExistsError(target);
     // Only fall back on drives without hard links. A full disk is a failure.
-    if (!["ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS"].includes(err?.code)) throw err;
+    if (!unsupportedLink(err)) throw err;
     if (await statOrNull(target, lstat)) throw outputExistsError(target);
     signal?.throwIfAborted();
     return rename(tmp, target);
@@ -190,9 +190,56 @@ async function publishNew(tmp, target, signal) {
   await rm(tmp, { force: true }).catch(() => {});
 }
 
-// Stage a single export's related files before publishing any of them. A hard
-// link keeps the old bytes without copying a large video. The last file needs
-// no backup: its successful rename/link completes the group.
+const unsupportedLink = err => ["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err?.code);
+
+// A hard link keeps the previous bytes without duplicating a large export.
+// Where links are unsupported, only copy a regular file opened without following
+// symlinks. The caller may restore this backup only after both handles close.
+async function backupOutput(target, signal) {
+  const original = await statOrNull(target, lstat);
+  if (!original) return null;
+  const backup = join(dirname(target), `.tooldrawer-${randomUUID()}.bak`);
+  try {
+    await link(target, backup);
+    return backup;
+  } catch (err) {
+    if (!unsupportedLink(err) || !original.isFile() || !constants.O_NOFOLLOW) throw err;
+  }
+
+  const unchanged = info => sameFileStats(original, info) && info.isFile() &&
+    info.size === original.size && info.mtimeMs === original.mtimeMs && info.ctimeMs === original.ctimeMs;
+  const incomplete = () => new ToolError("Could not make a complete backup of the previous export.");
+  let created = false;
+  try {
+    signal?.throwIfAborted();
+    const source = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!unchanged(await source.stat())) throw incomplete();
+      const copy = await open(backup, "wx", 0o600);
+      created = true;
+      try {
+        for await (const chunk of source.createReadStream({ autoClose: false, signal })) {
+          signal?.throwIfAborted();
+          await copy.writeFile(chunk);
+          signal?.throwIfAborted();
+        }
+        await copy.sync();
+        if ((await copy.stat()).size !== original.size || !unchanged(await lstat(target))) throw incomplete();
+      } finally {
+        await copy.close();
+      }
+    } finally {
+      await source.close();
+    }
+    return backup;
+  } catch (err) {
+    if (created) await rm(backup, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+// Stage all related files before publishing any. The last file needs no
+// backup because its successful rename/link completes the group.
 export function withOutputGroup({ overwrite, signal }, write) {
   return step("output", async () => {
     const files = [];
@@ -204,11 +251,7 @@ export function withOutputGroup({ overwrite, signal }, write) {
       for (const file of files.slice(0, -1)) {
         signal?.throwIfAborted();
         file.identity = await lstat(file.tmp);
-        if (overwrite && await statOrNull(file.target, lstat)) {
-          const backup = join(dirname(file.target), `.tooldrawer-${randomUUID()}.bak`);
-          await link(file.target, backup);
-          file.backup = backup;
-        }
+        if (overwrite) file.backup = await backupOutput(file.target, signal);
       }
       for (const file of files) {
         const { tmp, target } = file;

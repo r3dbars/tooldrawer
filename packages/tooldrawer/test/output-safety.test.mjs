@@ -3,7 +3,8 @@
 // Uses clean-audio on a tiny WAV, which runs bundled RNNoise with no network.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -198,6 +199,91 @@ describe("output path safety", () => {
     for (const file of paths) assert.equal(await readFile(file, "utf8"), "new");
     assert.equal((await readdir(folder)).length, paths.length);
   });
+
+  // Faults affect only the disposable export below. Real files exercise backup
+  // ownership, short writes and the rename that restores the first output.
+  const backupCases = {
+    success: null, rollback: { code: "ENOSPC" }, full: { code: "ENOSPC" },
+    cancel: { name: "AbortError" }, lateCancel: { name: "AbortError" },
+    short: /backup/i, collision: { code: "EEXIST" }, symlink: { code: "ENOTSUP" },
+    EACCES: { code: "EACCES" }, EPERM: { code: "EPERM" }, ENOSPC: { code: "ENOSPC" },
+  };
+  for (const [fault, expected] of Object.entries(backupCases)) {
+    it(`protects an existing export when a backup link fails (${fault})`, async () => {
+      const folder = await mkdtemp(path.join(dir, "portable-"));
+      const audio = path.join(folder, "take.wav"), text = path.join(folder, "words.txt");
+      const replacement = Buffer.from(WAV_BYTES);
+      replacement.writeInt16LE(400, 44);
+      const stop = new AbortController();
+      const run = () => withOutputGroup({ overwrite: true, signal: stop.signal }, async stage => {
+        await writeOutputFile(audio, replacement, { overwrite: true, stage });
+        await writeOutputFile(text, "New", { overwrite: true, stage });
+      });
+      if (fault === "symlink") await symlink(clip, audio);
+      else await writeFile(audio, WAV_BYTES);
+      await writeFile(text, "Old");
+
+      const { link, open, rename } = fs;
+      const fail = code => Object.assign(new Error(code), { code });
+      const denied = ["EACCES", "EPERM", "ENOSPC"].includes(fault);
+      const linkError = denied ? fault : fault === "rollback" ? "EOPNOTSUPP" : "ENOTSUP";
+      const canCopy = Boolean(fs.constants.O_NOFOLLOW) && !denied && fault !== "symlink";
+      let backup, copied = false, published = false, readSource = false;
+      fs.link = async (from, to) => {
+        if (from !== audio) return link(from, to);
+        backup = to;
+        if (fault === "collision") await writeFile(to, "Keep this", { flag: "wx" });
+        throw fail(linkError);
+      };
+      fs.open = async (file, ...args) => {
+        if (file === audio) {
+          readSource = true;
+          assert.ok(args[0] & fs.constants.O_NOFOLLOW);
+        }
+        const handle = await open(file, ...args);
+        if (file === backup) {
+          copied = true;
+          if (["full", "cancel", "short"].includes(fault)) {
+            handle.writeFile = async data => {
+              await handle.write(data.subarray(0, 32));
+              if (fault === "full") throw fail("ENOSPC");
+              if (fault === "cancel") stop.abort();
+            };
+          }
+        }
+        return handle;
+      };
+      fs.rename = async (from, to) => {
+        if (to === text && fault === "rollback") throw fail("ENOSPC");
+        await rename(from, to);
+        if (to === audio && from !== backup) {
+          published = true;
+          if (fault === "lateCancel") stop.abort();
+        }
+      };
+      syncBuiltinESMExports();
+      try {
+        if (!canCopy) await assert.rejects(run(), { code: linkError });
+        else if (expected) await assert.rejects(run(), expected);
+        else await run();
+      } finally {
+        Object.assign(fs, { link, open, rename });
+        syncBuiltinESMExports();
+      }
+      assert.ok(backup);
+      assert.equal(readSource, canCopy);
+      assert.equal(copied, readSource && fault !== "collision");
+      assert.equal(published, canCopy && ["success", "rollback", "lateCancel"].includes(fault));
+      if (fault === "collision") {
+        assert.equal(await readFile(backup, "utf8"), "Keep this");
+        await rm(backup);
+      }
+      if (fault === "symlink") assert.equal(await fs.readlink(audio), clip);
+      assert.deepEqual(await readFile(audio), canCopy && !expected ? replacement : WAV_BYTES);
+      assert.equal(await readFile(text, "utf8"), canCopy && !expected ? "New" : "Old");
+      assert.deepEqual((await readdir(folder)).sort(), ["take.wav", "words.txt"]);
+    });
+  }
 
   it("keeps the older analysis file when a scenes-only run is cancelled", async () => {
     const { reframeVideo } = await import("../src/tools/reframe-video.mjs");
