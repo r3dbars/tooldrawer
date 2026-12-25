@@ -116,6 +116,16 @@ export async function trackSpeakers(path, video, { offline, signal, tell }) {
   }
 }
 
+export function scoringFrames(path, width, height, first, count, signal) {
+  // Seeking straight to a tick discards the picture already on screen.
+  // Decode up to a second earlier on the same 25 Hz grid, then trim the
+  // sampled frames. One extra tick lets fps choose the last picture.
+  const lead = Math.min(first, 25), end = lead + count;
+  const filter = `fps=25:start_time=0,trim=start_frame=${lead}:end_frame=${end},setpts=PTS-STARTPTS`;
+  return frames(path, filter, width * height * 4, signal,
+    ["-ss", String((first - lead) / 25), "-t", String((end + 1) / 25)]);
+}
+
 async function scoreRange(path, { width, height, pictureStart }, range, boxes, analysis, run, signal) {
   const tracks = range.tracks.map(({ trackId }) => ({ trackId, at: boxReader(boxes[trackId]) }));
   const { size, sideFactor, yShiftFactor, padValue } = TALKSET_CROP;
@@ -127,8 +137,7 @@ async function scoreRange(path, { width, height, pictureStart }, range, boxes, a
     const count = Math.min(500, end - first);
     const trackCrops = tracks.map(({ trackId }) => ({ trackId, crops: new Uint8Array(count * size ** 2), present: new Uint8Array(count) }));
     let i = 0;
-    for await (const rgba of frames(path, "fps=25", width * height * 4, signal, ["-ss", String(first / 25), "-t", String(count / 25)])) {
-      if (i >= count) break;
+    for await (const rgba of scoringFrames(path, width, height, first, count, signal)) {
       ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length), width, height), 0, 0);
       for (const [j, track] of tracks.entries()) {
         const box = track.at((first + i) / 25);

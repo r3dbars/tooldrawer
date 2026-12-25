@@ -117,6 +117,32 @@ test("saved framing must include speech before the first picture, even without f
   }
 });
 
+test("speaker scoring windows start on the same frames as uninterrupted 25 Hz decoding", async t => {
+  if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and the CLI video runtime");
+  const { scoringFrames } = await import("../src/core/native-reframe.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "reframe-score-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const picture = join(dir, "picture.mp4"), delayed = join(dir, "delayed.mp4");
+  const speech = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30000/1001:d=22",
+    "-c:v", "libx264", picture]);
+  await run("ffmpeg", ["-v", "error", "-itsoffset", "0.834167", "-i", picture, "-i", speech,
+    "-map", "0:v", "-map", "1:a", "-c", "copy", "-movie_timescale", "1000000", delayed]);
+  const bytes = 160 * 90 * 4;
+  for (const [input, start] of [[picture, 0], [delayed, 21]]) {
+    const { stdout } = await run("ffmpeg", ["-v", "error", "-i", input, "-an", "-vf", "fps=25:start_time=0",
+      "-pix_fmt", "rgba", "-f", "rawvideo", "-"], { encoding: "buffer", maxBuffer: 600 * bytes });
+    for (const first of [start, 51, start + 500]) {
+      let i = first;
+      for await (const frame of scoringFrames(input, 160, 90, first, 10, t.signal)) {
+        assert.ok(frame.equals(stdout.subarray(i * bytes, (i + 1) * bytes)), `tick ${i} in window ${first}`);
+        i++;
+      }
+      assert.equal(i, first + 10);
+    }
+  }
+});
+
 test("fresh native analysis works offline on silent footage and can be reused", async t => {
   const { reframeCacheStatus } = await import("../src/core/reframe-assets.mjs");
   if (!(await nativeSupport()).speakerTracking || !(await reframeCacheStatus()).ready)
