@@ -600,6 +600,77 @@ test("long listener reactions during one turn leave both handoffs intact", () =>
   assert.ok(Math.abs(p.segments[1].start - 24) < 0.3 && Math.abs(p.segments[2].start - 32) < 0.3);
 });
 
+// The reply starts after a pause. Both faces score highly, but the second
+// person only pulls ahead in the last quarter second of usable face scores.
+function closingReply(speech = [[0, 4], [5.08, 5.16], [5.32, 6]]) {
+  const host = track("host", 0, [0, 6], 560, [[0, 6]], { fps: 25 });
+  const guest = track("guest", 0, [0, 6], 1360, [[5.1, 6]], { fps: 25 });
+  for (const f of host.frames) if (f.t > 5.55) f.asdScore = 0.78;
+  return video([[0, 6]], [host, guest], 6, speech);
+}
+
+test("a brief closing reply keeps both faces through the end with one layout change", () => {
+  const a = closingReply(), p = plan(a, 6);
+  assert.deepEqual(p.segments.map(s => s.targets), [["host"], ["host", "guest"]]);
+  assert.equal(p.segments[1].layout, "split");
+  assert.ok(p.segments[1].start >= 4.92 && p.segments[1].start <= 5.08);
+  assert.equal(summarizePlan(p).speakerCuts, 1);
+  const blip = closingReply([[0, 4], [4.48, 4.52], [5.08, 5.16], [5.32, 6]]);
+  for (const f of blip.tracks[1].frames) if (f.t > 4.3 && f.t < 4.9) f.asdScore = 0.7;
+  assert.equal(plan(blip, 6).segments[1].start, p.segments[1].start);
+  assert.deepEqual(layouts(plan(a, 6, { autoSplit: false })), ["single"]);
+  assert.deepEqual(layouts(plan(a, 6, { overrides: [{ from: 4, to: 6, layout: "single", targetTrackId: "host" }] })), ["single"]);
+});
+
+test("a closing reply needs real voice activity through the last scored bin only", () => {
+  // The last score is at 5.80 s. Its 5.82 s midpoint uses bin 181 of the 32 ms audio.
+  const through = closingReply(), short = closingReply(), spike = closingReply();
+  through.audio.vad.length = 182;
+  short.audio.vad.length = 181;
+  spike.audio.vad.length = 160; // only the first voiced bin of the reply
+  assert.deepEqual(layouts(plan(through, 6)), ["single", "split"]);
+  for (const a of [short, spike]) {
+    assert.ok(a.audio.vad.at(-1) >= K.VAD_ON);
+    assert.deepEqual(plan(a, 6).segments.map(s => s.targets), [["host"]]);
+  }
+});
+
+test("a listener already leading during the pause does not earn a closing split", () => {
+  const a = closingReply([[0, 4.4], [5, 6]]);
+  for (const f of a.tracks[0].frames) f.asdScore = f.t < 5.4 ? 0.93 : 0.82;
+  for (const f of a.tracks[1].frames) if (f.t >= 4.6) f.asdScore = 0.96;
+  assert.deepEqual(plan(a, 6).segments.map(s => s.targets), [["host"]]);
+});
+
+test("a host voice match from resumption vetoes a closing split even if it ends early", () => {
+  const a = closingReply(), before = closingReply();
+  a.audio.speakerSegments = [{ start: 5.08, end: 5.4, trackIds: ["host"] }];
+  before.audio.speakerSegments = [{ start: 0, end: 5.08, trackIds: ["host"] }];
+  assert.deepEqual(layouts(plan(before, 6)), ["single", "split"]);
+  assert.deepEqual(plan(a, 6).segments.map(s => s.targets), [["host"]]);
+});
+
+test("silent reactions, continuous speech, a tie or a fleeting lead keep the host alone", () => {
+  const tied = closingReply(), flicker = closingReply();
+  for (const f of tied.tracks[0].frames) f.asdScore = 0.92;
+  for (const f of flicker.tracks[0].frames) if (f.t < 5.8) f.asdScore = 0.96;
+  for (const a of [closingReply([[0, 4]]), closingReply([[0, 6]]), closingReply([[0, 3], [4.48, 4.52], [5.08, 6]]), closingReply([[0, 4], [5.44, 5.52]]), tied, flicker]) {
+    assert.deepEqual(plan(a, 6).segments.map(s => s.targets), [["host"]]);
+  }
+});
+
+test("a matching host voice, a missing face or another shot rules out a closing split", () => {
+  const voice = closingReply(), missing = closingReply(), cut = closingReply();
+  voice.audio.speakerSegments = [{ start: 5, end: 6, trackIds: ["host"] }];
+  missing.tracks[1].frames = missing.tracks[1].frames.filter(f => f.t < 5.6);
+  cut.shots.push({ id: 1, start: 6, end: 8 });
+  for (const a of [voice, missing, cut]) {
+    const p = plan(a, a.shots.at(-1).end);
+    assert.equal(p.segments[0].end, 6);
+    assert.deepEqual(p.segments[0].targets, ["host"]);
+  }
+});
+
 test("overlap inside a turn survives when the second speaker clearly leads", () => {
   const n = sec(10), E = [new Float64Array(n).fill(0.89), new Float64Array(n).fill(0.99, sec(3), sec(6))];
   assert.equal(banter([{ from: 0, to: n, track: 0 }], E, n)[0]?.why, "crosstalk");
