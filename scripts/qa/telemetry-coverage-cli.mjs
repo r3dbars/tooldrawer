@@ -16,7 +16,8 @@ import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isMain, readArgs } from "../args.mjs";
+import { isMain, readArgs, refuse } from "../args.mjs";
+import { currentQaRun } from "../loop/qa-run.mjs";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 import { findCachedAsset, getCacheDir, PREPARE_TARGETS } from "../../packages/tooldrawer/src/core/assets.mjs";
 import { expandOriginModels, fetchOriginModel } from "../../packages/tooldrawer/src/core/origin-assets.mjs";
@@ -27,7 +28,6 @@ import moments from "../../packages/tooldrawer/src/shared/find-moments-origins.j
 import speakers from "../../packages/tooldrawer/src/shared/identify-speakers-origins.json" with { type: "json" };
 import music from "../../packages/tooldrawer/src/shared/remove-music-origins.json" with { type: "json" };
 import { validLocalEvent } from "../../src/worker/local-events.js";
-import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 import { judgeCli, report, writeMatrix, writeScores } from "./telemetry-coverage.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -151,14 +151,15 @@ async function replay(captured) {
 if (isMain(import.meta)) {
   const values = readArgs(null, import.meta, { tools: { type: "string" }, port: { type: "string" } });
   const port = Number(values.port || process.env.QA_PORT || 8937);
-  const qaRun = validQaRun(process.env.QA_RUN) ? process.env.QA_RUN : newQaRun();
+  let qaRun;
+  try { qaRun = currentQaRun(); }
+  catch (error) { refuse(error.message, import.meta); }
   const commands = LOCAL_TOOLS.map(t => t.cliName);
-  const pick = values.tools ? values.tools.split(",").map(s => s.trim()).filter(Boolean) : commands;
+  const pick = values.tools ? values.tools.split(",").map(s => s.trim()) : commands;
+  if (!pick.length || pick.includes("")) refuse("Empty CLI command in --tools", import.meta);
+  if (new Set(pick).size !== pick.length) refuse("Duplicate CLI command in --tools", import.meta);
   const unknown = pick.filter(c => !commands.includes(c));
-  if (unknown.length) {
-    console.error("Unknown CLI command: " + unknown.join(", "));
-    process.exit(2);
-  }
+  if (unknown.length) refuse("Unknown CLI command: " + unknown.join(", "), import.meta);
 
   const work = mkdtempSync(join(tmpdir(), "td-cli-coverage-"));
   const out = name => join(work, name);

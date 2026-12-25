@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import { expandOriginModels, fetchOriginModel } from "../packages/tooldrawer/src/core/origin-assets.mjs";
 import { coverageCache } from "../scripts/qa/telemetry-coverage-cli.mjs";
 
+const script = fileURLToPath(new URL("../scripts/qa/telemetry-coverage-cli.mjs", import.meta.url));
+
 function caches(t) {
   const root = mkdtempSync(join(tmpdir(), "coverage-cache-"));
   const source = join(root, "source"), flat = join(root, "flat"), cache = join(root, "private");
@@ -85,9 +87,24 @@ test("an explicit fallback isolates coverage from a populated dist/qa-models", a
   assert.deepEqual((await coverageCache("remove-music", cache, pins)).missing, []);
 });
 
+test("empty or duplicate selectors and malformed run IDs fail before writing any results", t => {
+  const { root } = caches(t);
+  for (const [tools, expected, run = "abcdefghij"] of [
+    [" , ", /Empty CLI command/],
+    ["find-moments,", /Empty CLI command/],
+    ["find-moments, find-moments", /Duplicate CLI command/],
+    ["identify-speakers", /Invalid QA run id/, "bad"],
+  ]) {
+    const result = spawnSync(process.execPath, [script, "--tools", tools],
+      { cwd: root, env: { ...process.env, QA_RUN: run }, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, expected);
+    assert.deepEqual(readdirSync(root), []);
+  }
+});
+
 test("missing real TinyCLIP and SCNet pins fail the run and identify both gaps without a report", t => {
   const { root } = caches(t);
-  const script = fileURLToPath(new URL("../scripts/qa/telemetry-coverage-cli.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [script, "--tools", "find-moments,remove-music", "--port", "9401"],
     { cwd: root, encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 1, result.stderr);
