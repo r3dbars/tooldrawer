@@ -6,7 +6,7 @@
 //
 //   export QA_RUN=$(node scripts/loop/qa-run.mjs) E2E_AUDIT_LOG=$(mktemp)
 //   E2E_PROD=1 npx playwright test --config=tests/qa/e2e-delivery.config.mjs --grep "@cutout"
-//   node scripts/qa/verify-delivery.mjs "$E2E_AUDIT_LOG" "$QA_RUN" --cells
+//   node scripts/qa/verify-delivery.mjs "$E2E_AUDIT_LOG" "$QA_RUN" --cells [--all]
 //
 // The website opts in to detailed reports, because only those name the run a retry repeats. The
 // card keeps the default (basic). Text to Speech never makes new speech here: its retry fails too,
@@ -166,14 +166,13 @@ for (const { id } of liveTools) for (const surface of ["website", "card"]) {
     };
     try {
       await steps();
+      await expect.poll(reports.waiting, { message: "every report was accepted", timeout: 45_000 }).toBe(0);
+      expect(reports.refused, "batches the collector refused").toEqual([]);
       status = "passed";
     } finally {
-      await expect.poll(reports.waiting, { message: "every report was accepted", timeout: 45_000 }).toBe(0).catch(() => {});
       test.info().annotations.push({ type: "reports", description: `${reports.events.length} sent, ${reports.waiting()} not accepted` });
       if (process.env.E2E_AUDIT_LOG) await appendFile(process.env.E2E_AUDIT_LOG, reports.events.map(e => JSON.stringify({
         test: id + " " + surface, status, id: e.id, event: "td_" + e.event, action: e.action, tool: e.tool, surface: e.surface })).join("\n") + "\n");
     }
-    expect(reports.refused, "batches the collector refused").toEqual([]);
-    expect(reports.waiting(), "reports the collector did not accept").toBe(0);
   });
 }

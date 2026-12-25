@@ -543,6 +543,7 @@ export function createVoiceTool({
         track() {
           const start = performance.now();
           const finish = begin("voice", "script", {fallback:true, model:"device"});
+          failedText = undefined;
           const report = outcome("playback", "voice");
           return {finish, play:action => report(action, {player:"device", ms:Math.round(performance.now()-start)})};
         },

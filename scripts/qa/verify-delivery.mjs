@@ -3,12 +3,13 @@
 // looked up by ID alone, so one that leaked into the usage counts is found too.
 //
 //   --release <sha>  every event must also come from this deployed commit
-//   --cells          print, for each surface and tool, whether a run, a failure, a retry and a save
-//                    arrived (tests/qa/e2e-delivery.spec.mjs makes all four)
+//   --cells          for a receipt of tests/qa/e2e-delivery.spec.mjs: say whether a run, a failure, a
+//                    retry and a save arrived for each surface and tool, and fail when one did not
+//   --all            with --cells, also fail when a live tool or surface is not in the receipt
 import { readFileSync } from "node:fs";
 import { isMain } from "../args.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
-import { FAILURE, SUCCESS } from "./telemetry-coverage.mjs";
+import { FAILURE, liveTools, SUCCESS } from "./telemetry-coverage.mjs";
 import { ADOPTION_SQL, AUDIT_SQL } from "../posthog-scope.mjs";
 import { posthogKey, hogql } from "../telemetry-pull.mjs";
 import { client } from "../posthog-publish.mjs";
@@ -30,9 +31,21 @@ export function deliveryCells(arrived) {
     if (e.event !== "td_run_started") continue;
     const before = failed.filter(f => f.tool === e.tool && f.surface === e.surface);
     if (e.retry_of && before.some(f => f.run === e.retry_of)) cell.retry = "linked";
-    else if (e.view && before.some(f => f.view === e.view && f.seq < e.seq)) cell.retry ||= "after_failure";
+    else if (e.view && before.some(f => f.run !== e.run && f.view === e.view && f.seq < e.seq)) cell.retry ||= "after_failure";
   }
   return out;
+}
+
+// The cells that should have arrived and did not, as "surface tool: cell". The website sends
+// detailed reports, so its retry must name the failed run. A Text to Speech card never makes
+// speech in this check, so it has no finished run and no save.
+export function missingCells(rows, cells, { all = false } = {}) {
+  const names = new Set(rows.filter(r => r.event === "td_run_started").map(r => r.surface + " " + r.tool));
+  if (all) for (const { id } of liveTools()) names.add("web " + id).add("panel " + id);
+  return [...names].flatMap(name => CELLS
+    .filter(cell => !(name === "panel voice" && ["run", "export"].includes(cell)))
+    .filter(cell => cell === "retry" && name.startsWith("web ") ? cells[name]?.retry !== "linked" : !cells[name]?.[cell])
+    .map(cell => name + ": " + cell));
 }
 
 // `release` also requires that deployed commit. `arrived` receives the matched events.
@@ -65,7 +78,7 @@ export async function verifyDelivery(rows, run, query, { release, arrived } = {}
       if (audit === 1 && adopted === 0 && row.event === event && row.surface === surface &&
           row.tool === tool && row.action === action) {
         counts.matched++;
-        arrived?.push({ event, surface, tool, action, run: runId, retry_of: retryOf, view, seq: Number(seq) });
+        arrived?.push({ event, surface, tool, action, run: runId, retry_of: retryOf, view, seq: seq == null ? NaN : Number(seq) });
       }
       else counts.mismatched++;
     }
@@ -77,9 +90,9 @@ export async function verifyDelivery(rows, run, query, { release, arrived } = {}
 if (isMain(import.meta)) {
   const [path, run, ...rest] = process.argv.slice(2);
   const cells = rest.includes("--cells"), at = rest.indexOf("--release"), release = at < 0 ? undefined : rest[at + 1] ?? "";
-  const known = (cells ? 1 : 0) + (at < 0 ? 0 : 2);
-  if (!validQaRun(run) || rest.length !== known) {
-    console.error("Usage: node scripts/qa/verify-delivery.mjs <E2E_AUDIT_LOG file> <QA run id> [--release <full commit>] [--cells]\nExits 1 when an event is missing, wrong or counted as use, 2 when it could not check.");
+  const all = rest.includes("--all"), known = (cells ? 1 : 0) + (all ? 1 : 0) + (at < 0 ? 0 : 2);
+  if (!validQaRun(run) || rest.length !== known || (all && !cells)) {
+    console.error("Usage: node scripts/qa/verify-delivery.mjs <E2E_AUDIT_LOG file> <QA run id> [--release <full commit>] [--cells [--all]]\nExits 1 when an event is missing, wrong or counted as use, 2 when it could not check.");
     process.exit(2);
   }
   try {
@@ -88,8 +101,13 @@ if (isMain(import.meta)) {
     const arrived = [];
     const counts = await verifyDelivery(rows, run, sql => hogql(api, sql), { release, arrived });
     console.log(counts);
-    if (cells) for (const [name, cell] of Object.entries(deliveryCells(arrived)))
-      console.log(name + ": " + CELLS.map(c => c + " " + (cell[c] === true ? "yes" : cell[c] || "no")).join(", "));
+    if (cells) {
+      const found = deliveryCells(arrived), missing = missingCells(rows, found, { all });
+      for (const [name, cell] of Object.entries(found))
+        console.log(name + ": " + CELLS.map(c => c + " " + (cell[c] === true ? "yes" : cell[c] || "no")).join(", "));
+      for (const cell of missing) console.log("missing " + cell);
+      if (missing.length) process.exitCode = 1;
+    }
     if (counts.expected !== counts.matched) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);

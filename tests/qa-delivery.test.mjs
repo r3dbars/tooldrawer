@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { deliveryCells, verifyDelivery } from "../scripts/qa/verify-delivery.mjs";
+import { deliveryCells, missingCells, verifyDelivery } from "../scripts/qa/verify-delivery.mjs";
 
 const run = "abcd123456";
 const row = () => ({ id: randomUUID(), status: "passed", event: "td_run_finished", surface: "web", tool: "voice", action: "ready" });
@@ -45,7 +45,7 @@ test("cells say which of run, failure, retry and save arrived, and how a retry i
   assert.equal(deliveryCells([failed, retried])["web cutout"].retry, "after_failure");
   assert.equal(deliveryCells([failed, { ...retried, retry_of: "a" }])["web cutout"].retry, "linked");
   // A run in another view, another tool or before the failure is not its retry.
-  for (const other of [{ view: "v2" }, { seq: 1 }, { tool: "upscale" }, { surface: "panel" }])
+  for (const other of [{ view: "v2" }, { seq: 1 }, { seq: NaN }, { run: "a" }, { tool: "upscale" }, { surface: "panel" }])
     assert.equal(deliveryCells([failed, { ...retried, ...other }])["web cutout"].retry, false);
   // Asking to save is not a save.
   assert.equal(deliveryCells([at("td_export", "requested", "b", 4)])["web cutout"].export, false);
@@ -64,4 +64,16 @@ test("only events that matched count toward cells, and a release is part of the 
   await verifyDelivery([r], run, async () => ({ results: [[...result(r), "run", null, "view", 3]] }), { arrived });
   assert.deepEqual(arrived.map(e => [e.action, e.run, e.view, e.seq]), [["ready", "run", "view", 3]]);
   await assert.rejects(verifyDelivery([r], run, () => assert.fail(), { release: "HEAD" }), /full release commit/);
+});
+
+test("a cell that never arrived is named, for tools in the receipt and with all, for every live tool", () => {
+  const started = (surface, tool) => ({ event: "td_run_started", surface, tool });
+  const full = { run: true, failure: true, retry: "linked", export: true };
+  assert.deepEqual(missingCells([started("web", "cutout")], { "web cutout": full }), []);
+  assert.deepEqual(missingCells([started("web", "cutout"), started("panel", "cutout")], { "panel cutout": { ...full, retry: "after_failure" } }),
+    ["run", "failure", "retry", "export"].map(cell => "web cutout: " + cell));
+  // The website's detailed reports must link the retry. A voice card makes no speech.
+  assert.deepEqual(missingCells([started("web", "voice")], { "web voice": { ...full, retry: "after_failure" } }), ["web voice: retry"]);
+  assert.deepEqual(missingCells([started("panel", "voice")], { "panel voice": { ...full, run: false, retry: "after_failure", export: false } }), []);
+  assert.ok(missingCells([], {}, { all: true }).includes("panel remove-music: export"));
 });
