@@ -95,11 +95,21 @@ function tokens(text, original) {
   const glue = !original.some(word => CLOSING.test(word.text)), out = [];
   let opening = "";
   for (const piece of split(text)) {
+    // Keep overflow as separate timed text instead of dropping punctuation.
+    if (opening && opening.length + piece.length > 128) {
+      out.push(opening.trimEnd());
+      opening = "";
+    }
     if (glue && CLOSING.test(piece)) {
       const last = out.at(-1), space = /^[–—-]/.test(piece) ? " " : "";
-      if (last === undefined) { if (opening.length < 64) opening += piece.slice(0, 32) + " "; }
-      else if (last.length + piece.length < 128) out[out.length - 1] = last + space + piece;
-      continue;
+      if (last === undefined && piece.length <= 128) {
+        opening += piece + " ";
+        continue;
+      }
+      if (last !== undefined && last.length + space.length + piece.length <= 128) {
+        out[out.length - 1] = last + space + piece;
+        continue;
+      }
     }
     const word = opening + piece;
     opening = "";
