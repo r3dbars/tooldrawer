@@ -5,6 +5,9 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getCacheDir } from "../src/core/cache-dir.mjs";
+import { browserIndex } from "../src/tools/find-moments-browser.mjs";
 import {
   findMoments,
   findMomentsCacheStatus,
@@ -20,6 +23,16 @@ function hasFfmpeg() {
   } catch {
     return false;
   }
+}
+
+async function savedModels() {
+  const pins = await findMomentsModels();
+  const models = new Map();
+  for (const pin of pins) {
+    const path = join(getCacheDir(), "find-moments", pin.sha256 + ".bin");
+    models.set(pin.file, { path, bytes: await readFile(path) });
+  }
+  return models;
 }
 
 test("findMomentsModels exposes pinned TinyCLIP model and tokenizer", async () => {
@@ -233,6 +246,31 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test("the local index page is isolated, and models read from disk or memory give the same frames", async (t) => {
+  if (!(await findMomentsCacheStatus()).ready) return t.skip("Requires the cached TinyCLIP model");
+  const { chromium } = await import("playwright-core");
+  const launch = chromium.launchPersistentContext;
+  const isolated = [];
+  let launched = false;
+  t.mock.method(chromium, "launchPersistentContext", async function (...args) {
+    const context = await launch.apply(this, args);
+    launched = true;
+    context.on("page", (page) => page.on("domcontentloaded", () => {
+      isolated.push(page.evaluate(() => crossOriginIsolated));
+    }));
+    return context;
+  });
+  const models = await savedModels();
+  const input = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const run = (assets) => browserIndex(input, { timestamps: [0.5, 1.5, 2.5], stepSec: 1, assets, onProgress() {} });
+  const fromDisk = await run(models);
+  if (!launched) return t.skip("Google Chrome is not available");
+  const fromMemory = await run(new Map(Array.from(models, ([name, { bytes }]) => [name, { path: null, bytes }])));
+  assert.equal(fromDisk.length, 3);
+  assert.deepEqual(fromDisk, fromMemory);
+  assert.deepEqual(await Promise.all(isolated), [true, true]);
 });
 
 test("findMoments integration: query, index cache reuse, highlights, clip & thumbnail export", async (t) => {

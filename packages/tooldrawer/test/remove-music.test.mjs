@@ -9,6 +9,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
+  musicThreads,
   removeMusic,
   removeMusicCacheStatus,
   removeMusicModels,
@@ -189,6 +190,13 @@ test("removeMusic validates stem, input path, keepVideo, and overwrite safety", 
   }
 });
 
+test("music separation uses as many threads as the website's worker on the same computer", async () => {
+  const { threadsFor } = await import("../../../src/tools/remove-music/worker.js");
+  for (const cores of [1, 2, 3, 4, 10, 64]) {
+    assert.equal(musicThreads(cores), threadsFor(false, true, { hardwareConcurrency: cores }));
+  }
+});
+
 test("streamed SCNet stems match browser WASM samples across chunk boundaries", async (t) => {
   const [model] = await removeMusicModels();
   const cached = join(getCacheDir(), "remove-music", model.sha256 + ".bin");
@@ -196,15 +204,16 @@ test("streamed SCNet stems match browser WASM samples across chunk boundaries", 
 
   const dir = await mkdtemp(join(tmpdir(), "td-scnet-parity-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const result = await removeMusic({
-    inputPath: recording,
-    outputPath: join(dir, "voice.wav"),
-    musicOutputPath: join(dir, "music.wav"),
-    stem: "both",
-    offline: true,
-  });
+  // The runtime fixes its thread count when it starts, so the command needs its own process. It
+  // runs in an empty folder: the threaded runtime must not look for its files there.
+  const cli = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
+  const { stdout } = await execFileAsync(process.execPath, [
+    cli, "remove-music", recording, "--stem", "both", "-o", join(dir, "voice.wav"),
+    "--music-output", join(dir, "music.wav"), "--offline", "--json", "--full",
+  ], { cwd: dir });
+  const result = JSON.parse(stdout);
 
-  // Run the browser's in-memory path independently of the streaming package.
+  // Run the browser's in-memory path here on one thread, independently of the streaming package.
   const ort = await import("../src/video-runtime/ort.wasm.min.mjs");
   ort.env.wasm.numThreads = 1;
   const session = await ort.InferenceSession.create(await readFile(cached), { executionProviders: ["wasm"] });

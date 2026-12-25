@@ -3,8 +3,8 @@
 // the bundled ONNX Runtime Web, streaming decode -> overlap-add -> incremental WAV output
 // in bounded memory (supporting multi-hour VODs), with lossless video
 // stream-copy remux for MP4/MOV/MKV/WebM via ffmpeg.
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { inputError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, hashFile } from "../core/io.mjs";
@@ -80,6 +80,13 @@ export async function removeMusicCacheStatus() {
   return originCacheStatus(TOOL_ID, await loadPins());
 }
 
+// The same count as the website's worker on this computer (threadsFor in
+// src/tools/remove-music/worker.js), because it can decide the last bit: a full chunk is
+// the same on one to four threads, but in a short last chunk a few samples round differently.
+export function musicThreads(cores = availableParallelism()) {
+  return Math.min(4, Math.max(1, cores));
+}
+
 async function loadScnetSession({ offline = false, signal, onProgress } = {}) {
   const models = await removeMusicModels();
   const scnetModel = models.find((m) => m.file === "scnet.onnx") || models[0];
@@ -112,7 +119,14 @@ async function loadScnetSession({ offline = false, signal, onProgress } = {}) {
     // Native CPU kernels round SCNet differently enough to change PCM16 samples.
     // Use the browser worker's bundled WASM kernels, with no extra download.
     const ort = await import("../video-runtime/ort.wasm.min.mjs");
-    ort.env.wasm.numThreads = 1;
+    // With more than one thread, the runtime loads its script through a blob URL, which Node
+    // cannot import. A relative prefix makes it import the file beside it instead, and
+    // then the WASM has to be handed over, because Node would look for it in the cwd.
+    Object.assign(ort.env.wasm, {
+      numThreads: musicThreads(),
+      wasmPaths: "./",
+      wasmBinary: await readFile(new URL("../video-runtime/ort-wasm-simd-threaded.wasm", import.meta.url)),
+    });
     const session = await stageStep("model_session", () =>
       ort.InferenceSession.create(asset.bytes, {
         executionProviders: ["wasm"],
