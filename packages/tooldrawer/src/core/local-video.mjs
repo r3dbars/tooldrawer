@@ -100,12 +100,24 @@ export function editPlan({ pieces, held }, duration, fillers, pauses) {
     fillerCuts: cuts.filter(c => c.filler).length, pauseCuts: cuts.filter(c => c.pause).length } };
 }
 
+// Overlay only paints at picture timestamps. Give opening words a black
+// background at the caption strip's 25 Hz cadence until the first picture.
+function captionBackground(startUs) {
+  if (!startUs) return "[0:v]";
+  const stepUs = 40_000;
+  const frames = Math.max(1, Math.round(startUs / stepUs));
+  // tpad normally shifts every picture. Anchor the first one at its original
+  // movie time, then keep each actual frame interval (including variable rates).
+  const clock = `if(lt(N,${frames}),N*${stepUs},if(eq(N,${frames}),${startUs},PREV_OUTPTS+PTS-PREV_INPTS))`;
+  return `[0:v]settb=AVTB,tpad=start=${frames},setpts='${clock}'[picture];[picture]`;
+}
+
 export async function localVideo({ tool, inputPath, outPath, signal, overwrite, offline, captions, inputPaths = [inputPath], size, removeFillers, shortenPauses, tell }) {
   const dir = await scratchDirectory(outPath);
   const output = join(dir, "out.mp4");
   const run = async (cmd, args, maxBuffer = 1048576) =>
     (await execute(cmd, ["-v", "error", ...args], { cwd: dir, signal, encoding: "buffer", maxBuffer })).stdout;
-  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate:stream_side_data=rotation:format=duration", "-of", "json", ...source(path)]));
+  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate,start_time:stream_side_data=rotation:format=duration,start_time", "-of", "json", ...source(path)]));
   try {
     tell({ stage: "start", message: tool === "reframe-video" ? "Using FFmpeg to fit the whole picture without speaker tracking" : "Using local speech analysis and FFmpeg" });
     const info = await probe(inputPath);
@@ -115,6 +127,11 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     if (!video || !(duration > 0 && duration <= maxMinutes * 60) || video.width > 4096 || video.height > 4096) {
       throw inputError("For FFmpeg, choose a video up to " + maxMinutes + " minutes and 4096 pixels per side.");
     }
+    const audioStream = info.streams.find(s => s.codec_type === "audio");
+    // FFmpeg rebases both streams to the container start, which can be nonzero.
+    const firstPicture = captions && Number(audioStream?.start_time) < Number(video.start_time)
+      ? Number(video.start_time) - Number(info.format.start_time) : 0;
+    if (firstPicture > duration) throw inputError("The first picture starts after the video ends.");
     if (Math.abs(video.side_data_list?.find(s => s.rotation)?.rotation) % 180 === 90) {
       [video.width, video.height] = [video.height, video.width];
     }
@@ -156,9 +173,13 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         }
       }
       if (captions) {
+        const from = captions.previewStart ?? 0;
+        const leadUs = firstPicture > from ? Math.round((firstPicture - from) * 1e6) : 0;
         if (captions.previewDuration) {
-          expectedDuration = Math.min(duration - captions.previewStart, captions.previewDuration);
-          args.splice(1, 0, "-ss", String(captions.previewStart), "-t", String(expectedDuration));
+          expectedDuration = Math.min(duration - from, captions.previewDuration);
+          // Seeking before the first picture can jump to its keyframe and
+          // discard the very speech the preview needs. Trim after decoding.
+          if (!leadUs) args.splice(1, 0, "-ss", String(from), "-t", String(expectedDuration));
         }
         const { drawCaptions } = await import("./caption-render.mjs");
         let words = reviewed, analysisCached = false;
@@ -176,7 +197,19 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         await drawCaptions(dir, words, { ...captions, scenes }, video, duration, signal, tell);
         tell({ stage: "encode", message: "Saving captioned MP4", progress: 0.81 });
         args.push("-f", "concat", "-safe", "1", "-i", "frames.txt", "-filter_complex",
-          "[0:v][1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-map", "0:a:0?", "-preset", "veryfast", "-crf", "18");
+          captionBackground(leadUs) + "[1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-map", "0:a:0?", "-preset", "veryfast", "-crf", "18");
+        if (leadUs) {
+          // Keep the filter's microsecond clock. Reordering B frames across
+          // two frame rates can make the MP4 end before its last picture.
+          args.push("-fps_mode:v", "passthrough", "-enc_time_base:v", "1:1000000", "-bf:v", "0");
+          if (captions.previewDuration) {
+            // -t stops new frames but a final frame can still last a whole
+            // camera interval, even when the preview ends on black.
+            const endUs = Math.round(expectedDuration * 1e6);
+            args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`, "-t", String(expectedDuration),
+              "-bsf:v", `setts=duration='if(gt(NEXT_PTS,PTS),NEXT_PTS,${endUs})-PTS'`);
+          }
+        }
         facts = { wordCount: words.length, analysisCached, engine: "ffmpeg", width: video.width, height: video.height,
           ...(captions.includeWords && { words }) };
       } else {
@@ -188,7 +221,6 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     }
     // Never extend the picture to the final caption strip. Keep AAC packets
     // and use their time base so the MP4 duration survives both operations.
-    const audioStream = info.streams.find(s => s.codec_type === "audio");
     const copyAudio = tool !== "edit-video" && !captions?.previewDuration && audioStream?.codec_name === "aac";
     if (copyAudio) args.push("-movie_timescale", audioStream.sample_rate);
     await run("ffmpeg", [...args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a",
