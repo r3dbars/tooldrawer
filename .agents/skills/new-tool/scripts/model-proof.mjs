@@ -95,19 +95,29 @@ const BE = "(?:was|were|is|are|(?:has|have|had)\\s+(?:\\w+ly\\s+)?been)\\s+(?:(?
 const TESTER = "(?:tests?|scripts?|harness|fixtures?|specs?|we|i|agent)";
 const MADE_UP_PATTERNS = [
   // "The exported WAV was planted." Placed in, on or with something describes a page instead.
-  `\\b${RESULT_NOUN}\\s+(?:(?:in|on|for|from)\\s+(?:[\\w-]+\\s+){1,4}?)?${BE}(?:${HARD_CODED}|faked|fabricated|canned|made\\s+up|(?:planted|pre-?filled)(?!\\s+(?:\\w+ly\\s+)?(?:in|on|with|near|along|between)\\b(?!.*\\bby\\s+(?:the\\s+|a\\s+)?${TESTER}\\b)))\\b`,
+  `\\b${RESULT_NOUN}\\s+(?:(?:in|on|for|from)\\s+(?:[\\w-]+\\s+){1,4}?)?${BE}(?:${HARD_CODED}(?!\\s+(?:in|on)?to\\s+the\\s+(?:frames?|video|picture|image))|faked|fabricated|invented|pre-?recorded|canned(?!\\s+(?!(?:by|in|for|and|or|${RESULT_NOUN})\\b)\\w)|made\\s+up|(?:planted|pre-?filled)(?!\\s+(?:\\w+ly\\s+)?(?:in|on|with|near|along|between)\\b(?!\\s+(?:the\\s+)?(?:exports?|outputs?|results?)\\b)(?!.*\\bby\\s+(?:(?:the|a|our|my)\\s+)?${TESTER}\\b)))\\b`,
   `\\b(?:planted|faked|fabricated)\\s+(?:(?:the|an?|both|each|every|all)\\s+)?(?:(?:expected|exported|saved|correct|final)\\s+)?${RESULT_NOUN}\\b(?!\\s+(?:errors?|mistakes?|typos?|defects?))`,
   // Hard-coded captions are burned-in text, a real thing to see in a video.
   `\\b${HARD_CODED}\\s+(?:[\\w-]+\\s+)?(?:results?|outputs?|exports?|predictions?|answers?|responses?|transcripts?|text|strings?|values?|bytes|data|csv|wav)\\b`,
   `\\b(?:wrote|writes|put|puts|pasted|pastes|inserted|inserts|injected|injects|copied|copies|placed|places)\\s+(?:the\\s+|an?\\s+)?(?:expected|reference|known|correct)\\s+(?:${RESULT_NOUN}|${FILE_KIND}|bytes|values?|labels?)\\s+(?:in|into|as|over|to)\\b`,
+  // The answer file handed back as the result.
+  `\\b(?:is|are|was|were)\\s+(?:(?:just|only|\\w+ly)\\s+)?(?:an?\\s+)?(?:cop(?:y|ies|ied)|taken|pasted|swapped)\\s+(?:of|from|with|for)\\s+(?:the\\s+)?(?:reference|expected|known)\\b`,
+  `\\b${RESULT_NOUN}\\s+(?:came|comes|come)\\s+(?:straight\\s+)?from\\s+the\\s+(?:reference|expected|known)\\b`,
+  `\\b(?:is|are|was|were)\\s+(?:just\\s+)?the\\s+(?:reference|expected|known)\\s+(?:\\w+\\s+){1,2}(?:renamed|copied|resaved)\\b`,
+  `\\b(?:saved|exported|returned|submitted|used)\\s+the\\s+(?:reference|expected|known)\\s+(?:${RESULT_NOUN}|${FILE_KIND})\\s+as\\s+(?:the|our)\\s+${RESULT_NOUN}\\b`,
+  `\\b(?:exports?|outputs?|results?)\\s+reuses?\\s+the\\s+(?:reference|expected|known)\\b`,
+  `\\b${RESULT_NOUN}\\s+${BE}(?:typed\\s+in|typed|filled\\s+in|seeded)\\s+by\\s+(?:(?:the|a|our)\\s+)?${TESTER}\\b`,
+  `\\b${RESULT_NOUN}\\s+(?:is|was|are|were|returned\\s+from|comes?\\s+from|came\\s+from)\\s+an?\\s+(?:constant\\s+(?:string|value|file)|lookup\\s+table|stand-?in)\\b`,
 ].map((source) => new RegExp(source, "gi"));
+// "The transcript says the results were fabricated" reports what the input says.
+const QUOTES_INPUT_RE = /\b(?:transcripts?|text|captions?|subtitles?|page|scan|photo|image|speaker)\b[^.;!?]*\b(?:says?|said|reads?|states?|mentions?)\s*:?\s*(?:that\s+)?(?:the\s+)?['"\u201c\u2018]?$|\b(?:keeps?|preserves?|retains?)\s+(?:the\s+|its\s+)?$/i;
 const DISCLAIMED_BEFORE_RE = /\b(?:no|not|none|never|neither|nor|without|nothing|cannot|unlike|versus|vs|than|baseline|model-off|disabled|(?:look|check|search|scann?|test)(?:ed|ing)?\s+for|reject(?:s|ed|ing)?|refus(?:es|ed)|remov(?:es|ed)|delet(?:es|ed)|replac(?:es|ed)|flag(?:s|ged)?|caught|catch(?:es)?|differ(?:s|ed)?\s+from|compared\s+(?:to|with))\b|n't\b/i;
 const DISCLAIMED_AFTER_RE = /^[^.;!?]{0,40}\b(?:found\s+none|(?:was|were|is|are)\s+(?:rejected|refused|removed|deleted|replaced|flagged|not\s+(?:found|used|present))|in\s+the\s+(?:source|input|original|scan|photo))\b|^\s+(?:baseline|control)\b/i;
 
 /** Whether a sentence part rules the phrase out, rejects it or talks about the input. */
 function isDisclaimed(str, start, end) {
-  const clause = str.slice(0, start).split(/[.!?\n;:,]|\b(?:but|and|so|because|although|though|while)\b/i).at(-1) ?? "";
-  return DISCLAIMED_BEFORE_RE.test(clause) || DISCLAIMED_AFTER_RE.test(str.slice(end));
+  const clause = str.slice(0, start).split(/[.!?\n;:,]|\b(?:but|and|so|because|since|although|though|while)\b/i).at(-1) ?? "";
+  return QUOTES_INPUT_RE.test(str.slice(0, start)) || DISCLAIMED_BEFORE_RE.test(clause) || DISCLAIMED_AFTER_RE.test(str.slice(end));
 }
 
 /** An observation that says the result itself was put there rather than produced. */

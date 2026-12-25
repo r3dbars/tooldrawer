@@ -28,11 +28,16 @@ const FINDING_BAD_VALUE_RE =
 // differ. Signs, decimals, units, comparisons and every other word keep them apart.
 const SAME_WORD = new Map(Object.entries({ was: "is", were: "is", are: "is", had: "has", have: "has", both: "2",
   zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10" }));
-const observationKey = (s) =>
-  (normalize(s).normalize("NFKC").replace(/[\u2212\u2013](?=\d)/g, "-").match(/(?<![\p{L}\p{N}])[-+]\d+(?:[.,:/]\d+)*|\d+(?:[.,:/]\d+)*|[\p{L}]+(?:['’]\p{L}+)?|[%°$€£<>=≤≥≠±×~]/gu) ?? [])
-    .filter((word) => !/^(?:an?|the)$/.test(word))
-    .map((word) => SAME_WORD.get(word) ?? word)
+const observationKey = (s) => {
+  const text = String(s ?? "").normalize("NFKC").replace(/[\u2212\u2013](?=\.?\d)/g, "-");
+  // Quoted words are what the result shows, so they are compared exactly.
+  const tokens = text.match(/(?<!\p{L})['"\u201c\u2018][^'"\u201c\u201d\u2018\u2019]{1,80}['"\u201d\u2019](?!\p{L})|(?<![\p{L}\p{M}\p{N}])[-+]?(?:\d+|\.\d)\d*(?:[.,:/]\d+)*|\d+(?:[.,:/]\d+)*|\p{L}[\p{L}\p{M}]*(?:['\u2019]\p{L}+)?[+#]*|[^\s\p{L}\p{M}\p{N}.,;:!?()'"\u201c\u201d\u2018\u2019\u2010-\u2015-]/gu) ?? [];
+  return tokens
+    // "A" names something in "Option A", and is an article at the start or in lower case.
+    .filter((word, i) => !/^(?:an?|the|An|The)$/.test(word) && !(word === "A" && i === 0 && /^\p{Ll}/u.test(tokens[1] ?? "") && !/^(?:is|was|has)$/.test(tokens[1])))
+    .map((word) => /^['"\u201c\u2018]/.test(word) ? word : SAME_WORD.get(word.toLowerCase()) ?? word.toLowerCase())
     .join(" ");
+};
 
 function canonPath(p) {
   if (typeof p !== "string" || !p) return p;
@@ -118,7 +123,7 @@ export function assess(brief, findings, evidence, options = {}) {
     if (results.length === 1 && f.status === "pass") {
       const normObs = meaningful(f.observation) ? normalize(f.observation) : "";
       const isEditReq = isEditRequirement(r);
-      const obsKey = observationKey(normObs) || normObs;
+      const obsKey = observationKey(f?.observation) || normObs;
       const isDuplicateObs = Boolean(normObs) && seenObservations.has(obsKey);
       const repeatsPrompt = Boolean(normObs) && [r.check, r.instruction].some((s) => normalize(s) === normObs);
       const validFiles =
