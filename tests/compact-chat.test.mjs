@@ -4,6 +4,31 @@ import { runInNewContext } from "node:vm";
 import { minify } from "terser";
 import { chatIdentifiers, compactChat } from "../scripts/compact-chat.mjs";
 
+test("chat shares renamed destructuring keys without changing reads, defaults, rest or workers", () => {
+  const source = `
+    "use strict";
+    const seen = [];
+    const input = new Proxy({other: 12}, {
+      get(obj, key) { seen.push(key); return obj[key] }
+    });
+    function worker({repeatedProperty: a}) { return a }
+    function read({repeatedProperty: I = 5, ...rest}) { return [I, rest] }
+    const {repeatedProperty: J = read(input)} = input;
+    let K;
+    ({"repeatedProperty": K = J} = input);
+    const {nested: {repeatedProperty: L = K}} = {nested: input};
+    const {repeatedProperty = L} = input;
+    JSON.stringify([seen, repeatedProperty, worker.toString()])
+  `;
+  const options = { minSavings: 4, dataKeys: true, singleQuote: true, shortNames: true, patternKeys: true };
+  const packed = compactChat(source, options);
+  assert.match(packed, /\{\[M\]: I = 5, \.\.\.rest\}/);
+  assert.ok(packed.includes("{repeatedProperty = L}"), "shorthand still binds the original name");
+  const result = runInNewContext(JSON.parse(JSON.stringify(packed)));
+  assert.equal(result, runInNewContext(source));
+  assert.equal(runInNewContext("(" + JSON.parse(result)[2] + ")({repeatedProperty: 7})"), 7);
+});
+
 test("chat shares single letters with the constant pool without capturing references", () => {
   const src = `
     function worker(){return "lookupResult"}
