@@ -79,11 +79,11 @@ function device(network = path => get(path)) {
   }
   d.start = (source = code) => {
     const on = {}, waits = [];
-    const self = { location: { origin: SITE }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: {} };
+    const self = { location: { origin: SITE }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: { active: d.active } };
     vm.runInNewContext(source, { self, caches, fetch, crypto, Response, Headers, Request, URL, TextDecoder, Uint8Array, Error, Object, Array, Promise, JSON, Date, Set, RegExp });
     const fire = async (name, event) => { on[name]({ waitUntil: p => waits.push(p), ...event }); return Promise.all(waits.splice(0)); };
     return {
-      install: async () => { await fire("install", {}); await fire("activate", {}); },
+      install: async () => { await fire("install", {}); await fire("activate", {}); d.active = self; },
       send: (data, ports = []) => fire("message", { data, ports }),
       // undefined when the worker leaves the request to the browser.
       ask: (path, init = {}) => {
@@ -292,6 +292,7 @@ test("Clear cache wins over a second tab's queued save and a restarted controlle
   assert.deepEqual([...d.stores.keys()], []);
   assert.equal(d.asked.length, 0);
   // A fresh installation can save again.
+  d.active = null;
   const fresh = d.start();
   await fresh.install();
   await fresh.send(request);
@@ -299,15 +300,41 @@ test("Clear cache wins over a second tab's queued save and a restarted controlle
   assert.equal(await (await fresh.ask(request.keep[0])).text(), "worker " + gen.APP_BUILD);
 });
 
-test("a reused registration can rebuild after a new model save, but a sample alone cannot restart it", async () => {
+test("a legacy tab reviving a cleared registration cannot start an offline copy on update", async () => {
+  const d = device(), old = d.start();
+  await old.install();
+  await old.send({ forget: true });
+  // A legacy worker tried to save old chunks and failed midway.
+  await (await d.open("td-offline-shell-partial")).put("/tools.js", new Response("partial"));
+  const next = d.start(other());
+  d.asked.length = 0;
+  await next.install();
+  await next.send({ keep: [], page: "/find-moments" });
+  assert.deepEqual([...d.stores.keys()], []);
+  assert.equal(d.asked.length, 0);
+  d.online = false;
+  await assert.rejects(next.ask("/find-moments", page), /Failed to fetch/);
+});
+
+test("a reused registration needs every saved model key, even after an empty cache reappears", async () => {
   const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start(), url = moments(gen.APP_BUILD);
   await sw.install();
   await sw.send({ forget: true });
+  const model = { bucket: compactBucket, urls: [webUpscaler.url, SITE + "/second-file"] };
+  const request = { keep: [url], model };
   await (await d.open(sampleBucket)).put("/example", new Response("sample"));
-  await sw.send({ keep: [url] });
-  assert.deepEqual([...d.stores.keys()], [sampleBucket]);
-  await (await d.open(compactBucket)).put(webUpscaler.url, new Response("synthetic"));
-  await sw.send({ keep: [url] });
+  const empty = await d.open(compactBucket);
+  d.asked.length = 0;
+  await sw.send(request);
+  await sw.send({ keep: [url] }); // Stale message from an older tab.
+  await empty.put("/unrelated", new Response("runtime"));
+  await sw.send(request);
+  await empty.put(webUpscaler.url, new Response("synthetic"));
+  await sw.send(request);
+  assert.deepEqual([...d.stores.keys()], [sampleBucket, compactBucket]);
+  assert.equal(d.asked.length, 0);
+  await empty.put(model.urls[1], new Response("synthetic"));
+  await sw.send(request);
   d.online = false;
   assert.equal((await sw.ask("/find-moments", page)).status, 200);
   assert.equal(await (await sw.ask(url)).text(), "worker " + gen.APP_BUILD);
@@ -441,7 +468,10 @@ test("Clear cache does not wait for a worker that cannot install, and waits for 
   window.self = window.top = window;
   const stand = {
     window, isSecureContext: true, location: { pathname: "/voice", origin: SITE },
-    caches: { keys: async () => [...buckets], delete: async name => { log.push("delete"); return buckets.delete(name); } },
+    caches: {
+      keys: async () => [...buckets], delete: async name => { log.push("delete"); return buckets.delete(name); },
+      match: async (url, { cacheName }) => buckets.has(cacheName) && url === webUpscaler.url && new Response("saved"),
+    },
     navigator: { onLine: true, serviceWorker: Object.assign(new EventTarget(), {
       ready: new Promise(() => {}), register: async () => { log.push("register"); return registration; }, getRegistration: async () => registration,
     }) },
@@ -450,8 +480,9 @@ test("Clear cache does not wait for a worker that cannot install, and waits for 
   for (const name in stand) Object.defineProperty(globalThis, name, { configurable: true, value: stand[name] });
   t.after(() => { for (const [name, own] of before) own ? Object.defineProperty(globalThis, name, own) : delete globalThis[name]; });
 
-  keepOffline(true);
-  while (!log.includes("register")) await new Promise(resolve => setTimeout(resolve, 50));
+  keepOffline({ bucket: compactBucket, urls: [webUpscaler.url] });
+  for (let i = 0; i < 60 && !log.includes("register"); i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(log.includes("register"));
   buckets.delete(compactBucket); // The app clears models before asking the worker to forget.
   const began = performance.now();
   await forgetOffline();

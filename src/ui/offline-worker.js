@@ -15,7 +15,7 @@
 // The build before stays too, for tabs still open on it and for a release that is
 // taken back. Libraries sit in one bucket for all builds, by versioned address.
 import { isOfflineCode, RUNTIME } from "../tools/offline-code.js";
-import { ownedBuckets, sampleBucket } from "../tools/model-storage.js";
+import { stillSaved } from "./offline.js";
 
 // scripts/build-html.mjs fills this in: { id, build, libraries, script, pages, files }.
 const BUILD = __OFFLINE_BUILD__;
@@ -142,17 +142,15 @@ async function tidy(installing = false) {
   }
 }
 
-async function keep({ keep: list, page }) {
+async function keep({ keep: list, page, model }) {
   // A late keep after Clear cache must not start a shell. Chrome can reuse
   // this worker without another install when a tab saves a model again.
-  const names = await caches.keys();
-  const model = names.find(name => name !== sampleBucket && ownedBuckets.includes(name));
-  if (!names.includes(SHELL) && !model) return;
+  if (!await caches.match(DONE, { cacheName: SHELL }) && !await stillSaved(model)) return;
   // Keep both handles across slow fetches. Reopening by name could recreate
   // a bucket deleted while the network was busy.
   const [cache, code] = await Promise.all([caches.open(SHELL), caches.open(CODE)]);
   const restoring = !await cache.match(DONE);
-  if (restoring && (!model || !await caches.has(model))) return;
+  if (restoring && !await stillSaved(model)) return;
   await saveShell(cache, code);
   // Reusing the registration skips activate too. A tab opened while it was
   // unregistered still needs a controller before it can go offline.
@@ -216,8 +214,13 @@ const inTurn = work => (turn = turn.catch(() => {}).then(work));
 
 self.addEventListener("install", event => event.waitUntil(inTurn(async () => {
   await tidy(true);
-  const [cache, code] = await Promise.all([caches.open(SHELL), caches.open(CODE)]);
-  await saveShell(cache, code);
+  // A legacy tab can revive its registration after Clear cache. Automatic
+  // updates may carry forward a complete shell, never a cleared or partial
+  // one. A fresh registration can still explicitly install without a model.
+  if (!self.registration.active || (await shells()).length) {
+    const [cache, code] = await Promise.all([caches.open(SHELL), caches.open(CODE)]);
+    await saveShell(cache, code);
+  }
   await self.skipWaiting();
 })));
 self.addEventListener("activate", event => event.waitUntil((async () => {

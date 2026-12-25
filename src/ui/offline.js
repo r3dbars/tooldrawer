@@ -5,7 +5,32 @@ import { CODE_CHANNEL, isOfflineCode } from "../tools/offline-code.js";
 import { ownedBuckets, sampleBucket } from "../tools/model-storage.js";
 
 const code = new Set();
-let ready = false, cleared = false, timer, listening = false, sending;
+let ready, cleared = false, timer, listening = false, sending, channel, generation = 0;
+
+// A paused tab can resume with a positive has() from before Clear cache.
+// Do not reopen that bucket just to check the model line.
+export async function savedCache(name) {
+  const before = generation;
+  if (await caches.has(name) && before === generation) return caches.open(name);
+}
+
+// Shared with the service worker. Check the same required keys as the model
+// line, without creating buckets or reading response bodies. An empty cache,
+// a saved sample or an unrelated runtime file is not a saved model.
+export async function stillSaved(model) {
+  if (!model || !ownedBuckets.includes(model.bucket) || model.bucket === sampleBucket ||
+      !Array.isArray(model.urls) || !model.urls.length) return false;
+  for (const url of model.urls) {
+    if (typeof url !== "string" || !(await caches.match(url, { cacheName: model.bucket, ignoreVary: true }))?.ok) return false;
+  }
+  return true;
+}
+
+function reset() {
+  generation++;
+  ready = undefined;
+  clearTimeout(timer);
+}
 
 function add(names) {
   if (!Array.isArray(names)) return;
@@ -25,12 +50,12 @@ async function send() {
   try {
     // Another tab may have cleared every model while this one was offline.
     // Registering again would undo the unregister, even without a keep message.
-    const names = await caches.keys();
-    if (!names.some(name => name !== sampleBucket && ownedBuckets.includes(name))) {
-      ready = false;
+    const model = ready;
+    if (!await stillSaved(model)) {
+      if (ready === model) ready = undefined;
       return;
     }
-    if (!ready) return;
+    if (ready !== model) return;
     const workers = navigator.serviceWorker;
     if (!listening) {
       listening = true;
@@ -41,7 +66,9 @@ async function send() {
     await workers.register("/sw.js", { updateViaCache: "none" });
     // Not awaited: after an install that failed, nothing is ever ready.
     // The path only. A question mark part or a # part can hold somebody's words.
-    workers.ready.then(({ active }) => { if (ready) active.postMessage({ keep: [...code], page: location.pathname }); });
+    workers.ready.then(({ active }) => {
+      if (ready === model) active.postMessage({ keep: [...code], page: location.pathname, model });
+    });
   } catch { /* Private windows and full disks refuse this. The tool works as before. */ }
 }
 
@@ -49,17 +76,19 @@ async function send() {
 export function watchCode() {
   if (window.self !== window.top || !globalThis.isSecureContext || !navigator.serviceWorker) return;
   try {
-    new BroadcastChannel(CODE_CHANNEL).onmessage = event => add(event.data);
+    channel = new BroadcastChannel(CODE_CHANNEL);
+    channel.onmessage = event => event.data?.forget ? reset() : add(event.data);
     new PerformanceObserver(list => add(list.getEntries().map(e => e.name))).observe({ type: "resource", buffered: true });
   } catch { /* An older browser. */ }
 }
 
 // Whether the open tool's model is saved on this device. After Clear cache a check that
 // began earlier can still say yes, so wait for one that says no.
-export function keepOffline(saved) {
-  if (!saved) cleared = false;
-  if (!saved || cleared || ready || window.self !== window.top || !globalThis.isSecureContext || !navigator.serviceWorker) return;
-  ready = true;
+export function keepOffline(model) {
+  if (!model) cleared = false;
+  if (!model || cleared || window.self !== window.top || !globalThis.isSecureContext || !navigator.serviceWorker) return;
+  if (ready?.bucket === model.bucket && ready.urls.length === model.urls.length && ready.urls.every((url, i) => url === model.urls[i])) return;
+  ready = model;
   later();
 }
 
@@ -68,9 +97,9 @@ const wipe = async () => { await Promise.all((await caches.keys()).filter(name =
 
 // The worker may be saving right now. It finishes that, deletes everything and says so.
 export async function forgetOffline() {
-  ready = false;
+  reset();
   cleared = true;
-  clearTimeout(timer);
+  channel?.postMessage({ forget: true });
   // A stuck install holds up every step below, unregister() too. Three seconds for all of them.
   const limit = new Promise(resolve => setTimeout(resolve, 3000)), soon = work => Promise.race([work, limit]);
   await soon(sending);
