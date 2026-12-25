@@ -14,6 +14,9 @@ try {
 } catch {
   throw Error("Corrupt or unreadable intake file: " + file);
 }
+if (!intake || typeof intake !== "object" || Array.isArray(intake)) {
+  throw Error("Corrupt or unreadable intake file: " + file);
+}
 function formatIntakeFindings({ findings, blocked = [], review = [] }) {
   const blockedList = Array.isArray(blocked) ? blocked : [];
   const reviewList = Array.isArray(review) ? review : [];
