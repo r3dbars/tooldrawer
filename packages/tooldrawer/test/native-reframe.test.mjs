@@ -2,13 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { nativeSupport } from "../src/core/native-support.mjs";
-import { videoSource, writeExternalAnalysis } from "../src/core/reframe-analysis-cache.mjs";
+import { computeAnalysisKey, encodeCacheEnvelope, videoSource, writeExternalAnalysis } from "../src/core/reframe-analysis-cache.mjs";
 
 const run = promisify(execFile);
 const bin = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
@@ -71,6 +71,50 @@ test("native reframe switches from left to right in the saved video with Chrome 
     assert.ok((await pixel(3.6, saved))[0] > 200);
     assert.ok((await pixel(4.4, saved))[2] > 200);
   });
+});
+
+test("saved framing must include speech before the first picture, even without ffprobe", async t => {
+  if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and the CLI video runtime");
+  const dir = await mkdtemp(join(tmpdir(), "reframe-reuse-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const clip = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const input = join(dir, "late.mp4"), plan = join(dir, "plan.json"), copy = join(dir, "copy.json"), output = join(dir, "out.mp4");
+  const env = { ...process.env, PATH: dir, TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg", TOOLDRAWER_CHROME_PATH: "/missing" };
+  const cli = (...args) => run(process.execPath, [bin, "reframe-video", input, "--offline", "--json", "--full",
+    "--analysis-out", copy, "--overwrite", ...args], { env });
+  for (const delay of ["0.834167", "0.12", "0.009"]) {
+    await run("ffmpeg", ["-v", "error", "-y", "-itsoffset", delay, "-i", clip, "-i", clip,
+      "-map", "0:v", "-map", "1:a", "-c", "copy", "-movie_timescale", "1000000", input]);
+    const { streams: [video] } = JSON.parse((await run("ffprobe", ["-v", "error", "-show_entries",
+      "stream=width,height,start_time,duration", "-of", "json", input])).stdout);
+    const source = await videoSource(input);
+    const save = duration => writeExternalAnalysis(plan, { width: video.width, height: video.height, duration,
+      shots: [{ id: 0, start: 0, end: duration }], tracks: [] }, source, { overwrite: true });
+    await save(Number(video.duration));
+    await writeFile(copy, "keep");
+    for (const flags of [["--analyze-only"], ["-o", output]]) {
+      await assert.rejects(cli("--analysis-in", plan, ...flags), error => error.code === 2 && JSON.parse(error.stdout).error.code === "invalid_input");
+      assert.equal(await readFile(copy, "utf8"), "keep");
+      assert.equal(existsSync(output), false);
+    }
+    if (delay === "0.009") {
+      // A short plan even in a current envelope must trigger fresh analysis.
+      // With ffprobe hidden, that should fail without overwriting the file.
+      const meta = await computeAnalysisKey(input);
+      const folder = join(dir, "reframe-analysis"), entry = join(folder, meta.key + ".json.gz");
+      await mkdir(folder);
+      await writeFile(entry, encodeCacheEnvelope(JSON.parse(await readFile(plan, "utf8")), meta));
+      await assert.rejects(cli("--analyze-only"), error => error.code === 4 && /ffprobe/.test(error.stdout));
+      assert.equal(existsSync(entry), false);
+      assert.equal(await readFile(copy, "utf8"), "keep");
+    }
+    const duration = Number(video.start_time) + Number(video.duration);
+    await save(duration);
+    const result = JSON.parse((await cli("--analysis-in", plan, "--analyze-only")).stdout);
+    assert.equal(result.analysisCached, true);
+    assert.equal(result.durationSec, Number(duration.toFixed(3)));
+    assert.deepEqual(await readFile(copy), await readFile(plan));
+  }
 });
 
 test("fresh native analysis works offline on silent footage and can be reused", async t => {

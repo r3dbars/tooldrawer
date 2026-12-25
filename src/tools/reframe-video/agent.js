@@ -6,6 +6,7 @@
 // Bundled as one browser module, reframe-agent.js, beside reframe-worker.js and
 // the ONNX Runtime files. Keep the panel (../reframe-video.js) and anything that
 // reports from a page out of here.
+import { Input, BlobSource, MP4, QTFF, MATROSKA, WEBM } from "mediabunny";
 import { analyzeVideo } from "./analyze.js";
 import { overridesNeedAnalysis, planForAgent, validateOverrides } from "./agent-plan.js";
 import { exportReframed, openVideo } from "./media.js";
@@ -13,6 +14,29 @@ import { cameraAt, planMoves } from "./planner.js";
 import { settle } from "./settle.js";
 
 export { settle };
+
+// Node can read the movie clock from this same bundle without Chrome,
+// ffprobe, or a decoder. Older native plans could omit the entire lead,
+// even when it was shorter than one frame.
+export async function missesOpeningAudio(file, duration) {
+  const input = new Input({ source: new BlobSource(file), formats: [MP4, QTFF, MATROSKA, WEBM] });
+  try {
+    if (!await input.canRead()) return false;
+    const [video, audio] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
+    if (!video || !audio) return false;
+    const [first, sound] = await Promise.all([video.getFirstTimestamp(), audio.getFirstTimestamp()]);
+    const start = Math.max(0, sound);
+    if (first <= start) return false;
+    // Native plans use the track header. Browser plans use packet times,
+    // which can differ on variable-rate footage. Accept either full span.
+    const end = await video.getDurationFromMetadata();
+    const plannedEnd = start + duration + 0.000002; // ffprobe rounds both times to microseconds.
+    if (end != null && plannedEnd >= end) return false;
+    return plannedEnd < await video.computeDuration();
+  } finally {
+    input.dispose();
+  }
+}
 
 const MODES = ["auto", "split", "fit"], SIZES = [undefined, 720, 1080];
 // Where each step ends on the way from 0 to 1.

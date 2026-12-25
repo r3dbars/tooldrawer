@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { once } from "node:events";
 import { createCanvas, ImageData } from "@napi-rs/canvas";
 import { source, videoPcm } from "./local-video.mjs";
-import { inputError, ToolError } from "./errors.mjs";
+import { inputError, ToolError, unsupportedError } from "./errors.mjs";
 import { reframeModels, reframeModel } from "./reframe-assets.mjs";
 import { cameraAt } from "../shared/reframe-video/planner.js";
 import { createAnalysis, loadLrAsd, SOURCES, boxReader, putScores, paintFrame, createScratch, drawRegion, TALKSET_CROP, settle } from "../video-runtime/reframe-native.js";
@@ -12,7 +12,11 @@ const failure = () => new ToolError("FFmpeg could not read or save the video.", 
 
 export async function inspectVideo(path, signal) {
   const { stdout } = await promisify(execFile)("ffprobe", ["-v", "error", "-show_entries",
-    "stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate,start_time,duration:stream_side_data=rotation:format=start_time,duration", "-of", "json", ...source(path)], { signal });
+    "stream=codec_type,codec_name,width,height,avg_frame_rate,sample_rate,start_time,duration:stream_side_data=rotation:format=start_time,duration", "-of", "json", ...source(path)], { signal })
+    .catch(error => {
+      if (error.code === "ENOENT") throw unsupportedError("Install FFmpeg with ffprobe to reframe this video locally.");
+      throw error;
+    });
   const { streams, format } = JSON.parse(stdout);
   const video = streams.find(s => s.codec_type === "video"), audio = streams.find(s => s.codec_type === "audio");
   let { width, height } = video ?? {};

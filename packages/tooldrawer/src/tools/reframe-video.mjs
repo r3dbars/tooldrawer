@@ -1,5 +1,5 @@
 // Prefer local FFmpeg and ONNX. Keep the isolated Chrome runtime as an alternative.
-import { rmSync } from "node:fs";
+import { openAsBlob, rmSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, stat, readFile, readdir, readlink, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -410,6 +410,21 @@ export async function reframeVideo({
     }
   }
 
+  // A matching source hash doesn't tell us whether an older analyzer
+  // counted speech before the picture. Check before planning or copying.
+  if (cachedAnalysis) {
+    const { missesOpeningAudio } = await import("../video-runtime/reframe-agent.js");
+    const duration = cachedAnalysis.duration ?? cachedAnalysis.length ?? cachedAnalysis.shots.at(-1).end;
+    const stale = await missesOpeningAudio(await openAsBlob(absInput), duration);
+    signal?.throwIfAborted();
+    if (stale) {
+      if (analysisSource === "external") throw inputError("The analysis misses speech before the first picture.",
+        "Leave out --analysis-in to check this video again.");
+      await dropCachedAnalysis(cacheMeta.key);
+      cachedAnalysis = analysisSource = null;
+    }
+  }
+
   // Plan from a saved analysis right away. It shows a wrong override before Chrome has
   // to open, and a saved analysis that is damaged in a way its checks do not see.
   let planned = null;
@@ -427,7 +442,7 @@ export async function reframeVideo({
     }
   }
 
-  // Zero-Chrome fast path: analyzeOnly with a cached or supplied analysis runs in Node (<10 ms).
+  // A checked analysis needs neither Chrome nor a model to inspect.
   if (analyzeOnly && cachedAnalysis) {
     const durationSec = cachedAnalysis.duration ?? cachedAnalysis.length ?? planned.plan.segments.at(-1)?.end ?? 0;
     const facts = checkReframeFacts({
