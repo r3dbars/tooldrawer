@@ -213,7 +213,7 @@ async function main() {
   if (process.platform !== "darwin") no("Running jobs is for a Mac. On another system use npm run check.");
   const start = state();
   if (start.dirty) no("The checkout has changes or new files that are not committed. GitHub would not see them. Commit first.");
-  let me; try { me = git("config", "user.email"); } catch { no("Git has no user.email, so nobody can tell your commits from others'."); }
+  let me; try { me = git("var", "GIT_AUTHOR_IDENT").match(/<(.+)> /)[1]; } catch { no("Git does not know your email, so nobody can tell your commits from others'."); }
   const others = git("log", "--format=%H %ae", `${options.base}..HEAD`).split("\n").filter(line => line && line.slice(line.indexOf(" ") + 1) !== me).length;
   if (others && options.reviewed !== start.commit) no(`Another author wrote ${others} of the commits since ${options.base}. Read them, then pass --reviewed ${start.commit}`);
   for (const dir of ["", "packages/tooldrawer/"]) {
