@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { evidence, hostedJobs, jobEnv, pushStarts, skipsIn, staleInstall } from "../scripts/ci-local.mjs";
+import { evidence, hostedJobs, jobEnv, pushStarts, sameWorkflow, skipsIn, staleInstall } from "../scripts/ci-local.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = path => readFileSync(join(root, path), "utf8");
@@ -34,6 +34,17 @@ test("a workflow this command does not understand stops it", () => {
   assert.throws(() => jobs(check, changed(local, "        include:\n", "        include:\n          - os: macos-latest\n            node: \"26\"\n")), /matrix/);
 });
 
+test("any change to what a workflow does stops this command, however it is written", () => {
+  const same = (file, yml) => sameWorkflow(".github/workflows/" + file, yml);
+  same("check.yml", check); same("local-package.yml", local);
+  same("check.yml", "# A new comment\n" + check.replace(/(actions\/checkout)@\S+ # \S+/, "$1@abc # v9"));
+  for (const added of ["  lint: # new\n", '  "lint":\n', "      - run: npm run lint\n"]) assert.throws(() => same("check.yml", check + added), /check\.yml changed/);
+  for (const [from, to] of [['- "LICENSE"', "- LICENSE.md"], ["    env:\n", "    env:\n      NEW: 1\n"], ["    paths:\n", "    paths-ignore:\n"]]) {
+    assert.ok(local.includes(from));
+    assert.throws(() => same("local-package.yml", local.replace(from, to)), /local-package\.yml changed/);
+  }
+});
+
 test("only macOS on the same Node major counts as the same system", () => {
   const mac = { platform: "darwin", arch: "arm64" }, cell = name => jobs().find(job => job.name === name);
   assert.equal(evidence(cell("macos-latest / Node 24"), "24.21.0", mac).level, "same system");
@@ -47,7 +58,8 @@ test("only macOS on the same Node major counts as the same system", () => {
 
 test("the path filter decides whether Local package starts", () => {
   assert.equal(pushStarts(check, ["docs/README.md"]), true);
-  assert.equal(pushStarts(check, []), false);
+  assert.equal(pushStarts(check, []), true, "Check has no path filter, so an empty commit starts it too");
+  assert.equal(pushStarts(local, []), false);
   assert.equal(pushStarts(local, ["docs/README.md", "packages/tooldrawer.md"]), false);
   for (const file of ["packages/tooldrawer/src/cli.mjs", "LICENSE", "package.json"]) assert.equal(pushStarts(local, [file]), true, file);
   assert.throws(() => pushStarts(local.replaceAll('"LICENSE"', '"*.md"'), []), /path filter/);
@@ -65,7 +77,7 @@ test("installed packages must match the lockfile", () => {
 });
 
 test("jobs get no tokens, and skips are counted", () => {
-  const env = jobEnv({ HOME: "/h", PATH: "/bin", GH_TOKEN: "t", NPM_TOKEN: "t", NODE_OPTIONS: "--import=x", npm_config_registry: "x" }, "/n/bin/node", "run");
+  const env = jobEnv({ HOME: "/h", PATH: "/bin", GH_TOKEN: "t", NPM_TOKEN: "t", NODE_OPTIONS: "--import=x", npm_config_registry: "x" }, "/n/bin", "run");
   assert.deepEqual(Object.keys(env).sort(), ["HOME", "PATH", "TOOLDRAWER_DIAGNOSTICS", "TOOLDRAWER_QA_RUN", "WRANGLER_SEND_METRICS", "npm_config_userconfig"]);
   assert.deepEqual([env.PATH.split(":")[0], env.TOOLDRAWER_DIAGNOSTICS], ["/n/bin", "audit"]);
   assert.equal(skipsIn("✔ 5 passed, 0 failed, 2 skipped in\n✔ 1 passed, 0 failed, 1 skipped"), 3);
@@ -84,14 +96,18 @@ function repo(t, body = "process.exit(0)") {
     writeFileSync(join(dir, at, "package.json"), JSON.stringify({ engines: { node: ">=20.12.0" } }));
     for (const lock of ["package-lock.json", "node_modules/.package-lock.json"]) writeFileSync(join(dir, at, lock), '{"packages":{}}');
   }
+  writeFileSync(join(dir, ".bun-version"), "1.2.3\n");
+  mkdirSync(join(dir, "node_modules/fake"));
+  writeFileSync(join(dir, "node_modules/fake/bun"), "#!/bin/sh\necho 1.2.3\n", { mode: 0o755 });
   writeFileSync(join(dir, ".gitignore"), "node_modules\ndist/\n");
   const git = (...args) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).trim();
   const commit = (message, ...args) => { git("add", "-A"); git("commit", "-qm", message, ...args); return git("rev-parse", "HEAD"); };
+  writeFileSync(join(dir, "LICENSE"), "");
   git("init", "-q"); git("config", "user.email", "dev@example.com"); git("config", "user.name", "Dev");
   commit("base"); git("branch", "base");
   writeFileSync(join(dir, "scripts/check.mjs"), body);
   const head = commit("change");
-  const env = { ...process.env }; delete env.GITHUB_ACTIONS;
+  const env = { ...process.env, PATH: join(dir, "node_modules/fake") + ":" + process.env.PATH }; delete env.GITHUB_ACTIONS;
   const start = (args, extra) => [process.execPath, ["scripts/ci-local.mjs", "--base", "base", ...args], { cwd: dir, encoding: "utf8", env: { ...env, ...extra } }];
   return { dir, git, commit, head, start, run: (args, extra) => spawnSync(...start(args, extra)) };
 }
@@ -106,6 +122,16 @@ test("a passing run writes a receipt for this commit that leaves Linux to GitHub
   assert.deepEqual(receipt.hosted.filter(job => job.local !== "not run").map(job => [job.name, job.local, job.evidence]), [["package", "passed", "partial"]]);
 });
 
+test("the steps run on the Node the receipt names, whatever its file is called", mac, t => {
+  const { dir, start } = repo(t, `import { execFileSync } from "node:child_process";
+    process.exit(execFileSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).trim() === process.execPath ? 0 : 1);`);
+  const renamed = join(dir, "node_modules/node-26");
+  cpSync(realpathSync(process.execPath), renamed);
+  const [, args, options] = start(["--run", "check:package"]);
+  const { status, stderr } = spawnSync(renamed, args, options);
+  assert.equal(status, 0, stderr);
+});
+
 test("a failed job, or a checkout that changes under it, fails the run", mac, t => {
   for (const [body, problem] of [["process.exit(7)", undefined], ["import { writeFileSync } from 'node:fs'; writeFileSync('new.txt', '')", /changed during/]]) {
     const { status, stdout } = repo(t, body).run(["--run", "check:package", "--json"]);
@@ -116,7 +142,10 @@ test("a failed job, or a checkout that changes under it, fails the run", mac, t 
 });
 
 test("it refuses before starting: Actions, a dirty tree, another author, old packages and unknown jobs", mac, t => {
-  const { dir, run, commit } = repo(t);
+  const { dir, run, git, commit } = repo(t);
+  const other = join(dir, "node_modules/other");
+  mkdirSync(other);
+  writeFileSync(join(other, "bun"), "#!/bin/sh\necho 9\n", { mode: 0o755 });
   const refused = (args, reason, env) => {
     const { status, stderr } = run(args, env);
     assert.deepEqual([status, existsSync(join(dir, "dist"))], [2, false], stderr);
@@ -127,23 +156,33 @@ test("it refuses before starting: Actions, a dirty tree, another author, old pac
   refused(["--run", "check:package,"], /cannot run here/);
   refused(["--base", "nowhere"], /not a commit/);
   writeFileSync(join(dir, "new.txt"), "");
+  git("config", "status.showUntrackedFiles", "no");
   refused(["--run", "check:package"], /not committed/);
-  const theirs = commit("theirs", "--author=Pat Example <pat@example.org>");
+  rmSync(join(dir, "new.txt"));
+  git("update-index", "--skip-worktree", "LICENSE");
+  refused(["--run", "check:package"], /not committed/);
+  git("update-index", "--no-skip-worktree", "LICENSE");
+  writeFileSync(join(dir, "new.txt"), "");
+  commit("theirs", "--author=Pat Example <pat@example.org>");
+  refused(["--run", "check:package"], /Another author wrote 1 /);
+  git("commit", "-q", "--amend", "--allow-empty", "-m", "theirs", "--author=Pat <>");
+  const nameless = git("rev-parse", "HEAD");
   refused(["--run", "check:package"], /Another author/);
-  refused(["--run", "check:package", "--reviewed", theirs.slice(0, 8)], /Another author/);
+  refused(["--run", "check:package", "--reviewed", nameless.slice(0, 8)], /Another author/);
   writeFileSync(join(dir, "node_modules/.package-lock.json"), '{"packages":{"node_modules/x":{}}}');
-  refused(["--run", "check:package", "--reviewed", theirs], /does not match/);
+  refused(["--run", "check:package", "--reviewed", nameless], /does not match/);
   writeFileSync(join(dir, "node_modules/.package-lock.json"), '{"packages":{}}');
-  assert.equal(run(["--run", "check:package", "--reviewed", theirs]).status, 0);
+  refused(["--run", "check:unit", "--reviewed", nameless], /Bun 1\.2\.3 and PATH has 9/, { PATH: other + ":" + process.env.PATH });
+  assert.equal(run(["--run", "check:package", "--reviewed", nameless]).status, 0);
 });
 
-test("stopping it stops the job's own children and records no pass", mac, async t => {
+test("stopping it stops the job's own children, also a job that ignores the signal, and records no pass", mac, async t => {
   const { dir, start } = repo(t, `import { spawn } from "node:child_process";
-    const child = spawn("sleep", ["60"], { stdio: "ignore" }); console.log("child " + child.pid); setInterval(() => {}, 1000);`);
+    const child = spawn("sleep", ["60"], { stdio: "ignore" }); process.on("SIGTERM", () => {}); console.log("child " + child.pid); setInterval(() => {}, 1000);`);
   const [command, args, options] = start(["--run", "check:package,check:unit"]);
   const child = spawn(command, args, options);
   let text = "";
-  const pid = await new Promise(done => child.stderr.on("data", chunk => { text += chunk; const m = /child (\d+)/.exec(text); if (m) done(Number(m[1])); }));
+  const pid = await new Promise((done, fail) => (child.once("close", () => fail(Error(text))), child.stderr.on("data", chunk => { text += chunk; const m = /child (\d+)/.exec(text); if (m) done(Number(m[1])); })));
   child.kill("SIGTERM");
   assert.equal(await new Promise(done => child.once("close", done)), 1);
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
