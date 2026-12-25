@@ -53,7 +53,7 @@ export const TEST_FLAGS = ["--test", "--test-timeout=300000"];
 // These hold for the whole repo, so the scan ties no single change to them.
 export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs", "tests/source-rules.test.mjs", "tests/tool-facts.test.mjs"];
 // Changes the map cannot judge: dependencies, the build itself. Run every unit test.
-export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", ".bun-version"];
+export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", "scripts/build-cache.mjs", ".bun-version"];
 // Generated outputs and the inputs that produce them. The scan follows these like imports, and
 // a change that reaches one rebuilds the UI before tests run.
 export const GENERATED = {
