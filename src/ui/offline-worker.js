@@ -15,6 +15,7 @@
 // The build before stays too, for tabs still open on it and for a release that is
 // taken back. Libraries sit in one bucket for all builds, by versioned address.
 import { isOfflineCode, RUNTIME } from "../tools/offline-code.js";
+import { ownedBuckets, sampleBucket } from "../tools/model-storage.js";
 
 // scripts/build-html.mjs fills this in: { id, build, libraries, script, pages, files }.
 const BUILD = __OFFLINE_BUILD__;
@@ -142,13 +143,20 @@ async function tidy(installing = false) {
 }
 
 async function keep({ keep: list, page }) {
-  // Only an install starts a shell. Another tab can still send keep after Clear
-  // cache, even to a restarted worker. Hold both handles across slow fetches:
-  // opening by name again would recreate a bucket deleted in the meantime.
-  if (!await caches.has(SHELL)) return;
+  // A late keep after Clear cache must not start a shell. Chrome can reuse
+  // this worker without another install when a tab saves a model again.
+  const names = await caches.keys();
+  const model = names.find(name => name !== sampleBucket && ownedBuckets.includes(name));
+  if (!names.includes(SHELL) && !model) return;
+  // Keep both handles across slow fetches. Reopening by name could recreate
+  // a bucket deleted while the network was busy.
   const [cache, code] = await Promise.all([caches.open(SHELL), caches.open(CODE)]);
-  if (!await cache.match(DONE)) return;
+  const restoring = !await cache.match(DONE);
+  if (restoring && (!model || !await caches.has(model))) return;
   await saveShell(cache, code);
+  // Reusing the registration skips activate too. A tab opened while it was
+  // unregistered still needs a controller before it can go offline.
+  if (restoring) await self.clients.claim();
   if (typeof page === "string" && PAGE.test(page)) await savePage(cache, page).catch(() => {});
   await each((Array.isArray(list) ? list : []).filter(address => typeof address === "string" && isOfflineCode(address, origin)).slice(0, 200), async address => {
     // Transformers.js keeps its own copy of the runtime and reads that one.

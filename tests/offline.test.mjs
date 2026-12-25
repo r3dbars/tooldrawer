@@ -9,7 +9,7 @@ import * as gen from "../src/worker/html.generated.js";
 import worker from "../src/worker/index.js";
 import { videoRuntime } from "../src/worker/video-runtime.js";
 import { CODE_PACKAGES, codeReport, isOfflineCode } from "../src/tools/offline-code.js";
-import { compactBucket } from "../src/tools/model-storage.js";
+import { compactBucket, sampleBucket } from "../src/tools/model-storage.js";
 import { webUpscaler } from "../src/tools/real-upscale.js";
 import { websiteCatalog } from "../src/worker/site-tools.js";
 import { publicAssets, withBuildFiles } from "./build-output.mjs";
@@ -297,6 +297,20 @@ test("Clear cache wins over a second tab's queued save and a restarted controlle
   await fresh.send(request);
   d.online = false;
   assert.equal(await (await fresh.ask(request.keep[0])).text(), "worker " + gen.APP_BUILD);
+});
+
+test("a reused registration can rebuild after a new model save, but a sample alone cannot restart it", async () => {
+  const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start(), url = moments(gen.APP_BUILD);
+  await sw.install();
+  await sw.send({ forget: true });
+  await (await d.open(sampleBucket)).put("/example", new Response("sample"));
+  await sw.send({ keep: [url] });
+  assert.deepEqual([...d.stores.keys()], [sampleBucket]);
+  await (await d.open(compactBucket)).put(webUpscaler.url, new Response("synthetic"));
+  await sw.send({ keep: [url] });
+  d.online = false;
+  assert.equal((await sw.ask("/find-moments", page)).status, 200);
+  assert.equal(await (await sw.ask(url)).text(), "worker " + gen.APP_BUILD);
 });
 
 test("an older controller finishing a save after Clear cache cannot reopen the code bucket", async () => {
