@@ -124,3 +124,67 @@ test("the divider must persist with picture above and below it", () => {
   clip.fill(0, 10 * 512);
   assert.deepEqual(splitScenes(clip, 1.5), [{ layout: "split", start: 0.3, end: 0.7 }]);
 });
+
+test("video subtitles, cached words and vertical exports keep late sound on the picture clock", async t => {
+  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  const { decodeAudioToMono } = await import("../src/core/audio.mjs");
+  const { videoPcm } = await import("../src/core/local-video.mjs");
+  const { transcribe } = await import("../src/tools/transcribe.mjs");
+  const { reframeVideo } = await import("../src/tools/reframe-video.mjs");
+  const dir = await scratch(t);
+  const settings = { TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" };
+  for (const [key, value] of Object.entries(settings)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const onset = pcm => {
+    const sample = pcm.findIndex(x => Math.abs(x) > 0.025);
+    assert.ok(sample >= 0);
+    return sample / 16000;
+  };
+  for (const delay of [0, 1]) {
+    const inputPath = join(dir, delay + ".mp4");
+    await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=10:d=3",
+      "-itsoffset", String(delay), "-f", "lavfi", "-i", "anoisesrc=d=2:r=48000:seed=17:a=0.2",
+      "-c:v", "libx264", "-c:a", "aac", inputPath]);
+    const pcm = await videoPcm(inputPath);
+    assert.ok(Math.abs(onset(pcm) - delay) < 0.04);
+    assert.ok(Math.abs(pcm.length / 16000 - (2 + delay)) < 0.04);
+    if (!delay) {
+      const { stdout } = await run("ffmpeg", ["-v", "error", "-i", inputPath, "-vn", "-ac", "1",
+        "-ar", "16000", "-f", "f32le", "-"], { encoding: "buffer" });
+      assert.deepEqual(Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength), stdout);
+    }
+
+    // Stand in only for recognition. Both tools must hit this same PCM-keyed entry.
+    const timed = words.map(w => ({ ...w, start: w.start + delay, end: w.end + delay }));
+    const seeded = await captionWords(pcm, 3, async () => ({ words: timed }), new AbortController().signal);
+    assert.equal(seeded.analysisCached, false);
+    const options = { inputPath, offline: true };
+    const transcript = await transcribe({ ...options, wordTimestamps: true });
+    const captions = await addCaptions({ ...options, full: true });
+    for (const result of [transcript, captions]) {
+      assert.equal(result.analysisCached, true);
+      assert.deepEqual(result.words, timed);
+    }
+    const streamed = await decodeAudioToMono(inputPath, 16000, { videoClock: true });
+    assert.ok(Math.abs(onset(streamed.samples) - delay) < 0.04);
+    const vertical = await reframeVideo({ ...options, mode: "fit" });
+    for (const result of [captions, vertical]) {
+      const sound = await videoPcm(result.path);
+      assert.ok(Math.abs(onset(sound) - delay) < 0.04);
+    }
+    const visible = async at => {
+      const { stdout } = await run("ffmpeg", ["-v", "error", "-ss", String(at), "-i", captions.path,
+        "-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "-"], { encoding: "buffer" });
+      assert.equal(stdout.length, 320 * 180);
+      return stdout.some(v => v > 180);
+    };
+    assert.equal(await visible(0.3), !delay);
+    assert.equal(await visible(1.3), !!delay);
+  }
+});

@@ -21,15 +21,14 @@ test("npm publication requires a manual request for the exact public main commit
 test("only the isolated publish job gets an identity, and it must use the checked tarball", async () => {
   const yml = await read("workflows/publish-npm.yml");
   const [verify, publish] = yml.split("\n  publish:\n");
-  assert.doesNotMatch(verify, /id-token: write/);
+  assert.match(verify, /^permissions:\n  contents: read\n+\S/m);
+  assert.doesNotMatch(verify, /^ +permissions:|id-token: write/m);
   assert.match(verify, /npm test --prefix packages\/tooldrawer/);
   assert.match(verify, /npm pack --json/);
   assert.match(verify, /npm publish .*--dry-run/);
-  assert.match(verify, /actions\/upload-artifact@/);
   assert.match(publish, /needs: verify/);
-  assert.match(publish, /id-token: write/);
+  assert.match(publish, /^    permissions:\n      contents: read\n      id-token: write\n+    \S/m);
   assert.doesNotMatch(publish, /actions\/checkout|npm (ci|install)|secrets\./);
-  assert.match(publish, /actions\/download-artifact@/);
   const send = publish.indexOf("npm publish ./tooldrawer.tgz --ignore-scripts");
   for (const check of ["openssl dgst -sha512", '"$EXPECTED"', "commits/main", "has($v)", "($v | parts) >"]) {
     assert.ok(publish.includes(check) && publish.indexOf(check) < send, check);
@@ -41,6 +40,28 @@ test("only the isolated publish job gets an identity, and it must use the checke
   assert.ok(publish.indexOf(".dist.integrity == $hash") > send);
   assert.ok(publish.indexOf('."dist-tags"[$tag] == $v') > send);
   assert.match(publish, /exit 1\s*$/);
+});
+
+test("npm hands one verified tarball to the publish workspace in the same run", async () => {
+  const yml = await read("workflows/publish-npm.yml");
+  const [verify, publish] = yml.split("\n  confirm:\n")[0].split("\n  publish:\n");
+  function artifactInputs(job, action) {
+    const steps = job.split("\n      - ").filter(step => step.startsWith(`uses: actions/${action}@`));
+    assert.equal(steps.length, 1, action);
+    assert.match(steps[0], /^        with:$/m);
+    return steps[0].split("\n").filter(line => /^          [\w-]+:/.test(line)).map(line => line.trim()).sort();
+  }
+  // Direct uploads ignore the artifact name. Keep ZIP defaults and download
+  // by name into the workspace without a token or a different run ID.
+  assert.ok(verify.includes('mv "$archive" "$RUNNER_TEMP/tooldrawer.tgz"'));
+  assert.deepEqual(artifactInputs(verify, "upload-artifact"), [
+    "if-no-files-found: error",
+    "name: verified-cli",
+    "path: ${{ runner.temp }}/tooldrawer.tgz",
+    "retention-days: 1",
+  ]);
+  assert.deepEqual(artifactInputs(publish, "download-artifact"), ["name: verified-cli"]);
+  assert.ok(publish.includes("openssl dgst -sha512 -binary tooldrawer.tgz"));
 });
 
 function assertCheckoutCredentialsOff(name, yml) {

@@ -16,6 +16,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { TOOLS_CATALOG } from "../../../src/worker/catalog.js";
 import { currentQaRun, qaRunUrl } from "../../loop/qa-run.mjs";
 
 export const ROOT = resolve(import.meta.dirname, "../../..");
@@ -46,6 +47,26 @@ export function baseEnv(extra = {}) {
 
 export function jsonLines(text) {
   return String(text).split("\n").map(l => l.trim()).filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
+}
+
+// A completed transport event can still contain not_found, an error, or the wrong panel.
+// Only inspect the hosted receipt, never JSON in the supplied script or the final answer.
+const PANELS = new Map(TOOLS_CATALOG.filter(t => t.mcpToolName).map(t => [t.mcpToolName, t.id]));
+export function panelFailed({ server, name, args }, result) {
+  if (server !== HOSTED_SERVER) return false;
+  const expected = name === "open_tool" ? String(args?.tool_id ?? "").trim().toLowerCase() : PANELS.get(name);
+  if (!expected) return false; // Discovery or a retired tool in a saved trial.
+  const failed = r => r?.ok === false || ["not_found", "failed", "error", "declined", "rejected", "canceled", "cancelled"].includes(r?.status) || Boolean(r?.isError || r?.is_error || r?.error);
+  if (failed(result)) return true;
+  let data = result?.structuredContent ?? result?.structured_content ?? result?.content ?? result;
+  if (Array.isArray(data)) data = data.find(c => c?.type === "text")?.text;
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { return true; }
+  }
+  if (data?.tab !== expected || failed(data)) return true;
+  // Older clients only retained the tab. When the server echoes a script,
+  // a different or empty value contradicts the request, even on the right tab.
+  return expected === "voice" && Object.hasOwn(data, "text") && data.text !== (args?.text ?? "");
 }
 
 // What a shell command's output says about failure: null when nothing does, else { exit, receipts }.
@@ -121,6 +142,7 @@ export async function runAgent({ cli, version, build, parse }, { prompt, cwd, se
   return {
     cli, version: typeof version === "function" ? version() : version, model: parsed.model || command.model || null,
     ...(parsed.searched && { searched: true, queries: parsed.queries || [] }),
+    ...(parsed.unconfirmedPanels && { unconfirmedPanels: parsed.unconfirmedPanels }),
     toolCalls: parsed.toolCalls, shellCommands: parsed.shellCommands, ...(parsed.shellFailures && { shellFailures: parsed.shellFailures }), finalText: parsed.finalText,
     exitCode: r.code, timedOut: r.timedOut, durationMs: r.ms, transcriptPath: transcriptPath || null, ...(error && { error }),
   };

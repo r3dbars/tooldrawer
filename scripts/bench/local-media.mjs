@@ -74,7 +74,13 @@ export function resolveLocalBenchMedia(task, { env = process.env, refDir = "scri
         error = `Missing cleared fixture ${fileName} in ${envName}`;
         break;
       }
-      const bytes = readFileSync(found);
+      let bytes;
+      try {
+        bytes = readFileSync(found);
+      } catch (err) {
+        error = `Cannot read cleared fixture ${fileName} in ${envName} (${err.code})`;
+        break;
+      }
       if (Number.isInteger(meta.bytes) && bytes.length !== meta.bytes) {
         error = `Byte length mismatch for ${fileName}: expected ${meta.bytes}, got ${bytes.length}`;
         break;
@@ -86,7 +92,8 @@ export function resolveLocalBenchMedia(task, { env = process.env, refDir = "scri
       }
       caseFiles.set(fileName, {
         path: found,
-        body: c.files ? bytes : undefined,
+        // A later task or repeat must use exactly the bytes verified at preflight.
+        body: bytes,
         contentType: mediaContentType(fileName),
         bytes: bytes.length,
         sha256: actualSha,

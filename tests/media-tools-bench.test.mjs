@@ -2,11 +2,13 @@
 // benchmark references, fail-closed missing-fixture checks, scoring math and runner wiring.
 // Real model runs use `npm run bench:models -- --run <task>` in Chrome.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   buildSavedStemCase,
   composeDialogue,
@@ -129,7 +131,7 @@ test("find-moments timeline is seeded and scoring uses real rankQueryMoments out
   assert.equal(recs.find((r) => r.metric === "precision_at_3.interview").verdict, "fail");
   assert.match(formatScorecard({ results: [partialRow] }), /P@1 \/ P@3 synthetic 100\.0% \/ 100\.0%/);
 
-  // When run.mjs fails closed with row.error for missing fixtures, completed fails and no gate passes.
+  // Legacy error rows still fail completion. New runs reject missing media before scoring.
   const blocked = benchScores({ ...partialRow, error: "Missing required fixture(s) for find-moments: interview" }, { git });
   blocked.forEach(validateScore);
   assert.equal(blocked.find((r) => r.metric === "completed").verdict, "fail");
@@ -257,6 +259,55 @@ test("remove-music mixture SNR calibration and SI-SDR / pause suppression scorin
   assert.equal(recs.find((r) => r.metric === "vocal_sisdr_db.0db").verdict, "pass");
   assert.equal(recs.find((r) => r.metric === "music_suppression_db.pauses").verdict, "fail");
   assert.match(formatScorecard({ results: [row] }), /Vocal SI-SDR \/ suppression 0db/);
+});
+
+test("bench:models checks all selected media before workers, reports or scores", (t) => {
+  // No workers in this checkout. A successful preflight stops at the worker check, offline.
+  const cwd = mkdtempSync(join(tmpdir(), "bench-preflight-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const refs = join(cwd, "scripts/bench/references");
+  const audio = join(cwd, "release-media"), video = join(cwd, "holdout");
+  for (const dir of [refs, audio, video]) mkdirSync(dir, { recursive: true });
+  const pin = text => ({ sha256: createHash("sha256").update(text).digest("hex") });
+  const external = { fixtureSource: "external_local", blocker: "Set TOOLDRAWER_BENCH_MEDIA_DIR" };
+  writeFileSync(join(refs, "find-moments.json"), JSON.stringify({ cases: [
+    { name: "synthetic" },
+    { ...external, name: "interview", clips: { "0.mp4": pin("first"), "1.mp4": pin("second") } },
+  ] }));
+  writeFileSync(join(refs, "remove-music.json"), JSON.stringify({ cases: [
+    { ...external, name: "0db", files: { "stem.wav": { ...pin("stem"), bytes: 4 } } },
+  ] }));
+  writeFileSync(join(audio, "stem.wav"), "stem");
+  writeFileSync(join(video, "0.mp4"), "first");
+  const run = (dirs, ...tasks) => {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/bench/run.mjs", import.meta.url)),
+      "--run", ...tasks, "--shipped", "--repeat", "2"], {
+      cwd, encoding: "utf8", timeout: 10000,
+      env: { ...process.env, TOOLDRAWER_BENCH_MEDIA_DIR: dirs, TOOLDRAWER_SCORES_DIR: join(cwd, "scores") },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, "");
+    assert.equal(existsSync(join(cwd, "dist")), false);
+    assert.equal(existsSync(join(cwd, "scores")), false);
+    return result.stderr;
+  };
+  const unset = run(undefined, "find-moments");
+  assert.match(unset, /find-moments: interview.*TOOLDRAWER_BENCH_MEDIA_DIR/);
+  assert.match(unset, /no scores/i);
+  const onlyAudio = run(audio, "all");
+  assert.match(onlyAudio, /find-moments: interview.*0\.mp4/);
+  assert.ok(onlyAudio.includes(`separated by "${delimiter}"`));
+  assert.match(run(video, "find-moments"), /Missing cleared fixture 1\.mp4/);
+  writeFileSync(join(video, "1.mp4"), "changed");
+  assert.match(run(video, "find-moments"), /SHA-256 mismatch for 1\.mp4/);
+  writeFileSync(join(video, "1.mp4"), "second");
+  const verified = resolveLocalBenchMedia("find-moments", { refDir: refs, env: { TOOLDRAWER_BENCH_MEDIA_DIR: video } });
+  assert.match(run(video, "find-moments"), /moments-worker\.js.*not built/);
+  assert.match(run(video, "find-moments", "remove-music"), /remove-music: 0db.*stem\.wav/);
+  assert.match(run([audio, video].join(delimiter), "find-moments", "remove-music"), /moments-worker\.js.*not built/);
+  assert.match(run(undefined, "edit-video"), /worker\.js.*not built/);
+  writeFileSync(join(video, "1.mp4"), "replaced after preflight");
+  assert.deepEqual(verified.verifiedFiles.get("1.mp4").body, Buffer.from("second"));
 });
 
 test("resolveLocalBenchMedia verifies byte length and SHA-256 across search dirs and fails closed", (t) => {

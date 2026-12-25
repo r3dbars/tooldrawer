@@ -196,14 +196,19 @@ export async function* resample(blocks, from, to) {
   if (read) yield convert(new Float32Array(0), true);
 }
 
+// Raw samples have no timestamps. Materialize the gap before a late audio
+// track so the first sample is at movie time zero, even for streaming subtitles.
+export const VIDEO_AUDIO_FILTER = "aresample=async=1:first_pts=0";
+
 // Decode any other format with ffmpeg, reading its output as it arrives. The
 // channels are averaged here, as the website and the WAV reader do: ffmpeg's own
 // stereo to mono mix is 3 dB louder and can clip.
-async function* ffmpegBlocks(audio, path, rate, signal, unsupported) {
+async function* ffmpegBlocks(audio, path, rate, signal, unsupported, videoClock) {
   // Each log line carries its level, so the length and any error can be told apart.
   const child = spawn("ffmpeg", [
     "-nostdin", "-hide_banner", "-nostats", "-loglevel", "level+info",
-    "-i", path, "-vn", "-map_metadata", "-1", "-fflags", "+bitexact", "-ar", String(rate), "-f", "wav", "-acodec", "pcm_f32le", "pipe:1",
+    "-i", path, "-vn", ...(videoClock ? ["-map", "0:a:0?", "-af", VIDEO_AUDIO_FILTER] : []),
+    "-map_metadata", "-1", "-fflags", "+bitexact", "-ar", String(rate), "-f", "wav", "-acodec", "pcm_f32le", "pipe:1",
   ], { stdio: ["ignore", "pipe", "pipe"], signal });
   let log = "", noAudio = false, failure, partial = false;
   child.stderr.setEncoding("utf8").on("data", (text) => {
@@ -303,7 +308,7 @@ async function* limited(blocks, rate, signal) {
 // Open a recording as mono blocks at `rate`, decoded as they are read, so its
 // length never decides how much memory a tool needs. `seconds` is the length
 // the file states, for progress only; ffmpeg reports it with the first block.
-export async function openAudio(inputPath, rate, { signal } = {}) {
+export async function openAudio(inputPath, rate, { signal, videoClock = false } = {}) {
   const path = await ensureReadableFile(inputPath);
   signal?.throwIfAborted();
   const wav = await step("input_read", () => wavFormat(path));
@@ -311,7 +316,7 @@ export async function openAudio(inputPath, rate, { signal } = {}) {
   audio.blocks = limited(
     wav?.frames !== undefined
       ? resample(wavBlocks(path, wav), wav.sampleRate, rate)
-      : ffmpegBlocks(audio, path, rate, signal, wav?.unsupported),
+      : ffmpegBlocks(audio, path, rate, signal, wav?.unsupported, videoClock),
     rate, signal,
   );
   return audio;

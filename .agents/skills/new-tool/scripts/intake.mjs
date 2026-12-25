@@ -1,7 +1,7 @@
 // Inspect public metadata only. node intake.mjs <URL|owner/model> [--fixture metadata.json] [--readme README.md] [--license LICENSE]
 import { readFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { COMPARATIVE_DATASET_RE, DECLARED_NC_DATASET_PATTERNS, findCopyleft, hasNcText, matchNcDatasets, matchUseRestrictions } from "./rights-text.mjs";
+import { restrictedDataReintroduced, COMPARATIVE_DATASET_RE, DECLARED_NC_DATASET_PATTERNS, findCopyleft, hasNcText, matchNcDatasets, matchUseRestrictions } from "./rights-text.mjs";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
   fixture: { type: "string" }, readme: { type: "string" }, license: { type: "string" }, help: { type: "boolean" },
@@ -127,27 +127,31 @@ for (const [field, value] of Object.entries(terms)) {
   record(category, "review", "card_" + field, "Review " + field + " from the pinned card", { source: "metadata", evidence });
 }
 
-const allTags = [...(Array.isArray(data.tags) ? data.tags : []), ...(Array.isArray(cardData?.tags) ? cardData.tags : [])]
+// Keep independent declarations even when cardData.license looks permissive.
+const allTags = [data.tags, cardData?.tags].flat()
   .filter(x => typeof x === "string").map(x => x.trim()).filter(Boolean);
 const cardDatasetList = [datasets].flat().map(x => String(x ?? "").trim()).filter(Boolean);
 const detectedSet = new Set(cardDatasetList);
+const extraLicenses = [...new Set([data.license, ...allTags.filter(tag => /^license:/i.test(tag)).map(tag => tag.slice(8))]
+  .flat().filter(value => typeof value === "string").map(value => value.trim().toLowerCase()).filter(Boolean))];
+if (extraLicenses.length) terms.license_labels = extraLicenses;
 for (const tag of allTags) {
   if (/^dataset:/i.test(tag)) detectedSet.add(tag.slice("dataset:".length).trim());
-  if (/^license:/i.test(tag)) {
-    const tagLic = tag.slice("license:".length).trim().toLowerCase();
-    if (NC_LICENSE_RE.test(tagLic)) {
-      record("explicitUseRestrictions", "blocked", "noncommercial_license_tag", "Noncommercial restriction in card tags needs separate clearance", {
-        source: "metadata", evidence: tag,
-      });
-    } else if (PROPRIETARY_META_RE.test(tagLic)) {
-      record("explicitUseRestrictions", "blocked", "restricted_license_tag", "Proprietary or restricted-use license in card tags needs separate clearance", {
-        source: "metadata", evidence: tag,
-      });
-    } else if (labels.length && tagLic && !labels.includes(tagLic)) {
-      record("unresolvedEvidence", "review", "conflicting_license_tag", `Card tag declares a different license (${tagLic}) than card metadata (${labels.join(", ")})`, {
-        source: "metadata", evidence: tag,
-      });
-    }
+}
+for (const tagLic of extraLicenses) {
+  const tag = "license:" + tagLic;
+  if (NC_LICENSE_RE.test(tagLic)) {
+    record("explicitUseRestrictions", "blocked", "noncommercial_license_tag", "Noncommercial license declaration needs separate clearance", {
+      source: "metadata", evidence: tag,
+    });
+  } else if (PROPRIETARY_META_RE.test(tagLic)) {
+    record("explicitUseRestrictions", "blocked", "restricted_license_tag", "Proprietary or restricted-use license declaration needs separate clearance", {
+      source: "metadata", evidence: tag,
+    });
+  } else if (!labels.includes(tagLic)) {
+    record("unresolvedEvidence", "review", "conflicting_license_tag", `Metadata declares a different license (${tagLic}) than the card (${labels.join(", ") || "none"})`, {
+      source: "metadata", evidence: tag,
+    });
   }
 }
 if (Array.isArray(cardData?.["model-index"])) {
@@ -356,8 +360,9 @@ const isBaselineHeader = h => /^(?:baselines?|competitors?|other\s+models?|compa
 const modelColumn = headers => headers.findIndex(h => isBaselineHeader(h) || /^(?:models?(?:\s+name)?|systems?|methods?)$/i.test(h));
 
 // A license cell or a measurement. "starting point" is neither, and needs a person.
+const referencesCurrent = /\b(?:our|this|current|pinned)\s+(?:release|repo(?:sitory)?|model|weights?|encoder|decoder|backbone|adapter)|\b(?:used|bundled|shipped)\s+(?:here|with|in)\b/i;
 const isPlainCell = (cell, header) => /^(?:[-\u2013\u2014]|[<>~\u2248]?\s*[-+]?\d[\d.,]*(?:\s*\u00b1\s*\d[\d.]*)?\s*(?:%|[a-z]{1,3}|[a-z]+\/s)?)?$/i.test(cell.replace(/[*_`]/g, ""))
-  || (/^licen[cs]e\b/i.test(header) && cell.length <= 60);
+  || (/^licen[cs]e\b/i.test(header) && cell.length <= 60 && !referencesCurrent.test(cell));
 
 // A restricted row is somebody else's model only when the table compares models, the row
 // names one published model of another owner with nothing but measurements and a license,
@@ -397,6 +402,14 @@ function isUnrelatedBaseline(row, table, tables, proseText, modelId) {
   return !plainName(JSON.stringify(metadata)).includes(core);
 }
 
+// A clean row for this release cannot clear another row that supplied its weights.
+const upstreamIds = [base_model, ...allTags.filter(tag => /^base_model:/i.test(tag)).map(tag => tag.split(":").at(-1))]
+  .flat().filter(id => typeof id === "string" && id.includes("/"));
+function isRelatedRow(row, headers) {
+  return COMPONENT_SUBJECT_RE.test(rowSubjectText(row, headers)) || referencesCurrent.test(row)
+    || upstreamIds.some(id => rowMentionsModel(row, id, headers));
+}
+
 function analyzeReadmeRestrictions(readmeText, modelId) {
   const { tables, proseText } = parseMarkdownTables(readmeText);
   const proseHasNc = hasNcText(proseText);
@@ -414,21 +427,26 @@ function analyzeReadmeRestrictions(readmeText, modelId) {
       const hits = findCopyleft(cellsOf(r.text).join(": "));
       if (!hits.length || isUnrelatedBaseline(r.text, table, tables, proseText, modelId)) continue;
       // Beside this model's own row, a row for another variant describes that variant.
-      if (ownRow && !rowMentionsModel(r.text, modelId, table.headers) && !COMPONENT_SUBJECT_RE.test(rowSubjectText(r.text, table.headers))) continue;
+      if (ownRow && !rowMentionsModel(r.text, modelId, table.headers) && !isRelatedRow(r.text, table.headers)) continue;
       reciprocal.push(...hits);
     }
-    const rowAnalyses = table.rows.map(r => ({
-      row: r,
-      nc: hasNcText(r.text),
-      restrictions: matchUseRestrictions(r.text),
-      ncDatasets: matchNcDatasets(r.text, { allowComparativeStrip: true }),
-    }));
+    const rowAnalyses = table.rows.map(row => {
+      // A one-word label in a license column has no surrounding prose to supply its scope.
+      const labels = cellsOf(row.text).filter((_, i) => /^licen[cs]e\b/i.test(table.headers[i] ?? ""))
+        .map(cell => cell.replace(/[*'_\x60]/g, "").trim());
+      const restrictions = matchUseRestrictions(row.text);
+      if (labels.some(label => /^proprietary$/i.test(label))) restrictions.push("proprietary terms");
+      return {
+        row, nc: hasNcText(row.text) || labels.some(label => /^(?:nc|non[\s-]?commercial)$/i.test(label)),
+        restrictions, ncDatasets: matchNcDatasets(row.text, { allowComparativeStrip: true }),
+      };
+    });
     const restrictedRows = rowAnalyses.filter(a => a.nc || a.restrictions.length || a.ncDatasets.length);
     if (!restrictedRows.length) continue;
 
     const myRows = rowAnalyses.filter(a => rowMentionsModel(a.row.text, modelId, table.headers));
     const myRowsClean = myRows.length > 0 && myRows.every(a => !a.nc && !a.restrictions.length && !a.ncDatasets.length);
-    const hasComponentRestrictedRow = restrictedRows.some(a => COMPONENT_SUBJECT_RE.test(rowSubjectText(a.row.text, table.headers)));
+    const hasComponentRestrictedRow = restrictedRows.some(a => isRelatedRow(a.row.text, table.headers));
 
     if (isModelComparisonTable(table.headers) && myRowsClean && !hasComponentRestrictedRow) {
       for (const a of restrictedRows) otherVariantRestrictedRows.push(extractRowLabel(a.row.text));
@@ -526,6 +544,10 @@ function inspectLicenseContent(text, fileLabel) {
     record("missingFiles", "review", "empty_license_file",
       `Pinned ${fileLabel} file is empty; verify and pin upstream license text`, { source: fileLabel });
     return;
+  }
+  for (const { license, text: evidence } of findCopyleft(text)) {
+    record("unresolvedEvidence", "review", "pinned_reciprocal_license",
+      `Inspect terms and obligations for ${license} in ${fileLabel}`, { source: fileLabel, evidence });
   }
   if (hasNcText(text)) {
     record("explicitUseRestrictions", "blocked", "license_noncommercial_restriction",
@@ -657,6 +679,10 @@ if (readmeChecked && (!readmeText || !readmeText.trim())) {
         { source: "README.md", evidence: `Other table rows: ${readmeRestrictions.otherVariantRestrictedRows.join(", ")}` });
     }
   }
+  if (restrictedDataReintroduced(readmeText)) {
+    record("unclearTrainingTerms", "review", "restricted_data_reintroduced",
+      "Check whether restricted data excluded at one stage was used in later training", { source: "README.md" });
+  }
   if (UNKNOWN_DATASET_RE.test(readmeText)) {
     record("unclearTrainingTerms", "review", "unknown_training_dataset",
       "Training dataset is unknown or undocumented in README; verify dataset provenance and rights", { source: "README.md" });
@@ -675,19 +701,95 @@ if (readmeChecked && (!readmeText || !readmeText.trim())) {
   }
 }
 
-const asset = f => ({ file: f.rfilename, bytes: f.size ?? f.lfs?.size ?? null, ...(f.lfs?.sha256 && { sha256: f.lfs.sha256 }) });
-const external = siblings.filter(f => /(?:\.onnx[_.-]data|\.data)(?:[_.-]\d+)?$/i.test(f.rfilename)).map(asset);
+// Metadata can identify conventional sidecars, but cannot prove which files the graph opens.
+const SIDECAR = /(?:\.onnx[_.-]data|\.data)(?:[_.-](\d+)(?:-of-(\d+))?)?$/i;
+const tensorGraph = name => name.replace(SIDECAR, ".onnx");
+const duplicateNames = new Set();
+const seenNames = new Set();
+for (const name of siblingNames) {
+  if (seenNames.has(name)) duplicateNames.add(name);
+  seenNames.add(name);
+}
+const asset = f => {
+  const file = f.rfilename;
+  const conflict = f.size != null && f.lfs?.size != null && f.size !== f.lfs.size;
+  if (conflict || duplicateNames.has(file)) {
+    record("unresolvedEvidence", "review", "conflicting_file_metadata",
+      "Verify duplicate entries or conflicting sizes for " + file, { source: "siblings", evidence: file });
+  }
+  return { file, bytes: conflict || duplicateNames.has(file) ? null : f.size ?? f.lfs?.size ?? null,
+    ...(f.lfs?.sha256 && { sha256: f.lfs.sha256 }) };
+};
 const attachedExternal = new Set();
+// A bare sidecar name is relative to its graph. If several graphs have the same
+// name, use a path in the same sentence or leave all plausible matches for review.
+const graphDir = graph => graph.slice(0, graph.lastIndexOf("/") + 1);
+// Only a direct requirement can override the filename convention. A comparison
+// or a nearby graph name does not establish that it loads the other file.
+const requiredBy = new Map();
+function recordTensorRequirement(sentence) {
+  const line = sentence.trim().replace(/[\x60*]/g, "").replace(/\.$/, "");
+  const match = /^for\s+(\S+\.onnx),?\s+the required external tensor file is\s+(\S+)$/i.exec(line)
+    ?? /^(\S+\.onnx)\s+requires (?:the )?external tensor file\s+(\S+)$/i.exec(line);
+  if (!match) return false;
+  const named = match[1].replace(/^\.\//, "");
+  const name = match[2].replace(/^\.\//, "");
+  const targets = seenNames.has(named) ? [named] : named.includes("/") ? [] : siblingNames.filter(file => file.endsWith("/" + named));
+  if (!targets.length) return true; // A declaration for an absent graph cannot name a dependency of this one.
+  if (targets.length > 1) return false; // Keep the usual ambiguous-basename review.
+  const [graph] = targets;
+  if (!/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.[\w-]+$/.test(name) || /\.onnx$/i.test(name)) return false;
+  const file = name.includes("/") ? name : graphDir(graph) + name;
+  if (!requiredBy.has(file)) requiredBy.set(file, new Set());
+  requiredBy.get(file).add(graph);
+  return true;
+}
+const mentioned = new Set();
+const unscoped = new Set();
+for (const sentence of (readmeText ?? "").split(/(?<=[.!?;])\s+|\n+/)) {
+  if (recordTensorRequirement(sentence)) continue;
+  const paths = (sentence.match(/[\w./-]+/g) ?? []).map(name => name.replace(/^\.\//, "").replace(/\.+$/, ""));
+  const graphs = paths.filter(name => /\.onnx$/i.test(name) && seenNames.has(name));
+  for (const name of paths.filter(name => SIDECAR.test(name))) {
+    if (name.includes("/")) {
+      mentioned.add(name);
+      continue;
+    }
+    const matches = graphs.filter(graph => graph.split("/").at(-1).replace(/\.onnx$/i, ".onnx") === tensorGraph(name));
+    if (!matches.length) unscoped.add(name);
+    for (const graph of matches) mentioned.add(graphDir(graph) + name);
+  }
+}
+const external = siblings.filter(f => SIDECAR.test(f.rfilename) || requiredBy.has(f.rfilename)).map(asset);
+function incompleteShards(tensors) {
+  const sets = new Map();
+  for (const { file } of tensors) {
+    const [, index, count] = SIDECAR.exec(file) ?? [];
+    if (!count) continue;
+    const prefix = file.replace(/\d+-of-\d+$/i, "");
+    if (!sets.has(prefix)) sets.set(prefix, { count: Number(count), indexes: new Set() });
+    const set = sets.get(prefix);
+    if (set.count !== Number(count) || Number(index) < 1 || Number(index) > set.count) return true;
+    set.indexes.add(Number(index));
+  }
+  return [...sets.values()].some(set => set.indexes.size !== set.count);
+}
 const graphs = siblings.filter(f => /\.onnx$/i.test(f.rfilename)).map(f => {
   const graph = asset(f);
-  const graphStem = graph.file.replace(/\.onnx$/i, "");
-  const tensors = external.filter(t =>
-    (t.file.startsWith(graph.file) && /^[_.-]data(?:[_.-]\d+)?$/i.test(t.file.slice(graph.file.length)))
-    || (t.file.startsWith(graphStem) && /^\.data(?:[_.-]\d+)?$/i.test(t.file.slice(graphStem.length)))
-  );
+  const graphName = graph.file.replace(/\.onnx$/i, ".onnx");
+  const matchesGraph = name => requiredBy.get(name)?.has(graph.file) ?? (tensorGraph(name) === graphName);
+  const tensors = external.filter(t => matchesGraph(t.file));
   for (const t of tensors) attachedExternal.add(t.file);
+  const references = new Set([...requiredBy.keys(), ...mentioned, ...[...unscoped].map(name => graphDir(graph.file) + name)]);
+  const missing = [...references].filter(name => matchesGraph(name) && !seenNames.has(name));
+  if (missing.length) record("missingFiles", "review", "missing_referenced_tensor",
+    "Verify external files named in the README but absent from the inventory: " + missing.join(", "), { source: "README.md" });
+  const incomplete = incompleteShards(tensors);
+  if (incomplete) record("missingFiles", "review", "incomplete_external_tensors",
+    "Verify the incomplete external tensor shard set for " + graph.file, { source: "siblings" });
   const sizes = [graph, ...tensors].map(t => t.bytes);
-  const graphBytes = sizes.every(n => Number.isSafeInteger(n) && n > 0) ? sizes.reduce((a, b) => a + b, 0) : null;
+  const graphBytes = !missing.length && !incomplete && sizes.every(n => Number.isSafeInteger(n) && n > 0)
+    ? sizes.reduce((a, b) => a + b, 0) : null;
   if (/(?:^|[_.-])(?:arm64|aarch64|avx\w*|x86_64|neon)(?:[_.-]|$)/i.test(graph.file))
     record("unresolvedEvidence", "review", "arch_specific_graph", "Check target architecture and WASM parity for " + graph.file, { source: "siblings", evidence: graph.file });
   return { ...graph, tensors, graphBytes };
@@ -700,7 +802,8 @@ const hasPickleWeights = siblingNames.some(f => /\.(pkl|pt|pth|ckpt|bin)$/i.test
 const hasOtherWeights = siblingNames.some(f => /\.(?:ort|tflite|gguf|mlmodel|mlpackage|pb|h5|msgpack|npz|weights)$/i.test(f));
 const hasRuntimeConfig = Boolean(data.library_name || cardData?.library || data.config?.model_type || data.config?.architectures?.length
   || siblingNames.some(f => /(?:^|\/)(?:[\w-]*_)?config\.json$/i.test(f)));
-const hasTokenizerData = siblingNames.some(f => TOKENIZER_DATA_RE.test(f));
+const hasTokenizerData = siblings.some(f => TOKENIZER_DATA_RE.test(f.rfilename)
+  && !/(?:^|\/)(?:merges\.txt|bpe\.codes)$/i.test(f.rfilename) && (f.size ?? f.lfs?.size) !== 0);
 const hasTokenizerConfigOnly = !hasTokenizerData && siblingNames.some(f => TOKENIZER_CONFIG_RE.test(f));
 const isNonTextFeatureExtractor = task === "feature-extraction" && (
   siblingNames.some(f => /(?:^|\/)(?:preprocessor|image_processor|feature_extractor)_config\.json$/i.test(f))

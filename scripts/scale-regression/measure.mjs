@@ -28,13 +28,19 @@ function evalSearchSet(pairs, fn) {
   let staleBoundaryBlocked = 0;
   const times = [];
   const sampleMisses = [];
-  for (const { id, query } of pairs) {
+  const byTrainingStatus = {};
+  for (const { id, query, trainingStatus } of pairs) {
     const t0 = performance.now();
     const res = fn(query);
     times.push(performance.now() - t0);
     const ranked = res.ids;
     const pos = ranked.indexOf(id);
     if (pos === 0) top1++;
+    if (trainingStatus) {
+      const group = byTrainingStatus[trainingStatus] ??= { total: 0, top1: 0 };
+      group.total++;
+      if (pos === 0) group.top1++;
+    }
     if (pos >= 0 && pos < 3) top3++;
     if (pos >= 0) mrrSum += 1 / (pos + 1);
     if (res.boundary && res.boundary !== "no-tool" && ranked.length === 0) staleBoundaryBlocked++;
@@ -55,6 +61,7 @@ function evalSearchSet(pairs, fn) {
     p50Ms: pct(times, 50),
     p95Ms: pct(times, 95),
     sampleMisses,
+    byTrainingStatus,
   };
 }
 
@@ -218,14 +225,18 @@ export async function measureWorkspace(workDir, {
   };
 
   // 4. Search quality (orig holdout, negatives, new-tool held-out, exact ID/MCP lookup)
+  // Keep the mixed historical gate, but report how much came from sets
+  // actually used to build this workspace's model. Excluded sets are historic too.
+  const { default: { sets } } = await imp("src/tools/search-model.generated.js");
   const origHoldoutPairs = [];
   const negQueries = [];
   for (const setName of ["holdout", "holdout-v3", "adversarial-v2"]) {
+    const trainingStatus = sets.includes(setName) ? "training" : "excluded";
     const dir = join(workDir, "tests", setName);
     for (const id of baseIdSet) {
       const f = join(dir, id + ".json");
       if (existsSync(f)) {
-        for (const query of JSON.parse(readFileSync(f, "utf8"))) origHoldoutPairs.push({ id, query });
+        for (const query of JSON.parse(readFileSync(f, "utf8"))) origHoldoutPairs.push({ id, query, trainingStatus });
       }
     }
     const negFile = join(dir, "unsupported.json");

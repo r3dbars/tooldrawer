@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
-import { compositionFor } from "./core/composition.mjs";
+import { aboutTool } from "./cli-list.mjs";
 import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
@@ -599,9 +599,12 @@ const COMMAND_HELP = {
   ].join("\n"),
 
   list: [
-    "Usage: tooldrawer list [--json]",
+    "Usage: tooldrawer list [--query <task> [--limit <n>]] [--json]",
+    "       tooldrawer list --json --index [--query <task> [--limit <n>]]",
     "",
-    "List all local commands/MCP tools with model, size, and example invocation.",
+    "List local commands and MCP tools with model, size and example invocation.",
+    "Use --json --index for just the command names and what each one does.",
+    "Use --query to find matching tools. Run tooldrawer schema <command> for details.",
   ].join("\n"),
 
   schema: [
@@ -654,12 +657,6 @@ const COMMAND_HELP = {
   ].join("\n"),
 };
 
-// What `list` says about a tool. `schema` says the same, then prints its input and output schemas.
-const aboutTool = ({ jsonSchema, ...tool }) => ({
-  ...tool,
-  help: `tooldrawer ${tool.cliName} --help`,
-  composition: compositionFor(tool.cliName) ?? undefined,
-});
 const toolContract = (tool) => ({ ...aboutTool(tool), ...tool.jsonSchema });
 
 function formatHumanList() {
@@ -772,6 +769,7 @@ async function executeCli(args, io) {
           allowPositionals: false,
           options: {
             ...PRINT_OPTIONS,
+            index: { type: "boolean" },
             query: { type: "string" },
             limit: { type: "string" },
           },
@@ -781,6 +779,9 @@ async function executeCli(args, io) {
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
+        if (values.index && !jsonMode) {
+          throw inputError("--index needs --json.", "Run `tooldrawer list --json --index`.");
+        }
         const queryText = typeof values.query === "string" ? values.query.trim() : "";
         const limitVal = values.limit !== undefined
           ? parseFiniteNumber(values.limit, "--limit", { type: "integer", minimum: 1, maximum: 100 })
@@ -792,6 +793,8 @@ async function executeCli(args, io) {
           listed = searchLocalTools(queryText, LOCAL_TOOLS, limitVal ? { limit: limitVal } : {}).matches;
         }
         if (jsonMode) {
+          // Keep the job descriptions from help without building the full list entries.
+          const describe = values.index ? ({ cliName, summary }) => ({ cliName, summary }) : aboutTool;
           writeOut(
             JSON.stringify({
               ok: true,
@@ -799,8 +802,9 @@ async function executeCli(args, io) {
               version: VERSION,
               ...(queryText ? { query: queryText, total: LOCAL_TOOLS.length } : {}),
               count: listed.length,
-              batch: aboutTool(BATCH),
-              tools: listed.map(aboutTool),
+              ...(values.index ? { schema: "tooldrawer schema <cliName>" } : {}),
+              batch: describe(BATCH),
+              tools: listed.map(describe),
             }),
           );
         } else {

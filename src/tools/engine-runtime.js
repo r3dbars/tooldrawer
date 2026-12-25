@@ -218,13 +218,12 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
         ? lib.KokoroTTS.from_pretrained(org + kokoroId, options)
         : lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options));
     } catch (error) {
-      // Download failures leave the library usable, and an offline retry can
-      // still load it from the HTTP cache. Only a session failure needs a copy.
-      if (stage === "model_session") self[failed] = (self[failed] || 0) + 1;
-      // The library never checks a saved file. Drop one that is damaged. A GPU
-      // failure already falls back to the smaller CPU file.
-      if (!gpu && await repair?.(files, voice ? kokoroId : "moonshine-tiny-ONNX"))
-        throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch" });
+      // A damaged runtime can fail before the last weights finish loading.
+      // A direct retry needs a fresh library in that case too.
+      const removed = !gpu && error?.name !== "AbortError" && await repair?.(files, voice ? kokoroId : "moonshine-tiny-ONNX");
+      if (stage === "model_session" || (!voice && removed)) self[failed] = (self[failed] || 0) + 1;
+      if (removed)
+        throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", cacheRemoved: !voice });
       throw error;
     } finally {
       if (startTransfer) startTransfer.progress = null;
@@ -345,6 +344,7 @@ function serve(run) {
         errorStatus: Number.isInteger(err?.status) ? err.status : undefined,
         errorAsset: typeof err?.asset === "string" ? err.asset : undefined,
         errorDropped: err?.dropped,
+        errorCacheRemoved: err?.cacheRemoved === true,
       });
     }
   };

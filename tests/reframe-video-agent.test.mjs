@@ -18,6 +18,7 @@ import { clearCache, listCache } from "../packages/tooldrawer/src/core/assets.mj
 import { EXIT_CODES, networkError } from "../packages/tooldrawer/src/core/errors.mjs";
 import { errorCode } from "../packages/tooldrawer/src/core/reasons.mjs";
 import {
+  ANALYZER_VERSION,
   computeAnalysisKey,
   encodeCacheEnvelope,
   packAnalysis,
@@ -1404,7 +1405,7 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
 
   it("treats every kind of damaged entry as a miss, before it can use much memory", async () => {
     const good = makeInterviewAnalysis(), packed = packAnalysis(good), [track, ...others] = packed.tracks, { shots: [shot, ...later] } = good;
-    const save = (analysis) => gzipSync(JSON.stringify({ v: 1, analyzerVersion: "reframe-analysis-v3", createdAt: 0, analysis })), key = hash("damaged");
+    const save = (analysis) => gzipSync(JSON.stringify({ v: 1, analyzerVersion: ANALYZER_VERSION, createdAt: 0, analysis })), key = hash("damaged");
     const file = path.join(reframeAnalysisCacheDir(), `${key}.json.gz`), frames = (change) => ({ ...packed, tracks: [{ ...track, frames: { ...track.frames, ...change } }, ...others] });
     assert.ok(await writeCachedAnalysis(key, save(packed)));
     assert.ok(await readCachedAnalysis(key), "the same entry, whole");

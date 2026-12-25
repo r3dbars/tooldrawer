@@ -1,10 +1,11 @@
 // Run from the repo root. Dry by default. See --help.
+import { assertNoRightsHold } from "./rights-hold.mjs";
 import { originEdits, originFiles, originLoader, readOrigins, registerOrigins } from "./origins.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import assert from "node:assert/strict";
-import { clearRights, frozenFiles, qualify } from "./evidence.mjs";
+import * as evidence from "./evidence.mjs";
 import { existsSync, readdirSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { atomicWriteFileSync, buildOptions, commitTransaction, hasToolReference, prepareGenerate, prepareRemove } from "../../../../scripts/new-tool.mjs";
@@ -554,6 +555,7 @@ if (positionals.length !== 7 || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.
     || !Object.hasOwn(TYPES, output) || !["image", "text", "docs", "pdf", "video", "audio", "any"].includes(accepts)
     || !/^[\w .&-]+$/.test(title) || /[\r\n<>$|]/.test(sentence)) throw Error(usage);
 
+assertNoRightsHold(file);
 const intake = JSON.parse(readFileSync(file, "utf8"));
 const { model, status, revision, blocked } = intake;
 if (!["candidate", "review"].includes(status) || blocked.length || !/^[\w.-]+\/[\w.-]+$/.test(model)
@@ -563,15 +565,20 @@ let run;
 if (values.apply) {
   if (!values.evidence) throw Error("Provide --evidence checks.json after rights review and CPU trial");
   const checks = JSON.parse(readFileSync(values.evidence, "utf8"));
-  run = qualify(intake, checks, id);
+  run = evidence.qualify(intake, checks, id);
   if (checks.scorer !== undefined) {
-    assert.equal(output, "png");
     const pathOf = name => join(dirname(resolve(file)), name);
     const rights = JSON.parse(readFileSync(pathOf("rights.json"), "utf8"));
     const baseline = JSON.parse(readFileSync(pathOf("baseline.json"), "utf8"));
-    assert.deepEqual(baseline.clearance, frozenFiles(resolve(file), pathOf("rights.json"), rights, clearRights(intake, rights)));
+    assert.deepEqual(baseline.clearance, evidence.frozenFiles(resolve(file), pathOf("rights.json"), rights, evidence.clearRights(intake, rights)));
     assert.equal(rights.cases.length, 2);
     assert(rights.cases.every(c => c.scorer === checks.scorer));
+    // Older evidence helpers only score PNGs. The scorer owns the export
+    // format because a reference can be JSON even when the result is CSV.
+    for (const c of rights.cases) {
+      const extension = evidence.exportExtension ? evidence.exportExtension(c) : ".png";
+      assert.equal("." + output, extension, "Output format must match the frozen scorer");
+    }
     const hard = rights.cases[1];
     assert(hard.input === run.input && hard.expected === run.expected && hard.modelOff === checks.modelOff);
     assert(rights.licenseEvidence === checks.licenseEvidence && rights.pins.some(p => p.sha256 === run.modelSha256));

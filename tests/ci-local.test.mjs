@@ -5,7 +5,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { evidence, hostedJobs, jobEnv, pushStarts, sameWorkflow, skipsIn, staleInstall } from "../scripts/ci-local.mjs";
+import { evidence, hostedJobs, jobEnv, pushStarts, sameWorkflow, jobProof, staleInstall } from "../scripts/ci-local.mjs";
+import { CI_PARTS, STEPS, unitTestArgs } from "../scripts/check.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = path => readFileSync(join(root, path), "utf8");
@@ -76,17 +77,53 @@ test("installed packages must match the lockfile", () => {
   assert.match(installed({ "node_modules/a": a, "node_modules/b": a }), /not in the lockfile/);
 });
 
-test("jobs get no tokens, and skips are counted", () => {
+test("jobs get no tokens", () => {
   const env = jobEnv({ HOME: "/h", PATH: "/bin", GH_TOKEN: "t", NPM_TOKEN: "t", NODE_OPTIONS: "--import=x", npm_config_registry: "x" }, "/n/bin", "run");
   assert.deepEqual(Object.keys(env).sort(), ["HOME", "PATH", "TOOLDRAWER_DIAGNOSTICS", "TOOLDRAWER_QA_RUN", "WRANGLER_SEND_METRICS", "npm_config_userconfig"]);
   assert.deepEqual([env.PATH.split(":")[0], env.TOOLDRAWER_DIAGNOSTICS], ["/n/bin", "audit"]);
-  assert.equal(skipsIn("✔ 5 passed, 0 failed, 2 skipped in\n✔ 1 passed, 0 failed, 1 skipped"), 3);
-  assert.equal(skipsIn("nothing"), null);
-  assert.equal(skipsIn("", { checks: [{ status: "skip" }, { status: "pass" }] }), 1);
+});
+
+test("five initial jobs cover every gate and both test inventories before the nine package cells", () => {
+  const all = jobs(), parts = all.filter(j => j.args);
+  assert.equal(all.filter(j => !j.needs).length, 5);
+  assert.equal(all.filter(j => j.needs === "engines").length, 9);
+  assert.deepEqual(new Set(parts.flatMap(j => CI_PARTS[j.args[2]])), new Set(STEPS));
+  for (const job of parts) {
+    const count = CI_PARTS[job.args[2]].length;
+    const log = `✔ 1 passed, 0 failed, 0 skipped in 0.1s\ncheck (${job.name}) passed: ${count} of ${count} steps.`;
+    assert.equal(jobProof(job, log).problem, undefined);
+    const pkg = job.id === "check:package", dir = pkg ? join(root, "packages/tooldrawer") : root;
+    const args = unitTestArgs(job.args[4] ?? "1/1", { root: dir });
+    const folder = pkg ? "test" : "tests";
+    const inventory = readdirSync(join(dir, folder), { recursive: true }).filter(f => f.endsWith(".test.mjs")).map(f => join(folder, f));
+    assert.deepEqual(args.filter(a => a.endsWith(".test.mjs")).sort(), inventory.sort());
+    assert.ok(!args.some(a => /^--test-(only|name-pattern|skip-pattern|rerun-failures)/.test(a)));
+  }
+});
+
+test("package proof checks the verifier's own tests and the report independently", () => {
+  const job = { localNode: "24.1.0" };
+  const log = "# tests 3\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n";
+  const checks = "pack install cli npx offline models tools mcp network".split(" ").map(phase => ({ phase, status: "pass" }));
+  const report = { result: "pass", checks, git: { commit: "abc", dirty: false }, environment: { node: "v24.1.0" } };
+  const prove = (text, data = report) => jobProof(job, text, data, "abc");
+  for (const text of [log, log.replaceAll("#", "ℹ")]) {
+    assert.deepEqual(prove(text), { testsPassed: 3, checksPassed: 9, failed: 0, skipped: 0, todo: 0 });
+    const skipped = prove(text.replace("pass 3", "pass 2").replace("skipped 0", "skipped 1"),
+      { ...report, checks: [...checks, { status: "skip" }] });
+    assert.equal(skipped.skipped, 2);
+    assert.ok(skipped.problem);
+  }
+  for (const text of ["", log + log, log.replace("tests 3", "tests 4"), log.replace("todo 0", "todo 1")]) assert.ok(prove(text).problem);
+  for (const change of [{ checks: [] }, { checks: [null] }, { checks: checks.slice(1) }, { result: "fail" },
+    { checks: [...checks, { status: "fail" }] }, { git: { commit: "abc", dirty: true } }, { git: { commit: "def", dirty: false } },
+    { environment: { node: "v22.1.0" } }, { options: { "skip-models": true } }]) assert.ok(prove(log, { ...report, ...change }).problem);
+  assert.ok(prove(log, null).problem);
 });
 
 // A small repository whose check.mjs does what CHECK says, so the real command runs in seconds.
-function repo(t, body = "process.exit(0)") {
+const good = 'console.log("✔ 3 passed, 0 failed, 0 skipped in 0.1s\\ncheck (package) passed: 1 of 1 steps.")';
+function repo(t, body = good) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "td-ci-local-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const file of [".github/workflows/check.yml", ".github/workflows/local-package.yml", "scripts/ci-local.mjs", "scripts/args.mjs"])
@@ -113,17 +150,42 @@ function repo(t, body = "process.exit(0)") {
 }
 const mac = { skip: process.platform !== "darwin" && "running jobs is for a Mac" };
 
+test("all flags missing Node versions even when each available job passes", mac, t => {
+  const { run, dir, commit } = repo(t, `
+    const part = process.argv[3], shard = process.argv[5], count = { "unit-and-gates": 15, unit: 2, package: 1 }[part];
+    console.log("✔ 3 passed, 0 failed, 0 skipped in 0.1s");
+    console.log("check (" + [part, shard].filter(Boolean).join(" ") + ") passed: " + count + " of " + count + " steps.");
+  `);
+  mkdirSync(join(dir, "tests"));
+  writeFileSync(join(dir, "tests/local-package.test.mjs"), 'import test from "node:test"; test("fixture", () => {});');
+  writeFileSync(join(dir, "scripts/verify-local-package.mjs"), `
+    import { writeFileSync } from "node:fs";
+    import { execFileSync } from "node:child_process";
+    const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const checks = "pack install cli npx offline models tools mcp network".split(" ").map(phase => ({ phase, status: "pass" }));
+    writeFileSync(process.argv[3], JSON.stringify({ result: "pass", git: { commit, dirty: false }, environment: { node: process.version }, checks }));
+  `);
+  commit("verifier");
+  const { status, stdout, stderr } = run(["--run", "all", "--json"]);
+  const receipt = JSON.parse(stdout);
+  assert.equal(status, 1, stderr);
+  assert.equal(receipt.passed, false);
+  assert.ok(receipt.results.length >= 3 && receipt.results.every(r => r.passed), stdout);
+  assert.deepEqual(receipt.missingNodes, ["26", "22", "24", "20.12.0"].filter(v => !process.versions.node.startsWith(v + ".") && process.versions.node !== v));
+});
+
 test("a passing run writes a receipt for this commit that leaves Linux to GitHub", mac, t => {
-  const { run, head } = repo(t, "if (process.env.SECRET) process.exit(3)");
+  const { run, head } = repo(t, "if (process.env.SECRET) process.exit(3); " + good);
   const { status, stdout, stderr } = run(["--run", "check:package", "--json"], { SECRET: "x" });
   assert.equal(status, 0, stderr);
   const receipt = JSON.parse(stdout);
-  assert.deepEqual([receipt.commit, receipt.passed, receipt.hosted.length, receipt.results[0].skipped], [head, true, 14, null]);
+  assert.deepEqual([receipt.commit, receipt.passed, receipt.hosted.length, receipt.results[0].skipped], [head, true, 14, 0]);
   assert.deepEqual(receipt.hosted.filter(job => job.local !== "not run").map(job => [job.name, job.local, job.evidence]), [["package", "passed", "partial"]]);
 });
 
 test("the steps run on the Node the receipt names, whatever its file is called", mac, t => {
   const { dir, start } = repo(t, `import { execFileSync } from "node:child_process";
+    ${good}
     process.exit(execFileSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).trim() === process.execPath ? 0 : 1);`);
   const renamed = join(dir, "node_modules/node-26");
   cpSync(realpathSync(process.execPath), renamed);
@@ -132,10 +194,21 @@ test("the steps run on the Node the receipt names, whatever its file is called",
   assert.equal(status, 0, stderr);
 });
 
+test("missing or contradictory check results cannot pass", () => {
+  const job = jobs().find(j => j.id === "check:package");
+  const tests = "✔ 3 passed, 0 failed, 0 skipped in 0.2s", step = "check (package) passed: 1 of 1 steps.";
+  for (const log of ["", tests, step, tests + "\n" + tests + "\n" + step, tests.replace("3 passed", "0 passed") + "\n" + step,
+    tests.replace("0 failed", "1 failed") + "\n" + step, tests.replace("0 skipped", "1 skipped") + "\n" + step,
+    tests.replace(" in", ", 1 todo in") + "\n" + step, tests + "\n" + step.replace("package", "unit 2/2"),
+    tests + "\n" + step.replace("1 of 1", "2 of 2")]) assert.ok(jobProof(job, log).problem, log);
+});
+
 test("a failed job, or a checkout that changes under it, fails the run", mac, t => {
-  for (const [body, problem] of [["process.exit(7)", undefined], ["import { writeFileSync } from 'node:fs'; writeFileSync('new.txt', '')", /changed during/]]) {
-    const { status, stdout } = repo(t, body).run(["--run", "check:package", "--json"]);
+  for (const [body, problem] of [["process.exit(7)", undefined], ["process.exit(0)", /test summary/],
+    [good.replace("0 skipped", "1 skipped"), /skipped/], ["import { writeFileSync } from 'node:fs'; writeFileSync('new.txt', '')", /changed during/]]) {
+    const { status, stdout } = repo(t, body).run(["--run", body.includes("new.txt") ? "check:package,check:unit" : "check:package", "--json"]);
     const receipt = JSON.parse(stdout);
+    assert.equal(receipt.results.length, 1);
     assert.deepEqual([status, receipt.passed, receipt.hosted.find(job => job.name === "package").local], [1, false, "failed"]);
     if (problem) assert.match(receipt.results[0].problem, problem); else assert.equal(receipt.results[0].exitCode, 7);
   }

@@ -1,4 +1,5 @@
-import { clearRights, describeHold, rightsHolds } from "./evidence.mjs";
+import { clearRights, describeHold, rightsHolds, validIntake } from "./evidence.mjs";
+import { rightsHoldPath } from "./rights-hold.mjs";
 import { founder } from "./founder.mjs";
 import { checkWorkflowProvenance, inspectCandidateCode, inspectCpuEvidence } from "./model-proof.mjs";
 import { hasBadFindingProvenance, isEditRequirement } from "./requirements.mjs";
@@ -78,8 +79,8 @@ const screeningBlockers = [];
 if (existsSync(`src/tools/${id}.js`) || existsSync(`packages/tooldrawer/src/tools/${id}.mjs`)) {
   screeningBlockers.push(...inspectCandidateCode(process.cwd(), id));
 }
-const holdPath = join(trialDir, "rights-hold.json");
-const rightsHold = readJsonOptional(holdPath);
+const holdPath = rightsHoldPath(file);
+const rightsHold = holdPath && readJsonOptional(holdPath);
 const rights = readJsonOptional(join(trialDir, "rights.json"));
 const checks = readJsonOptional(join(trialDir, "checks.json"));
 if (checks && !Array.isArray(checks)) {
@@ -120,20 +121,22 @@ const holds = rightsHolds(intake, licenseReport, licenseText);
 // The clearance checks run here too, so the sheet and the trial agree.
 const linked = rightsPassed && Object.hasOwn(rights, "licenseEvidence");
 let rightsProblem = "";
-if (linked) {
+if (!validIntake(intake)) rightsProblem = "Intake is incomplete or contradicts its findings";
+else if (status === "review" && !linked) rightsProblem = "Review flags require a linked license report with a finding for each flag";
+else if (linked) {
   try { clearRights(intake, rights); } catch (error) {
     if (!String(error.message).startsWith("Human hold")) rightsProblem = String(error.message).split("\n")[0];
   }
-} else if (rightsPassed) detailLines.push("License report — not linked in rights.json, so nothing here checked it");
+}
 const holdLines = holds.length ? ["Rights decisions for a person (component, license, evidence):",
   ...holds.map((hold) => `- OPEN ${describeHold(hold)}`),
   "Check each one outside this workflow. An approval written in the trial files does not count."] : [];
 if (rightsProblem) holdLines.unshift(`License report does not pass: ${rightsProblem}`);
-const rightsUnpassed = Boolean(rightsProblem) || holds.length > 0 || existsSync(holdPath) || (existsSync(join(trialDir, "rights.json")) && !rightsPassed) || (status === "review" && !rightsPassed);
+const rightsUnpassed = Boolean(rightsProblem) || holds.length > 0 || Boolean(holdPath) || (existsSync(join(trialDir, "rights.json")) && !rightsPassed) || (status === "review" && !rightsPassed);
 if (rightsUnpassed) {
   const holdReason = typeof rightsHold?.reason === "string" && rightsHold.reason.trim()
     ? `Rights hold — ${rightsHold.reason.trim()}`
-    : existsSync(holdPath)
+    : holdPath
       ? "Rights hold file present in trial directory"
       : holds.length ? "Rights hold — a person has to decide on the licenses below"
       : rightsProblem ? "Rights hold — the license report does not support a pass"
@@ -184,7 +187,7 @@ if (hasPrototype && !existsSync(`public/art/tools/${id}.svg`)) {
 }
 console.log(`# ${id} review${uniqueBlockers.length ? " [BLOCKED — static screening]" : ""}
 
-Result and reopened export — pending
+${linked ? "" : "Rights unverified — no linked license report. This worksheet cannot clear rights.\n"}Result and reopened export — pending
 ${uniqueBlockers.length ? "Preview route — BLOCKED by static screening (resolve blockers before founder review)" : `Local /${id}?td_probe=audit and private phone URL with expiry — unverified`}
 
 ${founder(id)}

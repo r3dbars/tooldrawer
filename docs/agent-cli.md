@@ -223,11 +223,14 @@ Every command except `mcp` accepts `--json` for machine-readable output. In `--j
 tooldrawer --version
 tooldrawer --help
 tooldrawer list --json
+tooldrawer list --json --index
 tooldrawer schema
 tooldrawer schema speak
 tooldrawer cache status --json
 tooldrawer doctor --json
 ```
+
+To choose a command, start with `tooldrawer list --json --index`. Each entry in `tools` has a `cliName` and a one-sentence `summary`. The separate `batch` entry uses the same fields. Pass the chosen name to `tooldrawer schema <cliName>` for options, file types and examples. To narrow either list, add `--query "remove background noise"` and optionally `--limit 3`. Older versions that lack `--index` in `list --help` can still use `list --json`.
 
 `list --json` has one short entry for each tool. `schema <tool>` prints that entry with two JSON Schemas: `input` for the options and `output` for the reply. `schema` alone prints this for every tool. The options go by their MCP names, and a description names the flag where the CLI calls it something else. `tooldrawer <command> --help` also lists the flags that only the CLI has. With `--json` it is `{ "ok", "command", "help" }`.
 

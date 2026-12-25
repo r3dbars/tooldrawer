@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, noteShell, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, noteShell, panelFailed, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp } from "./isolate.mjs";
 
 export const cli = "claude";
@@ -67,14 +67,24 @@ export function parse(text) {
           if (typeof c.input?.query === "string") (out.queries ??= []).push(c.input.query);
         }
         const m = /^mcp__(.+?)__(.+)$/.exec(c.name || "");
-        if (m) { const call = { server: m[1], name: m[2], args: c.input || {}, error: false }; out.toolCalls.push(call); byId.set(c.id, call); }
-        else if (c.name === "Bash" && c.input?.command) { shells.set(c.id, out.shellCommands.length); out.shellCommands.push(c.input.command); }
+        if (m) {
+          // A request alone records a pick. A hosted hand-off needs its matching result.
+          const call = { server: m[1], name: m[2], args: c.input || {}, error: m[1] === HOSTED_SERVER };
+          out.toolCalls.push(call);
+          if (c.id) byId.set(c.id, call);
+        } else if (c.name === "Bash" && c.input?.command) { shells.set(c.id, out.shellCommands.length); out.shellCommands.push(c.input.command); }
       }
     }
     if (ev.type === "user") {
       for (const c of ev.message?.content || []) {
         if (c?.type !== "tool_result") continue;
-        if (c.is_error && byId.has(c.tool_use_id)) byId.get(c.tool_use_id).error = true;
+        const call = byId.get(c.tool_use_id);
+        if (call) {
+          const result = ev.message.content.length === 1 ? ev.tool_use_result : null;
+          call.error = Boolean(c.is_error || c.isError || result?.isError || result?.is_error) ||
+            panelFailed(call, result?.structuredContent || result?.structured_content ? result : c.content);
+          byId.delete(c.tool_use_id);
+        }
         const i = shells.get(c.tool_use_id);
         if (i !== undefined) noteShell(out, i, c.content, c.is_error);
       }

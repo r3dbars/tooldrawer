@@ -176,7 +176,6 @@ test("every agent run carries the audit mark, so no trial counts as a person usi
     rmSync(home, { recursive: true, force: true });
   });
   for (const k of keys) delete process.env[k];
-  process.env.QA_RUN = "abcd123456";
   // What a real adapter would be handed. The command it returns does nothing.
   const given = async opts => {
     let seen;
@@ -184,6 +183,12 @@ test("every agent run carries the audit mark, so no trial counts as a person usi
     await runAgent({ cli: "fake", version: "1", build, parse: () => ({}) }, { cwd: home, home, ...opts });
     return seen;
   };
+  // With no preassigned run, the URL and process must share one fresh ID.
+  const remote = await given({ setup: "remote", mcpUrl: "https://tooldrawer.app/mcp?td_qa_run=old1234567" });
+  assert.equal(remote.env.TOOLDRAWER_DIAGNOSTICS, "audit");
+  assert.match(remote.env.TOOLDRAWER_QA_RUN, /^[a-z0-9]{10}$/);
+  assert.deepEqual(new URL(remote.mcpUrl).searchParams.getAll("td_qa_run"), [remote.env.TOOLDRAWER_QA_RUN]);
+  process.env.QA_RUN = "abcd123456";
   const url = async mcpUrl => (await given({ setup: "remote", mcpUrl })).mcpUrl;
   const mark = "td_probe=audit&td_qa_run=abcd123456";
   for (const u of ["https://tooldrawer.app/mcp", "https://www.tooldrawer.app/mcp", "http://tooldrawer.app/mcp/claude", "https://tooldrawer.example.workers.dev/mcp"])

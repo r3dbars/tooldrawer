@@ -124,7 +124,9 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.match(description, /photo background removal.*transparent PNG/i);
     assert.match(guide, /--offline.*--json/);
     assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
-    for (const tool of LOCAL_TOOLS) assert.ok(guide.includes("tooldrawer " + tool.cliName + " "));
+    const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map(match => match[1]);
+    const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
+    assert.deepEqual([...examples, ...others].sort(), LOCAL_TOOLS.map(t => t.cliName).sort());
     assert.equal((await json("cursor", "--yes")).skills[0].status, "current");
     await writeFile(file, guide.replace("Hello", "Personal wording"));
     assert.equal((await json("cursor", "--yes")).skills[0].status, "preserved");

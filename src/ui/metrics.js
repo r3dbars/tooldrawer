@@ -785,14 +785,14 @@ export function reportError(stage, err, data = {}) {
     const site = data?.err_site;
     if (local.err_code === "unknown" && Object.hasOwn(ERROR_SITE_CODES, site)) local.err_code = ERROR_SITE_CODES[site];
     const fields = clean(data, ERROR_KEYS);
-    // Two tools that fail alike are two reports. So are a recovery (fallback: true) and the failure
-    // that follows it: a retry that fails the same way within 2 s must still send its final error.
-    const key = [stage, local.err_code, local.err_name, fields.tool ?? tool, fields.fallback === true].join("|"), t = now();
+    const run = activeRuns.get(fields.tool ?? tool)?.run;
+    if (run && !fields.run) fields.run = run;
+    // Collapse duplicates within one attempt. A quick retry and a fallback
+    // that ends in failure each need their own error.
+    const key = [stage, local.err_code, local.err_name, fields.tool ?? tool, fields.run, fields.fallback === true].join("|"), t = now();
     if (t - (recent.get(key) ?? -Infinity) < 2000) return;
     recent.set(key, t);
     if (recent.size > 100) recent.delete(recent.keys().next().value);
-    const run = activeRuns.get(fields.tool ?? tool)?.run;
-    if (run && !fields.run) fields.run = run;
     // A fallback that still worked is not what ended the run.
     if (fields.run && !fields.fallback) {
       runErrors.set(fields.run, [err, local.err_code]);
@@ -1063,6 +1063,9 @@ export function startMetrics(page, embedded = false) {
     if (flag === "1") localStorage.setItem("td-debug", "1");
     else if (flag === "0") localStorage.removeItem("td-debug");
     debug = localStorage.getItem("td-debug") === "1";
+  } catch {}
+  // Tab attribution must survive a blocked browser store or a failed debug write.
+  if (!panel) try {
     if (audit === "audit") {
       sessionStorage.setItem("td-probe", "audit");
       if (validQaRun(run)) sessionStorage.setItem("td-qa-run", run);
