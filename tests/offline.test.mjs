@@ -234,3 +234,46 @@ test("Clear cache removes everything it saved", async () => {
   assert.deepEqual([...d.stores.keys()], []);
   assert.deepEqual(said, [true]);
 });
+
+// The page's side, in a stand-in browser. `ready` never settles, as after an install that failed.
+test("Clear cache does not wait for a worker that cannot install, and waits for one that can still save", async t => {
+  const { keepOffline, forgetOffline } = await import("../src/ui/offline.js?clear"), log = [];
+  const buckets = new Set(["td-offline-shell-half", "somebody-else"]);
+  let registration;
+  const window = new EventTarget();
+  window.self = window.top = window;
+  const stand = {
+    window, isSecureContext: true, location: { pathname: "/voice", origin: SITE },
+    caches: { keys: async () => [...buckets], delete: async name => { log.push("delete"); return buckets.delete(name); } },
+    navigator: { onLine: true, serviceWorker: Object.assign(new EventTarget(), {
+      ready: new Promise(() => {}), register: async () => { log.push("register"); return registration; }, getRegistration: async () => registration,
+    }) },
+  };
+  const before = Object.keys(stand).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+  for (const name in stand) Object.defineProperty(globalThis, name, { configurable: true, value: stand[name] });
+  t.after(() => { for (const [name, own] of before) own ? Object.defineProperty(globalThis, name, own) : delete globalThis[name]; });
+
+  keepOffline(true);
+  while (!log.includes("register")) await new Promise(resolve => setTimeout(resolve, 50));
+  const began = performance.now();
+  await forgetOffline();
+  assert.ok(performance.now() - began < 1000, "it finished at once");
+  assert.deepEqual([...buckets], ["somebody-else"]);
+
+  for (const [state, end] of [["installing", "redundant"], ["installing", "activated"], ["waiting", "activated"]]) {
+    const coming = Object.assign(new EventTarget(), { state });
+    buckets.add("td-offline-shell-half");
+    log.length = 0;
+    registration = { [state]: coming, unregister: async () => log.push("unregister") };
+    const clearing = forgetOffline();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.deepEqual(log, [], "nothing is deleted while it can still save");
+    // Its last file lands just before it settles.
+    buckets.add("td-offline-code-v1");
+    coming.state = end;
+    coming.dispatchEvent(new Event("statechange"));
+    await clearing;
+    assert.deepEqual(log, ["unregister", "delete", "delete"]);
+    assert.deepEqual([...buckets], ["somebody-else"]);
+  }
+});

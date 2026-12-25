@@ -30,9 +30,9 @@ async function send() {
       window.addEventListener("online", later);
     }
     await workers.register("/sw.js", { updateViaCache: "none" });
-    const { active } = await workers.ready;
+    // Not awaited: after an install that failed, nothing is ever ready.
     // The path only. A question mark part or a # part can hold somebody's words.
-    if (ready) active.postMessage({ keep: [...code], page: location.pathname });
+    workers.ready.then(({ active }) => { if (ready) active.postMessage({ keep: [...code], page: location.pathname }); });
   } catch { /* Private windows and full disks refuse this. The tool works as before. */ }
 }
 
@@ -54,20 +54,32 @@ export function keepOffline(saved) {
   later();
 }
 
-const soon = work => Promise.race([work, new Promise(resolve => setTimeout(resolve, 10_000))]);
+
+const wipe = async () => { await Promise.all((await caches.keys()).filter(name => name.startsWith("td-offline-")).map(name => caches.delete(name))); };
 
 // The worker may be saving right now. It finishes that, deletes everything and says so.
 export async function forgetOffline() {
   ready = false;
   cleared = true;
   clearTimeout(timer);
+  // A stuck install holds up every step below, unregister() too. Three seconds for all of them.
+  const limit = new Promise(resolve => setTimeout(resolve, 3000)), soon = work => Promise.race([work, limit]);
   await soon(sending);
-  const site = await navigator.serviceWorker?.getRegistration("/");
+  const site = await navigator.serviceWorker?.getRegistration("/"), coming = site?.installing ?? site?.waiting;
+  // A version still installing would go on saving. It ends up active or, if it fails, redundant.
+  const settled = coming && new Promise(resolve => {
+    const look = () => { if (/^(?:activated|redundant)$/.test(coming.state)) resolve(); };
+    coming.addEventListener("statechange", look);
+    look();
+  });
+  await soon(settled);
   if (site?.active) await soon(new Promise(resolve => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = resolve;
     site.active.postMessage({ forget: true }, [port2]);
   }));
-  await site?.unregister();
-  await Promise.all((await caches.keys()).filter(name => name.startsWith("td-offline-")).map(name => caches.delete(name)));
+  await soon(site?.unregister());
+  await wipe();
+  // An install that took longer can have saved more since.
+  settled?.then(() => { if (!ready) return wipe(); }).catch(() => {});
 }

@@ -119,6 +119,8 @@ async function tidy() {
   const names = new Set([SHELL, ...kept.map(s => s.name)]);
   for (const name of await caches.keys()) if (name.startsWith(SHELLS) && !names.has(name)) await caches.delete(name);
   const versions = new Set([BUILD, ...kept].flatMap(s => ["?v=" + s.build, "?v=" + s.libraries]));
+  // Opening a bucket makes one, and Clear cache may just have deleted it.
+  if (!await caches.has(CODE)) return;
   const code = await caches.open(CODE);
   for (const request of await code.keys()) {
     const url = new URL(request.url);

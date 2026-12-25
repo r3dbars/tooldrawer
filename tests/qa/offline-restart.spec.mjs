@@ -209,3 +209,77 @@ test("@find-moments @site with the service worker on, online visits get the site
     site.close();
   }
 });
+
+// What stops or slows an install. Clear cache is what people press then. "is full" gives this
+// site alone a small quota in this browser. The computer's disk is not touched.
+for (const trouble of ["loses a file", "is full", "is slow", "hangs"]) {
+  test(`@find-moments @site Clear cache finishes and stays clear when the offline copy ${trouble}`, async ({ baseURL, channel, launchOptions }) => {
+    const held = [], late = trouble === "is slow" || trouble === "hangs";
+    let asked = 0;
+    const site = createServer((req, res) => {
+      const pass = () => {
+        const ask = request(new URL(req.url, baseURL), { method: req.method, headers: req.headers }, answer => answer.pipe(res.writeHead(answer.statusCode, answer.headers)));
+        ask.on("error", () => res.destroy());
+        req.pipe(ask);
+      };
+      if (!/^\/static\/[0-9a-f]+\/guides\//.test(req.url)) return pass();
+      asked++;
+      if (trouble === "loses a file") return res.writeHead(500).end();
+      if (late) held.push(pass);
+      else pass();
+    });
+    site.listen(0, "127.0.0.1");
+    await once(site, "listening");
+    const browser = await setUp({ channel, launchOptions }), origin = `http://127.0.0.1:${site.address().port}`;
+    try {
+      const page = await browser.start();
+      await page.goto(qaRunUrl(origin + "/find-moments"));
+      await browser.seed(page);
+      if (trouble === "is full") {
+        const quota = await browser.context().newCDPSession(page);
+        const { usage } = await quota.send("Storage.getUsageAndQuota", { origin });
+        await quota.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: Math.ceil(usage) + 200_000 });
+      }
+      const installing = () => page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration("/"))?.installing);
+      // Every worker this page starts, and how each one ended.
+      await page.addInitScript(() => {
+        window.ended = [];
+        const workers = Object.getPrototypeOf(navigator.serviceWorker), { register } = workers;
+        workers.register = async function (...args) {
+          const site = await register.apply(this, args), worker = site.installing;
+          worker?.addEventListener("statechange", () => window.ended.push(worker.state));
+          return site;
+        };
+      });
+      await page.reload();
+      if (late) {
+        await expect.poll(() => held.length, { timeout: 30_000 }).toBeGreaterThan(0);
+        expect(await installing()).toBe(true);
+      } else {
+        await expect.poll(() => page.evaluate(() => window.ended), { timeout: 30_000 }).toContain("redundant");
+        if (trouble === "loses a file") expect(asked).toBeGreaterThan(0);
+        expect((await offlineCopy(page)).finished).toBe(0);
+        // The tool itself works as before.
+        expect((await run(page, "online")).length).toBeGreaterThan(0);
+      }
+      await page.getByRole("button", { name: "How it works" }).click();
+      await page.locator("#clearCacheBtn").click();
+      if (late) {
+        // The rest of the files arrive after Clear cache was pressed, or after it stopped waiting.
+        if (trouble === "hangs") await expect(page.locator("#clearCacheBtn")).toBeEnabled({ timeout: 15_000 });
+        else await page.waitForTimeout(1500);
+        await expect.poll(() => { for (const pass of held.splice(0)) pass(); return page.evaluate(() => window.ended.at(-1)); }, { timeout: 8000 }).toMatch(/activated|redundant/);
+      }
+      const left = () => page.evaluate(async () => [await caches.keys(), (await navigator.serviceWorker.getRegistrations()).length]);
+      await expect.poll(left, { timeout: 4000 }).toEqual([[], 0]);
+      await expect(page.locator("#clearCacheBtn")).toBeEnabled({ timeout: 4000 });
+      // Nothing comes back later.
+      await page.waitForTimeout(4000);
+      expect(await left()).toEqual([[], 0]);
+    } finally {
+      await browser.end();
+      site.closeAllConnections();
+      site.close();
+    }
+  });
+}
