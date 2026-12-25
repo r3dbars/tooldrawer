@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { save, setHostSave } from "../src/tools/controls.js";
 import { installHostDownloads } from "../src/ui/host-download.js";
 
-function setupHost(t, mode = "allow") {
+function setupHost(t, mode = "allow", host) {
   t.after(() => {
     setHostSave(undefined);
     delete globalThis.document;
@@ -42,6 +42,7 @@ function setupHost(t, mode = "allow") {
   };
   const downloads = [];
   installHostDownloads({
+    getHostVersion: () => ({ name: host }),
     getHostCapabilities: () => mode === "missing" ? {} : { downloadFile: {} },
     async downloadFile({ contents }) {
       downloads.push(contents[0].resource.blob);
@@ -84,6 +85,33 @@ test("closing host consent cancels without reading or sharing the file", async t
   assert.equal(reads.length, 0);
   assert.equal(downloads.length, 0);
 });
+
+for (const action of ["close", "host", "click", "contextmenu", "dragstart", "auxclick"]) {
+  test("direct download URL lifetime after " + action, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { links, click, downloads } = setupHost(t, "allow", "ChatGPT");
+    const revoked = [];
+    t.mock.method(URL, "createObjectURL", () => "blob:original");
+    t.mock.method(URL, "revokeObjectURL", url => revoked.push(url));
+    const saved = save(new Blob(["sample"]), "sample.bin");
+    const [link] = links;
+    assert.equal(link.href, "blob:original");
+    const used = action !== "close" && action !== "host";
+    if (used) link["on" + action]();
+    t.mock.timers.tick(61000);
+    assert.deepEqual(revoked, [], "link must work while dialog is open");
+    if (action === "host") await click("Save via chat app");
+    else click("Close");
+    assert.equal(await saved, action === "host");
+    assert.equal(downloads.length, action === "host" ? 1 : 0);
+    assert.deepEqual(revoked, used ? [] : ["blob:original"]);
+    link.href = "blob:changed";
+    t.mock.timers.tick(59999);
+    assert.deepEqual(revoked, used ? [] : ["blob:original"]);
+    t.mock.timers.tick(1);
+    assert.deepEqual(revoked, ["blob:original"]);
+  });
+}
 
 test("stopping during the first chunk aborts the read and skips the host", async t => {
   const { reads, downloads, click } = setupHost(t);
