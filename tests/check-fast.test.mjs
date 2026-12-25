@@ -431,3 +431,32 @@ test("execute runs discovery once for unsealed sets and once for remaining sets 
   const failed = await execute(sealed, { log: () => {}, quiet: true, run: () => false });
   assert.equal(failed.steps.find(s => s.name === "discovery")?.ok, false);
 });
+
+test("runUnitTests enforces bounded concurrency when requested and runs single files cleanly", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "check-fast-conc-")));
+  const trace = join(dir, "trace.jsonl");
+  const savedTrace = process.env.CHECK_FAST_TRACE;
+  process.env.CHECK_FAST_TRACE = trace;
+  try {
+    const files = [];
+    for (let i = 0; i < 6; i++) {
+      const f = join(dir, `c${i}.test.mjs`);
+      writeFileSync(f, `import { test } from "node:test"; import { appendFileSync } from "node:fs";
+        test("c${i}", async () => { const s = Date.now(); await new Promise(r => setTimeout(r, 120));
+          appendFileSync(process.env.CHECK_FAST_TRACE, JSON.stringify([s, Date.now()]) + "\\n"); });\n`);
+      files.push(f);
+    }
+    const r = runUnitTests(files, { stdio: "ignore", concurrency: 2 });
+    assert.equal(r.ok, true);
+    const intervals = readFileSync(trace, "utf8").trim().split("\n").map(l => JSON.parse(l));
+    assert.equal(intervals.length, 6);
+    const events = intervals.flatMap(([s, e]) => [[s, 1], [e, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let cur = 0, peak = 0;
+    for (const [, d] of events) { cur += d; if (cur > peak) peak = cur; }
+    assert.ok(peak >= 1 && peak <= 2, `expected <= 2 concurrent workers, got ${peak}`);
+    assert.equal(runUnitTests([files[0]], { stdio: "ignore" }).ok, true, "single-file fast path runs cleanly");
+  } finally {
+    if (savedTrace === undefined) delete process.env.CHECK_FAST_TRACE; else process.env.CHECK_FAST_TRACE = savedTrace;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { issueTicket } from "../../src/worker/panel-ticket.js";
 import { DEV_FAULT } from "../../src/worker/dev-fault.js";
+import { workerConcurrency } from "../loop/test-concurrency.mjs";
 
 export const SITE = "https://tooldrawer.app";
 export const RELEASE = "fa17c0de5e";
@@ -129,12 +130,13 @@ const DISCOVERY = SITE + "/.well-known/agent-skills/example/SKILL.md";
 
 // A template: { id, kind: browser|cli|mcp|route|delivery|rpc_thrown, ... } (catalog.mjs).
 // Returns Map id → { posthog, sentry, ae } as delivered.
-export async function captureTemplates(templates, { concurrency = 6 } = {}) {
+export async function captureTemplates(templates, { concurrency } = {}) {
+  const limit = concurrency ?? workerConcurrency(6);
   const dir = mkdtempSync(join(tmpdir(), "td-faults-"));
   try {
     // 1. Produce every visit's requests in threads.
     const produced = await pool(templates.map(t => async () =>
-      t.kind === "browser" ? browserVisit(t) : t.kind === "cli" ? cliRun(t, dir) : null), concurrency);
+      t.kind === "browser" ? browserVisit(t) : t.kind === "cli" ? cliRun(t, dir) : null), limit);
     // 2. Pass them through the Worker one template at a time.
     const h = await workerHarness();
     const out = new Map();

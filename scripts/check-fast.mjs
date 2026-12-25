@@ -19,6 +19,7 @@ import { withLocalWorker } from "./local-worker.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
+import { npmTestInvocation, testConcurrencyArgs } from "./loop/test-concurrency.mjs";
 import { inRepo } from "./test-results.mjs";
 
 const USAGE = `npm run check:fast                     the tests and checks that cover what changed since origin/dev
@@ -444,12 +445,13 @@ const runStep = (cmd, args, { cwd = ROOT, stdio = childStdio } = {}) =>
   spawnSync(cmd, args, { cwd, stdio, env: { ...process.env, NODE_TEST_CONTEXT: undefined } }).status === 0;
 
 // Run unit test files in one node process. Returns { ok, ms, failed: [file], skipped: [{ file, name, why }] }.
-export function runUnitTests(files, { cwd, stdio } = {}) {
+export function runUnitTests(files, { cwd, stdio, concurrency } = {}) {
   const started = Date.now();
   // One report per run: this file's own test calls this from inside check:fast.
   const dir = mkdtempSync(path.join(tmpdir(), "check-fast-")), out = path.join(dir, "results.json");
   try {
-    const ok = runStep(process.execPath, [...TEST_FLAGS, "--import=" + new URL("test-end.mjs", import.meta.url),
+    const concurrencyArgs = files.length > 1 || concurrency != null ? testConcurrencyArgs({ concurrency }) : [];
+    const ok = runStep(process.execPath, [...TEST_FLAGS, ...concurrencyArgs, "--import=" + new URL("test-end.mjs", import.meta.url),
       "--test-global-setup=" + path.join(ROOT, "scripts/test-temp.mjs"),
       "--test-reporter=" + path.join(ROOT, "scripts/test-reporter.mjs"), "--test-reporter-destination=stdout",
       "--test-reporter=" + path.join(ROOT, "scripts/test-results.mjs"), "--test-reporter-destination=" + out,
@@ -519,10 +521,19 @@ export async function execute(p, { log = console.log, quiet = false, run = runSt
   const local = chosen.filter(c => c && !c.worker);
   const remote = chosen.filter(c => c?.worker);
   for (const c of local) {
-    if (c.id === "package-tests" && !existsSync(path.join(ROOT, "packages/tooldrawer/node_modules"))) {
-      log("✖ package-tests: packages/tooldrawer has no node_modules. Run npm ci --prefix packages/tooldrawer");
-      steps.push({ name: c.id, ok: false, ms: 0 });
-      continue;
+    if (c.id === "package-tests") {
+      if (!existsSync(path.join(ROOT, "packages/tooldrawer/node_modules"))) {
+        log("✖ package-tests: packages/tooldrawer has no node_modules. Run npm ci --prefix packages/tooldrawer");
+        steps.push({ name: c.id, ok: false, ms: 0 });
+        continue;
+      }
+      const bounded = c.run.length === 1 && c.run[0].length === 4 && c.run[0][0] === "npm" && c.run[0][1] === "test"
+        && c.run[0][2] === "--prefix" && c.run[0][3] === "packages/tooldrawer"
+        ? npmTestInvocation(path.join(ROOT, PACKAGE)) : null;
+      if (bounded) {
+        await timed(c.id, () => run(bounded.cmd, bounded.args, { cwd: bounded.cwd }));
+        continue;
+      }
     }
     await timed(c.id, () => coalesceRun(c.run).every(([cmd, ...args]) => run(cmd, args)));
   }
