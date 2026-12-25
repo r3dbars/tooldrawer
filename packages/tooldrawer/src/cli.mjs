@@ -1,11 +1,8 @@
-import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
-import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
 import { aboutTool } from "./cli-list.mjs";
-import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
@@ -119,56 +116,6 @@ async function readStreamText(stream, onWait) {
     clearTimeout(timer);
   }
   return Buffer.concat(chunks).toString("utf8");
-}
-
-function createProgressLogger(logErr, quiet) {
-  if (quiet) return undefined;
-  let lastStage = null;
-  let lastStepBucket = -1;
-  const downloadBuckets = new Map();
-
-  return (event) => {
-    if (!event) return;
-    if (typeof event === "string") {
-      logErr(event);
-      return;
-    }
-
-    if (typeof event.modelKey === "string" && typeof event.fileName === "string") {
-      const loaded = Number(event.loaded ?? 0);
-      const total = Number(event.total ?? 0);
-      const key = `${event.modelKey}/${event.fileName}`;
-      const pct = total > 0 ? Math.min(100, Math.floor((loaded / total) * 100)) : 0;
-      const bucket = pct === 100 ? 4 : Math.floor(pct / 25);
-      if (downloadBuckets.get(key) === bucket && pct < 100) return;
-      downloadBuckets.set(key, bucket);
-      const sizeText =
-        total > 0 ? `${formatBytes(loaded)} / ${formatBytes(total)} (${pct}%)` : formatBytes(loaded);
-      logErr(`[download] ${key}: ${sizeText}`);
-      return;
-    }
-
-    const stage = event.stage ?? "progress";
-    const message = event.message ?? stage;
-    const progress = typeof event.progress === "number" && Number.isFinite(event.progress)
-      ? Math.max(0, Math.min(1, event.progress))
-      : null;
-
-    if (progress === null) {
-      if (stage !== lastStage) {
-        lastStage = stage;
-        logErr(`[${stage}] ${message}`);
-      }
-      return;
-    }
-
-    const pct = Math.round(progress * 100);
-    const bucket = pct === 100 ? 5 : Math.floor(pct / 20);
-    if (stage === lastStage && bucket === lastStepBucket) return;
-    lastStage = stage;
-    lastStepBucket = bucket;
-    logErr(`[${stage}] ${message} (${pct}%)`);
-  };
 }
 
 // Stopping a video edit also has to close its browser, so the first Ctrl-C or
@@ -690,13 +637,19 @@ function commandFirst(argv) {
 export async function runCli(argv = process.argv.slice(2), io = {}) {
   argv = commandFirst(argv.map(String));
   const first = COMMAND_ALIASES.get(argv[0]?.toLowerCase()) ?? argv[0]?.toLowerCase();
+  // These commands only print catalog data, even on errors. Offline jobs still
+  // need delivery tracking so their receipts can name the source of a model.
+  if (!first || ["help", "version", "list", "schema"].includes(first)) return executeCli(argv, io);
+
+  const runtime = await import("./cli-runtime.mjs");
   const tool = LOCAL_TOOLS.find(t => t.cliName === first);
   const skip = (!tool && first !== "batch") || argv.some(x => ["--help","-h","--offline"].includes(x));
-  const run = () => trackDelivery(() => executeCli(argv, io));
-  return skip ? run() : measure(tool?.cliName ?? "batch", VERSION, null, false, run);
+  const run = () => runtime.trackDelivery(() => executeCli(argv, io, runtime));
+  return skip ? run() : runtime.measure(tool?.cliName ?? "batch", VERSION, null, false, run);
 }
 
-async function executeCli(args, io) {
+async function executeCli(args, io, runtime = {}) {
+  const { createProgressLogger, deliveryFields, formatBytes, localPath, noteFailure, receiptFor, withoutBytes } = runtime;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -709,12 +662,8 @@ async function executeCli(args, io) {
 
   const writeErr = (text, quiet = false) => {
     if (quiet) return;
-    if (stderr === process.stderr) {
-      stderrLog(text, { quiet });
-    } else {
-      const str = String(text ?? "");
-      stderr.write(str.endsWith("\n") ? str : `${str}\n`);
-    }
+    const str = String(text ?? "");
+    stderr.write(str.endsWith("\n") ? str : `${str}\n`);
   };
 
   // A saved result answers --json with a short receipt, so the file's contents
@@ -2027,7 +1976,7 @@ async function executeCli(args, io) {
       typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_") ? inputError(err.message) : err;
 
     const serialized = serializeError(normalizedErr);
-    noteFailure(normalizedErr);
+    noteFailure?.(normalizedErr);
     if (command === "batch" && serialized.error.code === "aborted") {
       serialized.error.hint = "Finished files were kept. Run the same command again to continue.";
     }
@@ -2037,7 +1986,7 @@ async function executeCli(args, io) {
     }
 
     if (jsonMode) {
-      writeOut(JSON.stringify({ ...serialized, ...deliveryFields({ failed: true }) }));
+      writeOut(JSON.stringify({ ...serialized, ...deliveryFields?.({ failed: true }) }));
     } else {
       writeErr(`Error: ${serialized.error.message}`, false);
       if (serialized.error.hint) {
