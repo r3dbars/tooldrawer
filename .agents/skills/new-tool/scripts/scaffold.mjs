@@ -1,5 +1,5 @@
 // Run from the repo root. Dry by default. See --help.
-import { originEdits, originFiles, originLoader, registerOrigins } from "./origins.mjs";
+import { originEdits, originFiles, originLoader, readOrigins, registerOrigins } from "./origins.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
@@ -23,6 +23,22 @@ const q = JSON.stringify;
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const count = (text, needle) => text.split(needle).length - 1;
 const toRel = (name) => /^(src|scripts)\//.test(name) ? name : PKG_ROOT + name;
+
+// How each license intake accepts as standard is written on the public guide page.
+const SPDX = { "mit": "MIT", "apache-2.0": "Apache-2.0", "bsd-3-clause": "BSD-3-Clause", "bsd-2-clause": "BSD-2-Clause", "cc0-1.0": "CC0-1.0" };
+
+// Only a single, recognized and undisputed card license is safe to publish. Anything
+// else stays missing, and preflight blocks until a person adds it.
+function guideLicense({ license, review = [] }) {
+  const labels = [license].flat().map((x) => String(x ?? "").trim().toLowerCase()).filter(Boolean);
+  if (labels.length !== 1 || !Object.hasOwn(SPDX, labels[0])) return undefined;
+  if (review.some((flag) => /^Card tag declares a different license\b/.test(flag))) return undefined;
+  return SPDX[labels[0]];
+}
+
+// The generator options a scaffold uses. --remove rebuilds them from the saved metadata.
+const generatorOptions = ({ id, title, sentence, model, accepts, license, wireSize }) =>
+  buildOptions(id, { title, does: sentence, model, accepts, license, wireSize, cli: true });
 
 const usage = [
   "node scaffold.mjs intake.json id title sentence accepts inputExt[,ext2,...]|* outputExt [--origins manifest.json] [--apply --evidence checks.json]",
@@ -262,7 +278,7 @@ function removeScaffold(cwd, id, { dry, force }) {
   const snake = id.replaceAll("-", "_");
   const camel = id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
   const todo = "TODO(new-tool " + id + ")";
-  const newToolOpts = buildOptions(id, { title: meta.title, does: meta.sentence, model: meta.model, accepts: meta.accepts, cli: true });
+  const newToolOpts = generatorOptions(meta);
   const inputSpec = parseInputSpec(meta.input);
   if (!inputSpec) throw Error(`${panelRel} has an invalid scaffold input specification: ${meta.input}`);
   const loader = meta.originsMb !== null && meta.originsMb !== undefined ? originLoader({ id, title: meta.title }) : "";
@@ -339,7 +355,8 @@ function removeScaffold(cwd, id, { dry, force }) {
       overrides.set(embeddedFull, src.replace(target, orig));
     }
   }
-  if (meta.originsSize) {
+  // Scaffolds made before wireSize patched the size in after the generator ran.
+  if (meta.originsSize && !meta.wireSize) {
     const drawersFull = join(cwd, "src/tools/drawers.js");
     if (existsSync(drawersFull)) {
       const src = readFileSync(drawersFull, "utf8");
@@ -462,7 +479,9 @@ if (RESERVED_LOCAL.has(id) || existsSync(join(cwd, adapterRel)) || hasToolRefere
 }
 
 // Step 1: Preflight Phase A (scripts/new-tool.mjs) completely in memory.
-const newToolOpts = buildOptions(id, { title, does: sentence, model, accepts, cli: true });
+const origins = values.origins ? readOrigins(values.origins) : null;
+const license = guideLicense(intake);
+const newToolOpts = generatorOptions({ id, title, sentence, model, accepts, license, wireSize: origins?.size });
 const phaseA = prepareGenerate(cwd, newToolOpts);
 
 // Step 2: Preflight Phase B (scaffold + optional --origins) in memory on top of Phase A.
@@ -484,8 +503,8 @@ function insert(name, anchor, code, after = false) {
   updates.set(full, source.replace(anchor, () => after ? anchor + code : code + anchor));
 }
 
-const direct = values.origins && registerOrigins({
-  file: values.origins, graphs: intake.graphs, id, camel, title, model, revision,
+const direct = origins && registerOrigins({
+  origins, graphs: intake.graphs, id, camel, title, model, revision,
   insert, creates: localCreates, todo, run, cwd,
 });
 for (const edit of phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize: direct?.size ?? null })) {
@@ -498,18 +517,14 @@ const scaffoldMeta = {
   id, title, sentence, accepts, input: inputSpec.raw, output, model, revision,
   originsSize: direct?.size ?? null,
   originsMb: direct?.mb ?? null,
+  ...(license ? { license } : {}),
+  ...(direct ? { wireSize: direct.size } : {}),
 };
 const embeddedFull = join(cwd, "tests/qa/embedded.spec.mjs");
 const embeddedSrc = updates.get(embeddedFull) ?? readFileSync(embeddedFull, "utf8");
 const saveLabel = q(id) + ': "Save TXT"';
 if (!embeddedSrc.includes(saveLabel)) throw Error("Check embedded.spec.mjs save label for " + id);
 updates.set(embeddedFull, embeddedSrc.replace(saveLabel, q(id) + ': "Save ' + output.toUpperCase() + '"'));
-
-if (direct) {
-  const drawersFull = join(cwd, "src/tools/drawers.js");
-  const drawersSrc = updates.get(drawersFull) ?? readFileSync(drawersFull, "utf8");
-  updates.set(drawersFull, drawersSrc.replace(q(id) + ': "TODO"', q(id) + ": " + q(direct.size)));
-}
 
 creates.set(join(cwd, "tests/qa/" + id + ".spec.mjs"), trialSpecContent({ id, output, todo }));
 creates.set(join(cwd, "src/tools/" + id + ".js"), trialPanelContent({ id, output, model, revision, todo, newToolOpts, scaffoldMeta }));
@@ -524,6 +539,7 @@ if (updates.has(srcConnFull) && existsSync(pkgConnFull)) {
 
 console.log("Model trial: replace the generated placeholder panel and sample spec with a guarded adapter and export comparison.");
 for (const rel of [...localTouched, ...localCreates.keys()]) console.log("Local:", rel);
+if (!license) console.log(`License: add ${q(id)} to LICENSES in src/guides.js by hand. The card does not settle on one standard license.`);
 if (!values.apply) {
   console.log(`Would create "${id}" (${title})`);
   console.log("\nDry run: nothing written.");

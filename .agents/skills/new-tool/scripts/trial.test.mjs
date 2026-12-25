@@ -8,8 +8,9 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { workflowReview } from "./workflow.mjs";
 import { assess } from "./requirements.mjs";
-import { contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
+import { clearRights, contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
 import { batchExport, localRequest, verifyLocal } from "./local-evidence.mjs";
+import { findAdmittedRestrictions } from "./rights-text.mjs";
 import { inspect } from "./trial.mjs";
 
 function setup(t) {
@@ -317,6 +318,52 @@ test("clearRights enforces trainingData provenance and separate non-trivial lice
   put("lic.json", { ...baseLic, file: licPath, licenseSha256: "0".repeat(64) });
   put("cpu.json", { ...JSON.parse(readFileSync(cpuPath, "utf8")), licenseSha256: fingerprint(licPath).sha256 });
   assert.throws(() => qualify(intake, checks, id), /separate from license report/);
+});
+
+test("rights cannot pass on a report that repeats its flags or admits a restriction", t => {
+  const { put } = setup(t);
+  const model = "example/model", revision = "a".repeat(40);
+  const review = ["Verify missing graph sizes", "Inspect custom code requirements"];
+  const good = ["Both graphs download at 4,120,332 bytes, matching the pinned pointers.", "example.py is a demo. No custom operators or auto_map."];
+  const clear = (changes = {}) => clearRights({ model, revision, review, blocked: [], status: "review" }, {
+    model, revision, rights: "pass",
+    licenseEvidence: put("lic.json", { ...licenseReport(put, model, revision), flags: review, resolutions: good, ...changes }),
+  });
+  clear();
+  for (const echo of [review[0], "Verified the missing graph sizes, all fine.", review[1], "Looked at everything carefully, no problems."]) {
+    assert.throws(() => clear({ resolutions: [echo, good[1]] }), /repeats its flag/, echo);
+  }
+  assert.throws(() => clear({ resolutions: [good[0], "  " + good[0].toUpperCase()] }), /copies another/);
+  assert.throws(() => clear({ dependencies: "Decoder needs a signed enterprise agreement before launch." }), /dependencies records separate commercial permission/);
+  assert.throws(() => clear({ trainingData: "Street scenes from Cityscapes plus our own drawings." }), /trainingData records Cityscapes/);
+  assert.throws(() => clear({ resolutions: [good[0], "The demo code is released for university teaching."] }), /resolution 2 records limited-use/);
+  // Naming a restriction to rule it out is honest evidence.
+  clear({ terms: "MIT. Commercial and non-commercial use, modification and redistribution allowed with notice.",
+    dependencies: "Runtime is MIT, with no proprietary parts. Doesn't need a separate commercial license.",
+    trainingData: "CC0 drawings. Noncommercial images were removed before training.",
+    resolutions: [good[0], "The CC BY-NC row belongs only to an older version. The pinned one is MIT."] });
+});
+
+test("restriction wording is judged clause by clause", () => {
+  for (const text of ["Not permitted beyond noncommercial research.", "Code is not restricted, but the weights are research only.",
+    "Unlike other models, this one is CC BY-NC.", "Commercial use and resale are not permitted."]) {
+    assert(findAdmittedRestrictions(text).length, text);
+  }
+  for (const text of ["Commercial use is not prohibited.", "Available for academic and commercial use.",
+    "The validation split is used only for evaluation.", "Not trained on CelebA or Cityscapes."]) {
+    assert.deepEqual(findAdmittedRestrictions(text), [], text);
+  }
+  // Another version's terms do not excuse the data behind this one.
+  assert(findAdmittedRestrictions("Other versions use a CC BY-NC corpus.", { trainingData: true }).length);
+});
+
+test("review flags missing artwork once a prototype qualifies, before the panel exists", t => {
+  const { put } = setup(t);
+  const intake = put("intake.json", { model: "example/model", revision: "a".repeat(40), source: "fixture", status: "candidate", blocked: [], review: [] });
+  const review = () => spawnSync(process.execPath, [fileURLToPath(new URL("./review.mjs", import.meta.url)), intake, "label-note"], { encoding: "utf8" }).stdout;
+  assert.doesNotMatch(review(), /switcher artwork/);
+  put("checks.json", { id: "label-note", cpu: "pass" });
+  assert.match(review(), /Missing switcher artwork public\/art\/tools\/label-note\.svg/);
 });
 
 test("a blocked intake or later rights stop offers no preview or review session", t => {

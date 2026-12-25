@@ -3,8 +3,9 @@
 // human-required implementation steps without loosening any gate or auto-passing placeholders.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripJsComments } from "../../.agents/skills/new-tool/scripts/model-proof.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 import { marker, phrases } from "./templates.mjs";
 
@@ -610,6 +611,87 @@ function checkSnapshot(root, id) {
   };
 }
 
+// The text between a bracket and its partner. `code` must have comments stripped.
+function balanced(code, open) {
+  const pairs = { "{": "}", "[": "]", "(": ")" };
+  const close = [];
+  for (let i = open; i < code.length; i++) {
+    const c = code[i];
+    if (c === '"' || c === "'" || c === "`") {
+      for (i++; i < code.length && code[i] !== c; i++) if (code[i] === "\\") i++;
+    } else if (pairs[c]) close.push(pairs[c]);
+    else if (c === close.at(-1)) {
+      close.pop();
+      if (!close.length) return code.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
+// Worker entry files in the tool's folder, plus the modules there that they import.
+function workerModules(root, id) {
+  const folder = join(root, "src/tools", id);
+  if (!existsSync(folder)) return [];
+  const queue = readdirSync(folder).filter((name) => /worker[\w.-]*\.m?js$/i.test(name)).map((name) => join(folder, name));
+  const seen = new Map();
+  while (queue.length) {
+    const file = queue.shift();
+    if (seen.has(file) || !existsSync(file)) continue;
+    const code = stripJsComments(readFileSync(file, "utf8"));
+    seen.set(file, code);
+    for (const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.[^"']+)["']/g)) {
+      const target = join(dirname(file), m[1]);
+      if (target.startsWith(folder + sep) && /\.m?js$/.test(target)) queue.push(target);
+    }
+  }
+  return [...seen].map(([file, code]) => ({ file: relative(root, file).split(sep).join("/"), code }));
+}
+
+const LOCATION_PARTS = "(?:href|origin|protocol|host|hostname|pathname|search|hash|toString)";
+// videoWorker() starts a worker from a blob: wrapper, where location has no usable folder.
+function readsWorkerLocation(code) {
+  const live = stripJsComments(code, { stripStrings: true });
+  return /\b(?:self|globalThis|window)\s*(?:\?\.|\.)\s*location\b/.test(live)
+    || /\b(?:self|globalThis|window)\s*(?:\?\.)?\s*\[\s*["'`]location["'`]\s*\]/.test(code)
+    || /\{[^{}]*\blocation\b[^{}]*\}\s*=\s*(?:self|globalThis|window)\b/.test(live)
+    || (!/\b(?:const|let|var|function)\s+location\b/.test(live)
+      && (new RegExp(`(?<![\\w$.])location\\s*(?:\\?\\.|\\.)\\s*${LOCATION_PARTS}\\b`).test(live)
+        || /\bnew\s+URL\s*\([^()]*,\s*location\s*\)/.test(live)));
+}
+
+// loadAssets() promises the adapter a map keyed by file. A model's name only stands in
+// when two pins share a filename, which the generated loader decides before it sets the key.
+function keysAssetsByName(code) {
+  const at = code.search(/\bloadAssets\s*(?:=|\()/);
+  if (at < 0) return false;
+  // Skip the parameters, then read the body. An arrow without braces ends at its semicolon.
+  const params = code.indexOf("(", at);
+  const inside = params < 0 ? null : balanced(code, params);
+  if (inside === null) return false;
+  const rest = code.slice(params + inside.length + 2);
+  const brace = /^\s*(?:=>\s*)?\{/.exec(rest);
+  const body = brace ? balanced(rest, brace[0].length - 1) ?? rest : rest.split(";")[0];
+  const nameOnly = "(?:[A-Za-z_$][\\w$]*\\s*\\??\\.\\s*name)";
+  if (new RegExp(`\\.set\\s*\\(\\s*${nameOnly}\\s*,|\\[\\s*${nameOnly}\\s*\\]\\s*=(?!=)|(?:=>\\s*|return\\s*)\\(?\\s*\\[\\s*${nameOnly}\\s*,`).test(body)) return true;
+  const aliases = [...body.matchAll(new RegExp(`\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*${nameOnly}\\s*(?=[;,\\n])`, "g"))].map((m) => m[1]);
+  if (/\b(?:const|let|var)\s*\{[^{}]*\bname\b(?!\s*:)[^{}]*\}/.test(body)) aliases.push("name");
+  return aliases.some((key) => new RegExp(`\\.set\\s*\\(\\s*${escRe(key)}\\s*,`).test(body));
+}
+
+// null when the file or a readable entry is missing, else whether next holds a step.
+function compositionEntry(root, id) {
+  const src = readText(join(root, "packages/tooldrawer/src/core/composition.mjs"));
+  if (src === null) return null;
+  const code = stripJsComments(src);
+  const key = new RegExp(`(?:["']${escRe(id)}["']|(?<![\\w$"'-])${escRe(id)})\\s*:\\s*\\{`).exec(code);
+  const entry = key && balanced(code, key.index + key[0].length - 1);
+  if (entry === null || entry === undefined) return { found: false, hasNext: false };
+  const next = /(?:^|[,{\s])["']?next["']?\s*:\s*/.exec(entry);
+  if (!next) return { found: true, hasNext: false };
+  const start = next.index + next[0].length;
+  return { found: true, hasNext: entry[start] !== "[" || Boolean(balanced(entry, start)?.replace(/[\s,]/g, "")) };
+}
+
 function checkImplementation(root, id) {
   const details = [];
   const tag = marker(id);
@@ -631,7 +713,63 @@ function checkImplementation(root, id) {
       fix: `Update tests/qa/${id}.spec.mjs to verify real output and exported file contents, and register in family e2e spec + @required.`,
     });
   }
-  if (!existsSync(join(root, `packages/tooldrawer/src/tools/${id}.mjs`))) {
+  const adapterRel = `packages/tooldrawer/src/tools/${id}.mjs`;
+  const adapterRaw = readText(join(root, adapterRel));
+  const workers = workerModules(root, id);
+  // A file that still throws the scaffold's error runs, but can never produce a result.
+  const live = [
+    { file: `src/tools/${id}.js`, code: stripJsComments(panel) },
+    ...workers,
+    ...(adapterRaw === null ? [] : [{ file: adapterRel, code: stripJsComments(adapterRaw) }]),
+  ];
+  const pending = live.filter(({ code }) => /Model adapter pending/.test(code)).map(({ file }) => file);
+  if (pending.length) {
+    details.push({
+      severity: "blocked",
+      file: pending.join(", "),
+      message: 'Still throws "Model adapter pending", so it cannot produce a result.',
+      fix: "Run the pinned model there and return its real output.",
+    });
+  }
+  for (const { file, code } of workers) {
+    if (!readsWorkerLocation(code)) continue;
+    details.push({
+      severity: "blocked",
+      file,
+      message: "Worker reads location, which is a blob: address when videoWorker() starts it, so sibling files will not load.",
+      fix: 'Resolve runtime files with new URL("./", import.meta.url).href.',
+    });
+  }
+  if (adapterRaw !== null) {
+    if (adapterRaw.includes(tag) && !pending.includes(adapterRel)) {
+      details.push({
+        severity: "action_required",
+        file: adapterRel,
+        message: "Local adapter still carries generator markers.",
+        fix: `Finish each ${tag} in ${adapterRel} and remove the comment.`,
+      });
+    }
+    if (keysAssetsByName(stripJsComments(adapterRaw))) {
+      details.push({
+        severity: "action_required",
+        file: adapterRel,
+        message: "loadAssets() keys every file by model name, so lookups by filename miss.",
+        fix: "Key by model.file. Use model.name only when two pins share a filename.",
+      });
+    }
+    const composition = compositionEntry(root, id);
+    if (composition && !composition.hasNext) {
+      details.push({
+        severity: "action_required",
+        file: "packages/tooldrawer/src/core/composition.mjs",
+        message: composition.found
+          ? `${id} names no next step, so an agent cannot tell what its output is good for.`
+          : `${id} has no entry, so an agent cannot tell what it accepts or produces.`,
+        fix: "Add one next step you have run on this tool's real output (docs/app-design.md, product rule 7).",
+      });
+    }
+  }
+  if (adapterRaw === null) {
     details.push({
       severity: "action_required",
       file: `packages/tooldrawer/src/tools/${id}.mjs`,

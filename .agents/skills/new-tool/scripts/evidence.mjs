@@ -5,6 +5,7 @@ import { openSync, readSync, closeSync, readFileSync, statSync, realpathSync } f
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isAbsolute } from "node:path";
+import { findAdmittedRestrictions, repeatsFlag, resolutionKey } from "./rights-text.mjs";
 
 export function fingerprint(path) {
   assert(isAbsolute(path), "Use absolute evidence paths");
@@ -36,6 +37,18 @@ export function clearRights(intake, rights) {
   const fields = [license.terms, license.dependencies, license.trainingData, ...license.resolutions];
   for (const text of fields)
     assert(typeof text === "string" && text.trim().length >= 12 && !/\b(pending|unknown|todo|unresolved)\b|more\s+information\s+needed/i.test(text), "Unresolved review or training data");
+  const keys = new Set();
+  for (const [i, text] of license.resolutions.entries()) {
+    assert(!intake.review.some(flag => repeatsFlag(flag, text)), `Resolution ${i + 1} repeats its flag. Record what you found and where`);
+    const key = resolutionKey(text);
+    assert(!keys.has(key), `Resolution ${i + 1} copies another resolution. Record one finding per flag`);
+    keys.add(key);
+  }
+  for (const [name, text] of [["terms", license.terms], ["dependencies", license.dependencies],
+    ["trainingData", license.trainingData], ...license.resolutions.map((text, i) => [`resolution ${i + 1}`, text])]) {
+    const [hit] = findAdmittedRestrictions(text, { trainingData: name === "trainingData" });
+    assert(!hit, hit && `Rights cannot pass: ${name} records ${hit.label} ("${hit.text}")`);
+  }
   return license;
 }
 

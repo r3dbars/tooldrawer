@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 const helper = name => fileURLToPath(new URL(name + ".mjs", import.meta.url));
@@ -41,6 +42,13 @@ function atomicWriteJson(filePath, value) {
   } finally {
     if (!renamed) rmSync(tmp, { force: true });
   }
+}
+
+// A receipt from an earlier commit or evidence set is stale, not corrupt. Prove runs
+// it again. A receipt that claims the current stamp but disagrees with the files on
+// disk still fails, because rebuilding would hide tampering.
+function isStale(record, stamp) {
+  return ["commit", "baseline", "basis"].some(key => !isDeepStrictEqual(record?.[key], stamp[key]));
 }
 
 function validateBaseline(baseline, clearance, pins) {
@@ -225,7 +233,10 @@ function main([action, directory, ...args]) {
     const dir = path("run-" + i + "-" + caseKey.slice(0, 12));
     const web = join(dir, "web" + extname(c.expected));
     const webCpPath = join(dir, "web-checkpoint.json");
-    if (action === "prove" && caseState.state !== "valid") {
+    if (action === "prove" && (caseState.state !== "valid" || isStale(caseState.value, stamp))) {
+      if (caseState.state === "valid") console.error(`${name} is from an earlier commit or evidence set. Proving it again.`);
+      // The combined receipt describes the cases it was built from, so it goes first.
+      rmSync(path("verified.json"), { force: true });
       mkdirSync(dir, { recursive: true });
       assert.equal(realpathSync(dir), dir, "Redirected run directory");
       if (!reusableWebExport(webCpPath, caseKey, web, c)) {
@@ -271,7 +282,7 @@ function main([action, directory, ...args]) {
   for (const item of basis) assert.deepEqual(item, fingerprint(item.path));
   const evidence = inspect(id, results);
   const verState = readJsonState(path("verified.json"));
-  if (action === "prove" && verState.state !== "valid") {
+  if (action === "prove" && (verState.state !== "valid" || isStale(verState.value.stamp, stamp))) {
     atomicWriteJson(path("verified.json"), { stamp, evidence });
   }
   const finalVer = readJsonState(path("verified.json"));

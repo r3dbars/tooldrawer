@@ -36,6 +36,11 @@ export const SCRIPTED_CORRECTION_TEXT_RE =
 export const CORRECTION_AS_MODEL_PROOF_RE =
   /\b(?:(?:planted\s+(?:mistake|error|typo|edit)|corrected\s+(?:file|output|export)|edited\s+(?:file|output|export)|manual(?:ly)?\s+(?:corrected|edited))[\s\S]{0,40}\b(?:proves?|confirms?|shows?|demonstrates?|establishes?|passes?|satisfies?|counts?\s+toward)\s+(?:real\s+)?(?:model|inference|accuracy|quality)|(?:after|using|with)\s+(?:a\s+)?(?:manual|scripted|planted)\s+(?:correction|edit|fix)[\s\S]{0,40}\b(?:matches?|passed?|proves?)\s+(?:the\s+)?(?:expected|reference|model))\b/i;
 
+// The same claim in the passive: a planted or corrected example "used as model quality proof".
+// Stops at a denial, so "planted typo, not counted as model proof" stays an honest note.
+const CORRECTION_CREDITED_RE =
+  /\b(?:planted|seeded|corrected|hand[- ]?(?:edited|corrected|fixed)|(?:manual(?:ly)?|scripted)\s+(?:edit(?:ed)?|correct(?:ed|ion)|fix(?:ed)?))\b(?:(?!\b(?:not|never|no|without|cannot|separate(?:ly)?)\b|n't\b)[^.!?;\n]){0,80}?\b(?:used|credited|counted|counts?|cited|treated|taken|serves?|served|presented|offered|recorded|accepted|stands?)\s+(?:as|for|towards?)\s+(?:[\w-]+\s+){0,3}?(?:(?:model|inference|accuracy|recognition)(?:[\s-]+(?:quality|accuracy|output|inference))?[\s-]+(?:proof|evidence|verification|validation|score|benchmark)|(?:proof|evidence|verification|validation)\s+(?:of|for|that)\s+(?:the\s+)?(?:raw\s+)?(?:model|inference|accuracy)|model\s+(?:quality|accuracy))\b/i;
+
 const WORKFLOW_BAD_VALUE_RE =
   /\b(?:script(?:ed)?|automat(?:ed|ion)|programmatic(?:ally)?|playwright|puppeteer|headless|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|synthetic[-_ ]?(?:inference|edit|correction)|hardcoded|eval(?:uate)?|dom[-_ ]?inject(?:ed|ion)?|file[-_ ]?copy|canned|noop|no[-_ ]?op|rule[-_ ]?based|lookup)\b/i;
 
@@ -83,7 +88,7 @@ export function hasScriptedCorrectionText(text) {
 }
 
 export function hasCorrectionAsModelProofText(text) {
-  return matchesUnnegated(text, CORRECTION_AS_MODEL_PROOF_RE);
+  return matchesUnnegated(text, CORRECTION_AS_MODEL_PROOF_RE) || matchesUnnegated(text, CORRECTION_CREDITED_RE);
 }
 
 // Lexer-based comment (and optional string/template literal) stripper that

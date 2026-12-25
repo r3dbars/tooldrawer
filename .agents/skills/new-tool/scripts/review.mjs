@@ -154,7 +154,10 @@ for (const rel of [
     unfinished.add(rel);
   }
 }
-if (existsSync(`src/tools/${id}.js`) && !existsSync(`public/art/tools/${id}.svg`)) {
+// The founder opens a page that shows this artwork, so it matters from the moment
+// a CPU-qualified prototype exists, even when the panel itself is still missing.
+const hasPrototype = Boolean(checks) || existsSync(`src/tools/${id}.js`) || existsSync(`packages/tooldrawer/src/tools/${id}.mjs`);
+if (hasPrototype && !existsSync(`public/art/tools/${id}.svg`)) {
   uniqueBlockers.push(`Missing switcher artwork public/art/tools/${id}.svg`);
 }
 console.log(`# ${id} review${uniqueBlockers.length ? " [BLOCKED — static screening]" : ""}

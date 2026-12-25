@@ -16,6 +16,7 @@ import { assess } from "./requirements.mjs";
 import { inspect } from "./trial.mjs";
 import { workflowReview } from "./workflow.mjs";
 import {
+  hasCorrectionAsModelProofText,
   comparePngPixels,
   decodePngRgba,
   hasScriptedCorrectionText,
@@ -822,4 +823,11 @@ test("B6 & B7: requirements raw-evidence enforcement, edit override FP fix, syml
   assert.doesNotMatch(wsHold.stdout, /\/hold-demo\?td_probe=audit/);
   assert.match(wsHold.stdout, /Tokenizer license unresolved/);
   assert.match(wsHold.stdout, /No preview or export verified/);
+});
+
+test("a planted or corrected example cannot be credited as model proof in the passive voice", () => {
+  for (const text of ["Seeded error was accepted as evidence of model accuracy.", "The hand-edited CSV counts toward model quality.",
+    "Corrected export presented as the inference benchmark."]) assert(hasCorrectionAsModelProofText(text), text);
+  for (const text of ["Planted typo, not counted as model quality proof.", "Corrected export used for the save test. Raw output was scored as model evidence.",
+    "Used the model-off file as a baseline."]) assert(!hasCorrectionAsModelProofText(text), text);
 });

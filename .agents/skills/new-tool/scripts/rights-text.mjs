@@ -1,0 +1,162 @@
+// One vocabulary for use restrictions, shared by the intake screen (what a model
+// card says) and rights clearance (what the reviewer wrote down), so a finding
+// that would block intake can never clear rights.
+
+const NC_TEXT_RE = /\bcc[\s_-]?by[\s_-]?nc(?:[\s_-]?(?:sa|nd))?\b|\battribution[\s_-]+non[\s_-]?commercial(?:[\s_-]+(?:share[\s_-]?alike|no[\s_-]?deriv(?:ative)?s))?\b|\bnon[\s_-]?commercial\s+(?:only|use\s+only|purposes?\s+only|research|(?:public\s+)?licen[cs]e)\b|\b(?:for|strictly|restricted\s+to|limited\s+to)\s+(?:(?:academic|research|educational|personal)\s+(?:and|or)\s+)?non[\s_-]?commercial\b|\bnot\s+(?:for|permitted\s+for|licensed\s+for|allowed\s+for)\s+commercial\b|\bno\s+commercial\s+(?:use|purposes?|exploitation|deployment|distribution|redistribution)\b|(?:^|\n)\s*license\s*:\s*[^\n]*(?:non[\s_-]?commercial|\bcc[\s_-]?by[\s_-]?nc\b)/i;
+const NC_DATASET_PATTERNS = [
+  { label: "CubiCasa5K / CC BY-NC 4.0", re: /\bcubicasa(?:5k)?\b/i },
+  { label: "Manga109 / academic research only", re: /\bmanga109(?:[-_]?s)?\b/i },
+];
+export const DECLARED_NC_DATASET_PATTERNS = [
+  { label: "Cityscapes / non-commercial", re: /\bcityscapes\b/i },
+  { label: "CelebA / non-commercial research only", re: /\bceleba(?:[-_]?hq)?\b/i },
+];
+const TRAINED_NC_DATASET_PATTERNS = [
+  { label: "Cityscapes / non-commercial", re: /\b(?:(?:trained|fine[\s-]?tuned|pre[\s-]?trained)\s+(?:partially\s+|entirely\s+)?on|training\s+data(?:sets?)?|dataset)\s*:?(?:[^\n]|\n(?!\s*(?:\n|#))){0,120}\bcityscapes\b/i },
+  { label: "CelebA / non-commercial research only", re: /\b(?:(?:trained|fine[\s-]?tuned|pre[\s-]?trained)\s+(?:partially\s+|entirely\s+)?on|training\s+data(?:sets?)?|dataset)\s*:?(?:[^\n]|\n(?!\s*(?:\n|#))){0,120}\bceleba(?:[-_]?hq)?\b/i },
+];
+const DUAL_USE_COMMERCIAL_RE = /\b(?:both\s+)?(?:commercial\s+(?:and|or)\s+non[\s_-]?commercial|non[\s_-]?commercial\s+(?:and|or)\s+commercial)\b/gi;
+const BENCHMARK_EVAL_ONLY_RE = /\b(?:test|val(?:idation)?|dev|held[\s-]?out|benchmark)\s+(?:(?:benchmark|evaluation)\s+)?(?:set|split|data(?:set)?|corpus|samples?)s?\b[^.?!]{0,40}\b(?:for\s+)?evaluation\s+only\b/gi;
+const NEGATED_RESTRICTION_RE = /\b(?:not|no\s+longer)\s+(?:restricted|limited)\s+to\s+(?:non[\s_-]?commercial|research|academic|evaluation|educational|personal|internal)(?:[\s-]+(?:use|purposes?))?(?:[\s-]+only)?\b|\bnot\s+(?:research|academic|evaluation|educational|personal)[\s-]+(?:use[\s-]+)?only\b|\b(?:no|zero|excludes?|free\s+of)\s+(?:cc[\s_-]?by[\s_-]?nc(?:[\s_-]?(?:sa|nd))?|non[\s_-]?commercial|proprietary)\s+(?:data(?:sets?)?|corpora|terms|clauses|restrictions?|licen[cs]es?|weights?|models?|software)\b/gi;
+const COMPARATIVE_PROPRIETARY_RE = /\b(?:alternatives?\s+to|unlike|versus|vs\.?|compared\s+(?:to|with)|outperforms?|beats?|rivals?|matches?|replaces?|replacing|than)\s+(?:(?:closed[\s-]+(?:source|weight)|commercial|expensive|paid|cloud|hosted|vendor)\s+(?:or\s+)?){0,2}proprietary\b/gi;
+const NC_DS_TOKEN = "(?:cubicasa(?:5k)?|manga109(?:[-_]?s)?|cityscapes|celeba(?:[-_]?hq)?)";
+export const COMPARATIVE_DATASET_RE = new RegExp(
+  `\\b(?:unlike|instead\\s+of|rather\\s+than|without|exclud(?:e|es|ing)|not\\s+(?:trained|fine[\\s-]?tuned|pre[\\s-]?trained)\\s+on|no\\s+data\\s+from)\\s+(?:the\\s+)?${NC_DS_TOKEN}(?:(?:\\s*,\\s*|\\s+(?:and|or)\\s+)(?:the\\s+)?${NC_DS_TOKEN})*\\b`,
+  "gi",
+);
+const USE_RESTRICTION_PATTERNS = [
+  {
+    label: "anti-compete clause",
+    re: /\b(?:may\s+not|shall\s+not|not\s+permitted\s+to|prohibited\s+from)\s+(?:deploy|use|distribute|sublicense|reproduce|make\s+available)\b[^.?!]{0,160}\bcompet(?:e|es|ing|ition)\b/i,
+  },
+  {
+    label: "third-party enablement restriction",
+    re: /\b(?:may\s+not|shall\s+not|without\s+limitation)\b[^.?!]{0,160}\benabling\s+any\s+third\s+party\s+to\s+(?:develop|deploy|build|use)\b/i,
+  },
+  {
+    label: "restricted deployment scope",
+    re: /\bmay\s+(?:deploy|use)\b[^.?!]{0,160}\bsolely\s+(?:for|to)\b[^.?!]{0,160}\b(?:direct\s+end\s+users|internal\s+(?:use|evaluation|research)|personal\s+use)\b|\b(?:restricted|limited)\s+to\s+(?:internal\s+(?:use|evaluation|research)|personal\s+use)\b/i,
+  },
+  {
+    label: "additional conditions beyond permissive license",
+    re: /\b(?:apache|mit|bsd)\b[^.?!]{0,120}\bwith\s+(?:the\s+)?following\s+additional\s+(?:conditions|restrictions|terms)\b/i,
+  },
+  {
+    label: "research/evaluation-only restriction",
+    re: /\b(?:research|academic|evaluation|educational|personal)(?:[\s/-]+(?:and|or)[\s/-]+(?:research|academic|evaluation|educational|personal)|[\s-]+(?:research|academic|evaluation|educational|personal))*[\s-]+(?:use[\s-]+|purposes?[\s-]+)?only\b/i,
+  },
+  {
+    label: "commercial or redistribution prohibition",
+    re: /\bnot\s+(?:for|permitted\s+for|licensed\s+for|allowed\s+for)\s+(?:production|redistribution|commercial(?:\s+use)?)\b|\bno\s+(?:commercial\s+)?redistribution\b|\bcommercial\s+(?:use|redistribution|distribution|deployment|exploitation)(?:\s+of\b[^.?!]{0,50})?\s+(?:is\s+)?(?:strictly\s+)?(?:prohibited|forbidden|disallowed|not\s+permitted|not\s+allowed)\b|\b(?:redistribution|distribution)\s+(?:of\b[^.?!]{0,50}\s+)?(?:is\s+)?(?:strictly\s+)?(?:prohibited|forbidden|disallowed|not\s+permitted|not\s+allowed)\b|\b(?:cannot|may\s+not|shall\s+not|must\s+not|not\s+permitted\s+to)\s+(?:be\s+)?(?:used|distributed|redistributed|deployed|use|distribute|redistribute|deploy|sublicense)\b[^.?!]{0,80}\b(?:commercially|for\s+commercial|in\s+production)\b|\bprohibited\s+without\s+(?:a\s+)?(?:(?:paid|commercial|enterprise|written|separate|prior)\s+){1,2}(?:licen[cs]e|contract|agreement|permission)\b|\bcommercial\s+(?:use|redistribution|distribution|deployment|exploitation)(?:\s+of\b[^.?!]{0,50})?\s+requires?\s+(?:a\s+)?(?:(?:paid|commercial|enterprise|separate|written|prior)\s+){0,2}(?:licen[cs]e|contract|agreement|permission)\b|\bgeo[\s-]?restricted\b/i,
+  },
+  {
+    label: "proprietary terms",
+    re: /\bproprietary\s+(?:weights|model\s+weights|licen[cs]e|terms|software|model|only)\b|\b(?:weights|model|software)\s+(?:is|are)\s+proprietary\b/i,
+  },
+];
+export const sanitizeForRestrictionScan = text => String(text ?? "")
+  .replace(DUAL_USE_COMMERCIAL_RE, "commercial")
+  .replace(BENCHMARK_EVAL_ONLY_RE, "benchmark split")
+  .replace(NEGATED_RESTRICTION_RE, "unrestricted")
+  .replace(COMPARATIVE_PROPRIETARY_RE, "closed");
+export const hasNcText = text => NC_TEXT_RE.test(sanitizeForRestrictionScan(text));
+export const matchUseRestrictions = text => {
+  const clean = sanitizeForRestrictionScan(text);
+  return USE_RESTRICTION_PATTERNS.filter(p => p.re.test(clean)).map(p => p.label);
+};
+export const matchNcDatasets = (text, { allowComparativeStrip = false } = {}) => {
+  const cleaned = allowComparativeStrip ? String(text ?? "").replace(COMPARATIVE_DATASET_RE, "other") : String(text ?? "");
+  const hits = NC_DATASET_PATTERNS.filter(p => p.re.test(cleaned)).map(p => p.label);
+  if (allowComparativeStrip) {
+    for (const p of TRAINED_NC_DATASET_PATTERNS) {
+      if (p.re.test(cleaned)) hits.push(p.label);
+    }
+  }
+  return [...new Set(hits)];
+};
+
+// Rights clearance reads a reviewer's own sentences, which often name a restriction
+// to rule it out ("carries no noncommercial terms"). Each hit is therefore checked
+// for a denial in the same clause before it counts.
+const LIMITED_USE = "(?:research|academic|scholarly|university|evaluation|internal|educational|personal|hobby|non[\\s_-]?production)";
+const LICENSE_WORD = "(?:licen[cs](?:e|es|ing)|agreement|contract|subscription|permission|approval)";
+const PAID = "(?:(?:signed|separate|prior|written|paid|commercial|enterprise|explicit)\\s+){1,3}";
+const EVIDENCE_PATTERNS = [
+  { label: "noncommercial terms", re: /\b(?:cc[\s_-]*)?by[\s_-]?nc\b|\bnon[\s_-]?commercial(?:ly)?\b/i },
+  { label: "proprietary terms", re: /\bproprietary\b/i },
+  { label: "limited-use terms", re: new RegExp(
+    `\\b(?:limited|restricted|confined)\\s+to\\s+(?:[\\w-]+\\s+){0,3}?${LIMITED_USE}\\b`
+    + `|\\b(?:licen[cs]ed|released|permitted|allowed|provided|available|granted|approved|usable|use(?:\\s+is)?)\\s+(?:(?:only|solely|exclusively|strictly)\\s+)?(?:for|in|within)\\s+(?:[\\w-]+\\s+){0,2}?${LIMITED_USE}\\b`
+    + `|\\b(?:only|solely|exclusively|strictly)\\s+be\\s+used\\s+(?:for|in|within)\\s+(?:[\\w-]+\\s+){0,2}?${LIMITED_USE}\\b`
+    + `|\\bbe\\s+used\\s+(?:only|solely|exclusively|strictly)\\s+(?:for|in|within)\\s+(?:[\\w-]+\\s+){0,2}?${LIMITED_USE}\\b`
+    + `|\\b(?:only|solely|exclusively|strictly)\\s+for\\s+(?:[\\w-]+\\s+){0,2}?${LIMITED_USE.replace("evaluation|", "")}\\b`
+    + `|\\b(?:research|academic|evaluation|trial|internal[\\s-]use)[\\s-]+(?:licen[cs]e|agreement)\\b`
+    + `|\\binternal[\\s-]+(?:evaluation|use|testing|research)\\s+(?:restrictions?|terms|limits?|clauses?)\\b`, "i") },
+  { label: "separate commercial permission", re: new RegExp(
+    `\\b(?:requir(?:es?|ed|ing)|needs?|subject\\s+to|contingent\\s+on|depends\\s+on)\\s+(?:an?\\s+|the\\s+)?${PAID}${LICENSE_WORD}\\b`
+    + `|\\b${PAID}${LICENSE_WORD}\\s+(?:is\\s+|are\\s+|must\\s+be\\s+)?(?:required|needed|necessary|mandatory|purchased|obtained|signed)\\b`, "i") },
+  { label: "commercial use prohibited", re: /\bcommercial\s+(?:use|usage|deployment|distribution|redistribution|exploitation)\b[^.;]{0,40}\b(?:(?:not|never)\s+(?:permitted|allowed|granted|licen[cs]ed|cleared|covered)|(?<!\b(?:not|never)\s)(?:prohibited|forbidden|disallowed|barred|excluded))\b/i },
+  ...USE_RESTRICTION_PATTERNS,
+];
+const DENIAL_RE = /\b(?:no|not|never|none|neither|nor|without|zero|lacks?|free\s+(?:of|from)|excludes?|excluding|\w+n't|cannot)\b((?:\s+[\w'/.-]+){0,6})\s*$/i;
+// A denial does not reach past these words: "not permitted beyond noncommercial use".
+const DENIAL_BREAK_RE = /\b(?:beyond|except|unless|outside|than|only|just|merely|that|which|because|since|so|it|they|hide|omit|mention)\b/i;
+const DENIED_AFTER_RE = /^\s*(?:(?:terms?|clauses?|restrictions?|conditions?|licen[cs]es?|data(?:sets?)?|sources?|images?|recordings?|samples?)\s*)?(?::\s*none\b|(?:was|were|is|are|do|does|did)\s*(?:not|n't)\s+(?:apply|found|present|detected|used|exist)\b|(?:was|were)\s+(?:excluded|removed|dropped)\b)/i;
+const ALSO_COMMERCIAL_RE = /^(?:\s+(?:use|purposes?|research))?\s*(?:,|and|or|as\s+well\s+as)\s+(?:for\s+)?commercial\b/i;
+const OTHER_VARIANT = "(?:other|another|different|sibling|unused|older|earlier)\\s+(?:[\\w-]+\\s+)?(?:variants?|models?|versions?|checkpoints?|rows?|releases?|repos(?:itories)?|baselines?)";
+const OTHER_SUBJECT_RE = new RegExp(`^(?!.*\\b(?:unlike|this|these|our|selected|pinned|chosen)\\b).*\\b${OTHER_VARIANT}\\b`, "i");
+const APPLIES_TO_OTHER_RE = new RegExp(`\\b(?:appl(?:y|ies)|refers?|belongs?)\\s+only\\s+to\\s+(?:an?\\s+|the\\s+)?${OTHER_VARIANT}\\b`, "i");
+
+const clauseBefore = text => text.split(/[,:;()\u2013\u2014]|\s-\s|\b(?:but|and|however|yet|while|although)\b/i).at(-1) ?? "";
+
+/**
+ * Restrictions a rights report admits to, as { label, text }. Empty means none were
+ * found in the wording; a person still has to verify the claim itself.
+ */
+export function findAdmittedRestrictions(text, { trainingData = false } = {}) {
+  const patterns = [
+    ...EVIDENCE_PATTERNS,
+    ...NC_DATASET_PATTERNS,
+    ...(trainingData ? DECLARED_NC_DATASET_PATTERNS : TRAINED_NC_DATASET_PATTERNS),
+  ];
+  const found = [];
+  for (const raw of String(text ?? "").split(/(?<=[.;!?])\s+|\n+/)) {
+    const sentence = sanitizeForRestrictionScan(raw).replace(COMPARATIVE_DATASET_RE, "other data");
+    for (const { label, re } of patterns) {
+      for (const match of sentence.matchAll(new RegExp(re.source, "gi"))) {
+        const before = sentence.slice(0, match.index);
+        const after = sentence.slice(match.index + match[0].length);
+        const denial = DENIAL_RE.exec(clauseBefore(before));
+        if (denial && !DENIAL_BREAK_RE.test(denial[1])) continue;
+        if (DENIED_AFTER_RE.test(after) || ALSO_COMMERCIAL_RE.test(after)) continue;
+        // Another variant's license never excuses the data this model was trained on.
+        if (!trainingData && (OTHER_SUBJECT_RE.test(before) || APPLIES_TO_OTHER_RE.test(after))) continue;
+        found.push({ label, text: raw.trim().slice(0, 160) });
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+const words = text => String(text ?? "").toLowerCase().normalize("NFKC").match(/[a-z0-9]+/g) ?? [];
+const stem = word => word.length > 4 ? word.replace(/(?:ing|ed|es|s|e)$/, "") : word;
+// Words that say a check happened without saying what it found.
+const FILLER = new Set([
+  ..."a an and are as at be been by for from had has have in is it its of on or our per that the then there this to was we were with".split(" "),
+  ..."accept acceptable accepted accordingly acknowledged action addressed all already appropriate approved carefully check checked clean cleared closed complete completed concern concerns confirmed correct done everything fine finding flag flagged fully good issue item looked looks manually needed no nothing noted now ok okay passed please problem problems properly resolved resolution result reviewed review satisfactory satisfied seen step successfully thoroughly verified verify yes".split(" "),
+].map(stem));
+const LICENSE_ID_RE = /\b(?:mit|apache|bsd|cc0|cc[\s-]by|openmdw|isc|mpl|unlicense)\b|https?:\/\/|\b(?=[a-f\d]*\d)[a-f\d]{7,64}\b/i;
+
+export const resolutionKey = text => words(text).map(stem).filter(word => !FILLER.has(word)).join(" ");
+
+/** True when a resolution only repeats its flag, or says "checked" without a finding. */
+export function repeatsFlag(flag, resolution) {
+  const asked = new Set(words(flag).map(stem).filter(word => !FILLER.has(word)));
+  const said = [...new Set(words(resolution).map(stem))];
+  const added = said.filter(word => !FILLER.has(word) && !asked.has(word));
+  if (!added.length) return true;
+  const repeated = [...asked].filter(word => said.includes(word)).length;
+  if (!asked.size || repeated / asked.size < 0.7) return false;
+  return added.length < 3 && !(LICENSE_ID_RE.test(resolution) && !LICENSE_ID_RE.test(flag));
+}

@@ -3,10 +3,10 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { starterWebp } from "../scripts/new-tool/art.mjs";
@@ -188,6 +188,64 @@ test("raw placeholder generation never auto-passes gates and --preflight names e
   assert.ok(byId.facts.details.some((d) => /LICENSES/.test(d.message)));
   assert.ok(byId.facts.details.some((d) => /TODO/.test(d.message)));
   assert.ok(byId.quality.details.some((d) => /todo: true/.test(d.message)));
+});
+
+test("preflight reads the code: pending adapters, blob locations, name keys and missing next steps", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "td-implementation-"));
+  t.after(() => cleanupTempDir(dir));
+  const id = "sort-notes";
+  const adapterRel = `packages/tooldrawer/src/tools/${id}.mjs`;
+  const base = {
+    [`src/tools/${id}.js`]: "export async function run() {}\n",
+    [`src/tools/${id}/worker.js`]: 'import "./core.js";\nconst base = new URL("./", import.meta.url).href;\n',
+    [`src/tools/${id}/core.js`]: "export {};\n",
+    [adapterRel]: "export async function sortNotes() {}\n",
+    "packages/tooldrawer/src/core/composition.mjs": `const COMPOSITIONS = { "${id}": { accepts: [".txt"], next: [{ tool: "speak", goal: "Hear it." }] } };\n`,
+  };
+  const check = async (changes = {}) => {
+    for (const [rel, body] of Object.entries({ ...base, ...changes })) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    }
+    return (await preflightTool(dir, id)).checks.find((c) => c.id === "implementation");
+  };
+  assert.equal((await check()).status, "pass");
+
+  const worker = `src/tools/${id}/worker.js`;
+  for (const code of [
+    "fetch(new URL('a.wasm', self.location));", "const { location } = globalThis; use(location);",
+    'const at = self["location"].href;', "const at = `${location.origin}/a`;", "const ok = /[/*]/; load(self?.location?.href);",
+  ]) assert.equal((await check({ [worker]: code })).status, "blocked", code);
+  assert.equal((await check({ [`src/tools/${id}/core.js`]: "export const at = self.location.href;" })).status, "blocked");
+  for (const code of [
+    "// never self.location.href\n", 'const note = "self.location.href";', "const location = face.location; use(location.x);", "use(node.location.href);",
+  ]) assert.equal((await check({ [worker]: code })).status, "pass", code);
+
+  for (const file of [worker, adapterRel, `src/tools/${id}.js`]) {
+    const res = await check({ [file]: 'throw Error("Model adapter pending.");\n' });
+    assert.equal(res.status, "blocked");
+    assert.equal(res.details[0].file, file);
+  }
+  assert.equal((await check({ [adapterRel]: "// Replaced: Model adapter pending.\nexport async function sortNotes() {}\n" })).status, "pass");
+  assert.equal((await check({ [adapterRel]: `// TODO(new-tool ${id}): finish\n` })).status, "action_required");
+
+  const loader = (body) => `export async function loadAssets(options = {}) { const assets = new Map(); ${body} return assets; }\n`;
+  for (const body of [
+    "for (const item of models) assets.set(item.name, await get(item));",
+    "for (const { name } of models) { assets.set(name, 1); }",
+    "for (const m of models) { const key = m.name; assets.set(key, 1); }",
+    "return new Map(models.map((m) => [m.name, m]));",
+  ]) assert.equal((await check({ [adapterRel]: loader(body) })).status, "action_required", body);
+  for (const body of [
+    "for (const m of models) assets.set(m.file, m.name);",
+    "for (const model of models) { const key = counts.get(model.file) === 1 ? model.file : model.name; assets.set(key, 1); }",
+  ]) assert.equal((await check({ [adapterRel]: loader(body) })).status, "pass", body);
+  assert.equal((await check({ [adapterRel]: `${loader("")}byName.set(voice.name, voice);\n` })).status, "pass");
+
+  const composition = "packages/tooldrawer/src/core/composition.mjs";
+  for (const entry of [`"${id}": { next: [\n  // later\n] }`, `"${id}": { accepts: ["{"] }`, '"other-tool": { next: [{ tool: "speak" }] }']) {
+    assert.equal((await check({ [composition]: `const COMPOSITIONS = { ${entry} };\n` })).status, "action_required", entry);
+  }
 });
 
 test("preflight catches examplePrompt hijack, tool-names alias collision and boundary rule conflicts", async (t) => {
