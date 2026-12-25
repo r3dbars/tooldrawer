@@ -1,3 +1,5 @@
+import { codeReport } from "./offline-code.js";
+
 // Some chat panels allow blob workers but list our origin only in script-src.
 // A static worker import can be blocked there. Wait for the first request,
 // then import the module and give its handler that request. Speech submits
@@ -8,7 +10,7 @@ export function videoWorker(entry) {
     import(${JSON.stringify(entry)}).then(() => self.onmessage(event))
       .catch(error => setTimeout(() => { throw error; }));
   }, { once: true });`;
-  const url = URL.createObjectURL(new Blob([starter], { type: "text/javascript" }));
+  const url = URL.createObjectURL(new Blob([codeReport(), starter], { type: "text/javascript" }));
   try {
     return new Worker(url, { type: "module", name: "ToolDrawer video analysis" });
   } catch (cause) {

@@ -35,6 +35,9 @@ export default defineConfig({
   use: {
     baseURL, channel: "chrome", actionTimeout: 10_000, navigationTimeout: 30_000,
     viewport: { width: 390, height: 844 }, hasTouch: true,
+    // page.route() does not see what a page asks through a service worker. The worker has
+    // its own test in offline-restart.spec.mjs.
+    serviceWorkers: "block",
     launchOptions: { executablePath: process.env.QA_CHROME_PATH || undefined, args: ["--mute-audio", "--use-fake-device-for-media-stream"] },
     screenshot: "only-on-failure", trace: "retain-on-failure",
   },

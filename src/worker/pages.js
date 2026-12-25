@@ -746,7 +746,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>Reframe Video uses LR-ASD to work out who is speaking, LeanScene to find cuts, YuNet to find faces, D-FINE Nano to find people and objects and Silero VAD to find speech. Face positions stay on your device and are not used to identify anyone. See its <a href="/licenses/reframe-video.txt">model and library notices</a>. Your browser converts the LR-ASD weights to another file format on your device.</p>
     </details>
     <details class="topic"><summary>5. Browser cache storage</summary>
-    <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
+    <p>Your browser can save model files, voice presets and the public sample clip locally. Once a tool’s model is saved, the website also saves its own tool pages and code, so the tool can open without a connection. Your files, text and results are not part of that copy. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
     <p>The tool library stores favorite and recent tool IDs on this device where allowed. You can remove stars and clear recent tools under Device &amp; privacy. Clearing site data also removes these preferences. Copy diagnostics includes capability flags and the last recorded issue category, never your file contents.</p>
     </details>

@@ -34,6 +34,7 @@ export const FINGERPRINT_ENV_VARS = Object.freeze([
 
 const EXTRA_INPUT_FILES = Object.freeze([
   "scripts/build-cache.mjs",
+  "scripts/build-offline-worker.mjs",
   "scripts/args.mjs",
   "package.json",
   "server.json",
@@ -64,11 +65,13 @@ const RESOLVED_DEP_DIRS = Object.freeze([
   { pkg: "mediabunny/dist/modules/src", filter: rel => rel.endsWith(".js") },
 ]);
 
-// Non-uiSources files inside src/home and src/tools plus embedded public/art/apps SVGs.
+// Non-uiSources files inside src/home and src/tools plus the public/ files a build reads.
 const EXTRA_INPUT_DIRS = Object.freeze([
   { relDir: "src/home", excludeUiExts: true },
   { relDir: "src/tools", excludeUiExts: true, excludeMd: true },
   { relDir: "public/art/apps", excludeUiExts: false },
+  // The service worker carries each font's hash.
+  { relDir: "public/fonts", excludeUiExts: false },
 ]);
 
 // Additional build:ui inputs checked by scripts/check-fast.mjs staleBuild() (mtime sync only, not in fingerprint).
@@ -76,7 +79,6 @@ const MTIME_ONLY_SYNC_PATHS = Object.freeze([
   "scripts/build-video-cli.mjs",
   "scripts/reframe-native-entry.mjs",
   "scripts/edit-video-runtime.mjs",
-  "public/fonts",
   "public/licenses",
 ]);
 

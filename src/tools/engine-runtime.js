@@ -1,6 +1,7 @@
 import { cachedKokoroQ8 } from "./kokoro-patch.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
 import { packVoice } from "./voice-pcm.js";
+import { codeReport } from "./offline-code.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
 import modelFiles from "./model-files.json" with { type: "json" };
@@ -371,7 +372,7 @@ export function engineScript(compact) {
 export function makeWorker(compact) {
   let blob = compact ? compactBlobs.get(compact) : defaultBlob;
   if (!blob) {
-    blob = new Blob([engineScript(compact)], { type: "text/javascript" });
+    blob = new Blob([codeReport(), engineScript(compact)], { type: "text/javascript" });
     compact ? compactBlobs.set(compact, blob) : (defaultBlob = blob);
   }
   const url = URL.createObjectURL(blob);

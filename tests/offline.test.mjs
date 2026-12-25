@@ -1,0 +1,236 @@
+// Opening a tool without a connection: what is saved, when, and what a saved copy answers.
+// The real browser, with a restart, is in tests/qa/offline-restart.spec.mjs.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import vm from "node:vm";
+import * as gen from "../src/worker/html.generated.js";
+import worker from "../src/worker/index.js";
+import { CODE_PACKAGES, codeReport, isOfflineCode } from "../src/tools/offline-code.js";
+import { websiteCatalog } from "../src/worker/site-tools.js";
+import { publicAssets, withBuildFiles } from "./build-output.mjs";
+
+const SITE = "https://tooldrawer.app", root = new URL("../", import.meta.url);
+const sha = data => createHash("sha256").update(data).digest("hex");
+const code = withBuildFiles(gen).ASSETS["/sw.js"].data;
+
+test("the saved libraries are the versions the tools import", () => {
+  const used = new Set();
+  for (const file of readdirSync(new URL("src/tools", root), { recursive: true })) {
+    // Not the video tools' own copies, which are same-origin files, or RNNoise, which has a checked copy.
+    if (!file.endsWith(".js") || file === "offline-code.js") continue;
+    const source = readFileSync(new URL("src/tools/" + file, root), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    // An address, `npm/<name>` or `<name>/<file>`, or a runtime's own constant. Not a label in a report.
+    const name = String.raw`((?:@[a-z]+\/)?[a-z][a-z-]*@\d+\.\d+\.\d+[\w.-]*)`;
+    for (const form of ["npm\\/" + name, name + "\\/[\\w.]", 'RUNTIME = "' + name]) for (const [, found] of source.matchAll(new RegExp(form, "g"))) used.add(found);
+  }
+  used.delete("@shiguredo/rnnoise-wasm@2025.1.5");
+  assert.deepEqual([...used].sort(), [...CODE_PACKAGES].sort(), "Bring CODE_PACKAGES in src/tools/offline-code.js up to date.");
+});
+
+test("only public code can be saved", () => {
+  for (const yes of [
+    "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js", "https://fastly.jsdelivr.net/npm/@huggingface/transformers@4.3.2",
+    SITE + "/edit-video-runtime/worker.js?v=abc123", SITE + "/voice/32c7d09e86ad.bin", SITE + "/art/tools/voice.svg", SITE + "/favicon.png?v=6",
+  ]) assert.ok(isOfflineCode(yes, SITE), yes);
+  for (const no of [
+    SITE + "/api/events", SITE + "/voice?text=hello", SITE + "/examples/jfk.wav", SITE + "/mcp", SITE + "/edit-video-runtime/worker.js",
+    SITE + "/art/tools/voice.svg?text=hello", "https://cdn.jsdelivr.net/npm/other@1.0.0/x.js", "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.10/x.js",
+    "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/x.js?a=1", "https://models.tooldrawer.app/v1/a.bin", "https://huggingface.co/x", "https://example.com/edit-video-runtime/worker.js?v=1", "blob:" + SITE + "/x", "",
+  ]) assert.ok(!isOfflineCode(no, SITE), no);
+});
+
+test("a chat panel's workers report nothing", () => assert.equal(codeReport(), ""));
+
+// Hashed scripts and fonts are files that never reach the Worker.
+async function get(path) {
+  const file = /^\/(?:static|fonts|[\w-]+-[\w]+\.js)/.test(path) && await publicAssets.fetch(new Request(SITE + path));
+  return file?.ok ? file : worker.fetch(new Request(SITE + path, { headers: { accept: "text/html" } }), { ASSETS: publicAssets }, { waitUntil() {} });
+}
+
+// A stand-in browser: Cache Storage that survives a restart, a network to cut, and one service worker.
+function device(network = path => get(path)) {
+  const stores = new Map(), d = { online: true, asked: [], stores, network, limit: Infinity };
+  const key = address => new URL(typeof address === "string" ? address : address.url, SITE).href;
+  class Store extends Map {
+    async match(a) { const e = this.get(key(a)); return e && new Response(e.bytes, { headers: e.headers }); }
+    async put(a, r) { this.set(key(a), { bytes: new Uint8Array(await r.arrayBuffer()), headers: [...r.headers] }); }
+    async delete(a) { return super.delete(key(a)); }
+    async keys() { return [...super.keys()].map(url => ({ url })); }
+  }
+  const caches = {
+    keys: async () => [...stores.keys()], has: async n => stores.has(n), delete: async n => stores.delete(n),
+    open: async n => stores.get(n) ?? stores.set(n, new Store()).get(n),
+    match: async (a, { cacheName }) => stores.get(cacheName)?.match(a),
+  };
+  async function fetch(input) {
+    const url = new URL(typeof input === "string" ? input : input.url, SITE);
+    d.asked.push(url.href);
+    if (!d.online || d.limit-- <= 0) throw new TypeError("Failed to fetch");
+    return url.origin === SITE ? d.network(url.pathname + url.search) : new Response("library " + url.pathname);
+  }
+  d.start = (source = code) => {
+    const on = {}, waits = [];
+    const self = { location: { origin: SITE }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: {} };
+    vm.runInNewContext(source, { self, caches, fetch, crypto, Response, Headers, Request, URL, TextDecoder, Uint8Array, Error, Object, Array, Promise, JSON, Date, Set, RegExp });
+    const fire = async (name, event) => { on[name]({ waitUntil: p => waits.push(p), ...event }); return Promise.all(waits.splice(0)); };
+    return {
+      install: async () => { await fire("install", {}); await fire("activate", {}); },
+      send: (data, ports = []) => fire("message", { data, ports }),
+      // undefined when the worker leaves the request to the browser.
+      ask: (path, init = {}) => {
+        let answer;
+        const request = { url: new URL(path, SITE).href, method: "GET", mode: "cors", headers: new Headers(), ...init };
+        on.fetch({ request, respondWith: p => { answer = p; } });
+        return answer;
+      },
+    };
+  };
+  d.shells = () => [...stores].filter(([n, s]) => n.startsWith("td-offline-shell-") && s.has(SITE + "/td-offline-complete")).map(([n]) => n);
+  return d;
+}
+const page = { mode: "navigate" };
+// The same worker as another build would ship it.
+const other = (script = gen.JS_VERSION) => code.replace(/id:"[0-9a-f]{12}"/, 'id:"ffffffffffff"').replace(`script:"/tools.js?v=${gen.JS_VERSION}"`, `script:"/tools.js?v=${script}"`);
+
+test("one build's files are all listed, served and unchanged", async () => {
+  const listed = Object.fromEntries([...code.matchAll(/"(\/[^"]+)":"([0-9a-f]{64})"/g)].map(m => [m[1], m[2]]));
+  for (const [path, hash] of Object.entries(listed)) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    assert.equal(sha(Buffer.from(await response.arrayBuffer())), hash, path);
+  }
+  // Whatever a listed script imports is listed too, or a tool would stop halfway.
+  for (const path of Object.keys(listed).filter(p => /\.js/.test(p) && !p.includes("guides"))) {
+    const text = path.startsWith("/tools.js") ? withBuildFiles(gen).TOOLS_JS : withBuildFiles(gen).CHUNKS[path];
+    for (const [, name] of text.matchAll(/["'`]\.?(\/(?:chunk|edit-video-local|media-tools-local)-[\w-]+\.js)["'`]/g)) assert.ok(listed[name], `${path} imports ${name}`);
+  }
+  for (const { path } of websiteCatalog) assert.ok(code.includes(JSON.stringify(path)), path);
+});
+
+test("after an install every tool page and script opens with the network cut", async () => {
+  const d = device();
+  await d.start().install();
+  d.online = false;
+  const sw = d.start(); // The browser closed and opened again.
+  for (const { path } of websiteCatalog) {
+    const response = await sw.ask(path + "?td_probe=audit#text=private", page);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cross-origin-embedder-policy"), "require-corp");
+    assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin");
+    assert.ok((await response.text()).includes("/tools.js?v=" + gen.JS_VERSION));
+  }
+  assert.equal(await (await sw.ask("/tools.js?v=" + gen.JS_VERSION)).text(), withBuildFiles(gen).TOOLS_JS);
+  await assert.rejects(sw.ask("/privacy", page), /Failed to fetch/);
+});
+
+test("reports, files, models and other methods are never touched", async () => {
+  const d = device(), sw = d.start();
+  await sw.install();
+  for (const [path, init] of [["/api/events", { method: "POST" }], ["/api/events", {}], ["/api/status", {}], ["/mcp", { method: "POST" }], ["/examples/jfk.wav", {}],
+    ["/voice", { method: "POST", mode: "navigate" }], ["/", page], ["https://models.tooldrawer.app/v1/a.bin", {}], ["https://huggingface.co/a", {}], ["/art/tools/voice.svg", { headers: new Headers({ range: "bytes=0-1" }) }]])
+    assert.equal(sw.ask(path, init), undefined, path);
+});
+
+test("online, the network answers and the saved copy waits", async () => {
+  const d = device(), sw = d.start();
+  await sw.install();
+  d.network = async () => new Response("today");
+  assert.equal(await (await sw.ask("/voice", page)).text(), "today");
+  assert.equal(await (await sw.ask("/tools.js?v=" + gen.JS_VERSION)).text(), "today");
+  // A file a release removed or replaced comes from the saved copy.
+  for (const answer of [() => new Response("gone", { status: 404 }), () => new Response("newer", { headers: { "cache-control": "no-store" } })]) {
+    d.network = answer;
+    assert.equal(await (await sw.ask("/tools.js?v=" + gen.JS_VERSION)).text(), withBuildFiles(gen).TOOLS_JS);
+  }
+  d.network = async () => new Response("down", { status: 503 });
+  assert.equal((await sw.ask("/voice", page)).status, 503);
+});
+
+test("an install that stops halfway counts for nothing, and the next one goes on from there", async () => {
+  const d = device();
+  d.limit = 20;
+  await assert.rejects(d.start().install());
+  assert.deepEqual(d.shells(), []);
+  const had = [...d.stores.values()].flatMap(store => [...store].map(([url]) => url));
+  assert.ok(had.length > 0);
+  d.limit = Infinity;
+  d.asked.length = 0;
+  await d.start().install();
+  assert.equal(d.shells().length, 1);
+  assert.deepEqual(d.asked.filter(url => had.includes(url)), []);
+});
+
+test("a file with other bytes, or a page of another build, is never saved", async () => {
+  const wrong = device(path => path.startsWith("/tools.css") ? new Response("other") : get(path));
+  await assert.rejects(wrong.start().install(), /Wrong bytes for \/tools\.css/);
+  const mixed = device(path => path === "/voice" ? new Response('<script src="/tools.js?v=000000000000">') : get(path));
+  await assert.rejects(mixed.start().install(), /another build/);
+  assert.deepEqual([...wrong.shells(), ...mixed.shells()], []);
+});
+
+test("a damaged saved file is not used, and the next visit repairs it", async () => {
+  const d = device(), sw = d.start(), address = SITE + "/tools.js?v=" + gen.JS_VERSION;
+  await sw.install();
+  const shell = d.stores.get(d.shells()[0]);
+  shell.get(address).bytes[100] ^= 1;
+  d.online = false;
+  await assert.rejects(sw.ask(address), /Failed to fetch/);
+  d.online = true;
+  await sw.send({ keep: [], page: "/voice" });
+  d.online = false;
+  assert.equal(await (await sw.ask(address)).text(), withBuildFiles(gen).TOOLS_JS);
+});
+
+test("an update replaces the build, a broken one leaves it, and the one before stays for a rollback", async () => {
+  const d = device(), first = d.start();
+  await first.install();
+  await first.send({ keep: [SITE + "/edit-video-runtime/worker.js?v=" + gen.APP_BUILD], page: "/lecture-notes" });
+  const [old] = d.shells();
+  d.limit = 4;
+  await assert.rejects(d.start(other()).install());
+  assert.deepEqual(d.shells(), [old]);
+  d.limit = Infinity;
+  d.asked.length = 0;
+  await d.start(other()).install();
+  assert.deepEqual(d.shells().sort(), [old, "td-offline-shell-ffffffffffff"].sort());
+  assert.ok(!d.asked.some(url => url.includes("chunk-")), "downloaded a file that did not change");
+  // The task page somebody used comes along.
+  assert.ok(d.stores.get("td-offline-shell-ffffffffffff").has(SITE + "/lecture-notes"));
+  await d.start(code.replace(/id:"[0-9a-f]{12}"/, 'id:"eeeeeeeeeeee"')).install();
+  assert.deepEqual(d.shells().sort(), ["td-offline-shell-eeeeeeeeeeee", "td-offline-shell-ffffffffffff"]);
+  await d.start(other()).install();
+  d.online = false;
+  assert.equal((await d.start(other()).ask("/lecture-notes", page)).status, 200);
+});
+
+test("a video tool's worker follows the build", async () => {
+  const d = device(path => path.startsWith("/edit-video-runtime/") ? new Response("worker " + path) : get(path)), sw = d.start();
+  await sw.install();
+  const at = build => SITE + "/edit-video-runtime/reframe-worker.js?v=" + build, next = "abcdefabcdef";
+  await sw.send({ keep: [at(gen.APP_BUILD), SITE + "/edit-video-runtime/ort.wasm.min.mjs?v=" + gen.VIDEO_LIBRARIES], page: "/reframe-video" });
+  await d.start(other().replace(`build:"${gen.APP_BUILD}"`, `build:"${next}"`)).install();
+  const saved = d.stores.get("td-offline-code-v1");
+  assert.ok(saved.has(at(next)) && saved.has(at(gen.APP_BUILD)), "both builds open");
+  assert.equal(saved.size, 3);
+});
+
+test("a page can only add known public code and a page path", async () => {
+  const d = device(), sw = d.start(), library = "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
+  await sw.install();
+  await sw.send({ keep: [library, SITE + "/api/events", "https://example.com/a.js", 4, null], page: "/voice?text=private" });
+  assert.deepEqual([...d.stores.get("td-offline-code-v1")].map(([url]) => url), [library]);
+  await sw.send({ keep: "no", page: "/privacy" }); // Not a tool page.
+  for (const [, store] of d.stores) for (const [url] of store) assert.ok(!/privacy|private|text=/.test(url), url);
+  d.online = false;
+  assert.match(await (await d.start().ask(library)).text(), /^library/);
+});
+
+test("Clear cache removes everything it saved", async () => {
+  const d = device(), sw = d.start(), said = [];
+  await sw.install();
+  await sw.send({ forget: true }, [{ postMessage: m => said.push(m) }]);
+  assert.deepEqual([...d.stores.keys()], []);
+  assert.deepEqual(said, [true]);
+});

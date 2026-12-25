@@ -122,6 +122,7 @@ function makeBuildSandbox(t) {
   }
   fs.mkdirSync(path.join(dir, "public/art"), { recursive: true });
   fs.cpSync(path.join(REPO_ROOT, "public/art/apps"), path.join(dir, "public/art/apps"), { recursive: true });
+  fs.cpSync(path.join(REPO_ROOT, "public/fonts"), path.join(dir, "public/fonts"), { recursive: true });
   fs.writeFileSync(path.join(dir, "public/favicon.svg"), "<svg/>");
   fs.symlinkSync(NODE_MODULES_DIR, path.join(dir, "node_modules"));
   return dir;
@@ -283,6 +284,8 @@ test("env flags, path checks and buildFingerprint invalidate on env, BUN_*, hois
   mutateAndCheck("bunfig.toml add", () => fs.writeFileSync(path.join(dir, "bunfig.toml"), "[run]\nsilent = true\n"));
   mutateAndCheck("three.module.js patch (H14r)", () => fs.appendFileSync(path.join(dir, "node_modules/three/build/three.module.js"), "\nexport const PATCH = 2;\n"));
   mutateAndCheck("public/art/apps/openai.svg", () => fs.writeFileSync(path.join(dir, "public/art/apps/openai.svg"), "<svg id='x'></svg>"));
+  mutateAndCheck("public font add", () => { fs.mkdirSync(path.join(dir, "public/fonts")); fs.writeFileSync(path.join(dir, "public/fonts/inter.woff2"), Buffer.from([1])); });
+  mutateAndCheck("public font edit", () => fs.writeFileSync(path.join(dir, "public/fonts/inter.woff2"), Buffer.from([2])));
   mutateAndCheck("home binary asset edit", () => fs.writeFileSync(path.join(dir, "src/home/chapters/open/assets/pic.webp"), Buffer.from([5, 6, 7, 8])));
   mutateAndCheck("home non-webp asset add", () => fs.writeFileSync(path.join(dir, "src/home/chapters/open/assets/banner.avif"), Buffer.from([1, 2])));
   mutateAndCheck("home asset delete", () => fs.rmSync(path.join(dir, "src/home/chapters/open/assets/banner.avif")));
