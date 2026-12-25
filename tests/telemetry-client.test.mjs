@@ -475,7 +475,7 @@ test("detailed events carry elapsed_ms, and eight of them still fit one 8 KiB ba
   assert.equal(errors.length, 8);
   assert.ok(sent.every(e => Number.isInteger(e.elapsed_ms) && validEvent(e)));
   assert.equal(errors[0].elapsed_ms, 4321 + 2001);
-  assert.ok(errors.every(e => e.err_msg && e.err_msg.length > 100));
+  assert.ok(errors.every(e => !("err_msg" in e) && e.status === 503));
   assert.ok(JSON.stringify(errors).length < 8192, "eight full detailed errors fit in 8 KiB");
 });
 
@@ -514,7 +514,8 @@ test("review fixes: escaped quotes are scrubbed, host errors never send a messag
   const read = sent.find(e => e.action === "input_read"), worker = sent.find(e => e.action === "worker");
   assert.ok(host && exp && read && worker);
   assert.equal(host.err_msg, undefined, "host-stage errors can echo host text, so no message is sent");
-  assert.equal(exp.err_msg, "Encoder stopped", "a message thrown with a fixed code is sent");
+  assert.equal(exp.err_code, "encode_failed");
+  assert.equal(exp.err_msg, undefined, "a message thrown with a fixed code stays local");
   assert.equal(read.err_msg, undefined, "a browser message is never sent");
   assert.equal(worker.err_msg, undefined, "an unknown code does not count as a fixed code");
   const crash = sent.find(e => e.action === "model_session");

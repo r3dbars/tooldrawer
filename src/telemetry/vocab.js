@@ -355,8 +355,8 @@ export function classifyError(err) {
   return NAME_RULES[name] || "unknown";
 }
 
-// Bounded fields for any caught error. `detail` adds the scrubbed message and
-// must only be used for opted-in detailed reports.
+// Bounded fields for any caught error. `detail` adds the scrubbed message for
+// local Diagnostics only. Never include that message in a report.
 export function errorFields(err, { detail = false } = {}) {
   const fields = { err_name: errorName(err), err_code: classifyError(err) };
   const status = errorStatus(err);

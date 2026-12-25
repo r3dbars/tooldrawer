@@ -3,7 +3,7 @@
 import { TOOLS_CATALOG } from "./catalog.js";
 import { intentCategories } from "../tools/intent-category.js";
 import {
-  ERROR_NAMES, ERROR_CODES, ERROR_STAGES, ERROR_SITES, isScrubbedMessage, MODEL_STAGES, MODEL_IDS,
+  ERROR_NAMES, ERROR_CODES, ERROR_STAGES, ERROR_SITES, MODEL_STAGES, MODEL_IDS,
   MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS,
   VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS,
   FALLBACK_REASONS, CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS,
@@ -236,7 +236,6 @@ const RULE_UUID = -1;
 const RULE_CALL_ID = -2;
 const RULE_APP_BUILD = -3;
 const RULE_BINARY = -4;
-const RULE_ERR_MSG = -5;
 
 const fieldRules = new Map();
 // mcp_family and qa_run have no rule: the collector sets them, a page may not.
@@ -257,8 +256,6 @@ fieldRules.set("retry_of", RULE_UUID);
 fieldRules.set("call_id", RULE_CALL_ID);
 // A random ID for one model load, shared by its stages and the tool's runs.
 fieldRules.set("load", RULE_UUID);
-// A scrubbed developer error message. Only on detailed `error` events.
-fieldRules.set("err_msg", RULE_ERR_MSG);
 // Validated upfront before the own-key loop:
 fieldRules.set("event", RULE_SKIP);
 fieldRules.set("action", RULE_SKIP);
@@ -272,8 +269,8 @@ export const eventSchema = {actions, options, binary, numeric};
 
 // Every field the collector accepts, with the kind of value its rule allows:
 // `enum` (a fixed list in eventSchema.options), `number` (a bounded integer),
-// `flag` (a boolean), `id` (a random UUID or the 12-hex app build), `scrubbed`
-// (err_msg, only as scrubMessage leaves it) or `envelope` (event, action, tool,
+// `flag` (a boolean), `id` (a random UUID or the 12-hex app build) or
+// `envelope` (event, action, tool,
 // surface, edition, visit and id, checked first from fixed lists or as UUIDs).
 // A rule of any other kind reads `unclassified`, and the privacy canary
 // (tests/telemetry-privacy-canary.test.mjs) refuses it until it is classified.
@@ -285,19 +282,12 @@ export function schemaFields() {
       : rule > 0 ? "number"
       : rule === RULE_BINARY ? "flag"
       : rule === RULE_UUID || rule === RULE_CALL_ID || rule === RULE_APP_BUILD ? "id"
-      : rule === RULE_ERR_MSG ? "scrubbed"
       : rule === RULE_SKIP ? "envelope"
       : "unclassified";
   }
   return out;
 }
 
-// err_msg is accepted only on a detailed `error` event and only when it is
-// exactly what scrubMessage would produce. The collector drops a field that
-// fails this instead of discarding the whole event.
-function errMsgAllowed(e, value) {
-  return e.event === "error" && e.basic !== true && isScrubbedMessage(value);
-}
 // Basic diagnostics are on by default, so the collector enforces their
 // contract (src/telemetry/basic.js) itself: a basic event loses every field
 // outside the basic list, and validEvent rejects a basic event of any other
@@ -310,7 +300,8 @@ const entryMisplaced = e => (e.surface !== "web" || !BASIC_ENTRY_EVENTS.includes
   BASIC_ENTRY.some(k => Object.hasOwn(e, k));
 export function stripUnsafeFields(e) {
   if (!e || typeof e !== "object") return e;
-  if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
+  // Older clients sent scrubbed messages. Keep their event without the free text.
+  if (Object.hasOwn(e, "err_msg")) delete e.err_msg;
   // Why a run has no call ID belongs only on a card's run start, at any level.
   if (Object.hasOwn(e, "call_link") && (e.surface !== "panel" || !CALL_LINK_EVENTS.includes(e.event))) delete e.call_link;
   if (e.basic === true) {
@@ -366,8 +357,6 @@ export function validEvent(e) {
         if (!isUuidV4(value)) return false;
       } else if (rule === RULE_BINARY) {
         if (typeof value !== "boolean") return false;
-      } else if (rule === RULE_ERR_MSG) {
-        if (!errMsgAllowed(e, value)) return false;
       } else if (rule === RULE_CALL_ID) {
         if (
           e.surface !== "panel" ||
