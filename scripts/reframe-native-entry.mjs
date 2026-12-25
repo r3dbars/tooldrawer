@@ -23,23 +23,30 @@ export async function pictureSpan(file) {
 }
 
 // Node can read the movie clock from this same bundle without Chrome,
-// ffprobe, or a decoder. Older native plans could omit the entire lead,
-// even when it was shorter than one frame.
-export async function missesOpeningAudio(file, duration) {
+// ffprobe, or a decoder. Older native plans could omit the entire lead
+// or count the lead or segment origin twice.
+export async function analysisTimingIssue(file, duration, maxOverrun) {
   const input = new Input({ source: new BlobSource(file), formats: [MP4, QTFF, MATROSKA, WEBM] });
   try {
-    if (!await input.canRead()) return false;
+    if (!await input.canRead()) return null;
     const [video, audio] = await Promise.all([input.getPrimaryVideoTrack(), input.getPrimaryAudioTrack()]);
-    if (!video || !audio) return false;
+    if (!video || !audio) return null;
     const [first, sound] = await Promise.all([video.getFirstTimestamp(), audio.getFirstTimestamp()]);
-    const start = Math.max(0, sound);
-    if (first <= start) return false;
+    if (first <= 0) return null;
+    const start = Math.max(0, Math.min(first, sound)), plannedEnd = start + duration;
     // Native plans use the track header. Browser plans use packet times,
     // which can differ on variable-rate footage. Accept either full span.
     const end = await video.getDurationFromMetadata();
-    const plannedEnd = start + duration + 0.000002; // ffprobe rounds both times to microseconds.
-    if (end != null && plannedEnd >= end) return false;
-    return plannedEnd < await video.computeDuration();
+    const roundedEnd = plannedEnd + 0.000002; // ffprobe rounds both times to microseconds.
+    const checkLead = first > start && (end == null || roundedEnd < end);
+    if (!checkLead && maxOverrun == null) return null;
+    const pictureEnd = await video.computeDuration();
+    if (checkLead && roundedEnd < pictureEnd) return "short";
+    // A browser plan may include an audio tail. Only reject an explicit
+    // plan that runs past both tracks by more than the export allowance.
+    if (maxOverrun != null && plannedEnd - pictureEnd > maxOverrun &&
+        plannedEnd - await audio.computeDuration() > maxOverrun) return "long";
+    return null;
   } finally {
     input.dispose();
   }

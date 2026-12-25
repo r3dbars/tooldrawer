@@ -136,7 +136,7 @@ test("native framing measures delayed pictures from the start of playback", asyn
   const speech = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
   const env = { ...process.env, TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" };
   const ffmpeg = (...args) => run("ffmpeg", ["-v", "error", ...args]);
-  const check = async (input, expected, lead) => {
+  const check = async (input, expected, lead, oldDuration) => {
     const { video } = await inspectVideo(input, t.signal);
     assert.ok(Math.abs(video.duration - expected) < 0.000002, String(video.duration));
     assert.ok(Math.abs(video.pictureStart - lead) < 0.000002, String(video.pictureStart));
@@ -149,6 +149,17 @@ test("native framing measures delayed pictures from the start of playback", asyn
     if (lead) {
       await save(video.duration - lead);
       await assert.rejects(cli("--analyze-only"), e => e.code === 2 && /misses speech/.test(e.stdout));
+    }
+    if (oldDuration) {
+      await save(oldDuration);
+      const copy = input + ".copy.json";
+      await writeFile(copy, "keep");
+      for (const PATH of [process.env.PATH, dir]) {
+        await assert.rejects(run(process.execPath, [bin, "reframe-video", input, "--offline", "--json", "--analyze-only",
+          "--analysis-in", file, "--analysis-out", copy, "--overwrite"], { env: { ...env, PATH } }),
+          e => e.code === 2 && /does not match/.test(e.stdout));
+        assert.equal(await readFile(copy, "utf8"), "keep");
+      }
     }
     await save(video.duration);
     assert.equal(JSON.parse((await cli("--analyze-only")).stdout).analysisCached, true);
@@ -171,12 +182,12 @@ test("native framing measures delayed pictures from the start of playback", asyn
   };
   await t.test("5 to 60 fps MP4 counts a delayed start once", async () => {
     const input = await fixture("mixed.mp4", "select='if(lt(t,0.6),not(mod(n,12)),1)'", 0.21, 0, 1000000);
-    await check(input, 1.41, 0.21);
+    await check(input, 1.41, 0.21, 1.62);
   });
   await t.test("a nonzero WebM origin is outside the playback span", async t => {
     const { stdout } = await run("ffmpeg", ["-hide_banner", "-encoders"]);
     if (!/\blibvpx\b/.test(stdout) || !/\blibopus\b/.test(stdout)) return t.skip("Requires libvpx and libopus");
-    await check(await fixture("origin.webm", "fps=25", 0.089, 0.33, 1000, true), 1.289, 0.089);
+    await check(await fixture("origin.webm", "fps=25", 0.089, 0.33, 1000, true), 1.289, 0.089, 1.619);
   });
   await t.test("a fractional movie tick may be absent on the native clock", async () => {
     const input = await fixture("edit.mp4", "fps=24000/1001", 0.0005, 0, 1000);
