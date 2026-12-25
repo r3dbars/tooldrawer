@@ -41,7 +41,7 @@ export function plan(o) {
   files.push({ file: `tests/queries/${o.id}.json`, content: t.phrases(o, "queries"), why: "discovery phrases (starter)" });
   // Every other discovery set needs ten phrases per live tool too.
   for (const set of Object.keys(DISCOVERY_SETS).filter(s => s !== "queries"))
-    files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, set), why: `${set} phrases (starter)` });
+    files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, set), why: t.HELD_OUT_SETS.includes(set) ? "held out for an independent writer" : "training phrases to supply" });
 
   const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
   // wireSize comes from scaffold.mjs --origins, which measures the pinned files and

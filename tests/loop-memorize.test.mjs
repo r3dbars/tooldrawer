@@ -46,6 +46,7 @@ test("every target's tuning fixtures resolve: each quality target gives literals
     else assert.ok(lits.size >= 4, `${t.id}: ${lits.size} literals`);
   }
   await assert.rejects(tuningLiterals({ task: "no-such-task" }), /No tuning fixture source/);
+  await assert.rejects(tuningLiterals({ set: "holdout-v3" }), /training set/);
   // A discovery target's literals are its own set's requests.
   const lits = await tuningLiterals({ set: "dev-3" });
   for (const q of QUERIES) assert.ok(lits.has(normalize(q)), "a tuning request");
