@@ -63,6 +63,23 @@ export const sanitizeForRestrictionScan = text => String(text ?? "")
   .replace(BENCHMARK_EVAL_ONLY_RE, "benchmark split")
   .replace(NEGATED_RESTRICTION_RE, "unrestricted")
   .replace(COMPARATIVE_PROPRIETARY_RE, "closed");
+// An exclusion at pretraining says nothing about data put back during tuning.
+export function restrictedDataReintroduced(text) {
+  const restricted = /\b(?:non[\s_-]?commercial|cc[\s_-]?by[\s_-]?nc|research[- ]only)\s+(?:training\s+)?(?:corpus|corpora|data(?:sets?)?|images?|samples?)\b/i;
+  const reference = "(?:it|them|(?:that|those|this|these|the) (?:same |excluded )?(?:corpus|corpora|data(?:sets?)?|images?|samples?))";
+  const returned = new RegExp("\\b(?:(?:included|used|added|reintroduced|reused|trained on|fine[- ]?tuned on) " + reference
+    + "|" + reference + " (?:was |were |is |are )?(?:later )?(?:included|used|added back|reintroduced|reused))\\b", "i");
+  const normalized = String(text).replace(/\s+/g, " ");
+  if (!/\b(?:excluded|removed|omitted|dropped|filtered|left out|held out|kept out|without)\b/i.test(normalized)) return false;
+  const first = restricted.exec(normalized);
+  if (!first) return false;
+  for (const clause of normalized.slice(first.index + first[0].length).split(/[.;!?]|\b(?:but|however)\b/i)) {
+    const match = returned.exec(clause);
+    if (match && !/\b(?:not|never|without)\b/i.test(clause.slice(0, match.index))) return true;
+  }
+  return false;
+}
+
 export const hasNcText = text => NC_TEXT_RE.test(sanitizeForRestrictionScan(text));
 export const matchUseRestrictions = text => {
   const clean = sanitizeForRestrictionScan(text);
@@ -213,6 +230,7 @@ export function findAdmittedRestrictions(text, { trainingData = false } = {}) {
     ...(trainingData ? DECLARED_NC_DATASET_PATTERNS : TRAINED_NC_DATASET_PATTERNS),
   ];
   const found = [];
+  if (trainingData && restrictedDataReintroduced(text)) found.push({ label: "possible reuse of restricted training data", text: text.slice(0, 160) });
   // A permissive notice quoted in full ends its copyright line this way.
   const notice = /\b((?:mit|bsd(?:-\d-clause)?|apache(?:[\s-]2\.0)?|isc|zlib)\b[^\n]{0,80}?)\bcopyright\b[^.;]{0,80}[.;,]?\s*all\s+rights\s+reserved\b/gi;
   for (const raw of String(text ?? "").replace(notice, "$1").split(/(?<=[.;!?])\s+|\n+/)) {
@@ -335,7 +353,7 @@ const FILLER = new Set([
 const LICENSE_ID_RE = /\b(?:mit|apache|bsd|cc0|cc[\s-]by|openmdw|isc|mpl|unlicense)\b|https?:\/\/|\b(?=[a-f\d]*\d)[a-f\d]{7,64}\b/i;
 
 // Approval alone describes a decision, not the evidence behind it.
-const APPROVAL_WORDS = new Set("i by human reviewer owner agent project authorized attest attested attestation approval approve rights legal team sign signed off pass training data dependencies terms license".split(" ").map(stem));
+const APPROVAL_WORDS = new Set("i by human reviewer owner agent project authorized attest attested attestation approval approve rights legal team sign signed off pass training data dependencies terms license permission permissions required necessary approvals authorizations".split(" ").map(stem));
 export const approvalOnly = text => words(text).every(word => FILLER.has(stem(word)) || APPROVAL_WORDS.has(stem(word)));
 
 export const resolutionKey = text => words(text).map(stem).filter(word => !FILLER.has(word)).join(" ");

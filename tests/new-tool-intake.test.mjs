@@ -1036,3 +1036,60 @@ test("a trial hold stops pack, prove, both reviews and scaffold before any outpu
     }
   }
 });
+
+test("restricted data excluded at one stage can return at a later training stage", t => {
+  const { runIntake, codes } = setup(t);
+  const intro = "Trained on synthetic data. We excluded the non-commercial corpus during pretraining. ";
+  for (const line of ["For the final tuning pass we included that same corpus.", "It was added back during fine-tuning.",
+    "We later trained on that data.", "That corpus was reintroduced for the final run."]) {
+    const [exit, out] = runIntake({ ...leaf, readme: intro + line });
+    assert.equal(exit, 0);
+    assert.equal(out.status, "review", line);
+    assert.ok(codes(out, "unclearTrainingTerms").includes("restricted_data_reintroduced"));
+  }
+  for (const line of ["", "We never used that corpus.", "We included synthetic shapes for tuning.", "It was not added back."]) {
+    assert.equal(runIntake({ ...leaf, readme: intro + line })[1].status, "candidate", line);
+  }
+});
+
+test("permission confirmations require a concrete finding even with a separate pinned notice", t => {
+  const { runIntake, put } = setup(t);
+  const [, intake] = runIntake(leaf);
+  const { model, revision, card } = intake;
+  const file = put("LICENSE", "MIT License. Permission is hereby granted to use and distribute these weights.");
+  const check = (terms, trainingData = "Handwritten synthetic training rows produced for this example.") => clearRights(intake, { model, revision, rights: "pass",
+    licenseEvidence: put("report.json", { model, revision, card, file, licenseSha256: fingerprint(file).sha256,
+      flags: [], resolutions: [], terms, dependencies: "The pinned runtime license grants reuse under MIT.",
+      trainingData }) });
+  for (const text of ["All permissions confirmed by the reviewer.", "Required permissions have been verified.",
+    "The reviewer has approved all necessary permissions."]) assert.throws(() => check(text), /Unresolved/, text);
+  const terms = "The reviewer confirmed MIT permission to modify and redistribute with notice.";
+  check(terms);
+  const removed = "Noncommercial images were removed before training.";
+  check(terms, removed);
+  assert.throws(() => check(terms, removed + " We added them back for fine tuning."), /reuse of restricted training data/);
+});
+
+test("README sidecars resolve next to the graph, including plain .data and ambiguous basenames", t => {
+  const { runIntake, codes } = setup(t);
+  const scan = (names, line) => runIntake({ ...leaf, readme: leaf.readme + " " + line,
+    siblings: ["LICENSE", ...names].map(rfilename => ({ rfilename, size: 128 })) })[1];
+  for (const [graph, sidecar] of [["onnx/model.onnx", "model.onnx_data"], ["model.onnx", "model.data"],
+    ["onnx/model.onnx", "./onnx/model.onnx_data"], ["onnx/model.onnx", "model.data"]]) {
+    const line = "For " + graph + " the required external tensor file is " + sidecar + ".";
+    const missing = scan([graph], line);
+    assert.equal(missing.graphs[0].graphBytes, null, line);
+    assert.ok(codes(missing, "missingFiles").includes("missing_referenced_tensor"), line);
+    const resolved = graph.slice(0, graph.lastIndexOf("/") + 1) + sidecar.split("/").at(-1);
+    const present = scan([graph, resolved], line);
+    assert.equal(present.graphs[0].graphBytes, 256);
+    assert.deepEqual(codes(present, "missingFiles"), []);
+  }
+  const graphs = ["v1/model.onnx", "v2/model.onnx"];
+  const ambiguous = scan(graphs, "The required external tensor file is model.onnx_data.");
+  assert.deepEqual(ambiguous.graphs.map(g => g.graphBytes), [null, null]);
+  const scoped = scan(graphs, "For v2/model.onnx the required external tensor file is model.onnx_data.");
+  assert.deepEqual(scoped.graphs.map(g => g.graphBytes), [128, null]);
+  const other = scan(graphs, "Use v1/model.onnx_data.");
+  assert.deepEqual(other.graphs.map(g => g.graphBytes), [null, 128]);
+});
