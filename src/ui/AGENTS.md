@@ -10,7 +10,7 @@ Before you change what people see, read the [design philosophy](../../docs/app-d
 - The two entry files are `standalone.js` for the website and `embedded.js` for the chat card. `host-input.js` applies what the chat sends, `host-download.js` saves a file through the chat, and `directory-app.js` carries the messages.
 - The website and the card share `template.html`, `studio.css`, `tape-keys.css`, `drawer.css` and four files in `atelier/`: `apps.css`, `picker.css`, `transport.css` and `library.css`. Check both after a change. The rest of `atelier/` and all of `craft/` are for the website only.
 - `drawer.js` is the tool picker everywhere. `library.js` is the home screen inside chat. `model-note.js` is the website's model line. `offline.js` and the service worker `offline-worker.js` let the website [open without a connection](../../docs/model-delivery.md#without-a-connection).
-- `components/` holds the shared controls. `craft/` adds the command menu, shortcuts, tones and skip link. `atelier/start.client.js` is the homepage script. The homepage's HTML is in `../worker/site.js`.
+- `components/` holds the shared controls. `craft/` adds the command menu, shortcuts, tones and skip link. The homepage starts in `src/home/start.js` and loads the tour from `src/home/main.js`. Its HTML is in `../worker/site.js`.
 - The website build swaps `app-extras.js` for `app-extras-lazy.js`. Keep their exports the same.
 
 ## Events
