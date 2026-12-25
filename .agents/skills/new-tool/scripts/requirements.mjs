@@ -29,7 +29,7 @@ const FINDING_BAD_VALUE_RE =
 const SAME_WORD = new Map(Object.entries({ was: "is", were: "is", are: "is", had: "has", have: "has", both: "2",
   zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10" }));
 const observationKey = (s) => {
-  const text = String(s ?? "").normalize("NFKC").replace(/[\u2212\u2013](?=\.?\d)/g, "-");
+  const text = String(s ?? "").normalize("NFKC").replace(/[\p{Cf}\u2713\u2714\u2611\u2705\ufe0f]/gu, "").replace(/[\u2212\u2013](?=\.?\d)/g, "-");
   // Quoted words are what the result shows, so they are compared exactly.
   const tokens = text.match(/(?<!\p{L})['"\u201c\u2018][^'"\u201c\u201d\u2018\u2019]{1,80}['"\u201d\u2019](?!\p{L})|(?<![\p{L}\p{M}\p{N}])[-+]?(?:\d+|\.\d)\d*(?:[.,:/]\d+)*|\d+(?:[.,:/]\d+)*|\p{L}[\p{L}\p{M}]*(?:['\u2019]\p{L}+)?[+#]*|[^\s\p{L}\p{M}\p{N}.,;:!?()'"\u201c\u201d\u2018\u2019\u2010-\u2015-]/gu) ?? [];
   return tokens
