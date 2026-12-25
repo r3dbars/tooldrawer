@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { sha256 } from "../src/core/io.mjs";
 import { sampleTimestamps } from "../src/shared/find-moments/core.js";
 import { indexCachePath, writeIndexCache } from "../src/tools/find-moments-media.mjs";
@@ -116,6 +117,63 @@ test("cached highlights export the ranked frames, including the last displayed f
     assert.deepEqual(frames.map(f => Math.round(Number(f.pts_time) * 1e6)),
       Array.from({ length: 23 }, (_, i) => i === 0 ? 0 : Math.round((i + 1) * 1e6 / 24) - 60000));
     assert.equal(Number(frames.at(-1).duration_time), 0.041667);
+  });
+
+  await t.test("padding can precede the first picture and a clip can outlast its audio", async t => {
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("requires ffprobe for streams");
+    const inputPath = join(dir, "offset.mp4");
+    execFileSync("ffmpeg", [
+      "-v", "error", "-itsoffset", "0.75", "-f", "lavfi", "-i", "color=blue:s=64x64:r=4:d=2",
+      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1.5", "-c:v", "libx264", "-c:a", "aac", inputPath,
+    ]);
+    const options = { inputPath, durationSec: 2.75 };
+    const streams = file => JSON.parse(execFileSync("ffprobe", [
+      "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "json", file,
+    ])).streams.map(s => [s.codec_type, Number(s.start_time), Number(s.duration)]);
+
+    await t.test("picture-only interval after audio ends", async () => {
+      const { moments: [m] } = await run(1.99, 0, { ...options, endSec: 2.01 });
+      assert.deepEqual(streams(m.clipPath), [["video", 0, 0.5]]);
+      assert.ok(pixel(m.clipPath)[2] > 200);
+    });
+    await t.test("a valid peak with leading audio keeps its padded interval", async () => {
+      const { moments: [m] } = await run(0.89, 0.4, { ...options, endSec: 0.91 });
+      assert.deepEqual([m.start, m.peakSec, m.end], [0.5, 0.9, 1.3]);
+      assert.deepEqual(streams(m.clipPath), [["video", 0, 0.8], ["audio", 0, 0.8]]);
+      for (const file of [m.clipPath, m.thumbnailPath]) assert.ok(pixel(file)[2] > 200);
+    });
+    await assert.rejects(run(0.1, 0, { ...options, endSec: 0.12 }), { code: "invalid_input" });
+  });
+
+  await t.test("a cut MP4 keeps speech near the end of its edit list", async () => {
+    const speech = fileURLToPath(new URL("../../../public/examples/speech/v1/af_heart-draft.mp3", import.meta.url));
+    const original = join(dir, "original.mp4");
+    const inputPath = join(dir, "cut.mp4");
+    execFileSync("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=30000/1001:d=10", "-i", speech,
+      "-c:v", "libx264", "-g", "250", "-ar", "48000", "-ac", "2", "-c:a", "aac", "-t", "10", original,
+    ]);
+    execFileSync("ffmpeg", [
+      "-v", "error", "-ss", "1.234567", "-i", original, "-t", "8", "-c", "copy", "-use_editlist", "1", inputPath,
+    ]);
+    const { exportedClips: [clip] } = await run(7.29, 0, { inputPath, durationSec: 8.07, endSec: 7.31 });
+    const samples = (file, start) => {
+      // Output-side seek decodes continuously through the edit, unlike the fast input seek.
+      const data = execFileSync("ffmpeg", [
+        "-v", "error", "-i", file, "-ss", String(start), "-t", "0.5", "-map", "0:a:0", "-f", "f32le", "-",
+      ]);
+      return new Float32Array(data.buffer, data.byteOffset, data.length / 4);
+    };
+    const source = samples(inputPath, 7.3);
+    const saved = samples(clip.path, 0);
+    assert.equal(source.length, 24000 * 2);
+    assert.equal(saved.length, source.length);
+    let energy = 0, error = 0;
+    for (let i = 0; i < source.length; i++) {
+      energy += source[i] ** 2;
+      error += (source[i] - saved[i]) ** 2;
+    }
+    assert.ok(energy > 0 && error < energy * 0.05, "decoded speech should match at the same sample positions");
   });
 
   await t.test("a seek within the final frame cannot silently save an empty MP4", async () => {

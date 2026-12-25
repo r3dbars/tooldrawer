@@ -599,6 +599,9 @@ export async function findMoments({
     return moment;
   }
   const moments = rankedMoments.map(outputMoment);
+  if ((clipsDir || thumbsDir) && moments.some(m => !seeks.has(m.peakSec))) {
+    throw inputError("The selected moment precedes the first picture.", "Choose a later start time.");
+  }
 
   const result = await withOutputGroup({ overwrite, signal }, async stage => {
     const exportedClips = [];
@@ -615,7 +618,7 @@ export async function findMoments({
           progress: 0.9 + 0.06 * ((i + 1) / moments.length),
         });
         const saved = await exportMomentClip(input, clipOut, m.start, m.end, {
-          overwrite, signal, stage, seek: seeks.get(m.start),
+          overwrite, signal, stage, seek: seeks.get(m.start), hasAudio: probe.hasAudio,
         });
         m.clipPath = saved.path;
         exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes });

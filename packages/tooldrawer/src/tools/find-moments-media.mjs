@@ -450,9 +450,12 @@ export async function exportFrameTimes(inputPath, times, signal) {
       "-frames:v", "1", "-fps_mode", "passthrough", "-f", "null", "-",
     ], { signal, maxBuffer: 4 * 1024 * 1024 });
     const frames = Array.from(stdout.matchAll(/^frame:\d+\s+pts:\s*(\d+)/gm), m => Number(m[1]));
-    if (!frames.length || frames[0] > target) {
+    if (!frames.length) {
       throw inputError("Could not locate the video frame.", "Check that the video plays at the requested time.");
     }
+    // Audio may start before the first picture. Earlier times have no frame
+    // to seek to, but can still be valid padding before a visible peak.
+    if (frames[0] > target) break;
     // Floor to FFmpeg's microsecond seek precision only after comparing PTS.
     if (frames.at(-1) <= target) last = Math.floor(frames.at(-1) / 1000) / 1e6;
     while (pending.length && Math.round(pending.at(-1) * 1e9) >= frames[0]) {
@@ -465,7 +468,7 @@ export async function exportFrameTimes(inputPath, times, signal) {
   return { seeks, last };
 }
 
-export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal, stage, seek = startSec }) {
+export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal, stage, seek = startSec, hasAudio }) {
   const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths: [inputPath] });
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
@@ -473,6 +476,14 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
   const start = Math.round(startSec * 1e6);
   const end = Math.round(endSec * 1e6);
   const duration = end - start;
+  // Seeking directly into an MP4 edit list can skip the last AAC packets.
+  // Give audio its own bounded preroll without decoding extra video.
+  // Even -ss 0 can skip leading speech when the first picture is delayed.
+  const audioInput = [];
+  if (hasAudio) {
+    if (startSec > 2) audioInput.push("-ss", String(startSec - 2));
+    audioInput.push("-vn", "-i", inputPath);
+  }
   // Trim on the source clock before subtracting the start. Rebasing at the
   // rounded seek can otherwise pull the excluded end frame into the clip.
   // Hold the first picture from zero and the last until the requested end.
@@ -481,18 +492,19 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     "error",
     "-nostdin",
     "-y",
-    "-abort_on",
-    "empty_output_stream",
+    "-progress",
+    "pipe:1",
     "-ss",
     String(seek),
     "-copyts",
     "-start_at_zero",
     "-i",
     inputPath,
+    ...audioInput,
     "-map",
     "0:v:0",
     "-map",
-    "0:a?",
+    hasAudio ? "1:a" : "0:a?",
     "-vf",
     `settb=1/1000000000,trim=end_pts=${end * 1000},settb=AVTB,setpts='if(eq(N,0),0,PTS-${start})'`,
     "-fps_mode",
@@ -516,14 +528,19 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     "-b:a",
     "128k",
     "-af",
-    `atrim=start=${start}us:end=${end}us,asetpts=PTS-${start}/1000000/TB,aresample=async=1:first_pts=0`,
+    `atrim=start=${start}us:end=${end}us,asetpts=PTS-round(${start}/1000000/TB),aresample=async=1:first_pts=0`,
     "-movflags",
     "+faststart",
     tmp,
   ];
   try {
-    await execFileAsync("ffmpeg", args, { signal, maxBuffer: 4 * 1024 * 1024 });
+    const { stdout } = await execFileAsync("ffmpeg", args, { signal, maxBuffer: 4 * 1024 * 1024 });
     signal?.throwIfAborted();
+    // An optional audio track can be empty for this interval. Require a
+    // video frame before publishing, even if FFmpeg wrote audio or headers.
+    if (!/^frame=\s*[1-9]\d*\s*$/m.test(stdout)) {
+      throw inputError("No video frames in this clip.", "Choose a range that contains a picture.");
+    }
     const info = await stat(tmp);
     await stage(tmp, target);
     return { path: target, bytes: info.size };
