@@ -4,6 +4,8 @@
 // cameraAt(plan, t) once per displayed or saved frame. Pure: no page, no model,
 // no clock, no randomness, and only + - * / min max, so every browser gives the
 // same plan. Boxes are upright source pixels and times are source seconds.
+import { closingReply } from "./closing-reply.js";
+
 export const K = Object.freeze({
   DT: 0.04, EPS: 5e-4,
   // speech
@@ -720,7 +722,13 @@ export function prepare(analysis) {
       const why = vad.some(v => v >= K.VAD_ON) ? "speaker" : "no-speech";
       S.turns = turns.map(t => ({ from: t.from, to: t.to, layout: "single", targets: group.get(t.track).map(i => people[i].id), why }));
       const canSplit = (a, b) => { const z = splitZoom(Math.abs(a.mx - b.mx), Math.max(a.fw, b.fw), pb.w); return z <= sharp && z * Math.max(a.fh, b.fh) / pb.h <= 0.55; };
-      S.splits = banter(turns, E, n, people.map(p => p.S))
+      const splits = banter(turns, E, n, people.map(p => p.S));
+      if (!splits.length && turns.length === 1 && people.length === 2 && shot === analysis.shots.at(-1)) {
+        const host = turns[0].track;
+        const reply = closingReply(people[host].S, people[1 - host].S, vad, voice[host], K);
+        if (reply) splits.push(reply);
+      }
+      S.splits = splits
         .filter(b => (!group.has(b.a) || group.get(b.a) !== group.get(b.b)) && canSplit(people[b.a], people[b.b]))
         .map(b => ({ from: b.from, to: b.to, layout: "split", targets: [people[b.a], people[b.b]].sort(leftFirst).map(p => p.id), why: b.why }));
     }
