@@ -28,7 +28,7 @@ const BASELINE_COMPARE_PREFIX_RE =
   /(?:\b(?:vs\.?|versus|unlike|beat(?:s|ing)?|outperform(?:s|ed|ing)?|over|against|than|baseline|model-off|modeloff|disabled|compared\s+(?:to|with))\b)[^.!?\n;]{0,44}$/i;
 
 export const STUB_INFERENCE_TEXT_RE =
-  /\b(?:(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|placeholder)\s+(?:inference|adapter|model|worker|engine|runner|weights|execution|outputs?|results?)|synthetic\s+(?:inference|adapter|model|worker|engine|runner|weights|execution)|simulated\s+(?:inference|adapter|panel\s+adapter|model|cpu|worker|engine|runner|weights|execution|outputs?)|without\s+(?:loading|running)\s+(?:the\s+)?(?:real\s+)?(?:model|weights|inference)|no\s+(?:real\s+)?model\s+(?:was\s+)?(?:loaded|executed|run|invoked)|hardcoded\s+(?:outputs?|results?|inference|predictions?|labels?|responses?|bytes)|rule[- ]based\s+(?:stub|adapter|inference|fallback))\b/i;
+  /\b(?:(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|placeholder)\s+(?:inference|adapter|model|worker|engine|runner|weights|execution|outputs?|results?)|synthetic\s+(?:inference|adapter|model|worker|engine|runner|weights|execution)|simulated\s+(?:inference|adapter|panel\s+adapter|model|cpu|worker|engine|runner|weights|execution|outputs?)|without\s+(?:loading|running)\s+(?:the\s+)?(?:real\s+)?(?:model|weights|inference)|no\s+(?:real\s+)?model\s+(?:was\s+)?(?:loaded|executed|run|invoked)|hard[-\s]?coded\s+(?:(?:test|sample|expected|exported|saved|fixed|final)\s+)?(?:outputs?|results?|inference|predictions?|labels?|responses?|bytes)|rule[- ]based\s+(?:stub|adapter|inference|fallback))\b/i;
 
 export const SCRIPTED_CORRECTION_TEXT_RE =
   /\bpage\.evaluate\s*\(|\b(?:scripted\s+(?:correction|edit|fix|override|patch|replacement|rewrite|save)|programmatic(?:ally)?\s+(?:correct(?:ed|ion)?|edit(?:ed)?|patch(?:ed)?|overwr(?:ite|ote)|replac(?:ed|ement)|mutat(?:ed|ion)|modif(?:ied|y))|automated\s+(?:correction|edit|fix|patch|override)|auto[- ]?correct(?:ed|ion)\s+(?:by|via|with)\s+(?:a\s+)?(?:script|playwright|puppeteer|test|harness)|(?:playwright|puppeteer)\s+(?:edit|correction|fix|fill|evaluate|patch(?:ed)?|replac(?:ed)?|overwr(?:ote|ite)|scripted\s+(?:edit|correction|fix))|headless\s+(?:edit|correction|script)|dom\s+(?:mutation|injection|override|patch)|(?:corrected|edited|patched|fixed|replaced|overwritten)\s+(?:by|via|in|with)\s+(?:a\s+)?(?:test\s+)?script|copied\s+(?:expected|reference|corrected|target)\s+(?:bytes|files?|outputs?|fixtures?)|overwr(?:ote|ite)\s+(?:the\s+)?(?:saved|exported|output)\s+file|canned\s+(?:correction|edit|output)|pre[- ]?written\s+(?:correction|edit))\b/i;
@@ -36,11 +36,16 @@ export const SCRIPTED_CORRECTION_TEXT_RE =
 export const CORRECTION_AS_MODEL_PROOF_RE =
   /\b(?:(?:planted\s+(?:mistake|error|typo|edit)|corrected\s+(?:file|output|export)|edited\s+(?:file|output|export)|manual(?:ly)?\s+(?:corrected|edited))[\s\S]{0,40}\b(?:proves?|confirms?|shows?|demonstrates?|establishes?|passes?|satisfies?|counts?\s+toward)\s+(?:real\s+)?(?:model|inference|accuracy|quality)|(?:after|using|with)\s+(?:a\s+)?(?:manual|scripted|planted)\s+(?:correction|edit|fix)[\s\S]{0,40}\b(?:matches?|passed?|proves?)\s+(?:the\s+)?(?:expected|reference|model))\b/i;
 
+// The same claim in the passive: a planted or corrected example "used as model quality proof".
+// Stops at a denial, so "planted typo, not counted as model proof" stays an honest note.
+const CORRECTION_CREDITED_RE =
+  /\b(?:planted|seeded|corrected|hand[- ]?(?:edited|corrected|fixed)|(?:manual(?:ly)?|scripted)\s+(?:edit(?:ed)?|correct(?:ed|ion)|fix(?:ed)?))\b(?:(?!\b(?:not|never|no|without|cannot|raw|separate(?:ly)?)\b|n't\b)[^.!?;\n]){0,80}?\b(?:used|credited|counted|counts?|cited|treated|taken|serves?|served|presented|offered|recorded|accepted|stands?)\s+(?:as|for|towards?)\s+(?:[\w-]+\s+){0,3}?(?:(?:model|inference|accuracy|recognition)(?:[\s-]+(?:quality|accuracy|output|inference))?[\s-]+(?:proof|evidence|verification|validation)|(?:proof|evidence|verification|validation)\s+(?:of|for|that)\s+(?:the\s+)?(?:raw\s+)?(?:model|inference|accuracy)|model\s+(?:quality|accuracy))\b|\b(?:used|credited|counted|cited|treated)\s+(?:the\s+|an?\s+|our\s+)?(?:planted|seeded|corrected|(?:hand|manually)[- ]?(?:edited|corrected))\s+[\w-]+\s+(?:as|towards?)\s+(?:[\w-]+\s+){0,2}?model(?:\s+(?:quality|accuracy))?\s+(?:proof|evidence)\b/i;
+
 const WORKFLOW_BAD_VALUE_RE =
-  /\b(?:script(?:ed)?|automat(?:ed|ion)|programmatic(?:ally)?|playwright|puppeteer|headless|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|synthetic[-_ ]?(?:inference|edit|correction)|hardcoded|eval(?:uate)?|dom[-_ ]?inject(?:ed|ion)?|file[-_ ]?copy|canned|noop|no[-_ ]?op|rule[-_ ]?based|lookup)\b/i;
+  /\b(?:script(?:ed)?|automat(?:ed|ion)|programmatic(?:ally)?|playwright|puppeteer|headless|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|synthetic[-_ ]?(?:inference|edit|correction)|hard[-_ ]?coded|eval(?:uate)?|dom[-_ ]?inject(?:ed|ion)?|file[-_ ]?copy|canned|noop|no[-_ ]?op|rule[-_ ]?based|lookup)\b/i;
 
 const CPU_ENUM_BAD_RE =
-  /\b(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|placeholder|simulat(?:ed|ion)|hardcoded|noop|no[-_ ]?op|rule[-_ ]?based|script(?:ed)?|canned|file[-_ ]?copy|bypass(?:ed)?|synthetic[-_ ]?inference|dry[-_ ]?run)\b/i;
+  /\b(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|placeholder|simulat(?:ed|ion)|hard[-_ ]?coded|noop|no[-_ ]?op|rule[-_ ]?based|script(?:ed)?|canned|file[-_ ]?copy|bypass(?:ed)?|synthetic[-_ ]?inference|dry[-_ ]?run)\b/i;
 
 const AUDIT_BAD_VALUE_RE =
   /\b(?:stub(?:bed)?|mock(?:ed)?|fake|dummy|fabricated|script(?:ed)?|canned|placeholder|simulat(?:ed|ion))\b/i;
@@ -65,6 +70,7 @@ function matchesUnnegated(text, regex, { allowBaselineComparison = false } = {})
     const shortClause = prefix.split(/[.!?\n;:,]/).at(-1) ?? "";
     const wideClause = prefix.split(/[.!?\n;]/).at(-1) ?? "";
     if (DIRECT_NEGATION_RE.test(shortClause) || REPLACED_STUB_PREFIX_RE.test(shortClause)) continue;
+    if (/^hard[-\s]?coded/i.test(m[0]) && isDisclaimed(str, start, start + m[0].length)) continue;
     if (allowBaselineComparison && /\b(?:rule[- ]based|without\s+(?:loading|running))\b/i.test(m[0])) {
       const after = str.slice(start + m[0].length, start + m[0].length + 28);
       if (BASELINE_COMPARE_PREFIX_RE.test(wideClause) || /^\s+baseline\b/i.test(after)) continue;
@@ -82,8 +88,53 @@ export function hasScriptedCorrectionText(text) {
   return matchesUnnegated(text, SCRIPTED_CORRECTION_TEXT_RE);
 }
 
+const FILE_KIND = "(?:wav|mp3|mp4|csv|png|jpe?g|webp|pdf|json|srt|vtt|txt|audio|video|image|caption|subtitle|transcript|text)";
+const RESULT_NOUN = `(?:results?|outputs?|exports?|predictions?|answers?|responses?|transcripts?|transcriptions?|captions?|subtitles?|recordings?|(?:${FILE_KIND}|exported|saved|output)\\s+(?:files?|pages?|images?|values?|rows?|tracks?|clips?)|(?:exported|saved|expected|output)\\s+${FILE_KIND}|wav|csv|srt|vtt)`;
+const HARD_CODED = "hard[-\\s]?coded";
+const BE = "(?:was|were|is|are|(?:has|have|had)\\s+(?:\\w+ly\\s+)?been)\\s+(?:(?:just|\\w+ly)\\s+)?";
+const TESTER = "(?:tests?|scripts?|harness|fixtures?|specs?|we|i|agent)";
+const MADE_UP_PATTERNS = [
+  // "The exported WAV was planted." Placed in, on or with something describes a page instead.
+  `\\b${RESULT_NOUN}\\s+(?:(?:in|on|for|from)\\s+(?:[\\w-]+\\s+){1,4}?)?${BE}(?:${HARD_CODED}(?!\\s+(?:in|on)?to\\s+the\\s+(?:frames?|video|picture|image))|faked|fabricated|invented|pre-?recorded|canned(?!\\s+(?!(?:by|in|for|and|or|${RESULT_NOUN})\\b)\\w)|made\\s+up|(?:planted|pre-?filled)(?!\\s+(?:\\w+ly\\s+)?(?:in|on|with|near|along|between)\\b(?!\\s+(?:the\\s+)?(?:exports?|outputs?|results?)\\b)(?!.*\\bby\\s+(?:(?:the|a|our|my)\\s+)?${TESTER}\\b)))\\b`,
+  `\\b(?:planted|faked|fabricated)\\s+(?:(?:the|an?|both|each|every|all)\\s+)?(?:(?:expected|exported|saved|correct|final)\\s+)?${RESULT_NOUN}\\b(?!\\s+(?:errors?|mistakes?|typos?|defects?))`,
+  // Hard-coded captions are burned-in text, a real thing to see in a video.
+  `\\b${HARD_CODED}\\s+(?:[\\w-]+\\s+)?(?:results?|outputs?|exports?|predictions?|answers?|responses?|transcripts?|text|strings?|values?|bytes|data|csv|wav)\\b`,
+  `\\b(?:wrote|writes|put|puts|pasted|pastes|inserted|inserts|injected|injects|copied|copies|placed|places)\\s+(?:the\\s+|an?\\s+)?(?:expected|reference|known|correct)\\s+(?:${RESULT_NOUN}|${FILE_KIND}|bytes|values?|labels?)\\s+(?:in|into|as|over|to)\\b`,
+  // The answer file handed back as the result.
+  `\\b(?:is|are|was|were)\\s+(?:(?:just|only|\\w+ly)\\s+)?(?:an?\\s+)?(?:cop(?:y|ies|ied)|taken|pasted|swapped)\\s+(?:of|from|with|for)\\s+(?:the\\s+)?(?:reference|expected)(?:\\s+(?:file|answer|${RESULT_NOUN}|${FILE_KIND}))?\\s*(?:[.;,!]|$|(?:and|by|so|because)\\b)`,
+  `\\b(?:reference|expected)\\s+(?:file|answer|${RESULT_NOUN}|${FILE_KIND})\\s+${BE}(?:copied|saved|written|used)\\s+(?:to|as|into|over)\\s+the\\s+${RESULT_NOUN}\\b(?!\\s+(?:size|format|name|by\\s+the\\s+(?:\\w+\\s+)?model))`,
+  `\\b${RESULT_NOUN}\\s+${BE}replaced\\s+(?:with|by)\\s+the\\s+(?:reference|expected)\\b`,
+  `\\boverwr(?:ote|ites?|itten)\\s+(?:the\\s+)?${RESULT_NOUN}\\s+with\\s+the\\s+(?:reference|expected)\\b`,
+  `\\b${RESULT_NOUN}\\s+${BE}(?:generated|made|written|produced|created)\\s+by\\s+(?:(?!model)[^.;]){0,40}\\b(?:instead\\s+of|rather\\s+than|not)\\s+(?:by\\s+)?the\\s+model\\b(?!-)`,
+  `\\b${RESULT_NOUN}\\s+(?:came|comes|come)\\s+(?:straight\\s+)?from\\s+the\\s+(?:reference|expected|known)\\b`,
+  `\\b(?:is|are|was|were)\\s+(?:just\\s+)?the\\s+(?:reference|expected|known)\\s+(?:\\w+\\s+){1,2}(?:renamed|copied|resaved)\\b`,
+  `\\b(?:saved|exported|returned|submitted|used)\\s+the\\s+(?:reference|expected|known)\\s+(?:${RESULT_NOUN}|${FILE_KIND})\\s+as\\s+(?:the|our)\\s+${RESULT_NOUN}\\b`,
+  `\\b(?:exports?|outputs?|results?)\\s+reuses?\\s+the\\s+(?:reference|expected|known)\\b`,
+  `\\b${RESULT_NOUN}\\s+${BE}(?:typed\\s+in|typed|filled\\s+in|seeded)\\s+by\\s+(?:(?:the|a|our)\\s+)?${TESTER}\\b`,
+  `\\b${RESULT_NOUN}\\s+(?:is|was|are|were|returned\\s+from|comes?\\s+from|came\\s+from)\\s+an?\\s+(?:constant\\s+(?:string|value|file)|lookup\\s+table|stand-?in)\\b`,
+].map((source) => new RegExp(source, "gi"));
+// "The transcript says the results were fabricated" reports what the input says.
+const QUOTES_INPUT_RE = /\b(?:transcripts?|text|captions?|subtitles?|page|scan|photo|image|speaker)\b[^.;!?]*\b(?:says?|said|reads?|states?|mentions?)\s*:?\s*(?:that\s+)?(?:the\s+)?['"\u201c\u2018]?$|\b(?:keeps?|preserves?|retains?)\s+(?:the\s+|its\s+)?$/i;
+const DISCLAIMED_BEFORE_RE = /\b(?:no|not|none|never|neither|nor|without|nothing|cannot|unlike|versus|vs|than|baseline|model-off|disabled|(?:look|check|search|scann?|test)(?:ed|ing)?\s+for|reject(?:s|ed|ing)?|refus(?:es|ed)|remov(?:es|ed)|delet(?:es|ed)|replac(?:es|ed)|flag(?:s|ged)?|caught|catch(?:es)?|differ(?:s|ed)?\s+from|compared\s+(?:to|with))\b|n't\b/i;
+const DISCLAIMED_AFTER_RE = /^[^.;!?]{0,40}\b(?:found\s+none|(?:was|were|is|are)\s+(?:rejected|refused|removed|deleted|replaced|flagged|not\s+(?:found|used|present))|in\s+the\s+(?:source|input|original|scan|photo))\b|^\s+(?:baseline|control)\b/i;
+
+/** Whether a sentence part rules the phrase out, rejects it or talks about the input. */
+function isDisclaimed(str, start, end) {
+  const clause = str.slice(0, start).split(/[.!?\n;:,]|\b(?:but|and|so|because|since|although|though|while)\b/i).at(-1) ?? "";
+  return QUOTES_INPUT_RE.test(str.slice(0, start)) || DISCLAIMED_BEFORE_RE.test(clause) || DISCLAIMED_AFTER_RE.test(str.slice(end));
+}
+
+/** An observation that says the result itself was put there rather than produced. */
+export function hasMadeUpResultText(text) {
+  const str = String(text ?? "").replace(/(\s)\s+/g, "$1");
+  return MADE_UP_PATTERNS.some((re) => [...str.matchAll(re)].some((m) => !isDisclaimed(str, m.index, m.index + m[0].length)));
+}
+
 export function hasCorrectionAsModelProofText(text) {
-  return matchesUnnegated(text, CORRECTION_AS_MODEL_PROOF_RE);
+  // Naming the raw file only to say it was set aside does not make the credit honest.
+  text = String(text ?? "").replace(/,?\s*(?:not|instead\s+of|rather\s+than)\s+the\s+raw(?:\s+\w+)?\s*,?/gi, "")
+    .replace(/\s+replaced\s+the\s+raw\s+\w+\s+and\b/gi, "");
+  return matchesUnnegated(text, CORRECTION_AS_MODEL_PROOF_RE) || matchesUnnegated(text, CORRECTION_CREDITED_RE);
 }
 
 // Lexer-based comment (and optional string/template literal) stripper that

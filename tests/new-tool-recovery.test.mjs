@@ -455,6 +455,37 @@ test("trial.mjs resumes per surface without duplicating QA or orphaning run-* di
   const stale = runNode(trialScript, ["review", trialDir], { cwd: repo, env: env() });
   assert.notEqual(stale.status, 0);
   assert.match(stale.stderr, /Stale proof/);
+
+  // Prove runs both cases again for the new commit and keeps the earlier run folders.
+  const again = runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env() });
+  assert.equal(again.status, 0, again.out);
+  assert.match(again.stderr, /case-0\.json is from an earlier commit/);
+  assert.equal(readFileSync(logFile, "utf8").trim().split("\n").length, 5, "QA must run once more per case");
+  assert.equal(readdirSync(trialDir).filter((n) => n.startsWith("run-")).length, 4);
+  const verifiedPath = join(trialDir, "verified.json");
+  const verified = readFileSync(verifiedPath, "utf8");
+  assert.equal(JSON.parse(verified).stamp.commit, "2".repeat(40));
+
+  // A failed rebuild leaves no combined receipt behind from the older commit.
+  writeFileSync(commitFile, "3333333333333333333333333333333333333333\n");
+  assert.notEqual(runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env({ TD_FAIL_ADAPTER: "1" }) }).status, 0);
+  assert.equal(existsSync(verifiedPath), false);
+  assert.equal(runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env() }).status, 0);
+
+  // Current-stamp receipts that disagree with the files are tampering, never a rebuild.
+  const calls = readFileSync(logFile, "utf8");
+  const forged = JSON.parse(readFileSync(verifiedPath, "utf8"));
+  const good = readFileSync(verifiedPath, "utf8");
+  forged.evidence[0].files[2].sha256 = "0".repeat(64);
+  writeFileSync(verifiedPath, JSON.stringify(forged));
+  const tampered = runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env() });
+  assert.notEqual(tampered.status, 0);
+  assert.match(tampered.stderr, /Stale proof/);
+  writeFileSync(verifiedPath, good);
+  const { web } = JSON.parse(readFileSync(join(trialDir, "case-1.json"), "utf8"));
+  writeFileSync(web, '{"tag":"edited"}\n');
+  assert.notEqual(runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env() }).status, 0);
+  assert.equal(readFileSync(logFile, "utf8"), calls, "tampering must not trigger new QA");
 });
 
 test("prove-local.mjs resumes CLI and stdio on batch failure without orphans and allows sibling external dirs", (t) => {
@@ -596,11 +627,18 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   ], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(addModel.status, 0, addModel.out);
 
+  const publicFiles = ["src/guides.js", "src/tools/drawers.js", "src/tools/model-storage.js", "src/ui/model-note.js"];
+  const beforeScaffold = publicFiles.map((rel) => readFileSync(join(root, rel), "utf8"));
+  const anyIntake = JSON.parse(readFileSync(evAny.intake, "utf8"));
+  writeFileSync(evAny.intake, JSON.stringify({ ...anyIntake, license: ["BSD-2-Clause"] }));
   const scAny = runNode(scaffold, [
     evAny.intake, idAny, "Inspect Bytes", "Inspect an unknown local file and save JSON metadata.",
     "any", "*", "json", "--origins", pinsPath, "--apply", "--evidence", evAny.checks,
   ], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(scAny.status, 0, scAny.out);
+  // The card's license and measured size reach the public files with nothing left to fill in.
+  assert.match(readFileSync(join(root, "src/guides.js"), "utf8"), /const LICENSES = \{\n  "inspect-bytes": "BSD-2-Clause",/);
+  assert.match(readFileSync(join(root, "src/tools/drawers.js"), "utf8"), /DOWNLOAD_SIZE = Object\.freeze\(\{\n  "inspect-bytes": "1 MB",/);
 
   // Worker URL template uses import.meta.url, never self.location.href in code.
   const workerSrc = readFileSync(join(root, `src/tools/${idAny}/worker.js`), "utf8");
@@ -619,11 +657,15 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   // 2) Scaffold multi-extension image tool alongside it; verify LOCAL_INSTRUCTIONS stays concise (< 1 KB) and mcp-quality passes!
   const idImg = "level-scan";
   const evImg = writeQualificationEvidence(ext, idImg, "example/scan-leveler", "f".repeat(40));
+  // A license without a public guide label is left for a person, and the scaffold says so.
+  writeFileSync(evImg.intake, JSON.stringify({ ...JSON.parse(readFileSync(evImg.intake, "utf8")), license: "isc" }));
   const scImg = runNode(scaffold, [
     evImg.intake, idImg, "Level Scan", "Rotate a sideways scan upright and save a PNG copy.",
     "image", "png,jpg,jpeg,webp", "png", "--apply", "--evidence", evImg.checks,
   ], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(scImg.status, 0, scImg.out);
+  assert.match(scImg.stdout, /License: add "level-scan" to LICENSES/);
+  assert.doesNotMatch(readFileSync(join(root, "src/guides.js"), "utf8").split("\n};")[0], /"level-scan":/);
   const imgAdapter = readFileSync(join(root, `packages/tooldrawer/src/tools/${idImg}.mjs`), "utf8");
   assert.match(imgAdapter, /ALLOWED_EXTS = new Set\(\["\.png","\.jpg","\.jpeg","\.webp"\]\)/);
 
@@ -674,9 +716,13 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   assert.ok(!savedName.startsWith("."), "Output filename must not be hidden: " + savedName);
 
   // 4) Clean --remove of both tools (multi-ext and wildcard --origins) works cleanly.
+  // A license added by hand, as the scaffold asked, goes too.
+  const guidesPath = join(root, "src/guides.js");
+  writeFileSync(guidesPath, readFileSync(guidesPath, "utf8").replace("const LICENSES = {\n", 'const LICENSES = {\n  "level-scan": "CC-BY-4.0",\n'));
   const rmImg = runNode(scaffold, ["--remove", idImg], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(rmImg.status, 0, rmImg.out);
   writeFileSync(anyAdapterPath, anyAdapter);
   const rmAny = runNode(scaffold, ["--remove", idAny], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(rmAny.status, 0, rmAny.out);
+  assert.deepEqual(publicFiles.map((rel) => readFileSync(join(root, rel), "utf8")), beforeScaffold);
 });

@@ -1,6 +1,7 @@
 // Inspect public metadata only. node intake.mjs <URL|owner/model> [--fixture metadata.json] [--readme README.md] [--license LICENSE]
 import { readFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { COMPARATIVE_DATASET_RE, DECLARED_NC_DATASET_PATTERNS, findCopyleft, hasNcText, matchNcDatasets, matchUseRestrictions } from "./rights-text.mjs";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
   fixture: { type: "string" }, readme: { type: "string" }, license: { type: "string" }, help: { type: "boolean" },
@@ -54,62 +55,10 @@ const NC_LICENSE_RE = /(?:^|[^a-z])nc(?:[^a-z]|$)|non[\s_-]?commercial/i;
 const NC_URL_RE = /\bcc[\s_-]?by[\s_-]?nc\b|\bby[\s_-]?nc\b|non[\s_-]?commercial|(?:^|\/)[^/]*[_-]nc(?:[._/-]|$)/i;
 const NC_DATASET_TAG_RE = /\bcc[\s_-]?by[\s_-]?nc\b|\bby[\s_-]?nc\b|non[\s_-]?commercial/i;
 const PROPRIETARY_META_RE = /\bproprietary\b|\ball[\s_-]+rights[\s_-]+reserved\b|\b(?:commercial|enterprise|research|academic)[\s_-]+only\b|\bno[\s_-]+redistribution\b/i;
-const NC_TEXT_RE = /\bcc[\s_-]?by[\s_-]?nc(?:[\s_-]?(?:sa|nd))?\b|\battribution[\s_-]+non[\s_-]?commercial(?:[\s_-]+(?:share[\s_-]?alike|no[\s_-]?deriv(?:ative)?s))?\b|\bnon[\s_-]?commercial\s+(?:only|use\s+only|purposes?\s+only|research|(?:public\s+)?licen[cs]e)\b|\b(?:for|strictly|restricted\s+to|limited\s+to)\s+(?:(?:academic|research|educational|personal)\s+(?:and|or)\s+)?non[\s_-]?commercial\b|\bnot\s+(?:for|permitted\s+for|licensed\s+for|allowed\s+for)\s+commercial\b|\bno\s+commercial\s+(?:use|purposes?|exploitation|deployment|distribution|redistribution)\b|(?:^|\n)\s*license\s*:\s*[^\n]*(?:non[\s_-]?commercial|\bcc[\s_-]?by[\s_-]?nc\b)/i;
-const NC_DATASET_PATTERNS = [
-  { label: "CubiCasa5K / CC BY-NC 4.0", re: /\bcubicasa(?:5k)?\b/i },
-  { label: "Manga109 / academic research only", re: /\bmanga109(?:[-_]?s)?\b/i },
-];
-const DECLARED_NC_DATASET_PATTERNS = [
-  { label: "Cityscapes / non-commercial", re: /\bcityscapes\b/i },
-  { label: "CelebA / non-commercial research only", re: /\bceleba(?:[-_]?hq)?\b/i },
-];
-const TRAINED_NC_DATASET_PATTERNS = [
-  { label: "Cityscapes / non-commercial", re: /\b(?:(?:trained|fine[\s-]?tuned|pre[\s-]?trained)\s+(?:partially\s+|entirely\s+)?on|training\s+data(?:sets?)?|dataset)\s*:?(?:[^\n]|\n(?!\s*(?:\n|#))){0,120}\bcityscapes\b/i },
-  { label: "CelebA / non-commercial research only", re: /\b(?:(?:trained|fine[\s-]?tuned|pre[\s-]?trained)\s+(?:partially\s+|entirely\s+)?on|training\s+data(?:sets?)?|dataset)\s*:?(?:[^\n]|\n(?!\s*(?:\n|#))){0,120}\bceleba(?:[-_]?hq)?\b/i },
-];
 const UNKNOWN_DATASET_RE = /\bunknown\s+dataset\b|\bfine[\s-]?tuned\s+on\s+(?:an?\s+)?unknown\b|\btraining\s+(?:and\s+evaluation\s+)?data(?:sets?)?\b[^.?!]{0,80}\b(?:more\s+information\s+needed|tbd|todo|unknown|n\/a|undisclosed|not\s+disclosed|(?<!\bno\s+)(?<!\bwithout\s+)(?:private|internal\s+only|proprietary))\b/i;
 const DISCLOSED_PERMISSIVE_TRAINING_RE = /\b(?:(?<!\bnot\s+)(?<!\bnever\s+)(?:trained|fine[\s-]?tuned|built)\s+(?:entirely\s+|solely\s+)?on\s+(?:our\s+|a\s+|an\s+|the\s+|purely\s+)?(?:synthetic|public[\s-]?domain|cc0)\b|(?:weights\s+and\s+|all\s+)?(?:synthetic|public[\s-]?domain|cc0)\s+training\s+data\b|(?:all\s+)?training\s+data\s+is\s+(?!not\b)(?:entirely\s+|solely\s+)?(?:synthetic|public[\s-]?domain|cc0)\b)/i;
 const UNSPECIFIED_TRAINING_MENTION_RE = /\b(?<!\bnot\s+)(?<!\bnever\s+)(?:trained|fine[\s-]?tuned|pre[\s-]?trained)\s+(?:partially\s+)?on\s+(?!(?:entirely\s+|solely\s+)?(?:our\s+|a\s+|an\s+|the\s+|purely\s+)?(?:synthetic|public[\s-]?domain|cc0)\b)|\b(?:synthetic|public[\s-]?domain|cc0)\b[^.?!\n]{0,40}\b(?:and|plus|\+|along\s+with)\s+(?!(?:public[\s-]?domain|cc0|synthetic|mit|apache|bsd|permissive|open[\s-]?source|weights|code|labels?|eval(?:uation)?|test|non[\s_-]?commercial)\b)/i;
 const PERMISSIVE_GRANT_RE = /\b(?:permission\s+is\s+hereby\s+granted,\s+free\s+of\s+charge|redistribution\s+and\s+use\s+in\s+source\s+and\s+binary\s+forms|apache\s+license,?\s+version\s+2\.0|cc0\s+1\.0\s+universal|public\s+domain\s+dedication)\b/i;
-const DUAL_USE_COMMERCIAL_RE = /\b(?:both\s+)?(?:commercial\s+(?:and|or)\s+non[\s_-]?commercial|non[\s_-]?commercial\s+(?:and|or)\s+commercial)\b/gi;
-const BENCHMARK_EVAL_ONLY_RE = /\b(?:test|val(?:idation)?|dev|held[\s-]?out|benchmark)\s+(?:(?:benchmark|evaluation)\s+)?(?:set|split|data(?:set)?|corpus|samples?)s?\b[^.?!]{0,40}\b(?:for\s+)?evaluation\s+only\b/gi;
-const NEGATED_RESTRICTION_RE = /\b(?:not|no\s+longer)\s+(?:restricted|limited)\s+to\s+(?:non[\s_-]?commercial|research|academic|evaluation|educational|personal|internal)(?:[\s-]+(?:use|purposes?))?(?:[\s-]+only)?\b|\bnot\s+(?:research|academic|evaluation|educational|personal)[\s-]+(?:use[\s-]+)?only\b|\b(?:no|zero|excludes?|free\s+of)\s+(?:cc[\s_-]?by[\s_-]?nc(?:[\s_-]?(?:sa|nd))?|non[\s_-]?commercial|proprietary)\s+(?:data(?:sets?)?|corpora|terms|clauses|restrictions?|licen[cs]es?|weights?|models?|software)\b/gi;
-const COMPARATIVE_PROPRIETARY_RE = /\b(?:alternatives?\s+to|unlike|versus|vs\.?|compared\s+(?:to|with)|outperforms?|beats?|rivals?|matches?|replaces?|replacing|than)\s+(?:(?:closed[\s-]+(?:source|weight)|commercial|expensive|paid|cloud|hosted|vendor)\s+(?:or\s+)?){0,2}proprietary\b/gi;
-const NC_DS_TOKEN = "(?:cubicasa(?:5k)?|manga109(?:[-_]?s)?|cityscapes|celeba(?:[-_]?hq)?)";
-const COMPARATIVE_DATASET_RE = new RegExp(
-  `\\b(?:unlike|instead\\s+of|rather\\s+than|without|exclud(?:e|es|ing)|not\\s+(?:trained|fine[\\s-]?tuned|pre[\\s-]?trained)\\s+on|no\\s+data\\s+from)\\s+(?:the\\s+)?${NC_DS_TOKEN}(?:(?:\\s*,\\s*|\\s+(?:and|or)\\s+)(?:the\\s+)?${NC_DS_TOKEN})*\\b`,
-  "gi",
-);
-const USE_RESTRICTION_PATTERNS = [
-  {
-    label: "anti-compete clause",
-    re: /\b(?:may\s+not|shall\s+not|not\s+permitted\s+to|prohibited\s+from)\s+(?:deploy|use|distribute|sublicense|reproduce|make\s+available)\b[^.?!]{0,160}\bcompet(?:e|es|ing|ition)\b/i,
-  },
-  {
-    label: "third-party enablement restriction",
-    re: /\b(?:may\s+not|shall\s+not|without\s+limitation)\b[^.?!]{0,160}\benabling\s+any\s+third\s+party\s+to\s+(?:develop|deploy|build|use)\b/i,
-  },
-  {
-    label: "restricted deployment scope",
-    re: /\bmay\s+(?:deploy|use)\b[^.?!]{0,160}\bsolely\s+(?:for|to)\b[^.?!]{0,160}\b(?:direct\s+end\s+users|internal\s+(?:use|evaluation|research)|personal\s+use)\b|\b(?:restricted|limited)\s+to\s+(?:internal\s+(?:use|evaluation|research)|personal\s+use)\b/i,
-  },
-  {
-    label: "additional conditions beyond permissive license",
-    re: /\b(?:apache|mit|bsd)\b[^.?!]{0,120}\bwith\s+(?:the\s+)?following\s+additional\s+(?:conditions|restrictions|terms)\b/i,
-  },
-  {
-    label: "research/evaluation-only restriction",
-    re: /\b(?:research|academic|evaluation|educational|personal)(?:[\s/-]+(?:and|or)[\s/-]+(?:research|academic|evaluation|educational|personal)|[\s-]+(?:research|academic|evaluation|educational|personal))*[\s-]+(?:use[\s-]+|purposes?[\s-]+)?only\b/i,
-  },
-  {
-    label: "commercial or redistribution prohibition",
-    re: /\bnot\s+(?:for|permitted\s+for|licensed\s+for|allowed\s+for)\s+(?:production|redistribution|commercial(?:\s+use)?)\b|\bno\s+(?:commercial\s+)?redistribution\b|\bcommercial\s+(?:use|redistribution|distribution|deployment|exploitation)(?:\s+of\b[^.?!]{0,50})?\s+(?:is\s+)?(?:strictly\s+)?(?:prohibited|forbidden|disallowed|not\s+permitted|not\s+allowed)\b|\b(?:redistribution|distribution)\s+(?:of\b[^.?!]{0,50}\s+)?(?:is\s+)?(?:strictly\s+)?(?:prohibited|forbidden|disallowed|not\s+permitted|not\s+allowed)\b|\b(?:cannot|may\s+not|shall\s+not|must\s+not|not\s+permitted\s+to)\s+(?:be\s+)?(?:used|distributed|redistributed|deployed|use|distribute|redistribute|deploy|sublicense)\b[^.?!]{0,80}\b(?:commercially|for\s+commercial|in\s+production)\b|\bprohibited\s+without\s+(?:a\s+)?(?:(?:paid|commercial|enterprise|written|separate|prior)\s+){1,2}(?:licen[cs]e|contract|agreement|permission)\b|\bcommercial\s+(?:use|redistribution|distribution|deployment|exploitation)(?:\s+of\b[^.?!]{0,50})?\s+requires?\s+(?:a\s+)?(?:(?:paid|commercial|enterprise|separate|written|prior)\s+){0,2}(?:licen[cs]e|contract|agreement|permission)\b|\bgeo[\s-]?restricted\b/i,
-  },
-  {
-    label: "proprietary terms",
-    re: /\bproprietary\s+(?:weights|model\s+weights|licen[cs]e|terms|software|model|only)\b|\b(?:weights|model|software)\s+(?:is|are)\s+proprietary\b/i,
-  },
-];
 const TEXT_TASKS = new Set([
   "token-classification", "text-classification", "sentence-similarity", "feature-extraction",
   "question-answering", "fill-mask", "text-generation", "text2text-generation",
@@ -121,26 +70,6 @@ const LICENSE_FILE_RE = /(?:^|\/)(?:(?:model|weights|data|dataset|code|third[_-]
 const NON_TEXT_FILE_RE = /\.(?:onnx|safetensors|bin|pt|pth|ckpt|pkl|py|js|mjs|cjs|ts|json|ya?ml|png|jpe?g|webp|gif|wav|mp3|mp4|pdf|zip|tar|gz|ort|tflite|gguf)$/i;
 const COMPONENT_SUBJECT_RE = /\b(?:weights?|checkpoints?|source\s+code|code\s+wrapper|wrapper\s+code|training\s+data(?:sets?)?|datasets?|corpora|corpus|tokenizer|vocab(?:ulary)?|backbone|encoder|decoder|adapter|lora|artifacts?|commercial\s+use|restrictions?)\b|^(?:code|data|licen[cs]e|terms)\b/i;
 
-const sanitizeForRestrictionScan = text => String(text ?? "")
-  .replace(DUAL_USE_COMMERCIAL_RE, "commercial")
-  .replace(BENCHMARK_EVAL_ONLY_RE, "benchmark split")
-  .replace(NEGATED_RESTRICTION_RE, "unrestricted")
-  .replace(COMPARATIVE_PROPRIETARY_RE, "closed");
-const hasNcText = text => NC_TEXT_RE.test(sanitizeForRestrictionScan(text));
-const matchUseRestrictions = text => {
-  const clean = sanitizeForRestrictionScan(text);
-  return USE_RESTRICTION_PATTERNS.filter(p => p.re.test(clean)).map(p => p.label);
-};
-const matchNcDatasets = (text, { allowComparativeStrip = false } = {}) => {
-  const cleaned = allowComparativeStrip ? String(text ?? "").replace(COMPARATIVE_DATASET_RE, "other") : String(text ?? "");
-  const hits = NC_DATASET_PATTERNS.filter(p => p.re.test(cleaned)).map(p => p.label);
-  if (allowComparativeStrip) {
-    for (const p of TRAINED_NC_DATASET_PATTERNS) {
-      if (p.re.test(cleaned)) hits.push(p.label);
-    }
-  }
-  return [...new Set(hits)];
-};
 
 const licenseLinkCheck = value => {
   if (typeof value !== "string" || !value.trim()) return { nc: false, proprietary: false };
@@ -402,6 +331,72 @@ function isModelComparisonTable(headers) {
   return hasModelHeader && !hasComponentOrKvHeader;
 }
 
+// The one owner/name a cell consists of, as plain text, code or a link to it. Null for
+// anything more, such as "owner/name (our encoder)".
+function soleModelId(cell) {
+  const text = cell.replace(/[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}(?=\s|\]|$)/g, "").trim();
+  const link = /^\[([^\]]+)\]\(https:\/\/huggingface\.co\/([\w-][\w.-]*\/[\w-][\w.-]*)\/?\)$/i.exec(text);
+  const id = link ? link[2] : text.replace(/^https:\/\/huggingface\.co\//i, "");
+  if (link && ![link[2], link[2].split("/")[1]].some(name => name.toLowerCase() === link[1].trim().toLowerCase())) return null;
+  return /^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(id) ? id.toLowerCase() : null;
+}
+
+// Words that make one model out of another. One of these anywhere outside the tables could
+// be about the listed model, so the row is not excused.
+const DERIVED_RE = /\b(?:fine-?\s?tun\w*|quanti[sz]\w*|convert\w*|conversion|adapt\w*|distil\w*|compress\w*|slimm\w*|shr[aiu]nk\w*|retrain\w*|continu\w*|transfer\w*|redistribut\w*|re-?packag\w*|re-?upload\w*|mirror\w*|modif\w*|lora|teacher|students?(?!\s+(?:can|may|and|who)\b)|same\s+(?:\w+\s+)?(?:weights|network|checkpoint)|(?:same\s+model\s+as|identical\s+(?:weights|to))|weights\s+(?:(?:are|were)\s+)?(?:the\s+)?(?:same|identical|shared|equal|match)|init\w*|bootstrap\w*|upstream|origin\w*|extend\w*|deriv\w*|port(?:ed|s)?|fork\w*|prun\w*|merg\w*|pseudo\w*|parent|backbone|warm-?start\w*|start(?:s|ed|ing)?\s+(?:from|with|point)|(?:based|built|building|on\s+top)\s+(?:up)?(?:on|of)|base[\s_-]models?|(?:export\w*|trained|labell?ed|generated)\s+(?:\w+\s+){0,3}?(?:from|by|with|using)|(?:build|version|copy|export)\s+of|(?:weights?|labels?|checkpoints?)\s+(?:\w+\s+){0,2}?(?:from|by)|(?:uses?|includes?|bundles?|embeds?|reuses?|contains?|ships?|wraps?)\s+(?:\w+\s+){0,3}?(?:baselines?|weights|checkpoints?|encoders?|decoders?))\b/i;
+// Statements about how this model was made that name no other model.
+const OWN_WORK_RE = /^\s*(?:converted|exported|quanti[sz]ed)\s+to\s+(?:onnx|int\d+|fp\d+)(?:\s+and\s+(?:converted|exported|quanti[sz]ed)\s+to\s+(?:onnx|int\d+|fp\d+))?(?:\s+(?:with|using)\s+onnx\s+runtime)?(?:\s+for\s+(?:the\s+)?(?:browsers?|web|phones?|mobile))?\s*\.?\s*$|^\s*see\s+the\s+table\s+(?:below|above)\s*\.?\s*$|\btrained\s+from\s+scratch\b|\btrained\s+(?:with|using)\s+(?:pytorch|tensorflow|jax|keras)\b|\bexported\s+to\s+onnx\s+(?:using|with)\s+opset\s+\d+\b|\bthe\s+backbone\s+is\s+an?\s+(?:\w+\s+){1,3}trained\s+from\s+scratch\b|^\s*you\s+(?:can|may)\s+fine-?tune\s+this\s+model\b.*$/gi;
+const POINTS_AT_TABLE_RE = /\b(?:baselines?|below|above|tables?|listed)\b/i;
+const COMPARES_RE = /\b(?:compar\w+|versus|vs|benchmark\w*|outperform\w*|evaluat\w+|scores?|scored|results?|faster|slower|accuracy|leaderboard)\b/i;
+const SIZE_OR_FORMAT_RE = /^(?:v?\d[\d.]*[a-z]?|base|large|small|tiny|mini|medium|nano|big|xl|onnx|int\d+|fp\d+|q\d\w*|gguf|safetensors|quantized|model|en|ai|lab|labs|hf|the)$/;
+const nameParts = name => name.toLowerCase().split(/[^a-z0-9.]+/).filter(part => part && !SIZE_OR_FORMAT_RE.test(part)).map(part => part.replace(/[-.]?v?\d[\d.]*$/, "") || part);
+const plainName = text => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "");
+const cellsOf = row => row.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+const isBaselineHeader = h => /^(?:baselines?|competitors?|other\s+models?|compared\s+(?:models?|with|to))$/i.test(h);
+const modelColumn = headers => headers.findIndex(h => isBaselineHeader(h) || /^(?:models?(?:\s+name)?|systems?|methods?)$/i.test(h));
+
+// A license cell or a measurement. "starting point" is neither, and needs a person.
+const isPlainCell = (cell, header) => /^(?:[-\u2013\u2014]|[<>~\u2248]?\s*[-+]?\d[\d.,]*(?:\s*\u00b1\s*\d[\d.]*)?\s*(?:%|[a-z]{1,3}|[a-z]+\/s)?)?$/i.test(cell.replace(/[*_`]/g, ""))
+  || (/^licen[cs]e\b/i.test(header) && cell.length <= 60);
+
+// A restricted row is somebody else's model only when the table compares models, the row
+// names one published model of another owner with nothing but measurements and a license,
+// and nothing on the card, in its metadata or in its file names connects that model to
+// this one. Anything less stays with this candidate and blocks.
+function isUnrelatedBaseline(row, table, tables, proseText, modelId) {
+  const cells = cellsOf(row);
+  const modelIdx = modelColumn(table.headers);
+  if (modelIdx < 0 || !isModelComparisonTable(table.headers.map(h => isBaselineHeader(h) ? "Baseline" : h))) return false;
+  const compares = isBaselineHeader(table.headers[modelIdx])
+    || /\b(?:benchmarks?|baselines?|comparisons?|compared|evaluation|leaderboard|results?)\b/i.test(table.heading);
+  const other = soleModelId(cells[modelIdx] ?? "");
+  if (!compares || !other || !cells.every((cell, i) => i === modelIdx || isPlainCell(cell, table.headers[i] ?? ""))) return false;
+  const [owner, name] = other.split("/");
+  const [ownOwner, ownName] = modelId.toLowerCase().split("/");
+  const parts = nameParts(name), ownParts = nameParts(ownName);
+  const core = parts.join("").replace(/[^a-z0-9]/g, "") || plainName(name), ownCore = ownParts.join("").replace(/[^a-z0-9]/g, "") || plainName(ownName);
+  const covers = (some, all) => some.length > 0 && some.every(part => all.includes(part));
+  if (owner === ownOwner || core.includes(ownCore) || ownCore.includes(core) || covers(parts, ownParts) || covers(ownParts, parts)) return false;
+
+  const ownerCore = nameParts(owner).join("");
+  const sentences = proseText.split(/(?<=[.;!?])\s+|\n+/).map(text => /\b(?:not|never)\b|n't\b/i.test(text) ? text : text.replace(OWN_WORK_RE, ""));
+  for (const text of sentences) {
+    if (DERIVED_RE.test(text) || /\b(?:not|never)\s+trained\b|n't\s+trained\b/i.test(text)) return false;
+    const named = plainName(text).includes(core) || (ownerCore.length >= 4 && plainName(text).includes(ownerCore));
+    if ((named || POINTS_AT_TABLE_RE.test(text)) && !COMPARES_RE.test(text) && (named || !/^\s*#/.test(text))) return false;
+  }
+  // Every other table row naming it must be a plain comparison as well.
+  let listed = 0;
+  for (const t of tables) for (const r of t.rows) {
+    if (!plainName(r.text).includes(core)) continue;
+    const rowCells = cellsOf(r.text), idx = modelColumn(t.headers);
+    if (idx < 0 || soleModelId(rowCells[idx] ?? "") !== other || !rowCells.every((cell, i) => i === idx || isPlainCell(cell, t.headers[i] ?? ""))) return false;
+    if (t === table && ++listed > 1) return false;
+  }
+  const metadata = { ...data, readme: undefined };
+  return !plainName(JSON.stringify(metadata)).includes(core);
+}
+
 function analyzeReadmeRestrictions(readmeText, modelId) {
   const { tables, proseText } = parseMarkdownTables(readmeText);
   const proseHasNc = hasNcText(proseText);
@@ -411,8 +406,17 @@ function analyzeReadmeRestrictions(readmeText, modelId) {
   const tableConfirmedRestrictions = new Set();
   const tableConfirmedNcDatasets = new Set();
   const otherVariantRestrictedRows = [];
+  const reciprocal = findCopyleft(proseText);
 
   for (const table of tables) {
+    const ownRow = isModelComparisonTable(table.headers) && table.rows.some(r => rowMentionsModel(r.text, modelId, table.headers));
+    for (const r of table.rows) {
+      const hits = findCopyleft(cellsOf(r.text).join(": "));
+      if (!hits.length || isUnrelatedBaseline(r.text, table, tables, proseText, modelId)) continue;
+      // Beside this model's own row, a row for another variant describes that variant.
+      if (ownRow && !rowMentionsModel(r.text, modelId, table.headers) && !COMPONENT_SUBJECT_RE.test(rowSubjectText(r.text, table.headers))) continue;
+      reciprocal.push(...hits);
+    }
     const rowAnalyses = table.rows.map(r => ({
       row: r,
       nc: hasNcText(r.text),
@@ -430,6 +434,10 @@ function analyzeReadmeRestrictions(readmeText, modelId) {
       for (const a of restrictedRows) otherVariantRestrictedRows.push(extractRowLabel(a.row.text));
     } else {
       for (const a of restrictedRows) {
+        if (!myRows.length && isUnrelatedBaseline(a.row.text, table, tables, proseText, modelId)) {
+          otherVariantRestrictedRows.push(extractRowLabel(a.row.text));
+          continue;
+        }
         if (a.nc) tableConfirmedNc = true;
         for (const label of a.restrictions) tableConfirmedRestrictions.add(label);
         for (const ds of a.ncDatasets) tableConfirmedNcDatasets.add(ds);
@@ -442,6 +450,7 @@ function analyzeReadmeRestrictions(readmeText, modelId) {
     restrictionLabels: [...new Set([...proseRestrictions, ...tableConfirmedRestrictions])],
     ncDatasets: [...new Set([...proseNcDatasets, ...tableConfirmedNcDatasets])],
     otherVariantRestrictedRows: [...new Set(otherVariantRestrictedRows)],
+    reciprocal,
   };
 }
 
@@ -615,6 +624,11 @@ if (readmeChecked && (!readmeText || !readmeText.trim())) {
     { source: readmeFile ?? "README.md" });
 } else if (readmeText) {
   const readmeRestrictions = analyzeReadmeRestrictions(readmeText, model);
+  // The card label can say MIT while the README names another license for a part.
+  for (const { license, text } of readmeRestrictions.reciprocal) {
+    record("unresolvedEvidence", "review", "readme_reciprocal_license",
+      `Inspect terms and obligations for ${license}, named in README.md: "${text}"`, { source: readmeFile ?? "README.md", evidence: text });
+  }
   for (const label of readmeRestrictions.ncDatasets) {
     record("explicitUseRestrictions", "blocked", "noncommercial_dataset",
       `Training dataset carries noncommercial restriction (${label})`, { source: "README.md", evidence: label });

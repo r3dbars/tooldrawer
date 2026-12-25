@@ -89,10 +89,16 @@ export async function loadAssets(options) {
 `;
 }
 
-export function registerOrigins({ file, graphs = [], id, camel, title, model, revision, insert, creates, todo, run, cwd = process.cwd() }) {
+// Read and check a pin manifest once, with the download size people will see.
+export function readOrigins(file) {
   const text = readFileSync(file, "utf8");
   const pins = JSON.parse(text);
   assert.deepEqual(checkManifest(pins, { text }), []);
+  const mb = Math.max(1, Math.round(manifestWireBytes(pins, { mirrored: false }) / 1e6));
+  return { text, pins, mb, size: mb + " MB" };
+}
+
+export function registerOrigins({ origins: { text, pins, mb, size }, graphs = [], id, camel, title, model, revision, insert, creates, todo, run, cwd = process.cwd() }) {
   const assets = [];
   for (const [key, pin] of Object.entries(pins)) {
     assert(/^[\w.-]+$/.test(key) && !Object.hasOwn(Object.prototype, key));
@@ -111,7 +117,6 @@ export function registerOrigins({ file, graphs = [], id, camel, title, model, re
       assert(asset && (!part.sha256 || asset.sha256 === part.sha256), "Missing or mismatched pin: " + part.file);
     }
   }
-  const mb = Math.max(1, Math.round(manifestWireBytes(pins, { mirrored: false }) / 1e6));
   const files = originFiles({ id, todo, originsText: text });
   for (const [rel, body] of Object.entries(files)) {
     if (existsSync(join(cwd, rel))) throw Error("Refusing to replace " + rel);
@@ -120,5 +125,5 @@ export function registerOrigins({ file, graphs = [], id, camel, title, model, re
   for (const edit of originEdits({ id, camel, title, mb })) {
     insert(edit.name, edit.anchor, edit.code, edit.after);
   }
-  return { size: mb + " MB", mb, loader: originLoader({ id, title }) };
+  return { size, mb, loader: originLoader({ id, title }) };
 }

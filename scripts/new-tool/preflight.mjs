@@ -3,8 +3,9 @@
 // human-required implementation steps without loosening any gate or auto-passing placeholders.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripJsComments } from "../../.agents/skills/new-tool/scripts/model-proof.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
 import { marker, phrases } from "./templates.mjs";
 
@@ -610,7 +611,37 @@ function checkSnapshot(root, id) {
   };
 }
 
-function checkImplementation(root, id) {
+// Worker entry files in the tool's folder, plus the modules there that they import.
+function workerModules(root, id) {
+  const folder = join(root, "src/tools", id);
+  if (!existsSync(folder)) return [];
+  const queue = readdirSync(folder).filter((name) => /worker[\w.-]*\.m?js$/i.test(name)).map((name) => join(folder, name));
+  const seen = new Map();
+  while (queue.length) {
+    const file = queue.shift();
+    if (seen.has(file) || !existsSync(file)) continue;
+    const code = stripJsComments(readFileSync(file, "utf8"));
+    seen.set(file, code);
+    for (const m of code.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.[^"']+)["']/g)) {
+      const target = join(dirname(file), m[1]);
+      if (target.startsWith(folder + sep) && /\.m?js$/.test(target)) queue.push(target);
+    }
+  }
+  return [...seen].map(([file, code]) => ({ file: relative(root, file).split(sep).join("/"), code }));
+}
+
+// The file and function a CLI command runs. Two web tools use another command's name or file.
+function commandEntry(root, id) {
+  const command = { voice: "speak" }[id] ?? id;
+  const table = readText(join(root, "packages/tooldrawer/src/core/batch-execute.mjs")) ?? "";
+  const wired = new RegExp(`(?:["']${escRe(command)}["']|(?<![\\w$"'-])${escRe(command)})\\s*:\\s*async\\s*\\(\\)\\s*=>\\s*\\(await import\\("\\.\\./tools/([\\w.-]+)"\\)\\)\\.([\\w$]+)`).exec(table);
+  return { command, file: `packages/tooldrawer/src/tools/${wired?.[1] ?? `${command}.mjs`}`,
+    names: [wired?.[2], command.replace(/-(\w)/g, (_, c) => c.toUpperCase())].filter(Boolean) };
+}
+
+async function checkImplementation(root, id) {
+  // Loaded here, so making or removing a tool does not need the parser.
+  const { assetsKeyedByName, compositionShape, entryNeverWorks, readCode, usesWorkerLocation } = await import("./code-shape.mjs");
   const details = [];
   const tag = marker(id);
   const panel = readText(join(root, `src/tools/${id}.js`)) ?? "";
@@ -631,10 +662,75 @@ function checkImplementation(root, id) {
       fix: `Update tests/qa/${id}.spec.mjs to verify real output and exported file contents, and register in family e2e spec + @required.`,
     });
   }
-  if (!existsSync(join(root, `packages/tooldrawer/src/tools/${id}.mjs`))) {
+  const { command, file: adapterRel, names } = commandEntry(root, id);
+  const adapterRaw = readText(join(root, adapterRel));
+  const workers = workerModules(root, id);
+  // An entry that can only fail runs, but never produces a result.
+  const live = [
+    { file: `src/tools/${id}.js`, code: panel },
+    ...workers,
+    ...(adapterRaw === null ? [] : [{ file: adapterRel, code: adapterRaw, names }]),
+  ].map((item) => ({ ...item, shape: readCode(item.code) }));
+  const unreadable = live.filter(({ shape }) => !shape).map(({ file }) => file);
+  if (unreadable.length) {
+    details.push({ severity: "blocked", file: unreadable.join(", "), message: "Not valid JavaScript, so it cannot run.", fix: "Fix the syntax error." });
+  }
+  const pending = live.filter(({ code, shape, names: entries }) =>
+    /Model adapter pending/.test(stripJsComments(code)) || (shape && entryNeverWorks(shape, entries))).map(({ file }) => file);
+  if (pending.length) {
+    details.push({
+      severity: "blocked",
+      file: pending.join(", "),
+      message: "Every path fails or returns nothing, so it cannot produce a result.",
+      fix: "Run the pinned model there and return its real output.",
+    });
+  }
+  for (const { file } of workers) {
+    const shape = live.find((item) => item.file === file).shape;
+    if (!shape || !usesWorkerLocation(shape)) continue;
+    details.push({
+      severity: "blocked",
+      file,
+      message: "Worker reads location, which is a blob: address when videoWorker() starts it, so sibling files will not load.",
+      fix: 'Resolve runtime files with new URL("./", import.meta.url).href.',
+    });
+  }
+  if (adapterRaw !== null) {
+    if (adapterRaw.includes(tag) && !pending.includes(adapterRel)) {
+      details.push({
+        severity: "action_required",
+        file: adapterRel,
+        message: "Local adapter still carries generator markers.",
+        fix: `Finish each ${tag} in ${adapterRel} and remove the comment.`,
+      });
+    }
+    const adapter = live.find((item) => item.file === adapterRel).shape;
+    if (adapter && assetsKeyedByName(adapter)) {
+      details.push({
+        severity: "action_required",
+        file: adapterRel,
+        message: "loadAssets() keys every file by model name, so lookups by filename miss.",
+        fix: "Key by model.file. Use model.name only when two pins share a filename.",
+      });
+    }
+    const steps = readText(join(root, "packages/tooldrawer/src/core/composition.mjs"));
+    const stepsCode = steps === null ? null : readCode(steps);
+    const composition = stepsCode ? compositionShape(stepsCode, command) : { found: false, hasNext: false };
+    if (steps !== null && !composition.hasNext) {
+      details.push({
+        severity: "action_required",
+        file: "packages/tooldrawer/src/core/composition.mjs",
+        message: composition.found
+          ? `${command} names no next step, so an agent cannot tell what its output is good for.`
+          : `${command} has no entry, so an agent cannot tell what it accepts or produces.`,
+        fix: "Add one next step you have run on this tool's real output (docs/app-design.md, product rule 7).",
+      });
+    }
+  }
+  if (adapterRaw === null) {
     details.push({
       severity: "action_required",
-      file: `packages/tooldrawer/src/tools/${id}.mjs`,
+      file: adapterRel,
       message: "No CLI / local stdio MCP command wired yet (agent-first product rule #3).",
       fix: "Add CLI command, local MCP schema and batch step (docs/agent-cli.md), then update AGENTS.md CLI column.",
     });
@@ -659,7 +755,7 @@ export async function preflightTool(root, id) {
     await checkMcpGrade(root, id),
     await checkDiscovery(root, id, o),
     checkSnapshot(root, id),
-    checkImplementation(root, id),
+    await checkImplementation(root, id),
   ];
   const counts = {
     pass: checks.filter((c) => c.status === "pass").length,

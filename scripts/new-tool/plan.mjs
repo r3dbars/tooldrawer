@@ -44,11 +44,13 @@ export function plan(o) {
     files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, set), why: `${set} phrases (starter)` });
 
   const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
+  // wireSize comes from scaffold.mjs --origins, which measures the pinned files and
+  // writes downloadMB and the model note itself.
   const downloadSize = o.noDownload
     ? "No download needed"
     : o.downloadMb
       ? `${Math.round(o.downloadMb)} MB`
-      : "TODO";
+      : o.wireSize ?? "TODO";
   const downloadComment = downloadSize === "TODO"
     ? `  // ${todo}: the honest wire size of its pinned files (raw bytes until mirrored, gzip/compact only when mirrored), here and in downloadMB in src/tools/model-storage.js. Without a model write "No download needed".\n`
     : "";

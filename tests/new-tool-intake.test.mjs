@@ -813,3 +813,85 @@ test("intake closes adversarial review bypasses, false positives, external .data
   const unlisted = rGenDs.findings.unclearTrainingTerms.find(f => f.code === "readme_unlisted_training_datasets");
   assert.ok(unlisted && /PrivateCorpData/.test(unlisted.evidence));
 });
+
+test("a restricted baseline of another owner is reviewed, and any link to the candidate still blocks", (t) => {
+  const { runIntake, codes } = setup(t);
+  const base = {
+    id: "acme-lab/page-lift", sha: "4".repeat(40), private: false, gated: false,
+    pipeline_tag: "image-to-image", cardData: { license: "mit" }, siblings: STD_SIBLINGS,
+  };
+  const intro = "# Page Lift\n\nMIT code, weights and synthetic data.\n\n";
+  const table = (cell, head = "| Baseline | License |", row = "CC-BY-NC-4.0") => `${head}\n| --- | --- |\n| ${cell} | ${row} |\n`;
+  const other = "northwind-ai/other-net";
+  for (const readme of [
+    intro + table(other), intro + table(`[other-net](https://huggingface.co/${other})`), intro + table("`" + other + "`"),
+    intro + "## Benchmark\n\n" + table(other, "| Model | License |"),
+  ]) {
+    const [exit, out] = runIntake({ ...base, readme });
+    assert.equal(exit, 0, readme);
+    assert.equal(out.status, "review");
+    assert(codes(out, "unresolvedEvidence").includes("readme_comparison_table_restriction"), "still shown to a person");
+  }
+  for (const [label, patch] of [
+    ["unnamed relationship", { readme: intro + table(other, "| Model | License |") }],
+    ["bare name", { readme: intro + table("other-net") }],
+    ["extra words", { readme: intro + table(other + " (our encoder)") }],
+    ["link text hides the target", { readme: intro + table(`[this release](https://huggingface.co/${other})`) }],
+    ["same owner", { readme: intro + table("acme-lab/other-net") }],
+    ["the candidate", { readme: intro + table(base.id) }],
+    ["fine-tuned from it", { readme: intro + "Fine-tuned from the baseline below.\n\n" + table(other) }],
+    ["teacher", { readme: intro + "It learned from a teacher.\n\n" + table(other) }],
+    ["named in prose", { readme: intro + "Weights come from Other Net.\n\n" + table(other) }],
+    ["base model", { cardData: { license: "mit", base_model: other }, readme: intro + table(other) }],
+    ["base model tag", { tags: ["base_model:quantized:" + other], readme: intro + table(other) }],
+    ["converted repo", { id: "acme-lab/other-net-onnx", readme: intro + table(other) }],
+    ["used in this release", { readme: intro + `| Baseline | License | Notes |\n| --- | --- | --- |\n| ${other} | CC-BY-NC-4.0 | Used in this release |\n` }],
+    ["component row beside it", { readme: intro + table(other) + "| Weights | CC-BY-NC-4.0 |\n" }],
+    ["restriction in prose", { readme: intro + "The weights are CC-BY-NC-4.0.\n\n" + table(other) }],
+    ["restricted card", { cardData: { license: "cc-by-nc-4.0" }, readme: intro + table(other) }],
+    ["no license file", { siblings: STD_SIBLINGS.filter(f => f.rfilename !== "LICENSE"), readme: intro + table(other) }],
+  ]) {
+    const [exit, out] = runIntake({ ...base, ...patch });
+    assert.equal(exit, 2, label);
+    assert.equal(out.status, "blocked", label);
+  }
+  // How a card says it was made from the listed model varies, so any such word blocks.
+  for (const line of ["We compressed the baseline below.", "Quantised from the model below.", "We finetune the baseline on synthetic pages.",
+    "This repo hosts ONNX weights for the model below.", "Weights were transferred from the baseline model.", "LoRA on top of the baseline.",
+    "This is the baseline at int8.", "Weights by Northwind AI.",
+    "Same weights as other-net, compared at int8.", "Accuracy matches other-net because the weights are the same.", "## Weights: Other Net",
+    "Weights are not trained from scratch.", "Weights equal to other-net, evaluated at int8."]) {
+    assert.equal(runIntake({ ...base, readme: intro + line + "\n\n" + table(other) })[1].status, "blocked", line);
+  }
+  const noted = note => intro + `| Baseline | License | Notes |\n| --- | --- | --- |\n| ${other} | CC-BY-NC-4.0 | ${note} |\n`;
+  for (const [label, patch] of [
+    ["role in a cell", { readme: noted("starting point") }],
+    ["family name in the id", { id: "acme-lab/other-net-onnx", readme: intro + table("northwind-ai/other-net-base") }],
+    ["nested config", { readme: intro + table(other), config: { text_config: { _name_or_path: other } } }],
+    ["file name", { readme: intro + table(other), siblings: [...STD_SIBLINGS, { rfilename: "other-net.onnx", size: 4096 }] }],
+  ]) assert.equal(runIntake({ ...base, ...patch })[1].status, "blocked", label);
+  // Ordinary statements about this model leave the baseline unrelated.
+  for (const line of ["Trained with PyTorch on synthetic pages.", "Exported to ONNX using opset 17.", "The backbone is a small CNN trained from scratch.", "We compare with Other Net on 40 pages.",
+    "Converted to ONNX for the browser.", "Quantized to int8.", "Converted to ONNX and quantized to int8.", "All models ran with identical settings.", "See the table below.", "Students can scan homework.", "Trained from scratch on synthetic pages."]) {
+    assert.equal(runIntake({ ...base, readme: intro + line + "\n\n" + table(other) })[1].status, "review", line);
+  }
+  assert.equal(runIntake({ ...base, readme: noted("5.1 \u00b1 0.2") })[1].status, "review");
+  assert.equal(runIntake({ ...base, readme: intro + "## Results\n\n" + table(other, "| Model | License |") })[1].status, "review");
+});
+
+test("a reciprocal license named only in the README reaches the review flags", (t) => {
+  const { runIntake, codes } = setup(t);
+  const base = { id: "acme-lab/page-lift", sha: "4".repeat(40), private: false, gated: false,
+    pipeline_tag: "image-to-image", cardData: { license: "mit" }, siblings: STD_SIBLINGS };
+  const parts = "# Page Lift\n\nSynthetic training data.\n\n| Component | License |\n| --- | --- |\n| Weights | GPL-3.0 |\n";
+  for (const readme of ["# Page Lift\n\nWeights are GPL-3.0. Synthetic training data.\n", parts]) {
+    const [, out] = runIntake({ ...base, readme });
+    assert.equal(out.status, "review", readme);
+    assert(codes(out, "unresolvedEvidence").includes("readme_reciprocal_license"));
+    assert(out.review.some(flag => flag.includes("GPL-3.0")));
+  }
+  const baseline = "| Baseline | License |\n| --- | --- |\n| northwind-ai/other-net | GPL-3.0 |\n";
+  for (const readme of ["# Page Lift\n\nSynthetic training data. No GPL code.\n", "# Page Lift\n\nSynthetic training data.\n\n" + baseline]) {
+    assert(!codes(runIntake({ ...base, readme })[1], "unresolvedEvidence").includes("readme_reciprocal_license"), readme);
+  }
+});

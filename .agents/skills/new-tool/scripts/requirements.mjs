@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { fingerprint } from "./evidence.mjs";
 import {
   hasCorrectionAsModelProofText,
+  hasMadeUpResultText,
   hasScriptedCorrectionText,
   hasStubInferenceText,
   normalizeText,
@@ -21,7 +22,22 @@ const EDIT_REQUIREMENT_RE =
   /\b(?:manual(?:ly)?\s+(?:edit|correct|rotat|adjust|override|fix|revis|crop|trim|merge|rename)|(?:user|human)\s+(?:edit|correct|adjust|override|fix|revis|reject|rename|merge)|override\b|undo\b|redo\b|re-?save\b|before\s+saving\b|in\s+(?:the\s+)?(?:ui|editor|panel)\b|edit(?:ed|ing)?\s+(?:a\s+|the\s+)?(?:typo|mistake|text|caption|label|speaker|output|export|result)|reject(?:ed|ing)?\s+(?:a\s+|the\s+)?(?:bad|wrong|imperfect|mistake|suggestion|output)|denied\s+save|blocked\s+save|retry\s+save|review\s+exercise|save\s+updated\s+(?:png|jpg|webp|wav|mp4|txt|json|csv|srt|vtt|file|export|output))\b/i;
 
 const FINDING_BAD_VALUE_RE =
-  /\b(?:script(?:ed)?|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|hardcoded|fabricated|playwright|puppeteer)\b/i;
+  /\b(?:script(?:ed)?|simulat(?:ed|ion)|mock(?:ed)?|stub(?:bed)?|fake|dummy|placeholder|hard[-_ ]?coded|fabricated|playwright|puppeteer)\b/i;
+
+// Two observations are the same when only articles, tense or the way a number is written
+// differ. Signs, decimals, units, comparisons and every other word keep them apart.
+const SAME_WORD = new Map(Object.entries({ was: "is", were: "is", are: "is", had: "has", have: "has", both: "2",
+  zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10" }));
+const observationKey = (s) => {
+  const text = String(s ?? "").normalize("NFKC").replace(/[\p{Cf}\u2713\u2714\u2611\u2705\ufe0f]/gu, "").replace(/[\u2212\u2013](?=\.?\d)/g, "-");
+  // Quoted words are what the result shows, so they are compared exactly.
+  const tokens = text.match(/(?<!\p{L})['"\u201c\u2018][^'"\u201c\u201d\u2018\u2019]{1,80}['"\u201d\u2019](?!\p{L})|(?<![\p{L}\p{M}\p{N}])[-+]?(?:\d+|\.\d)\d*(?:[.,:/]\d+)*|\d+(?:[.,:/]\d+)*|\p{L}[\p{L}\p{M}]*(?:['\u2019]\p{L}+)?[+#]*|[^\s\p{L}\p{M}\p{N}.,;:!?()'"\u201c\u201d\u2018\u2019\u2010-\u2015-]/gu) ?? [];
+  return tokens
+    // "A" names something in "Option A", and is an article at the start or in lower case.
+    .filter((word, i) => !/^(?:an?|the|An|The)$/.test(word) && !(word === "A" && i === 0 && /^\p{Ll}/u.test(tokens[1] ?? "") && !/^(?:is|was|has)$/.test(tokens[1])))
+    .map((word) => /^['"\u201c\u2018]/.test(word) ? word : SAME_WORD.get(word.toLowerCase()) ?? word.toLowerCase())
+    .join(" ");
+};
 
 function canonPath(p) {
   if (typeof p !== "string" || !p) return p;
@@ -74,6 +90,7 @@ export function hasBadFindingProvenance(f, { isEditReq = false, usesRawExport = 
   const obs = f?.observation;
   return (
     hasStubInferenceText(obs) ||
+    ((!isEditReq || usesRawExport) && hasMadeUpResultText(obs)) ||
     hasScriptedCorrectionText(obs) ||
     hasCorrectionAsModelProofText(obs)
   );
@@ -106,7 +123,8 @@ export function assess(brief, findings, evidence, options = {}) {
     if (results.length === 1 && f.status === "pass") {
       const normObs = meaningful(f.observation) ? normalize(f.observation) : "";
       const isEditReq = isEditRequirement(r);
-      const isDuplicateObs = Boolean(normObs) && seenObservations.has(normObs);
+      const obsKey = observationKey(f?.observation) || normObs;
+      const isDuplicateObs = Boolean(normObs) && seenObservations.has(obsKey);
       const repeatsPrompt = Boolean(normObs) && [r.check, r.instruction].some((s) => normalize(s) === normObs);
       const validFiles =
         Array.isArray(f.files) &&
@@ -141,7 +159,7 @@ export function assess(brief, findings, evidence, options = {}) {
             inspected.set(file.path, file.sha256);
           }
         }
-        seenObservations.add(normObs);
+        seenObservations.add(obsKey);
         status = "pass";
       }
     }
