@@ -76,7 +76,7 @@ describe("every option is the same everywhere", () => {
     client = new Client({ name: "options-test", version: "1.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const jobs = { run: async (_tool, options) => globalThis.standIn(options), stop() {} };
-    await Promise.all([createMcpServer({ jobs }).connect(a), client.connect(b)]);
+    await Promise.all([createMcpServer({ jobs, discoveryMode: "direct" }).connect(a), client.connect(b)]);
     listed = (await client.listTools()).tools;
   });
   after(() => client.close());

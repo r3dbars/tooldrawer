@@ -821,12 +821,13 @@ describe("Group E: Generated-tool defaults proof & manifest policy invariants", 
       title: "Demo Synth",
       model: "example/demo-model",
       revision: rev,
-      insert: (...args) => inserts.push(args),
+      insert: (edit) => inserts.push(edit),
       creates,
       todo: "TODO(new-tool demo-synth)",
     });
 
     // Honest raw size: Math.round(4,195,328 / 1e6) === 4 MB (NOT 2 MB from gzip!).
+    assert.ok(inserts.some((edit) => edit.name === "src/tools/model-storage.js" && edit.code === '  "demo-synth": 4,\n'));
     assert.equal(result.size, "4 MB", "generated tool must advertise raw bytes until mirrored");
     assert.ok(creates.has("src/tools/demo-synth/origins.json"));
     assert.ok(creates.has("src/tools/demo-synth/assets.js"));

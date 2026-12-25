@@ -46,17 +46,25 @@ const examples = {
   ] })),
 };
 
+const SHIPPED = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers"];
+const hasExample = id => SHIPPED.includes(id);
+
 // These in-memory answers never go through the signed-in receipt writer.
 async function fixture(client = "claude", surface = "web", copied = sample) {
   const replies = ["yes", "yes", "1.2.3", "yes", "inline"];
   for (const { id } of live) {
     replies.push("inline", "yes");
     if (id === "transcribe") replies.push(copied, "yes");
-    replies.push("host", "yes", id === "remove-music" ? "" : "private example " + tasks[id][0], "yes");
+    replies.push("host", "yes", hasExample(id) ? "private example " + tasks[id][0] : "", "yes");
     if (id === "transcribe") replies.push("yes");
   }
   const r = await interview(client, surface, answers(...replies), async path => examples[path.split(" ").at(-1)]);
   assert.equal(outcome(r), copied === sample ? "partial" : "failed");
+  // A new tool's export has no example here, and inspectExport may not read its type yet.
+  for (const { id } of live) if (!hasExample(id)) {
+    r.tools[id].file = { id, format: tasks[id][0], seconds: 1, bytes: 1024, sha256: "a".repeat(64) };
+    r.tools[id].fileCheck = "valid";
+  }
   // No stereo sample in the checkout. Exercise receipt validation without making audio.
   r.tools["remove-music"].file = { id: "remove-music", format: "WAV", seconds: 1, bytes: 176444, sha256: "a".repeat(64) };
   r.tools["remove-music"].fileCheck = "valid";

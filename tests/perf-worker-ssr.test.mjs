@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { websiteApps } from "../src/website.js";
 import { iconLinks, shareImage } from "../src/brand.js";
 import { guides, escapeHtml, pageData, renderGuide } from "../src/guides.js";
 import {
@@ -70,13 +71,16 @@ test("landingHead carries the origin into its links and JSON-LD and escapes it",
     assert.equal(org.logo, `${origin}/icon-512.png`);
     assert.equal(website["@id"], `${origin}/#website`);
     assert.equal(website.publisher["@id"], org["@id"]);
-    assert.deepEqual(list.itemListElement.map(t => [t.url, t.name]), [
+    const listed = list.itemListElement.map(t => [t.url, t.name]);
+    assert.deepEqual(listed, Object.keys(websiteApps).map(id => [origin + "/" + id, websiteApps[id]]));
+    const shipped = [
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
       [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Clean Up Audio"],
       [origin + "/upscale", "Image Upscaler"], [origin + "/edit-video", "Remove Fillers & Pauses"], [origin + "/add-captions", "Add Captions"],
       [origin + "/reframe-video", "Reframe Video"], [origin + "/find-moments", "Find Video Moments"],
       [origin + "/identify-speakers", "Identify Speakers"], [origin + "/remove-music", "Remove Background Music"],
-    ]);
+    ];
+    assert.deepEqual(listed.filter(([url]) => shipped.some(([known]) => known === url)), shipped);
   }
   const hostile = landingHead('https://a"><script>x');
   assert.ok(!hostile.includes('"><script>x'));

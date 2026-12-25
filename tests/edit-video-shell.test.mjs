@@ -87,6 +87,8 @@ test("the website asks before any file tool fetches a model of 1 GB or more, or 
 test("Cancel stops the sample and leaves the panel ready to try again", async (t) => {
   const signals = [];
   t.mock.method(globalThis, "fetch", (url, { signal }) => {
+    // Reports are not part of the sample. They queue up, so any mounted panel can send one now.
+    if (String(url).endsWith("/api/events")) return Promise.resolve(new Response(null, { status: 204 }));
     signals.push(signal);
     return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
   });

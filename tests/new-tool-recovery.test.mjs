@@ -29,8 +29,12 @@ const COPY_FILES = [
   "tests/discovery-sets.mjs", "tests/catalog.test.mjs", "tests/mcp-smoke.mjs", "tests/mcp-client.mjs",
   "tests/model-bench.test.mjs", "tests/qa/embedded.spec.mjs",
   "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE", "packages/tooldrawer/bin/tooldrawer.mjs",
+  "README.md", "public/install.html", "src/edition.js", "src/worker/install-md.js", "src/worker/discovery.js",
+  "scripts/build-agent-skills.mjs", "scripts/qa-matrix.mjs", "scripts/qa/telemetry-coverage-cli.mjs", "scripts/connector-acceptance.mjs",
+  ".github/workflows/local-package.yml", "packages/tooldrawer/test/cli-workflows.test.mjs", "packages/tooldrawer/test/receipt.test.mjs",
+  "tests/qa-matrix.test.mjs", "tests/loopback-model-delivery.test.mjs", "tests/model-download.test.mjs",
 ];
-const COPY_DIRS = [".agents/skills/new-tool/scripts", "packages/tooldrawer/src"];
+const COPY_DIRS = ["public/.well-known/agent-skills", ".agents/skills/new-tool/scripts", "packages/tooldrawer/src"];
 
 function makeRepoCopy(t, prefix, { linkPackageDeps = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -215,6 +219,88 @@ test("scaffold.mjs preflights writability and rolls back atomically on read-only
   assert.match(resGuard.stderr, /Check anchor in src\/worker\/local-events\.js/);
   assert.equal(readFileSync(join(root2, "src/tools/drawers.js"), "utf8"), guardBefore);
   assert.equal(existsSync(join(root2, "src/tools/clean-fail.js")), false);
+});
+
+test("--remove takes out only the exact npx row an older scaffold wrote", (t) => {
+  const root = makeRepoCopy(t, "sc-npx-");
+  const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
+  const id = "tag-note";
+  const files = ["src/connectors.js", "packages/tooldrawer/src/shared/connectors.js"].map((file) => join(root, file));
+  const read = () => files.map((file) => readFileSync(file, "utf8"));
+  const clean = read();
+  const { intake, checks } = writeQualificationEvidence(makeExtDir(t, "sc-npx-ev-"), id);
+  const applied = runNode(scaffold, [intake, id, "Tag Note", "Tag a note and save JSON labels.", "text", "txt", "json", "--apply", "--evidence", checks], { cwd: root });
+  assert.equal(applied.status, 0, applied.out);
+  const scaffolded = readFileSync(files[0], "utf8");
+  const put = (row) => { for (const file of files) writeFileSync(file, scaffolded.replace('  upscale: "npx', () => row + '  upscale: "npx')); };
+  const input = "./" + /tooldrawer tag-note (\S+) -o/.exec(readFileSync(join(root, "packages/tooldrawer/src/catalog.mjs"), "utf8"))[1];
+  const generated = `  "tag-note": "npx -y tooldrawer tag-note ${input} -o result.json --json",\n`;
+
+  for (const row of [
+    generated.replace(" --json", " --json --quiet"),
+    generated.replace("result.json", "labels.json"),
+    generated.replace("\n", " // checked by hand\n"),
+    '  "tag-note": \'npx -y tooldrawer tag-note ./mine.txt -o mine.json\',\n',
+    generated + generated.replace(input, "./other.txt"),
+  ]) {
+    put(row);
+    const edited = read();
+    const refused = runNode(scaffold, ["--remove", id], { cwd: root });
+    assert.notEqual(refused.status, 0, row);
+    assert.match(refused.out, /npx command for "tag-note" was added or edited by hand/);
+    assert.deepEqual(read(), edited);
+    assert.ok(existsSync(join(root, "packages/tooldrawer/src/tools/tag-note.mjs")), "nothing else was removed");
+  }
+  put(generated);
+  const removed = runNode(scaffold, ["--remove", id], { cwd: root });
+  assert.equal(removed.status, 0, removed.out);
+  assert.deepEqual(read(), clean);
+});
+
+test("two scaffolded tools come off in either order and leave every file as it was", (t) => {
+  const root = makeRepoCopy(t, "sc-two-");
+  for (const rel of ["scripts/edit-video-runtime.mjs", "src/tools/model-storage.js"]) cpSync(join(REPO, rel), join(root, rel));
+  const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
+  const tree = () => Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath, e.name)).sort()
+    .map((full) => [full.slice(root.length + 1), readFileSync(full, "utf8")]));
+  const changed = (before) => {
+    const now = tree();
+    return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((file) => before[file] !== now[file]);
+  };
+  const tools = {
+    "tag-note": ["Tag Note", "Tag a note and save JSON labels.", "text", "txt", "json"],
+    "tint-photo": ["Tint Photo", "Tint a photo and save a PNG copy.", "image", "png", "png"],
+  };
+  const add = (id) => {
+    const ext = makeExtDir(t, "sc-two-ev-");
+    const model = "example/" + id;
+    const { intake, checks } = writeQualificationEvidence(ext, id, model);
+    const pins = join(ext, "pins.json");
+    const packed = runNode(join(root, "scripts/add-model.mjs"), [model, "--revision", "a".repeat(40), "--files", "model.onnx",
+      "--from", ext, "--manifest", pins, "--out", join(ext, "packed")], { cwd: root });
+    assert.equal(packed.status, 0, packed.out);
+    const r = runNode(scaffold, [intake, id, ...tools[id], "--origins", pins, "--apply", "--evidence", checks], { cwd: root });
+    assert.equal(r.status, 0, r.out);
+  };
+  const remove = (id) => {
+    const r = runNode(scaffold, ["--remove", id], { cwd: root });
+    assert.equal(r.status, 0, r.out);
+  };
+  // This copy leaves out some model pins, so list the labels of the ones it has.
+  assert.equal(runNode(join(root, "scripts/model-labels.mjs"), [], { cwd: root }).status, 0);
+  const clean = tree();
+  add("tag-note");
+  const first = tree();
+  assert.ok(Object.keys(clean).filter((file) => clean[file] !== first[file]).length > 30, "the scaffold edits its lists");
+  add("tint-photo");
+  remove("tint-photo");
+  assert.deepEqual(changed(first), []);
+  add("tint-photo");
+  remove("tag-note");
+  remove("tint-photo");
+  assert.deepEqual(changed(clean), []);
 });
 
 test("scaffold.mjs checks target checkout (cwd) instead of script checkout and blocks duplicates", (t) => {

@@ -5,7 +5,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 ## How it works
 
 - One Worker serves MCP at `/mcp` (full) and `/mcp/claude` (focused). Both are in [src/worker/mcp.js](../src/worker/mcp.js). Both are anonymous Streamable HTTP over JSON-RPC.
-- Each endpoint lists ten calls. Eight open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
+- Each endpoint lists at most 11 tools that open directly, plus `find_tool` and `open_tool`. `MAX_DIRECT_LIST_TOOLS` in [edition.js](../src/edition.js) sets the limit. The 11 tools that ship today fill it. A later tool stays callable by name and through `find_tool` and `open_tool`, but `tools/list` leaves it out until someone decides which tools stay direct. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
 - A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`, and every tool declares that shape as its `outputSchema`. The host then shows the panel. The person chooses files in the panel and the work runs on their device. When a run ends, the panel tells the host how it ended ([run outcomes](#run-outcomes)), never what it produced.
 - There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint lists the same tools and serves its own build, `ui://tooldrawer/claude-<hash>.html`.
 

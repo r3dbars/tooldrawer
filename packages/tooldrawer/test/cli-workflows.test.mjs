@@ -35,7 +35,7 @@ globalThis.standIn = (name, { outputPath }) =>
   name === "transcribe" ? { ...RESULTS[name], outputPath: outputPath ?? null } : { ...RESULTS[name], path: outputPath };
 registerHooks({
   load(url, context, next) {
-    const name = /\/src\/tools\/([a-z-]+)\.mjs$/.exec(url)?.[1];
+    const name = /\/src\/tools\/([a-z0-9-]+)\.mjs$/.exec(url)?.[1];
     if (!Object.hasOwn(RESULTS, name ?? "")) return next(url, context);
     const exported = name.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
     return {
@@ -135,7 +135,8 @@ describe("list and schema", () => {
   it("describe a tool the same way and print each schema once", async () => {
     const list = await json(["list", "--json"]);
     assert.ok(list.stdout.length < 15_000, `list --json is ${list.stdout.length} characters`);
-    assert.equal(list.body.tools.length, 11);
+    assert.ok(LOCAL_TOOLS.length >= 11);
+    assert.equal(list.body.tools.length, LOCAL_TOOLS.length);
     const listed = [...list.body.tools, list.body.batch];
     const all = await json(["schema"]);
     const catalog = [...LOCAL_TOOLS, BATCH];

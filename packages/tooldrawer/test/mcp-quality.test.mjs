@@ -175,6 +175,8 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       // An accidental measurement would create report-day and attempt a
       // network request. The preload blocks all network in this child.
       TOOLDRAWER_DIAGNOSTICS: "1",
+      // List every tool here however many there are. mcp-discovery.test.mjs covers the short list.
+      TOOLDRAWER_MCP_MODE: "direct",
     };
     if (process.env.SYSTEMROOT) env.SYSTEMROOT = process.env.SYSTEMROOT;
     child = spawn(

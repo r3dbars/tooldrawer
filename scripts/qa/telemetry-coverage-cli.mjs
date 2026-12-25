@@ -43,6 +43,8 @@ if (unknown.length) {
 const work = mkdtempSync(join(tmpdir(), "td-cli-coverage-"));
 const out = name => join(work, name);
 const example = name => join(ROOT, "public/examples", name);
+// A new tool's input type may have no example yet. The run then fails for that tool by name.
+export const noInput = command => { throw Error("Write a synthetic coverage input for " + command); };
 
 function argsFor(command) {
   switch (command) {

@@ -6,7 +6,7 @@ import { DEV_FAULT } from "./dev-fault.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
 import { observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
-import { directoryIds } from "../edition.js";
+import { MAX_DIRECT_LIST_TOOLS, directoryIds } from "../edition.js";
 import { LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH } from "./html.generated.js";
 import { TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
@@ -250,10 +250,7 @@ const CALLABLE_TOOLS = [
 // Keep tools/list compact and within the 3-15 call band as the catalog grows.
 // Direct calls remain callable in TOOLS_BY_NAME for every tool; long-tail tools
 // are discovered via find_tool and launched via open_tool.
-export const MAX_DIRECT_LIST_TOOLS = 11;
-// Automatically switch hosted tools/list to two-stage cap once the catalog grows
-// past 14 direct tools (keeping tools/list inside the 3-15 call / <16.5 KB band).
-const TWO_STAGE_DIRECT_THRESHOLD = 14;
+export { MAX_DIRECT_LIST_TOOLS };
 const MAX_FULL_BROWSE = 15;
 const MAX_SEARCH_RESULTS = 8;
 const MAX_INSTEAD_ITEMS = 12;
@@ -327,13 +324,15 @@ function forEdition(text, served) {
 function selectListedTools(callable, limit) {
   const direct = callable.filter(t => !META_NAMES.has(t.name));
   const meta = callable.filter(t => META_NAMES.has(t.name));
-  const keptDirect = direct.length > TWO_STAGE_DIRECT_THRESHOLD ? direct.slice(0, limit) : direct;
-  const selected = [...keptDirect, ...meta];
+  const selected = [...direct.slice(0, limit), ...meta];
   const served = new Set(selected.map(t => t.name));
   return selected.map(t => ({ ...t, description: forEdition(t.description, served) }));
 }
 
 export const TOOLS = selectListedTools(CALLABLE_TOOLS, MAX_DIRECT_LIST_TOOLS);
+// Every call with its description, listed or not. Descriptions are graded from this,
+// because a tool past the cap still answers by name.
+export const ALL_TOOLS = selectListedTools(CALLABLE_TOOLS, Infinity);
 const LISTED_FULL_NAMES = new Set(TOOLS.map(t => t.name));
 
 const DIRECTORY_CALLABLE_TOOLS = CALLABLE_TOOLS

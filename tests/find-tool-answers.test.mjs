@@ -6,9 +6,13 @@ import { TOOLS_CATALOG, getToolById } from "../src/worker/catalog.js";
 import { OTHER_NAMES, retiredTool } from "../src/tools/tool-names.js";
 import { LOCAL_CLI_EXAMPLES } from "../src/connectors.js";
 import { suggestCommand } from "../packages/tooldrawer/src/suggest.mjs";
+import { directoryIds } from "../src/edition.js";
+import { TOOLS, directoryTools } from "../src/worker/mcp.js";
+import { NOT_ON_NPM } from "../src/worker/install-md.js";
 import { rankTools } from "../src/tools/intent.js";
 import { startingTools } from "../src/tools/registry.js";
 
+const listedCalls = (path) => (path === "/mcp" ? TOOLS : directoryTools).map((t) => t.name).filter((name) => !["find_tool", "open_tool"].includes(name)).sort();
 const ALL = TOOLS_CATALOG.map((t) => t.id);
 async function call(name, args, path = "/mcp") {
   const res = await worker.fetch(new Request("https://tooldrawer.app" + path, {
@@ -55,7 +59,13 @@ for (const path of ["/mcp", "/mcp/claude"]) {
       const { readyNow, unsupported, instead, note } = await find(query, path);
       assert.deepEqual(readyNow, [], query);
       assert.equal(unsupported, "no-tool", query);
-      assert.deepEqual(instead.map((t) => t.id).sort(), [...ALL].sort(), query);
+      const served = path === "/mcp" ? ALL : directoryIds;
+      // Past twelve tools the answer names the ones a chat can call directly and says there are more.
+      if (served.length <= 12) assert.deepEqual(instead.map((t) => t.id).sort(), [...served].sort(), query);
+      else {
+        assert.deepEqual(instead.map((t) => t.mcpToolName).sort(), listedCalls(path), query);
+        assert.match(note, new RegExp(`Showing ${instead.length} of ${served.length} tools`), query);
+      }
       assert.ok(instead.every((t) => t.mcpToolName && t.makes), query);
       assert.match(note, /^No clear match/);
       assert.doesNotMatch(note, /Tell the user ToolDrawer can't do it/);
@@ -193,9 +203,10 @@ test("open_tool accepts the other names people use for a tool", async () => {
     }
   }
   // The published package has the eight released tools and still lacks the three development-only commands.
-  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]), ["find-moments", "identify-speakers", "remove-music"]);
+  assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]).sort(), [...NOT_ON_NPM].sort());
+  for (const id of Object.keys(names)) assert.ok(ALL.includes(id), id);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {
-    for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...names[id], ...OTHER_NAMES[id]]) {
+    for (const known of [id, name, mcpToolName, ...(FORMER_NAMES[id] ?? []), ...(names[id] ?? []), ...(OTHER_NAMES[id] ?? [])]) {
       assert.equal(getToolById(known)?.id, id, `server: ${known}`);
       const hint = suggestCommand(known, { toolsOnly: true });
       assert.equal(getToolById(hint)?.id, id, `CLI: ${known}`);
@@ -228,9 +239,14 @@ test("an unknown tool ID gets the IDs to open instead, the same on both servers"
   assert.match(unknown.message, /suggested IDs, or call find_tool/);
   assert.ok(!JSON.stringify(unknown).includes("canary"));
   assert.deepEqual(unknown.suggestions, TOOLS_CATALOG.map(({ id, mcpToolName }) => ({ id, mcpToolName })));
+  assert.deepEqual((await open("canary", "/mcp/claude")).suggestions.map((s) => s.id).sort(), [...directoryIds].sort());
   assert.deepEqual((await open("photo")).suggestions.map((s) => s.id), ["cutout", "upscale"], "near matches come alone");
   for (const id of ["canary", "photo", "redact"])
-    assert.deepEqual(await open(id, "/mcp/claude"), { ...await open(id), drawerUrl: "https://tooldrawer.app/claude/home" }, id);
+{
+    const all = await open(id);
+    assert.deepEqual(await open(id, "/mcp/claude"), { ...all, suggestions: all.suggestions.filter((s) => directoryIds.includes(s.id)),
+      drawerUrl: "https://tooldrawer.app/claude/home" }, id);
+  }
 });
 
 test("a call by its name on the local server says which call works here", async () => {
