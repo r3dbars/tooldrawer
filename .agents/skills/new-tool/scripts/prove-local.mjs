@@ -136,7 +136,12 @@ if (!reusableSurface("stdio")) {
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [bin, "mcp"], env: audit() }));
     const name = id.replaceAll("-", "_");
-    assert((await client.listTools()).tools.some(t => t.name === name));
+    // Past MAX_DIRECT_LOCAL_TOOLS the server lists find_tool and run_tool instead of every tool.
+    const listed = (await client.listTools()).tools.some(t => t.name === name);
+    if (!listed) {
+      const found = await client.callTool({ name: "find_tool", arguments: { query: name } });
+      assert(found.structuredContent?.matches?.some(t => t.mcpName === name), name + " is neither listed nor found");
+    }
     const result = await client.callTool({ name, arguments: {
       ...settings, inputPath: resolve(input), outputPath: path("stdio"), offline: true,
     } }, undefined, { timeout: 300000 });

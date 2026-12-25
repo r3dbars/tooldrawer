@@ -1272,7 +1272,7 @@ test("@mcp @visual every chat panel keeps the neutral dark colors on a dark devi
       jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
     }, "*"), result);
     await expect(frame.getByRole("main")).toHaveAttribute("data-panel", id);
-    await expect(frame.locator("#app"), name).toHaveCSS("background-color", "rgb(11, 11, 12)");
+    await expect(frame.locator("#app"), name).toHaveCSS("background-color", "rgb(5, 5, 6)");
   }
 });
 
@@ -2140,7 +2140,7 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     await expect(frame.locator("#v-actions")).toBeHidden();
     await expect(frame.locator("#voiceModes")).toBeHidden();
     await expect(frame.locator("#sound")).toBeVisible();
-    await expect(frame.locator("#app")).toHaveCSS("background-color", theme === "dark" ? "rgb(11, 11, 12)" : "rgb(255, 255, 255)");
+    await expect(frame.locator("#app")).toHaveCSS("background-color", theme === "dark" ? "rgb(5, 5, 6)" : "rgb(255, 255, 255)");
     await reader.tap();
     await expect(editor).toBeFocused();
     // A tap never selects the draft, so the next key adds to it instead of wiping it.

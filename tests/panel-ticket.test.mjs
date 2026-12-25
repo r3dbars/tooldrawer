@@ -241,3 +241,42 @@ test("a native QA connector URL names its run on the tool call and on card repor
     rows.length = 0;
   }
 });
+
+test("panel ticket HMAC key cache hits once per secret, invalidates on rotation, and never poisons on failed import", async t => {
+  const keyA = randomUUID(), keyB = randomUUID(), keyC = randomUUID(), now = Date.now();
+  const origImport = crypto.subtle.importKey.bind(crypto.subtle);
+  let imports = 0, failOnce = false;
+  t.mock.method(crypto.subtle, "importKey", (...args) => {
+    imports++;
+    if (failOnce) { failOnce = false; return Promise.reject(new Error("transient import failure")); }
+    return origImport(...args);
+  });
+
+  // Repeated issue/verify with keyA should import the HMAC key exactly once.
+  const tA1 = await issueTicket(keyA, now, "openai");
+  const tA2 = await issueTicket(keyA, now + 1, "claude");
+  assert.deepEqual(await verifyTicket(keyA, tA1, now), { family: "openai" });
+  assert.deepEqual(await verifyTicket(keyA, tA2, now + 1), { family: "claude" });
+  assert.equal(imports, 1, "cached key reused across repeated sign/verify");
+
+  // Failed import on a new secret does not poison the cache for subsequent attempts.
+  failOnce = true;
+  await assert.rejects(() => issueTicket(keyC, now + 1, "cursor"), /transient import failure/);
+  const tC = await issueTicket(keyC, now + 1, "cursor");
+  assert.deepEqual(await verifyTicket(keyC, tC, now + 1), { family: "cursor" });
+
+  // Rotating to keyB invalidates keyA tickets immediately and verifies keyB tickets cleanly.
+  const tB = await issueTicket(keyB, now + 2, "cursor");
+  assert.deepEqual(await verifyTicket(keyB, tB, now + 2), { family: "cursor" });
+  assert.equal(await verifyTicket(keyB, tA1, now + 2), false);
+  assert.equal(await verifyTicket(keyA, tB, now + 2), false);
+
+  // Concurrent operations across alternating keys never cross-contaminate cached keys.
+  const results = await Promise.all([
+    verifyTicket(keyA, tA1, now),
+    verifyTicket(keyB, tB, now + 2),
+    verifyTicket(keyA, tB, now + 2),
+    verifyTicket(keyB, tA1, now),
+  ]);
+  assert.deepEqual(results, [{ family: "openai" }, { family: "cursor" }, false, false]);
+});

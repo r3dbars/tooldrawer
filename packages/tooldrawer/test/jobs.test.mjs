@@ -13,6 +13,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { getCacheDir } from "../src/core/assets.mjs";
 import { finishedPieces } from "../src/core/finished.mjs";
+import { trackStages } from "../src/core/stage.mjs";
 import { speak } from "../src/tools/speak.mjs";
 import { transcribe } from "../src/tools/transcribe.mjs";
 
@@ -30,30 +31,44 @@ let dir;
 before(async () => { dir = await mkdtemp(path.join(os.tmpdir(), "td-jobs-")); });
 after(() => rm(dir, { recursive: true, force: true }));
 
-// Stop a job when it reports its fourth piece, run it again and time the first three.
+// Stop a job when it reports its fourth piece, then run it again. Counts how often each
+// piece of the second run loads or runs a model. Not timed: a kept piece takes a few
+// milliseconds, so one pause on a busy computer would look like new work.
 async function stopAndRepeat(run) {
+  const isPiece = ({ stage }) => ["speech", "transcribe"].includes(stage);
   const controller = new AbortController();
-  await assert.rejects(run({ signal: controller.signal, onProgress: ({ progress, stage }) => {
-    if (["speech", "transcribe"].includes(stage) && progress >= 3 / 8) controller.abort();
+  let reported = 0;
+  await assert.rejects(run({ signal: controller.signal, onProgress: (event) => {
+    if (!isPiece(event)) return;
+    reported++;
+    if (event.progress >= 3 / 8) controller.abort();
   } }), { name: "AbortError" });
-  const at = [];
-  const result = await run({ onProgress: ({ stage }) => { if (["speech", "transcribe"].includes(stage)) at.push(performance.now()); } });
-  return { result, at };
+  const modelSteps = [];
+  const holder = { set stage(stage) { if (modelSteps.length && /^model_/.test(stage)) modelSteps[modelSteps.length - 1]++; } };
+  const result = await trackStages(holder, () => run({ onProgress: (event) => { if (isPiece(event)) modelSteps.push(0); } }));
+  // The piece it stopped at was reported, not finished.
+  return { result, modelSteps, kept: reported - 1 };
+}
+
+function assertKept({ modelSteps, kept }) {
+  assert.ok(kept >= 2 && kept < modelSteps.length, `${kept} of ${modelSteps.length} pieces finished before the stop`);
+  modelSteps.forEach((steps, i) => assert.equal(steps > 0, i >= kept, `piece ${i + 1}, ${kept} kept, model steps: ${modelSteps}`));
 }
 
 describe("a repeated call continues", () => {
   it("speech keeps the sentences it had finished", async () => {
     const outputPath = path.join(dir, "script.wav");
-    const { result, at } = await stopAndRepeat((extra) => speak({ text: SCRIPT.join(" "), outputPath, overwrite: true, ...extra }));
-    assert.equal(at.length, SCRIPT.length);
-    assert.ok(at[3] - at[0] < (at[7] - at[4]) / 4, `three kept sentences ${at[3] - at[0]} ms, three new ones ${at[7] - at[4]} ms`);
+    const { result, ...pieces } = await stopAndRepeat((extra) => speak({ text: SCRIPT.join(" "), outputPath, overwrite: true, ...extra }));
+    assert.equal(pieces.modelSteps.length, SCRIPT.length);
+    assert.equal(pieces.kept, 3);
+    assertKept(pieces);
     assert.ok(result.durationSec > 12);
   });
 
   it("a transcript keeps the parts it had heard", async () => {
     const inputPath = path.join(dir, "script.wav");
-    const { result, at } = await stopAndRepeat((extra) => transcribe({ inputPath, chunkSec: 5, ...extra }));
-    assert.ok(at[1] - at[0] < (at.at(-1) - at.at(-2)) / 2, `kept ${at[1] - at[0]} ms, new ${at.at(-1) - at.at(-2)} ms`);
+    const { result, ...pieces } = await stopAndRepeat((extra) => transcribe({ inputPath, chunkSec: 5, ...extra }));
+    assertKept(pieces);
     for (const word of ["harbor", "apples", "market", "lighthouse", "town"]) assert.match(result.text, new RegExp(word, "i"));
   });
 

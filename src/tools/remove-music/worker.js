@@ -1,5 +1,6 @@
 // Remove Background Music Web Worker, bundled to /edit-video-runtime/music-worker.js
 // beside the ONNX Runtime WASM files it loads.
+import { libraryName } from "../video-libraries.js";
 import { fetchRemoveMusicAsset, REMOVE_MUSIC_TOTAL_BYTES } from "./assets.js";
 import {
   SCNET_DEFAULT_CHUNK_SEC,
@@ -17,10 +18,10 @@ export function threadsFor(small, isolated = globalThis.crossOriginIsolated, nav
 }
 
 async function startRuntime(base, small) {
-  const ort = await import(base + "ort.wasm.min.mjs");
+  const ort = await import(base + libraryName("ort.wasm.min.mjs"));
   const numThreads = threadsFor(small);
   const file = base + "ort-wasm-simd-threaded";
-  let mjs = file + ".mjs";
+  let mjs = libraryName(file + ".mjs");
   if (numThreads > 1) {
     const response = await fetch(mjs);
     if (!response.ok) {
@@ -31,7 +32,7 @@ async function startRuntime(base, small) {
     }
     mjs = URL.createObjectURL(new Blob([await response.text()], { type: "text/javascript" }));
   }
-  Object.assign(ort.env.wasm, { numThreads, wasmPaths: { mjs, wasm: file + ".wasm" } });
+  Object.assign(ort.env.wasm, { numThreads, wasmPaths: { mjs, wasm: libraryName(file + ".wasm") } });
   return ort;
 }
 

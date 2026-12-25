@@ -13,7 +13,7 @@ import { GATES } from "./gate-scores.mjs";
 import { MIN_REPEATS, withoutSkippedQa, storedKey, runtimeKey } from "./noise.mjs";
 import { GUARD_TASKS } from "../bench/guards.mjs";
 import { SHIPPED } from "../bench/tool-metrics.mjs";
-import { flowLabel, specFiles } from "../qa/flows.mjs";
+import { flowLabel, OWN_CONFIG, specFiles } from "../qa/flows.mjs";
 import { retiredTool } from "../../src/tools/tool-names.js";
 
 export const GATE_KEYS_FILE = fileURLToPath(new URL("./gate-keys.json", import.meta.url));
@@ -210,8 +210,10 @@ export function inventoryProblems({ gates }, release) {
   for (const task of Object.keys(SHIPPED)) {
     if (!records.some(r => r.check === "bench." + task && r.metric === "completed")) problems.push(`Missing shipped task: ${task}`);
   }
+  // An e2e spec with its own config runs only against the public site and writes no scores.
+  const unscored = new Set(Object.keys(OWN_CONFIG).map(flowLabel));
   for (const flow of currentFlows()) {
-    if (flow.startsWith("e2e-") && !gates.qa?.includes(`qa.${flow}|-|passed`)) problems.push(`Missing QA flow: ${flow}`);
+    if (flow.startsWith("e2e-") && !unscored.has(flow) && !gates.qa?.includes(`qa.${flow}|-|passed`)) problems.push(`Missing QA flow: ${flow}`);
   }
   for (const c of release) {
     // Existence only. has() uses a non-null value to distinguish a recorded metric from a skip.

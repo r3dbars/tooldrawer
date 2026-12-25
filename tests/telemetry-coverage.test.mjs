@@ -297,3 +297,33 @@ test("a new sample run on a reused port cannot inherit an earlier pass", t => {
   assert.equal(matrix.summary.card.complete, 1);
   assert.equal(matrix.summary.web.complete, 1);
 });
+
+test("judgeWeb and judgeCard accept valid audit transport marks without weakening schema or audit rules", () => {
+  // Valid audit mark alone, with base QA run, and with fleet host suffix all pass without mutating inputs.
+  for (const marks of [{ probe: "audit" }, { probe: "audit", qa_run: "6fwhfx05ll" }, { probe: "audit", qa_run: "6fwhfx05ll-m5mini" }]) {
+    const webEvents = complete().map(e => ({ ...e, ...marks }));
+    const webSnap = structuredClone(webEvents);
+    assert.deepEqual(judgeWeb(transcribe, webEvents).gaps, [], JSON.stringify(marks));
+    assert.deepEqual(webEvents, webSnap, "judgeWeb does not mutate raw events");
+
+    const cardEvents = complete().map(e => ({ ...e, surface: "panel", ...marks }));
+    assert.deepEqual(coverage.judgeCard(transcribe, cardEvents).gaps, [], "card " + JSON.stringify(marks));
+  }
+
+  // Invalid audit transport combinations are still rejected (no audit/adoption weakening).
+  for (const [why, badMarks] of [
+    ["qa_run without probe", { qa_run: "6fwhfx05ll" }],
+    ["malformed qa_run", { probe: "audit", qa_run: "Robin Example" }],
+    ["non-audit probe", { probe: "smoke" }],
+    ["boolean probe", { probe: true }],
+    ["audit mark with illegal field", { probe: "audit", qa_run: "6fwhfx05ll", words: 4 }],
+  ]) {
+    const webEvents = complete();
+    Object.assign(webEvents[0], badMarks);
+    assert.equal(judgeWeb(transcribe, webEvents).items.valid, "invalid", "web rejects " + why);
+
+    const cardEvents = complete().map(e => ({ ...e, surface: "panel" }));
+    Object.assign(cardEvents[0], badMarks);
+    assert.equal(coverage.judgeCard(transcribe, cardEvents).items.valid, "invalid", "card rejects " + why);
+  }
+});

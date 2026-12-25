@@ -219,7 +219,7 @@ test("the fixer's settings deny Read and Edit on guard paths, in its worktree an
   assert.ok(deny.includes("Read(//h/loop/scores/**)"));
   // Commands that name a sealed path (git show <rev>:<path> reads Git's objects), score the
   // sealed sets or run a bench guard.
-  for (const rule of ["Bash(*guards.mjs*)", "Bash(*holdout-v3*)", "Bash(*--guard*)", "Bash(npm run check)", "Bash(npm run bench:discovery)"])
+  for (const rule of ["Bash(*guards.mjs*)", "Bash(*holdout-v3*)", "Bash(*--guard*)", "Bash(*--all-sets*)", "Bash(npm run check)", "Bash(npm run bench:discovery)"])
     assert.ok(deny.includes(rule), rule);
   assert.ok(!deny.includes("Bash(npm run check:fast)"));
   assert.deepEqual(s.env, { [SEALED_ENV]: GUARD_FILE + ",tests/holdout-v3/" });

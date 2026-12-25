@@ -335,7 +335,7 @@ export async function runFindMoments(ctx, files) {
     if (!chapters) return;
     clearTimeout(copyTimer);
     try {
-      await copyResult(chapters, "timestamps");
+      await copyResult(chapters, "result");
       copyBtn.textContent = "Copied";
     } catch {
       copyBtn.textContent = "Copy failed";

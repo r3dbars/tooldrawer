@@ -1,6 +1,8 @@
-# Runs `npm run check` for the web app and Worker: build, unit tests, model
-# manifest, CLI sync and package tests, discovery bench, wrangler dry run and a
-# local Worker smoke test. Needs no secrets and deploys nothing.
+# Runs every step of `npm run check` across three parallel jobs: two sharded
+# unit-test runners (shard 1 also runs the fast gates and local Worker smokes
+# after building the UI) and one package-test runner with cached pinned models.
+# Preserves full coverage across all 16 steps in scripts/check.mjs, needs no
+# secrets and deploys nothing.
 name: Check
 
 on:
@@ -17,10 +19,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    name: npm run check
+  unit:
+    name: ${{ matrix.shard == 1 && 'Unit tests (1/2) & Worker gates' || 'Unit tests (2/2)' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,12 +44,114 @@ jobs:
         with:
           bun-version-file: .bun-version
 
+      # Run sequentially against setup-node's shared ~/.npm cache to avoid
+      # concurrent cacache write races on cold misses.
       - name: Install app dependencies
         run: npm ci --no-audit --no-fund
 
       - name: Install package dependencies
         run: npm ci --prefix packages/tooldrawer --no-audit --no-fund
 
-      # Includes `npm test` and `npm test --prefix packages/tooldrawer`.
-      - name: Check
-        run: npm run check
+      # Restored after npm ci (which replaces node_modules). scripts/edit-video-runtime.mjs
+      # verifies BUNDLE_SHA256 on read; including package-lock.json ensures bundler
+      # or dependency upgrades always rebuild and verify the pinned hash.
+      - name: Restore edit-video runtime bundle
+        id: edit_video_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/edit-video-runtime
+          key: edit-video-runtime-v2-${{ runner.os }}-${{ hashFiles('scripts/edit-video-runtime.mjs', 'package-lock.json') }}
+
+      - name: Check (unit shard 1 & gates)
+        if: matrix.shard == 1
+        run: npm run check -- --part unit-and-gates --shard 1/2
+
+      - name: Check (unit shard 2)
+        if: matrix.shard == 2
+        run: npm run check -- --part unit --shard 2/2
+
+      # Save only from shard 1 on branch pushes so parallel shards never race
+      # and PR runs do not evict the shared branch cache.
+      - name: Save edit-video runtime bundle
+        if: github.event_name == 'push' && matrix.shard == 1 && steps.edit_video_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/edit-video-runtime
+          key: ${{ steps.edit_video_cache.outputs.cache-primary-key }}
+
+  package:
+    name: Package tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/tooldrawer/package-lock.json
+
+      # Root dependencies are only needed by build:video-cli (esbuild, onnxruntime-web
+      # dist files, mediabunny license); --ignore-scripts skips workerd setup.
+      - name: Install app build dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install package dependencies
+        run: npm ci --prefix packages/tooldrawer --no-audit --no-fund
+
+      - name: Restore edit-video runtime bundle
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/edit-video-runtime
+          key: edit-video-runtime-v2-${{ runner.os }}-${{ hashFiles('scripts/edit-video-runtime.mjs', 'package-lock.json') }}
+
+      # Package tests reuse SHA-256-verified pinned models in ~/.cache/tooldrawer;
+      # cache-isolation tests use temporary directories and still test cold misses.
+      - name: Restore pinned local models
+        id: model_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tooldrawer
+          key: tooldrawer-models-v2-${{ runner.os }}-${{ hashFiles('src/tools/model-files.json', 'src/tools/*/*origin*.json', 'packages/tooldrawer/src/core/origin-models.json', 'packages/tooldrawer/src/shared/*.json') }}
+
+      - name: Check (package tests)
+        run: npm run check -- --part package
+
+      # Keep only immutable content-addressed <sha256>.bin weights in the shared
+      # cache: strip derived analyses, report-day state, locks, partials and links.
+      - name: Prune transient files before saving model cache
+        if: github.event_name == 'push' && steps.model_cache.outputs.cache-hit != 'true'
+        run: |
+          node -e '
+            const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
+            const root = path.join(os.homedir(), ".cache", "tooldrawer");
+            const derived = new Set(["caption-analysis", "reframe-analysis", "find-moments-index"]);
+            const keep = /^[0-9a-f]{64}\.bin$/;
+            const prune = (dir, top) => {
+              if (!fs.existsSync(dir)) return;
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isSymbolicLink() || (top && derived.has(entry.name))) {
+                  fs.rmSync(full, { recursive: true, force: true });
+                } else if (entry.isDirectory()) {
+                  prune(full, false);
+                  if (fs.readdirSync(full).length === 0) fs.rmdirSync(full);
+                } else if (!entry.isFile() || !keep.test(entry.name)) {
+                  fs.rmSync(full, { force: true });
+                }
+              }
+            };
+            prune(root, true);
+          '
+
+      - name: Save pinned local models
+        if: github.event_name == 'push' && steps.model_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tooldrawer
+          key: ${{ steps.model_cache.outputs.cache-primary-key }}

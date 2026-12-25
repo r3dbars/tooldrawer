@@ -15,7 +15,7 @@ async function preloadSpeech(signal) {
     cache = await caches.open(VIDEO_CACHE);
     saved = new Set((await cache.keys()).map(key => key.url));
   } catch { /* Private browsing can deny storage. */ }
-  const files = VIDEO_ASSETS.filter(f => f.path.startsWith("nano/") && !saved.has(f.url));
+  const files = VIDEO_ASSETS.filter(f => f.path.startsWith("nano/") && !f.optional && !saved.has(f.url));
   const total = files.reduce((sum, f) => sum + f.bytes, 0);
   const note = stage => self.postMessage({ load: { model: "speech", stage } });
   note("fetch_start");

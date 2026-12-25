@@ -1,4 +1,4 @@
-import { loadModel, showModelNote, refreshModelNote, stopModelDownloads } from "./model-note.js";
+import { loadModel, showModelNote, refreshModelNote, stopModelDownloads, forgetOffline } from "./model-note.js";
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
 // boot.js starts the shell; drawer.js draws the drawer's rows and categories.
@@ -509,6 +509,8 @@ export async function clearDownloads(button) {
     const deletion = (async () => {
       const names = (await caches.keys()).filter(name => ownedBuckets.includes(name));
       await Promise.all(names.map(name => caches.delete(name)));
+      // After the models, or the line under the tool would find one and save the pages again.
+      if (site) await forgetOffline();
     })().catch(err => { denied = true; reportError("storage", err, { err_site: "clear_caches" }); });
     for (const tool of state.mountedTools.values()) {
       if (tool.clearCache) tool.clearCache(deletion);

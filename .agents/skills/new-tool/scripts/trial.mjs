@@ -2,6 +2,7 @@ import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
 import { verifyLocal } from "./local-evidence.mjs";
 import { workflowReview } from "./workflow.mjs";
+import { stripJsComments, verifyModelProof } from "./model-proof.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -10,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 const helper = name => fileURLToPath(new URL(name + ".mjs", import.meta.url));
@@ -42,6 +44,13 @@ function atomicWriteJson(filePath, value) {
   }
 }
 
+// A receipt from an earlier commit or evidence set is stale, not corrupt. Prove runs
+// it again. A receipt that claims the current stamp but disagrees with the files on
+// disk still fails, because rebuilding would hide tampering.
+function isStale(record, stamp) {
+  return ["commit", "baseline", "basis"].some(key => !isDeepStrictEqual(record?.[key], stamp[key]));
+}
+
 function validateBaseline(baseline, clearance, pins) {
   assert.deepEqual(clearance, baseline.clearance, "Rights or intake changed");
   assert(Array.isArray(baseline.packing) && baseline.packing.length === pins.length, "Baseline packing mismatch");
@@ -55,8 +64,17 @@ function candidate(id) {
   assert.equal(git("status", "--porcelain", "--untracked-files=all"), "", "Commit the prototype before proof");
   const scan = spawnSync("git", ["grep", "-lF", "TODO(new-tool " + id + ")", "--", "src", "packages", "tests", "scripts", "public", "art"]);
   assert.equal(scan.status, 1, "Resolve scaffold markers or scan failure");
-  for (const path of ["src/tools/" + id + ".js", "packages/tooldrawer/src/tools/" + id + ".mjs"])
-    assert.doesNotMatch(readFileSync(path, "utf8"), /Model adapter pending/);
+  const workerPath = "src/tools/" + id + "/worker.js";
+  const targets = [
+    "src/tools/" + id + ".js",
+    "packages/tooldrawer/src/tools/" + id + ".mjs",
+    ...(existsSync(workerPath) ? [workerPath] : []),
+  ];
+  for (const path of targets) {
+    const src = stripJsComments(readFileSync(path, "utf8"));
+    assert.doesNotMatch(src, /Model adapter pending/);
+    assert.doesNotMatch(src, /Placeholder result for/);
+  }
   return git("rev-parse", "HEAD");
 }
 
@@ -122,9 +140,14 @@ function main([action, directory, ...args]) {
 
   if (action === "start") {
     const [url, outcome, ...options] = args;
-    const validOpts = options.length === 0
-      || (options.length === 2 && ["--fixture", "--readme"].includes(options[0]))
-      || (options.length === 4 && new Set([options[0], options[2]]).size === 2 && ["--fixture", "--readme"].includes(options[0]) && ["--fixture", "--readme"].includes(options[2]));
+    const allowed = new Set(["--fixture", "--readme", "--license"]);
+    const seen = new Set();
+    let validOpts = options.length % 2 === 0;
+    for (let i = 0; validOpts && i < options.length; i += 2) {
+      const flag = options[i], value = options[i + 1];
+      if (!allowed.has(flag) || seen.has(flag) || typeof value !== "string" || !value.trim() || allowed.has(value) || value === "--help") validOpts = false;
+      seen.add(flag);
+    }
     assert(outcome?.trim() && validOpts);
     const intakeState = readJsonState(path("intake.json"));
     if (intakeState.state === "valid") {
@@ -210,7 +233,10 @@ function main([action, directory, ...args]) {
     const dir = path("run-" + i + "-" + caseKey.slice(0, 12));
     const web = join(dir, "web" + extname(c.expected));
     const webCpPath = join(dir, "web-checkpoint.json");
-    if (action === "prove" && caseState.state !== "valid") {
+    if (action === "prove" && (caseState.state !== "valid" || isStale(caseState.value, stamp))) {
+      if (caseState.state === "valid") console.error(`${name} is from an earlier commit or evidence set. Proving it again.`);
+      // The combined receipt describes the cases it was built from, so it goes first.
+      rmSync(path("verified.json"), { force: true });
       mkdirSync(dir, { recursive: true });
       assert.equal(realpathSync(dir), dir, "Redirected run directory");
       if (!reusableWebExport(webCpPath, caseKey, web, c)) {
@@ -256,7 +282,7 @@ function main([action, directory, ...args]) {
   for (const item of basis) assert.deepEqual(item, fingerprint(item.path));
   const evidence = inspect(id, results);
   const verState = readJsonState(path("verified.json"));
-  if (action === "prove" && verState.state !== "valid") {
+  if (action === "prove" && (verState.state !== "valid" || isStale(verState.value.stamp, stamp))) {
     atomicWriteJson(path("verified.json"), { stamp, evidence });
   }
   const finalVer = readJsonState(path("verified.json"));
@@ -266,14 +292,15 @@ function main([action, directory, ...args]) {
   assert.deepEqual(finalVer.value, { stamp, evidence }, "Stale proof");
   if (action === "review") {
     const findings = existsSync(path("findings.json")) ? read(path("findings.json")) : [];
-    const report = assess(brief, findings, evidence);
     const flow = existsSync(path("workflow.json")) ? read(path("workflow.json")) : null;
+    const report = assess(brief, findings, evidence, { flow });
     const { output, localAudit } = workflowReview(flow, evidence, id, stamp.commit);
-    Object.assign(report, { output, localAudit });
-    report.complete &&= output.pass && localAudit.pass;
+    const staticChecks = verifyModelProof({ id, cwd: process.cwd(), intake, rights, checks, run });
+    Object.assign(report, { output, localAudit, staticChecks });
+    report.complete &&= output.pass && localAudit.pass && staticChecks.pass;
     console.log(brief.original, JSON.stringify(report, null, 2));
     if (!report.complete) {
-      console.error("Incomplete review. Report missed requirements, output and audit gaps separately.");
+      console.error("Incomplete review. Report missed requirements, output, audit and static screening gaps separately.");
       process.exitCode = 2;
       return;
     }
@@ -285,7 +312,7 @@ function main([action, directory, ...args]) {
     ...results.map(c => [c.input, c.expected, c.web, c.local].join(" → ")),
     "Quality notes — " + qualityEvidence,
     "Local gzip only, original → packed bytes — " + baseline.packing.map(p => p.bytes + " → " + p.packed).join(", "),
-    "Unverified here — rights judgment, model execution, semantic quality, delivery fallback, hosts, phone, batch resume, composition, telemetry and release QA.",
+    "Unverified here — rights judgment, real model execution (static screening cannot prove inference), semantic quality, delivery fallback, hosts, phone, batch resume, composition, telemetry and release QA.",
     "Other gaps — " + (gaps || "unspecified"), "No publication or release authorization.",
   ].join("\n\n"));
 }

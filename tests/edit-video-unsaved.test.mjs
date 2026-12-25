@@ -74,7 +74,14 @@ async function open(t, leftovers = [], id = "edit-video") {
   });
   t.after(() => drawer.dispose());
   const button = (label, root = container) => root.querySelectorAll("button").find(b => (b.attributes["aria-label"] ?? b.textContent) === label);
-  const load = async name => { drawer.acceptFiles([clip(name)]); await until(() => container.querySelector(".ev") && !container.querySelector(".output").inert); };
+  const load = async name => {
+    const prev = container.querySelector(".ev");
+    drawer.acceptFiles([clip(name)]);
+    await until(() => {
+      const next = container.querySelector(".ev");
+      return next && next !== prev && !container.querySelector(".output").inert;
+    });
+  };
   return {
     drawer, container, button, load, cleared, exports, set,
     name: () => container.querySelector(".filename").textContent,
@@ -122,11 +129,97 @@ test("another video asks too, then opens without a second question", async t => 
   answer("Keep editing");
   assert.equal(name(), "one.mp4");
   assert.ok(container.querySelector(".ev"));
+  const firstEditor = container.querySelector(".ev");
   drawer.acceptFiles([clip("two.mp4")], { via: "drop" });
   answer("Discard edits");
   assert.equal(name(), "two.mp4");
   assert.equal(dialog(), null);
-  await until(() => container.querySelector(".ev"));
+  await until(() => {
+    const next = container.querySelector(".ev");
+    return next && next !== firstEditor && !container.querySelector(".output").inert;
+  });
+  assert.equal(name(), "two.mp4");
+});
+
+test("a failed replacement after Discard edits keeps the previous video, unsaved edits and exportability", async t => {
+  const { button, load, dialog, answer, drawer, name, container, leaving, save, exports } = await open(t);
+  await load("one.mp4");
+  button("Remove fillers").click();
+  const originalEditor = container.querySelector(".ev");
+  assert.equal(leaving(), true);
+
+  const goodOpen = fake.openVideo;
+  fake.openVideo = async () => {
+    throw Object.assign(new Error("This file could not be opened."), { plain: true, code: "unsupported_format" });
+  };
+  drawer.acceptFiles([clip("broken.mp4")], { via: "drop" });
+  assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
+  answer("Discard edits");
+  assert.equal(name(), "broken.mp4");
+  await until(() => !container.querySelector(".output").inert);
+  await settle();
+
+  assert.equal(name(), "one.mp4", "filename restores to the surviving video");
+  assert.equal(container.querySelector(".ev"), originalEditor, "previous editor DOM stays mounted");
+  assert.equal(container.querySelector(".readout").querySelector(".note").textContent, "This file could not be opened.");
+  assert.equal(button("Undo").disabled, false, "unsaved edit history survives");
+  assert.equal(leaving(), true, "beforeunload guard still protects surviving edits");
+
+  // Surviving edits can still be exported cleanly.
+  await save();
+  assert.equal(exports.length, 1);
+  assert.equal(leaving(), false, "after saving surviving edits, beforeunload clears");
+
+  // A valid replacement afterwards succeeds and replaces the editor cleanly.
+  fake.openVideo = goodOpen;
+  drawer.acceptFiles([clip("two.mp4")], { via: "drop" });
+  await until(() => container.querySelector(".ev") !== originalEditor && !container.querySelector(".output").inert);
+  assert.equal(name(), "two.mp4");
+  assert.equal(container.querySelector(".readout").querySelector(".note").textContent, "");
+});
+
+test("retrying a transient replacement failure still guards surviving unsaved edits and ignores external confirmed flags", async t => {
+  const { button, load, dialog, answer, drawer, name, container, leaving } = await open(t);
+  await load("one.mp4");
+  button("Remove fillers").click();
+  const originalEditor = container.querySelector(".ev");
+  assert.equal(leaving(), true);
+
+  const goodOpen = fake.openVideo;
+  let attempts = 0;
+  fake.openVideo = async () => {
+    attempts++;
+    throw new Error("Worker crashed");
+  };
+  // External callers cannot bypass the unsaved-edits guard with confirmed: true.
+  drawer.acceptFiles([clip("flaky.mp4")], { via: "drop", confirmed: true });
+  assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
+  assert.equal(attempts, 0);
+  answer("Discard edits");
+  await until(() => !container.querySelector(".output").inert);
+  await settle();
+
+  assert.equal(attempts, 1);
+  assert.equal(name(), "one.mp4");
+  assert.equal(container.querySelector(".ev"), originalEditor);
+  assert.equal(leaving(), true);
+  assert.equal(button("Retry").hidden, false);
+
+  // Clicking Retry asks again because one.mp4's unsaved edits survived.
+  button("Retry").click();
+  assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
+  answer("Keep editing");
+  assert.equal(attempts, 1, "Keep editing cancels the retry");
+  assert.equal(container.querySelector(".ev"), originalEditor);
+  assert.equal(leaving(), true);
+
+  // Confirming Retry once the failure clears commits flaky.mp4 cleanly.
+  fake.openVideo = goodOpen;
+  button("Retry").click();
+  answer("Discard edits");
+  await until(() => container.querySelector(".ev") !== originalEditor && !container.querySelector(".output").inert);
+  assert.equal(name(), "flaky.mp4");
+  assert.equal(leaving(), false);
 });
 
 test("nothing is asked when no edit would be lost", async t => {

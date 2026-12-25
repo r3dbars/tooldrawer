@@ -6,6 +6,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import worker from "../src/worker/index.js";
 import { renderDocsPage, renderSupportPage, renderPrivacyPage, renderTermsPage, GLAMA_LISTING_URL } from "../src/worker/pages.js";
+import { TOOLS_BY_NAME } from "../src/worker/mcp.js";
+import { getToolById } from "../src/worker/catalog.js";
+import { websiteApps } from "../src/website.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import { AGENT_COMMANDS, CLI_COMMANDS, HOSTED_MCP_URL, INSTALL_PATH } from "../src/connectors.js";
@@ -66,8 +69,11 @@ test("docs list the featured tools and every listed tool is offered by the hoste
   const served = new Set(body.result.tools.map((t) => t.name));
   const listed = [...pages["/docs"].matchAll(/<span class="tag">([^<]+)<\/span>/g)].map((m) => m[1]).sort();
   const expected = ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music"].sort();
-  assert.deepEqual(listed, expected);
-  for (const name of listed) assert.ok(served.has(name), `/docs tool ${name} missing from tools/list`);
+  for (const name of expected) assert.ok(served.has(name), `/docs tool ${name} missing from tools/list`);
+  // Tools past the direct calls are named too. They answer by name.
+  assert.deepEqual(listed, ["find_tool", "open_tool", ...Object.keys(websiteApps).map((id) => getToolById(id).mcpToolName)].sort());
+  for (const name of expected) assert.ok(listed.includes(name), `/docs leaves out ${name}`);
+  for (const name of listed) assert.ok(TOOLS_BY_NAME.has(name), `/docs tool ${name} has no hosted call`);
 });
 
 test("Help, Privacy and Terms share one canonical page and unique anchors", () => {

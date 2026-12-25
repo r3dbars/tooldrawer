@@ -49,7 +49,7 @@ The page, the chat card, the Worker and the npm package are built separately. Th
 | Background Remover | [OR-MBG](../src/tools/model-files.json) | Check hair or a thin cable over white and dark backgrounds. |
 | Image Upscaler | On the website [Real-ESRGAN General x4v3](../src/tools/upscale-model.json), in chat and the CLI [Super Resolution 10](../src/tools/compact-worker.js) | Compare small lettering at 100%. Added detail can change a letter. |
 
-The browser and CLI have separate caches. Running one won’t prepare the other. Browsers can evict stored models. The CLI offers [cache preparation and offline runs](agent-cli.md#model-caching-and-sha-256-verification).
+The browser and CLI have separate caches. Running one won’t prepare the other. Browsers can evict stored models. The website also keeps its own pages and code, so a tool that has been ready once [opens without a connection](model-delivery.md#without-a-connection). The CLI offers [cache preparation and offline runs](agent-cli.md#model-caching-and-sha-256-verification).
 
 For files in the [model manifest](../src/tools/model-files.json), [delivery](../src/tools/delivery.js) checks the pinned content. A smaller transfer and a smaller model in memory are different measurements. For example, the [Kokoro decoder](../src/tools/kokoro-compact.js) reconstructs weights before use. Compare the [compression method](model-compression.md) with [what benchmarks measure](model-benchmarks.md#what-the-benchmark-cannot-measure).
 

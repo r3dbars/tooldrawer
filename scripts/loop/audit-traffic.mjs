@@ -19,6 +19,7 @@ import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 import { isMain, guardArgs, refuse } from "../args.mjs";
 import { qaRunHeaders, qaRunUrl } from "./qa-run.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
+import { MAX_DIRECT_LIST_TOOLS } from "../../src/edition.js";
 import { loopHome } from "./history.mjs";
 import { acquireSlot, waitingFor } from "./slots.mjs";
 
@@ -257,9 +258,13 @@ async function mcpSession(ctx, s) {
     ctx.tally.calls[name][failed ? "failed" : "ok"]++;
   };
   outcome("find_tool")(await rpc("tools/call", { name: "find_tool", arguments: { query: s.query } }));
+  // tools/list stops at MAX_DIRECT_LIST_TOOLS. An agent opens the tools past it with open_tool.
+  // While the list is shorter than that, a missing tool is a fault and counts as skipped.
+  const full = TOOL_CALLS.filter(name => listed.has(name)).length >= MAX_DIRECT_LIST_TOOLS;
   for (const name of s.calls) {
-    if (!listed.has(name)) { ctx.tally.skipped_calls++; continue; }
-    outcome(name)(await rpc("tools/call", { name, arguments: ARGS[name] ?? {} }));
+    if (!listed.has(name) && !full) { ctx.tally.skipped_calls++; continue; }
+    outcome(name)(await rpc("tools/call", listed.has(name) ? { name, arguments: ARGS[name] ?? {} }
+      : { name: "open_tool", arguments: { tool_id: TOOLS_CATALOG.find(t => t.mcpToolName === name).id } }));
   }
 }
 

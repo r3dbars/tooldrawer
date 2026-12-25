@@ -59,7 +59,18 @@ QA_PORT=19373 E2E_PROD=1 npx playwright test --config=tests/qa/e2e-prod.config.m
 node scripts/qa/verify-delivery.mjs "$E2E_AUDIT_LOG" "$QA_RUN"
 ```
 
-Require both commands to pass. Allow ingestion time and repeat only the last command if events are pending. It checks the last two days by exact event UUID, label, action, surface, tool, QA run and adoption exclusion. This verifies the production website and simulated card. Signed-in hosts need separate evidence.
+Require both commands to pass. Allow ingestion time and repeat only the last command if events are pending. Events of one batch can arrive several minutes apart. It checks the last two days by exact event UUID, label, action, surface, tool, QA run and adoption exclusion. This verifies the production website and simulated card. Signed-in hosts need separate evidence.
+
+To check every live tool, use [e2e-delivery.spec.mjs](../tests/qa/e2e-delivery.spec.mjs). On the website and in a simulated card it blocks the model download so a run fails, presses Retry, and saves the result. It makes no new speech, so a Text to Speech retry fails too, and its card has no successful run or save. `--cells` says which of run, failure, retry and save arrived for each tool in the receipt and fails when one is missing. After a run without `--grep`, add `--all` to fail for a live tool that is not in the receipt. `--release` requires the deployed commit, which `https://tooldrawer.app/health?td_probe=audit` names.
+
+```sh
+export QA_RUN=$(node scripts/loop/qa-run.mjs)
+export E2E_AUDIT_LOG=$(mktemp)
+QA_PORT=19373 E2E_PROD=1 npx playwright test --config=tests/qa/e2e-delivery.config.mjs --grep '@cutout (website|card):'
+node scripts/qa/verify-delivery.mjs "$E2E_AUDIT_LOG" "$QA_RUN" --release <deployed commit> --cells
+```
+
+A retry is `linked` when the new run names the failed one in `retry_of`, which only detailed reports carry. The website check requires it. On a card, which stays on basic, it is `after_failure`: a later run in the same view. Production commit `2f90ad88` and earlier never link a Text to Speech retry, so that cell fails there.
 
 Check an audit run by querying its random label with and without the shared adoption condition. Require the expected events in QA and zero in adoption. Missing delivery is inconclusive. Unmarked activity can still include internal traffic and must be described as unattributed.
 

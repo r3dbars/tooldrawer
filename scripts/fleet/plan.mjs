@@ -40,6 +40,8 @@ export const ARCHIVE_PATHS = Object.freeze([
   "scripts/parity/cases.mjs",
   "scripts/parity/encoder.mjs",
   "scripts/parity/media.mjs",
+  "scripts/build-cache.mjs",
+  "scripts/build-offline-worker.mjs",
   "scripts/build-home.mjs",
   "scripts/build-html.mjs",
   "scripts/build-video-cli.mjs",

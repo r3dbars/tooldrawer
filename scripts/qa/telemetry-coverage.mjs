@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { eventSchema, validEvent } from "../../src/worker/event-schema.js";
+import { validQaRun } from "../../src/telemetry/qa-run.js";
 import { appendScores, gitState, score } from "../loop/contracts.mjs";
 
 export const CHECK = "telemetry-coverage";
@@ -90,9 +91,10 @@ export function judgeWeb(tool, events) {
     items[item] = verdict;
     if (why?.length) detail[item] = [...new Set(why)].slice(0, 12);
   };
-  // 1. The real collector's validator, on a copy, without stripping: a basic event with a field
-  //    outside the contract is invalid, not silently trimmed.
-  const rejected = events.filter(e => !validEvent(structuredClone(e)));
+  // 1. The real collector's validator, on a copy, stripping only valid audit
+  //    transport marks (`probe: "audit"`, and a valid `qa_run` paired with it):
+  //    a basic event with any field outside the contract is invalid, not trimmed.
+  const rejected = events.filter(e => !validRawEvent(e));
   set("valid", events.length && !rejected.length ? "ok" : events.length ? "invalid" : "missing", rejected.map(label));
   const mine = events.filter(e => e.tool === id);
   set("tool_opened", mine.some(e => e.event === "tool_opened") ? "ok" : "missing");
@@ -147,12 +149,27 @@ export function judgeWeb(tool, events) {
   return finish(items, detail);
 }
 
+function validRawEvent(e) {
+  if (!e || typeof e !== "object") return false;
+  const copy = structuredClone(e);
+  const audited = Object.hasOwn(copy, "probe");
+  if (audited) {
+    if (copy.probe !== "audit") return false;
+    delete copy.probe;
+  }
+  if (Object.hasOwn(copy, "qa_run")) {
+    if (!audited || !validQaRun(copy.qa_run)) return false;
+    delete copy.qa_run;
+  }
+  return validEvent(copy);
+}
+
 // The shared card can start preparing Voice before the host selects a drawer.
 // Validate the entire envelope, but never count that load toward another tool.
 export function judgeCard(tool, events) {
   const scoped = events.filter(e => e.event !== "model_load" || e.tool !== "voice" || tool.id === "voice");
   const { items, detail } = judgeWeb(tool, scoped);
-  if (events.some(e => e.surface !== "panel" || !e.basic || !validEvent(structuredClone(e)))) {
+  if (events.some(e => e.surface !== "panel" || !e.basic || !validRawEvent(e))) {
     items.valid = "invalid";
     detail.valid ??= ["panel/envelope"];
   }

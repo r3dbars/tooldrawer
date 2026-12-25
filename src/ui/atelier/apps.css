@@ -502,6 +502,16 @@
   .standalone .open-download > div { align-self: flex-start }
   .standalone .open-download .td-meter > :first-child { flex: 0 0 100% }
 }
+/* Use the space below the sample button for the preload. Keep the model
+   link in flow and leave room for both lines of measured progress. */
+.standalone .app:has(main[data-panel=clean-audio]:not([hidden])) .open-download:not([hidden]) {
+  margin-top: -14px;
+  min-height: 44px;
+  & > div { align-self: center }
+  & .td-meter { gap: 1px 8px; font: 550 13px/1.25 var(--sans) }
+  & .td-meter > :nth-child(2) { line-height: 1.2 }
+  & .td-meter [role=progressbar] { margin-top: 3px }
+}
 .standalone .open-download button {
   min-height: 44px;
   padding-inline: 10px;

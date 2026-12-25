@@ -13,10 +13,13 @@ test("expandTitleMatches keeps ranked matches first and appends literal title ma
 });
 
 test("categoriesFor derives steady live categories and surfaces new categories automatically", () => {
+  // The shipped three lead. A new tool can bring its own.
+  const shipped = ["audio", "images", "video"];
+  const added = [...new Set(siteTools.map((t) => t.category.toLowerCase()))].filter((id) => !shipped.includes(id));
   const current = categoriesFor(siteTools);
   assert.deepEqual(
     current.map((c) => c.id),
-    ["all", "audio", "images", "video"],
+    ["all", "audio", "images", "video", ...added],
   );
   assert.equal(current[0].count, siteTools.length);
 
@@ -29,9 +32,9 @@ test("categoriesFor derives steady live categories and surfaces new categories a
   const cats = categoriesFor(scaled);
   assert.deepEqual(
     cats.map((c) => c.id),
-    ["all", "audio", "images", "video", "text", "documents", "music"],
+    ["all", ...shipped, ...new Set([...added, "text", "documents", "music"])],
   );
-  assert.equal(cats.find((c) => c.id === "text").count, 1);
+  assert.equal(cats.find((c) => c.id === "text").count, siteTools.filter((t) => t.category === "Text").length + 1);
   assert.equal(cats.find((c) => c.id === "music").label, "Music");
   assert.equal(toolMatchesCategory({ category: "Text", tags: [] }, "text"), true);
   assert.equal(toolMatchesCategory({ category: "Text", tags: [] }, "audio"), false);

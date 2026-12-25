@@ -6,15 +6,19 @@ import { test, expect } from "./fixture.mjs";
 // The byte budget for the same pages is in tests/size-budget.test.mjs.
 const PAGES = [...Object.keys(websiteApps).map(id => "/" + id), "/remove-background", "/clean-voice-memo", "/", "/install"];
 
+async function observeShifts(page) {
+  await page.addInitScript(() => {
+    window.shifts = [];
+    new PerformanceObserver(list => {
+      for (const entry of list.getEntries()) window.shifts.push([entry.value, entry.sources.map(s => s.node?.id || s.node?.className || s.node?.nodeName)]);
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+}
+
 for (const [size, viewport] of Object.entries({ phone: { width: 412, height: 823 }, "small phone": { width: 320, height: 568 }, desktop: { width: 1350, height: 940 } })) {
   test(`@site @mobile nothing jumps while a page loads on a ${size}`, { tag: "@required" }, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await page.addInitScript(() => {
-      window.shifts = [];
-      new PerformanceObserver(list => {
-        for (const entry of list.getEntries()) window.shifts.push([entry.value, entry.sources.map(s => s.node?.id || s.node?.className || s.node?.nodeName)]);
-      }).observe({ type: "layout-shift", buffered: true });
-    });
+    await observeShifts(page);
     let release, recordings;
     await page.route(/\/(?:tools|start|chunk-[\w-]+)\.js/, async route => { await release.promise; await route.continue().catch(() => {}); });
     page.on("request", request => {
@@ -43,6 +47,40 @@ for (const [size, viewport] of Object.entries({ phone: { width: 412, height: 823
     }
   });
 }
+
+test("@site @mobile @clean-audio preload stays within the layout shift budget on a small phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await observeShifts(page);
+  // Hold the RNNoise download just long enough for .open-download to reveal, then let it finish.
+  const revealed = Promise.withResolvers();
+  await page.route(/^https:\/\/(?:models\.tooldrawer\.app\/v1\/|cdn\.jsdelivr\.net\/npm\/@shiguredo\/)/, async route => {
+    await revealed.promise;
+    await route.fallback();
+  });
+  try {
+    await page.goto("/clean-audio");
+    const cancel = page.getByRole("button", { name: "Cancel model download" });
+    const link = page.getByRole("link", { name: "RNNoise" });
+    await expect(cancel).toBeVisible();
+    await expect(link).toBeVisible();
+    const sample = await page.getByRole("button", { name: "Try a sample" }).boundingBox();
+    expect((await cancel.boundingBox()).y).toBeGreaterThanOrEqual(sample.y + sample.height);
+    await cancel.click({ trial: true });
+    await link.click({ trial: true });
+    await page.locator("#sound").click({ trial: true });
+    revealed.resolve();
+    await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device", { timeout: 30_000 });
+    await expect(page.locator(".open-download")).toBeHidden();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(page.locator(".model-note .ready")).toBeVisible();
+    await expect(link).toBeVisible();
+    await page.locator(".remove-model").click({ trial: true });
+    const shifts = await page.evaluate(() => window.shifts);
+    expect(shifts.reduce((sum, [value]) => sum + value, 0), JSON.stringify(shifts)).toBeLessThan(0.05);
+  } finally {
+    revealed.resolve();
+  }
+});
 
 test("@site a link that opens another tool does not keep the first page's example", async ({ page }) => {
   for (const [path, tool] of [["/cutout?tab=voice", "voice"], ["/clean-audio?tab=transcribe", "transcribe"]]) {

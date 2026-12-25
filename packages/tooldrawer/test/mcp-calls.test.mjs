@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import sharp from "sharp";
+import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 import { createMcpServer } from "../src/mcp-server.mjs";
 import { CODES } from "../src/core/errors.mjs";
 import { createJobs } from "../src/core/jobs.mjs";
@@ -146,7 +147,9 @@ describe("MCP calls", () => {
     assert.match(await errorText("video_editor"), /Call edit_video\.$/);
     assert.match(await errorText("reframe-video"), /Call reframe_video\.$/);
     assert.match(await errorText("redact"), /removed after ToolDrawer 0\.6\.0.*tooldrawer@0\.6\.0 redact/);
-    assert.match(await errorText("open_tool"), /This server's tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, add_captions, reframe_video, find_moments, identify_speakers, remove_music, run_batch\.$/);
+    const listed = (await errorText("open_tool")).match(/This server's tools are ([a-z0-9_, ]+)\.$/)[1].split(", ");
+    assert.deepEqual([...listed].sort(), [...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName).sort());
+    for (const name of ["speak", "transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music", "run_batch"]) assert.ok(listed.includes(name), name);
   });
 
   it("gives a missing model the CLI's code, not the one for a wrong argument", async () => {

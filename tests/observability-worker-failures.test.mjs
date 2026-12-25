@@ -324,3 +324,80 @@ test("Workers Logs keep request URLs and invocation details out, and every Worke
     'observability.js: console.warn("Telemetry delivery failed", service, status === undefined ? kind : status);',
   ]);
 });
+
+test("forward sends one 3-line Sentry envelope per failure, cancels upstream bodies, and skips unconfigured PostHog", async (t) => {
+  const clock = withClock(t, 8_000_000_000);
+  t.mock.method(console, "warn", () => {});
+  clock.advance(120_000);
+  flushPipelineCounts({}, null);
+
+  // Empty batch sends nothing.
+  let fetchCalls = 0;
+  await forward({ ...PH, SENTRY_DSN: DSN }, [], async () => { fetchCalls++; return new Response("{}"); });
+  assert.equal(fetchCalls, 0);
+
+  // 3 Sentry-worthy events + 1 routine event -> 1 PostHog batch + 3 spec-compliant single-event Sentry envelopes,
+  // with every upstream Response.body cancelled (both 200 and non-OK, even if cancel rejects).
+  const events = [
+    { event: "page_viewed", action: "home", tool: "home", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID() },
+    { event: "error", action: "model_fetch", tool: "voice", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(), err_name: "TypeError", err_code: "http_503" },
+    { event: "error", action: "infer", tool: "cutout", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(), err_name: "RangeError", err_code: "oom" },
+    { event: "run_finished", action: "timeout", tool: "transcribe", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID() },
+  ];
+  const sent = [];
+  let cancels = 0;
+  await forward({ ...PH, SENTRY_DSN: DSN, RELEASE_SHA: "abc1234" }, events, async (url, init) => {
+    sent.push({ url: String(url), body: init.body });
+    const status = sent.length === 2 ? 503 : 200;
+    const res = new Response('{"ok":true}', { status });
+    const origCancel = res.body.cancel.bind(res.body);
+    res.body.cancel = () => {
+      cancels++;
+      if (sent.length === 1) return Promise.reject(new Error("already closed"));
+      return origCancel();
+    };
+    return res;
+  });
+  assert.equal(sent.filter(isPostHog).length, 1);
+  const sentryPosts = sent.filter(isSentry);
+  assert.equal(sentryPosts.length, 3, "each Sentry-worthy event gets its own 3-line envelope");
+  for (const post of sentryPosts) {
+    const lines = post.body.split("\n").filter(Boolean);
+    assert.equal(lines.length, 3, "standard 3-line single-event envelope");
+    const { head, type, item } = envelope(post.body);
+    assert.deepEqual(type, { type: "event" });
+    assert.equal(head.event_id, item.event_id, "envelope header event_id matches item event_id");
+  }
+  assert.equal(cancels, 4, "every upstream Response.body is cancelled cleanly");
+  assert.deepEqual(deliveryFailureStats(), { sentry_5xx: 1 }, "cancel rejection does not cause false delivery failure");
+
+  // Unconfigured PostHog skips PostHog completely while still delivering Sentry.
+  const noPhSent = [];
+  await forward({ SENTRY_DSN: DSN, RELEASE_SHA: "abc1234" }, events.slice(0, 2), async (url, init) => {
+    noPhSent.push({ url: String(url), body: init.body });
+    return new Response("{}");
+  });
+  assert.equal(noPhSent.filter(isPostHog).length, 0);
+  assert.equal(noPhSent.filter(isSentry).length, 1);
+
+  // Invalid DSN in a multi-error batch records build failure once (no repeated warn spam per item).
+  clock.advance(120_000);
+  flushPipelineCounts({}, null);
+  await forward({ SENTRY_DSN: "not-a-dsn" }, events.slice(1), async () => new Response("{}"));
+  assert.deepEqual(deliveryFailureStats(), { sentry_build: 1 });
+
+  // Valid DSN with one malformed event isolates the build error so subsequent valid errors still reach Sentry.
+  clock.advance(120_000);
+  flushPipelineCounts({}, null);
+  const mixed = [
+    { event: "error", action: "model_fetch", tool: "voice", surface: "web", edition: "full", visit: randomUUID(), id: null },
+    events[2],
+  ];
+  const isolated = [];
+  await forward({ SENTRY_DSN: DSN, RELEASE_SHA: "abc1234" }, mixed, async (url, init) => {
+    isolated.push({ url: String(url), body: init.body });
+    return new Response("{}");
+  });
+  assert.equal(isolated.filter(isSentry).length, 1, "valid error still sent after sibling build failure");
+  assert.deepEqual(deliveryFailureStats(), { sentry_build: 1 });
+});

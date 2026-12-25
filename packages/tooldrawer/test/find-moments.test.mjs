@@ -5,6 +5,9 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getCacheDir } from "../src/core/cache-dir.mjs";
+import { browserIndex } from "../src/tools/find-moments-browser.mjs";
 import {
   findMoments,
   findMomentsCacheStatus,
@@ -233,6 +236,33 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test("the local index page is isolated and works after its saved models are removed", async (t) => {
+  if (!(await findMomentsCacheStatus()).ready) return t.skip("Requires the cached TinyCLIP model");
+  const { chromium } = await import("playwright-core");
+  const launch = chromium.launchPersistentContext;
+  const isolated = [];
+  let launched = false;
+  t.mock.method(chromium, "launchPersistentContext", async function (...args) {
+    const context = await launch.apply(this, args);
+    launched = true;
+    context.on("page", (page) => page.on("domcontentloaded", () => {
+      isolated.push(page.evaluate(() => crossOriginIsolated));
+    }));
+    return context;
+  });
+  // A running server keeps verified models in memory, so their files may already be gone.
+  const models = new Map();
+  for (const pin of await findMomentsModels()) {
+    const bytes = await readFile(join(getCacheDir(), "find-moments", pin.sha256 + ".bin"));
+    models.set(pin.file, { path: "/nonexistent/" + pin.sha256, bytes });
+  }
+  const input = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const frames = await browserIndex(input, { timestamps: [0.5, 1.5, 2.5], stepSec: 1, assets: models, onProgress() {} });
+  if (!launched) return t.skip("Google Chrome is not available");
+  assert.equal(frames.length, 3);
+  assert.deepEqual(await Promise.all(isolated), [true]);
 });
 
 test("findMoments integration: query, index cache reuse, highlights, clip & thumbnail export", async (t) => {

@@ -8,6 +8,12 @@ const CHUNK = 4 * 1024 * 1024;
 const ORIGIN = "http://127.0.0.1";
 const FILES = new Set(["moments-worker.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]);
 
+// Isolate the page like the website, so the model can use as many threads as it does there.
+const HEADERS = {
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-embedder-policy": "require-corp",
+};
+
 export async function browserIndex(input, { timestamps, stepSec, assets, signal, onProgress }) {
   signal?.throwIfAborted();
   let context;
@@ -28,10 +34,11 @@ export async function browserIndex(input, { timestamps, stepSec, assets, signal,
       const url = new URL(route.request().url());
       if (url.origin !== ORIGIN) return route.abort();
       const name = url.pathname.slice(1);
-      if (!name) return route.fulfill({ contentType: "text/html", body: '<input type="file">' });
+      if (!name) return route.fulfill({ headers: HEADERS, contentType: "text/html", body: '<input type="file">' });
       if (FILES.has(name)) return route.fulfill({
         path: fileURLToPath(new URL("../video-runtime/" + name, import.meta.url)),
         contentType: name.endsWith(".wasm") ? "application/wasm" : "text/javascript",
+        headers: HEADERS,
       });
       const asset = assets.get(name);
       const offset = Number(url.searchParams.get("offset"));

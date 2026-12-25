@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, noteShell, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp } from "./isolate.mjs";
 
 export const cli = "claude";
@@ -52,7 +52,7 @@ export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, h
 
 export function parse(text) {
   const out = { model: null, toolCalls: [], shellCommands: [], finalText: "" };
-  const texts = [], byId = new Map();
+  const texts = [], byId = new Map(), shells = new Map();
   for (const ev of jsonLines(text)) {
     if (ev.type === "system" && ev.subtype === "init") out.model = ev.model || null;
     // A rate-limited turn can still end with subtype "success". Only trust
@@ -68,11 +68,16 @@ export function parse(text) {
         }
         const m = /^mcp__(.+?)__(.+)$/.exec(c.name || "");
         if (m) { const call = { server: m[1], name: m[2], args: c.input || {}, error: false }; out.toolCalls.push(call); byId.set(c.id, call); }
-        else if (c.name === "Bash" && c.input?.command) out.shellCommands.push(c.input.command);
+        else if (c.name === "Bash" && c.input?.command) { shells.set(c.id, out.shellCommands.length); out.shellCommands.push(c.input.command); }
       }
     }
     if (ev.type === "user") {
-      for (const c of ev.message?.content || []) if (c?.type === "tool_result" && c.is_error && byId.has(c.tool_use_id)) byId.get(c.tool_use_id).error = true;
+      for (const c of ev.message?.content || []) {
+        if (c?.type !== "tool_result") continue;
+        if (c.is_error && byId.has(c.tool_use_id)) byId.get(c.tool_use_id).error = true;
+        const i = shells.get(c.tool_use_id);
+        if (i !== undefined) noteShell(out, i, c.content, c.is_error);
+      }
     }
     if (ev.type === "result" && typeof ev.result === "string") out.finalText = ev.result;
   }

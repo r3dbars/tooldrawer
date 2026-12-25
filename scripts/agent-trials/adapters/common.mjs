@@ -5,7 +5,7 @@
 //   parse(text)              -> { model, toolCalls, shellCommands, finalText }: read a saved transcript
 //   run({ prompt, cwd, setup, mcpUrl, localMcpCommand, env, timeoutMs, home, transcriptPath })
 //     -> { cli, version, model, toolCalls: [{ server, name, args, error }], shellCommands, finalText,
-//          exitCode, timedOut, durationMs, transcriptPath, error? }
+//          shellFailures?: [{ index, exit, receipts }], exitCode, timedOut, durationMs, transcriptPath, error? }
 //
 // setup is "remote" (hosted MCP only), "local" (local stdio MCP) or "cli" (no MCP, shell and the
 // agent skill). localMcpCommand is [command, ...args] for the local server. env holds the tool
@@ -46,6 +46,28 @@ export function baseEnv(extra = {}) {
 
 export function jsonLines(text) {
   return String(text).split("\n").map(l => l.trim()).filter(Boolean).flatMap(l => { try { return [JSON.parse(l)]; } catch { return []; } });
+}
+
+// What a shell command's output says about failure: null when nothing does, else { exit, receipts }.
+// receipts holds the ok value of each --json reply, and false for each plain-text error. They see
+// through `tooldrawer … || say …`, which exits 0, and through a later step that failed after
+// ToolDrawer had saved.
+export function shellFailure(command, output, exitFailed) {
+  const exit = Boolean(exitFailed);
+  const text = typeof output === "string" ? output : JSON.stringify(output ?? "").replaceAll("\\n", "\n").replaceAll("\\", "");
+  // A receipt the command itself spells out is an echo.
+  const receipts = /ok\W{1,6}(?:true|false)/.test(command) ? [] : [...text.matchAll(/"ok"\s*:\s*(true|false)|^Error: /gm)].map(m => m[1] === "true");
+  // With a fallback, a run that left no receipt and no saved path has nothing to show it worked.
+  const unproven = /\btooldrawer\b[^\n]*\|\|/.test(command) && !receipts.length && !/^\/.+\.\w+\s*$/m.test(text);
+  return exit || unproven || receipts.includes(false) ? { exit, receipts } : null;
+}
+// Adds what a shell command showed to out.shellFailures, if it failed.
+export function noteShell(out, index, output, exitFailed) {
+  const failure = shellFailure(out.shellCommands[index], output, exitFailed);
+  if (failure) (out.shellFailures ??= []).push({ index, ...failure });
+}
+export function addShell(out, command, output, exitFailed) {
+  noteShell(out, out.shellCommands.push(command) - 1, output, exitFailed);
 }
 
 // watch, when given, is polled every two seconds and returns a reason to stop the agent early
@@ -99,7 +121,7 @@ export async function runAgent({ cli, version, build, parse }, { prompt, cwd, se
   return {
     cli, version: typeof version === "function" ? version() : version, model: parsed.model || command.model || null,
     ...(parsed.searched && { searched: true, queries: parsed.queries || [] }),
-    toolCalls: parsed.toolCalls, shellCommands: parsed.shellCommands, finalText: parsed.finalText,
+    toolCalls: parsed.toolCalls, shellCommands: parsed.shellCommands, ...(parsed.shellFailures && { shellFailures: parsed.shellFailures }), finalText: parsed.finalText,
     exitCode: r.code, timedOut: r.timedOut, durationMs: r.ms, transcriptPath: transcriptPath || null, ...(error && { error }),
   };
 }

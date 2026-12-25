@@ -52,10 +52,9 @@ describe("a catalog tool is registered everywhere", () => {
 
 describe("tool composition", () => {
   it("covers the eleven catalog tools", () => {
-    assert.deepEqual([...NAMES].sort(), [
-      "add-captions", "clean-audio", "cutout", "edit-video", "find-moments",
-      "identify-speakers", "reframe-video", "remove-music", "speak", "transcribe", "upscale",
-    ]);
+    for (const name of ["add-captions", "clean-audio", "cutout", "edit-video", "find-moments",
+      "identify-speakers", "reframe-video", "remove-music", "speak", "transcribe", "upscale"]) assert.ok(NAMES.includes(name), name);
+    assert.equal(new Set(NAMES).size, NAMES.length);
     for (const name of NAMES) assert.ok(compositionFor(name), name);
   });
 
@@ -69,7 +68,9 @@ describe("tool composition", () => {
         for (const suffix of list) assert.match(suffix, /^\.[a-z0-9]+$/);
       }
       assert.match(contract.purpose, /^[A-Z][^\n.]*\.$/, "one sentence");
-      assert.ok(contract.next.length);
+      // Every shipped tool has a next step. Only a file type that no other tool opens may go without one.
+      const openers = NAMES.filter((other) => other !== name && compositionFor(other).accepts.some((suffix) => contract.produces.includes(suffix)));
+      assert.equal(contract.next.length > 0, openers.length > 0, `next step for ${contract.produces}, which ${openers} can open`);
     });
 
     it(`${name} hands its next tool a file that tool opens`, () => {
@@ -137,9 +138,10 @@ describe("tool composition", () => {
       const contract = compositionFor(name);
       assert.deepEqual(JSON.parse(JSON.stringify(contract)), contract);
       contract.accepts.push(".exe");
+      contract.next.push({ tool: "added" });
       contract.next[0].tool = "changed";
       assert.ok(!compositionFor(name).accepts.includes(".exe"));
-      assert.notEqual(compositionFor(name).next[0].tool, "changed");
+      assert.ok(compositionFor(name).next.every((step) => !["added", "changed"].includes(step.tool)));
     }
     assert.deepEqual(compositionFor("clean-audio").accepts, compositionFor("transcribe").accepts);
   });

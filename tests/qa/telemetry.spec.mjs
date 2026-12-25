@@ -159,14 +159,17 @@ test("@telemetry catalog queries, setup and small Android devices produce bounde
   const results = page.locator("button.dr-item:visible");
   await page.locator("#toolSwitch").click();
   await expect(search).toBeVisible();
+  await expect(results.first()).toBeVisible();
   const listed = await results.count();
   await search.fill(canary);
   await expect(page.locator("#drawerList h3")).toBeVisible();
+  await expect(results).toHaveCount(listed);
   await search.blur();
   await expect.poll(() => events.some(e => e.action === "search_empty")).toBe(true);
   await search.fill("transcribe");
   await expect(results.first()).toHaveAttribute("data-tool", "transcribe");
-  await expect(results).toHaveCount(listed);
+  // A clear match is listed alone, as many rows as the event reports below.
+  await expect(results).toHaveCount(1);
   await search.blur();
   await expect.poll(() => events.some(e => e.action === "search_hit")).toBe(true);
   expect(events.filter(e => e.action === "search_empty")).toEqual([expect.objectContaining({ matches: 0 })]);

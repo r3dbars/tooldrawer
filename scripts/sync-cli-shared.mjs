@@ -29,6 +29,7 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/find-moments/core.js", "packages/tooldrawer/src/shared/find-moments/core.js"],
   ["src/tools/identify-speakers/origins.json", "packages/tooldrawer/src/shared/identify-speakers-origins.json"],
   ["src/tools/identify-speakers/core.js", "packages/tooldrawer/src/shared/identify-speakers/core.js"],
+  ["src/tools/identify-speakers/align.js", "packages/tooldrawer/src/shared/identify-speakers/align.js"],
   ["src/tools/identify-speakers/format.js", "packages/tooldrawer/src/shared/identify-speakers/format.js"],
   ["src/tools/remove-music/origins.json", "packages/tooldrawer/src/shared/remove-music-origins.json"],
   ["src/tools/remove-music/core.js", "packages/tooldrawer/src/shared/remove-music/core.js"],

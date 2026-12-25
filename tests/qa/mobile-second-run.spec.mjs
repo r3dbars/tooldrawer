@@ -361,7 +361,10 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
           await page.locator("#toolSwitch").tap();
           const dialog = page.getByRole("dialog", { name: "Tool drawer" });
           await expect(dialog).toBeVisible();
-          const drawerIds = await dialog.locator("button[data-tool]").evaluateAll((nodes) => nodes.map((n) => n.dataset.tool));
+          // The dialog can open before the catalog chunk finishes loading.
+          const buttons = dialog.locator("button[data-tool]");
+          await expect(buttons).toHaveCount(catalog.length);
+          const drawerIds = await buttons.evaluateAll((nodes) => nodes.map((n) => n.dataset.tool));
           expect(drawerIds.sort()).toEqual(catalog.map((t) => t.id).sort());
           const drawerOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
           expect(drawerOverflow, "tool drawer overflow at 320px").toBeLessThanOrEqual(1);

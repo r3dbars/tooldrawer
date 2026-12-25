@@ -174,7 +174,9 @@ export async function openTake(long) {
     async read(from, to) {
       const pcm = new Int16Array(to - from);
       await file.read(pcm, 0, pcm.byteLength, from * 2);
-      return Float32Array.from(pcm, (v) => v / 0x7fff);
+      const samples = new Float32Array(pcm.length);
+      for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 0x7fff;
+      return samples;
     },
     async close() {
       await file.close();
