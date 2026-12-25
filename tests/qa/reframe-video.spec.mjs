@@ -852,17 +852,28 @@ test("@reframe-video Start over and a new video ask before losing an edit", asyn
 
   await choose(WIDE_CLIP);
   await expect(dialog).toContainText("Open another video and lose your edits?");
+  const name = panel.locator(".filename"), output = panel.locator(".output"), sampleName = await name.textContent();
   await dialog.getByRole("button", { name: "Discard edits" }).click();
-  await expect(panel.locator(".rf")).toHaveCount(0);
+  // The edited video waits, out of reach, until the new one is ready.
   await expect(panel.getByRole("progressbar")).toBeVisible();
+  await expect(name).not.toHaveText(sampleName);
+  await expect(output).toHaveJSProperty("inert", true);
+  await expect(button("Start over")).toBeDisabled();
+  // So Cancel gives it back whole: its name, the edit and Undo. It can still be lost, so the tool asks again.
   await button("Cancel").click();
-  await expect(button("Choose a video")).toBeVisible();
+  await expect(panel.getByRole("progressbar")).toBeHidden();
+  await expect(output).toHaveJSProperty("inert", false);
+  await expect(name).toHaveText(sampleName);
+  await expect(button("Undo")).toBeEnabled();
+  await expect.poll(async () => who(await canvasLook(stage)), { message: "the edit survived Cancel" }).toBe("right");
+  await button("Start over").click();
+  await expect(dialog).toContainText("Start over and lose your edits?");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.locator("dialog.host-save")).toHaveCount(0);
 
-  // A saved edit is safe, so Start over asks nothing.
-  await button("Try a sample").click();
-  await reframeReady(panel, 60_000);
-  await chooseRight(panel);
-  await download(page, button("Save video"), VERTICAL_NAME);
+  // It still saves, with the edit in the file. A saved edit is safe, so Start over asks nothing.
+  const bytes = await download(page, button("Save video"), VERTICAL_NAME);
+  checkReframed(await savedVideo(page, bytes, [1]), ["right"]);
   await expect(panel.locator(".rf-note")).toContainText("long.");
   await button("Start over").click();
   await expect(dialog).toHaveCount(0);

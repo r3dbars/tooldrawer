@@ -15,8 +15,10 @@ export const REFRAME_READY = 300_000;
 export const REFRAME_SAVE = 120_000;
 const TEAL = [47, 143, 131], AMBER = [217, 150, 43];
 
+// A finished video stays on screen, inert, until the next one replaces it, so seeing the
+// editor is not enough: it must be ready to use.
 export async function reframeReady(panel, timeout = REFRAME_READY) {
-  await expect(panel.locator(".rf")).toBeVisible({ timeout });
+  await expect(panel.locator(".output:not([inert]) .rf")).toBeVisible({ timeout });
   await expect(panel.locator("progress")).toBeHidden();
 }
 
