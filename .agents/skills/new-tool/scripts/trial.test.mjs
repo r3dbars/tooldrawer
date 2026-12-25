@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, existsSync, mkdtempSync, writeFileSync, rmSync, linkSync, readFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, existsSync, writeFileSync, rmSync, linkSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -11,27 +10,8 @@ import { assess } from "./requirements.mjs";
 import { contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
 import { batchExport, localRequest, verifyLocal } from "./local-evidence.mjs";
 import { inspect } from "./trial.mjs";
-
-function setup(t) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "trial-test-")));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const put = (name, data) => {
-    const file = join(dir, name);
-    writeFileSync(file, typeof data === "string" ? data : JSON.stringify(data));
-    return file;
-  };
-  const run = (action, ...args) => spawnSync(process.execPath,
-    [fileURLToPath(new URL("./trial.mjs", import.meta.url)), action, dir, ...args], { encoding: "utf8" });
-  const pair = (i, value = "result-" + i) => {
-    const input = put(i + "-input", "source-" + i);
-    const expected = put(i + "-ref", value);
-    const { bytes, sha256 } = fingerprint(expected);
-    const local = put(i + "-receipt", { id: "example", bytes, sha256,
-      cli: put(i + "-cli", value), stdio: put(i + "-stdio", value), batch: put(i + "-batch", value) });
-    return { input, expected, local, web: put(i + "-web", value) };
-  };
-  return { dir, put, pair, run };
-}
+import { setup } from "./trial-fixture.mjs";
+import "./trial-proof-cases.mjs";
 
 test("reopens each surface and rejects reused, changed or empty files", t => {
   const { pair, put } = setup(t);
@@ -247,16 +227,20 @@ test("intake flags missing LICENSE, unknown datasets, and blocks NC training dat
   assert.equal(sNoLic, 0);
   assert.equal(rNoLic.status, "review");
   assert.ok(rNoLic.review.some(r => /Missing standalone LICENSE/i.test(r)));
+  assert.ok(rNoLic.findings.missingFiles.some(f => f.code === "missing_license_file"));
 
-  // Apache-2.0 boilerplate ("commercial and non-commercial use") must NOT falsely block.
+  // Apache-2.0 boilerplate ("commercial and non-commercial use") must NOT falsely block,
+  // while still flagging undisclosed training provenance when no datasets are declared.
   const [sBoiler, rBoiler] = runIntake({
     ...base,
     siblings: [...base.siblings, { rfilename: "LICENSE", size: 500 }],
     readme: "Permitted for commercial and non-commercial use under Apache-2.0.",
   });
   assert.equal(sBoiler, 0);
-  assert.equal(rBoiler.status, "candidate");
+  assert.equal(rBoiler.status, "review");
   assert.deepEqual(rBoiler.blocked, []);
+  assert.deepEqual(rBoiler.findings.explicitUseRestrictions, []);
+  assert.ok(rBoiler.findings.unclearTrainingTerms.some(f => f.code === "undisclosed_training_data"));
 
   // Day 5a gap: MIT card trained on CubiCasa5K (via tags / model-index / README) -> hard block (exit 2).
   const readmeNc = put("README-nc.md", "# Floorplan\nTrained on CubiCasa5K (CC BY-NC 4.0 non-commercial research).");
@@ -267,8 +251,10 @@ test("intake flags missing LICENSE, unknown datasets, and blocks NC training dat
   assert.equal(rNc.status, "blocked");
   assert.ok(rNc.blocked.some(b => /CubiCasa5K/i.test(b)));
   assert.ok(rNc.blocked.some(b => /noncommercial/i.test(b)));
+  assert.ok(rNc.findings.explicitUseRestrictions.some(f => f.code === "noncommercial_dataset" && f.severity === "blocked"));
+  assert.ok(rNc.findings.explicitUseRestrictions.some(f => f.code === "readme_noncommercial_restriction" && f.severity === "blocked"));
 
-  // Day 5b gap: Apache-2.0 card with unknown dataset in README -> review flag.
+  // Day 5b gap: Apache-2.0 card with unknown dataset in README -> review flag under unclearTrainingTerms.
   const [sUnk, rUnk] = runIntake({
     ...base, id: "example/barcodes",
     siblings: [...base.siblings, { rfilename: "LICENSE", size: 500 }],
@@ -277,6 +263,212 @@ test("intake flags missing LICENSE, unknown datasets, and blocks NC training dat
   assert.equal(sUnk, 0);
   assert.equal(rUnk.status, "review");
   assert.ok(rUnk.review.some(r => /unknown or undocumented/i.test(r)));
+  assert.ok(rUnk.findings.unclearTrainingTerms.some(f => f.code === "unknown_training_dataset"));
+});
+
+test("intake distinguishes unresolved evidence, missing files, unclear training terms and explicit use restrictions", t => {
+  const { dir, put, run } = setup(t);
+  const runIntake = (meta, extraArgs = []) => {
+    const file = put("case-" + Math.random().toString(36).slice(2) + ".json", meta);
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./intake.mjs", import.meta.url)),
+      meta.id, "--fixture", file, ...extraArgs], { encoding: "utf8" });
+    const parsed = JSON.parse(result.stdout);
+    const allFindings = Object.values(parsed.findings).flat();
+    for (const msg of parsed.blocked) assert.ok(allFindings.some(f => f.severity === "blocked" && f.message === msg), "Unclassified block: " + msg);
+    for (const msg of parsed.review) assert.ok(allFindings.some(f => f.severity === "review" && f.message === msg), "Unclassified review: " + msg);
+    return [result.status, parsed];
+  };
+  const codes = (report, cat) => report.findings[cat].map(f => f.code);
+
+  // Minimal candidate fixture without README or runtime config keeps candidate status (smoke.mjs contract).
+  const [sCand, rCand] = runIntake({
+    id: "example/labels", sha: "a".repeat(40), private: false, gated: false,
+    pipeline_tag: "text-classification", cardData: { license: "mit" },
+    siblings: [{ rfilename: "model.onnx", size: 1200 }, { rfilename: "LICENSE", size: 120 }],
+  });
+  assert.equal(sCand, 0);
+  assert.equal(rCand.status, "candidate");
+  assert.deepEqual(Object.values(rCand.findings).flat(), []);
+
+  // Case 1 (embedder pattern): missing LICENSE, mixed + unlisted README table datasets, arch ONNX + custom .py.
+  const readmeEmbed = put("embed-readme.md", [
+    "# Embedder",
+    "| Dataset | Paper | Pairs |",
+    "| --- | --- | --- |",
+    "| [Forum Archive](https://huggingface.co/datasets/example/forum_xml) (Title, Body) | - | 100 |",
+    "| [Public Comments (2015-2018)](https://example.com/comments) | - | 500 |",
+    "| [Caption Corpus](https://example.com/captions) | - | 200 |",
+    "| **Total** | | **800** |",
+  ].join("\n"));
+  const [sEmbed, rEmbed] = runIntake({
+    id: "example/embed-mini", sha: "1".repeat(40), private: false, gated: false,
+    pipeline_tag: "sentence-similarity", library_name: "sentence-transformers",
+    cardData: { license: "apache-2.0", base_model: ["example/base-mini"], datasets: ["example/forum_xml", "example/qa_pairs"] },
+    siblings: [
+      { rfilename: "README.md", size: 400 }, { rfilename: "config.json", size: 200 },
+      { rfilename: "tokenizer.json", size: 1000 }, { rfilename: "onnx/model.onnx", size: 90_000_000 },
+      { rfilename: "onnx/model_qint8_arm64.onnx", size: 23_000_000 }, { rfilename: "pytorch_model.bin", size: 90_000_000 },
+      { rfilename: "train_script.py", size: 500 },
+    ],
+  }, ["--readme", readmeEmbed]);
+  assert.equal(sEmbed, 0);
+  assert.equal(rEmbed.status, "review");
+  assert.deepEqual(codes(rEmbed, "explicitUseRestrictions"), []);
+  assert.ok(codes(rEmbed, "missingFiles").includes("missing_license_file"));
+  assert.ok(!codes(rEmbed, "missingFiles").includes("missing_tokenizer_files"));
+  assert.ok(codes(rEmbed, "unclearTrainingTerms").includes("card_base_model"));
+  assert.ok(codes(rEmbed, "unclearTrainingTerms").includes("card_datasets"));
+  const unlistedFinding = rEmbed.findings.unclearTrainingTerms.find(f => f.code === "readme_unlisted_training_datasets");
+  assert.ok(unlistedFinding);
+  assert.match(unlistedFinding.evidence, /Public Comments/);
+  assert.match(unlistedFinding.evidence, /Caption Corpus/);
+  assert.doesNotMatch(unlistedFinding.evidence, /Forum Archive/);
+  assert.ok(codes(rEmbed, "unresolvedEvidence").includes("arch_specific_graph"));
+  assert.ok(codes(rEmbed, "unresolvedEvidence").includes("custom_code"));
+
+  // Case 2 (NER table pattern): NC only on older variants stays blocked (no lowering) as unresolvedEvidence,
+  // while the older variant itself blocks as explicitUseRestrictions.
+  const readmeTable = put("ner-readme.md", [
+    "# Entity Tagger",
+    "## Available models",
+    "| Release | Model Name | License |",
+    "| - | - | - |",
+    "| v0 | [example/ner-base](https://huggingface.co/example/ner-base) | cc-by-nc-4.0 |",
+    "| v1 | [example/ner-small-v1](https://huggingface.co/example/ner-small-v1) | cc-by-nc-4.0 |",
+    "| v2.1 | [example/ner-small-v2.1](https://huggingface.co/example/ner-small-v2.1) | apache-2.0 |",
+  ].join("\n"));
+  const nerBase = {
+    sha: "2".repeat(40), private: false, gated: false,
+    pipeline_tag: "token-classification", library_name: "nerlib",
+    cardData: { license: "apache-2.0", datasets: ["example/ner-corpus"] },
+    siblings: [
+      { rfilename: "README.md", size: 300 }, { rfilename: "ner_config.json", size: 200 },
+      { rfilename: "pytorch_model.bin", size: 600_000_000 },
+    ],
+  };
+  const [sV21, rV21] = runIntake({ ...nerBase, id: "example/ner-small-v2.1" }, ["--readme", readmeTable]);
+  assert.equal(sV21, 2);
+  assert.equal(rV21.status, "blocked");
+  assert.deepEqual(codes(rV21, "explicitUseRestrictions"), []);
+  const otherVar = rV21.findings.unresolvedEvidence.find(f => f.code === "readme_other_variant_nc_mention");
+  assert.ok(otherVar && otherVar.severity === "blocked");
+  assert.match(otherVar.evidence, /v0.*v1/);
+  for (const code of ["missing_license_file", "missing_safe_weights", "missing_onnx_graph", "missing_tokenizer_files"])
+    assert.ok(codes(rV21, "missingFiles").includes(code), "Expected missingFiles." + code);
+  assert.ok(codes(rV21, "unclearTrainingTerms").includes("card_datasets"));
+
+  const [sV1, rV1] = runIntake({ ...nerBase, id: "example/ner-small-v1" }, ["--readme", readmeTable]);
+  assert.equal(sV1, 2);
+  assert.equal(rV1.status, "blocked");
+  assert.ok(rV1.findings.explicitUseRestrictions.some(f => f.code === "readme_noncommercial_restriction" && f.severity === "blocked"));
+  assert.ok(!codes(rV1, "unresolvedEvidence").includes("readme_other_variant_nc_mention"));
+
+  // Case 3 (language detector pattern): safetensors > 25 MB, no ONNX, no LICENSE, tokenizer present.
+  const [sLang, rLang] = runIntake({
+    id: "example/lang-detect", sha: "3".repeat(40), private: false, gated: false,
+    pipeline_tag: "text-classification", library_name: "transformers",
+    cardData: { license: "mit", base_model: "example/xlm-base", datasets: "example/lang-id" },
+    siblings: [
+      { rfilename: "README.md", size: 300 }, { rfilename: "config.json", size: 200 },
+      { rfilename: "sentencepiece.bpe.model", size: 5_000_000 }, { rfilename: "tokenizer.json", size: 9_000_000 },
+      { rfilename: "model.safetensors", size: 1_100_000_000 }, { rfilename: "pytorch_model.bin", size: 1_100_000_000 },
+    ],
+    readme: "# Language Detector\nFine-tuned on example/lang-id.",
+  });
+  assert.equal(sLang, 0);
+  assert.equal(rLang.status, "review");
+  assert.deepEqual(codes(rLang, "explicitUseRestrictions"), []);
+  assert.ok(codes(rLang, "missingFiles").includes("missing_license_file"));
+  assert.ok(codes(rLang, "missingFiles").includes("missing_onnx_graph"));
+  assert.ok(!codes(rLang, "missingFiles").includes("missing_safe_weights"));
+  assert.ok(!codes(rLang, "missingFiles").includes("missing_tokenizer_files"));
+  assert.ok(codes(rLang, "unresolvedEvidence").includes("large_preconversion_weights"));
+  assert.ok(codes(rLang, "unclearTrainingTerms").includes("card_datasets"));
+
+  // Case 4 (sentence splitter pattern): ONNX present, config.json present, missing LICENSE, missing tokenizer, undisclosed dataset.
+  const [sSplit, rSplit] = runIntake({
+    id: "example/split-1l", sha: "4".repeat(40), private: false, gated: false,
+    pipeline_tag: "token-classification", library_name: "transformers",
+    config: { architectures: ["SubwordXLMForTokenClassification"], model_type: "xlm-token" },
+    cardData: { license: "mit" },
+    siblings: [
+      { rfilename: "README.md", size: 200 }, { rfilename: "config.json", size: 900 },
+      { rfilename: "model.onnx", size: 399_000_000 }, { rfilename: "model.safetensors", size: 790_000_000 },
+    ],
+    readme: "# split-1l\nSentence segmentation model. See paper for details.",
+  });
+  assert.equal(sSplit, 0);
+  assert.equal(rSplit.status, "review");
+  assert.deepEqual(codes(rSplit, "explicitUseRestrictions"), []);
+  assert.ok(codes(rSplit, "missingFiles").includes("missing_license_file"));
+  assert.ok(codes(rSplit, "missingFiles").includes("missing_tokenizer_files"));
+  assert.ok(codes(rSplit, "unclearTrainingTerms").includes("undisclosed_training_data"));
+  assert.ok(codes(rSplit, "unresolvedEvidence").includes("large_graph_artifact"));
+
+  // Case 5 (custom VAD license pattern): explicit use/deployment restrictions in LICENSE + missing NOTICES + undisclosed dataset.
+  const customLicense = put("custom-LICENSE", [
+    "Open Source License",
+    "Licensed pursuant to the Apache License v2.0 (provided below), with the following additional conditions:",
+    "1. You may not Deploy the software in a way that competes with Vendor's offerings, including without limitation enabling any third party to develop or deploy Applications.",
+    "2. You may Deploy the software solely to create and enable deployment of your Application(s) solely for your benefit and the benefit of your direct End Users.",
+    "3. Refer to the \"NOTICES\" file in the root directory for third-party BSD notices.",
+  ].join("\n"));
+  const vadMeta = {
+    id: "example/vad-onnx", sha: "5".repeat(40), private: false, gated: false,
+    pipeline_tag: "voice-activity-detection", library_name: "onnx-asr",
+    cardData: { license: "other", license_name: "custom-vad-license", license_link: "LICENSE", base_model: "example/vad-upstream" },
+    siblings: [
+      { rfilename: "README.md", size: 300 }, { rfilename: "LICENSE", size: 500 },
+      { rfilename: "config.json", size: 31 }, { rfilename: "model.onnx", size: 320_000 },
+    ],
+    readme: "# VAD ONNX\nProcesses 16 kHz audio in 16 ms steps.",
+  };
+  const [sVadNoLic, rVadNoLic] = runIntake(vadMeta);
+  assert.equal(sVadNoLic, 0);
+  assert.equal(rVadNoLic.status, "review");
+  assert.equal(rVadNoLic.licenseChecked, false);
+  assert.deepEqual(codes(rVadNoLic, "explicitUseRestrictions"), []);
+  assert.ok(codes(rVadNoLic, "unresolvedEvidence").includes("license_file_unchecked"));
+  assert.ok(codes(rVadNoLic, "unclearTrainingTerms").includes("undisclosed_training_data"));
+
+  const [sVadLic, rVadLic] = runIntake(vadMeta, ["--license", customLicense]);
+  assert.equal(sVadLic, 2);
+  assert.equal(rVadLic.status, "blocked");
+  assert.equal(rVadLic.licenseChecked, true);
+  assert.ok(rVadLic.findings.explicitUseRestrictions.some(f => f.code === "license_use_restriction" && f.severity === "blocked"));
+  assert.ok(codes(rVadLic, "missingFiles").includes("missing_referenced_notice"));
+  assert.ok(codes(rVadLic, "unclearTrainingTerms").includes("undisclosed_training_data"));
+  assert.ok(!codes(rVadLic, "missingFiles").includes("missing_tokenizer_files"));
+
+  // Control: standard Apache-2.0 text with "additional or different license terms" must NOT falsely trigger license_use_restriction.
+  const apacheLicense = put("apache-LICENSE", [
+    "Apache License, Version 2.0",
+    "You may add Your own copyright statement to Your modifications and may provide additional or different license terms for Your modifications.",
+  ].join("\n"));
+  const [sApache, rApache] = runIntake({
+    id: "example/clean-vad", sha: "6".repeat(40), private: false, gated: false,
+    pipeline_tag: "voice-activity-detection", cardData: { license: "apache-2.0" },
+    siblings: [{ rfilename: "LICENSE", size: 200 }, { rfilename: "model.onnx", size: 320_000 }],
+  }, ["--license", apacheLicense]);
+  assert.equal(sApache, 0);
+  assert.equal(rApache.status, "candidate");
+  assert.deepEqual(codes(rApache, "explicitUseRestrictions"), []);
+
+  // trial.mjs start forwards --license and review.mjs prints categorized sections without leaking preview links.
+  const vadMetaPath = put("vad-start-meta.json", vadMeta);
+  const startRes = run("start", "https://huggingface.co/example/vad-onnx", "Trim dead air",
+    "--fixture", vadMetaPath, "--license", customLicense);
+  assert.equal(startRes.status, 2);
+  const savedIntake = join(dir, "intake.json");
+  const reviewRes = spawnSync(process.execPath, [fileURLToPath(new URL("./review.mjs", import.meta.url)),
+    savedIntake, "trim-dead-air"], { encoding: "utf8" });
+  assert.equal(reviewRes.status, 0, reviewRes.stderr);
+  assert.match(reviewRes.stdout, /Explicit use restrictions:/);
+  assert.match(reviewRes.stdout, /Unresolved evidence:/);
+  assert.match(reviewRes.stdout, /Missing files:/);
+  assert.match(reviewRes.stdout, /Unclear training terms:/);
+  assert.match(reviewRes.stdout, /No preview or export verified/);
+  assert.doesNotMatch(reviewRes.stdout, /td_probe|founder review|export — pending/);
 });
 
 test("clearRights enforces trainingData provenance and separate non-trivial license text", t => {
@@ -546,39 +738,56 @@ test("review separates second-run downloads from local audit captures", t => {
   const web = surface("0123456789"), panel = surface("abcdef1234");
   const audit = changes => file("capture", { id, commit, web, panel, ...changes });
   const saved = file("retry", "label-17");
-  const flow = { id, commit, sample, replacement, afterLateSample: replacement,
+  const retained = file("retained-edit", "label-17");
+  const afterLateSample = file("late-race", "result-1");
+  const flow = { id, commit, sample, replacement, afterLateSample,
     comparison: "Source says seventeen, preview says seventy", correction: "Changed seventy to seventeen",
     reopened: "Parsed label equals seventeen", retryHint: "Choose a complete file",
     action: "edit", imperfect: file("mistake", "label-70"), corrected: file("target", "label-17"), failedSaveExports: 0,
-    retainedSha256: saved.sha256, saved, invalidExports: 0, invalidStatus: "error",
+    retained, retainedSha256: retained.sha256, saved, invalidExports: 0, invalidStatus: "error",
     recovered: file("recovery", "result-1"), audit: audit({}) };
   const review = changes => workflowReview({ ...flow, ...changes }, evidence, id, commit);
   const pass = { pass: true };
   assert.deepEqual(review({}), { output: pass, localAudit: pass });
-  assert.deepEqual(review({ action: "reject", saved: file("retry2", "result-1"),
-    retainedSha256: replacement }).output, pass);
+  const rejectSaved = file("retry2", "result-1");
+  const rejectRetained = file("retained2", "result-1");
+  assert.deepEqual(review({ action: "reject", saved: rejectSaved,
+    retained: rejectRetained, retainedSha256: rejectRetained.sha256 }).output, pass);
   for (const change of [
-    { afterLateSample: sample }, { replacement: sample }, { comparison: "pass" }, { imperfect: saved },
-    { reopened: flow.correction }, { failedSaveExports: 1 }, { retainedSha256: replacement },
+    { afterLateSample: file("late-stale", "result-0") },
+    { afterLateSample: replacement }, // unbacked bare digest string
+    { afterLateSample: evidence[1].files[2] }, // reused raw export inode
+    { retained: undefined, retainedSha256: saved.sha256 }, // unbacked bare digest string
+    { retained: saved, retainedSha256: saved.sha256 }, // reused saved inode
+    { replacement: sample }, { comparison: "pass" }, { imperfect: saved },
+    { reopened: flow.correction }, { failedSaveExports: 1 },
+    { retained: file("retained-wrong", "result-1"), retainedSha256: replacement },
     { saved: flow.corrected }, { invalidExports: 1 }, { invalidStatus: "empty" },
     { recovered: evidence[1].files[2] }, { recovered: file("stale", "result-0") },
-    { saved: file("unchanged", "result-1"), retainedSha256: replacement },
-    { saved: file("plausible", "label-71"), retainedSha256: file("other", "label-71").sha256 },
+    { saved: file("unchanged", "result-1"), retained: file("ret-unchanged", "result-1"), retainedSha256: replacement },
+    { saved: file("plausible", "label-71"), retained: file("other", "label-71"), retainedSha256: file("other2", "label-71").sha256 },
   ]) {
     const result = review(change);
     assert.equal(result.output.pass, false, JSON.stringify(change));
     assert.deepEqual(result.localAudit, pass);
   }
   assert.equal(review({ commit: "old" }).output.pass, false);
+  const impossibleOrder = ["td_export.browser_started", "td_run_finished.ready", "td_run_started"];
+  const badRequestedOrder = ["td_run_started", "td_run_finished.ready", "td_export.browser_started", "td_export.requested"];
   for (const change of [
     { commit: "old" }, { panel: web }, { web: { ...web, probe: "production" } },
     { web: { ...web, observed: ["200"] } }, { panel: { ...panel, observed: labels.slice(1) } },
     { panel: { ...panel, expected: ["td_error"], observed: ["td_error"] } },
     { web: { ...web, observed: [...labels, "td_export.browser_started"] } },
+    { web: { ...web, observed: impossibleOrder } },
+    { panel: { ...panel, expected: impossibleOrder, observed: impossibleOrder } },
+    { web: { ...web, expected: badRequestedOrder, observed: badRequestedOrder } },
+    { stub: true },
+    { web: { ...web, scripted: true } },
   ]) {
     const result = review({ audit: audit(change) });
     assert.deepEqual(result.output, pass);
-    assert.equal(result.localAudit.pass, false);
+    assert.equal(result.localAudit.pass, false, JSON.stringify(change));
   }
   assert.equal(review({}).localAudit.pass, false, "stale capture digest");
   put("retry", "tampered");

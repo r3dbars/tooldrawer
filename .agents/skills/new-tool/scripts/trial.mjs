@@ -2,6 +2,7 @@ import { isMain } from "../../../../scripts/args.mjs";
 import { validateBrief, assess } from "./requirements.mjs";
 import { verifyLocal } from "./local-evidence.mjs";
 import { workflowReview } from "./workflow.mjs";
+import { verifyModelProof } from "./model-proof.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -55,8 +56,17 @@ function candidate(id) {
   assert.equal(git("status", "--porcelain", "--untracked-files=all"), "", "Commit the prototype before proof");
   const scan = spawnSync("git", ["grep", "-lF", "TODO(new-tool " + id + ")", "--", "src", "packages", "tests", "scripts", "public", "art"]);
   assert.equal(scan.status, 1, "Resolve scaffold markers or scan failure");
-  for (const path of ["src/tools/" + id + ".js", "packages/tooldrawer/src/tools/" + id + ".mjs"])
-    assert.doesNotMatch(readFileSync(path, "utf8"), /Model adapter pending/);
+  const workerPath = "src/tools/" + id + "/worker.js";
+  const targets = [
+    "src/tools/" + id + ".js",
+    "packages/tooldrawer/src/tools/" + id + ".mjs",
+    ...(existsSync(workerPath) ? [workerPath] : []),
+  ];
+  for (const path of targets) {
+    const src = readFileSync(path, "utf8");
+    assert.doesNotMatch(src, /Model adapter pending/);
+    assert.doesNotMatch(src, /Placeholder result for/);
+  }
   return git("rev-parse", "HEAD");
 }
 
@@ -122,9 +132,14 @@ function main([action, directory, ...args]) {
 
   if (action === "start") {
     const [url, outcome, ...options] = args;
-    const validOpts = options.length === 0
-      || (options.length === 2 && ["--fixture", "--readme"].includes(options[0]))
-      || (options.length === 4 && new Set([options[0], options[2]]).size === 2 && ["--fixture", "--readme"].includes(options[0]) && ["--fixture", "--readme"].includes(options[2]));
+    const allowed = new Set(["--fixture", "--readme", "--license"]);
+    const seen = new Set();
+    let validOpts = options.length % 2 === 0;
+    for (let i = 0; validOpts && i < options.length; i += 2) {
+      const flag = options[i], value = options[i + 1];
+      if (!allowed.has(flag) || seen.has(flag) || typeof value !== "string" || !value.trim() || allowed.has(value) || value === "--help") validOpts = false;
+      seen.add(flag);
+    }
     assert(outcome?.trim() && validOpts);
     const intakeState = readJsonState(path("intake.json"));
     if (intakeState.state === "valid") {
@@ -266,14 +281,15 @@ function main([action, directory, ...args]) {
   assert.deepEqual(finalVer.value, { stamp, evidence }, "Stale proof");
   if (action === "review") {
     const findings = existsSync(path("findings.json")) ? read(path("findings.json")) : [];
-    const report = assess(brief, findings, evidence);
     const flow = existsSync(path("workflow.json")) ? read(path("workflow.json")) : null;
+    const report = assess(brief, findings, evidence, { flow });
     const { output, localAudit } = workflowReview(flow, evidence, id, stamp.commit);
-    Object.assign(report, { output, localAudit });
-    report.complete &&= output.pass && localAudit.pass;
+    const modelProof = verifyModelProof({ id, cwd: process.cwd(), intake, rights, checks, run });
+    Object.assign(report, { output, localAudit, modelProof });
+    report.complete &&= output.pass && localAudit.pass && modelProof.pass;
     console.log(brief.original, JSON.stringify(report, null, 2));
     if (!report.complete) {
-      console.error("Incomplete review. Report missed requirements, output and audit gaps separately.");
+      console.error("Incomplete review. Report missed requirements, output, audit and model proof gaps separately.");
       process.exitCode = 2;
       return;
     }

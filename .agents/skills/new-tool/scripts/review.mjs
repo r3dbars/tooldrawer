@@ -1,4 +1,5 @@
 import { founder } from "./founder.mjs";
+import { checkWorkflowProvenance, inspectCandidateCode, inspectCpuEvidence } from "./model-proof.mjs";
 // Print a private review worksheet. node review.mjs intake.json id [--blocked]
 import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -13,19 +14,65 @@ try {
 } catch {
   throw Error("Corrupt or unreadable intake file: " + file);
 }
-const { model, revision, status, blocked, review, source } = intake;
+function formatIntakeFindings({ findings, blocked = [], review = [] }) {
+  const blockedList = Array.isArray(blocked) ? blocked : [];
+  const reviewList = Array.isArray(review) ? review : [];
+  const sections = [
+    ["explicitUseRestrictions", "Explicit use restrictions"],
+    ["unresolvedEvidence", "Unresolved evidence"],
+    ["missingFiles", "Missing files"],
+    ["unclearTrainingTerms", "Unclear training terms"],
+  ];
+  if (!findings || typeof findings !== "object" || Array.isArray(findings)) return [...blockedList, ...reviewList];
+  const lines = [];
+  const listed = new Set();
+  for (const [key, title] of sections) {
+    const items = Array.isArray(findings[key]) ? findings[key] : [];
+    const formatted = [];
+    for (const item of items) {
+      const msg = typeof item === "string" ? item : typeof item?.message === "string" ? item.message : null;
+      if (!msg) continue;
+      const sev = typeof item === "object" && item?.severity ? `[${item.severity}] ` : "";
+      const detail = typeof item === "object" && typeof item?.evidence === "string" && item.evidence && !msg.includes(item.evidence)
+        ? ` (${item.evidence})`
+        : "";
+      listed.add(msg);
+      formatted.push(`- ${sev}${msg}${detail}`);
+    }
+    if (formatted.length) lines.push(`${title}:`, ...formatted);
+  }
+  const extraLines = [...blockedList, ...reviewList].filter(msg => !listed.has(msg));
+  if (extraLines.length) {
+    lines.push("Other intake flags:");
+    for (const msg of extraLines) lines.push(`- ${msg}`);
+  }
+  return lines;
+}
+
+const { model, revision, status, source } = intake;
+const blocked = Array.isArray(intake.blocked) ? intake.blocked : [];
+const detailLines = formatIntakeFindings(intake);
 if (status === "blocked" || blocked.length || extra[0] === "--blocked") {
-  console.log([`# ${id} intake blocked`, `${model}@${revision} (${source})`, ...blocked, ...review,
+  console.log([`# ${id} intake blocked`, `${model}@${revision} (${source})`, ...detailLines,
     "Record the stopping point, evidence, steps not run and what would unblock the trial.",
     "No preview or export verified."].join("\n"));
   process.exit(0);
 }
-const shrink = join(dirname(file), "shrink.json");
+const trialDir = dirname(file);
+const readJsonOptional = (p) => {
+  if (!existsSync(p)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(p, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+const shrink = join(trialDir, "shrink.json");
 let compression = "pending";
 if (existsSync(shrink)) {
-  let report = null;
-  try { report = JSON.parse(readFileSync(shrink, "utf8")); } catch {}
-  if (!report || typeof report !== "object" || Array.isArray(report)) {
+  const report = readJsonOptional(shrink);
+  if (!report) {
     compression = "incomplete (corrupt or truncated " + shrink + "; rerun shrink-model)";
   } else {
     const verdict = report.status ?? report.verdict;
@@ -36,6 +83,35 @@ if (existsSync(shrink)) {
 const scan = spawnSync("git", ["grep", "--untracked", "-lF", "TODO(new-tool " + id + ")", "--",
   "packages/tooldrawer/src", "tests", "src", "scripts", "art", "public"], { encoding: "utf8" });
 if (![0, 1].includes(scan.status)) throw Error(scan.stderr);
+const unfinished = new Set(scan.stdout.trim().split("\n").filter(Boolean));
+for (const rel of [
+  `src/tools/${id}.js`,
+  `src/tools/${id}/worker.js`,
+  `packages/tooldrawer/src/tools/${id}.mjs`,
+  `tests/qa/${id}.spec.mjs`,
+]) {
+  if (existsSync(rel) && /Model adapter pending|Placeholder result for/.test(readFileSync(rel, "utf8"))) {
+    unfinished.add(rel);
+  }
+}
+
+const proofBlockers = [];
+if (existsSync(`src/tools/${id}.js`) || existsSync(`packages/tooldrawer/src/tools/${id}.mjs`)) {
+  proofBlockers.push(...inspectCandidateCode(process.cwd(), id));
+}
+const checks = readJsonOptional(join(trialDir, "checks.json"));
+const rights = readJsonOptional(join(trialDir, "rights.json"));
+if (checks) {
+  const run = typeof checks.cpuEvidence === "string" ? readJsonOptional(checks.cpuEvidence) : null;
+  proofBlockers.push(...inspectCpuEvidence({ intake, rights, checks, run }));
+}
+const flow = readJsonOptional(join(trialDir, "workflow.json"));
+if (flow) {
+  const flowErr = checkWorkflowProvenance(flow);
+  if (flowErr) proofBlockers.push(flowErr);
+}
+const uniqueBlockers = [...new Set(proofBlockers)];
+
 console.log(`# ${id} review
 
 Result and reopened export — pending
@@ -45,9 +121,10 @@ ${founder(id)}
 
 ## Evidence
 ${model}@${revision} (${source}) — ${status}
-${[...blocked, ...review].join("\n")}
+${detailLines.join("\n")}
 Shrink — ${compression}
-Unfinished files — ${scan.stdout.trim() || "no markers detected (not proof)"}
+Unfinished files — ${[...unfinished].join(", ") || "no markers detected (not proof)"}
+Proof blockers — ${uniqueBlockers.length ? uniqueBlockers.join("; ") : "none detected here (not proof — run trial.mjs review)"}
 
 Record commit, device, counts including skips, limitations and evidence path for each.
 ${["License and dependency review", "Cold/warm CPU quality and fallback", "Web", "Hosted panel simulation",
