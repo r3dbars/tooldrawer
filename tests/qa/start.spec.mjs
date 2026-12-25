@@ -150,7 +150,7 @@ test("@site first visit can be skipped and the opening can be replayed", async (
   await ready(page, "/");
   await page.locator("#skip").click();
   await expect(page.locator("#gate")).toBeHidden();
-  await page.locator("#open .btn.hi").click();
+  await page.locator("#open").getByRole("link", { name: "Open the drawer" }).click();
   await expect(page.locator("#tools h2")).toBeInViewport();
   await page.locator("#again").click();
   await expect(page.locator("#enter")).toBeVisible();
