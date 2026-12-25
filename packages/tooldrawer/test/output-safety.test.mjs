@@ -14,7 +14,7 @@ import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { fetchWithAllowedRedirects } from "../src/core/assets.mjs";
 import { compositionFor } from "../src/core/composition.mjs";
 import { ToolError } from "../src/core/errors.mjs";
-import { assertOutputPathAllowed, localPath, resolveOutputPath, writeOutputFile } from "../src/core/io.mjs";
+import { assertOutputPathAllowed, localPath, resolveOutputPath, withOutputGroup, writeOutputFile } from "../src/core/io.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const ENV = { ...process.env, TOOLDRAWER_DIAGNOSTICS: "0" };
@@ -137,6 +137,67 @@ describe("output path safety", () => {
       assert.equal(await readFile(out, "utf8"), "retry");
     });
   }
+
+  it("keeps a valid WAV on a partial write failure or cancellation in the final check", async () => {
+    const folder = await mkdtemp(path.join(dir, "replace-"));
+    const out = path.join(folder, "saved.wav");
+    const replacement = Buffer.from(WAV_BYTES);
+    replacement.writeInt16LE(128, 44);
+    await writeFile(out, WAV_BYTES);
+    async function* partial() {
+      yield replacement.subarray(0, 512);
+      throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    }
+    await assert.rejects(writeOutputFile(out, partial(), { overwrite: true }), { code: "ENOSPC" });
+    assert.deepEqual(await readFile(out), WAV_BYTES);
+    const stop = new AbortController();
+    await assert.rejects(writeOutputFile(out, replacement, {
+      overwrite: true, signal: stop.signal, beforeCommit: () => stop.abort(),
+    }), { name: "AbortError" });
+    assert.deepEqual(await readFile(out), WAV_BYTES);
+    assert.deepEqual(await readdir(folder), ["saved.wav"]);
+    await writeOutputFile(out, replacement, { overwrite: true });
+    assert.deepEqual(await readFile(out), replacement);
+  });
+
+  it("discards the whole staged export when the second file runs out of space", async () => {
+    const folder = await mkdtemp(path.join(dir, "stage-"));
+    const audio = path.join(folder, "audio.wav"), text = path.join(folder, "words.txt");
+    await writeFile(audio, WAV_BYTES);
+    await writeFile(text, "First take.");
+    async function* partial() {
+      yield Buffer.from("Another");
+      assert.deepEqual(await readFile(audio), WAV_BYTES);
+      throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    }
+    const save = data => withOutputGroup({ overwrite: true }, async stage => {
+      await writeOutputFile(audio, "replacement", { overwrite: true, stage });
+      await writeOutputFile(text, data, { overwrite: true, stage });
+    });
+    await assert.rejects(save(partial()), { code: "ENOSPC" });
+    assert.deepEqual(await readFile(audio), WAV_BYTES);
+    assert.equal(await readFile(text, "utf8"), "First take.");
+    assert.deepEqual((await readdir(folder)).sort(), ["audio.wav", "words.txt"]);
+    await save("Another take.");
+    assert.equal(await readFile(audio, "utf8"), "replacement");
+    assert.equal(await readFile(text, "utf8"), "Another take.");
+  });
+
+  it("removes newly published files if a companion appears during a first export", async () => {
+    const folder = await mkdtemp(path.join(dir, "group-"));
+    const paths = ["clip.mp4", "preview.jpg", "index.json"].map(name => path.join(folder, name));
+    const run = conflict => withOutputGroup({}, async stage => {
+      for (const file of paths) await writeOutputFile(file, "new", { stage });
+      if (conflict) await writeFile(paths[2], "someone else's file");
+    });
+    await assert.rejects(run(true), /already exists/);
+    assert.deepEqual(await readdir(folder), ["index.json"]);
+    assert.equal(await readFile(paths[2], "utf8"), "someone else's file");
+    await rm(paths[2]);
+    await run(false);
+    for (const file of paths) assert.equal(await readFile(file, "utf8"), "new");
+    assert.equal((await readdir(folder)).length, paths.length);
+  });
 
   it("keeps the older analysis file when a scenes-only run is cancelled", async () => {
     const { reframeVideo } = await import("../src/tools/reframe-video.mjs");

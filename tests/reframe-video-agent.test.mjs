@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { copyFile, link, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, truncate, utimes, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -1385,6 +1386,49 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     assert.deepEqual(await readFile(outputPath), MP4);
     assert.deepEqual(await readFile(analysisOut), await readFile(analysisIn));
   });
+
+  for (const fault of ["ENOSPC", "cancel"]) {
+    it(`keeps both earlier files after ${fault} between publishing the MP4 and analysis`, async () => {
+      const [analysisIn, analysisOut, outputPath] = ["input.json", "scenes.json", "vertical.mp4"].map(name => path.join(dir, name));
+      const source = await videoSource(clip);
+      await writeExternalAnalysis(analysisIn, makeInterviewAnalysis(), source);
+      await writeExternalAnalysis(analysisOut, { ...makeInterviewAnalysis(), speakerChecked: false }, source);
+      const oldAnalysis = await readFile(analysisOut);
+      const oldVideo = Buffer.concat([MP4, Buffer.from("earlier")]);
+      await writeFile(outputPath, oldVideo);
+      const stop = new AbortController(), events = [];
+      const job = { inputPath: clip, analysisIn, analysisOut, outputPath, overwrite: true };
+      const rename = fs.rename;
+      let fired = false;
+      fs.rename = async (from, to) => {
+        if (fault === "ENOSPC" && to === analysisOut) {
+          fired = true;
+          throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+        }
+        await rename(from, to);
+        if (fault === "cancel" && to === outputPath) {
+          fired = true;
+          stop.abort();
+        }
+      };
+      syncBuiltinESMExports();
+      try {
+        const run = reframeVideo({ ...job, signal: stop.signal, onProgress: e => events.push(e.stage) }, stage().parts);
+        await assert.rejects(run, fault === "cancel" ? { name: "AbortError" } : { code: fault });
+      } finally {
+        fs.rename = rename;
+        syncBuiltinESMExports();
+      }
+      assert.ok(fired);
+      assert.ok(!events.includes("done"));
+      assert.ok((await readFile(outputPath)).equals(oldVideo));
+      assert.deepEqual(await readFile(analysisOut), oldAnalysis);
+      assert.deepEqual((await readdir(dir)).filter(name => name.startsWith(".")), []);
+      const retry = await reframeVideo(job, stage().parts);
+      assert.deepEqual(await readFile(retry.path), MP4);
+      assert.deepEqual(await readFile(retry.analysisPath), await readFile(analysisIn));
+    });
+  }
 
   it("keeps only times when an unreliable analysis is used, even with a finished speaker check", () => {
     const uncertain = { ...FACTS, speakerChecked: true, doubtful: true };

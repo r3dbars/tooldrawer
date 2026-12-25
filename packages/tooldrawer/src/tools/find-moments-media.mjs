@@ -2,7 +2,7 @@
 // thumbnail export helpers for Find Video Moments.
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
@@ -427,7 +427,7 @@ export async function writeIndexCache(cachePath, { durationSec, fps, frames, dim
   }
 }
 
-export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal }) {
+export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal, stage }) {
   const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths: [inputPath] });
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
@@ -468,46 +468,19 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     "+faststart",
     tmp,
   ];
-  let renamed = false;
   try {
     await execFileAsync("ffmpeg", args, { signal, maxBuffer: 4 * 1024 * 1024 });
     signal?.throwIfAborted();
-    if (overwrite) {
-      await rename(tmp, target);
-      renamed = true;
-    } else {
-      try {
-        await link(tmp, target);
-      } catch (err) {
-        if (err?.code === "EEXIST") {
-          throw inputError(
-            `Output file already exists: ${target}`,
-            "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-            { path: target },
-          );
-        }
-        if (await lstat(target).then(() => true, () => false)) {
-          throw inputError(
-            `Output file already exists: ${target}`,
-            "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-            { path: target },
-          );
-        }
-        signal?.throwIfAborted();
-        await rename(tmp, target);
-        renamed = true;
-      }
-    }
-    const info = await stat(target);
+    const info = await stat(tmp);
+    stage(tmp, target);
     return { path: target, bytes: info.size };
-  } finally {
-    if (!renamed) {
-      await rm(tmp, { force: true }).catch(() => {});
-    }
+  } catch (err) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw err;
   }
 }
 
-export async function exportMomentThumbnail(inputPath, outPath, peakSec, { overwrite, signal }) {
+export async function exportMomentThumbnail(inputPath, outPath, peakSec, { overwrite, signal, stage }) {
   const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths: [inputPath] });
   const { stdout } = await execFileAsync(
     "ffmpeg",
@@ -533,6 +506,6 @@ export async function exportMomentThumbnail(inputPath, outPath, peakSec, { overw
     .resize({ width: 640, withoutEnlargement: true })
     .jpeg({ quality: 84 })
     .toBuffer();
-  await writeOutputFile(target, jpeg, { overwrite, inputPaths: [inputPath], signal });
+  await writeOutputFile(target, jpeg, { overwrite, inputPaths: [inputPath], signal, stage });
   return { path: target, bytes: jpeg.length };
 }

@@ -29,7 +29,7 @@ export function checkFacts(facts) {
  * exactly `expectedBytes` and start like an MP4. A stop, a short file or a full
  * disk leaves no new file and keeps the one that was there.
  */
-export async function saveMp4(from, outputPath, { expectedBytes, overwrite = false, inputPaths = [], signal } = {}) {
+export async function saveMp4(from, outputPath, { expectedBytes, overwrite = false, inputPaths = [], signal, stage } = {}) {
   signal?.throwIfAborted();
   const hash = createHash("sha256");
   const file = await open(from, "r");
@@ -46,7 +46,7 @@ export async function saveMp4(from, outputPath, { expectedBytes, overwrite = fal
     if (!bytes || bytes !== expectedBytes) throw badVideo();
   }
   try {
-    const path = await writeOutputFile(outputPath, pieces(), { overwrite, inputPaths, signal });
+    const path = await writeOutputFile(outputPath, pieces(), { overwrite, inputPaths, signal, stage });
     return { path, bytes, sha256: hash.digest("hex") };
   } finally {
     await file.close();

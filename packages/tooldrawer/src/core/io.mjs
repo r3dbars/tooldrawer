@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, statSync } from "node:fs";
-import { access, constants, link, lstat, mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, link, lstat, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { inputError } from "./errors.mjs";
+import { inputError, ToolError } from "./errors.mjs";
 import { step } from "./stage.mjs";
 
 export function sha256(data) {
@@ -36,12 +36,12 @@ async function beforePublish(signal) {
   signal.throwIfAborted();
 }
 
-export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit } = {}) {
+export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit, publish = rename } = {}) {
   const target = resolve(filePath);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
   const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
-  let renamed = false;
+  let handedOff = false;
   try {
     const file = await open(tmp, "wx", preserveMode ? 0o600 : mode);
     try {
@@ -53,11 +53,12 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
     }
     if (signal) await beforePublish(signal);
     if (beforeCommit) await beforeCommit();
-    await rename(tmp, target);
-    renamed = true;
+    signal?.throwIfAborted();
+    await publish(tmp, target);
+    handedOff = true;
     return target;
   } finally {
-    if (!renamed) {
+    if (!handedOff) {
       await rm(tmp, { force: true }).catch(() => {});
     }
   }
@@ -83,9 +84,9 @@ export function localPath(value) {
   }
 }
 
-async function statOrNull(filePath) {
+async function statOrNull(filePath, inspect = stat) {
   try {
-    return await stat(filePath);
+    return await inspect(filePath);
   } catch (err) {
     if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
     throw err;
@@ -159,48 +160,89 @@ export async function assertOutputPathAllowed(filePath, { overwrite = false, inp
   return target;
 }
 
-/**
- * Write a tool's result file with the same guards as assertOutputPathAllowed.
- * beforeCommit can publish a primary result while this companion is still
- * staged. If that fails the companion never appears under its final name.
- */
-export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600, signal, beforeCommit } = {}) {
-  // A failure here reports stage `output` in diagnostics (stage.mjs).
+/** Write a tool's result with the same guards as assertOutputPathAllowed.
+ * A group can take ownership of the temporary file until all outputs are ready. */
+export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600, signal, beforeCommit, stage } = {}) {
   return step("output", async () => {
     signal?.throwIfAborted();
     const target = await assertOutputPathAllowed(filePath, { overwrite, inputPaths });
     try {
-      return await (overwrite ? atomicWriteFile : atomicCreateFile)(target, data, { mode, signal, beforeCommit });
+      const publish = stage ?? (overwrite ? rename : (tmp, to) => publishNew(tmp, to, signal));
+      return await atomicWriteFile(target, data, { mode, signal, beforeCommit, publish });
     } catch (err) {
-      // Access checks can be wrong on network and sandboxed folders.
       throw folderError(err, dirname(target));
     }
   });
 }
 
-// Like atomicWriteFile, but fails with EEXIST-style input error instead of
-// replacing a file that appears between the existence check and the write.
-async function atomicCreateFile(target, data, { mode, signal, beforeCommit }) {
-  const dir = dirname(target);
-  await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+// A file may have appeared since the initial path check.
+async function publishNew(tmp, target, signal) {
   try {
-    await writeFile(tmp, data, { flag: "wx", mode });
-    if (signal) await beforePublish(signal);
-    if (beforeCommit) await beforeCommit();
-    try {
-      await link(tmp, target);
-    } catch (err) {
-      if (err?.code === "EEXIST") throw outputExistsError(target);
-      // Filesystems without hard links: fall back to check-then-rename.
-      if (await lstat(target).then(() => true, () => false)) throw outputExistsError(target);
-      signal?.throwIfAborted();
-      await rename(tmp, target);
-    }
-    return target;
-  } finally {
-    await rm(tmp, { force: true }).catch(() => {});
+    await link(tmp, target);
+  } catch (err) {
+    if (err?.code === "EEXIST") throw outputExistsError(target);
+    // Only fall back on drives without hard links. A full disk is a failure.
+    if (!["ENOTSUP", "EOPNOTSUPP", "EPERM", "ENOSYS"].includes(err?.code)) throw err;
+    if (await statOrNull(target, lstat)) throw outputExistsError(target);
+    signal?.throwIfAborted();
+    return rename(tmp, target);
   }
+  await rm(tmp, { force: true }).catch(() => {});
+}
+
+// Stage a single export's related files before publishing any of them. A hard
+// link keeps the old bytes without copying a large video. The last file needs
+// no backup: its successful rename/link completes the group.
+export function withOutputGroup({ overwrite, signal }, write) {
+  return step("output", async () => {
+    const files = [];
+    const stage = (tmp, target) => { files.push({ tmp, target }); };
+    try {
+      const result = await write(stage);
+      // Reserve all backups up front. Even a failure allocating a link must
+      // leave the previous export in place, without needing a restore.
+      for (const file of files.slice(0, -1)) {
+        signal?.throwIfAborted();
+        file.identity = await lstat(file.tmp);
+        if (overwrite && await statOrNull(file.target, lstat)) {
+          const backup = join(dirname(file.target), `.tooldrawer-${randomUUID()}.bak`);
+          await link(file.target, backup);
+          file.backup = backup;
+        }
+      }
+      for (const file of files) {
+        const { tmp, target } = file;
+        signal?.throwIfAborted();
+        if (overwrite) await rename(tmp, target);
+        else await publishNew(tmp, target, signal);
+        file.published = true;
+      }
+      return result;
+    } catch (err) {
+      const unrestored = [];
+      for (const file of files.reverse()) {
+        if (!file.published) continue;
+        try {
+          // Leave a concurrent replacement alone, including its directory entry.
+          if (!sameFileStats(file.identity, await lstat(file.target))) throw outputExistsError(file.target);
+          if (file.backup) await rename(file.backup, file.target);
+          else await rm(file.target);
+        } catch {
+          unrestored.push(file.backup ?? file.target);
+          file.backup = null; // Keep the previous bytes for manual recovery.
+        }
+      }
+      if (unrestored.length) throw new ToolError("Some files could not be restored.", {
+        hint: `Check these files before retrying: ${unrestored.join(", ")}`, cause: err,
+      });
+      throw err;
+    } finally {
+      for (const file of files) {
+        if (!file.published) await rm(file.tmp, { force: true }).catch(() => {});
+        if (file.backup) await rm(file.backup, { force: true }).catch(() => {});
+      }
+    }
+  });
 }
 
 // A failure here reports stage `input_read` in diagnostics (stage.mjs).
