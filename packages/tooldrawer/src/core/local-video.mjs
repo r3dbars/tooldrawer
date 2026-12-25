@@ -100,10 +100,31 @@ export function editPlan({ pieces, held }, duration, fillers, pauses) {
     fillerCuts: cuts.filter(c => c.filler).length, pauseCuts: cuts.filter(c => c.pause).length } };
 }
 
-// Overlay only paints at picture timestamps. Give opening words a black
-// background at the caption strip's 25 Hz cadence until the first picture.
-function captionBackground(startUs) {
+async function pastAudio(run, inputPath, audio, origin, from) {
+  if (!audio || !from) return false;
+  const end = Number(audio.start_time) - origin + Number(audio.duration);
+  if (Number.isFinite(end) && Number(audio.duration) > 0) {
+    return Math.round(from * 1e6) >= Math.round(end * 1e6);
+  }
+  // Matroska can omit stream duration. Look for one decoded audio frame
+  // after the cut before allowing a video-only result.
+  const samples = await run("ffmpeg", ["-xerror", "-nostdin", ...source(inputPath), "-map", "0:a:0",
+    "-ss", String(from), "-frames:a", "1", "-ac", "1", "-f", "s16le", "-"]);
+  return samples.length === 0;
+}
+
+function captionBackground(startUs, tailStartUs) {
+  if (tailStartUs !== undefined) {
+    // Keep the frame already on screen when the preview starts, even if the
+    // entire clip falls between two pictures. Round up so only pictures at
+    // or before zero can fill that first tick. Keep later timestamps intact.
+    return `[0:v]settb=AVTB,setpts=PTS-(${tailStartUs}),split[hold][live];` +
+      "[hold]fps=25:start_time=0:round=up,trim=end_frame=1,settb=AVTB[first];" +
+      "[live]trim=start_pts=1[rest];[first][rest]interleave[picture];[picture]";
+  }
   if (!startUs) return "[0:v]";
+  // Overlay only paints at picture timestamps. Give opening words a black
+  // background at the caption strip's 25 Hz cadence until the first picture.
   const stepUs = 40_000;
   const frames = Math.max(1, Math.round(startUs / stepUs));
   // tpad normally shifts every picture. Anchor the first one at its original
@@ -117,7 +138,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
   const output = join(dir, "out.mp4");
   const run = async (cmd, args, maxBuffer = 1048576) =>
     (await execute(cmd, ["-v", "error", ...args], { cwd: dir, signal, encoding: "buffer", maxBuffer })).stdout;
-  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate,start_time:stream_side_data=rotation:format=duration,start_time", "-of", "json", ...source(path)]));
+  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate,start_time,duration:stream_side_data=rotation:format=duration,start_time", "-of", "json", ...source(path)]));
   try {
     tell({ stage: "start", message: tool === "reframe-video" ? "Using FFmpeg to fit the whole picture without speaker tracking" : "Using local speech analysis and FFmpeg" });
     const info = await probe(inputPath);
@@ -148,7 +169,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         width: video.width, height: video.height, needsRecognition: !reviewed };
     }
     const args = ["-nostdin", ...source(inputPath)];
-    let facts, expectedDuration = duration;
+    let facts, expectedDuration = duration, silentTail = false;
     if (tool === "reframe-video") {
       const width = size ?? (Math.min(video.width, video.height) >= 1080 ? 1080 : 720), height = width * 16 / 9;
       const dim = width + ":" + height;
@@ -175,11 +196,18 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
       if (captions) {
         const from = captions.previewStart ?? 0;
         const leadUs = firstPicture > from ? Math.round((firstPicture - from) * 1e6) : 0;
+        let tailStartUs;
         if (captions.previewDuration) {
           expectedDuration = Math.min(duration - from, captions.previewDuration);
+          const origin = Number(info.format.start_time ?? 0);
+          silentTail = await pastAudio(run, inputPath, audioStream, origin, from);
           // Seeking before the first picture can jump to its keyframe and
           // discard the very speech the preview needs. Trim after decoding.
-          if (!leadUs) args.splice(1, 0, "-ss", String(from), "-t", String(expectedDuration));
+          if (!leadUs && silentTail) {
+            // Keep preroll and subtract the movie time on the finer filter clock.
+            tailStartUs = Math.round((origin + from) * 1e6);
+            args.splice(1, 0, "-ss", String(from), "-noaccurate_seek", "-copyts");
+          } else if (!leadUs) args.splice(1, 0, "-ss", String(from), "-t", String(expectedDuration));
         }
         const { drawCaptions } = await import("./caption-render.mjs");
         let words = reviewed, analysisCached = false;
@@ -197,8 +225,9 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         await drawCaptions(dir, words, { ...captions, scenes }, video, duration, signal, tell);
         tell({ stage: "encode", message: "Saving captioned MP4", progress: 0.81 });
         args.push("-f", "concat", "-safe", "1", "-i", "frames.txt", "-filter_complex",
-          captionBackground(leadUs) + "[1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-map", "0:a:0?", "-preset", "veryfast", "-crf", "18");
-        if (leadUs) {
+          captionBackground(leadUs, tailStartUs) + "[1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-preset", "veryfast", "-crf", "18");
+        if (!silentTail) args.push("-map", "0:a:0?");
+        if (leadUs || silentTail) {
           // Keep the filter's microsecond clock. Reordering B frames across
           // two frame rates can make the MP4 end before its last picture.
           args.push("-fps_mode:v", "passthrough", "-enc_time_base:v", "1:1000000", "-bf:v", "0");
@@ -206,7 +235,8 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
             // -t stops new frames but a final frame can still last a whole
             // camera interval, even when the preview ends on black.
             const endUs = Math.round(expectedDuration * 1e6);
-            args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`, "-t", String(expectedDuration),
+            if (!silentTail) args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`);
+            args.push("-t", String(expectedDuration),
               "-bsf:v", `setts=duration='if(gt(NEXT_PTS,PTS),NEXT_PTS,${endUs})-PTS'`);
           }
         }
@@ -228,7 +258,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     const check = await probe(output);
     const durationSec = Number(check.format.duration);
     if (!(durationSec > 0) || !check.streams.some(s => s.codec_type === "video") ||
-        (info.streams.some(s => s.codec_type === "audio") && !check.streams.some(s => s.codec_type === "audio"))) throw failed();
+        (audioStream && !silentTail && !check.streams.some(s => s.codec_type === "audio"))) throw failed();
     if (captions) {
       const encoded = check.streams.find(s => s.codec_type === "video");
       if (encoded.codec_name !== "h264" || Math.abs(durationSec - expectedDuration) > 0.15 ||
