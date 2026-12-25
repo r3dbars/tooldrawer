@@ -100,6 +100,36 @@ for (const tool of ["find-moments", "identify-speakers"]) {
       assert.equal(calls, 2);
     });
 
+    await suite.test("detached controls cannot send and can be used again after reattachment", async t => {
+      const pending = Promise.withResolvers();
+      let calls = 0;
+      const { body, container, send, entries } = await openResult(t, tool, () => {
+        calls++;
+        return pending.promise;
+      });
+      const detached = document.createElement("div");
+      detached.append(container);
+      assert.equal(send.isConnected, false);
+      send.click();
+      assert.equal(calls, 0);
+      assert.ok(!entries.some(e => e.action === "host.send_context"));
+
+      body.append(container);
+      const sent = send.onclick();
+      assert.equal(calls, 1);
+      detached.append(container);
+      pending.resolve(true);
+      await sent;
+      assert.equal(send.textContent, "Send to chat");
+      assert.equal(send.ariaBusy, "false");
+      body.append(container);
+      assert.equal(send.disabled, false);
+      assert.equal(calls, 1);
+      await send.onclick();
+      assert.equal(calls, 2);
+      assert.equal(send.textContent, "Sent");
+    });
+
     await suite.test("pending send stays locked through edits and cannot mark the new result sent", async t => {
       const pending = Promise.withResolvers();
       const calls = [];

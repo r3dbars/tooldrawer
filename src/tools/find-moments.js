@@ -370,7 +370,7 @@ export async function runFindMoments(ctx, files) {
     sendBtn.textContent = "Send to chat";
   }
   const sendBtn = button("Send to chat", async () => {
-    if (sendBtn.disabled || sendBtn.hidden || wsSignal.aborted) return;
+    if (sendBtn.disabled || sendBtn.hidden || !sendBtn.isConnected || wsSignal.aborted) return;
     const snapshot = state.moments;
     const activation = ctx.activation;
     sendBtn.disabled = true;
@@ -393,7 +393,7 @@ export async function runFindMoments(ctx, files) {
     }
     if (wsSignal.aborted) return;
     sendBtn.ariaBusy = "false";
-    if (snapshot !== state.moments || activation !== ctx.activation) return resetSend();
+    if (!sendBtn.isConnected || snapshot !== state.moments || activation !== ctx.activation) return resetSend();
     sendBtn.textContent = ok ? "Sent" : "Use Copy";
     sendTimer = setTimeout(resetSend, 1800);
   });

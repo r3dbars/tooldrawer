@@ -489,7 +489,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     sendBtn.textContent = "Send to chat";
   }
   const sendBtn = button("Send to chat", async () => {
-    if (sendBtn.disabled || sendBtn.hidden || disposed || ctx.signal?.aborted) return;
+    if (sendBtn.disabled || sendBtn.hidden || !sendBtn.isConnected || disposed || ctx.signal?.aborted) return;
     const snapshot = current;
     const activation = ctx.activation;
     sendBtn.disabled = true;
@@ -504,7 +504,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     }
     if (disposed || ctx.signal?.aborted) return;
     sendBtn.ariaBusy = "false";
-    if (snapshot !== current || activation !== ctx.activation) return resetSend();
+    if (!sendBtn.isConnected || snapshot !== current || activation !== ctx.activation) return resetSend();
     sendBtn.textContent = ok ? "Sent" : "Use Copy";
     sendTimer = setTimeout(resetSend, 1800);
   });
