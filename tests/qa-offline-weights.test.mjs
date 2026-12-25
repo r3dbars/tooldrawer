@@ -38,8 +38,28 @@ test("origin replay needs both flags and an exact loopback destination", async (
     await assert.rejects(router(offline, host), /loopback/);
 });
 
+for (const override of [{ E2E_PROD: "1" }, { QA_DIRECTORY_ORIGIN: "https://example.com" }]) {
+  test(`offline weights reject ${Object.keys(override)[0]} before routing or cache checks`, async () => {
+    const env = { ...offline, ...override };
+    const context = { route() { assert.fail("registered a route"); } };
+    await assert.rejects(routeModels(context, origin, undefined, env), /local QA/);
+    await assert.rejects(serveModels({ dir: "missing-qa-weights", env }), /local QA/);
+  });
+}
+
+test("target overrides leave ordinary cache runs alone without the two replay flags", async () => {
+  for (const flags of [{}, { QA_MODEL_CACHE: "1" }, { QA_OFFLINE_WEIGHTS: "1" }]) {
+    const env = { ...flags, E2E_PROD: "1", QA_DIRECTORY_ORIGIN: "https://example.com" };
+    const server = await serveModels({ env });
+    try {
+      const ask = await router(env, server.origin);
+      assert.equal(await ask(UPSCALE_MODEL.url), "unmatched");
+    } finally { server.close(); }
+  }
+});
+
 test("only the six exact GETs redirect to their own local objects", async () => {
-  const ask = await router(offline);
+  const ask = await router({ ...offline, E2E_PROD: "", QA_DIRECTORY_ORIGIN: "" });
   assert.equal(new Set(pins.map(([url]) => url)).size, 6);
   for (const [url, sha] of pins) {
     assert.deepEqual(await ask(url), { status: 302, headers: {
