@@ -44,7 +44,7 @@ export const makeTorch = (title, first, last, bulb) => {
     if (held) return point(held.x, held.y, 0);
     if (moved) return point(mouse.x, mouse.y, 1);
     if (!tall && !mouse.touch) return point(mix(title.x, first.x, .55), f.vh * .325 + shift / 2, .5);
-    const walk = smooth(span(f.s, .1, .9)); // to and fro, once per row or so, and it ends at Justin's hair
+    const walk = smooth(span(f.s, .1, .9)); // to and fro, once per row or so, and it ends at Justin's drawer
     return point(f.vw * (.5 + .2 * Math.sin(walk * 7.85)), mix(first.y, last.y - last.h * .5, walk) + Math.min(shift, 0) / 2, shift < 0 ? .5 : 0);
   };
 

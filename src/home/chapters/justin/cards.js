@@ -6,7 +6,6 @@ import { drawScene, Paper } from './scenes.js';
 
 // His entrance, in seconds: the question is typed out, he peeks over the edge to read it, and then he jumps up and knocks it away.
 const PEEK = 1.15, JUMP = 2.15, HELLO = 2.4, DONE = 3.2;
-const GESTURES = ['smile', 'fans', 'smile', 'wave', 'heart'];
 
 export function mountCards(root, mascot, sound) {
   const $ = q => root.querySelector(q), frame = $('.frame'), scene = $('.scene'), him = $('#mascot'), asked = $('.asked'), letters = [...asked.querySelectorAll('i')], go = $('.try'), cards = [...root.querySelectorAll('.card')], n = cards.length;
@@ -23,7 +22,7 @@ export function mountCards(root, mascot, sound) {
   }
 
   const paper = new Paper(scene), shown = cards.map(() => 0), states = cards.map(() => ({}));
-  let now = 0, was = -1, drawn = 0, level = 0, floor = 0, at = null, held = null, tap = null, hit = -9, last = 0, raf = 0, leaving = false;
+  let now = 0, was = -1, drawn = 0, level = 0, floor = 0, at = null, held = null, tap = null, hit = -9, moved = -9, last = 0, raf = 0, leaving = false;
   let intro = 0; him.style.setProperty('--down', '140%');
   // Returns how much light there is on the picture while he makes his entrance.
   const enter = dt => {
@@ -50,15 +49,15 @@ export function mountCards(root, mascot, sound) {
     const thing = under(at); if (!thing) return; if (e.pointerType !== 'touch') e.preventDefault();
     held = { id: thing.id, x: at.x, y: at.y, t: tap.t }; frame.setPointerCapture(e.pointerId); sound.ui('tok', { v: .4 });
   });
-  frame.addEventListener('pointermove', e => { if (e.pointerType !== 'touch' || held) at = at_(e); });
+  frame.addEventListener('pointermove', e => { if (e.pointerType !== 'touch' || held) { at = at_(e); moved = performance.now() / 1000; } });
   const drop = e => { held = null; if (e.pointerType === 'touch') at = null; };
   frame.addEventListener('pointerup', drop); frame.addEventListener('pointercancel', drop); frame.addEventListener('pointerleave', () => { if (!held) at = null; });
 
   // The last button bursts first, and then takes you to the tools.
   go.addEventListener('click', e => {
     if (leaving || e.metaKey || e.ctrlKey || e.shiftKey) { leaving = false; return; }
-    e.preventDefault(); e.stopPropagation(); hit = performance.now() / 1000; mascot?.heart(); sound.ui('note', { n: 12, v: .45 });
-    setTimeout(() => { leaving = true; go.click(); }, 620);
+    e.preventDefault(); e.stopPropagation(); hit = performance.now() / 1000; mascot?.cheer(); mascot?.heart(); sound.ui('note', { n: 12, v: .45 });
+    setTimeout(() => { leaving = true; go.click(); }, 800);
   });
   // Somebody who gets to a button or a link with the Tab key is taken to the card it belongs to.
   root.addEventListener('focusin', e => { const i = e.target === go ? n - 1 : cards.findIndex(g => g.contains(e.target)); if (i >= 0 && i !== now) scrollTo({ top: scrollY + root.getBoundingClientRect().top + (i + .5) / n * (root.offsetHeight - frame.offsetHeight), behavior: 'instant' }); });
@@ -68,7 +67,7 @@ export function mountCards(root, mascot, sound) {
     raf = requestAnimationFrame(tick); if (ms - last < 30) return;
     const dt = Math.min(.1, (ms - last) / 1000), t = ms / 1000, r = root.getBoundingClientRect(), f = clamp(-r.top / (r.height - frame.offsetHeight)) * n, on = r.top < innerHeight * .5; last = ms;
     now = Math.min(n - 1, Math.floor(f));
-    if (on && now !== was) { if (was >= 0) sound.ui('tok', { v: .3 }); was = now; frame.classList.toggle('hello', !now); if (now || intro >= DONE) mascot?.[GESTURES[now]](); }
+    if (on && now !== was) { if (was >= 0) sound.ui('tok', { v: .3 }); was = now; frame.classList.toggle('hello', !now); if (now || intro >= DONE) mascot?.[now ? 'smile' : 'wave'](); }
     const light = intro < DONE && (on || now) ? enter(f > .4 ? dt * 3 : dt) : intro < DONE ? .3 : 1;
     // The old card leaves before the new one arrives, so two never share the screen.
     const old = shown.findIndex((k, i) => i !== now && k > 0);
@@ -82,12 +81,20 @@ export function mountCards(root, mascot, sound) {
     paper.size(Math.round(box.width / c), Math.round(box.height / c));
     // On a wide window the devices and the pages stay to the left of him, so his hair never covers one.
     const h = him.getBoundingClientRect(), right = innerWidth >= 850 && (drawn === 1 || drawn === 3) ? (h.left - box.left) / c : paper.w - side, left = right < paper.w - side ? side / 2 : side;
-    drawScene(paper, drawn, { s: states[drawn], t, dt, p: clamp(f - drawn), hit, at, held, tap, say: (name, o) => sound.ui(name, o), area: [left, top, right - left, Math.max(20, floor - top)] });
+    // One of his own pixels, in cells, and the way from a spot in his picture to one in the big picture.
+    const px = h.width / 240 / c, hx = (h.left - box.left) / c, hy = (h.top - box.top) / c, stand = { x: hx + 118 * px, y: hy + 139 * px, s: 13 * px, box: [hx, hy, hx + 240 * px, hy + 222 * px] };
+    drawScene(paper, drawn, { s: states[drawn], t, dt, him: stand, p: clamp(f - drawn), hit, at, held, tap, say: (name, o) => sound.ui(name, o), area: [left, top, right - left, Math.max(20, floor - top)] });
     paper.fade(top * .8, floor, paper.h * (drawn === 2 ? .02 : .1)); paper.clearing((h.left - box.left + h.width * .46) / c, (h.top - box.top + h.height * .36) / c, h.width * .36 / c); paper.show(smooth(level) * light);
     const b = drawn === now && paper.button; go.classList.toggle('off', !b || level < .9); if (b) label(go, b, c);
     const over = !held && at && under(at); frame.style.cursor = held?.id >= 0 && paper.drags ? 'grabbing' : over ? paper.drags ? 'grab' : 'pointer' : '';
-    // He looks at the pointer, or else up at the picture.
-    if (intro < JUMP) mascot?.look(innerWidth < 850 ? 0 : -.6, -.9); else mascot?.look(at ? (at.px - h.left - h.width * .45) / innerWidth * 2.4 : -.55, at ? (at.py - h.top - h.height * .35) / innerHeight * 2.4 : now ? -.6 : 0);
+    // He does what the picture asks of him, and only while it is on.
+    const { at: spot, aim, cube, caught, ...rest } = drawn === now && level > .5 ? paper.act : {}, eyes = [hx + 114 * px, hy + 80 * px];
+    if (caught) mascot?.caught();
+    mascot?.act({ ...rest, aim: aim ? clamp(Math.atan2(hx + 60 * px - aim[0], hy + 150 * px - aim[1]), .06, .5) : null, cube: cube ? { x: (cube.x - hx) / px - 14, y: (cube.y - hy) / px - 12, s: cube.s / px, light: level } : null });
+    // He looks at a pointer that is moving, or else at whatever is going on in the picture.
+    if (intro < JUMP) mascot?.look(innerWidth < 850 ? 0 : -.6, -.9);
+    else if (spot && !(at && t - moved < 1)) { const dx = spot[0] - eyes[0], dy = spot[1] - eyes[1], far = Math.max(Math.hypot(dx, dy), 30 * px); mascot?.look(dx / far, dy / far); }
+    else mascot?.look(at ? (at.px - h.left - h.width * .45) / innerWidth * 2.4 : -.55, at ? (at.py - h.top - h.height * .35) / innerHeight * 2.4 : now ? -.6 : 0);
   };
   new IntersectionObserver(([e]) => { cancelAnimationFrame(raf); if (e.isIntersecting) { last = performance.now(); raf = requestAnimationFrame(tick); } }).observe(root);
 }
