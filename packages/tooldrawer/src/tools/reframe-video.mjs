@@ -1,11 +1,11 @@
 // Prefer local FFmpeg and ONNX. Keep the isolated Chrome runtime as an alternative.
-import { rmSync } from "node:fs";
+import { openAsBlob, rmSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, stat, readFile, readdir, readlink, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { noteFallbacks } from "../core/diagnostics.mjs";
-import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, OutputRecoveryError, resolveOutputPath, withOutputGroup } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
 import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded, nodeErrorCode } from "../core/reasons.mjs";
@@ -410,6 +410,21 @@ export async function reframeVideo({
     }
   }
 
+  // A matching source hash doesn't tell us whether an older analyzer
+  // counted speech before the picture. Check before planning or copying.
+  if (cachedAnalysis) {
+    const { missesOpeningAudio } = await import("../video-runtime/reframe-native.js");
+    const duration = cachedAnalysis.duration ?? cachedAnalysis.length ?? cachedAnalysis.shots.at(-1).end;
+    const stale = await missesOpeningAudio(await openAsBlob(absInput), duration);
+    signal?.throwIfAborted();
+    if (stale) {
+      if (analysisSource === "external") throw inputError("The analysis misses speech before the first picture.",
+        "Leave out --analysis-in to check this video again.");
+      await dropCachedAnalysis(cacheMeta.key);
+      cachedAnalysis = analysisSource = null;
+    }
+  }
+
   // Plan from a saved analysis right away. It shows a wrong override before Chrome has
   // to open, and a saved analysis that is damaged in a way its checks do not see.
   let planned = null;
@@ -427,7 +442,7 @@ export async function reframeVideo({
     }
   }
 
-  // Zero-Chrome fast path: analyzeOnly with a cached or supplied analysis runs in Node (<10 ms).
+  // A checked analysis needs neither Chrome nor a model to inspect.
   if (analyzeOnly && cachedAnalysis) {
     const durationSec = cachedAnalysis.duration ?? cachedAnalysis.length ?? planned.plan.segments.at(-1)?.end ?? 0;
     const facts = checkReframeFacts({
@@ -480,6 +495,15 @@ export async function reframeVideo({
   const leave = () => { try { if (home) rmSync(home.dir, REMOVE); } catch { /* The next run sweeps. */ } };
   const engine = process.env.TOOLDRAWER_VIDEO_ENGINE;
   const canRender = (parts.allowFallback ?? !parts.chromium) && engine !== "chrome" && (needsAnalysis || (!analyzeOnly && !analysisIn && !analysisOut && !cleanOverrides.length));
+  // Both renderers deliver the same MP4 and optional scene file together.
+  const saveResult = (video, expectedBytes, analysis) => withOutputGroup({ overwrite, signal: stop.signal }, async stage => {
+    const options = { overwrite, signal: stop.signal, stage };
+    const saved = analyzeOnly ? null : await saveMp4(video, outPath, { ...options, expectedBytes, inputPaths: [absInput] });
+    const analysisPath = analysisOutPath && analysis && await writeExternalAnalysis(analysisOutPath, analysis, source, {
+      ...options, inputPaths: [absInput, ...(outPath ? [outPath] : [])],
+    });
+    return { ...saved, ...(analysisPath && { analysisPath }) };
+  });
   const render = async () => {
     const { localVideo, scratchDirectory } = await import("../core/local-video.mjs");
     const options = { signal: stop.signal, overwrite, offline, tell };
@@ -512,22 +536,15 @@ export async function reframeVideo({
     noteFallbacks(facts.fallbacks);
     const dir = analyzeOnly ? null : await scratchDirectory(outPath);
     try {
-      let saved, analysisPath;
       const output = dir && join(dir, "vertical.mp4");
       if (dir) await renderPlan(absInput, output, media, planned.plan, options);
-      const save = async () => {
-        saved = await saveMp4(output, outPath, { expectedBytes: (await stat(output)).size, overwrite,
-          inputPaths: [absInput], signal: stop.signal });
-      };
-      if (analysisOutPath) analysisPath = await writeExternalAnalysis(analysisOutPath, analysis, source, {
-        overwrite, inputPaths: [absInput, ...(outPath ? [outPath] : [])], signal: stop.signal, beforeCommit: dir ? save : undefined,
-      });
-      else if (dir) await save();
+      const saved = await saveResult(output, dir && (await stat(output)).size, analysis);
       tell({ stage: "done", message: analyzeOnly ? "Scene plan ready" : "Vertical video saved", progress: 1 });
       return { tool: "reframe-video", engine: "ffmpeg", inputPath: absInput, ...facts, ...saved,
-        analysisCached: !!cachedAnalysis, ...(analysisPath && { analysisPath }) };
+        analysisCached: !!cachedAnalysis };
     } finally {
-      if (dir) await rm(dir, REMOVE);
+      // A scratch cleanup failure cannot change the outcome of the export.
+      if (dir) await rm(dir, REMOVE).catch(() => {});
     }
   };
   let chromeActive = true, opening = false, wroteOutput = false;
@@ -659,21 +676,16 @@ export async function reframeVideo({
     if (analysisOutPath && needsAnalysis && !toSave) {
       throw new ToolError("The scene analysis could not be saved.", { hint: "Nothing was saved. Look at the video again." });
     }
-    const saveAnalysis = beforeCommit => writeExternalAnalysis(analysisOutPath, toSave, source, {
-      overwrite, inputPaths: [absInput, ...(outPath ? [outPath] : [])], signal: stop.signal, beforeCommit,
-    });
-    let savedAnalysisPath = null;
-
     if (analyzeOnly) {
       wroteOutput = true;
-      if (toSave) savedAnalysisPath = await saveAnalysis();
+      const saved = await saveResult(null, null, toSave);
       tell({ stage: "done", message: "Scene plan ready", progress: 1 });
       return {
         tool: "reframe-video",
         inputPath: absInput,
         ...facts,
         analysisCached: Boolean(analysisBytes),
-        ...(savedAnalysisPath ? { analysisPath: savedAnalysisPath } : {}),
+        ...saved,
       };
     }
 
@@ -683,29 +695,18 @@ export async function reframeVideo({
     const copied = await orStop(Promise.race([download.path(), new Promise((_, reject) => {
       slow = setTimeout(() => reject(chromeStopped()), COPY_MS);
     })])).finally(() => clearTimeout(slow));
-    // Stage the JSON first, then publish the MP4 before replacing any analysis.
-    // A short download, full disk or cancellation must leave the old pair alone.
-    let saved;
-    const saveVideo = async () => {
-      saved = await saveMp4(copied, outPath, {
-        expectedBytes: made.size, overwrite, inputPaths: [absInput], signal: stop.signal,
-      });
-    };
     wroteOutput = true;
-    if (toSave) savedAnalysisPath = await saveAnalysis(saveVideo);
-    else await saveVideo();
+    const saved = await saveResult(copied, made.size, toSave);
     tell({ stage: "done", message: "Vertical video saved", progress: 1 });
     return {
       tool: "reframe-video",
       inputPath: absInput,
-      path: saved.path,
       ...facts,
+      ...saved,
       analysisCached: Boolean(analysisBytes),
-      ...(savedAnalysisPath ? { analysisPath: savedAnalysisPath } : {}),
-      bytes: saved.bytes,
-      sha256: saved.sha256,
     };
   } catch (error) {
+    if (error instanceof OutputRecoveryError) throw error;
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
     const chromeUnsupported = !wroteOutput && (error?.errCode === "not_supported" || error?.code === "not_supported");

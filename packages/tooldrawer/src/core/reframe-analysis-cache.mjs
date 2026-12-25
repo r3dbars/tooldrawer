@@ -23,7 +23,8 @@ import { step } from "./stage.mjs";
 // first picture or sound, and nothing seen while the graphics were failing. The version
 // is part of the key, so older entries are never read again and age out.
 // v4: native speaker matching keeps silence before a delayed audio stream.
-export const ANALYZER_VERSION = "reframe-analysis-v4";
+// v5: native frame times and duration include speech before the first picture.
+export const ANALYZER_VERSION = "reframe-analysis-v5";
 export const DEFAULT_MAX_ENTRY_BYTES = 16 * 2 ** 20;
 export const DEFAULT_MAX_ENTRIES = 20;
 export const DEFAULT_MAX_TOTAL_BYTES = 64 * 2 ** 20;
@@ -434,7 +435,7 @@ export async function readExternalAnalysis(filePath, absInput, { signal } = {}) 
  * Write an analysis JSON file for CLI `--analysis-out` with standard overwrite/input guards.
  * `source` is videoSource() of the video, read before the analysis started.
  */
-export async function writeExternalAnalysis(filePath, analysis, source, { overwrite = false, inputPaths = [], signal, beforeCommit } = {}) {
+export async function writeExternalAnalysis(filePath, analysis, source, { overwrite = false, inputPaths = [], signal, stage } = {}) {
   const data = Buffer.from(JSON.stringify({ ...analysis, source }), "utf8");
-  return writeOutputFile(filePath, data, { overwrite, inputPaths, mode: 0o600, signal, beforeCommit });
+  return writeOutputFile(filePath, data, { overwrite, inputPaths, mode: 0o600, signal, stage });
 }

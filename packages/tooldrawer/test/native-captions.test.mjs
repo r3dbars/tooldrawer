@@ -188,3 +188,105 @@ test("video subtitles, cached words and vertical exports keep late sound on the 
     assert.equal(await visible(1.3), !!delay);
   }
 });
+
+test("native captions show speech that starts before the first picture", async t => {
+  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  const dir = await scratch(t);
+  const source = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const input = join(dir, "speech-first.mp4"), transcript = join(dir, "words.json");
+  // Keep the original speech at zero. An empty video edit delays the picture alone.
+  await run("ffmpeg", ["-v", "error", "-itsoffset", "1.25", "-i", source, "-i", source,
+    "-map", "0:v", "-map", "1:a", "-c", "copy", "-t", "3", "-use_editlist", "1", input]);
+  await writeFile(transcript, JSON.stringify([
+    { text: "red", start: 0.38, end: 0.64 },
+    { text: "sky", start: 1.6, end: 2.07 },
+  ]));
+  const render = async (name, ...flags) => JSON.parse((await run(process.execPath,
+    [bin, "add-captions", input, "--offline", "--json", "--transcript", transcript,
+      "--highlight-color", "#00ff00", "-o", join(dir, name), ...flags],
+    { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } })).stdout);
+  const saved = await render("saved.mp4");
+  assert.equal(saved.wordCount, 2);
+  const frame = async (at, path = saved.path) => {
+    // Bound the actual frame PTS. Seeking alone can return the first later picture.
+    const { stdout: rgb } = await run("ffmpeg", ["-v", "error", "-i", path,
+      "-vf", "select='between(t," + at + "," + (at + 0.1) + ")',scale=400:-2",
+      "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    return rgb;
+  };
+  const highlighted = async (at, path) => {
+    const rgb = await frame(at, path);
+    let green = 0;
+    for (let i = 0; i < rgb.length; i += 3) {
+      if (rgb[i] < 90 && rgb[i + 1] > 160 && rgb[i + 2] < 90) green++;
+    }
+    return green > 20;
+  };
+  assert.ok(await highlighted(1.8), "sky should appear after the picture starts");
+  assert.equal(await highlighted(1.35), false, "no highlight between words");
+  assert.ok(await highlighted(0.5), "red should appear during the audio lead-in");
+  // The top of the story clip is white. Keep it hidden until its real onset.
+  assert.ok((await frame(1.18))[0] < 20);
+  assert.ok((await frame(1.25))[0] > 200);
+  const { videoPcm } = await import("../src/core/local-video.mjs");
+  const original = await videoPcm(input), exported = await videoPcm(saved.path);
+  assert.equal(exported.length, original.length);
+  assert.ok(exported.every((sample, i) => sample === original[i]));
+  const preview = await render("preview.mp4", "--preview-start", "0.2", "--preview-duration", "0.6");
+  assert.ok(await highlighted(0.3, preview.path));
+  const sound = await videoPcm(preview.path);
+  assert.ok(Math.abs(sound.length / 16000 - 0.6) < 0.05 && sound.some(x => Math.abs(x) > 0.025));
+  // Start just before the picture, or stop on either side of the join.
+  for (const [start, duration] of [[1.249995, 1], [1.2499999, 1], [0.25, 1], [0.25, 1.001]]) {
+    const clip = await render(start + "-" + duration + ".mp4",
+      "--preview-start", String(start), "--preview-duration", String(duration));
+    const { times, end } = await pictureTimes(clip.path);
+    assert.ok(Math.abs(end - duration) < 0.00001);
+    const firstPicture = Math.round((1.25 - start) * 1e6) / 1e6;
+    assert.equal(times.includes(firstPicture), firstPicture < duration);
+  }
+});
+
+async function pictureTimes(path) {
+  const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-of", "json",
+    "-show_entries", "packet=pts_time,duration_time:stream=duration:format=duration", path]);
+  const { packets, streams, format } = JSON.parse(stdout);
+  packets.sort((a, b) => a.pts_time - b.pts_time);
+  const times = packets.map(p => Number(p.pts_time));
+  assert.ok(times.every((time, i) => !i || time > times[i - 1]), "picture timestamps must be distinct");
+  const end = times.at(-1) + Number(packets.at(-1).duration_time);
+  assert.ok(Math.abs(Number(streams[0].duration) - end) < 0.001, "video duration must include the last frame");
+  assert.ok(Math.abs(Number(format.duration) - end) < 0.001, "movie duration must include the last frame");
+  return { times, end };
+}
+
+test("native captions retain slow pictures through the end of the last frame", async t => {
+  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  const dir = await scratch(t);
+  const source = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const transcript = join(dir, "words.json");
+  await writeFile(transcript, JSON.stringify(words));
+  for (const fps of [2, 5, 10]) await t.test(fps + " fps", async () => {
+    const input = join(dir, fps + ".mp4");
+    await run("ffmpeg", ["-v", "error", "-itsoffset", "1.25", "-i", source, "-i", source,
+      "-map", "0:v", "-map", "1:a", "-vf", "fps=" + fps + ",scale=320:180", "-c:v", "libx264", "-c:a", "copy", input]);
+    const output = join(dir, fps + "-saved.mp4");
+    await run(process.execPath, [bin, "add-captions", input, "--offline", "--transcript", transcript, "-o", output],
+      { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } });
+    const { times, end } = await pictureTimes(output);
+    const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-of", "json",
+      "-show_entries", "stream=start_time,duration,nb_frames", input]);
+    const [original] = JSON.parse(stdout).streams;
+    const start = Number(original.start_time);
+    assert.ok(start > 0);
+    assert.equal(times[0], 0);
+    assert.ok(Math.abs(end - start - Number(original.duration)) < 0.001);
+    const real = times.slice(-Number(original.nb_frames));
+    assert.ok(real.every((time, i) => Math.abs(time - start - i / fps) < 0.00001));
+    if (fps === 2) {
+      const preview = await addCaptions({ inputPath: input, wordsPath: transcript, offline: true,
+        previewStart: 0.2, previewDuration: 0.6, outputPath: join(dir, "opening.mp4") });
+      assert.ok(Math.abs((await pictureTimes(preview.path)).end - 0.6) < 0.001);
+    }
+  });
+});

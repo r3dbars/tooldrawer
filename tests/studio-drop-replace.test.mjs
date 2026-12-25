@@ -262,6 +262,33 @@ const until = async (check) => {
   assert.ok(check(), String(check));
 };
 
+test("a failed replacement restores lost focus without taking it from another control or frame", async t => {
+  stubNeed(t, "upscale", async (ctx, [file]) => {
+    if (file.name === "bad.png") throw new Error("Try again");
+    const result = document.createElement("button");
+    result.setAttribute("data-focus-result", "");
+    ctx.show(result);
+  });
+  const { drawer, body, retry } = setupStudio(t);
+  t.after(() => drawer.dispose());
+  drawer.acceptFiles([new File(["ok"], "original.png")]);
+  await until(() => !body.inert);
+  const result = body.children[0], other = document.createElement("button");
+  for (const [foreground, active, expected] of [
+    [false, document.body, document.body],
+    [true, other, other],
+    [true, document.body, retry],
+  ]) {
+    document.hasFocus = () => foreground;
+    drawer.acceptFiles([new File(["bad"], "bad.png")]);
+    document.activeElement = active;
+    await until(() => !body.inert);
+    assert.equal(retry.hidden, false);
+    assert.equal(body.children[0], result);
+    assert.equal(document.activeElement, expected);
+  }
+});
+
 test("failed replacement preserves completed result, filename, resources and exportability across input paths", async (t) => {
   const disposals = [];
   const exports = [];
@@ -658,8 +685,11 @@ test("step export after a failed replacement clears stale Retry, keeps Cancel fo
   assert.equal(retry.hidden, false);
   exportMode = "fail";
   saveBtn.click();
+  document.hasFocus = () => true;
+  document.activeElement = document.body;
   await flush();
   assert.equal(retry.hidden, true, "stale replacement Retry must not reappear after failing export");
+  assert.equal(document.activeElement, focusTarget, "the original result remains reachable");
   assert.equal(notice.textContent, "Export encoder failed");
   assert.equal(fileName.textContent, "one.png");
 

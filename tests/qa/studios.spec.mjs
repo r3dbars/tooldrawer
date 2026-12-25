@@ -1,4 +1,4 @@
-import { test, expect, wav, download, fits, holdable } from "./fixture.mjs";
+import { test, expect, expectFocusRing, wav, download, fits, holdable } from "./fixture.mjs";
 import { DRAWERS } from "../../src/tools/drawers.js";
 import { checkReframed, chooseRight, savedVideo, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
 import { checkEdited, cleanUp, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
@@ -152,3 +152,32 @@ test("@transcribe the keyboard moves to a finished transcript", async ({ page })
   await page.keyboard.press("Enter");
   await expect(page.locator("#tx-output")).toBeFocused({ timeout: 90_000 });
 });
+
+for (const [id, message] of [
+  ["identify-speakers", "Could not decode audio"],
+  ["remove-music", "No readable audio track"],
+]) {
+  test(`@${id} @keyboard @error an unreadable recording leaves Retry ready for another file`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+    await page.goto("/" + id);
+    const studio = panel(page), retry = button(studio, "Retry");
+    const press = key => page.keyboard.press(key);
+    await button(studio, "Try a sample").focus();
+    await press("Shift+Tab");
+    await expectFocusRing(studio.locator(".pick"));
+    const picker = page.waitForEvent("filechooser");
+    await press("Enter");
+    await (await picker).setFiles({ name: "broken.wav", mimeType: "audio/wav", buffer: Buffer.from("incomplete") });
+    await expect(studio.locator(".readout")).toContainText(message);
+    await expectFocusRing(retry);
+    await press("Shift+Tab");
+    await expectFocusRing(button(studio, "Start over"));
+    await press("Tab");
+    await expectFocusRing(retry);
+    const replacement = page.waitForEvent("filechooser");
+    await press("Enter");
+    await (await replacement).setFiles([]);
+    await expectFocusRing(retry);
+  });
+}
