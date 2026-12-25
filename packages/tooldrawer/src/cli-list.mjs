@@ -4,6 +4,8 @@
 // catalog copy unless a shorter version is needed.
 import { compositionFor } from "./core/composition.mjs";
 
+const recordingInput = "PCM WAV, or audio and video via FFmpeg.";
+
 const descriptions = {
   speak: {
     summary: "Read English text aloud.",
@@ -12,7 +14,7 @@ const descriptions = {
   },
   transcribe: {
     summary: "Transcribe English speech.",
-    inputSummary: "WAV or audio via FFmpeg.",
+    inputSummary: recordingInput,
     outputSummary: "Text or subtitles. -o returns a receipt unless --full.",
   },
   cutout: {
@@ -22,7 +24,7 @@ const descriptions = {
   },
   "clean-audio": {
     summary: "Denoise speech, optionally trim pauses.",
-    inputSummary: "WAV or audio via FFmpeg.",
+    inputSummary: recordingInput,
     outputSummary: "48 kHz mono WAV and stats.",
   },
   upscale: {
@@ -57,8 +59,8 @@ const descriptions = {
   },
   "remove-music": {
     summary: "Separate speech and music.",
-    input: "WAV or media via FFmpeg.",
-    output: "Stereo WAV or remuxed video.",
+    input: "PCM WAV, or media including M4V via FFmpeg.",
+    output: "Stereo WAV or remuxed video including M4V.",
   },
 };
 
