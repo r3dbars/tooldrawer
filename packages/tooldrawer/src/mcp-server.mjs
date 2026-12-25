@@ -150,12 +150,24 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
   };
   let seconds = 0;
   const progressToken = _meta?.progressToken;
-  const timer = progressToken === undefined ? null : setInterval(() => {
-    sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++seconds, message } })
-      .catch(() => {}); // The client has gone. The call itself reports that.
-  }, PROGRESS_MS);
+  let timer;
+  const stopProgress = () => {
+    clearInterval(timer);
+    timer = undefined;
+  };
   try {
+    signal?.throwIfAborted();
+    if (progressToken !== undefined) {
+      timer = setInterval(() => {
+        sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++seconds, message } })
+          .catch(() => {}); // The client has gone. The call itself reports that.
+      }, PROGRESS_MS);
+      signal?.addEventListener("abort", stopProgress, { once: true });
+    }
+    // Stop progress immediately on cancellation, but let the worker finish
+    // before releasing the queue. Only a late success becomes a cancellation.
     const reply = await run(onProgress);
+    if (!reply.isError && reply.structuredContent?.ok !== false) signal?.throwIfAborted();
     if (downloaded) {
       reply.structuredContent.note = "This run downloaded model files. Later runs reuse them.";
       reply.content[0].text = JSON.stringify(reply.structuredContent);
@@ -167,7 +179,10 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
     if (signal?.aborted && err === signal.reason) throw new DOMException("Call cancelled.", "AbortError");
     throw err;
   } finally {
-    clearInterval(timer);
+    if (timer !== undefined) {
+      signal?.removeEventListener("abort", stopProgress);
+      stopProgress();
+    }
   }
 }
 
