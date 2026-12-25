@@ -481,23 +481,32 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
 
   exportBar.append(saveJsonBtn, copyBtn, saveSrtBtn, saveVttBtn, saveTxtBtn);
 
-  const sendBtn = button("Send to chat", async () => {
+  let sendTimer;
+  function resetSend() {
     if (sendBtn.ariaBusy === "true") return;
-    if (!current.turns.length) return;
+    clearTimeout(sendTimer);
+    sendBtn.disabled = !current.turns.length;
+    sendBtn.textContent = "Send to chat";
+  }
+  const sendBtn = button("Send to chat", async () => {
+    if (sendBtn.disabled || sendBtn.hidden || disposed || ctx.signal?.aborted) return;
+    const snapshot = current;
+    const activation = ctx.activation;
+    sendBtn.disabled = true;
     control("host.send_context", { tool: ctx.tool?.id });
     sendBtn.ariaBusy = "true";
     sendBtn.textContent = "Sending…";
-    const snapshot = current;
-    let ok = false;
+    let ok;
     try {
-      ok = Boolean(await ctx.onSendToHost?.(buildChatContextPayload(snapshot, CHAT_CONTEXT_MAX_TURNS)));
+      ok = await ctx.onSendToHost?.(buildChatContextPayload(snapshot, CHAT_CONTEXT_MAX_TURNS));
     } catch {
       ok = false;
-    } finally {
-      if (!disposed) sendBtn.ariaBusy = "false";
     }
-    if (disposed || snapshot !== current) return;
+    if (disposed || ctx.signal?.aborted) return;
+    sendBtn.ariaBusy = "false";
+    if (snapshot !== current || activation !== ctx.activation) return resetSend();
     sendBtn.textContent = ok ? "Sent" : "Use Copy";
+    sendTimer = setTimeout(resetSend, 1800);
   });
   if (!ctx.isStandalone?.()) {
     sendBtn.dataset.share = "";
@@ -510,6 +519,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     playToken++;
     transcriptLoadGen++;
     clearTimeout(copyTimer);
+    clearTimeout(sendTimer);
     activeSample = null;
   });
 
@@ -580,7 +590,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     }
 
     resetCopy();
-    sendBtn.textContent = "Send to chat";
+    resetSend();
   };
 
   const captureFocusState = () => {
@@ -841,12 +851,12 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     }
 
     // 5. Export button availability
-    for (const btn of [saveJsonBtn, copyBtn, saveSrtBtn, saveVttBtn, saveTxtBtn, sendBtn]) {
+    for (const btn of [saveJsonBtn, copyBtn, saveSrtBtn, saveVttBtn, saveTxtBtn]) {
       btn.disabled = !hasTurns;
     }
     exportBar.hidden = !hasTurns;
     resetCopy();
-    sendBtn.textContent = "Send to chat";
+    resetSend();
 
     // Restore scroll position and keyboard focus without jumping.
     turnsContainer.scrollTop = prevScrollTop;

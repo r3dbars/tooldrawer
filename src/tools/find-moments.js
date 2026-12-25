@@ -362,23 +362,40 @@ export async function runFindMoments(ctx, files) {
 
   exportBar.append(copyBtn, saveJsonBtn);
 
-  const sendBtn = button("Send to chat", async () => {
+  let sendTimer;
+  function resetSend() {
     if (sendBtn.ariaBusy === "true") return;
+    clearTimeout(sendTimer);
+    sendBtn.disabled = !state.moments.length;
+    sendBtn.textContent = "Send to chat";
+  }
+  const sendBtn = button("Send to chat", async () => {
+    if (sendBtn.disabled || sendBtn.hidden || wsSignal.aborted) return;
+    const snapshot = state.moments;
+    const activation = ctx.activation;
+    sendBtn.disabled = true;
     control("host.send_context", { tool: ctx.tool?.id });
     sendBtn.ariaBusy = "true";
     sendBtn.textContent = "Sending…";
-    const chapters = formatChapters(state.moments);
-    const ok = await ctx.onSendToHost({
-      summary: chapters || "No matching moments found.",
-      structured: {
-        mode: state.mode,
-        query: state.query || null,
-        durationSec: Math.round(duration * 100) / 100,
-        moments: state.moments.map(({ frameIndex: _unused, ...rest }) => rest),
-      },
-    });
+    let ok;
+    try {
+      ok = await ctx.onSendToHost?.({
+        summary: formatChapters(snapshot),
+        structured: {
+          mode: state.mode,
+          query: state.query || null,
+          durationSec: Math.round(duration * 100) / 100,
+          moments: snapshot.map(({ frameIndex: _unused, ...rest }) => rest),
+        },
+      });
+    } catch {
+      ok = false;
+    }
+    if (wsSignal.aborted) return;
     sendBtn.ariaBusy = "false";
+    if (snapshot !== state.moments || activation !== ctx.activation) return resetSend();
     sendBtn.textContent = ok ? "Sent" : "Use Copy";
+    sendTimer = setTimeout(resetSend, 1800);
   });
   if (!ctx.isStandalone?.()) {
     sendBtn.dataset.share = "";
@@ -454,6 +471,7 @@ export async function runFindMoments(ctx, files) {
   ctx.cleanup(() => {
     cancelAnimationFrame(rafId);
     clearTimeout(copyTimer);
+    clearTimeout(sendTimer);
     player.pause();
   });
 
@@ -566,7 +584,7 @@ export async function runFindMoments(ctx, files) {
 
     copyBtn.disabled = count === 0;
     saveJsonBtn.disabled = count === 0;
-    sendBtn.disabled = count === 0;
+    resetSend();
 
     listEl.replaceChildren();
     cardRefs = [];
