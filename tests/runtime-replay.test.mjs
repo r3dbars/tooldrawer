@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { isOfflineCode } from "../src/tools/offline-code.js";
+import { readRuntime, runtimeHandler } from "../scripts/qa/runtime-replay.mjs";
+import pins from "../scripts/qa/runtime-pins.json" with { type: "json" };
+
+const sha = value => createHash("sha256").update(value).digest("hex");
+const primary = "cdn.jsdelivr.net", backup = "fastly.jsdelivr.net";
+const path = pins.find(pin => pin.path.endsWith(".mjs")).path;
+
+test("each runtime pin names one current code path on both hosts", () => {
+  assert.equal(pins.length, 12);
+  assert.equal(new Set(pins.map(pin => pin.path)).size, pins.length);
+  for (const pin of pins) {
+    assert.match(pin.path, /^\/npm\/[\w@./-]+$/);
+    assert.doesNotMatch(pin.path, /\.\./);
+    assert.match(pin.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(Number.isSafeInteger(pin.bytes) && pin.bytes > 0);
+    for (const host of [primary, backup]) assert.ok(isOfflineCode("https://" + host + pin.path, ""));
+  }
+});
+
+test("a missing, short, or same-size corrupt file cannot enter the snapshot", t => {
+  const dir = mkdtempSync(join(tmpdir(), "runtime cache "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, sha("https://" + primary + path));
+  const pin = { path, bytes: 4, sha256: sha("good") };
+  assert.throws(() => readRuntime(dir, pin), { code: "ENOENT" });
+  writeFileSync(file, "bad");
+  assert.throws(() => readRuntime(dir, pin), /size/);
+  writeFileSync(file, "good");
+  const body = readRuntime(dir, pin);
+  writeFileSync(file, "evil");
+  assert.equal(body.toString(), "good");
+  assert.throws(() => readRuntime(dir, pin), /digest/);
+  assert.throws(() => readRuntime(dir, { ...pin, path: "/npm/example@1" }), /Stale/);
+});
+
+test("only exact GETs serve verified bytes and preflights never count as delivery", () => {
+  const files = new Map(pins.map(pin => [pin.path, Buffer.from(pin.path)]));
+  const counts = { denied: 0, [primary]: 0, [backup]: 0 };
+  const handle = runtimeHandler(files, counts);
+  function request(host, url, method = "GET", servername = host) {
+    const headers = {};
+    const res = {
+      headers, setHeader(k, v) { headers[k] = v; },
+      writeHead(status, values) { this.status = status; Object.assign(headers, values); return this; },
+      end(body) { this.body = body; },
+    };
+    handle({ headers: { host }, socket: { servername }, url, method }, res);
+    return res;
+  }
+  for (const host of [primary, backup]) {
+    for (const [url, body] of files) {
+      const preflight = request(host, url, "OPTIONS");
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.body, undefined);
+      const result = request(host, url);
+      assert.equal(result.status, 200);
+      assert.equal(result.headers["Access-Control-Allow-Origin"], "*");
+      assert.equal(result.headers["Content-Length"], body.length);
+      assert.equal(result.headers["Content-Type"], url.endsWith(".wasm") ? "application/wasm" : "application/javascript; charset=utf-8");
+      assert.equal(result.body, body);
+    }
+  }
+  const invalid = [
+    ["example.com", path], [primary + ":443", path], [backup, path, "GET", primary],
+    [primary, path, "POST"], [primary, path, "HEAD"], [primary, path + "?v=1"],
+    [primary, path + "/../other.mjs"], [primary, path + ".map", "OPTIONS"],
+    [primary, "/npm/onnxruntime-web@1.23.2/dist/other.wasm"], [primary, "/model.bin"],
+  ];
+  for (const args of invalid) {
+    const result = request(...args);
+    assert.equal(result.status, 403);
+    assert.equal(result.body, undefined);
+  }
+  assert.deepEqual(counts, { denied: invalid.length, [primary]: pins.length, [backup]: pins.length });
+});
+
+test("bad options, live hosts and missing cache refuse before starting a command", () => {
+  const env = { ...process.env, QA_MODEL_CACHE: "1", QA_PORT: "50234", TOOLDRAWER_DIAGNOSTICS: "audit",
+    QA_CHROME_PATH: "", QA_DIRECTORY_ORIGIN: "", E2E_PROD: "", QA_RUN: "" };
+  const run = (port, overrides = {}) => spawnSync(process.execPath, ["scripts/qa/runtime-replay.mjs",
+    "--cache", "test-missing-runtime", "--port", port, "--", process.execPath, "-e", "console.log('ran')"],
+  { encoding: "utf8", env: { ...env, ...overrides } });
+  for (const result of [run("0"), run("65536"), run("50234"), run("50235", { E2E_PROD: "1" }),
+    run("50235", { QA_MODEL_CACHE: "" }), run("50235", { QA_DIRECTORY_ORIGIN: "https://example.com" }),
+    run("50235", { TOOLDRAWER_DIAGNOSTICS: "" }), run("50235", { QA_CHROME_PATH: "/other" })]) {
+    assert.equal(result.status, 2);
+    assert.equal(result.stdout, "");
+  }
+  if (process.platform === "darwin") {
+    const missing = run("50235");
+    assert.equal(missing.status, 1);
+    assert.equal(missing.stdout, "");
+    assert.match(missing.stderr, /ENOENT/);
+  }
+});
