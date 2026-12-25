@@ -18,8 +18,8 @@ const QUESTIONS = [
   { id: 'q-top', wide: '0,0,2', tall: '0,0,2', ask: 'Something else?', answer: 'If it isn’t in one of these drawers, <a href="mailto:hello@tooldrawer.app">ask Justin</a>.' },
 ];
 // Every other drawer opens too. Three of them have something in them.
-const JUSTIN = `<p class="sr">Justin, who makes ToolDrawer, is hiding in here. He looks up and says:</p><p class="says"><span>You found me.</span></p>
-<i class="hole" aria-hidden="true"><i class="tuft ember"></i><i class="tuft lit"></i><i class="him"><i class="hair"></i><i class="eyes"></i><i class="mouth"></i></i></i><i class="hands" aria-hidden="true"></i>`;
+const JUSTIN = `<p class="sr">Justin, who makes ToolDrawer, is hiding in here. He pops up, waves and says:</p><p class="says"><span>You found me.</span></p>
+<i class="hole" aria-hidden="true"><canvas class="him" width="240" height="222"></canvas></i>`;
 const BLANKS = [
   { id: 'q-justin', wide: '4,3', tall: '1,6', inside: JUSTIN },
   { id: 'q-bulb', wide: '4,1', tall: '0,2', inside: '<p class="sr">A light bulb. While this drawer is open, it lights up the whole wall.</p>' },

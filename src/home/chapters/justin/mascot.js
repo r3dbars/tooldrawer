@@ -6,12 +6,17 @@ function ease(x) {
 }
 
 // The 208-pixel sprite sits inside a larger frame so the waving hand has room.
-export function mountMascot(root, sound) {
+// `inside` is for the second place he turns up, the drawer in the questions: a canvas of his own, see-through and without buttons, that only
+// moves between show(true) and show(false).
+export function mountMascot(root, sound, inside) {
   const stage = root.querySelector("#mascot"),
-    canvas = stage.querySelector("canvas"),
-    img = stage.querySelector("img");
+    canvas = inside ?? stage.querySelector("canvas"),
+    portrait = stage.querySelector("img"),
+    img = inside ? new Image() : portrait;
+  // The one on the page waits until you are near it, and somebody can get to the drawer without passing it.
+  if (inside) img.src = portrait.src;
   // Drawing goes to the page's canvas, except for his face. See draw().
-  let ctx = canvas.getContext("2d", { alpha: false });
+  let ctx = canvas.getContext("2d", { alpha: !!inside });
   const page = ctx,
     reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const colors = ["#050506", "#1b22c4", "#3f55ff", "#a9b9ff", "#fff"],
@@ -118,11 +123,15 @@ export function mountMascot(root, sound) {
     }
     at(0, -8, 0, -12, 10.1, 3.6);
   }
+  const empty = (x, y, w, h) => {
+    ctx.fillStyle = bg;
+    if (inside) ctx.clearRect(x, y, w, h);
+    else ctx.fillRect(x, y, w, h);
+  };
   // Takes one drawn arm out of the picture, and fills in the part of the card that its hand was covering.
   function clearArm(side) {
-    ctx.fillStyle = bg;
-    ctx.fillRect(side > 0 ? 161 : -4, 136, 48, 72);
-    ctx.fillRect(side > 0 ? 155 : 39, 195, 12, 13);
+    empty(side > 0 ? 161 : -4, 136, 48, 72);
+    empty(side > 0 ? 155 : 39, 195, 12, 13);
     for (let j = 146; j < 206; j++)
       for (let k = 142; k < 165 - Math.max(0, j - 195) * 0.58; k++) {
         const i = side > 0 ? k : 206 - k,
@@ -424,9 +433,11 @@ export function mountMascot(root, sound) {
     const still = reduced.matches,
       a = t - start,
       f = t - spin;
-    const wave = still ? 0 : ease(a / 0.36) * (1 - ease((a - 1.69) / 0.43));
+    const wave = still
+      ? +!!inside // without movement he holds his hand up
+      : ease(a / 0.36) * (1 - ease((a - 1.69) / 0.43));
     const moving = wave > 0.01,
-      phase = (a - 0.36) * pi * 4.1;
+      phase = still ? 1 : (a - 0.36) * pi * 4.1;
     if (t > blinkAt + 0.17) blinkAt = t + 2.3 + Math.random() * 3.2;
     const blink = still
       ? 0
@@ -470,8 +481,7 @@ export function mountMascot(root, sound) {
     eyeX = still ? 0 : round(pose.x * 2.3);
     eyeY = still ? 0 : round(pose.y * 2.2);
     ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 240, 222);
+    empty(0, 0, 240, 222);
     const headX = still ? 0 : round(pose.x * 1.6),
       headY = still ? 0 : round(pose.y * 1.6 + pose.nod * 5);
     const turn = () => {
@@ -643,33 +653,36 @@ export function mountMascot(root, sound) {
     sound.ui("note", { n: 9, v: 0.4 });
     resume();
   }
-  const hello = stage.querySelector(".hello-hit"),
-    gpu = stage.querySelector(".fans-hit");
-  hello.onclick = () => {
-    const t = now();
-    if (t - lastTap < 0.65) {
-      heart = t;
-      smile = t;
-      reply("Right back at you!");
-      sound.ui("note", { n: 12, v: 0.45 });
-      resume();
-    } else wave();
-    lastTap = t;
-  };
-  gpu.onclick = boost;
+  if (!inside) {
+    stage.querySelector(".fans-hit").onclick = boost;
+    stage.querySelector(".hello-hit").onclick = () => {
+      const t = now();
+      if (t - lastTap < 0.65) {
+        heart = t;
+        smile = t;
+        reply("Right back at you!");
+        sound.ui("note", { n: 12, v: 0.45 });
+        resume();
+      } else wave();
+      lastTap = t;
+    };
+  }
   document.addEventListener("visibilitychange", resume);
   reduced.addEventListener?.("change", resume);
+  const show = (on) => {
+    if (on === visible) return;
+    visible = on;
+    if (on) resume();
+    else cancelAnimationFrame(raf);
+  };
   function ready() {
     original.drawImage(img, 0, 0, 208, 208);
     trace();
     loaded = true;
     draw(now());
+    if (inside) return resume();
     stage.classList.add("ready");
-    new IntersectionObserver(([v]) => {
-      visible = v.isIntersecting;
-      if (visible) resume();
-      else cancelAnimationFrame(raf);
-    }).observe(stage);
+    new IntersectionObserver(([v]) => show(v.isIntersecting)).observe(stage);
   }
   // Safari can report the picture loaded before it can be drawn, which leaves him blank.
   img.decode().then(ready, () => {
@@ -678,6 +691,7 @@ export function mountMascot(root, sound) {
   });
   // What the cards ask of him. See cards.js.
   return {
+    show,
     smile: () => (smile = now()),
     wave: () => wave(false),
     heart: () => (heart = smile = now()),

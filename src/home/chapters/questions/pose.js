@@ -9,12 +9,12 @@
 //   w, h         the front
 //   deep, drop   the tray: from front to back, and how much lower its edge is than the edge of the front
 //   side         the handle: how far it is to the right of the middle of the front
-//   inset, lift  the handle: how far up it is from the lower edge of the front, and a correction to that while the drawer is ajar
-//   gripSize     the handle: 1 is its size on the shut wall
+//   inset        the handle: how far up it is from the lower edge of the front
 //   lx, ly       the label: how far it is to the right of the middle of the front, and how far UP from it
 //   labelSize    the label: the same as for the handle
 //   open         0 while it is shut, 1 when it is open
 //   shade        1 if its tray is darker than the others. It is part of the drawer and never changes
+//   glow         how far it can be seen in the dark although it is shut, 0 to 1, because it rattles
 //   gone         how far its handle has gone out, 0 to 1, because another drawer is open in front of it. index.js fills this in
 import { back, easeOut, mix, smooth, span } from '../../engine/ease.js';
 
@@ -31,8 +31,8 @@ export const poseOf = (eye, f, d) => {
   p.rx = mix(out * .24, to.rx, back(go, .9));
   p.open = Math.min(1, k * 5); // from here on the light stays on this one
   // Takes off again what the lens is going to add: always from its place, and from its size as soon as it opens.
-  const flat = 1 - p.z / eye.D, size = d.ajar ? flat : mix(1, flat, p.open);
-  p.x = eye.x + (mix(d.x, to.x, go) - eye.x) * flat;
+  const flat = 1 - p.z / eye.D, size = mix(1, flat, p.open);
+  p.x = eye.x + (mix(d.x, to.x, go) - eye.x) * flat + d.shake * (1 - go);
   p.y = eye.y + (mix(d.y + out * 2, to.y, go) - eye.y) * flat;
   p.w = mix(d.w, to.w, go) * size;
   p.h = mix(d.h, to.h / Math.cos(to.rx), go) * size;
@@ -41,10 +41,9 @@ export const poseOf = (eye, f, d) => {
   // On an open drawer the handle and the label are in the middle, wherever they were.
   p.side = mix(d.side, 0, go);
   p.inset = mix(d.inset, to.inset, go);
-  p.lift = mix(d.lift, 0, go);
-  p.gripSize = mix(d.gripSize, 1, go);
   p.lx = mix(d.lx, 0, go);
   p.ly = mix(d.ly, to.ly, go);
+  p.glow = d.glow;
   p.labelSize = mix(1, to.labelSize, go);
 };
 
