@@ -761,6 +761,12 @@ test("review separates second-run downloads from local audit captures", t => {
     assert.deepEqual(result.localAudit, pass);
   }
   assert.equal(review({ commit: "old" }).output.pass, false);
+  // A commit that matches the workflow file can still be somebody's name.
+  for (const text of ["Dana Example 555-0142", "abc1234"]) {
+    const named = workflowReview({ ...flow, commit: text, audit: file("capture-named", { id, commit: text, web, panel }) }, evidence, id, text);
+    assert.equal(named.localAudit.pass, false);
+    assert.match(JSON.stringify(named.localAudit), /full commit hash/);
+  }
   const impossibleOrder = ["td_export.browser_started", "td_run_finished.ready", "td_run_started"];
   const badRequestedOrder = ["td_run_started", "td_run_finished.ready", "td_export.browser_started", "td_export.requested"];
   for (const change of [

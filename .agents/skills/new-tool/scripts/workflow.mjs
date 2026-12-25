@@ -331,6 +331,8 @@ export function inspectAudit(ref, id, commit, evidence, flow) {
   const raw = readFileSync(auditFile.path, "utf8");
   const capture = JSON.parse(raw);
   assert(capture.id === id && capture.commit === commit, "Wrong audit candidate");
+  // review.mjs takes the commit from the same folder, so matching it is not enough.
+  assert(/^[a-f0-9]{40}$/.test(capture.commit), "Audit commit is not a full commit hash");
   const provError = checkAuditProvenance(capture);
   assert(!provError, provError);
   const leak = findAuditLeak(capture, raw);
