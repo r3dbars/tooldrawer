@@ -1,12 +1,40 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { subtitles, timestamp } from "../src/tools/formats.js";
+import { parseTranscript } from "../src/tools/identify-speakers/format.js";
+
+test("timestamps round half milliseconds up without promoting the preceding number", () => {
+  assert.equal(timestamp(0.5004999999999998), "00:00:00.500");
+  assert.equal(timestamp(0.5005), "00:00:00.501");
+  assert.equal(timestamp(0.058499999999999996), "00:00:00.058");
+  assert.equal(timestamp(0.0585), "00:00:00.059");
+});
 
 test("timestamps roll over at the half-millisecond rounding threshold", () => {
   assert.equal(timestamp(59.9994), "00:00:59.999");
   assert.equal(timestamp(59.9995), "00:01:00.000");
+  assert.equal(timestamp(3599.9994999999994), "00:59:59.999");
+  assert.equal(timestamp(3599.9995), "01:00:00.000");
   assert.equal(timestamp(7199.9994, ","), "01:59:59,999");
   assert.equal(timestamp(7199.9995, ","), "02:00:00,000");
+});
+
+test("SRT and WebVTT round trips preserve rounded times and zero-duration cues", () => {
+  const rows = [
+    { start: 0, end: 0, text: "Opening" },
+    { start: 0.5005, end: 1.0005, text: "First stop" },
+    { start: 3599.9995, end: 3601, text: "Last stop" },
+  ];
+  for (const vtt of [false, true]) {
+    const file = subtitles(rows, vtt);
+    const parsed = parseTranscript(file);
+    assert.deepEqual(parsed, [
+      { start: 0, end: 0, text: "Opening" },
+      { start: 0.501, end: 1.001, text: "First stop" },
+      { start: 3600, end: 3601, text: "Last stop" },
+    ]);
+    assert.equal(subtitles(parsed, vtt), file);
+  }
 });
 
 test("SRT and WebVTT skip blank cues and number the remaining cues consecutively", () => {
