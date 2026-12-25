@@ -3,7 +3,9 @@ import { decodeAudioToMono, toPcm16 } from "../src/core/audio.mjs";
 import { getCacheDir } from "../src/core/cache-dir.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { constants, copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { OutputRecoveryError, sha256, withOutputGroup } from "../src/core/io.mjs";
+import fs, { constants, copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -153,6 +155,28 @@ test("streaming WAV writer and 48 kHz resampler match browser core bit-for-bit",
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a late conflict on the second WAV removes the new first WAV and preserves the competing file", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-stems-conflict-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const voice = join(dir, "voice.wav");
+  const music = join(dir, "music.wav");
+  const first = await createStreamingWavWriter(voice);
+  const second = await createStreamingWavWriter(music);
+  try {
+    await assert.rejects(withOutputGroup({}, async stage => {
+      await first.finalize(stage);
+      assert.deepEqual((await readdir(dir)).filter(name => name.endsWith(".wav")), []);
+      await second.finalize(stage);
+      await writeFile(music, "another writer");
+    }), /already exists/);
+  } finally {
+    await first.abort();
+    await second.abort();
+  }
+  assert.deepEqual(await readdir(dir), ["music.wav"]);
+  assert.equal(await readFile(music, "utf8"), "another writer");
 });
 
 test("removeMusic validates stem, input path, keepVideo, and overwrite safety", async () => {
@@ -333,6 +357,10 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
       readFile(voiceOut),
       readFile(musicOut),
     ]);
+    assert.equal(wavResult.sha256, sha256(voiceBuf));
+    assert.equal(wavResult.musicSha256, sha256(musicBuf));
+    assert.equal(wavResult.bytes, voiceBuf.length);
+    assert.equal(wavResult.musicBytes, musicBuf.length);
     assert.equal(voiceBuf.length, origBuf.length);
     assert.equal(musicBuf.length, origBuf.length);
     // Verify voice + music reconstructs mix within 2 LSB of 16-bit quantization across chunk seams!
@@ -406,7 +434,8 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
       assert.equal(vidResult.musicPath, join(workDir, "demo-music.wav"));
       assert.equal(vidResult.sampleRate, 48000);
       assert.ok(vidResult.bytes > 1000);
-      assert.match(vidResult.sha256, /^[0-9a-f]{64}$/);
+      assert.equal(vidResult.sha256, sha256(await readFile(vidResult.path)));
+      assert.equal(vidResult.musicSha256, sha256(await readFile(vidResult.musicPath)));
 
       const [{ stdout: inProbeJson }, { stdout: outProbeJson }] = await Promise.all([
         execFileAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", testVideo]),
@@ -483,5 +512,66 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
     if (prevCacheDir === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
     else process.env.TOOLDRAWER_CACHE_DIR = prevCacheDir;
     await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("removeMusic rolls back both stems on cancellation or full disk and reports a retained backup", async t => {
+  if (!(await removeMusicCacheStatus()).ready) return t.skip("Requires cached SCNet");
+  const dir = await mkdtemp(join(tmpdir(), "td-stems-save-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const inputPath = join(dir, "clip.wav");
+  const outputPath = join(dir, "voice.wav");
+  const musicOutputPath = join(dir, "background.wav");
+  const { samples } = await decodeAudioToMono(recording, SCNET_SAMPLE_RATE);
+  const speech = samples.subarray(22050, 44100);
+  await writeFile(inputPath, encodeStereoWav(speech, speech));
+  await writeFile(outputPath, "previous voice");
+  await writeFile(musicOutputPath, "previous background");
+
+  for (const fault of ["cancel", "full", "recovery"]) {
+    const stop = new AbortController();
+    const { rename } = fs;
+    let replaced = false;
+    fs.rename = async (from, to) => {
+      if (to === musicOutputPath) throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+      if (to === outputPath && fault === "recovery" && replaced) throw new Error("Restore blocked");
+      await rename(from, to);
+      if (to === outputPath) {
+        replaced = true;
+        if (fault === "cancel") stop.abort();
+      }
+    };
+    syncBuiltinESMExports();
+    let done = false, recoveryHint;
+    try {
+      await assert.rejects(removeMusic({
+        inputPath, outputPath, musicOutputPath, stem: "both", offline: true, overwrite: true,
+        signal: stop.signal,
+        onProgress: event => { if (event.stage === "done") done = true; },
+      }), err => {
+        if (fault === "cancel") assert.equal(err.name, "AbortError");
+        if (fault === "full") {
+          assert.equal(err.code, "ENOSPC");
+          assert.match(err.hint, /disk space/i);
+        }
+        if (fault === "recovery") {
+          assert.ok(err instanceof OutputRecoveryError);
+          assert.ok(err.hint.includes(outputPath));
+          recoveryHint = err.hint;
+        }
+        return true;
+      });
+    } finally {
+      fs.rename = rename;
+      syncBuiltinESMExports();
+    }
+    assert.equal(replaced, true);
+    assert.equal(done, false);
+    assert.equal(await readFile(musicOutputPath, "utf8"), "previous background");
+    const files = await readdir(dir);
+    const backup = files.find(name => name.endsWith(".bak"));
+    assert.equal(files.length, fault === "recovery" ? 4 : 3);
+    if (fault === "recovery") assert.ok(backup && recoveryHint.includes(join(dir, backup)));
+    assert.equal(await readFile(backup ? join(dir, backup) : outputPath, "utf8"), "previous voice");
   }
 });
