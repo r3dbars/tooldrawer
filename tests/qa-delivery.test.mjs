@@ -47,6 +47,16 @@ test("cells say which of run, failure, retry and save arrived, and how a retry i
   // A run in another view, another tool or before the failure is not its retry.
   for (const other of [{ view: "v2" }, { seq: 1 }, { seq: NaN }, { run: "a" }, { tool: "upscale" }, { surface: "panel" }])
     assert.equal(deliveryCells([failed, { ...retried, ...other }])["web cutout"].retry, false);
+  // A retry_of value is not enough on its own. A link must also be a later,
+  // distinct attempt in this view, even when receipts arrive out of order.
+  const linked = { ...retried, retry_of: "a" };
+  assert.equal(deliveryCells([linked, failed])["web cutout"].retry, "linked");
+  for (const other of [{ view: "v2" }, { view: undefined }, { seq: 2 }, { seq: NaN }, { run: "a" }, { run: null }])
+    assert.equal(deliveryCells([failed, { ...linked, ...other }])["web cutout"].retry, false);
+  for (const attempt of [linked, retried]) {
+    assert.equal(deliveryCells([{ ...failed, seq: null }, attempt])["web cutout"].retry, false);
+    assert.equal(deliveryCells([{ ...failed, run: null }, attempt])["web cutout"].retry, false);
+  }
   // Asking to save is not a save.
   assert.equal(deliveryCells([at("td_export", "requested", "b", 4)])["web cutout"].export, false);
   assert.equal(deliveryCells([at("td_export", "browser_started", "b", 5)])["web cutout"].export, true);

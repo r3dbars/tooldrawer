@@ -260,19 +260,24 @@ for (const surface of ["card", "web"]) {
   });
 }
 
-test("Global Privacy Control or Do Not Track: no basic diagnostics on cards or the website", async t => {
+test("Global Privacy Control or Do Not Track: no basic diagnostics even on a retry", async t => {
   for (const signal of [{ gpc: true }, { dnt: "1" }]) {
-    const c = await card(t, "cutout", signal);
-    c.m.begin("cutout", "file")("ready");
-    c.m.reportError("run", new Error("x"));
-    assert.deepEqual(c.events(), [], JSON.stringify(signal));
-    assert.equal(c.m.diagnosticSummary().reporting, "off");
-
-    const w = await page(t, signal);
-    w.m.opened("cutout", "route");
-    w.m.begin("cutout", "file")("ready");
-    assert.deepEqual(w.events(), [], JSON.stringify(signal));
-    assert.equal(w.session.data.size, 0, "no visit ID is stored");
+    for (const id of LIVE) await t.test(id + (signal.gpc ? " GPC" : " DNT"), async t => {
+      function retry({ m, events, session }) {
+        const error = new TypeError("Failed to fetch");
+        const finish = m.begin(id, "sample");
+        m.reportError("model_fetch", error);
+        finish("failed", {}, error);
+        m.begin(id, "sample", { retry: true })("ready");
+        assert.deepEqual(events(), []);
+        assert.equal(m.diagnosticSummary().reporting, "off");
+        assert.equal(session.data.size, 0, "no visit ID is stored");
+      }
+      retry(await card(t, id, signal));
+      const web = await page(t, signal);
+      web.m.opened(id, "route");
+      retry(web);
+    });
   }
 });
 
@@ -595,4 +600,30 @@ test("an explicit audit survives unavailable session storage", async t => {
   const rows = p.events();
   assert.ok(rows.length);
   assert.ok(rows.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
+});
+
+test("a blocked local store cannot prevent marking or clearing the tab for later pages", async t => {
+  const session = storage();
+  const marked = await page(t, { session, local: null, search: "?td_probe=audit&td_qa_run=abc1234567" });
+  assert.deepEqual(marked.events(), [], "unavailable consent storage keeps reporting off");
+  const next = (await page(t, { session })).events();
+  assert.ok(next.length && next.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
+  const cleared = await page(t, { session, local: null, search: "?td_probe=0" });
+  assert.deepEqual(cleared.events(), []);
+  assert.equal(session.getItem("td-probe"), null);
+  assert.equal(session.getItem("td-qa-run"), null);
+});
+
+test("a failed debug write cannot hide a tab audit or let a bare URL replace its run", async t => {
+  const session = storage(), local = storage();
+  session.setItem("td-probe", "audit");
+  session.setItem("td-qa-run", "abc1234567");
+  local.setItem = () => { throw new Error("quota"); };
+  const rows = (await page(t, { session, local, search: "?td_debug=1&td_qa_run=other12345" })).events();
+  assert.ok(rows.length && rows.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
+});
+
+test("automation by itself cannot authorize a QA run from the URL", async t => {
+  const rows = (await page(t, { webdriver: true, search: "?td_qa_run=other12345" })).events();
+  assert.ok(rows.length && rows.every(e => e.probe === "audit" && !e.qa_run));
 });

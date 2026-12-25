@@ -540,6 +540,7 @@ async function loadNoiseModel(ctx) {
     // One before there was a job is a recovery: the job loads the model again.
     else {
       timer.fail(error, stage, { tool: CLEAN, ...(ctx.preloadOnly && { fallback: true }) });
+      if (!ctx.preloadOnly) markReported(error);
       await wordLoadFailure(error);
     }
     throw error;
