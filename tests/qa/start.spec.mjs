@@ -38,15 +38,14 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     await expect(page.locator("#pull")).toHaveAttribute("aria-expanded", "true");
     await page.keyboard.press("Escape");
     await expect(page.locator("#pull")).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("#justin .letter")).toContainText("the little apps I wish came with these models");
-    await expect(page.locator("#justin .links a")).toHaveCount(3);
-    await expect(page.locator("#justin .him img")).toHaveAttribute("alt", /Justin/);
     await expect(page.locator("#justin h2")).toHaveText("Hi, I’m Justin.");
+    await expect(page.locator("#justin .card")).toHaveCount(5);
+    await expect(page.locator("#justin .card.last")).toContainText(/easy for\severyone/);
+    await expect(page.locator("#justin .links a")).toHaveCount(3);
+    await expect(page.locator("#mascot img")).toHaveAttribute("alt", /Justin/);
     await page.locator("#justin").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
-    await page.locator("#justin .him img").evaluate(img => img.decode());
-    await page.locator("#justin .question").click();
-    await expect(page.locator("#justin h2")).toBeVisible();
-    expect(await page.locator("#justin .letter").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.locator("#mascot img").evaluate(img => img.decode());
+    await expect(page.locator("#justin .card.first")).toHaveCSS("opacity", "1");
     for (const id of ["chatgpt", "claude", "code"]) {
       await page.goto("/#add-" + id);
       const button = page.locator("#add-" + id + " > .front");
@@ -57,6 +56,81 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     }
   });
 }
+
+const card = (page, i, part = .5) => page.locator("#justin").evaluate((el, k) => scrollTo({ top: el.getBoundingClientRect().top + scrollY + k / 5 * (el.offsetHeight - innerHeight), behavior: "instant" }), i + part);
+
+for (const [width, height] of [[320, 640], [390, 844], [1280, 640], [1440, 900]]) {
+  test(`@site founder cards fill the screen one at a time at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await ready(page, "/#justin");
+    await page.evaluate(() => document.fonts.ready);
+    const cards = page.locator("#justin .card"), go = page.locator("#justin .try");
+    for (const i of [0, 1, 2, 3, 4, 1]) {
+      await card(page, i);
+      for (let j = 0; j < 5; j++) await expect(cards.nth(j)).toHaveCSS("opacity", i === j ? "1" : "0");
+      // The picture keeps some room above the words, and he never stands on them.
+      const box = await cards.nth(i).boundingBox();
+      expect(box.y).toBeGreaterThan(i ? 160 : 200);
+      expect(box.y + box.height).toBeLessThanOrEqual(height);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    await card(page, 4);
+    await expect(go).not.toHaveClass(/off/);
+    const [at, words] = await Promise.all([go.boundingBox(), cards.nth(4).boundingBox()]);
+    expect(at.height).toBeGreaterThanOrEqual(24);
+    expect(at.y + at.height).toBeLessThanOrEqual(words.y);
+    await go.click();
+    await expect(page.locator("#tools")).toBeInViewport();
+  });
+}
+
+test("@site founder makes an entrance once, and never makes a fast reader wait", async ({ page }) => {
+  await ready(page, "/#justin");
+  const asked = page.locator("#justin .asked"), first = page.locator("#justin .card.first"), down = () => page.locator("#mascot").evaluate(el => parseFloat(getComputedStyle(el).getPropertyValue("--down")));
+  await expect(asked).toHaveCSS("opacity", "0", { timeout: 9000 });
+  await expect(first).toHaveCSS("opacity", "1");
+  expect(Math.abs(await down())).toBeLessThan(1);
+  // Straight to a later card on a fresh page: no entrance there, and he is simply standing beside it.
+  await page.reload();
+  await card(page, 2);
+  await expect(page.locator("#justin .card").nth(2)).toHaveCSS("opacity", "1", { timeout: 2000 });
+  expect(Math.abs(await down())).toBeLessThan(1);
+  await card(page, 0);
+  await expect(first).toHaveCSS("opacity", "1", { timeout: 2000 });
+  await expect(asked).toHaveCSS("opacity", "0");
+});
+
+test("@site founder pictures can be picked up and pointed at", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await ready(page, "/#justin");
+  const frame = page.locator("#justin .frame"), cursor = () => frame.evaluate(el => el.style.cursor);
+  await card(page, 3, .8);
+  await expect(page.locator("#justin .card").nth(3)).toHaveCSS("opacity", "1");
+  await expect.poll(async () => { await page.mouse.move(720 + Math.random(), 260); return cursor(); }).toBe("grab");
+  await page.mouse.down();
+  await page.mouse.move(900, 300, { steps: 6 });
+  await expect.poll(cursor).toBe("grabbing");
+  await page.mouse.up();
+  await expect.poll(cursor).not.toBe("grabbing");
+  await card(page, 1);
+  await expect.poll(async () => { await page.mouse.move(600 + Math.random(), 300); return cursor(); }).toBe("pointer");
+});
+
+test("@site founder cards can be reached with the keyboard and read without motion", async ({ page }) => {
+  await ready(page, "/#justin");
+  await page.locator("#justin .links a").first().focus();
+  await expect(page.locator("#justin .card.last")).toHaveCSS("opacity", "1");
+  await expect(page.locator("#justin .links a").first()).toBeInViewport();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  for (const each of await page.locator("#justin .card").all()) {
+    await each.scrollIntoViewIfNeeded();
+    await expect(each).toHaveCSS("opacity", "1");
+    await expect(each.locator("canvas")).toBeVisible();
+  }
+  await page.locator("#justin .try").click();
+  await expect(page.locator("#tools")).toBeInViewport();
+});
 
 test("@site founder mascot responds to a wave, a double click and keyboard fan control", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
