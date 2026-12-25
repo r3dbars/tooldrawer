@@ -65,6 +65,12 @@ export function readCode(source) {
     if (node.left.type === "MemberExpression") replaced.add(keyName(node.left));
     else if (node.left.type !== "VariableDeclaration") for (const id of bound(node.left)) { const found = lookup(node, id.name); if (found) found.reassigned = true; }
   }
+  // Object.assign(model, real), setup(model) and model[name] = fn can all fill methods in.
+  const mayChange = (object) => { const found = object?.type === "Identifier" && lookup(object, object.name); if (found) found.changed = true; };
+  for (const node of nodes) {
+    if (node.type === "CallExpression") node.arguments.forEach(mayChange);
+    if (node.type === "AssignmentExpression" && node.left.type === "MemberExpression" && node.left.computed) mayChange(node.left.object);
+  }
   program.replaced = replaced;
   for (const node of nodes) node.program = program;
   return { program, nodes };
@@ -88,12 +94,14 @@ function calledFunction(callee) {
   if (callee?.type !== "MemberExpression") return resolve(callee);
   const name = keyName(callee);
   if (callee.program.replaced.has(name)) return undefined;
-  let owner = resolve(callee.object);
+  const object = unwrap(callee.object);
+  if (object?.type === "Identifier" && lookup(object, object.name)?.changed) return undefined;
+  let owner = resolve(object);
   if (owner?.type === "NewExpression") {
     owner = resolve(owner.callee);
     return /^Class/.test(owner?.type) ? owner.body.body.find((m) => m.type === "MethodDefinition" && !m.static && m.kind === "method" && keyName(m) === name)?.value : undefined;
   }
-  return owner?.type === "ObjectExpression" ? resolve(owner.properties.find((p) => p.type === "Property" && p.kind === "init" && keyName(p) === name)?.value) : undefined;
+  return owner?.type === "ObjectExpression" && owner.properties.every((p) => p.type === "Property" && !p.computed) ? resolve(owner.properties.find((p) => p.type === "Property" && p.kind === "init" && keyName(p) === name)?.value) : undefined;
 }
 
 // ---- Can a function ever succeed? ----
@@ -105,8 +113,8 @@ const constant = (node) => {
   if (node?.type === "UnaryExpression" && node.operator === "!") { const inner = constant(node.argument); return inner === undefined ? undefined : !inner; }
   return undefined;
 };
-// Calls that hand the result over some other way than returning it.
-const HANDS_OVER_RE = /(?:write|save|export|emit|print|post|send|rename|copy|pipe|store|output)/i;
+// Calls that only fetch or check something. Any other call may have saved the result.
+const ONLY_READS_RE = /^(?:open|load|read|fetch|get|create|init|import|check|validate|parse|log|info|warn|debug|start|now|stat|exists|resolve|require|map|filter|join|push|all)(?![a-z])/;
 
 const isEmptyValue = (node) => {
   node = unwrap(node);
@@ -128,7 +136,7 @@ const isEmptyValue = (node) => {
  * `needsResult`, only ever returning something empty fails too.
  */
 function neverSucceeds(fn, seen = new Set(), needsResult = false) {
-  if (!isFunction(fn) || seen.has(fn)) return false;
+  if (!isFunction(fn) || seen.has(fn) || seen.size > 8) return false;
   seen = new Set(seen).add(fn);
   const failing = (callee) => neverSucceeds(calledFunction(callee), seen);
   const rejects = (node) => {
@@ -178,8 +186,17 @@ function neverSucceeds(fn, seen = new Set(), needsResult = false) {
   };
   const some = (node, test) => Boolean(node) && !isFunction(node) && (test(node) || [...children(node)].some((c) => some(c, test)));
   const calls = (node) => some(node, (n) => /^(?:CallExpression|NewExpression|TaggedTemplateExpression)$/.test(n.type));
-  const handsOver = (node) => some(node, (n) => n.type === "CallExpression"
-    && (HANDS_OVER_RE.test(keyName(n.callee) ?? n.callee.name ?? "") || (n.callee.object?.name === "console" && n.arguments.some(calls))));
+  // Looks inside callbacks and helpers of this file, since the save may be there.
+  const handsOver = (node, helpers = new Set()) => {
+    if (!node) return false;
+    if (node.type === "CallExpression") {
+      const helper = calledFunction(node.callee);
+      if (isFunction(helper)) {
+        if (!helpers.has(helper) && handsOver(helper.body, helpers.add(helper))) return true;
+      } else if (!ONLY_READS_RE.test(keyName(unwrap(node.callee)) ?? node.callee.name ?? "")) return true;
+    }
+    return [...children(node)].some((c) => handsOver(c, helpers));
+  };
   let failed = false;
   let worked = false;
   let acted = false;

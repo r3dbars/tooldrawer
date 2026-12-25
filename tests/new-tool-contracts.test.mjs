@@ -274,6 +274,11 @@ test("preflight reads the code: pending adapters, blob locations, name keys and 
     'export function run(x) { return new Promise((resolve, reject) => { x.on("error", (e) => reject(e)); x.on("close", resolve); }); }',
     'export async function run(x) { writeFileSync(x.out, encode(x)); return null; }',
     'let infer = () => { throw new Error("Not loaded"); };\nasync function load() { infer = (await import("./m.mjs")).infer; }\nexport async function run(x) { await load(); return infer(x); }',
+    'async function finish(x) { await writeFile(x.out, infer(x)); }\nexport async function run(x) { await finish(x); return { warnings: [] }; }',
+    "export async function run(x) { await sharp(x.in).toFile(x.out); return null; }",
+    "export async function run(x) { await Promise.all(x.map(async (f) => { await writeFile(f, infer(f)); })); return null; }",
+    'const model = { infer() { throw new Error("Load first"); } };\nexport async function run(x) { Object.assign(model, await import("./m.mjs")); return model.infer(x); }',
+    'const model = { infer() { throw new Error("Load first"); }, ...real };\nexport async function run(x) { return model.infer(x); }',
     ...["const { a = fail() } = x;", "const [a = fail()] = x;", "x.a ??= fail();", "x.a ||= fail();", "x.a || fail();"].map((line) =>
       `const fail = () => { throw new Error("Choose a file"); };\nexport async function run(x) { ${line} return go(x); }`),
     'export async function sortNotes(x) { return go(x); }\nexport async function run() { throw new Error("Use sortNotes"); }',
