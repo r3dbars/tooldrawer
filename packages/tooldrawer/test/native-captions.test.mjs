@@ -236,4 +236,57 @@ test("native captions show speech that starts before the first picture", async t
   assert.ok(await highlighted(0.3, preview.path));
   const sound = await videoPcm(preview.path);
   assert.ok(Math.abs(sound.length / 16000 - 0.6) < 0.05 && sound.some(x => Math.abs(x) > 0.025));
+  // Start just before the picture, or stop on either side of the join.
+  for (const [start, duration] of [[1.249995, 1], [1.2499999, 1], [0.25, 1], [0.25, 1.001]]) {
+    const clip = await render(start + "-" + duration + ".mp4",
+      "--preview-start", String(start), "--preview-duration", String(duration));
+    const { times, end } = await pictureTimes(clip.path);
+    assert.ok(Math.abs(end - duration) < 0.00001);
+    const firstPicture = Math.round((1.25 - start) * 1e6) / 1e6;
+    assert.equal(times.includes(firstPicture), firstPicture < duration);
+  }
+});
+
+async function pictureTimes(path) {
+  const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-of", "json",
+    "-show_entries", "packet=pts_time,duration_time:stream=duration:format=duration", path]);
+  const { packets, streams, format } = JSON.parse(stdout);
+  packets.sort((a, b) => a.pts_time - b.pts_time);
+  const times = packets.map(p => Number(p.pts_time));
+  assert.ok(times.every((time, i) => !i || time > times[i - 1]), "picture timestamps must be distinct");
+  const end = times.at(-1) + Number(packets.at(-1).duration_time);
+  assert.ok(Math.abs(Number(streams[0].duration) - end) < 0.001, "video duration must include the last frame");
+  assert.ok(Math.abs(Number(format.duration) - end) < 0.001, "movie duration must include the last frame");
+  return { times, end };
+}
+
+test("native captions retain slow pictures through the end of the last frame", async t => {
+  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  const dir = await scratch(t);
+  const source = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const transcript = join(dir, "words.json");
+  await writeFile(transcript, JSON.stringify(words));
+  for (const fps of [2, 5, 10]) await t.test(fps + " fps", async () => {
+    const input = join(dir, fps + ".mp4");
+    await run("ffmpeg", ["-v", "error", "-itsoffset", "1.25", "-i", source, "-i", source,
+      "-map", "0:v", "-map", "1:a", "-vf", "fps=" + fps + ",scale=320:180", "-c:v", "libx264", "-c:a", "copy", input]);
+    const output = join(dir, fps + "-saved.mp4");
+    await run(process.execPath, [bin, "add-captions", input, "--offline", "--transcript", transcript, "-o", output],
+      { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } });
+    const { times, end } = await pictureTimes(output);
+    const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v:0", "-of", "json",
+      "-show_entries", "stream=start_time,duration,nb_frames", input]);
+    const [original] = JSON.parse(stdout).streams;
+    const start = Number(original.start_time);
+    assert.ok(start > 0);
+    assert.equal(times[0], 0);
+    assert.ok(Math.abs(end - start - Number(original.duration)) < 0.001);
+    const real = times.slice(-Number(original.nb_frames));
+    assert.ok(real.every((time, i) => Math.abs(time - start - i / fps) < 0.00001));
+    if (fps === 2) {
+      const preview = await addCaptions({ inputPath: input, wordsPath: transcript, offline: true,
+        previewStart: 0.2, previewDuration: 0.6, outputPath: join(dir, "opening.mp4") });
+      assert.ok(Math.abs((await pictureTimes(preview.path)).end - 0.6) < 0.001);
+    }
+  });
 });

@@ -102,9 +102,9 @@ export function editPlan({ pieces, held }, duration, fillers, pauses) {
 
 // Overlay only paints at picture timestamps. Give opening words a black
 // background at the caption strip's 25 Hz cadence until the first picture.
-function captionBackground(lead) {
-  if (!lead) return "[0:v]";
-  const stepUs = 40_000, startUs = Math.round(lead * 1e6);
+function captionBackground(startUs) {
+  if (!startUs) return "[0:v]";
+  const stepUs = 40_000;
   const frames = Math.max(1, Math.round(startUs / stepUs));
   // tpad normally shifts every picture. Anchor the first one at its original
   // movie time, then keep each actual frame interval (including variable rates).
@@ -174,12 +174,12 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
       }
       if (captions) {
         const from = captions.previewStart ?? 0;
-        const lead = firstPicture > from ? firstPicture - from : 0;
+        const leadUs = firstPicture > from ? Math.round((firstPicture - from) * 1e6) : 0;
         if (captions.previewDuration) {
           expectedDuration = Math.min(duration - from, captions.previewDuration);
           // Seeking before the first picture can jump to its keyframe and
           // discard the very speech the preview needs. Trim after decoding.
-          if (!lead) args.splice(1, 0, "-ss", String(from), "-t", String(expectedDuration));
+          if (!leadUs) args.splice(1, 0, "-ss", String(from), "-t", String(expectedDuration));
         }
         const { drawCaptions } = await import("./caption-render.mjs");
         let words = reviewed, analysisCached = false;
@@ -197,11 +197,18 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         await drawCaptions(dir, words, { ...captions, scenes }, video, duration, signal, tell);
         tell({ stage: "encode", message: "Saving captioned MP4", progress: 0.81 });
         args.push("-f", "concat", "-safe", "1", "-i", "frames.txt", "-filter_complex",
-          captionBackground(lead) + "[1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-map", "0:a:0?", "-preset", "veryfast", "-crf", "18");
-        if (lead) {
-          // Preserve sub-frame offsets instead of snapping the join to a CFR grid.
-          args.push("-fps_mode:v", "passthrough", "-enc_time_base:v", "1:90000");
-          if (captions.previewDuration) args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`, "-t", String(expectedDuration));
+          captionBackground(leadUs) + "[1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-map", "0:a:0?", "-preset", "veryfast", "-crf", "18");
+        if (leadUs) {
+          // Keep the filter's microsecond clock. Reordering B frames across
+          // two frame rates can make the MP4 end before its last picture.
+          args.push("-fps_mode:v", "passthrough", "-enc_time_base:v", "1:1000000", "-bf:v", "0");
+          if (captions.previewDuration) {
+            // -t stops new frames but a final frame can still last a whole
+            // camera interval, even when the preview ends on black.
+            const endUs = Math.round(expectedDuration * 1e6);
+            args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`, "-t", String(expectedDuration),
+              "-bsf:v", `setts=duration='if(gt(NEXT_PTS,PTS),NEXT_PTS,${endUs})-PTS'`);
+          }
         }
         facts = { wordCount: words.length, analysisCached, engine: "ffmpeg", width: video.width, height: video.height,
           ...(captions.includeWords && { words }) };
