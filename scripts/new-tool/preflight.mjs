@@ -6,8 +6,9 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripJsComments } from "../../.agents/skills/new-tool/scripts/model-proof.mjs";
+import { MAX_DIRECT_LIST_TOOLS } from "../../src/edition.js";
 import { DISCOVERY_SETS } from "../../tests/discovery-sets.mjs";
-import { marker, phrases } from "./templates.mjs";
+import { HELD_OUT_SETS, marker, phrases } from "./templates.mjs";
 
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const readText = (p) => (existsSync(p) ? readFileSync(p, "utf8") : null);
@@ -398,15 +399,17 @@ async function checkMcpGrade(root, id) {
 
   if (existsSync(rubricPath) && existsSync(sourcesPath) && existsSync(htmlGenPath)) {
     try {
-      const [{ gradeServer }, { hostedTools }] = await Promise.all([
+      const [{ gradeServer }, { hostedTools }, { ALL_TOOLS }] = await Promise.all([
         import(pathToFileURL(rubricPath).href + `?pf=${Date.now()}`),
         import(pathToFileURL(sourcesPath).href + `?pf=${Date.now()}`),
+        import(pathToFileURL(join(root, "src/worker/mcp.js")).href + `?pf=${Date.now()}`),
       ]);
       const tools = await hostedTools("/mcp");
-      const graded = gradeServer(tools);
+      // Past the direct-list cap a tool is not in tools/list, but its description is graded all the same.
+      const graded = gradeServer(ALL_TOOLS);
       const mine = graded.tools.find((t) => t.name === snake);
       if (!mine) {
-        details.push({ severity: "blocked", file: "src/worker/mcp.js", message: `Tool "${snake}" not found on /mcp tools/list.`, fix: `Add drawerTool(${JSON.stringify(snake)}, ...) in src/worker/mcp.js.` });
+        details.push({ severity: "blocked", file: "src/worker/mcp.js", message: `The hosted server has no call named "${snake}".`, fix: `Add drawerTool(${JSON.stringify(snake)}, ...) in src/worker/mcp.js.` });
       } else {
         if (mine.tdqs < 4.5) {
           details.push({
@@ -484,6 +487,7 @@ async function checkDiscovery(root, id, o) {
   let missingSets = 0;
   let badSets = 0;
   let starterSets = 0;
+  let emptyHeldOut = 0;
   let starterQueries = null;
   let starterHoldout = null;
   if (o.title && o.does) {
@@ -495,6 +499,7 @@ async function checkDiscovery(root, id, o) {
     const rel = `tests/${set}/${id}.json`;
     const raw = readText(join(root, rel));
     if (!raw) { missingSets++; continue; }
+    if (HELD_OUT_SETS.includes(set) && raw === phrases(o, set)) { emptyHeldOut++; continue; }
     if ((set === "queries" && raw === starterQueries) || (set !== "queries" && raw === starterHoldout)) {
       starterSets++;
     }
@@ -509,6 +514,9 @@ async function checkDiscovery(root, id, o) {
 
   if (missingSets) {
     details.push({ severity: "blocked", file: `tests/<set>/${id}.json`, message: `Missing discovery phrase files in ${missingSets} of ${sets.length} sets.`, fix: `Ensure every folder in DISCOVERY_SETS has tests/<set>/${id}.json with 10 unique phrases.` });
+  }
+  if (emptyHeldOut) {
+    details.push({ severity: "blocked", file: `tests/<${HELD_OUT_SETS.join("|")}>/${id}.json`, message: `${emptyHeldOut} held-out set(s) have no phrases yet.`, fix: "Have someone who did not write or tune the search phrases write 10 requests for each held-out set. The generator never fills these." });
   }
   if (badSets) {
     details.push({ severity: "blocked", file: `tests/<set>/${id}.json`, message: `${badSets} discovery set file(s) do not contain 10 unique non-empty strings.`, fix: `Fix tests/<set>/${id}.json so each has 10 distinct phrases.` });
@@ -589,7 +597,9 @@ function checkSnapshot(root, id) {
       const snap = JSON.parse(snapRaw);
       const hasCall = Object.hasOwn(snap, `off /mcp call ${snake} {}`);
       const hasOpen = Object.hasOwn(snap, `off /mcp call open ${id}`);
-      if (!hasCall || !hasOpen) {
+      // Past the direct-list cap the snapshot calls a tool only through open_tool.
+      const direct = Object.keys(snap).filter((key) => /^off \/mcp call (?!find_tool |open_tool )[a-z_]+ no args$/.test(key)).length;
+      if (!hasOpen || (!hasCall && direct < MAX_DIRECT_LIST_TOOLS)) {
         details.push({
           severity: "blocked",
           file: "tests/fixtures/mcp-responses.json",

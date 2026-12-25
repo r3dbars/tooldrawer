@@ -386,15 +386,18 @@ test("the documentation omits duplicate task links", async () => {
 });
 
 test("the launch pages, tasks and benchmark appear in the sitemap, with other routes available by direct link", async () => {
-  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video", "/find-moments", "/identify-speakers", "/remove-music", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
+  const shipped = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video", "/find-moments", "/identify-speakers", "/remove-music"];
+  const added = Object.keys(websiteApps).map(id => "/" + id).filter(path => !shipped.includes(path));
   const xml = await (await get("/sitemap.xml")).text();
-  assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
+  const listed = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1].slice(origin.length));
+  assert.deepEqual(listed.filter(path => !added.includes(path)), [...shipped, ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"]);
+  for (const path of added) assert.equal(listed.filter(p => p === path).length, 1, path);
   const { tools } = await (await get("/tools.json")).json();
   const paths = tools.map(t => new URL(t.webUrl).pathname);
   for (const path of [...paths, ...SEARCH_PAGES.map(p => p.path), "/tools", "/docs", "/pro", "/privacy", "/terms", "/claude/home"]) {
     const res = await get(path, { method: "HEAD" });
     assert.equal(res.status, 200, path);
-    assert.equal(res.headers.get("x-robots-tag"), launch.includes(path) ? null : "noindex", path);
+    assert.equal(res.headers.get("x-robots-tag"), listed.includes(path) ? null : "noindex", path);
   }
 });
 

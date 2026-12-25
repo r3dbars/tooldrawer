@@ -29,8 +29,12 @@ const COPY_FILES = [
   "tests/discovery-sets.mjs", "tests/catalog.test.mjs", "tests/mcp-smoke.mjs", "tests/mcp-client.mjs",
   "tests/model-bench.test.mjs", "tests/qa/embedded.spec.mjs",
   "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE", "packages/tooldrawer/bin/tooldrawer.mjs",
+  "README.md", "public/install.html", "src/edition.js", "src/worker/install-md.js", "src/worker/discovery.js",
+  "scripts/build-agent-skills.mjs", "scripts/qa-matrix.mjs", "scripts/qa/telemetry-coverage-cli.mjs", "scripts/connector-acceptance.mjs",
+  ".github/workflows/local-package.yml", "packages/tooldrawer/test/cli-workflows.test.mjs", "packages/tooldrawer/test/receipt.test.mjs",
+  "tests/qa-matrix.test.mjs", "tests/loopback-model-delivery.test.mjs", "tests/model-download.test.mjs",
 ];
-const COPY_DIRS = [".agents/skills/new-tool/scripts", "packages/tooldrawer/src"];
+const COPY_DIRS = ["public/.well-known/agent-skills", ".agents/skills/new-tool/scripts", "packages/tooldrawer/src"];
 
 function makeRepoCopy(t, prefix, { linkPackageDeps = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -215,6 +219,39 @@ test("scaffold.mjs preflights writability and rolls back atomically on read-only
   assert.match(resGuard.stderr, /Check anchor in src\/worker\/local-events\.js/);
   assert.equal(readFileSync(join(root2, "src/tools/drawers.js"), "utf8"), guardBefore);
   assert.equal(existsSync(join(root2, "src/tools/clean-fail.js")), false);
+});
+
+test("two scaffolded tools come off in either order and leave every file as it was", (t) => {
+  const root = makeRepoCopy(t, "sc-two-");
+  const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
+  const tree = () => Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath, e.name)).sort()
+    .map((full) => [full.slice(root.length + 1), readFileSync(full, "utf8")]));
+  const tools = {
+    "tag-note": ["Tag Note", "Tag a note and save JSON labels.", "text", "txt", "json"],
+    "tint-photo": ["Tint Photo", "Tint a photo and save a PNG copy.", "image", "png", "png"],
+  };
+  const add = (id) => {
+    const { intake, checks } = writeQualificationEvidence(makeExtDir(t, "sc-two-ev-"), id);
+    const r = runNode(scaffold, [intake, id, ...tools[id], "--apply", "--evidence", checks], { cwd: root });
+    assert.equal(r.status, 0, r.out);
+  };
+  const remove = (id) => {
+    const r = runNode(scaffold, ["--remove", id], { cwd: root });
+    assert.equal(r.status, 0, r.out);
+  };
+  const clean = tree();
+  add("tag-note");
+  const first = tree();
+  assert.ok(Object.keys(clean).filter((file) => clean[file] !== first[file]).length > 30, "the scaffold edits its lists");
+  add("tint-photo");
+  remove("tint-photo");
+  assert.deepEqual(tree(), first);
+  add("tint-photo");
+  remove("tag-note");
+  remove("tint-photo");
+  assert.deepEqual(tree(), clean);
 });
 
 test("scaffold.mjs checks target checkout (cwd) instead of script checkout and blocks duplicates", (t) => {

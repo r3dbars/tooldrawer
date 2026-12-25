@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DIMENSIONS, gradeServer, gradeTool, overlapReport, round1, tdqs, tier } from "../scripts/tool-grade/rubric.mjs";
+import { ALL_TOOLS } from "../src/worker/mcp.js";
 import { hostedTools, urlTools } from "../scripts/tool-grade/sources.mjs";
 
 const MIN = 4.5;
@@ -63,9 +64,10 @@ test("calibration: the text the directory graded B still grades B", () => {
   assert.equal(worst.name, "erase");
 });
 
-for (const endpoint of ["/mcp", "/mcp/claude"]) {
+// A tool past the direct-list cap still answers by name, so its description is held to the same bar.
+for (const endpoint of ["/mcp", "/mcp/claude", "every hosted call"]) {
   test(`${endpoint}: every tool scores at least ${MIN} and no near siblings overlap`, async () => {
-    const { tools, pairs } = gradeServer(await hostedTools(endpoint));
+    const { tools, pairs } = gradeServer(endpoint.startsWith("/") ? await hostedTools(endpoint) : ALL_TOOLS);
     const low = tools.filter((t) => t.tdqs < MIN).map((t) => `${t.name} ${t.tdqs} (${t.lowest}: ${t.notes[t.lowest]})`);
     assert.deepEqual(low, [], "below the bar; run npm run tools:grade -- -v");
     const overlaps = pairs.filter((p) => !p.toldApart).map((p) => `${p.a} / ${p.b}: ${p.reasons.join("; ")}`);

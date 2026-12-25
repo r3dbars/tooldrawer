@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
-import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
+import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
 import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
@@ -226,7 +226,7 @@ test("README, package README, llms-install.md, docs and /install match the catal
       assert.equal(version, VERSION, `${file}: says ${version}, package is ${VERSION}`);
     }
     // Local tool count.
-    const words = { 5: "five", 6: "six", 7: "seven", 8: "eight", 10: "ten", 11: "eleven" };
+    const words = { 5: "five", 6: "six", 7: "seven", 8: "eight", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen" };
     for (const [, count] of text.matchAll(/\b(\w+) (?:tools on local files|local tools)\b/gi)) {
       assert.ok([String(LOCAL_TOOLS.length), words[LOCAL_TOOLS.length], words[LOCAL_TOOLS.length][0].toUpperCase() + words[LOCAL_TOOLS.length].slice(1)].includes(count), `${file}: "${count} tools on local files", package has ${LOCAL_TOOLS.length}`);
     }
@@ -235,7 +235,11 @@ test("README, package README, llms-install.md, docs and /install match the catal
 
 test("setup offers the commands npm has and none it lacks", () => {
   // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. 0.10.0 added captions. Newer dev tools are not on npm yet.
-  assert.deepEqual(NOT_ON_NPM, ["find-moments", "identify-speakers", "remove-music"]);
+  assert.deepEqual(NOT_ON_NPM.slice(0, 3), ["find-moments", "identify-speakers", "remove-music"]);
+  for (const { id, cliName } of LOCAL_TOOLS) {
+    const page = id === "speak" ? "voice" : id;
+    assert.equal(NOT_ON_NPM.includes(page), !Object.hasOwn(LOCAL_CLI_EXAMPLES, page), `${cliName} is offered through npx or listed in NOT_ON_NPM, never both`);
+  }
   const local = (id) => INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local;
   assert.equal(local("edit-video"), "edit_video");
   assert.equal(local("reframe-video"), "reframe_video");

@@ -16,6 +16,12 @@ export function originEdits({ id, camel, title, mb }) {
     add("scripts/sync-cli-shared.mjs", "export const SHARED_FILES = Object.freeze([\n",
       `  ["${src + from}", "${shared + to}"],\n`, true);
   }
+  // The pull request and push filters both list what the package copies.
+  edits.push({ name: ".github/workflows/local-package.yml", anchor: '      - "scripts/edit-video-runtime.mjs"\n', times: 2,
+    code: `      - "${src}/**"\n      - "${src}/origins.json"\n      - "${src}/core.js"\n` });
+  // The tests that say how each tool's files arrive, and that they wait for a chosen file.
+  add("tests/loopback-model-delivery.test.mjs", "    };\n    const liveIds = TOOLS_CATALOG", `      "${id}": ["origin-assets.js", "cli/origin-assets.mjs"],\n`);
+  add("tests/model-download.test.mjs", "const ON_FIRST_USE = [", `"${id}", `, true);
   add("scripts/model-labels.mjs", '  "src/tools/remove-music/origins.json",', `  "${src}/origins.json",\n`);
   const runtime = "scripts/edit-video-runtime.mjs";
   add(runtime, '"music-worker.js",', `"${id}-worker.js", `);
@@ -123,7 +129,7 @@ export function registerOrigins({ origins: { text, pins, mb, size }, graphs = []
     creates.set(rel, body);
   }
   for (const edit of originEdits({ id, camel, title, mb })) {
-    insert(edit.name, edit.anchor, edit.code, edit.after);
+    insert(edit);
   }
   return { size, mb, loader: originLoader({ id, title }) };
 }

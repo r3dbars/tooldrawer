@@ -10,6 +10,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { executeStep } from "../src/core/batch-execute.mjs";
+import { compositionFor } from "../src/core/composition.mjs";
 import { runBatch } from "../src/core/batch.mjs";
 import { wavHeader } from "../src/shared/encode-wav.js";
 
@@ -46,8 +47,10 @@ function standIn(tool, { body = "saved", bytes = body?.length, extra, before } =
 
 test("covers every tool in the catalog with its default settings", async (t) => {
   const { dir, input } = await folder(t);
-  assert.deepEqual(Object.keys(EXT).sort(), LOCAL_TOOLS.map((tool) => tool.cliName).sort());
-  for (const [tool, ext] of Object.entries(EXT)) {
+  const names = LOCAL_TOOLS.map((tool) => tool.cliName);
+  for (const tool of Object.keys(EXT)) assert.ok(names.includes(tool), tool);
+  for (const tool of names) {
+    const ext = EXT[tool] ?? compositionFor(tool).produces[0].slice(1);
     const fake = standIn(tool), outputPath = join(dir, `${tool}.${ext}`), { signal } = new AbortController();
     const result = await executeStep({ tool, outputPath }, { inputPath: input, offline: true, signal }, fake.loaders);
     assert.equal(result.path, outputPath);

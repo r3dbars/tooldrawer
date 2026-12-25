@@ -18,11 +18,47 @@ const TYPES = {
 const RESERVED_LOCAL = new Set(["help", "version", "list", "schema", "cache", "doctor", "install", "mcp", "batch", "run-batch"]);
 const JS_KEYWORDS = /^(await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|let|new|null|return|static|super|switch|this|throw|true|try|typeof|var|void|while|with|yield)$/;
 const PKG_ROOT = "packages/tooldrawer/src/";
+const PKG_TESTS = "packages/tooldrawer/test/";
+const AGENT_SKILL = "public/.well-known/agent-skills/tooldrawer/SKILL.md";
+// A shipped tool that opens the file a new tool saves. Types missing here have none.
+const NEXT_STEPS = {
+  txt: ["speak", "Read the saved text aloud in a clear preset voice."],
+  png: ["upscale", "Enlarge the saved image when it is small."],
+  jpg: ["upscale", "Enlarge the saved image when it is small."],
+  webp: ["upscale", "Enlarge the saved image when it is small."],
+  wav: ["transcribe", "Make a transcript or subtitles from the saved recording."],
+  mp4: ["transcribe", "Make subtitles that match the saved video."],
+  webm: ["transcribe", "Make subtitles that match the saved video."],
+};
+// Files in public/examples that the telemetry coverage run can use.
+const COVERAGE_EXAMPLES = { ".png": "daisy.png", ".wav": "jfk.wav", ".mp4": "story.mp4" };
+// The names scripts/connector-acceptance.mjs uses. Other types keep their own.
+const ACCEPTANCE_FORMATS = { mp4: "video", webm: "video" };
+const NUMBERS = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(" ");
 const SCAFFOLD_PREFIX = "// scaffold options: ";
 const q = JSON.stringify;
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 const count = (text, needle) => text.split(needle).length - 1;
-const toRel = (name) => /^(src|scripts)\//.test(name) ? name : PKG_ROOT + name;
+const toRel = (name) => /^(src|scripts|public|tests|packages|\.github)\/|^README\.md$/.test(name) ? name : PKG_ROOT + name;
+// Prose can use a tool's name as an ordinary word. Only code reserves it.
+const reservesNames = (rel) => /\.(js|mjs)$/.test(rel) && !/(^|\/)tests?\//.test(rel);
+
+// Change every number a sentence's pattern captures by `step`. Null when the sentence is not there once.
+function changeCount(source, pattern, step) {
+  const found = [...source.matchAll(new RegExp(pattern, "g"))];
+  if (found.length !== 1) return null;
+  let known = true;
+  const [sentence, ...values] = found[0];
+  let at = 0, next = "";
+  for (const value of values) {
+    const word = NUMBERS.indexOf(value), start = sentence.indexOf(value, at);
+    const changed = /^\d+$/.test(value) ? String(Number(value) + step) : word < 0 ? undefined : NUMBERS[word + step] ?? String(word + step);
+    if (changed === undefined) known = false;
+    next += sentence.slice(at, start) + changed;
+    at = start + value.length;
+  }
+  return known ? source.replace(sentence, () => next + sentence.slice(at)) : null;
+}
 
 // How each license intake accepts as standard is written on the public guide page.
 const SPDX = { "mit": "MIT", "apache-2.0": "Apache-2.0", "bsd-3-clause": "BSD-3-Clause", "bsd-2-clause": "BSD-2-Clause", "cc0-1.0": "CC0-1.0" };
@@ -55,6 +91,7 @@ function parseInputSpec(raw) {
       exts: [],
       acceptsList: ["*"],
       sampleFile: "sample",
+      shortFile: "a.txt",
       summary: "Any local file",
       argDesc: "Absolute path to a local input file.",
       cliMissing: "Choose one local file.",
@@ -77,6 +114,7 @@ function parseInputSpec(raw) {
     exts,
     acceptsList: exts,
     sampleFile: "sample." + first,
+    shortFile: "a." + first,
     summary: exts.length === 1 ? `Local ${exts[0]} file` : `Local ${listed} file`,
     argDesc: exts.length === 1
       ? `Absolute path to a local ${exts[0]} file.`
@@ -94,12 +132,45 @@ function relatedMcpFor(accepts, snake) {
 function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize }) {
   const direct = originsSize !== null && originsSize !== undefined;
   const relatedMcp = relatedMcpFor(accepts, snake);
+  const job = sentence.replace(/\.$/, "");
   const edits = [];
   const add = (name, anchor, code, after = false) => edits.push({ name, anchor, code, after });
+  // Counts the new tool in a sentence. `row` is the text that shows the tool was counted.
+  const bump = (name, count, row) => edits.push({ name, count, row });
   add("src/ui/model-note.js", "export const models = {\n", "  // " + todo + ": verify model files and wire cache deletion.\n  " + q(id) + ": { name: " + q(model.split("/")[1]) + ", repo: " + q(model) + " },\n", true);
   add("src/website.js", '  upscale: "Image Upscaler",', "  " + q(id) + ": " + q(title) + ",\n");
   add("src/worker/local-events.js", '"upscale","cutout"', q(id) + ",");
-  add("src/connectors.js", '  upscale: "npx', '  "' + id + '": "npx -y tooldrawer ' + id + " ./" + inputSpec.sampleFile + " -o result." + output + ' --json",\n');
+  // A new command is not on npm yet, so it is listed as a development build and never as an npx command.
+  const result = `Saved ${output.toUpperCase()} file`;
+  const command = `${id} ./${inputSpec.sampleFile} -o result.${output} --json`;
+  add("src/worker/install-md.js", "};\n// In the source but not in the npm package", `  ${q(id)}: ${q(result)},\n`);
+  add("src/worker/install-md.js", "];\nexport const INSTALL_TOOLS", `, ${q(id)}`);
+  add("public/install.html", '      </tbody>\n    </table>\n    <p class="note">In chat, the server', `        <tr><th scope="row"><a href="/${id}">${title}</a> <span>${result}</span></th><td><code>${snake}</code></td><td>No local command</td></tr>\n`);
+  add("src/worker/discovery.js", "];\nconst DEV_CLI_COMMANDS", `  [${q(id)}, ${q(job)}],\n`);
+  add("src/worker/discovery.js", "};\nfunction quickRow", `  ${q(id)}: ${q(command)},\n`);
+  const readmeRow = `| [${title}](https://tooldrawer.app/${id}) | \`${snake}\` |\n`;
+  bump("README.md", /The hosted server has (\d+) panels available through (\d+) tool calls\./, readmeRow);
+  add("README.md", "\nThe hosted server has ", readmeRow);
+  const callName = `\`${snake}\`, `;
+  bump(AGENT_SKILL, /The (\w+) local MCP calls are /, callName);
+  add(AGENT_SKILL, "`identify_speakers` and `remove_music`. `run_batch`", callName);
+  add(AGENT_SKILL, "| Subtitles for a video |", `| ${job} | \`tooldrawer ${command}\` (development build) | \`${snake}\` | https://tooldrawer.app/${id} |\n`);
+  add(AGENT_SKILL, "\n\n**Panel-only options**", `\n| ${job} | \`${id}\` | \`${snake}\` |`);
+  add("install-skill.mjs", "`;\nconst managed =", `    tooldrawer ${id} ${inputSpec.shortFile}\n`);
+  // A person writes the two questions. inspectExport() knows no other format, so the check cannot pass before that.
+  add("scripts/connector-acceptance.mjs", "};\n\nconst transcript = text =>", `  // ${todo}: ask what shows a correct result, and what the reopened file must contain.\n  ${q(id)}: [${q(ACCEPTANCE_FORMATS[output] ?? output.toUpperCase())}, "TODO: does the result match the input?", "TODO: contains the expected result"],\n`);
+  // Rows the package tests and QA reports keep for each command.
+  const facts = `tool: ${q(id)}, inputPath: ${q("/in/" + inputSpec.sampleFile)}`;
+  add(PKG_TESTS + "cli-workflows.test.mjs", "};\n\nglobalThis.standIn", `  ${q(id)}: { ${facts}, bytes: 1234, sha256: "4".repeat(64) },\n`);
+  add(PKG_TESTS + "cli-workflows.test.mjs", "  };\n  // The check an MCP client runs", `    ${q(id)}: [${q(id)}, ${q(inputSpec.sampleFile)}, "-o", ${q("/out/result." + output)}],\n`);
+  add(PKG_TESTS + "receipt.test.mjs", "};\n\nconst COMPACT_ARRAY_KEYS", `  ${q(id)}: { ${facts}, path: ${q("/out/result." + output)}, ...saved },\n`);
+  const stdioCheck = `runs ${snake} on a synthetic ${inputSpec.wildcard ? "file" : inputSpec.exts[0].slice(1).toUpperCase()}`;
+  add("scripts/qa-matrix.mjs", '    upscale:"upscales', `    ${snake}:${q(stdioCheck)},\n`);
+  add("tests/qa-matrix.test.mjs", "  ]) {\n    if (!names.some", `    ${q(stdioCheck)},\n`);
+  const coverage = "scripts/qa/telemetry-coverage-cli.mjs";
+  const example = inputSpec.exts.map((ext) => COVERAGE_EXAMPLES[ext]).find(Boolean);
+  add(coverage, '"add-captions", "edit-video", "reframe-video"', `${q(id)}, `);
+  add(coverage, '    case "upscale": return', `${example ? "" : `    // ${todo}: write a small synthetic input for this run.\n`}    case "${id}": return ["${id}", ${example ? `example("${example}")` : `noInput("${id}")`}, "-o", out("${id}.${output}"), "--json"];\n`);
   add("src/connectors.js", '    upscale: "Choose', '    "' + id + '": ' + q(sentence) + ",\n");
   add("index.mjs", "export { upscale }", `export { ${camel} } from "./tools/${id}.mjs";\n`);
   if (!direct) add("core/prepare.mjs", '  "upscale",', `  // ${todo}: map PREPARE_TARGETS in assets.mjs before enabling cache preparation.\n`);
@@ -122,8 +193,9 @@ function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, ou
     },
   }),
 `);
-  add("core/composition.mjs", "  upscale: {", `  // ${todo}: add a proven next step and limits.
-  "${id}": { accepts: ${JSON.stringify(inputSpec.acceptsList)}, produces: [".${output}"], purpose: ${q(sentence)}, next: [] },
+  const next = NEXT_STEPS[output];
+  add("core/composition.mjs", "  upscale: {", `  // ${todo}: ${next ? "prove this next step and add limits" : `add limits. No tool opens .${output} yet, so there is no next step`}.
+  "${id}": { accepts: ${JSON.stringify(inputSpec.acceptsList)}, produces: [".${output}"], purpose: ${q(sentence)}, next: [${next ? `{ tool: ${q(next[0])}, goal: ${q(next[1])} }` : ""}] },
 `);
   add("core/batch-execute.mjs", "  upscale: async", `  "${id}": async () => (await import("../tools/${id}.mjs")).${camel},
 `);
@@ -258,6 +330,16 @@ ${show}
 `;
 }
 
+// Files other scripts write from what the scaffold changed: the skill index with its digest
+// and the package's copy, plus the model labels when the tool has pinned files.
+const DERIVED = ["public/.well-known/agent-skills/index.json", PKG_ROOT + "skills.generated.json"];
+const derivedSources = (cwd) => DERIVED.map((rel) => join(cwd, rel)).filter(existsSync).map((full) => [full, readFileSync(full)]);
+function refreshDerived(cwd, labels) {
+  const run = (name) => execFileSync(process.execPath, [join(cwd, "scripts", name)], { cwd, stdio: "inherit" });
+  run("build-agent-skills.mjs");
+  if (labels) run("model-labels.mjs");
+}
+
 function removeScaffold(cwd, id, { dry, force }) {
   if (!id || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.length > 40) throw Error(usage);
   const panelRel = `src/tools/${id}.js`;
@@ -322,13 +404,22 @@ function removeScaffold(cwd, id, { dry, force }) {
     return edited.get(full);
   };
   const handEdited = [];
-  const revertEdit = (name, anchor, code, after = false) => {
+  const revertEdit = ({ name, anchor, code, after = false, times = 1, count: counted, row }) => {
     const rel = toRel(name);
     const full = join(cwd, rel);
     if (!existsSync(full)) return;
     const src = readMut(rel);
+    if (counted) {
+      // Older scaffolds never counted the tool, and their row is not there.
+      if (!readFileSync(full, "utf8").includes(row)) return;
+      const next = changeCount(src, counted, -1);
+      if (next === null) handEdited.push(`${rel} (the tool count was edited by hand)`);
+      else edited.set(full, next);
+      return;
+    }
     const joined = after ? anchor + code : code + anchor;
-    if (count(src, joined) === 1) edited.set(full, src.replace(joined, () => anchor));
+    if (times > 1 && count(src, joined) === times) edited.set(full, src.replaceAll(joined, () => anchor));
+    else if (count(src, joined) === 1) edited.set(full, src.replace(joined, () => anchor));
     else if (count(src, code) === 1) edited.set(full, src.replace(code, () => ""));
     else if (!src.includes(code)) {
       if (hasToolReference(src, id, snake)) handEdited.push(`${rel} (edited by hand while "${id}" still exists there)`);
@@ -341,7 +432,11 @@ function removeScaffold(cwd, id, { dry, force }) {
     ...phaseBEdits({ id, snake, camel, title: meta.title, sentence: meta.sentence, accepts: meta.accepts, inputSpec, output: meta.output, model: meta.model, todo, originsSize: meta.originsSize }),
     ...(meta.originsMb !== null && meta.originsMb !== undefined ? originEdits({ id, camel, title: meta.title, mb: meta.originsMb }) : []),
   ];
-  for (const e of [...bEdits].reverse()) revertEdit(e.name, e.anchor, e.code, e.after);
+  // Older scaffolds offered the command through npx before npm had it.
+  const connectors = readMut("src/connectors.js");
+  edited.set(join(cwd, "src/connectors.js"), connectors.split("\n")
+    .filter((line) => !line.startsWith(`  "${id}": "npx -y tooldrawer ${id} ./`)).join("\n"));
+  for (const e of [...bEdits].reverse()) revertEdit(e);
   if (handEdited.length) {
     throw Error("Some scaffold edits were modified by hand and cannot be reverted safely:\n  " + handEdited.join("\n  "));
   }
@@ -409,15 +504,19 @@ function removeScaffold(cwd, id, { dry, force }) {
   const deletedOriginals = new Map();
   for (const full of deletes) deletedOriginals.set(full, readFileSync(full));
 
+  const hasOrigins = meta.originsMb !== null && meta.originsMb !== undefined;
+  for (const [full, data] of derivedSources(cwd)) if (!originals.has(full)) originals.set(full, data);
   commitTransaction({ updates, deletes });
-  if (meta.originsMb !== null && meta.originsMb !== undefined) {
+  {
     try {
-      execFileSync(process.execPath, [join(cwd, "scripts/model-labels.mjs")], { cwd, stdio: "inherit" });
+      refreshDerived(cwd, hasOrigins);
     } catch (err) {
       for (const [full, data] of deletedOriginals) { try { atomicWriteFileSync(full, data); } catch {} }
       for (const [full, data] of originals) { try { atomicWriteFileSync(full, data); } catch {} }
       throw err;
     }
+  }
+  if (hasOrigins) {
     for (const relDir of [`src/tools/${id}`, `packages/tooldrawer/src/shared/${id}`]) {
       const fullDir = join(cwd, relDir);
       try { if (existsSync(fullDir) && readdirSync(fullDir).length === 0) rmdirSync(fullDir); } catch {}
@@ -447,7 +546,7 @@ const sentence = description?.trim().replace(/\.?$/, ".");
 const inputSpec = parseInputSpec(input);
 if (positionals.length !== 7 || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.length > 40 || !/^[A-Z][^.]*\.$/.test(sentence) || !inputSpec
     || !Object.hasOwn(TYPES, output) || !["image", "text", "docs", "pdf", "video", "audio", "any"].includes(accepts)
-    || !/^[\w .&-]+$/.test(title) || /[\r\n<>$]/.test(sentence)) throw Error(usage);
+    || !/^[\w .&-]+$/.test(title) || /[\r\n<>$|]/.test(sentence)) throw Error(usage);
 
 const intake = JSON.parse(readFileSync(file, "utf8"));
 const { model, status, revision, blocked } = intake;
@@ -501,17 +600,23 @@ const updates = new Map(phaseA.updates);
 const localCreates = new Map();
 const localTouched = new Set();
 
-function insert(name, anchor, code, after = false) {
+function insert({ name, anchor, code, after = false, times = 1, count: counted }) {
   const rel = toRel(name);
   const full = join(cwd, rel);
   if (!localTouched.has(rel)) {
     const raw = readFileSync(full, "utf8");
-    if (hasToolReference(raw, id, snake)) throw Error(`The id "${id}" is already used in ${rel}.`);
+    if (reservesNames(rel) && hasToolReference(raw, id, snake)) throw Error(`The id "${id}" is already used in ${rel}.`);
     localTouched.add(rel);
   }
   const source = updates.get(full) ?? readFileSync(full, "utf8");
-  if (source.split(anchor).length !== 2) throw Error("Check anchor in " + rel);
-  updates.set(full, source.replace(anchor, () => after ? anchor + code : code + anchor));
+  if (counted) {
+    const next = changeCount(source, counted, 1);
+    if (next === null) throw Error("Check the tool count in " + rel);
+    updates.set(full, next);
+    return;
+  }
+  if (count(source, anchor) !== times) throw Error("Check anchor in " + rel);
+  updates.set(full, source.replaceAll(anchor, () => after ? anchor + code : code + anchor));
 }
 
 const direct = origins && registerOrigins({
@@ -519,7 +624,7 @@ const direct = origins && registerOrigins({
   insert, creates: localCreates, todo, run, cwd,
 });
 for (const edit of phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize: direct?.size ?? null })) {
-  insert(edit.name, edit.anchor, edit.code, edit.after);
+  insert(edit);
 }
 localCreates.set(adapterRel, adapterContent({ id, camel, inputSpec, output, model, revision, todo, loader: direct?.loader ?? "" }));
 
@@ -561,14 +666,13 @@ if (!values.apply) {
 const originals = new Map();
 for (const full of updates.keys()) originals.set(full, readFileSync(full));
 
+for (const [full, data] of derivedSources(cwd)) if (!originals.has(full)) originals.set(full, data);
 commitTransaction({ creates, updates });
 
-if (direct) {
-  try {
-    execFileSync(process.execPath, [join(cwd, "scripts/model-labels.mjs")], { cwd, stdio: "inherit" });
-  } catch (err) {
-    for (const [full, data] of originals) { try { atomicWriteFileSync(full, data); } catch {} }
-    for (const full of creates.keys()) { try { rmSync(full, { force: true }); } catch {} }
-    throw err;
-  }
+try {
+  refreshDerived(cwd, !!direct);
+} catch (err) {
+  for (const [full, data] of originals) { try { atomicWriteFileSync(full, data); } catch {} }
+  for (const full of creates.keys()) { try { rmSync(full, { force: true }); } catch {} }
+  throw err;
 }

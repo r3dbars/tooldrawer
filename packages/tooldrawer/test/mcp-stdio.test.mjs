@@ -16,7 +16,8 @@ import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-const EXPECTED_TOOLS = [
+// These ship today. Each new tool joins from the catalog.
+const SHIPPED_TOOLS = [
   "add_captions",
   "clean_audio",
   "cutout",
@@ -30,6 +31,8 @@ const EXPECTED_TOOLS = [
   "transcribe",
   "upscale",
 ];
+const EXPECTED_TOOLS = [...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName).sort();
+for (const name of SHIPPED_TOOLS) assert.ok(EXPECTED_TOOLS.includes(name), name);
 function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
@@ -234,7 +237,7 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 12 expected MCP tools with valid input schemas", async () => {
+  it("lists every catalog tool and run_batch with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((t) => t.name), [...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName), `server stderr:\n${stderrOutput}`);
     const names = tools.map((t) => t.name).sort();
@@ -248,10 +251,7 @@ describe("tooldrawer stdio MCP server", () => {
       assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
       // These stdio tools accept {} for browser guidance. The CLI still
       // requires an input file and every other schema requirement stays intact.
-      const browserOnly = [
-        "transcribe", "cutout", "clean_audio", "upscale", "edit_video",
-        "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music",
-      ].includes(tool.name);
+      const browserOnly = !["speak", "run_batch"].includes(tool.name);
       const required = [...(expected.required ?? [])];
       if (browserOnly) assert.ok(required.includes("inputPath"), tool.name);
       assert.deepEqual([...(actual.required ?? [])].sort(),

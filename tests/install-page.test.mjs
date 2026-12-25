@@ -243,7 +243,7 @@ test("the tool table matches both servers' catalogs", () => {
   assert.deepEqual(rows, INSTALL_TOOLS);
   assert.deepEqual(rows.map((row) => row.path.slice(1)).sort(), Object.keys(websiteApps).sort());
   // Development-only tools run in chat, on the website, and in source CLI builds until npm publish.
-  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), ["/find-moments", "/identify-speakers", "/remove-music"]);
+  assert.deepEqual(rows.filter((row) => !row.local).map((row) => row.path), NOT_ON_NPM.map((id) => "/" + id));
   assert.deepEqual(rows.flatMap((row) => row.local ?? []).sort(), LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName).sort());
 });
 
