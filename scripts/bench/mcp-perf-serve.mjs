@@ -1,11 +1,17 @@
 // Loopback server for the voice/transcribe benchmarks: the real Worker handler in-process plus
 // static files from public/ (the same split Wrangler makes), and a cached-weights file server.
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { createReadStream, existsSync, statSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { once } from "node:events";
-import { extname, normalize } from "node:path";
+import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { QA_MODELS, VIDEO_PINS } from "../qa/video-models.mjs";
+import { FIND_MOMENTS_ASSETS } from "../../src/tools/find-moments/assets.js";
+import { IDENTIFY_SPEAKERS_ASSETS } from "../../src/tools/identify-speakers/assets.js";
+import { REMOVE_MUSIC_ASSETS } from "../../src/tools/remove-music/assets.js";
+import { UPSCALE_MODEL } from "../../src/tools/compact-worker.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TYPES = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webp": "image/webp", ".png": "image/png", ".svg": "image/svg+xml",
@@ -47,11 +53,46 @@ export async function serveWorker(worker) {
   return { origin: "http://127.0.0.1:" + server.address().port, close: () => server.close() };
 }
 
+// Offline browser QA only. Keep the six origin-only downloads separate from the
+// ordinary video cache, where an absent file deliberately exercises the network.
+const offlineWeights = env => env.QA_MODEL_CACHE === "1" && env.QA_OFFLINE_WEIGHTS === "1";
+const ORIGIN_PINS = new Map([...FIND_MOMENTS_ASSETS, ...IDENTIFY_SPEAKERS_ASSETS, ...REMOVE_MUSIC_ASSETS]
+  .map(({ url, pin }) => [url, pin]));
+ORIGIN_PINS.set(UPSCALE_MODEL.url, {
+  bytes: UPSCALE_MODEL.bytes, sha256: Buffer.from(UPSCALE_MODEL.integrity.slice(7), "base64").toString("hex"),
+});
+const ORIGIN_FILES = new Map([...ORIGIN_PINS.values()].map(pin => ["/" + pin.sha256 + ".bin", pin]));
+const repos = new Set([...ORIGIN_PINS.keys()].map(url => url.split("/resolve/")[0]));
+const ORIGIN_REPOS = new RegExp("^(?:" + [...repos].map(url => RegExp.escape(url)).join("|") + ")/");
+
+export async function verifiedWeight(dir, { bytes, sha256 }) {
+  const file = join(dir, sha256 + ".bin");
+  const info = await stat(file);
+  if (info.isFile() && info.size === bytes) {
+    const data = await readFile(file);
+    if (data.length === bytes && createHash("sha256").update(data).digest("hex") === sha256) return data;
+  }
+  throw Error("Offline QA weight does not match its pin: " + sha256);
+}
+
 // Streams verified local weights (dist/qa-models) so Chrome never pulls them through the debugger.
-export async function serveModels() {
-  const server = createServer((req, res) => {
+export async function serveModels({ dir = QA_MODELS, env = process.env } = {}) {
+  const offline = offlineWeights(env);
+  // Stop before opening a listener if the offline set is incomplete. Check again
+  // on request and send the very buffer checked, even if the file was replaced.
+  if (offline) for (const pin of ORIGIN_FILES.values()) await verifiedWeight(dir, pin);
+  const server = createServer(async (req, res) => {
     if (!/^\/[0-9a-f]{64}\.bin(?:\.gz)?$/.test(req.url)) return res.writeHead(404).end();
-    const path = ROOT + (req.url.endsWith(".gz") ? "dist/voice-model" : "dist/qa-models") + req.url;
+    const pin = offline && ORIGIN_FILES.get(req.url);
+    if (pin) {
+      if (req.method !== "GET" || req.headers.host !== "127.0.0.1:" + req.socket.localPort)
+        return res.writeHead(403).end();
+      const data = await verifiedWeight(dir, pin).catch(() => null);
+      if (!data) return res.writeHead(404).end();
+      return res.writeHead(200, { "content-length": data.length, "content-type": "application/octet-stream",
+        "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", "cache-control": "no-store" }).end(data);
+    }
+    const path = (req.url.endsWith(".gz") ? ROOT + "dist/voice-model" : dir) + req.url;
     if (!existsSync(path)) return res.writeHead(404).end();
     res.writeHead(200, { ...(req.url.endsWith(".gz") ? { "content-encoding": "gzip" } : {}), "content-length": statSync(path).size, "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" });
     const stream = createReadStream(path);
@@ -66,7 +107,16 @@ export async function serveModels() {
 const VIDEO_SHA = new Map(VIDEO_PINS.map(pin => [pin.url, pin.sha256]));
 const VIDEO_URL = new RegExp("^(?:" + [...VIDEO_SHA.keys()].map(url => RegExp.escape(url)).join("|") + ")$");
 
-export async function routeModels(context, modelOrigin, videoDir = QA_MODELS) {
+export async function routeModels(context, modelOrigin, videoDir = QA_MODELS, env = process.env) {
+  if (offlineWeights(env)) {
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(modelOrigin) || new URL(modelOrigin).origin !== modelOrigin)
+      throw Error("Offline weights require a loopback model server");
+    await context.route(ORIGIN_REPOS, route => {
+      const request = route.request(), pin = ORIGIN_PINS.get(request.url());
+      if (!pin || request.method() !== "GET") return route.abort();
+      return route.fulfill({ status: 302, headers: { "access-control-allow-origin": "*", location: modelOrigin + "/" + pin.sha256 + ".bin" } });
+    });
+  }
   // Edit Video's files come from their publishers, not our mirror. Only the exact pinned address is
   // answered, and the tool still checks the bytes. A file that is not cached goes to the network.
   await context.route(VIDEO_URL, route => {
