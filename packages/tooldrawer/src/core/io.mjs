@@ -175,89 +175,122 @@ export function writeOutputFile(filePath, data, { overwrite = false, inputPaths 
   });
 }
 
-// A file may have appeared since the initial path check.
-async function publishNew(tmp, target, signal) {
-  try {
-    await link(tmp, target);
-  } catch (err) {
-    if (err?.code === "EEXIST") throw outputExistsError(target);
-    // Only fall back on drives without hard links. A full disk is a failure.
-    if (!unsupportedLink(err)) throw err;
-    if (await statOrNull(target, lstat)) throw outputExistsError(target);
-    signal?.throwIfAborted();
-    return rename(tmp, target);
-  }
-  await rm(tmp, { force: true }).catch(() => {});
-}
-
 const unsupportedLink = err => ["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err?.code);
+const entry = path => lstat(path, { bigint: true });
+const sameVersion = (a, b) => sameFileStats(a, b) && a.size === b.size &&
+  a.mtimeNs === b.mtimeNs && a.mode === b.mode;
+const changedOutput = target => inputError(`The output changed while saving: ${target}`,
+  "Check the changed file and choose a different output path before retrying.");
 
-// A hard link keeps the previous bytes without duplicating a large export.
-// Where links are unsupported, only copy a regular file opened without following
-// symlinks. The caller may restore this backup only after both handles close.
-async function backupOutput(target, signal) {
-  const original = await statOrNull(target, lstat);
-  if (!original) return null;
-  const backup = join(dirname(target), `.tooldrawer-${randomUUID()}.bak`);
+// Copy only from a verified regular file. Opening the destination exclusively
+// protects a competing creator even on drives where hard links don't work.
+// On those drives readers may see an unfinished *new* file during this copy.
+async function copyExclusive(from, to, original, signal, preserve) {
+  signal?.throwIfAborted();
+  const source = await open(from, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let created;
   try {
-    await link(target, backup);
-    return backup;
-  } catch (err) {
-    if (!unsupportedLink(err) || !original.isFile() || !constants.O_NOFOLLOW) throw err;
-  }
-
-  const unchanged = info => sameFileStats(original, info) && info.isFile() &&
-    info.size === original.size && info.mtimeMs === original.mtimeMs && info.ctimeMs === original.ctimeMs;
-  const incomplete = () => new ToolError("Could not make a complete backup of the previous export.");
-  let created = false;
-  try {
-    signal?.throwIfAborted();
-    const source = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-      if (!unchanged(await source.stat())) throw incomplete();
-      const copy = await open(backup, "wx", 0o600);
-      created = true;
+      if (!sameVersion(original, await source.stat({ bigint: true }))) throw changedOutput(from);
+      const copy = await open(to, "wx", 0o600);
       try {
-        for await (const chunk of source.createReadStream({ autoClose: false, signal })) {
+        created = await copy.stat({ bigint: true });
+        const buffer = Buffer.allocUnsafe(64 * 1024);
+        signal?.throwIfAborted();
+        for (let left = Number(original.size); left > 0;) {
+          const { bytesRead } = await source.read(buffer, 0, Math.min(left, buffer.length));
+          if (!bytesRead) break;
+          await copy.writeFile(buffer.subarray(0, bytesRead));
           signal?.throwIfAborted();
-          await copy.writeFile(chunk);
-          signal?.throwIfAborted();
+          left -= bytesRead;
+        }
+        if (preserve) {
+          await copy.chmod(Number(original.mode & 0o777n));
+          await copy.utimes(Number(original.atimeNs) / 1e9, Number(original.mtimeNs) / 1e9);
         }
         await copy.sync();
-        if ((await copy.stat()).size !== original.size || !unchanged(await lstat(target))) throw incomplete();
+        const saved = await copy.stat({ bigint: true });
+        if (saved.size !== original.size) throw new ToolError(preserve ?
+          "Could not make a complete backup of the previous export." : "Could not save the complete file.");
+        if (!sameVersion(original, await entry(from))) throw changedOutput(from);
+        if (!sameVersion(saved, await entry(to))) throw changedOutput(to);
+        return saved;
       } finally {
         await copy.close();
       }
     } finally {
       await source.close();
     }
-    return backup;
   } catch (err) {
-    if (created) await rm(backup, { force: true }).catch(() => {});
+    if (created && sameFileStats(created, await entry(to).catch(() => null))) {
+      await rm(to, { force: true }).catch(() => {});
+    }
     throw err;
   }
 }
 
-// Stage all related files before publishing any. The last file needs no
-// backup because its successful rename/link completes the group.
+async function publishNew(tmp, target, signal, conflict = outputExistsError) {
+  let copied;
+  try {
+    await link(tmp, target);
+  } catch (err) {
+    if (err?.code === "EEXIST") throw conflict(target);
+    if (!unsupportedLink(err)) throw err;
+    try {
+      copied = await copyExclusive(tmp, target, await entry(tmp), signal, false);
+    } catch (error) {
+      if (error.code === "EEXIST") throw conflict(target);
+      throw error;
+    }
+  }
+  await rm(tmp, { force: true }).catch(() => {});
+  return copied;
+}
+
+// Reserve the previous bytes without copying a large video where possible.
+// Only a completed backup is eligible for rollback.
+async function backupOutput(file, signal) {
+  const { target, original } = file;
+  const backup = join(dirname(target), `.tooldrawer-${randomUUID()}.bak`);
+  try {
+    await link(target, backup);
+  } catch (err) {
+    if (!unsupportedLink(err) || !original.isFile() || !constants.O_NOFOLLOW) throw err;
+    await copyExclusive(target, backup, original, signal, true);
+  }
+  file.backup = backup;
+}
+
+export class OutputRecoveryError extends ToolError {}
+
+// Compare each entry again immediately before replacing it. Node has no
+// conditional rename/unlink, so another process can still race the last
+// check and syscall. Size and mtime cannot detect edits that preserve both.
 export function withOutputGroup({ overwrite, signal }, write) {
   return step("output", async () => {
     const files = [];
-    const stage = (tmp, target) => { files.push({ tmp, target }); };
+    const stage = async (tmp, target) => {
+      const original = overwrite ? await statOrNull(target, entry) : null;
+      files.push({ tmp, target, original, identity: await entry(tmp) });
+    };
     try {
       const result = await write(stage);
-      // Reserve all backups up front. Even a failure allocating a link must
-      // leave the previous export in place, without needing a restore.
+      // The final successful publication completes the group.
       for (const file of files.slice(0, -1)) {
         signal?.throwIfAborted();
-        file.identity = await lstat(file.tmp);
-        if (overwrite) file.backup = await backupOutput(file.target, signal);
+        if (file.original) await backupOutput(file, signal);
       }
       for (const file of files) {
-        const { tmp, target } = file;
+        const { tmp, target, original } = file;
         signal?.throwIfAborted();
-        if (overwrite) await rename(tmp, target);
-        else await publishNew(tmp, target, signal);
+        if (original) {
+          if (!sameVersion(original, await statOrNull(target, entry))) throw changedOutput(target);
+          signal?.throwIfAborted();
+          await rename(tmp, target);
+        } else {
+          const conflict = overwrite ? changedOutput : outputExistsError;
+          file.identity = await publishNew(tmp, target, signal, conflict) ?? file.identity;
+        }
         file.published = true;
       }
       return result;
@@ -266,17 +299,16 @@ export function withOutputGroup({ overwrite, signal }, write) {
       for (const file of files.reverse()) {
         if (!file.published) continue;
         try {
-          // Leave a concurrent replacement alone, including its directory entry.
-          if (!sameFileStats(file.identity, await lstat(file.target))) throw outputExistsError(file.target);
+          if (!sameVersion(file.identity, await entry(file.target))) throw changedOutput(file.target);
           if (file.backup) await rename(file.backup, file.target);
           else await rm(file.target);
         } catch {
-          unrestored.push(file.backup ?? file.target);
-          file.backup = null; // Keep the previous bytes for manual recovery.
+          unrestored.push(file.backup ? `Previous copy of ${file.target} is at ${file.backup}` : `Check ${file.target}`);
+          file.backup = null;
         }
       }
-      if (unrestored.length) throw new ToolError("Some files could not be restored.", {
-        hint: `Check these files before retrying: ${unrestored.join(", ")}`, cause: err,
+      if (unrestored.length) throw new OutputRecoveryError("Some files could not be restored.", {
+        hint: `Check the files before retrying. ${unrestored.join(". ")}`, cause: err,
       });
       throw err;
     } finally {

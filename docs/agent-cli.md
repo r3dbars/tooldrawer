@@ -260,6 +260,10 @@ A failed system call keeps its own code, such as `EACCES` (no permission) or `EN
 
 No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. A folder it cannot write to also exits `2` before any download. No command writes over its own input file, even through a symlink or hard link.
 
+When Reframe Video saves a video and its scene file, or Find Video Moments saves clips, thumbnails and a report, it prepares the files together. If saving stops partway through, it tries to restore the previous export. If the error names a backup, check that copy and the output before retrying. On drives without hard links, a backup may need as much free space as the original. A newly created file can be visible while it copies. Wait for the command to finish before reading it.
+
+Use separate output paths for concurrent jobs. ToolDrawer checks for changes before replacing or restoring a file. Another writer can still change a file between the check and the filesystem operation. An edit that preserves size and modification time may go undetected. A forced exit or power loss can leave a mix of old and new files.
+
 Commands that use model files add two fields to their `--json` result, including `cache prepare` but not `batch`:
 
 - `source`: where the largest model file came from. `cache` (already verified on disk), `compact-cache` (a decoded compact file on disk), `compact` (the compact file just downloaded and decoded) or `network` (the full file just downloaded).

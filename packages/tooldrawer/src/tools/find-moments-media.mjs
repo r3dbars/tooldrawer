@@ -472,7 +472,7 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     await execFileAsync("ffmpeg", args, { signal, maxBuffer: 4 * 1024 * 1024 });
     signal?.throwIfAborted();
     const info = await stat(tmp);
-    stage(tmp, target);
+    await stage(tmp, target);
     return { path: target, bytes: info.size };
   } catch (err) {
     await rm(tmp, { force: true }).catch(() => {});

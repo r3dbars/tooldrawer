@@ -5,7 +5,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { noteFallbacks } from "../core/diagnostics.mjs";
-import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, withOutputGroup } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, OutputRecoveryError, resolveOutputPath, withOutputGroup } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
 import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded, nodeErrorCode } from "../core/reasons.mjs";
@@ -528,7 +528,8 @@ export async function reframeVideo({
       return { tool: "reframe-video", engine: "ffmpeg", inputPath: absInput, ...facts, ...saved,
         analysisCached: !!cachedAnalysis };
     } finally {
-      if (dir) await rm(dir, REMOVE);
+      // A scratch cleanup failure cannot change the outcome of the export.
+      if (dir) await rm(dir, REMOVE).catch(() => {});
     }
   };
   let chromeActive = true, opening = false, wroteOutput = false;
@@ -690,6 +691,7 @@ export async function reframeVideo({
       analysisCached: Boolean(analysisBytes),
     };
   } catch (error) {
+    if (error instanceof OutputRecoveryError) throw error;
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;
     const chromeUnsupported = !wroteOutput && (error?.errCode === "not_supported" || error?.code === "not_supported");

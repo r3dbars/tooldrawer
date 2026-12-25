@@ -1387,6 +1387,57 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     assert.deepEqual(await readFile(analysisOut), await readFile(analysisIn));
   });
 
+  for (const cancel of [false, true]) {
+    it(`scratch cleanup failure preserves the ${cancel ? "recovery path after cancellation" : "committed result"}`, async () => {
+      const analysisIn = path.join(dir, "input.json");
+      await writeExternalAnalysis(analysisIn, makeInterviewAnalysis(), await videoSource(clip));
+      await writeFile(path.join(dir, "out.mp4"), "earlier");
+      await writeFile(path.join(dir, "out.json"), "previous");
+      // Isolate the fake native renderer and filesystem faults in the CLI process.
+      const script = `
+        import fs from "node:fs/promises";
+        import { registerHooks, syncBuiltinESMExports } from "node:module";
+        import { basename } from "node:path";
+        registerHooks({ load(url, ctx, next) {
+          if (!url.endsWith("/core/native-reframe.mjs")) return next(url, ctx);
+          return { shortCircuit: true, format: "module", source:
+            'import { writeFile } from "node:fs/promises";' +
+            'export const inspectVideo = () => ({ video: { width: 1920, height: 1080, duration: 16 } });' +
+            'export const renderPlan = (_, output) => writeFile(output, "0000ftypisom0000");' };
+        } });
+        const { rename, rm } = fs;
+        const fail = () => { throw Object.assign(new Error("Failed"), { code: "EIO" }); };
+        fs.rm = async (p, ...args) => basename(p).startsWith("td-video-") ? fail() : rm(p, ...args);
+        fs.rename = async (from, to) => {
+          if (from.endsWith(".bak")) fail();
+          await rename(from, to);
+          if (${cancel} && to.endsWith("out.mp4")) process.emit("SIGINT");
+        };
+        syncBuiltinESMExports();
+        const { runCli } = await import(${JSON.stringify(new URL("../packages/tooldrawer/src/cli.mjs", import.meta.url).href)});
+        process.exitCode = await runCli(process.argv.slice(1));
+      `;
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", script, "reframe-video", clip,
+        "--analysis-in", analysisIn, "--analysis-out", "out.json", "-o", "out.mp4", "--overwrite", "--offline", "--json"], {
+        cwd: dir, encoding: "utf8", timeout: 10000,
+        env: { ...process.env, TMPDIR: dir, TEMP: dir, TMP: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" },
+      });
+      const reply = JSON.parse(result.stdout);
+      assert.equal(result.status, cancel ? 1 : 0, result.stdout);
+      assert.equal(reply.ok, !cancel);
+      assert.ok((await readdir(dir)).some(name => name.startsWith("td-video-")), "cleanup fault fired");
+      assert.equal(await readFile(path.join(dir, "out.mp4"), "utf8"), "0000ftypisom0000");
+      if (cancel) {
+        const backup = (await readdir(dir)).find(name => name.endsWith(".bak"));
+        assert.ok(backup && reply.error.hint?.includes(path.join(dir, backup)), result.stdout);
+        assert.equal(await readFile(path.join(dir, backup), "utf8"), "earlier");
+        assert.equal(await readFile(path.join(dir, "out.json"), "utf8"), "previous");
+      } else {
+        assert.deepEqual(await readFile(path.join(dir, "out.json")), await readFile(analysisIn));
+      }
+    });
+  }
+
   for (const fault of ["ENOSPC", "cancel"]) {
     it(`keeps both earlier files after ${fault} between publishing the MP4 and analysis`, async () => {
       const [analysisIn, analysisOut, outputPath] = ["input.json", "scenes.json", "vertical.mp4"].map(name => path.join(dir, name));

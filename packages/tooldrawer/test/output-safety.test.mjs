@@ -285,6 +285,94 @@ describe("output path safety", () => {
     });
   }
 
+  for (const portable of [false, true]) {
+    const drive = portable ? "exclusive copies" : "hard links";
+    it(`keeps concurrent changes before publication and during rollback with ${drive}`, async t => {
+      if (portable && !fs.constants.O_NOFOLLOW) return t.skip("No safe backup copy without O_NOFOLLOW");
+      for (const [index, action] of [[0, "edit"], [1, "edit"], [1, "replace"], [1, "create"],
+        [2, "edit"], [2, "replace"], [2, "create"]]) {
+        const folder = await mkdtemp(path.join(dir, "race-"));
+        const paths = ["a", "b", "c"].map(name => path.join(folder, name));
+        const changed = paths[index];
+        for (const file of paths) {
+          if (action === "create" && file === changed) continue;
+          await writeFile(file, "old!");
+          await chmod(file, 0o640);
+          await fs.utimes(file, 1234567890, 1234567890);
+        }
+        const { link, rename } = fs;
+        if (portable) fs.link = async () => { throw Object.assign(new Error("No links"), { code: "ENOTSUP" }); };
+        fs.rename = async (from, to) => {
+          if (index === 0 && to === paths[2]) throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+          await rename(from, to);
+          if (to !== paths[0] || !from.endsWith(".tmp")) return;
+          if (action === "replace") {
+            await writeFile(path.join(folder, "other"), "EDIT");
+            await rename(path.join(folder, "other"), changed);
+          } else {
+            await writeFile(changed, "EDIT", { flag: action === "create" ? "wx" : "w" });
+            // Even on a drive with coarse timestamps this is a distinct version.
+            await fs.utimes(changed, 1234567900, 1234567900);
+          }
+        };
+        syncBuiltinESMExports();
+        let failure;
+        try {
+          const run = withOutputGroup({ overwrite: true }, async stage => {
+            for (const file of paths) await writeOutputFile(file, "new!", { overwrite: true, stage });
+          });
+          await assert.rejects(run, err => { failure = err; return true; });
+        } finally {
+          Object.assign(fs, { link, rename });
+          syncBuiltinESMExports();
+        }
+        for (const file of paths) {
+          assert.equal(await readFile(file, "utf8"), file === changed ? "EDIT" : "old!");
+          if (file !== changed) {
+            const info = await fs.stat(file);
+            if (process.platform !== "win32") assert.equal(info.mode & 0o777, 0o640);
+            assert.equal(info.mtimeMs, 1234567890000);
+          }
+        }
+        const extras = (await readdir(folder)).filter(name => !paths.includes(path.join(folder, name)));
+        if (index === 0) {
+          assert.equal(extras.length, 1);
+          const backup = path.join(folder, extras[0]);
+          assert.ok(failure.hint.includes(backup) && failure.hint.includes(changed));
+          assert.equal(await readFile(backup, "utf8"), "old!");
+        } else {
+          assert.equal(failure.code, "invalid_input");
+          assert.deepEqual(extras, []);
+        }
+      }
+    });
+
+    it(`never clobbers a file created at the last instant with ${drive}`, async () => {
+      const folder = await mkdtemp(path.join(dir, "create-"));
+      const target = path.join(folder, "new.txt");
+      const { link, open } = fs;
+      const other = () => writeFile(target, "another writer", { flag: "wx" });
+      fs.link = async (from, to) => {
+        if (portable) throw Object.assign(new Error("No links"), { code: "ENOTSUP" });
+        if (to === target) await other();
+        return link(from, to);
+      };
+      fs.open = async (file, ...args) => {
+        if (file === target) await other();
+        return open(file, ...args);
+      };
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(writeOutputFile(target, "new"), /already exists/);
+      } finally {
+        Object.assign(fs, { link, open });
+        syncBuiltinESMExports();
+      }
+      assert.equal(await readFile(target, "utf8"), "another writer");
+      assert.deepEqual(await readdir(folder), ["new.txt"]);
+    });
+  }
+
   it("keeps the older analysis file when a scenes-only run is cancelled", async () => {
     const { reframeVideo } = await import("../src/tools/reframe-video.mjs");
     const { videoSource, writeExternalAnalysis } = await import("../src/core/reframe-analysis-cache.mjs");
