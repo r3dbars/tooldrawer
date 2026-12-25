@@ -49,28 +49,28 @@ export function unitTestArgs(shard, { root = cwd } = {}) {
   const cmd = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts?.test ?? "";
   const tokens = cmd.trim().split(/\s+/);
   if (tokens[0] !== "node" || !tokens.includes("--test")) throw Error("Unexpected package.json test script: " + cmd);
-  const flags = [];
-  const files = [];
-  let addedShard = false;
-  for (const token of tokens.slice(1)) {
+  // Expand in place. Moving flags ahead of their values breaks options like --test-concurrency 4.
+  const args = tokens.slice(1);
+  args.splice(args.indexOf("--test") + 1, 0, flag);
+  let hasTests = false;
+  const expanded = [];
+  for (const token of args) {
     if (token.startsWith("-")) {
-      flags.push(token);
-      if (token === "--test" && !addedShard) {
-        flags.push(flag);
-        addedShard = true;
-      }
+      expanded.push(token);
     } else if (token.endsWith("/*.test.mjs") && !/[*?[\]]/.test(token.slice(0, -"/*.test.mjs".length))) {
       const dir = token.slice(0, -"/*.test.mjs".length);
       const found = readdirSync(join(root, dir)).filter(name => name.endsWith(".test.mjs")).sort();
-      for (const name of found) files.push(join(dir, name));
+      if (found.length) hasTests = true;
+      for (const name of found) expanded.push(join(dir, name));
     } else if (/[*?[\]]/.test(token)) {
       throw Error("Unsupported glob in package.json test script: " + token);
     } else {
-      files.push(token);
+      if (token.endsWith(".test.mjs")) hasTests = true;
+      expanded.push(token);
     }
   }
-  if (!files.length) throw Error("No unit test files found for package.json test script: " + cmd);
-  return [...flags, ...files];
+  if (!hasTests) throw Error("No unit test files found for package.json test script: " + cmd);
+  return expanded;
 }
 
 async function runSteps(steps, { only, shard } = {}) {

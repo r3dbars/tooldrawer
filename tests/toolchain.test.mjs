@@ -142,6 +142,11 @@ test("sharded unit tests place --test-shard before sorted file paths and partiti
   // Prove Node actually splits files across 1/2 and 2/2 with zero overlap or drops.
   writeFileSync(join(dir, "tests/a.test.mjs"), 'import test from "node:test"; test("only-a", () => { console.log("RAN:A"); });\n');
   writeFileSync(join(dir, "tests/b.test.mjs"), 'import test from "node:test"; test("only-b", () => { console.log("RAN:B"); });\n');
+  // Keep space-separated option values beside their flags, even before other options.
+  const cmd = "node --test --test-concurrency 1 --test-timeout=10000 tests/*.test.mjs";
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: cmd } }));
+  assert.deepEqual(unitTestArgs("1/2", { root: dir }).slice(0, 5),
+    ["--test", "--test-shard=1/2", "--test-concurrency", "1", "--test-timeout=10000"]);
   // Nested node --test needs its own runner, independent of this test process.
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
