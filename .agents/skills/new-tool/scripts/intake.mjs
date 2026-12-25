@@ -1,7 +1,7 @@
 // Inspect public metadata only. node intake.mjs <URL|owner/model> [--fixture metadata.json] [--readme README.md] [--license LICENSE]
 import { readFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { COMPARATIVE_DATASET_RE, DECLARED_NC_DATASET_PATTERNS, findCopyleft, hasNcText, matchNcDatasets, matchUseRestrictions } from "./rights-text.mjs";
+import { restrictedDataReintroduced, COMPARATIVE_DATASET_RE, DECLARED_NC_DATASET_PATTERNS, findCopyleft, hasNcText, matchNcDatasets, matchUseRestrictions } from "./rights-text.mjs";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
   fixture: { type: "string" }, readme: { type: "string" }, license: { type: "string" }, help: { type: "boolean" },
@@ -679,6 +679,10 @@ if (readmeChecked && (!readmeText || !readmeText.trim())) {
         { source: "README.md", evidence: `Other table rows: ${readmeRestrictions.otherVariantRestrictedRows.join(", ")}` });
     }
   }
+  if (restrictedDataReintroduced(readmeText)) {
+    record("unclearTrainingTerms", "review", "restricted_data_reintroduced",
+      "Check whether restricted data excluded at one stage was used in later training", { source: "README.md" });
+  }
   if (UNKNOWN_DATASET_RE.test(readmeText)) {
     record("unclearTrainingTerms", "review", "unknown_training_dataset",
       "Training dataset is unknown or undocumented in README; verify dataset provenance and rights", { source: "README.md" });
@@ -718,7 +722,23 @@ const asset = f => {
 };
 const external = siblings.filter(f => SIDECAR.test(f.rfilename)).map(asset);
 const attachedExternal = new Set();
-const mentioned = new Set((readmeText?.match(/(?<![\w./-])[\w./-]+\.onnx[_.-]data(?:[_.-]\d+(?:-of-\d+)?)?\b/gi) ?? []).map(name => name.replace(/^\.\//, "")));
+// A bare sidecar name is relative to its graph. If several graphs have the same
+// name, use a path in the same sentence or leave all plausible matches for review.
+const mentioned = new Set();
+const unscoped = new Set();
+for (const sentence of (readmeText ?? "").split(/(?<=[.!?;])\s+|\n+/)) {
+  const paths = (sentence.match(/[\w./-]+/g) ?? []).map(name => name.replace(/^\.\//, "").replace(/\.+$/, ""));
+  const graphs = paths.filter(name => /\.onnx$/i.test(name) && seenNames.has(name));
+  for (const name of paths.filter(name => SIDECAR.test(name))) {
+    if (name.includes("/")) {
+      mentioned.add(name);
+      continue;
+    }
+    const matches = graphs.filter(graph => graph.split("/").at(-1).replace(/\.onnx$/i, ".onnx") === tensorGraph(name));
+    if (!matches.length) unscoped.add(name);
+    for (const graph of matches) mentioned.add(graph.slice(0, graph.lastIndexOf("/") + 1) + name);
+  }
+}
 function incompleteShards(tensors) {
   const sets = new Map();
   for (const { file } of tensors) {
@@ -738,7 +758,9 @@ const graphs = siblings.filter(f => /\.onnx$/i.test(f.rfilename)).map(f => {
   const matchesGraph = name => tensorGraph(name) === graphName;
   const tensors = external.filter(t => matchesGraph(t.file));
   for (const t of tensors) attachedExternal.add(t.file);
-  const missing = [...mentioned].filter(name => matchesGraph(name) && !seenNames.has(name));
+  const dir = graph.file.slice(0, graph.file.lastIndexOf("/") + 1);
+  const references = new Set([...mentioned, ...[...unscoped].map(name => dir + name)]);
+  const missing = [...references].filter(name => matchesGraph(name) && !seenNames.has(name));
   if (missing.length) record("missingFiles", "review", "missing_referenced_tensor",
     "Verify external files named in the README but absent from the inventory: " + missing.join(", "), { source: "README.md" });
   const incomplete = incompleteShards(tensors);
