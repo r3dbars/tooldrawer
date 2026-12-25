@@ -5,6 +5,7 @@ import { constants, copyFile, lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { LOCAL_TOOLS } from "./catalog.mjs";
+import { compositionFor } from "./core/composition.mjs";
 import { atomicWriteFile, writeOutputFile } from "./core/io.mjs";
 
 const intro = `---
@@ -30,13 +31,35 @@ const examples = `    tooldrawer transcribe a.wav -o a.txt
 `;
 const managed = text => text + "<!-- tooldrawer-install " + createHash("sha256").update(text).digest("hex") + " -->\n";
 
-// Keep the worked handoff and every command name when examples no longer fit.
-// Measure the complete installed file, including the ownership marker.
+// Use the accepted files from the CLI instead of maintaining a second catalog.
+// A recording tool can also read video, so check audio first.
+function groupedCommands(tools) {
+  const groups = { Audio: [], Images: [], Video: [], Text: [], Other: [] };
+  for (const { cliName, composition } of tools) {
+    const inputs = (composition ?? compositionFor(cliName))?.accepts ?? [];
+    const group = inputs.includes(".wav") ? "Audio" : inputs.includes(".png") ? "Images"
+      : inputs.includes(".mp4") ? "Video" : inputs.includes(".txt") ? "Text" : "Other";
+    groups[group].push(cliName);
+  }
+  return Object.entries(groups).filter(([, names]) => names.length)
+    .map(([label, names]) => `- ${label} — ${names.sort().join(" ")}\n`).join("");
+}
+
+// Measure the complete installed file, including the ownership marker. Keep
+// the worked handoff in every form and never show a partial command list.
 export function renderSkill(tools = LOCAL_TOOLS) {
   const full = managed(intro + examples);
-  const names = tools.map(tool => tool.cliName).filter(name => !intro.includes("    tooldrawer " + name + " "));
-  if (Buffer.byteLength(full) < 1000 && names.every(name => examples.includes("    tooldrawer " + name + " "))) return full;
-  return managed(intro + "\nOther commands\n" + names.join(" ") + "\n");
+  const rest = tools.filter(({ cliName }) => !intro.includes("    tooldrawer " + cliName + " "));
+  if (Buffer.byteLength(full) < 1000 && rest.every(({ cliName }) => examples.includes("    tooldrawer " + cliName + " "))) return full;
+  const grouped = managed(intro + "\n" + groupedCommands(rest));
+  if (Buffer.byteLength(grouped) < 1000) return grouped;
+  const terse = managed(intro + "\nOther commands\n" + rest.map(t => t.cliName).sort().join(" ") + "\n");
+  if (Buffer.byteLength(terse) < 1000) return terse;
+  return managed(intro + `
+Run \`tooldrawer list --json --index\` for all commands and summaries.
+For a specific task, add \`--query "speech to text" --limit 3\`.
+Use the matching cliName with \`tooldrawer schema <cliName>\`.
+`);
 }
 const content = renderSkill();
 
