@@ -161,6 +161,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
   let client;
   let initialized;
   let tools;
+  const description = name => tools.find(tool => tool.name === name).description;
 
   before(async () => {
     home = await mkdtemp(path.join(os.tmpdir(), "tooldrawer-quality-"));
@@ -246,17 +247,33 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(instructions, /ums.*pauses.*edit_video/);
     assert.match(instructions, /no voice cloning/i);
     assert.match(instructions, /absolute paths.*relative paths.*server.*folder/i);
-    const description = name => tools.find(tool => tool.name === name).description;
     assert.match(description("speak"), /replacing a file requires overwrite=true/i);
     assert.match(description("transcribe"), /set outputPath, e\.g\. talk\.srt/i);
     assert.match(description("clean_audio"), /always denoises/i);
     assert.match(description("clean_audio"), /leading and trailing silence/i);
     assert.match(description("cutout"), /transparent PNG by default/i);
-    assert.match(description("edit_video"), /Needs Google Chrome installed\. The first call downloads ~580 MB/);
-    assert.match(description("reframe_video"), /Uses FFmpeg and ffprobe or Chrome\. The first call downloads ~23 MB/);
     assert.match(description("reframe_video"), /choice of speaker can be wrong/i);
     assert.doesNotMatch(instructions, /no local command/i);
     assert.match(description("upscale"), /1,024 pixels per side and 600,000 pixels total/);
+  });
+
+  it("distinguishes default video engines, fallbacks and optional downloads", () => {
+    assert.match(description("edit_video"), /Chrome.*30 minutes.*FFmpeg.*ffprobe.*5 minutes.*4,096/);
+    assert.match(description("edit_video"), /580 MB/);
+    assert.match(description("add_captions"), /Chrome by default.*[Pp]reviews require FFmpeg and ffprobe/);
+    assert.match(description("reframe_video"), /[Ss]peaker tracking downloads ~23 MB/);
+    assert.match(description("speak"), /35 MB.*92 MB.*compact=false/);
+    assert.match(description("transcribe"), /21 MB.*wordTimestamps.*547 MB/);
+    assert.match(description("cutout"), /solidBackground.*without a model/);
+    assert.match(description("clean_audio"), /offline.*diagnostics/);
+    assert.doesNotMatch(description("clean_audio"), /uses no network/);
+  });
+
+  it("qualifies optional media outputs and highlight search limits", () => {
+    assert.match(description("find_moments"), /highlights ignore minScore/i);
+    assert.match(description("identify_speakers"), /JSON.*SRT.*VTT.*TXT/);
+    assert.match(description("remove_music"), /musicPath only.*separate.*WAV/i);
+    assert.match(description("remove_music"), /M4V/);
   });
 
   it("lists every catalog tool without touching the network or the model cache", () => {
