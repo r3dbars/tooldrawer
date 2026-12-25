@@ -327,3 +327,70 @@ test("judgeWeb and judgeCard accept valid audit transport marks without weakenin
     assert.equal(coverage.judgeCard(transcribe, cardEvents).items.valid, "invalid", "card rejects " + why);
   }
 });
+
+for (const [surface, judge] of [["web", judgeWeb], ["panel", coverage.judgeCard]]) {
+  const sample = () => complete().map(e => ({ ...e, surface }));
+  const reject = (events, item) => {
+    const row = judge(transcribe, events);
+    assert.notEqual(row.items[item], "ok", item);
+    assert.equal(coverage.settledWeb(events, transcribe.id), false);
+  };
+
+  test(surface + " coverage cannot borrow a finish or first value from another attempt or page", () => {
+    for (const event of ["run_finished", "ttfv"]) {
+      for (const change of [{ visit: randomUUID() }, { view_id: randomUUID() }, { run: randomUUID() },
+        { surface: surface === "web" ? "panel" : "web" }, { seq: 1 }]) {
+        const events = sample();
+        Object.assign(events.find(e => e.event === event), change);
+        reject(events, event);
+      }
+      const marked = sample().map(e => ({ ...e, probe: "audit", qa_run: e.event === event ? "earlier123" : "current123" }));
+      reject(marked, event);
+    }
+    const events = sample();
+    delete events.find(e => e.event === "ttfv").run;
+    reject(events, "ttfv");
+  });
+
+  test(surface + " coverage checks the requested QA label when the page reports one", () => {
+    const scope = { surface, qaRun: "current123" };
+    const marked = sample().map(e => ({ ...e, probe: "audit", qa_run: "earlier123" }));
+    assert.ok(judge(transcribe, marked, scope).gaps.length);
+    assert.equal(coverage.settledWeb(marked, transcribe.id, scope), false);
+    assert.deepEqual(judge(transcribe, sample(), scope).gaps, []);
+  });
+
+  test(surface + " coverage rejects contradictory endings even alongside a good run, but accepts redelivery", () => {
+    const events = sample(), end = events.at(-1);
+    const duplicate = [...events, structuredClone(end)];
+    assert.deepEqual(judge(transcribe, duplicate).gaps, []);
+    assert.equal(coverage.settledWeb(duplicate, transcribe.id), true);
+    const conflict = ev("run_finished", "cancelled", { surface, run: end.run, backend: "wasm" });
+    reject([...events, conflict], "outcome");
+    reject([conflict, ...events], "outcome");
+    reject([...events, conflict, ...sample()], "outcome");
+  });
+
+  test(surface + " coverage keeps a successful attempt before or after cancellation, including delayed playback", () => {
+    for (const before of [true, false]) {
+      const events = sample(), run = randomUUID();
+      const [value] = events.splice(-2, 1);
+      events.push(value); // A recorded take can start playing after its run ended.
+      events.splice(before ? 3 : events.length, 0, ev("run_started", "file", { surface, run }),
+        ev("run_finished", "cancelled", { surface, run, backend: "none" }));
+      for (const e of events) e.seq = ++seq;
+      assert.deepEqual(judge(transcribe, events).gaps, []);
+      assert.equal(coverage.settledWeb(events, transcribe.id), true);
+      value.run = run;
+      reject(events, "ttfv");
+    }
+  });
+}
+
+test("a different page cannot supply the opening, device snapshot or model load", () => {
+  for (const [event, item] of [["tool_opened", "tool_opened"], ["capability", "capability"], ["model_load", "model_load"]]) {
+    const other = randomUUID();
+    const events = complete().map(e => e.event === event ? { ...e, view_id: other } : e);
+    assert.notEqual(judgeWeb(transcribe, events).items[item], "ok", event);
+  }
+});
