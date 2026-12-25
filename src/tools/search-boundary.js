@@ -75,6 +75,24 @@ const boundaryRules = [
     },
   },
   {
+    // Only the final format can be the destination. In "save an MP3 file
+    // as text", MP3 names the input. Keep local video and thumbnail exports.
+    id: "file-format",
+    message: "ToolDrawer can't save that result in the requested format.",
+    test: q => {
+      const format = q.match(/(?<!not |don t |without )\b(?:save|export|render|download) (?:(?:(?:the|my|this|an?) )?(?:(?!not |and |then )\w+ ){0,2}(?:as|to|in) )?(?:an? )?(?:transparent |cleaned )?(mp3|m4a|ogg|aac|flac|opus|avi|mov|mkv|gif|jpe?g|webp|svg|heic|tiff?|pdf|csv|xlsx?)(?: file| format)?(?: please)? $/)?.[1];
+      if (!format) return false;
+      if (/^jpe?g$/.test(format)) return !/\b(?:frames?|thumbnails?|highlights?|moments?)\b/.test(q);
+      return !/^(mov|mkv)$/.test(format) || !/\b(?:music|song|soundtrack)\b/.test(q);
+    },
+  },
+  {
+    // An intervening action ends the match, as in "add captions and remove music".
+    id: "media-edit",
+    message: "ToolDrawer can't add music, noise, pauses or filler words to a recording.",
+    test: q => /(?<!not |don t |without )\b(?:add|put|insert|mix in) (?:(?!(?:and|then|to|on|with|remove|strip|keep|no|not|captions?|subtitles?)\b)\w+ ){0,3}(?:music|song|soundtrack|noise|hiss|pauses?|silence|filler words?)\b(?! (?:remov\w*|reduction|suppression|video)\b)/.test(q),
+  },
+  {
     id: "compress",
     message: "ToolDrawer can't compress files or make them smaller.",
     test: (q) =>
@@ -151,15 +169,17 @@ export function normalizeBoundaryText(query) {
 /**
  * Returns every matching boundary rule for `query` as { id, message, instead, rule }.
  * Used by catalog search to retire rules that a live tool now covers while keeping
- * every remaining boundary active.
+ * every remaining boundary active. Stop at the first hit when no rule can retire.
  */
-export function matchingBoundaries(query, more = []) {
+export function matchingBoundaries(query, more = [], firstOnly = false) {
   const q = normalizeBoundaryText(query);
   if (q.length < 4) return [];
   const rules = more.length ? [...boundaryRules, ...more] : boundaryRules;
   const hits = [];
   for (const rule of rules) {
-    if (rule.test(q)) hits.push({ id: rule.id, message: rule.message, instead: [...(rule.instead ?? [])], rule });
+    if (!rule.test(q)) continue;
+    hits.push({ id: rule.id, message: rule.message, instead: [...(rule.instead ?? [])], rule });
+    if (firstOnly) break;
   }
   return hits;
 }
@@ -170,11 +190,6 @@ export function matchingBoundaries(query, more = []) {
  * rules checked after these: find_tool passes the ones in search-boundary-more.js.
  */
 export function searchBoundary(query, more = []) {
-  const q = normalizeBoundaryText(query);
-  if (q.length < 4) return null;
-  const rules = more.length ? [...boundaryRules, ...more] : boundaryRules;
-  for (const rule of rules) {
-    if (rule.test(q)) return { id: rule.id, message: rule.message, instead: [...(rule.instead ?? [])] };
-  }
-  return null;
+  const [hit] = matchingBoundaries(query, more, true);
+  return hit ? { id: hit.id, message: hit.message, instead: hit.instead } : null;
 }

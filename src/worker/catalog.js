@@ -1,5 +1,5 @@
 import { captionsOrFile, cutsVideoSpeech, otherVideoJob, plainCaptions, wantsCaptionedVideo, wantsVerticalVideo } from "../tools/video-intent.js";
-import { matchingBoundaries, normalizeBoundaryText, searchBoundary } from "../tools/search-boundary.js";
+import { matchingBoundaries, normalizeBoundaryText } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
 import { withinOneEdit } from "../tools/one-edit.js";
@@ -443,7 +443,7 @@ function scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, wa
   };
 }
 
-function toolsCoveringRule(rule, available, corpus) {
+function idsCoveringRule(rule, corpus) {
   let covered = ruleCoverageCache.get(rule);
   if (!covered) {
     covered = new Set();
@@ -452,8 +452,7 @@ function toolsCoveringRule(rule, available, corpus) {
     }
     ruleCoverageCache.set(rule, covered);
   }
-  if (!covered.size) return [];
-  return available.filter((entry) => covered.has(entry.id));
+  return covered;
 }
 
 function hasSpecificCatalogEvidence(match, corpus) {
@@ -554,32 +553,16 @@ export function searchCatalog(query, scope, jobTerms) {
   // in the catalog now covers a boundary rule and has domain-matched catalog
   // evidence for the query, that stale rule yields while every other boundary
   // stays active.
-  if (!hasUncurated) {
-    const boundary = searchBoundary(raw, jobTerms?.boundaryRules);
-    if (boundary) {
-      const allowed = new Set(available.map((entry) => entry.id));
-      boundary.instead = boundary.instead.filter((id) => allowed.has(id));
-      return { ...base, liveMatches: [], boundary };
+  const boundaries = matchingBoundaries(raw, jobTerms?.boundaryRules, !hasUncurated);
+  for (const { rule, id, message, instead } of boundaries) {
+    if (hasUncurated) {
+      const covering = idsCoveringRule(rule, corpus);
+      // Only tools in the requested scope can retire a boundary.
+      if (covering.size && uncuratedItems.some(item => covering.has(item.entry.id) &&
+          hasSpecificCatalogEvidence(scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, true), corpus))) continue;
     }
-  } else {
-    const boundaries = matchingBoundaries(raw, jobTerms?.boundaryRules);
-    if (boundaries.length) {
-      const allowed = new Set(available.map((entry) => entry.id));
-      const uncuratedAvailable = uncuratedItems.map((item) => item.entry);
-      for (const hit of boundaries) {
-        const covering = toolsCoveringRule(hit.rule, uncuratedAvailable, corpus);
-        if (covering.length) {
-          const coveringIds = new Set(covering.map((t) => t.id));
-          const coveredMatch = uncuratedItems
-            .filter((item) => coveringIds.has(item.entry.id))
-            .map((item) => scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, true))
-            .some((m) => hasSpecificCatalogEvidence(m, corpus));
-          if (coveredMatch) continue;
-        }
-        const boundary = { id: hit.id, message: hit.message, instead: hit.instead.filter((id) => allowed.has(id)) };
-        return { ...base, liveMatches: [], boundary };
-      }
-    }
+    const boundary = { id, message, instead: instead.filter(key => available.some(t => t.id === key)) };
+    return { ...base, liveMatches: [], boundary };
   }
 
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.

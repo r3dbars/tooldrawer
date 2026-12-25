@@ -14,6 +14,8 @@ const phrases = {
   "remove noise": "clean-audio",
   "upscale": "upscale",
   "transcirbe": "transcribe",
+  "Transcribe and save an MP3 file as text": "transcribe",
+  "Remove the background and save a JPEG file as a transparent PNG": "cutout",
 };
 
 test("@site search puts the right tool first in the switcher", async ({ page }) => {
@@ -27,12 +29,19 @@ test("@site search puts the right tool first in the switcher", async ({ page }) 
     else await expect(top, phrase).toBeVisible();
   }
   // A job no tool does gets a plain answer above the full list, and Enter opens nothing.
-  await search.fill("translate this pdf into french");
-  await expect(page.locator("#drawerList h3")).toHaveText("ToolDrawer can't translate documents, text or subtitles.");
-  await expect(page.locator("button.dr-item:visible")).toHaveCount(liveTools.length);
-  await search.press("Enter");
-  await expect(search).toBeFocused();
-  await expect(page).toHaveURL(/\/voice$/);
+  for (const [query, message] of [
+    ["translate this pdf into french", "ToolDrawer can't translate documents, text or subtitles."],
+    ["Transcribe and save an MP3 file as PDF", "ToolDrawer can't save that result in the requested format."],
+    ["Upscale this logo and export as JPEG", "ToolDrawer can't save that result in the requested format."],
+    ["Add some gentle music to the clip", "ToolDrawer can't add music, noise, pauses or filler words to a recording."],
+  ]) {
+    await search.fill(query);
+    await expect(page.locator("#drawerList h3")).toHaveText(message);
+    await expect(page.locator("button.dr-item:visible")).toHaveCount(liveTools.length);
+    await search.press("Enter");
+    await expect(search).toBeFocused();
+    await expect(page).toHaveURL(/\/voice$/);
+  }
   await search.fill("transcribe");
   await search.press("Enter");
   await expect(page).toHaveURL(/\/transcribe$/);
