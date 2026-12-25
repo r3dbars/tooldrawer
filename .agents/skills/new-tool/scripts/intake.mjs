@@ -331,6 +331,42 @@ function isModelComparisonTable(headers) {
   return hasModelHeader && !hasComponentOrKvHeader;
 }
 
+// The one owner/name a cell consists of, as plain text, code or a link to it. Null for
+// anything more, such as "owner/name (our encoder)".
+function soleModelId(cell) {
+  const text = cell.replace(/[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}(?=\s|\]|$)/g, "").trim();
+  const link = /^\[([^\]]+)\]\(https:\/\/huggingface\.co\/([\w-][\w.-]*\/[\w-][\w.-]*)\/?\)$/i.exec(text);
+  const id = link ? link[2] : text.replace(/^https:\/\/huggingface\.co\//i, "");
+  if (link && ![link[2], link[2].split("/")[1]].some(name => name.toLowerCase() === link[1].trim().toLowerCase())) return null;
+  return /^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(id) ? id.toLowerCase() : null;
+}
+
+const UPSTREAM_RE = /\b(?:(?:fine-?\s?tuned?|adapted|converted|quantized|exported|ported|distilled|derived|initiali[sz]ed|bootstrapped|pruned|merged|forked|starts?|started|starting|warm-?started|trained|labell?ed|generated)\s+(?:\w+\s+){0,3}?(?:from|by|with|using|version)|(?:based|built)\s+(?:up)?on|(?:conversion|quantization|port|fork|derivative|finetune|export|version|copy)\s+of|upstream|teacher|student|backbone|distillation|pseudo-?labels?|parent\s+model|base\s+model|(?:uses?|includes?|bundles?|embeds?|reuses?|contains?|ships?|wraps?)\s+(?:\w+\s+){0,3}?(?:baselines?|weights|checkpoints?|encoders?|decoders?))\b/i;
+
+// A restricted row is somebody else's model only when the table compares models, the row
+// names one published model of another owner, and nothing on the card or in its metadata
+// connects that model to this one. Anything less stays with this candidate and blocks.
+function isUnrelatedBaseline(row, table, readmeText, modelId) {
+  const cells = row.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+  const isBaselineHeader = h => /^(?:baselines?|competitors?|other\s+models?|compared\s+(?:models?|with|to))$/i.test(h);
+  const modelIdx = table.headers.findIndex(h => isBaselineHeader(h) || /^(?:models?(?:\s+name)?|systems?|methods?)$/i.test(h));
+  if (modelIdx < 0 || !isModelComparisonTable(table.headers.map(h => isBaselineHeader(h) ? "Baseline" : h))) return false;
+  const compares = isBaselineHeader(table.headers[modelIdx])
+    || /\b(?:benchmarks?|baselines?|comparisons?|compared|evaluation|leaderboard)\b/i.test(table.heading);
+  const other = soleModelId(cells[modelIdx] ?? "");
+  if (!compares || !other || UPSTREAM_RE.test(readmeText)) return false;
+  const rest = cells.filter((_, i) => i !== modelIdx).join(" ");
+  if (COMPONENT_SUBJECT_RE.test(rest) || /\b(?:this|our|ours|we|us|here|included|bundled|shipped)\b/i.test(rest)) return false;
+  const [owner, name] = other.split("/");
+  const [ownOwner, ownName] = modelId.toLowerCase().split("/");
+  const plain = x => String(x).toLowerCase().replace(/[^a-z0-9]+/g, "");
+  if (owner === ownOwner || plain(ownName).includes(plain(name)) || plain(name).includes(plain(ownName))) return false;
+  // Any other mention, on the card or in metadata, could make it an upstream.
+  const elsewhere = readmeText.split(/\r?\n/).filter(line => line.trim() !== row.trim()).join("\n");
+  const metadata = JSON.stringify([base_model, datasets, license_name, license_link, data.tags, cardData?.tags, data.config?._name_or_path, cardData?.["model-index"]]);
+  return ![elsewhere, metadata].some(text => plain(text).includes(plain(name)));
+}
+
 function analyzeReadmeRestrictions(readmeText, modelId) {
   const { tables, proseText } = parseMarkdownTables(readmeText);
   const proseHasNc = hasNcText(proseText);
@@ -359,6 +395,10 @@ function analyzeReadmeRestrictions(readmeText, modelId) {
       for (const a of restrictedRows) otherVariantRestrictedRows.push(extractRowLabel(a.row.text));
     } else {
       for (const a of restrictedRows) {
+        if (!myRows.length && isUnrelatedBaseline(a.row.text, table, readmeText, modelId)) {
+          otherVariantRestrictedRows.push(extractRowLabel(a.row.text));
+          continue;
+        }
         if (a.nc) tableConfirmedNc = true;
         for (const label of a.restrictions) tableConfirmedRestrictions.add(label);
         for (const ds of a.ncDatasets) tableConfirmedNcDatasets.add(ds);

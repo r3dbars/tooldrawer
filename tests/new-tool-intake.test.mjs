@@ -813,3 +813,46 @@ test("intake closes adversarial review bypasses, false positives, external .data
   const unlisted = rGenDs.findings.unclearTrainingTerms.find(f => f.code === "readme_unlisted_training_datasets");
   assert.ok(unlisted && /PrivateCorpData/.test(unlisted.evidence));
 });
+
+test("a restricted baseline of another owner is reviewed, and any link to the candidate still blocks", (t) => {
+  const { runIntake, codes } = setup(t);
+  const base = {
+    id: "acme-lab/page-lift", sha: "4".repeat(40), private: false, gated: false,
+    pipeline_tag: "image-to-image", cardData: { license: "mit" }, siblings: STD_SIBLINGS,
+  };
+  const intro = "# Page Lift\n\nMIT code, weights and synthetic data.\n\n";
+  const table = (cell, head = "| Baseline | License |", row = "CC-BY-NC-4.0") => `${head}\n| --- | --- |\n| ${cell} | ${row} |\n`;
+  const other = "northwind-ai/other-net";
+  for (const readme of [
+    intro + table(other), intro + table(`[other-net](https://huggingface.co/${other})`), intro + table("`" + other + "`"),
+    intro + "## Benchmark\n\n" + table(other, "| Model | License |"),
+  ]) {
+    const [exit, out] = runIntake({ ...base, readme });
+    assert.equal(exit, 0, readme);
+    assert.equal(out.status, "review");
+    assert(codes(out, "unresolvedEvidence").includes("readme_comparison_table_restriction"), "still shown to a person");
+  }
+  for (const [label, patch] of [
+    ["unnamed relationship", { readme: intro + table(other, "| Model | License |") }],
+    ["bare name", { readme: intro + table("other-net") }],
+    ["extra words", { readme: intro + table(other + " (our encoder)") }],
+    ["link text hides the target", { readme: intro + table(`[this release](https://huggingface.co/${other})`) }],
+    ["same owner", { readme: intro + table("acme-lab/other-net") }],
+    ["the candidate", { readme: intro + table(base.id) }],
+    ["fine-tuned from it", { readme: intro + "Fine-tuned from the baseline below.\n\n" + table(other) }],
+    ["teacher", { readme: intro + "It learned from a teacher.\n\n" + table(other) }],
+    ["named in prose", { readme: intro + "Weights come from Other Net.\n\n" + table(other) }],
+    ["base model", { cardData: { license: "mit", base_model: other }, readme: intro + table(other) }],
+    ["base model tag", { tags: ["base_model:quantized:" + other], readme: intro + table(other) }],
+    ["converted repo", { id: "acme-lab/other-net-onnx", readme: intro + table(other) }],
+    ["used in this release", { readme: intro + `| Baseline | License | Notes |\n| --- | --- | --- |\n| ${other} | CC-BY-NC-4.0 | Used in this release |\n` }],
+    ["component row beside it", { readme: intro + table(other) + "| Weights | CC-BY-NC-4.0 |\n" }],
+    ["restriction in prose", { readme: intro + "The weights are CC-BY-NC-4.0.\n\n" + table(other) }],
+    ["restricted card", { cardData: { license: "cc-by-nc-4.0" }, readme: intro + table(other) }],
+    ["no license file", { siblings: STD_SIBLINGS.filter(f => f.rfilename !== "LICENSE"), readme: intro + table(other) }],
+  ]) {
+    const [exit, out] = runIntake({ ...base, ...patch });
+    assert.equal(exit, 2, label);
+    assert.equal(out.status, "blocked", label);
+  }
+});
