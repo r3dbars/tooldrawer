@@ -17,8 +17,8 @@ const COMPOSITIONS = {
   },
   transcribe: {
     accepts: RECORDINGS,
-    produces: [".txt", ".srt", ".vtt", ".json"],
-    purpose: "Turn an English recording of up to 12 hours into a transcript or timed subtitles.",
+    produces: [".txt", ".srt", ".vtt", ".json", ".md"],
+    purpose: "Turn up to 12 hours of English speech into a plain text transcript (TXT or MD), JSON or timed subtitles.",
     next: [{ tool: "speak", goal: "Read a TXT transcript of up to 30,000 characters aloud in a clear preset voice." }],
   },
   cutout: {
@@ -59,8 +59,8 @@ const COMPOSITIONS = {
   },
   "reframe-video": {
     accepts: [".mp4", ".mov", ".webm"],
-    produces: [".mp4"],
-    purpose: "Crop a wide video of up to 30 minutes into a vertical 9:16 MP4 that follows the speaker.",
+    produces: [".mp4", ".json"],
+    purpose: "Crop a wide video of up to 30 minutes into a vertical 9:16 MP4 that follows the speaker, with optional scene analysis JSON via CLI --analysis-out.",
     next: [{ tool: "add-captions", goal: "Burn word highlights into the vertical video." },
       { tool: "transcribe", goal: "Make subtitles that match the vertical video." }],
   },
@@ -82,7 +82,7 @@ const COMPOSITIONS = {
   },
   "remove-music": {
     accepts: RECORDINGS,
-    produces: [".wav", ".mp4", ".mov", ".mkv", ".webm"],
+    produces: [".wav", ".mp4", ".mov", ".mkv", ".webm", ".m4v"],
     purpose: "Separate speech from background music locally and save a clean stereo WAV or stream-copied video.",
     next: [
       { tool: "transcribe", goal: "Turn the separated voice track into a transcript or timed subtitles." },
