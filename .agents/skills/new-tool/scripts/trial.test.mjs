@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { workflowReview } from "./workflow.mjs";
+import { findAuditLeak, workflowReview } from "./workflow.mjs";
 import { assess } from "./requirements.mjs";
 import { clearRights, contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
 import { batchExport, localRequest, verifyLocal } from "./local-evidence.mjs";
@@ -689,4 +689,34 @@ test("review separates second-run downloads from local audit captures", t => {
   assert.equal(review({}).localAudit.pass, false, "stale capture digest");
   put("retry", "tampered");
   assert.equal(review({}).output.pass, false);
+});
+
+test("an audit capture holds only known fields, fixed labels and audit addresses", () => {
+  const labels = ["td_run_started", "td_run_finished.ready", "td_export.browser_started"];
+  const surface = run => ({ probe: "audit", run, expected: labels, observed: labels });
+  const base = { id: "example", commit: "1".repeat(40), web: surface("0123456789"), panel: surface("abcdef1234-panel") };
+  const leak = (web = {}, root = {}) => {
+    const capture = { ...base, ...root, web: { ...base.web, ...web } };
+    return findAuditLeak(capture, JSON.stringify(capture, null, 2) + "\n");
+  };
+  for (const web of [{}, { url: "https://tooldrawer.app/example?td_probe=audit" }, { route: "https://tooldrawer.app/voice?td_probe=audit&td_qa_run=0123456789" },
+    { url: "http://127.0.0.1:58121/?td_probe=audit" }, { url: "https://tooldrawer.app/mcp/claude?td_probe=audit" },
+    { blockedObserved: ["td_run_started", "td_run_finished.blocked"], invalidObserved: ["td_run_finished.error"], deniedObserved: ["td_export.declined"] },
+    { invalidObserved: ["td_error.input_read"] }]) assert.equal(leak(web), null, JSON.stringify(web));
+  const secret = "Dana";
+  for (const web of [{ note: "call 555-0142" }, { note: secret }, { note: 5550142 }, { note: null }, { [secret]: true }, { meta: { a: [secret] } },
+    { blockedObserved: [secret] }, { blockedObserved: ["td_call_dana"] }, { observed: [...labels, "td_export.dana"] }, { blockedObserved: { note: secret } },
+    { url: "https://tooldrawer.app/dana?td_probe=audit" }, { url: "https://tooldrawer.app/voice?td_probe=audit&td_qa_run=dana" },
+    { url: "https://tooldrawer.app/voice?td_probe=audit&q=dana" }, { url: "https://dana@tooldrawer.app/voice?td_probe=audit" },
+    { url: "https://tooldrawer.app/voice?td_probe=audit#dana" }, { url: "https://example.com/voice?td_probe=audit" }, { url: secret }]) {
+    const reason = leak(web);
+    assert(reason, JSON.stringify(web));
+    assert.doesNotMatch(reason, /dana|555/i, "the reason must not repeat the content");
+  }
+  assert(leak({}, { note: secret }));
+  assert(leak({}, { panel: [secret] }));
+  // The first of two equal keys disappears when the file is parsed.
+  const hidden = JSON.stringify(base).replace('"probe"', '"run":"Dana","probe"');
+  assert.deepEqual(JSON.parse(hidden), base);
+  assert(findAuditLeak(JSON.parse(hidden), hidden));
 });

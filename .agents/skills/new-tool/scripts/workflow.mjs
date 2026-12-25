@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { contentKey, fingerprint } from "./evidence.mjs";
 import {
   checkAuditProvenance,
@@ -13,35 +14,37 @@ import {
 const PNG_SCORERS = new Set(["png-rmse", "ruled-page", "png-rgba-exact"]);
 const BOILERPLATE_RE = /^(pass(ed)?|ok|pending|looks good|works|todo|unknown|n\/a|done|fixed|success)$/i;
 
-const FORBIDDEN_AUDIT_KEYS = new Set([
-  "transcript", "prompt", "filepath", "filename", "inputpath", "outputpath", "usertext", "content", "email",
-]);
-const AUDIT_PII_OR_PATH_RE =
-  /[\w.%+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}|file:\/\/|(?:^|[\s"'=:/])(?:\/Users\/|\/home\/|\/private\/(?:var|tmp)\/|[A-Za-z]:\\)|\b(?:patient|ssn|dob)\b[^.\n]{0,24}\d/i;
-const AUDIT_URL_RE = /https?:\/\/[^\s"']+/i;
+// An audit capture holds these fields and nothing else. Every value is a fixed label, a
+// checked id or an audit address, so nothing a person typed has a place to go.
+const CAPTURE_FIELDS = new Set(["id", "commit", "web", "panel"]);
+const LABEL_FIELDS = ["expected", "observed", "blockedObserved", "invalidObserved", "deniedObserved"];
+const URL_FIELDS = ["url", "route"];
+const SURFACE_FIELDS = new Set(["probe", "run", ...LABEL_FIELDS, ...URL_FIELDS]);
+// The labels and tool ids the collector accepts, plus "error", which older captures use for
+// a refused run. Loaded on first use, because these scripts also run without the app's source.
+let vocabulary;
+function auditVocabulary() {
+  if (vocabulary) return vocabulary;
+  const { eventSchema, ids } = createRequire(import.meta.url)("../../../../src/worker/event-schema.js");
+  const labels = new Set(["td_run_finished.error", ...Object.entries(eventSchema.actions)
+    .flatMap(([event, actions]) => ["td_" + event, ...actions.map((action) => `td_${event}.${action}`)])]);
+  return vocabulary = { labels, ids };
+}
 const ALLOWED_AUDIT_HOSTS = new Set(["tooldrawer.app", "127.0.0.1", "localhost"]);
-const ALLOWED_AUDIT_PARAMS = new Set(["td_probe", "td_qa_run"]);
 const TERMINAL_EXPORT_FAILS = new Set([
   "td_export.declined", "td_export.failed", "td_export.timeout", "td_export.unsupported",
 ]);
 
-function isSafeAuditUrl(str) {
-  try {
-    const u = new URL(str.trim());
-    if (u.username || u.password || u.hash || !["http:", "https:"].includes(u.protocol)) return false;
-    if (u.searchParams.size !== new Set(u.searchParams.keys()).size) return false;
-    if (u.searchParams.has("td_qa_run") && !/^[a-z0-9-]{1,40}$/i.test(u.searchParams.get("td_qa_run"))) return false;
-    if (!ALLOWED_AUDIT_HOSTS.has(u.hostname.toLowerCase())) return false;
-    if (u.hostname.toLowerCase() === "tooldrawer.app" && u.protocol !== "https:") return false;
-    if (u.searchParams.get("td_probe") !== "audit") return false;
-    if (!/^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)?)?$/i.test(u.pathname)) return false;
-    for (const key of u.searchParams.keys()) {
-      if (!ALLOWED_AUDIT_PARAMS.has(key)) return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
+function isSafeAuditUrl(value, id, run) {
+  if (typeof value !== "string" || !URL.canParse(value)) return false;
+  const u = new URL(value);
+  const path = u.pathname.slice(1);
+  const query = "?td_probe=audit";
+  return ALLOWED_AUDIT_HOSTS.has(u.hostname)
+    && (u.protocol === "https:" || (u.protocol === "http:" && u.hostname !== "tooldrawer.app"))
+    && (path === "" || path === id || path === "mcp" || path === "mcp/claude" || auditVocabulary().ids.has(path))
+    && [query, `${query}&td_qa_run=${run}`].some((search) => value === u.origin + u.pathname + search
+      || (path === "" && value === u.origin + search));
 }
 
 function checked(ref, label = "workflow artifact") {
@@ -207,32 +210,30 @@ function inspectWorkflow(flow, evidence) {
   return isPlantedWorkflow(flow) ? { pass: true, planted: true, countsTowardModelQuality: false } : { pass: true };
 }
 
-export function findAuditLeak(node, keyPath = "", depth = 0) {
-  if (node == null) return null;
-  if (depth > 16) return `Excessively nested audit object at ${keyPath}`;
-  if (typeof node === "string") {
-    if (AUDIT_PII_OR_PATH_RE.test(node)) return `Telemetry content or path leak at ${keyPath}`;
-    if (AUDIT_URL_RE.test(node) && !isSafeAuditUrl(node)) {
-      return `Telemetry URL leak at ${keyPath}`;
+/**
+ * Why a capture is not made only of known fields and fixed values, or null. The reason
+ * never repeats the field or value, because either could be private.
+ */
+export function findAuditLeak(capture, raw) {
+  const plain = (node) => node !== null && typeof node === "object" && !Array.isArray(node);
+  if (!plain(capture)) return "Audit capture must be an object";
+  if (Object.keys(capture).some((key) => !CAPTURE_FIELDS.has(key))) return "Unrecognized field in the audit capture";
+  for (const surface of ["web", "panel"]) {
+    const data = capture[surface];
+    if (data === undefined) continue;
+    if (!plain(data)) return `Invalid ${surface} audit capture`;
+    if (Object.keys(data).some((key) => !SURFACE_FIELDS.has(key))) return `Unrecognized field in the ${surface} audit capture`;
+    for (const field of LABEL_FIELDS) {
+      if (data[field] === undefined) continue;
+      if (!Array.isArray(data[field]) || data[field].some((label) => !auditVocabulary().labels.has(label))) return `Unrecognized event label in ${surface}.${field}`;
     }
-    return null;
-  }
-  if (Array.isArray(node)) {
-    for (let i = 0; i < node.length; i++) {
-      const hit = findAuditLeak(node[i], `${keyPath}[${i}]`, depth + 1);
-      if (hit) return hit;
-    }
-    return null;
-  }
-  if (typeof node === "object") {
-    for (const [k, v] of Object.entries(node)) {
-      const next = keyPath ? `${keyPath}.${k}` : k;
-      const normKey = k.toLowerCase().replace(/[_-]/g, "");
-      if (FORBIDDEN_AUDIT_KEYS.has(normKey)) return `Forbidden telemetry content field: ${next}`;
-      const hit = findAuditLeak(v, next, depth + 1);
-      if (hit) return hit;
+    for (const field of URL_FIELDS) {
+      if (data[field] !== undefined && !isSafeAuditUrl(data[field], capture.id, data.run)) return `Unsafe address in ${surface}.${field}`;
     }
   }
+  // JSON.parse keeps the last of two equal keys, which would hide the first one's value.
+  // No allowed value holds a space or an escape, so the file must equal its own rewrite.
+  if (raw !== undefined && raw.replace(/\s+/g, "") !== JSON.stringify(capture)) return "Audit capture has repeated fields or unexpected characters";
   return null;
 }
 
@@ -327,11 +328,12 @@ export function inspectAudit(ref, id, commit, evidence, flow) {
   const evidenceKeys = new Set((evidence ?? []).flatMap((e) => (e.files ?? []).map((f) => f.key)));
   const workflowKeys = collectWorkflowFileKeys(flow);
   assert(!evidenceKeys.has(auditFile.key) && !workflowKeys.has(auditFile.key), "Reused audit capture file");
-  const capture = JSON.parse(readFileSync(auditFile.path, "utf8"));
+  const raw = readFileSync(auditFile.path, "utf8");
+  const capture = JSON.parse(raw);
   assert(capture.id === id && capture.commit === commit, "Wrong audit candidate");
   const provError = checkAuditProvenance(capture);
   assert(!provError, provError);
-  const leak = findAuditLeak(capture);
+  const leak = findAuditLeak(capture, raw);
   assert(!leak, leak);
   const runs = new Set();
   for (const surface of ["web", "panel"]) {
