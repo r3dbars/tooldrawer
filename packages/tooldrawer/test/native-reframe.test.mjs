@@ -34,11 +34,22 @@ test("native reframe switches from left to right in the saved video with Chrome 
     })),
   };
   await writeExternalAnalysis(data, analysis, await videoSource(input));
-  const { stdout } = await run(process.execPath, [bin, "reframe-video", input, "--offline", "--analysis-in", data,
-    "--json", "--full", "-o", output], { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg", TOOLDRAWER_CHROME_PATH: "/missing" } });
-  const result = JSON.parse(stdout);
+  const render = async (path, ...flags) => {
+    const { stdout, stderr } = await run(process.execPath, [bin, "reframe-video", input, "--offline", ...flags,
+      "--json", "--full", "-o", path], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: dir,
+        TOOLDRAWER_VIDEO_ENGINE: "ffmpeg", TOOLDRAWER_CHROME_PATH: "/missing" } });
+    assert.doesNotMatch(stderr, /Mediabunny was loaded twice/i);
+    return JSON.parse(stdout);
+  };
+  const result = await render(output, "--analysis-in", data);
   assert.equal(result.engine, "ffmpeg");
   assert.equal(result.speakerCuts, 1);
+  const meta = await computeAnalysisKey(input), folder = join(dir, "reframe-analysis");
+  await mkdir(folder);
+  await writeFile(join(folder, meta.key + ".json.gz"), encodeCacheEnvelope(analysis, meta));
+  const cached = await render(join(dir, "cached.mp4"));
+  assert.equal(cached.analysisCached, true);
+  assert.equal(cached.sha256, result.sha256);
   const pixel = async (t, path = output) => (await run("ffmpeg", ["-v", "error", "-ss", String(t), "-i", path,
     "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" })).stdout;
   assert.ok((await pixel(1))[0] > 200);
@@ -151,14 +162,18 @@ test("fresh native analysis works offline on silent footage and can be reused", 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const input = join(dir, "silent.mp4"), data = join(dir, "saved.json");
   await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=2", "-c:v", "libx264", input]);
-  const inspect = async flags => JSON.parse((await run(process.execPath, [bin, "reframe-video", input,
-    "--json", "--offline", "--analyze-only", "--no-analysis-cache", ...flags],
-    { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg", TOOLDRAWER_CHROME_PATH: "/missing" } })).stdout);
-  const fresh = await inspect(["--analysis-out", data]);
+  const reframe = async flags => {
+    const { stdout, stderr } = await run(process.execPath, [bin, "reframe-video", input,
+      "--json", "--offline", "--full", "--no-analysis-cache", ...flags],
+      { env: { ...process.env, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg", TOOLDRAWER_CHROME_PATH: "/missing" } });
+    assert.doesNotMatch(stderr, /Mediabunny was loaded twice/i);
+    return JSON.parse(stdout);
+  };
+  const fresh = await reframe(["--analysis-out", data, "-o", join(dir, "fresh.mp4")]);
   assert.equal(fresh.analysisCached, false);
   assert.equal(fresh.engine, "ffmpeg");
   assert.ok(fresh.scenes.length);
-  const saved = await inspect(["--analysis-in", data]);
+  const saved = await reframe(["--analysis-in", data, "--analyze-only"]);
   assert.equal(saved.analysisCached, true);
   assert.deepEqual(saved.scenes, fresh.scenes);
 });

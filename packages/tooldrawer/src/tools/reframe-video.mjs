@@ -413,7 +413,7 @@ export async function reframeVideo({
   // A matching source hash doesn't tell us whether an older analyzer
   // counted speech before the picture. Check before planning or copying.
   if (cachedAnalysis) {
-    const { missesOpeningAudio } = await import("../video-runtime/reframe-agent.js");
+    const { missesOpeningAudio } = await import("../video-runtime/reframe-native.js");
     const duration = cachedAnalysis.duration ?? cachedAnalysis.length ?? cachedAnalysis.shots.at(-1).end;
     const stale = await missesOpeningAudio(await openAsBlob(absInput), duration);
     signal?.throwIfAborted();
