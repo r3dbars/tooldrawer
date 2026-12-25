@@ -859,7 +859,8 @@ test("a restricted baseline of another owner is reviewed, and any link to the ca
   for (const line of ["We compressed the baseline below.", "Quantised from the model below.", "We finetune the baseline on synthetic pages.",
     "This repo hosts ONNX weights for the model below.", "Weights were transferred from the baseline model.", "LoRA on top of the baseline.",
     "This is the baseline at int8.", "Weights by Northwind AI.",
-    "Same weights as other-net, compared at int8.", "Accuracy matches other-net because the weights are the same.", "## Weights: Other Net"]) {
+    "Same weights as other-net, compared at int8.", "Accuracy matches other-net because the weights are the same.", "## Weights: Other Net",
+    "Weights are not trained from scratch.", "Weights equal to other-net, evaluated at int8."]) {
     assert.equal(runIntake({ ...base, readme: intro + line + "\n\n" + table(other) })[1].status, "blocked", line);
   }
   const noted = note => intro + `| Baseline | License | Notes |\n| --- | --- | --- |\n| ${other} | CC-BY-NC-4.0 | ${note} |\n`;
@@ -871,7 +872,7 @@ test("a restricted baseline of another owner is reviewed, and any link to the ca
   ]) assert.equal(runIntake({ ...base, ...patch })[1].status, "blocked", label);
   // Ordinary statements about this model leave the baseline unrelated.
   for (const line of ["Trained with PyTorch on synthetic pages.", "Exported to ONNX using opset 17.", "The backbone is a small CNN trained from scratch.", "We compare with Other Net on 40 pages.",
-    "Converted to ONNX for the browser.", "Quantized to int8.", "See the table below.", "Students can scan homework.", "Trained from scratch on synthetic pages."]) {
+    "Converted to ONNX for the browser.", "Quantized to int8.", "Converted to ONNX and quantized to int8.", "All models ran with identical settings.", "See the table below.", "Students can scan homework.", "Trained from scratch on synthetic pages."]) {
     assert.equal(runIntake({ ...base, readme: intro + line + "\n\n" + table(other) })[1].status, "review", line);
   }
   assert.equal(runIntake({ ...base, readme: noted("5.1 \u00b1 0.2") })[1].status, "review");
