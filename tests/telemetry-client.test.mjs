@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validEvent } from "../src/worker/event-schema.js";
 import { hostApp, osMajor, isWebview } from "../src/telemetry/host-app.js";
-import { formatEntry } from "../src/ui/diagnostics-view.js";
+import { formatEntry, mountDiagnostics } from "../src/ui/diagnostics-view.js";
+import { Element } from "./helpers.mjs";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
 
 // Area lists fill in separately. Until one has a label, exercise the gate with a
@@ -126,6 +127,40 @@ test("reporting off: errors, controls and model loads stay in the local log and 
   assert.ok(log.some(e => e.event === "model_load" && e.action === "failed" && !e.sent));
   assert.equal(m.diagnosticSummary().reporting, "off");
 });
+
+for (const mode of ["off", "basic", "detailed"]) {
+  test(`Copy report keeps error messages on screen only, including when the clipboard is blocked (${mode})`, async t => {
+    const { m } = await page(t, { basic: mode === "basic", consent: mode === "detailed" });
+    assert.equal(m.diagnosticSummary().reporting, mode);
+    const err = Object.assign(new Error("Could not play Quindle Meadow rehearsal.wav"), { code: "decode_failed" });
+    m.reportError("playback", err, { tool: "voice", err_site: "review_player" });
+
+    const container = new Element("div");
+    container.ownerDocument = {
+      head: new Element("head"), getElementById: () => null,
+      createElement: tag => Object.assign(new Element(tag), { isConnected: true }),
+    };
+    const dispose = mountDiagnostics(container, m);
+    t.after(dispose);
+    assert.match(container.textContent, /message: Could not play/);
+    const copy = container.querySelector(".tdd-keys button");
+    const fallback = container.querySelector("textarea");
+    let copied, selected;
+    navigator.clipboard = { writeText(text) { copied = text; } };
+    await copy.onclick();
+    assert.equal(fallback.hidden, true);
+    navigator.clipboard.writeText = () => { throw Error("blocked"); };
+    fallback.select = () => { selected = fallback.value; };
+    await copy.onclick();
+    assert.equal(fallback.hidden, false);
+    for (const text of [copied, selected]) {
+      assert.match(text, /playback · Error · decode_failed/);
+      assert.match(text, /err_site=review_player/);
+      assert.doesNotMatch(text, /message:|err_msg|Could not play|Quindle|Meadow|rehearsal/i);
+    }
+    assert.ok(m.diagnosticLog().some(e => e.fields.err_msg), "copy leaves the local log intact");
+  });
+}
 
 test("detailed web report: bounded error fields, scrubbed message, active run, budget and dedupe", async t => {
   const clock = { now: 1000 };
