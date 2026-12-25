@@ -13,6 +13,9 @@ import { websiteApps } from "../src/website.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { DEFAULT_SCALES, FEATURED_EIGHT, SYNTHETIC_TOOLS, sliceSynthetic } from "./fixtures/scale-catalog.mjs";
 import { parseScaleArgs, runScaleRegression } from "../scripts/scale-regression.mjs";
+import { materializeScale } from "../scripts/scale-regression/materialize.mjs";
+import { TRAINING_SETS } from "../scripts/build-search-model.mjs";
+import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 import { evaluateGeneratorProbe, evaluateScaleMetrics, KNOWN_BASELINE_GAPS, STRICT_THRESHOLDS } from "../scripts/scale-regression/contracts.mjs";
 import { measureScaleSubprocess } from "../scripts/scale-regression/measure.mjs";
 import { checkoutStatus, makeUniqueToolSvg, makeUniqueWebp, REPO_ROOT, withIsolatedClone } from "../scripts/scale-regression/workspace.mjs";
@@ -149,6 +152,15 @@ test("isolated cloning never mutates the checkout and cleans up deterministicall
     assert.equal(existsSync(join(workDir, "src/worker/html.generated.js")), false, "generated UI bundle is excluded");
     writeFileSync(join(workDir, "sentinel.tmp"), "isolated");
     assert.ok(existsSync(join(workDir, "sentinel.tmp")));
+    const liveIds = TOOLS_CATALOG.map(tool => tool.id);
+    const target = liveIds.length + 1;
+    const [extra] = sliceSynthetic(target, liveIds);
+    materializeScale(workDir, target, { reuseClone: true, buildUi: false, buildSearchModel: false });
+    for (const set of Object.keys(DISCOVERY_SETS)) {
+      const path = join(workDir, "tests", set, extra.id + ".json");
+      if (TRAINING_SETS.includes(set)) assert.deepEqual(JSON.parse(readFileSync(path)), extra.trainQueries);
+      else assert.equal(existsSync(path), false, `training data leaked into ${set}`);
+    }
   });
   assert.equal(existsSync(capturedRoot), false, "temp clone cleaned up after success");
   assert.equal(existsSync(join(REPO_ROOT, "sentinel.tmp")), false, "source checkout never received sentinel");

@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { sliceSynthetic } from "../../tests/fixtures/scale-catalog.mjs";
+import { TRAINING_SETS } from "../build-search-model.mjs";
 import { cloneRepoInto, makeUniqueToolSvg, makeUniqueWebp, REPO_ROOT } from "./workspace.mjs";
 
 const q = JSON.stringify;
@@ -121,8 +122,6 @@ export function materializeScale(destDir, targetTotal, {
 
   if (synthetic.length > 0) {
     const tWire = performance.now();
-    const discSetsSrc = readFileSync(join(destDir, "tests/discovery-sets.mjs"), "utf8");
-    const discSetNames = [...discSetsSrc.matchAll(/^\s*(?:"([^"]+)"|([a-z0-9-]+)):\s*\{/gm)].map((m) => m[1] || m[2]);
 
     let downloadSizes = "";
     let drawerEntries = "";
@@ -188,7 +187,7 @@ export function materializeScale(destDir, targetTotal, {
       writeFileSync(join(destDir, `public/art/tools/${t.id}.svg`), makeUniqueToolSvg(t.id, t.title));
       writeFileSync(join(destDir, `public/art/flat/${t.id}.svg`), makeUniqueToolSvg(t.id, t.title));
 
-      for (const set of discSetNames) {
+      for (const set of TRAINING_SETS) {
         writeFileSync(join(destDir, `tests/${set}/${t.id}.json`), JSON.stringify(t.trainQueries, null, 2) + "\n");
       }
 

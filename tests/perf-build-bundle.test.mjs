@@ -285,6 +285,7 @@ test("split guides, deduplicated chat HTML, and per-tool website chunks prevent 
     const chunkPath = mod.SITE_NEED_CHUNKS[id];
     assert.ok(chunkPath && gen.CHUNKS[chunkPath], `missing need chunk for ${id}`);
     assert.ok(Buffer.byteLength(gen.CHUNKS[chunkPath]) < 2_000, `need chunk for ${id} should stay tiny`);
+    assert.ok(!initialCode.includes(chunkPath), `initial site bundle should not list lazy loader for ${id}`);
   }
   const cutoutPage = injectAppRouteMeta(gen.STANDALONE_HTML, "/cutout", "https://tooldrawer.app");
   const seedMatch = cutoutPage.match(/<script id="td-tool-data" type="application\/json">([\s\S]*?)<\/script>/);
