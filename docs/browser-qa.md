@@ -62,7 +62,7 @@ Run `npm run qa -- --grep 'auto-sized chat|vertical swipes'`.
 
 ## Without a connection
 
-Run `QA_MODEL_CACHE=1 npm run qa -- tests/qa/offline-restart.spec.mjs tests/qa/offline-second-file.spec.mjs` after changing the service worker, a worker's libraries or how a model is saved. The first closes a real browser and opens it again with the servers stopped. Every other browser test blocks the service worker, because `page.route()` does not see requests made through one. See [what works without a connection](model-delivery.md#without-a-connection).
+Run `QA_MODEL_CACHE=1 npm run qa -- tests/qa/offline-restart.spec.mjs tests/qa/offline-second-file.spec.mjs` after changing the service worker, a worker's libraries or how a model is saved. The first closes a real browser and opens it again with no connection. It also checks an ordinary online visit with the worker on: the site's own files, the usage reports and a release that has no `/sw.js`. Every other browser test blocks the service worker, because `page.route()` does not see requests made through one. See [what works without a connection](model-delivery.md#without-a-connection).
 
 ## Photo Upscaler
 

@@ -143,10 +143,11 @@ Other limits: the engine stops after 60 s without progress and each inference st
 - Every saved file has its SHA-256 and is checked when it is used. A damaged one is deleted and fetched again on the next visit with a connection. Our own files are checked against the build's hashes. For a library from a public host the hash is the one it had when it was saved.
 - Pages are saved by path alone, without the query or the hash. Files, text, results and usage events are never in these stores. **Clear cache** removes them with the models.
 - A new version of a library needs one visit with a connection. So does a video tool whose first job has not finished.
+- If a release is taken back to one without `/sw.js`, browsers keep the worker they have. Online visits still get the older site.
 - The homepage and the task pages do not open without a connection. Chat cards have no service worker.
 - Code a worker loads must match the list in [`offline-code.js`](../src/tools/offline-code.js), or it is not kept. After you add or update a library, run the test below.
 
-`tests/offline.test.mjs` runs the built worker against a stand-in network. `tests/qa/offline-restart.spec.mjs` closes a real browser and opens it again with the servers stopped.
+`tests/offline.test.mjs` runs the built worker against a stand-in network. `tests/qa/offline-restart.spec.mjs` closes a real browser and opens it again with no connection.
 
 ## What not to do
 
