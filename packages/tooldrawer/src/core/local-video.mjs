@@ -8,12 +8,13 @@ import { Worker } from "node:worker_threads";
 import { ToolError, inputError, unsupportedError } from "./errors.mjs";
 import { readWordTimes } from "../shared/caption-paint.js";
 import { splitScenes } from "./split-scenes.mjs";
+import { VIDEO_AUDIO_FILTER } from "./audio.mjs";
 import { captionWords } from "./caption-cache.mjs";
 import { saveMp4 } from "./video-output.mjs";
 import { CAPTION_FILES, VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 
 const execute = promisify(execFile);
-export const source = path => ["-protocol_whitelist", "file", "-f", /[.]webm$/i.test(path) ? "matroska" : "mov", "-i", path];
+export const source = path => ["-protocol_whitelist", "file", "-f", /[.](?:webm|mkv)$/i.test(path) ? "matroska" : "mov", "-i", path];
 const failed = () => new ToolError("Local video processing failed.", {
   hint: "Check the video, temporary space, FFmpeg and ffprobe. FFmpeg needs libx264 and AAC.",
 });
@@ -52,7 +53,7 @@ export async function videoPcm(path, signal) {
   const limit = 1800 * 16000;
   try {
     const { stdout } = await execute("ffmpeg", ["-v", "error", "-nostdin", ...source(path),
-      "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], {
+      "-vn", "-map", "0:a:0", "-af", VIDEO_AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], {
       signal, encoding: "buffer", maxBuffer: (limit + 16000) * 4,
     });
     if (stdout.length > (limit + 1600) * 4) throw inputError("Word timing supports up to 30 minutes of audio.");

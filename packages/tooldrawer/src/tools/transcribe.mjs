@@ -510,8 +510,9 @@ export async function transcribe({
   signal?.throwIfAborted();
 
   onProgress({ stage: "decode", message: "Decoding audio to 16 kHz mono", progress: 0 });
-  const videoTiming = wordTimestamps && /\.(mp4|mov|webm)$/i.test(absInput);
-  const audio = videoTiming ? null : await openAudio(absInput, SAMPLE_RATE, { signal });
+  const videoClock = /\.(mp4|mov|webm|mkv)$/i.test(absInput);
+  const videoTiming = wordTimestamps && videoClock;
+  const audio = videoTiming ? null : await openAudio(absInput, SAMPLE_RATE, { signal, videoClock });
   let samples = 0;
   const queue = new SampleQueue((async function* () {
     for await (const block of audio.blocks) {
