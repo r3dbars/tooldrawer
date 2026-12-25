@@ -675,10 +675,14 @@ export function prepare(analysis) {
     const byId = new Map(all.map(t => [t.id, t]));
     const people = all.filter(t => t.kind === "person" && (t.seen >= 0.2 || t.seen * n * K.DT >= 1) && t.id !== c.webcam?.trackId)
       .sort((a, b) => b.fh * b.seen - a.fh * a.seen || (a.id < b.id ? -1 : 1));
-    const au = analysis.audio, vad = new Float64Array(n);
-    if (au?.vad?.length) {
-      const rawVad = au.vad, lastVad = rawVad.length - 1, hop = au.hop;
-      for (let k = 0; k < n; k++) { const idx = Math.floor((shot.start + k * K.DT + K.DT / 2) / hop); vad[k] = rawVad[idx > lastVad ? lastVad : idx] ?? 0; }
+    const au = analysis.audio, rawVad = au?.vad, vad = new Float64Array(n);
+    let vadEnd = 0;
+    if (rawVad?.length) {
+      for (; vadEnd < n; vadEnd++) {
+        const idx = Math.floor((shot.start + vadEnd * K.DT + K.DT / 2) / au.hop);
+        if (idx >= rawVad.length) { vad.fill(rawVad.at(-1) ?? 0, vadEnd); break; }
+        vad[vadEnd] = rawVad[idx] ?? 0;
+      }
     }
     const S = { shot, n, time, c, all, byId, people, vad, locks: new Map(), turns: [], splits: [] };
     const spoke = people.map((p, i) => { let v = 0, sc = p.S; for (let k = 0; k < n; k++) if (sc[k] >= K.ON && vad[k] >= K.VAD_ON) v++; return { p, i, v }; });
@@ -725,7 +729,7 @@ export function prepare(analysis) {
       const splits = banter(turns, E, n, people.map(p => p.S));
       if (!splits.length && turns.length === 1 && people.length === 2 && shot === analysis.shots.at(-1)) {
         const host = turns[0].track;
-        const reply = closingReply(people[host].S, people[1 - host].S, vad, voice[host], K);
+        const reply = closingReply(people[host].S, people[1 - host].S, vad, vadEnd, voice[host], K);
         if (reply) splits.push(reply);
       }
       S.splits = splits
