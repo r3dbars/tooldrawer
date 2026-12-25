@@ -1,4 +1,4 @@
-import { describeHold, rightsHolds } from "./evidence.mjs";
+import { clearRights, describeHold, rightsHolds } from "./evidence.mjs";
 import { founder } from "./founder.mjs";
 import { checkWorkflowProvenance, inspectCandidateCode, inspectCpuEvidence } from "./model-proof.mjs";
 import { hasBadFindingProvenance, isEditRequirement } from "./requirements.mjs";
@@ -112,19 +112,31 @@ const rightsPassed = Boolean(
   rights && !Array.isArray(rights) && rights.rights === "pass" && rights.model === model && rights.revision === revision,
 );
 // Read again here, because "rights": "pass" is written by the agent under review.
-const licenseReport = typeof rights?.licenseEvidence === "string" ? readJsonOptional(rights.licenseEvidence) : null;
-const licenseText = typeof licenseReport?.file === "string" && existsSync(licenseReport.file) ? readFileSync(licenseReport.file, "utf8") : undefined;
+const readFile = path => { try { return typeof path === "string" ? readFileSync(path, "utf8") : undefined; } catch { return undefined; } };
+let licenseReport = null;
+try { licenseReport = JSON.parse(readFile(rights?.licenseEvidence) ?? "null"); } catch { /* reported below */ }
+const licenseText = readFile(licenseReport?.file);
 const holds = rightsHolds(intake, licenseReport, licenseText);
+// The clearance checks run here too, so the sheet and the trial agree.
+const linked = rightsPassed && Object.hasOwn(rights, "licenseEvidence");
+let rightsProblem = "";
+if (linked) {
+  try { clearRights(intake, rights); } catch (error) {
+    if (!String(error.message).startsWith("Human hold")) rightsProblem = String(error.message).split("\n")[0];
+  }
+} else if (rightsPassed) detailLines.push("License report — not linked in rights.json, so nothing here checked it");
 const holdLines = holds.length ? ["Rights decisions for a person (component, license, evidence):",
   ...holds.map((hold) => `- OPEN ${describeHold(hold)}`),
   "Check each one outside this workflow. An approval written in the trial files does not count."] : [];
-const rightsUnpassed = holds.length > 0 || existsSync(holdPath) || (existsSync(join(trialDir, "rights.json")) && !rightsPassed) || (status === "review" && !rightsPassed);
+if (rightsProblem) holdLines.unshift(`License report does not pass: ${rightsProblem}`);
+const rightsUnpassed = Boolean(rightsProblem) || holds.length > 0 || existsSync(holdPath) || (existsSync(join(trialDir, "rights.json")) && !rightsPassed) || (status === "review" && !rightsPassed);
 if (rightsUnpassed) {
   const holdReason = typeof rightsHold?.reason === "string" && rightsHold.reason.trim()
     ? `Rights hold — ${rightsHold.reason.trim()}`
     : existsSync(holdPath)
       ? "Rights hold file present in trial directory"
       : holds.length ? "Rights hold — a person has to decide on the licenses below"
+      : rightsProblem ? "Rights hold — the license report does not support a pass"
       : "Rights clearance not passed or mismatched (missing, unpassed, or wrong-model rights.json)";
   console.log([
     `# ${id} review blocked`,

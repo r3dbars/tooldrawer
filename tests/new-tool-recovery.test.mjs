@@ -657,8 +657,8 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   // 2) Scaffold multi-extension image tool alongside it; verify LOCAL_INSTRUCTIONS stays concise (< 1 KB) and mcp-quality passes!
   const idImg = "level-scan";
   const evImg = writeQualificationEvidence(ext, idImg, "example/scan-leveler", "f".repeat(40));
-  // An unrecognized license is left for a person, and the scaffold says so.
-  writeFileSync(evImg.intake, JSON.stringify({ ...JSON.parse(readFileSync(evImg.intake, "utf8")), license: "mit", terms: { license_name: "example-community-license" } }));
+  // A license without a public guide label is left for a person, and the scaffold says so.
+  writeFileSync(evImg.intake, JSON.stringify({ ...JSON.parse(readFileSync(evImg.intake, "utf8")), license: "isc" }));
   const scImg = runNode(scaffold, [
     evImg.intake, idImg, "Level Scan", "Rotate a sideways scan upright and save a PNG copy.",
     "image", "png,jpg,jpeg,webp", "png", "--apply", "--evidence", evImg.checks,

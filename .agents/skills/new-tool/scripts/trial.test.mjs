@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, existsSync, mkdtempSync, writeFileSync, rmSync, linkSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -381,6 +381,14 @@ test("a reciprocal license from any source stays on human hold, whatever the rep
   }
   assert.throws(() => clear({}, { licenseText: "Creative Commons Attribution-NonCommercial 4.0 International" }), /Human hold/);
 
+  // A label nobody has settled holds too, and packages sharing a license stay separate.
+  for (const license of ["other", "gfdl", "creativeml-openrail-m", "llama3", "gemma", "cc-by-nd-4.0", "ofl-1.1"])
+    assert.throws(() => clear({}, { intake: { license } }), /Human hold: 1/, license);
+  for (const license of ["mit", "Apache-2.0", "bsd-3-clause", "cc-by-4.0", "cc0-1.0"]) clear({}, { intake: { license } });
+  assert.throws(() => clear({ dependencies: "piper-phonemize is GPL-3.0. espeak-ng is GPL-3.0." }), /Human hold: 2/);
+  assert.throws(() => clear({ dependencies: "This model competes with proprietary services. The decoder is proprietary." }), /proprietary terms/);
+  clear({ dependencies: "This model competes with proprietary services. The runtime is MIT." });
+
   // The review sheet lists them even when rights.json says pass.
   const intake = put("intake.json", { model, revision, source: "fixture", status: "candidate", blocked: [], review: [], license: "gpl-3.0" });
   put("rights.json", { model, revision, rights: "pass", licenseEvidence: put("lic2.json", { dependencies: "Links an AGPL-3.0 decoder." }) });
@@ -389,6 +397,24 @@ test("a reciprocal license from any source stays on human hold, whatever the rep
   assert.match(sheet.stdout, /OPEN \[Model\] gpl-3.0, from card metadata/);
   assert.match(sheet.stdout, /OPEN \[Dependency\] AGPL-3.0, from dependencies: "Links an AGPL-3.0 decoder."/);
   assert.doesNotMatch(sheet.stdout, /\?td_probe=audit/);
+
+  // The sheet runs the clearance checks, so a report that cannot clear shows no preview link.
+  const plain = put("plain.json", { model, revision, source: "fixture", status: "candidate", blocked: [], review: [], license: "mit" });
+  const good = licenseReport(put, model, revision);
+  const run = licenseEvidence => {
+    put("rights.json", { model, revision, rights: "pass", licenseEvidence });
+    return spawnSync(process.execPath, [fileURLToPath(new URL("./review.mjs", import.meta.url)), plain, "label-note"], { encoding: "utf8" });
+  };
+  assert.equal(run(put("ok.json", good)).status, 0);
+  for (const [label, changes] of [["restricted terms", { terms: "Weights are for noncommercial research only." }], ["disputed terms", { terms: "The license terms are disputed." }],
+    ["other revision", { revision: "b".repeat(40) }], ["folder as license", { file: dirname(plain) }], ["no license file", { file: undefined }]]) {
+    const bad = run(put("bad.json", { ...good, ...changes }));
+    assert.equal(bad.status, 2, label + bad.stderr);
+    assert.match(bad.stdout, /License report does not pass: /, label);
+  }
+  assert.equal(run(join(dirname(plain), "nowhere.json")).status, 2);
+  const mapped = run(put("map.json", { ...good, dependencies: { phonemizer: "GPL-3.0" } }));
+  assert.match(mapped.stdout, /OPEN \[Dependency\] GPL-3.0, from dependencies: "phonemizer: GPL-3.0"/);
 });
 
 test("reciprocal licenses are found by component, not by mention", () => {
@@ -397,11 +423,22 @@ test("reciprocal licenses are found by component, not by mention", () => {
     "Icons are CC BY-SA 4.0.", "The GPL-3.0 license was removed from the bundle notices; the codec ships.", "GPL-3.0 license was removed from the notices but the codec still ships.",
     "GPL-3.0 was removed from the notices.", "No MIT version exists, GPL-3.0 or later applies.", "The app does not modify GPL-3.0 code that it bundles.",
     "The older version is GPL-3.0 and we ship it.", "The GPL-3.0 demo package was removed and is not shipped. The app downloads it on first use.",
-    "Replaced the GPL decoder with an MIT wrapper."]) assert(findCopyleft(text).length, text);
+    "Replaced the GPL decoder with an MIT wrapper.",
+    // A "no" about something else rules nothing out.
+    "No changes were made to the GPL-3.0 phonemizer we bundle.", "The app does not statically link the LGPL-2.1 ffmpeg build it ships.",
+    "We never edited the MPL-2.0 files that ship in the worker.", "No attribution is needed for the GPL-3.0 phonemizer.",
+    "Our MIT code is compatible with GPL-3.0 espeak-ng, which we bundle.", "The older release of espeak-ng is GPL-3.0 and is the one in the wasm.",
+    "No GPL code except the phonemizer.", "The app does not run without the GPL phonemizer.", "It is unclear whether there is no GPL code.",
+    "The GPL-3.0 phonemizer package was removed and is not shipped. The espeak-ng data files remain in the bundle.",
+    "The phonemizer is under a reciprocal license.", "Licensed under GNU Public License v3.", "Phonemizer is G.P.L. v3.", "Phonemizer is CC-SA 4.0.",
+    "The library is under the Business Source License 1.1.", "The Elastic License 2.0 covers the index code.", "Licensed under the GNU General\nPublic License."]) assert(findCopyleft(text).length, text);
   for (const text of ["Runtime is MIT, with no GPL code.", "The GPL-3.0 demo package was removed and is not shipped.", "Apache-2.0 is GPLv3 compatible.",
     "MIT is compatible with the GPL.", "The dependency tree has no GPL, LGPL or AGPL packages.", "None of the dependencies use GPL or AGPL.", "GPL: none.",
     "We checked for GPL code and found none.", "Older version was GPL-3.0; the pinned one is MIT.", "Dependencies are all MIT rather than GPL.",
-    "Replaced the GPL decoder with an MIT one.", "CC BY 4.0, credit the authors.", "The sample implementation is public."]) assert.deepEqual(findCopyleft(text), [], text);
+    "Replaced the GPL decoder with an MIT one.", "CC BY 4.0, credit the authors.", "The sample implementation is public.",
+    "No dependency carries GPL, LGPL or AGPL terms.", "MIT, which is compatible with both Apache-2.0 and GPL-3.0.", "MIT is compatible with GPL, LGPL and AGPL projects.",
+    "Scanned 41 packages for GPL and AGPL: 0 matches.", "Every package is non-GPL.", "License scan: GPL 0, LGPL 0, MIT 14.", "No GPL-3.0 code ships.",
+    "A rival tool, FooTTS, is AGPL-3.0. We only compared against its published numbers.", "Runs llama.cpp, which is MIT."]) assert.deepEqual(findCopyleft(text), [], text);
 });
 
 test("restriction wording is judged clause by clause", () => {
@@ -446,6 +483,7 @@ test("restriction wording is judged clause by clause", () => {
     "There are no conflicting terms.", "CC BY 4.0, credit the authors."]) {
     assert.deepEqual(findAdmittedRestrictions(text), [], text);
   }
+  for (const text of ["No changes were made to the CC BY-NC images.", "The app does not edit the noncommercial decoder that it bundles."]) assert(findAdmittedRestrictions(text).length, text);
   // Another version's terms do not excuse the data behind this one.
   assert(findAdmittedRestrictions("Other versions use a CC BY-NC corpus.", { trainingData: true }).length);
 });
