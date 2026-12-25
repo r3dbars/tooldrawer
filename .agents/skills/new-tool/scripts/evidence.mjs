@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { openSync, readSync, closeSync, readFileSync, statSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isAbsolute } from "node:path";
+import { extname, isAbsolute } from "node:path";
+import { isTextScorer, textScore } from "./text-score.mjs";
 import { findAdmittedRestrictions, findCopyleft, hasNcText, isUnsettledLabel, matchUseRestrictions, repeatsFlag, resolutionKey } from "./rights-text.mjs";
 
 export function fingerprint(path) {
@@ -141,7 +142,7 @@ export function qualify(intake, checks, id) {
   }
   assert.notEqual(input.key, baseline.key, "Save the model-off run separately");
   if (checks.scorer !== undefined) {
-    imageScore({ ...run, scorer: checks.scorer, modelOff: checks.modelOff }, checks.outputEvidence);
+    scoreEvidence({ ...run, scorer: checks.scorer, modelOff: checks.modelOff }, checks.outputEvidence);
   } else {
     assert.notEqual(contentKey(input), contentKey(output), "Pass-through CPU example");
     contrast(run.expected, checks.outputEvidence, checks.modelOff);
@@ -176,9 +177,23 @@ export function contrast(expected, cpu, disabled) {
   assert.notEqual(contentKey(off), contentKey(reference), "Model-off result also passes");
 }
 
-export function imageScore({ scorer, input, expected, modelOff }, ...outputs) {
+export function exportExtension({ scorer, expected }) {
+  if (scorer === undefined) return extname(expected);
+  if (scorer === "row-labels") return ".csv";
+  if (scorer === "punctuation") return ".txt";
+  assert(["png-rmse", "ruled-page", "png-rgba-exact"].includes(scorer), "Unknown scorer");
+  return ".png";
+}
+
+// Existing generated browser specs import this name.
+export { scoreEvidence as imageScore };
+
+export function scoreEvidence({ scorer, input, expected, modelOff }, ...outputs) {
+  assert(scorer && outputs.length, "Require a scorer and an export");
+  exportExtension({ scorer });
   const files = [expected, input, modelOff, ...outputs].map(fingerprint);
-  assert.equal(new Set(files.map(f => f.key)).size, files.length, "Reused image evidence");
+  assert.equal(new Set(files.map(f => f.key)).size, files.length, "Reused evidence");
+  if (isTextScorer(scorer)) return textScore(scorer, files);
   const result = spawnSync(process.execPath, [fileURLToPath(new URL("./image-score.mjs", import.meta.url)),
     scorer, ...files.map(f => f.path)], { encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, 0, result.stderr || "Scoring failed");

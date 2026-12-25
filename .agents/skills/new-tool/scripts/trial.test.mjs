@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { findAuditLeak, workflowReview } from "./workflow.mjs";
 import { assess } from "./requirements.mjs";
-import { clearRights, contrast, fingerprint, imageScore, qualify } from "./evidence.mjs";
+import { clearRights, contrast, exportExtension, fingerprint, imageScore, qualify, scoreEvidence } from "./evidence.mjs";
 import { batchExport, localRequest, verifyLocal } from "./local-evidence.mjs";
 import { findAdmittedRestrictions, findCopyleft } from "./rights-text.mjs";
 import { inspect } from "./trial.mjs";
@@ -81,6 +81,7 @@ test("batch evidence rejects skipped, stale, partial and redirected results even
     return batchExport(dir, id, input);
   };
   assert.deepEqual(check({}), file);
+  assert.throws(() => batchExport(dir, id, input, ".csv"), /batch export extension/);
   for (const patch of [
     { state: "running" }, { steps: ["other"] }, { summary: { ...manifest.summary, skipped: 1 } },
     { items: [{ ...item, skipped: true }] }, { items: [item, item] }, { items: [{ ...item, outputs: [] }] },
@@ -113,6 +114,41 @@ test("local review checks the request and per-surface checkpoint before trusting
   assert.throws(() => verify(proof), /Stale surface/);
   put("lookup", "changed");
   assert.throws(() => verify(proof), /Wrong proof directory/);
+});
+
+test("resumed row-label proofs require CSV on CLI, stdio and batch despite JSON truth", t => {
+  const { dir, put } = setup(t);
+  const id = "upscale", commit = "a".repeat(40); // Existing adapter file for the request fingerprint only.
+  const c = { scorer: "row-labels", input: put("input.csv", "ID,Kind\na,A\nb,B\nc,"),
+    expected: put("answers.json", [[2, "B"]]), modelOff: put("off.csv", "ID,Kind,Suggested Kind,Confidence\na,A,,\nb,B,,\nc,,A,61%") };
+  const requestKey = localRequest(id, c, commit);
+  const out = join(dir, "proof-" + requestKey.slice(0, 12));
+  const batch = join(out, "batch");
+  mkdirSync(batch, { recursive: true });
+  const facts = ({ bytes, sha256 }) => ({ bytes, sha256 });
+  function verify(cli = "cli.csv", stdio = "stdio.csv", name = "labels.csv") {
+    const surfaces = {};
+    const proof = { id, requestKey, surfaces };
+    for (const [key, path] of Object.entries({ cli: join(out, cli), stdio: join(out, stdio), batch: join(batch, name) })) {
+      writeFileSync(path, "ID,Kind,Suggested Kind,Confidence\na,A,,\nb,B,,\nc,,B,88%");
+      surfaces[key] = fingerprint(path);
+      proof[key] = path;
+    }
+    Object.assign(proof, facts(surfaces.cli));
+    const saved = { tool: id, path: proof.batch, ...facts(surfaces.batch) };
+    const record = { tool: id, itemDone: true, input: { path: c.input, ...facts(fingerprint(c.input)) }, output: facts(surfaces.batch) };
+    writeFileSync(join(batch, "tooldrawer-batch.json"), JSON.stringify({
+      kind: "tooldrawer-batch", state: "finished", steps: [id], checkpoints: { [name]: record },
+      summary: { ok: true, total: 1, succeeded: 1, failed: 0, skipped: 0 },
+      items: [{ status: "succeeded", skipped: false, inputPath: c.input, outputs: [saved] }],
+    }));
+    writeFileSync(join(out, "checkpoint.json"), JSON.stringify({ requestKey, surfaces }));
+    verifyLocal(out, id, c, commit, proof);
+  }
+  verify();
+  assert.throws(() => verify("cli.json"), /Redirected/);
+  assert.throws(() => verify("cli.csv", "stdio.json"), /Redirected/);
+  assert.throws(() => verify("cli.csv", "stdio.csv", "labels.txt"), /batch export extension/);
 });
 
 test("offline intake preserves outcome, refuses promotion and overwrite", t => {
@@ -162,6 +198,102 @@ test("hard reference must be separate and model-off must miss", t => {
   assert.throws(() => contrast(ref, ref, off), /Independent/);
   assert.throws(() => contrast(ref, off, cpu), /missed/);
   assert.throws(() => contrast(ref, cpu, cpu), /also passes/);
+});
+
+test("punctuation scores marks at word boundaries and preserves spelling, case and layout", t => {
+  const { put } = setup(t);
+  const raw = "where is it i checked here\n\nlook again yes it is here";
+  const truth = "Where is it? I checked here.\n\nLook again. Yes, it is here.";
+  const exportText = truth.replace("Yes,", "Yes");
+  const c = { input: put("in", raw), expected: put("truth", truth), scorer: "punctuation",
+    modelOff: put("off", "Where is it i checked here.\n\nLook again yes it is here.") };
+  const good = put("out", exportText);
+  const { controls, scores } = scoreEvidence(c, good);
+  assert.equal(scores[0].f1, 8 / 9);
+  assert.equal(scores[0].missed, 1);
+  assert.equal(controls[0].pass, false);
+  assert.equal(imageScore(c, put("perfect", truth)).scores[0].f1, 1);
+  for (const bad of ["", "  ", raw, truth.replace("it?", "it??"), truth.replace("here", "there"),
+    truth.replace("again", "Again"), truth.replace("\n\n", " "), truth.replace("it?", "it?\u200b"),
+    "Where is it. I checked here?\n\nLook again? Yes, it is here.", "Where, is, it? I, checked, here.\n\nLook, again. Yes, it, is, here."]) {
+    assert.throws(() => scoreEvidence(c, put("bad", bad)));
+  }
+  assert.throws(() => scoreEvidence(c, good, put("other", truth)), /Cross-surface/);
+  assert.throws(() => scoreEvidence(c, c.expected), /Reused/);
+  assert.throws(() => scoreEvidence({ ...c, modelOff: put("near", exportText) }, good), /also passes/);
+  assert.throws(() => scoreEvidence({ ...c, expected: put("wrong", truth.replace("it", "that")) }, good), /Word/);
+  writeFileSync(good, Buffer.from([0xc0, 0x80]));
+  assert.throws(() => scoreEvidence(c, good), /utf-8/i);
+});
+
+test("row labels score only complete aligned CSV suggestions against independent JSON answers", t => {
+  const { put } = setup(t);
+  const records = ['"a, ""b""",Red', '"two\nlines",Blue', "c,", "d,", "e,", "f,", "g,"];
+  const answers = [[2, "Red"], [3, "Blue"], [4, "Red"], [5, "Blue"], [6, "Red"]];
+  const table = predictions => ["Item,Class,Suggested Class,Confidence",
+    ...records.map((row, i) => row + "," + (predictions[i - 2] ?? ","))].join("\n");
+  const valid = table(["Red,80%", "Blue,100%", "Red,77%", "Blue,90%", "Blue,79%"]);
+  const c = { scorer: "row-labels", input: put("in.csv", ["Item,Class", ...records].join("\r\n")),
+    expected: put("reference.json", answers), modelOff: put("off.csv", table(Array(5).fill("Red,61%"))) };
+  const good = put("out.csv", valid);
+  const { controls, scores } = scoreEvidence(c, good);
+  assert.equal(controls[0].accuracy, 0.6);
+  assert.deepEqual([scores[0].accuracy, scores[0].sure, scores[0].sureRight], [0.8, 3, 3]);
+  for (const bad of ["", "  ", "Item,Class", JSON.stringify(answers), valid + "\nextra,,,", valid.slice(0, valid.lastIndexOf("\n")),
+    valid.replace("c,,", "c,Red,"), valid.replace("Class,Confidence", "Thing,Confidence"), valid.replace("Red,,", "Red,Red,95%"),
+    valid.replace("c,,", "d,,"), valid.replace("Blue,79%", "Blue,80%"), valid.replace("Blue,90%", "Red,50%"),
+    valid.replace("Red,77%", "Green,77%"), valid.replace("Red,77%", "=1+2,77%"), valid.replace("Red,77%", ",77%"),
+    valid.replace('"two', 'bad"two'), valid.replace('lines"', 'lines"x'), valid.replace('lines"', 'lines'),
+    ...["", "NaN", "101%", "-1%", "80", "89%oops", "Checked"].map(value => valid.replace("77%", value))]) {
+    assert.throws(() => scoreEvidence(c, put("bad", bad)));
+  }
+  for (const refs of [[], {}, answers.slice(1), [...answers, answers[0]], [[1, "Red"], ...answers],
+    [[2, "Green"], ...answers.slice(1)], [["2", "Red"], ...answers.slice(1)], [[2, "Red", 1], ...answers.slice(1)]]) {
+    assert.throws(() => scoreEvidence({ ...c, expected: put("bad.json", refs) }, good));
+  }
+  assert.throws(() => scoreEvidence({ ...c, modelOff: put("passing", valid) }, good), /also passes/);
+  assert.throws(() => scoreEvidence({ ...c, modelOff: put("junk", "not a table") }, good));
+  assert.throws(() => scoreEvidence(c, good, put("other", valid.replace("79%", "70%"))), /Cross-surface/);
+});
+
+test("two-case review reopens every scored export and rejects renamed or divergent results", t => {
+  const { put } = setup(t);
+  const make = topic => {
+    const source = "is it " + topic + " yes it is";
+    const raw = "Is it " + topic + "? Yes it is.";
+    const cli = put(topic + "-cli.txt", raw);
+    const { bytes, sha256 } = fingerprint(cli);
+    const local = put(topic + "-local", { id: "example", bytes, sha256, cli,
+      stdio: put(topic + "-stdio.txt", raw), batch: put(topic + "-batch.txt", raw) });
+    return { scorer: "punctuation", input: put(topic + "-in", source), expected: put(topic + "-truth", raw.replace("Yes", "Yes,")),
+      modelOff: put(topic + "-off", source + "."), web: put(topic + "-web.txt", raw), local };
+  };
+  const cases = [make("blue"), make("green")];
+  const evidence = inspect("example", cases);
+  assert(evidence.every(e => e.score.scores.length === 4 && e.score.scores.every(s => s.f1 === 0.8)));
+  const wrong = put("green-web.json", readFileSync(cases[1].web, "utf8"));
+  assert.throws(() => inspect("example", [cases[0], { ...cases[1], web: wrong }]), /export extension/);
+  for (const surface of ["web", "cli", "stdio", "batch"]) {
+    make("green");
+    put("green-" + surface + ".txt", "Is it green? Yes, it is.");
+    assert.throws(() => inspect("example", cases));
+  }
+});
+
+test("only built-in scorer names can select an output type or compare evidence", t => {
+  const { dir, put, pair } = setup(t);
+  const c = pair(0);
+  const marker = join(dir, "executed");
+  const script = put("custom.mjs", 'import { writeFileSync } from "node:fs"; writeFileSync(' + JSON.stringify(marker) + ', "ran");');
+  for (const scorer of [script, "file://" + script, "__proto__", "constructor", "--eval", null, {}, ["punctuation"], ""]) {
+    assert.throws(() => exportExtension({ scorer }));
+    assert.throws(() => scoreEvidence({ ...c, scorer, modelOff: put("off", "baseline") }, c.web));
+  }
+  assert(!existsSync(marker));
+  for (const [scorer, extension] of [["row-labels", ".csv"], ["punctuation", ".txt"], ["png-rmse", ".png"],
+    ["ruled-page", ".png"], ["png-rgba-exact", ".png"], [undefined, ".json"]]) {
+    assert.equal(exportExtension({ scorer, expected: "truth.json" }), extension);
+  }
 });
 
 function licenseReport(put, model, revision) {
@@ -754,6 +886,11 @@ test("review separates second-run downloads from local audit captures", t => {
   const review = changes => workflowReview({ ...flow, ...changes }, evidence, id, commit);
   const pass = { pass: true };
   assert.deepEqual(review({}), { output: pass, localAudit: pass });
+  for (const mode of ["punctuation", "row-labels"]) {
+    const scored = evidence.map(e => ({ ...e, score: { mode } }));
+    assert.deepEqual(workflowReview(flow, scored, id, commit).output, pass);
+    assert.equal(workflowReview({ ...flow, recovered: file("drift", "result-1 ") }, scored, id, commit).output.pass, false);
+  }
   const rejectSaved = file("retry2", "result-1");
   const rejectRetained = file("retained2", "result-1");
   assert.deepEqual(review({ action: "reject", saved: rejectSaved,

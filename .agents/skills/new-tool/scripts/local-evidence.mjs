@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
-import { contentKey, fingerprint } from "./evidence.mjs";
+import { contentKey, exportExtension, fingerprint } from "./evidence.mjs";
 
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 
@@ -29,7 +29,7 @@ export function checkBatchSummary(summary) {
     "Require one fresh, successful batch result");
 }
 
-export function batchExport(dir, id, input) {
+export function batchExport(dir, id, input, extension) {
   const manifest = read(join(dir, "tooldrawer-batch.json"));
   assert(manifest.kind === "tooldrawer-batch" && manifest.state === "finished", "Incomplete batch");
   checkBatchSummary(manifest.summary);
@@ -41,6 +41,7 @@ export function batchExport(dir, id, input) {
   const [saved] = item.outputs;
   const name = basename(saved.path);
   assert(saved.tool === id && saved.path === join(dir, name), "Wrong batch tool or path");
+  if (extension !== undefined) assert.equal(extname(name), extension, "Wrong batch export extension");
   const file = fingerprint(saved.path);
   assert.equal(file.path, saved.path, "Redirected batch output");
   assert(saved.sha256 === file.sha256 && saved.bytes === file.bytes, "Batch export changed");
@@ -59,8 +60,8 @@ export function verifyLocal(dir, id, c, commit, proof) {
   const checkpoint = read(join(dir, "checkpoint.json"));
   assert.equal(checkpoint.requestKey, requestKey, "Stale checkpoint");
   const files = ["cli", "stdio", "batch"].map(surface => {
-    const path = join(dir, surface + extname(c.expected));
-    const actual = surface === "batch" ? batchExport(join(dir, "batch"), id, c.input) : fingerprint(path);
+    const path = join(dir, surface + exportExtension(c));
+    const actual = surface === "batch" ? batchExport(join(dir, "batch"), id, c.input, exportExtension(c)) : fingerprint(path);
     if (surface !== "batch") assert.equal(actual.path, path, "Redirected local export");
     assert.equal(proof[surface], actual.path, "Redirected local proof");
     assert.deepEqual(checkpoint.surfaces[surface], actual, "Stale surface checkpoint");
