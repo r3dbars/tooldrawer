@@ -383,7 +383,7 @@ async function runBuild({ force = false } = {}) {
     // fast cache hit skips loading terser/esbuild/acorn and startup ESM imports can never
     // be older than the input fingerprint (closes H06r).
     const [
-      { toolSwitch, soundSwitch }, { compactChat }, { siteAssets },
+      { toolSwitch, soundSwitch }, { compactChat, chatIdentifiers }, { siteAssets },
       { buildEditVideo }, { buildMediaTools },
       { extractStudioNeeds, buildDrawerToolAssets, buildGuidePayloads, buildPackedChatDrawers, createWebsiteSplitPlugin },
       { projectLinks }, { wordmarkSvg, siteName, iconSvg }, { directoryIds },
@@ -790,11 +790,11 @@ async function runBuild({ force = false } = {}) {
       }
     }
 
-    // Run critical-path UI_HTML minification + constant interning on the main thread
-    // concurrently with all worker batches.
+    // Pin both name sequences so serial and parallel minification agree.
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
-      ...chatOpts, mangle: { properties: { regex: sdkFields } },
-    })).code, { minSavings: 1, dataKeys: true, singleQuote: true });
+      ...chatOpts,
+      mangle: { nth_identifier: chatIdentifiers, properties: { regex: sdkFields, nth_identifier: chatIdentifiers } },
+    })).code, { minSavings: 1, dataKeys: true, singleQuote: true, shortNames: true });
 
     await Promise.all(workerPromises);
 
