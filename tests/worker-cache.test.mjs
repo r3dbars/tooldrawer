@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { brotliCompressSync, brotliDecompressSync } from "node:zlib";
+import { etagMatches } from "../src/worker/etag.js";
 import { SITE_HTML_SECURITY_HEADERS } from "../src/worker/security-headers.js";
 import { flushPipelineCounts, flushUpstreamTiming, forward, noteUpstream, pipelineCountsPending, upstreamWaitsPending } from "../src/worker/observability.js";
 
@@ -303,6 +304,48 @@ test("/install failures, non-200 replies, and stream errors never poison cache a
   assert.equal(rOk.status, 200);
   assert.match(await rOk.text(), /ok$/);
   assert.equal(points.filter((p) => p.blobs[0] === "server_error").length, 6);
+});
+
+test("If-None-Match treats a wildcard inside an opaque tag as data", async () => {
+  const get = value => worker.fetch(new Request(ORIGIN + "/docs", { headers: { "if-none-match": value } }), {}, ctx());
+  const fresh = await get('"prefix,*,suffix"');
+  assert.equal(fresh.status, 200);
+  assert.ok((await fresh.text()).length);
+  assert.ok(etagMatches('"other", W/"a,*,b"', '"a,*,b"'));
+  assert.ok(etagMatches('"a,b", "other"', 'W/"a,b"'));
+  const tag = fresh.headers.get("etag");
+  for (const value of ['W/"a,*,b", "other"', '"other", *', '"*"']) {
+    assert.equal((await get(value)).status, 200, value);
+  }
+  for (const value of ["*", `"a,*,b", ${tag.slice(2)}`, `${tag}, "a,b"`]) {
+    const hit = await get(value);
+    assert.equal(hit.status, 304, value);
+    assert.equal(hit.body, null);
+  }
+});
+
+test("static 304 keeps the negotiated cache policy without reading assets", async () => {
+  const { version } = STATIC_ASSETS["/tools.js"];
+  let reads = 0;
+  const env = { ASSETS: { async fetch() { reads++; return new Response("unexpected"); } } };
+  for (const [query, policy] of [["", "public, max-age=300"], ["?v=" + version, "public, max-age=31536000, immutable"]]) {
+    for (const method of ["GET", "HEAD"]) {
+      for (const [encoding, client, br] of [["gzip, br", null, true], ["br;q=0", null, false], ["br", "gzip", false], ["gzip", "br", true]]) {
+        const req = new Request(ORIGIN + "/tools.js" + query, {
+          method, headers: { "accept-encoding": encoding, "if-none-match": `W/"${version}"` },
+        });
+        if (client) Object.defineProperty(req, "cf", { value: { clientAcceptEncoding: client } });
+        const hit = await worker.fetch(req, env, ctx());
+        assert.equal(hit.status, 304);
+        assert.equal(hit.body, null);
+        assert.equal(hit.headers.get("cache-control"), br ? policy + ", no-transform" : policy);
+        assert.equal(hit.headers.get("vary"), "Accept-Encoding");
+        assert.equal(hit.headers.get("etag"), `"${version}"`);
+        assert.equal(hit.headers.get("content-encoding"), null);
+      }
+    }
+  }
+  assert.equal(reads, 0);
 });
 
 test("static asset cache respects encodings, cf.clientAcceptEncoding, HEAD, large streaming, query variants, and errors", async () => {
