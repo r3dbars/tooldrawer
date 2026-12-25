@@ -59,6 +59,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. If an 
 | [Host acceptance](host-acceptance.md) | Signed-in checks in Claude, ChatGPT and Grok Bot |
 | [Directory acceptance](directory-acceptance.md) | Checks for the focused directory edition |
 | [Voice verification](voice-verification.md) | Checking Text to Speech around a release |
+| [Hosted checks on this Mac](ci-local.md) | Running GitHub's checks here before a push, and what only GitHub can show |
 | [Agent loops](agent-loop.md) | Scores, the release gate, heavy-job slots, triage and fixes |
 
 ## Reporting
