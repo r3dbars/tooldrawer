@@ -23,7 +23,6 @@ export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { slowConnection } from "./device.js";
 import { recordedSpeech } from "./voice-samples.js";
-import { deviceSpeech } from "./device-speech.js";
 import { followWords, save, copyResult } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
@@ -97,6 +96,7 @@ export function createVoiceTool({
   isChatGPT,
   canDownload,
   voiceLinkOpener,
+  deviceSpeech,
 }) {
   // ---------- Host, voices and engine ----------
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
@@ -513,6 +513,47 @@ export function createVoiceTool({
   function grokPhone() {
     return grok() && (/iPhone/.test(navigator.userAgent) || navigator.platform === "iPhone");
   }
+  function trackDevice() {
+    const start = performance.now();
+    const finish = begin("voice", "script", {fallback:true, model:"device"});
+    failedText = undefined;
+    const report = outcome("playback", "voice");
+    return {finish, play:action => report(action, {player:"device", ms:Math.round(performance.now()-start)})};
+  }
+  function retryVoice() {
+    press("retry");
+    alternatePlayback(false);
+    playBtn.focus();
+    togglePlay();
+  }
+
+  // Chat has its own inline player and draft handoff. Only a framed site
+  // without WebAssembly needs the separate preview. Never gate Retry on it.
+  let previewRevision = 0;
+  function resetDevice() {
+    if (device) return device.reset();
+    if (typeof __SITE_BUILD__ === "undefined") {
+      device = deviceSpeech(alternate, {
+        article: grokPhone(), track: trackDevice, draft: () => curText,
+        splitSentences, copyText, chatDraft: () => chatDraft, narrator: () => curVoice,
+        voiceLinkOpener, browserLink, retry: retryVoice,
+      });
+      return device.reset();
+    }
+    altRetry.onclick = () => {
+      device?.stop();
+      retryVoice();
+    };
+    alternate.querySelector(".browser").replaceChildren(browserLink());
+    const token = ++previewRevision;
+    import("./device-speech.js").then(({ localPreview }) => {
+      if (token !== previewRevision || alternate.hidden) return;
+      device = localPreview(alternate, () => curText, null, null, splitSentences, trackDevice);
+      device.reset();
+    }, error => {
+      if (token === previewRevision && !alternate.hidden) failed("network", error, { fallback: true });
+    });
+  }
   function alternatePlayback(show, error) {
     alternate.hidden = !show;
     deck.hidden = transport.hidden = show;
@@ -538,29 +579,7 @@ export function createVoiceTool({
         alternate.prepend(alternate.querySelector(".browser"), listen);
         altRetry.textContent = "Try selected voice";
       }
-      device ??= deviceSpeech(alternate, {
-        article: phone,
-        track() {
-          const start = performance.now();
-          const finish = begin("voice", "script", {fallback:true, model:"device"});
-          failedText = undefined;
-          const report = outcome("playback", "voice");
-          return {finish, play:action => report(action, {player:"device", ms:Math.round(performance.now()-start)})};
-        },
-        draft: () => curText,
-        splitSentences, copyText,
-        chatDraft: () => chatDraft,
-        narrator: () => curVoice,
-        voiceLinkOpener,
-        browserLink,
-        retry() {
-          press("retry");
-          alternatePlayback(false);
-          playBtn.focus();
-          togglePlay();
-        },
-      });
-      device.reset();
+      resetDevice();
 
       onStatus?.(phone ? "On this iPhone" : "Text to Speech unavailable");
       if (!phone) altRetry.focus({ preventScroll: true });
@@ -2654,7 +2673,7 @@ export function createVoiceTool({
     onActivate() {
       if (!alternate.hidden) {
         onStatus?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
-        device.reset();
+        resetDevice();
         return;
       }
       if (!routeSettled && !isStandalone()) {
@@ -2676,6 +2695,7 @@ export function createVoiceTool({
       });
     },
     onDeactivate() {
+      previewRevision++;
       routeSettled = true;
       clearTimeout(warmTimer);
       aheadTimer = clearTimeout(aheadTimer);
@@ -2690,6 +2710,7 @@ export function createVoiceTool({
       if (isEditing) exitEdit();
     },
     dispose() {
+      previewRevision++;
       clearTimeout(voicePress);
       pausePlayback();
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
