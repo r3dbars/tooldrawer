@@ -5,7 +5,7 @@ import { openSync, readSync, closeSync, readFileSync, statSync, realpathSync } f
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isAbsolute } from "node:path";
-import { findAdmittedRestrictions, findCopyleft, hasNcText, isUnsettledLabel, matchUseRestrictions, repeatsFlag, resolutionKey } from "./rights-text.mjs";
+import { approvalOnly, findAdmittedRestrictions, findCopyleft, hasNcText, isUnsettledLabel, matchUseRestrictions, repeatsFlag, resolutionKey } from "./rights-text.mjs";
 
 export function fingerprint(path) {
   assert(isAbsolute(path), "Use absolute evidence paths");
@@ -45,8 +45,9 @@ export function rightsHolds(intake, license, licenseText) {
       if (!holds.some(hold => hold.key === key)) holds.push({ key, component, source, ...hit });
     }
   };
-  for (const value of [intake?.license, intake?.terms?.license_name, intake?.terms?.license_link].flat()) add("Model", "card metadata", value);
-  const labels = [intake?.license].flat().filter(isUnsettledLabel);
+  const declarations = [intake?.license, intake?.terms?.license_labels].flat();
+  for (const value of [...declarations, intake?.terms?.license_name, intake?.terms?.license_link].flat()) add("Model", "card metadata", value);
+  const labels = [...new Set(declarations.filter(isUnsettledLabel))];
   for (const label of labels.length ? labels : [intake?.terms?.license_name].filter(isUnsettledLabel)) {
     if (!holds.some(hold => hold.text === label.trim())) holds.push({ key: "Model " + label, component: "Model", source: "card metadata", license: label, text: "not a license label this workflow can clear" });
   }
@@ -67,8 +68,18 @@ export function rightsHolds(intake, license, licenseText) {
   return holds.map(({ key, ...hold }) => hold);
 }
 
+// Older intakes have only the summary. When detailed findings exist they must agree with it.
+export function validIntake(intake) {
+  if (!Array.isArray(intake.blocked) || intake.blocked.length || !Array.isArray(intake.review)
+    || intake.status !== (intake.review.length ? "review" : "candidate")) return false;
+  if (intake.findings === undefined) return true;
+  return intake.findings && !Array.isArray(intake.findings) && typeof intake.findings === "object"
+    && Object.values(intake.findings).every(group => Array.isArray(group)
+      && group.every(item => item?.severity === "review" && intake.review.includes(item.message)));
+}
+
 export function clearRights(intake, rights) {
-  assert(["candidate", "review"].includes(intake.status) && !intake.blocked.length && Array.isArray(intake.review), "Intake is blocked or incomplete");
+  assert(validIntake(intake), "Intake is blocked or incomplete");
   assert(rights.model === intake.model && rights.revision === intake.revision && rights.rights === "pass", "Rights record is not a pass for this model and revision");
   const license = report(rights.licenseEvidence, intake);
   assert.equal(license.card, "https://huggingface.co/" + intake.model + "/tree/" + intake.revision, "License report names another card");
@@ -78,13 +89,14 @@ export function clearRights(intake, rights) {
   assert.equal(license.licenseSha256, licenseFile.sha256, "Pinned license text changed");
   assert.deepEqual(license.flags, intake.review, "Review flags changed");
   assert(Array.isArray(license.resolutions) && license.resolutions.length === intake.review.length, "Record one resolution per review flag");
-  assert(intake.status !== "review" || intake.review.length, "Unresolved review");
+  for (const text of [license.terms, license.dependencies, license.trainingData])
+    assert(!approvalOnly(text), "Unresolved review or training data. Record the evidence behind the approval");
   const fields = [license.terms, license.dependencies, license.trainingData, ...license.resolutions];
   for (const text of fields)
     assert(typeof text === "string" && text.trim().length >= 12 && !/\b(pending|unknown|todo|unresolved)\b|more\s+information\s+needed/i.test(text), "Unresolved review or training data");
   const keys = new Set();
   for (const [i, text] of license.resolutions.entries()) {
-    assert(!intake.review.some(flag => repeatsFlag(flag, text)), `Resolution ${i + 1} repeats its flag. Record what you found and where`);
+    assert(!approvalOnly(text) && !intake.review.some(flag => repeatsFlag(flag, text)), `Resolution ${i + 1} repeats its flag. Record what you found and where`);
     const key = resolutionKey(text);
     assert(!keys.has(key), `Resolution ${i + 1} copies another resolution. Record one finding per flag`);
     keys.add(key);
