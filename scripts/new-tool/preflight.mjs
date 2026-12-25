@@ -611,56 +611,6 @@ function checkSnapshot(root, id) {
   };
 }
 
-// The text between a bracket and its partner. `code` must have comments stripped.
-function balanced(code, open) {
-  const pairs = { "{": "}", "[": "]", "(": ")" };
-  const close = [];
-  for (let i = open; i < code.length; i++) {
-    const c = code[i];
-    if (c === '"' || c === "'" || c === "`") {
-      for (i++; i < code.length && code[i] !== c; i++) if (code[i] === "\\") i++;
-    } else if (pairs[c]) close.push(pairs[c]);
-    else if (c === close.at(-1)) {
-      close.pop();
-      if (!close.length) return code.slice(open + 1, i);
-    }
-  }
-  return null;
-}
-
-// Bodies of functions and methods, not of if, for or catch blocks.
-function functionBodies(code) {
-  const bodies = [];
-  for (const m of code.matchAll(/(\)|=>)\s*\{/g)) {
-    if (m[1] === ")") {
-      let at = m.index, depth = 0;
-      for (; at >= 0; at--) {
-        if (code[at] === ")") depth++;
-        else if (code[at] === "(" && --depth === 0) break;
-      }
-      if (/\b(?:if|for|while|switch|catch|with|await)\s*$/.test(code.slice(Math.max(0, at - 12), at))) continue;
-    }
-    const body = balanced(code, m.index + m[0].length - 1);
-    if (body !== null) bodies.push(body.trim());
-  }
-  return bodies;
-}
-
-const UNFINISHED_RE = /\b(?:not\s+(?:yet\s+)?(?:been\s+)?(?:implemented|finished|wired(?:\s+up)?)|unimplemented|implementation\s+pending|adapter\s+pending|to\s+be\s+implemented|coming\s+soon|todo)\b/i;
-// The error a body always ends in, or null when it can return or finish.
-function onlyThrows(body) {
-  const last = /(?:^|[;}])\s*throw\b([^;]*);?\s*$/.exec(body);
-  return last !== null && !/\breturn\b/.test(body) ? last[1] : null;
-}
-
-function neverImplemented(code) {
-  if (functionBodies(code).some((body) => UNFINISHED_RE.test(onlyThrows(body) ?? ""))) return true;
-  // Whatever the message says, a file whose every exported function starts by throwing does nothing.
-  const exported = [...code.matchAll(/\bexport\s+(?:default\s+)?(?:async\s+)?(?:function\b[^(]*|const\s+[\w$]+\s*=\s*(?:async\s*)?(?:function\b[^(]*)?)(?=\()/g)]
-    .map((m) => functionBodies(code.slice(m.index))[0]);
-  return exported.length > 0 && exported.every((body) => body !== undefined && /^throw\b/.test(body));
-}
-
 // Worker entry files in the tool's folder, plus the modules there that they import.
 function workerModules(root, id) {
   const folder = join(root, "src/tools", id);
@@ -680,58 +630,18 @@ function workerModules(root, id) {
   return [...seen].map(([file, code]) => ({ file: relative(root, file).split(sep).join("/"), code }));
 }
 
-const LOCATION_PARTS = "(?:href|origin|host|hostname|pathname|search|hash|toString)";
-// videoWorker() starts a worker from a blob: wrapper, where location has no usable folder.
-function readsWorkerLocation(code) {
-  const live = stripJsComments(code, { stripStrings: true });
-  return /\b(?:self|globalThis|window)\s*(?:\?\.|\.)\s*location\b(?!\s*\??\.\s*protocol\b)/.test(live)
-    || /\b(?:self|globalThis|window)\s*(?:\?\.)?\s*\[\s*["'`]location["'`]\s*\]/.test(code)
-    || /\{[^{}]*\blocation\b[^{}]*\}\s*=\s*(?:self|globalThis|window)\b/.test(live)
-    || (!/\b(?:const|let|var|function)\s+location\b|\([^()]*\blocation\b[^()]*\)\s*(?:=>|\{)|\blocation\s*=>/.test(live)
-      && (new RegExp(`(?<![\\w$.])location\\s*(?:\\?\\.|\\.)\\s*${LOCATION_PARTS}\\b`).test(live)
-        || /\bnew\s+URL\s*\([^()]*,\s*location\s*\)/.test(live)));
+// The file and function a CLI command runs. Two web tools use another command's name or file.
+function commandEntry(root, id) {
+  const command = { voice: "speak" }[id] ?? id;
+  const table = readText(join(root, "packages/tooldrawer/src/core/batch-execute.mjs")) ?? "";
+  const wired = new RegExp(`(?:["']${escRe(command)}["']|(?<![\\w$"'-])${escRe(command)})\\s*:\\s*async\\s*\\(\\)\\s*=>\\s*\\(await import\\("\\.\\./tools/([\\w.-]+)"\\)\\)\\.([\\w$]+)`).exec(table);
+  return { command, file: `packages/tooldrawer/src/tools/${wired?.[1] ?? `${command}.mjs`}`,
+    names: [wired?.[2], command.replace(/-(\w)/g, (_, c) => c.toUpperCase())].filter(Boolean) };
 }
 
-// loadAssets() promises the adapter a map keyed by file. A model's name only stands in
-// when two pins share a filename, which the generated loader decides before it sets the key.
-function keysAssetsByName(code) {
-  const at = code.search(/\bloadAssets\s*(?:=|\()/);
-  if (at < 0) return false;
-  // Skip the parameters, then read the body. An arrow without braces ends at its semicolon.
-  const params = code.indexOf("(", at);
-  const inside = params < 0 ? null : balanced(code, params);
-  if (inside === null) return false;
-  const rest = code.slice(params + inside.length + 2);
-  const brace = /^\s*(?:=>\s*)?\{/.exec(rest);
-  const body = brace ? balanced(rest, brace[0].length - 1) ?? rest : rest.split(";")[0];
-  // Setting a key by file as well means the name is a fallback or a separate map.
-  if (/\.set\s*\(\s*[A-Za-z_$][\w$]*\s*\.\s*file\s*,/.test(body)) return false;
-  const nameOnly = "(?:[A-Za-z_$][\\w$]*\\s*\\??\\.\\s*name)";
-  if (new RegExp(`\\.set\\s*\\(\\s*${nameOnly}\\s*,|\\[\\s*${nameOnly}\\s*\\]\\s*=(?!=)|(?:=>\\s*|return\\s*)\\(?\\s*\\[\\s*${nameOnly}\\s*,`).test(body)) return true;
-  const aliases = [...body.matchAll(new RegExp(`\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*${nameOnly}\\s*(?=[;,\\n])`, "g"))].map((m) => m[1]);
-  if (/\b(?:const|let|var)\s*\{[^{}]*\bname\b(?!\s*:)[^{}]*\}/.test(body)) aliases.push("name");
-  return aliases.some((key) => new RegExp(`\\.set\\s*\\(\\s*${escRe(key)}\\s*,`).test(body));
-}
-
-// null when the file or a readable entry is missing, else whether next holds a step.
-function compositionEntry(root, id) {
-  const src = readText(join(root, "packages/tooldrawer/src/core/composition.mjs"));
-  if (src === null) return null;
-  const code = stripJsComments(src);
-  const keys = new RegExp(`(?:["']${escRe(id)}["']|(?<![\\w$"'-])${escRe(id)})\\s*:\\s*\\{`, "g");
-  const entry = [...code.matchAll(keys)].map((m) => balanced(code, m.index + m[0].length - 1))
-    .find((body) => body !== null && /\b(?:accepts|produces|next)\b/.test(body));
-  if (entry === undefined) return { found: false, hasNext: false };
-  const next = /(?:^|[,{])\s*["']?next["']?\s*:\s*/.exec(entry);
-  if (!next) return { found: true, hasNext: false };
-  const start = next.index + next[0].length;
-  const hasNext = entry[start] === "["
-    ? /[^\s,{}]/.test(balanced(entry, start) ?? "")
-    : !/^(?:null|undefined|false|["'`]{2})/.test(entry.slice(start));
-  return { found: true, hasNext };
-}
-
-function checkImplementation(root, id) {
+async function checkImplementation(root, id) {
+  // Loaded here, so making or removing a tool does not need the parser.
+  const { assetsKeyedByName, compositionShape, entryNeverWorks, readCode, usesWorkerLocation } = await import("./code-shape.mjs");
   const details = [];
   const tag = marker(id);
   const panel = readText(join(root, `src/tools/${id}.js`)) ?? "";
@@ -752,26 +662,32 @@ function checkImplementation(root, id) {
       fix: `Update tests/qa/${id}.spec.mjs to verify real output and exported file contents, and register in family e2e spec + @required.`,
     });
   }
-  const adapterRel = `packages/tooldrawer/src/tools/${id}.mjs`;
+  const { command, file: adapterRel, names } = commandEntry(root, id);
   const adapterRaw = readText(join(root, adapterRel));
   const workers = workerModules(root, id);
-  // A file that still throws the scaffold's error runs, but can never produce a result.
+  // An entry that can only fail runs, but never produces a result.
   const live = [
-    { file: `src/tools/${id}.js`, code: stripJsComments(panel) },
+    { file: `src/tools/${id}.js`, code: panel },
     ...workers,
-    ...(adapterRaw === null ? [] : [{ file: adapterRel, code: stripJsComments(adapterRaw) }]),
-  ];
-  const pending = live.filter(({ code }) => /Model adapter pending/.test(code) || neverImplemented(code)).map(({ file }) => file);
+    ...(adapterRaw === null ? [] : [{ file: adapterRel, code: adapterRaw, names }]),
+  ].map((item) => ({ ...item, shape: readCode(item.code) }));
+  const unreadable = live.filter(({ shape }) => !shape).map(({ file }) => file);
+  if (unreadable.length) {
+    details.push({ severity: "blocked", file: unreadable.join(", "), message: "Not valid JavaScript, so it cannot run.", fix: "Fix the syntax error." });
+  }
+  const pending = live.filter(({ code, shape, names: entries }) =>
+    /Model adapter pending/.test(stripJsComments(code)) || (shape && entryNeverWorks(shape, entries))).map(({ file }) => file);
   if (pending.length) {
     details.push({
       severity: "blocked",
       file: pending.join(", "),
-      message: "Only throws an unfinished-adapter error, so it cannot produce a result.",
+      message: "Every path fails or returns nothing, so it cannot produce a result.",
       fix: "Run the pinned model there and return its real output.",
     });
   }
-  for (const { file, code } of workers) {
-    if (!readsWorkerLocation(code)) continue;
+  for (const { file } of workers) {
+    const shape = live.find((item) => item.file === file).shape;
+    if (!shape || !usesWorkerLocation(shape)) continue;
     details.push({
       severity: "blocked",
       file,
@@ -788,7 +704,8 @@ function checkImplementation(root, id) {
         fix: `Finish each ${tag} in ${adapterRel} and remove the comment.`,
       });
     }
-    if (keysAssetsByName(stripJsComments(adapterRaw))) {
+    const adapter = live.find((item) => item.file === adapterRel).shape;
+    if (adapter && assetsKeyedByName(adapter)) {
       details.push({
         severity: "action_required",
         file: adapterRel,
@@ -796,14 +713,16 @@ function checkImplementation(root, id) {
         fix: "Key by model.file. Use model.name only when two pins share a filename.",
       });
     }
-    const composition = compositionEntry(root, id);
-    if (composition && !composition.hasNext) {
+    const steps = readText(join(root, "packages/tooldrawer/src/core/composition.mjs"));
+    const stepsCode = steps === null ? null : readCode(steps);
+    const composition = stepsCode ? compositionShape(stepsCode, command) : { found: false, hasNext: false };
+    if (steps !== null && !composition.hasNext) {
       details.push({
         severity: "action_required",
         file: "packages/tooldrawer/src/core/composition.mjs",
         message: composition.found
-          ? `${id} names no next step, so an agent cannot tell what its output is good for.`
-          : `${id} has no entry, so an agent cannot tell what it accepts or produces.`,
+          ? `${command} names no next step, so an agent cannot tell what its output is good for.`
+          : `${command} has no entry, so an agent cannot tell what it accepts or produces.`,
         fix: "Add one next step you have run on this tool's real output (docs/app-design.md, product rule 7).",
       });
     }
@@ -811,7 +730,7 @@ function checkImplementation(root, id) {
   if (adapterRaw === null) {
     details.push({
       severity: "action_required",
-      file: `packages/tooldrawer/src/tools/${id}.mjs`,
+      file: adapterRel,
       message: "No CLI / local stdio MCP command wired yet (agent-first product rule #3).",
       fix: "Add CLI command, local MCP schema and batch step (docs/agent-cli.md), then update AGENTS.md CLI column.",
     });
@@ -836,7 +755,7 @@ export async function preflightTool(root, id) {
     await checkMcpGrade(root, id),
     await checkDiscovery(root, id, o),
     checkSnapshot(root, id),
-    checkImplementation(root, id),
+    await checkImplementation(root, id),
   ];
   const counts = {
     pass: checks.filter((c) => c.status === "pass").length,

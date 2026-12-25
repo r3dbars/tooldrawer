@@ -215,11 +215,13 @@ test("preflight reads the code: pending adapters, blob locations, name keys and 
   for (const code of [
     "fetch(new URL('a.wasm', self.location));", "const { location } = globalThis; use(location);",
     'const at = self["location"].href;', "const at = `${location.origin}/a`;", "const ok = /[/*]/; load(self?.location?.href);",
+    "const u = new URL('.', location.href); function f(location) {}", "const g = self; use(g.location.href);", "const at = self.location; use(at.href);",
   ]) assert.equal((await check({ [worker]: code })).status, "blocked", code);
   assert.equal((await check({ [`src/tools/${id}/core.js`]: "export const at = self.location.href;" })).status, "blocked");
   for (const code of [
     "// never self.location.href\n", 'const note = "self.location.href";', "const location = face.location; use(location.x);", "use(node.location.href);",
     "faces.map(({ location }) => location.origin);", "if (self.location.protocol === 'blob:') start();",
+    "const { protocol } = self.location;", "post({ location: 1 });", "function f(self) { return self.location.href; }",
   ]) assert.equal((await check({ [worker]: code })).status, "pass", code);
 
   for (const file of [worker, adapterRel, `src/tools/${id}.js`]) {
@@ -231,15 +233,38 @@ test("preflight reads the code: pending adapters, blob locations, name keys and 
     'export async function run() { throw new Error("Not implemented yet"); }', 'export const run = async ({ a } = {}) => { throw new Error("Nope"); };',
     'async function infer() {\n  throw new ToolError("Inference is not implemented");\n}\nexport async function run(x) { return infer(x); }',
     'export async function run(x) { await open(x); throw Error("TODO"); }',
+    'export function run() { return Promise.reject(new Error("Later")); }', 'export const run = () => Promise.reject(new Error("Later"));',
+    'export const run = () => new Promise((resolve, reject) => reject(new Error("Later")));',
+    'async function run() { throw new Error("Nope"); }\nexport { run };', 'async function go() { throw new Error("Nope"); }\nexport { go as run };',
+    'export default { async run() { throw new Error("Nope"); } };', 'export default async () => { throw new Error("Nope"); };',
+    'export async function run() { const e = new Error("Not yet"); throw e; }', 'export async function run(x) { if (!x) return null; throw new Error("Nope"); }',
+    'const fail = () => { throw new Error("Nope"); };\nexport async function run(x) { fail(); return x; }',
+    'async function infer() { throw new Error("Nope"); }\nexport async function run(x) { const data = await infer(x); return { data }; }',
+    'export async function run() { try { throw new Error("Nope"); } finally { close(); } }',
+    'export async function run(x) { if (x) { throw new Error("A"); } else { throw new Error("B"); } }',
+    'export const LIMIT = 3;\nexport function label(x) { return "x"; }\nexport async function sortNotes() { throw new Error("Nope"); }',
+    'export async function run() { return { text: "" }; }', "export async function run( {",
   ]) assert.equal((await check({ [adapterRel]: code })).status, "blocked", code);
   for (const code of [
     '// throw new Error("Not implemented yet")\nexport async function run() { return 1; }',
     'export async function run(x) { if (x.stereo) { throw new Error("Stereo is not implemented"); } return 1; }',
     'export async function run(x) { if (!x) throw new Error("Not implemented"); await save(x); }',
     'export async function run(x) { await save(x); if (!x.ok) throw new Error("Not implemented"); }',
-    'export function fail(message) { throw new Error(message); }\nexport async function run() { return 1; }',
+    'export function fail(message) { throw new Error(message); }\nexport async function run() { return 1; }', "export function fail(message) { throw new Error(message); }",
     'const HELP = "Not implemented yet";\nexport async function run() { return HELP; }',
+    'function unsupported() { throw new Error("Stereo is not implemented"); }\nexport async function run(x) { return x.stereo ? unsupported() : x; }',
+    'export function stereo() { throw new Error("Stereo is not implemented"); }\nexport async function run(x) { return x; }',
+    'export async function run(x) { switch (x.t) { case 1: await save(x); break; default: throw new Error("Unsupported"); } }',
+    'export async function run(x) { try { return await fast(x); } catch { throw new Error("Failed"); } }',
+    'export async function run(x) { try { throw new Error("skip"); } catch { return slow(x); } }',
+    'export async function run(x) { for (const y of x) { if (await save(y)) return y; } throw new Error("None worked"); }',
+    'export async function run(x) { if (!x) throw new Error("Choose a file"); await save(x); return; }',
+    'export function stereo() { throw new Error("Unsupported"); }\nexport async function other(x) { return x; }',
+    'export { run } from "./other.mjs";', "export const run = (x) => save(x);",
   ]) assert.equal((await check({ [adapterRel]: code })).status, "pass", code);
+  // Only a command has to return something. A panel may mount and return nothing useful.
+  assert.equal((await check({ [`src/tools/${id}.js`]: "export function mount() { return {}; }\n" })).status, "pass");
+  assert.equal((await check({ [`src/tools/${id}.js`]: 'export async function run() { throw Error("Later"); }\n' })).status, "blocked");
   assert.equal((await check({ [adapterRel]: "// Replaced: Model adapter pending.\nexport async function sortNotes() {}\n" })).status, "pass");
   assert.equal((await check({ [adapterRel]: `// TODO(new-tool ${id}): finish\n` })).status, "action_required");
 
@@ -249,17 +274,28 @@ test("preflight reads the code: pending adapters, blob locations, name keys and 
     "for (const { name } of models) { assets.set(name, 1); }",
     "for (const m of models) { const key = m.name; assets.set(key, 1); }",
     "return new Map(models.map((m) => [m.name, m]));",
+    "const sizes = new Map(); for (const m of models) { sizes.set(m.file, 1); assets.set(m.name, 1); }",
   ]) assert.equal((await check({ [adapterRel]: loader(body) })).status, "action_required", body);
   for (const body of [
     "for (const m of models) assets.set(m.file, m.name);",
+    "const labels = new Map(); for (const m of models) { labels.set(m.name, 1); assets.set(m.file, 1); }",
     "for (const m of models) { if (twice.has(m.file)) assets.set(m.name, 1); else assets.set(m.file, 1); }",
     "for (const model of models) { const key = counts.get(model.file) === 1 ? model.file : model.name; assets.set(key, 1); }",
   ]) assert.equal((await check({ [adapterRel]: loader(body) })).status, "pass", body);
   assert.equal((await check({ [adapterRel]: `${loader("")}byName.set(voice.name, voice);\n` })).status, "pass");
 
   const composition = "packages/tooldrawer/src/core/composition.mjs";
-  for (const entry of [`"${id}": { next: [\n  // later\n] }`, `"${id}": { accepts: ["{"] }`, `"${id}": { accepts: [], next: null }`, `"${id}": { next: [{}] }`, `"${id}": { purpose: "what comes next: x" }`, '"other-tool": { next: [{ tool: "speak" }] }']) {
+  for (const entry of [`"${id}": { next: [\n  // later\n] }`, `"${id}": { accepts: ["{"] }`, `"${id}": { accepts: [], next: null }`, `"${id}": { next: [{}] }`, `"${id}": { next: [null] }`, `"${id}": { accepts: [], meta: { next: [{ tool: "x" }] } }`, `"${id}": { accepts: [], next: [...[]] }`, `"${id}": { purpose: "what comes next: x" }`, '"other-tool": { next: [{ tool: "speak" }] }']) {
     assert.equal((await check({ [composition]: `const COMPOSITIONS = { ${entry} };\n` })).status, "action_required", entry);
+  }
+  assert.equal((await check({ [composition]: `const STEPS = [{ tool: "speak" }];\nconst COMPOSITIONS = { "${id}": { accepts: [], next: [...STEPS] } };\n` })).status, "pass");
+});
+
+test("shipped tools pass the code checks, including commands under another name", async () => {
+  for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video",
+    "find-moments", "identify-speakers", "remove-music", "speak"]) {
+    const check = (await preflightTool(REPO, id)).checks.find((c) => c.id === "implementation");
+    assert.equal(check.status, "pass", id + JSON.stringify(check.details));
   }
 });
 
