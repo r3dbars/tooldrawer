@@ -25,29 +25,32 @@ test("cached highlights export the ranked frames, including the last displayed f
     else process.env.TOOLDRAWER_CACHE_DIR = previous;
     await rm(dir, { recursive: true, force: true });
   });
-  const inputPath = join(dir, "silent.mp4");
+  const silent = join(dir, "silent.mp4");
   // Only the last frame is blue. A seek to an earlier frame would return red.
   execFileSync("ffmpeg", [
     "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=4:d=4",
-    "-vf", "drawbox=color=blue:t=fill:enable='eq(n,15)'", "-c:v", "libx264", inputPath,
+    "-vf", "drawbox=color=blue:t=fill:enable='eq(n,15)'", "-c:v", "libx264", silent,
   ]);
-  const { size, mtimeMs } = await stat(inputPath);
   // A cache hit needs verified asset bytes but never opens an inference session.
   const bytes = Buffer.from("synthetic index only");
   const pin = { sha256: sha256(bytes), bytes: bytes.length };
   await writeFile(join(dir, pin.sha256 + ".bin"), bytes);
   const origins = { fixture: { files: { "onnx/model_quantized.onnx": pin, "tokenizer.json": pin } } };
 
-  async function run(startSec, padSec, { clips = true, thumbnails = true } = {}) {
+  async function run(startSec, padSec, {
+    clips = true, thumbnails = true, inputPath = silent, durationSec = 4, endSec = null,
+  } = {}) {
+    const { size, mtimeMs } = await stat(inputPath);
     const fps = 2;
-    const frames = sampleTimestamps(4, fps, { startSec }).map(t => ({ t, embedding: [1, 0], audioRms: null }));
+    const frames = sampleTimestamps(durationSec, fps, { startSec, endSec })
+      .map(t => ({ t, embedding: [1, 0], audioRms: null }));
     const cache = indexCachePath({
-      modelSha256: pin.sha256, filePath: inputPath, size, mtimeMs, fps, startSec, endSec: null, engine: "browser",
+      modelSha256: pin.sha256, filePath: inputPath, size, mtimeMs, fps, startSec, endSec, engine: "browser",
     });
-    await writeIndexCache(cache, { durationSec: 4, fps, frames, dim: 2 });
+    await writeIndexCache(cache, { durationSec, fps, frames, dim: 2 });
     const folder = join(dir, String(startSec));
     const result = await findMoments({
-      inputPath, startSec, padSec, fps, origins, offline: true, full: true,
+      inputPath, startSec, endSec, padSec, fps, origins, offline: true, full: true,
       exportClipsDir: clips ? folder : undefined, thumbnailsDir: thumbnails ? folder : undefined,
       outputPath: join(folder, "out.json"),
     });
@@ -64,6 +67,37 @@ test("cached highlights export the ranked frames, including the last displayed f
     assert.deepEqual(exportedClips.map(c => basename(c.path)), ["moment-01_00m00s.mp4", "moment-02_00m00s.mp4"]);
     assert.deepEqual(thumbnails.map(c => basename(c.path)), ["moment-01_00m00s.jpg", "moment-02_00m02s.jpg"]);
     for (const file of [...exportedClips, ...thumbnails]) assert.ok(pixel(file.path)[0] > 200);
+  });
+
+  await t.test("a hit between frame boundaries exports the displayed frame and the exact padded duration", async t => {
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("requires ffprobe for timestamps");
+    // Red at 0, green at 0.25 and blue at 2.10. The last frame lasts one second.
+    const inputPath = join(dir, "held.mp4");
+    execFileSync("ffmpeg", [
+      "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=1:d=3",
+      "-vf", [
+        "drawbox=color=lime:t=fill:enable='eq(n,1)'",
+        "drawbox=color=blue:t=fill:enable='eq(n,2)'",
+        "settb=1/1000", "setpts='if(eq(N,2),2100,N*250)'",
+      ].join(","),
+      "-fps_mode", "passthrough", "-enc_time_base", "1:1000", "-bf", "0", "-c:v", "libx264", inputPath,
+    ]);
+    const options = { inputPath, durationSec: 3.1 };
+    const held = await run(0.62, 0, { ...options, endSec: 0.64 });
+    const [hit] = held.moments;
+    assert.deepEqual([hit.start, hit.end, hit.peakSec], [0.63, 1.13, 0.63]);
+    for (const file of [hit.clipPath, hit.thumbnailPath]) assert.ok(pixel(file)[1] > 200);
+
+    const padded = await run(3.08, 2, options);
+    const [clip] = padded.exportedClips;
+    assert.deepEqual([clip.start, clip.end], [1.09, 3.1]);
+    assert.ok(pixel(clip.path)[1] > 200);
+    assert.ok(pixel(padded.thumbnails[0].path)[2] > 200);
+    const info = JSON.parse(execFileSync("ffprobe", [
+      "-v", "error", "-show_entries", "frame=pts_time:stream=duration", "-of", "json", clip.path,
+    ]));
+    assert.deepEqual(info.frames.map(f => Number(f.pts_time)), [0, 1.01]);
+    assert.equal(Number(info.streams[0].duration), 2.01);
   });
 
   await t.test("a seek within the final frame cannot silently save an empty MP4", async () => {

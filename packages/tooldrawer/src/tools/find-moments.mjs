@@ -42,12 +42,12 @@ import {
 import {
   checkAndProbeVideo,
   emitProgress,
+  exportFrameTimes,
   exportMomentClip,
   exportMomentThumbnail,
   extractAudioRmsStreaming,
   formatFileStamp,
   indexCachePath,
-  lastFrameTime,
   readIndexCache,
   streamEncodeVideoFrames,
   writeIndexCache,
@@ -587,9 +587,12 @@ export async function findMoments({
 
   // The final sample can round to EOF. Use the same playable timestamps for
   // the seeks, filenames, chapters and both views of multi-query results.
-  const last = rankedMoments.some(m => clipsDir || thumbsDir || m.peakSec >= round2(durationSec))
-    ? await lastFrameTime(input, signal)
-    : Infinity;
+  const times = [];
+  for (const m of rankedMoments) {
+    if (clipsDir) times.push(m.start);
+    if (clipsDir || thumbsDir || m.peakSec >= round2(durationSec)) times.push(m.peakSec);
+  }
+  const { seeks, last } = await exportFrameTimes(input, times, signal);
   function outputMoment({ frameIndex: _unused, ...moment }) {
     moment.start = Math.min(moment.start, last);
     moment.peakSec = Math.min(moment.peakSec, last);
@@ -611,7 +614,9 @@ export async function findMoments({
           message: `Exporting clip ${i + 1}/${moments.length}`,
           progress: 0.9 + 0.06 * ((i + 1) / moments.length),
         });
-        const saved = await exportMomentClip(input, clipOut, m.start, m.end, { overwrite, signal, stage });
+        const saved = await exportMomentClip(input, clipOut, m.start, m.end, {
+          overwrite, signal, stage, seek: seeks.get(m.start),
+        });
         m.clipPath = saved.path;
         exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes });
       }
@@ -625,7 +630,7 @@ export async function findMoments({
         const m = moments[i];
         const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.peakSec)}.jpg`;
         const thumbOut = join(thumbsDir, name);
-        const saved = await exportMomentThumbnail(input, thumbOut, m.peakSec, { overwrite, signal, stage });
+        const saved = await exportMomentThumbnail(input, thumbOut, seeks.get(m.peakSec), { overwrite, signal, stage });
         m.thumbnailPath = saved.path;
         thumbnails.push({ rank: m.rank, path: saved.path, peakSec: m.peakSec, bytes: saved.bytes });
       }
