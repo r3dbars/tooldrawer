@@ -29,7 +29,9 @@ const SPDX = { "mit": "MIT", "apache-2.0": "Apache-2.0", "bsd-3-clause": "BSD-3-
 
 // Only a single, recognized and undisputed card license is safe to publish. Anything
 // else stays missing, and preflight blocks until a person adds it.
-function guideLicense({ license, review = [] }) {
+function guideLicense({ license, terms, review = [] }) {
+  // A card that names or links its own license may only use the standard label as a base.
+  if (terms?.license_name || terms?.license_link) return undefined;
   const labels = [license].flat().map((x) => String(x ?? "").trim().toLowerCase()).filter(Boolean);
   if (labels.length !== 1 || !Object.hasOwn(SPDX, labels[0])) return undefined;
   if (review.some((flag) => /^Card tag declares a different license\b/.test(flag))) return undefined;
@@ -364,6 +366,15 @@ function removeScaffold(cwd, id, { dry, force }) {
       const orig = `${q(id)}: "TODO"`;
       if (src.includes(target)) overrides.set(drawersFull, src.replace(target, orig));
     }
+  }
+
+  if (!meta.license) {
+    // The license was added by hand, as the scaffold asked, so the generator does not know it.
+    const guidesFull = join(cwd, "src/guides.js");
+    const src = readFileSync(guidesFull, "utf8");
+    const next = src.replace(/const LICENSES = \{\n[\s\S]*?\n\};/, (block) =>
+      block.split("\n").filter((line) => !line.startsWith(`  ${q(id)}: `)).join("\n"));
+    if (next !== src) overrides.set(guidesFull, next);
   }
 
   const prep = prepareRemove(cwd, id, { force, allowModified: new Set([panelRel, specRel]), overrides });

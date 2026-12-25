@@ -219,6 +219,7 @@ test("preflight reads the code: pending adapters, blob locations, name keys and 
   assert.equal((await check({ [`src/tools/${id}/core.js`]: "export const at = self.location.href;" })).status, "blocked");
   for (const code of [
     "// never self.location.href\n", 'const note = "self.location.href";', "const location = face.location; use(location.x);", "use(node.location.href);",
+    "faces.map(({ location }) => location.origin);", "if (self.location.protocol === 'blob:') start();",
   ]) assert.equal((await check({ [worker]: code })).status, "pass", code);
 
   for (const file of [worker, adapterRel, `src/tools/${id}.js`]) {
@@ -238,12 +239,13 @@ test("preflight reads the code: pending adapters, blob locations, name keys and 
   ]) assert.equal((await check({ [adapterRel]: loader(body) })).status, "action_required", body);
   for (const body of [
     "for (const m of models) assets.set(m.file, m.name);",
+    "for (const m of models) { if (twice.has(m.file)) assets.set(m.name, 1); else assets.set(m.file, 1); }",
     "for (const model of models) { const key = counts.get(model.file) === 1 ? model.file : model.name; assets.set(key, 1); }",
   ]) assert.equal((await check({ [adapterRel]: loader(body) })).status, "pass", body);
   assert.equal((await check({ [adapterRel]: `${loader("")}byName.set(voice.name, voice);\n` })).status, "pass");
 
   const composition = "packages/tooldrawer/src/core/composition.mjs";
-  for (const entry of [`"${id}": { next: [\n  // later\n] }`, `"${id}": { accepts: ["{"] }`, '"other-tool": { next: [{ tool: "speak" }] }']) {
+  for (const entry of [`"${id}": { next: [\n  // later\n] }`, `"${id}": { accepts: ["{"] }`, `"${id}": { accepts: [], next: null }`, `"${id}": { next: [{}] }`, `"${id}": { purpose: "what comes next: x" }`, '"other-tool": { next: [{ tool: "speak" }] }']) {
     assert.equal((await check({ [composition]: `const COMPOSITIONS = { ${entry} };\n` })).status, "action_required", entry);
   }
 });

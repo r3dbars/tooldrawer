@@ -330,9 +330,10 @@ test("rights cannot pass on a report that repeats its flags or admits a restrict
     licenseEvidence: put("lic.json", { ...licenseReport(put, model, revision), flags: review, resolutions: good, ...changes }),
   });
   clear();
-  for (const echo of [review[0], "Verified the missing graph sizes, all fine.", review[1], "Looked at everything carefully, no problems."]) {
+  for (const echo of [review[0], "Verified the missing graph sizes, all fine.", review[1], "Looked at everything carefully, no problems.", "Custom code looks legit to me."]) {
     assert.throws(() => clear({ resolutions: [echo, good[1]] }), /repeats its flag/, echo);
   }
+  clear({ resolutions: [good[0], "No custom code."] });
   assert.throws(() => clear({ resolutions: [good[0], "  " + good[0].toUpperCase()] }), /copies another/);
   assert.throws(() => clear({ dependencies: "Decoder needs a signed enterprise agreement before launch." }), /dependencies records separate commercial permission/);
   assert.throws(() => clear({ trainingData: "Street scenes from Cityscapes plus our own drawings." }), /trainingData records Cityscapes/);
@@ -346,11 +347,19 @@ test("rights cannot pass on a report that repeats its flags or admits a restrict
 
 test("restriction wording is judged clause by clause", () => {
   for (const text of ["Not permitted beyond noncommercial research.", "Code is not restricted, but the weights are research only.",
-    "Unlike other models, this one is CC BY-NC.", "Commercial use and resale are not permitted."]) {
+    "Unlike other models, this one is CC BY-NC.", "Commercial use and resale are not permitted.",
+    "No commercial use.", "The license does not permit commercial use of the weights.", "This license forbids commercial use.",
+    "Commercial use is allowed only with a paid license.", "Weights are for research use.",
+    "The decoder cannot run without the proprietary SDK.", "We could not remove the CC BY-NC images.",
+    "The older model is MIT and the current weights are CC BY-NC.", "The other checkpoints and the one we ship are CC BY-NC.",
+    "None of the noncommercial terms were waived.", "Weights are licensed under CC BY-NC and commercial use needs a fee.", "Not MIT, CC BY-NC."]) {
     assert(findAdmittedRestrictions(text).length, text);
   }
   for (const text of ["Commercial use is not prohibited.", "Available for academic and commercial use.",
-    "The validation split is used only for evaluation.", "Not trained on CelebA or Cityscapes."]) {
+    "The validation split is used only for evaluation.", "Not trained on CelebA or Cityscapes.",
+    "The LICENSE has no research-only, noncommercial, or field-of-use clauses.", "No Cityscapes, CelebA or Manga109 images.",
+    "MIT license, so noncommercial limits do not apply.", "Licensed for personal, educational and commercial use.",
+    "The license does not forbid commercial use."]) {
     assert.deepEqual(findAdmittedRestrictions(text), [], text);
   }
   // Another version's terms do not excuse the data behind this one.

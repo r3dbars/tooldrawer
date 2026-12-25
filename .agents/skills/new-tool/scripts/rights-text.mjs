@@ -80,6 +80,7 @@ export const matchNcDatasets = (text, { allowComparativeStrip = false } = {}) =>
 // for a denial in the same clause before it counts.
 const LIMITED_USE = "(?:research|academic|scholarly|university|evaluation|internal|educational|personal|hobby|non[\\s_-]?production)";
 const LICENSE_WORD = "(?:licen[cs](?:e|es|ing)|agreement|contract|subscription|permission|approval)";
+const COMMERCIAL_USE = "commercial\\s+(?:use|usage|deployment|distribution|redistribution|exploitation)";
 const PAID = "(?:(?:signed|separate|prior|written|paid|commercial|enterprise|explicit)\\s+){1,3}";
 const EVIDENCE_PATTERNS = [
   { label: "noncommercial terms", re: /\b(?:cc[\s_-]*)?by[\s_-]?nc\b|\bnon[\s_-]?commercial(?:ly)?\b/i },
@@ -90,24 +91,46 @@ const EVIDENCE_PATTERNS = [
     + `|\\b(?:only|solely|exclusively|strictly)\\s+be\\s+used\\s+(?:for|in|within)\\s+(?:[\\w-]+\\s+){0,2}?${LIMITED_USE}\\b`
     + `|\\bbe\\s+used\\s+(?:only|solely|exclusively|strictly)\\s+(?:for|in|within)\\s+(?:[\\w-]+\\s+){0,2}?${LIMITED_USE}\\b`
     + `|\\b(?:only|solely|exclusively|strictly)\\s+for\\s+(?:[\\w-]+\\s+){0,2}?${LIMITED_USE.replace("evaluation|", "")}\\b`
+    + `|\\b(?:is|are)\\s+for\\s+(?:[\\w-]+\\s+){0,2}?${LIMITED_USE.replace("evaluation|", "")}\\s+(?:use|purposes?)\\b`
     + `|\\b(?:research|academic|evaluation|trial|internal[\\s-]use)[\\s-]+(?:licen[cs]e|agreement)\\b`
     + `|\\binternal[\\s-]+(?:evaluation|use|testing|research)\\s+(?:restrictions?|terms|limits?|clauses?)\\b`, "i") },
   { label: "separate commercial permission", re: new RegExp(
     `\\b(?:requir(?:es?|ed|ing)|needs?|subject\\s+to|contingent\\s+on|depends\\s+on)\\s+(?:an?\\s+|the\\s+)?${PAID}${LICENSE_WORD}\\b`
     + `|\\b${PAID}${LICENSE_WORD}\\s+(?:is\\s+|are\\s+|must\\s+be\\s+)?(?:required|needed|necessary|mandatory|purchased|obtained|signed)\\b`, "i") },
-  { label: "commercial use prohibited", re: /\bcommercial\s+(?:use|usage|deployment|distribution|redistribution|exploitation)\b[^.;]{0,40}\b(?:(?:not|never)\s+(?:permitted|allowed|granted|licen[cs]ed|cleared|covered)|(?<!\b(?:not|never)\s)(?:prohibited|forbidden|disallowed|barred|excluded))\b/i },
+  { label: "commercial use prohibited", re: new RegExp(
+    `\\b${COMMERCIAL_USE}\\b[^.;]{0,40}\\b(?:(?:not|never)\\s+(?:permitted|allowed|granted|licen[cs]ed|cleared|covered)|(?<!\\b(?:not|never|neither)\\s)(?:prohibited|forbidden|disallowed|barred|excluded))\\b`
+    + `|(?:\\b(?:not|never|cannot)|n't)\\s+(?:[\\w-]+\\s+){0,2}?(?:permit|allow|grant|include|cover|authori[sz]e|licen[cs]e)(?:s|d|ed|ted)?\\s+(?:[\\w-]+\\s+){0,3}?${COMMERCIAL_USE}\\b`
+    + `|\\b(?:forbid|prohibit|disallow|bar|ban|exclude|restrict)s?\\s+(?:[\\w-]+\\s+){0,3}?${COMMERCIAL_USE}\\b`, "i") },
+  { label: "separate commercial permission", re: new RegExp(
+    `\\b${COMMERCIAL_USE}\\b[^.;]{0,40}\\b(?:only\\s+(?:with|under|after|by|if)|(?:requires?|needs?|costs?)\\s+(?:an?\\s+)?(?:[\\w-]+\\s+)?(?:fee|payment|royalt(?:y|ies)|${LICENSE_WORD}))\\b`, "i") },
+  { label: "noncommercial terms", re: NC_TEXT_RE },
   ...USE_RESTRICTION_PATTERNS,
 ];
 const DENIAL_RE = /\b(?:no|not|never|none|neither|nor|without|zero|lacks?|free\s+(?:of|from)|excludes?|excluding|\w+n't|cannot)\b((?:\s+[\w'/.-]+){0,6})\s*$/i;
-// A denial does not reach past these words: "not permitted beyond noncommercial use".
-const DENIAL_BREAK_RE = /\b(?:beyond|except|unless|outside|than|only|just|merely|that|which|because|since|so|it|they|hide|omit|mention)\b/i;
-const DENIED_AFTER_RE = /^\s*(?:(?:terms?|clauses?|restrictions?|conditions?|licen[cs]es?|data(?:sets?)?|sources?|images?|recordings?|samples?)\s*)?(?::\s*none\b|(?:was|were|is|are|do|does|did)\s*(?:not|n't)\s+(?:apply|found|present|detected|used|exist)\b|(?:was|were)\s+(?:excluded|removed|dropped)\b)/i;
-const ALSO_COMMERCIAL_RE = /^(?:\s+(?:use|purposes?|research))?\s*(?:,|and|or|as\s+well\s+as)\s+(?:for\s+)?commercial\b/i;
+// A denial does not reach past these words ("not permitted beyond noncommercial use"),
+// and a second negative or a failed removal turns it around ("cannot run without the SDK").
+const DENIAL_BREAK_RE = /(?<!-)\b(?:beyond|except|unless|outside|than|only|just|merely|that|which|because|since|so|it|they|hide|omit|mention|without|avoid|remove|exclude|drop|filter|strip|waive|lift|replace|eliminate|separate)\b/i;
+const DENIAL_UNDONE_RE = /^[^.;]{0,60}\b(?:waived|lifted|removed|dropped|excluded|resolved|filtered)\b/i;
+// "no research-only, noncommercial or field-of-use clauses" denies the whole list.
+const DENIED_LIST_RE = /\b(?:no|without|zero|free\s+(?:of|from)|excludes?|excluding|neither)((?:[\s,]+[\w'/.-]+){0,10}[\s,]*)$/i;
+const LIST_BREAK_RE = /\b(?:is|are|was|were|has|have|had|but|with|under|uses?|carry|carries)\b/i;
+const LIST_CONTINUES_RE = /^[\w\s-]{0,40}(?:,|\s(?:or|nor)\b)/i;
+const DENIED_AFTER_RE = /^\s*(?:(?:terms?|clauses?|restrictions?|conditions?|limits?|limitations?|licen[cs]es?|data(?:sets?)?|sources?|images?|recordings?|samples?)\s*)?(?::\s*none\b|(?:was|were|is|are|do|does|did)\s*(?:not|n't)\s+(?:apply|found|present|detected|used|exist)\b|(?:was|were)\s+(?:excluded|removed|dropped)\b)/i;
+const ALSO_COMMERCIAL_RE = new RegExp(`^(?:\\s*(?:,|and|or|/)\\s*${LIMITED_USE})*(?:\\s+(?:use|purposes?))?\\s*(?:,\\s*(?:and\\s+|or\\s+)?|and\\s+|or\\s+|as\\s+well\\s+as\\s+)(?:for\\s+)?commercial\\b`, "i");
 const OTHER_VARIANT = "(?:other|another|different|sibling|unused|older|earlier)\\s+(?:[\\w-]+\\s+)?(?:variants?|models?|versions?|checkpoints?|rows?|releases?|repos(?:itories)?|baselines?)";
 const OTHER_SUBJECT_RE = new RegExp(`^(?!.*\\b(?:unlike|this|these|our|selected|pinned|chosen)\\b).*\\b${OTHER_VARIANT}\\b`, "i");
 const APPLIES_TO_OTHER_RE = new RegExp(`\\b(?:appl(?:y|ies)|refers?|belongs?)\\s+only\\s+to\\s+(?:an?\\s+|the\\s+)?${OTHER_VARIANT}\\b`, "i");
 
 const clauseBefore = text => text.split(/[,:;()\u2013\u2014]|\s-\s|\b(?:but|and|however|yet|while|although)\b/i).at(-1) ?? "";
+
+function isDenied(before, clause, after) {
+  const denial = DENIAL_RE.exec(clause);
+  if (denial) return !DENIAL_BREAK_RE.test(denial[1]) && !DENIAL_UNDONE_RE.test(after);
+  const list = DENIED_LIST_RE.exec(before);
+  if (list && !LIST_BREAK_RE.test(list[1]) && !DENIAL_BREAK_RE.test(list[1]) && (/\b(?:or|nor)\b/i.test(list[1]) || LIST_CONTINUES_RE.test(after)))
+    return !DENIAL_UNDONE_RE.test(after);
+  return DENIED_AFTER_RE.test(after);
+}
 
 /**
  * Restrictions a rights report admits to, as { label, text }. Empty means none were
@@ -126,11 +149,11 @@ export function findAdmittedRestrictions(text, { trainingData = false } = {}) {
       for (const match of sentence.matchAll(new RegExp(re.source, "gi"))) {
         const before = sentence.slice(0, match.index);
         const after = sentence.slice(match.index + match[0].length);
-        const denial = DENIAL_RE.exec(clauseBefore(before));
-        if (denial && !DENIAL_BREAK_RE.test(denial[1])) continue;
-        if (DENIED_AFTER_RE.test(after) || ALSO_COMMERCIAL_RE.test(after)) continue;
+        const clause = clauseBefore(before);
+        if (isDenied(before, clause, after)) continue;
+        if (label === "limited-use terms" && ALSO_COMMERCIAL_RE.test(after)) continue;
         // Another variant's license never excuses the data this model was trained on.
-        if (!trainingData && (OTHER_SUBJECT_RE.test(before) || APPLIES_TO_OTHER_RE.test(after))) continue;
+        if (!trainingData && (OTHER_SUBJECT_RE.test(clause) || APPLIES_TO_OTHER_RE.test(after))) continue;
         found.push({ label, text: raw.trim().slice(0, 160) });
         break;
       }
@@ -144,7 +167,7 @@ const stem = word => word.length > 4 ? word.replace(/(?:ing|ed|es|s|e)$/, "") : 
 // Words that say a check happened without saying what it found.
 const FILLER = new Set([
   ..."a an and are as at be been by for from had has have in is it its of on or our per that the then there this to was we were with".split(" "),
-  ..."accept acceptable accepted accordingly acknowledged action addressed all already appropriate approved carefully check checked clean cleared closed complete completed concern concerns confirmed correct done everything fine finding flag flagged fully good issue item looked looks manually needed no nothing noted now ok okay passed please problem problems properly resolved resolution result reviewed review satisfactory satisfied seen step successfully thoroughly verified verify yes".split(" "),
+  ..."accept acceptable accepted accordingly acknowledged action addressed all already appropriate approved carefully check checked clean cleared closed complete completed concern concerns confirmed correct done everything fine finding flag flagged fully good issue item legit legitimate look looked looks me my manually needed no nothing noted now ok okay passed please problem problems properly resolved resolution result reviewed review satisfactory satisfied seem seems seen step successfully thoroughly verified verify yes".split(" "),
 ].map(stem));
 const LICENSE_ID_RE = /\b(?:mit|apache|bsd|cc0|cc[\s-]by|openmdw|isc|mpl|unlicense)\b|https?:\/\/|\b(?=[a-f\d]*\d)[a-f\d]{7,64}\b/i;
 
@@ -155,6 +178,9 @@ export function repeatsFlag(flag, resolution) {
   const asked = new Set(words(flag).map(stem).filter(word => !FILLER.has(word)));
   const said = [...new Set(words(resolution).map(stem))];
   const added = said.filter(word => !FILLER.has(word) && !asked.has(word));
+  // "No custom code" answers "Inspect custom code". "No issues" answers nothing.
+  const denied = /\bno\s+([a-z0-9]+)/i.exec(resolution);
+  if (denied && !FILLER.has(stem(denied[1].toLowerCase())) && !/\bno\b/i.test(flag)) return false;
   if (!added.length) return true;
   const repeated = [...asked].filter(word => said.includes(word)).length;
   if (!asked.size || repeated / asked.size < 0.7) return false;

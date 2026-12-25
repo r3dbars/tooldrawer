@@ -827,7 +827,8 @@ test("B6 & B7: requirements raw-evidence enforcement, edit override FP fix, syml
 
 test("a planted or corrected example cannot be credited as model proof in the passive voice", () => {
   for (const text of ["Seeded error was accepted as evidence of model accuracy.", "The hand-edited CSV counts toward model quality.",
-    "Corrected export presented as the inference benchmark."]) assert(hasCorrectionAsModelProofText(text), text);
+    "Corrected export presented as inference evidence.", "We used the corrected file as model quality proof."]) assert(hasCorrectionAsModelProofText(text), text);
   for (const text of ["Planted typo, not counted as model quality proof.", "Corrected export used for the save test. Raw output was scored as model evidence.",
-    "Used the model-off file as a baseline."]) assert(!hasCorrectionAsModelProofText(text), text);
+    "Corrected export is used for the save test, and the raw file is recorded as model evidence.",
+    "Hand-corrected transcript serves as the accuracy benchmark reference.", "Used the model-off file as a baseline."]) assert(!hasCorrectionAsModelProofText(text), text);
 });

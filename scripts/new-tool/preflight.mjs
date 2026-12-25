@@ -647,14 +647,14 @@ function workerModules(root, id) {
   return [...seen].map(([file, code]) => ({ file: relative(root, file).split(sep).join("/"), code }));
 }
 
-const LOCATION_PARTS = "(?:href|origin|protocol|host|hostname|pathname|search|hash|toString)";
+const LOCATION_PARTS = "(?:href|origin|host|hostname|pathname|search|hash|toString)";
 // videoWorker() starts a worker from a blob: wrapper, where location has no usable folder.
 function readsWorkerLocation(code) {
   const live = stripJsComments(code, { stripStrings: true });
-  return /\b(?:self|globalThis|window)\s*(?:\?\.|\.)\s*location\b/.test(live)
+  return /\b(?:self|globalThis|window)\s*(?:\?\.|\.)\s*location\b(?!\s*\??\.\s*protocol\b)/.test(live)
     || /\b(?:self|globalThis|window)\s*(?:\?\.)?\s*\[\s*["'`]location["'`]\s*\]/.test(code)
     || /\{[^{}]*\blocation\b[^{}]*\}\s*=\s*(?:self|globalThis|window)\b/.test(live)
-    || (!/\b(?:const|let|var|function)\s+location\b/.test(live)
+    || (!/\b(?:const|let|var|function)\s+location\b|\([^()]*\blocation\b[^()]*\)\s*(?:=>|\{)|\blocation\s*=>/.test(live)
       && (new RegExp(`(?<![\\w$.])location\\s*(?:\\?\\.|\\.)\\s*${LOCATION_PARTS}\\b`).test(live)
         || /\bnew\s+URL\s*\([^()]*,\s*location\s*\)/.test(live)));
 }
@@ -671,6 +671,8 @@ function keysAssetsByName(code) {
   const rest = code.slice(params + inside.length + 2);
   const brace = /^\s*(?:=>\s*)?\{/.exec(rest);
   const body = brace ? balanced(rest, brace[0].length - 1) ?? rest : rest.split(";")[0];
+  // Setting a key by file as well means the name is a fallback or a separate map.
+  if (/\.set\s*\(\s*[A-Za-z_$][\w$]*\s*\.\s*file\s*,/.test(body)) return false;
   const nameOnly = "(?:[A-Za-z_$][\\w$]*\\s*\\??\\.\\s*name)";
   if (new RegExp(`\\.set\\s*\\(\\s*${nameOnly}\\s*,|\\[\\s*${nameOnly}\\s*\\]\\s*=(?!=)|(?:=>\\s*|return\\s*)\\(?\\s*\\[\\s*${nameOnly}\\s*,`).test(body)) return true;
   const aliases = [...body.matchAll(new RegExp(`\\b(?:const|let|var)\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*${nameOnly}\\s*(?=[;,\\n])`, "g"))].map((m) => m[1]);
@@ -683,13 +685,17 @@ function compositionEntry(root, id) {
   const src = readText(join(root, "packages/tooldrawer/src/core/composition.mjs"));
   if (src === null) return null;
   const code = stripJsComments(src);
-  const key = new RegExp(`(?:["']${escRe(id)}["']|(?<![\\w$"'-])${escRe(id)})\\s*:\\s*\\{`).exec(code);
-  const entry = key && balanced(code, key.index + key[0].length - 1);
-  if (entry === null || entry === undefined) return { found: false, hasNext: false };
-  const next = /(?:^|[,{\s])["']?next["']?\s*:\s*/.exec(entry);
+  const keys = new RegExp(`(?:["']${escRe(id)}["']|(?<![\\w$"'-])${escRe(id)})\\s*:\\s*\\{`, "g");
+  const entry = [...code.matchAll(keys)].map((m) => balanced(code, m.index + m[0].length - 1))
+    .find((body) => body !== null && /\b(?:accepts|produces|next)\b/.test(body));
+  if (entry === undefined) return { found: false, hasNext: false };
+  const next = /(?:^|[,{])\s*["']?next["']?\s*:\s*/.exec(entry);
   if (!next) return { found: true, hasNext: false };
   const start = next.index + next[0].length;
-  return { found: true, hasNext: entry[start] !== "[" || Boolean(balanced(entry, start)?.replace(/[\s,]/g, "")) };
+  const hasNext = entry[start] === "["
+    ? /[^\s,{}]/.test(balanced(entry, start) ?? "")
+    : !/^(?:null|undefined|false|["'`]{2})/.test(entry.slice(start));
+  return { found: true, hasNext };
 }
 
 function checkImplementation(root, id) {

@@ -658,7 +658,7 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   const idImg = "level-scan";
   const evImg = writeQualificationEvidence(ext, idImg, "example/scan-leveler", "f".repeat(40));
   // An unrecognized license is left for a person, and the scaffold says so.
-  writeFileSync(evImg.intake, JSON.stringify({ ...JSON.parse(readFileSync(evImg.intake, "utf8")), license: "other" }));
+  writeFileSync(evImg.intake, JSON.stringify({ ...JSON.parse(readFileSync(evImg.intake, "utf8")), license: "mit", terms: { license_name: "example-community-license" } }));
   const scImg = runNode(scaffold, [
     evImg.intake, idImg, "Level Scan", "Rotate a sideways scan upright and save a PNG copy.",
     "image", "png,jpg,jpeg,webp", "png", "--apply", "--evidence", evImg.checks,
@@ -716,6 +716,9 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   assert.ok(!savedName.startsWith("."), "Output filename must not be hidden: " + savedName);
 
   // 4) Clean --remove of both tools (multi-ext and wildcard --origins) works cleanly.
+  // A license added by hand, as the scaffold asked, goes too.
+  const guidesPath = join(root, "src/guides.js");
+  writeFileSync(guidesPath, readFileSync(guidesPath, "utf8").replace("const LICENSES = {\n", 'const LICENSES = {\n  "level-scan": "CC-BY-4.0",\n'));
   const rmImg = runNode(scaffold, ["--remove", idImg], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(rmImg.status, 0, rmImg.out);
   writeFileSync(anyAdapterPath, anyAdapter);
