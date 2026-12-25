@@ -12,7 +12,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, addShell, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp } from "./isolate.mjs";
 
 export const cli = "opencode";
@@ -90,7 +90,7 @@ export function parse(text, servers = SERVER_NAMES) {
     if (ev.type === "text" && p?.text) texts.push(p.text);
     if (ev.type !== "tool_use" || !p) continue;
     const input = p.state?.input || {};
-    if (p.tool === "bash" && input.command) { out.shellCommands.push(input.command); continue; }
+    if (p.tool === "bash" && input.command) { addShell(out, input.command, p.state.output, p.state.status === "error" || p.state.metadata?.exit); continue; }
     const server = known.find(s => p.tool?.startsWith(s + "_"));
     if (server) out.toolCalls.push({ server: server.replace(/_/g, "-") === LOCAL_SERVER ? LOCAL_SERVER : server, name: p.tool.slice(server.length + 1), args: input, error: p.state?.status === "error" });
   }
