@@ -52,34 +52,57 @@ export function phraseCheck(text, phrases) {
   return { passed: !missing, detail: { missing } };
 }
 
+const SRT_CLOCK = /^(\d{2,}):([0-5]\d):([0-5]\d),(\d{3})$/;
+const VTT_CLOCK = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/;
+
+function clock(token, pattern) {
+  const match = token.match(pattern);
+  if (!match) return NaN;
+  const [, h = "0", m, s, ms] = match;
+  return Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000;
+}
+
+// Read whole timestamp tokens, leaving any WebVTT settings after the end time.
+// A malformed cue invalidates the file even if an earlier cue parsed correctly.
+function cueTimes(text, format) {
+  const header = /^\uFEFF?WEBVTT(?:\s|$)/.test(text);
+  if (format && header !== (format === "vtt")) return [];
+  let pattern = header ? VTT_CLOCK : format ? SRT_CLOCK : null;
+  const cues = [];
+  for (const block of String(text).trim().split(/\r?\n\s*\r?\n/)) {
+    const lines = block.split(/\r?\n/);
+    const i = lines.findIndex(line => line.includes("-->"));
+    if (i < 0) continue;
+    const line = lines[i].match(/^(\S+)[ \t]+-->[ \t]+(\S+)/);
+    if (!line || !lines[i + 1]?.trim()) return [];
+    // A second timing line without a blank separator must not hide in the dialogue.
+    if (lines.slice(i + 1).some(s => /^\s*\d+:\S*\s*-->/.test(s))) return [];
+    pattern ??= line[1].includes(",") ? SRT_CLOCK : VTT_CLOCK;
+    const start = clock(line[1], pattern), end = clock(line[2], pattern);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
+    cues.push({ start, end });
+  }
+  return cues;
+}
+
 export function subtitleCheck(text, { format, minCues = 1, ref, minRecall = 0.7 }) {
-  const cues = (String(text).match(/-->/g) || []).length;
-  const fmtOk = format === "vtt" ? /^\uFEFF?WEBVTT/.test(text) && /\d{2}:\d{2}[.:]\d{2}/.test(text)
-    : /\d{2}:\d{2}:\d{2},\d{3}\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}/.test(text);
+  const cues = cueTimes(text, format).length;
+  const fmtOk = cues > 0;
   const recall = ref ? wordRecall(ref, text) : 1;
   return { passed: fmtOk && cues >= minCues && recall >= minRecall, detail: { format_ok: fmtOk, cues, recall: +recall.toFixed(3) } };
 }
 
-const clock = (h, m, s, ms) => h * 3600 + m * 60 + +s + ms / 1000;
-// Where the last cue ends, in seconds, or null when there are none.
+// Latest end in seconds, or null for missing or malformed cues.
 export function lastCueEnd(text) {
-  const ends = [...String(text).matchAll(/-->\s*(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})/g)];
-  return ends.length ? Math.max(...ends.map(([, h, m, s, ms]) => clock(+(h ?? 0), +m, s, +ms))) : null;
+  const cues = cueTimes(text);
+  return cues.length ? cues.reduce((last, cue) => Math.max(last, cue.end), 0) : null;
 }
 
 // Cues must run in order, last longer than nothing, carry words and end inside the recording.
 export function timedText(text, duration) {
-  const clock = s => s.replace(",", ".").split(":").reduce((n, x) => n * 60 + Number(x), 0);
-  const cues = text.trim().split(/\r?\n\s*\r?\n/).filter(b => b.includes("-->"));
-  let previous = -1;
-  return cues.length > 0 && cues.every(block => {
-    const m = block.match(/^([\d:.,]+)\s+-->\s+([\d:.,]+).*\r?\n\S/m);
-    if (!m) return false;
-    const start = clock(m[1]), end = clock(m[2]);
-    const ok = start >= previous && start < end && end <= duration + 0.25;
-    previous = start;
-    return ok;
-  });
+  const cues = cueTimes(text);
+  return cues.length > 0 && cues.every(({ start, end }, i) =>
+    (!i || start >= cues[i - 1].start) && start < end && end <= duration + 0.25);
 }
 
 // Pure check on an edited video. Durations are in seconds. cueEnd is the last subtitle's end, for
