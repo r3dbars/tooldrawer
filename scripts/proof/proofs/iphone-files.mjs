@@ -84,12 +84,16 @@ export const proof = {
     if (!existsSync(join(ctx.root, "packages/tooldrawer/node_modules/onnxruntime-node")))
       throw Error("packages/tooldrawer has no dependencies: run npm ci --prefix packages/tooldrawer");
     const outDir = resolve(ctx.outDir);
-    const env = { ...ctx.env, IPHONE_FILES_OUT: outDir };
-    if (!ctx.mutation) delete env.IPHONE_FILES_MUTATION;
-    ctx.log("driving the iPhone with chosen files" + (ctx.mutation ? " and mutation " + ctx.mutation.id : ""));
-    const res = await run("node", ["scripts/qa-iphone-files.mjs"], { cwd: ctx.root, env, timeoutMs: 40 * 60000 });
-    if (res.code !== 0) throw Error("phone run failed: " + (res.err.trim().split("\n").at(-1) || "exit " + res.code));
-    const receipt = JSON.parse(res.out);
+    let receipt;
+    if (ctx.candidate) receipt = await ctx.measure();
+    else {
+      const env = { ...ctx.env, IPHONE_FILES_OUT: outDir };
+      if (!ctx.mutation) delete env.IPHONE_FILES_MUTATION;
+      ctx.log("driving the iPhone with chosen files" + (ctx.mutation ? " and mutation " + ctx.mutation.id : ""));
+      const res = await run("node", ["scripts/qa-iphone-files.mjs"], { cwd: ctx.root, env, timeoutMs: 40 * 60000 });
+      if (res.code !== 0) throw Error("phone run failed: " + (res.err.trim().split("\n").at(-1) || "exit " + res.code));
+      receipt = JSON.parse(res.out);
+    }
     writeFileSync(join(outDir, "receipt.json"), JSON.stringify(receipt, null, 2) + "\n");
 
     const rows = receipt.tools;
@@ -99,7 +103,7 @@ export const proof = {
     const checks = [
       { ...check("physical iPhone Safari", receipt.device?.physical && receipt.device?.kind === "iPhone" && receipt.audit?.iphone,
         "physical iPhone", receipt.device && `${receipt.device.physical ? "physical" : "simulator"} ${receipt.device.kind}`), infra: true },
-      { ...check("production release unchanged during the run", receipt.release_before === receipt.release_after,
+      { ...check(ctx.candidate ? "private candidate unchanged" : "production release unchanged during the run", receipt.release_before === receipt.release_after,
         receipt.release_before?.slice(0, 12), receipt.release_after?.slice(0, 12)), infra: true },
       { ...check("reports marked as an audit probe", receipt.audit?.marked && reports.unmarked === 0,
         "td_probe=audit with this run id, 0 unmarked", `marked ${!!receipt.audit?.marked}, unmarked ${reports.unmarked}, accepted ${reports.accepted}`), infra: true },

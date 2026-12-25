@@ -34,7 +34,7 @@ export default (S, c) => {
       empty: el.classList.contains('empty'),
       calm: answer || his, // somebody says something in it, so while it is open the rest of the wall goes dark
       seat: { wide: seat(el.dataset.wide), tall: seat(el.dataset.tall) }, pose: { shade: +his }, open: el.classList.contains('open'),
-      ajar: his ? .8 : 0, hair: null, // Justin's hair is in the way. This is for asking if a point on the screen is on it. See justin.js
+      ajar: 0, shake: 0, glow: 0, // Justin's rattles: how far out it is, how far to the side, and how much light it catches. See justin.js
       since: 0, // for how many seconds it has been open
       // These go from 0 to 1.
       t: 0, // its clock
@@ -53,7 +53,7 @@ export default (S, c) => {
   }
   // All of this is made here and not in the first frame, so that the engine can warm it up before anyone is near.
   const bulb = makeBulb(S, named('q-bulb')), torch = makeTorch(title, drawers[0], home, bulb.light), hands = makeHands(S, c, drawers);
-  const scissors = makeScissors(S, named('q-scissors'), torch), showJustin = makeJustin(S, c, home, drawers, torch);
+  const scissors = makeScissors(S, named('q-scissors'), torch), justin = makeJustin(S, c, home, drawers);
   let cell = S.cell || 3;
   const cabinet = makeCabinet(drawers.length, torch), stage = new THREE.Group();
   cabinet.shape(cell);
@@ -114,7 +114,7 @@ export default (S, c) => {
     d.up = span(d.t, f.tall ? .52 : .4, 1); // on a phone the card is as wide as the drawer until that has grown
     d.lean = f.still ? 0 : damp(d.lean, d === near && !d.open ? (f.mouse.down ? .25 : 1) : 0, 13, f.dt);
     if (d.lean < .002) d.lean = 0;
-    // The wall comes in untidy, and its drawers slide shut one after another on the way up. Justin's never quite does.
+    // The wall comes in untidy, and its drawers slide shut one after another on the way up.
     const from = mix(.36, .88, d.turn), late = 1 - smooth(span(f.enter, from, from + mix(.26, .12, d.turn)));
     d.out = Math.max(d.lean, late * (.8 + hash(d.i) * (d.row ? .8 : 1.3)), d.ajar);
     poseOf(eye, f, d);
@@ -141,6 +141,7 @@ export default (S, c) => {
     const near = hands.near(f), { open, over, held } = hands;
 
     let front = null, rise = 0; // the drawer that is open furthest, and how near one has come
+    justin.rattle(f, near === home, f.enter > .98 && !jump, grid.n);
     for (const d of drawers) {
       if (d.on) moveDrawer(d, f, near);
       if (!d.k) continue;
@@ -168,7 +169,7 @@ export default (S, c) => {
       else hangButton(eye, d);
       if (d !== home) raise(S, eye, d, torch);
     }
-    showJustin(eye, f, grid, near === home, jump);
+    justin.draw(eye, f, grid);
 
     if (!jump && f.vel > 0 && came <= .985 && f.enter > .985) S.sound.ui('shut', { v: .25 }); // the last one is home
     came = f.enter;

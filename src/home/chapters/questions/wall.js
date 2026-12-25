@@ -6,13 +6,11 @@
 //   turn            0 for the first drawer, 1 for the last
 //   x, y, w, h      its front: the middle, and the size
 //   side, inset     its handle: how far it is to the right of the middle of the front, and how far up from the lower edge
-//   lift, gripSize  its handle: a correction to that, and its size, for the drawer that is always ajar
 //   lw, lh          its label: the size
 //   lx, ly          its label: how far it is to the right of the middle of the front, and how far UP from it
 //   to, hides       where it opens, and what it hides there. See open.js
 import { clamp } from '../../engine/ease.js';
 import { headerOf, openAt } from './open.js';
-import { poseOf, project } from './pose.js';
 
 // On a screen lower than this there is no room for a wall, for example on a phone on its side. style.css draws the same line, and shows the
 // plain list. The browser may also take the graphics away, at any moment. Then the page gets the class `flat`, and it is a list as well.
@@ -36,7 +34,7 @@ export const gridOf = f => {
   // There is blue on both sides of a label, or a phone shows a list of buttons. But a question has to fit on two lines.
   const wide = tall ? Math.max(w * .79, 134 / n) : Math.min(w * .92, Math.max(w * .78, 176 / n));
   const label = { w: centred(Math.round(wide), w), h: Math.round(clamp((tall ? 12 : 4.17) * v, 42, 96) / n), most: h - foot - grip.h - 4 };
-  const dot = w < 168 ? 1 : 2; // one pixel of Justin. With both hands on its edge he needs a drawer that is 84 of them wide
+  const dot = w < 168 ? 1 : 2; // one pixel of Justin. He needs a drawer that is 84 of them wide
   return { n, cols, rows, gap, w, h, head, top, left, grip, foot, label, dot };
 };
 
@@ -67,13 +65,9 @@ export const hang = (eye, f, grid, drawers, gutter) => {
 
     d.side = d.lx + ((wide - grip.w) % 2 ? n / 2 : 0);
     d.inset = (foot + grip.h / 2) * n;
-    d.lift = 0;
-    d.gripSize = 1;
   }
   for (const d of drawers) {
-    if (!d.on) continue;
-    openAt(eye, f, grid, d, title);
-    if (d.ajar) settle(eye, f, d, n * 2);
+    if (d.on) openAt(eye, f, grid, d, title);
   }
 };
 
@@ -81,19 +75,6 @@ export const hang = (eye, f, grid, drawers, gutter) => {
 const toGutter = (d, gutter, indent, n) => {
   const wish = gutter - indent - (d.x - d.lw / 2), room = (d.w - d.lw) / 2 - 2 * n;
   return Math.floor(Math.min(wish, room) / n) * n;
-};
-
-// The handle of a drawer that is always ajar hangs a little lower than its neighbours. By whole pixels, and no wider than they are although
-// it is nearer, or it gets ragged ends.
-const settle = (eye, f, d, lower) => {
-  const p = d.pose;
-  d.out = d.ajar;
-  d.k = 0;
-  poseOf(eye, f, d);
-  const at = project(eye, p, p.inset - p.h / 2);
-  d.side += (d.x - at.x) / at.k;
-  d.lift = (at.y - (d.y + d.h / 2 - d.inset + lower)) / at.k / Math.cos(p.rx);
-  d.gripSize = 1 / at.k;
 };
 
 // Is this point on the front of a shut drawer? `slack` is how much of the gap around it counts too.

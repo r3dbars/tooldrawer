@@ -100,7 +100,7 @@ async function checkRuntime() {
  * the page there. `error()` is the first failure that explains a failed job, or
  * null. `close()` stops the server, its transfers and any model download.
  */
-export async function startVideoServer({ offline = false, signal, onProgress } = {}) {
+export async function startVideoServer({ tool, offline = false, signal, onProgress } = {}) {
   signal?.throwIfAborted();
   const inJob = AsyncLocalStorage.snapshot();
   await checkRuntime();
@@ -119,7 +119,7 @@ export async function startVideoServer({ offline = false, signal, onProgress } =
   // videoModel has already done its own retries.
   function model(index) {
     if (!models.has(index)) {
-      const work = inJob(async () => videoModel(VIDEO_MODELS[index], { offline, onProgress, signal: stopped.signal }));
+      const work = inJob(async () => videoModel(VIDEO_MODELS[index], { tool, offline, onProgress, signal: stopped.signal }));
       work.catch(failed);
       models.set(index, work);
     }

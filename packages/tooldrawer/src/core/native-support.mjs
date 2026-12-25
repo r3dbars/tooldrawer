@@ -22,3 +22,9 @@ export async function nativeSupport(signal) {
   const speakerTracking = captions && await import("../video-runtime/reframe-native.js").then(() => true, () => false);
   return { speakerTracking, ffmpeg: !!list, ffprobe: !!probe, h264, aac, canvas, captions };
 }
+
+export function supportsNativeVideo(tool, native) {
+  if (tool === "edit-video") return Boolean(native?.ffprobe && native.h264 && native.aac);
+  if (tool === "add-captions") return Boolean(native?.captions);
+  return tool === "reframe-video" && Boolean(native?.speakerTracking);
+}

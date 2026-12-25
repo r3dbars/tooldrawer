@@ -97,7 +97,7 @@ const HANDLE = `void main() {
   gl_FragColor = glint ? vec4(ink(1.), 1.) : paint(hot(l), l, false);
 }`;
 // Only the inside of a drawer is orange. It gets darker toward the floor and toward the front, and its sides are darker than its back. Justin's is
-// darker than the others, or you couldn't see where his hair ends.
+// darker than the others, or you couldn't see where he ends.
 const TRAY = `void main() {
   vec3 n = normalize(face); float k = pool(at.xy, big.w);
   if (n.x * own.x > 0.) { gl_FragColor = paint(ink(.5 * k), .5 * k, ember > .01); return; } // the outside
@@ -146,13 +146,13 @@ export const makeCabinet = (count, torch) => {
     },
     // Puts drawer i where its pose says. A tray that is hardly out yet is thinner than the front, so it stays hidden until it isn't.
     set(i, p) {
-      const n = px.value, high = p.h - p.drop - n * 2, low = -p.h / 2, knob = low + p.inset + p.lift, { x, y } = crooked(i);
+      const n = px.value, high = p.h - p.drop - n * 2, low = -p.h / 2, knob = low + p.inset, { x, y } = crooked(i), lit = Math.max(p.open, p.glow);
       at.compose(pos.set(p.x, -p.y, p.z), quat.setFromEuler(turn.set(p.rx, 0, 0)), one);
-      put(fronts, i, 0, 0, p.w, p.h, 0, p.open);
+      put(fronts, i, 0, 0, p.w, p.h, 0, lit);
       fronts.userData.hold.setXYZW(i, p.side, knob, x, y);
-      put(handles, i, p.side, knob, grip.value.x * p.gripSize, grip.value.y * p.gripSize, n * mix(.25, STEP, p.open), p.gone ? -p.gone : p.open);
+      put(handles, i, p.side, knob, grip.value.x, grip.value.y, n * mix(.25, STEP, p.open), p.gone ? -p.gone : lit);
       trays.userData.hold.setX(i, p.shade);
-      if (p.deep > n * 9) put(trays, i, 0, low + n * 2 + high / 2, p.w, high, p.deep, p.open); else trays.setMatrixAt(i, nowhere);
+      if (p.deep > n * 9) put(trays, i, 0, low + n * 2 + high / 2, p.w, high, p.deep, lit); else trays.setMatrixAt(i, nowhere);
     },
     hide(i) { for (const m of all) m.setMatrixAt(i, nowhere); },
     // The drawer that is out furthest is the one that throws a shadow.

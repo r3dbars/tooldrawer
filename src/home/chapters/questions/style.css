@@ -44,20 +44,11 @@
 .questions.wall #q-scissors .body{display:grid;place-items:end;width:calc(15.600*var(--v));height:calc(13.800*var(--v))}
 .questions.wall #q-scissors .note{max-width:6.500em;padding-inline:.7em;line-height:1.220}
 
-/* Justin. --j is one pixel of him, and that is always a whole number of pixels of the pattern. He has strips of three drawings for his hair, his eyes and his mouth, and one more for the hair that sticks out while the drawer is shut. justin.js moves him. */
+/* Justin. --j is one pixel of his bubble, and that is always a whole number of pixels of the pattern. He is drawn on a canvas, and justin.js moves him. */
 .questions.wall #q-justin>.tray{clip-path:none;pointer-events:none}
-.questions.wall #q-justin:not(.open)>.tray{z-index:1} /* his hair is behind an answer that opens in front of it */
-.questions.wall #q-justin .body{position:relative;width:calc(78*var(--j));height:calc(93*var(--j))}
-.questions.wall #q-justin i{position:absolute;background-size:100% 100%;image-rendering:pixelated}
-.questions.wall .hole{left:calc(2*var(--j));bottom:0;width:calc(74*var(--j));height:calc(67*var(--j));overflow:clip;visibility:visible} /* the opening of the drawer. His hair looks out of it when the drawer is shut. */
-.questions.wall .tuft{inset:auto 0 0;height:calc(26*var(--j));background-image:url(asset:tuft.webp)}
-.questions.wall .ember{filter:brightness(.42)} /* his hair outside the light, as dark as a handle there */
-.questions.wall .him{inset:0;background-image:url(asset:justin.webp)}
-.questions.wall #q-justin :is(.tuft,.hair,.eyes,.mouth){background-size:100% 300%}
-.questions.wall .hair{inset:0 0 auto;height:calc(18*var(--j));background-image:url(asset:hair.webp)}
-.questions.wall .eyes{left:calc(24*var(--j));top:calc(34*var(--j));width:calc(28*var(--j));height:calc(15*var(--j));background-image:url(asset:eyes.webp)}
-.questions.wall .mouth{left:calc(31*var(--j));top:calc(50*var(--j));width:calc(11*var(--j));height:calc(6*var(--j));background-image:url(asset:mouth.webp)}
-.questions.wall .hands{visibility:visible;left:calc(2*var(--j));top:calc(100% - 3*var(--j));width:calc(74*var(--j));height:calc(7*var(--j));background-image:url(asset:hands.webp)} /* over the edge of the front */
+.questions.wall #q-justin .body{position:relative;width:calc(78*var(--j));height:calc(103*var(--j))}
+.questions.wall .hole{position:absolute;left:calc(-6*var(--j));right:calc(-6*var(--j));bottom:0;height:calc(83*var(--j));overflow:clip} /* the opening of the drawer */
+.questions.wall .him{display:block;width:100%;height:100%;max-width:none;image-rendering:pixelated}
 /* What he says: a white sheet with corners cut in steps and a tail, all in his pixels, and a black line around it. It grows out of the tail in three hard steps, and the words come with the last one. */
 .questions.wall .says{--x:calc(2*var(--j));position:absolute;inset:0 0 auto;filter:drop-shadow(var(--x) 0 #050506) drop-shadow(calc(-1*var(--x)) 0 #050506) drop-shadow(0 var(--x) #050506) drop-shadow(0 calc(-1*var(--x)) #050506)}
 .questions.wall .says span{--t:0px;--r:0px;--l:0px;--tail:calc(42*var(--j));

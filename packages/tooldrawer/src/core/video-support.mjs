@@ -4,6 +4,7 @@
 // with no window, an empty temporary profile and no way to reach the network.
 // No model and no video is involved.
 import { ToolError, unsupportedError } from "./errors.mjs";
+import { nativeSupport, supportsNativeVideo } from "./native-support.mjs";
 import { chromeLaunchError, loadChrome } from "./chrome.mjs";
 
 const PAGE = "https://localhost/"; // Answered below. Encoders need a secure address.
@@ -46,13 +47,15 @@ async function within(ms, work) {
  * AAC packets or save a silent video (src/tools/reframe-video/media.js).
  * `tool` is the one the error should name. `chromium` replaces the browser in tests.
  */
-export async function checkVideoSupport({ signal, chromium, tool = "edit-video" } = {}) {
+export async function checkVideoSupport({ signal, chromium, tool, checkNative = nativeSupport } = {}) {
   signal?.throwIfAborted();
-  if (["add-captions", "reframe-video"].includes(tool) && !chromium && process.env.TOOLDRAWER_VIDEO_ENGINE !== "chrome") {
-    const { nativeSupport } = await import("./native-support.mjs");
-    const native = await nativeSupport(signal);
-    if (tool === "reframe-video" ? native.speakerTracking : native.captions) return { chrome: "skipped", error: null };
+  // Doctor needs the real Chrome verdict. A tool-specific cache preparation
+  // can proceed when the same native engine used at runtime is available.
+  if (tool && !chromium && process.env.TOOLDRAWER_VIDEO_ENGINE !== "chrome" && !process.env.TOOLDRAWER_CHROME_PATH?.trim()) {
+    const native = await checkNative(signal);
+    if (supportsNativeVideo(tool, native)) return { chrome: "skipped", error: null };
   }
+  tool ??= "edit-video";
   let context;
   const began = performance.now();
   try {

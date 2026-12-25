@@ -76,20 +76,38 @@ test("a check that is stopped saves no score and ends the step it was running", 
   for (const file of ["scripts/check.mjs", "scripts/args.mjs", "scripts/local-worker.mjs", "scripts/loop/contracts.mjs", "scripts/loop/gate-scores.mjs", "scripts/loop/history.mjs",
     "tests/discovery-sets.mjs", ".bun-version", "node_modules/.bin/wrangler"]) cpSync(join(ROOT, file), join(cwd, file));
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "build:ui": "node step.mjs" } }));
-  writeFileSync(join(cwd, "step.mjs"), 'console.log("step runs"); setTimeout(() => {}, 30000);');
+  // A plain Node parent does not forward signals. Its child keeps the output open if orphaned.
+  writeFileSync(join(cwd, "step.mjs"), `
+    import { spawn } from "node:child_process";
+    spawn(process.execPath, ["-e", 'console.log("step runs"); setTimeout(() => {}, 30000);'], { stdio: "inherit" });
+  `);
+  // For a direct signal, keep another process in check's group. It must survive to report the exit.
+  writeFileSync(join(cwd, "observer.mjs"), `
+    import { spawn } from "node:child_process";
+    const check = spawn(process.execPath, [process.argv[2]], { stdio: "inherit" });
+    console.log("check pid", check.pid);
+    check.on("exit", code => { console.log("observer survived"); process.exitCode = code ?? 2; });
+  `);
   sh("init", "-q");
   sh("add", ".");
   sh("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "base");
   // Ctrl-C reaches every process of the group, kill only the one it names.
   await Promise.all([["SIGINT", "group"], ["SIGTERM", "group"], ["SIGTERM", "check"], ["SIGHUP", "check"]].map(async ([signal, target]) => {
     const home = tmp(), name = signal + " to the " + target;
-    const run = spawn(process.execPath, [join(cwd, "scripts/check.mjs")], { cwd: home, detached: true, env: { ...process.env, TOOLDRAWER_LOOP_HOME: home, TOOLDRAWER_SCORES_DIR: join(home, "dist") } });
+    const args = [join(cwd, "scripts/check.mjs")];
+    if (target === "check") args.unshift(join(cwd, "observer.mjs"));
+    const run = spawn(process.execPath, args, { cwd: home, detached: true, env: { ...process.env, TOOLDRAWER_LOOP_HOME: home, TOOLDRAWER_SCORES_DIR: join(home, "dist") } });
     let out = "", sent = 0;
-    run.stdout.on("data", d => { out += d; if (!sent && /step runs/.test(out)) { sent = Date.now(); process.kill(target === "group" ? -run.pid : run.pid, signal); } });
+    run.stdout.on("data", d => {
+      out += d;
+      const pid = target === "group" ? -run.pid : Number(/check pid (\d+)\n/.exec(out)?.[1]);
+      if (!sent && pid && /step runs/.test(out)) { sent = Date.now(); process.kill(pid, signal); }
+    });
     run.stderr.on("data", d => { out += d; });
     // The output closes when the last process that can write to it is gone, the step included.
     const [code] = await once(run, "close");
     assert.equal(code, 1, name + "\n" + out);
+    if (target === "check") assert.match(out, /observer survived/, name);
     assert.ok(Date.now() - sent < 15000, name + ": the step went on");
     assert.equal([join(home, "dist"), join(home, "scores")].flatMap(readDir).length, 0, name + ": the stopped check was saved as a failed one");
     assert.match(out, new RegExp(`check stopped by ${signal}\\. No score was saved\\.`), name);

@@ -23,6 +23,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain, readArgs } from "./args.mjs";
 import { currentQaRun } from "./loop/qa-run.mjs";
+import { CandidateMismatch, bindPhone, verifyBuild } from "./iphone-target.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
 import { COLD, auditMark, backend, decodePng, keep, ms, openTool, takeSave, tapButton, upscaleStats, wavStats, wer, WEB_SCALE, words } from "./qa-iphone-six.mjs";
 import { CLEAN_TEXT, TRANSCRIBE_TEXT, cleanCompare, cutoutPicture, detailPicture, encodePng, encodeWav, maskIou, noisyClip, readPcm } from "./iphone-files-inputs.mjs";
@@ -124,9 +125,9 @@ export const HOOKS = {
 
 // ---- Inputs.
 
-function run(cmd, args, timeoutMs) {
+function run(cmd, args, timeoutMs, env) {
   return new Promise((done, fail) => {
-    const child = spawn(cmd, args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", d => { out += d; });
     child.stderr.on("data", d => { err += d; });
@@ -137,19 +138,19 @@ function run(cmd, args, timeoutMs) {
 }
 
 // Speak `text` with the repo's own local Text to Speech CLI into a 24 kHz WAV.
-async function speak(text, voice, path) {
+async function speak(text, voice, path, env) {
   const cli = join(ROOT, "packages/tooldrawer/bin/tooldrawer.mjs");
-  const res = await run("node", [cli, "speak", text, "-v", voice, "-o", path, "--json", "--quiet"], 5 * 60000);
+  const res = await run("node", [cli, "speak", text, "-v", voice, "-o", path, "--json", "--quiet"], 5 * 60000, env);
   if (res.code !== 0) throw Error("local speech failed: " + (res.out.trim() || res.err.trim()).split("\n").at(-1));
   return readFileSync(path);
 }
 
 // Every synthetic input with its known answer. Files are written to `dir`.
-export async function makeInputs(dir, tools = TOOLS) {
+export async function makeInputs(dir, tools = TOOLS, env = process.env) {
   mkdirSync(dir, { recursive: true });
   const inputs = {};
   if (tools.includes("transcribe")) {
-    const bytes = await speak(TRANSCRIBE_TEXT, "Michael", join(dir, "input-lanterns.wav"));
+    const bytes = await speak(TRANSCRIBE_TEXT, "Michael", join(dir, "input-lanterns.wav"), env);
     inputs.transcribe = { name: "lanterns-memo.wav", type: "audio/wav", bytes, words: words(TRANSCRIBE_TEXT).length };
   }
   if (tools.includes("cutout")) {
@@ -158,7 +159,7 @@ export async function makeInputs(dir, tools = TOOLS) {
     inputs.cutout = { name: "teal-mug.png", type: "image/png", bytes, picture };
   }
   if (tools.includes("clean-audio")) {
-    const speech = readPcm(await speak(CLEAN_TEXT, "Emma", join(dir, "input-kettle-clean24k.wav")));
+    const speech = readPcm(await speak(CLEAN_TEXT, "Emma", join(dir, "input-kettle-clean24k.wav"), env));
     const clip = noisyClip(speech.samples), bytes = encodeWav(clip.noisy, clip.rate);
     writeFileSync(join(dir, "input-kettle-noisy.wav"), bytes);
     inputs["clean-audio"] = { name: "kettle-noisy.wav", type: "audio/wav", bytes, clip };
@@ -268,7 +269,7 @@ const FLOWS = {
   },
 };
 
-export async function runFiles(env = process.env) {
+export async function runFiles(env = process.env, target) {
   const only = env.IPHONE_FILES_ONLY ? env.IPHONE_FILES_ONLY.split(",").filter(Boolean) : null;
   const mutation = env.IPHONE_FILES_MUTATION ? MUTATIONS[env.IPHONE_FILES_MUTATION] : null;
   if (env.IPHONE_FILES_MUTATION && !mutation) throw Error("Unknown IPHONE_FILES_MUTATION " + env.IPHONE_FILES_MUTATION);
@@ -276,10 +277,10 @@ export async function runFiles(env = process.env) {
   const tools = mutation ? [mutation.tool] : only || TOOLS;
   const outDir = env.IPHONE_FILES_OUT;
   const scratch = outDir ? null : mkdtempSync(join(tmpdir(), "iphone-files-"));
-  const inputs = await makeInputs(outDir || scratch, tools);
+  const inputs = await makeInputs(outDir || scratch, tools, env);
   const qaRun = currentQaRun(env);
-  const receipt = { v: 1, origin: ORIGIN, qa_run: qaRun, mutation: env.IPHONE_FILES_MUTATION || null,
-    release_before: await productionRelease(), inputs: {}, tools: {} };
+  const receipt = { v: 1, origin: target?.origin ?? ORIGIN, ...(target ? { private_candidate: target } : {}), qa_run: qaRun, mutation: env.IPHONE_FILES_MUTATION || null,
+    release_before: target ? await verifyBuild(target, qaRun) : await productionRelease(), inputs: {}, tools: {} };
   for (const [tool, i] of Object.entries(inputs))
     receipt.inputs[tool] = { type: i.type, bytes: i.bytes.length, ...(i.picture ? { width: i.picture.width, height: i.picture.height } : {}),
       ...(i.clip ? { seconds: Math.round(i.clip.clean.length / i.clip.rate * 1000) / 1000, noise_dbfs: i.clip.noise_dbfs } : {}),
@@ -289,6 +290,7 @@ export async function runFiles(env = process.env) {
   let s;
   try {
     s = await openSession(driver.url, env.QA_IPHONE_UDID);
+    bindPhone(s, target, qaRun);
     const caps = s.capabilities;
     receipt.device = { physical: caps["safari:useSimulator"] === false && String(caps.platformName).toLowerCase() === "ios",
       kind: caps["safari:deviceType"] || null, ios: caps["safari:platformVersion"] || null, safari: caps.browserVersion || null };
@@ -297,13 +299,17 @@ export async function runFiles(env = process.env) {
       const row = receipt.tools[tool] = { ok: false, step: "open", ms: null, backend: null };
       try {
         await FLOWS[tool]({ s, row, qaRun, outDir, input: inputs[tool], hook: mutation?.tool === tool ? HOOKS[mutation.hook] : null });
+        await s.verifyPage?.(tool);
         row.ok = true;
         row.step = "done";
       } catch (e) {
+        if (e instanceof CandidateMismatch) throw e;
         row.error = String(e?.message || e).split("\n")[0].slice(0, 300);
+        if (target) row.error = row.error.replaceAll(env.QA_IPHONE_UDID, "[device]");
         if (/session|disconnected|target window/i.test(row.error)) {
           await s.close();
           s = await openSession(driver.url, env.QA_IPHONE_UDID);
+          bindPhone(s, target, qaRun);
           receipt.audit.reopened = (receipt.audit.reopened || 0) + 1;
           await auditMark(s, qaRun, false);
         }
@@ -318,7 +324,7 @@ export async function runFiles(env = process.env) {
     driver.stop();
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
-  receipt.release_after = await productionRelease();
+  receipt.release_after = target ? await verifyBuild(target, qaRun) : await productionRelease();
   return receipt;
 }
 

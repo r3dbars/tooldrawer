@@ -1,30 +1,26 @@
-// The portrait introduces Justin. Keep the full note and contact links as live text.
-import { icon } from '../../parts/bits.mjs';
-
-// His own words, from the note on the current site, cut only between sentences. Please don't edit them without him.
-// A line never ends at a ~, and never after a lone "I" or "a". So the lines break where you would take a breath, in every window and every browser.
-const LETTER = [
-  'Every week, I see something on Hugging~Face~and~think, <em>Oh,~that’s~really~cool. I know exactly what~I’d~use~that~for.</em>',
-  'Then I start figuring out how to actually use~it. Honestly,~it’s~a~bit~of~a~mess.',
-  'So I started building the little apps I wish came with these models. I put them all in one place and called~it~ToolDrawer.',
-  'I love figuring out how small I can make a model and still get a~good~result. Can~I get it to run on my phone? Can~I send you a link and have~it~work~on~yours?',
-];
-const bind = text => text.replace(/\b(I|a) /g, '$1~').replaceAll('~', '\u00a0');
+// Why Justin makes this, one card at a time: who he is, what he loves, what everyone gets wrong about it, and what he wants.
+// It is written to be said out loud. Keep every word and contact link as live text, and please don't edit the words without him.
+const bind = text => text.replace(/\b(I|a) /g, '$1~').replaceAll('~', '\u00a0'); // a line never ends at a ~, and never after a lone "I" or "a"
+const card = (big, small = '', more = '', cls = '') => `<div class="card${cls}"><p class="want">${bind(big)}</p>${small && `<p>${bind(small)}</p>`}${more}</div>`;
+// The question he answers. It is typed one letter at a time, so every letter is its own element, and a screen reader gets the whole sentence.
+const ASKED = ['So who', 'made this?'].map(part => `<span>${[...part].map(c => c === ' ' ? ' ' : `<i>${c}</i>`).join('')}</span>`).join(' ');
 const LINKS = [['mailto:hello@tooldrawer.app', 'Write to Justin'], ['https://x.com/betkerbuilds', 'X @betkerbuilds'], ['https://github.com/r3dbars', 'GitHub @r3dbars']];
 
-export default `<section class="ch justin" id="justin" aria-labelledby="justin-title">
-<button class="question" type="button" data-live aria-label="So who made this? Say hello to Justin">So who made this?<span>${icon.up}</span></button>
-<div class="story">
-<div class="him">
-  <div id="mascot">
+// The cards and the pictures in scenes.js go together, in the same order.
+export default `<section class="ch justin" id="justin" aria-labelledby="justin-title"><div class="frame">
+<canvas class="scene" aria-hidden="true"></canvas>
+<p class="asked"><span class="sr">So who made this?</span><span class="typed" aria-hidden="true">${ASKED}</span></p>
+<div class="card first"><h2 id="justin-title">Hi, I’m <span>Justin.</span></h2><p class="want">${bind('I love local AI.')}</p><p>${bind('I’ve been playing with it since early~2023.')}</p></div>
+<div id="mascot">
 <img src="asset:portrait.png" width="832" height="832" alt="Justin in a blue hoodie holding a graphics card.">
 <canvas width="240" height="222" aria-hidden="true"></canvas>
 <button class="hello-hit" type="button" aria-label="Wave to Justin"></button>
 <button class="fans-hit" type="button" aria-label="Spin the graphics card fans"></button></div>
-<h2 id="justin-title">Hi, I’m <span>Justin.</span></h2>
-<p class="hint" aria-hidden="true">Tap me or the fans</p>
-<span class="sr response" aria-live="polite"></span></div>
-<div class="letter">${LETTER.map(p => `<p>${bind(p)}</p>`).join('\n')}
-<p class="gloss">Hugging Face is a website where people share AI models.</p>
-<p class="links">${LINKS.map(([href, text]) => `<a href="${href}">${text}</a>`).join('\n')}</p></div>
+<span class="sr response" aria-live="polite"></span>
+${card('It’s AI that runs on your own phone or~computer.')}
+${card('Everyone compares it to the big AI~models.', 'I think that’s the wrong way to look at~it.')}
+${card('So many small ones are great at one~thing.', 'Reading out loud. Typing up a~recording. Cutting out a~photo.')}
+${card('I want to make them easy for~everyone.', 'So I made ToolDrawer. They run right in a web~page.', `
+<p class="links">${LINKS.map(([href, text]) => `<a href="${href}">${text}</a>`).join('\n')}</p>`, ' last')}
+<a class="press try" href="#tools">Try one<span class="sr"> of the tools</span></a>
 </div></section>`;

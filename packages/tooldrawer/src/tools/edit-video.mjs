@@ -306,7 +306,7 @@ async function runVideo({
     context.on("close", () => { if (chromeActive) stop.abort(chromeStopped()); });
 
     const startServer = parts.startVideoServer ?? await loadServer();
-    starting = startServer({ offline, signal: stop.signal, onProgress: tell });
+    starting = startServer({ tool, offline, signal: stop.signal, onProgress: tell });
     const server = await orStop(starting);
     const base = editorAddress(server.url);
     await orStop(context.route("**/*", (route) => (insidePage(route.request().url(), base)
@@ -372,23 +372,10 @@ async function runVideo({
     if (stop.signal.aborted) throw stop.signal.reason;
     const chromeUnsupported = !wroteOutput && (error?.errCode === "not_supported" || error?.code === "not_supported");
     if ((opening || chromeUnsupported) && canRender && !process.env.TOOLDRAWER_CHROME_PATH?.trim() && !engine) {
-      if (!captions) {
-        if (opening) {
-          await closeChrome();
-          return await render();
-        }
-        const { nativeSupport } = await import("../core/native-support.mjs");
-        const { ffprobe, h264, aac } = await nativeSupport(stop.signal);
-        if (ffprobe && h264 && aac) {
-          await closeChrome();
-          return await render();
-        }
-      } else {
-        const { nativeSupport } = await import("../core/native-support.mjs");
-        if ((await nativeSupport(stop.signal)).captions) {
-          await closeChrome();
-          return await render();
-        }
+      const { nativeSupport, supportsNativeVideo } = await import("../core/native-support.mjs");
+      if ((!captions && opening) || supportsNativeVideo(tool, await nativeSupport(stop.signal))) {
+        await closeChrome();
+        return await render();
       }
     }
     // Playwright's errors have no code. They name its own methods, which help nobody here.

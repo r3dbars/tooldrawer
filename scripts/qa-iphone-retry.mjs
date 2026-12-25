@@ -28,6 +28,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isMain, readArgs } from "./args.mjs";
 import { currentQaRun } from "./loop/qa-run.mjs";
+import { bindPhone, verifyBuild } from "./iphone-target.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
 import { CAPTURE, VOICE_TEXT, auditMark, backend, takeSave, wavStats, words } from "./qa-iphone-six.mjs";
 
@@ -168,16 +169,17 @@ export async function branchBuild(root) {
 // tooldrawer.app document, install the hooks, then write the released /voice page into it. With a
 // build, the page's tools.js is replaced by the build's, inline, and every chunk name resolves
 // to a blob of the build through an import map; without one, the released tools.js loads as is.
-async function openVoice(s, qaRun, build, when) {
-  await s.navigate(ORIGIN + "/robots.txt?td_probe=audit&td_qa_run=" + qaRun);
+export async function openVoice(s, qaRun, build, when) {
+  await s.navigate((s.target?.origin ?? ORIGIN) + "/robots.txt?td_probe=audit&td_qa_run=" + qaRun);
   await s.js("return " + CAPTURE(qaRun));
   await s.js("window.__retryWhen = arguments[0]", [when]);
   await s.js("return " + PAGE_HOOK);
   const page = "/voice?td_probe=audit&td_qa_run=" + qaRun;
-  const shell = await s.jsAsync(`fetch(arguments[0], { credentials: "same-origin" }).then(r => r.text()).then(done, e => done("error: " + e))`, [page]);
+  const shell = await s.jsAsync(`fetch(arguments[0], { credentials: "same-origin", redirect: "error" }).then(r => r.text()).then(done, e => done("error: " + e))`, [page]);
   const script = /<script type="module" src="\/tools\.js\?v=([^"]+)"[^>]*><\/script>/;
   if (!script.test(shell)) throw Error("the released /voice page has no tools.js script");
   const out = { released_js: shell.match(script)[1], branch_js: build?.jsVersion ?? null };
+  if (s.target && (build || out.released_js !== s.target.js)) throw Error("Unexpected candidate voice script");
   let html = shell;
   if (build) {
     await s.js("window.__src = {}");
@@ -214,20 +216,22 @@ async function openVoice(s, qaRun, build, when) {
 // ---- The run.
 
 export async function runRetry(env = process.env, opts = {}) {
-  const code = env.IPHONE_RETRY_CODE || "production";
+  const target = opts.target;
+  const code = target ? "candidate" : env.IPHONE_RETRY_CODE || "production";
   const when = env.IPHONE_RETRY_WHEN || "tap";
   if (!["tap", "open"].includes(when)) throw Error("IPHONE_RETRY_WHEN is tap or open");
-  if (!["production", "branch"].includes(code)) throw Error("IPHONE_RETRY_CODE is production or branch");
+  if (!target && !["production", "branch"].includes(code)) throw Error("IPHONE_RETRY_CODE is production or branch");
   const build = code === "branch" ? await branchBuild(opts.root || process.cwd()) : null;
   const outDir = env.IPHONE_RETRY_OUT;
   if (outDir) mkdirSync(outDir, { recursive: true });
   const qaRun = currentQaRun(env);
-  const receipt = { v: 1, origin: ORIGIN, code, when, qa_run: qaRun, unreachable: new URL(UNREACHABLE).host, release_before: await productionRelease() };
+  const receipt = { v: 1, origin: target?.origin ?? ORIGIN, ...(target ? { private_candidate: target } : {}), code, when, qa_run: qaRun, unreachable: new URL(UNREACHABLE).host, release_before: target ? await verifyBuild(target, qaRun) : await productionRelease() };
   const driver = env.QA_SAFARIDRIVER_URL ? { url: env.QA_SAFARIDRIVER_URL, stop() {} }
     : await startDriver(Number(env.QA_SAFARIDRIVER_PORT) || 51965);
   let s;
   try {
     s = await openSession(driver.url, env.QA_IPHONE_UDID);
+    bindPhone(s, target, qaRun);
     const caps = s.capabilities;
     receipt.device = { physical: caps["safari:useSimulator"] === false && String(caps.platformName).toLowerCase() === "ios",
       kind: caps["safari:deviceType"] || null, ios: caps["safari:platformVersion"] || null, safari: caps.browserVersion || null };
@@ -241,6 +245,7 @@ export async function runRetry(env = process.env, opts = {}) {
     receipt.injected = await openVoice(s, qaRun, build, when);
     await s.until(`document.readyState === "complete" && document.querySelector('main[data-panel="voice"]:not([hidden])')`, 60000);
     await s.until('document.querySelector("#v-editBtn") && document.querySelector("#v-wavBtn")', 30000);
+    await s.verifyPage?.("voice");
     receipt.page = await s.js(`return { branch_marker: window.__tdBranch || null,
       production_code_requests: performance.getEntriesByType("resource").filter(e => /^https:\\/\\/tooldrawer\\.app\\/(tools|chunk-[\\w-]+|panel-[\\w-]+)\\.js/.test(e.name))
         .map(e => e.initiatorType + " " + e.name.split("/").pop().split("?")[0]),
@@ -292,12 +297,13 @@ export async function runRetry(env = process.env, opts = {}) {
     receipt.fetches = rt.fetches.map(f => ({ worker: rt.workers.findIndex(w => w.w === f.w), file: f.file, forced: f.forced,
       held: f.held, status: f.status ?? null, error: f.error ?? null, message: f.message ?? null, ms: f.ms }));
     receipt.events = rt.events.filter(e => e.event === "error" || e.event === "model_load" || /^voice/.test(e.event));
+    await s.verifyPage?.("voice");
     receipt.reports = await s.js("return window.__six.reports");
   } finally {
     await s?.close();
     driver.stop();
   }
-  receipt.release_after = await productionRelease();
+  receipt.release_after = target ? await verifyBuild(target, qaRun) : await productionRelease();
   return receipt;
 }
 

@@ -1,4 +1,5 @@
 // Starts the stage, hands each chapter its place on the page, and runs the header and the first visit.
+import { mountCards } from './chapters/justin/cards.js';
 import { mountMascot } from './chapters/justin/mascot.js';
 import { createStage } from './engine/stage.js';
 import { createSound } from './engine/sound.js';
@@ -30,8 +31,8 @@ const restore = () => {
 
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)], root = document.documentElement;
 const still = matchMedia('(prefers-reduced-motion:reduce)').matches, sound = createSound(); sound.add('intro', introScore()); sound.add('show', showScore());
-// The portrait also works when the browser cannot start WebGL.
-mountMascot($('#justin'), sound);
+// The portrait and the cards also work when the browser cannot start WebGL.
+mountCards($('#justin'), mountMascot($('#justin'), sound), sound);
 let S = null; try { S = createStage({ back: $('#stage'), front: $('#over'), still }); } catch (e) { console.warn('No 3D here, showing the plain page.', e); root.classList.add('flat'); }
 
 // Says something to people who listen to the page instead of looking at it.

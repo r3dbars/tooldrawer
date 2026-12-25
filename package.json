@@ -1,7 +1,7 @@
 {
   "name": "tooldrawer",
   "private": true,
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Create voiceovers, transcribe and clean up audio, remove backgrounds, upscale photos, caption videos and reframe them for vertical screens. Processing runs on your device.",
   "license": "MIT",
   "type": "module",
@@ -35,6 +35,7 @@
     "qa:fleet": "node scripts/fleet/run.mjs",
     "release:status": "node scripts/proof/release-readiness.mjs",
     "proof": "node scripts/proof/run.mjs",
+    "proof:iphone": "node scripts/proof-iphone.mjs",
     "proof:page": "node scripts/proof/page.mjs",
     "qa:voice:loop": "node scripts/voice/loop.mjs",
     "qa:voice:gate": "node scripts/voice/gate.mjs",

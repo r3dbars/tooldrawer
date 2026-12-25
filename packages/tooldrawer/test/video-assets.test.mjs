@@ -108,6 +108,10 @@ test("offline, a missing or damaged model names the command that prepares it", a
   const mock = t.mock.method(globalThis, "fetch", () => assert.fail("no requests offline"));
   const helpful = { code: "network_error", errCode: "offline", hint: /tooldrawer cache prepare edit-video/ };
   await assert.rejects(load({ offline: true }), helpful);
+  const { timedSpeech } = await import("../src/core/local-video.mjs");
+  await assert.rejects(timedSpeech(Buffer.alloc(0), 0, { offline: true, cache: false }), {
+    ...helpful, hint: /tooldrawer cache prepare add-captions/,
+  });
   await writeFile(join(dir, digest + ".bin"), Buffer.alloc(body.length));
   await assert.rejects(load({ offline: true }), helpful);
   assert.equal(mock.mock.callCount(), 0);

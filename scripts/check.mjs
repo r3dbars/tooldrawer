@@ -22,12 +22,17 @@ export const STEPS = ["build-ui", "unit-tests", "add-model", "sync-cli", "packag
 async function runSteps(steps) {
   // Never blocks this process: a check that does not see Ctrl-C saves the step it cut short as failed.
   const run = async (cmd, ...args) => {
-    const child = spawn(cmd, args, { stdio: "inherit", cwd });
-    const kill = () => child.kill();
+    // npm may leave a shell and its children running. Give the step its own process group
+    // so stopping it reaches those children without signalling check's caller or siblings.
+    const child = spawn(cmd, args, { stdio: "inherit", cwd, detached: true });
+    const kill = () => {
+      if (!child.pid) return;
+      try { process.kill(-child.pid, "SIGTERM"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+    };
     process.once("exit", kill);
     const [code] = await once(child, "exit").finally(() => process.off("exit", kill));
     if (code === 0) return;
-    await delay(100); // Ctrl-C ends the step too, sometimes before this process has seen it.
+    await delay(100); // Allow a pending cancellation to arrive before recording failure.
     throw Error("Command failed: " + [cmd, ...args].join(" "));
   };
   const step = steps.step;

@@ -161,13 +161,29 @@ async function assertInputKept(ctx) {
   assert.equal(sha256Hex(await readFile(await updateMp4(ctx))), ctx.state.originalHash, "The original video was changed");
 }
 
-// FFmpeg can open the fixture without Chrome but still needs the speech model.
-async function checkOfflineVideoMiss(ctx, fixture) {
-  const args = await fixture.offlineMiss(ctx);
-  const { json } = await ctx.cli(args, { expectExit: 3 });
-  assert.equal(json.error.code, "network_error");
-  assert.ok(json.error.hint);
-  assert.ok(!existsSync(args[args.indexOf("-o") + 1]));
+// Chrome's encoder verdict alone cannot tell us whether the CLI can render.
+function editingBlocker(chrome, video) {
+  const blocker = videoBlocker(chrome, video);
+  if (!blocker) return null;
+  const native = video?.native;
+  const fallback = this.cliName === "add-captions" ? native?.captions
+    : chrome === "missing" || (native?.ffprobe && native.h264 && native.aac);
+  return { ...blocker, fallback: Boolean(fallback) };
+}
+
+async function checkVideoRefusal(ctx, { says, fallback }) {
+  const args = await this.offlineMiss(ctx);
+  const { json } = await ctx.cli(args, { expectExit: fallback ? 3 : 4 });
+  const { code, message, hint } = json.error;
+  if (fallback) {
+    assert.equal(code, "network_error");
+    assert.match(message, /model.*offline/i);
+    assert.ok(hint?.includes(`\`tooldrawer cache prepare ${this.cliName}\``), "Expected the offline cache command for this tool");
+  } else {
+    assert.equal(code, "unsupported");
+    assert.match(`${message} ${hint}`, says);
+  }
+  assert.ok(!existsSync(args[args.indexOf("-o") + 1]), "A refused video left an output file");
 }
 
 // Each run starts Chrome and loads every model again.
@@ -378,15 +394,8 @@ export const FIXTURES = Object.freeze([
     cliName: "edit-video",
     mcpName: "edit_video",
     dependsOnModels: true,
-    blocker: videoBlocker,
-    async refusal(ctx, { says, fallback }) {
-      if (fallback) return checkOfflineVideoMiss(ctx, this);
-      const out = path.join(ctx.dir, "refused.mp4");
-      const { json } = await ctx.cli(["edit-video", await updateMp4(ctx), "-o", out, "--offline", "--json"], { expectExit: 4 });
-      assert.equal(json.error.code, "unsupported");
-      assert.match(`${json.error.message} ${json.error.hint}`, says, "The error does not say what is missing");
-      assert.ok(!existsSync(out), "A refused edit left an output file");
-    },
+    blocker: editingBlocker,
+    refusal: checkVideoRefusal,
     // Opens Chrome and reads the video before it needs a model.
     offlineMiss: async (ctx) => ["edit-video", await updateMp4(ctx), "-o", path.join(ctx.dir, "never.mp4"), "--offline", "--json"],
     // Refused before Chrome opens, so this runs everywhere.
@@ -444,14 +453,9 @@ export const FIXTURES = Object.freeze([
     cliName: "add-captions",
     mcpName: "add_captions",
     dependsOnModels: true,
-    blocker: videoBlocker,
+    blocker: editingBlocker,
+    refusal: checkVideoRefusal,
     offlineMiss: async ctx => ["add-captions", await updateMp4(ctx), "-o", path.join(ctx.dir, "never-captioned.mp4"), "--offline", "--json"],
-    async refusal(ctx, { says, fallback }) {
-      if (fallback) return checkOfflineVideoMiss(ctx, this);
-      const { json } = await ctx.cli(["add-captions", await updateMp4(ctx), "--offline", "--json"], { expectExit: 4 });
-      assert.equal(json.error.code, "unsupported");
-      assert.match(json.error.message + " " + json.error.hint, says);
-    },
     async offline(ctx) {
       const { json } = await ctx.cli(["add-captions", await updateMp4(ctx), "--style", "unknown", "--offline", "--json"], { expectExit: 2 });
       assert.equal(json.error.code, "invalid_input");

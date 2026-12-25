@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { mkdir, statfs, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { supportsNativeVideo } from "./native-support.mjs";
 import findMomentsOrigins from "../shared/find-moments-origins.json" with { type: "json" };
 import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
@@ -239,7 +240,7 @@ export async function runDoctor({
     const mb = isVideo ? vMb : oMb;
     const sizeChecked = isVideo || isOrigin;
     note("models", "warn", `${t.tool}: ${sizeChecked ? t.found : t.verified} of ${t.files} model files ${sizeChecked ? "found" : "verified"} in the cache.`,
-      isVideo && support?.error && !(t.tool === "add-captions" && video.native?.captions) && !(t.tool === "reframe-video" && (video.canReframeAac || video.native?.speakerTracking)) ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
+      isVideo && support?.error && !supportsNativeVideo(t.tool, video.native) && !(t.tool === "reframe-video" && video.canReframeAac) ? `Sort out Chrome before downloading them (about ${mb} MB in all).`
         : `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now${sizeChecked ? ` (about ${mb} MB in all)` : ""}.`);
   }
 

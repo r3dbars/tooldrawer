@@ -33,6 +33,7 @@ export const ARCHIVE_PATHS = Object.freeze([
   "scripts/args.mjs",
   "scripts/bench",
   "scripts/iphone-safari.mjs",
+  "scripts/iphone-target.mjs",
   "scripts/qa-iphone-six.mjs",
   "scripts/proof/contract.mjs",
   "scripts/proof/proofs/iphone-six.mjs",

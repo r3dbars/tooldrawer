@@ -32,6 +32,8 @@ A proof that cannot run, such as the phone proof with no phone attached, fails. 
 
 Each run happens in its own process group, so `--timeout-min` (default 60) stops a proof even when it blocks, along with anything it started, and frees its heavy-job slot. Stopping the runner with Ctrl-C does the same. A proof's own console output goes to stderr, never into the report on stdout.
 
+For an unreleased build, use the [private iPhone proof](device-qa.md#private-iphone-proof-before-publication). It runs the Safari sample, chosen-file and download retry judges against one private preview. Its reports stay separate from the production proofs and signed-in checks.
+
 ## Proofs
 
 | Proof | Needs | What it proves |
