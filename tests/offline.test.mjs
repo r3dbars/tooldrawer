@@ -242,6 +242,83 @@ const runtimeSite = build => path => path.startsWith("/edit-video-runtime/")
   : get(path);
 const moments = build => SITE + "/edit-video-runtime/moments-worker.js?v=" + build;
 
+test("two open tabs keep their own script and video worker through upgrade and rollback", async () => {
+  const old = gen.APP_BUILD, next = "aaaaaaaaaaaa", js = withBuildFiles(gen).TOOLS_JS;
+  const script = "/tools.js?v=" + gen.JS_VERSION, updated = js + "\n// second build";
+  const newScript = "/tools.js?v=" + sha(updated).slice(0, 12);
+  const upgrade = other().replace(`build:"${old}"`, `build:"${next}"`).replaceAll(script, newScript).replace(sha(js), sha(updated));
+  const d = device(runtimeSite(old)), first = d.start();
+  await first.install();
+  await first.send({ keep: [moments(old)] });
+  d.network = async path => {
+    if (path === newScript) return new Response(updated);
+    if (path === script) return new Response(updated, { headers: { "cache-control": "no-store" } });
+    const response = await runtimeSite(next)(path);
+    return response.headers.get("content-type")?.includes("text/html")
+      ? new Response((await response.text()).replaceAll(script, newScript)) : response;
+  };
+  for (const [source, active] of [[upgrade, newScript], [code, script]]) {
+    if (source === code) d.network = runtimeSite(old);
+    const controller = d.start(source);
+    await controller.install();
+    for (const online of [true, false]) {
+      d.online = online;
+      for (const [entry, body, build] of [[script, js, old], [newScript, updated, next]]) {
+        assert.equal(sha(await (await controller.ask(entry)).text()), sha(body));
+        assert.equal(await (await controller.ask(moments(build))).text(), "worker " + build);
+      }
+      assert.ok((await (await controller.ask("/find-moments", page)).text()).includes(`src="${active}"`));
+    }
+    d.online = true;
+  }
+});
+
+test("a tab missing its exact script, worker or library cannot run another release's bytes", async () => {
+  const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start();
+  await sw.install();
+  const paths = ["/tools.js?v=aaaaaaaaaaaa", moments("aaaaaaaaaaaa"), "/edit-video-runtime/ort.wasm.min.mjs?v=bbbbbbbbbbbb"];
+  const replies = await Promise.all(paths.map(path => sw.ask(path)));
+  assert.deepEqual(replies.map(r => r.ok), [false, false, false]);
+  for (const reply of replies) assert.equal(await reply.text(), "");
+});
+
+test("Clear cache wins over a second tab's queued save and a restarted controller", async () => {
+  const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start();
+  await sw.install();
+  const request = { keep: [moments(gen.APP_BUILD)], page: "/find-moments" };
+  d.asked.length = 0;
+  await Promise.all([sw.send({ forget: true }), sw.send(request)]);
+  await d.start().send(request);
+  assert.deepEqual([...d.stores.keys()], []);
+  assert.equal(d.asked.length, 0);
+  // A fresh installation can save again.
+  const fresh = d.start();
+  await fresh.install();
+  await fresh.send(request);
+  d.online = false;
+  assert.equal(await (await fresh.ask(request.keep[0])).text(), "worker " + gen.APP_BUILD);
+});
+
+test("an older controller finishing a save after Clear cache cannot reopen the code bucket", async () => {
+  const d = device(), first = d.start(), second = d.start(other());
+  await first.install();
+  await second.install();
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  d.network = async path => {
+    if (path === "/lecture-notes") {
+      started.resolve();
+      await resume.promise;
+    }
+    return get(path);
+  };
+  const saving = first.send({ keep: [SITE + "/favicon.png?v=6"], page: "/lecture-notes" });
+  await started.promise;
+  await second.send({ forget: true });
+  resume.resolve();
+  await saving;
+  assert.deepEqual([...d.stores.keys()], []);
+});
+
 test("a full cache during an upgrade leaves the working build offline until retry succeeds", async () => {
   const next = "aaaaaaaaaaaa", update = other().replace(`build:"${gen.APP_BUILD}"`, `build:"${next}"`);
   const path = "/find-moments", script = "/tools.js?v=" + gen.JS_VERSION;

@@ -88,14 +88,14 @@ async function shells() {
   const found = [];
   for (const name of await caches.keys()) {
     if (!name.startsWith(SHELLS)) continue;
-    const mark = await (await (await caches.open(name)).match(DONE))?.json().catch(() => null);
+    const mark = await (await caches.match(DONE, { cacheName: name }))?.json().catch(() => null);
     if (mark) found.push({ name, ...mark });
   }
   return found.sort((a, b) => b.at - a.at);
 }
 
-async function saveShell() {
-  const cache = await caches.open(SHELL), others = [], pages = new Set(BUILD.pages);
+async function saveShell(cache, code) {
+  const others = [], pages = new Set(BUILD.pages);
   for (const { name } of await shells()) if (name !== SHELL) others.push(await caches.open(name));
   // Task pages somebody opened, such as /lecture-notes, come along to the new build.
   for (const old of others) for (const { url } of await old.keys()) if (PAGE.test(new URL(url).pathname) && !url.endsWith(DONE)) pages.add(new URL(url).pathname);
@@ -112,7 +112,7 @@ async function saveShell() {
     await savePage(cache, path).catch(error => { if (!error.missing || BUILD.pages.includes(path)) throw error; });
   });
   // A video tool's worker changes with the build. Bring the ones in use up to date.
-  const code = await caches.open(CODE), runtime = new Set();
+  const runtime = new Set();
   for (const { url } of await code.keys()) {
     const { pathname } = new URL(url);
     if (new URL(url).origin === origin && RUNTIME.test(pathname)) runtime.add(pathname + "?v=" + (/worker\.js$/.test(pathname) ? BUILD.build : BUILD.libraries));
@@ -142,9 +142,14 @@ async function tidy(installing = false) {
 }
 
 async function keep({ keep: list, page }) {
-  await saveShell();
-  if (typeof page === "string" && PAGE.test(page)) await savePage(await caches.open(SHELL), page).catch(() => {});
-  const code = await caches.open(CODE);
+  // Only an install starts a shell. Another tab can still send keep after Clear
+  // cache, even to a restarted worker. Hold both handles across slow fetches:
+  // opening by name again would recreate a bucket deleted in the meantime.
+  if (!await caches.has(SHELL)) return;
+  const [cache, code] = await Promise.all([caches.open(SHELL), caches.open(CODE)]);
+  if (!await cache.match(DONE)) return;
+  await saveShell(cache, code);
+  if (typeof page === "string" && PAGE.test(page)) await savePage(cache, page).catch(() => {});
   await each((Array.isArray(list) ? list : []).filter(address => typeof address === "string" && isOfflineCode(address, origin)).slice(0, 200), async address => {
     // Transformers.js keeps its own copy of the runtime and reads that one.
     if (await caches.match(address, { cacheName: "transformers-cache" })) return;
@@ -182,10 +187,18 @@ async function answerFile(request) {
   try { response = await fetch(request); } catch (error) { failed = error; }
   // After a release the site answers an older build's address with 404, or with
   // today's file marked no-store (no-cache for the video runtime).
-  if (response?.ok && !/no-store/i.test(response.headers.get("cache-control") ?? "") && !staleRuntime(request.url, response)) return response;
+  const noStore = response?.ok && /no-store/i.test(response.headers.get("cache-control") ?? "");
+  const stale = response?.ok && staleRuntime(request.url, response);
+  if (response?.ok && !noStore && !stale) return response;
   const copy = await saved(request.url).catch(() => null);
   if (copy) return copy;
   if (failed) throw failed;
+  // A successful response here can still be a different release's executable.
+  // Without the requested version, let the caller handle a missing file.
+  const url = new URL(request.url);
+  if (stale || (noStore && url.origin === origin && FILE.test(url.pathname) && url.searchParams.has("v"))) {
+    return new Response(null, { status: 404 });
+  }
   return response;
 }
 
@@ -195,7 +208,8 @@ const inTurn = work => (turn = turn.catch(() => {}).then(work));
 
 self.addEventListener("install", event => event.waitUntil(inTurn(async () => {
   await tidy(true);
-  await saveShell();
+  const [cache, code] = await Promise.all([caches.open(SHELL), caches.open(CODE)]);
+  await saveShell(cache, code);
   await self.skipWaiting();
 })));
 self.addEventListener("activate", event => event.waitUntil((async () => {
