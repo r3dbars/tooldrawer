@@ -77,10 +77,10 @@ function device(network = path => get(path)) {
     if (!d.online || d.limit-- <= 0) throw new TypeError("Failed to fetch");
     return url.origin === SITE ? d.network(url.pathname + url.search) : new Response("library " + url.pathname);
   }
-  d.start = (source = code) => {
+  d.start = (source = code, search = "") => {
     const on = {}, waits = [];
-    const self = { location: { origin: SITE }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: { active: d.active } };
-    vm.runInNewContext(source, { self, caches, fetch, crypto, Response, Headers, Request, URL, TextDecoder, Uint8Array, Error, Object, Array, Promise, JSON, Date, Set, RegExp });
+    const self = { location: { origin: SITE, search }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: { active: d.active } };
+    vm.runInNewContext(source, { self, caches, fetch, crypto, Response, Headers, Request, URL, TextDecoder, Uint8Array, Error, Object, Array, Promise, JSON, Date, Set, RegExp, setTimeout, clearTimeout });
     const fire = async (name, event) => { on[name]({ waitUntil: p => waits.push(p), ...event }); return Promise.all(waits.splice(0)); };
     return {
       install: async () => { await fire("install", {}); await fire("activate", {}); d.active = self; },
@@ -298,6 +298,24 @@ test("Clear cache wins over a second tab's queued save and a restarted controlle
   await fresh.send(request);
   d.online = false;
   assert.equal(await (await fresh.ask(request.keep[0])).text(), "worker " + gen.APP_BUILD);
+});
+
+test("an automatic first install checks the model again after the worker script arrives", async () => {
+  const d = device(), model = { bucket: compactBucket, urls: [webUpscaler.url] };
+  for (const installModel of [null, model]) {
+    // With and without a broadcast, the page may still have its old keys.
+    const sw = d.start(code, "?auto");
+    const installing = sw.install();
+    await sw.send({ installModel });
+    await assert.rejects(installing, /Offline save cancelled/);
+    assert.equal(d.asked.length, 0);
+    assert.deepEqual([...d.stores.keys()], []);
+  }
+  await (await d.open(compactBucket)).put(webUpscaler.url, new Response("saved again"));
+  const fresh = d.start(code, "?auto");
+  await fresh.send({ installModel: model });
+  await fresh.install();
+  assert.equal(d.shells().length, 1);
 });
 
 test("a legacy tab reviving a cleared registration cannot start an offline copy on update", async () => {

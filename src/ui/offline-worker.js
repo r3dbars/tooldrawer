@@ -212,7 +212,18 @@ async function answerFile(request) {
 let turn = Promise.resolve();
 const inTurn = work => (turn = turn.catch(() => {}).then(work));
 
+// register() exposes the installer only after the script downloads. A page
+// that cleared its model or closed in the meantime cannot start a new copy.
+let confirmInstall;
+const requestedModel = new Promise(resolve => { confirmInstall = resolve; });
+
 self.addEventListener("install", event => event.waitUntil(inTurn(async () => {
+  if (!self.registration.active && self.location.search === "?auto") {
+    const timer = setTimeout(() => confirmInstall(null), 3000);
+    const model = await requestedModel;
+    clearTimeout(timer);
+    if (!await stillSaved(model)) throw Error("Offline save cancelled");
+  }
   await tidy(true);
   // A legacy tab can revive its registration after Clear cache. Automatic
   // updates may carry forward a complete shell, never a cleared or partial
@@ -231,6 +242,7 @@ self.addEventListener("activate", event => event.waitUntil((async () => {
 })()));
 self.addEventListener("message", event => {
   const { data, ports } = event;
+  if (data?.installModel !== undefined) confirmInstall(data.installModel);
   if (data?.keep) event.waitUntil(inTurn(() => keep(data)).catch(() => {}));
   if (data?.forget) event.waitUntil(inTurn(forget).catch(() => {}).then(() => ports[0]?.postMessage(true)));
 });

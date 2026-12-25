@@ -63,7 +63,14 @@ async function send() {
       workers.addEventListener("controllerchange", later);
       window.addEventListener("online", later);
     }
-    await workers.register("/sw.js", { updateViaCache: "none" });
+    // A first registration can be waiting for /sw.js when another tab clears
+    // the models. Let the installer verify the request after the script arrives.
+    // Keep the installed address on upgrades so older tabs don't switch it back.
+    const site = await workers.getRegistration("/");
+    if (ready !== model) return;
+    const path = site?.active?.scriptURL === location.origin + "/sw.js" ? "/sw.js" : "/sw.js?auto";
+    const registration = await workers.register(path, { updateViaCache: "none" });
+    registration?.installing?.postMessage({ installModel: ready === model ? model : null });
     // Not awaited: after an install that failed, nothing is ever ready.
     // The path only. A question mark part or a # part can hold somebody's words.
     workers.ready.then(({ active }) => {
