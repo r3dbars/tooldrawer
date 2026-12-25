@@ -13,16 +13,31 @@ import { select } from "./judge.mjs";
 
 const CLEANUP = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
 
+function pythonEnv(baseEnv = process.env) {
+  const env = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value !== undefined && key.toUpperCase() !== "PYTHONDONTWRITEBYTECODE") env[key] = value;
+  }
+  env.PYTHONDONTWRITEBYTECODE = "1";
+  return env;
+}
+
 function findPython3() {
   const candidates = process.platform === "win32"
     ? [["py", ["-3"]], ["python", []], ["python3", []]]
     : [["python3", []], ["python", []]];
+  const env = pythonEnv();
   for (const [cmd, prefix] of candidates) {
-    const probe = spawnSync(cmd, [...prefix, "-c", "import sys; print(sys.version_info[0])"], {
+    const probe = spawnSync(cmd, [...prefix, "-B", "-c", "import sys; print(sys.version_info[0])"], {
       encoding: "utf8",
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+      windowsHide: true,
+      env,
     });
-    if (!probe.error && probe.status === 0 && (probe.stdout ?? "").trim() === "3") return { cmd, prefix };
+    if (!probe.error && probe.signal === null && probe.status === 0 && (probe.stdout ?? "").trim() === "3") {
+      return { cmd, prefix };
+    }
   }
   return null;
 }
@@ -48,7 +63,12 @@ test("standalone screening fails closed and cannot certify a device", t => {
   const input = { model: "example/test", file: "data", task: "test", devices: ["iphone"], local };
   function run(code) {
     writeFileSync(request, JSON.stringify(input));
-    const result = spawnSync(process.execPath, [join(import.meta.dirname, "compare.mjs"), request], { encoding: "utf8" });
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, "compare.mjs"), request], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+      windowsHide: true,
+    });
     assert.equal(result.status, code, result.stderr);
     return JSON.parse(result.stdout);
   }
@@ -94,9 +114,13 @@ test("sweep and direct builder require separate permission", async () => {
   assert.ok(py, "Python 3 interpreter is required to verify build.py opt-in guard");
   const result = spawnSync(py.cmd, [...py.prefix, "-B", join(import.meta.dirname, "build.py")], {
     encoding: "utf8",
-    env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 15_000,
+    windowsHide: true,
+    env: pythonEnv(),
   });
   assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.signal, null, "build.py exited via signal");
   assert.notEqual(result.status, 0);
   assert.match(result.stderr ?? "", /opt-in/);
 });
