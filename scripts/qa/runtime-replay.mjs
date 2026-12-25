@@ -11,6 +11,7 @@ import { closeSync, constants, fstatSync, mkdtempSync, openSync, readFileSync, r
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { isOfflineCode } from "../../src/tools/offline-code.js";
 import { guardArgs, isMain, refuse } from "../args.mjs";
 import { currentQaRun } from "../loop/qa-run.mjs";
@@ -78,26 +79,45 @@ function launcher(port, spki) {
   ].join("\n");
 }
 
-async function runCommand([file, ...args], env) {
+// ps is unavailable in the network sandbox. Probe only the detached group
+// we started. Once its leader is reaped, a live pid with that number would
+// mean reuse. Stop tracking at the first disappearance or identity change.
+async function interruptGroup(child, signal, graceMs) {
+  const pgid = child.pid;
+  if (!(pgid > 1)) return;
+  function send(pid, sig) {
+    try { return process.kill(pid, sig); }
+    catch (e) { if (e.code !== "ESRCH") throw e; return false; }
+  }
+  const owned = () => send(-pgid, 0) &&
+    ((child.exitCode === null && child.signalCode === null) || !send(pgid, 0));
+  for (const [sig, wait] of [[signal, graceMs], ["SIGKILL", 1000]]) {
+    if (!owned() || !send(-pgid, sig)) return;
+    const deadline = Date.now() + wait;
+    while (Date.now() < deadline) {
+      if (!owned()) return;
+      await delay(25);
+    }
+  }
+  if (owned()) throw Error("Interrupted QA group did not stop");
+}
+
+export async function runCommand([file, ...args], env, graceMs = 5000) {
   const child = spawn(file, args, { stdio: "inherit", env, detached: true });
   const signals = ["SIGINT", "SIGHUP", "SIGTERM"];
-  let stopped, deadline;
-  function stop(signal) {
-    stopped = signal;
-    // npm and Playwright start descendants. Signal only this command's group.
-    if (!child.pid) return;
-    const send = sig => {
-      try { process.kill(-child.pid, sig); } catch (e) { if (e.code !== "ESRCH") throw e; }
-    };
-    send(signal);
-    deadline ??= setTimeout(() => send("SIGKILL"), 5000);
-  }
+  const interrupted = Promise.withResolvers();
+  const stop = signal => interrupted.resolve(signal);
   for (const signal of signals) process.on(signal, stop);
   try {
-    const [code] = await once(child, "exit");
-    return stopped ? 1 : code ?? 1;
+    const exit = once(child, "exit");
+    const result = await Promise.race([exit, interrupted.promise]);
+    if (Array.isArray(result)) return result[0] ?? 1;
+
+    // npm can exit before the server it started. Wait for both.
+    await interruptGroup(child, result, graceMs);
+    await exit;
+    return 1;
   } finally {
-    clearTimeout(deadline);
     for (const signal of signals) process.off(signal, stop);
   }
 }

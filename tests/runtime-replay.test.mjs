@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,6 +14,39 @@ import pins from "../scripts/qa/runtime-pins.json" with { type: "json" };
 const sha = value => createHash("sha256").update(value).digest("hex");
 const primary = "cdn.jsdelivr.net", backup = "fastly.jsdelivr.net";
 const path = pins.find(pin => pin.path.endsWith(".mjs")).path;
+
+test("interruption drains the owned listener even when its parent exits at once", {
+  skip: process.platform === "win32" && "requires POSIX process groups",
+}, async () => {
+  // The grandchild ignores SIGTERM. Bound its lifetime even if cleanup regresses.
+  const listener = `
+    process.on("SIGTERM", () => {});
+    setTimeout(() => process.exit(1), 5000);
+    const server = require("node:net").createServer();
+    server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+  `;
+  const leader = `require("node:child_process").spawn(process.execPath,
+    ["-e", ${JSON.stringify(listener)}], { stdio: "inherit" });`;
+  const wrapper = `
+    import { runCommand } from "./scripts/qa/runtime-replay.mjs";
+    process.exitCode = await runCommand([process.execPath, "-e", ${JSON.stringify(leader)}], process.env, 150);
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", wrapper],
+    { stdio: ["ignore", "pipe", "inherit"], timeout: 7000 });
+  const exit = once(child, "exit");
+  const ready = once(child.stdout, "data").then(([data]) => Number(data));
+  const port = await Promise.race([ready, exit.then(() => null)]);
+  assert.ok(port > 0, "listener started");
+  const start = performance.now();
+  child.kill("SIGTERM");
+  assert.deepEqual(await exit, [1, null]);
+  assert.ok(performance.now() - start < 4000, "cleanup finished before the listener's safety timeout");
+  const probe = createServer();
+  try {
+    probe.listen(port, "127.0.0.1");
+    await once(probe, "listening");
+  } finally { probe.close(); }
+});
 
 test("each runtime pin names one current code path on both hosts", () => {
   assert.equal(pins.length, 12);
