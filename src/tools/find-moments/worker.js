@@ -2,6 +2,7 @@
 // Bundled to /edit-video-runtime/moments-worker.js beside ONNX Runtime Web files.
 // No default exports.
 import { fetchFindMomentsAsset, FIND_MOMENTS_FILES, FIND_MOMENTS_ASSETS } from "./assets.js";
+import { libraryName } from "../video-libraries.js";
 import { averageEmbeddings, CLIP_SIZE, createClipTokenizer, l2Normalize, queryPrompts } from "./core.js";
 
 // The npm package ships this same ESM bundle for its isolated local page.
@@ -22,10 +23,10 @@ function threadCount() {
 }
 
 async function startRuntime(base) {
-  const ort = await import(base + "ort.wasm.min.mjs");
+  const ort = await import(base + libraryName("ort.wasm.min.mjs"));
   const numThreads = threadCount();
   const stem = base + "ort-wasm-simd-threaded";
-  let mjs = stem + ".mjs";
+  let mjs = libraryName(stem + ".mjs");
   if (numThreads > 1) {
     const response = await fetch(mjs);
     if (!response.ok) {
@@ -35,7 +36,7 @@ async function startRuntime(base) {
   }
   Object.assign(ort.env.wasm, {
     numThreads,
-    wasmPaths: { mjs, wasm: stem + ".wasm" },
+    wasmPaths: { mjs, wasm: libraryName(stem + ".wasm") },
   });
   return ort;
 }

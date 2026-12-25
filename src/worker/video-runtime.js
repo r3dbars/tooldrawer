@@ -25,15 +25,17 @@ const POLICY = {
   "x-content-type-options": "nosniff",
 };
 
-// Only the address that names this build is kept for good. The worker finds its
-// libraries by plain name, so those check back each time and usually get a 304.
-export async function videoRuntime(url, request, build, read) {
+// Only an address that names what we serve now is kept for good: a worker by this
+// build, a library by the libraries' own version (src/tools/video-libraries.js). A
+// saved library then still opens without a connection. Any other address, such as one
+// from before a deploy, checks back each time.
+export async function videoRuntime(url, request, build, libraries, read) {
   const type = videoRuntimeType(url.pathname);
   const file = type && await read(request);
   if (!file || (!file.ok && file.status !== 304)) return new Response(null, { status: 404, headers: { ...POLICY, "cache-control": "no-store" } });
   const headers = new Headers(file.headers);
   for (const [name, value] of Object.entries(POLICY)) headers.set(name, value);
   headers.set("content-type", type);
-  headers.set("cache-control", url.searchParams.get("v") === build ? "public, max-age=31536000, immutable" : "public, no-cache");
+  headers.set("cache-control", url.searchParams.get("v") === (/worker\.js$/.test(url.pathname) ? build : libraries) ? "public, max-age=31536000, immutable" : "public, no-cache");
   return new Response(request.method === "HEAD" ? null : file.body, { status: file.status, headers });
 }

@@ -492,8 +492,9 @@ export function mountDrawer(tool, options) {
           return false;
         });
         if (signal.aborted || job !== local) return;
+        const lost = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message);
         const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
-          (videoTool && /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message));
+          (videoTool && lost);
         const beforeResult = opening && !committed;
         try {
           // The tool may have reported it already, at a more specific stage.
@@ -524,7 +525,7 @@ export function mountDrawer(tool, options) {
           retry.onclick = null;
         } else if (beforeResult && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
-        else if (failedImport)
+        else if (failedImport || lost)
           notice.textContent = "Could not load this tool. Check your connection, then choose Retry.";
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }

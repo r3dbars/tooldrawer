@@ -15,6 +15,7 @@ import { Worker } from "node:worker_threads";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMain, readArgs } from "./args.mjs";
+import { libraryVersion } from "./edit-video-runtime.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -940,7 +941,7 @@ async function runBuild({ force = false } = {}) {
       SITE_TOOL_CHUNKS: siteToolChunks, SITE_NEED_CHUNKS: siteNeedChunks,
       GUIDE_VERSION: guideVersion,
       JS_VERSION: jsVersion, CSS_VERSION: version, UI_HASH: hash,
-      STANDALONE_HTML: standalone,
+      STANDALONE_HTML: standalone, VIDEO_LIBRARIES: libraryVersion(),
     };
     const chatPartLines = [
       `const _CH = ${JSON.stringify(escHead)};\n`,

@@ -149,6 +149,13 @@ test("only a library's damaged files are dropped, and a decoded compact copy cou
   saved.set(root + "a.onnx", new Response(Uint8Array.of(9, 9, 9)));
   assert.equal(await drop({ m: { files } }, "m"), true);
   assert.deepEqual([...saved.keys()], [root + "b.onnx"]);
+  // The library saves its runtime here too. A damaged one stopped Speech to Text for good.
+  const runtime = host => `https://${host}.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.`;
+  const later = runtime("cdn").replace("1.31.0", "1.32.0") + "wasm";
+  for (const url of [runtime("cdn") + "wasm", runtime("fastly") + "mjs", later]) saved.set(url, new Response(Uint8Array.of(9)));
+  assert.equal(await drop({ m: { files } }, "m"), true);
+  assert.deepEqual([...saved.keys()], [root + "b.onnx", later]);
+  assert.equal(await drop({ m: { files } }, "m"), false);
   globalThis.caches.open = async () => { throw new DOMException("Denied", "SecurityError"); };
   assert.equal(await drop({ m: { files } }, "m"), false);
 });

@@ -98,8 +98,12 @@ test("@cutout @error a damaged saved model is replaced without the person notici
   }
 });
 
-test("@transcribe @error a damaged saved model is dropped, so trying again works", async ({ page }) => {
-  const bucket = "transformers-cache", url = LIBRARY + "moonshine-tiny-ONNX/resolve/main/onnx/encoder_model_quantized.onnx";
+// The library also saves the runtime it runs on, and never checks that copy either.
+for (const [name, url] of [
+  ["model", LIBRARY + "moonshine-tiny-ONNX/resolve/main/onnx/encoder_model_quantized.onnx"],
+  ["runtime", "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.wasm"],
+]) test(`@transcribe @error a damaged saved ${name} is dropped, so trying again works`, async ({ page }) => {
+  const bucket = "transformers-cache";
   await page.goto("/health");
   await damage(page, bucket, url);
   await page.goto("/transcribe");
