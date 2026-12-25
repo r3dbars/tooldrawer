@@ -112,10 +112,13 @@ describe("MCP calls", () => {
     });
     delete process.env.DO_NOT_TRACK;
     process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
-    t.mock.method(globalThis, "fetch", async (_, { body }) => {
+    // Node 20 exposes fetch through an accessor that mock.method cannot replace.
+    const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    t.after(() => Object.defineProperty(globalThis, "fetch", fetchDescriptor));
+    globalThis.fetch = async (_, { body }) => {
       rows.push(JSON.parse(body));
       return new Response(null, { status: 204 });
-    });
+    };
     const controller = new AbortController();
     const jobs = {
       stop() {},

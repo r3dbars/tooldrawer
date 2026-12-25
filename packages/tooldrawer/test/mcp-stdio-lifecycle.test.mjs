@@ -104,10 +104,13 @@ test("a successful worker return after cancellation still reports a cancelled ca
   process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
   delete process.env.DO_NOT_TRACK;
   const reports = new EventEmitter();
-  t.mock.method(globalThis, "fetch", async (_, { body }) => {
+  // Node 20 exposes fetch through an accessor that mock.method cannot replace.
+  const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+  t.after(() => Object.defineProperty(globalThis, "fetch", fetchDescriptor));
+  globalThis.fetch = async (_, { body }) => {
     reports.emit("row", JSON.parse(body));
     return new Response(null, { status: 204 });
-  });
+  };
   const { call, cancel, runs } = await session(t);
   call(1, 0, false);
   await setImmediate();
