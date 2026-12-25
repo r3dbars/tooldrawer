@@ -85,3 +85,63 @@ test("compact guide keeps long command names and the video handoff", () => {
   for (const name of [...original, ...names]) assert.ok(guide.split(/\s+/).includes(name), name);
   assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
 });
+
+async function json(...args) {
+  let stdout = "";
+  const code = await runCli(args, { stdout: { write: text => { stdout += text; } } });
+  assert.equal(code, 0, stdout);
+  const body = JSON.parse(stdout);
+  assert.equal(stdout, JSON.stringify(body) + "\n");
+  return body;
+}
+
+test("the opt-in index points every command, including batch, at its full schema", async () => {
+  const index = await json("list", "--json", "--index");
+  const full = await json("list", "--json");
+  assert.equal(index.count, LOCAL_TOOLS.length);
+  assert.equal(index.schema, "tooldrawer schema <cliName>");
+  assert.deepEqual(index.tools, LOCAL_TOOLS.map(({ cliName, summary }) => ({ cliName, summary })));
+  assert.deepEqual(index.batch, { cliName: "batch", summary: full.batch.summary });
+  for (const { cliName, summary } of [...index.tools, index.batch]) {
+    assert.match(summary, /\S/);
+    const detail = await json("schema", cliName);
+    assert.equal(detail.cliName, cliName);
+    assert.ok(detail.input.properties && detail.output.properties);
+    assert.equal(detail.help, `tooldrawer ${cliName} --help`);
+  }
+  assert.deepEqual(await json("list", "--json"), full);
+});
+
+test("the index preserves search order, limits and empty results", async () => {
+  for (const [query, limit] of [["pauses speech noise", "2"], ["pauses speech noise", "1"], ["clean_audio", "1"], ["zzqqzz", "1"]]) {
+    const args = ["--json", "list", "--query", query, "--limit", limit];
+    const full = await json(...args);
+    const index = await json(...args, "--index");
+    assert.equal(index.query, query);
+    assert.equal(index.total, LOCAL_TOOLS.length);
+    assert.equal(index.count, full.count);
+    assert.deepEqual(index.tools.map(t => t.cliName), full.tools.map(t => t.cliName));
+  }
+});
+
+test("the index needs --json and leaves the human list alone", async () => {
+  let error = "";
+  const code = await runCli(["list", "--index"], {
+    stdout: { write: () => assert.fail("unexpected output") },
+    stderr: { write: text => { error += text; } },
+  });
+  assert.equal(code, 2);
+  assert.match(error, /--json/);
+});
+
+test("index size with longer command names and the longest live job hint", async t => {
+  const index = await json("list", "--json", "--index");
+  const tools = index.tools.filter(tool => original.includes(tool.cliName));
+  const summary = tools.map(tool => tool.summary).sort((a, b) => Buffer.byteLength(b) - Buffer.byteLength(a))[0];
+  for (const count of [25, 100]) {
+    while (tools.length < count) tools.push({ cliName: "restore-video-v" + (tools.length + 1), summary });
+    const size = bytes({ ...index, count, tools });
+    t.diagnostic(`index with ${count} tools: ${size} bytes`);
+    if (count === 25) assert.ok(size < 15_000);
+  }
+});
