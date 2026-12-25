@@ -4,6 +4,9 @@
 // worker, and closing the tool releases the idle one.
 import { reportError } from "../ui/metrics.js";
 
+// A prepared model can take as much memory as one that has run a job.
+// Give either back after five minutes without a file.
+const REST = 5 * 60_000;
 const idle = new Map();
 // The fixed labels a worker's own reports carry ({tool, model_id, backend}),
 // set by whoever spawned or kept it.
@@ -30,15 +33,16 @@ function park(key, worker) {
     crashed("worker_failed", worker);
     if (!discard(key, worker)) worker.terminate();
   };
-  idle.set(key, worker);
+  const timer = setTimeout(discard, REST, key, worker);
+  timer.unref?.(); // In Node, waiting for this must not keep a test running.
+  idle.set(key, { worker, timer });
 }
 
 // Drop an idle worker that can no longer serve a job, such as one whose
 // preparation failed. A job that already claimed it handles it itself.
 export function discard(key, worker) {
-  if (idle.get(key) !== worker) return false;
-  idle.set(key, null);
-  worker.terminate();
+  if (!worker || idle.get(key)?.worker !== worker) return false;
+  claim(key).terminate();
   return true;
 }
 
@@ -69,16 +73,12 @@ export function hold(key) {
 
 // Take the idle worker for a job, if there is one.
 export function claim(key) {
-  const worker = idle.get(key);
-  if (!worker) return;
+  const entry = idle.get(key);
+  if (!entry) return;
+  clearTimeout(entry.timer);
   idle.set(key, null);
-  return worker;
+  return entry.worker;
 }
-
-// A kept model holds hundreds of megabytes. When its open tool sits unused this
-// long, give them back: the next job loads the saved model in about a second.
-const REST = 5 * 60_000;
-const resting = new Map();
 
 // After a successful job, keep the worker if its tool is still open. A job that
 // started before the prepared worker arrived has loaded the model and may hold
@@ -86,19 +86,15 @@ const resting = new Map();
 const used = new WeakSet();
 export function keep(key, worker, tags) {
   const current = idle.get(key);
-  if (current === undefined || (current && used.has(current))) return false;
-  current?.terminate();
+  if (current === undefined || (current && used.has(current.worker))) return false;
+  claim(key)?.terminate();
   used.add(worker);
   if (tags) tagsOf.set(worker, tags);
   park(key, worker);
-  clearTimeout(resting.get(key));
-  const timer = setTimeout(discard, REST, key, worker);
-  timer.unref?.(); // In Node, waiting for this must not keep a test running.
-  resting.set(key, timer);
   return true;
 }
 
 export function release(key) {
-  idle.get(key)?.terminate();
+  claim(key)?.terminate();
   idle.delete(key);
 }
