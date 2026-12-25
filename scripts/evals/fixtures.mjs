@@ -201,6 +201,10 @@ const SCAFFOLD_REPO_FILES = [
   "packages/tooldrawer/package.json",
   "packages/tooldrawer/LICENSE",
   "packages/tooldrawer/bin/tooldrawer.mjs",
+  "README.md", "public/install.html", "src/edition.js", "src/worker/install-md.js", "src/worker/discovery.js",
+  "scripts/build-agent-skills.mjs", "scripts/qa-matrix.mjs", "scripts/qa/telemetry-coverage-cli.mjs", "scripts/connector-acceptance.mjs",
+  ".github/workflows/local-package.yml", "packages/tooldrawer/test/cli-workflows.test.mjs", "packages/tooldrawer/test/receipt.test.mjs",
+  "tests/qa-matrix.test.mjs", "tests/loopback-model-delivery.test.mjs", "tests/model-download.test.mjs",
 ];
 
 function buildFreshCaseRecord({ trialDir, repoDir, toolId, index, c, stamp, adapterSha }) {
@@ -436,6 +440,7 @@ function buildScaffoldMetadataFixture(dir, spec) {
   for (const rel of SCAFFOLD_REPO_FILES) copyRelFile(repoDir, rel);
   copyRelDir(repoDir, ".agents/skills/new-tool/scripts");
   copyRelDir(repoDir, "packages/tooldrawer/src");
+  copyRelDir(repoDir, "public/.well-known/agent-skills");
 
   const weightPayload = "synthetic-onnx-model-bytes".padEnd(Math.min(spec.weightBytes, 64), "x");
   const weights = writeAsset(join(extDir, "model.onnx"), weightPayload);
