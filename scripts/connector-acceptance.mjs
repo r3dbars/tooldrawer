@@ -179,7 +179,10 @@ function validWav(id, buf) {
           buf.readUInt16LE(offset + 24) < 22 || buf.readUInt16LE(offset + 24) + 18 > size ||
           buf.toString("hex", offset + 32, offset + 48) !== "0100000000001000800000aa00389b71")) return;
     }
-    else if (tag === "data") datas++;
+    else if (tag === "data") {
+      if (fmts !== 1) return;
+      datas++;
+    }
     offset = next;
   }
   if (offset !== buf.length || fmts !== 1 || datas !== 1) return;
@@ -201,12 +204,16 @@ function validSpeakersJson(buf) {
   try { data = JSON.parse(text); } catch { return false; }
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
   if (data.speakerCount !== 2 || !Array.isArray(data.turns) || data.turns.length < 2) return false;
-  const bySpeaker = new Map();
+  const bySpeaker = new Map(), turnIds = new Set();
   let maxEnd = 0, prevStart = -1;
   for (const t of data.turns) {
     if (!t || typeof t !== "object" || Array.isArray(t)) return false;
     if (!Number.isFinite(t.start) || t.start < 0 || !Number.isFinite(t.end) || t.end <= t.start || t.start < prevStart) return false;
     prevStart = t.start;
+    if (t.id !== undefined) {
+      if (typeof t.id !== "string" || !t.id.trim() || turnIds.has(t.id)) return false;
+      turnIds.add(t.id);
+    }
     if (t.durationSec !== undefined && (!Number.isFinite(t.durationSec) || t.durationSec <= 0 ||
         Math.abs(t.durationSec - (t.end - t.start)) > 0.05)) return false;
     if (t.speaker !== undefined && (typeof t.speaker !== "string" || !t.speaker.trim())) return false;
@@ -214,10 +221,13 @@ function validSpeakersJson(buf) {
     if (t.speakerId === null && data.transcriptAligned === true && t.speaker === "Unknown") continue;
     if (typeof t.speakerId !== "string" || !t.speakerId.trim()) return false;
     let stat = bySpeaker.get(t.speakerId);
-    if (!stat) bySpeaker.set(t.speakerId, stat = { count: 0, speakingSec: 0, labels: new Set() });
+    if (!stat) bySpeaker.set(t.speakerId, stat = { count: 0, speakingSec: 0 });
     stat.count++;
     stat.speakingSec += t.end - t.start;
-    if (t.speaker !== undefined) stat.labels.add(t.speaker);
+    if (t.speaker !== undefined) {
+      if (stat.label !== undefined && t.speaker !== stat.label) return false;
+      stat.label = t.speaker;
+    }
   }
   if (bySpeaker.size !== 2) return false;
   if (data.durationSec !== undefined && (!Number.isFinite(data.durationSec) || data.durationSec <= 0 ||
@@ -225,18 +235,28 @@ function validSpeakersJson(buf) {
   if (data.speakers !== undefined) {
     if (!Array.isArray(data.speakers) || data.speakers.length !== 2) return false;
     const listed = new Set();
+    // Like summarizeSpeakers, exclude unassigned turns and count overlapping voices separately.
+    const total = [...bySpeaker.values()].reduce((sum, stat) => sum + stat.speakingSec, 0);
+    if (!Number.isFinite(total)) return false;
     for (const s of data.speakers) {
       if (!s || typeof s !== "object" || Array.isArray(s)) return false;
       const stat = typeof s.id === "string" && s.id.trim() ? bySpeaker.get(s.id) : null;
       if (!stat || listed.has(s.id)) return false;
       if (s.label !== undefined) {
         if (typeof s.label !== "string" || !s.label.trim()) return false;
-        for (const lbl of stat.labels) if (lbl !== s.label) return false;
+        if (stat.label !== undefined && stat.label !== s.label) return false;
       }
       if (s.turnCount !== undefined && (!Number.isInteger(s.turnCount) || s.turnCount !== stat.count)) return false;
       if (s.speakingSec !== undefined && (!Number.isFinite(s.speakingSec) || s.speakingSec <= 0 ||
           Math.abs(s.speakingSec - stat.speakingSec) > Math.max(0.05, stat.count * 0.002))) return false;
-      if (s.share !== undefined && (!Number.isFinite(s.share) || s.share < 0 || s.share > 1)) return false;
+      if (s.share !== undefined && (!Number.isFinite(s.share) || s.share < 0 || s.share > 1 ||
+          Math.abs(s.share - stat.speakingSec / total) > 0.0001)) return false;
+      const { sampleStartSec: start, sampleEndSec: end } = s;
+      if (start !== undefined || end !== undefined) {
+        // Edits can retain an existing preview within 50 ms of the new turn.
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start ||
+            !data.turns.some(t => t.speakerId === s.id && start >= t.start - 0.05 && end <= t.end + 0.05)) return false;
+      }
       listed.add(s.id);
     }
     if (listed.size !== 2) return false;
