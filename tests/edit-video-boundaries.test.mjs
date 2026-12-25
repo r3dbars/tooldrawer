@@ -12,6 +12,18 @@ test("seeking to a join lands on the next kept word, even after several decimal 
   assert.equal(toEdited(kept, 2), keptLength(kept));
 });
 
+test("a slider midpoint at a join takes the next range, but a seek just before it stays put", () => {
+  // The two sides have the same duration in tenths. The slider scales the
+  // whole length, while the player adds the first two ranges separately.
+  for (let i = 4; i <= 10; i++) for (let j = 14; j <= 20; j++) for (let k = 24; k <= 30; k++) {
+    const kept = [[0, i / 10], [j / 10, k / 10], [4, (40 + i + k - j) / 10]];
+    const halfway = keptLength(kept) * 500 / 1000;
+    assert.ok(Math.abs(toSource(kept, halfway) - 4) < 1e-12, JSON.stringify(kept));
+    assert.ok(toSource(kept, halfway - 1e-12) < k / 10);
+    assert.ok(toSource(kept, halfway + 1e-12) > 4);
+  }
+});
+
 test("separate cuts keep a full 30 ms beat and discard shorter gaps, overlaps and joins", () => {
   const beat = start => keptRanges([
     { pause: true, start: 0, end: 2, cut: 1 },
