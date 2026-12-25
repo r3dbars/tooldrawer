@@ -11,9 +11,10 @@
 // contents. Start with a clean Node environment. Pass test hooks as command
 // arguments since the launcher replaces NODE_OPTIONS for its children.
 //
-// Requires Node 24+ and /usr/bin/sandbox-exec (deprecated). No fallback. Dynamic
-// ports, network downloads and some IPC will fail. The guard covers accidental
-// direct requests. Local relays, OS services and existing browsers are outside it.
+// Requires macOS /usr/bin/sandbox-exec (deprecated) and Node with process.execve.
+// No fallback. Dynamic ports, network downloads and some IPC will fail.
+// The guard covers accidental direct requests. Local relays, OS services
+// and existing browsers are outside it.
 import { spawn, spawnSync } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
@@ -76,7 +77,7 @@ export async function verifyAndRun(tcpPort, udpPort, command) {
 
 async function launch(ports, command) {
   if (process.platform !== "darwin" || typeof process.execve !== "function")
-    throw Error("Requires macOS sandbox-exec and Node 24+");
+    throw Error("Requires macOS sandbox-exec and Node with process.execve");
   const env = { ...process.env, QA_MODEL_CACHE: "1", TD_LOCAL_PORTS: ports.join(",") };
   if (ports.length) env.QA_PORT = ports[0];
   for (const key of Object.keys(env))

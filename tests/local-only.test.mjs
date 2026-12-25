@@ -10,7 +10,8 @@ import test from "node:test";
 import { promisify } from "node:util";
 
 const launcher = "scripts/qa/local-only.mjs";
-const mac = { skip: process.platform === "darwin" && existsSync("/usr/bin/sandbox-exec") ? false : "needs macOS sandbox-exec" };
+const canExec = process.platform === "darwin" && typeof process.execve === "function";
+const mac = { skip: canExec && existsSync("/usr/bin/sandbox-exec") ? false : "needs macOS sandbox-exec and Node with process.execve" };
 const command = ["--", process.execPath, "-e", 'console.log("COMMAND RAN")'];
 
 async function run(args, { setup, file = launcher, env } = {}) {
@@ -45,8 +46,16 @@ test("help, bad ports and malformed commands never start QA", async () => {
 
 test("unsupported platforms and missing sandbox-exec fail closed", async () => {
   stopped(await run(command, { setup: 'Object.defineProperty(process, "platform", {value:"linux"});' }), /Requires macOS/);
-  if (process.platform === "darwin")
+  if (canExec)
     stopped(await run(command, { setup: replaceSandbox('return spawn("/missing/sandbox-exec", args, options);') }), /ENOENT/);
+});
+
+test("missing process.execve stops the command before sandbox launch", async () => {
+  const setup = `
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    Object.defineProperty(process, "execve", { value: undefined });
+  `;
+  stopped(await run(command, { setup }), /Requires macOS sandbox-exec and Node with process\.execve/);
 });
 
 // Inject faults into the launcher process only. The real launcher has no
