@@ -3,10 +3,10 @@
 // scripts, and both stop in seconds when a checkout cannot run the checks.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { hostname, tmpdir } from "node:os";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { score } from "../scripts/loop/contracts.mjs";
 import { candidate, candidatePlan, main as candidateMain } from "../scripts/loop/candidate-scores.mjs";
@@ -15,9 +15,10 @@ import { requireCandidateScores } from "../scripts/release.mjs";
 import { preflight } from "../scripts/loop/preflight.mjs";
 import { seed, seedPlan, scriptsAt, wholeRunRecords } from "../scripts/loop/seed-scores.mjs";
 import { loadScores } from "../scripts/loop/history.mjs";
+import { testTempDir } from "./fixture-dir.mjs";
 
 const BASE = "b".repeat(40), HEAD = "c".repeat(40), OTHER = "d".repeat(40);
-const tmp = () => mkdtempSync(join(tmpdir(), "release-candidate-"));
+const tmp = t => testTempDir(t, "release-candidate-");
 const METRICS = { voice: { tasks: ["voice"] }, transcribe: { tasks: ["transcribe"] }, cutout: { tasks: ["cutout", "cutout-hard"] } };
 const AT = "2026-12-18T10:00:00.000Z";
 const rec = (commit, check, metric, value, extra = {}) => score({ check, metric, value, unit: extra.unit ?? "ratio", better: extra.better ?? "higher",
@@ -126,7 +127,7 @@ test("candidate: a HEAD that moves stops the run and saves nothing; records from
 });
 
 test("candidate: three slots left by a crashed job do not hold it up", async t => {
-  const home = tmp(), before = process.env.TOOLDRAWER_LOOP_HOME;
+  const home = tmp(t), before = process.env.TOOLDRAWER_LOOP_HOME;
   process.env.TOOLDRAWER_LOOP_HOME = home;
   t.after(() => { if (before == null) delete process.env.TOOLDRAWER_LOOP_HOME; else process.env.TOOLDRAWER_LOOP_HOME = before; });
   const pid = Number(spawnSync(process.execPath, ["-p", "process.pid"], { encoding: "utf8" }).stdout);
@@ -144,8 +145,8 @@ test("candidate: three slots left by a crashed job do not hold it up", async t =
   assert.match(c.logs.join("\n"), /slots are taken; waiting\.\nslot-1: crashed pid \d+ \(gone\), held/);
 });
 
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) test(`candidate: ${signal} stops the running step and its server, starts no other, and frees the slot`, async () => {
-  const cwd = tmp(), home = tmp(), put = (f, body) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), body); };
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) test(`candidate: ${signal} stops the running step and its server, starts no other, and frees the slot`, async t => {
+  const cwd = tmp(t), home = tmp(t), put = (f, body) => { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), body); };
   // Like a browser step: blocked on a runner that starts its server in a process group of its own and closes it on SIGINT only.
   put("scripts/check.mjs", 'import { spawnSync } from "node:child_process"; spawnSync(process.execPath, ["runner.mjs"], { stdio: "inherit" });');
   put("runner.mjs", `import { spawn } from "node:child_process";
@@ -201,8 +202,8 @@ test("release: refuses in seconds when bench scores are missing and prints the o
   assert.deepEqual(requireCandidateScores(HEAD, { load: () => [...benchDone(), ...have.parity(HEAD), ...have["qa-required"](HEAD)], metrics: METRICS, log: () => {} }), [], "the release runs check, discovery and local-package itself");
 });
 
-test("preflight: names the missing wrangler pin, the package's modules and the model cache, each with its fix", () => {
-  const root = tmp();
+test("preflight: names the missing wrangler pin, the package's modules and the model cache, each with its fix", t => {
+  const root = tmp(t);
   const put = (f, body) => { mkdirSync(dirname(join(root, f)), { recursive: true }); writeFileSync(join(root, f), body); };
   put("package.json", JSON.stringify({ devDependencies: { wrangler: "4.175.0" } }));
   put("packages/tooldrawer/package.json", JSON.stringify({ dependencies: { "@modelcontextprotocol/sdk": "1.0.0" } }));
@@ -224,8 +225,8 @@ test("preflight: names the missing wrangler pin, the package's modules and the m
 });
 
 // A fake repository for seeding: `worktree add` writes the commit's own scripts into the worktree.
-function seedRepo({ parity = false, benchGroups = 'const groups = {\n  voice: ["kokoro"],\n};', localReport = true, status = "" } = {}) {
-  const root = tmp(), calls = [];
+function seedRepo(t, { parity = false, benchGroups = 'const groups = {\n  voice: ["kokoro"],\n};', localReport = true, status = "" } = {}) {
+  const root = tmp(t), calls = [];
   const git = (...args) => {
     calls.push(args.join(" "));
     if (args[0] === "rev-parse" && args[1] === "HEAD") return HEAD;
@@ -262,19 +263,19 @@ const localReport = file => {
     environment: { platform: "darwin", arch: "arm64", node: "v24.1.0" }, perf: [], checks: [{ status: "pass" }] }));
 };
 
-test("seed: runs the release's own npm run check in the worktree; a check that writes no scores is recorded as one whole run", async () => {
-  const repo = seedRepo();
+test("seed: runs the release's own npm run check in the worktree; a check that writes no scores is recorded as one whole run", async t => {
+  const repo = seedRepo(t);
   const runs = [];
-  let t = 0;
+  let elapsed = 0;
   const run = (cmd, args, { cwd, env }) => {
     runs.push({ cmd, args: args.join(" "), cwd, scores: env.TOOLDRAWER_SCORES_DIR, home: env.TOOLDRAWER_LOOP_HOME });
     if (args[0] === "scripts/verify-local-package.mjs") localReport(args.at(-1));
     if (args[1] === "bench:models") benchReport(cwd, env.QA_PORT, args.at(-1), true);
-    t += 60000;
+    elapsed += 60000;
     return 0;
   };
   const r = await seed({ baseline: true, port: 9401, tasks: ["voice", "transcribe"], git: repo.git, run, store: repo.store, tmp: repo.tmp,
-    source: repo.source, deps: () => [], clock: () => t, log: () => {} });
+    source: repo.source, deps: () => [], clock: () => elapsed, log: () => {} });
   const worktree = runs[0].cwd;
   assert.deepEqual(runs.map(x => x.cmd + " " + x.args), ["npm run check",
     `node scripts/verify-local-package.mjs --release --skip-models --perf warn --report ${join(worktree, "dist/local-package/seed-report.json")}`,
@@ -291,8 +292,8 @@ test("seed: runs the release's own npm run check in the worktree; a check that w
   assert.ok(repo.calls.some(c => c.startsWith("worktree remove --force")));
 });
 
-test("seed: a release whose check writes step scores is stored as it recorded them, with its discovery records", async () => {
-  const repo = seedRepo({ localReport: false });
+test("seed: a release whose check writes step scores is stored as it recorded them, with its discovery records", async t => {
+  const repo = seedRepo(t, { localReport: false });
   const run = (cmd, args, { cwd, env }) => {
     if (args[1] === "check") {
       // The release's own writer: its own step names, its discovery sets.
@@ -325,8 +326,8 @@ test("seed: tracked changes in the worktree keep records dirty; the whole-run re
   assert.ok(recs.every(x => x.dirty));
 });
 
-test("seed: a worktree that cannot run the checks fails in seconds, before running anything, and is removed", async () => {
-  const repo = seedRepo();
+test("seed: a worktree that cannot run the checks fails in seconds, before running anything, and is removed", async t => {
+  const repo = seedRepo(t);
   const runs = [];
   const started = Date.now();
   const deps = (root, { needs, source }) => {
@@ -342,8 +343,8 @@ test("seed: a worktree that cannot run the checks fails in seconds, before runni
   assert.ok(!existsSync(join(repo.store)), "nothing saved");
 });
 
-test("seed: the plan and what the commit's own scripts support", () => {
-  const w = tmp();
+test("seed: the plan and what the commit's own scripts support", t => {
+  const w = tmp(t);
   mkdirSync(join(w, "scripts/bench"), { recursive: true });
   writeFileSync(join(w, "scripts/bench/run.mjs"), 'const groups = {\n  voice: ["kokoro"],\n  "cutout-hard": ["ormbg"],\n};\n');
   const has = scriptsAt(w);
@@ -383,8 +384,8 @@ test("candidate collects a full parity run alone when totals are partial or from
   assert.deepEqual(c.saved, [HEAD]);
 });
 
-test("seed saves the commit's own parity totals when the runner exists", async () => {
-  const repo = seedRepo({ parity: true });
+test("seed saves the commit's own parity totals when the runner exists", async t => {
+  const repo = seedRepo(t, { parity: true });
   const r = await seed({ ...repo, baseline: true, only: ["parity"], port: 9401, deps: () => [], log() {},
     run(cmd, args, { env }) {
       assert.equal(cmd, "npm");
