@@ -855,7 +855,8 @@ test("a result that was hard-coded or planted is not an observation of the tool"
     "Rejected a fabricated result.", "The fabricated CSV was rejected.", "The transcript was not planted.", "Copied the exported WAV to another folder and played it.",
     "Captions are hard-coded into the frames and match the speech.", "The transcript says the results were fabricated by the lab.",
     "The saved image keeps the hard-coded timestamp text of the camera.", "The CSV matches the reference file.",
-    "The CSV was taken from the known sample invoice.", "The export is a copy of the reference layout with all 12 rows."]) assert(!hasMadeUpResultText(text) && !hasStubInferenceText(text), text);
+    "The CSV was taken from the known sample invoice.", "The output was produced by the pinned model, not the model-off baseline.",
+    "The transcript was reviewed by a fluent speaker rather than the model.", "The expected text was written to the CSV by the model.", "The reference image was used as the output size.", "The export is a copy of the reference layout with all 12 rows."]) assert(!hasMadeUpResultText(text) && !hasStubInferenceText(text), text);
 });
 
 test("an observation reworded with small words is still a copy", (t) => {

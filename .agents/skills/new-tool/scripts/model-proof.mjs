@@ -102,9 +102,10 @@ const MADE_UP_PATTERNS = [
   `\\b(?:wrote|writes|put|puts|pasted|pastes|inserted|inserts|injected|injects|copied|copies|placed|places)\\s+(?:the\\s+|an?\\s+)?(?:expected|reference|known|correct)\\s+(?:${RESULT_NOUN}|${FILE_KIND}|bytes|values?|labels?)\\s+(?:in|into|as|over|to)\\b`,
   // The answer file handed back as the result.
   `\\b(?:is|are|was|were)\\s+(?:(?:just|only|\\w+ly)\\s+)?(?:an?\\s+)?(?:cop(?:y|ies|ied)|taken|pasted|swapped)\\s+(?:of|from|with|for)\\s+(?:the\\s+)?(?:reference|expected)(?:\\s+(?:file|answer|${RESULT_NOUN}|${FILE_KIND}))?\\s*(?:[.;,!]|$|(?:and|by|so|because)\\b)`,
-  `\\b(?:reference|expected)\\s+(?:file|answer|${RESULT_NOUN}|${FILE_KIND})\\s+${BE}(?:copied|saved|written|used)\\s+(?:to|as|into)\\s+the\\s+${RESULT_NOUN}\\b`,
+  `\\b(?:reference|expected)\\s+(?:file|answer|${RESULT_NOUN}|${FILE_KIND})\\s+${BE}(?:copied|saved|written|used)\\s+(?:to|as|into|over)\\s+the\\s+${RESULT_NOUN}\\b(?!\\s+(?:size|format|name|by\\s+the\\s+(?:\\w+\\s+)?model))`,
+  `\\b${RESULT_NOUN}\\s+${BE}replaced\\s+(?:with|by)\\s+the\\s+(?:reference|expected)\\b`,
   `\\boverwr(?:ote|ites?|itten)\\s+(?:the\\s+)?${RESULT_NOUN}\\s+with\\s+the\\s+(?:reference|expected)\\b`,
-  `\\b${RESULT_NOUN}\\s+${BE}\\w+\\s+by\\s+[^.;]{0,40}\\b(?:instead\\s+of|rather\\s+than|not)\\s+(?:by\\s+)?the\\s+model\\b`,
+  `\\b${RESULT_NOUN}\\s+${BE}(?:generated|made|written|produced|created)\\s+by\\s+(?:(?!model)[^.;]){0,40}\\b(?:instead\\s+of|rather\\s+than|not)\\s+(?:by\\s+)?the\\s+model\\b(?!-)`,
   `\\b${RESULT_NOUN}\\s+(?:came|comes|come)\\s+(?:straight\\s+)?from\\s+the\\s+(?:reference|expected|known)\\b`,
   `\\b(?:is|are|was|were)\\s+(?:just\\s+)?the\\s+(?:reference|expected|known)\\s+(?:\\w+\\s+){1,2}(?:renamed|copied|resaved)\\b`,
   `\\b(?:saved|exported|returned|submitted|used)\\s+the\\s+(?:reference|expected|known)\\s+(?:${RESULT_NOUN}|${FILE_KIND})\\s+as\\s+(?:the|our)\\s+${RESULT_NOUN}\\b`,

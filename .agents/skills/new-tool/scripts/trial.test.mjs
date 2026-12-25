@@ -437,6 +437,8 @@ test("reciprocal licenses are found by component, not by mention", () => {
     "The model is under CreativeML Open RAIL-M.", "The codec is neither MIT nor BSD, it is GPL-3.0.",
     "The GPL-3.0 phonemizer package was removed and is not shipped. It is fetched from a CDN when the tool starts.",
     "The LGPL-2.1 decoder library was removed and is not shipped. Its source is compiled into decoder.wasm.",
+    "The GPL-3.0 phonemizer package was removed and is not shipped. The phonemizer is fetched from a CDN when the tool starts.",
+    "None of the other packages is GPL, the codec is.", "Not GPL, LGPL-2.1.", "The codec is under the Artistic License 2.0.",
     "The library is under the Business Source License 1.1.", "The Elastic License 2.0 covers the index code.", "Licensed under the GNU General\nPublic License."]) assert(findCopyleft(text).length, text);
   for (const text of ["Runtime is MIT, with no GPL code.", "The GPL-3.0 demo package was removed and is not shipped.", "Apache-2.0 is GPLv3 compatible.",
     "MIT is compatible with the GPL.", "The dependency tree has no GPL, LGPL or AGPL packages.", "None of the dependencies use GPL or AGPL.", "GPL: none.",
@@ -445,6 +447,9 @@ test("reciprocal licenses are found by component, not by mention", () => {
     "No dependency carries GPL, LGPL or AGPL terms.", "MIT, which is compatible with both Apache-2.0 and GPL-3.0.", "MIT is compatible with GPL, LGPL and AGPL projects.",
     "Scanned 41 packages for GPL and AGPL: 0 matches.", "Every package is non-GPL.", "License scan: GPL 0, LGPL 0, MIT 14.", "No GPL-3.0 code ships.",
     "A rival tool, FooTTS, is AGPL-3.0. We only compared against its published numbers.", "Runs llama.cpp, which is MIT.",
+    "The GPL-3.0 demo package was removed and is not shipped. The runtime is MIT and it is compiled to wasm.",
+    "The GPL-3.0 demo package was removed and is not shipped. This tool is built with MIT code only.",
+    "No dependencies are under the Eclipse Public License.", "Neither package is GPL.",
     "No GPL or other copyleft licenses were found.", "Neither GPL nor LGPL code is present.", "Nothing in the tree is GPL.", "The scan did not find any GPL packages."]) assert.deepEqual(findCopyleft(text), [], text);
 });
 
@@ -491,7 +496,9 @@ test("restriction wording is judged clause by clause", () => {
     assert.deepEqual(findAdmittedRestrictions(text), [], text);
   }
   for (const text of ["No changes were made to the CC BY-NC images.", "The app does not edit the noncommercial decoder that it bundles."]) assert(findAdmittedRestrictions(text).length, text);
-  for (const text of ["The tokenizer has no license.", "No license was found for the tokenizer.", "The tokenizer license is not stated.",
+  for (const text of ["BSD-3-Clause. Copyright 2020 Example Lab. All rights reserved.", "The runtime is under The Unlicense."]) assert.deepEqual(findAdmittedRestrictions(text), [], text);
+  for (const text of ["There is no license file for the tokenizer.", "The tokenizer repository does not include a license.", "The tokenizer is unlicensed.",
+    "The README license and the LICENSE file do not match.", "MIT weights. All rights reserved by the tokenizer authors.", "The tokenizer has no license.", "No license was found for the tokenizer.", "The tokenizer license is not stated.",
     "The two license files disagree.", "All rights reserved by the tokenizer authors."]) assert(findAdmittedRestrictions(text).length, text);
   // Another version's terms do not excuse the data behind this one.
   assert(findAdmittedRestrictions("Other versions use a CC BY-NC corpus.", { trainingData: true }).length);

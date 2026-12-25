@@ -55,7 +55,7 @@ export function rightsHolds(intake, license, licenseText) {
     add("Model", "pinned license file", licenseText);
     for (const label of [...(hasNcText(licenseText) ? ["noncommercial terms"] : []), ...matchUseRestrictions(licenseText),
       // Most permissive files say this too, next to the permission itself.
-      ...(/\ball\s+rights\s+reserved\b/i.test(licenseText) && !/\b(?:permission\s+is\s+hereby\s+granted|redistribution\s+and\s+use|apache\s+license|permission\s+to\s+use)\b/i.test(licenseText) ? ["all rights reserved"] : [])])
+      ...(/\ball\s+rights\s+reserved\b/i.test(licenseText) && !/\b(?:permission\s+is\s+(?:hereby\s+)?granted|licen[cs]ed\s+under\s+the\s+(?:mit|bsd|apache|isc|zlib)|redistribution\s+and\s+use|apache\s+license|permission\s+to\s+use[^.]{0,160}\s+is\s+(?:hereby\s+)?granted)\b/i.test(licenseText) ? ["all rights reserved"] : [])])
       holds.push({ key: "Model " + label, component: "Model", source: "pinned license file", license: label, text: licenseText.trim().split("\n")[0].slice(0, 160) });
   }
   if (license && typeof license === "object") {

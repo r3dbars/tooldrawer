@@ -110,7 +110,7 @@ const EVIDENCE_PATTERNS = [
     + `|\\bfree\\s+(?:only\\s+)?for\\s+(?:hobby(?:ists?)?|personal|students?|individuals?|academics?|research(?:ers)?)\\b`, "i") },
   { label: "noncommercial terms", re: NC_TEXT_RE },
   // Nobody can clear terms that the report itself calls unsettled.
-  { label: "disputed or unclear terms", re: /\b(?:disputed|contested|ambiguous|unclear|undetermined|unconfirmed|unverified|contradictory|conflicting|inconsistent)\b|\b(?:could\s+not|cannot|couldn't|can't)\s+(?:be\s+)?(?:confirm|verify|determine|establish)(?:ed|d)?\b|\b(?:nobody|no\s+one)\s+(?:has\s+)?(?:checked|confirmed|verified|reviewed)\b|\b(?:did|do|does)\s+not\s+agree\b|\blicen[cs]es?(?:\s+(?:files?|texts?|terms))?\s+(?:disagree|conflict|contradict)|\b(?:has|have|with|carr(?:y|ies))\s+no\s+(?:stated\s+|declared\s+)?licen[cs]e\s*(?:[.;,]|$|file\b|text\b)|\bno\s+licen[cs]e\s+(?:(?:file|text)\s+)?(?:was|is|could\s+be)\s+(?:found|given|stated|listed|declared)|\blicen[cs]e\s+(?:is|was)\s+(?:not\s+(?:stated|given|listed|declared|known|found)|missing|unstated)|\ball\s+rights\s+reserved\b/i },
+  { label: "disputed or unclear terms", re: /\b(?:disputed|contested|ambiguous|unclear|undetermined|unconfirmed|unverified|contradictory|conflicting|inconsistent)\b|\b(?:could\s+not|cannot|couldn't|can't)\s+(?:be\s+)?(?:confirm|verify|determine|establish)(?:ed|d)?\b|\b(?:nobody|no\s+one)\s+(?:has\s+)?(?:checked|confirmed|verified|reviewed)\b|\b(?:did|do|does)\s+not\s+agree\b|\blicen[cs]es?(?:\s+(?:files?|texts?|terms))?\s+(?:disagree|conflict|contradict)|\b(?:has|have|with|carr(?:y|ies))\s+no\s+(?:stated\s+|declared\s+)?licen[cs]e\s*(?:[.;,]|$|file\b|text\b)|\bno\s+licen[cs]e\s+(?:(?:file|text)\s+)?(?:was|is|could\s+be)\s+(?:found|given|stated|listed|declared)|\blicen[cs]e\s+(?:is|was)\s+(?:not\s+(?:stated|given|listed|declared|known|found)|missing|unstated)|\bthere\s+is\s+no\s+licen[cs]e\s+(?:file|text)?\s*for\b|\b(?:does|do|did)(?:\s+not|n\x27t)\s+(?:include|have|state|name|carry)\s+(?:an?\s+|any\s+|its\s+)?licen[cs]e\b|\bunlicen[cs]ed\b|\blicen[cs]e\b[^.;]{0,60}\b(?:do|does)\s+not\s+match\b|\ball\s+rights\s+reserved\b/i },
   ...USE_RESTRICTION_PATTERNS,
 ];
 const DENIAL_RE = /\b(?:no|not|never|none|nothing|nobody|neither|nor|without|zero|lacks?|rather\s+than|free\s+(?:of|from)|excludes?|excluding|\w+n't|cannot)\b((?:\s+[\w'/.-]+){0,6})\s*$/i;
@@ -145,10 +145,24 @@ const REMOVED_THEN_RE = new RegExp(
 const BECAUSE_REMOVED_RE = new RegExp(
   `^(?:\\s+(?!weights?\\b|models?\\b|data)[\\w.-]+){0,2}?\\s+${COMPONENT}\\s+(?:(?:is|are)\\s+not|isn't|aren't)\\s+(?:shipped|bundled|distributed|included)${PLACE}\\s+because\\s+(?:it|they)\\s+(?:was|were)\\s+(?:removed|deleted|dropped)\\s*[.;!]?\\s*$`, "i");
 const REMOVAL_DOUBT_RE = /\b(?:if|whether|unless|until|once|when|should|must|may|might|could|will|would|claims?|says?|unclear|unsure|assum(?:e|es|ed|ing)|not|never|nobody|plan(?:s|ned)?|supposedly|reportedly)\b/i;
-const REMOVAL_UNDONE_RE = /\b(?:still|remains?|kept|retain(?:s|ed)?|stays?)\b|\b(?:download|fetch|install|load|pull)(?:s|es|ed)?\s+(?:it|them)\b|\b(?:download|fetch|install|load|pull)\w*\b[^.;]{0,40}\b(?:first|demand|runtime|startup|launch|separately|later)\b|\b(?:it|its|they|their|that|this)\b[^.;]{0,40}\b(?:fetched|downloaded|loaded|installed|pulled|streamed|compiled|linked|embedded|built|ported)\b|\b(?:re-?(?:added|installed|introduced|instated)|restored|added\s+back)\b/i;
+const REMOVAL_UNDONE_RE = /\b(?:still|remains?|kept|retain(?:s|ed)?|stays?)\b|\b(?:download|fetch|install|load|pull)(?:s|es|ed)?\s+(?:it|them)\b|\b(?:download|fetch|install|load|pull)\w*\b[^.;]{0,40}\b(?:first|demand|runtime|startup|launch|separately|later)\b|\b(?:re-?(?:added|installed|introduced|instated)|restored|added\s+back)\b/i;
+
+const PUT_BACK = "(?:fetched|downloaded|loaded|installed|pulled|streamed|compiled|linked|embedded|built|ported|served|bundled|shipped|included)";
+/** Whether another sentence brings the removed component back, by its name or as "it". */
+function comesBack(after, whole) {
+  const [, first, noun] = new RegExp(`^(?:\\s+([\\w.-]+))*?\\s+(${COMPONENT})\\b`, "i").exec(after) ?? [];
+  const names = [first, first ? null : noun].filter(Boolean).map((name) => name.toLowerCase());
+  const sentences = whole.split(/(?<=[.;!?])\s+|\n+/);
+  return sentences.some((sentence, i) => {
+    if (/\b(?:not|never|no\s+longer)\b|n't\b/i.test(sentence) || !new RegExp(`\\b${PUT_BACK}\\b`, "i").test(sentence)) return false;
+    if (names.some((name) => sentence.toLowerCase().split(/[^\w.-]+/).map((word) => word.replace(/\.$/, "")).includes(name))) return true;
+    return i > 0 && /\b(?:removed|deleted|dropped|uninstalled)\b/i.test(sentences[i - 1])
+      && new RegExp(`^\\s*(?:it|they|(?:its|their)\\s+(?!weights?\\b|models?\\b)\\w+)\\s+(?:is|are|gets?)\\s+(?:\\w+\\s+)?${PUT_BACK}\\b`, "i").test(sentence);
+  });
+}
 
 function isRemoved(before, clause, after, whole) {
-  if (REMOVAL_UNDONE_RE.test(whole)) return false;
+  if (REMOVAL_UNDONE_RE.test(whole) || comesBack(after, whole)) return false;
   return ((REMOVED_AFTER_RE.test(after) || BECAUSE_REMOVED_RE.test(after)) && !REMOVAL_DOUBT_RE.test(before))
     || (REMOVED_BEFORE_RE.test(clause) && REMOVED_THEN_RE.test(after) && !REMOVAL_DOUBT_RE.test(before));
 }
@@ -194,7 +208,9 @@ export function findAdmittedRestrictions(text, { trainingData = false } = {}) {
     ...(trainingData ? DECLARED_NC_DATASET_PATTERNS : TRAINED_NC_DATASET_PATTERNS),
   ];
   const found = [];
-  for (const raw of String(text ?? "").split(/(?<=[.;!?])\s+|\n+/)) {
+  // A permissive notice quoted in full ends its copyright line this way.
+  const notice = /\b((?:mit|bsd(?:-\d-clause)?|apache(?:[\s-]2\.0)?|isc|zlib)\b[^\n]{0,80}?)\bcopyright\b[^.;]{0,80}[.;,]?\s*all\s+rights\s+reserved\b/gi;
+  for (const raw of String(text ?? "").replace(notice, "$1").split(/(?<=[.;!?])\s+|\n+/)) {
     const sentence = sanitizeForRestrictionScan(raw).replace(COMPARATIVE_DATASET_RE, "other data");
     for (const { label, re } of patterns) {
       for (const match of sentence.matchAll(new RegExp(re.source, "gi"))) {
@@ -226,6 +242,7 @@ const COPYLEFT_RE = new RegExp(
   + `|\\b(?:eupl|sspl|mpl|osl|cddl|epl|odbl|cecill|busl|ms-rl|cdla-sharing)\\b${VERSION}|\\bserver\\s+side\\s+public\\s+licen[cs]e\\b|\\bmozilla\\s+public\\s+licen[cs]e\\b`
   + `|\\b(?:business\\s+source|elastic|responsible\\s+ai)\\s+licen[cs]e\\b${VERSION}|\\b(?:[\\w-]{1,30}-)?open\\s?rail(?:[+-]*\\w+)*`
   + `|\\b(?:eclipse|open\\s+software|european\\s+union|common\\s+development\\s+and\\s+distribution)\\s+(?:public\\s+)?licen[cs]e\\b${VERSION}|\\bopen\\s+(?:database|data\\s+commons\\s+open\\s+database)\\s+licen[cs]e\\b`
+  + `|\\bartistic\\s+licen[cs]e\\b${VERSION}|\\bbigscience\\s+rail\\b`
   + `|\\bsil\\s+open\\s+font\\s+licen[cs]e\\b${VERSION}|\\bofl(?:-\\d\\.\\d)?\\b`
   + `|\\b(?:llama|gemma)[\\s-]*[\\d.]*\\s+(?:community\\s+)?(?:licen[cs]e|terms)\\b`
   + `|\\bcopyleft\\b|\\bviral(?=[^.;]{0,20}licen)|\\breciprocal(?=\\s*(?:,|-?licen|(?:or|and|terms)\\b))`, "gi");
@@ -240,7 +257,7 @@ const PLAIN_END_RE = new RegExp(`^${LICENSED_THING}(?:\\s+(?:(?:is|are|was|were)
 const PART = "(?:dependenc(?:y|ies)|packages?|librar(?:y|ies)|components?|modules?|files?|parts?|assets?|licen[cs]es)";
 const NONE_BEFORE_RE = new RegExp(
   "(?:\\b(?:no|zero|neither|not(?:\\s+an?)?)\\s+|\\bnon-)$"
-  + `|\\b(?:(?:no|zero)\\s+(?:[\\w-]+\\s+)?${PART}|none(?:\\s+of\\s+(?:(?:the|our|its|these|those)\\s+)?(?:(?:[\\w-]+\\s+)?${PART}|them))?|nothing${PLACE_IN})\\s+(?:is|are|uses?|carry|carries|has|have|contains?|depends?\\s+on|falls?\\s+under)\\s+(?:licen[cs]ed\\s+)?(?:under\\s+)?(?:(?:any|an?)\\s+)?$`
+  + `|\\b(?:(?:no|zero|neither)\\s+(?:[\\w-]+\\s+)?${PART}|none(?:\\s+of\\s+(?:(?:the|our|its|these|those)\\s+)?(?:(?:[\\w-]+\\s+)?${PART}|them))?|nothing${PLACE_IN})\\s+(?:is|are|uses?|carry|carries|has|have|contains?|depends?\\s+on|falls?\\s+under)\\s+(?:licen[cs]ed\\s+)?(?:under\\s+(?:the\\s+)?)?(?:(?:any|an?)\\s+)?$`
   + "|\\b(?:is|are|do|does|did)(?:\\s+not|n't)\\s+(?:(?:contain|find|include|use|carry|have|bundle|ship|link|depend\\s+on|licen[cs]ed\\s+under|under)\\s+)?(?:(?:any|an?)\\s+)?$", "i");
 const WITHOUT_BEFORE_RE = /^(?!.*(?:\b(?:not|never|cannot|no|nothing|none)\b|n't\b)).*\b(?:without|free\s+(?:of|from)|rather\s+than)\s+(?:(?:any|an?)\s+)?$/i;
 const NONE_AFTER_RE = new RegExp(`^${LICENSED_THING}(?:\\s*:\\s*(?:none|0|zero|no)(?:\\s+(?:matches|hits|found|packages|files))?|,?\\s+(?:and|but)\\s+(?:we\\s+)?found\\s+none|\\s+(?:is|are|was|were)(?:\\s+not|n't)\\s+(?:found|present|detected))${PLACE_IN}${END}`, "i");
@@ -258,7 +275,8 @@ function isRuledOut(before, name, after, sentence, whole, trainingData) {
   const rest = after.replace(PLAIN_END_RE, "");
   if (/\s0$/.test(name)) return true; // "GPL 0, MIT 14" counts packages
   if ((NONE_BEFORE_RE.test(before) || WITHOUT_BEFORE_RE.test(before)) && PLAIN_END_RE.test(after)
-    && !UNSURE_RE.test(rest) && !UNSURE_RE.test(clauseBefore(before).replace(NONE_BEFORE_RE, ""))) return true;
+    // "None of these is GPL, the codec is."
+    && !UNSURE_RE.test(rest) && !/\b(?:is|are)\s*[.;]?\s*$/i.test(rest) && !UNSURE_RE.test(clauseBefore(before).replace(NONE_BEFORE_RE, ""))) return true;
   if (NONE_AFTER_RE.test(after) && !UNSURE_RE.test(before) && !UNSURE_RE.test(after.replace(NONE_AFTER_RE, ""))) return true;
   if (COMPATIBLE_AFTER_RE.test(after) || (COMPATIBLE_WITH_RE.test(before) && COMPATIBLE_END_RE.test(after))) return true;
   if (trainingData) return false;
@@ -285,7 +303,9 @@ export function findCopyleft(text, { trainingData = false } = {}) {
       const group = names.slice(next, next += count);
       const before = marked.slice(0, list.index);
       const after = marked.slice(list.index + list[0].length);
-      if (isRuledOut(before, group.at(-1), after, marked, whole, trainingData)) continue;
+      // "Not GPL, LGPL-2.1" rules out the first and names the second.
+      if (/\bnot\s+$/i.test(before) && count > 1 && !/\b(?:or|nor|and)\b/i.test(list[0])) group.shift();
+      else if (isRuledOut(before, group.at(-1), after, marked, whole, trainingData)) continue;
       for (const name of group) {
         const license = name.replace(/\s+/g, " ").trim();
         if (!found.some(item => item.license.toLowerCase() === license.toLowerCase() && item.text === sentence.trim().slice(0, 160)))
