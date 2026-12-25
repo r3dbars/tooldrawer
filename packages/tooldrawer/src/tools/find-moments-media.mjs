@@ -427,6 +427,25 @@ export async function writeIndexCache(cachePath, { durationSec, fps, frames, dim
   }
 }
 
+// FFmpeg's accurate seek drops the frame already on screen at the seek time.
+// Decode from the last keyframe once per export batch to find the final usable
+// presentation timestamp, including for variable-rate video. framecrc reports
+// timestamps without writing the decoded pictures to the pipe.
+export async function lastFrameTime(inputPath, signal) {
+  const { stdout } = await execFileAsync("ffmpeg", [
+    "-v", "error", "-nostdin", "-sseof", "-0.01", "-noaccurate_seek", "-copyts", "-start_at_zero",
+    "-i", inputPath, "-map", "0:v:0", "-c:v", "wrapped_avframe", "-enc_time_base", "1:1000000000",
+    "-fps_mode", "passthrough", "-f", "framecrc", "-",
+  ], { signal, maxBuffer: 4 * 1024 * 1024 });
+  const last = stdout.trimEnd().split("\n").at(-1);
+  const pts = Number(last.split(",")[2]);
+  if (!Number.isFinite(pts) || pts < 0) {
+    throw inputError("Could not read the last video frame.", "Check that the end of the video plays.");
+  }
+  // Round down to FFmpeg's microsecond seek precision, never past the frame.
+  return Math.floor(pts / 1000) / 1e6;
+}
+
 export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal, stage }) {
   const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths: [inputPath] });
   const dir = dirname(target);
@@ -438,6 +457,8 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     "error",
     "-nostdin",
     "-y",
+    "-abort_on",
+    "empty_output_stream",
     "-ss",
     String(Math.max(0, startSec)),
     "-t",

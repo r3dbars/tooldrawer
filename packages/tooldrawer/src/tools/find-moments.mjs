@@ -47,6 +47,7 @@ import {
   extractAudioRmsStreaming,
   formatFileStamp,
   indexCachePath,
+  lastFrameTime,
   readIndexCache,
   streamEncodeVideoFrames,
   writeIndexCache,
@@ -584,8 +585,17 @@ export async function findMoments({
     });
   }
 
-  // Strip internal frameIndex so receipts stay compact and clean.
-  const moments = rankedMoments.map(({ frameIndex: _unused, ...rest }) => rest);
+  // The final sample can round to EOF. Use the same playable timestamps for
+  // the seeks, filenames, chapters and both views of multi-query results.
+  const last = rankedMoments.some(m => clipsDir || thumbsDir || m.peakSec >= round2(durationSec))
+    ? await lastFrameTime(input, signal)
+    : Infinity;
+  function outputMoment({ frameIndex: _unused, ...moment }) {
+    moment.start = Math.min(moment.start, last);
+    moment.peakSec = Math.min(moment.peakSec, last);
+    return moment;
+  }
+  const moments = rankedMoments.map(outputMoment);
 
   const result = await withOutputGroup({ overwrite, signal }, async stage => {
     const exportedClips = [];
@@ -635,7 +645,7 @@ export async function findMoments({
       matchCount: moments.length,
       topScore: moments.length ? moments[0].score : null,
       moments,
-      ...(full && queryResults ? { results: queryResults.map((r) => ({ ...r, moments: r.moments.map(({ frameIndex: _u, ...m }) => m) })) } : {}),
+      ...(full && queryResults ? { results: queryResults.map((r) => ({ ...r, moments: r.moments.map(outputMoment) })) } : {}),
       ...(full ? { chapters } : {}),
       exportedClips,
       thumbnails,
