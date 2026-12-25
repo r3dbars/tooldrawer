@@ -84,6 +84,22 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 640], [1440, 900]]
   });
 }
 
+test("@site founder makes an entrance once, and never makes a fast reader wait", async ({ page }) => {
+  await ready(page, "/#justin");
+  const asked = page.locator("#justin .asked"), first = page.locator("#justin .card.first"), down = () => page.locator("#mascot").evaluate(el => parseFloat(getComputedStyle(el).getPropertyValue("--down")));
+  await expect(asked).toHaveCSS("opacity", "0", { timeout: 9000 });
+  await expect(first).toHaveCSS("opacity", "1");
+  expect(Math.abs(await down())).toBeLessThan(1);
+  // Straight to a later card on a fresh page: no entrance there, and he is simply standing beside it.
+  await page.reload();
+  await card(page, 2);
+  await expect(page.locator("#justin .card").nth(2)).toHaveCSS("opacity", "1", { timeout: 2000 });
+  expect(Math.abs(await down())).toBeLessThan(1);
+  await card(page, 0);
+  await expect(first).toHaveCSS("opacity", "1", { timeout: 2000 });
+  await expect(asked).toHaveCSS("opacity", "0");
+});
+
 test("@site founder pictures can be picked up and pointed at", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await ready(page, "/#justin");
