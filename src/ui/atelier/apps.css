@@ -530,6 +530,20 @@
 .standalone .app:is(.busy, :has(main:not([hidden]) .activity progress:not([hidden]))) .open-download,
 .standalone .app:has(.open-download:not([hidden])) .remove-model { display: none }
 .standalone .app:has(.model-progress) .model-note span { display: none }
+/* Allow for Ready (11.25em including the checkmark) and the 44px Delete key
+   plus its gap before they arrive. Keep that line when progress hides
+   the size, so the footer doesn't jump between preparation and Ready. */
+@media (max-width: 480px) {
+  .standalone .app:has(main:is([data-panel=transcribe], [data-panel=cutout], [data-panel=add-captions]):not([hidden])) {
+    & .model-note:has(+ .remove-model[hidden]) span { min-width: min(100%, 11.25em + 48px) }
+    &:has(.model-progress) .model-note span { display: inline-block; visibility: hidden }
+
+    /* Leave 5px between the sample and Cancel on Speech to Text. */
+    @media (max-width: 360px) {
+      & .open-download:not([hidden]) { margin-top: -8px }
+    }
+  }
+}
 .standalone .studio .activity:has(.td-meter) button {
   flex: none;
   padding-inline: 10px;
