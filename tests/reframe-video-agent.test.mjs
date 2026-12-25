@@ -1304,6 +1304,15 @@ describe("reframe analysis cache, server analysis.json & zero-Chrome fast path",
     await assert.rejects(readExternalAnalysis(path.join(dir, "unbound.json.gz"), clip), /does not say which video/);
   });
 
+  it("ignores cached v4 analyses that could omit speech before the first picture", async () => {
+    const meta = await computeAnalysisKey(clip, pins().origins);
+    const analysis = makeInterviewAnalysis();
+    await writeCachedAnalysis(meta.key, encodeCacheEnvelope(analysis, { ...meta, analyzerVersion: "reframe-analysis-v4" }));
+    assert.ok(!await readCachedAnalysis(meta.key));
+    await writeCachedAnalysis(meta.key, encodeCacheEnvelope(analysis, meta));
+    assert.equal((await readCachedAnalysis(meta.key)).duration, analysis.duration);
+  });
+
   it("never saves or reuses an analysis whose speaker check failed", async () => {
     const { origins } = pins(), poisoned = { ...makeInterviewAnalysis(), hasAudio: true, speakerChecked: false, speakerCheckedTo: 9.52 };
     const { key, modelPinHash, analyzerVersion } = await computeAnalysisKey(clip, origins);
