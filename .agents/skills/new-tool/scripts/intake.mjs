@@ -1,7 +1,7 @@
 // Inspect public metadata only. node intake.mjs <URL|owner/model> [--fixture metadata.json] [--readme README.md] [--license LICENSE]
 import { readFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { COMPARATIVE_DATASET_RE, DECLARED_NC_DATASET_PATTERNS, hasNcText, matchNcDatasets, matchUseRestrictions } from "./rights-text.mjs";
+import { COMPARATIVE_DATASET_RE, DECLARED_NC_DATASET_PATTERNS, findCopyleft, hasNcText, matchNcDatasets, matchUseRestrictions } from "./rights-text.mjs";
 
 const { positionals, values } = parseArgs({ allowPositionals: true, options: {
   fixture: { type: "string" }, readme: { type: "string" }, license: { type: "string" }, help: { type: "boolean" },
@@ -341,30 +341,60 @@ function soleModelId(cell) {
   return /^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(id) ? id.toLowerCase() : null;
 }
 
-const UPSTREAM_RE = /\b(?:(?:fine-?\s?tuned?|adapted|converted|quantized|exported|ported|distilled|derived|initiali[sz]ed|bootstrapped|pruned|merged|forked|starts?|started|starting|warm-?started|trained|labell?ed|generated)\s+(?:\w+\s+){0,3}?(?:from|by|with|using|version)|(?:based|built)\s+(?:up)?on|(?:conversion|quantization|port|fork|derivative|finetune|export|version|copy)\s+of|upstream|teacher|student|backbone|distillation|pseudo-?labels?|parent\s+model|base\s+model|(?:uses?|includes?|bundles?|embeds?|reuses?|contains?|ships?|wraps?)\s+(?:\w+\s+){0,3}?(?:baselines?|weights|checkpoints?|encoders?|decoders?))\b/i;
+// Words that make one model out of another. One of these anywhere outside the tables could
+// be about the listed model, so the row is not excused.
+const DERIVED_RE = /\b(?:fine-?\s?tun\w*|quanti[sz]\w*|convert\w*|conversion|adapt\w*|distil\w*|compress\w*|slimm\w*|shr[aiu]nk\w*|retrain\w*|continu\w*|transfer\w*|redistribut\w*|re-?packag\w*|re-?upload\w*|mirror\w*|modif\w*|lora|teacher|students?|init\w*|bootstrap\w*|upstream|origin\w*|extend\w*|deriv\w*|port(?:ed|s)?|fork\w*|prun\w*|merg\w*|pseudo\w*|parent|backbone|warm-?start\w*|start(?:s|ed|ing)?\s+(?:from|with|point)|(?:based|built|building|on\s+top)\s+(?:up)?(?:on|of)|base[\s_-]models?|(?:export\w*|trained|labell?ed|generated)\s+(?:\w+\s+){0,3}?(?:from|by|with|using)|(?:build|version|copy|export)\s+of|(?:weights?|labels?|checkpoints?)\s+(?:\w+\s+){0,2}?(?:from|by)|(?:uses?|includes?|bundles?|embeds?|reuses?|contains?|ships?|wraps?)\s+(?:\w+\s+){0,3}?(?:baselines?|weights|checkpoints?|encoders?|decoders?))\b/i;
+// Statements about how this model was made that name no other model.
+const OWN_WORK_RE = /\btrained\s+(?:with|using)\s+(?:pytorch|tensorflow|jax|keras)\b|\bexported\s+to\s+onnx\s+(?:using|with)\s+opset\s+\d+\b|\bthe\s+backbone\s+is\s+an?\s+(?:\w+\s+){1,3}trained\s+from\s+scratch\b|^\s*you\s+(?:can|may)\s+fine-?tune\s+this\s+model\b.*$/gi;
+const POINTS_AT_TABLE_RE = /\b(?:baselines?|below|above|tables?|listed)\b/i;
+const COMPARES_RE = /\b(?:compar\w+|versus|vs|benchmark\w*|outperform\w*|evaluat\w+|scores?|scored|results?|faster|slower|accuracy|leaderboard)\b/i;
+const SIZE_OR_FORMAT_RE = /^(?:v?\d[\d.]*[a-z]?|base|large|small|tiny|mini|medium|nano|big|xl|onnx|int\d+|fp\d+|q\d\w*|gguf|safetensors|quantized|model|en|ai|lab|labs|hf|the)$/;
+const nameParts = name => name.toLowerCase().split(/[^a-z0-9.]+/).filter(part => part && !SIZE_OR_FORMAT_RE.test(part)).map(part => part.replace(/[-.]?v?\d[\d.]*$/, "") || part);
+const plainName = text => String(text).toLowerCase().replace(/[^a-z0-9]+/g, "");
+const cellsOf = row => row.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+const isBaselineHeader = h => /^(?:baselines?|competitors?|other\s+models?|compared\s+(?:models?|with|to))$/i.test(h);
+const modelColumn = headers => headers.findIndex(h => isBaselineHeader(h) || /^(?:models?(?:\s+name)?|systems?|methods?)$/i.test(h));
+
+// A license cell or a measurement. "starting point" is neither, and needs a person.
+const isPlainCell = (cell, header) => /^(?:[-\u2013\u2014]|[<>~\u2248]?\s*[-+]?\d[\d.,]*\s*(?:%|[a-z]{1,3}|[a-z]+\/s)?)?$/i.test(cell.replace(/[*_`]/g, ""))
+  || (/^licen[cs]e\b/i.test(header) && cell.length <= 60);
 
 // A restricted row is somebody else's model only when the table compares models, the row
-// names one published model of another owner, and nothing on the card or in its metadata
-// connects that model to this one. Anything less stays with this candidate and blocks.
-function isUnrelatedBaseline(row, table, readmeText, modelId) {
-  const cells = row.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
-  const isBaselineHeader = h => /^(?:baselines?|competitors?|other\s+models?|compared\s+(?:models?|with|to))$/i.test(h);
-  const modelIdx = table.headers.findIndex(h => isBaselineHeader(h) || /^(?:models?(?:\s+name)?|systems?|methods?)$/i.test(h));
+// names one published model of another owner with nothing but measurements and a license,
+// and nothing on the card, in its metadata or in its file names connects that model to
+// this one. Anything less stays with this candidate and blocks.
+function isUnrelatedBaseline(row, table, tables, proseText, modelId) {
+  const cells = cellsOf(row);
+  const modelIdx = modelColumn(table.headers);
   if (modelIdx < 0 || !isModelComparisonTable(table.headers.map(h => isBaselineHeader(h) ? "Baseline" : h))) return false;
   const compares = isBaselineHeader(table.headers[modelIdx])
-    || /\b(?:benchmarks?|baselines?|comparisons?|compared|evaluation|leaderboard)\b/i.test(table.heading);
+    || /\b(?:benchmarks?|baselines?|comparisons?|compared|evaluation|leaderboard|results?)\b/i.test(table.heading);
   const other = soleModelId(cells[modelIdx] ?? "");
-  if (!compares || !other || UPSTREAM_RE.test(readmeText)) return false;
-  const rest = cells.filter((_, i) => i !== modelIdx).join(" ");
-  if (COMPONENT_SUBJECT_RE.test(rest) || /\b(?:this|our|ours|we|us|here|included|bundled|shipped)\b/i.test(rest)) return false;
+  if (!compares || !other || !cells.every((cell, i) => i === modelIdx || isPlainCell(cell, table.headers[i] ?? ""))) return false;
   const [owner, name] = other.split("/");
   const [ownOwner, ownName] = modelId.toLowerCase().split("/");
-  const plain = x => String(x).toLowerCase().replace(/[^a-z0-9]+/g, "");
-  if (owner === ownOwner || plain(ownName).includes(plain(name)) || plain(name).includes(plain(ownName))) return false;
-  // Any other mention, on the card or in metadata, could make it an upstream.
-  const elsewhere = readmeText.split(/\r?\n/).filter(line => line.trim() !== row.trim()).join("\n");
-  const metadata = JSON.stringify([base_model, datasets, license_name, license_link, data.tags, cardData?.tags, data.config?._name_or_path, cardData?.["model-index"]]);
-  return ![elsewhere, metadata].some(text => plain(text).includes(plain(name)));
+  const parts = nameParts(name), ownParts = nameParts(ownName);
+  const core = parts.join("").replace(/[^a-z0-9]/g, "") || plainName(name), ownCore = ownParts.join("").replace(/[^a-z0-9]/g, "") || plainName(ownName);
+  const covers = (some, all) => some.length > 0 && some.every(part => all.includes(part));
+  if (owner === ownOwner || core.includes(ownCore) || ownCore.includes(core) || covers(parts, ownParts) || covers(ownParts, parts)) return false;
+
+  const ownerCore = nameParts(owner).join("");
+  const sentences = proseText.split(/(?<=[.;!?])\s+|\n+/).map(text => text.replace(OWN_WORK_RE, ""));
+  for (const text of sentences) {
+    if (DERIVED_RE.test(text)) return false;
+    const named = plainName(text).includes(core) || (ownerCore.length >= 4 && plainName(text).includes(ownerCore));
+    if ((named || POINTS_AT_TABLE_RE.test(text)) && !COMPARES_RE.test(text) && !/^\s*#/.test(text)) return false;
+  }
+  // Every other table row naming it must be a plain comparison as well.
+  let listed = 0;
+  for (const t of tables) for (const r of t.rows) {
+    if (!plainName(r.text).includes(core)) continue;
+    const rowCells = cellsOf(r.text), idx = modelColumn(t.headers);
+    if (idx < 0 || soleModelId(rowCells[idx] ?? "") !== other || !rowCells.every((cell, i) => i === idx || isPlainCell(cell, t.headers[i] ?? ""))) return false;
+    if (t === table && ++listed > 1) return false;
+  }
+  const metadata = { ...data, readme: undefined };
+  return !plainName(JSON.stringify(metadata)).includes(core);
 }
 
 function analyzeReadmeRestrictions(readmeText, modelId) {
@@ -376,8 +406,17 @@ function analyzeReadmeRestrictions(readmeText, modelId) {
   const tableConfirmedRestrictions = new Set();
   const tableConfirmedNcDatasets = new Set();
   const otherVariantRestrictedRows = [];
+  const reciprocal = findCopyleft(proseText);
 
   for (const table of tables) {
+    const ownRow = isModelComparisonTable(table.headers) && table.rows.some(r => rowMentionsModel(r.text, modelId, table.headers));
+    for (const r of table.rows) {
+      const hits = findCopyleft(cellsOf(r.text).join(": "));
+      if (!hits.length || isUnrelatedBaseline(r.text, table, tables, proseText, modelId)) continue;
+      // Beside this model's own row, a row for another variant describes that variant.
+      if (ownRow && !rowMentionsModel(r.text, modelId, table.headers) && !COMPONENT_SUBJECT_RE.test(rowSubjectText(r.text, table.headers))) continue;
+      reciprocal.push(...hits);
+    }
     const rowAnalyses = table.rows.map(r => ({
       row: r,
       nc: hasNcText(r.text),
@@ -395,7 +434,7 @@ function analyzeReadmeRestrictions(readmeText, modelId) {
       for (const a of restrictedRows) otherVariantRestrictedRows.push(extractRowLabel(a.row.text));
     } else {
       for (const a of restrictedRows) {
-        if (!myRows.length && isUnrelatedBaseline(a.row.text, table, readmeText, modelId)) {
+        if (!myRows.length && isUnrelatedBaseline(a.row.text, table, tables, proseText, modelId)) {
           otherVariantRestrictedRows.push(extractRowLabel(a.row.text));
           continue;
         }
@@ -411,6 +450,7 @@ function analyzeReadmeRestrictions(readmeText, modelId) {
     restrictionLabels: [...new Set([...proseRestrictions, ...tableConfirmedRestrictions])],
     ncDatasets: [...new Set([...proseNcDatasets, ...tableConfirmedNcDatasets])],
     otherVariantRestrictedRows: [...new Set(otherVariantRestrictedRows)],
+    reciprocal,
   };
 }
 
@@ -584,6 +624,11 @@ if (readmeChecked && (!readmeText || !readmeText.trim())) {
     { source: readmeFile ?? "README.md" });
 } else if (readmeText) {
   const readmeRestrictions = analyzeReadmeRestrictions(readmeText, model);
+  // The card label can say MIT while the README names another license for a part.
+  for (const { license, text } of readmeRestrictions.reciprocal) {
+    record("unresolvedEvidence", "review", "readme_reciprocal_license",
+      `Inspect terms and obligations for ${license}, named in README.md: "${text}"`, { source: readmeFile ?? "README.md", evidence: text });
+  }
   for (const label of readmeRestrictions.ncDatasets) {
     record("explicitUseRestrictions", "blocked", "noncommercial_dataset",
       `Training dataset carries noncommercial restriction (${label})`, { source: "README.md", evidence: label });

@@ -855,4 +855,40 @@ test("a restricted baseline of another owner is reviewed, and any link to the ca
     assert.equal(exit, 2, label);
     assert.equal(out.status, "blocked", label);
   }
+  // How a card says it was made from the listed model varies, so any such word blocks.
+  for (const line of ["We compressed the baseline below.", "Quantised from the model below.", "We finetune the baseline on synthetic pages.",
+    "This repo hosts ONNX weights for the model below.", "Weights were transferred from the baseline model.", "LoRA on top of the baseline.",
+    "This is the baseline at int8.", "Weights by Northwind AI."]) {
+    assert.equal(runIntake({ ...base, readme: intro + line + "\n\n" + table(other) })[1].status, "blocked", line);
+  }
+  const noted = note => intro + `| Baseline | License | Notes |\n| --- | --- | --- |\n| ${other} | CC-BY-NC-4.0 | ${note} |\n`;
+  for (const [label, patch] of [
+    ["role in a cell", { readme: noted("starting point") }],
+    ["family name in the id", { id: "acme-lab/other-net-onnx", readme: intro + table("northwind-ai/other-net-base") }],
+    ["nested config", { readme: intro + table(other), config: { text_config: { _name_or_path: other } } }],
+    ["file name", { readme: intro + table(other), siblings: [...STD_SIBLINGS, { rfilename: "other-net.onnx", size: 4096 }] }],
+  ]) assert.equal(runIntake({ ...base, ...patch })[1].status, "blocked", label);
+  // Ordinary statements about this model leave the baseline unrelated.
+  for (const line of ["Trained with PyTorch on synthetic pages.", "Exported to ONNX using opset 17.", "The backbone is a small CNN trained from scratch.", "We compare with Other Net on 40 pages."]) {
+    assert.equal(runIntake({ ...base, readme: intro + line + "\n\n" + table(other) })[1].status, "review", line);
+  }
+  assert.equal(runIntake({ ...base, readme: noted("12.4 ms") })[1].status, "review");
+  assert.equal(runIntake({ ...base, readme: intro + "## Results\n\n" + table(other, "| Model | License |") })[1].status, "review");
+});
+
+test("a reciprocal license named only in the README reaches the review flags", (t) => {
+  const { runIntake, codes } = setup(t);
+  const base = { id: "acme-lab/page-lift", sha: "4".repeat(40), private: false, gated: false,
+    pipeline_tag: "image-to-image", cardData: { license: "mit" }, siblings: STD_SIBLINGS };
+  const parts = "# Page Lift\n\nSynthetic training data.\n\n| Component | License |\n| --- | --- |\n| Weights | GPL-3.0 |\n";
+  for (const readme of ["# Page Lift\n\nWeights are GPL-3.0. Synthetic training data.\n", parts]) {
+    const [, out] = runIntake({ ...base, readme });
+    assert.equal(out.status, "review", readme);
+    assert(codes(out, "unresolvedEvidence").includes("readme_reciprocal_license"));
+    assert(out.review.some(flag => flag.includes("GPL-3.0")));
+  }
+  const baseline = "| Baseline | License |\n| --- | --- |\n| northwind-ai/other-net | GPL-3.0 |\n";
+  for (const readme of ["# Page Lift\n\nSynthetic training data. No GPL code.\n", "# Page Lift\n\nSynthetic training data.\n\n" + baseline]) {
+    assert(!codes(runIntake({ ...base, readme })[1], "unresolvedEvidence").includes("readme_reciprocal_license"), readme);
+  }
 });
