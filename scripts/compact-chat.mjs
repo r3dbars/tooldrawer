@@ -8,6 +8,20 @@ import { Script } from "node:vm";
 
 const ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_";
 const ID_ALPHA = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+// Let Terser assign local names, keeping some single letters for the
+// most-used chat constants. Longer local names start with lowercase letters
+// so they leave the pool's uppercase pairs free. Terser skips keywords.
+const POOL_LETTERS = "IJKLMNOPQRSTUVWXYZ";
+const SINGLES = ID_ALPHA.slice(0, -POOL_LETTERS.length) + "$_";
+export const chatIdentifiers = {
+  get(index) {
+    if (index < SINGLES.length) return SINGLES[index];
+    index -= SINGLES.length;
+    if (index >= 26 * ID_ALPHA.length) return "$" + index;
+    return ID_ALPHA[index % 26] + ID_ALPHA[Math.floor(index / 26)];
+  },
+};
+
 const WORD_CHAR = /[\w$]/;
 
 // JSON already escapes controls, lone surrogates and backslashes. Consume each
@@ -43,6 +57,9 @@ export function compactChat(source, options = {}) {
     if (!node || typeof node.type !== "string") return;
     const type = node.type;
     if (type === "Identifier") {
+      // A static key is not a variable. Still visit shorthand values and
+      // computed keys so no existing binding or reference can be captured.
+      if (options.shortNames && !parent.computed && (parent.key === node || parent.property === node)) return;
       names.add(node.name);
       return;
     }
@@ -117,8 +134,7 @@ export function compactChat(source, options = {}) {
     }
   }
 
-  // Rank candidates by net bytes saved descending so shortest IDs go to the
-  // highest-impact strings. Count exact token-separator spaces needed on edit.
+  // Count token-separator spaces and only pool profitable candidates.
   const ranked = [];
   const sourceLen = source.length;
   for (const [value, spans] of candidates) {
@@ -137,7 +153,15 @@ export function compactChat(source, options = {}) {
     if (estNet >= minSavings) ranked.push({ value, literal, spans, count, rawSaved, estNet });
   }
   if (!ranked.length) return source;
-  ranked.sort((a, b) => b.estNet - a.estNet);
+  const available = options.shortNames ? [...POOL_LETTERS].filter(id => !names.has(id)) : [];
+  if (options.shortNames) {
+    // Each use saves one byte with a single letter. Give nearby constants
+    // similar two-letter names so the compressed response shares prefixes.
+    ranked.sort((a, b) => b.count - a.count);
+    const rest = ranked.splice(available.length);
+    rest.sort((a, b) => a.spans[0] - b.spans[0]);
+    ranked.push(...rest);
+  } else ranked.sort((a, b) => b.estNet - a.estNet);
 
   // Keep large embedded apps on two-character IDs longer. An uppercase
   // first letter avoids keywords. Skip all existing names, including globals.
@@ -164,7 +188,7 @@ export function compactChat(source, options = {}) {
   const edits = [];
   for (let i = 0; i < ranked.length; i++) {
     const item = ranked[i];
-    const id = nextId();
+    const id = available.shift() ?? nextId();
     const init = id + "=" + item.literal;
     if (item.rawSaved - item.count * id.length - (init.length + 1) < minSavings) continue;
     chosen.push({ value: item.value, init });

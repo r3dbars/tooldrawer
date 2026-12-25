@@ -1,7 +1,33 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { compactChat } from "../scripts/compact-chat.mjs";
+import { minify } from "terser";
+import { chatIdentifiers, compactChat } from "../scripts/compact-chat.mjs";
+
+test("chat shares single letters with the constant pool without capturing references", () => {
+  const src = `
+    function worker(){return "lookupResult"}
+    function read(I){return I + J}
+    const obj = {K, [L]:2, M:3, lookupResult(){return this.M}};
+    JSON.stringify([read(5), obj.K, obj.key, worker.toString(),
+      ${"obj?.lookupResult(),".repeat(24)}
+      "a longer label with fewer uses", "a longer label with fewer uses"])
+  `;
+  const options = { dataKeys: true, singleQuote: true };
+  const packed = compactChat(src, { ...options, shortNames: true });
+  const globals = { J: 5, K: 6, L: "key" };
+  assert.match(packed, /\bM='lookupResult'/, "only static keys are free to reuse");
+  assert.ok(packed.length < compactChat(src, options).length);
+  assert.equal(runInNewContext(packed, { ...globals }), runInNewContext(src, { ...globals }));
+});
+
+test("chat minification keeps distinct names across the two-letter boundary", async () => {
+  const vars = Array.from({ length: 1500 }, (_, i) => "item" + i);
+  const src = "function collect(" + vars.join() + "){return [" + vars.join() + "]}";
+  const { code } = await minify(src, { compress: false, mangle: { nth_identifier: chatIdentifiers } });
+  const collect = runInNewContext("(" + code + ")");
+  assert.deepEqual([...collect(...vars)], vars);
+});
 
 test("embedded scripts share strings without changing attributes, scopes or standalone workers", () => {
   const source = `
