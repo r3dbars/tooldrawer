@@ -10,6 +10,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { INSTALL_CLIENTS, install } from "../src/install.mjs";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { MAX_DIRECT_LOCAL_TOOLS } from "../src/mcp-discovery.mjs";
@@ -125,8 +126,18 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.match(guide, /--offline.*--json/);
     assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
     const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map(match => match[1]);
-    const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
-    assert.deepEqual([...examples, ...others].sort(), LOCAL_TOOLS.map(t => t.cliName).sort());
+    const lookup = guide.match(/`tooldrawer (list --json --index)`/);
+    let names;
+    if (lookup) {
+      const { stdout } = await promisify(execFile)(process.execPath, [BIN, ...lookup[1].split(" ")]);
+      names = JSON.parse(stdout).tools.map(t => t.cliName);
+      for (const command of examples) assert.ok(names.includes(command));
+    } else {
+      const groups = [...guide.matchAll(/^- \w+ — (.+)$/gm)].flatMap(match => match[1].split(" "));
+      const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
+      names = [...examples, ...groups, ...others];
+    }
+    assert.deepEqual(names.sort(), LOCAL_TOOLS.map(t => t.cliName).sort());
     assert.equal((await json("cursor", "--yes")).skills[0].status, "current");
     await writeFile(file, guide.replace("Hello", "Personal wording"));
     assert.equal((await json("cursor", "--yes")).skills[0].status, "preserved");

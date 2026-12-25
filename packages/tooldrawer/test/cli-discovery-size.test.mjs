@@ -32,7 +32,7 @@ function extraTool(n) {
   };
 }
 
-for (const count of [11, 13, 14, 25]) test(`local discovery with ${count} tools`, async t => {
+for (const count of [11, 13, 14, 25, 100]) test(`local discovery with ${count} tools`, async t => {
   let stdout = "";
   assert.equal(await runCli(["list", "--json"], { stdout: { write: text => { stdout += text; } } }), 0);
   const list = JSON.parse(stdout);
@@ -43,19 +43,39 @@ for (const count of [11, 13, 14, 25]) test(`local discovery with ${count} tools`
   if (LOCAL_TOOLS.length === original.length && count === original.length) assert.equal(bytes(full), Buffer.byteLength(stdout));
 
   const guide = renderSkill(tools);
+  assert.equal(renderSkill([...tools].reverse()), guide);
+  if (count === 11 && LOCAL_TOOLS.length === 11) {
+    assert.equal(createHash("sha256").update(guide).digest("hex"), "541d2d879378828ce0275602687e16d57f02a642b289dc72ff4e347ec802115c");
+  }
   const body = guide.split("<!-- tooldrawer-install ")[0];
   assert.equal(guide, body + "<!-- tooldrawer-install " + createHash("sha256").update(body).digest("hex") + " -->\n");
   assert.ok(Buffer.byteLength(guide) < 1000);
   assert.match(guide, /--offline.*--json/);
   assert.match(guide, /tooldrawer schema <command>/);
   assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
-  const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map(match => match[1]);
-  const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
-  assert.deepEqual([...examples, ...others].sort(), tools.map(tool => tool.cliName).sort());
+  if (count === 100) {
+    assert.match(guide, /`tooldrawer list --json --index`/);
+    const [, task, limit] = guide.match(/`--query "([^"]+)" --limit (\d+)`/);
+    const found = searchLocalTools(task, tools, { limit: Number(limit) });
+    assert.equal(found.matches[0].cliName, "transcribe");
+    assert.equal((await json("schema", found.matches[0].cliName)).id, "transcribe");
+    assert.doesNotMatch(guide, /restore-tv-/);
+  } else {
+    assert.doesNotMatch(guide, /--index/);
+    const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map(match => match[1]);
+    const groups = [...guide.matchAll(/^- (?:Audio|Images|Video|Text|Other) — (.+)$/gm)].flatMap(match => match[1].split(" "));
+    const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
+    assert.deepEqual([...examples, ...groups, ...others].sort(), tools.map(tool => tool.cliName).sort());
+    if (count === 14) {
+      assert.match(guide, /^- Audio — clean-audio identify-speakers remove-music transcribe$/m);
+      assert.match(guide, /^- Video — edit-video find-moments restore-tv-12 restore-tv-13 restore-tv-14$/m);
+    }
+  }
 
   // A full 25-entry response with all compatibility fields exceeds 15 KB.
   // Check the existing filtered path too. Never truncate an unfiltered list.
-  const query = count === 11 ? "cutout" : "restore";
+  // At 100, "restore" alone occurs in 89 rows. Use the full phrase for that family.
+  const query = count === 11 ? "cutout" : count === 100 ? "restore tv" : "restore";
   const { matches } = searchLocalTools(query, tools);
   const filtered = { ...full, query, total: count, count: matches.length, tools: matches };
   t.diagnostic(`bytes: skill ${Buffer.byteLength(guide)}, list ${bytes(full)}, query ${bytes(filtered)}`);
@@ -82,8 +102,26 @@ test("compact guide keeps long command names and the video handoff", () => {
   const names = Array.from({ length: 14 }, (_, i) => "restore-video-v" + (12 + i));
   const guide = renderSkill([...LOCAL_TOOLS.filter(t => original.includes(t.cliName)), ...names.map(cliName => ({ cliName }))]);
   assert.ok(Buffer.byteLength(guide) < 1000);
+  assert.match(guide, /^Other commands$/m);
+  assert.doesNotMatch(guide, /--index/);
   for (const name of [...original, ...names]) assert.ok(guide.split(/\s+/).includes(name), name);
   assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
+});
+
+test("switch to the index at 1000 installed bytes, including multibyte names", () => {
+  const tools = LOCAL_TOOLS.filter(t => original.includes(t.cliName));
+  for (let n = 12; n < 25; n++) tools.push({ cliName: "restore-video-v" + n });
+  const guide = suffix => renderSkill([...tools, { cliName: "restore-video-v25" + suffix }]);
+  const remaining = 999 - Buffer.byteLength(guide(""));
+  const fits = guide("a".repeat(remaining));
+  assert.equal(Buffer.byteLength(fits), 999);
+  assert.doesNotMatch(fits, /--index/);
+  for (const suffix of ["a".repeat(remaining + 1), "é".repeat(remaining)]) {
+    const overflow = guide(suffix);
+    assert.ok(Buffer.byteLength(overflow) < 1000);
+    assert.match(overflow, /`tooldrawer list --json --index`/);
+    assert.doesNotMatch(overflow, /restore-video-v/);
+  }
 });
 
 async function json(...args) {

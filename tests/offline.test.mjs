@@ -9,6 +9,8 @@ import * as gen from "../src/worker/html.generated.js";
 import worker from "../src/worker/index.js";
 import { videoRuntime } from "../src/worker/video-runtime.js";
 import { CODE_PACKAGES, codeReport, isOfflineCode } from "../src/tools/offline-code.js";
+import { compactBucket } from "../src/tools/model-storage.js";
+import { webUpscaler } from "../src/tools/real-upscale.js";
 import { websiteCatalog } from "../src/worker/site-tools.js";
 import { publicAssets, withBuildFiles } from "./build-output.mjs";
 
@@ -56,7 +58,10 @@ function device(network = path => get(path)) {
   const key = address => new URL(typeof address === "string" ? address : address.url, SITE).href;
   class Store extends Map {
     async match(a) { const e = this.get(key(a)); return e && new Response(e.bytes, { headers: e.headers }); }
-    async put(a, r) { this.set(key(a), { bytes: new Uint8Array(await r.arrayBuffer()), headers: [...r.headers] }); }
+    async put(a, r) {
+      if (key(a) === d.fullAt) throw new DOMException("Full", "QuotaExceededError");
+      this.set(key(a), { bytes: new Uint8Array(await r.arrayBuffer()), headers: [...r.headers] });
+    }
     async delete(a) { return super.delete(key(a)); }
     async keys() { return [...super.keys()].map(url => ({ url })); }
   }
@@ -65,6 +70,7 @@ function device(network = path => get(path)) {
     open: async n => stores.get(n) ?? stores.set(n, new Store()).get(n),
     match: async (a, { cacheName }) => stores.get(cacheName)?.match(a),
   };
+  d.open = caches.open;
   async function fetch(input) {
     const url = new URL(typeof input === "string" ? input : input.url, SITE);
     d.asked.push(url.href);
@@ -235,6 +241,41 @@ const runtimeSite = build => path => path.startsWith("/edit-video-runtime/")
   ? videoRuntime(new URL(path, SITE), new Request(SITE + path), build, gen.VIDEO_LIBRARIES, () => new Response("worker " + build))
   : get(path);
 const moments = build => SITE + "/edit-video-runtime/moments-worker.js?v=" + build;
+
+test("a full cache during an upgrade leaves the working build offline until retry succeeds", async () => {
+  const next = "aaaaaaaaaaaa", update = other().replace(`build:"${gen.APP_BUILD}"`, `build:"${next}"`);
+  const path = "/find-moments", script = "/tools.js?v=" + gen.JS_VERSION;
+  const original = await (await get(path)).text(), upgraded = original + "<!-- second build -->";
+  const d = device(runtimeSite(gen.APP_BUILD)), first = d.start();
+  await first.install();
+  await first.send({ keep: [moments(gen.APP_BUILD)] });
+  await (await d.open(compactBucket)).put(webUpscaler.url, new Response("saved weights"));
+  const weights = async () => (await (await d.open(compactBucket)).match(webUpscaler.url))?.text();
+  const complete = d.shells();
+  d.network = address => address === path ? new Response(upgraded) : runtimeSite(next)(address);
+  for (const address of [SITE + script, SITE + path, moments(next), SITE + "/td-offline-complete"]) {
+    d.fullAt = address;
+    await assert.rejects(d.start(update).install(), { name: "QuotaExceededError" }, address);
+    assert.deepEqual(d.shells(), complete);
+    d.online = false;
+    const old = d.start();
+    assert.equal(await weights(), "saved weights");
+    assert.equal(await (await old.ask(path, page)).text(), original);
+    assert.equal(await (await old.ask(script)).text(), withBuildFiles(gen).TOOLS_JS);
+    assert.equal(await (await old.ask(moments(gen.APP_BUILD))).text(), "worker " + gen.APP_BUILD);
+    d.online = true;
+  }
+  d.fullAt = undefined;
+  d.asked.length = 0;
+  await d.start(update).install();
+  assert.deepEqual(d.asked, [], "only the completion marker was missing");
+  d.online = false;
+  const current = d.start(update);
+  assert.equal(await weights(), "saved weights");
+  assert.equal(await (await current.ask(path, page)).text(), upgraded);
+  assert.equal(await (await current.ask(moments(next))).text(), "worker " + next);
+  assert.equal(await (await current.ask(moments(gen.APP_BUILD))).text(), "worker " + gen.APP_BUILD);
+});
 
 test("a tab asking for its saved video worker after a deploy gets the exact version", async () => {
   const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start(), url = moments(gen.APP_BUILD);
