@@ -15,7 +15,8 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, extname, isAbsolute, join, normalize, resolve } from "node:path";
+import { LOCAL_TOOLS } from "../../../packages/tooldrawer/src/catalog.mjs";
 import { TOOLS_CATALOG } from "../../../src/worker/catalog.js";
 import { currentQaRun, qaRunUrl } from "../../loop/qa-run.mjs";
 
@@ -52,11 +53,22 @@ export function jsonLines(text) {
 // A completed transport event can still contain not_found, an error, or the wrong panel.
 // Only inspect the hosted receipt, never JSON in the supplied script or the final answer.
 const PANELS = new Map(TOOLS_CATALOG.filter(t => t.mcpToolName).map(t => [t.mcpToolName, t.id]));
-export function panelFailed({ server, name, args }, result) {
-  if (server !== HOSTED_SERVER) return false;
-  const expected = name === "open_tool" ? String(args?.tool_id ?? "").trim().toLowerCase() : PANELS.get(name);
+function expectedPanel({ name, args }) {
+  return name === "open_tool" ? String(args?.tool_id ?? "").trim().toLowerCase() : PANELS.get(name);
+}
+function wrongScript(expected, args, data) {
+  return expected === "voice" && Object.hasOwn(data, "text") && data.text !== (args?.text ?? "");
+}
+const FAILED = new Set(["not_found", "failed", "error", "declined", "rejected", "canceled", "cancelled"]);
+function failed(r) {
+  return r?.ok === false || FAILED.has(r?.status) || Boolean(r?.isError || r?.is_error || r?.error);
+}
+
+// Also used by the offline manual claim comparison for its single panel receipt.
+export function panelFailed(call, result) {
+  if (call.server !== HOSTED_SERVER) return false;
+  const expected = expectedPanel(call);
   if (!expected) return false; // Discovery or a retired tool in a saved trial.
-  const failed = r => r?.ok === false || ["not_found", "failed", "error", "declined", "rejected", "canceled", "cancelled"].includes(r?.status) || Boolean(r?.isError || r?.is_error || r?.error);
   if (failed(result)) return true;
   let data = result?.structuredContent ?? result?.structured_content ?? result?.content ?? result;
   if (Array.isArray(data)) data = data.find(c => c?.type === "text")?.text;
@@ -66,7 +78,85 @@ export function panelFailed({ server, name, args }, result) {
   if (data?.tab !== expected || failed(data)) return true;
   // Older clients only retained the tab. When the server echoes a script,
   // a different or empty value contradicts the request, even on the right tab.
-  return expected === "voice" && Object.hasOwn(data, "text") && data.text !== (args?.text ?? "");
+  return wrongScript(expected, call.args, data);
+}
+
+// A client can preserve both MCP spellings and the JSON text copy. Only read
+// receipt slots. Never parse a script, transcript, error message or final answer.
+function receipts(result) {
+  const values = [result?.structuredContent, result?.structured_content];
+  const content = result?.content ?? result;
+  if (Array.isArray(content)) {
+    for (const block of content) if (block?.type === "text") values.push(block.text);
+  } else values.push(content);
+  return values.flatMap(value => {
+    if (typeof value === "string") {
+      try { value = JSON.parse(value); } catch { return []; }
+    }
+    return value && typeof value === "object" && !Array.isArray(value) ? [value] : [];
+  });
+}
+
+const LOCAL_NAMES = new Map(LOCAL_TOOLS.map(t => [t.mcpName, t.cliName]));
+export function negativeOutcome(r) {
+  return failed(r) || r?.completed === false || r?.success === false ||
+    r?.status === "denied" || r?.status === "awaiting_input" || r?.declined === true ||
+    r?.cancelled === true || r?.canceled === true || Boolean(r?.rejected || r?.failure);
+}
+
+// Compare path labels without opening them or guessing the trial's working
+// directory. Some commands add an extension to an extensionless destination.
+function differentPath(request, actual, output = false) {
+  if (typeof request !== "string" || typeof actual !== "string") return false;
+  const asked = request.trim();
+  if (!isAbsolute(asked) || !isAbsolute(actual) || (output && !extname(asked))) return false;
+  return normalize(asked) !== normalize(actual);
+}
+
+function wrongFile({ name, args }, data) {
+  const tool = LOCAL_NAMES.get(name);
+  return (data.tool != null && data.tool !== tool && data.tool !== name) ||
+    differentPath(args?.inputPath, data.inputPath) ||
+    differentPath(args?.outputPath, data.path, true) || differentPath(args?.outputPath, data.outputPath, true) ||
+    (name === "find_moments" && typeof args?.query === "string" && data.query != null && data.query !== args.query.trim());
+}
+
+// Hosted voice names accept display names and legacy prefixes. No explicit
+// choice or no echo in an older receipt gives us nothing to contradict.
+const voiceName = value => value.trim().toLowerCase().replace(/^[ab][fm]_/, "");
+
+// Keep the existing panel evidence requirement. An additional copy can
+// disprove a result, but cannot rescue missing evidence or prove an export.
+export function mcpFailed(call, result, ...envelopes) {
+  const hosted = call.server === HOSTED_SERVER;
+  if (!hosted && call.server !== LOCAL_SERVER && call.server !== "tooldrawer_local") return false;
+  if (panelFailed(call, result) || [result, ...envelopes].some(negativeOutcome)) return true;
+  // A partial run_batch can report ok:false alongside successful files.
+  // Only a single-tool receipt describes one outcome.
+  if (!hosted && !LOCAL_NAMES.has(call.name)) return false;
+  const copies = receipts(result);
+  for (const envelope of envelopes) {
+    if (envelope?.structuredContent || envelope?.structured_content || (envelope?.content && envelope.content !== result)) {
+      copies.push(...receipts(envelope));
+    }
+  }
+  if (copies.some(negativeOutcome)) return true;
+  if (!hosted) {
+    if (copies.some(data => wrongFile(call, data))) return true;
+    // Echoes of a single saved file cannot disagree about its identity.
+    const paths = copies.flatMap(data => [data.path, data.outputPath]);
+    const inputs = copies.map(data => data.inputPath);
+    const disagree = values => new Set(values.filter(value => value != null)).size > 1;
+    const absolute = values => values.filter(value => typeof value === "string" && isAbsolute(value)).map(value => normalize(value));
+    return disagree(absolute(paths)) || disagree(absolute(inputs)) ||
+      disagree(copies.map(data => data.bytes)) || disagree(copies.map(data => data.sha256));
+  }
+  const expected = expectedPanel(call);
+  if (!expected) return false;
+  return copies.some(data => (Object.hasOwn(data, "tab") && data.tab !== expected) ||
+    wrongScript(expected, call.args, data) ||
+    (expected === "voice" && typeof call.args?.voice === "string" && typeof data.voice === "string" &&
+      voiceName(data.voice) !== voiceName(call.args.voice)));
 }
 
 // What a shell command's output says about failure: null when nothing does, else { exit, receipts }.

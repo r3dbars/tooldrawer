@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, noteShell, panelFailed, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, mcpFailed, noteShell, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp } from "./isolate.mjs";
 
 export const cli = "claude";
@@ -81,8 +81,9 @@ export function parse(text) {
         const call = byId.get(c.tool_use_id);
         if (call) {
           const result = ev.message.content.length === 1 ? ev.tool_use_result : null;
+          const structured = result?.structuredContent || result?.structured_content;
           call.error = Boolean(c.is_error || c.isError || result?.isError || result?.is_error) ||
-            panelFailed(call, result?.structuredContent || result?.structured_content ? result : c.content);
+            (structured ? mcpFailed(call, result, c) : mcpFailed(call, c.content, c, result));
           byId.delete(c.tool_use_id);
         }
         const i = shells.get(c.tool_use_id);
