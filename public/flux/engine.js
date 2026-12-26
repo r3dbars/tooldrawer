@@ -158,15 +158,25 @@ async function prepare(request) {
     throw Error(
       "This preview needs a WebGPU device with 768 MiB storage buffers. No model was downloaded.",
     );
-  // FP32 transformer attention also covers the smaller VAE attention (4N)².
-  const limit = Math.max(805306368, 4 * 24 * (512 + grid.N) ** 2);
-  if (Math.min(a.limits.maxStorageBufferBindingSize, a.limits.maxBufferSize) < limit)
-    throw Error("This image is too large for this GPU. Choose 512 × 512.");
   let picture;
   if (reference != null) {
     self.importScripts(self.location.origin + "/flux/edit.js");
     picture = await self.fluxEdit.prepare(reference);
   }
+  // Tiled attention never binds a score matrix. The 768 MiB floor covers
+  // the embedding table. The decoder upsamples 256 FP32 channels at full
+  // resolution, and the fused QKV/MLP projection spans BOTH image grids.
+  const ref = picture ? picture.width * picture.height / 256 : 0;
+  const tokens = 512 + grid.N + ref;
+  const limit = Math.max(
+    805306368,
+    grid.width * grid.height * 256 * 4,
+    tokens * 9 * 3072 * 4,
+    // Preserve the dense attention benchmark override.
+    (self.FLUX_ATTENTION ?? "tiled") === "tiled" ? 0 : 4 * 24 * tokens ** 2,
+  );
+  if (Math.min(a.limits.maxStorageBufferBindingSize, a.limits.maxBufferSize) < limit)
+    throw Error("This image is too large for this GPU. Choose 512 × 512.");
   const { quota, usage } = await navigator.storage.estimate();
   if (quota - usage < total - stored)
     throw Error("Free more disk space for this browser, then try again.");
@@ -783,6 +793,8 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
             );
       }
       let y = att(both("q"), both("k"), both("v"), L, 24);
+      // Retire query/key/value intermediates before the feed-forward expansion.
+      await flush(z, prompt, mi, mt, ms, fin, img, txt, positions, referenceTokens, y);
       function FF(x, m, o, n, h, f) {
         x = gated(x, mm(cut(y, o, n * D), r + h, n), m, D * 2);
         let z = swiglu(
@@ -802,6 +814,8 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
       const Q = (j, k) =>
         rope(norm(columns(v, D * 9, j * D, D), 128, p + "norm_" + k), 24);
       let y = att(Q(0, "q"), Q(1, "k"), columns(v, D * 9, D * 2, D), L, 24);
+      // The MLP still reads the fused projection, but no longer needs Q/K/V.
+      await flush(z, prompt, ms, fin, x, positions, referenceTokens, v, y);
       let ff = swiglu(columns(v, D * 9, 3 * D, 6 * D), 3 * D);
       x = gated(x, mm(join(y, ff, L), p + "to_out", L), ms, D * 2);
       await flush(z, prompt, ms, fin, x, positions, referenceTokens);
@@ -826,6 +840,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
         norm(x, c, name + ".norm1", null, 0, false, 32, true),
         name + ".conv1",
       );
+      if (cols === width) await flush(x, y);
       let next = meta[name + ".conv1.weight"][0][0];
       y = conv(
         norm(y, next, name + ".norm2", null, 0, false, 32, true),
