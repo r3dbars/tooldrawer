@@ -218,6 +218,69 @@ describe("local discovery precision and recall", () => {
     }
   });
 
+  it("distinguishes supported capability boundaries from near-miss unsupported pairs", async () => {
+    const pairs = [
+      // Wide-to-portrait dimensions vs expanding portrait to widescreen
+      ["convert wide interview.mov into a 1080x1920 vertical clip following the speaker", "reframe-video"],
+      ["turn horizontal demo.mp4 into a 720x1280 portrait video", "reframe-video"],
+      ["expand portrait 9:16 video into widescreen 16:9", null],
+      ["stretch vertical clip into 16:9 landscape video", null],
+      // Speech/music removal with modifiers vs multi-stem instrument splitting
+      ["strip the loud background music out of my spoken podcast mp4", "remove-music"],
+      ["separate narration speech from background music in interview clip", "remove-music"],
+      ["split a band recording into separate drums, bass, and guitar stems", null],
+      ["separate piano track and drum stems from a rock song", null],
+      // Preserving transparency on upscale vs cutout vs watermark overlay
+      ["enlarge small icon.png while preserving its transparent background", "upscale"],
+      ["make background transparent on product photo", "cutout"],
+      ["overlay a transparent watermark logo onto demo.mp4", null],
+      // Spoken-input transcription vs TTS vs voice cloning
+      ["write out spoken words from english recording into a text file", "transcribe"],
+      ["convert lecture audio file into clean searchable english text", "transcribe"],
+      ["clone a speaker voice from a short wav and generate new speech", null],
+      ["read this english paragraph aloud as wav", "speak"],
+      // Burned-in subtitles onto video vs removing subtitles
+      ["add burned-in subtitles to walkthrough.mov using captions.json", "add-captions"],
+      ["hardcode subtitles onto lecture.mp4", "add-captions"],
+      ["remove burned-in subtitles from video", null],
+      // English vs non-English TTS/voiceover
+      ["synthesize a french voiceover for this script", null],
+      ["narrate spanish script aloud", null],
+      ["narrate english script aloud", "speak"],
+      // Image generation vs upscaling
+      ["generate a high-resolution oil painting of a mountain lake", null],
+      ["upscale low-resolution photo of a mountain lake", "upscale"],
+      // Audio layering/ducking vs denoising
+      ["layer voiceover on top of ambient rain soundscape and duck volume", null],
+      ["denoise voiceover recorded with rain noise", "clean-audio"],
+      // Standout clip discovery
+      ["locate the best standout clips in a long seminar recording", "find-moments"],
+      ["spot top viral moments in stream footage", "find-moments"],
+    ];
+
+    const server = createMcpServer({ discoveryMode: "two-stage" });
+    try {
+      const callHandler = server.server._requestHandlers.get("tools/call");
+      for (const [query, expected] of pairs) {
+        const direct = searchLocalTools(query).matches.map((m) => m.cliName);
+        const cli = (await cliJson("list", "--query", query, "--json")).tools.map((t) => t.cliName);
+        const mcp = (await callHandler({
+          method: "tools/call",
+          params: { name: "find_tool", arguments: { query, includeSchema: false } },
+        }, {})).structuredContent.matches.map((m) => m.tool_id);
+        assert.deepEqual(cli, direct, `CLI mismatch for ${JSON.stringify(query)}`);
+        assert.deepEqual(mcp, direct, `MCP mismatch for ${JSON.stringify(query)}`);
+        if (expected === null) {
+          assert.deepEqual(direct, [], `expected refusal for ${JSON.stringify(query)}, got ${JSON.stringify(direct)}`);
+        } else {
+          assert.equal(direct[0], expected, `expected ${expected} for ${JSON.stringify(query)}, got ${JSON.stringify(direct)}`);
+        }
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
   it("retires local boundaries automatically when a catalog tool covers the job and scales cleanly", () => {
     const withCompressor = [
       ...LOCAL_TOOLS,

@@ -52,15 +52,15 @@ const NOT_TYPOS = new Set((
 ).split(" "));
 
 const EXTRA_TERMS_BY_CLI = Object.freeze({
-  speak: "spoken",
   transcribe: "srt vtt webvtt",
-  cutout: "transparent backdrop foreground silhouette",
+  cutout: "backdrop foreground silhouette",
   "clean-audio": "noisy hiss static hum buzz rumble chatter",
   upscale: "pixelated sharpen",
   "edit-video": "uh uhs",
   "add-captions": "karaoke hardcoded",
   "reframe-video": "shorts reels tiktok",
-  "remove-music": "dialogue instrumental backing bgm",
+  "find-moments": "standout",
+  "remove-music": "instrumental backing bgm",
 });
 
 // High-value words that are generic on their own (so "music" or "background" alone
@@ -101,18 +101,23 @@ function withinOneEdit(a, b) {
 }
 
 const QUERY_PHRASES = [
-  [/\b(?:speech|audio|video|recording|mp3|m4a|wav|mp4|webm|mov|ogg|flac)[\s-]+(?:in)?to[\s-]+(?:text|txt)\b/g, " stt "],
+  [/\b(?:speech|audio|video|recording|mp3|m4a|wav|mp4|webm|mov|ogg|flac|voice[\s-]+memo)\s+(?:files?\s+)?(?:in)?to\s+(?:(?!(?:speech|audio|wav|mp3|mp4|video)\b)\w+\s+){0,3}(?:text|txt|writing)\b/g, " stt transcribe "],
+  [/\b(?:write\s+(?:out|down)|type\s+(?:out|up)|extract|pull)\s+(?:\w+\s+){0,3}(?:spoken\s+)?words\s+(?:from|in|of)\s+(?:\w+\s+){0,4}(?:audio|speech|voice|recording|memo|interview|meeting|podcast|video|wav|mp3|m4a|mp4)\b/g, " stt transcribe "],
   [/\btext[\s-]*(?:in)?to[\s-]*(?:speech|audio|wav|spoken(?:\s+(?:wav|audio))?)\b/g, " tts "],
   [/\b(?:turn|convert)\s+(?:my\s+|this\s+|the\s+)?(?:text|script|notes?|paragraph|article|draft)\s+(?:in)?to\s+(?:a\s+|an\s+)?(?:spoken\s+)?(?:wav|audio|speech|voice)\b/g, " tts "],
   [/\bbackground[\s-]+(?:noise|chatter|hiss|hum|buzz|static)\b/g, " denoise "],
-  [/\b(?:remove|strip|cut|delete|erase|drop|clear|separate|split|get rid of|take out)\s+(?:(?:the|my|this|all|any|background)\s+){0,2}(?:music|song|soundtrack|bgm|backing track)\b/g, " soundtrack vocal isolation "],
+  [/\b(?:remove|strip|cut|delete|erase|drop|clear|get rid of|take)\s+(?:(?!(?:and|then|add|overlay|captions?|subtitles?)\b)\w+\s+){0,3}(?:background\s+)?(?:music|song|soundtrack|bgm|score|backing track)\b/g, " soundtrack vocal isolation "],
+  [/\b(?:separate|split|isolate|extract|keep)\s+(?:\w+\s+){0,2}(?:speech|voice|vocals?|dialogue|talking)\s+(?:from|out of|without|over)\s+(?:\w+\s+){0,3}(?:music|song|soundtrack|bgm|score|backing track)\b/g, " soundtrack vocal isolation "],
+  [/\b(?:separate|split)\s+(?:\w+\s+){0,3}(?:music|song|soundtrack|bgm|score)\s+(?:from|out of)\s+(?:\w+\s+){0,2}(?:speech|voice|vocals?|dialogue|talking)\b/g, " soundtrack vocal isolation "],
   [/\b(?:no|remove(?:\s+the)?|erase(?:\s+the)?)\s+background\b(?!\s+(?:noise|music|soundtrack|song|hiss|hum|chatter|static)\b)/g, " cutout background "],
+  [/(?<!(?:keep|keeps|keeping|preserve|preserves|preserving|retain|retains|retaining)\s+(?:its\s+|the\s+|any\s+)?)\b(?:make|turn|save|export)\s+(?:\w+\s+){0,3}(?:transparent\s+(?:png|background)|background\s+transparent)\b/g, " cutout "],
   [/\bcut[\s-]+out\b/g, " cutout "],
   [/\bout[\s-]+loud\b/g, " aloud "],
   [/\b9\s*x\s*16\b/g, " 9:16 "],
   [/\b16\s*x\s*9\b/g, " 16:9 "],
   [/\b(?:clean[\s-]+up|enhance)\s+(?:my\s+|this\s+|the\s+|our\s+|a\s+)?(?:(?:noisy|podcast|interview|meeting|voice|audio)\s+){0,2}(?:audio|voice|speech|recording|podcast|interview|sound|wav|mp3|m4a)\b/g, " denoise clean audio "],
-  [/\b(?:burn(?:ed|ing)?|hard ?cod(?:e|ed|ing)|embed(?:ded|ding)?)\s+(?:\w+\s+){0,3}(?:srt|vtt|webvtt|subtitles?)\s+(?:files?\s+)?(?:in|into|on|onto)\s+(?:\w+\s+){0,2}(?:videos?|mp4|mov|webm|clips?)\b/g, " burn captions "],
+  [/\b(?:burn(?:ed|ing)?(?:[\s-]+in)?|hard[\s-]?cod(?:e|ed|ing)|hard[\s-]?sub(?:s|bed|bing)?|embed(?:ded|ding)?)\s+(?:\w+\s+){0,3}(?:srt|vtt|webvtt|subtitles?)(?:\s+files?)?(?:\s+(?:in|into|on|onto|to)\s+(?:\w+\s+){0,3}(?:videos?|mp4|mov|webm|mkv|clips?|footage))?\b/g, " add-captions burn captions "],
+  [/\b(?:find|locate|pull|spot|discover|extract)\s+(?:\w+\s+){0,3}(?:best|top|standout|key|viral)\s+(?:\w+\s+){0,2}(?:clips?|moments?|parts?|segments?|scenes?)\b|\b(?:best|standout|key|viral)\s+(?:clips?|moments?|scenes?)\b/g, " find moments highlights "],
   [/\bsearch\s+(?:a\s+|my\s+|this\s+|the\s+|local\s+)?(?:videos?|mp4|mov|mkv|webm|footage|clips?)\b/g, " find moments search video "],
 ];
 
@@ -161,7 +166,7 @@ const SUPPORTED_JOB_WORD = /\b(?:background|transparent|cut ?out|upscal\w*|enlar
 const OTHER_LANG = "german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch|spanish|polish|vietnamese|thai|turkish";
 const IMAGE_PAIR_RE = new RegExp(`\\b(${IMAGE_FMT})(?: (?:files?|images?|photos?|pictures?))? (?:in)?to (?:an? )?(${IMAGE_FMT})\\b`);
 const MEDIA_PAIR_RE = new RegExp(`\\b(${MEDIA_FMT}|videos?|audio|recordings?)(?: files?)? (?:in)?to (?:an? )?(${MEDIA_FMT}|gif)\\b`);
-const FOREIGN_SPEECH_RE = new RegExp(`\\b(?:${OTHER_LANG}) (?:language )?(?:speech|audio|recordings?|interviews?|videos?|voice memos?|calls?|podcasts?|transcri\\w*|subtitles?|captions?|mp[34]|wav)\\b|\\b(?:in|into|to) (?:${OTHER_LANG})\\b`);
+const FOREIGN_SPEECH_RE = new RegExp(`\\b(?:${OTHER_LANG}) (?:language )?(?:speech|audio|voice|voice ?over|narration|recordings?|interviews?|videos?|voice memos?|calls?|podcasts?|transcri\\w*|subtitles?|captions?|script|text|mp[34]|wav)\\b|\\b(?:in|into|to) (?:${OTHER_LANG})\\b`);
 
 // Compact local guards for explicitly unsupported operations (format conversion,
 // compression, translation, opposite-direction edits). Self-retires if a tool in
@@ -186,7 +191,7 @@ const LOCAL_BOUNDARIES = [
   {
     test: (q) =>
       /(?<!\bwithout )\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||
-      (/\b(?:transcri\w*|speech to text|audio to text|subtitles?|captions?)\b/.test(q) && FOREIGN_SPEECH_RE.test(q)),
+      (/\b(?:transcri\w*|speech to text|audio to text|subtitles?|captions?|voice ?over|narrat\w*|synthesi[sz]\w*|text to speech|tts|read (?:\w+ ){0,3}aloud|speak)\b/.test(q) && FOREIGN_SPEECH_RE.test(q)),
   },
   {
     test: (q) =>
@@ -201,10 +206,12 @@ const LOCAL_BOUNDARIES = [
       /\bblur(?:ring|red)?\b/.test(q) && !/\b(?:unblur|sharpen|upscal\w*|super resolution)\b/.test(q),
   },
   {
-    test: (q) =>
-      /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|clips?)\b/.test(q) &&
-      /\b(?:make|turn|convert|change|crop|resize|reframe|export) (?:\w+ ){0,6}(?:to |into |as )?(?:a |an )?(?:square|horizontal|landscape|widescreen|16:9|16 9|1:1|1 1|4:5|4 5)\b/.test(q) &&
-      !/\b(?:to|into|as|for) (?:a |an )?(?:vertical|portrait|9:16|9 16|shorts|reels|tiktok)\b/.test(q),
+    test: (q) => {
+      if (!/\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|clips?)\b/.test(q)) return false;
+      if (/\b(?:to|into|as|for) (?:[\w:]+ ){0,4}(?:vertical|portrait|upright|9:16|9 16|1080x1920|720x1280|shorts|reels|tiktok)\b/.test(q)) return false;
+      return /\b(?:make|turn|convert|change|crop|resize|reframe|export|expand|stretch|outpaint\w*) (?:[\w:]+ ){0,8}(?:to|into|as) (?:[\w:]+ ){0,3}(?:square|horizontal|landscape|widescreen|16:9|16 9|1:1|1 1|4:5|4 5)\b/.test(q) ||
+        /\b(?:make|turn) (?:(?:the|my|this|a|an) )?(?:videos?|clips?|mp4|mov|footage|it) (?:square|horizontal|landscape|widescreen|16:9|16 9|1:1|1 1|4:5|4 5)\b/.test(q);
+    },
   },
   {
     test: (q) =>
@@ -216,6 +223,27 @@ const LOCAL_BOUNDARIES = [
     test: (q) =>
       /\b(?:fade (?:in|out)|loop)\b/.test(q) &&
       /\b(?:music|song|soundtrack|audio|track|video)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:clone|cloning|mimic|replicate)\s+(?:\w+\s+){0,3}(?:voice|vocal)\b|\bvoice\s+clon(?:e|ing)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:drums?|bass|guitar|piano|synth|percussion)\s+(?:stems?|tracks?)\b|\b(?:separate|split)\s+(?:\w+\s+){0,6}(?:into|to)\s+(?:\w+\s+){0,4}(?:drums?|bass|guitar|piano|stems)\b|\b(?:separate|split|isolate|extract)\s+(?:\w+\s+){0,3}(?:drums?|bass|guitar|piano|percussion)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      !/\b(?:upscal\w*|enlarge|cut ?out|remove background)\b/.test(q) &&
+      /\b(?:generate|create|make|draw|paint|render)\s+(?:me\s+)?(?:(?:a|an|some)\s+)?(?:\w+\s+){0,4}(?:painting|illustration|artwork|drawing|sketch|watercolor|digital art|photo of|image of|picture of|logo|poster|banner|wallpaper)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:layer|duck(?:ing)?|crossfade|sidechain)\s+(?:\w+\s+){0,4}(?:voice ?over|audio|sound|music|volume|track|soundscape)\b|\b(?:voice ?over|audio|narration)\s+(?:on top of|over|onto)\s+(?:\w+\s+){0,4}(?:music|soundscape|ambience|rain|track|audio)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:overlay|stamp|superimpose)\b.*\b(?:watermark|logo)\b|\b(?:add|put|place|overlay)\s+(?:\w+\s+){0,4}(?:watermark|logo)\s+(?:on|onto|over|in|into)\b/.test(q),
   },
 ];
 
