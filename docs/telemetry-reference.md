@@ -578,7 +578,7 @@ An unknown stage becomes `ui`. For model failures the engine picks the stage fro
 | --- | --- |
 | Network | `fetch_failed`, `offline`, `http_400`, `http_401`, `http_403`, `http_404`, `http_408`, `http_410`, `http_413`, `http_429`, `http_4xx`, `http_500`, `http_502`, `http_503`, `http_504`, `http_5xx`, `cors_blocked`, `csp_blocked`, `redirect_blocked`, `connection_reset`, `dns_failed`, `tls_failed`, `stalled`, `timeout`, `aborted`, `blocked_by_client`, `module_load_failed` |
 | Integrity and parsing | `hash_mismatch`, `size_mismatch`, `truncated`, `bad_format`, `decompress_failed`, `parse_failed` |
-| Storage | `quota_exceeded`, `cache_unavailable`, `opfs_unavailable`, `idb_failed`, `storage_blocked` |
+| Storage | `quota_exceeded`, `quota_unknown`, `cache_unavailable`, `opfs_unavailable`, `idb_failed`, `storage_blocked` |
 | Compute | `wasm_compile`, `wasm_memory`, `wasm_unsupported`, `simd_unsupported`, `threads_unsupported`, `webgpu_unavailable`, `webgpu_no_adapter`, `webgpu_device_lost`, `webgpu_oom`, `webgpu_validation`, `webgl_unavailable`, `webgl_context_lost`, `shader_compile`, `out_of_memory`, `worker_failed`, `worker_crashed`, `session_failed`, `inference_failed` |
 | Media | `decode_failed`, `unsupported_format`, `audio_context_failed`, `autoplay_blocked`, `mic_denied`, `mic_unavailable`, `encode_failed`, `seek_failed`, `media_failed`, `canvas_lost` (the browser dropped a 2D canvas, as when its graphics process crashes) |
 | Host | `host_timeout`, `host_refused`, `host_unsupported`, `sandbox_blocked`, `download_blocked` |

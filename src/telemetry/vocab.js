@@ -64,6 +64,7 @@ export const ERROR_CODES = [
   "media_failed", "script_no_value", "promise_no_value", "resize_loop",
   // The browser dropped a 2D canvas, as when its graphics process crashes.
   "canvas_lost",
+  "quota_unknown",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.

@@ -1,3 +1,4 @@
+import { isMain } from "../../scripts/args.mjs";
 import { createHash } from "node:crypto";
 import { transfer, PartialWindow } from "./transfer.mjs";
 
@@ -64,7 +65,7 @@ export async function simulate(lanes, width, scenario, latency = 100, rate = 128
     sentMiB: sent, savedMiB: saved / block * 4 };
 }
 
-if (import.meta.main) {
+if (isMain(import.meta)) {
   for (const scenario of ["clean", "retry", "abort", "slow"]) {
     for (const lanes of [1, 2, 4]) {
       const link = scenario === "slow" ? [20, 16] : [100, 128];

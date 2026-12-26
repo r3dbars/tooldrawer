@@ -1,3 +1,4 @@
+import { isMain } from "../../scripts/args.mjs";
 import { crc32, deflateSync } from "node:zlib";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -54,7 +55,7 @@ export function encode({ width, height, data }) {
   ], { type: "image/png" });
 }
 
-if (import.meta.main) {
+if (isMain(import.meta)) {
   const dir = process.argv[2];
   if (!dir) throw Error("Pass a new output directory.");
   const { photo, subject, scene } = fixture();
