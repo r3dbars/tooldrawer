@@ -3,23 +3,24 @@
    Keep both rows in the normal tab order and leave the playback keys still. */
 @media screen and (max-width: 480px) and (max-height: 640px) {
   body.standalone #app:has(main[data-panel=voice]:not([hidden])):not(.busy) {
-    &:has(.open-download:not([hidden]), .open-download[hidden] + .site-sound .model-note a:focus-visible):has(.remove-model[hidden]) {
+    &:has(.open-download:not([hidden]), .model-note a:focus-visible):has(.remove-model[hidden]) {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
       & .hd { grid-row: 1 }
       & #intro p { visibility: hidden }
-      & .open-download, & .open-download[hidden] + .site-sound .model-note {
-        grid-row: 2;
-        margin: -44px var(--pad) 0;
-        min-height: 44px;
-      }
-      & .open-download > div { align-self: center }
-      & .open-download .td-meter { gap: 1px 8px; font: 550 13px/1.25 var(--sans) }
-      & .open-download .td-meter [role=progressbar] { margin-top: 2px }
-      & .open-download[hidden] + .site-sound {
+      & .site-sound {
         display: contents;
         & #sound[aria-pressed] { grid-area: auto; margin-right: calc(var(--pad) - 10px) }
       }
+      & .open-download:not([hidden]), & .model-note:has(~ .open-download[hidden]) {
+        grid-area: 2 / 1;
+        margin: -44px var(--pad) 0;
+        min-height: 44px;
+        /* Over the hint, which would take the tap. */
+        position: relative;
+        z-index: 1;
+      }
+      & .model-note:has(~ .open-download:not([hidden])) { display: none }
     }
   }
 }

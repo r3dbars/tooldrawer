@@ -180,7 +180,6 @@ export function showModelNote(id, bar, instance) {
   remove.className = "remove-model";
   remove.innerHTML = glyph("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7", "trash");
   remove.hidden = true;
-  bar.prepend(note, remove);
   const panel = document.createElement("div");
   panel.className = "open-download";
   const meter = document.createElement("div");
@@ -190,7 +189,8 @@ export function showModelNote(id, bar, instance) {
   cancel.setAttribute("aria-label", "Cancel model download");
   panel.append(meter, cancel);
   panel.hidden = true;
-  bar.before(panel);
+  // Over the note, in the same row, so a download moves nothing on the page.
+  bar.prepend(note, remove, panel);
   let current, selected, deleting = false, revision = 0, firstLink = title;
   failed = false;
   let timer, running, attempted = false, prepared = false, saved = false;

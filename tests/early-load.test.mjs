@@ -178,7 +178,7 @@ async function line(id) {
   showModelNote(id, bar, () => tool);
   await tick();
   const note = bar.children[0];
-  return { asked, says: () => note.children.at(-1).textContent, panel: bar.above, cancel: () => bar.above.children[1].onclick() };
+  return { asked, says: () => note.children.at(-1).textContent, panel: bar.children[2], cancel: () => bar.children[2].children[1].onclick() };
 }
 
 test("Choose before the line's own start is one load with one progress line", async (t) => {

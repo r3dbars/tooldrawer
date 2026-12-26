@@ -62,11 +62,9 @@ test("@site @mobile @clean-audio preload stays within the layout shift budget on
     const cancel = page.getByRole("button", { name: "Cancel model download" });
     const link = page.getByRole("link", { name: "RNNoise" });
     await expect(cancel).toBeVisible();
-    await expect(link).toBeVisible();
     const sample = await page.getByRole("button", { name: "Try a sample" }).boundingBox();
     expect((await cancel.boundingBox()).y).toBeGreaterThanOrEqual(sample.y + sample.height);
     await cancel.click({ trial: true });
-    await link.click({ trial: true });
     await page.locator("#sound").click({ trial: true });
     revealed.resolve();
     await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device", { timeout: 30_000 });
@@ -123,7 +121,8 @@ async function delayedPreload(page, id, model, hold) {
     await page.waitForTimeout(500);
     const box = await sample.boundingBox();
     expect((await cancel.boundingBox()).y).toBeGreaterThanOrEqual(box.y + box.height);
-    for (const target of [sample, cancel, link, page.locator("#sound")]) await expectReachable(target);
+    // The download has the model link's place until it ends.
+    for (const target of [sample, cancel, page.locator("#sound")]) await expectReachable(target);
     release.resolve();
     await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device", { timeout: id === "add-captions" ? 90_000 : 30_000 });
     await expect(page.locator(".open-download")).toBeHidden();

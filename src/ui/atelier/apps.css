@@ -495,31 +495,21 @@
 }
 
 /* Once the job takes over, it owns the progress and Cancel control. */
+/* It takes the model line's place in the row, so nothing below it moves. */
 .standalone .open-download:not([hidden]) {
+  grid-area: 1 / 1;
+  align-self: center;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 10px var(--pad) 0;
-  font: 500 14px/1.4 var(--sans);
+  height: 44px;
+  font: 500 13px/1.4 var(--sans);
 }
 .standalone .open-download > div { flex: 1; min-width: 0 }
-/* On phones only some of its wording fits on one line. Keep two lines throughout,
-   so the panel and the links below it hold still while the model loads. */
-@media (max-width: 480px) {
-  .standalone .open-download { min-height: 54px }
-  .standalone .open-download > div { align-self: flex-start }
-  .standalone .open-download .td-meter > :first-child { flex: 0 0 100% }
-}
-/* Use the space below the sample button for the preload. Keep the model
-   link in flow and leave room for both lines of measured progress. */
-.standalone .app:has(main:is([data-panel=clean-audio], [data-panel=upscale]):not([hidden])) .open-download:not([hidden]) {
-  margin-top: -14px;
-  min-height: 44px;
-  & > div { align-self: center }
-  & .td-meter { gap: 1px 8px; font: 550 13px/1.25 var(--sans) }
-  & .td-meter > :nth-child(2) { line-height: 1.2 }
-  & .td-meter [role=progressbar] { margin-top: 3px }
-}
+.standalone .open-download .td-meter { flex-wrap: wrap; gap: 0 8px; font-size: 13px }
+.standalone .open-download .td-meter > :nth-child(-n+2) { white-space: nowrap }
+.standalone .open-download .td-meter > :nth-child(2) { font-size: 12px }
+.standalone .tool-info:has(.open-download:not([hidden])) .model-note { visibility: hidden }
 .standalone .open-download button {
   min-height: 44px;
   padding-inline: 10px;
@@ -533,19 +523,9 @@
 .standalone .app:is(.busy, :has(main:not([hidden]) .activity progress:not([hidden]))) .open-download,
 .standalone .app:has(.open-download:not([hidden])) .remove-model { display: none }
 .standalone .app:has(.model-progress) .model-note span { display: none }
-/* Allow for Ready (11.25em including the checkmark) and the 44px Delete key
-   plus its gap before they arrive. Keep that line when progress hides
-   the size, so the footer doesn't jump between preparation and Ready. */
+/* Progress hides the size. Keep its line on phones, where it can be the second one, so the footer holds still. */
 @media (max-width: 480px) {
-  .standalone .app:has(main:is([data-panel=transcribe], [data-panel=cutout], [data-panel=add-captions]):not([hidden])) {
-    & .model-note:has(+ .remove-model[hidden]) span { min-width: min(100%, 11.25em + 48px) }
-    &:has(.model-progress) .model-note span { display: inline-block; visibility: hidden }
-
-    /* Leave 5px between the sample and Cancel on Speech to Text. */
-    @media (max-width: 360px) {
-      & .open-download:not([hidden]) { margin-top: -8px }
-    }
-  }
+  .standalone .app:has(main:is([data-panel=transcribe], [data-panel=cutout], [data-panel=add-captions]):not([hidden])):has(.model-progress) .model-note span:not(.ready) { display: inline-block; visibility: hidden }
 }
 .standalone .studio .activity:has(.td-meter) button {
   flex: none;
