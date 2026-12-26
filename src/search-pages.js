@@ -560,22 +560,21 @@ export const SEARCH_PAGES = [
     title: "Find Moments in a Video by Text or Photo | ToolDrawer",
     description: "Search a long video by describing a scene, dropping a reference photo or finding highlights. Jump to timestamps and export clips on your device.",
     h1: "Find moments in a video",
-    lede: "Scrubbing through hours of footage to locate one shot wastes an afternoon. Index the video once in your browser, search by what appears on screen or scan for highlights, and jump straight to each timestamp.",
+    lede: "Choose a video and type what you want to see, such as “a red shoe”. You get the times where it appears, and you can save each one as a clip or a picture.",
     sections: [
       {
         h: "Search the sample clip in seconds",
         steps: [
-          "Open [Find Video Moments with the sample](/find-moments#example) and pick the sample clip. Your browser scans the frames once and builds a local visual index.",
-          "Type a visual phrase or drop a reference photo like [this studio image](/examples/studio.webp) to rank matching timestamps.",
-          "Click any match card to jump the player right to that moment, then adjust the window or export the clip.",
+          "Open [Find Video Moments with the sample](/find-moments#example) and pick the sample clip. Your browser looks through the pictures once, so each search after that is quick.",
+          "Describe something you would see, or add a photo like [this studio image](/examples/studio.webp).",
+          "Click a match to go to that moment. Choose how long the clip should be and save it.",
         ],
       },
       {
         h: "When visual search works best",
         list: [
-          "Objects, props, clothing, slides, whiteboards and camera changes stand out clearly in the visual index.",
-          "Highlight mode ranks visual shifts and energetic segments automatically when you do not have a specific query yet.",
-          "Reuse the saved index JSON across many searches without re-indexing the video.",
+          "Objects, clothing, slides, whiteboards and changes of camera are the easiest to find.",
+          "Not sure what to look for? Best moments picks the places where the picture changes most.",
         ],
       },
     ],
