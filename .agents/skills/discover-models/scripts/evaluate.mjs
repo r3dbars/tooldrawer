@@ -138,6 +138,7 @@ export const OBSCURE_JOB_CATALOG = [
     want: "a clear per-window authenticity score and diagnostic report (clearly marked as probabilistic, not legal proof)",
     check: "listening to flagged windows on the waveform alongside score bars",
     leave: "a JSON authenticity report",
+    needsSound: true,
     pairTool: "clean-audio",
     pairPrompt: "Check this voicemail for synthetic voice artifacts and transcribe what it says.",
     modality: "audio",
@@ -180,6 +181,7 @@ export const OBSCURE_JOB_CATALOG = [
     want: "a clean photo with the masked spot filled seamlessly",
     check: "toggling before/after at 100% around the filled edges",
     leave: "a cleaned PNG image",
+    photosOnly: true,
     pairTool: "cutout",
     pairPrompt: "Remove the stray cable behind this product, then cut out the background.",
     modality: "vision",
@@ -208,6 +210,7 @@ export const OBSCURE_JOB_CATALOG = [
     want: "a naturally colorized photo without uploading family archives",
     check: "dragging the before/after slider across skin tones, clothing and sky",
     leave: "a colorized PNG image",
+    photosOnly: true,
     pairTool: "upscale",
     pairPrompt: "Colorize this old black-and-white family photo and enlarge it for printing.",
     modality: "vision",
@@ -244,12 +247,48 @@ export const OBSCURE_JOB_CATALOG = [
   },
 ];
 
-export function matchObscureJob(text) {
-  const normalized = String(text ?? "").replace(/[_\-/]+/g, " ");
-  for (const job of OBSCURE_JOB_CATALOG) {
-    if (job.pattern.test(normalized)) return job;
+const SOUND_WORDS = /\b(?:audio|speech|voice|sound|music|wav2vec2)\b/i;
+
+// What the model takes in, from its pipeline tag, or from plain words when the card has no tag.
+export function inputDomain(record) {
+  const task = String(record?.hf?.pipeline_tag ?? record?.task ?? "").toLowerCase();
+  if (/audio|speech|voice/.test(task)) return "audio";
+  if (/image|object-detection|depth|mask|video|keypoint/.test(task)) return "vision";
+  if (task) return "other";
+  const words = [record?.id, record?.title, record?.summary, ...(record?.tags ?? []), ...(record?.topics ?? [])]
+    .filter(Boolean).join(" ").replace(/[_\-/]+/g, " ");
+  if (SOUND_WORDS.test(words)) return null;
+  return /\b(?:face|facial|liveness|image|photo|gps|email|invoice)\b/i.test(words) ? "not-audio" : null;
+}
+
+function jobConflict(job, domain, text) {
+  if (job.modality === "audio" ? domain && domain !== "audio" : domain === "audio" || domain === "other") {
+    return `Its words match "${job.id}", but its declared input is not ${job.modality === "audio" ? "sound" : "a picture"}.`;
+  }
+  if (job.needsSound && !domain && !SOUND_WORDS.test(text)) {
+    return `Its words match "${job.id}", but nothing on the card says it takes sound.`;
+  }
+  if (job.photosOnly && /\b(?:manga|anime|comic|cartoon)\b/i.test(text)) {
+    return `Its words match "${job.id}", but it is made for drawings, not photos.`;
   }
   return null;
+}
+
+// Words like "vad" and "anti-spoofing" are shared by unrelated fields, so a job must also fit the model's input.
+export function matchObscureJob(text, domain = null) {
+  return findJob(text, domain).job;
+}
+
+function findJob(text, domain) {
+  const normalized = String(text ?? "").replace(/[_\-/]+/g, " ");
+  let conflict = null;
+  for (const job of OBSCURE_JOB_CATALOG) {
+    if (!job.pattern.test(normalized)) continue;
+    const problem = jobConflict(job, domain, normalized);
+    if (!problem) return { job, conflict: null };
+    conflict ??= problem;
+  }
+  return { job: null, conflict };
 }
 
 // Mirror the license screening semantics of .agents/skills/new-tool/scripts/intake.mjs.
@@ -279,7 +318,6 @@ export function screenLicense({ hf = null, github = null }) {
     for (const [k, v] of Object.entries({ license_name, license_link, base_model, datasets })) {
       if (v != null) review.push(`Review ${k} from pinned card.`);
     }
-  // Remove the duplicate notice scan inside if (hf) since we collect prioritized notices below.
   }
 
   if (github) {
@@ -314,21 +352,46 @@ export function screenLicense({ hf = null, github = null }) {
 
   const lowerLabel = label.toLowerCase();
   const isPermissiveSingle = STANDARD_PERMISSIVE.has(lowerLabel);
-  const isCopyleft = COPYLEFT_LICENSES.test(lowerLabel);
+  const yolo = hf ? copyleftYolo(hf) : null;
+  if (yolo) {
+    review.push(`"${yolo}" points to a YOLO family usually released under AGPL-3.0 or GPL-3.0. A permissive label on the copy does not change that. Trace the training code and weights.`);
+  }
+  const isCopyleft = Boolean(yolo) || COPYLEFT_LICENSES.test(lowerLabel);
   if (isCopyleft) {
     review.push("Strong copyleft license requires legal/distribution compatibility check before shipping in ToolDrawer.");
   }
 
   const status = blocked.length
     ? "blocked"
-    : !review.length && isPermissiveSingle
-      ? "clean"
-      : isPermissiveSingle
-        ? "permissive-review"
-        : isCopyleft
-          ? "copyleft-review"
-          : "review";
+    : isCopyleft
+      ? "copyleft-review"
+      : !isPermissiveSingle
+        ? "review"
+        : review.length
+          ? "permissive-review"
+          : "clean";
   return { label, status, blocked, review: [...new Set(review)], notices };
+}
+
+// YOLOX and similarly named permissive projects have no version number here, so they do not match.
+function copyleftYolo(hf) {
+  const words = [hf.id, hf.library_name, ...(hf.tags ?? []), ...(hf.siblings ?? []).map(f => f.rfilename)].filter(Boolean).join(" ").replace(/[_\-/.]+/g, " ");
+  return /\b(?:ultralytics|yolo ?v?(?:5|7|8|9|10|11|12|26)[nsmlx]?)\b/i.exec(words)?.[0] ?? null;
+}
+
+// The stage a graph plays in a multi-graph model, or null for a graph that may stand alone.
+function graphRole(file) {
+  const path = file.toLowerCase().replace(/\.onnx$/, "");
+  if (/encoder/.test(path) && /decoder/.test(path) && !/vae|text|vision|audio/.test(path)) return null;
+  const coder = /(?:(vision|audio|text|image|prompt|vae|speech|mask)[_-]?)?(encoder|decoder)/.exec(path);
+  if (coder) return [coder[1], coder[2]].filter(Boolean).join("-");
+  return /(?:^|[^a-z])(embed_tokens|audio_model|text_model|vision_model|unet|backbone|neck|head|vocoder|denoiser|joiner)(?:[^a-z]|$)/.exec(path)?.[1] ?? null;
+}
+
+// Name without folder or precision, so q4 and fp16 copies of one graph compare equal.
+function graphStem(file) {
+  return file.toLowerCase().split("/").pop().replace(/\.onnx$/, "")
+    .split(/[_.-]+/).filter(x => !/^(?:fp?\d+s?|u?q?int\d+|q\d+\w*|w\d+\w*|bnb\d+|quantized|op(?:set)?\d+|\d+k|best)$/.test(x)).join("-");
 }
 
 // Compute exact asset bytes without double-counting mutually exclusive ONNX variants.
@@ -361,19 +424,23 @@ export function inspectBytes({ hf = null, github = null }) {
         : onnxGraphs.filter(g => Number.isSafeInteger(g.graphBytes) && g.graphBytes > 0);
 
     if (validGraphs.length) {
-      // Detect encoder+decoder multi-graph sets vs single-graph precision variants.
-      const hasEncoder = validGraphs.some(g => /encoder/i.test(g.file));
-      const hasDecoder = validGraphs.some(g => /decoder/i.test(g.file));
+      // Every stage of a multi-graph model has to load, so count the smallest copy of each one.
+      const stages = new Map();
+      for (const g of validGraphs) {
+        const role = graphRole(g.file);
+        if (role && !(stages.get(role)?.graphBytes <= g.graphBytes)) stages.set(role, g);
+      }
       let selected = [];
-      if (hasEncoder && hasDecoder) {
-        const pickSmallest = re => validGraphs.filter(g => re.test(g.file)).sort((a, b) => a.graphBytes - b.graphBytes)[0];
-        selected = [pickSmallest(/encoder/i), pickSmallest(/decoder/i)].filter(Boolean);
-        notes.push("Multi-graph ONNX (encoder + decoder): selected smallest portable pair.");
+      if (stages.size > 1) {
+        selected = [...stages.values()];
+        notes.push(`Multi-graph ONNX (${[...stages.keys()].join(" + ")}): counted the smallest portable copy of each stage.`);
       } else {
         // Prefer quantized portable variant when available, otherwise smallest portable ONNX graph.
         const sorted = [...validGraphs].sort((a, b) => a.graphBytes - b.graphBytes);
         selected = [sorted[0]];
         if (validGraphs.length > 1) notes.push(`Found ${validGraphs.length} ONNX variants; counted smallest portable variant (${sorted[0].file}) without double-counting alternates.`);
+        const names = new Set(validGraphs.map(g => graphStem(g.file)));
+        if (names.size > 1) notes.push(`Graph names differ beyond precision (${[...names].slice(0, 4).join(", ")}). If they are separate stages, the real download is larger. Check the card.`);
       }
       const selectedBytes = selected.reduce((sum, g) => sum + g.graphBytes, 0);
       const totalBytes = selectedBytes + supportBytes;
@@ -518,7 +585,7 @@ export function classifyFeasibility({ bytes, license, hf = null, github = null }
         tier: "browser-ready-phone",
         localViable: true,
         phoneRisk: customCode ? "review-custom-code" : "low",
-        reason: `ONNX artifact is ${mb.toFixed(1)} MiB (fits iOS Safari ~600–800 MiB RSS headroom after CPU runtime overhead; still requires physical phone test).`,
+        reason: `ONNX artifact is ${mb.toFixed(1)} MiB (estimate from download size only; working memory is unmeasured and a physical phone test is still required).`,
       };
     }
     if (mb <= 350) {
@@ -665,7 +732,7 @@ export function evaluateCandidate(record, inventory) {
     ...(record.topics ?? []),
   ].filter(Boolean).join(" ");
 
-  const jobMatch = matchObscureJob(fullText);
+  const { job: jobMatch, conflict } = findJob(fullText, inputDomain(record));
   const license = screenLicense({ hf: record.hf, github: record.github });
   const bytes = inspectBytes({ hf: record.hf, github: record.github });
   const feasibility = classifyFeasibility({ bytes, license, hf: record.hf, github: record.github });
@@ -683,7 +750,7 @@ export function evaluateCandidate(record, inventory) {
     rejectReasons.push(feasibility.reason);
   }
   if (!jobMatch && rejectReasons.length === 0) {
-    rejectReasons.push("No clear obscure single-job file transformation identified from public metadata (risk of generic or vague workflow).");
+    rejectReasons.push(conflict ?? "No clear obscure single-job file transformation identified from public metadata (risk of generic or vague workflow).");
   }
 
   // Score (0–100) for ranking viable candidates transparently.
