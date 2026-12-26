@@ -298,34 +298,23 @@ export const compactHtml = html => html
 // whitespace separating inline elements and hash exactly what we serve.
 export const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
 
-// Single-block models repeat the same digest in hex and base64. Ship it
-// once and verify the expanded manifest against every field at build time.
-function expandManifest(manifest) {
-  const hex = digest => Array.from(atob(digest), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
-  for (const {files} of Object.values(manifest)) {
-    for (const [name, [bytes, parts, digest, gzip, compact]] of Object.entries(files)) {
-      files[name] = {bytes, parts, sha256: hex(digest || parts[0])};
-      if (gzip) files[name].gzip = gzip;
-      if (compact) {
-        const [size, pieces, sha256, decoded] = compact;
-        files[name].compact = {bytes: size, parts: pieces, sha256: hex(sha256), decoded: hex(decoded)};
-      }
-    }
-  }
-  return manifest;
-}
-
+// The worker thread runs Terser + compactChat on secondary bundles.
 const compactChatUrl = pathToFileURL(path.join(__dirname, "compact-chat.mjs")).href;
 const workerScript = `
 import { parentPort } from "node:worker_threads";
 import { minify } from "terser";
-import { compactChat } from ${JSON.stringify(compactChatUrl)};
+import { compactChat, chatIdentifiers } from ${JSON.stringify(compactChatUrl)};
 parentPort.on("message", async (jobs) => {
   try {
     const results = [];
     for (const job of jobs) {
       const opts = job.sdkRegex
-        ? { ...job.options, mangle: { properties: { regex: new RegExp(job.sdkRegex) } } }
+        ? {
+            ...job.options,
+            mangle: job.chatIds
+              ? { nth_identifier: chatIdentifiers, properties: { regex: new RegExp(job.sdkRegex), nth_identifier: chatIdentifiers } }
+              : { properties: { regex: new RegExp(job.sdkRegex) } },
+          }
         : job.options;
       let code = (await minify(job.code, opts)).code;
       if (job.keepSmaller && code.length >= job.code.length) code = job.code;
@@ -383,16 +372,18 @@ async function runBuild({ force = false } = {}) {
     // fast cache hit skips loading terser/esbuild/acorn and startup ESM imports can never
     // be older than the input fingerprint (closes H06r).
     const [
-      { toolSwitch, soundSwitch }, { compactChat, chatIdentifiers }, { siteAssets },
+      { toolSwitch, soundSwitch },
+      { compactChat, chatIdentifiers, CHAT_COMPACT_OPTIONS, CHAT_MEDIA_LABEL_SWAPS, packManifestModule, createChatPrunePlugin },
+      { siteAssets },
       { buildEditVideo }, { buildMediaTools },
       { extractStudioNeeds, buildDrawerToolAssets, buildGuidePayloads, buildPackedChatDrawers, createWebsiteSplitPlugin },
       { projectLinks }, { wordmarkSvg, siteName, iconSvg }, { directoryIds },
-      { websiteApps }, { DRAWERS }, { minify },
+      { websiteApps }, { DRAWERS }, { SEARCH_PATHS }, { minify },
     ] = await Promise.all([
       import("../src/ui/components/header.js"), import("./compact-chat.mjs"), import("./site-assets.mjs"),
       import("./edit-video-asset.mjs"), import("./media-tools-asset.mjs"), import("./drawer-tools-asset.mjs"),
       import("../src/project-links.js"), import("../src/brand.js"), import("../src/edition.js"),
-      import("../src/website.js"), import("../src/tools/drawers.js"), import("terser"),
+      import("../src/website.js"), import("../src/tools/drawers.js"), import("../src/search-paths.js"), import("terser"),
     ]);
 
   // Spawn worker threads immediately so terser/acorn imports overlap with Bun.build and CSS/HTML prep.
@@ -435,18 +426,7 @@ async function runBuild({ force = false } = {}) {
     const packedManifestCache = new Map();
     function buildPackedManifest(subset, key) {
       if (packedManifestCache.has(key)) return packedManifestCache.get(key);
-      const packed = structuredClone(subset);
-      for (const {files} of Object.values(packed)) {
-        const b64 = sha256 => Buffer.from(sha256, "hex").toString("base64");
-        for (const [name, {bytes, parts, sha256, gzip, compact}] of Object.entries(files)) {
-          files[name] = [bytes, parts];
-          if (parts.length !== 1) files[name].push(b64(sha256));
-          if (gzip) files[name][3] = gzip;
-          if (compact) files[name][4] = [compact.bytes, compact.parts, b64(compact.sha256), b64(compact.decoded)];
-        }
-      }
-      deepStrictEqual(expandManifest(structuredClone(packed)), subset);
-      const code = `export default (${expandManifest})(${JSON.stringify(packed)})`;
+      const code = packManifestModule(subset);
       packedManifestCache.set(key, code);
       return code;
     }
@@ -519,27 +499,11 @@ async function runBuild({ force = false } = {}) {
     if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
     const dirManifest = manifestPlugin(dirModels, "directory", { packDrawers: true });
 
-    // Prune website-only UI and metadata from chat resources.
-    // Chat never renders model-note, websiteIntros, websiteFacts, websiteApps
-    // titles or downloadMB (only the key order of websiteApps for startingTools).
     const chatAppOrder = Object.keys(websiteApps);
-    const chatPrune = {
-      name: "chat-site-prune",
-      setup(build) {
-        swapImport(build, "src/ui/app.js", "./model-note.js", [], ["loadModel", "showModelNote", "refreshModelNote", "stopModelDownloads", "forgetOffline"]);
-        swapImport(build, "src/tools/studio.js", "./model-storage.js", [], ["allowDownload", "downloadMB"]);
-        build.onResolve({ filter: /^\.\.\/website\.js$/ }, ({ importer }) => {
-          if (importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) {
-            swapped.add("chat website order");
-            return { path: "chat-website", namespace: "chat-prune" };
-          }
-        });
-        build.onLoad({ filter: /^chat-website$/, namespace: "chat-prune" }, () => ({
-          contents: `export const websiteApps = Object.fromEntries(${JSON.stringify(chatAppOrder)}.map(k => [k, 1])); export const websiteIntros = {};`,
-          loader: "js",
-        }));
-      },
-    };
+    const drawerIds = DRAWERS.map(d => d.id);
+    const makeChatPrune = (focused) => createChatPrunePlugin({
+      root, chatAppOrder, drawerIds, searchPaths: SEARCH_PATHS, sameEdition, focused, swapImport, swapped,
+    });
 
     // Prune unreachable tool modules from the focused directory build based on
     // src/edition.js directoryIds so unused engines never ship in DIRECTORY_HTML.
@@ -574,7 +538,7 @@ async function runBuild({ force = false } = {}) {
         plugins: [
           inlineVersion,
           focused ? dirManifest : compactChatManifest,
-          chatPrune,
+          makeChatPrune(focused),
           ...(focused ? [directoryPrune] : []),
           editVideo.plugin,
           mediaTools.plugin,
@@ -700,7 +664,11 @@ async function runBuild({ force = false } = {}) {
     if (!localSpeech.success) throw new AggregateError(localSpeech.logs, "Local speech worker build failed");
     if (!uiChatBundle.success) throw new AggregateError(uiChatBundle.logs, "Chat bundle failed");
     if (dirChatBundle && !dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
-    for (const key of [...swaps.keys(), "chat website order", "lazy registry mounts", "lazy site registry", "site edition", "transcribe download size", "lazy site need loaders", "split studio needs"])
+    for (const key of [
+      ...swaps.keys(), "chat website order", "chat search paths", "chat edition",
+      ...CHAT_MEDIA_LABEL_SWAPS.map(([spec]) => "chat media labels " + spec),
+      "lazy registry mounts", "lazy site registry", "site edition", "transcribe download size", "lazy site need loaders", "split studio needs",
+    ])
       if (!swapped.has(key)) throw Error(`build-html: import swap ${key} never matched. Update scripts/build-html.mjs.`);
 
     const entry = site.outputs.find(o => o.kind === "entry-point");
@@ -736,7 +704,7 @@ async function runBuild({ force = false } = {}) {
 
     const chatOpts = { ...topOpts, format: { quote_style: 1 } };
     const secondaryJobs = [
-      ...(dirChatRaw ? [{ id: "dirChat", code: compactMarkup(dirChatRaw), options: chatOpts, sdkRegex, compact: { singleQuote: true }, weight: dirChatRaw.length * 1.4 }] : []),
+      ...(dirChatRaw ? [{ id: "dirChat", code: compactMarkup(dirChatRaw), options: chatOpts, sdkRegex, chatIds: true, compact: CHAT_COMPACT_OPTIONS, weight: dirChatRaw.length * 1.4 }] : []),
       { id: "tools", code: compactMarkup(entryRaw), options: modOpts, weight: entryRaw.length },
       { id: "guide", code: guideRaw, options: modOpts, keepSmaller: true, weight: guideRaw.length },
       { id: "engine", code: compactMarkup(engineRaw), options: modOpts, keepSmaller: true, weight: engineRaw.length },
@@ -781,7 +749,12 @@ async function runBuild({ force = false } = {}) {
     } else {
       for (const job of secondaryJobs) {
         const opts = job.sdkRegex
-          ? { ...job.options, mangle: { properties: { regex: sdkFields } } }
+          ? {
+              ...job.options,
+              mangle: job.chatIds
+                ? { nth_identifier: chatIdentifiers, properties: { regex: sdkFields, nth_identifier: chatIdentifiers } }
+                : { properties: { regex: sdkFields } },
+            }
           : job.options;
         let code = (await minify(job.code, opts)).code;
         if (job.keepSmaller && code.length >= job.code.length) code = job.code;
@@ -794,7 +767,7 @@ async function runBuild({ force = false } = {}) {
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
       ...chatOpts,
       mangle: { nth_identifier: chatIdentifiers, properties: { regex: sdkFields, nth_identifier: chatIdentifiers } },
-    })).code, { minSavings: 4, dataKeys: true, patternKeys: true, singleQuote: true, shortNames: true });
+    })).code, CHAT_COMPACT_OPTIONS);
 
     await Promise.all(workerPromises);
 
