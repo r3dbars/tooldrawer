@@ -163,6 +163,7 @@ const SCAFFOLD_REPO_FILES = [
   "scripts/new-tool/preflight.mjs",
   "scripts/new-tool/templates.mjs",
   "scripts/add-model.mjs",
+  "scripts/pin-files.mjs",
   "scripts/sync-cli-shared.mjs",
   "scripts/model-labels.mjs",
   "scripts/edit-video-runtime.mjs",

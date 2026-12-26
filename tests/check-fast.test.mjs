@@ -214,7 +214,7 @@ test("checks run by path, by deep dependency, or by direct reference when shallo
 
 test("the explicit table covers the non-import cases", () => {
   const byId = Object.fromEntries(CHECKS.map(c => [c.id, c]));
-  assert.ok(byId["add-model"].paths.includes("src/tools/model-files.json"));
+  for (const file of ["model-files.json", "upscale-model.json", "find-moments/origins.json"]) assert.ok(byId["add-model"].paths.includes("src/tools/" + file), file);
   assert.ok(byId["sync-cli-shared"].paths.includes("packages/tooldrawer/"));
   assert.ok(byId["package-tests"].paths.includes("packages/tooldrawer/"));
   assert.ok(byId["wrangler-dry-run"].paths.includes("src/worker/"));

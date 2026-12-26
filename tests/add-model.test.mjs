@@ -10,6 +10,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { installDelivery } from "../src/tools/delivery.js";
 import { BLOCK, GZIP_MIN_SAVING, MANIFEST, checkManifest, fileEntry, gzipWorthIt, hashFile, main } from "../scripts/add-model.mjs";
+import { pinFiles } from "../scripts/pin-files.mjs";
 
 const fixture = fileURLToPath(new URL("./fixtures/add-model/config.json", import.meta.url));
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -124,6 +125,25 @@ test("writes a stable entry into a temp manifest and refuses to overwrite withou
 test("--check passes on the real manifest and its CLI copy", async () => {
   const io = quiet();
   assert.equal(await main(["--check"], io), 0, io.out.join("\n"));
+});
+
+test("--check covers every tool's own pins, whatever the file is called", async t => {
+  const io = quiet(), files = pinFiles();
+  assert.equal(await main(["--check"], io), 0);
+  // Each tool that has a worker file, and Image Upscaler, keeps its pins beside its code.
+  for (const file of ["model-files", "upscale-model", "edit-video/origins", "edit-video/clarity-origin", "find-moments/origins", "identify-speakers/origins", "reframe-video/origins", "remove-music/origins"]) {
+    assert.ok(files.includes(`src/tools/${file}.json`), file);
+    assert.ok(io.out.some(line => line.startsWith(`Manifest OK: src/tools/${file}.json`)), file);
+  }
+  const root = await mkdtemp(path.join(tmpdir(), "pin-files-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "src/tools/demo"), { recursive: true });
+  await writeFile(path.join(root, "src/tools/demo/pins.json"), JSON.stringify({ demo: { revision: "main", files: {} } }));
+  await writeFile(path.join(root, "src/tools/demo/graph.json"), JSON.stringify({ front: { bytes: 1 }, note: null }));
+  await writeFile(path.join(root, "src/tools/demo/torn.json"), "{");
+  assert.deepEqual(pinFiles(root), ["src/tools/demo/pins.json", "src/tools/demo/torn.json"], "a graph is not a pin file, and neither a moving revision nor broken JSON hides one");
+  assert.equal(await main(["--check", "--manifest", path.join(root, "src/tools/demo/torn.json")], io), 1);
+  assert.match(io.out.at(-1), /torn\.json: /);
 });
 
 test("--check fails on a broken copy", async t => {
@@ -314,7 +334,7 @@ test("default-manifest add-model syncs only model-files.json and preflights mode
   ]));
   for (const rel of [
     "package.json", "LICENSE",
-    "scripts/args.mjs", "scripts/add-model.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs",
+    "scripts/args.mjs", "scripts/add-model.mjs", "scripts/pin-files.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs",
     "src/tools/model-files.json", "src/tools/kokoro-voices.js", "src/tools/phonon-voice-ids.js",
     "src/connectors.js", "src/telemetry/vocab.js", "src/telemetry/model-labels.js",
     "src/telemetry/fallback.js", "src/telemetry/scrub.js",
