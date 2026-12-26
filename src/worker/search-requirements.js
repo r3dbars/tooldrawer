@@ -27,22 +27,25 @@ const requirements = [
 ];
 
 const media = [
-  [/\bpdfs?\b/, "application/pdf"],
-  [/\b(?:videos?|footage|films?|movies?|mp4|webm|mov)\b/, "video/"],
-  [/\b(?:images?|photos?|pictures?|screenshots?|png|jpg|webp)\b/, "image/"],
-  [/\b(?:audio|mp3|wav|flac|ogg)\b/, "audio/"],
+  [/\bpdfs?\b/, "application/pdf", /^pdf$/],
+  [/\b(?:videos?|footage|films?|movies?|mp4|webm|mov)\b/, "video/", /^(?:mp4|mov|avi|webm|mkv)$/],
+  [/\b(?:images?|photos?|pictures?|screenshots?|png|jpg|webp)\b/, "image/", /^(?:gif|png|jpg|webp|svg)$/],
+  [/\b(?:audio|mp3|wav|flac|ogg)\b/, "audio/", /^(?:mp3|m4a|wav|flac|ogg|opus|aac|wma)$/],
 ];
 
 // Only check a stated source. A single exported image from a video
 // doesn't require the listing to take images as input.
 function wrongSource(q, tool, job) {
+  const accept = tool.accept?.toLowerCase();
   if (/\b(?:scanned|image only|scan only) pdfs?\b/.test(q) &&
-      (tool.accept && !tool.accept.includes("pdf") || /\bselectable text\b/.test(job))) return true;
+      (accept && !accept.includes("pdf") || /\bselectable text\b/.test(job))) return true;
   // “Extract tables from a PDF as CSV” does not promise CSV import.
-  if (!tool.accept) return false;
+  if (!accept) return false;
+  const suffixes = accept.split(",").map(s => s.trim()).filter(s => s.startsWith("."))
+    .map(s => s.slice(1).replace(/^jpeg$/, "jpg"));
   for (const [, type] of q.matchAll(sourceFormat)) {
-    if (tool.accept.includes("." + type)) continue;
-    if (media.some(([pattern, mime]) => pattern.test(type) && tool.accept.includes(mime))) continue;
+    if (suffixes.includes(type)) continue;
+    if (media.some(([pattern, mime]) => pattern.test(type) && accept.includes(mime))) continue;
     const [input, output] = normalize(tool.tagline).split(/ (?:into|and (?:export|save)|as) /);
     if (output && output.split(" ").includes(type) && !input.split(" ").includes(type)) return true;
   }
@@ -51,8 +54,13 @@ function wrongSource(q, tool, job) {
 
   const kinds = media.filter(([pattern]) => pattern.test(source));
   if (kinds.length !== 1) return false;
-  const [pattern, mime] = kinds[0];
-  return !tool.accept.includes(mime) && !pattern.test(job);
+  const [pattern, mime, extension] = kinds[0];
+  if (accept.includes(mime)) return false;
+  // A .mov picker can take a generic video request. Check a named
+  // extension separately so MOV alone cannot vouch for an MP4.
+  const type = source.split(" ").find(w => extension.test(w));
+  if (type && suffixes.some(s => extension.test(s))) return !suffixes.includes(type);
+  return !pattern.test(job) && !suffixes.some(s => extension.test(s));
 }
 
 // Match the direct object before reading the input. General object
