@@ -3,6 +3,7 @@ import {
   compactBucket, modelBucket, noisePath, videoBucket, reframeBucket,
   momentsBucket, speakersBucket, musicBucket,
 } from "./model-storage.js";
+import { inspectFlux } from "./flux-inventory.js";
 import { models } from "./model-manifest.js";
 import { webUpscaler } from "./real-upscale.js";
 import { kittenRuntime } from "./kitten.js";
@@ -69,7 +70,9 @@ async function inspect(storage, bucket, url) {
 // within a row. Zero total means no pinned size (Kitten). Stored counts only
 // reported sizes. Ready means all expected lengths match, not a checksum or
 // a guarantee that the runtime is available offline. Loaders still verify.
-export async function listLocalModels({ storage, origin = globalThis.location?.origin } = {}) {
+export async function listLocalModels({
+  storage, origin = globalThis.location?.origin, fluxBeta = false, opfs, locks,
+} = {}) {
   if (storage === undefined) {
     try { storage = globalThis.caches; } catch { /* Storage may be blocked. */ }
   }
@@ -90,7 +93,7 @@ export async function listLocalModels({ storage, origin = globalThis.location?.o
     else if (hits.some((hit, i) => hit.state !== "present" || hit.bytes !== unique[i].bytes)) state = "unchecked";
     return { stored, total, state };
   }
-  return Promise.all(catalog(origin).map(async ([id, label, bucket, files, alternative]) => {
+  const rows = await Promise.all(catalog(origin).map(async ([id, label, bucket, files, alternative]) => {
     let result = await summarize(bucket, files);
     if (alternative && result.state !== "ready") {
       const other = await summarize(bucket, alternative);
@@ -98,4 +101,6 @@ export async function listLocalModels({ storage, origin = globalThis.location?.o
     }
     return { id, label, ...result };
   }));
+  if (fluxBeta === true) rows.push(await inspectFlux({ opfs, locks }));
+  return rows;
 }
