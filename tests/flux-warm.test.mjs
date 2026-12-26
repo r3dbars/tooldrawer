@@ -207,7 +207,7 @@ async function panel(t, initial, onImageEvent, overrides = {}) {
   const tool = createImageTool({ container, onImageEvent, onBusyChange: b => busy.push(b) });
   t.after(() => tool.dispose());
   await new Promise(resolve => setImmediate(resolve));
-  const [field, shape, , controls, note, transfer, picture, actions, pro] = container.children[0].children;
+  const [field, shape, , controls, note, activity, transfer, picture, actions, pro] = container.children[0].children;
   const [size] = shape.children; const [submit, , cancel] = controls.children;
   size.value = "512x512";
   const ready = { ready: true, stored: 10, total: 10, revision: "synthetic" };
@@ -396,6 +396,7 @@ test("only a successful save reports the last completed PNG after a failed repla
   for (const received of [5, 10]) w.reply({ transfer: { received, total: 10 } });
   assert.deepEqual(events, [["download_started"]]);
   w.reply({ status: "Verified", ready: true, stored: 10, total: 10 });
+  w.reply({ activity: true });
   assert.ok(!w.stopped);
   assert.deepEqual(events.at(-1), ["generate_started"]);
   w.reply({ status: "Reading your description…" });

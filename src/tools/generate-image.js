@@ -1,3 +1,4 @@
+import { fluxActivity } from "../ui/flux-activity.js";
 import { imageEvent } from "./image-events.js";
 import { imageComposition } from "./image-composition.js";
 import { el, editor, button, line, save } from "./controls.js";
@@ -69,6 +70,13 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     "width:100%;min-height:7rem;max-height:14rem;padding:16px;resize:vertical";
   const note = el("div", "note", "Checking this browser…");
   note.role = "status";
+  const activity = fluxActivity();
+  activity.element.setAttribute("data-flux-activity", "");
+  let quietTimer;
+  function endActivity() {
+    clearTimeout(quietTimer);
+    activity.stop();
+  }
   const transfer = el("div");
   const estimate = el("div", "note");
   estimate.setAttribute("aria-live", "off");
@@ -148,6 +156,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     composition.reference,
     line(submit, example, cancel),
     note,
+    activity.element,
     transfer,
     picture,
     line(download, upscale, remove),
@@ -190,6 +199,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   }, options);
 
   function stop() {
+    endActivity();
     worker?.terminate();
     worker = null;
     composition.setBusy(false);
@@ -323,6 +333,23 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       if (downloading) emit("download_completed");
       emit("generate_started");
     }
+    let phase;
+    function progress(data) {
+      if (action !== "generate" || downloading && !generating) return;
+      if (activity.element.hidden) {
+        const { width, height } = composition.options();
+        activity.start(width, height);
+      }
+      phase = data.status || phase || "Preparing image…";
+      if (note.textContent !== phase) note.textContent = phase;
+      activity.update(data);
+      clearTimeout(quietTimer);
+      quietTimer = setTimeout(() => {
+        if (worker !== w || activity.element.hidden) return;
+        if (activity.element.dataset) activity.element.dataset.quiet = "true";
+        note.textContent = phase + " No update for 30 seconds. You can wait or cancel.";
+      }, 30000);
+    }
     const fail = (message, recovery) => {
       if (worker !== w) return;
       if (recovery === "unsupported") return blocked(message);
@@ -347,7 +374,9 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       // Expiry may already have been queued when this job claimed the worker.
       if (worker !== w || data.released) return;
       if (data.error) return fail(data.error, data.code);
+      if (data.activity === true) return progress(data);
       if (data.transfer) {
+        endActivity();
         if (!downloading) emit("download_started");
         downloading = true;
         const stage = data.transfer.received === data.transfer.total
@@ -377,6 +406,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         clearTransfer();
         eta = downloadEstimate();
         note.textContent = data.status;
+        if (generating || /^(Reading your|Preparing image|Drawing|Finishing image)/.test(data.status)) progress(data);
         return;
       }
       if (data.blob) {
