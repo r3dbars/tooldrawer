@@ -83,7 +83,7 @@ export const ERROR_SITE_CODES = {
   review_player: "media_failed",
   // Web storage, Cache Storage and IndexedDB.
   recent_tools: "storage_blocked",
-  storage_estimate: "storage_blocked", clear_caches: "cache_unavailable", clear_ocr: "idb_failed",
+  storage_estimate: "storage_blocked", clear_caches: "cache_unavailable", clear_ocr: "idb_failed", image_model: "storage_blocked",
   sample_cache: "cache_unavailable", voice_sample_cache: "cache_unavailable",
   // Code and data the page loads on demand, and lookups it makes.
   lazy_chunk: "module_load_failed",

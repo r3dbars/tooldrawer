@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { parse } from "acorn";
-import { REPO, read } from "./helpers.mjs";
+import { REPO, privateFiles, read } from "./helpers.mjs";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 
 // Members read on a mounted panel: on what ensureTool(), mount() and mountedTools
@@ -138,4 +138,57 @@ test("Clear downloads empties every cache a tool saves to, and no other", async 
   assert.equal(await clearDownloads(document.createElement("button")), "Cleared. Models download again when needed.");
   assert.deepEqual([...saved], ["another-app"],
     "Every name here but another-app belongs on the list clearDownloads() in src/ui/app.js reads.");
+});
+
+test("Clear cache asks before deleting the saved image model, and says when it could not", async t => {
+  await openShell(t);
+  // A fresh copy, so its cache line is the one on this page.
+  const { clearDownloads, state } = await import("../src/ui/app.js?clear");
+  const models = ["klein-" + "a".repeat(40), "klein-q4-" + "b".repeat(16)];
+  const others = ["klein-notes", "klein-q4-" + "b".repeat(16) + "-copy", "someone-else"];
+  let saved = new Set(["kokoro-voices"]), held = false, answer = false, told = 0;
+  const asked = [], opfs = privateFiles(), button = document.createElement("button");
+  const fill = () => {
+    for (const name of [...models, ...others]) opfs.add(name, { [name]: 2e9, encoder: { part: 69e6 } });
+    saved = new Set(["kokoro-voices"]);
+  };
+  globalThis.__SITE_BUILD__ = true;
+  globalThis.caches = { keys: async () => [...saved], delete: async name => saved.delete(name) };
+  globalThis.indexedDB = { databases: async () => [] };
+  navigator.storage = { getDirectory: opfs.getDirectory, estimate: async () => ({ usage: 0 }) };
+  navigator.locks = { request: async (name, options, run) => {
+    assert.deepEqual([name, options], ["td-klein", { ifAvailable: true }]);
+    return run(held ? null : {});
+  } };
+  window.confirm = text => { asked.push(text); return answer; };
+  state.mountedTools.set("generate-image", { modelRemoved() { told++; } });
+  t.after(() => {
+    state.mountedTools.clear();
+    for (const name of ["__SITE_BUILD__", "caches", "indexedDB"]) delete globalThis[name];
+  });
+
+  fill();
+  assert.equal(await clearDownloads(button), undefined);
+  assert.match(asked[0], /^Clear downloaded models, including the image model \(4\.1 GB\)\? Saved pictures stay\./);
+  assert.deepEqual([...saved], ["kokoro-voices"], "No keeps everything, the other models too");
+  assert.equal(opfs.names().length, 5);
+
+  answer = held = true;
+  assert.match(await clearDownloads(button), /The image model is in use\. Finish or cancel the picture/);
+  assert.match(document.getElementById("cacheInfo").textContent, /in use/);
+  assert.equal(opfs.names().length, 5, "a picture or download in any tab keeps its files");
+  assert.equal(told, 0);
+  assert.equal(saved.size, 0);
+
+  held = false;
+  assert.match(await clearDownloads(button), /^Cleared\./);
+  assert.deepEqual(opfs.names(), others);
+  assert.equal(told, 1);
+  assert.equal(await clearDownloads(button), "Cleared. Models download again when needed.");
+  assert.equal(asked.length, 3, "nothing saved, nothing to ask");
+
+  fill();
+  opfs.root.removeEntry = async () => { throw new DOMException("", "NoModificationAllowedError"); };
+  assert.match(await clearDownloads(button), /Couldn’t delete the image model/);
+  assert.equal(button.disabled, false);
 });

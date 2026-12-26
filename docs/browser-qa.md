@@ -55,7 +55,7 @@ Run `npm run qa -- tests/qa/e2e-images.spec.mjs` after changing Cutout or Upscal
 
 ## Image Generator
 
-Run `npm run qa -- tests/qa/image-generator.spec.mjs` after changing the private generator's panel or its progress. It mounts the real panel with the site's styles in desktop Chrome and scripts the engine, so it needs no GPU or model files. It checks the action and Cancel through a download and a drawing, a cancelled download, editing consent, **View full size** and the saved PNG. It doesn't cover inference or the preview server.
+Run `npm run qa -- tests/qa/image-generator.spec.mjs` after changing the private generator's panel or its progress. It mounts the real panel with the site's styles in desktop Chrome and scripts the engine, so it needs no GPU or model files. It checks the action and Cancel through a download and a drawing, a cancelled download, editing consent, **View full size** and the saved PNG. It also checks that Clear cache on the ordinary site deletes a saved image model only after a yes, and never while another tab uses it. It doesn't cover inference or the preview server.
 
 ## Chat panel size
 

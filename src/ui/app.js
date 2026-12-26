@@ -382,6 +382,7 @@ export function ensureTool(id) {
     //   releaseModel: the saved model is being deleted and no job is using it. Let go of the loaded copy.
     //   clearCache(deletion): every saved model is being deleted, even during a job. Stop it and let go.
     //     (The shell uses one of these two if the panel lacks the other.)
+    //   modelRemoved: Clear cache deleted the saved image model. Image Generator only.
     //   hasAudioWork: clearing would discard finished audio, so ask first. Text to Speech only.
     //   isRecording: opening another tool would lose a recording, so refuse.
     //   changes: counts edits and runs, so a late chat reply cannot claim them.
@@ -493,8 +494,25 @@ export const { openDrawer, closeDrawer, setupDrawer, renderDrawerList } = create
 // Shared by the web header button and the library's Device & privacy button,
 // so the app.clear_cache control is counted here once for either.
 export async function clearDownloads(button) {
-  if (state.mountedTools.get("voice")?.hasAudioWork() &&
-      !window.confirm("Clear downloaded models and discard Text to Speech audio? Save any WAV you want to keep first. Models will download again when needed.")) {
+  // The image model is several GB in the site's private files, not in a cache.
+  // Any build can find one, because a beta may have ended since it was saved.
+  let images, saved, imageFailure;
+  if (typeof __SITE_BUILD__ !== "undefined") {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      images = await import("../tools/image-model-removal.js");
+      saved = await images.savedImageModel();
+    } catch (err) {
+      reportError("storage", err, { err_site: "image_model" });
+    } finally { button.disabled = false; }
+  }
+  const audio = state.mountedTools.get("voice")?.hasAudioWork();
+  const question = "Clear downloaded models" + (saved ? ", including the image model" +
+      (saved.bytes >= 1e8 ? " (" + (saved.bytes / 1e9).toFixed(1) + " GB)" : "") + (audio ? "," : "") : "") +
+    (audio ? " and discard Text to Speech audio? Save any WAV you want to keep first." : "?" + (saved ? " Saved pictures stay." : "")) +
+    " Models will download again when needed.";
+  if ((audio || saved) && !window.confirm(question)) {
     control("app.clear_cache_cancel");
     return;
   }
@@ -519,10 +537,19 @@ export async function clearDownloads(button) {
     await Promise.all([
       deletion,
       import("./clear-ocr.js").then(m => m.clearOCR()).catch(err => { denied = true; lazyFailed(null, "storage")(err); }),
+      saved && images.removeImageModel().then(() => state.mountedTools.get("generate-image")?.modelRemoved?.(), err => {
+        denied = true;
+        imageFailure = err?.code === "busy"
+          ? "The image model is in use. Finish or cancel the picture, then clear the cache again."
+          : "Couldn’t delete the image model. Close other ToolDrawer tabs, then clear the cache again.";
+        if (err?.code !== "busy") reportError("storage", err, { err_site: "image_model" });
+      }),
     ]);
     await refreshCacheInfo("cleared");
+    // The website button shows no other reply. Never let it look finished.
+    if (imageFailure && cacheInfoEl) cacheInfoEl.textContent = imageFailure;
     metric("action_taken", denied ? "cache_failed" : "cache_clear");
-    return denied ? "Cache unavailable here." : "Cleared. Models download again when needed.";
+    return imageFailure ?? (denied ? "Cache unavailable here." : "Cleared. Models download again when needed.");
   } finally {
     button.textContent = label;
     button.disabled = false;

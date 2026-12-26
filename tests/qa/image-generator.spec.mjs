@@ -168,3 +168,50 @@ test("@site @desktop @keyboard Image Generator opens the full picture from besid
   expect(await tab.locator("img").evaluate(image => [image.naturalWidth, image.naturalHeight])).toEqual([1024, 576]);
   await tab.close();
 });
+
+// The ordinary site, without the generator. Small synthetic files stand in for the model.
+test("@site @desktop Clear cache deletes a saved image model after a beta ends, never one in use", async ({ page, context }) => {
+  const mine = ["klein-" + "a".repeat(40), "klein-q4-" + "b".repeat(16)], others = ["klein-notes", "someone-else"];
+  await page.goto("/upscale");
+  await page.evaluate(async names => {
+    const root = await navigator.storage.getDirectory();
+    for (const name of names) {
+      const folder = await root.getDirectoryHandle(name, { create: true });
+      const file = await (await folder.getFileHandle("part", { create: true })).createWritable();
+      await file.write(new Uint8Array(64));
+      await file.close();
+    }
+  }, [...mine, ...others]);
+  const folders = () => page.evaluate(async () => {
+    const names = [];
+    for await (const name of (await navigator.storage.getDirectory()).keys()) names.push(name);
+    return names.sort();
+  });
+  const all = [...mine, ...others].sort();
+  expect(await folders()).toEqual(all);
+  await page.getByRole("button", { name: "How it works" }).click();
+  const clear = page.locator("#clearCacheBtn"), line = page.locator("#cacheInfo");
+  const press = async answer => {
+    const asked = page.waitForEvent("dialog").then(async dialog => { await dialog[answer](); return dialog.message(); });
+    await clear.click();
+    expect(await asked).toContain("including the image model");
+    await expect(clear).toBeEnabled({ timeout: 15_000 });
+    await expect(clear).toHaveText("Clear cache");
+  };
+
+  await press("dismiss");
+  expect(await folders()).toEqual(all);
+
+  // Another tab is drawing or downloading.
+  const tab = await context.newPage();
+  await tab.goto("/upscale");
+  await tab.evaluate(() => new Promise(taken => navigator.locks.request("td-klein", () => new Promise(free => { window.free = free; taken(); }))));
+  await press("accept");
+  await expect(line).toContainText("The image model is in use");
+  expect(await folders()).toEqual(all);
+  await tab.close();
+
+  await press("accept");
+  await expect(line).toContainText("Local cache");
+  expect(await folders()).toEqual(others);
+});

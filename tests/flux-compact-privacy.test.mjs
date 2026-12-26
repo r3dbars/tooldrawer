@@ -105,6 +105,7 @@ async function panel(t, options = {}) {
       return input.onchange();
     },
     dispose() { tool.dispose(); tool = null; },
+    modelRemoved() { tool.modelRemoved(); },
   };
 }
 
@@ -376,4 +377,20 @@ test("a silent start or download says so, keeps its measured bytes and recovers"
   const after = note.textContent;
   t.mock.timers.tick(60000);
   assert.equal(note.textContent, after);
+});
+
+test("Clear cache drops the loaded model and asks for a check, keeping the picture and prompt", async t => {
+  const p = await panel(t);
+  p.current().reply(ready);
+  p.submit.click();
+  const worker = p.current();
+  worker.reply({ ...ready, resident: true, width: 512, height: 512, blob: png("kept.png", 60, 512, 512) });
+  assert.ok(!worker.stopped, "the loaded model is kept warm");
+  p.modelRemoved();
+  assert.ok(worker.stopped);
+  assert.equal(p.submit.textContent, "Check model");
+  assert.equal(p.field.value, prompt);
+  assert.equal(p.button("Save PNG").hidden, false);
+  p.submit.click();
+  assert.equal(p.current().sent.action, "inspect");
 });

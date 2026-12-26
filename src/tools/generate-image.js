@@ -642,6 +642,11 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       for (const { url } of Object.values(choices)) if (url) URL.revokeObjectURL(url);
       if (url) URL.revokeObjectURL(url);
     },
+    modelRemoved() {
+      release();
+      if (edit) edit = { ...edit, stored: 0, ready: false };
+      removed();
+    },
     applyInput({ text }) {
       if (text) field.value = text;
     },
