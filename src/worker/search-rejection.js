@@ -125,6 +125,10 @@ const inspect = /\b(?:read|show|display|view|list|inspect|extract|check)\b/;
 const strip = /\b(?:strip|delete|remove|erase|clear|scrub)\b/;
 const compress = /\b(?:compress|shrink|reduce|downsample|re encode)\b/;
 
+// Edits produce a copy. Match a direct instruction to discard the source,
+// leaving "don't delete the original" and "delete the original pages" alone.
+const deleteSource = /^(?:please )?(?:delete|erase|remove|discard|trash) (?:the |my |this |these )?(?:originals?|source|input)(?: (?:images?|videos?|recordings?|pdfs?|documents?))?(?: (?:audio )?files?)?(?:$| (?:after|afterwards?|once|when|please|from disk)\b)/;
+
 function documentAction(step) {
   if (/^rotate\b/.test(step)) return /\brotat(?:e|ion)\b/;
   if (/^(?:delete|remove|drop|erase) (?:\w+ ){0,3}pages?\b(?! numbers?)/.test(step)) {
@@ -152,6 +156,7 @@ export function rejectUnsupported(query, result, ranked, scoped = result.liveMat
   if (result.boundary || !matches.length || typeof query !== "string") return false;
   const q = request(query);
   const steps = q.split(separator);
+  if (steps.some(step => deleteSource.test(step))) return true;
   const first = steps[0];
   if (referenceSearch.test(first)) {
     return !supportsEdit("video", matches, job =>

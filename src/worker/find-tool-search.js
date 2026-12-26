@@ -80,6 +80,22 @@ export function searchWith(rank) {
   };
 }
 
+// A protected file isn't an input to the edit. Keep the other clauses
+// (including any additional requests) and return the original query to callers.
+function subtitleEdit(next) {
+  const protection = /\b(?:and |but )?(?:not(?! only)|without (?:touching|changing|editing)|leav(?:e|ing)|keep(?:ing)?|preserv(?:e|ing)|instead of|rather than)\b(?:(?!\b(?:and|but)\b)[^,;])*/gi;
+  const file = /\b(?:srt|vtt|subtitles?|output|result|generated|original|video|audio|recording|mp4)\b/i;
+  return next.replace(protection, clause => file.test(clause) ? "" : clause).trim() || next;
+}
+
+// With two files mentioned, prefer the direct target ("from the video
+// with the VTT for reference") to a reference elsewhere in the request.
+function editsSubtitle(action) {
+  const object = action.match(/\b(?:from|on|in|inside|within|of)\s+(?:\w+\s+){0,5}?\.?(video|audio|recording|mp4|mov|mp3|wav|srt|vtt|subtitles?|output|result)\b/i);
+  if (object) return /^(?:srt|vtt|subtitles?|output|result)$/i.test(object[1]);
+  return /\b(?:srt|vtt|subtitle (?:file|track)|resulting|generated|output|result|newly created)\b/i.test(action);
+}
+
 // A later edit can dominate a combined search and even push the converter
 // off the shortlist. Search each explicit step in the same scope. A second
 // format change consumes the output, while a separate edit can use the source.
@@ -91,24 +107,30 @@ function conversionSteps(single, query, scope, [first, next], [source, target]) 
   const implied = next.replace(/^(?:(?:convert|turn|change|save|export) (?:it |that |the result )?)?(?:back )?(?:(?:in)?to |as )?(?:an? )?/i, "");
   const hop = `convert ${target} to ${implied}`;
   const explicit = conversionRequest(next);
-  const resultOnly = /\b(?:resulting|generated|output|result|newly created|subtitle file only)\b/i.test(next);
-  let follow = next, inferred;
+  const subtitle = /^(?:srt|vtt)$/.test(target);
+  let follow = subtitle && !explicit ? subtitleEdit(next) : next;
+  let inferred;
+  const resultOnly = subtitle ? editsSubtitle(follow) : /\b(?:resulting|generated|output|result|newly created)\b/i.test(next);
   if (!explicit && conversionRequest(hop)) {
     if (/\b(?:and|then)\b/i.test(implied)) return { ...start, query, liveMatches: [], boundary: NO_TOOL };
     follow = hop;
   } else if (/^(?:back )?(?:to|into|as) /i.test(next)) {
     return { ...start, query, liveMatches: [], boundary: NO_TOOL };
-  } else if (!explicit && !resultOnly && !/\b(?:video|audio|image|photo|recording|pdf|mp4|mp3|wav|mov)\b/i.test(next)) {
-    follow = `${next} in my ${source}`;
-    if (/^(audio|wav|mp3|m4a|ogg|flac|aac)$/.test(source)) inferred = "audio/";
-    if (/^(video|mp4|mov|avi|mkv|webm)$/.test(source)) inferred = "video/";
+  } else if (!explicit && !resultOnly) {
+    const knownInput = /\b(?:video|audio|image|photo|recording|pdf|mp4|mp3|wav|mov)\b/i.test(follow);
+    const sameRecording = subtitle && /\bthe (?:original )?(?:recording|audio)\b/i.test(follow);
+    if (!knownInput || sameRecording) {
+      follow += ` in my ${source}`;
+      if (/^(audio|wav|mp3|m4a|ogg|flac|aac)$/.test(source)) inferred = "audio/";
+      if (/^(video|mp4|mov|avi|mkv|webm)$/.test(source)) inferred = "video/";
+    }
   }
   const end = single(follow, scope, true);
   const edit = end.liveMatches[0];
   const accept = edit?.accept;
   // Subtitle files offered as optional sidecars do not supply a recording.
   // Look for the extension anywhere in a text tool's accepted formats.
-  const subtitleOnly = resultOnly && /^(?:srt|vtt)$/.test(target);
+  const subtitleOnly = resultOnly && subtitle;
   const sidecar = edit?.multiple && /(?:audio|video)\//.test(accept);
   const primaryText = !sidecar && accept?.split(",").some(type =>
     type === "." + target || type === "text/*" || type === "text/" + target);

@@ -152,3 +152,47 @@ test("an optional transcript cannot substitute for a required recording", () => 
   assert.deepEqual(searchTools(prefix + "shift cues in the resulting SRT file").liveMatches.map(t => t.id),
     ["transcribe", shift.id]);
 });
+
+test("mentioning a protected subtitle does not change the media being edited", () => {
+  const prefix = "Convert my MP4 to VTT then remove the background music ";
+  for (const action of [
+    "from my original video, not the resulting VTT",
+    "from the MP4 without changing the generated subtitle file",
+    "from my recording and leave the output alone",
+    "from the original video with the exported VTT as a reference",
+    "from the video, leaving the generated VTT untouched",
+  ]) {
+    const q = prefix + action;
+    assert.deepEqual(searchTools(q).liveMatches.map(t => t.id), ["transcribe", "remove-music"], q);
+    assert.deepEqual(searchTools(q, { transcribe: true, "clean-audio": true }).liveMatches, [], q);
+  }
+});
+
+test("a reference to the recording or its audio keeps the original video format", () => {
+  const prefix = "Convert my MP4 to SRT then shorten pauses ";
+  for (const q of ["in the recording", "from the audio and leave the generated SRT alone"]) {
+    assert.deepEqual(searchTools(prefix + q).liveMatches.map(t => t.id), ["transcribe", "edit-video"]);
+    assert.deepEqual(searchTools(prefix + q, { transcribe: true, "clean-audio": true }).liveMatches, []);
+  }
+});
+
+test("a protected file cannot supply a missing editor or cancel another request", () => {
+  const q = "Convert my MP4 to VTT then identify speakers in the original video (keep the generated VTT untouched)";
+  assert.deepEqual(searchTools(q, { transcribe: true, cutout: true }).liveMatches, []);
+  assert.deepEqual(searchTools(q).liveMatches.map(t => t.id), ["transcribe", "identify-speakers"]);
+  assert.deepEqual(searchTools(q + " and translate it").liveMatches, []);
+});
+
+test("an explicit subtitle edit needs a tool that can operate on that file alone", () => {
+  const prefix = "Convert my video to SRT then ";
+  for (const target of [
+    "only on my saved SRT", "from the .SRT alone", "in the exported subtitle file",
+    "not on the video, only on the saved SRT", "from the SRT, not the original video", "exclusively in that subtitle track",
+  ]) {
+    const q = prefix + "remove background music " + target;
+    assert.deepEqual(searchTools(q).liveMatches, [], q);
+  }
+  const edit = prefix + "shift cues in the saved SRT only";
+  assert.deepEqual(searchTools(edit).liveMatches.map(t => t.id), ["transcribe", shift.id]);
+  assert.deepEqual(searchTools(edit, { transcribe: true, "identify-speakers": true }).liveMatches, []);
+});
