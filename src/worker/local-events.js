@@ -35,7 +35,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 // not listed yet is stored as "other", so the row still counts.
 export const LOCAL_MODEL_REVS = Object.freeze([...new Set([...MODEL_REV_LABELS,
   "super-resolution-10-395472c", "rnnoise-weights-2025-1-5"])]);
-export const LOCAL_RUNTIMES = Object.freeze([...new Set([...RUNTIMES, "ort-node-1-24-3"])]);
+export const LOCAL_RUNTIMES = Object.freeze([...new Set([...RUNTIMES, "ort-node-1-24-3", "ort-node-1-31-1"])]);
 const LABEL = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const identity = {model_rev: LOCAL_MODEL_REVS, runtime: LOCAL_RUNTIMES};
 

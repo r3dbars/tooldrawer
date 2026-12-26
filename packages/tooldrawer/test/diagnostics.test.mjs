@@ -172,8 +172,8 @@ test("a report names the model and library of the largest model file the command
   await measure("transcribe","0.6.0",null,false,async () => 0);
   const by = tool => events.find(e => e.tool === tool);
   assert.deepEqual([by("speak").model_rev, by("speak").model_variant, by("speak").runtime],
-    ["kokoro-82m-v1-0-onnx-1939ad2", "compact", "ort-node-1-24-3"]);
-  assert.deepEqual([by("cutout").model_variant, by("cutout").runtime], ["q8", "ort-node-1-24-3"]);
+    ["kokoro-82m-v1-0-onnx-1939ad2", "compact", "ort-node-1-31-1"]);
+  assert.deepEqual([by("cutout").model_variant, by("cutout").runtime], ["q8", "ort-node-1-31-1"]);
   assert.match(by("cutout").model_rev, /^ormbg-onnx-[0-9a-f]{7}$/);
   assert.deepEqual([by("clean-audio").model_rev, by("clean-audio").model_variant, by("clean-audio").runtime],
     ["rnnoise-weights-2025-1-5", "bundled", "rnnoise-2025-1-5"]);

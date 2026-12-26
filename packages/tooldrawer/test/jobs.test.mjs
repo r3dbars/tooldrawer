@@ -210,7 +210,7 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
     assert.equal(rows.length, 2);
     assert.deepEqual(rows.map((r) => [r.tool, r.surface, r.ok, r.err_code, r.stage]),
       [["speak", "stdio", true, undefined, undefined], ["transcribe", "stdio", false, "invalid_input", "input_read"]]);
-    assert.equal(rows[0].runtime, "ort-node-1-24-3");
+    assert.equal(rows[0].runtime, "ort-node-1-31-1");
     assert.ok(rows[0].hits + rows[0].attempts >= 3, "model, tokenizer and voice");
     assert.equal(rows[0].process, rows[1].process);
     assert.doesNotMatch(JSON.stringify(rows), /market|report\.wav|gone/);

@@ -303,7 +303,7 @@ package version, success, a fixed error code when a run fails (such as
 `http_503` or `invalid_input`), a fixed reason when a model download fell
 back to another path (such as `mirror_http_5xx`), which pinned model file,
 weight variant and library version ran (fixed labels such as
-`kokoro-82m-v1-0-onnx-1939ad2`, `q8` and `ort-node-1-24-3`), elapsed time, asset cache
+`kokoro-82m-v1-0-onnx-1939ad2`, `q8` and `ort-node-1-31-1`), elapsed time, asset cache
 hits, network attempts, downloaded bytes and download time, the CPU
 architecture (`x64`, `arm64` or `other`), the Node.js and operating system
 major versions, the step a failed run stopped in (such as `model_fetch` or
