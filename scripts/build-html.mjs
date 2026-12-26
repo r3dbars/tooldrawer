@@ -2,7 +2,7 @@
 // src/worker/html.generated.js. Pass --force directly (or TOOLDRAWER_FORCE_BUILD=1 with
 // `npm run build:ui`) to bypass the verified content-hash skip. Run it with `npm run build:ui`: it needs Bun.
 import {
-  atomicWriteFile, canSkipBuild, cleanStaleTempFiles, computeBuildState,
+  atomicWriteFile, canSkipBuild, cleanStaleTempFiles, computeBuildState, fluxBetaAssets, fluxBetaEnabled,
   isCacheDisabled, isForceBuild, readBuildManifest, removeBuildManifest,
   retryFreshBuild, syncOutputMtimeOnSkip, trustedBrotliMap, withBuildLock, writeBuildManifest, writeStaticOutput,
 } from "./build-cache.mjs";
@@ -366,6 +366,7 @@ async function runBuild({ force = false } = {}) {
         return { skipped: true };
       }
     }
+    const fluxAssets = fluxBetaAssets(root, process.env);
     const trustedBrotli = bypass ? null : trustedBrotliMap(readBuildManifest(root), { runtime, platform });
 
     // Defer app/build ESM imports until after acquiring the lock and hashing inputs so a
@@ -595,7 +596,11 @@ async function runBuild({ force = false } = {}) {
         entrypoints: [path.join(root, "src/ui/standalone.js")],
         plugins: [inlineVersion, compactManifest, lazyAppExtras, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
         target: "browser", minify: true, splitting: true, write: false, metafile: true, modulePreload: false, // Worker preloads only the active tool's graph.
-        define: { __SITE_BUILD__: "true", __FLUX_DEV__: JSON.stringify(process.env.TOOLDRAWER_FLUX_DEV === "1"), __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild) },
+        define: {
+          __SITE_BUILD__: "true", __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild),
+          __FLUX_DEV__: JSON.stringify(process.env.TOOLDRAWER_FLUX_DEV === "1"),
+          __FLUX_BETA__: JSON.stringify(fluxBetaEnabled(process.env)),
+        },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/guides-client.js")],
@@ -894,6 +899,7 @@ async function runBuild({ force = false } = {}) {
     const { design: workerDesign, staticAssets, prune } = writeStaticFiles({
       chunks, design, extraStatic,
       versioned: {
+        ...fluxAssets,
         "/tools.js": { version: jsVersion, data: js, type: "js" },
         "/tools.css": { version: version, data: siteCss, type: "css" },
         "/guides.js": { version: guideVersion, data: guideJs, type: "js" },

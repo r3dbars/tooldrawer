@@ -317,9 +317,10 @@ const STATIC_IMMUTABLE = "public, max-age=31536000, immutable";
 const STATIC_BARE = "public, max-age=300";
 // Each file has a .br copy from the build. no-transform keeps the edge from
 // packing it again.
+const staticTypes = { css: "text/css", js: "text/javascript", json: "application/json", svg: "image/svg+xml" };
 const staticInit = (type, cacheControl, etag) => {
   const plain = {
-    "content-type": type === "css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
+    "content-type": staticTypes[type] + "; charset=utf-8",
     "cache-control": cacheControl,
     vary: "Accept-Encoding",
     ...(etag ? { etag } : {}),
@@ -348,6 +349,8 @@ for (const [assetPath, { version, file, type }] of Object.entries(STATIC_ASSETS 
     staleInit: staticInit(type, "no-store"),
   });
 }
+
+const hasFluxBeta = STATIC_ASSET_MAP.has("/flux/delivery.js");
 
 async function readCachedStaticAsset(env, assets, path, url, isHead, optional = false) {
   const bucket = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache);
@@ -720,6 +723,12 @@ async function route(request, env, ctx, asked) {
       const isHead = method === "HEAD";
 
       // Versioned site scripts and styles. Hashed chunks never reach the Worker.
+      // The binding alone cannot enable a site built without the generator.
+      const beta = hasFluxBeta && env?.FLUX_BETA === "1";
+      if (!beta && (pathname.startsWith("/flux/") || pathname === "/art/tools/generate-image.svg" ||
+          pathname === "/art/flat/generate-image.svg")) {
+        return new Response(isHead ? null : "Not Found", CORS_404_INIT);
+      }
       const asset = STATIC_ASSET_MAP.get(pathname);
       if (asset !== undefined) return staticAssetResponse(asset, url, request, env, isHead);
 
@@ -905,7 +914,7 @@ async function route(request, env, ctx, asked) {
       // Only the loopback development relay supplies the pinned model blocks.
       const preview = pathname === imageGenerator.path && url.hostname === "127.0.0.1" &&
         env?.FLUX_DEV === "1" && request.headers.get("x-tooldrawer-flux") === "local";
-      const tool = preview ? imageGenerator : LIVE_TOOL_BY_PATH.get(pathname);
+      const tool = preview || (beta && pathname === imageGenerator.path) ? imageGenerator : LIVE_TOOL_BY_PATH.get(pathname);
       if (tool !== undefined) {
         if (tool !== imageGenerator && prefersMarkdown(request.headers.get("accept"))) {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
