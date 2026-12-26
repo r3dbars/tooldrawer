@@ -346,9 +346,6 @@ const DIRECTORY_CALLABLE_TOOLS = CALLABLE_TOOLS
     if (t.name === "find_tool") return t;
     const entry = { ...t, _meta: directoryMeta };
     if (t.name === "open_tool") {
-      if (DIRECTORY_SCOPE) {
-        entry.description = "Open a tool panel by tool_id from find_tool, or the library with home, and return its webUrl. To search by task use find_tool. Nothing runs until the user acts in the panel. Files stay on the device. Text passed here reaches the server.";
-      }
       entry.inputSchema = {
         ...t.inputSchema,
         properties: {
@@ -367,6 +364,10 @@ const DIRECTORY_CALLABLE_TOOLS = CALLABLE_TOOLS
         const properties = { ...OPEN_OUTPUT_FIELDS };
         delete properties.voice;
         entry.outputSchema = { ...t.outputSchema, properties };
+      }
+      if (DIRECTORY_SCOPE) {
+        entry.description = "Open a ToolDrawer panel and return its webUrl. Pass a tool_id from find_tool. To browse the library, pass only tool_id set to home. To search by task use find_tool. For a script in chat use read_aloud. Nothing runs until the user acts in the panel. Files stay on the device." +
+          (entry.inputSchema.properties.text ? " Text passed here reaches the server." : "");
       }
     }
     return entry;

@@ -183,6 +183,9 @@ test("focused listings and errors never direct a caller to a hidden tool", async
   const { rpc, call, ids } = limited;
   const { tools } = await rpc("tools/list");
   assert.doesNotMatch(JSON.stringify(tools), /\b(?:cutout|add_captions|add-captions)\b/);
+  const open = tools.find(t => t.name === "open_tool");
+  assert.match(open.description, /Pass a tool_id from find_tool/);
+  assert.match(open.description, /Text passed here reaches the server/);
   for (const name of ["cutout", "background remover", "add_captions", "caption video"]) {
     const denied = await call(name);
     assert.equal(denied.code, -32602);
@@ -206,6 +209,8 @@ test("a directory without speech synthesis offers no voice panel or script argum
   assert.doesNotMatch(JSON.stringify(tools), /read_aloud|tool_id voice/);
   const open = tools.find(t => t.name === "open_tool");
   assert.ok(!open.inputSchema.properties.voice);
+  assert.equal(open.description.includes("Text passed here reaches the server"), !!open.inputSchema.properties.text);
+  assert.match(open.description, /webUrl/);
   for (const name of ["voice", "read_aloud", "tts"]) {
     assert.equal((await find(name)).unsupported, "no-tool");
     assert.equal((await call("open_tool", { tool_id: name })).status, "not_found");
