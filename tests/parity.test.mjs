@@ -176,6 +176,7 @@ test("the upscaler uses the same text pixels as the three released reference ima
     const ref = upscaleReference[surface];
     assert.deepEqual([ref.width, ref.height], [input.width * scale, input.height * scale]);
     assert.match(ref.sha256, /^[a-f0-9]{64}$/);
+    assert.notEqual(ref.sha256, "0".repeat(64));
   }
 });
 

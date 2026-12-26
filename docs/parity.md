@@ -99,10 +99,10 @@ For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 syntheti
 | Surface | Model | Expected picture | Source |
 | --- | --- | --- | --- |
 | Website CPU | Real-ESRGAN 4× | 960 × 720 | Released website at `1f1fc6cf`, Chrome |
-| Both chat panels | Real-ESRGAN 4× | 960 × 720 | Re-pin after this model change |
-| CLI and local MCP | Real-ESRGAN 4× | 960 × 720 | Re-pin after this model change |
+| Hosted chat panel | Real-ESRGAN 4× | 960 × 720 | Chrome CPU save matching the website pixels |
+| CLI and local MCP | Real-ESRGAN 4× | 960 × 720 | Decoded CLI and stdio PNGs with Detail 100 to match the browser |
 
-Each save must match its own dimensions and decoded pixel hash exactly. Pairs that share a rasterizer still compare pixels. Pairs that mix the website with another surface record `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes, because canvas, GPU and Detail defaults can still differ. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
+The package defaults to Detail 50. This case requests 100 so it compares the same blend on all four surfaces. Each save must match its own dimensions and decoded pixel hash exactly. Pairs that share a rasterizer still compare pixels. Pairs that mix the website with another surface record `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes, because canvas, GPU and Detail defaults can still differ. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
 
 For Reframe Video and Add Captions each surface also records what it gives the encoder ([encoder.mjs](../scripts/parity/encoder.mjs)), including the settings, time, quality and SHA-256 of every full-size frame. `encoder_input_equal` is 1 only when all of it is identical, and a missing or incomplete record fails. This catches a crop that is 0.03 pixels off, which `pixel_mae` on scaled-down frames can hide.
 

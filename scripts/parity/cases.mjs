@@ -59,7 +59,12 @@ export const PARITY_CASES = named("first", {
   transcribe: transcribe("transcribe.wav"),
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
-  upscale: image("upscale", "upscale.png"),
+  // Web and panel export full detail. Ask both package surfaces for the same blend.
+  upscale: {
+    ...image("upscale", "upscale.png"),
+    cli: ({ input, out }) => ["upscale", input, "--detail", "100", "-o", out],
+    mcp: ({ input, out }) => ["upscale", { inputPath: input, outputPath: out, detail: 100 }],
+  },
   "add-captions": {
     // Also check each normal export against that surface's repeatable software render.
     encoder: true, softwareReference: true,
