@@ -15,9 +15,12 @@ export async function drawCaptions(dir, words, captions, video, duration, signal
   const from = captions.previewStart ?? 0;
   const to = Math.min(duration, from + (captions.previewDuration ?? duration));
   const times = new Set([from, to]);
-  for (const { word } of cues) {
+  for (const [i, { word }] of cues.entries()) {
     times.add(word.start);
-    times.add(Math.min(duration, word.end + 0.16));
+    const end = word.end + 0.16, next = cues[i + 1]?.word.start;
+    // A hold ending at the next word can land a rounding error early.
+    // FFmpeg can show that zero-duration blank for a whole video frame.
+    if (next === undefined || next - end > Number.EPSILON * next) times.add(Math.min(duration, end));
   }
   for (const scene of scenes) {
     times.add(scene.start);

@@ -3,6 +3,7 @@
 // so a session that used each tool once held 2.5 GB until the client closed.
 // Ending the idle child returns all of it, and a crash there leaves the server up.
 import { fork } from "node:child_process";
+import { addAbortListener } from "node:events";
 import { fileURLToPath } from "node:url";
 import { absorb } from "./diagnostics.mjs";
 import { ToolError } from "./errors.mjs";
@@ -42,8 +43,7 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
     worker.ref();
     worker.channel.ref();
     const send = (message) => worker.connected && worker.send(message, () => {});
-    const cancel = () => send({ cancel: true });
-    let hear, gone;
+    let hear, gone, cancellation;
     try {
       const { result, error, notes } = await new Promise((resolve, reject) => {
         hear = (message) => ("progress" in message ? onProgress?.(message.progress) : resolve(message));
@@ -52,7 +52,7 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
         worker.on("message", hear);
         worker.on("exit", gone);
         worker.on("error", gone);
-        signal?.addEventListener("abort", cancel);
+        if (signal) cancellation = addAbortListener(signal, () => send({ cancel: true }));
         send({ tool, options });
       });
       absorb(notes);
@@ -62,12 +62,16 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
       worker.off("message", hear);
       worker.off("exit", gone);
       worker.off("error", gone);
-      signal?.removeEventListener("abort", cancel);
+      cancellation?.[Symbol.dispose]();
       // An idle child never keeps the server's own process alive.
       worker.unref();
       worker.channel?.unref();
-      if (signal?.aborted) repeatUntil = Date.now() + repeatMs;
-      idle = setTimeout(stop, Math.max(idleMs, repeatUntil - Date.now())).unref();
+      // A stopped worker can exit after its replacement has started. Its
+      // idle timer would then stop the new job.
+      if (child === worker) {
+        if (signal?.aborted) repeatUntil = Date.now() + repeatMs;
+        idle = setTimeout(stop, Math.max(idleMs, repeatUntil - Date.now())).unref();
+      }
     }
   }
 

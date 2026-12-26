@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { captionRows, retimeWords } from "../src/tools/edit-video/caption-text.js";
-import { readWordTimes } from "../src/tools/edit-video/caption-paint.js";
+import { cueAt, phrases, readWordTimes } from "../src/tools/edit-video/caption-paint.js";
 
 // Each word lasts 0.3 s with 0.02 s before the next, unless a pause is given.
 function timed(text, { pauses = {}, from = 10 } = {}) {
@@ -164,6 +164,23 @@ test("stray punctuation joins a word, symbols stay words", () => {
   kept(symbol, row, [[0, 0], [1, 1], [2, 2]]);
   assert.deepEqual(edit(row, "...").map(w => w.text), ["..."]);
   assert.equal(said(edit(row, "café 🎉 naïve")), "café 🎉 naïve");
+});
+
+test("export cues keep separated punctuation at and beyond the timed word limit", () => {
+  const row = timed("we saw it");
+  const exact = "a".repeat(127);
+  assert.equal(said(edit(row, exact + " !")), exact + "!");
+  for (const text of [
+    "🪁".repeat(64) + " …",
+    "—".repeat(45) + " Go!",
+    "... ".repeat(40) + "stop",
+    "?!".repeat(120),
+    "Cafe\u0301\n見て 👩🏿‍💻 " + "!".repeat(200),
+  ]) {
+    const cues = phrases(edit(row, text));
+    const shown = cues.map(({ word }) => cueAt(cues, word.start, "solo").word.text);
+    assert.equal(shown.join("").replace(/\s/g, ""), text.replace(/\s/g, ""));
+  }
 });
 
 test("two additions around one silence do not both claim it", () => {

@@ -12,11 +12,17 @@ export async function sample(request, env) {
       ? "public, max-age=31536000, immutable"
       : "public, max-age=604800, stale-while-revalidate=2592000"
   );
-  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range"));
+  if (request.method === "HEAD") return new Response(null, { headers });
+  const range = /^bytes=(\d*)-(\d*)$/i.exec(request.headers.get("range"));
   // A malformed range, including first-pos after last-pos (RFC 9110 14.1.1),
   // is ignored and the whole file is served.
-  if (request.method === "HEAD" || !range || !(range[1] || range[2]) ||
+  if (!range || !(range[1] || range[2]) ||
       (range[1] && range[2] && Number(range[1]) > Number(range[2])))
+    return new Response(asset.body, { headers });
+  // Don't splice different versions together. Only a strong ETag can
+  // confirm the same clip here, since we can't guarantee timestamp precision.
+  const ifRange = request.headers.get("if-range");
+  if (ifRange !== null && (!ifRange.startsWith('"') || ifRange !== headers.get("etag")))
     return new Response(asset.body, { headers });
   const data = await asset.arrayBuffer(),
     size = data.byteLength;
@@ -28,6 +34,7 @@ export async function sample(request, env) {
     return new Response(null, { status: 416, headers });
   }
   headers.set("content-range", `bytes ${start}-${end}/${size}`);
-  headers.set("content-length", end - start + 1);
-  return new Response(data.slice(start, end + 1), { status: 206, headers });
+  const part = new Uint8Array(data, start, end - start + 1);
+  headers.set("content-length", part.byteLength);
+  return new Response(part, { status: 206, headers });
 }

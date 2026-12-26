@@ -1,6 +1,7 @@
 // What a client hears during a call and when it asks for a tool that is not here.
 // In-process server, fake downloads, no models.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -111,10 +112,13 @@ describe("MCP calls", () => {
     });
     delete process.env.DO_NOT_TRACK;
     process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
-    t.mock.method(globalThis, "fetch", async (_, { body }) => {
+    // Node 20 exposes fetch through an accessor that mock.method cannot replace.
+    const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    t.after(() => Object.defineProperty(globalThis, "fetch", fetchDescriptor));
+    globalThis.fetch = async (_, { body }) => {
       rows.push(JSON.parse(body));
       return new Response(null, { status: 204 });
-    });
+    };
     const controller = new AbortController();
     const jobs = {
       stop() {},
@@ -133,11 +137,47 @@ describe("MCP calls", () => {
     assert.doesNotMatch(JSON.stringify(rows), /private client note|red kite/);
   });
 
-  it("distinguishes a worker exiting mid-call from an unknown error", async () => {
+  it("cancels at launch even if another listener stops propagation, but keeps a finished WAV's receipt", async (t) => {
     const jobs = createJobs();
+    t.after(jobs.stop);
+    const inputPath = path.join(dir, "noise.wav"), outputPath = path.join(dir, "prior.wav");
+    await writeFile(inputPath, noiseWav(0.2));
+    const prior = noiseWav(0.1, 2);
+    await writeFile(outputPath, prior);
+    const early = new AbortController();
+    early.signal.addEventListener("abort", event => event.stopImmediatePropagation());
+    const call = jobs.run("clean-audio", { inputPath, outputPath, overwrite: true }, { signal: early.signal });
+    early.abort();
+    await assert.rejects(call, err => errorCode(err) === "cancelled");
+    assert.deepEqual(await readFile(outputPath), prior);
+
+    const late = new AbortController();
+    const saved = path.join(dir, "finished.wav");
+    const receipt = await jobs.run("clean-audio", { inputPath, outputPath: saved }, {
+      signal: late.signal,
+      onProgress: ({ stage }) => { if (stage === "done") late.abort(); },
+    });
+    assert.ok(late.signal.aborted);
+    const bytes = await readFile(saved);
+    assert.equal(receipt.path, saved);
+    assert.equal(receipt.bytes, bytes.length);
+    assert.equal(receipt.sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.deepEqual(await readBack(saved), { hz: 48000, samples: 9600 });
+  });
+
+  it("reports a stopped worker as crashed without letting its idle timer stop the replacement", async (t) => {
+    const jobs = createJobs({ idleMs: 1 });
+    t.after(jobs.stop);
+    const inputPath = path.join(dir, "restart.wav"), outputPath = path.join(dir, "restarted.wav");
+    await writeFile(inputPath, noiseWav(0.1));
     const call = jobs.run("speak", { text: "One blue boat.", offline: true });
     jobs.stop();
-    await assert.rejects(call, err => errorCode(err) === "worker_crashed");
+    const [, result] = await Promise.all([
+      assert.rejects(call, err => errorCode(err) === "worker_crashed"),
+      jobs.run("clean-audio", { inputPath, outputPath }),
+    ]);
+    assert.equal(result.path, outputPath);
+    assert.deepEqual(await readBack(outputPath), { hz: 48000, samples: 4800 });
   });
 
   it("names this server's call for a hosted, website or removed name", async () => {

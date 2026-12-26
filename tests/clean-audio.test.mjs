@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { pcm16, scaledSamples, syntheticRecording } from "./clean-audio-fixtures.mjs";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -35,7 +36,7 @@ registerHooks({
                 // Like the real model, never recover from a sample that is not finite.
                 broken ||= !frame.every(Number.isFinite);
                 if (broken) return frame.fill(NaN), NaN;
-                const next = Float32Array.from(frame, (v) => v * mode.scale);
+                const next = frame.map(v => v * mode.scale);
                 frame.set(delayed);
                 delayed = held;
                 held = next;
@@ -343,9 +344,10 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
 });
 
 // Hum under speech with a pause, ending part way through a frame.
+const speech = syntheticRecording((i, pitch) =>
+  0.1 * Math.sin(2 * Math.PI * 60 * i / 48000) + (i % 96000 < 60000 ? 0.4 * Math.sin(i / pitch) * Math.sin(i / 3000) : 0));
 function speechWithHum(seconds, pitch = 20) {
-  return Float32Array.from({ length: 48000 * seconds + 173 }, (_, i) =>
-    0.1 * Math.sin(2 * Math.PI * 60 * i / 48000) + (i % 96000 < 60000 ? 0.4 * Math.sin(i / pitch) * Math.sin(i / 3000) : 0));
+  return speech(48000 * seconds + 173, pitch);
 }
 
 // One job with its own signal, as studio.js gives each file.
@@ -375,9 +377,9 @@ const wavBytes = async file => Buffer.from(await file.arrayBuffer());
 
 // What the whole recording gives when the mix runs in one go.
 function wantedSamples(pcm, scale, voice) {
-  const out = Float32Array.from(pcm, v => Math.fround(Math.fround(Math.fround(v * 32768) * scale) / 32768));
+  const out = scaledSamples(pcm, scale);
   keepVoice(out, pcm, new Float32Array(Math.ceil(pcm.length / 480)).fill(voice), 480);
-  return Buffer.from(Int16Array.from(out, v => Math.round(Math.max(-1, Math.min(1, v)) * 32767)).buffer);
+  return pcm16(out);
 }
 
 // Make every step look slow, so the page gets a turn after each one.

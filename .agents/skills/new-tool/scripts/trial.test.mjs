@@ -11,6 +11,7 @@ import { assess } from "./requirements.mjs";
 import { clearRights, contrast, exportExtension, fingerprint, imageScore, qualify, scoreEvidence } from "./evidence.mjs";
 import { batchExport, localRequest, verifyLocal } from "./local-evidence.mjs";
 import { findAdmittedRestrictions, findCopyleft } from "./rights-text.mjs";
+import { registerRowLabelTests } from "./row-label-cases.mjs";
 import { inspect } from "./trial.mjs";
 
 function setup(t) {
@@ -229,35 +230,7 @@ test("punctuation scores marks at word boundaries and preserves spelling, case a
   assert.throws(() => scoreEvidence(c, good), /utf-8/i);
 });
 
-test("row labels score only complete aligned CSV suggestions against independent JSON answers", t => {
-  const { put } = setup(t);
-  const records = ['"a, ""b""",Red', '"two\nlines",Blue', "c,", "d,", "e,", "f,", "g,"];
-  const answers = [[2, "Red"], [3, "Blue"], [4, "Red"], [5, "Blue"], [6, "Red"]];
-  const table = predictions => ["Item,Class,Suggested Class,Confidence",
-    ...records.map((row, i) => row + "," + (predictions[i - 2] ?? ","))].join("\n");
-  const valid = table(["Red,80%", "Blue,100%", "Red,77%", "Blue,90%", "Blue,79%"]);
-  const c = { scorer: "row-labels", input: put("in.csv", ["Item,Class", ...records].join("\r\n")),
-    expected: put("reference.json", answers), modelOff: put("off.csv", table(Array(5).fill("Red,61%"))) };
-  const good = put("out.csv", valid);
-  const { controls, scores } = scoreEvidence(c, good);
-  assert.equal(controls[0].accuracy, 0.6);
-  assert.deepEqual([scores[0].accuracy, scores[0].sure, scores[0].sureRight], [0.8, 3, 3]);
-  for (const bad of ["", "  ", "Item,Class", JSON.stringify(answers), valid + "\nextra,,,", valid.slice(0, valid.lastIndexOf("\n")),
-    valid.replace("c,,", "c,Red,"), valid.replace("Class,Confidence", "Thing,Confidence"), valid.replace("Red,,", "Red,Red,95%"),
-    valid.replace("c,,", "d,,"), valid.replace("Blue,79%", "Blue,80%"), valid.replace("Blue,90%", "Red,50%"),
-    valid.replace("Red,77%", "Green,77%"), valid.replace("Red,77%", "=1+2,77%"), valid.replace("Red,77%", ",77%"),
-    valid.replace('"two', 'bad"two'), valid.replace('lines"', 'lines"x'), valid.replace('lines"', 'lines'),
-    ...["", "NaN", "101%", "-1%", "80", "89%oops", "Checked"].map(value => valid.replace("77%", value))]) {
-    assert.throws(() => scoreEvidence(c, put("bad", bad)));
-  }
-  for (const refs of [[], {}, answers.slice(1), [...answers, answers[0]], [[1, "Red"], ...answers],
-    [[2, "Green"], ...answers.slice(1)], [["2", "Red"], ...answers.slice(1)], [[2, "Red", 1], ...answers.slice(1)]]) {
-    assert.throws(() => scoreEvidence({ ...c, expected: put("bad.json", refs) }, good));
-  }
-  assert.throws(() => scoreEvidence({ ...c, modelOff: put("passing", valid) }, good), /also passes/);
-  assert.throws(() => scoreEvidence({ ...c, modelOff: put("junk", "not a table") }, good));
-  assert.throws(() => scoreEvidence(c, good, put("other", valid.replace("79%", "70%"))), /Cross-surface/);
-});
+registerRowLabelTests(setup);
 
 test("two-case review reopens every scored export and rejects renamed or divergent results", t => {
   const { put } = setup(t);

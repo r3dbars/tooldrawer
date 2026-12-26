@@ -100,17 +100,21 @@ export function editPlan({ pieces, held }, duration, fillers, pauses) {
     fillerCuts: cuts.filter(c => c.filler).length, pauseCuts: cuts.filter(c => c.pause).length } };
 }
 
-async function pastAudio(run, inputPath, audio, origin, from) {
-  if (!audio || !from) return false;
+async function previewTail(run, inputPath, audio, origin, from, to) {
+  if (!audio) return;
   const end = Number(audio.start_time) - origin + Number(audio.duration);
   if (Number.isFinite(end) && Number(audio.duration) > 0) {
-    return Math.round(from * 1e6) >= Math.round(end * 1e6);
+    const endUs = Math.round(end * 1e6);
+    if (Math.round(from * 1e6) >= endUs) return "silent";
+    if (Math.round(to * 1e6) > endUs) return "crossing";
+    return;
   }
   // Matroska can omit stream duration. Look for one decoded audio frame
   // after the cut before allowing a video-only result.
+  if (!from) return;
   const samples = await run("ffmpeg", ["-xerror", "-nostdin", ...source(inputPath), "-map", "0:a:0",
     "-ss", String(from), "-frames:a", "1", "-ac", "1", "-f", "s16le", "-"]);
-  return samples.length === 0;
+  if (!samples.length) return "silent";
 }
 
 function captionBackground(startUs, tailStartUs) {
@@ -169,7 +173,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         width: video.width, height: video.height, needsRecognition: !reviewed };
     }
     const args = ["-nostdin", ...source(inputPath)];
-    let facts, expectedDuration = duration, silentTail = false;
+    let facts, expectedDuration = duration, tail;
     if (tool === "reframe-video") {
       const width = size ?? (Math.min(video.width, video.height) >= 1080 ? 1080 : 720), height = width * 16 / 9;
       const dim = width + ":" + height;
@@ -200,10 +204,10 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         if (captions.previewDuration) {
           expectedDuration = Math.min(duration - from, captions.previewDuration);
           const origin = Number(info.format.start_time ?? 0);
-          silentTail = await pastAudio(run, inputPath, audioStream, origin, from);
+          tail = await previewTail(run, inputPath, audioStream, origin, from, from + expectedDuration);
           // Seeking before the first picture can jump to its keyframe and
           // discard the very speech the preview needs. Trim after decoding.
-          if (!leadUs && silentTail) {
+          if (!leadUs && tail) {
             // Keep preroll and subtract the movie time on the finer filter clock.
             tailStartUs = Math.round((origin + from) * 1e6);
             args.splice(1, 0, "-ss", String(from), "-noaccurate_seek", "-copyts");
@@ -225,14 +229,19 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         await drawCaptions(dir, words, { ...captions, scenes }, video, duration, signal, tell);
         tell({ stage: "encode", message: "Saving captioned MP4", progress: 0.81 });
         // The 25 Hz caption strip can round its end down before the last
-        // picture. Hold its final state through the bounded silent preview.
-        const strip = silentTail ? "[1:v]tpad=stop=1:stop_mode=clone[strip];" : "";
-        const overlay = silentTail ? "[strip]" : "[1:v]";
-        args.push("-f", "concat", "-safe", "1", "-i", "frames.txt", "-filter_complex",
+        // picture. Hold its final state through the bounded preview.
+        const strip = tail ? "[1:v]tpad=stop=1:stop_mode=clone[strip];" : "";
+        const overlay = tail ? "[strip]" : "[1:v]";
+        args.push("-f", "concat", "-safe", "1", "-i", "frames.txt");
+        // A video keyframe seek can skip the last audio packets in an edit
+        // list. Decode just the sound separately and trim on the movie clock.
+        const separateAudio = tail === "crossing" && !leadUs;
+        if (separateAudio) args.push("-vn", ...source(inputPath));
+        args.push("-filter_complex",
           strip + captionBackground(leadUs, tailStartUs) + overlay + "overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]",
           "-map", "[v]", "-preset", "veryfast", "-crf", "18");
-        if (!silentTail) args.push("-map", "0:a:0?");
-        if (leadUs || silentTail) {
+        if (tail !== "silent") args.push("-map", separateAudio ? "2:a:0" : "0:a:0?");
+        if (leadUs || tail) {
           // Keep the filter's microsecond clock. Reordering B frames across
           // two frame rates can make the MP4 end before its last picture.
           args.push("-fps_mode:v", "passthrough", "-enc_time_base:v", "1:1000000", "-bf:v", "0");
@@ -240,7 +249,8 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
             // -t stops new frames but a final frame can still last a whole
             // camera interval, even when the preview ends on black.
             const endUs = Math.round(expectedDuration * 1e6);
-            if (!silentTail) args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`);
+            if (separateAudio) args.push("-af", `atrim=start=${tailStartUs}us,asetpts=PTS-round(${tailStartUs}/1000000/TB)`);
+            else if (tail !== "silent") args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`);
             args.push("-t", String(expectedDuration),
               "-bsf:v", `setts=duration='if(gt(NEXT_PTS,PTS),NEXT_PTS,${endUs})-PTS'`);
           }
@@ -263,7 +273,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     const check = await probe(output);
     const durationSec = Number(check.format.duration);
     if (!(durationSec > 0) || !check.streams.some(s => s.codec_type === "video") ||
-        (audioStream && !silentTail && !check.streams.some(s => s.codec_type === "audio"))) throw failed();
+        (audioStream && tail !== "silent" && !check.streams.some(s => s.codec_type === "audio"))) throw failed();
     if (captions) {
       const encoded = check.streams.find(s => s.codec_type === "video");
       if (encoded.codec_name !== "h264" || Math.abs(durationSec - expectedDuration) > 0.15 ||

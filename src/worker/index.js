@@ -323,11 +323,14 @@ const staticInit = (type, cacheControl, etag) => {
     vary: "Accept-Encoding",
     ...(etag ? { etag } : {}),
   };
+  const packed = { ...plain, "cache-control": cacheControl + ", no-transform" };
   return Object.freeze({
     plain: Object.freeze({ headers: new Headers(plain) }),
+    // Keep no-transform without relabeling a cached plain fallback as Brotli.
+    brotli304: new Headers(packed),
     brotli: Object.freeze({
       encodeBody: "manual",
-      headers: new Headers({ ...plain, "content-encoding": "br", "cache-control": cacheControl + ", no-transform" }),
+      headers: new Headers({ ...packed, "content-encoding": "br" }),
     }),
   });
 };
@@ -406,13 +409,14 @@ async function staticAssetResponse(asset, url, request, env, isHead) {
   const search = url.search;
   const v = search.length === 0 ? null : search === asset.exactQuery ? asset.version : url.searchParams.get("v");
   const init = v === asset.version ? asset.immutableInit : v === null ? asset.bareInit : asset.staleInit;
+  // Cloudflare rewrites accept-encoding and keeps the browser's own in cf.
+  const brotli = acceptsBrotli(request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"));
   if (init !== asset.staleInit && etagMatches(request.headers.get("if-none-match"), asset.etag)) {
-    return new Response(null, { status: 304, headers: init.plain.headers });
+    return new Response(null, { status: 304, headers: brotli ? init.brotli304 : init.plain.headers });
   }
   const assets = env?.ASSETS;
   if (!assets || typeof assets.fetch !== "function") return new Response(isHead ? null : "Not Found", CORS_404_INIT);
-  // Cloudflare rewrites accept-encoding and keeps the browser's own in cf.
-  if (acceptsBrotli(request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"))) {
+  if (brotli) {
     const packed = await readCachedStaticAsset(env, assets, asset.file + ".br", url, isHead, true);
     if (packed instanceof Uint8Array) return new Response(isHead ? null : packed, init.brotli);
     if (packed?.status === 200) return new Response(isHead ? null : packed.body, init.brotli);
