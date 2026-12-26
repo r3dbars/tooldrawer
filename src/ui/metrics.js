@@ -1049,9 +1049,14 @@ export function startMetrics(page, embedded = false) {
   // ?td_debug=0 clears it. It never turns reporting on. Panels never touch storage.
   if (!panel) try {
     const flag = params.get("td_debug");
-    if (flag === "1") localStorage.setItem("td-debug", "1");
-    else if (flag === "0") localStorage.removeItem("td-debug");
-    debug = localStorage.getItem("td-debug") === "1";
+    // A full store can still allow reads and reporting. Mark this page before trying to persist.
+    if (flag === "1") {
+      debug = true;
+      localStorage.setItem("td-debug", "1");
+    } else {
+      if (flag === "0") localStorage.removeItem("td-debug");
+      debug = localStorage.getItem("td-debug") === "1";
+    }
   } catch {}
   // Tab attribution must survive a blocked browser store or a failed debug write.
   if (!panel) try {
