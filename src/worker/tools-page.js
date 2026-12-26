@@ -55,7 +55,7 @@ ${toolPrefetch()}<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2)
 <div class="dir-controls" id="dirControls">
 <div class="dir-search" id="dirSearchBox">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
-<input id="dirSearch" type="search" placeholder="Search ${siteTools.length} tools by job or name" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search tools" aria-controls="tools">
+<input id="dirSearch" type="search" placeholder="Search by job or name" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search tools" aria-controls="tools">
 <button type="button" class="dir-clear" id="dirClear" aria-label="Clear search" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
 <kbd class="dir-kbd" aria-hidden="true">/</kbd>
 </div>
