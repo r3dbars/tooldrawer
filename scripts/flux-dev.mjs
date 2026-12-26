@@ -30,15 +30,16 @@ async function start() {
     }
   }
   const env = { ...process.env, TOOLDRAWER_FLUX_DEV: "1", WRANGLER_SEND_METRICS: "false" };
-  const run = args => spawn(process.execPath, args, { env, stdio: "inherit" });
   const build = spawn("npm", ["run", "build:ui"], { env, stdio: "inherit", shell: process.platform === "win32" });
   const [code] = await once(build, "exit");
   if (code !== 0) return process.exitCode = code ?? 1;
 
   const host = "127.0.0.1";
   const page = "/generate-image?td_probe=audit";
-  const site = run(["node_modules/wrangler/bin/wrangler.js", "dev", "--infer-origin-from-routes=false",
-    "--local", "--inspector-port", "0", "--ip", host, "--port", String(sitePort), "--var", "FLUX_DEV:1"]);
+  const site = spawn(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "dev", "--infer-origin-from-routes=false",
+    "--local", "--inspector-port", "0", "--ip", host, "--port", String(sitePort),
+    "--persist-to", ".wrangler/flux-" + sitePort, "--show-interactive-dev-session=false",
+    "--var", "FLUX_DEV:1"], { env, stdio: "inherit" });
   const done = once(site, "exit");
   let proxy;
   const stop = () => site.kill("SIGTERM");
