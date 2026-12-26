@@ -3,6 +3,7 @@
 // handled by edit-video/media.js and the speech models by edit-video/analyze.js,
 // which load once someone has chosen a video.
 import { el, button, line, followWords, outputName, save, scrollSafe } from "./controls.js";
+import { nextSteps, resultFile } from "./next-steps.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
 import { formatTenths, formatTime } from "../ui/components/clock.js";
@@ -93,7 +94,10 @@ export function finishedFiles(clear) {
   return {
     // `saving` is the promise for one save. It can end in no download at all.
     reading({ scratch, blob }, saving) {
-      if (scratch) reading.set(scratch, saving.catch(() => {}).then(() => new Promise(done => setTimeout(done, readTime(blob)))));
+      if (!scratch) return;
+      const wait = saving.catch(() => {}).then(() => new Promise(done => setTimeout(done, readTime(blob))));
+      const prev = reading.get(scratch);
+      reading.set(scratch, prev ? Promise.all([prev, wait]) : wait);
     },
     async drop(file) {
       if (!file?.scratch) return;
@@ -216,7 +220,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
     onRedo: redo,
     onSelect: choice,
   });
-  let lastLength = edits.now;
+  let lastLength = edits.now, next = null;
   // Fixed names and counts only, never the words.
   function edited(name, count) {
     control("edit_video." + name, { tool: "edit-video", ...(count && { count }) });
@@ -297,6 +301,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
       node.disabled = list.every(piece => piece.cut);
     }
     keep.disabled = edits.empty;
+    if (next) for (const node of next.children) node.disabled = edits.empty;
     size.textContent = sizeLine(length, edits.now);
   }
   root.addEventListener("keydown", event => {
@@ -310,14 +315,15 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   // ---- Saving ----
   const keep = actionKey("Save video", { primary: true }), keys = el("div", "transport td-keys");
   keys.append(keep);
-  // The last finished file, so saving the same cut again is instant.
-  let made = null, saved = "";
+  // The last finished file, so saving or handing off the same cut again is instant.
+  let made = null, saved = "", exportJob = null;
   const files = finishedFiles(media.clearSaved);
   const version = () => JSON.stringify(edits.kept);
-  keep.addEventListener("click", async () => {
-    player.pause();
+  async function finishExport() {
     const wanted = version();
-    if (made?.version !== wanted) {
+    if (made?.version === wanted) return made;
+    if (exportJob) return exportJob;
+    const pending = exportJob = (async () => {
       files.drop(made);
       made = null;
       let result, work;
@@ -335,20 +341,51 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
         files.drop(result);
         result = null;
       }
-      if (life.signal.aborted) return;
-      if (document.activeElement === document.body || document.activeElement === play) keep.focus({ preventScroll: true });
-      // Cancelled or failed. The drawer says which, and the cuts are still here.
-      if (!result) return;
-      made = { version: wanted, blob: result.blob, scratch: result.scratch, name: outputName(file.name, "edited." + (result.mp4 ? "mp4" : "webm")) };
+      if (life.signal.aborted || !result) return null;
+      made = {
+        version: wanted,
+        blob: result.blob,
+        scratch: result.scratch,
+        name: outputName(file.name, "edited." + (result.mp4 ? "mp4" : "webm")),
+        type: result.mp4 ? "video/mp4" : "video/webm",
+      };
+      return made;
+    })();
+    try {
+      return await pending;
+    } finally {
+      if (exportJob === pending) exportJob = null;
     }
-    const { blob, name } = made;
+  }
+  next = nextSteps(ctx, [
+    { id: "add-captions", label: "Add captions" },
+    { id: "reframe-video", label: "Reframe" },
+  ], async () => {
+    player.pause();
+    if (edits.empty) return null;
+    if (!edits.changed) return resultFile(file, file.name || "video.mp4");
+    const out = await finishExport();
+    if (!out || life.signal.aborted) return null;
+    // The next tool reads these bytes after this editor closes. drop() waits
+    // the usual download window so the scratch file is still there.
+    files.reading(out, Promise.resolve());
+    return resultFile(out.blob, out.name, out.type);
+  });
+  keep.addEventListener("click", async () => {
+    player.pause();
+    const out = await finishExport();
+    if (life.signal.aborted) return;
+    if (document.activeElement === document.body || document.activeElement === play) keep.focus({ preventScroll: true });
+    // Cancelled or failed. The drawer says which, and the cuts are still here.
+    if (!out) return;
+    const { blob, name } = out;
     try {
       const saving = (async () => save(blob, name))();
-      files.reading(made, saving);
+      files.reading(out, saving);
       const ok = await saving;
       if (life.signal.aborted) return;
-      if (ok) saved = wanted;
-      say(ok ? `${name} is ${formatTenths(keptLength(JSON.parse(wanted)))} long.` : "Not saved yet. Press Save video to try again.");
+      if (ok) saved = out.version;
+      say(ok ? `${name} is ${formatTenths(keptLength(JSON.parse(out.version)))} long.` : "Not saved yet. Press Save video to try again.");
     } catch {
       // save() has already reported why.
       if (!life.signal.aborted) say("The download was blocked. Press Save video to try again.");
@@ -371,7 +408,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   tools.setAttribute("role", "toolbar");
   tools.setAttribute("aria-label", "Edit");
   tools.append(remove, back, again, keys);
-  root.append(stage, deck, helpers, note, words, tools, hint);
+  root.append(stage, deck, helpers, note, words, tools, ...(next ? [next] : []), hint);
   // Say so only when there is a second or more somebody might expect to go.
   const ends = pieces[0]?.cutStart >= 1 || length - pieces.at(-1)?.cutEnd >= 1;
   hint.textContent = hintLine(pieces.filter(piece => piece.manual).length, held) +

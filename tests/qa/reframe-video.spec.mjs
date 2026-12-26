@@ -83,6 +83,18 @@ async function expectFooterModels(page) {
   }
 }
 
+test("@reframe-video @site @mobile Add captions is a next step on the sample", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { panel } = await openSample(page);
+  const next = panel.locator(".tx-next").getByRole("button", { name: "Add captions", exact: true });
+  await expect(next).toBeVisible();
+  const box = await next.boundingBox();
+  expect(box.height, "Add captions").toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(next).toBeVisible();
+});
+
 test("@reframe-video website: the sample is checked, reframed by hand and saved as a real vertical video", { tag: "@required" }, async ({ page }) => {
   test.setTimeout(300_000);
   const { events, bodies } = await catchReports(page);
@@ -100,6 +112,7 @@ test("@reframe-video website: the sample is checked, reframed by hand and saved 
   await expect(note).toHaveAttribute("role", "status");
   await expect(clock).toHaveText("0:00 / 0:10");
   await expect(panel.locator(".rf-size")).toHaveText("720 × 1280");
+  await expect(panel.locator(".tx-next").getByRole("button", { name: "Add captions", exact: true })).toBeVisible();
   await expect(secName).toHaveText("Section 1 of 4");
   await expect(editedBadge).toBeHidden();
   await expect(segs).toHaveCount(4);

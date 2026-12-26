@@ -12,6 +12,7 @@ It may import `src/ui`, `src/telemetry` and the files directly in `src`. It may 
 - Image Upscaler runs two different models: 4x on the website, 3x in chat and the CLI.
 - `device.js` says whether this is a phone or a slow connection. Ask it instead of reading the browser's name again.
 - `controls.js` makes elements and saves files. The shared keys and players are in `../ui/components/`. `examples.js` opens sample files; the example prompts are in `../examples.js`.
+- `next-steps.js` is the row that opens a finished result in another compatible tool, without a download.
 - `search-model.js` is for the Worker only. Never import it in browser code.
 - `typeof __SITE_BUILD__ !== "undefined"` is true in website code only. That build also swaps `registry-mounts.js` for `registry-mounts-lazy.js`, so keep their exports the same.
 

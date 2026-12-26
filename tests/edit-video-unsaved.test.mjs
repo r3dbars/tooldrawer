@@ -33,7 +33,7 @@ const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(setI
 const until = async check => { for (let i = 0; i < 200 && !check(); i++) await settle(); assert.ok(check(), String(check)); };
 const clip = name => new File([new Uint8Array(4)], name, { type: "video/mp4" });
 
-async function open(t, leftovers = [], id = "edit-video") {
+async function open(t, leftovers = [], id = "edit-video", extra = {}) {
   // Reporting schedules a flush immediately. A real flush can fire in a later
   // test and clear a stale timer handle against that test's mock clock.
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -74,6 +74,7 @@ async function open(t, leftovers = [], id = "edit-video") {
   const container = new Element("main");
   const drawer = mountDrawer(DRAWERS.find(tool => tool.id === id), {
     container, isStandalone: () => true, isConnected: () => false, onStatus() {}, browserLink: () => new Element("a"),
+    ...extra,
   });
   t.after(() => {
     drawer.dispose();
@@ -320,6 +321,29 @@ test("a failed or refused save still waits, since the file may be on its way out
   await dropped;
 });
 
+test("two readers of the same file both finish before it is deleted", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cleared = [], files = finishedFiles(async name => { cleared.push(name); });
+  const out = { scratch: "shared", blob: { size: 0 } };
+  let settleSave;
+  files.reading(out, new Promise(done => { settleSave = done; }));
+  files.reading(out, Promise.resolve());
+  const dropped = files.drop(out);
+  await settle();
+  t.mock.timers.tick(1e6);
+  await settle();
+  assert.deepEqual(cleared, [], "a later handoff does not drop the save's wait");
+  settleSave();
+  await settle();
+  t.mock.timers.tick(59999);
+  await settle();
+  assert.deepEqual(cleared, []);
+  t.mock.timers.tick(1);
+  await settle();
+  assert.deepEqual(cleared, ["shared"]);
+  await dropped;
+});
+
 test("a refused save keeps edits guarded until a retry confirms the same video", async t => {
   const { button, load, save, exports, leaving, cleared, pass, drawer } = await open(t);
   const replies = [];
@@ -458,4 +482,103 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
   await until(() => reports.length);
   await settle();
   assert.deepEqual(reports, [[id, "export", "encode_failed", "video_save"]]);
+});
+
+test("the next tools stay off when this panel cannot open another", async t => {
+  const { load, container } = await open(t);
+  await load("one.mp4");
+  assert.equal(container.querySelector(".tx-next"), null);
+});
+
+test("an unchanged video opens Add captions on the original file, without exporting", async t => {
+  const opened = [];
+  const { button, load, exports, container } = await open(t, [], "edit-video", {
+    openLocal: (id, file) => opened.push({ id, file }),
+  });
+  await load("one.mp4");
+  const row = container.querySelector(".tx-next");
+  assert.ok(row);
+  assert.deepEqual(row.children.map(node => node.textContent), ["Add captions", "Reframe"]);
+  button("Add captions").click();
+  await until(() => opened.length);
+  button("Reframe").click();
+  await until(() => opened.length === 2);
+  assert.equal(exports.length, 0);
+  assert.equal(opened[0].id, "add-captions");
+  assert.equal(opened[0].file.name, "one.mp4");
+  assert.equal(opened[0].file.type, "video/mp4");
+  assert.equal(opened[1].id, "reframe-video");
+  assert.equal(opened[1].file, opened[0].file);
+});
+
+test("a cut video is exported once for Add captions, without a download, and empty edits cannot go next", async t => {
+  const opened = [];
+  const { button, load, exports } = await open(t, [], "edit-video", {
+    openLocal: (id, file) => opened.push({ id, file }),
+  });
+  setHostSave(async () => true);
+  t.after(() => setHostSave(undefined));
+  await load("one.mp4");
+  button("Remove fillers").click();
+  button("Reframe").click();
+  await until(() => opened.length);
+  assert.equal(exports.length, 1);
+  assert.equal(opened[0].id, "reframe-video");
+  assert.equal(opened[0].file.name, "one-edited.mp4");
+  assert.equal(opened[0].file.type, "video/mp4");
+  assert.equal(opened[0].file.size, 5);
+  button("Add captions").click();
+  await until(() => opened.length === 2);
+  assert.equal(exports.length, 1, "the same cut is not exported again");
+  assert.equal(opened[1].id, "add-captions");
+  assert.equal(opened[1].file.name, "one-edited.mp4");
+
+  fake.on.onCut(0, 2);
+  await settle();
+  assert.equal(button("Save video").disabled, true);
+  assert.equal(button("Add captions").disabled, true);
+  button("Add captions").click();
+  await settle();
+  assert.equal(opened.length, 2);
+});
+
+test("Save and the next tool share one export", async t => {
+  const opened = [];
+  const { button, load, exports, container } = await open(t, [], "edit-video", {
+    openLocal: (id, file) => opened.push({ id, file }),
+  });
+  setHostSave(async () => true);
+  t.after(() => setHostSave(undefined));
+  await load("one.mp4");
+  button("Remove fillers").click();
+  let finish;
+  fake.hold = () => new Promise(done => { finish = done; });
+  button("Save video").click();
+  await until(() => finish);
+  button("Add captions").click();
+  finish();
+  await until(() => opened.length);
+  await until(() => !container.querySelector(".output").inert);
+  await settle();
+  assert.equal(exports.length, 1, "one export for save and handoff");
+  assert.equal(opened[0].id, "add-captions");
+  assert.equal(opened[0].file.name, "one-edited.mp4");
+});
+
+test("cancelling the export leaves the next tool unopened", async t => {
+  const opened = [];
+  const { button, load, container } = await open(t, [], "edit-video", {
+    openLocal: (id, file) => opened.push({ id, file }),
+  });
+  await load("one.mp4");
+  button("Remove fillers").click();
+  let finish;
+  fake.hold = () => new Promise(done => { finish = done; });
+  button("Add captions").click();
+  await until(() => finish);
+  button("Cancel").click();
+  finish();
+  await settle();
+  await until(() => !container.querySelector(".output").inert);
+  assert.deepEqual(opened, []);
 });

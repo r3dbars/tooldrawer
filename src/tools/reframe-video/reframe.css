@@ -97,6 +97,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   gap: 6px;
   min-width: 0;
 }
+.rf-deck > .tx-next { margin-top: 2px }
 
 .rf-line {
   --thumb: 16px;
