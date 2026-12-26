@@ -39,6 +39,39 @@ async function fluxStorageTest(storage, signal) {
   }
 }
 
+// Only classify software renderers locally. Never request extra adapter info,
+// retain names, or infer hardware capacity from a brand or operating system.
+function fluxSoftwareGpu(adapter) {
+  const info = adapter.info;
+  if (adapter.isFallbackAdapter || info?.isFallbackAdapter) return true;
+  const software = /swiftshader|llvmpipe|lavapipe|softpipe|\bwarp\b|basic render|software/i;
+  for (const field of ["architecture", "description"]) {
+    try {
+      if (software.test(info?.[field])) return true;
+    } catch {
+      // Some browsers withhold optional details.
+    }
+  }
+  return false;
+}
+
+function fluxKernelLimits(limits) {
+  // engine.js dispatches up to 32768 groups of 128 threads. kernels.js
+  // uses 16 × 16 attention tiles, two vec4 arrays and two scalar arrays.
+  const minimum = {
+    maxBufferSize: fluxBufferLimit({}),
+    maxStorageBufferBindingSize: fluxBufferLimit({}),
+    maxComputeWorkgroupSizeX: 128,
+    maxComputeWorkgroupSizeY: 16,
+    maxComputeInvocationsPerWorkgroup: 256,
+    maxComputeWorkgroupStorageSize: 2 * 272 * 16 + 2 * 256 * 4,
+    maxComputeWorkgroupsPerDimension: 32768,
+    maxStorageBuffersPerShaderStage: 4,
+  };
+  return Object.entries(minimum).every(([key, value]) =>
+    Number.isSafeInteger(limits?.[key]) && limits[key] >= value);
+}
+
 async function fluxDispatchTest(device, signal) {
   // One FP32 value, no large allocations. mapAsync waits for the copy.
   const output = device.createBuffer({
@@ -88,7 +121,7 @@ globalThis.probeFluxDevice = async function (options = {}) {
   try {
     return await Promise.race([fluxCheckDevice(options, controller.signal), timeout]);
   } catch {
-    return { ok: false, code: "unavailable", message: "This browser couldn't run the check." };
+    return { ok: false, code: "unavailable", message: "This browser couldn't run the check. Update your browser and try again." };
   } finally {
     clearTimeout(timer);
   }
@@ -111,6 +144,14 @@ async function fluxCheckDevice(options, signal) {
   if (Number.isFinite(memory) && memory > 0 && memory < 8)
     return fail("low_memory", "This browser reports limited memory. Try a computer with more memory.");
 
+  if (typeof navigator.locks?.request !== "function" ||
+      typeof globalThis.crypto?.subtle?.digest !== "function" ||
+      typeof globalThis.crypto?.randomUUID !== "function" ||
+      typeof globalThis.crypto?.getRandomValues !== "function" ||
+      typeof globalThis.OffscreenCanvas?.prototype?.getContext !== "function" ||
+      typeof globalThis.OffscreenCanvas?.prototype?.convertToBlob !== "function")
+    return fail("unavailable", "Update your desktop browser to save the model and export PNG images.");
+
   const storageError = fail("opfs", "Allow this site to save files in the browser, then try again.");
   let storage;
   try {
@@ -126,7 +167,12 @@ async function fluxCheckDevice(options, signal) {
       const { quota, usage } = await storage.estimate();
       if (!Number.isSafeInteger(quota) || quota < 0 ||
           !Number.isSafeInteger(usage) || usage < 0) throw Error();
-      if (quota - usage < total - stored) return disk;
+      // Estimates can drift during a long download. Leave 10% in whole
+      // MiB for other writes, without charging again for saved bytes.
+      const missing = total - stored;
+      const reserve = Math.floor(missing / (10 * 1024 ** 2)) * 1024 ** 2;
+      if (quota - usage - missing < reserve)
+        return fail("quota", "Free enough disk space for the remaining download plus 10%, then try again.");
     } catch {
       return fail("quota_unknown", "This browser couldn't check space for the download. Try another browser.");
     }
@@ -140,30 +186,50 @@ async function fluxCheckDevice(options, signal) {
   }
 
   let device;
-  const release = () => device.destroy();
-  const unavailable = fail("webgpu", "Use a browser with hardware WebGPU enabled.");
+  const work = new AbortController();
+  const release = () => {
+    work.abort();
+    device.destroy?.();
+  };
+  const unavailable = fail("webgpu", "Enable hardware acceleration and restart your browser. This tool needs hardware WebGPU.");
   const failed = fail("gpu_test", "The graphics test failed. Close other apps and try again.");
   try {
+    const usage = globalThis.GPUBufferUsage;
+    if (!usage?.STORAGE || !usage.COPY_SRC || !usage.COPY_DST || !usage.MAP_READ ||
+        !globalThis.GPUMapMode?.READ) return unavailable;
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
-    if (signal.aborted || !adapter || adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter)
+    if (signal.aborted || !adapter || fluxSoftwareGpu(adapter))
       return unavailable;
+    if (!fluxKernelLimits(adapter.limits))
+      return fail("gpu_limit", "Try another GPU. On Windows, choose High performance for your browser in Graphics settings, then restart it.");
     const max = Math.min(adapter.limits.maxBufferSize, adapter.limits.maxStorageBufferBindingSize);
-    if (!Number.isFinite(max) || max < fluxBufferLimit({}))
-      return fail("gpu_limit", "This preview needs a GPU that supports 768 MiB storage buffers.");
     if (max < limit)
       return fail("gpu_size", "This GPU doesn't support that image size. Choose 512 × 512.");
-    device = await adapter.requestDevice({
-      requiredLimits: { maxBufferSize: limit, maxStorageBufferBindingSize: limit },
-    });
+    try {
+      device = await adapter.requestDevice({
+        requiredLimits: { maxBufferSize: limit, maxStorageBufferBindingSize: limit },
+      });
+    } catch {
+      return fail("webgpu", "The browser couldn't start the GPU. Close other graphics apps and try again.");
+    }
     if (signal.aborted) {
       release();
       return failed;
     }
     signal.addEventListener("abort", release);
+    if (typeof device.destroy !== "function" || typeof device.lost?.then !== "function" ||
+        typeof device.createComputePipeline !== "function" ||
+        typeof device.queue?.onSubmittedWorkDone !== "function" ||
+        typeof device.queue?.writeBuffer !== "function") return unavailable;
+    const lost = device.lost.then(() => {
+      work.abort();
+      return fail("gpu_test", "The browser lost access to the GPU. Close other graphics apps and try again.");
+    });
     device.pushErrorScope("out-of-memory");
     device.pushErrorScope("validation");
     const checked = async () => {
-      const correct = await fluxDispatchTest(device, signal).catch(() => false);
+      const correct = await fluxDispatchTest(device, work.signal).catch(() => false);
+      if (work.signal.aborted) return failed;
       const invalid = await device.popErrorScope();
       const exhausted = await device.popErrorScope();
       if (exhausted)
@@ -174,7 +240,7 @@ async function fluxCheckDevice(options, signal) {
         message: "Browser checks passed. Generating an image may still run out of GPU memory.",
       };
     };
-    return await Promise.race([device.lost.then(() => failed), checked()]);
+    return await Promise.race([lost, checked()]);
   } catch {
     return device ? failed : unavailable;
   } finally {
