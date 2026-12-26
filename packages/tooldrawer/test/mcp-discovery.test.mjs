@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 import { createMcpServer } from "../src/mcp-server.mjs";
 import { searchLocalTools } from "../src/mcp-discovery.mjs";
 import { gradeServer } from "../../../scripts/tool-grade/rubric.mjs";
@@ -72,6 +72,8 @@ describe("scalable local discovery and two-stage stdio MCP", () => {
       const callHandler = server.server._requestHandlers.get("tools/call");
       const { tools } = await listHandler({ method: "tools/list", params: {} }, {});
       assert.deepEqual(tools.map((t) => t.name).sort(), ["find_tool", "run_batch", "run_tool"]);
+      const batch = tools.find(t => t.name === "run_batch");
+      assert.deepEqual(batch.inputSchema.properties.steps.items.enum, BATCH.jsonSchema.input.properties.steps.items.enum);
 
       const bytes = Buffer.byteLength(JSON.stringify(tools));
       assert.ok(bytes < 7_000, `two-stage tools/list should stay compact, got ${bytes} bytes`);

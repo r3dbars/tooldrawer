@@ -25,7 +25,7 @@ import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
-const BATCH_STEPS = LOCAL_TOOLS.map((tool) => tool.cliName);
+const BATCH_STEPS = BATCH.jsonSchema.input.properties.steps.items.enum;
 
 // Process-wide queue so concurrent heavy ONNX/WASM calls never OOM or corrupt shared sessions.
 // A failed or cancelled job can never poison the queue.
