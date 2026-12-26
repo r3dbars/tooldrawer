@@ -48,6 +48,7 @@ function dither(level) {
   return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%233f55ff' d='${cells.join("")}'/%3E%3C/svg%3E")`;
 }
 
+const passMs = 4000;
 const styles = `
 .flux-activity {
   position:relative; overflow:hidden; height:57px; flex:none; min-width:0;
@@ -78,9 +79,9 @@ const styles = `
 .flux-activity[data-stage="finishing"] .sun { opacity:1 }
 .flux-activity[data-quiet="true"] { opacity:.48 }
 @media (prefers-reduced-motion:no-preference) {
-  .flux-activity:not([data-quiet="true"]) > span { transition:opacity .42s steps(8) }
+  .flux-activity:not([data-quiet="true"]):not([data-rest]) > span { transition:opacity .42s steps(8) }
   .flux-activity:not([hidden]):not([data-quiet="true"]):not([data-rest])::after {
-    animation:flux-drift 4s steps(112) infinite, flux-glow 4s steps(12) infinite;
+    animation:flux-drift ${passMs}ms steps(112) infinite, flux-glow ${passMs}ms steps(12) infinite;
   }
 }
 /* Whole 3px cells, so the moving dots stay on the grid of the still ones. */
@@ -96,21 +97,12 @@ export function fluxActivity() {
   const element = el("div", "flux-activity");
   element.setAttribute("aria-hidden", "true");
   element.hidden = true;
-  let far = [], near = [], resting = false, reported = false;
+  let far = [], near = [], passTimer;
 
-  function rest(on) {
-    resting = on;
-    if (on) element.setAttribute("data-rest", "");
-    else element.removeAttribute("data-rest");
+  function rest() {
+    clearTimeout(passTimer);
+    element.setAttribute("data-rest", "");
   }
-
-  // A report earns one pass of light. When none arrives during a pass, the
-  // light rests, so a stalled engine goes still within two passes.
-  element.onanimationiteration = event => {
-    if (event.animationName !== "flux-drift") return;
-    if (!reported) rest(true);
-    reported = false;
-  };
 
   // Fill completed quarters. Only the drawing steps also mark the current one.
   function reveal(layers, done, now = -1) {
@@ -125,9 +117,9 @@ export function fluxActivity() {
     element.hidden = true;
     element.replaceChildren();
     far = near = [];
-    reported = false;
+    clearTimeout(passTimer);
     element.removeAttribute("data-stage");
-    rest(false);
+    element.removeAttribute("data-rest");
     delete element.dataset?.quiet;
   }
 
@@ -137,27 +129,26 @@ export function fluxActivity() {
     near = pixels("#", "near", 4);
     // Keep the same footprint even for portrait and wide output.
     element.append(el("style", "", styles), ...far, ...near, ...pixels("+", "sun"));
-    rest(true);
+    element.setAttribute("data-rest", "");
     element.hidden = false;
   }
 
   function update(data) {
     if (element.hidden) return;
     const status = data.status || "";
-    if (data.activity === true || status) {
-      delete element.dataset?.quiet;
-      // The report that wakes the light has its pass. Later ones earn the next.
-      reported = !resting;
-      if (resting) rest(false);
-    }
+    if (!status && data.activity !== true) return;
+    delete element.dataset?.quiet;
     // Counts come from the engine: "9/27" is finished, "Step 2 of 4" has begun.
     const [, count, total] = /(\d+)(?:\/| of )(\d+)/.exec(status) || [];
     if (status.includes("Reading your")) {
       element.setAttribute("data-stage", "reading");
+      reveal(near, 0);
       if (total > 0) reveal(far, Math.floor(4 * count / total));
+      else if (status.includes("Reading your description")) reveal(far, 0);
     } else if (status.startsWith("Preparing image")) {
       element.setAttribute("data-stage", "reading");
       reveal(far, 4);
+      reveal(near, 0);
     } else if (status.startsWith("Drawing")) {
       element.setAttribute("data-stage", "drawing");
       reveal(far, 4);
@@ -169,7 +160,19 @@ export function fluxActivity() {
       element.setAttribute("data-stage", "finishing");
       reveal(far, 4);
       reveal(near, 4);
+    } else if (status) {
+      // The same worker can return to model checks after a memory retry.
+      rest();
+      element.removeAttribute("data-stage");
+      reveal(far, 0);
+      reveal(near, 0);
+      return;
     }
+    // Keep the same sweep while reports arrive. Expire it after one pass
+    // of silence even when reduced motion suppresses CSS animation events.
+    element.removeAttribute("data-rest");
+    clearTimeout(passTimer);
+    passTimer = setTimeout(rest, passMs);
   }
 
   return { element, start, update, stop };
