@@ -491,3 +491,106 @@ test("worked examples expose the same existing media in HTML and Markdown", asyn
     }
   }
 });
+
+// Inspect the served body separately. Finding a limit inside the JSON-LD script
+// alone says nothing about whether a person can read it.
+const readable = html => html.replace(/<[^>]+>/g, "").replaceAll("&#39;", "'")
+  .replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+test("tool and task facts agree in the article, Markdown and application schema", async () => {
+  for (const path of [...Object.keys(websiteApps).map(id => "/" + id), ...Object.keys(SEARCH_PATHS)]) {
+    const html = await (await get(path)).text();
+    const md = await (await get(path + ".md")).text();
+    const ld = JSON.parse(attr(html, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/));
+    const app = ld["@graph"]?.[1] ?? ld;
+    const body = html.slice(html.indexOf("<body"));
+    const facts = [...body.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/gs)].map(([, label, value]) => [readable(label), readable(value)]);
+    assert.ok(facts.some(([label]) => label === "Limits"), path);
+    assert.deepEqual(app.featureList, facts.map(([label, value]) => label + ": " + value), path);
+    for (const fact of app.featureList) assert.ok(md.includes("- " + fact), path + " " + fact);
+    assert.equal(app.browserRequirements, Object.fromEntries(facts).Browser, path);
+    assert.notEqual(app.operatingSystem, "Any modern web browser", path);
+  }
+});
+
+test("task answers, tool link and script help are present before the app starts", async () => {
+  for (const { path, tool } of SEARCH_PAGES) {
+    const html = await (await get(path)).text();
+    const [faq, app] = JSON.parse(attr(html, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/))["@graph"];
+    const article = attr(html, /<article id="search-page"[^>]*>([\s\S]*?)<\/article>/);
+    const intro = attr(html, /id="search-hero"[^>]*><h1>.*?<\/h1><p>(.*?)<\/p>/);
+    assert.equal(faq.description, readable(intro), path);
+    assert.deepEqual([...article.matchAll(/<h3>(.*?)<\/h3><p>(.*?)<\/p>/gs)].map(([, q, a]) => [readable(q), readable(a)]),
+      faq.mainEntity.map(q => [q.name, q.acceptedAnswer.text]), path);
+    assert.equal(app.url, origin + "/" + tool);
+    assert.ok(article.includes('href="/' + tool + '"'), path);
+    assert.match(html, /<noscript><p class="js-notice">.*href="\/support"/, path);
+    const md = await (await get(path + ".md")).text();
+    for (const [, href, label] of article.matchAll(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g)) {
+      assert.ok(md.includes(`[${readable(label)}](${origin}${href})`), path + " links " + href);
+    }
+  }
+});
+
+test("Workers preview robots, sitemap, HTML and alternate guides agree on the public URL", async () => {
+  const preview = path => worker.fetch(new Request("https://preview.workers.dev" + path + "?td_probe=audit"), { ASSETS });
+  const robots = await (await preview("/robots.txt")).text();
+  assert.ok(robots.includes("Allow: /\n\nSitemap: " + origin + "/sitemap.xml"));
+  const sitemap = await (await preview("/sitemap.xml")).text();
+  assert.equal(sitemap, await (await get("/sitemap.xml")).text());
+  const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]);
+  assert.equal(new Set(urls).size, urls.length);
+  for (const url of urls) {
+    const path = new URL(url).pathname;
+    assert.equal(url, origin + path);
+    if (path.endsWith(".html")) continue; // Static assets bypass the Worker.
+    const res = await preview(path);
+    assert.equal(res.headers.get("x-robots-tag"), null, path);
+    const html = await res.text();
+    assert.equal(attr(html, /<link rel="canonical" href="(.*?)"/), url, path);
+    if (!SEARCH_PATHS[path] && !websiteApps[path.slice(1)]) continue;
+    assert.ok(res.headers.get("link").startsWith('<' + url + '>; rel="canonical"'), path);
+    assert.equal(attr(html, /<link rel="alternate" type="text\/markdown" href="(.*?)"/), url + ".md", path);
+    const md = await preview(path + ".md");
+    assert.equal(md.headers.get("link"), '<' + url + '>; rel="canonical"', path);
+    assert.equal(md.headers.get("x-robots-tag"), "noindex", path);
+  }
+});
+
+test("the loopback preview advertises no nonexistent guide or public entry", async () => {
+  const path = "/generate-image";
+  const local = "http://127.0.0.1:8787" + path;
+  const preview = await worker.fetch(new Request(local + "?td_probe=audit", { headers: { "x-tooldrawer-flux": "local" } }), { FLUX_DEV: "1" });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get("x-robots-tag"), "noindex");
+  assert.equal(preview.headers.get("link"), '<' + local + '>; rel="canonical"');
+  assert.doesNotMatch(await preview.text(), /generate-image\.md/);
+  assert.equal((await get(path)).status, 404);
+  assert.equal((await get(path + ".md")).status, 404);
+  for (const index of ["/sitemap.xml", "/llms.txt", "/tools.json"]) {
+    assert.ok(!(await (await get(index)).text()).includes(path), index);
+  }
+  assert.equal((await get("/voice-engine.html")).headers.get("x-robots-tag"), "noindex");
+});
+
+test("task copy promises only the files and searches each browser tool has", () => {
+  const source = path => readFileSync(new URL("../src/tools/" + path, import.meta.url), "utf8");
+  const copy = tool => JSON.stringify([guides[tool], ...SEARCH_PAGES.filter(page => page.tool === tool)]);
+  // Remove Background Music saves WAV files only on the website.
+  assert.doesNotMatch(source("remove-music.js"), /video\/(?:mp4|webm)/);
+  assert.doesNotMatch(copy("remove-music"), /export WAV or video/i);
+  // Speech to Text saves TXT, so no page may say its SRT, VTT or JSON can be attached.
+  assert.doesNotMatch(source("transcribe.js"), /\.srt|\.vtt/);
+  assert.doesNotMatch(copy("identify-speakers"), /(?:JSON|SRT|VTT)[^.]* from \[?Speech to Text|Transcribe the recording first in Speech to Text/);
+  // Best moments also weighs loudness, and nothing here searches spoken words.
+  assert.match(source("find-moments/core.js"), /High energy/);
+  assert.doesNotMatch(copy("find-moments"), /hunt a phrase, type it|ranks what the picture does|search the same footage later without/);
+});
+
+test("the main task pages for the large tools state the length limit and the download", () => {
+  for (const path of ["/find-video-moments", "/horizontal-to-vertical-video", "/word-by-word-captions", "/remove-background-music", "/who-is-speaking"]) {
+    const page = JSON.stringify(SEARCH_PAGES.find(entry => entry.path === path));
+    assert.match(page, /up to \d+ (?:minutes|MB)/, path + " limit");
+    assert.match(page, /about \d+ MB/, path + " download");
+  }
+});

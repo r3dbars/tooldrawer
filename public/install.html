@@ -7,7 +7,7 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="dark">
 <title>Free MCP server for text to speech and transcription | ToolDrawer</title>
-<meta name="description" content="Add text to speech, transcription, audio cleanup, background removal, upscaling, captions, video, speakers and music removal to ChatGPT, Claude, Cursor or another MCP client. No account or API key.">
+<meta name="description" content="Transcribe a voice memo in ChatGPT or Claude, or save a voiceover and subtitles from your terminal. ToolDrawer runs on your device for free with no ToolDrawer account.">
 <link rel="canonical" href="https://tooldrawer.app/install">
 <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -16,7 +16,7 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tooldrawer.app/install">
 <meta property="og:title" content="Free MCP server for text to speech and transcription">
-<meta property="og:description" content="Add text to speech, transcription, audio cleanup, background removal, upscaling, captions, video, speakers and music removal to ChatGPT, Claude, Cursor or another MCP client. No account or API key.">
+<meta property="og:description" content="Transcribe a voice memo in ChatGPT or Claude, or save a voiceover and subtitles from your terminal. ToolDrawer runs on your device for free with no ToolDrawer account.">
 <meta property="og:image" content="https://tooldrawer.app/art/minimal/share.jpg?v=6">
 <meta property="og:image:alt" content="ToolDrawer. Give your AI a tool drawer. An open drawer holds photo, headphone and microphone tools.">
 <meta name="twitter:card" content="summary_large_image">
@@ -33,7 +33,7 @@
 </header>
 <main>
   <h1>Add ToolDrawer to your AI</h1>
-  <p class="lede">Give your AI text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing, video reframing, scene search, speaker labels and music removal. Free, with no account or API key.</p>
+  <p class="lede">Give your AI text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing, video reframing, scene search, speaker labels and music removal. Free on your device. No ToolDrawer account or API key required.</p>
   <div class="tabs" role="tablist" aria-label="Where will you use ToolDrawer?" hidden>
     <button type="button" role="tab" id="tab-chatgpt" aria-controls="chatgpt">ChatGPT</button>
     <button type="button" role="tab" id="tab-claude" aria-controls="claude">Claude</button>
@@ -47,29 +47,35 @@
     <details id="chat-steps" open>
       <summary>Finish setup</summary>
       <ol>
-        <li>Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install.</li>
+        <li>Name it ToolDrawer and describe it, for example “Transcribe audio on my device.” Under Connection, paste the URL and choose no authentication. Review the warning before you continue. Choose Create as a plugin, review the tools, then select Install.</li>
         <li>In a new chat, type @ and select ToolDrawer.</li>
       </ol>
       <div class="code"><pre id="mcp-url"><code>https://tooldrawer.app/mcp</code></pre></div>
-      <p class="note">Missing the option? Use chatgpt.com in a browser and check your plan or workspace permissions.</p>
     </details>
+    <p class="note">Missing the option? Use chatgpt.com in a browser. Custom servers depend on your plan. In a work or school workspace, an admin may need to allow them.</p>
   </section>
 
   <section id="claude" data-client="Claude">
     <h2>Claude</h2>
     <a class="primary" href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=ToolDrawer&amp;connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp" target="_blank" rel="noopener">Open in Claude</a>
-    <p class="hint">Choose Continue. Keep No sign-in, then choose Add.</p>
+    <p class="hint">Sign in to Claude and check that the form says ToolDrawer. Choose Continue. Keep No sign-in, then choose Add.</p>
     <p>In a chat, select + → Connectors and turn on ToolDrawer.</p>
+    <p class="note">Claude Free allows one custom connector. On Team and Enterprise plans, an Owner adds it under Organization settings → Connectors.</p>
     <details>
       <summary>Form didn’t open?</summary>
       <p>On claude.ai, go to Customize → Connectors → Add → Add custom connector. Enter ToolDrawer and paste this URL.</p>
       <div class="code"><pre id="claude-url"><code>https://tooldrawer.app/mcp</code></pre></div>
     </details>
   </section>
-  <p id="privacy" class="note">Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device.</p>
+  <div id="privacy">
+    <p>Ask “Open ToolDrawer Speech to Text to transcribe a voice memo.” Try the 11-second sample. The first run downloads about 21 MB. Replay the last line, compare it with the transcript and save the TXT file.</p>
+    <p class="note">No panel or connector access? <a href="/transcribe">Try Speech to Text in your browser</a> without signing in.</p>
+    <p class="note">Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device. Files attached to chat go to your chat provider.</p>
+  </div>
 
   <section id="agents">
     <h2>Agents &amp; terminal</h2>
+    <p class="note">Requires Node.js 20.12 or newer.</p>
     <label hidden>Use
       <select id="agent">
         <option value="any">Any coding agent</option>
@@ -97,7 +103,7 @@
 2. Run this and wait for it to finish. It downloads about 160 MB once.
 npx -y --ignore-scripts tooldrawer@latest --version
 3. Use this agent’s own MCP setup to add a local stdio server named tooldrawer-local with command npx and arguments ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp"]. Keep all other settings. If tooldrawer-local is already there, update it instead of adding a second one.
-4. List the server’s tools. Version 0.10.0 or later has nine, including add_captions, reframe_video and run_batch. If it says disconnected or timed out, wait a minute and check again.
+4. List the tools on tooldrawer-local. Check for speak and transcribe. For version 0.10.0 or later, also check for add_captions, reframe_video and run_batch. Report any missing tools. If it says disconnected or timed out, wait a minute and check again.
 5. Tell me what you verified and whether I need to restart. If you can’t change the settings, give me the exact steps for this agent.</pre>
       </details>
     </section>
@@ -203,23 +209,26 @@ openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts 
     </section>
     <section class="panel" id="terminal" data-client="Terminal" aria-labelledby="h-terminal">
       <h3 id="h-terminal">Terminal</h3>
-      <p>Run this command to make a voiceover.</p>
-      <div class="code"><pre id="cmd-cli"><code>npx -y tooldrawer speak "Hello from ToolDrawer." -o hello.wav</code></pre></div>
-      <p>Play <code>hello.wav</code> to hear the result. The first run downloads about 160 MB, then a 35 MB voice model.</p>
-      <p class="note">To see every command, run <code>npx -y tooldrawer list</code>.</p>
+      <p>In an empty folder, make an English voiceover. The first run downloads about 160 MB for the package, then a voice model.</p>
+      <div class="code"><pre id="cmd-cli"><code>npx -y --ignore-scripts tooldrawer@latest speak "The red kite sailed over the dunes." -o kite.wav</code></pre></div>
+      <p>Play <code>kite.wav</code>. To make subtitles, run this in the same folder. The first transcription downloads a second model.</p>
+      <div class="code"><pre id="cmd-subtitles"><code>npx -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt</code></pre></div>
+      <p>Open <code>kite.srt</code> as text. Compare the cue times with the recording and check all seven words. Correct any punctuation before sharing.</p>
+      <p class="note">To see every command, run <code>npx -y --ignore-scripts tooldrawer@latest list</code>.</p>
     </section>
-    <p class="note">Requires Node.js 20.12 or newer.</p>
     <details class="agent-only">
-      <summary>Try it</summary>
-      <p>Restart your agent and ask it to make a voiceover.</p>
-      <div class="code"><pre id="ask-speak"><code>Use ToolDrawer to say "Hello from ToolDrawer." and save it as hello.wav.</code></pre></div>
+      <summary>Try a voiceover with subtitles</summary>
+      <p>Restart your agent and open a new conversation in an empty project folder. The first run downloads both models.</p>
+      <div class="code"><pre id="ask-speak"><code>Use ToolDrawer locally to read “The red kite sailed over the dunes.” Save kite.wav and make kite.srt from that recording. Check the subtitle timing and all seven words. Show me both file paths.</code></pre></div>
+      <p>Play <code>kite.wav</code> and compare it with <code>kite.srt</code>. Check the last word and punctuation.</p>
     </details>
+    <p class="note">For a whole folder, see the agent skills for <a href="/.well-known/agent-skills/free-text-to-speech/SKILL.md">narrating scripts</a> and <a href="/.well-known/agent-skills/subtitle-generator/SKILL.md">making subtitles</a>.</p>
   </section>
 
   <section id="tools">
     <h2 id="h-tools">What your AI can do</h2>
     <table aria-labelledby="h-tools">
-      <thead><tr><th scope="col">Tool</th><th scope="col">In chat</th><th scope="col">On your computer</th></tr></thead>
+      <thead><tr><th scope="col">Tool</th><th scope="col">In chat</th><th scope="col">Local MCP</th></tr></thead>
       <tbody>
         <tr><th scope="row"><a href="/voice">Text to Speech</a> <span>WAV voiceover</span></th><td><code>read_aloud</code></td><td><code>speak</code></td></tr>
         <tr><th scope="row"><a href="/transcribe">Speech to Text</a> <span>English transcript</span></th><td><code>transcribe_audio</code></td><td><code>transcribe</code></td></tr>

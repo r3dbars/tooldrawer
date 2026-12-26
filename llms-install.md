@@ -31,22 +31,28 @@ codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tool
 gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
-Version 0.10.0 or later has nine calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video`, `add_captions` and `run_batch`. `upscale` needs 0.6.0 or later, `edit_video` needs 0.8.0 or later, and `reframe_video` and `run_batch` need 0.9.0 or later. For all video options use Google Chrome on Mac or Windows. Short MP4 jobs can also use FFmpeg with limited options. `edit_video` cuts ums and long pauses. From 0.12.0 it also cuts chosen words: call it with `analyzeOnly`, then with `cuts`. To pick words on screen, use the [browser editor](https://tooldrawer.app/edit-video). To put captions on the picture, use [Add Captions](https://tooldrawer.app/add-captions). The local call is `add_captions` in 0.10.0 or later. `run_batch` runs the same steps over [many files](docs/agent-cli.md#many-files-in-one-command). Models download once on first use and cache in `~/.cache/tooldrawer`. ToolDrawer processes files on that computer. The client receives the tool result and may share it with its provider.
+Version 0.10.0 lists nine calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video`, `add_captions` and `run_batch`. `upscale` needs 0.6.0 or later, `edit_video` needs 0.8.0 or later, and `reframe_video` and `run_batch` need 0.9.0 or later. For all video options use Google Chrome on Mac or Windows. Short MP4 jobs can also use FFmpeg with limited options. `edit_video` cuts ums and long pauses. From 0.12.0 it also cuts chosen words: call it with `analyzeOnly`, then with `cuts`. To pick words on screen, use the [browser editor](https://tooldrawer.app/edit-video). To put captions on the picture, use [Add Captions](https://tooldrawer.app/add-captions). The local call is `add_captions` in 0.10.0 or later. `run_batch` runs the same steps over [many files](docs/agent-cli.md#many-files-in-one-command). Models download once on first use and cache in `~/.cache/tooldrawer`. ToolDrawer processes files on that computer. The client receives the tool result and may share it with its provider.
 
-To check the install, list the server's tools and confirm all nine appear. If `run_batch` is missing, the copy is older than 0.9.0. Check that the client starts `tooldrawer@latest`, as above, and restart it. If the client says disconnected or timed out, the download may still be running. Wait a minute and check again. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. Version 0.6.0 replaces an existing output file, and even the input file if you give the same path. Always use a new output name.
+Restart the client, open a new conversation and check `tools/list` on `tooldrawer-local` for the calls the job needs. If a call is missing, check the installed version and any client tool filters. Check that the client starts `tooldrawer@latest` as above. If the client says disconnected or timed out, the download may still be running. Wait a minute and check again. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. Version 0.6.0 replaces an existing output file, and even the input file if you give the same path. Always use a new output name.
 
 The hosted server also lists `find_moments`, `identify_speakers` and `remove_music`. Those three run in a panel or the browser. They are not in the npm package yet, so this local server will not list them.
 
-The same tools run without an MCP client. This round trip makes a voiceover and reads it back:
+### Check a voiceover and its subtitles
+
+Use an empty folder. The first run downloads both models. In a terminal, run these commands in order.
 
 ```sh
-npx -y tooldrawer speak "The red kite sailed over the dunes." -o voiceover.wav --json
-npx -y tooldrawer transcribe voiceover.wav --json
+npx -y --ignore-scripts tooldrawer@latest speak "The red kite sailed over the dunes." -o kite.wav --json
+npx -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt --json
 ```
+
+With local MCP, call `speak` with the sentence as `text` and the full path for `kite.wav` as `outputPath`. Pass its returned `path` to `transcribe` as `inputPath`, with `format: "srt"` and the full path for `kite.srt` as `outputPath`. Check that both files open, all seven words are present and the cue fits the audio. Review punctuation. Return both paths.
+
+For a folder, read the [narration](https://tooldrawer.app/.well-known/agent-skills/free-text-to-speech/SKILL.md) and [subtitle](https://tooldrawer.app/.well-known/agent-skills/subtitle-generator/SKILL.md) skills. The [agent skills guide](docs/agent-skills.md) explains how clients discover workflows.
 
 ## Hosted server
 
-Add `https://tooldrawer.app/mcp` as a remote server with Streamable HTTP and no authentication. Each tool opens a panel where the person chooses files on their own device. In clients that do not show panels, each tool returns a link to the same tool in the browser. The hosted server lists eleven panels plus `find_tool` and `open_tool`.
+Follow the [ChatGPT](https://tooldrawer.app/install#chatgpt) or [Claude](https://tooldrawer.app/install#claude) steps. Add `https://tooldrawer.app/mcp` as a remote server with Streamable HTTP and no authentication. Each tool opens a panel where the person chooses files on their own device. In clients that do not show panels, each tool returns a link to the same tool in the browser. The hosted server lists eleven panels plus `find_tool` and `open_tool`.
 
 `tools/list` should include these eleven live tools, plus `find_tool` and `open_tool`:
 
@@ -68,6 +74,6 @@ codex mcp add tooldrawer --url https://tooldrawer.app/mcp
 gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
 ```
 
-Check that `tools/list` includes `transcribe_audio`. Call it with `{}` and look for a panel or a `webUrl`. That confirms the handoff. The person still needs to select a recording. Keep private text out of chat and hosted arguments.
+Check that `tools/list` includes `transcribe_audio`. Call it with `{}` and look for a panel or a `webUrl`. That confirms the handoff. Have the person try the 11-second sample, replay the last line against the transcript and save the TXT file. Keep private text out of chat and hosted arguments.
 
 [Client settings](docs/listings/install-links.md#links-by-client) · [CLI reference](docs/agent-cli.md)

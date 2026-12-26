@@ -35,8 +35,8 @@ const GPT = 'On a phone, do this in the browser, not in the app.', CLAUDE = 'On 
 const INSIDE = [
   `<ol class="steps">${[
     step('In Plugins on chatgpt.com, choose <b>+</b> and then <b class="whole">Add custom MCP server</b>.', phone(GPT) + link('https://chatgpt.com/plugins', 'Open ChatGPT')),
-    step('Name it ToolDrawer and paste this address.', cmd('https://tooldrawer.app/mcp', 'the address')),
-    step('Choose no authentication. Read the warning, then choose <b class="whole">Create as a plugin</b>, then <b>Install</b>.'),
+    step('Name it ToolDrawer, add a short description and paste this address under Connection.', cmd('https://tooldrawer.app/mcp', 'the address')),
+    step('Choose no authentication. Review the warning, choose <b class="whole">Create as a plugin</b>, check the tools and choose <b>Install</b>.'),
     step('In a new chat, type <b>@</b> and pick ToolDrawer.'),
   ].join('')}</ol><p class="small">Whether you can add one depends on your plan. ${later(GPT)}</p>`,
   `<ol class="steps">${[

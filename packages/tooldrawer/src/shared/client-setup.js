@@ -49,7 +49,7 @@ export const CLIENT_SETUP = Object.freeze([
   {
     id: "claude-desktop", name: "Claude Desktop",
     docs: ["https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp", "https://modelcontextprotocol.io/docs/develop/connect-local-servers"],
-    remote: { verified: "docs", link: CLAUDE_CONNECTORS_URL, steps: "Customize → Connectors → Add → Add custom connector. Paste the URL, keep No sign-in and choose Add." },
+    remote: { verified: "docs", link: CLAUDE_CONNECTORS_URL, steps: "Customize → Connectors → Add → Add custom connector. Enter ToolDrawer and paste the URL. Choose Continue, keep No sign-in and choose Add. In a chat, select + → Connectors and turn on ToolDrawer." },
     local: {
       verified: "docs",
       files: { macos: "~/Library/Application Support/Claude/claude_desktop_config.json", windows: "%APPDATA%\\Claude\\claude_desktop_config.json", linux: "~/.config/Claude/claude_desktop_config.json" },
@@ -141,7 +141,7 @@ export const CLIENT_SETUP = Object.freeze([
   },
   {
     id: "chatgpt", name: "ChatGPT",
-    docs: ["https://developers.openai.com/api/docs/guides/developer-mode", "https://help.openai.com/en/articles/12584461"],
+    docs: ["https://developers.openai.com/plugins/deploy/connect-chatgpt", "https://help.openai.com/en/articles/12584461"],
     remote: { verified: "docs", link: CHATGPT_PLUGINS_URL, steps: SETUP.chatgpt.steps.join(" ") },
     local: null,
     unsupported: "ChatGPT connects only to remote servers.",

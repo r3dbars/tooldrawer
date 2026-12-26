@@ -2,13 +2,28 @@
 
 ToolDrawer in this checkout runs the website tools from a terminal or a local agent. It is free and needs no account or API key. Use `https://tooldrawer.app/mcp` to open the full hosted catalog in Claude or ChatGPT. The Claude directory endpoint (`/mcp/claude`) lists Speech to Text only.
 
-### Video in restricted terminals
+## Make a voiceover with subtitles
+
+Use Node.js 20.12 or later in an empty folder. The first run downloads the package and two models. This English example needs no video software.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest speak "The red kite sailed over the dunes." -o kite.wav --json
+npx -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt --json
+```
+
+With [local MCP](#setup-for-coding-agents-local-stdio-mcp), check that `tools/list` includes `speak` and `transcribe`. Call `speak` with the sentence as `text` and a new `outputPath`. Use the returned `path` as the next call’s `inputPath`, with `format: "srt"` and a new `outputPath` ending in `.srt`. Use absolute paths on the machine running the server.
+
+Play the WAV and open the SRT as text. Check all seven words, the punctuation and the start and end times against the recording. The JSON receipts point to the files. For a whole folder, see the [narration](../public/.well-known/agent-skills/free-text-to-speech/SKILL.md) and [subtitle](../public/.well-known/agent-skills/subtitle-generator/SKILL.md) skills.
+
+## Video in restricted terminals
 
 When Chrome cannot launch, ToolDrawer can use FFmpeg and ffprobe on PATH for editing clips up to five minutes or tracking speakers in videos up to 30 minutes (maximum 4096 pixels per side). Set `TOOLDRAWER_VIDEO_ENGINE=ffmpeg` to select this path directly for supported jobs. It needs libx264 and AAC. For speech analysis it reuses the verified video model cache. Prepare the models first for offline use. Run `tooldrawer doctor --offline --json` to check `checks.video.native` separately from Chrome.
 
 - `edit-video` uses the same speech and cut detection worker. Encoding and frame boundaries may differ.
 - `add-captions` uses desktop Google Chrome by default so saved video timing, audio and captions match the website and chat panels. When Chrome cannot launch, when `TOOLDRAWER_VIDEO_ENGINE=ffmpeg` is set, or for `--dry-run` and `--preview-duration`, it uses FFmpeg for MP4, MOV and WebM up to 30 minutes and 4096 pixels per side. The FFmpeg renderer updates at word boundaries without the browser's pop animations.
 - `reframe-video` and local MCP `reframe_video` use desktop Google Chrome by default so framing and encoded frames match the website and chat panels. When Chrome cannot launch or `TOOLDRAWER_VIDEO_ENGINE=ffmpeg` is set, they use FFmpeg and Node ONNX Runtime on the CPU for automatic tracking, split screens, scene overrides and saved analysis. The native exporter samples at a constant frame rate, so variable-rate footage and camera cuts may differ from Chrome. Use `--mode fit` to keep the whole picture without models.
+
+## Compare versions and commands
 
 Version 0.10.0 adds `add-captions` and local MCP `add_captions` after npm 0.9.0. Check `tooldrawer schema add-captions` before using it. An older copy lacks some commands:
 
@@ -25,13 +40,6 @@ Check the copy you will run. `tooldrawer schema edit-video`, `tooldrawer schema 
 
 `upscale` needs 0.6.0 or later, `edit-video` needs 0.8.0 or later, and `reframe-video` and `batch` need 0.9.0 or later. Check with `npx -y tooldrawer --version`. If the version is old, a global install is the usual reason: `npx` runs it and never looks for a newer release. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`. `tooldrawer doctor` compares your copy with npm and says which case you have.
 
-Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
-
-```sh
-npx -y tooldrawer speak "The red kite sailed over the dunes." -o voiceover.wav --json
-npx -y tooldrawer transcribe voiceover.wav --json
-```
-
 | Homepage | CLI | Local MCP | Claude and ChatGPT via `/mcp` |
 | --- | --- | --- | --- |
 | Text to Speech | `speak` | `speak` | `read_aloud` |
@@ -47,7 +55,7 @@ npx -y tooldrawer transcribe voiceover.wav --json
 
 This checkout includes eleven tools plus `batch` (MCP: `run_batch`) for working through a folder. Version 0.10.0 has eight tools plus `batch`. Version 0.9.0 has seven tools plus `batch`. npm 0.8.1 has the first six and no `batch`. Find Video Moments, Identify Speakers and Remove Background Music are in this checkout and ship in the next npm release.
 
-To compare npm with your checkout, run `npx -y tooldrawer@latest list` and `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. Version 0.10.0 or later has nine calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video`, `add_captions` and `run_batch`. This checkout adds `find_moments`, `identify_speakers` and `remove_music`.
+To compare npm with your checkout, run `npx -y tooldrawer@latest list` and `node packages/tooldrawer/bin/tooldrawer.mjs list` in a [local checkout](#running-from-a-local-checkout). For an agent, inspect the connected server’s `tools/list` response. Version 0.10.0 lists nine calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video`, `add_captions` and `run_batch`. This checkout adds `find_moments`, `identify_speakers` and `remove_music`.
 
 Release 0.6.0 also had `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. In 0.8.1 or later those names exit `2` with the command for the release that still has them.
 

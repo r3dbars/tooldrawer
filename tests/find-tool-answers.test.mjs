@@ -173,6 +173,34 @@ test("/mcp/claude: catalog search never offers tools outside the edition", async
   }
 });
 
+test("find_tool keeps the video edit before the captions that depend on it", async () => {
+  const query = "Can I cut the ums from my video and then put captions on it for free?";
+  const result = await find(query);
+  assert.deepEqual(result.readyNow.map(t => t.id), ["edit-video", "add-captions"]);
+  assert.deepEqual((await find(query, "/mcp/claude")).readyNow, []);
+  for (const onlyCaptions of ["Can I put subtitles directly on my video for free?",
+    "Don't cut the ums in my video, then add captions"]) {
+    const captions = await find(onlyCaptions);
+    assert.equal(captions.readyNow[0].id, "add-captions");
+    assert.ok(!captions.readyNow.some(t => t.id === "edit-video"));
+  }
+  const unsupported = await find("Cut the ums in my video then add captions and save as MOV");
+  assert.deepEqual(unsupported.readyNow, []);
+  assert.equal(unsupported.unsupported, "file-format");
+});
+
+test("existing subtitles cannot be imported into the hosted panel", async () => {
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    const reply = await find("Can I burn an SRT file into a video for free?", path);
+    assert.equal(reply.unsupported, "import-subtitles");
+    assert.deepEqual(reply.readyNow, []);
+    assert.match(reply.note, /panel/i);
+    assert.doesNotMatch(reply.note, /No ToolDrawer tool makes/);
+    if (path === "/mcp") assert.match(reply.note, /wordsPath.*timeline/);
+    else assert.doesNotMatch(reply.note, /add_captions|wordsPath/);
+  }
+});
+
 test("translating and retiming subtitles stay unsupported", async () => {
   for (const [query, id] of [["translate an srt file into French", "translate"], ["shift my subtitles two seconds later", "subtitle-timing"]]) {
     const { readyNow, unsupported, note } = await find(query);

@@ -6,6 +6,7 @@
 // tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
 import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
 import { isBareFilename, searchFilenames } from "../tools/search-filenames.js";
+import { cutsVideoSpeech } from "../tools/video-intent.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 import { contradictsJob } from "./search-requirements.js";
@@ -85,6 +86,16 @@ export function searchWith(rank) {
       const steps = query.slice(0, 512).split(/,?\s+(?:and\s+)?then\s+/i);
       const pair = steps.length === 2 && conversionRequest(steps[0]);
       if (pair) return conversionSteps(single, query, scope, steps, pair);
+      // Captions dominate the combined ranking. Only restore a requested
+      // cut when both jobs match in this edition and the whole request passes.
+      if (steps.length === 2 && wantsCaptionedVideo(steps[1]) &&
+          !/\b(?:not|don't|don’t|never|without)\b/i.test(steps[0]) && cutsVideoSpeech(jobTerms.normalizeRequest(steps[0]))) {
+        const result = single(query, scope);
+        if (result.liveMatches[0]?.id !== "add-captions") return result;
+        const [edit] = single(steps[0], scope, true).liveMatches;
+        if (edit?.id !== "edit-video") return result;
+        return { ...result, liveMatches: [edit, ...result.liveMatches.filter(t => t.id !== edit.id)] };
+      }
     }
     return single(query, scope);
   };

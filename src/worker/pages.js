@@ -1,7 +1,6 @@
 import { imageGenerator } from "../tools/image-generator-meta.js";
-import { guides, pageData, renderGuide } from "../guides.js";
+import { guideLinkText, pageData, renderGuide, renderGuideFacts } from "../guides.js";
 import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
-import { SEARCH_PATHS } from "../search-paths.js";
 import { HOSTED_MCP_URL, AGENT_COMMANDS, LOCAL_PREFETCH, INSTALL_PATH, SETUP, listed } from "../connectors.js";
 import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
@@ -56,6 +55,7 @@ const ICON_RE = /<link rel="icon"[^>]*>/;
 
 // Without scripts the page keeps its name and guide. The tool itself cannot run.
 const NO_JS_STYLE = "<noscript><style>#tool-panels,.tool-info,#sound,.sw-end,#topbar .add-btn,#standaloneBar{display:none!important}#toolSwitch{pointer-events:none}</style></noscript>";
+const NO_JS_NOTICE = '<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>';
 const toolRouteMetaCache = Object.create(null);
 
 const STARTING_TOOLS_COUNT = Object.keys(websiteApps).filter(id => LIVE_TOOLS.some(t => t.id === id)).length;
@@ -117,8 +117,7 @@ function getToolRouteMeta(tool) {
     switchName: `id="toolSwitchName">${escName}<`,
     pTag: `<p>${escapeHtml(websiteIntros[tool.id] ?? tool.tagline)}</p>`,
     panel: `<main data-panel="${tool.id}"></main>`,
-    guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>
-      <section id="tool-guide" data-tool="${tool.id}">
+    guideBlock: `<section id="tool-guide" data-tool="${tool.id}">
       ${renderGuide(tool.id)}</section>`,
   };
   toolRouteMetaCache[tool.id] = meta;
@@ -148,9 +147,12 @@ function toolHead(meta, site) {
 // The embedded MCP document never passes through this renderer.
 export function injectAppRouteMeta(html, pathname, origin) {
   const meta = getToolRouteMeta(LIVE_BY_PATH.get(pathname));
-  const site = String(origin);
+  return renderApp(html, meta, toolHead(meta, String(origin)), meta.guideBlock);
+}
+
+function renderApp(html, meta, head, guide) {
   return html
-    .replace(HEAD_RE, () => toolHead(meta, site))
+    .replace(HEAD_RE, () => head)
     .replace(ICON_RE, iconLinks)
     .replace("<!--TOOL_PRELOADS-->", () => meta.preloads)
     .replace("<body>", '<body class="standalone">')
@@ -161,7 +163,7 @@ export function injectAppRouteMeta(html, pathname, origin) {
     .replace('id="toolSwitchName">Text to Speech<', () => meta.switchName)
     .replace("<p></p>", () => meta.pTag)
     .replace('<div id="tool-panels">', (slot) => slot + meta.panel)
-    .replace("<!--TOOL_GUIDE-->", () => meta.guideBlock);
+    .replace("<!--TOOL_GUIDE-->", () => NO_JS_NOTICE + guide);
 }
 
 // ---------- Task pages ----------
@@ -177,6 +179,10 @@ const SEARCH_CSS = `<style>
 #search-page>section:first-child>h2{margin-top:0}
 #search-page h3{margin:16px 0 2px;color:var(--text);font-size:15px;line-height:1.4;font-weight:600}
 #search-page p{margin:0 0 8px;max-width:68ch}
+#search-page dl{margin:12px 0;max-width:68ch;overflow-wrap:anywhere}
+#search-page dl div{margin:6px 0}
+#search-page dt{display:inline;color:var(--text);font-weight:600}
+#search-page dd{display:inline;margin:0 0 0 .5em}
 #search-page :is(ol,ul){margin:6px 0 8px;padding-left:1.4em;max-width:68ch}
 #search-page li{margin-block:4px;padding-left:2px}
 #search-page pre{margin:6px 0 10px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;color:var(--text);font:400 13px/1.5 var(--mono)}
@@ -188,7 +194,6 @@ const SEARCH_CSS = `<style>
 </style>`;
 
 const TOOL_BY_ID = new Map(LIVE_TOOLS.map((tool) => [tool.id, tool]));
-const linkLabel = (path) => SEARCH_PATHS[path]?.[1] ?? guides[path.slice(1)].linkText;
 const searchText = (text) => linkedHtml(text, escapeHtml);
 
 function searchSection({ h, p = [], steps, list, code, after }) {
@@ -203,13 +208,17 @@ const searchBodyCache = new Map();
 function searchBody(page) {
   let parts = searchBodyCache.get(page.path);
   if (parts) return parts;
-  const name = escapeHtml(websiteApps[page.tool] || TOOL_BY_ID.get(page.tool).name);
+  const tool = TOOL_BY_ID.get(page.tool);
+  const name = escapeHtml(websiteApps[page.tool] || tool.name);
   const faq = page.faq.map(({ q, a }) => `<h3>${escapeHtml(q)}</h3><p>${searchText(a)}</p>`).join("");
-  const related = page.related.map((path) => `<a href="${escapeHtml(path)}">${escapeHtml(linkLabel(path))}</a>`).join("");
+  const related = page.related.map((path) => `<a href="${escapeHtml(path)}">${escapeHtml(guideLinkText(path))}</a>`).join("");
   parts = {
     hero: `<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.lede)}</p></header>\n`,
     article: `\n<article id="search-page" data-search-page="${page.tool}" aria-label="About ${name}">${page.sections.map(searchSection).join("")}
       <section><h2>Questions</h2>${faq}</section>
+      <section><h2>Tool details</h2>
+        <p><a href="${escapeHtml(tool.path)}" target="_blank" rel="noopener">${name}</a> runs for free on your device. No account needed.</p>
+        ${renderGuideFacts(page.tool)}</section>
       <section><h2>More free tools</h2><nav aria-label="Related tools">${related}<a href="/tools">All tools</a></nav></section></article>`,
   };
   searchBodyCache.set(page.path, parts);
@@ -228,7 +237,7 @@ function searchHead(page, tool, origin) {
         "@id": url + "#page",
         url,
         name: page.h1,
-        description: page.description,
+        description: page.lede,
         isPartOf: { "@id": origin + "/#website" },
         about: { "@id": app["@id"] },
         mainEntity: page.faq.map(({ q, a }) => ({
@@ -268,22 +277,13 @@ export function renderSearchPage(html, pathname, origin) {
   const tool = page && TOOL_BY_ID.get(page.tool);
   if (!tool) return null;
   const site = String(origin);
-  const rendered = injectAppRouteMeta(html, tool.path, site);
-  const meta = getToolRouteMeta(tool);
   const { hero, article } = searchBody(page);
+  // Keep the mount for tool switches without duplicating the guide on the task page.
+  const mount = `<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
   // One h1 per page: the search headline. The tool switcher heading steps down to h2.
-  let out = rendered.replace(toolHead(meta, site), () => searchHead(page, tool, site))
+  return renderApp(html, getToolRouteMeta(tool), searchHead(page, tool, site), mount + article)
     .replace(/<h1(.*?)<\/h1>/s, "<h2$1</h2>")
     .replace('<div class="app" id="app">', (app) => hero + app);
-  const guide = out.indexOf(meta.guideBlock);
-  if (guide !== -1) {
-    // Render a single hidden #tool-guide mount for client hydration without
-    // duplicating the full tool guide above the task article.
-    const end = guide + meta.guideBlock.length;
-    const mount = `<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
-    out = out.slice(0, guide) + mount + article + out.slice(end);
-  }
-  return out;
 }
 
 const NAV_ITEMS = [
@@ -630,7 +630,7 @@ const TERMS_MODEL_LIST = [...new Set([...LIVE_TOOLS, ...siteTools].map((tool) =>
 
 export const renderSupportPage = makeOriginPageRenderer({
   title: "Help, Privacy and Terms | ToolDrawer",
-  description: "Help with ToolDrawer, private files, downloads and chat connectors.",
+  description: "Fix a stalled download, a tool that won’t open in chat or a result you can’t save. See what stays on your device and how to email ToolDrawer for help.",
   pathname: "/support",
   bodyParts: [
     `<h1 id="help">Help</h1>
@@ -654,6 +654,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <details class="topic"><summary id="iphone">On iPhone or iPad</summary>
     <p>Add ToolDrawer on claude.ai or chatgpt.com first. In the Claude app, look under + → Connectors.</p>
     <p>Phones have less memory than computers. If a tool reloads or stops partway, close other tabs and apps and try again, or use a computer for long recordings and large files.</p>
+    <p>For Remove Fillers &amp; Pauses, Add Captions and Reframe Video, use Chrome on a computer. We have not tested them on phones yet.</p>
     </details>
     <details class="topic"><summary id="coding-agents">Coding agents and the terminal</summary>
     <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.12 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
@@ -744,6 +745,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <details class="topic"><summary id="downloads">4. Model and library downloads</summary>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Remove Fillers &amp; Pauses, Add Captions and Reframe Video get their code from <code>tooldrawer.app</code> and their models from Hugging Face. Remove Fillers &amp; Pauses also gets two small files that prepare the sound from the Python Package Index (<code>files.pythonhosted.org</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text, audio or video is sent to them.</p>
 
+    <p>See <a href="/local-model-benchmarks.html">how the models did in our tests</a> or <a href="/local-models.html">search other local models</a>.</p>
     <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/gradium/phonon-31m-en">Phonon 31M</a> and <a href="https://huggingface.co/gradium/phonon-voices">Phonon Voices</a> (<a href="/licenses/phonon.txt">Apache 2.0</a>), <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
 
     <p>Remove Fillers &amp; Pauses uses Cohere Transcribe 2 Nano to read the words, Clarity to find hesitations and smaller models to check pauses, laughter and overlapping voices. See its <a href="/licenses/edit-video.txt">model and library notices</a> and the <a href="/licenses/clarity.txt">Clarity license (MIT)</a>. Your browser converts the Clarity weights to another file format on your device.</p>

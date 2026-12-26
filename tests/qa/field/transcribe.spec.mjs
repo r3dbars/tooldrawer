@@ -90,7 +90,7 @@ test("@transcribe @mobile file and mic come before the sample and help", async (
   const help = page.getByRole("button", { name: "How it works" });
   await help.click();
   const dialog = page.getByRole("dialog", { name: "How it works" });
-  await expect(dialog.getByText(`The download is about ${DOWNLOAD_SIZE.transcribe}`)).toBeVisible();
+  await expect(dialog.getByText(`About ${DOWNLOAD_SIZE.transcribe} on first use`)).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Clear cache" })).toBeVisible();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(help).toBeFocused();

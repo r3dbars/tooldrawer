@@ -41,7 +41,7 @@ npx -y --ignore-scripts tooldrawer@latest --version
 | Cline | checked against docs | checked against docs | [docs.cline.bot](https://docs.cline.bot/mcp/configuring-mcp-servers) |
 | Zed | not offered | checked against docs | [zed.dev](https://zed.dev/docs/ai/mcp) |
 | Codex | run here | run here | [developers.openai.com](https://developers.openai.com/codex/mcp), [developers.openai.com](https://developers.openai.com/codex/config-file/config-reference) |
-| ChatGPT | checked against docs | not offered | [developers.openai.com](https://developers.openai.com/api/docs/guides/developer-mode), [help.openai.com](https://help.openai.com/en/articles/12584461) |
+| ChatGPT | checked against docs | not offered | [developers.openai.com](https://developers.openai.com/plugins/deploy/connect-chatgpt), [help.openai.com](https://help.openai.com/en/articles/12584461) |
 | Gemini CLI | run here | run here | [github.com](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md) |
 | OpenClaw | not offered | run here | none published |
 
@@ -67,7 +67,7 @@ Check: `claude mcp list`
 
 **Remote** · checked against docs
 
-Customize → Connectors → Add → Add custom connector. Paste the URL, keep No sign-in and choose Add.
+Customize → Connectors → Add → Add custom connector. Enter ToolDrawer and paste the URL. Choose Continue, keep No sign-in and choose Add. In a chat, select + → Connectors and turn on ToolDrawer.
 
 Open: https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp
 
@@ -356,7 +356,7 @@ args = ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp
 
 **Remote** · checked against docs
 
-In Plugins on chatgpt.com, choose + → Add custom MCP server. Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install. In a new chat, type @ and select ToolDrawer.
+In Plugins on chatgpt.com, choose + → Add custom MCP server. Name it ToolDrawer and describe it, for example “Transcribe audio on my device.” Under Connection, paste the URL and choose no authentication. Review the warning before you continue. Choose Create as a plugin, review the tools, then select Install. In a new chat, type @ and select ToolDrawer.
 
 Open: https://chatgpt.com/plugins
 

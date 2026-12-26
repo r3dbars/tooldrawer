@@ -1,11 +1,11 @@
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
-import { guides, guideFacts } from "../guides.js";
+import { guides, guideFacts, guideLinkText } from "../guides.js";
 import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { bytesEtag, cachedPage } from "./etag.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
-import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
+import { SEARCH_PAGES } from "../search-pages.js";
 import { websiteApps } from "../website.js";
 
 function callLabel(tool) {
@@ -331,6 +331,7 @@ export function taskMarkdown(page, site) {
     `# ${page.h1}`,
     page.lede,
     `[Open ${name}](${site}${page.path}) · [Tool guide](${site}${tool.path}.md)`,
+    `[${name}](${site}${tool.path}) runs for free on your device. No account needed.`,
     factLines(page.tool),
   ];
   for (const { h, p = [], steps, list, code, after } of page.sections) {
@@ -342,7 +343,7 @@ export function taskMarkdown(page, site) {
   }
   parts.push("## Questions");
   for (const { q, a } of page.faq) parts.push(`### ${q}`, a);
-  const related = page.related.map(path => `- [${SEARCH_PAGE_BY_PATH.get(path).h1}](${site}${path})`);
+  const related = page.related.map(path => `- [${guideLinkText(path)}](${site}${path})`);
   parts.push("## More free tools", [...related, `- [All tools](${site}/tools)`].join("\n"));
   return parts.join("\n\n").replace(/\]\(\//g, () => `](${site}/`) + "\n";
 }
