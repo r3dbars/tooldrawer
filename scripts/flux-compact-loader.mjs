@@ -1,4 +1,7 @@
-import { loadPacked } from "../flux-quant/packed.mjs";
+// Serialized into the private preview's image worker. One loader for the pinned
+// four-bit and eight-bit packages. From private commits 03679a8bd and 6823067f,
+// whose copies differed only in the record size (9 or 17 words per 64 weights).
+import { loadPacked } from "../prototypes/flux-quant/packed.mjs";
 
 export async function hex(bytes) {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -6,7 +9,7 @@ export async function hex(bytes) {
 }
 
 // Derive membership and format from the local engine's known text-to-image schedule.
-export function expectedTensors(shapes, original) {
+export function expectedTensors(shapes, original, bits) {
   const expected = new Map();
   for (const [name, [shape, type, sourceFile, sourceOffset, sourceBytes]] of Object.entries(shapes)) {
     if (type !== "BF16") continue;
@@ -18,22 +21,22 @@ export function expectedTensors(shapes, original) {
     expected.set(name, {
       name, file, sourceFile, sourceOffset, sourceBytes, revision: original.revision,
       source: original.files[sourceFile].sha256, format: packed ? "flux-g32-v1" : "BF16",
-      bytes: packed ? sourceBytes / 128 * 36 : sourceBytes,
-      ...(packed && { start: 0, rows: shape[0], width: shape[1], bits: 4 }),
+      bytes: packed ? sourceBytes / 128 * (4 + 8 * bits) : sourceBytes,
+      ...(packed && { start: 0, rows: shape[0], width: shape[1], bits }),
     });
   }
   return expected;
 }
 
-export async function verifyPackage({ manifest, files }, pin, shapes, original) {
+export async function verifyPackage({ manifest, files }, pin, shapes, original, bits) {
   if (!(manifest instanceof Blob) || manifest.size > 16 * 1024 ** 2) throw Error("Invalid manifest");
   const raw = await manifest.arrayBuffer();
   if (await hex(raw) !== pin) throw Error("Manifest mismatch");
   const index = JSON.parse(new TextDecoder().decode(raw));
   const blobs = files instanceof Map ? Object.fromEntries(files) : files;
   const keys = "text.bin,tokenizer.json,transformer.bin,vae.bin";
-  const expected = expectedTensors(shapes, original);
-  if (index.format !== "flux-q4-package-v1" || index.revision !== original.revision ||
+  const expected = expectedTensors(shapes, original, bits);
+  if (index.format !== "flux-q" + bits + "-package-v1" || index.revision !== original.revision ||
       Object.keys(index.tensors).length !== expected.size ||
       Object.keys(index.files).sort().join() !== keys || Object.keys(blobs).sort().join() !== keys)
     throw Error("Wrong package");
@@ -49,7 +52,7 @@ export async function verifyPackage({ manifest, files }, pin, shapes, original) 
       let total = 0;
       for (const part of t.parts) {
         if (!Number.isInteger(part.bytes) || part.bytes <= 0 || part.bytes > 1048576 ||
-            part.bytes % (spec.bits ? 36 : 2) || !/^[a-f0-9]{64}$/.test(part.sha256))
+            part.bytes % (spec.bits ? 4 + 8 * spec.bits : 2) || !/^[a-f0-9]{64}$/.test(part.sha256))
           throw Error("Invalid part");
         total += part.bytes;
       }
@@ -73,7 +76,7 @@ export async function uploadTensor(device, files, name) {
   if (spec.bits) return loadPacked(device, t, spec, read);
   const buffer = device.createBuffer({
     size: Math.ceil(t.bytes / 4) * 4,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    usage: globalThis.GPUBufferUsage.STORAGE | globalThis.GPUBufferUsage.COPY_DST,
   });
   try {
     let offset = 0, carry;

@@ -2,7 +2,7 @@
 // src/worker/html.generated.js. Pass --force directly (or TOOLDRAWER_FORCE_BUILD=1 with
 // `npm run build:ui`) to bypass the verified content-hash skip. Run it with `npm run build:ui`: it needs Bun.
 import {
-  atomicWriteFile, canSkipBuild, cleanStaleTempFiles, computeBuildState, fluxBetaAssets, fluxBetaEnabled, fluxQ4Enabled,
+  atomicWriteFile, canSkipBuild, cleanStaleTempFiles, computeBuildState, fluxBetaAssets, fluxBetaEnabled, fluxCompactEnabled,
   isCacheDisabled, isForceBuild, readBuildManifest, removeBuildManifest,
   retryFreshBuild, syncOutputMtimeOnSkip, trustedBrotliMap, withBuildLock, writeBuildManifest, writeStaticOutput,
 } from "./build-cache.mjs";
@@ -600,7 +600,7 @@ async function runBuild({ force = false } = {}) {
           __SITE_BUILD__: "true", __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild),
           __FLUX_DEV__: JSON.stringify(process.env.TOOLDRAWER_FLUX_DEV === "1"),
           __FLUX_BETA__: JSON.stringify(fluxBetaEnabled(process.env)),
-          __FLUX_Q4__: JSON.stringify(fluxQ4Enabled(process.env)),
+          __FLUX_COMPACT__: JSON.stringify(fluxCompactEnabled(process.env)),
         },
       }),
       Bun.build({

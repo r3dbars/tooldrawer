@@ -30,31 +30,37 @@ The Worker requires the local preview binding and relay header on loopback.
 Use a separate checkout for a concurrent regular build because both commands
 write the same generated assets. The model weights stay outside Git.
 
-## Try the smaller test model
+## Try the smaller models
 
-Run `npm run dev:flux:q4` and open the [private preview](http://127.0.0.1:61748/generate-image?td_probe=audit).
+Run `npm run dev:flux:compact` and open the [private preview](http://127.0.0.1:61748/generate-image?td_probe=audit).
 It uses ports 61748 and 61749, so it gets its own browser storage. The command
-needs the private four-bit package on this computer. Point `--q4-package <dir>`
-at another copy. It stops before building if the manifest, the file sizes or the
-image engine have changed.
+needs both private packages on this computer. Point `--q4-package <dir>` or
+`--q8-package <dir>` at another copy. It stops before building if a manifest,
+a file size or the image engine has changed.
 
-1. Under **Image model**, choose **Smaller test model · 4.04 GB**. Every visit
-   starts on the original model, so choose it again after a reload.
-2. Describe a picture and choose **Download 4.04 GB & generate**. The browser
-   copies 4,042,551,812 bytes from this computer and checks every 4 MiB block.
-   Nothing comes from the internet.
-3. Check the picture and choose **Save PNG**. Later pictures use the saved copy.
-   **Remove model** clears only the model selected at the time.
+| Image model | Browser copy | What it does |
+| --- | --- | --- |
+| **Standard** (default) | 4,042,551,812 bytes | 512 × 512 pictures from text. Four-bit weights. |
+| **Larger** | 7,537,291,780 bytes | 512 × 512 pictures from text. Eight-bit weights. |
+| **Original** | 15,975,635,268 bytes | Every size and reference edits. |
 
-It draws 512 × 512 pictures from text. It has no reference edits or other sizes.
-Fine details can differ from the original. The page still refuses phones and
-computers that fail the same graphics check, and a pass doesn't guarantee enough
-memory.
+1. Describe a picture and choose **Download 4.04 GB & generate**. The browser
+   copies the model from this computer and checks every 4 MiB block. Nothing
+   comes from the internet.
+2. Check the picture and choose **Save PNG**. Later pictures use the saved copy.
+3. To compare, change **Image model**. Changing it never starts a download. Each
+   model keeps its own copy, and **Remove model** clears only the selected one.
 
-The [worker builder](../scripts/flux-q4-worker.mjs) patches the image engine when
-the preview starts and swaps in the [four-bit loader](../prototypes/flux-q4load/loader.mjs).
+Every visit starts on **Standard**. Choose your model again after a reload to use
+its saved copy. Fine details can differ from the original. The page still refuses
+phones and computers that fail the graphics check, and a pass doesn't guarantee
+enough memory.
+
+The [worker builder](../scripts/flux-compact-worker.mjs) patches the image engine
+when the preview starts and swaps in the [packed loader](../scripts/flux-compact-loader.mjs).
 Downloads, resume, repair and rendering are the original engine's code. Regular
-and beta builds never offer this choice.
+and beta builds never offer these models.
 
-To check the real package without a GPU, run
-`TOOLDRAWER_Q4_PACKAGE=<dir> node --test tests/flux-q4.test.mjs`.
+To check the real packages without a GPU, run
+`TOOLDRAWER_FLUX_PACKAGES=<dir> node --test tests/flux-compact.test.mjs`. That
+folder holds `q4pack/artifacts` and `package/artifacts`.

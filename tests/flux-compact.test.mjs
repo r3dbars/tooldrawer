@@ -5,17 +5,17 @@ import { existsSync } from "node:fs";
 import { request } from "node:http";
 import { test } from "node:test";
 import vm from "node:vm";
-import { fluxQ4Enabled } from "../scripts/build-cache.mjs";
+import { fluxCompactEnabled } from "../scripts/build-cache.mjs";
 import { startFluxPreview } from "../scripts/flux-preview.mjs";
-import { openQ4, q4Worker } from "../scripts/flux-q4-worker.mjs";
+import { compactWorker, openCompact } from "../scripts/flux-compact-worker.mjs";
 import { createImageTool } from "../src/tools/generate-image.js";
-import { fluxQ4 } from "../src/tools/flux-q4.js";
+import { fluxCompact } from "../src/tools/flux-compact.js";
 
 const block = 4 * 1024 ** 2;
 const revision = "e7b7dc27f91deacad38e78976d1f2b499d76a294";
 const digest = (bytes, encoding = "hex") => createHash("sha256").update(bytes).digest(encoding);
 
-function fixture() {
+function fixture(pack) {
   const data = {
     "text.bin": Buffer.alloc(block * 2 + 13, 1), "transformer.bin": Buffer.alloc(40, 2),
     "vae.bin": Buffer.alloc(30, 3), "tokenizer.json": Buffer.from("{}"),
@@ -25,13 +25,14 @@ function fixture() {
     parts: Array.from({ length: Math.ceil(bytes.length / block) }, (_, i) =>
       digest(bytes.subarray(i * block, (i + 1) * block), "base64")),
   }]));
-  const raw = Buffer.from(JSON.stringify({ format: "flux-q4-package-v1", revision, files, tensors: {} }));
+  const raw = Buffer.from(JSON.stringify({ format: "flux-" + pack.id + "-package-v1", revision, files, tensors: {} }));
   return { data, files, raw, total: Object.values(data).reduce((n, b) => n + b.length, 0) };
 }
 
 // Run the served worker against memory-only browser storage. No model, no GPU.
-function browser({ data, raw }) {
+function browser(pack, { data, raw }) {
   const dirs = new Map([["klein-" + revision, new Map([["original", { bytes: Buffer.from("keep"), at: 1 }]])]]);
+  for (const other of Object.values(fluxCompact)) if (other !== pack) dirs.set(other.directory, new Map());
   const messages = [], requests = [], jobs = [];
   let clock = 1, failAt = Infinity;
   const missing = () => Object.assign(Error(), { name: "NotFoundError" });
@@ -78,16 +79,20 @@ function browser({ data, raw }) {
       },
     },
     fetch: async url => {
-      const [, name, part] = /^http:\/\/127\.0\.0\.1:1\/flux\/q4\/files\/([\w.]+)\?part=(\d+)$/.exec(url);
+      const [, id, name, part] = /^http:\/\/127\.0\.0\.1:1\/flux\/(q\d)\/files\/([\w.]+)\?part=(\d+)$/.exec(url);
+      assert.equal(id, pack.id);
       requests.push(name + part);
       if (requests.length > failAt) throw Error("offline");
       return new Response(data[name].subarray(part * block, (Number(part) + 1) * block));
     },
   });
-  vm.runInContext(q4Worker(raw, digest(raw)), ctx);
-  ctx.verifyPackage = async ({ files }, pin) => { assert.equal(pin, digest(raw)); return files; };
+  vm.runInContext(compactWorker(pack, raw, digest(raw)), ctx);
+  ctx.verifyPackage = async ({ files }, pin, _shapes, _original, bits) => {
+    assert.deepEqual([pin, bits], [digest(raw), pack.bits]);
+    return files;
+  };
   ctx.generate = async (prompt, files) => {
-    jobs.push([prompt, Object.keys(files), vm.runInContext("q4Seed", ctx)]);
+    jobs.push([prompt, Object.keys(files), vm.runInContext("compactSeed", ctx)]);
     ctx.postMessage({ blob: "png" });
   };
   return {
@@ -96,14 +101,14 @@ function browser({ data, raw }) {
   };
 }
 
-test("the served worker asks first, resumes missing blocks, repairs damage and reuses its own copy", async () => {
-  const f = fixture(), b = browser(f);
+for (const pack of Object.values(fluxCompact)) test(pack.id + " asks first, resumes missing blocks, repairs damage and reuses its own copy", async () => {
+  const f = fixture(pack), b = browser(pack, f);
   const job = { action: "generate", prompt: "Three pears", width: 512, height: 512 };
   const empty = await b.send({ action: "inspect" });
   assert.deepEqual([empty.stored, empty.total, empty.ready, empty.revision], [0, f.total, false, revision]);
   const refused = await b.send(job);
   assert.equal(refused.code, "needs_download");
-  assert.match(refused.error, /4\.04 GB/);
+  assert.ok(refused.error.includes(pack.size));
   assert.deepEqual(b.requests, []);
 
   b.failAfter(2);
@@ -122,27 +127,28 @@ test("the served worker asks first, resumes missing blocks, repairs damage and r
   assert.deepEqual(b.requests, []);
   assert.deepEqual(b.jobs, [["Three pears", Object.keys(f.files), null], ["Three pears", Object.keys(f.files), 17]]);
 
-  b.dirs.get(fluxQ4.directory).get(f.files["text.bin"].sha256).bytes[block] ^= 1;
+  b.dirs.get(pack.directory).get(f.files["text.bin"].sha256).bytes[block] ^= 1;
   assert.equal((await b.send(job)).code, "needs_download");
   assert.deepEqual(b.requests, []);
   await b.send({ ...job, allowDownload: true });
   assert.deepEqual(b.requests, ["text.bin1"]);
 
   await b.send({ action: "remove", revision });
-  assert.deepEqual([...b.dirs.keys()], ["klein-" + revision], "the original copy stays");
+  const other = Object.values(fluxCompact).find(p => p !== pack);
+  assert.deepEqual([...b.dirs.keys()], ["klein-" + revision, other.directory], "the other models stay");
 });
 
 test("the served worker refuses references, other sizes and an unpinned package", async () => {
-  const f = fixture(), b = browser(f);
+  const pack = fluxCompact.q8, f = fixture(pack), b = browser(pack, f);
   for (const extra of [{ width: 1024, height: 1024 }, { width: 512, height: 512, reference: {} }])
     assert.match((await b.send({ action: "generate", prompt: "Pears", allowDownload: true, ...extra })).error, /supported image size/);
   assert.deepEqual(b.requests, []);
-  assert.throws(() => q4Worker(f.raw), /does not match its pin/);
+  assert.throws(() => compactWorker(pack, f.raw), /does not match its pin/);
 });
 
-test("the relay serves four-bit blocks to its own page and only when the flag is on", async t => {
+test("the relay serves smaller model blocks to its own page and only when the flag is on", async t => {
   const reads = [];
-  const q4 = { engine: "q4", part: url => url === "/flux/q4/files/vae.bin?part=0" ? { name: "q4/vae.bin" } : null,
+  const compact = { engines: new Map([["/flux/q4/engine.js", "q4"]]), part: url => url === "/flux/q4/files/vae.bin?part=0" ? { name: "q4/vae.bin" } : null,
     read: async part => { reads.push(part.name); return Buffer.from("block"); } };
   async function get(server, path, headers = { "sec-fetch-site": "same-origin" }) {
     const req = request({ host: "127.0.0.1", port: server.address().port, path, headers }).end();
@@ -151,7 +157,7 @@ test("the relay serves four-bit blocks to its own page and only when the flag is
     for await (const chunk of res) body += chunk;
     return [res.statusCode, body];
   }
-  const on = await startFluxPreview({ port: 0, q4 });
+  const on = await startFluxPreview({ port: 0, compact });
   const off = await startFluxPreview({ port: 0 });
   t.after(() => { on.close(); off.close(); });
   assert.deepEqual(await get(on, "/flux/q4/engine.js"), [200, "q4"]);
@@ -163,16 +169,16 @@ test("the relay serves four-bit blocks to its own page and only when the flag is
     assert.equal((await get(off, path))[0], 416);
 });
 
-test("only the private preview build can offer the four-bit model", () => {
-  const on = { TOOLDRAWER_FLUX_Q4: "1" };
-  assert.equal(fluxQ4Enabled({ ...on, TOOLDRAWER_FLUX_DEV: "1" }), true);
+test("only the private preview build can offer the smaller models", () => {
+  const on = { TOOLDRAWER_FLUX_COMPACT: "1" };
+  assert.equal(fluxCompactEnabled({ ...on, TOOLDRAWER_FLUX_DEV: "1" }), true);
   for (const env of [{}, on, { ...on, TOOLDRAWER_FLUX_BETA: "1" }, { ...on, TOOLDRAWER_FLUX_DEV: "0" }])
-    assert.equal(fluxQ4Enabled(env), false);
+    assert.equal(fluxCompactEnabled(env), false);
 });
 
-async function panel(t, q4) {
-  if (q4) globalThis.__FLUX_Q4__ = true;
-  t.after(() => { delete globalThis.__FLUX_Q4__; });
+async function panel(t, compact) {
+  if (compact) globalThis.__FLUX_COMPACT__ = true;
+  t.after(() => { delete globalThis.__FLUX_COMPACT__; });
   const workers = [], fetched = [], confirms = [];
   class Worker {
     constructor() { workers.push(this); }
@@ -216,54 +222,60 @@ test("the original stays the default and normal previews show no model choice", 
   assert.deepEqual(p.fetched, ["/flux/engine.js"]);
 });
 
-test("choosing the smaller model discloses its size, sends one consented 512 job and removes only itself", async t => {
+test("the smallest model is the default and each choice discloses and removes only itself", async t => {
   const p = await panel(t, true);
   const empty = total => ({ stored: 0, total, ready: false, revision });
-  assert.deepEqual(p.fetched, ["/flux/engine.js"]);
-  p.workers[0].reply(empty(15975635268));
-  assert.ok(p.button("Download up to 16 GB & generate"));
+  const choose = async value => { p.model.value = value; p.model.onchange(); await p.settle(); return p.workers.at(-1); };
+  assert.deepEqual(p.model.children.map(o => o.value), ["q4", "q8", "original"]);
+  assert.deepEqual(p.fetched, ["/flux/q4/engine.js"], "a visit checks only the default");
+  assert.deepEqual([p.workers[0].sent.action, p.workers[0].sent.allowDownload], ["inspect", false]);
+  p.workers[0].reply(empty(fluxCompact.q4.bytes));
   assert.equal(p.workers.length, 1);
-
-  p.model.value = "q4";
-  p.model.onchange();
-  await p.settle();
-  assert.deepEqual(p.fetched, ["/flux/engine.js", "/flux/q4/engine.js"]);
-  assert.equal(p.workers[1].sent.action, "inspect");
-  p.workers[1].reply(empty(fluxQ4.bytes));
-  const start = p.button("Download 4.04 GB & generate");
-  assert.match(p.text(), /copies the 4\.04 GB.*Fine details can differ.*512 × 512.*stays on this device/);
+  assert.match(p.text(), /copies the 4\.04 GB model.*Fine details can differ.*512 × 512.*stays on this device/);
   assert.match(p.text(), /Allow 4\.5 GB/);
   p.size.value = "1024x1024";
   p.field.value = "A red kite";
-  start.onclick();
+  p.button("Download 4.04 GB & generate").onclick();
   const job = p.workers.at(-1);
   assert.deepEqual([job.sent.width, job.sent.height, job.sent.allowDownload, job.sent.reference], [512, 512, true, undefined]);
   assert.ok(!("seed" in job.sent));
   assert.equal(p.model.disabled, true);
   job.reply({ blob: new Blob(["png"]), width: 512, height: 512, stored: true, ready: true, resident: true, model: "q4" });
-  assert.match(p.text(), /512 × 512 PNG · Created on this device with the smaller test model/);
+  assert.match(p.text(), /512 × 512 PNG · Created on this device with the 4\.04 GB model/);
   assert.equal(p.model.disabled, false);
 
+  const larger = await choose("q8");
+  assert.ok(job.stopped, "the last engine lets go of the GPU before another model is checked");
+  assert.equal(p.fetched.at(-1), "/flux/q8/engine.js");
+  assert.deepEqual([larger.sent.action, larger.sent.allowDownload], ["inspect", false]);
+  larger.reply(empty(fluxCompact.q8.bytes));
+  assert.match(p.text(), /Allow 8\.3 GB/);
+  assert.ok(p.button("Download 7.54 GB & generate"));
+  (await choose("q8")).reply({ stored: 9, total: 9, ready: true, revision });
   p.button("Remove model").onclick();
-  assert.match(p.confirms[0], /smaller test model.*original model.*stay/);
+  assert.match(p.confirms[0], /Remove the 7\.54 GB model.*Other models.*stay/);
   p.workers.at(-1).reply({ stored: 0, ready: false });
   assert.match(p.text(), /Model removed from this browser/);
   assert.ok(p.button("Check model"));
 
-  p.model.value = "original";
-  p.model.onchange();
-  assert.ok(job.stopped, "the four-bit engine lets go of the GPU before the original is checked");
-  assert.equal(p.fetched.length, 2, "both engines stay loaded for a switch back");
-  p.workers.at(-1).reply({ stored: 10, total: 10, ready: true, revision });
+  (await choose("original")).reply({ stored: 10, total: 10, ready: true, revision });
   p.button("Generate image").onclick();
-  assert.equal(p.workers.at(-1).sent.width, 1024);
+  assert.equal(p.workers.at(-1).sent.width, 1024, "the original keeps its other sizes");
+  assert.deepEqual(p.fetched, ["/flux/q4/engine.js", "/flux/q8/engine.js", "/flux/engine.js"]);
 });
 
-// Set TOOLDRAWER_Q4_PACKAGE to the private package folder to check the real files.
-const folder = process.env.TOOLDRAWER_Q4_PACKAGE;
-test("the real package opens at its pinned size", { skip: !folder || !existsSync(folder) }, async () => {
-  const q4 = await openQ4(folder);
-  const part = q4.part("/flux/q4/files/vae.bin?part=0");
-  assert.equal((await q4.read(part)).length, block);
-  assert.doesNotThrow(() => new vm.Script(q4.engine));
+// Set TOOLDRAWER_FLUX_PACKAGES to the folder holding both private packages.
+const folder = process.env.TOOLDRAWER_FLUX_PACKAGES;
+const q4 = folder + "/q4pack/artifacts", q8 = folder + "/package/artifacts";
+test("the real packages open at their pinned sizes", {
+  skip: !(folder && existsSync(q4) && existsSync(q8)) && "needs the private model packages; set TOOLDRAWER_FLUX_PACKAGES",
+}, async () => {
+  const compact = await openCompact({ q4, q8 });
+  for (const { id, engine } of Object.values(fluxCompact)) {
+    const part = compact.part("/flux/" + id + "/files/text.bin?part=1");
+    assert.equal((await compact.read(part)).length, block);
+    assert.doesNotThrow(() => new vm.Script(compact.engines.get(engine)));
+  }
+  assert.equal(compact.part("/flux/q4/files/text.bin?part=500"), null);
+  await assert.rejects(openCompact({ q4: q8, q8 }), /does not match its pin/);
 });

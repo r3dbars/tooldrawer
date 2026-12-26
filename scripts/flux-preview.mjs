@@ -49,7 +49,7 @@ async function loadPacked(pin, { start, size, index }) {
 }
 
 export async function startFluxPreview({
-  port = 60948, sitePort = 60949, direct = false, packed = false, load = cachedPart, q4 = null,
+  port = 60948, sitePort = 60949, direct = false, packed = false, load = cachedPart, compact = null,
 } = {}) {
   if (packed && direct) throw Error("Packed blocks require the local model cache.");
   const run = newQaRun();
@@ -67,7 +67,7 @@ export async function startFluxPreview({
     assets.set("/flux/engine.js", "self.FLUX_PACKED=true;\n" + withPackedReader(engine));
     assets.set("/flux/unpack.js", asset("unpack.js"));
   }
-  if (q4) assets.set("/flux/q4/engine.js", q4.engine);
+  for (const [path, code] of compact?.engines ?? []) assets.set(path, code);
   const art = new Map(["flat", "tools"].map(kind => {
     const path = "/art/" + kind + "/generate-image.svg";
     return [path, readFileSync(new URL("../public" + path, import.meta.url))];
@@ -95,14 +95,14 @@ export async function startFluxPreview({
     if (direct || req.headers["sec-fetch-site"] !== "same-origin") return reject(403);
     // Both transports use the same pinned block boundaries and transfer slots.
     const usePacked = packed && req.url.startsWith("/flux/packed/");
-    const small = q4?.part(req.url);
+    const small = compact?.part(req.url);
     const part = small || modelPart(usePacked ? req.url.replace("/flux/packed/", "/flux/files/") : req.url, manifest.files);
     if (!part || req.headers.range !== undefined) return reject(416);
     if (active >= 4) return reject(503);
     active++;
     try {
       const read = usePacked ? loadPacked : load;
-      const bytes = small ? await q4.read(small) : await read(manifest.files[part.name], part);
+      const bytes = small ? await compact.read(small) : await read(manifest.files[part.name], part);
       if (!res.destroyed) res.writeHead(200, {
         "Content-Type": "application/octet-stream", "Content-Length": bytes.length,
       }).end(bytes);

@@ -5,7 +5,7 @@ import { el, editor, button, line, save } from "./controls.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { handheld, limitedDevice } from "./device.js";
 import { showTransfer } from "../ui/components/model-progress.js";
-import { fluxQ4 } from "./flux-q4.js";
+import { fluxCompact } from "./flux-compact.js";
 
 // Keep removal available even on a fresh visit without the manifest.
 const offlineRevision = "e7b7dc27f91deacad38e78976d1f2b499d76a294";
@@ -15,13 +15,13 @@ const original = {
   storage: "Allow 16 GB of free space for the full model, plus 10% extra room for your browser.",
   created: "Created on this device",
 };
-// Offered by the private preview server only. Never selected for the person.
-const smaller = {
-  engine: fluxQ4.engine, directory: fluxQ4.directory, size: fluxQ4.size, textOnly: true,
-  download: "Download " + fluxQ4.size + " & generate",
-  storage: "Allow 4.5 GB of free space for the smaller model and extra room for your browser.",
-  created: "Created on this device with the smaller test model",
-};
+// Offered by the private preview server only, which starts on the first one.
+const compact = pack => ({
+  engine: pack.engine, directory: pack.directory, size: pack.size, textOnly: true,
+  download: "Download " + pack.size + " & generate",
+  storage: "Allow " + pack.room + " of free space for this model and extra room for your browser.",
+  created: "Created on this device with the " + pack.size + " model",
+});
 function amount(bytes) {
   return bytes >= 1e9 ? Math.ceil(bytes / 1e8) / 10 + " GB" : Math.ceil(bytes / 1e6) + " MB";
 }
@@ -66,9 +66,10 @@ function checkDevice() {
 export function createImageTool({ container, onBusyChange, openLocal, onImageEvent }) {
   const delivery = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__ ? "direct" : "local";
   if (delivery === "direct") onImageEvent ??= imageEvent;
-  const choices = delivery === "local" && typeof __FLUX_Q4__ !== "undefined" && __FLUX_Q4__
-    ? { original: { ...original }, q4: { ...smaller } } : { original: { ...original } };
-  let model = choices.original;
+  const choices = delivery === "local" && typeof __FLUX_COMPACT__ !== "undefined" && __FLUX_COMPACT__
+    ? { q4: compact(fluxCompact.q4), q8: compact(fluxCompact.q8), original: { ...original } }
+    : { original: { ...original } };
+  let model = Object.values(choices)[0];
   function emit(label) {
     try { onImageEvent?.(label); } catch { /* Reporting must never interrupt a job. */ }
   }
@@ -151,7 +152,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     if (
       window.confirm(
         model.textOnly
-          ? "Remove the smaller test model from this browser? The original model and your saved pictures will stay."
+          ? "Remove the " + model.size + " model from this browser? Other models and your saved pictures will stay."
           : "Remove image model " + revision + " from this browser? Your saved pictures will stay.",
       )
     )
@@ -159,7 +160,11 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   });
   const chooser = el("select", "studio-btn");
   chooser.setAttribute("aria-label", "Image model");
-  for (const [value, name] of [["original", "Original · 16 GB"], ["q4", "Smaller test model · " + fluxQ4.size]]) {
+  for (const [value, name] of [
+    ["q4", "Standard · " + fluxCompact.q4.size],
+    ["q8", "Larger · " + fluxCompact.q8.size],
+    ["original", "Original · 16 GB · edits, sizes"],
+  ]) {
     const option = el("option", "", name);
     option.value = value;
     chooser.append(option);
@@ -175,6 +180,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     remove.hidden = true;
     run("inspect");
   };
+  composition.setTextOnly(model.textOnly === true);
   let worker,
     idle,
     pressure = false,
@@ -260,9 +266,9 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
           ? "Even after checks pass, generation can run out of memory. On a 24 GB or 32 GB computer, start at 512 × 512. "
           : "") +
         (model.textOnly
-          ? "This copies the " + model.size + " test model from this computer into this browser. " +
+          ? "This copies the " + model.size + " model from this computer into this browser. " +
             "Fine details can differ from the original model, and generation can still run out of memory. " +
-            "It draws 512 × 512 pictures from text. Your prompt stays on this device."
+            "It draws 512 × 512 pictures from text. Choose Original for other sizes or to edit a picture. Your prompt stays on this device."
           : "Your prompt and reference stay on this device.")));
     }
     // A queued click must not authorize a different offer after reinspection.
