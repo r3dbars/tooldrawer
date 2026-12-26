@@ -71,6 +71,17 @@ function fluxKernelLimits(limits) {
     Number.isSafeInteger(limits?.[key]) && limits[key] >= value);
 }
 
+// Exercise the same 2D export path as draw(), without reading, hashing or
+// retaining encoded pixels. Some workers expose the API but deny the context.
+async function fluxPngTest() {
+  const canvas = new OffscreenCanvas(1, 1);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return false;
+  ctx.putImageData(ctx.createImageData(1, 1), 0, 0);
+  const png = await canvas.convertToBlob({ type: "image/png" });
+  return png.type === "image/png" && png.size > 0;
+}
+
 async function fluxDispatchTest(device, signal) {
   // One FP32 value, no large allocations. mapAsync waits for the copy.
   const output = device.createBuffer({
@@ -81,7 +92,13 @@ async function fluxDispatchTest(device, signal) {
   });
   const module = device.createShaderModule({ code: `
     @group(0) @binding(0) var<storage, read_write> result: array<f32>;
-    @compute @workgroup_size(1) fn main() { result[0] = 6.0 * 7.0; }
+    var<workgroup> tile: array<f32, 256>;
+    @compute @workgroup_size(16, 16)
+    fn main(@builtin(local_invocation_index) i: u32) {
+      tile[i] = f32(i);
+      workgroupBarrier();
+      if (i == 0u) { result[0] = tile[6] * tile[7]; }
+    }
   ` });
   const pipeline = await device.createComputePipelineAsync({
     layout: "auto", compute: { module, entryPoint: "main" },
@@ -139,7 +156,12 @@ async function fluxCheckDevice(options, signal) {
 
   // deviceMemory is coarse and may be capped or absent. Only use the
   // existing low-memory policy. An 8 GB bucket does not imply 8 GB of RAM.
-  const memory = navigator.deviceMemory;
+  let memory;
+  try {
+    memory = navigator.deviceMemory;
+  } catch {
+    // Treat a withheld hint like an absent one.
+  }
   if (Number.isFinite(memory) && memory > 0 && memory < 8)
     return fail("low_memory", "This browser reports limited memory. Try a computer with more memory.");
 
@@ -188,6 +210,9 @@ async function fluxCheckDevice(options, signal) {
     return error?.name === "QuotaExceededError" ? disk : storageError;
   }
 
+  if (!await fluxPngTest().catch(() => false) || signal.aborted)
+    return fail("unavailable", "This browser couldn't save a test PNG. Try another desktop browser.");
+
   let device;
   const work = new AbortController();
   const release = () => {
@@ -228,6 +253,12 @@ async function fluxCheckDevice(options, signal) {
       work.abort();
       return fail("gpu_test", "The browser lost access to the GPU. Close other graphics apps and try again.");
     });
+    // Check the device grant as well as the adapter ceiling. Neither is a
+    // measure of available unified memory or dedicated video memory.
+    if (!fluxKernelLimits(device.limits))
+      return fail("gpu_limit", "This browser limits the GPU features needed to generate images. Try another browser or choose a high-performance GPU in Windows settings.");
+    if (Math.min(device.limits.maxBufferSize, device.limits.maxStorageBufferBindingSize) < limit)
+      return fail("gpu_size", "The browser can't run this image size. Choose 512 × 512.");
     device.pushErrorScope("out-of-memory");
     device.pushErrorScope("validation");
     const checked = async () => {
@@ -240,9 +271,9 @@ async function fluxCheckDevice(options, signal) {
       if (invalid || !correct) return failed;
       return {
         ok: true, code: "ok", limit,
-        message: maskedSpace
-          ? "Free space is unknown. Check disk space before downloading. Generation may still run out of GPU memory."
-          : "Browser checks passed. Generating an image may still run out of GPU memory.",
+        message: (maskedSpace ? "Free space is unknown. Check disk space before downloading. " : "") +
+          "Browser checks passed. On a 24 GB or 32 GB computer, close other apps and start at 512 × 512. " +
+          "Generation may still run out of memory. Macs with unified memory share it with the GPU. On Windows, check dedicated GPU memory separately.",
       };
     };
     return await Promise.race([lost, checked()]);

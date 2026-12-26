@@ -86,12 +86,19 @@ function worker({ answer = 42, memory, quota = total * 2, usage = 0 } = {}) {
     info: { get vendor() { return denied(); }, get description() { return denied(); } },
     requestDevice({ requiredLimits }) { requests.push({ ...requiredLimits }); return device; },
   };
+  device.limits = { ...adapter.limits };
   const gpu = { requestAdapter() { events.push("adapter"); return adapter; } };
   const context = vm.createContext({
     navigator: { gpu, storage, locks: { request: denied }, deviceMemory: memory },
     GPUBufferUsage: { STORAGE: 128, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 },
     GPUMapMode: { READ: 1 },
-    OffscreenCanvas: class { getContext() {} convertToBlob() {} },
+    OffscreenCanvas: class {
+      getContext(kind) {
+        assert.equal(kind, "2d");
+        return { createImageData: () => ({}), putImageData() {} };
+      }
+      convertToBlob({ type }) { return { type, size: 80 }; }
+    },
     crypto, Float32Array, AbortController, setTimeout, clearTimeout,
     fetch() { events.push("network"); return denied(); },
     console: { log() { events.push("log"); }, warn() { events.push("log"); } },
@@ -371,4 +378,51 @@ test("only the exact 10 GiB free-space mask is advisory, including on resume", a
   assert.equal((await w.probe()).code, "quota");
   assert.deepEqual(w.events.slice(-2), ["close", "remove"]);
   assert.equal(w.requests.length, 0);
+});
+
+test("a worker that cannot export a PNG stops before requesting GPU access", async () => {
+  for (const patch of [
+    { getContext: () => null },
+    { convertToBlob: denied },
+    { convertToBlob: async () => ({ type: "image/png", size: 0 }) },
+    { convertToBlob: async () => ({ type: "image/jpeg", size: 80 }) },
+  ]) {
+    const w = worker();
+    Object.assign(w.context.OffscreenCanvas.prototype, patch);
+    const result = await w.probe();
+    assert.equal(result.code, "unavailable");
+    assert.match(result.message, /PNG/);
+    assert.equal(w.events.at(-1), "remove");
+    assert.deepEqual(w.requests, []);
+  }
+});
+
+test("a capable adapter cannot mask a restricted device grant", async () => {
+  for (const [field, value, code] of [
+    ["maxStorageBufferBindingSize", 128 * 1024 ** 2, "gpu_limit"],
+    ["maxBufferSize", 768 * 1024 ** 2, "gpu_size"],
+    ["maxComputeInvocationsPerWorkgroup", 128, "gpu_limit"],
+  ]) {
+    const w = worker();
+    w.device.limits[field] = value;
+    const result = await w.probe({ size: 1024 });
+    assert.equal(result.code, code);
+    assert.deepEqual(w.buffers, []);
+    assert.equal(w.events.at(-1), "destroy");
+  }
+});
+
+test("24/32 GB desktop guidance is the same with absent or capped memory hints", async () => {
+  const results = [];
+  for (const memory of [undefined, 8, "withheld"]) {
+    const w = worker({ memory });
+    if (memory === "withheld") Object.defineProperty(w.context.navigator, "deviceMemory", { get: denied });
+    for (const field of ["userAgent", "platform", "userAgentData", "hardwareConcurrency"])
+      Object.defineProperty(w.context.navigator, field, { get: denied });
+    const result = await w.probe();
+    assert.equal(result.ok, true);
+    assert.match(result.message, /24 GB or 32 GB.*512 × 512.*may still run out.*dedicated GPU memory/);
+    results.push({ ...result });
+  }
+  for (const result of results) assert.deepEqual(result, results[0]);
 });
