@@ -31,19 +31,32 @@ function pixels(mark, name) {
   return layer;
 }
 
+// Same 8×8 Bayer thresholds as the homepage stage. Paint only two small
+// repeating tiles, so no canvas or animation loop competes with inference.
+function dither(level) {
+  const b2 = (x, y) => ((x & 1) / 2 + (y & 1) * .75) % 1;
+  const cells = [];
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const threshold = b2(x, y) + b2(x >> 1, y >> 1) / 4 + b2(x >> 2, y >> 2) / 16;
+    if (threshold < level) cells.push(`M${x} ${y}h1v1h-1z`);
+  }
+  return `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath fill='%233f55ff' d='${cells.join("")}'/%3E%3C/svg%3E")`;
+}
+
 const styles = `
 .flux-activity {
   position:relative; overflow:hidden; height:57px; flex:none; min-width:0;
-  color:light-dark(#2259bd,#81afff); pointer-events:none;
+  color:var(--blue,#3f55ff); pointer-events:none;
 }
 .flux-activity[hidden] { display:none }
 .flux-activity::before, .flux-activity::after {
   content:""; position:absolute; inset:0;
-  background:radial-gradient(circle,currentColor 1px,transparent 1.25px) center / 6px 6px;
+  background:${dither(.14)} center / 24px 24px;
   mask-image:linear-gradient(90deg,transparent,#000 35% 65%,transparent);
-  opacity:.16;
+  opacity:.32;
 }
 .flux-activity::after {
+  background-image:${dither(.33)};
   mask-image:linear-gradient(105deg,transparent 38%,black 50%,transparent 62%);
   opacity:0;
 }
@@ -51,23 +64,24 @@ const styles = `
   position:absolute; top:6px; left:calc(50% - 48px); width:3px; height:3px;
   opacity:.12;
 }
-.flux-activity .sun { color:var(--gold,light-dark(#b57b00,#f5cc58)); opacity:.65 }
+.flux-activity .far { color:light-dark(#1b22c4,#a9b9ff) }
+.flux-activity .sun { color:var(--hot,#ff5428); opacity:.85 }
 .flux-activity[data-stage="reading"] .far,
 .flux-activity[data-stage="drawing"] .far,
 .flux-activity[data-stage="finishing"] .far { opacity:.45 }
-.flux-activity[data-stage="drawing"] .near { opacity:.75 }
+.flux-activity[data-stage="drawing"] .near { opacity:.93 }
 .flux-activity[data-stage="finishing"] .near,
 .flux-activity[data-stage="finishing"] .sun { opacity:1 }
 .flux-activity[data-quiet="true"] { opacity:.48 }
 @media (prefers-reduced-motion:no-preference) {
-  .flux-activity:not([data-quiet="true"]) > span { transition:opacity .7s ease }
+  .flux-activity:not([data-quiet="true"]) > span { transition:opacity .42s steps(8) }
   .flux-activity:not([hidden]):not([data-quiet="true"])::after {
-    animation:flux-drift 4s ease-in-out infinite;
+    animation:flux-drift 4s steps(96) infinite;
   }
 }
 @keyframes flux-drift {
   0% { transform:translateX(-48%) }
-  35%,65% { opacity:.48 }
+  35%,65% { opacity:.65 }
   100% { transform:translateX(48%) }
 }`;
 
