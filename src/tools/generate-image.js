@@ -43,13 +43,18 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     "width:100%;min-height:7rem;max-height:14rem;padding:16px;resize:vertical";
   const note = el("div", "note", "Checking this browser…");
   note.role = "status";
-  const composition = imageComposition(field, note, { editing: true });
   const transfer = el("div");
   const picture = el("img");
   picture.style.cssText =
     "width:min(100%,512px);height:auto;border-radius:14px;align-self:center";
   picture.alt = "Generated preview";
   const submit = button("Generate image", () => run("generate"), true);
+  const composition = imageComposition(field, note, {
+    editing: true,
+    onChecking(active) {
+      if (!disposed && !worker && !loading) submit.disabled = active;
+    },
+  });
   const example = button("Try an example", () => {
     field.value =
       "A tiny red fox with a fluffy white tail curled up asleep on a mossy tree stump in a pine forest. Soft warm sunset, whimsical storybook watercolor illustration on textured ivory paper.";
@@ -188,6 +193,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   }
   async function run(action, allowDownload = false, checking = "Checking this browser…") {
     if (disposed || worker || loading) return;
+    if (action === "generate" && composition.pending) return;
     if (action === "generate" && !field.value.trim()) {
       note.textContent = "Describe your picture first, or try an example.";
       field.focus();

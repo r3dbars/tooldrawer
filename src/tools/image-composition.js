@@ -46,7 +46,7 @@ export const formats = [
   [576, 1024, "Tall"],
 ];
 
-export function imageComposition(field, note, { editing = false, shapes = formats } = {}) {
+export function imageComposition(field, note, { editing = false, shapes = formats, onChecking } = {}) {
   const size = el("select", "studio-btn");
   size.setAttribute("aria-label", "Image dimensions");
   for (const [w, h, name] of shapes) {
@@ -79,6 +79,7 @@ export function imageComposition(field, note, { editing = false, shapes = format
     note.textContent = text || previous;
   }
   function checking(active) {
+    if (pending !== active) onChecking?.(active);
     pending = active;
     pick.textContent = active ? "Cancel reference check" : file ? "Replace image" : "Add reference";
   }

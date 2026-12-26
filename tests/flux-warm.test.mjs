@@ -187,7 +187,7 @@ async function panel(t, initial, onImageEvent, overrides = {}) {
     reply(data) { this.onmessage({ data }); }
   }
   const node = () => Object.assign(new EventTarget(), {
-    children: [], style: {}, removeAttribute() {}, setAttribute() {},
+    children: [], style: {}, focus() {}, cloneNode: node, replaceWith(next) { this.next = next; }, removeAttribute() {}, setAttribute() {},
     classList: { toggle() {} }, querySelector() { return this.children[0]; },
     replaceChildren(...nodes) { this.children = nodes; },
     append(...nodes) { this.children.push(...nodes); this.firstChild = this.children[0]; },
@@ -220,7 +220,7 @@ async function panel(t, initial, onImageEvent, overrides = {}) {
   function finish(w) {
     w.reply({ ...ready, size: 512, blob: new Blob(), resident: w.sent.retain });
   }
-  return { generate, finish, workers, busy, picture, submit, cancel, size, note, transfer, pro, save: actions.children[0], remove: actions.children[2], tool };
+  return { input: shape.children[1], generate, finish, workers, busy, picture, submit, cancel, size, note, transfer, pro, save: actions.children[0], remove: actions.children[2], tool };
 }
 
 test("panel reclaims the worker, ignores a queued expiry, cancels and rejects stale PNGs", async t => {
@@ -520,4 +520,27 @@ test("the beta probe worker runs independently and fails closed without PNG supp
   };
   await self.onmessage({ data });
   assert.equal(replies[1].ok, true);
+});
+
+test("a pending reference replacement cannot submit the previous file", async t => {
+  const frame = { width: 32, height: 32, close() {} };
+  let resume;
+  const { input, submit, generate, workers, note } = await panel(t, undefined, undefined, {
+    createImageBitmap: file => file.name === "first.png" ? frame : new Promise(resolve => { resume = resolve; }),
+  });
+  const png = encodePng(32, 32, Buffer.alloc(32 * 32 * 4, 180));
+  input.files = [new File([png], "first.png", { type: "image/png" })];
+  await input.onchange();
+  const replacement = new File([png], "next.png", { type: "image/png" });
+  input.next.files = [replacement];
+  const pending = input.next.onchange();
+  await new Promise(resolve => setImmediate(resolve));
+  generate();
+  assert.equal(workers.length, 1, "only the inspection worker should have run");
+  assert.equal(submit.disabled, true);
+  assert.match(note.textContent, /Checking reference/);
+  resume(frame);
+  await pending;
+  assert.equal(submit.disabled, false);
+  assert.equal(generate().sent.reference, replacement);
 });
