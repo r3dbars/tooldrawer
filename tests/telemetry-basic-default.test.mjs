@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { isAuditTraffic, isTestTraffic } from "../scripts/posthog-scope.mjs";
 import { collect } from "../src/worker/observability.js";
 import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
@@ -112,7 +113,7 @@ async function card(t, id, opts) {
 }
 
 // Post events to the real collector and return what it would forward.
-async function submit(t, events, { ticket } = {}) {
+async function submit(t, events, { ticket, release } = {}) {
   const forwarded = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -120,7 +121,8 @@ async function submit(t, events, { ticket } = {}) {
     return new Response();
   };
   t.after(() => { globalThis.fetch = realFetch; });
-  const env = { APP_METRICS: "on", MCP_SESSION_KEY: KEY, POSTHOG_PROJECT_TOKEN: "synthetic", POSTHOG_REGION: "us" };
+  const env = { APP_METRICS: "on", MCP_SESSION_KEY: KEY, POSTHOG_PROJECT_TOKEN: "synthetic", POSTHOG_REGION: "us",
+    ...(release && { RELEASE_SHA: release, EVENT_LIMIT: { limit: async () => ({ success: true }) } }) };
   const jobs = [], results = [];
   for (let i = 0; i < events.length; i += 8) {
     const batch = JSON.parse(JSON.stringify(events.slice(i, i + 8)));
@@ -626,4 +628,29 @@ test("a failed debug write cannot hide a tab audit or let a bare URL replace its
 test("automation by itself cannot authorize a QA run from the URL", async t => {
   const rows = (await page(t, { webdriver: true, search: "?td_qa_run=other12345" })).events();
   assert.ok(rows.length && rows.every(e => e.probe === "audit" && !e.qa_run));
+});
+
+test("search entry and result stay out of adoption even when storing the debug flag fails", async t => {
+  for (const [flag, excluded, audit] of [["td_debug=1", true, false],
+    ["td_probe=audit&td_qa_run=a1b2c3d4e5", true, true], ["td_debug=0", false, false]]) {
+    await t.test(flag, async t => {
+      const local = storage();
+      local.setItem = () => { throw new Error("quota"); };
+      const p = await page(t, { local, referrer: "https://www.google.com/search?q=canary-notes",
+        search: "?" + flag + "&via=canary-notes.pdf", pathname: "/voice" });
+      p.m.opened("voice", "route");
+      p.m.begin("voice", "script")("ready");
+      const sent = p.events();
+      const { forwarded } = await submit(t, sent, { release: "abc1234" });
+      assert.equal(forwarded.length, sent.length);
+      assert.ok(forwarded.some(r => r.event === "td_page_viewed" && r.properties.ref_cat === "search"));
+      assert.ok(forwarded.some(r => r.event === "td_run_finished" && r.properties.action === "ready"));
+      assert.doesNotMatch(JSON.stringify([sent, forwarded]), /canary|google\.com|notes\.pdf/);
+      for (const { properties } of forwarded) {
+        assert.equal(isTestTraffic(properties), excluded);
+        assert.equal(isAuditTraffic(properties), audit);
+        assert.equal(properties.qa_run, audit ? "a1b2c3d4e5" : undefined);
+      }
+    });
+  }
 });

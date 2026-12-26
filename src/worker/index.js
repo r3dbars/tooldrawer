@@ -647,13 +647,15 @@ async function statusResponse(request, url, env, isHead) {
 }
 
 // Marks our own checks, which get the same routing, validation and rate limits but stay out of the
-// adoption numbers. The mark is the probe header, or ?td_probe=audit on an MCP server, because a chat
-// app may only let us set the connector's address. An audit can also name its QA run
+// adoption numbers. A connector or a link to a discovery document may only let us set the
+// address, so GET, HEAD and MCP accept ?td_probe=audit too. An audit can also name its QA run
 // (src/telemetry/qa-run.js) by header or with ?td_qa_run=. Any other label is ignored.
 function reportingEnv(request, url, env) {
   let probe = request.headers.get("X-ToolDrawer-Probe");
   if (probe !== "smoke" && probe !== "audit") {
-    if ((url.pathname !== "/mcp" && url.pathname !== "/mcp/claude") || url.searchParams.get("td_probe") !== "audit") return env;
+    const link = request.method === "GET" || request.method === "HEAD";
+    if (!link && url.pathname !== "/mcp" && url.pathname !== "/mcp/claude") return env;
+    if (!url.search || url.searchParams.get("td_probe") !== "audit") return env;
     probe = "audit";
   }
   const run = probe === "audit" && [request.headers.get("X-ToolDrawer-QA-Run"), url.searchParams.get("td_qa_run")].find(validQaRun);

@@ -3,6 +3,35 @@ import assert from "node:assert/strict";
 import { QA_RUN_RE, newQaRun, validQaRun, withHost, currentQaRun, qaRunHeaders, qaRunUrl, qaRunWhere, qaRunQuery }
   from "../scripts/loop/qa-run.mjs";
 
+test("discovery links keep their audit mark without headers and never report the address", async () => {
+  const { default: worker } = await import("../src/worker/index.js");
+  const points = [], run = "a1b2c3d4e5";
+  const env = { MCP_METRICS: "on", RELEASE_SHA: "abc1234", MCP_USAGE: { writeDataPoint: p => points.push(p) } };
+  const site = "https://example.com";
+  for (const [path, kind, tool] of [
+    ["/llms.txt", "index", "none"], ["/tools.json", "catalog", "none"],
+    ["/voice.md", "markdown", "voice"], ["/voice", "markdown", "voice"],
+  ]) {
+    for (const method of ["GET", "HEAD"]) {
+      const url = qaRunUrl(site + path + "?q=canary-notes.pdf&via=canary", run);
+      const headers = { accept: "text/markdown", "user-agent": "Canary Client", referer: site + "/canary" };
+      const response = await worker.fetch(new Request(url, { method, headers }), env);
+      assert.equal(response.status, 200);
+      assert.deepEqual(points.splice(0).map(p => p.blobs), [
+        ["discovery", kind, tool, "requested", "other", "unknown", "none", "none", "audit-abc1234", method, run],
+      ]);
+    }
+  }
+  for (const [query, headers, expected] of [
+    ["?td_probe=audit&td_qa_run=canary.pdf", {}, [["audit-abc1234", "GET"]]],
+    ["?td_qa_run=" + run, {}, [["abc1234", "GET"]]],
+    ["?td_probe=audit", { "X-ToolDrawer-Probe": "smoke" }, []],
+  ]) {
+    await worker.fetch(new Request(site + "/robots.txt" + query, { headers }), env);
+    assert.deepEqual(points.splice(0).map(p => p.blobs.slice(8)), expected);
+  }
+});
+
 test("QA run ids are short random labels in one strict format", () => {
   const ids = new Set(Array.from({ length: 500 }, () => newQaRun()));
   assert.equal(ids.size, 500);
