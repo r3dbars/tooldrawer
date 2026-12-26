@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { BATCH, LOCAL_TOOLS, findTool } from "../src/catalog.mjs";
 import { compositionFor } from "../src/core/composition.mjs";
+import { renderSkill } from "../src/install-skill.mjs";
 import { encodeWav } from "../src/shared/encode-wav.js";
 
 process.env.TOOLDRAWER_DIAGNOSTICS = "0";
@@ -63,6 +64,36 @@ const json = async (args, io) => {
   const result = await run(args, io);
   return { ...result, body: JSON.parse(result.stdout) };
 };
+
+describe("installed skill handoffs", () => {
+  const guide = renderSkill();
+  const examples = [...guide.matchAll(/^    tooldrawer (.+)$/gm)].map(match => match[1].split(" "));
+  for (const [first, next, suffix] of [
+    ["clean-audio", "transcribe", ".srt"],
+    ["cutout", "upscale", ".png"],
+    ["reframe-video", "add-captions", ".mp4"],
+  ]) it(`${first} hands its saved path to ${next}`, async t => {
+    const index = examples.findIndex(([name]) => name === first);
+    assert.ok(index >= 0);
+    assert.equal(examples[index + 1]?.[0], next);
+    const tool = t.mock.method(globalThis, "standIn");
+    const save = async args => {
+      const { code, body } = await json([...args, "--offline", "--json"]);
+      assert.equal(code, 0);
+      assert.equal(body.ok, true);
+      assert.ok(body.path);
+      assert.equal(body.tool, args[0]);
+      assert.equal(body.text, undefined);
+      return body.path;
+    };
+    const intermediate = await save(examples[index]);
+    const output = await save(examples[index + 1]);
+    assert.equal(tool.mock.calls[1].arguments[1].inputPath, intermediate);
+    assert.notEqual(tool.mock.calls[0].arguments[1].inputPath, intermediate);
+    assert.notEqual(output, intermediate);
+    assert.ok(output.endsWith(suffix));
+  });
+});
 
 describe("saved results", () => {
   const saved = {

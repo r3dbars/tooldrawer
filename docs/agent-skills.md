@@ -19,6 +19,30 @@ When the local MCP server is connected, the skill tells the agent to call the ma
 
 The shared `~/.agents` copy is the Agent Skills user folder other compatible agents may also scan. Restart the agent after install. Personal edits are kept. `install --dry-run --json` lists exact paths in `skills[]`. The longer workflow skills below stay available through `npx skills add` and MCP `skills/list`.
 
+## How can I finish a folder of files locally for free?
+
+Give the agent the folder and the result you want. The installed skill shows three pairs of commands. Each pair saves an intermediate file the next command can open. The local CLI and MCP server can repeat the pair without a ToolDrawer account or API key.
+
+For one file, use fresh output paths. Check `ok` and the returned `path` before passing it to the next step. For a folder, choose one of these commands. They need the models cached already. Check the installed commands and their limits with `tooldrawer schema <command>` first.
+
+| Ask for | Run locally | Check before handing it back |
+| --- | --- | --- |
+| Enlarge each small product cutout and keep the background transparent | `tooldrawer batch photos/ --steps cutout,upscale -o products --offline --json` | The cutout must fit 12 MB, 1,024 pixels per side and 600,000 pixels total. Compare edges on light and dark backgrounds in both PNGs. |
+| Reduce fan noise and give me subtitles for the cleaned recordings | `tooldrawer batch recordings/ --steps clean-audio,transcribe --format srt -o interviews --offline --json` | Use English speech up to 12 hours per file. Non-WAV input needs FFmpeg. Replay the cleaned WAV at the first and last SRT cues and listen for clipped words. |
+| Make my wide clips vertical with captions on the picture | `tooldrawer batch clips/ --steps reframe-video,add-captions -o vertical --offline --json` | Use English MP4s with audio up to 30 minutes. Check [video requirements](agent-cli.md#video-in-restricted-terminals). Play the final 9:16 MP4 and check framing and caption timing, especially at the end. |
+
+For outlined artwork with a flat background and matching opaque corners, try `--solid-background` in a separate output folder. Inspect the cutout before enlarging a whole set. A faint border can become obvious at 4×.
+
+For separate subtitles on a vertical clip, replace `add-captions` with `transcribe` and add `--format srt`. If the person also wants to cut pauses, edit the video first so the words match the shorter timeline. `clean-audio` saves only sound, so it cannot feed a video step.
+
+For local MCP, use [`run_batch`](agent-cli.md#many-files-in-one-command) with the same steps. For example, substitute the chosen absolute paths for the recording job.
+
+```json
+{"name":"run_batch","arguments":{"inputs":["/work/recordings"],"steps":["clean-audio","transcribe"],"format":"srt","outputDir":"/work/interviews","offline":true}}
+```
+
+Check `failed`, `pending` and `omitted` alongside `ok`. A folder scan skips subfolders and hidden entries. Get each successful item's paths from `outputs` in the manifest at `manifestPath`. Report the files and any failures without pasting transcripts. Fix failed inputs and repeat the same job to keep verified successes.
+
 ## When to write a skill
 
 Follow the [agent-first product rules](app-design.md#agent-first-product-rules). Keep reusable judgment in the skill, such as when to clean up an interview, which file to caption and how to check the last cue. Let local code handle repetition and retries. An agent should also be able to discover a new combination without installing a recipe for it. In this source checkout, [`list` and `schema`](agent-cli.md#find-the-next-step) say what each tool opens, saves and pairs well with.

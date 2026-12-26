@@ -12,20 +12,23 @@ const intro = `---
 name: tooldrawer
 description: Voiceover, transcripts or subtitles, speakers, hiss or fan noise, music-bed, ums fillers and pauses, captions, 9:16 reframe, highlights, transparent PNG cutouts, 3x upscale. Do not use for writing, code, PDFs, translation, trim-to-time, voice cloning or generating images or music.
 ---
-Prefer MCP. Do not write ffmpeg scripts. --offline --json. \`tooldrawer schema <command>\`.
+Prefer MCP. Check \`ok\`. Bulk via run_batch. Do not write ffmpeg scripts. --offline --json. \`tooldrawer schema <command>\`.
 
-    tooldrawer speak "Hello" -o a.wav
     tooldrawer reframe-video a.mp4 -o tall.mp4
     tooldrawer add-captions tall.mp4 -o out.mp4
 `;
 // The new-tool scaffold adds one example here per command.
-const examples = `    tooldrawer transcribe a.wav -o a.txt
-    tooldrawer clean-audio a.wav -o clean.wav
+const examples = `
+    tooldrawer clean-audio a.wav -o c.wav
+    tooldrawer transcribe c.wav -o c.srt
+
+    tooldrawer cutout a.jpg -o c.png
+    tooldrawer upscale c.png -o u.png
+
+    tooldrawer speak Hi -o b.wav
     tooldrawer identify-speakers a.wav -o s.json
     tooldrawer remove-music a.mp4 -o v.mp4
-    tooldrawer cutout a.jpg -o c.png
-    tooldrawer upscale a.jpg -o u.png
-    tooldrawer find-moments a.mp4 -q "scene"
+    tooldrawer find-moments a.mp4 -q car
     tooldrawer edit-video a.mp4 -o e.mp4
 `;
 const managed = text => text + "<!-- tooldrawer-install " + createHash("sha256").update(text).digest("hex") + " -->\n";
