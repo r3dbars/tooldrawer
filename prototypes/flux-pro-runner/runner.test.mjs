@@ -121,3 +121,96 @@ test("reject invalid jobs and local maintenance before consent", async () => {
     assert.equal(worker.active, false);
   }
 });
+
+test("a nested submission cannot substitute a draft under an earlier decision", async () => {
+  const { worker, requests, result } = simulate();
+  worker.postMessage({
+    ...input,
+    get prompt() {
+      assert.throws(() => worker.postMessage({ ...input, width: 1024, height: 768 }), /worker_used/);
+      return input.prompt;
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].width, 512);
+  requests[0].decide(true);
+  assert.equal((await result).width, 512);
+});
+
+test("unreadable input closes once and cannot be retried on the same worker", async () => {
+  const { worker, requests, result } = simulate();
+  worker.postMessage({ ...input, get reference() { throw Error(input.prompt); } });
+  assert.deepEqual(await result, {
+    code: "invalid_input", error: "Check the description, size and reference image.",
+  });
+  assert.equal(requests.length, 0);
+  assert.equal(worker.onmessage, null);
+  assert.throws(() => worker.postMessage(input), /worker_used/);
+});
+
+test("termination during cleanup suppresses stale output and leaves the retry alone", async () => {
+  const first = simulate();
+  const retry = simulate();
+  first.worker.postMessage(input);
+  const { decide, signal } = first.requests[0];
+  signal.addEventListener("abort", () => {
+    first.worker.terminate();
+    retry.worker.postMessage({ ...input, width: 1024, height: 768 });
+  });
+  decide(true);
+  await new Promise(resolve => signal.addEventListener("abort", resolve));
+  decide(true);
+  assert.equal(first.worker.active, false);
+  assert.equal(first.worker.onmessage, null);
+  assert.deepEqual(first.messages.map(message => !!message.status), [true]);
+  assert.equal(retry.worker.dispatched, false);
+  retry.requests[0].decide(true);
+  assert.equal((await retry.result).width, 1024);
+});
+
+test("a late consent error cannot undo a decision or affect a concurrent attempt", async () => {
+  const pending = Promise.withResolvers();
+  let confirm;
+  const first = simulate({ requestConsent({ decide }) { confirm = decide; return pending.promise; } });
+  const other = simulate();
+  first.worker.postMessage(input);
+  other.worker.postMessage(input);
+  confirm(true);
+  pending.reject(Error(input.prompt));
+  confirm(false);
+  other.worker.terminate();
+  other.requests[0].decide(true);
+  assert.equal((await first.result).origin, "pro-simulation");
+  assert.equal(first.messages.length, 2);
+  assert.equal(other.worker.dispatched, false);
+  assert.deepEqual(other.messages, []);
+});
+
+test("retry after failure needs a new decision even for the same input", async () => {
+  const failed = simulate({ simulateFailure: true });
+  failed.worker.postMessage(input);
+  const { decide, signal } = failed.requests[0];
+  decide(true);
+  assert.equal((await failed.result).code, "pro_failed");
+  assert.equal(signal.aborted, true);
+  assert.equal(failed.worker.onmessage, null);
+
+  const retry = simulate();
+  retry.worker.postMessage(input);
+  decide(true);
+  assert.equal(retry.worker.dispatched, false);
+  assert.deepEqual(retry.messages, []);
+  retry.requests[0].decide(true);
+  assert.equal((await retry.result).blob.type, "image/png");
+  assert.equal(failed.messages.length, 2);
+});
+
+test("cancellation while reading the draft prevents consent and dispatch", () => {
+  const { worker, requests, messages } = simulate();
+  worker.postMessage({ ...input, get prompt() { worker.terminate(); return input.prompt; } });
+  assert.equal(worker.active, false);
+  assert.equal(worker.dispatched, false);
+  assert.equal(worker.onmessage, null);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(messages, []);
+});
