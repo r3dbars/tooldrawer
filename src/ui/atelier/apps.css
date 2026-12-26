@@ -369,20 +369,19 @@
 .model-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap }
 .model-note a:hover { color: var(--text) }
 .model-note span { display: inline-block; white-space: nowrap }
-/* Ready and the delete button put the upscaler status on a second line
-   on narrow phones. Start it there so it doesn't jump across the panel. */
+/* A download size puts the upscaler status on a second line on narrow
+   phones. Start it there so it doesn't jump across the panel. */
 @media (max-width: 360px) {
-  .standalone .app:has(main[data-panel=upscale]:not([hidden])) .model-note span { width: 100% }
+  .standalone .app:has(main[data-panel=upscale]:not([hidden])) .model-note span:not(.ready) { width: 100% }
 }
-.model-note .ready::before {
-  content: "";
-  display: inline-block;
-  width: 8px;
-  height: 4px;
-  margin: 0 6px 3px 3px;
-  border: solid light-dark(#16804b, #70d9a0);
-  border-width: 0 0 1.75px 1.75px;
-  transform: rotate(-45deg);
+/* A saved model is the normal state, so only a screen reader hears about it.
+   The line still shows a download size, a failed delete and progress. */
+.model-note .ready {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .image-compare { min-width: 0 }
