@@ -572,3 +572,25 @@ test("the loopback preview advertises no nonexistent guide or public entry", asy
   }
   assert.equal((await get("/voice-engine.html")).headers.get("x-robots-tag"), "noindex");
 });
+
+test("task copy promises only the files and searches each browser tool has", () => {
+  const source = path => readFileSync(new URL("../src/tools/" + path, import.meta.url), "utf8");
+  const copy = tool => JSON.stringify([guides[tool], ...SEARCH_PAGES.filter(page => page.tool === tool)]);
+  // Remove Background Music saves WAV files only on the website.
+  assert.doesNotMatch(source("remove-music.js"), /video\/(?:mp4|webm)/);
+  assert.doesNotMatch(copy("remove-music"), /export WAV or video/i);
+  // Speech to Text saves TXT, so no page may say its SRT, VTT or JSON can be attached.
+  assert.doesNotMatch(source("transcribe.js"), /\.srt|\.vtt/);
+  assert.doesNotMatch(copy("identify-speakers"), /(?:JSON|SRT|VTT)[^.]* from \[?Speech to Text|Transcribe the recording first in Speech to Text/);
+  // Best moments also weighs loudness, and nothing here searches spoken words.
+  assert.match(source("find-moments/core.js"), /High energy/);
+  assert.doesNotMatch(copy("find-moments"), /hunt a phrase, type it|ranks what the picture does|search the same footage later without/);
+});
+
+test("the main task pages for the large tools state the length limit and the download", () => {
+  for (const path of ["/find-video-moments", "/horizontal-to-vertical-video", "/word-by-word-captions", "/remove-background-music", "/who-is-speaking"]) {
+    const page = JSON.stringify(SEARCH_PAGES.find(entry => entry.path === path));
+    assert.match(page, /up to \d+ (?:minutes|MB)/, path + " limit");
+    assert.match(page, /about \d+ MB/, path + " download");
+  }
+});

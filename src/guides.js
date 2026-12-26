@@ -271,6 +271,7 @@ export const guides = {
     input: "One photo such as JPG, PNG, WebP or HEIC",
     output: "PNG with a transparent, white or dark background",
     limit: "Photos up to 4,096 pixels on the longest side keep their full size. Larger photos are scaled down.",
+    downloadNote: ". On a computer, a photo with small gaps inside the subject can download a second model, a little larger than the first",
     linkText: "Remove a photo background",
     title: "Remove a Photo Background for Free and Save a PNG",
     description: "Cut out a subject for free in your browser. Check the edges against light and dark backgrounds, then save a transparent PNG or a copy with a solid color.",

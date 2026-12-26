@@ -1,7 +1,9 @@
 import { VOICE_COUNT } from "./guides.js";
 import { SEARCH_PATHS } from "./search-paths.js";
 import { DOWNLOAD_SIZE } from "./tools/drawers.js";
-import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
+import {
+  MAX_BROWSER_AUDIO_MB, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES, MAX_VIDEO_MINUTES,
+} from "./tools/limits.js";
 import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 
 // Task pages answer one search with the working tool on the page. Every claim
@@ -181,6 +183,7 @@ export const SEARCH_PAGES = [
         h: "What does my browser download?",
         p: [
           `The first time you use the tool, your browser downloads about ${DOWNLOAD_SIZE.cutout} for the background removal model. It runs in this tab.`,
+          "On a computer, a photo with small gaps inside the subject can download a second model, a little larger than the first. It fills holes the first model cut by mistake.",
         ],
       },
       {
@@ -357,10 +360,10 @@ export const SEARCH_PAGES = [
   {
     path: "/horizontal-to-vertical-video",
     tool: "reframe-video",
-    title: "Turn a Horizontal Video Vertical for Free | ToolDrawer",
+    title: "Turn a Horizontal Interview Vertical, Speaker in Frame | ToolDrawer",
     description: "Make a vertical interview that follows the speaker. Check each handoff, pick another face or stack both people, then save a 9:16 copy without uploading.",
-    h1: "How do I make a horizontal video vertical for free?",
-    lede: `Choose a wide video up to ${MAX_VIDEO_MINUTES} minutes long. Follow speaker moves the vertical frame as people take turns. Check who stays in view, then save a 9:16 copy with the original sound and length.`,
+    h1: "How do I make a horizontal interview vertical and follow the speaker?",
+    lede: `Choose a wide video up to ${MAX_VIDEO_MINUTES} minutes long. Follow speaker moves the vertical frame as people take turns. Check who stays in view, then save a free 9:16 copy with the original sound and length.`,
     sections: [
       {
         h: "Follow a conversation across the screen",
@@ -388,10 +391,10 @@ export const SEARCH_PAGES = [
   {
     path: "/vertical-video-9-16",
     tool: "reframe-video",
-    title: "Crop a Video to 9:16 for Free | ToolDrawer",
-    description: "Convert a wide video to 9:16 on your computer. Compare a tight crop with the whole picture, check the edges and save a vertical copy up to 1080 × 1920.",
-    h1: "How can I crop a video to 9:16 for free?",
-    lede: `Open a wide clip in desktop Chrome and move the gold frame over the part you want to keep. Save video makes a vertical copy up to 1080 × 1920. Videos can be up to ${MAX_VIDEO_MINUTES} minutes long.`,
+    title: "Crop a Video to 9:16 Without Losing the Edges | ToolDrawer",
+    description: "Fit a wide video into 9:16 for free on your computer. Keep the whole picture over a blurred copy or drag a tight crop, then save up to 1080 × 1920.",
+    h1: "How can I crop a video to 9:16 without cutting off the edges?",
+    lede: `Choose Whole picture to keep the full width over a blurred copy, or drag the gold frame to pick what stays. It’s free in desktop Chrome for videos up to ${MAX_VIDEO_MINUTES} minutes and saves up to 1080 × 1920.`,
     sections: [
       {
         h: "Compare a crop with the full width",
@@ -450,10 +453,10 @@ export const SEARCH_PAGES = [
   {
     path: "/add-captions-to-video",
     tool: "add-captions",
-    title: "Add Captions to a Video for Free Without a Watermark | ToolDrawer",
+    title: "Add Captions So a Video Works on Mute, Free | ToolDrawer",
     description: "Generate English captions on your computer. Correct names, preview the video on mute and save an MP4 or WebM with permanent captions and no watermark.",
-    h1: "How can I add captions to a video for free?",
-    lede: `Choose an English video up to ${MAX_VIDEO_MINUTES} minutes long in desktop Chrome. Check the captions and press Save video. You get a copy with permanent captions and no watermark. No account needed.`,
+    h1: "How can I caption a video so people can follow it on mute?",
+    lede: `Choose an English video up to ${MAX_VIDEO_MINUTES} minutes long in desktop Chrome. Read each phrase with the sound off, fix mistakes and press Save video. The copy has permanent captions and no watermark. No account needed.`,
     sections: [
       {
         h: "Make the video easy to follow on mute",
@@ -541,9 +544,9 @@ export const SEARCH_PAGES = [
   {
     path: "/who-is-speaking",
     tool: "identify-speakers",
-    title: "Identify Speakers in Audio or Video Free | ToolDrawer",
+    title: "See Who Spoke When in a Meeting Recording Free | ToolDrawer",
     description: "Find who spoke when in a meeting, interview or podcast. Label up to eight speakers, review overlapping turns and save JSON, SRT, VTT or TXT locally.",
-    h1: "See who spoke when in a recording",
+    h1: "See who spoke when in a meeting recording",
     lede: "See who spoke when in a meeting for free. Choose a recording with up to eight voices, replay a turn to check the speaker and save the timeline as text.",
     sections: [
       {
@@ -559,7 +562,7 @@ export const SEARCH_PAGES = [
         list: [
           "A line like “00:12 - 00:17 Guest” marks five seconds of speech. Save JSON if you also want each speaker’s total speaking time.",
           "Two bars can overlap. Brief interruptions and similar voices can lead to a wrong label. Replay the exchange before quoting anyone.",
-          `Choose one audio or video file up to ${MAX_FILE_MB} MB. Your browser needs to be able to decode the sound.`,
+          `Choose one audio or video file up to ${MAX_FILE_MB} MB. Your browser needs to be able to decode the sound. The first use downloads about ${DOWNLOAD_SIZE["identify-speakers"]}.`,
         ],
       },
     ],
@@ -572,11 +575,11 @@ export const SEARCH_PAGES = [
   {
     path: "/identify-speakers-in-audio",
     tool: "identify-speakers",
-    title: "Identify Speakers in Audio Free, No Upload | ToolDrawer",
+    title: "Add Speaker Names to a Transcript or Subtitles Free | ToolDrawer",
     description:
-      "Label who spoke when in a WAV, MP3 or M4A on your device. Hear a short sample per voice, type names, and save JSON, SRT, VTT or TXT. Up to eight people.",
-    h1: "Identify speakers in an audio recording",
-    lede: "Label interview speakers for free on your device. Play a sample of each voice, type a name and attach a timed transcript if you want the words too.",
+      "Identify the host and guest in an audio recording, attach a timed transcript and save subtitles that show who said each line. Free, on your device.",
+    h1: "Add speaker names to an interview transcript",
+    lede: "Name each voice in an interview for free on your device. Attach a timed SRT, VTT or JSON transcript, then save a copy that shows who said each line.",
     sections: [
       {
         h: "Label the host and guest in an interview",
@@ -610,10 +613,10 @@ export const SEARCH_PAGES = [
   {
     path: "/remove-background-music",
     tool: "remove-music",
-    title: "Remove Background Music from Audio Free | ToolDrawer",
+    title: "Remove Music Behind a Voice Recording for Free | ToolDrawer",
     description: "Separate speech from background music for free in your browser. Compare the voice and backing track with the original, then save either as a stereo WAV.",
-    h1: "Remove background music and keep the voice",
-    lede: "Separate speech from music for free in your browser. Choose a file up to 200 MB, listen to each track and save either one as a stereo WAV.",
+    h1: "Remove background music from a voice recording",
+    lede: `Separate speech from music for free in your browser. Choose a file up to ${MAX_REMOVE_MUSIC_MINUTES} minutes and ${MAX_BROWSER_AUDIO_MB} MB, listen to each track and save either one as a stereo WAV.`,
     sections: [
       {
         h: "Check a podcast intro over music",
@@ -624,8 +627,9 @@ export const SEARCH_PAGES = [
         ],
       },
       {
-        h: "What may still come through",
+        h: "Before you use the result",
         list: [
+          `The first use downloads about ${DOWNLOAD_SIZE["remove-music"]}. Your recording stays on your device.`,
           "Singing can stay with the spoken voice. If the host talks over a chorus, listen to that section before using the result.",
           "For a fan, hum or hiss behind speech, use [Clean Up Audio](/clean-audio).",
         ],
@@ -633,7 +637,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "How do I remove background music from audio for free?", a: "Open the clip in Remove Background Music and choose Voice only to hear the speech. Choose Save voice WAV to keep that track. No upload or account is required." },
-      { q: "How much audio can I separate at once?", a: "Choose one file up to 200 MB. The time limit is 15 minutes on desktop and 5 minutes on phones, tablets and narrow browser windows." },
+      { q: "How much audio can I separate at once?", a: `Choose one file up to ${MAX_BROWSER_AUDIO_MB} MB. The time limit is ${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop and ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones, tablets and narrow browser windows.` },
       { q: "Can I transcribe just the voice?", a: "Yes. Select Voice only, open More options and choose Transcribe for English speech. Check the words where the music was loudest." },
     ],
     related: ["/remove-music-from-video", "/remove-background-noise"],
@@ -658,7 +662,7 @@ export const SEARCH_PAGES = [
       {
         h: "File and time limits",
         p: [
-          "Choose a file up to 200 MB. Clips can run for 15 minutes on a desktop or 5 minutes on a phone, tablet or narrow screen.",
+          `Choose a file up to ${MAX_BROWSER_AUDIO_MB} MB. Clips can run for ${MAX_REMOVE_MUSIC_MINUTES} minutes on a desktop or ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on a phone, tablet or narrow screen.`,
           "If the picture makes a short clip too large, export just its audio from the editor. Keep the silence at the start so the new track lines up.",
         ],
       },
@@ -733,6 +737,7 @@ function workflowPages() {
       ],
     },
     "/video-dialogue": {
+      title: "Clean Up the Audio in a Video and Keep It in Sync | ToolDrawer",
       description: "Reduce noise in video dialogue for free. Keep the original timing, save a mono WAV and replace the camera sound in an editor or with ffmpeg.",
       lede: "Choose a video up to 2 hours long. Leave Shorten pauses off to keep speech in sync. Cleanup is free and gives you a WAV to put back under the picture.",
       sections: [
@@ -802,6 +807,7 @@ function workflowPages() {
       ],
     },
     "/clean-before-transcribing": {
+      title: "Should You Clean Up Audio Before Transcribing It? | ToolDrawer",
       description: "Does noise removal improve transcription? In our 12-clip test it barely changed the total and sometimes added errors. See the counts, then try your clip.",
       lede: "Transcribe the original first. You can try cleanup for free if words are missing. In our 12-clip test, errors fell from 157 to 151 overall but rose on some clips.",
       sections: [
@@ -903,6 +909,7 @@ function workflowPages() {
       ],
     },
     "/verify-voice-memo": {
+      title: "Check a House Number in a Voice Memo Transcript | ToolDrawer",
       h1: "How can I check an address in a voice memo for free?",
       description: "Find a street name in a voice memo on your device. Replay the original number, check for corrections and copy the address you confirmed.",
       lede: "Choose the English voice memo and find the street in the transcript. Replay the number in the original audio before copying it. Was it eighteen or eighty?",
@@ -1006,6 +1013,7 @@ function workflowPages() {
       ],
     },
     "/proofread-aloud": {
+      title: "Hear a Draft Read Aloud to Proofread It | ToolDrawer",
       h1: "How can I hear my draft read aloud for free?",
       description: "Listen to an English draft at 0.8× in your browser. Replay a sentence, fix missing or swapped words in your document and check the revision at normal speed.",
       lede: "Paste your English draft and press Play. Follow the highlighted words as you listen. Try 0.8× to catch a missing word or hear “from” where you meant “form”.",
@@ -1026,6 +1034,7 @@ function workflowPages() {
       ],
     },
     "/pronounce-names": {
+      title: "Fix How Text to Speech Pronounces a Name | ToolDrawer",
       h1: "How do I get a free AI voice to say a name correctly?",
       description: "Test a name in an English sentence. Try a second spelling for the narrator, compare the sound and keep the original spelling in captions.",
       lede: "Play the name in a full sentence. If the voice mispronounces it, try spelling it by sound in the script. Keep the correct spelling on screen.",
@@ -1225,8 +1234,8 @@ function workflowPages() {
           "Choose Save PNG. Open the file properties to confirm 640 × 360 pixels for this example. Check diagonal lines in the saved image for jagged edges.",
         ] },
         { h: "Compared with ordinary resizing", p: [
-          "We reduced a 640 × 360 drawing to 320 × 180 and doubled it again. In this test, Image Upscaler came closer to the original than ordinary bicubic resizing. A different image can give a different result.",
-          "The PNG grew from 5 KB to 57 KB. For a 3× example, compare [a 224-pixel macaw](/examples/macaw.webp) with [the 672-pixel version](/examples/macaw-3x.webp).",
+          "We reduced three 640 × 360 drawings to 320 × 180 and doubled them again. Image Upscaler came closer to the original than ordinary bicubic resizing on all three. Photos can behave differently, so compare your own image before you save.",
+          "The files grew from 7 to 15 KB up to 70 to 178 KB. For a 3× example, compare [a 224-pixel macaw](/examples/macaw.webp) with [the 672-pixel version](/examples/macaw-3x.webp).",
         ] },
         { h: "Set the same width in a terminal", code: "npx -y tooldrawer upscale thumb.png --width 640 -o thumb-640.png",
           after: "For the full 4× enlargement of the same thumbnail, replace --width 640 with --width 1280 and use a new output name." },
@@ -1246,7 +1255,7 @@ function workflowPages() {
           "Keep the full 4× size or set Export width to the width you need. Choose Save PNG.",
           "Place the saved file on a colored slide. The color should show through the corners and holes in the logo. Try a dark slide too, so you can spot a pale fringe.",
         ] },
-        { h: "What we measured on a 256 × 256 badge", p: ["After enlargement the corners stayed fully clear and the center stayed solid. The soft edge was one to two pixels wide. The file grew from 6 KB to 132 KB."] },
+        { h: "What we measured on a 256 × 256 badge", p: ["After enlargement the corners stayed fully clear and the center stayed solid. The soft edge was about four pixels wide at the new size. The file grew from 12 KB to 531 KB."] },
         { h: "How much of a slide will it fill?", p: ["On a 1,920-pixel-wide slide, the original badge covers about 13% of the width at its native size. The enlarged badge covers 53%."] },
       ],
       faq: [
@@ -1264,10 +1273,9 @@ function workflowPages() {
           "Look closely at similar shapes such as B and 8, 5 and 6, or 0 and D. If a digit is unclear, check another copy or take a sharper photo.",
           "Choose Save PNG for a larger illustration. Reopen it at the size you’ll use and check the text again.",
         ] },
-        { h: "When B6 became B8", p: ["We drew “LOT 4078 B6 EXP 09/27” at six font sizes and ran text recognition on the originals and enlarged copies."], list: [
-          "At 10 to 20 pixels, the software read every enlarged version correctly.",
-          "At 8 pixels, it read “B6” correctly in the original and “B8” in the enlargement.",
-          "At 6 pixels, it read the enlarged label as “LOY 4D78 B5 EXP 02127”.",
+        { h: "When the date changed", p: ["We drew “LOT 4078 B6 EXP 09/27” at six font sizes and ran text recognition on the originals and enlarged copies."], list: [
+          "At 8 to 20 pixels, the software read every enlarged version correctly.",
+          "At 6 pixels, it read “09/27” as “0227” in the enlargement. By eye, “B6” looked like “B5”.",
         ], after: "These results apply to this label. A different font, background or blur can change which characters are easy to confuse." },
       ],
       faq: [
