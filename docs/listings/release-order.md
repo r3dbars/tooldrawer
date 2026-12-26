@@ -36,7 +36,7 @@ The telemetry collector and the pages keep the check.
 3. URL inspection → Request indexing, in this order. Google limits requests per day, so finish the list the next day if it stops you:
    - `/`
    - `/install`
-   - `/voice`, `/transcribe`, `/clean-audio`, `/cutout`, `/upscale`, `/edit-video`, and `/add-captions` and `/reframe-video` once they are live
+   - `/voice`, `/transcribe`, `/clean-audio`, `/cutout`, `/upscale`, `/edit-video`, `/add-captions`, `/reframe-video`, `/find-moments`, `/identify-speakers`, `/remove-music`
    - `/free-text-to-speech`, `/ai-voiceover`, `/free-transcription`, `/remove-background`, `/remove-background-noise`, `/upscale-small-image`
 4. [Bing Webmaster Tools](https://www.bing.com/webmasters) → Import from Google Search Console. Submit the same sitemap.
 5. After a week, follow [search measurement](../search-measurement.md#after-a-week-then-monthly).

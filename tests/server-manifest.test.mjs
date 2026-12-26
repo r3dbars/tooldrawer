@@ -11,10 +11,13 @@ test("MCP Registry manifest identifies the current ToolDrawer release", () => {
   assert.equal(server.name, "io.github.r3dbars/tooldrawer");
   assert.equal(server.version, readJson("package.json").version);
   assert.ok(server.description.trim() && server.description.length <= 100);
+  for (const word of ["voiceovers", "transcripts", "audio", "background", "upscaling", "captions", "video", "speakers", "music"])
+    assert.ok(server.description.includes(word), word);
 });
 
 test("MCP Registry exposes the hosted connector and local npm stdio package without credentials", () => {
   assert.equal(server.websiteUrl, new URL(HOSTED_MCP_URL).origin);
+  assert.equal(new URL(server.websiteUrl).search, "", "websiteUrl must stay unlabeled so tests/server-manifest.test.mjs pins the plain address");
   assert.deepEqual(server.remotes, [{ type: "streamable-http", url: HOSTED_MCP_URL }]);
   assert.deepEqual(server.packages, [
     {

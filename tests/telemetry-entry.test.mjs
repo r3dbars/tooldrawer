@@ -26,7 +26,7 @@ test("referrers map to a category; the address never matters beyond its host", (
       "https://www.perplexity.ai/search/x", "https://copilot.microsoft.com/"],
     mcp_dir: ["https://glama.ai/mcp/servers/x", "https://registry.modelcontextprotocol.io/v0/servers", "https://mcpservers.org/",
       "https://www.pulsemcp.com/servers/x", "https://lobehub.com/mcp/x", "https://mcp.so/server/x", "https://smithery.ai/",
-      "https://hub.docker.com/mcp/server/x"],
+      "https://hub.docker.com/mcp/server/x", "https://mcp.directory/server/x"],
     github: ["https://github.com/example/list", "https://example.github.io/", "https://gist.github.com/x"],
     npm: ["https://www.npmjs.com/package/tooldrawer", "https://npmjs.org/"],
     social: ["https://t.co/abc", "https://x.com/", "https://www.reddit.com/r/x", "https://news.ycombinator.com/item?id=1",
