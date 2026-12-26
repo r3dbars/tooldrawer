@@ -1,10 +1,11 @@
-// Usage: node scripts/flux-preview.mjs [--port 60948] [--site-port 60949] [--hugging-face]
+// Usage: node scripts/flux-preview.mjs [--port 60948] [--site-port 60949] [--hugging-face | --packed]
 // Use npm run dev:flux to start both processes. Keep the same
 // preview port and browser profile to reuse the existing verified OPFS files.
 // By default read only the local Hugging Face cache. --hugging-face instead
 // lets the browser request missing blocks directly from Hugging Face on
 // Generate. This exposes standard HTTP metadata and can transfer 16 GB.
 // No POSTs are forwarded. Stop the preview with Ctrl+C.
+// --packed serves losslessly packed blocks from the local cache only.
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer, request } from "node:http";
@@ -41,7 +42,15 @@ function relay(req, res, sitePort, run) {
   upstream.end();
 }
 
-export async function startFluxPreview({ port = 60948, sitePort = 60949, direct = false, load = cachedPart } = {}) {
+async function loadPacked(pin, { start, size, index }) {
+  const { packedPart } = await import("./flux-packed-source.mjs");
+  return packedPart(pin, { start, size, index });
+}
+
+export async function startFluxPreview({
+  port = 60948, sitePort = 60949, direct = false, packed = false, load = cachedPart,
+} = {}) {
+  if (packed && direct) throw Error("Packed blocks require the local model cache.");
   const run = newQaRun();
   const manifest = JSON.parse(asset("manifest.json"));
   const engine = asset("engine.js");
@@ -53,6 +62,10 @@ export async function startFluxPreview({ port = 60948, sitePort = 60949, direct 
     ["/flux/manifest.json", JSON.stringify(manifest)],
     ["/flux/shapes.json", asset("shapes.json")],
   ]);
+  if (packed) {
+    assets.set("/flux/engine.js", "self.FLUX_PACKED=true;\n" + engine);
+    assets.set("/flux/unpack.js", asset("unpack.js"));
+  }
   const art = new Map(["flat", "tools"].map(kind => {
     const path = "/art/" + kind + "/generate-image.svg";
     return [path, readFileSync(new URL("../public" + path, import.meta.url))];
@@ -78,12 +91,15 @@ export async function startFluxPreview({ port = 60948, sitePort = 60949, direct 
       return res.writeHead(200, { "Content-Type": type }).end(assets.get(req.url));
     }
     if (direct || req.headers["sec-fetch-site"] !== "same-origin") return reject(403);
-    const part = modelPart(req.url, manifest.files);
+    // Both transports use the same pinned block boundaries and transfer slots.
+    const usePacked = packed && req.url.startsWith("/flux/packed/");
+    const part = modelPart(usePacked ? req.url.replace("/flux/packed/", "/flux/files/") : req.url, manifest.files);
     if (!part || req.headers.range !== undefined) return reject(416);
     if (active >= 4) return reject(503);
     active++;
     try {
-      const bytes = await load(manifest.files[part.name], part);
+      const read = usePacked ? loadPacked : load;
+      const bytes = await read(manifest.files[part.name], part);
       if (!res.destroyed) res.writeHead(200, {
         "Content-Type": "application/octet-stream", "Content-Length": bytes.length,
       }).end(bytes);
@@ -107,12 +123,14 @@ if (isMain(import.meta)) {
     port: { type: "string", default: "60948" },
     "site-port": { type: "string", default: "60949" },
     "hugging-face": { type: "boolean" },
+    packed: { type: "boolean" },
   });
   const port = Number(flags.port), sitePort = Number(flags["site-port"]);
   if (![flags.port, flags["site-port"]].every(value => /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535) ||
       port === sitePort) refuse("Choose two distinct ports from 1 to 65535.", import.meta);
-  const direct = Boolean(flags["hugging-face"]);
-  await startFluxPreview({ port, sitePort, direct });
+  const direct = Boolean(flags["hugging-face"]), packed = Boolean(flags.packed);
+  if (packed && direct) refuse("--packed cannot be combined with --hugging-face.", import.meta);
+  await startFluxPreview({ port, sitePort, direct, packed });
   console.log(direct ? "Browser downloads enabled from Hugging Face (up to 16 GB)." : "Local model cache only.");
   console.log(`http://${host}:${port}/generate-image?td_probe=audit`);
 }

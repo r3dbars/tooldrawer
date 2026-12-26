@@ -1,7 +1,8 @@
-// Usage: npm run dev:flux -- [--hugging-face] [--port 60948] [--site-port 60949]
+// Usage: npm run dev:flux -- [--hugging-face | --packed] [--port 60948] [--site-port 60949]
 // Build the private image generator and start its loopback website and model relay.
 // The default source is the local Hugging Face cache. --hugging-face lets the
 // browser request missing blocks from Hugging Face after explicit consent (16 GB).
+// --packed serves losslessly packed blocks from the local cache only.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
@@ -16,13 +17,15 @@ async function start() {
     "site-port": { type: "string", default: process.argv.includes("--beta") ? "61548" : "60949" },
     beta: { type: "boolean" },
     "hugging-face": { type: "boolean" },
+    packed: { type: "boolean" },
   });
   const beta = Boolean(flags.beta);
   if (beta && flags["hugging-face"]) refuse("Beta already uses direct downloads.", import.meta);
   const port = Number(flags.port), sitePort = Number(flags["site-port"]);
   if (![flags.port, flags["site-port"]].every(value => /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535) ||
       port === sitePort) refuse("Choose two distinct ports from 1 to 65535.", import.meta);
-  const direct = Boolean(flags["hugging-face"]);
+  const direct = Boolean(flags["hugging-face"]), packed = Boolean(flags.packed);
+  if (packed && (direct || beta)) refuse("--packed requires the local cache without --beta or --hugging-face.", import.meta);
   if (!direct && !beta) {
     const { files } = JSON.parse(readFileSync(new URL("../public/flux/manifest.json", import.meta.url)));
     try {
@@ -63,7 +66,7 @@ async function start() {
       await delay(250);
     }
     if (site.exitCode !== null || site.signalCode) return process.exitCode = site.exitCode ?? 1;
-    if (!beta) proxy = await startFluxPreview({ port, sitePort, direct });
+    if (!beta) proxy = await startFluxPreview({ port, sitePort, direct, packed });
     console.log(beta || direct ? "Hugging Face downloads enabled (up to 16 GB)." : "Local model cache only.");
     console.log("http://" + host + ":" + (beta ? sitePort : port) + page);
     const [status] = await done;
