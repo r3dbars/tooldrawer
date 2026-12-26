@@ -16,6 +16,12 @@ export function originEdits({ id, camel, title, mb }) {
     add("scripts/sync-cli-shared.mjs", "export const SHARED_FILES = Object.freeze([\n",
       `  ["${src + from}", "${shared + to}"],\n`, true);
   }
+  // The pull request and push filters both list what the package copies.
+  edits.push({ name: ".github/workflows/local-package.yml", anchor: '      - "scripts/edit-video-runtime.mjs"\n', times: 2,
+    code: `      - "${src}/**"\n      - "${src}/origins.json"\n      - "${src}/core.js"\n` });
+  // The tests that say how each tool's files arrive, and that they wait for a chosen file.
+  add("tests/loopback-model-delivery.test.mjs", "    };\n    const liveIds = TOOLS_CATALOG", `      "${id}": ["origin-assets.js", "cli/origin-assets.mjs"],\n`);
+  add("tests/model-download.test.mjs", "const ON_FIRST_USE = [", `"${id}", `, true);
   add("scripts/model-labels.mjs", '  "src/tools/remove-music/origins.json",', `  "${src}/origins.json",\n`);
   const runtime = "scripts/edit-video-runtime.mjs";
   add(runtime, '"music-worker.js",', `"${id}-worker.js", `);
@@ -89,10 +95,16 @@ export async function loadAssets(options) {
 `;
 }
 
-export function registerOrigins({ file, graphs = [], id, camel, title, model, revision, insert, creates, todo, run, cwd = process.cwd() }) {
+// Read and check a pin manifest once, with the download size people will see.
+export function readOrigins(file) {
   const text = readFileSync(file, "utf8");
   const pins = JSON.parse(text);
   assert.deepEqual(checkManifest(pins, { text }), []);
+  const mb = Math.max(1, Math.round(manifestWireBytes(pins, { mirrored: false }) / 1e6));
+  return { text, pins, mb, size: mb + " MB" };
+}
+
+export function registerOrigins({ origins: { text, pins, mb, size }, graphs = [], id, camel, title, model, revision, insert, creates, todo, run, cwd = process.cwd() }) {
   const assets = [];
   for (const [key, pin] of Object.entries(pins)) {
     assert(/^[\w.-]+$/.test(key) && !Object.hasOwn(Object.prototype, key));
@@ -111,14 +123,13 @@ export function registerOrigins({ file, graphs = [], id, camel, title, model, re
       assert(asset && (!part.sha256 || asset.sha256 === part.sha256), "Missing or mismatched pin: " + part.file);
     }
   }
-  const mb = Math.max(1, Math.round(manifestWireBytes(pins, { mirrored: false }) / 1e6));
   const files = originFiles({ id, todo, originsText: text });
   for (const [rel, body] of Object.entries(files)) {
     if (existsSync(join(cwd, rel))) throw Error("Refusing to replace " + rel);
     creates.set(rel, body);
   }
   for (const edit of originEdits({ id, camel, title, mb })) {
-    insert(edit.name, edit.anchor, edit.code, edit.after);
+    insert(edit);
   }
-  return { size: mb + " MB", mb, loader: originLoader({ id, title }) };
+  return { size, mb, loader: originLoader({ id, title }) };
 }

@@ -3,15 +3,20 @@ import { decodeAudioToMono, toPcm16 } from "../src/core/audio.mjs";
 import { getCacheDir } from "../src/core/cache-dir.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { constants, copyFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import { OutputRecoveryError, sha256, withOutputGroup } from "../src/core/io.mjs";
+import fs, { constants, copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
+  musicThreads,
   removeMusic,
   removeMusicCacheStatus,
   removeMusicModels,
+  startableThreads,
 } from "../src/tools/remove-music.mjs";
 import {
   createStreamingWavWriter,
@@ -152,6 +157,28 @@ test("streaming WAV writer and 48 kHz resampler match browser core bit-for-bit",
   }
 });
 
+test("a late conflict on the second WAV removes the new first WAV and preserves the competing file", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-stems-conflict-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const voice = join(dir, "voice.wav");
+  const music = join(dir, "music.wav");
+  const first = await createStreamingWavWriter(voice);
+  const second = await createStreamingWavWriter(music);
+  try {
+    await assert.rejects(withOutputGroup({}, async stage => {
+      await first.finalize(stage);
+      assert.deepEqual((await readdir(dir)).filter(name => name.endsWith(".wav")), []);
+      await second.finalize(stage);
+      await writeFile(music, "another writer");
+    }), /already exists/);
+  } finally {
+    await first.abort();
+    await second.abort();
+  }
+  assert.deepEqual(await readdir(dir), ["music.wav"]);
+  assert.equal(await readFile(music, "utf8"), "another writer");
+});
+
 test("removeMusic validates stem, input path, keepVideo, and overwrite safety", async () => {
   const dir = await mkdtemp(join(tmpdir(), "td-rm-validate-"));
   try {
@@ -189,6 +216,26 @@ test("removeMusic validates stem, input path, keepVideo, and overwrite safety", 
   }
 });
 
+test("music separation uses as many threads as the website's worker on the same computer", async () => {
+  const { threadsFor } = await import("../../../src/tools/remove-music/worker.js");
+  for (const cores of [1, 2, 3, 4, 10, 64]) {
+    assert.equal(musicThreads(cores), threadsFor(false, true, { hardwareConcurrency: cores }));
+  }
+});
+
+test("music separation uses one thread when worker threads cannot start", async () => {
+  assert.equal(await startableThreads(1), 1);
+  assert.equal(await startableThreads(3), 3);
+  // Node's permission model throws from the constructor. A process limit reports an error event.
+  class Denied { constructor() { throw new Error("ERR_ACCESS_DENIED"); } }
+  class Failing extends EventEmitter {
+    constructor() { super(); setImmediate(() => this.emit("error", new Error("ERR_WORKER_INIT_FAILED"))); }
+    async terminate() {}
+  }
+  assert.equal(await startableThreads(4, Denied), 1);
+  assert.equal(await startableThreads(4, Failing), 1);
+});
+
 test("streamed SCNet stems match browser WASM samples across chunk boundaries", async (t) => {
   const [model] = await removeMusicModels();
   const cached = join(getCacheDir(), "remove-music", model.sha256 + ".bin");
@@ -196,29 +243,44 @@ test("streamed SCNet stems match browser WASM samples across chunk boundaries", 
 
   const dir = await mkdtemp(join(tmpdir(), "td-scnet-parity-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const result = await removeMusic({
-    inputPath: recording,
-    outputPath: join(dir, "voice.wav"),
-    musicOutputPath: join(dir, "music.wav"),
-    stem: "both",
-    offline: true,
-  });
-
-  // Run the browser's in-memory path independently of the streaming package.
-  const ort = await import("../src/video-runtime/ort.wasm.min.mjs");
-  ort.env.wasm.numThreads = 1;
-  const session = await ort.InferenceSession.create(await readFile(cached), { executionProviders: ["wasm"] });
-  t.after(() => session.release());
   const input = await readFile(recording);
   const { mixL, mixR } = decodePcmWavToStereo44k(input, parsePcmWavBuffer(input));
-  const stems = await separateTracks(mixL, mixR, async (data, dims) => {
-    const spec = new ort.Tensor("float32", data, dims);
-    const { y } = await session.run({ spec });
-    return y.data;
+  // In a clip this short, the last bit of some samples depends on the thread count (3 or more),
+  // so this also fails if the command quietly drops to one thread.
+  const short = join(dir, "short.wav");
+  const end = Math.round(0.9 * SCNET_SAMPLE_RATE);
+  await writeFile(short, Buffer.from(encodeStereoWav(mixL.slice(0, end), mixR.slice(0, end))));
+
+  // Run the browser's in-memory path here on the website's thread count, independently of the
+  // streaming package. The tests after this one share this threaded runtime.
+  const ort = await import("../src/video-runtime/ort.wasm.min.mjs");
+  Object.assign(ort.env.wasm, {
+    numThreads: musicThreads(),
+    wasmPaths: "./",
+    wasmBinary: await readFile(new URL("../src/video-runtime/ort-wasm-simd-threaded.wasm", import.meta.url)),
   });
-  for (const [stem, path] of [["voice", result.path], ["music", result.musicPath]]) {
-    const expected = encodeStereoWav(stems[stem + "L"], stems[stem + "R"]);
-    assert.ok((await readFile(path)).equals(Buffer.from(expected)), stem + " WAV differs from browser");
+  const session = await ort.InferenceSession.create(await readFile(cached), { executionProviders: ["wasm"] });
+  t.after(() => session.release());
+
+  const cli = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
+  for (const [name, path] of [["full", recording], ["short", short]]) {
+    // The command runs in its own process and an empty folder: the threaded runtime must not
+    // look for its files there.
+    const { stdout } = await execFileAsync(process.execPath, [
+      cli, "remove-music", path, "--stem", "both", "-o", join(dir, name + "-voice.wav"),
+      "--music-output", join(dir, name + "-music.wav"), "--offline", "--json", "--full",
+    ], { cwd: dir });
+    const result = JSON.parse(stdout);
+    const wav = await readFile(path);
+    const mix = decodePcmWavToStereo44k(wav, parsePcmWavBuffer(wav));
+    const stems = await separateTracks(mix.mixL, mix.mixR, async (data, dims) => {
+      const { y } = await session.run({ spec: new ort.Tensor("float32", data, dims) });
+      return y.data;
+    });
+    for (const [stem, output] of [["voice", result.path], ["music", result.musicPath]]) {
+      const expected = encodeStereoWav(stems[stem + "L"], stems[stem + "R"]);
+      assert.ok((await readFile(output)).equals(Buffer.from(expected)), `${name} ${stem} WAV differs from browser`);
+    }
   }
 });
 
@@ -295,6 +357,10 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
       readFile(voiceOut),
       readFile(musicOut),
     ]);
+    assert.equal(wavResult.sha256, sha256(voiceBuf));
+    assert.equal(wavResult.musicSha256, sha256(musicBuf));
+    assert.equal(wavResult.bytes, voiceBuf.length);
+    assert.equal(wavResult.musicBytes, musicBuf.length);
     assert.equal(voiceBuf.length, origBuf.length);
     assert.equal(musicBuf.length, origBuf.length);
     // Verify voice + music reconstructs mix within 2 LSB of 16-bit quantization across chunk seams!
@@ -368,7 +434,8 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
       assert.equal(vidResult.musicPath, join(workDir, "demo-music.wav"));
       assert.equal(vidResult.sampleRate, 48000);
       assert.ok(vidResult.bytes > 1000);
-      assert.match(vidResult.sha256, /^[0-9a-f]{64}$/);
+      assert.equal(vidResult.sha256, sha256(await readFile(vidResult.path)));
+      assert.equal(vidResult.musicSha256, sha256(await readFile(vidResult.musicPath)));
 
       const [{ stdout: inProbeJson }, { stdout: outProbeJson }] = await Promise.all([
         execFileAsync("ffprobe", ["-v", "error", "-show_streams", "-of", "json", testVideo]),
@@ -445,5 +512,103 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
     if (prevCacheDir === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
     else process.env.TOOLDRAWER_CACHE_DIR = prevCacheDir;
     await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("removeMusic rolls back both stems on cancellation or full disk and reports a retained backup", async t => {
+  if (!(await removeMusicCacheStatus()).ready) return t.skip("Requires cached SCNet");
+  const dir = await mkdtemp(join(tmpdir(), "td-stems-save-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const inputPath = join(dir, "clip.wav");
+  const outputPath = join(dir, "voice.wav");
+  const musicOutputPath = join(dir, "background.wav");
+  const { samples } = await decodeAudioToMono(recording, SCNET_SAMPLE_RATE);
+  const speech = samples.subarray(22050, 44100);
+  await writeFile(inputPath, encodeStereoWav(speech, speech));
+  await writeFile(outputPath, "previous voice");
+  await writeFile(musicOutputPath, "previous background");
+
+  for (const fault of ["cancel", "full", "recovery"]) {
+    const stop = new AbortController();
+    const { rename } = fs;
+    let replaced = false;
+    fs.rename = async (from, to) => {
+      if (to === musicOutputPath) throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+      if (to === outputPath && fault === "recovery" && replaced) throw new Error("Restore blocked");
+      await rename(from, to);
+      if (to === outputPath) {
+        replaced = true;
+        if (fault === "cancel") stop.abort();
+      }
+    };
+    syncBuiltinESMExports();
+    let done = false, recoveryHint;
+    try {
+      await assert.rejects(removeMusic({
+        inputPath, outputPath, musicOutputPath, stem: "both", offline: true, overwrite: true,
+        signal: stop.signal,
+        onProgress: event => { if (event.stage === "done") done = true; },
+      }), err => {
+        if (fault === "cancel") assert.equal(err.name, "AbortError");
+        if (fault === "full") {
+          assert.equal(err.code, "ENOSPC");
+          assert.match(err.hint, /disk space/i);
+        }
+        if (fault === "recovery") {
+          assert.ok(err instanceof OutputRecoveryError);
+          assert.ok(err.hint.includes(outputPath));
+          recoveryHint = err.hint;
+        }
+        return true;
+      });
+    } finally {
+      fs.rename = rename;
+      syncBuiltinESMExports();
+    }
+    assert.equal(replaced, true);
+    assert.equal(done, false);
+    assert.equal(await readFile(musicOutputPath, "utf8"), "previous background");
+    const files = await readdir(dir);
+    const backup = files.find(name => name.endsWith(".bak"));
+    assert.equal(files.length, fault === "recovery" ? 4 : 3);
+    if (fault === "recovery") assert.ok(backup && recoveryHint.includes(join(dir, backup)));
+    assert.equal(await readFile(backup ? join(dir, backup) : outputPath, "utf8"), "previous voice");
+  }
+});
+
+test("removeMusic closes the WAV input even when setup stops before the first sample", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-stems-setup-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { open } = fs;
+  const inputs = [];
+  fs.open = async (path, ...args) => {
+    const file = await open(path, ...args);
+    if (path === recording) inputs.push(file);
+    if (args[0] === "wx" && path.includes(".side.wav.")) {
+      file.write = async () => { throw Object.assign(new Error("Disk full"), { code: "ENOSPC" }); };
+    }
+    return file;
+  };
+  syncBuiltinESMExports();
+  try {
+    const options = {
+      inputPath: recording, outputPath: join(dir, "voice.wav"), musicOutputPath: join(dir, "side.wav"),
+      stem: "both", offline: true,
+    };
+    const stop = new AbortController();
+    await assert.rejects(removeMusic({
+      ...options, signal: stop.signal,
+      onProgress: event => { if (event.stage === "model") stop.abort(); },
+    }), { name: "AbortError" });
+    assert.deepEqual(inputs.map(file => file.fd), [-1]);
+    if ((await removeMusicCacheStatus()).ready) {
+      await assert.rejects(removeMusic(options), { code: "ENOSPC" });
+      assert.deepEqual(inputs.map(file => file.fd), [-1, -1]);
+    }
+    assert.deepEqual(await readdir(dir), []);
+  } finally {
+    fs.open = open;
+    syncBuiltinESMExports();
+    for (const file of inputs) await file.close();
   }
 });

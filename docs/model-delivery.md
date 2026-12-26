@@ -102,7 +102,9 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 | Failure messages carry a fixed `code`, contain the word "download", and never include URLs or file names. | comment in `delivery.js`; `tests/telemetry-delivery.test.mjs` |
 | The manifest and its CLI copy must be byte-identical. | `node scripts/sync-cli-shared.mjs --check`, run by `npm run check` |
 | `cachedModel` stores only complete, size-checked bytes and rechecks the SHA-256 on every cache read. | `cached-model.js`; `tests/cached-model.test.mjs` |
-| The model libraries read their own saved files without checking them. When a CPU model fails to start, `dropDamaged` deletes each saved file that does not match its pin. Background Remover then downloads it and finishes the same job. The speech tools ask the person to try again. | `cached-model.js`, `inference.js`, `engine-runtime.js`; `tests/perf-tool-warm.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| When a CPU model fails to start, `dropDamaged` deletes saved files that fail their integrity checks. Background Remover downloads replacements and continues. Speech to Text retries once online after removing a damaged model or runtime. Offline, it keeps the recording so the person can reconnect and press Retry. Text to Speech asks the person to try again. | `cached-model.js`, `inference.js`, `engine-runtime.js`, `engine.js`; `tests/perf-tool-warm.test.mjs`, `tests/engine.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| Transformers.js also saves the ONNX Runtime files it runs on the processor. `dropDamaged` checks those against hashes in `cached-model.js`. Update the version and both hashes there with the library. | `tests/cached-model.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| A video worker opened by its versioned address asks for its libraries by their own version, so the browser keeps them and the next file works without a connection. The version changes only with a library. | `video-libraries.js`, `src/worker/video-runtime.js`; `tests/mcp-video.test.mjs`, `tests/edit-video-runtime.test.mjs`, `tests/qa/offline-second-file.spec.mjs` |
 | After a failed session, the next load in that worker imports a fresh copy of the library, because Transformers.js keeps the failed one. | `load` in `inference.js` and `engine-runtime.js`; `tests/perf-tool-warm.test.mjs` |
 
 ## Failure and fallback
@@ -126,6 +128,28 @@ The count resets after a successful load, a page reload or an interrupted attemp
 `stats.dropped` holds the reason for an interruption. The page passes that reason back in `stats.backup` when it changes the order. Only the existing `stats.mirror_fallback` and `stats.fallback_reason` go on the worker's `ready` mark. The reason for the first switch comes from the status, code and error name alone. See [Fallback reasons](telemetry-reference.md#fallback-reasons) for the fixed labels.
 
 Other limits: the engine stops after 60 s without progress and each inference step has 90 s (`createEngine` in [`engine.js`](../src/tools/engine.js)). `cachedModel` waits at most 30 s for another tab's download lock, then loads on its own. `npm run models` runs three downloads at once. Its metadata HEADs time out after 10 s and retry up to 3 times. Full downloads time out after 300 s and never retry. A failed hash is never retried.
+
+## Without a connection
+
+**A tab that is already open and warm works with no connection at all:**
+
+- A tool that finished one file can do another, and save it.
+- A tool whose download stopped halfway says so. Verified small files stay saved. A large file that stopped starts over on the next try.
+- A damaged saved model needs a connection once, to replace it.
+
+**A website tool page also opens with no connection, after a reload or after the browser was closed,** once that tool has been ready on the device. The website's service worker, [`offline-worker.js`](../src/ui/offline-worker.js), answers when the network cannot. [`offline.js`](../src/ui/offline.js) decides when to keep something, and `scripts/build-offline-worker.mjs` lists what a build needs.
+
+- Nothing is kept until the open tool's model is saved. Then the worker keeps the website's own code (2.6 MB, about 0.8 MB to download), every tool's page, and the libraries the tool really loaded (up to about 24 MB). It never downloads a model.
+- The network always comes first. A saved copy answers only when the request fails, or when the site no longer has the file an older open page asks for.
+- Each build has a store of its own, which counts only when it is complete. An interrupted update leaves the last complete one in use. The store before it stays for tabs still open.
+- Every saved file has its SHA-256 and is checked when it is used. A damaged one is deleted and fetched again on the next visit with a connection. Our own files are checked against the build's hashes. For a library from a public host the hash is the one it had when it was saved.
+- Pages are saved by path alone, without the query or the hash. Files, text, results and usage events are never in these stores. **Clear cache** removes them with the models.
+- A new version of a library needs one visit with a connection. So does a video tool whose first job has not finished.
+- If a release is taken back to one without `/sw.js`, browsers keep the worker they have. Online visits still get the older site.
+- The homepage and the task pages do not open without a connection. Chat cards have no service worker.
+- Code a worker loads must match the list in [`offline-code.js`](../src/tools/offline-code.js), or it is not kept. After you add or update a library, run the test below.
+
+`tests/offline.test.mjs` runs the built worker against a stand-in network. `tests/qa/offline-restart.spec.mjs` closes a real browser and opens it again with no connection.
 
 ## What not to do
 

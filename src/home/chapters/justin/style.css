@@ -1,30 +1,33 @@
-.justin{width:min(90%,1160px);margin:auto;padding:clamp(86px,12svh,152px) 0 clamp(60px,10svh,130px)}
-.justin .question{width:100%;min-height:72px;padding:10px 12px 10px 24px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--panel2);border-radius:20px;font-size:clamp(19px,2vw,29px);font-weight:520;letter-spacing:-.045em}
-.justin .question span{display:grid;place-items:center;width:48px;height:48px;background:var(--hot);border-radius:15px;color:var(--bg)}
-.justin .question svg{width:24px;height:24px}
-.justin .question:active span{scale:.94}
-.justin .story{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);align-items:center;gap:5%;margin-top:clamp(12px,2vw,26px)}
-.justin .him{container-type:inline-size;width:100%;max-width:480px;text-align:center;justify-self:center}
-.justin .letter{position:relative;isolation:isolate;color:var(--bg);font-size:clamp(16.5px,1.4vw,20px);letter-spacing:-.015em;line-height:1.43;padding:1.65em 1.85em 1em;overflow-wrap:anywhere}
-.justin .letter::before,.justin .letter::after{content:"";position:absolute;z-index:-1;background:var(--ink)}
-.justin .letter::before{inset:0;clip-path:polygon(18px 0,calc(100% - 18px) 0,calc(100% - 18px) 6px,calc(100% - 6px) 6px,calc(100% - 6px) 18px,100% 18px,100% calc(100% - 18px),calc(100% - 6px) calc(100% - 18px),calc(100% - 6px) calc(100% - 6px),calc(100% - 18px) calc(100% - 6px),calc(100% - 18px) 100%,18px 100%,18px calc(100% - 6px),6px calc(100% - 6px),6px calc(100% - 18px),0 calc(100% - 18px),0 18px,6px 18px,6px 6px,18px 6px)}
-.justin .letter::after{width:30px;height:30px;right:calc(100% - 1px);top:42%;clip-path:polygon(100% 0,100% 100%,0 100%,0 80%,25% 80%,25% 60%,50% 60%,50% 40%,75% 40%,75% 0)}
-.justin .letter p+p{margin-top:.65em}
-.justin .letter em{display:block}
-.justin .gloss{font-size:.85em;color:var(--faint)}
+/* One card at a time on a screen that holds still, with the picture above the words and Justin beside them.
+   The frame is as tall as the window gets when a phone hides its address bar; --bar keeps the words above that edge. */
+.justin{--bar:0px;height:625vh}
+.justin .frame{position:sticky;top:0;height:100vh;overflow:clip;touch-action:pan-y pinch-zoom}
+@supports(height:100lvh){.justin{--bar:calc(100lvh - 100svh);height:625lvh}.justin .frame{height:100lvh}}
+.justin .scene{position:absolute;inset:0;width:100%;height:100%;max-width:none;image-rendering:pixelated}
+.justin .asked{position:absolute;z-index:3;left:0;right:0;top:36%;translate:0 -50%;text-align:center;font-size:min(10.4vw,20svh,190px);line-height:.98;font-weight:720;letter-spacing:-.06em;white-space:nowrap;pointer-events:none}
+.justin .asked i{position:relative;display:inline-block;font-style:normal}
+.justin .frame .asked i:not(.on){visibility:hidden}
+.justin .asked .last::after{content:"";position:absolute;left:calc(100% + .1em);top:.12em;width:.09em;height:.82em;background:var(--hot)}
+.justin .card{position:absolute;z-index:2;left:max(5vw,calc(50vw - 640px));bottom:calc(var(--bar) + clamp(40px,8svh,88px));width:min(60vw,840px);font-size:clamp(17px,1.5vw,22px);line-height:1.43;letter-spacing:-.015em}
+.justin .card p{text-wrap:balance}
+.justin .card p+p{margin-top:.8em}
+.justin .want{font-size:clamp(38px,min(5.8vw,10svh),92px);line-height:.98;letter-spacing:-.055em;font-weight:660}
+.justin .first{width:min(50vw,700px)}
+.justin h2{font-size:clamp(48px,min(7.6vw,13.5svh),124px);line-height:.95;letter-spacing:-.06em;font-weight:760;white-space:nowrap}
+.justin h2 span{color:var(--hot)}
+.justin .first .want{font-size:clamp(30px,min(4.2vw,7.4svh),68px);line-height:1.12;letter-spacing:-.04em;font-weight:600;margin-top:.6em}
+.justin .last .want{font-size:clamp(32px,min(4.7vw,8.2svh),74px)}
 .justin .links{display:flex;flex-wrap:wrap;column-gap:1.2em;font-weight:560}
-.justin .links a{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline;text-underline-offset:.24em;text-decoration-color:#0a0a0c60}
+.justin .card .links{margin-top:.35em}
+.justin .links a{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline;text-underline-offset:.24em;text-decoration-color:#ffffff70}
 .justin .links a:hover{text-decoration-color:var(--hot)}
-@media(max-width:849px){
-  .justin{max-width:560px}
-  .justin .story{grid-template-columns:100%;gap:38px}
-  .justin .question{padding-left:18px;min-height:66px}
-  .justin .letter{padding:1.4em 1.25em .9em}
-  .justin .letter::after{right:22%;top:-29px;rotate:90deg}
-}
-@media(prefers-reduced-motion:reduce){.justin .question{display:none}}
+.justin .frame>.off{opacity:0;pointer-events:none}
+.justin .press{position:absolute;z-index:2;left:0;top:0;display:grid;place-items:center;color:var(--bg);font-weight:680;letter-spacing:-.045em;line-height:1;white-space:nowrap;touch-action:manipulation}
+.justin .press::after{content:"";position:absolute;inset:-9px}
+.justin .press:focus-visible{outline:3px dashed var(--ink);outline-offset:6px}
 
-#mascot{position:relative;aspect-ratio:240/222;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#mascot{position:absolute;z-index:1;right:max(3vw,calc(50vw - 640px));bottom:-1px;height:min(44svh,34vw);aspect-ratio:240/222;translate:var(--across,0) var(--down,0);mix-blend-mode:lighten;transform-origin:88% 100%;transition:scale .5s steps(7);user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+.hello #mascot{scale:1.28}
 #mascot canvas,#mascot img{display:block;position:absolute;image-rendering:pixelated;width:100%;height:auto;left:0;top:0}
 #mascot img{width:86.667%;left:6.667%;top:5.4%}
 #mascot.ready img{display:none}
@@ -32,10 +35,29 @@
 #mascot button:focus-visible{outline:2px dashed var(--hot);outline-offset:3px}
 #mascot .hello-hit{inset:4% 2% 32% 4%}
 #mascot .fans-hit{inset:68% 18% 2% 18%}
-.justin h2{font-size:14.4cqw;letter-spacing:-.056em;line-height:1.08;margin:3cqw 0 0;font-weight:760}
-.justin h2 span{display:inline;color:var(--hot)}
-.justin .hint{color:#b6b7c3;font-size:15px;line-height:1.4;letter-spacing:-.02em;margin-top:12px}
-.justin .question span{transition:transform .18s ease}
-.justin .question:hover span{transform:translateY(-2px)}
-@media(prefers-reduced-motion:reduce){.justin .question span{transition:none}}
-#mascot:not(.ready) :is(canvas,button),#mascot:not(.ready) ~ .hint{visibility:hidden}
+#mascot:not(.ready) :is(canvas,button){visibility:hidden}
+
+@media(max-width:849px){
+  .justin .card{left:20px;right:20px;width:auto;bottom:calc(var(--bar) + 25svh)}
+  .justin .card p+p{margin-top:.6em}
+  .justin .asked{font-size:min(17.5vw,13svh);top:33%}
+  .justin .asked .typed>span{display:block}
+  .justin .want{font-size:clamp(28px,min(9.6vw,5.2svh),64px)}
+  .justin .last .want{font-size:clamp(23px,min(8.2vw,4.3svh),52px)}
+  .justin h2{font-size:clamp(44px,min(15vw,8svh),100px)}
+  .justin .first{bottom:calc(var(--bar) + 31svh)}
+  .justin .first .want{font-size:clamp(26px,min(8.6vw,4.6svh),54px)}
+  #mascot{right:auto;left:50%;--across:-50%;height:calc(var(--bar) + 23svh);transform-origin:50% 100%}
+  .hello #mascot{scale:1.25}
+}
+@media(max-width:360px){.justin .card{font-size:15.5px}}
+
+/* Reduced motion: nothing holds still or changes, so the cards follow each other down the page. */
+.justin.calm{height:auto;width:min(90%,1160px);margin:auto;padding:110px 0 60px}
+.justin.calm .frame{position:static;height:auto;overflow:visible;display:flex;flex-direction:column}
+.justin.calm .frame>.scene{display:none}
+.justin.calm .asked{position:static;translate:none;text-align:left;font-size:clamp(28px,5vw,60px)}
+.justin.calm .frame .asked i{visibility:visible}
+.justin.calm #mascot{position:relative;order:-1;left:0;right:0;translate:none;height:300px;width:fit-content;margin-bottom:20px}
+.justin.calm .card{position:relative;left:0;right:0;bottom:0;width:auto;margin-top:clamp(40px,9svh,90px)}
+.justin.calm .card .scene{position:static;height:auto;aspect-ratio:16/7;margin-bottom:22px}

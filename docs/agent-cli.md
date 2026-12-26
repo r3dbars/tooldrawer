@@ -223,11 +223,14 @@ Every command except `mcp` accepts `--json` for machine-readable output. In `--j
 tooldrawer --version
 tooldrawer --help
 tooldrawer list --json
+tooldrawer list --json --index
 tooldrawer schema
 tooldrawer schema speak
 tooldrawer cache status --json
 tooldrawer doctor --json
 ```
+
+To choose a command, start with `tooldrawer list --json --index`. Each entry in `tools` has a `cliName` and a one-sentence `summary`. The separate `batch` entry uses the same fields. Pass the chosen name to `tooldrawer schema <cliName>` for options, file types and examples. To narrow either list, add `--query "remove background noise"` and optionally `--limit 3`. Older versions that lack `--index` in `list --help` can still use `list --json`.
 
 `list --json` has one short entry for each tool. `schema <tool>` prints that entry with two JSON Schemas: `input` for the options and `output` for the reply. `schema` alone prints this for every tool. The options go by their MCP names, and a description names the flag where the CLI calls it something else. `tooldrawer <command> --help` also lists the flags that only the CLI has. With `--json` it is `{ "ok", "command", "help" }`.
 
@@ -256,6 +259,10 @@ A failed system call keeps its own code, such as `EACCES` (no permission) or `EN
 **Release 0.6.0 replaces an existing output file without asking, and even the input file if you give the same path. Always use a new output name with it, or update.**
 
 No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. A folder it cannot write to also exits `2` before any download. No command writes over its own input file, even through a symlink or hard link.
+
+When Reframe Video saves a video and its scene file, or Find Video Moments saves clips, thumbnails and a report, it prepares the files together. If saving stops partway through, it tries to restore the previous export. If the error names a backup, check that copy and the output before retrying. On drives without hard links, a backup may need as much free space as the original. A newly created file can be visible while it copies. Wait for the command to finish before reading it.
+
+Use separate output paths for concurrent jobs. ToolDrawer checks for changes before replacing or restoring a file. Another writer can still change a file between the check and the filesystem operation. An edit that preserves size and modification time may go undetected. A forced exit or power loss can leave a mix of old and new files.
 
 Commands that use model files add two fields to their `--json` result, including `cache prepare` but not `batch`:
 
@@ -298,6 +305,19 @@ When a tool saves a file, `--json` and local MCP return a short receipt: `path`,
 - **To read a saved transcript**, open the file at `path` and read the part you need. You don't have to run the job again.
 - **To get everything in the reply**, ask before the job runs with `--json --full` or MCP `full: true`.
 - **Without an output path**, `transcribe` saves nothing, so it returns the transcript.
+
+### Use exported highlights as video inputs
+
+In the development build, `find-moments --export-clips` adds a start time to each MP4 filename. Read `exportedClips[].path` from the reply. If you also save a report with `-o`, the top-level `path` points to that JSON file.
+
+This example uses `jq` to list the clips from this run. If the list is missing or empty, stop before processing any video.
+
+```sh
+tooldrawer find-moments ./long.mp4 --highlights --top 5 --pad 12 --export-clips ./clips/ --json |
+  jq -er '.exportedClips[]?.path'
+```
+
+For each clip, pass its path to `reframe-video` unless you ran `remove-music` first. In that case use the returned MP4 path. Keep any `identify-speakers` JSON separate. The [vertical clips example](../public/.well-known/agent-skills/tooldrawer/SKILL.md#long-video-to-vertical-clips) shows both optional steps and captions.
 
 ### Many files in one command
 
@@ -754,7 +774,7 @@ Design the command and MCP schema alongside the panel. Follow the [agent-first p
 7. **Let people prepare it offline.** Add the model files to `PREPARE_TARGETS` in `src/core/assets.mjs`.
 8. **Export it** from `src/index.mjs`. `test/composition.test.mjs` then names any place in steps 4, 7 and 8 you missed.
 9. **Update the lists kept by hand.** Some tests keep a list or an example for each tool and fail until you add yours. Run `npm test --prefix packages/tooldrawer` and `node --test tests/agent-discovery.test.mjs tests/install-configs.test.mjs tests/local-package.test.mjs` to find them. Then add the tool to this doc and `packages/tooldrawer/README.md`.
-10. **Wire headless discovery.** Add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md` and run `node scripts/build-agent-skills.mjs`, which updates the digest and the package's copy. `tests/agent-discovery.test.mjs` passes every `localCli`, skill and `llms.txt` command through the CLI's own argument parser, so a wrong command or flag fails `npm run check`. Still run the command once yourself to see real output.
+10. **Wire headless discovery.** When a release puts the command on npm, take the id out of `NOT_ON_NPM` in `src/worker/install-md.js` and add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md` and run `node scripts/build-agent-skills.mjs`, which updates the digest and the package's copy. `tests/agent-discovery.test.mjs` passes every `localCli`, skill and `llms.txt` command through the CLI's own argument parser, so a wrong command or flag fails `npm run check`. Still run the command once yourself to see real output.
 11. **Test with real output.** Add an end-to-end case to `test/e2e.test.mjs` that checks the file itself (audio length, pixels, text), not only `ok: true`. Run the commands below.
 
 ### Add an option

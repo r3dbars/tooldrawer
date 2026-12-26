@@ -33,8 +33,10 @@ console.log(cwd);
 const local = name => join(cwd, name);
 const read = name => readFileSync(local(name), "utf8");
 const write = (name, content) => writeFileSync(local(name), content);
-for (const name of ["LICENSE", "AGENTS.md", "src", "tests", "scripts/check-fast.mjs", "scripts/edit-video-runtime.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs", "scripts/args.mjs", "scripts/bench/tool-metrics.mjs", "packages/tooldrawer/bin",
-  "packages/tooldrawer/src", "packages/tooldrawer/test/options.test.mjs", "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE", "package.json"]) cpSync(name, local(name), { recursive: true });
+for (const name of ["LICENSE", "AGENTS.md", "src", "tests", "scripts/check-fast.mjs", "scripts/edit-video-runtime.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs", "scripts/args.mjs", "scripts/bench/tool-metrics.mjs",
+  "README.md", "public/install.html", "public/.well-known/agent-skills", ".github/workflows/local-package.yml", "scripts/build-agent-skills.mjs",
+  "scripts/qa-matrix.mjs", "scripts/qa/telemetry-coverage-cli.mjs", "scripts/connector-acceptance.mjs", "packages/tooldrawer/bin",
+  "packages/tooldrawer/src", "packages/tooldrawer/test", "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE", "package.json"]) cpSync(name, local(name), { recursive: true });
 symlinkSync(resolve("packages/tooldrawer/node_modules"), local("packages/tooldrawer/node_modules"), "dir");
 const audit = () => ({ ...process.env, TOOLDRAWER_CACHE_DIR: local("cache"), TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID().replaceAll("-", "").slice(0,10) });
 function run(script, args, ok = true) {

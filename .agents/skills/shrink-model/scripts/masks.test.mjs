@@ -11,7 +11,7 @@ const sharp = createRequire(new URL("../../../../packages/tooldrawer/package.jso
 
 test("equal IoU can hide new omissions and background leaks", async t => {
   const dir = mkdtempSync(join(tmpdir(), "masks-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   async function save(name, values, gray = false, width = 2) {
     const path = join(dir, name + ".png");
     const data = Buffer.from(gray ? values : values.flatMap(a => [0, 0, 0, a]));
@@ -61,7 +61,7 @@ test("removing two specks cannot pay for a missing pixel on a five-pixel strand"
 
 test("saved PNG ranking rejects the thin loss on grayscale and RGBA targets", async t => {
   const dir = mkdtempSync(join(tmpdir(), "judge-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   const { createHash } = await import("node:crypto");
   const { writeFileSync } = await import("node:fs");
   async function save(name, pixels, gray = false) {

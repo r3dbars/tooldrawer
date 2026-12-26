@@ -20,7 +20,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, installSkill, jsonLines, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, addShell, baseEnv, headlessCheck, installSkill, jsonLines, mcpFailed, runAgent } from "./common.mjs";
 import { scratchTmp } from "./isolate.mjs";
 
 export const cli = "codex";
@@ -122,8 +122,11 @@ export function parse(text) {
       const query = it.query || it.action?.query;
       if (typeof query === "string") (out.queries ??= []).push(query);
     }
-    if (it.type === "mcp_tool_call") out.toolCalls.push({ server: it.server, name: it.tool, args: it.arguments || {}, error: isError(it) });
-    if (it.type === "command_execution" && it.command) out.shellCommands.push(it.command);
+    if (it.type === "mcp_tool_call") {
+      const call = { server: it.server, name: it.tool, args: it.arguments || {} };
+      out.toolCalls.push({ ...call, error: isError(it) || it.status === "declined" || mcpFailed(call, it.result, it) });
+    }
+    if (it.type === "command_execution" && it.command) addShell(out, it.command, it.aggregated_output, ["failed", "declined"].includes(it.status) || it.exit_code);
     if (it.type === "agent_message" && it.text) texts.push(it.text);
   }
   out.finalText = texts.at(-1) || "";

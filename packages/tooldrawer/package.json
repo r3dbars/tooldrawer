@@ -48,7 +48,7 @@
   },
   "scripts": {
     "start": "node ./bin/tooldrawer.mjs mcp",
-    "prepack": "npm ls --omit=dev @modelcontextprotocol/sdk zod playwright-core 1>&2 && node ../../scripts/build-video-cli.mjs",
+    "prepack": "npm ls --omit=dev --all 1>&2 && node ../../scripts/build-video-cli.mjs",
     "test": "node --test --test-timeout=300000 --import=../../scripts/test-end.mjs --test-global-setup=../../scripts/test-temp.mjs --test-reporter=../../scripts/test-reporter.mjs test/*.test.mjs"
   },
   "dependencies": {

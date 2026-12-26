@@ -1,7 +1,10 @@
 // The model line under a tool: its size, what is saved, and what Delete removes.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { cachedModel } from "../src/tools/cached-model.js";
+import { REFRAME_ASSETS } from "../src/tools/reframe-video/assets.js";
 import { compactBucket, downloadMB, reframeBucket, videoBucket } from "../src/tools/model-storage.js";
 import { kittenRuntime } from "../src/tools/kitten.js";
 import { models as pins } from "../src/tools/model-manifest.js";
@@ -36,30 +39,50 @@ class Element extends EventTarget {
 
 function page(t, saved, tool = {}, id = "edit-video", engine) {
   const bucket = engine ? compactBucket : id === "reframe-video" ? reframeBucket : videoBucket;
-  const buckets = new Map([[compactBucket, new Set(["https://example.com/other-tool.onnx"])]]);
-  if (saved) buckets.set(bucket, new Set([...buckets.get(bucket) ?? [], ...saved]));
+  const buckets = new Map([[compactBucket, new Map([["https://example.com/other-tool.onnx", null]])]]);
+  if (saved) {
+    if (!buckets.has(bucket)) buckets.set(bucket, new Map());
+    for (const url of saved) buckets.get(bucket).set(url, null);
+  }
+  const storage = {
+    has: async name => buckets.has(name),
+    open: async name => {
+      if (!buckets.has(name)) buckets.set(name, new Map());
+      const entries = buckets.get(name);
+      return {
+        keys: async () => [...entries.keys()].map(url => ({ url })),
+        delete: async r => entries.delete(r.url ?? r),
+        match: async url => entries.get(url)?.clone(),
+        put: async (url, response) => {
+          if (url === storage.fullAt) throw new DOMException("Full", "QuotaExceededError");
+          entries.set(url, response);
+        },
+      };
+    },
+    delete: async name => buckets.delete(name),
+  };
   const globals = {
     document: Object.assign(new EventTarget(), { createElement: tag => new Element(tag), hidden: true, getElementById: () => ({ dataset: { engine } }) }),
     window: Object.assign(new EventTarget(), { confirm: () => true }),
     location: new URL("https://tooldrawer.app/" + id),
     navigator: { onLine: true },
     MutationObserver: class { observe() {} disconnect() {} },
-    caches: {
-      has: async name => buckets.has(name),
-      open: async name => ({ keys: async () => [...buckets.get(name)].map(url => ({ url })), delete: async r => buckets.get(name).delete(r.url) }),
-      delete: async name => buckets.delete(name),
-    },
+    caches: storage,
   };
   const before = Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   t.after(() => {
     for (const [key, value] of before) value ? Object.defineProperty(globalThis, key, value) : delete globalThis[key];
   });
+  return { buckets, storage, ...mount(id, tool) };
+}
+
+function mount(id, tool = {}) {
   const bar = new Element("div");
   bar.app = new Element("div");
   showModelNote(id, bar, () => tool);
   const [note, remove] = bar.children;
-  return { buckets, note, remove };
+  return { note, remove };
 }
 const until = async check => {
   for (let i = 0; i < 200 && !check(); i++) await new Promise(r => setTimeout(r, 5));
@@ -91,10 +114,61 @@ test("every file tool with a model has a line that says its size", async t => {
 });
 
 test("each missing file keeps the model from reading as ready, and what is saved can be deleted", async t => {
-  for (const missing of files.keys()) {
+  const optional = VIDEO_ASSETS.filter(file => file.optional).map(file => file.url);
+  for (const missing of [...files.keys()].filter(url => !optional.includes(url))) {
     const { note, remove } = page(t, [...files.keys()].filter(url => url !== missing));
     await until(() => !remove.hidden);
     assert.doesNotMatch(note.textContent, /Ready/, missing);
+  }
+});
+
+test("a quota failure keeps other downloads ready and only the missing file needs a retry", async t => {
+  const { storage } = page(t);
+  const loads = [], notes = [];
+  async function load(bucket, url) {
+    const bytes = new TextEncoder().encode(url);
+    const integrity = "sha256-" + createHash("sha256").update(bytes).digest("base64");
+    const result = await cachedModel(url, integrity, bytes.length, undefined, async () => {
+      loads.push(url);
+      return bytes;
+    }, bucket, note => notes.push(note));
+    assert.deepEqual(result, bytes);
+  }
+  async function ready(id) {
+    const { note, remove } = mount(id);
+    await until(() => !remove.hidden);
+    return note.textContent.includes("Ready on this device");
+  }
+  // Captions uses a subset of Edit Video's bucket. Reframe has a separate one.
+  const missing = VIDEO_ASSETS.find(f => f.path === "fire.onnx").url;
+  const fill = async () => {
+    for (const { url } of REFRAME_ASSETS) await load(reframeBucket, url);
+    for (const url of files.keys()) if (url !== missing) await load(videoBucket, url);
+    await load(videoBucket, missing);
+  };
+  storage.fullAt = missing;
+  await fill();
+  assert.deepEqual(notes.filter(n => n.kind === "error").map(n => n.err.code), ["quota_exceeded"]);
+  assert.equal(await ready("edit-video"), false);
+  assert.equal(await ready("add-captions"), true);
+  assert.equal(await ready("reframe-video"), true);
+
+  storage.fullAt = undefined;
+  loads.length = 0;
+  await fill();
+  assert.deepEqual(loads, [missing]);
+  assert.equal(await ready("edit-video"), true);
+  loads.length = 0;
+  await fill();
+  assert.deepEqual(loads, []);
+});
+
+test("a model saved by a job reads as ready without the two files the job never asks for", async t => {
+  const asked = VIDEO_ASSETS.filter(file => !/special_tokens_map|chat_template/.test(file.path)).map(file => file.url);
+  assert.equal(asked.length, VIDEO_ASSETS.length - 2);
+  for (const id of ["edit-video", "add-captions"]) {
+    const { note } = page(t, asked, {}, id);
+    await until(() => /Ready on this device/.test(note.textContent));
   }
 });
 
@@ -136,7 +210,7 @@ test("Delete removes a downloadable voice model with the voices saved for it", a
   await until(() => /Ready on this device/.test(note.textContent));
   assert.match(note.textContent, /^Phonon 31M/);
   await remove.onclick();
-  assert.deepEqual([...buckets.get(compactBucket)], ["https://example.com/other-tool.onnx"]);
+  assert.deepEqual([...buckets.get(compactBucket).keys()], ["https://example.com/other-tool.onnx"]);
   assert.equal(remove.hidden, true);
 });
 

@@ -56,6 +56,19 @@ export function unreadableNote(text) {
   return `${ENGLISH_ONLY} It skips ${shown.join(", ")}${words.length > 3 ? ` and ${words.length - 3} more` : ""}.`;
 }
 
+// A unit alone can be discarded as punctuation. Splitting "$3.50 million"
+// also makes the English reader expand the decimal as dollars and cents.
+function splitsQuantity(text, from, cut) {
+  // Look ahead one scale word (up to eight letters) and its boundary.
+  // Match compatibility forms like ℃ the same way the reader does.
+  const next = text.slice(cut + 1, cut + 10).normalize("NFKD");
+  if (text[cut - 1] === "°") return /^[CF]\b/.test(next);
+  const left = text.slice(from, cut).normalize("NFKD");
+  if (/^[%°]/.test(next)) return /\d$/.test(left);
+  return /^(?:[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion)(?![A-Za-z])/.test(next) &&
+    /\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(left);
+}
+
 // Bound long unpunctuated text before Kokoro's tokenizer truncates it.
 // Prefer word boundaries and keep Unicode code points intact.
 export function splitSentences(text) {
@@ -75,7 +88,7 @@ export function splitSentences(text) {
     if (to > from && clean.charCodeAt(to - 1) === 32) to--;
     while (to - from > 220) {
       let cut = from + 220, min = from + 90;
-      while (cut >= min && clean.charCodeAt(cut) !== 32) cut--;
+      while (cut >= min && (clean.charCodeAt(cut) !== 32 || splitsQuantity(clean, from, cut))) cut--;
       if (cut < min) cut = from + ((clean.charCodeAt(from + 219) & 0xfc00) === 0xd800 ? 219 : 220);
       emit(from, cut);
       from = cut + (clean.charCodeAt(cut) === 32 ? 1 : 0);

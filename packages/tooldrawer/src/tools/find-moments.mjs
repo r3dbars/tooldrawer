@@ -12,6 +12,7 @@ import {
   localPath,
   resolveOutputPath,
   sha256,
+  withOutputGroup,
   writeOutputFile,
 } from "../core/io.mjs";
 import {
@@ -41,6 +42,7 @@ import {
 import {
   checkAndProbeVideo,
   emitProgress,
+  exportFrameTimes,
   exportMomentClip,
   exportMomentThumbnail,
   extractAudioRmsStreaming,
@@ -583,77 +585,93 @@ export async function findMoments({
     });
   }
 
-  // Strip internal frameIndex so receipts stay compact and clean.
-  const moments = rankedMoments.map(({ frameIndex: _unused, ...rest }) => rest);
-
-  const exportedClips = [];
-  if (clipsDir && moments.length) {
-    await mkdir(clipsDir, { recursive: true });
-    for (let i = 0; i < moments.length; i++) {
-      signal?.throwIfAborted();
-      const m = moments[i];
-      const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.start)}.mp4`;
-      const clipOut = join(clipsDir, name);
-      emitProgress(onProgress, {
-        stage: "export_clips",
-        message: `Exporting clip ${i + 1}/${moments.length}`,
-        progress: 0.9 + 0.06 * ((i + 1) / moments.length),
-      });
-      const saved = await exportMomentClip(input, clipOut, m.start, m.end, { overwrite, signal });
-      m.clipPath = saved.path;
-      exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes });
-    }
+  // The final sample can round to EOF. Use the same playable timestamps for
+  // the seeks, filenames, chapters and both views of multi-query results.
+  const times = [];
+  for (const m of rankedMoments) {
+    if (clipsDir) times.push(m.start);
+    if (clipsDir || thumbsDir || m.peakSec >= round2(durationSec)) times.push(m.peakSec);
+  }
+  const { seeks, last } = await exportFrameTimes(input, times, signal);
+  function outputMoment({ frameIndex: _unused, ...moment }) {
+    moment.start = Math.min(moment.start, last);
+    moment.peakSec = Math.min(moment.peakSec, last);
+    return moment;
+  }
+  const moments = rankedMoments.map(outputMoment);
+  if ((clipsDir || thumbsDir) && moments.some(m => !seeks.has(m.peakSec))) {
+    throw inputError("The selected moment precedes the first picture.", "Choose a later start time.");
   }
 
-  const thumbnails = [];
-  if (thumbsDir && moments.length) {
-    await mkdir(thumbsDir, { recursive: true });
-    for (let i = 0; i < moments.length; i++) {
-      signal?.throwIfAborted();
-      const m = moments[i];
-      const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.peakSec)}.jpg`;
-      const thumbOut = join(thumbsDir, name);
-      const saved = await exportMomentThumbnail(input, thumbOut, m.peakSec, { overwrite, signal });
-      m.thumbnailPath = saved.path;
-      thumbnails.push({ rank: m.rank, path: saved.path, peakSec: m.peakSec, bytes: saved.bytes });
+  const result = await withOutputGroup({ overwrite, signal }, async stage => {
+    const exportedClips = [];
+    if (clipsDir && moments.length) {
+      await mkdir(clipsDir, { recursive: true });
+      for (let i = 0; i < moments.length; i++) {
+        signal?.throwIfAborted();
+        const m = moments[i];
+        const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.start)}.mp4`;
+        const clipOut = join(clipsDir, name);
+        emitProgress(onProgress, {
+          stage: "export_clips",
+          message: `Exporting clip ${i + 1}/${moments.length}`,
+          progress: 0.9 + 0.06 * ((i + 1) / moments.length),
+        });
+        const saved = await exportMomentClip(input, clipOut, m.start, m.end, {
+          overwrite, signal, stage, seek: seeks.get(m.start), hasAudio: probe.hasAudio,
+        });
+        m.clipPath = saved.path;
+        exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes });
+      }
     }
-  }
 
-  const chapters = formatChapters(moments);
-  const receiptBase = {
-    tool: "find-moments",
-    inputPath: input,
-    outputPath: jsonOutputPath,
-    mode,
-    query: mode === "query" ? trimmedQuery : mode === "queries" ? normalizedQueries.join("; ") : null,
-    ...(mode === "image" ? { imagePath: resolvedImagePath } : {}),
-    durationSec: round2(durationSec),
-    fps: resolvedFps,
-    sampledFrames: frames.length,
-    matchCount: moments.length,
-    topScore: moments.length ? moments[0].score : null,
-    moments,
-    ...(full && queryResults ? { results: queryResults.map((r) => ({ ...r, moments: r.moments.map(({ frameIndex: _u, ...m }) => m) })) } : {}),
-    ...(full ? { chapters } : {}),
-    exportedClips,
-    thumbnails,
-    indexCached,
-  };
+    const thumbnails = [];
+    if (thumbsDir && moments.length) {
+      await mkdir(thumbsDir, { recursive: true });
+      for (let i = 0; i < moments.length; i++) {
+        signal?.throwIfAborted();
+        const m = moments[i];
+        const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.peakSec)}.jpg`;
+        const thumbOut = join(thumbsDir, name);
+        const saved = await exportMomentThumbnail(input, thumbOut, seeks.get(m.peakSec), { overwrite, signal, stage });
+        m.thumbnailPath = saved.path;
+        thumbnails.push({ rank: m.rank, path: saved.path, peakSec: m.peakSec, bytes: saved.bytes });
+      }
+    }
 
-  let writtenFileFields = {};
-  if (jsonOutputPath) {
-    const jsonBuffer = Buffer.from(JSON.stringify({ ...receiptBase, chapters }, null, 2) + "\n", "utf8");
-    await writeOutputFile(jsonOutputPath, jsonBuffer, { overwrite, inputPaths: [input], signal });
-    writtenFileFields = {
-      bytes: jsonBuffer.length,
-      sha256: sha256(jsonBuffer),
+    const chapters = formatChapters(moments);
+    const receiptBase = {
+      tool: "find-moments",
+      inputPath: input,
+      outputPath: jsonOutputPath,
+      mode,
+      query: mode === "query" ? trimmedQuery : mode === "queries" ? normalizedQueries.join("; ") : null,
+      ...(mode === "image" ? { imagePath: resolvedImagePath } : {}),
+      durationSec: round2(durationSec),
+      fps: resolvedFps,
+      sampledFrames: frames.length,
+      matchCount: moments.length,
+      topScore: moments.length ? moments[0].score : null,
+      moments,
+      ...(full && queryResults ? { results: queryResults.map((r) => ({ ...r, moments: r.moments.map(outputMoment) })) } : {}),
+      ...(full ? { chapters } : {}),
+      exportedClips,
+      thumbnails,
+      indexCached,
     };
-  }
 
+    let writtenFileFields = {};
+    if (jsonOutputPath) {
+      const jsonBuffer = Buffer.from(JSON.stringify({ ...receiptBase, chapters }, null, 2) + "\n", "utf8");
+      await writeOutputFile(jsonOutputPath, jsonBuffer, { overwrite, inputPaths: [input], signal, stage });
+      writtenFileFields = {
+        bytes: jsonBuffer.length,
+        sha256: sha256(jsonBuffer),
+      };
+    }
+
+    return { ...receiptBase, ...writtenFileFields };
+  });
   emitProgress(onProgress, { stage: "done", message: "Done", progress: 1 });
-
-  return {
-    ...receiptBase,
-    ...writtenFileFields,
-  };
+  return result;
 }

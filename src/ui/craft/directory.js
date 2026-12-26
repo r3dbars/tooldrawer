@@ -2,7 +2,10 @@
 // and keyboard/touch grid navigation over the server-rendered tool links.
 import { categoriesFor, categoryId, categoryLabel, expandTitleMatches, quickMatch, toolMatchesCategory } from "../../tools/categories.js";
 import { classifyIntent } from "../../tools/intent-category.js";
+import { isBareFilename } from "../../tools/search-filenames.js";
 import { metric, reportError } from "../metrics.js";
+
+const noMatch = "No clear match for this request.";
 
 const isTextEntry = (el) =>
   Boolean(el && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
@@ -30,6 +33,12 @@ export function installDirectory() {
     category: categoryId(el.dataset.category),
     index,
   }));
+  // The shared ranker only knows published tools. Match directory-only names
+  // before and after it loads, without widening search in chat.
+  const aliases = new Map();
+  for (const item of catalog) {
+    for (const alias of item.el.dataset.dirBeta?.split("|") ?? []) aliases.set(alias, item);
+  }
   const catButtons = catsEl ? [...catsEl.querySelectorAll("button[data-dir-cat]")] : [];
   const baseCounts = new Map(categoriesFor(catalog).map((c) => [c.id, c.count]));
 
@@ -101,12 +110,22 @@ export function installDirectory() {
     }
   }
 
+  function matches(query) {
+    if (!query) return { tools: catalog, matched: catalog.length, message: "" };
+    if (aliases.size && query.length <= 512) {
+      const hit = aliases.get(query.toLowerCase().replace(/[-_\s]+/g, " "));
+      if (hit) return { tools: [hit, ...catalog.filter(t => t !== hit)], matched: 1, message: "" };
+    }
+    if (intentMod) return intentMod.rankTools(query, catalog);
+    // Enter can open a quick match before the full ranker loads.
+    if (isBareFilename(query.slice(0, 512), catalog)) return { tools: catalog, matched: 0, message: noMatch };
+    return quickMatch(query, catalog);
+  }
+
   function render() {
     const query = search.value.trim();
     if (clearBtn) clearBtn.hidden = !search.value;
-    const found = query
-      ? (intentMod ? intentMod.rankTools(query, catalog) : quickMatch(query, catalog))
-      : { tools: catalog, matched: catalog.length, message: "" };
+    const found = matches(query);
 
     syncCats(found, query);
 
@@ -156,7 +175,7 @@ export function installDirectory() {
         );
       } else if (found.message || query.length >= 3) {
         setNote(
-          found.message || "No clear match for this request.",
+          found.message || noMatch,
           "Clear search",
           () => {
             search.value = "";
@@ -340,7 +359,8 @@ export function installDirectory() {
 
   grid.addEventListener("click", (e) => {
     const link = e.target.closest("a.tool");
-    if (!link) return;
+    // Directory-only tools have no accepted tool label in the collector.
+    if (!link || link.dataset.dirBeta) return;
     const vis = visibleCards();
     const rank = vis.indexOf(link) + 1;
     const extra = lastQuery ? { tool: link.dataset.tool, rank, intent: classifyIntent(lastQuery) } : { tool: link.dataset.tool, rank };

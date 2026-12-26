@@ -37,6 +37,7 @@ import { loopHome, storeDir } from "./history.mjs";
 import { DEFAULT_SCORES, GRACE_MS, MEASURE_PATHS, MIN_TARGET_GAIN, REPO, reproFromBrief } from "./fix.mjs";
 import { interruptRun, listRuns, ownerLive, reapRuns, runsDir, takeRunLock, writeJson } from "./runs.mjs";
 import { SLOT_COUNT, reapStale } from "./slots.mjs";
+import { parallelJobsEnv } from "./test-concurrency.mjs";
 import { COMMAND, guidesFor } from "./triage.mjs";
 import { ledgerPath, readLedger, recordScoreTarget } from "./ledger.mjs";
 import { FIXER_BUDGET_USD } from "./schedule-packet.mjs";
@@ -517,13 +518,14 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
     const basePort = Number(o.port ?? process.env.QA_PORT ?? DEFAULTS.port);
     const queue = p.picks.map((c, i) => ({ c, port: basePort + i }));
     if (!queue.length) clearTimeout(timer);
+    const workerCount = Math.floor(Math.min(parallel, queue.length));
     const worker = async () => {
       while (queue.length && !stopping) {
         const { c, port } = queue.shift();
         const left = Math.max(1, Math.floor((deadline - Date.now()) / 60000));
         const args = fixArgs(c, { ...o, maxBudgetUsd: budget, timeoutMin: Math.min(o.timeoutMin ?? 40, left) }, port);
         say(`start ${c.id} (${c.source}) on QA_PORT ${port}`);
-        const r = await startFix(c, args, { home, runId, env: { QA_PORT: String(port) }, log: o.json ? () => {} : t => process.stderr.write(t),
+        const r = await startFix(c, args, { home, runId, env: { QA_PORT: String(port), ...parallelJobsEnv(workerCount) }, log: o.json ? () => {} : t => process.stderr.write(t),
           onSpawn: child => { children.add(child); child.on("exit", () => children.delete(child)); } });
         summary.results.push(r);
         if (r.limited && !summary.deferred) {
@@ -536,7 +538,7 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
         say(`${c.id}: ${String(r.verdict).toUpperCase()}${r.pr ? " PR #" + r.pr : ""}${r.step ? " at " + r.step : ""}${r.reason ? " (" + r.reason + ")" : ""}`);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(parallel, queue.length) }, worker));
+    await Promise.all(Array.from({ length: workerCount }, worker));
     if (stopping) code = EXIT.interrupted;
     else code = summary.results.some(r => r.verdict === "broken" || r.verdict === "interrupted") ? EXIT.pick_broken : EXIT.done;
   } catch (e) {

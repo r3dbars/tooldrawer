@@ -1,0 +1,62 @@
+[
+  {
+    "path": "/npm/@huggingface/transformers@3.5.1/dist/ort-wasm-simd-threaded.jsep.mjs",
+    "bytes": 44484,
+    "sha256": "08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9"
+  },
+  {
+    "path": "/npm/@huggingface/transformers@3.5.1/dist/ort-wasm-simd-threaded.jsep.wasm",
+    "bytes": 21596019,
+    "sha256": "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39"
+  },
+  {
+    "path": "/npm/@huggingface/transformers@4.3.2",
+    "bytes": 587917,
+    "sha256": "8b5a3171f8876bab2b1820a7d65eb87628e3d30bb5ea85b9dd398e76eb34decb"
+  },
+  {
+    "path": "/npm/kokoro-js@1.2.1/dist/kokoro.web.js",
+    "bytes": 2135146,
+    "sha256": "6067712fe4c43cdb36c762f860a5ab8d96ea1d9c8882466438eb9f3d0d20be8f"
+  },
+  {
+    "path": "/npm/onnxruntime-web@1.23.2/dist/ort-wasm-simd-threaded.mjs",
+    "bytes": 20321,
+    "sha256": "90a557d15c02bac4504d95b67f431d8594635ed2a0a62a7f2cd83d090ff91d3e"
+  },
+  {
+    "path": "/npm/onnxruntime-web@1.23.2/dist/ort-wasm-simd-threaded.wasm",
+    "bytes": 11905541,
+    "sha256": "45eaee27761ad883742a8d4b8fce1538d60ce43b51adf1726fafccc59b8c1a15"
+  },
+  {
+    "path": "/npm/onnxruntime-web@1.23.2/dist/ort.wasm.min.mjs",
+    "bytes": 49856,
+    "sha256": "69751720f611e37d1ce2fa3c6ebaa80f949014752636c5f8887a63d40feadcc7"
+  },
+  {
+    "path": "/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.jspi.mjs",
+    "bytes": 50918,
+    "sha256": "6b37a3974dbd96a752fdc1805e1bdc2dca3ead7e380703c092240c2352c71dbf"
+  },
+  {
+    "path": "/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.jspi.wasm",
+    "bytes": 16811691,
+    "sha256": "173146c55eb8c7e01f8be3f7b7376fbde14118d91607583ab7caf4feac98e59c"
+  },
+  {
+    "path": "/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.mjs",
+    "bytes": 24381,
+    "sha256": "c57ca56328877353a575e51bbca6f18450027d6c9bf2307a2cb2c41363b4de9f"
+  },
+  {
+    "path": "/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort-wasm-simd-threaded.wasm",
+    "bytes": 14264838,
+    "sha256": "06ba057753da3847e4c24f02d91ab133455b0817c69a44993a9a53a2146df9e3"
+  },
+  {
+    "path": "/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/ort.jspi.min.mjs",
+    "bytes": 66705,
+    "sha256": "bde8dac0daa310fda1a079e1bdce72bd6c6fb53f030e4f4b5cd36e6361d300cf"
+  }
+]

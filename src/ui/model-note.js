@@ -4,6 +4,7 @@ import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
 import { automatic, deferModel, downloadMB, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket, momentsBucket, speakersBucket, musicBucket } from "../tools/model-storage.js";
 import { slowConnection } from "../tools/device.js";
+import { forgetOffline, keepOffline, savedCache } from "./offline.js";
 
 // What the line under a tool names, and what its Delete button removes: everything
 // saved from `repo` and `voices`. `files` are what the model needs to start.
@@ -75,8 +76,9 @@ export const models = {
 // other tools never fetch it.
 async function storedVideo(bucket, remove, speechOnly = false) {
   if (remove && !speechOnly) await caches.delete(bucket);
-  if (!await caches.has(bucket)) return { ready: false, any: false };
-  const saved = new Set((await (await caches.open(bucket)).keys()).map(r => r.url));
+  const cache = await savedCache(bucket);
+  if (!cache) return { ready: false, any: false };
+  const saved = new Set((await cache.keys()).map(r => r.url));
   if (!saved.size) return { ready: false, any: false };
   // Only the website shows this line. The check keeps the list out of chat documents.
   // Without the list, saved files can still be removed.
@@ -88,11 +90,11 @@ async function storedVideo(bucket, remove, speechOnly = false) {
       : import("../tools/edit-video/assets.js").then(m => m.VIDEO_ASSETS)).catch(() => null);
   const required = speechOnly ? files?.filter(f => f.path.startsWith("nano/")) : files;
   if (remove && required) {
-    const cache = await caches.open(bucket);
     await Promise.all(required.map(f => cache.delete(f.url)));
     return { ready: false, any: false };
   }
-  return { ready: !!required?.length && required.every(f => saved.has(f.url)),
+  const urls = required?.filter(f => !f.optional).map(f => f.url);
+  return { offline: !!urls?.length && urls.every(url => saved.has(url)) && { bucket, urls },
     any: !speechOnly || !!required?.some(f => saved.has(f.url)) };
 }
 
@@ -118,15 +120,15 @@ async function stored(model, remove = false) {
   }
   const urls = [];
   for (const name of buckets) {
-    if (!await caches.has(name)) continue;
-    const cache = await caches.open(name);
+    const cache = await savedCache(name);
+    if (!cache) continue;
     const keys = (await cache.keys()).filter(r => prefixes.some(prefix => r.url.startsWith(prefix)));
     if (remove) await Promise.all(keys.map(r => cache.delete(r)));
     urls.push(...keys.map(r => r.url));
   }
-  const has = file => urls.some(url => url.endsWith("/" + file));
-  const ready = exact ? urls.includes(exact) : model.either ? model.files.some(has) : model.files.every(has);
-  return { ready, any: urls.length > 0 };
+  const keys = exact ? [exact] : model.files.map(file => urls.find(url => url.endsWith("/" + file)));
+  const needed = model.either ? [keys.find(Boolean)] : keys;
+  return { offline: needed.every(url => urls.includes(url)) && { bucket: buckets[0], urls: needed }, any: urls.length > 0 };
 }
 
 function modelLink(item, label) {
@@ -150,6 +152,8 @@ let failed = false;
 export function loadModel() {
   load?.(true);
 }
+export { forgetOffline };
+
 export function stopModelDownloads() {
   cancelOpen?.();
   for (const key of Object.keys(downloadMB)) deferModel(key);
@@ -323,8 +327,9 @@ export function showModelNote(id, bar, instance) {
     }
     const files = await stored(model).catch(() => ({}));
     if (revision !== request) return;
-    saved = !!files.ready;
+    saved = !!files.offline;
     const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || (saved && !failed);
+    if (!deleting) keepOffline(files.offline);
     remove.hidden = (!!running && !saved) || (!ready && !files.any);
     status.classList.toggle("ready", ready);
     const text = ready ? "Ready on this device" : saved ? "Saved on this device" : initial;

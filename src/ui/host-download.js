@@ -1,6 +1,6 @@
 // Only installed in the MCP frame. A host save shares file contents, even
 // when it posts no chat message. Never retry it without another confirmation.
-import { el, button, line, setHostSave, browserLink } from "../tools/controls.js";
+import { el, button, line, setHostSave, browserLink, revokeAfterDownload } from "../tools/controls.js";
 import { reportError } from "./metrics.js";
 
 // A failure with no thrown error (host refusal, missing capability) still
@@ -86,7 +86,7 @@ export function installHostDownloads(app) {
 
     // A native download needs a fresh user gesture. It never sends bytes to
     // the host or claims success when sandbox policy blocks the download.
-    let local;
+    let local, localUsed = false;
     // The host requires one base64 string. A two-hour WAV would need
     // 922 million characters, beyond browser string limits. A long video too.
     const isVideo = blob.type.startsWith("video/");
@@ -107,7 +107,10 @@ export function installHostDownloads(app) {
         const hint = el("div", "note");
         hint.setAttribute("role", "status");
         content.append(hint);
+        // Save Link As and dragging the link can bypass click.
+        local.oncontextmenu = local.ondragstart = local.onauxclick = () => { localUsed = true; };
         local.onclick = () => {
+          localUsed = true;
           hint.textContent = "Check Downloads. If your browser blocked the file, try another save option.";
         };
       }
@@ -118,7 +121,7 @@ export function installHostDownloads(app) {
       // A user may leave the chat without ever dismissing this message.
       closeAction = null;
       finish(action);
-      actions.replaceChildren(close);
+      // Close is already the only action. Detaching it here loses keyboard focus.
       close.textContent = "Close";
       message.textContent = reason + " ";
       offerLocal();
@@ -215,7 +218,10 @@ export function installHostDownloads(app) {
       if (closeAction) finish(dialog.returnValue === "saved" ? "host_confirmed" : closeAction);
       return dialog.returnValue === "saved";
     } finally {
-      if (local) setTimeout(() => URL.revokeObjectURL(local.href), 60000);
+      if (local) {
+        if (localUsed) revokeAfterDownload(local.href);
+        else URL.revokeObjectURL(local.href);
+      }
       controller.abort();
       dialog.remove();
       pending = null;

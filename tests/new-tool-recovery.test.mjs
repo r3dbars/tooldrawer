@@ -29,8 +29,12 @@ const COPY_FILES = [
   "tests/discovery-sets.mjs", "tests/catalog.test.mjs", "tests/mcp-smoke.mjs", "tests/mcp-client.mjs",
   "tests/model-bench.test.mjs", "tests/qa/embedded.spec.mjs",
   "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE", "packages/tooldrawer/bin/tooldrawer.mjs",
+  "README.md", "public/install.html", "src/edition.js", "src/worker/install-md.js", "src/worker/discovery.js",
+  "scripts/build-agent-skills.mjs", "scripts/qa-matrix.mjs", "scripts/qa/telemetry-coverage-cli.mjs", "scripts/connector-acceptance.mjs",
+  ".github/workflows/local-package.yml", "packages/tooldrawer/test/cli-workflows.test.mjs", "packages/tooldrawer/test/receipt.test.mjs",
+  "tests/qa-matrix.test.mjs", "tests/loopback-model-delivery.test.mjs", "tests/model-download.test.mjs",
 ];
-const COPY_DIRS = [".agents/skills/new-tool/scripts", "packages/tooldrawer/src"];
+const COPY_DIRS = ["public/.well-known/agent-skills", ".agents/skills/new-tool/scripts", "packages/tooldrawer/src"];
 
 function makeRepoCopy(t, prefix, { linkPackageDeps = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -215,6 +219,88 @@ test("scaffold.mjs preflights writability and rolls back atomically on read-only
   assert.match(resGuard.stderr, /Check anchor in src\/worker\/local-events\.js/);
   assert.equal(readFileSync(join(root2, "src/tools/drawers.js"), "utf8"), guardBefore);
   assert.equal(existsSync(join(root2, "src/tools/clean-fail.js")), false);
+});
+
+test("--remove takes out only the exact npx row an older scaffold wrote", (t) => {
+  const root = makeRepoCopy(t, "sc-npx-");
+  const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
+  const id = "tag-note";
+  const files = ["src/connectors.js", "packages/tooldrawer/src/shared/connectors.js"].map((file) => join(root, file));
+  const read = () => files.map((file) => readFileSync(file, "utf8"));
+  const clean = read();
+  const { intake, checks } = writeQualificationEvidence(makeExtDir(t, "sc-npx-ev-"), id);
+  const applied = runNode(scaffold, [intake, id, "Tag Note", "Tag a note and save JSON labels.", "text", "txt", "json", "--apply", "--evidence", checks], { cwd: root });
+  assert.equal(applied.status, 0, applied.out);
+  const scaffolded = readFileSync(files[0], "utf8");
+  const put = (row) => { for (const file of files) writeFileSync(file, scaffolded.replace('  upscale: "npx', () => row + '  upscale: "npx')); };
+  const input = "./" + /tooldrawer tag-note (\S+) -o/.exec(readFileSync(join(root, "packages/tooldrawer/src/catalog.mjs"), "utf8"))[1];
+  const generated = `  "tag-note": "npx -y tooldrawer tag-note ${input} -o result.json --json",\n`;
+
+  for (const row of [
+    generated.replace(" --json", " --json --quiet"),
+    generated.replace("result.json", "labels.json"),
+    generated.replace("\n", " // checked by hand\n"),
+    '  "tag-note": \'npx -y tooldrawer tag-note ./mine.txt -o mine.json\',\n',
+    generated + generated.replace(input, "./other.txt"),
+  ]) {
+    put(row);
+    const edited = read();
+    const refused = runNode(scaffold, ["--remove", id], { cwd: root });
+    assert.notEqual(refused.status, 0, row);
+    assert.match(refused.out, /npx command for "tag-note" was added or edited by hand/);
+    assert.deepEqual(read(), edited);
+    assert.ok(existsSync(join(root, "packages/tooldrawer/src/tools/tag-note.mjs")), "nothing else was removed");
+  }
+  put(generated);
+  const removed = runNode(scaffold, ["--remove", id], { cwd: root });
+  assert.equal(removed.status, 0, removed.out);
+  assert.deepEqual(read(), clean);
+});
+
+test("two scaffolded tools come off in either order and leave every file as it was", (t) => {
+  const root = makeRepoCopy(t, "sc-two-");
+  for (const rel of ["scripts/edit-video-runtime.mjs", "src/tools/model-storage.js"]) cpSync(join(REPO, rel), join(root, rel));
+  const scaffold = join(root, ".agents/skills/new-tool/scripts/scaffold.mjs");
+  const tree = () => Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath, e.name)).sort()
+    .map((full) => [full.slice(root.length + 1), readFileSync(full, "utf8")]));
+  const changed = (before) => {
+    const now = tree();
+    return [...new Set([...Object.keys(before), ...Object.keys(now)])].filter((file) => before[file] !== now[file]);
+  };
+  const tools = {
+    "tag-note": ["Tag Note", "Tag a note and save JSON labels.", "text", "txt", "json"],
+    "tint-photo": ["Tint Photo", "Tint a photo and save a PNG copy.", "image", "png", "png"],
+  };
+  const add = (id) => {
+    const ext = makeExtDir(t, "sc-two-ev-");
+    const model = "example/" + id;
+    const { intake, checks } = writeQualificationEvidence(ext, id, model);
+    const pins = join(ext, "pins.json");
+    const packed = runNode(join(root, "scripts/add-model.mjs"), [model, "--revision", "a".repeat(40), "--files", "model.onnx",
+      "--from", ext, "--manifest", pins, "--out", join(ext, "packed")], { cwd: root });
+    assert.equal(packed.status, 0, packed.out);
+    const r = runNode(scaffold, [intake, id, ...tools[id], "--origins", pins, "--apply", "--evidence", checks], { cwd: root });
+    assert.equal(r.status, 0, r.out);
+  };
+  const remove = (id) => {
+    const r = runNode(scaffold, ["--remove", id], { cwd: root });
+    assert.equal(r.status, 0, r.out);
+  };
+  // This copy leaves out some model pins, so list the labels of the ones it has.
+  assert.equal(runNode(join(root, "scripts/model-labels.mjs"), [], { cwd: root }).status, 0);
+  const clean = tree();
+  add("tag-note");
+  const first = tree();
+  assert.ok(Object.keys(clean).filter((file) => clean[file] !== first[file]).length > 30, "the scaffold edits its lists");
+  add("tint-photo");
+  remove("tint-photo");
+  assert.deepEqual(changed(first), []);
+  add("tint-photo");
+  remove("tag-note");
+  remove("tint-photo");
+  assert.deepEqual(changed(clean), []);
 });
 
 test("scaffold.mjs checks target checkout (cwd) instead of script checkout and blocks duplicates", (t) => {
@@ -455,6 +541,37 @@ test("trial.mjs resumes per surface without duplicating QA or orphaning run-* di
   const stale = runNode(trialScript, ["review", trialDir], { cwd: repo, env: env() });
   assert.notEqual(stale.status, 0);
   assert.match(stale.stderr, /Stale proof/);
+
+  // Prove runs both cases again for the new commit and keeps the earlier run folders.
+  const again = runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env() });
+  assert.equal(again.status, 0, again.out);
+  assert.match(again.stderr, /case-0\.json is from an earlier commit/);
+  assert.equal(readFileSync(logFile, "utf8").trim().split("\n").length, 5, "QA must run once more per case");
+  assert.equal(readdirSync(trialDir).filter((n) => n.startsWith("run-")).length, 4);
+  const verifiedPath = join(trialDir, "verified.json");
+  const verified = readFileSync(verifiedPath, "utf8");
+  assert.equal(JSON.parse(verified).stamp.commit, "2".repeat(40));
+
+  // A failed rebuild leaves no combined receipt behind from the older commit.
+  writeFileSync(commitFile, "3333333333333333333333333333333333333333\n");
+  assert.notEqual(runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env({ TD_FAIL_ADAPTER: "1" }) }).status, 0);
+  assert.equal(existsSync(verifiedPath), false);
+  assert.equal(runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env() }).status, 0);
+
+  // Current-stamp receipts that disagree with the files are tampering, never a rebuild.
+  const calls = readFileSync(logFile, "utf8");
+  const forged = JSON.parse(readFileSync(verifiedPath, "utf8"));
+  const good = readFileSync(verifiedPath, "utf8");
+  forged.evidence[0].files[2].sha256 = "0".repeat(64);
+  writeFileSync(verifiedPath, JSON.stringify(forged));
+  const tampered = runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env() });
+  assert.notEqual(tampered.status, 0);
+  assert.match(tampered.stderr, /Stale proof/);
+  writeFileSync(verifiedPath, good);
+  const { web } = JSON.parse(readFileSync(join(trialDir, "case-1.json"), "utf8"));
+  writeFileSync(web, '{"tag":"edited"}\n');
+  assert.notEqual(runNode(trialScript, ["prove", trialDir], { cwd: repo, env: env() }).status, 0);
+  assert.equal(readFileSync(logFile, "utf8"), calls, "tampering must not trigger new QA");
 });
 
 test("prove-local.mjs resumes CLI and stdio on batch failure without orphans and allows sibling external dirs", (t) => {
@@ -596,11 +713,18 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   ], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(addModel.status, 0, addModel.out);
 
+  const publicFiles = ["src/guides.js", "src/tools/drawers.js", "src/tools/model-storage.js", "src/ui/model-note.js"];
+  const beforeScaffold = publicFiles.map((rel) => readFileSync(join(root, rel), "utf8"));
+  const anyIntake = JSON.parse(readFileSync(evAny.intake, "utf8"));
+  writeFileSync(evAny.intake, JSON.stringify({ ...anyIntake, license: ["BSD-2-Clause"] }));
   const scAny = runNode(scaffold, [
     evAny.intake, idAny, "Inspect Bytes", "Inspect an unknown local file and save JSON metadata.",
     "any", "*", "json", "--origins", pinsPath, "--apply", "--evidence", evAny.checks,
   ], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(scAny.status, 0, scAny.out);
+  // The card's license and measured size reach the public files with nothing left to fill in.
+  assert.match(readFileSync(join(root, "src/guides.js"), "utf8"), /const LICENSES = \{\n  "inspect-bytes": "BSD-2-Clause",/);
+  assert.match(readFileSync(join(root, "src/tools/drawers.js"), "utf8"), /DOWNLOAD_SIZE = Object\.freeze\(\{\n  "inspect-bytes": "1 MB",/);
 
   // Worker URL template uses import.meta.url, never self.location.href in code.
   const workerSrc = readFileSync(join(root, `src/tools/${idAny}/worker.js`), "utf8");
@@ -619,11 +743,15 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   // 2) Scaffold multi-extension image tool alongside it; verify LOCAL_INSTRUCTIONS stays concise (< 1 KB) and mcp-quality passes!
   const idImg = "level-scan";
   const evImg = writeQualificationEvidence(ext, idImg, "example/scan-leveler", "f".repeat(40));
+  // A license without a public guide label is left for a person, and the scaffold says so.
+  writeFileSync(evImg.intake, JSON.stringify({ ...JSON.parse(readFileSync(evImg.intake, "utf8")), license: "isc" }));
   const scImg = runNode(scaffold, [
     evImg.intake, idImg, "Level Scan", "Rotate a sideways scan upright and save a PNG copy.",
     "image", "png,jpg,jpeg,webp", "png", "--apply", "--evidence", evImg.checks,
   ], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(scImg.status, 0, scImg.out);
+  assert.match(scImg.stdout, /License: add "level-scan" to LICENSES/);
+  assert.doesNotMatch(readFileSync(join(root, "src/guides.js"), "utf8").split("\n};")[0], /"level-scan":/);
   const imgAdapter = readFileSync(join(root, `packages/tooldrawer/src/tools/${idImg}.mjs`), "utf8");
   assert.match(imgAdapter, /ALLOWED_EXTS = new Set\(\["\.png","\.jpg","\.jpeg","\.webp"\]\)/);
 
@@ -674,9 +802,13 @@ test("scaffold.mjs supports multi-extension, wildcard any/*, safe batching, mode
   assert.ok(!savedName.startsWith("."), "Output filename must not be hidden: " + savedName);
 
   // 4) Clean --remove of both tools (multi-ext and wildcard --origins) works cleanly.
+  // A license added by hand, as the scaffold asked, goes too.
+  const guidesPath = join(root, "src/guides.js");
+  writeFileSync(guidesPath, readFileSync(guidesPath, "utf8").replace("const LICENSES = {\n", 'const LICENSES = {\n  "level-scan": "CC-BY-4.0",\n'));
   const rmImg = runNode(scaffold, ["--remove", idImg], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(rmImg.status, 0, rmImg.out);
   writeFileSync(anyAdapterPath, anyAdapter);
   const rmAny = runNode(scaffold, ["--remove", idAny], { cwd: root, env: auditEnv(cacheDir) });
   assert.equal(rmAny.status, 0, rmAny.out);
+  assert.deepEqual(publicFiles.map((rel) => readFileSync(join(root, rel), "utf8")), beforeScaffold);
 });

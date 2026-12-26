@@ -96,7 +96,7 @@ test("panels may load the worker and its models, and PyPI only as data", async (
 });
 
 const file = (body, type = "text/plain") => new Response(body, { headers: { "content-type": type, etag: '"abc"', "cache-control": "public, max-age=0" } });
-const get = (path, read, init) => videoRuntime(new URL(ORIGIN + path), new Request(ORIGIN + path, init), "build7", read);
+const get = (path, read, init) => videoRuntime(new URL(ORIGIN + path), new Request(ORIGIN + path, init), "build7", "libs3", read);
 
 test("the runtime route serves code that both the website and a panel can start", async () => {
   for (const [name, type] of [["worker.js", "text/javascript; charset=utf-8"], ["ort-wasm-simd-threaded.mjs", "text/javascript; charset=utf-8"], ["ort-wasm-simd-threaded.wasm", "application/wasm"]]) {
@@ -116,6 +116,13 @@ test("only this build's address is cached for good", async () => {
   const cache = async (query) => (await get("/edit-video-runtime/worker.js" + query, async () => file("x"))).headers.get("cache-control");
   assert.match(await cache("?v=build7"), /immutable/);
   assert.equal(await cache("?v=build6"), "public, no-cache");
+  assert.equal(await cache("?v=libs3"), "public, no-cache");
+  // A saved library has to open without asking the site, or a second file fails offline.
+  for (const name of ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.wasm", "transformers.min.js"]) {
+    const library = async query => (await get("/edit-video-runtime/" + name + query, async () => file("x"))).headers.get("cache-control");
+    assert.match(await library("?v=libs3"), /immutable/, name);
+    for (const query of ["", "?v=libs2", "?v=build7"]) assert.equal(await library(query), "public, no-cache", name + query);
+  }
 });
 
 test("a revalidation stays a 304 and HEAD sends no body", async () => {

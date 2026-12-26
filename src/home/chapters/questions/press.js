@@ -13,8 +13,7 @@ export const makeHands = (S, { el: root, pin }, drawers) => {
     moved: false, // has the pointer moved yet
   };
   const press = d => d?.front.click(), ownerOf = button => drawers.find(d => d.front === button);
-  // Hair that sticks out of a drawer is in front of the drawer above it.
-  const under = (x, y) => drawers.find(d => d.hair?.(x, y)) ?? drawers.find(d => holds(d, x, y, S.cell * 2));
+  const under = (x, y) => drawers.find(d => holds(d, x, y, S.cell * 2));
   let from = null; // where the page was when it opened
 
   root.addEventListener('slot', e => {

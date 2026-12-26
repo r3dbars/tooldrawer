@@ -107,10 +107,31 @@ export function extractStudioNeeds(root) {
   return { src, needsStart: decl.start, needsEnd: decl.end, entries };
 }
 
+// A generated drawer forwards (ctx, files) to one async export. Serialize
+// that forwarding step once for chat, avoiding a bundled module namespace
+// and dynamic import wrapper per tool. Custom open handlers keep their stubs.
+export function compactChatNeeds(source, built) {
+  const edits = [];
+  walk(parse(source, { ecmaVersion: "latest", sourceType: "module" }), node => {
+    if (node.type !== "Property" || node.computed || node.key.name !== "open") return;
+    const { start, end } = node.value;
+    const match = /^async \(ctx, files\) => \(await import\("(\.\/[\w-]+\.js)"\)\)\.run\(ctx, files\)$/.exec(source.slice(start, end));
+    if (!match) return;
+    const asset = built.get(resolve("src/tools/studio.js", match[1]));
+    if (asset?.ways.includes("run")) edits.push({ start, end, hash: asset.b64 });
+  });
+  if (!edits.length) return source;
+  for (const { start, end, hash } of edits.reverse()) {
+    source = source.slice(0, start) + "openDrawerAsset(" + JSON.stringify(hash) + ")" + source.slice(end);
+  }
+  return 'import { call as callDrawerAsset } from "drawer-tools-loader";\n' +
+    'const openDrawerAsset = hash => callDrawerAsset(hash, "run");\n' + source;
+}
+
 // Builds separate hashed /tool-local-<hash>.js files for any drawer tool
 // dynamically imported by studio.js outside the core inline and video/media sets.
 export async function buildDrawerToolAssets({ root }) {
-  const { entries } = extractStudioNeeds(root);
+  const { entries, src } = extractStudioNeeds(root);
   const targets = new Map();
   for (const entry of entries) {
     for (const spec of entry.dynamicImports) {
@@ -227,6 +248,9 @@ async function fetchTool(file, sha256) {
   const plugin = {
     name: "drawer-tools-stubs",
     setup(build) {
+      build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, () => ({
+        contents: compactChatNeeds(src, built), loader: "js",
+      }));
       build.onResolve({ filter: /^drawer-tools-loader$/ }, () => ({ path: "drawer-tools-loader", namespace: "drawer-tools-page" }));
       build.onResolve({ filter: /^\/tool-local-/ }, ({ path: spec }) => ({ path: spec, external: true }));
       build.onResolve({ filter: /^\.\.?\/.*\.js$/ }, ({ path: spec, importer }) => {

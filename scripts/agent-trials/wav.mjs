@@ -8,6 +8,8 @@ export function readWav(buf) {
     const id = buf.toString("ascii", off, off + 4), size = buf.readUInt32LE(off + 4);
     const body = off + 8;
     if (id === "fmt ") fmt = { format: buf.readUInt16LE(body), channels: buf.readUInt16LE(body + 2), sampleRate: buf.readUInt32LE(body + 4), bits: buf.readUInt16LE(body + 14), sub: size >= 26 ? buf.readUInt16LE(body + 24) : 0 };
+    // A writer that streams cannot know the size and leaves a huge one. Any other gap is a cut file.
+    if (id === "data" && size < 0x7ffff000 && size > buf.length - body) throw Error("WAV is cut short");
     if (id === "data") data = buf.subarray(body, Math.min(buf.length, body + size));
     off = body + size + (size & 1);
   }

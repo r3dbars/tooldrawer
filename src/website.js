@@ -1,3 +1,15 @@
+import { imageGenerator } from "./tools/image-generator-meta.js";
+
+// Only the website directory and homepage link to this beta. Keep it out of
+// websiteApps, which also drives catalog discovery and the chat build.
+export const desktopBeta = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__ === true
+  ? {
+      ...imageGenerator,
+      tagline: `Describe a picture and save it as a PNG. Desktop beta, ${imageGenerator.size} download.`,
+      aliases: "image generator|image generation|generate image|generate an image|create an image|make an image|text to image|flux",
+    }
+  : null;
+
 // The website is curated independently of the full MCP registry and direct URLs.
 // Insertion order is shared by the homepage and the standalone tool switcher.
 export const websiteApps = Object.freeze({
@@ -18,6 +30,7 @@ export const websiteApps = Object.freeze({
 // keeps it, so the page does not jump when the app starts. Other tools show their
 // tagline.
 export const websiteIntros = Object.freeze({
+  "generate-image": "Describe a scene to create a picture on this device.",
   voice: "Paste text, pick a voice and listen.",
   transcribe: "",
   cutout: "Cut out the subject of a photo.",
@@ -33,6 +46,7 @@ export const websiteIntros = Object.freeze({
 // The catalog describes each tool as it runs in chat and in the terminal. The website's
 // upscaler is a larger model, so the website has its own facts for it.
 export const websiteFacts = Object.freeze({
+  "generate-image": imageGenerator,
   upscale: { model: "Real-ESRGAN General x4v3", size: "8 MB", tagline: websiteIntros.upscale },
 });
 

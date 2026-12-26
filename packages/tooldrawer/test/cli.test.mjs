@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -10,6 +10,7 @@ import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { runCli as runHere } from "../src/cli.mjs";
 import { writeMonoWav } from "../src/core/audio.mjs";
 import { CODES } from "../src/core/errors.mjs";
+import { CAPTION_FILES, VIDEO_FILES, VIDEO_MODELS } from "../src/core/video-assets.mjs";
 import { UTILITY_COMMANDS } from "../src/suggest.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
@@ -213,6 +214,27 @@ describe("tooldrawer CLI contract", () => {
     for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]) {
       assert.ok(names.has(expected), `list --json should include "${expected}"`);
     }
+  });
+
+  it("distinguishes the word timing download from ordinary transcription", async () => {
+    const mb = Math.round(CAPTION_FILES.reduce((sum, file) => sum + VIDEO_MODELS[VIDEO_FILES.indexOf(file)].bytes, 0) / 1e6);
+    const list = JSON.parse((await runCli(["list", "--json"])).stdout);
+    const schema = JSON.parse((await runCli(["schema", "transcribe"])).stdout);
+    const help = (await runCli(["transcribe", "--help"])).stdout;
+    for (const text of [list.tools.find(t => t.cliName === "transcribe").approxSize,
+      schema.input.properties.wordTimestamps.description, help]) {
+      assert.ok(text.includes(`${mb} MB`), text);
+      assert.match(text, /30 min/);
+    }
+  });
+
+  it("explains which video exports can use FFmpeg and what a dry run returns", async () => {
+    const captions = (await runCli(["add-captions", "--help"])).stdout;
+    assert.match(captions, /Chrome by default/);
+    assert.match(captions, /--dry-run.*plannedOutput/);
+    assert.match(captions, /--preview-duration.*FFmpeg/);
+    const edit = JSON.parse((await runCli(["schema", "edit-video"])).stdout);
+    assert.match(edit.input.properties.inputPath.description, /FFmpeg.*5 min/);
   });
 
   it("outputs valid JSON schemas for schema and schema speak", async () => {
@@ -430,6 +452,25 @@ describe("tooldrawer CLI contract", () => {
     }
   });
 
+  it("treats an extensionless name after -- as a literal input in a dotted folder", async () => {
+    const cwd = await realpath(await mkdtemp(path.join(tmpDir, "takes.v1-")));
+    const name = process.platform === "win32" ? "--雪 'take one'" : `--雪 'take "one"'`;
+    const input = path.join(cwd, name);
+    const samples = new Float32Array(4800);
+    await writeMonoWav(input, [samples], samples.length, 48000);
+    const original = await readFile(input);
+
+    const res = await runCli(["clean-audio", "--offline", "--json", "--", name], { cwd });
+    assert.equal(res.code, 0, res.stdout + res.stderr);
+    const receipt = parseCleanJsonStdout(res.stdout, "clean-audio");
+    assert.equal(receipt.inputPath, input);
+    assert.equal(receipt.path, input + "-clean.wav");
+    const saved = await readFile(receipt.path);
+    assert.equal(saved.length, original.length);
+    assert.equal(receipt.sha256, createHash("sha256").update(saved).digest("hex"));
+    assert.deepEqual(await readFile(input), original);
+  });
+
   it("answers a saved file with a short receipt, and adds nothing but fields with --full", async () => {
     const input = path.join(tmpDir, "tone.wav");
     const tone = Float32Array.from({ length: 48000 }, (_, i) => Math.sin(i / 20) * 0.2);
@@ -558,5 +599,54 @@ describe("tooldrawer CLI contract", () => {
       "identify-speakers", "interview.wav", "--speaker", "Host", "--speaker", "Guest", "--format", "text", "--help",
     ]);
     assert.equal(speakerHelp.code, 0, speakerHelp.stderr);
+  });
+});
+
+describe("generate-image browser handoff", () => {
+  const url = "http://127.0.0.1:61548/generate-image?td_probe=audit";
+  const beta = { env: { TOOLDRAWER_FLUX_BETA: "1", TOOLDRAWER_FLUX_URL: "https://example.invalid/" } };
+  const off = { env: { TOOLDRAWER_FLUX_BETA: undefined } };
+
+  it("requires the exact opt-in for the command and its help", async () => {
+    for (const flag of [undefined, "0", "true", "1 "]) {
+      for (const args of [["generate-image"], ["help", "generate-image"]]) {
+        const result = await runCli([...args, "--json"], { env: { TOOLDRAWER_FLUX_BETA: flag } });
+        assert.equal(result.code, 2);
+        assert.match(assertValidJsonError(result, "disabled").error.message, /Unknown command/);
+        assert.doesNotMatch(result.stdout + result.stderr, /61548/);
+      }
+    }
+  });
+
+  it("prints only a fixed link or a browser handoff receipt", async () => {
+    assert.deepEqual(await runCli(["generate-image"], { ...beta, stdinText: "private sample" }),
+      { code: 0, stdout: url + "\n", stderr: "" });
+    const result = await runCli(["--json", "--offline", "generate-image", "-q"], beta);
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(parseCleanJsonStdout(result.stdout, "handoff"),
+      { ok: true, command: "generate-image", mode: "browser-handoff", url, generated: false });
+    const help = await runCli(["generate-image", "--help"], beta);
+    assert.equal(help.code, 0);
+    assert.match(help.stdout, /CLI does not generate images/);
+    assert.deepEqual(await runCli(["help", "generate-image"], beta), help);
+  });
+
+  it("rejects inputs and destinations without echoing them", async () => {
+    for (const args of [["private prompt"], ["--prompt=private"], ["--open"], ["--url", "https://example.invalid/"],
+      ["--", "private.png"], ["-o", "private.png"]]) {
+      const result = await runCli(["generate-image", "--json", ...args], beta);
+      assert.equal(result.code, 2);
+      assertValidJsonError(result, "unsupported input");
+      assert.doesNotMatch(result.stdout + result.stderr, /private|example\.invalid|61548/);
+    }
+  });
+
+  it("leaves discovery, aliases and batch unchanged even when enabled", async () => {
+    for (const args of [["list", "--json"], ["capabilities"], ["batch", "--help"], ["generate_image", "--json"]]) {
+      const original = await runCli(args, off);
+      assert.equal(original.code, args[0] === "generate_image" ? 2 : 0);
+      assert.deepEqual(await runCli(args, beta), original);
+    }
   });
 });

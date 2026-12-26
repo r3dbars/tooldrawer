@@ -8,8 +8,16 @@ const utf8 = new TextEncoder();
 // Allow brief clock skew across edge isolates/PoPs (e.g. tools/call issued on
 // one PoP and panel-events verified milliseconds later on another or after deploy).
 const clockSkew = 60 * 1000;
-const keyFor = secret => crypto.subtle.importKey("raw", utf8.encode(secret),
-  { name:"HMAC", hash:"SHA-256" }, false, ["sign", "verify"]);
+let cachedSecret = "";
+let cachedKey = null;
+async function keyFor(secret) {
+  if (secret === cachedSecret && cachedKey !== null) return cachedKey;
+  const key = await crypto.subtle.importKey("raw", utf8.encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  cachedSecret = secret;
+  cachedKey = key;
+  return key;
+}
 const message = value => utf8.encode("tooldrawer:panel-events:v1:" + value);
 
 // The optional family describes the MCP caller. It can differ from the app

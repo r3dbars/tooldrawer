@@ -13,6 +13,7 @@ import { locksDir, pidAlive, tryAcquire } from "../scripts/loop/slots.mjs";
 import { readLedger, recordFixRun } from "../scripts/loop/triage.mjs";
 import { TARGETS } from "../scripts/loop/targets.mjs";
 import { score as makeScore } from "../scripts/loop/contracts.mjs";
+import { testTempDir } from "./fixture-dir.mjs";
 
 const AUTO = fileURLToPath(new URL("../scripts/loop/auto.mjs", import.meta.url));
 const FIX = fileURLToPath(new URL("../scripts/loop/fix.mjs", import.meta.url));
@@ -571,9 +572,8 @@ test("a fake-agent loop:auto pass reverts an overfit: the target rises but its h
 
 // A real run saved its reverted head's 1.0 to the score store, and the next plan skipped the target
 // as already at its goal. A fix head counts only once the base contains it.
-test("scores from a fix head that is not on the base never stand in for the base", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loop-auto-offbase-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+test("scores from a fix head that is not on the base never stand in for the base", t => {
+  const dir = testTempDir(t, "loop-auto-offbase-");
   const repo = join(dir, "repo"), home = join(dir, "home"), store = join(dir, "scores");
   mkdirSync(repo); mkdirSync(store, { recursive: true });
   git(repo, "init", "-q", "-b", "main");

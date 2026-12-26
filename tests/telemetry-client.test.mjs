@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validEvent } from "../src/worker/event-schema.js";
 import { hostApp, osMajor, isWebview } from "../src/telemetry/host-app.js";
-import { formatEntry } from "../src/ui/diagnostics-view.js";
+import { formatEntry, mountDiagnostics } from "../src/ui/diagnostics-view.js";
+import { Element } from "./helpers.mjs";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
 
 // Area lists fill in separately. Until one has a label, exercise the gate with a
@@ -127,6 +128,40 @@ test("reporting off: errors, controls and model loads stay in the local log and 
   assert.equal(m.diagnosticSummary().reporting, "off");
 });
 
+for (const mode of ["off", "basic", "detailed"]) {
+  test(`Copy report keeps error messages on screen only, including when the clipboard is blocked (${mode})`, async t => {
+    const { m } = await page(t, { basic: mode === "basic", consent: mode === "detailed" });
+    assert.equal(m.diagnosticSummary().reporting, mode);
+    const err = Object.assign(new Error("Could not play Quindle Meadow rehearsal.wav"), { code: "decode_failed" });
+    m.reportError("playback", err, { tool: "voice", err_site: "review_player" });
+
+    const container = new Element("div");
+    container.ownerDocument = {
+      head: new Element("head"), getElementById: () => null,
+      createElement: tag => Object.assign(new Element(tag), { isConnected: true }),
+    };
+    const dispose = mountDiagnostics(container, m);
+    t.after(dispose);
+    assert.match(container.textContent, /message: Could not play/);
+    const copy = container.querySelector(".tdd-keys button");
+    const fallback = container.querySelector("textarea");
+    let copied, selected;
+    navigator.clipboard = { writeText(text) { copied = text; } };
+    await copy.onclick();
+    assert.equal(fallback.hidden, true);
+    navigator.clipboard.writeText = () => { throw Error("blocked"); };
+    fallback.select = () => { selected = fallback.value; };
+    await copy.onclick();
+    assert.equal(fallback.hidden, false);
+    for (const text of [copied, selected]) {
+      assert.match(text, /playback · Error · decode_failed/);
+      assert.match(text, /err_site=review_player/);
+      assert.doesNotMatch(text, /message:|err_msg|Could not play|Quindle|Meadow|rehearsal/i);
+    }
+    assert.ok(m.diagnosticLog().some(e => e.fields.err_msg), "copy leaves the local log intact");
+  });
+}
+
 test("detailed web report: bounded error fields, scrubbed message, active run, budget and dedupe", async t => {
   const clock = { now: 1000 };
   const { m, events } = await page(t, { consent: true, clock });
@@ -156,6 +191,35 @@ test("detailed web report: bounded error fields, scrubbed message, active run, b
 
   for (let i = 0; i < 40; i++) { clock.now += 2001; m.reportError("ui", new Error("x")); }
   assert.equal(events().filter(e => e.event === "error").length, 25, "at most 25 error events per view");
+});
+
+for (const basic of [true, false]) test(`a quick retry reports its own failure once (${basic ? "basic" : "detailed"})`, async t => {
+  const clock = { now: 1000 };
+  const { m, events } = await page(t, { basic, consent: !basic, clock });
+  m.opened("transcribe", "route");
+  for (const retry of [undefined, true, true]) {
+    const finish = m.begin("transcribe", "file", { retry });
+    const error = new TypeError("Failed to fetch https://example.com/private-take.wav");
+    m.reportError("model_fetch", error);
+    m.reportError("model_fetch", error);
+    finish("failed", {}, error);
+    clock.now += 300;
+  }
+  const sent = events();
+  assert.ok(sent.every(validEvent));
+  assert.doesNotMatch(JSON.stringify(sent), /private-take|example\.com/);
+  const starts = sent.filter(e => e.event === "run_started");
+  assert.equal(starts.length, 3);
+  assert.deepEqual(sent.filter(e => e.event === "error").map(e => e.run), starts.map(e => e.run));
+  for (const [i, start] of starts.entries()) {
+    const end = sent.find(e => e.event === "run_finished" && e.run === start.run);
+    assert.equal(end.action, "failed");
+    assert.equal(end.err_code, "fetch_failed");
+    for (const e of [start, end]) {
+      assert.equal(e.retry_of, basic ? undefined : starts[i - 1]?.run);
+      assert.equal(e.workflow, basic ? undefined : starts[0].run);
+    }
+  }
 });
 
 test("a recovered error does not hide the final failure that follows it inside 2 s", async t => {
@@ -446,7 +510,7 @@ test("detailed events carry elapsed_ms, and eight of them still fit one 8 KiB ba
   assert.equal(errors.length, 8);
   assert.ok(sent.every(e => Number.isInteger(e.elapsed_ms) && validEvent(e)));
   assert.equal(errors[0].elapsed_ms, 4321 + 2001);
-  assert.ok(errors.every(e => e.err_msg && e.err_msg.length > 100));
+  assert.ok(errors.every(e => !("err_msg" in e) && e.status === 503));
   assert.ok(JSON.stringify(errors).length < 8192, "eight full detailed errors fit in 8 KiB");
 });
 
@@ -485,7 +549,8 @@ test("review fixes: escaped quotes are scrubbed, host errors never send a messag
   const read = sent.find(e => e.action === "input_read"), worker = sent.find(e => e.action === "worker");
   assert.ok(host && exp && read && worker);
   assert.equal(host.err_msg, undefined, "host-stage errors can echo host text, so no message is sent");
-  assert.equal(exp.err_msg, "Encoder stopped", "a message thrown with a fixed code is sent");
+  assert.equal(exp.err_code, "encode_failed");
+  assert.equal(exp.err_msg, undefined, "a message thrown with a fixed code stays local");
   assert.equal(read.err_msg, undefined, "a browser message is never sent");
   assert.equal(worker.err_msg, undefined, "an unknown code does not count as a fixed code");
   const crash = sent.find(e => e.action === "model_session");

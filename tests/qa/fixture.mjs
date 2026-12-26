@@ -155,3 +155,14 @@ export async function fits(page) {
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
   }
 }
+
+// Check the keyboard indicator itself as well as DOM focus.
+export async function expectFocusRing(control) {
+  await expect(control).toBeFocused();
+  await expect(control).toBeInViewport();
+  expect(await control.evaluate(node => {
+    const style = getComputedStyle(node);
+    return node.matches(":focus-visible") && parseFloat(style.outlineWidth) > 0 &&
+      style.outlineStyle !== "none" && style.outlineColor !== "rgba(0, 0, 0, 0)";
+  }), "visible focus outline").toBe(true);
+}

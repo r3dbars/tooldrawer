@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { setHostSave } from "../src/tools/controls.js";
 import { DRAWERS } from "../src/tools/drawers.js";
 import { MAX_VIDEO_MINUTES } from "../src/tools/limits.js";
 import { Element } from "./helpers.mjs";
@@ -33,8 +34,10 @@ const until = async check => { for (let i = 0; i < 200 && !check(); i++) await s
 const clip = name => new File([new Uint8Array(4)], name, { type: "video/mp4" });
 
 async function open(t, leftovers = [], id = "edit-video") {
-  checkReports(t, id);
+  // Reporting schedules a flush immediately. A real flush can fire in a later
+  // test and clear a stale timer handle against that test's mock clock.
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  checkReports(t, id);
   const set = (name, value) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
@@ -72,9 +75,19 @@ async function open(t, leftovers = [], id = "edit-video") {
   const drawer = mountDrawer(DRAWERS.find(tool => tool.id === id), {
     container, isStandalone: () => true, isConnected: () => false, onStatus() {}, browserLink: () => new Element("a"),
   });
-  t.after(() => drawer.dispose());
+  t.after(() => {
+    drawer.dispose();
+    t.mock.timers.runAll(); // Finish pending reports before the clock is reset.
+  });
   const button = (label, root = container) => root.querySelectorAll("button").find(b => (b.attributes["aria-label"] ?? b.textContent) === label);
-  const load = async name => { drawer.acceptFiles([clip(name)]); await until(() => container.querySelector(".ev") && !container.querySelector(".output").inert); };
+  const load = async name => {
+    const prev = container.querySelector(".ev");
+    drawer.acceptFiles([clip(name)]);
+    await until(() => {
+      const next = container.querySelector(".ev");
+      return next && next !== prev && !container.querySelector(".output").inert;
+    });
+  };
   return {
     drawer, container, button, load, cleared, exports, set,
     name: () => container.querySelector(".filename").textContent,
@@ -122,11 +135,97 @@ test("another video asks too, then opens without a second question", async t => 
   answer("Keep editing");
   assert.equal(name(), "one.mp4");
   assert.ok(container.querySelector(".ev"));
+  const firstEditor = container.querySelector(".ev");
   drawer.acceptFiles([clip("two.mp4")], { via: "drop" });
   answer("Discard edits");
   assert.equal(name(), "two.mp4");
   assert.equal(dialog(), null);
-  await until(() => container.querySelector(".ev"));
+  await until(() => {
+    const next = container.querySelector(".ev");
+    return next && next !== firstEditor && !container.querySelector(".output").inert;
+  });
+  assert.equal(name(), "two.mp4");
+});
+
+test("a failed replacement after Discard edits keeps the previous video, unsaved edits and exportability", async t => {
+  const { button, load, dialog, answer, drawer, name, container, leaving, save, exports } = await open(t);
+  await load("one.mp4");
+  button("Remove fillers").click();
+  const originalEditor = container.querySelector(".ev");
+  assert.equal(leaving(), true);
+
+  const goodOpen = fake.openVideo;
+  fake.openVideo = async () => {
+    throw Object.assign(new Error("This file could not be opened."), { plain: true, code: "unsupported_format" });
+  };
+  drawer.acceptFiles([clip("broken.mp4")], { via: "drop" });
+  assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
+  answer("Discard edits");
+  assert.equal(name(), "broken.mp4");
+  await until(() => !container.querySelector(".output").inert);
+  await settle();
+
+  assert.equal(name(), "one.mp4", "filename restores to the surviving video");
+  assert.equal(container.querySelector(".ev"), originalEditor, "previous editor DOM stays mounted");
+  assert.equal(container.querySelector(".readout").querySelector(".note").textContent, "This file could not be opened.");
+  assert.equal(button("Undo").disabled, false, "unsaved edit history survives");
+  assert.equal(leaving(), true, "beforeunload guard still protects surviving edits");
+
+  // Surviving edits can still be exported cleanly.
+  await save();
+  assert.equal(exports.length, 1);
+  assert.equal(leaving(), false, "after saving surviving edits, beforeunload clears");
+
+  // A valid replacement afterwards succeeds and replaces the editor cleanly.
+  fake.openVideo = goodOpen;
+  drawer.acceptFiles([clip("two.mp4")], { via: "drop" });
+  await until(() => container.querySelector(".ev") !== originalEditor && !container.querySelector(".output").inert);
+  assert.equal(name(), "two.mp4");
+  assert.equal(container.querySelector(".readout").querySelector(".note").textContent, "");
+});
+
+test("retrying a transient replacement failure still guards surviving unsaved edits and ignores external confirmed flags", async t => {
+  const { button, load, dialog, answer, drawer, name, container, leaving } = await open(t);
+  await load("one.mp4");
+  button("Remove fillers").click();
+  const originalEditor = container.querySelector(".ev");
+  assert.equal(leaving(), true);
+
+  const goodOpen = fake.openVideo;
+  let attempts = 0;
+  fake.openVideo = async () => {
+    attempts++;
+    throw new Error("Worker crashed");
+  };
+  // External callers cannot bypass the unsaved-edits guard with confirmed: true.
+  drawer.acceptFiles([clip("flaky.mp4")], { via: "drop", confirmed: true });
+  assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
+  assert.equal(attempts, 0);
+  answer("Discard edits");
+  await until(() => !container.querySelector(".output").inert);
+  await settle();
+
+  assert.equal(attempts, 1);
+  assert.equal(name(), "one.mp4");
+  assert.equal(container.querySelector(".ev"), originalEditor);
+  assert.equal(leaving(), true);
+  assert.equal(button("Retry").hidden, false);
+
+  // Clicking Retry asks again because one.mp4's unsaved edits survived.
+  button("Retry").click();
+  assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
+  answer("Keep editing");
+  assert.equal(attempts, 1, "Keep editing cancels the retry");
+  assert.equal(container.querySelector(".ev"), originalEditor);
+  assert.equal(leaving(), true);
+
+  // Confirming Retry once the failure clears commits flaky.mp4 cleanly.
+  fake.openVideo = goodOpen;
+  button("Retry").click();
+  answer("Discard edits");
+  await until(() => container.querySelector(".ev") !== originalEditor && !container.querySelector(".output").inert);
+  assert.equal(name(), "flaky.mp4");
+  assert.equal(leaving(), false);
 });
 
 test("nothing is asked when no edit would be lost", async t => {
@@ -167,7 +266,10 @@ test("a replaced video is deleted once its download has had time to read it", as
 });
 
 test("a video finished as the person cancels or leaves is deleted at once and never offered", async t => {
-  const { button, load, cleared, exports, drawer } = await open(t);
+  const { button, load, cleared, exports, drawer, leaving } = await open(t);
+  const offer = t.mock.fn(async () => true);
+  setHostSave(offer);
+  t.after(() => setHostSave(undefined));
   await load("one.mp4");
   button("Remove fillers").click();
   let finish;
@@ -178,6 +280,8 @@ test("a video finished as the person cancels or leaves is deleted at once and ne
   finish();
   await settle();
   assert.deepEqual(cleared, ["file-1"]);
+  assert.equal(leaving(), true, "cancelling keeps the cuts unsaved");
+  assert.equal(offer.mock.callCount(), 0);
   finish = null;
   button("Save video").click();
   await until(() => finish);
@@ -186,6 +290,8 @@ test("a video finished as the person cancels or leaves is deleted at once and ne
   await settle();
   assert.deepEqual(cleared, ["file-1", "file-2"]);
   assert.equal(exports.length, 2);
+  assert.equal(offer.mock.callCount(), 0);
+  assert.equal(leaving(), false, "disposal removed the guard");
 });
 
 test("a failed or refused save still waits, since the file may be on its way out", async t => {
@@ -194,7 +300,7 @@ test("a failed or refused save still waits, since the file may be on its way out
   const big = { scratch: "big", blob: { size: 1e9 } };
   let settleSave;
   files.reading(big, new Promise((_, no) => { settleSave = no; }));
-  files.drop(big);
+  const dropped = files.drop(big);
   files.drop({ scratch: null, blob: { size: 1 } });
   files.drop(null);
   t.mock.timers.tick(1e6);
@@ -205,9 +311,49 @@ test("a failed or refused save still waits, since the file may be on its way out
   t.mock.timers.tick(200000);
   await settle();
   assert.deepEqual(cleared, [], "a gigabyte gets longer than a minute");
-  t.mock.timers.tick(60000);
+  t.mock.timers.tick(59999);
+  await settle();
+  assert.deepEqual(cleared, [], "the full grace period starts after refusal");
+  t.mock.timers.tick(1);
   await settle();
   assert.deepEqual(cleared, ["big"]);
+  await dropped;
+});
+
+test("a refused save keeps edits guarded until a retry confirms the same video", async t => {
+  const { button, load, save, exports, leaving, cleared, pass, drawer } = await open(t);
+  const replies = [];
+  setHostSave((blob, name) => {
+    const { promise, resolve } = Promise.withResolvers();
+    replies.push({ blob, name, resolve });
+    return promise;
+  });
+  t.after(() => setHostSave(undefined));
+  await load("one.mp4");
+  button("Remove fillers").click();
+  await save();
+  assert.equal(replies.length, 1);
+  assert.equal(leaving(), true);
+  replies[0].resolve(false);
+  await settle();
+  assert.equal(leaving(), true);
+  assert.equal(button("Undo").disabled, false);
+
+  await save();
+  assert.equal(exports.length, 1);
+  assert.equal(replies.length, 2);
+  assert.equal(replies[1].name, "one-edited.mp4");
+  assert.equal(replies[1].blob, replies[0].blob);
+  await pass(120000);
+  assert.equal(leaving(), true, "still waiting for confirmation");
+  replies[1].resolve(true);
+  await settle();
+  assert.equal(leaving(), false);
+  drawer.dispose();
+  await pass(59000);
+  assert.deepEqual(cleared, [], "the retry gets its own read time");
+  await pass(2000);
+  assert.deepEqual(cleared, ["file-1"]);
 });
 
 test("opening the tool clears what an earlier visit left, once, after its download can finish", async t => {

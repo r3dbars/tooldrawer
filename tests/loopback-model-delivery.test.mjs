@@ -41,7 +41,7 @@ import { buildTargetPlan, manifestWireBytes, wireBytesOf } from "../src/tools/de
 import { DOWNLOAD_SIZE } from "../src/tools/drawers.js";
 import { downloadMB } from "../src/tools/model-storage.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { registerOrigins } from "../.agents/skills/new-tool/scripts/origins.mjs";
+import { readOrigins, registerOrigins } from "../.agents/skills/new-tool/scripts/origins.mjs";
 import cliManifest from "../packages/tooldrawer/src/shared/model-files.json" with { type: "json" };
 import { clearCache, fetchAsset, fetchWithAllowedRedirects, listCache } from "../packages/tooldrawer/src/core/assets.mjs";
 import { expandOriginModels, fetchOriginModel } from "../packages/tooldrawer/src/core/origin-assets.mjs";
@@ -815,18 +815,19 @@ describe("Group E: Generated-tool defaults proof & manifest policy invariants", 
     const inserts = [];
     const creates = new Map();
     const result = registerOrigins({
-      file: manifestPath,
+      origins: readOrigins(manifestPath),
       id: "demo-synth",
       camel: "demoSynth",
       title: "Demo Synth",
       model: "example/demo-model",
       revision: rev,
-      insert: (...args) => inserts.push(args),
+      insert: (edit) => inserts.push(edit),
       creates,
       todo: "TODO(new-tool demo-synth)",
     });
 
     // Honest raw size: Math.round(4,195,328 / 1e6) === 4 MB (NOT 2 MB from gzip!).
+    assert.ok(inserts.some((edit) => edit.name === "src/tools/model-storage.js" && edit.code === '  "demo-synth": 4,\n'));
     assert.equal(result.size, "4 MB", "generated tool must advertise raw bytes until mirrored");
     assert.ok(creates.has("src/tools/demo-synth/origins.json"));
     assert.ok(creates.has("src/tools/demo-synth/assets.js"));

@@ -13,6 +13,7 @@ import {
   resetPicker,
   nextTask,
 } from "./controls.js";
+import { limitedDevice } from "./device.js";
 import { workerLoad } from "./worker-load.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -73,6 +74,10 @@ export async function runFindMoments(ctx, files) {
   const wsSignal = workspaceController.signal;
   signal.addEventListener("abort", () => workspaceController.abort(signal.reason), { once: true });
 
+  // After the weights arrive, prepare at most one batch during session setup.
+  // A worker without a session progress event simply waits for init as before.
+  let sessionStarting;
+  const starting = new Promise(resolve => { sessionStarting = resolve; });
   let modelInitProgress = 0;
   const workerClient = createWorkerClient(wsSignal, (msg) => {
     if (signal.aborted) return;
@@ -83,6 +88,7 @@ export async function runFindMoments(ctx, files) {
     } else if (msg.stage === "model_session") {
       load.fetched();
       ctx.status("Starting video search model…", 0.32);
+      if (!limitedDevice()) sessionStarting();
     }
   });
   ctx.cleanup(() => {
@@ -108,23 +114,30 @@ export async function runFindMoments(ctx, files) {
   const load = workerLoad("find-moments", signal);
   try {
     // Only init failures belong to the model. Metadata can fail independently.
-    const [, meta] = await Promise.all([
-      workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }).then(load.ready, error => {
-        load.fail(error);
-        throw error;
-      }),
-      loadVideoMetadata(scanVideo, scanUrl, signal),
+    let initialized = false;
+    const ready = workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }).then(() => {
+      load.ready();
+      initialized = true;
+      if (!wsSignal.aborted) ctx.status("Scanning video…", 0.35);
+    }, error => {
+      load.fail(error);
+      workspaceController.abort(error);
+      throw error;
+    });
+    const [meta] = await Promise.all([
+      loadVideoMetadata(scanVideo, scanUrl, wsSignal),
+      Promise.race([starting, ready]),
     ]);
-    signal.throwIfAborted();
+    wsSignal.throwIfAborted();
 
     duration = meta.duration;
     sampledFps = adaptiveFps(duration);
     const step = 1 / sampledFps;
     const timestamps = sampleTimestamps(duration, sampledFps);
 
-    ctx.status("Scanning video…", 0.35);
     frames = await scanFrames(file, scanVideo, timestamps, step, {
-      signal,
+      signal: wsSignal,
+      ready: initialized ? undefined : ready,
       encode: (frames, count) => workerClient.call("encodeFrames", { frames, count }, [frames.buffer]),
       onBatch: () => load.firstInfer(),
       thumbnail() {
@@ -132,7 +145,7 @@ export async function runFindMoments(ctx, files) {
         return thumbCanvas.toDataURL("image/jpeg", 0.72);
       },
       onFrame(fraction) {
-        ctx.status("Scanning video…", 0.35 + 0.63 * fraction);
+        if (initialized) ctx.status("Scanning video…", 0.35 + 0.63 * fraction);
         return nextTask();
       },
     });
@@ -335,7 +348,7 @@ export async function runFindMoments(ctx, files) {
     if (!chapters) return;
     clearTimeout(copyTimer);
     try {
-      await copyResult(chapters, "timestamps");
+      await copyResult(chapters, "result");
       copyBtn.textContent = "Copied";
     } catch {
       copyBtn.textContent = "Copy failed";
@@ -362,23 +375,40 @@ export async function runFindMoments(ctx, files) {
 
   exportBar.append(copyBtn, saveJsonBtn);
 
-  const sendBtn = button("Send to chat", async () => {
+  let sendTimer;
+  function resetSend() {
     if (sendBtn.ariaBusy === "true") return;
+    clearTimeout(sendTimer);
+    sendBtn.disabled = !state.moments.length;
+    sendBtn.textContent = "Send to chat";
+  }
+  const sendBtn = button("Send to chat", async () => {
+    if (sendBtn.disabled || sendBtn.hidden || !sendBtn.isConnected || wsSignal.aborted) return;
+    const snapshot = state.moments;
+    const activation = ctx.activation;
+    sendBtn.disabled = true;
     control("host.send_context", { tool: ctx.tool?.id });
     sendBtn.ariaBusy = "true";
     sendBtn.textContent = "Sending…";
-    const chapters = formatChapters(state.moments);
-    const ok = await ctx.onSendToHost({
-      summary: chapters || "No matching moments found.",
-      structured: {
-        mode: state.mode,
-        query: state.query || null,
-        durationSec: Math.round(duration * 100) / 100,
-        moments: state.moments.map(({ frameIndex: _unused, ...rest }) => rest),
-      },
-    });
+    let ok;
+    try {
+      ok = await ctx.onSendToHost?.({
+        summary: formatChapters(snapshot),
+        structured: {
+          mode: state.mode,
+          query: state.query || null,
+          durationSec: Math.round(duration * 100) / 100,
+          moments: snapshot.map(({ frameIndex: _unused, ...rest }) => rest),
+        },
+      });
+    } catch {
+      ok = false;
+    }
+    if (wsSignal.aborted) return;
     sendBtn.ariaBusy = "false";
+    if (!sendBtn.isConnected || snapshot !== state.moments || activation !== ctx.activation) return resetSend();
     sendBtn.textContent = ok ? "Sent" : "Use Copy";
+    sendTimer = setTimeout(resetSend, 1800);
   });
   if (!ctx.isStandalone?.()) {
     sendBtn.dataset.share = "";
@@ -454,6 +484,7 @@ export async function runFindMoments(ctx, files) {
   ctx.cleanup(() => {
     cancelAnimationFrame(rafId);
     clearTimeout(copyTimer);
+    clearTimeout(sendTimer);
     player.pause();
   });
 
@@ -566,7 +597,7 @@ export async function runFindMoments(ctx, files) {
 
     copyBtn.disabled = count === 0;
     saveJsonBtn.disabled = count === 0;
-    sendBtn.disabled = count === 0;
+    resetSend();
 
     listEl.replaceChildren();
     cardRefs = [];

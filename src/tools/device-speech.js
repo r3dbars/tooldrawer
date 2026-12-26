@@ -29,7 +29,7 @@ let voicesFailed = false;
 
 // SpeechSynthesis may list network services. Only offer voices the device
 // explicitly identifies as local. Never substitute a voice on a WAV request.
-export function deviceSpeech(panel, { article = false, track, draft, splitSentences, copyText, retry, browserLink, narrator, chatDraft, voiceLinkOpener }) {
+export function deviceSpeech(panel, { article = false, track, draft, splitSentences, copyText, browserLink, narrator, chatDraft, voiceLinkOpener }) {
   const note = panel.querySelector(".instructions");
   const browser = panel.querySelector(".browser");
   let revision = 0;
@@ -80,11 +80,6 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
     browser.replaceChildren(open);
   }
   const player = localPreview(panel, draft, handoff, undefined, splitSentences, track);
-  // voice.js records the retry press as "voice.retry"; leave it untagged.
-  panel.querySelector(".retry").onclick = () => {
-    player.stop();
-    retry();
-  };
   return player;
 }
 
@@ -129,7 +124,7 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
     if (!panel.hidden) handoff?.();
     refresh();
   }
-  preview.onclick = () => {
+  function listen() {
     if (current) return reset();
     const voice = localVoice();
     if (!voice || !draft().trim()) return refresh();
@@ -189,11 +184,18 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
     }
     if (!parts.length) return failed(fixedError("Nothing to speak", "empty_input"));
     try { next(); } catch (error) { failed(error); }
-  };
+  }
 
-  synth?.addEventListener("voiceschanged", refresh);
-  window.addEventListener("pagehide", stop);
-  return { reset, stop, refresh, get playing() { return !!current; }, dispose() {
+  function attach() {
+    if (preview.onclick) return;
+    preview.onclick = listen;
+    synth?.addEventListener("voiceschanged", refresh);
+    window.addEventListener("pagehide", stop);
+  }
+  attach();
+  return { attach, reset, stop, refresh, get playing() { return !!current; }, dispose() {
+    if (!preview.onclick) return;
+    preview.onclick = null;
     stop();
     synth?.removeEventListener("voiceschanged", refresh);
     window.removeEventListener("pagehide", stop);

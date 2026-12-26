@@ -117,7 +117,7 @@ test("inspectBytes picks smallest portable ONNX variant without double-counting 
 
 test("end-to-end fixture replay ranks obscure viable jobs, rejects blocked/overlap/LLM/no-weights and writes external artifacts only", async t => {
   const dir = mkdtempSync(join(tmpdir(), "td-discover-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   const fixturePath = join(dir, "fixture.json");
   const outDir = join(dir, "out");
@@ -302,9 +302,14 @@ test("end-to-end fixture replay ranks obscure viable jobs, rejects blocked/overl
   assert.match(brief, /trial\.mjs" start/);
   assert.match(brief, /Unverified Limits/);
 
-  // Refuse writing inside the repository checkout.
+  // Refuse writing inside the repository checkout (both root and nested paths)
+  // without creating stray directories inside the working tree.
   await assert.rejects(
-    () => runDiscovery({ fixture: fixturePath, out: join(REPO_ROOT, "dist/should-fail-discover"), repoRoot: REPO_ROOT }),
+    () => runDiscovery({ fixture: fixturePath, out: REPO_ROOT, repoRoot: REPO_ROOT }),
+    /outside the Git checkout/i,
+  );
+  await assert.rejects(
+    () => runDiscovery({ fixture: fixturePath, out: import.meta.dirname, repoRoot: REPO_ROOT }),
     /outside the Git checkout/i,
   );
 

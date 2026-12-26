@@ -6,6 +6,7 @@
 // pcm is mono 16 kHz. All times are in seconds.
 import { detectCuts } from "./precise-cuts.js";
 import { handheld } from "../device.js";
+import { libraryName } from "../video-libraries.js";
 
 const RATE = 16000;
 const LOADING = "Loading the speech model in your browser";
@@ -59,13 +60,13 @@ function windowOf(pcm, start, size) {
 // back, and the job would wait forever.
 async function wasmSettings(base) {
   const numThreads = threadCount();
-  let mjs = base + "ort-wasm-simd-threaded.mjs";
+  let mjs = base + libraryName("ort-wasm-simd-threaded.mjs");
   if (numThreads > 1) {
     const response = await fetch(mjs);
     if (!response.ok) throw Object.assign(new Error("Runtime download failed"), { status: response.status });
     mjs = URL.createObjectURL(new Blob([await response.text()], { type: "text/javascript" }));
   }
-  return { numThreads, wasmPaths: { mjs, wasm: base + "ort-wasm-simd-threaded.wasm" } };
+  return { numThreads, wasmPaths: { mjs, wasm: base + libraryName("ort-wasm-simd-threaded.wasm") } };
 }
 
 // Answers the transcriber's file requests from pinned assets. The bytes are
@@ -326,8 +327,8 @@ export function guards(pcm, { float, run }) {
 
 // These addresses are only known at run time, so the bundler leaves them alone.
 const libraries = {
-  transformers: (base) => import(base + "transformers.min.js"),
-  ort: (base) => import(base + "ort.wasm.min.mjs"),
+  transformers: (base) => import(base + libraryName("transformers.min.js")),
+  ort: (base) => import(base + libraryName("ort.wasm.min.mjs")),
 };
 
 // base: the folder that holds the libraries, ending in "/".

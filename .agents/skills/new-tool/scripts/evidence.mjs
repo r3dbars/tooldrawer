@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import { openSync, readSync, closeSync, readFileSync, statSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isAbsolute } from "node:path";
+import { approvalOnly, findAdmittedRestrictions, findCopyleft, hasNcText, isUnsettledLabel, matchUseRestrictions, repeatsFlag, resolutionKey } from "./rights-text.mjs";
+import { extname, isAbsolute } from "node:path";
+import { isTextScorer, textScore } from "./text-score.mjs";
 
 export function fingerprint(path) {
   assert(isAbsolute(path), "Use absolute evidence paths");
@@ -21,21 +23,92 @@ function report(path, intake) {
   return data;
 }
 
+export const describeHold = ({ component, license, source, text }) => `[${component}] ${license}, from ${source}: "${text}".`;
+
+// A report field can be a sentence, a list or a { package: license } map.
+const statements = value => typeof value === "string" ? [value]
+  : Array.isArray(value) ? value.flatMap(statements)
+    : value && typeof value === "object" ? Object.entries(value).flatMap(([name, item]) => statements(item).map(text => `${name}: ${text}`))
+      : [];
+
+/**
+ * License questions only a person outside this workflow can settle, one per component and
+ * license. Every source is read, so leaving a license out of the written report does not
+ * hide it. Nothing in the report can close a hold: an agent writes the report, and no
+ * trusted record of a person's approval exists yet.
+ */
+export function rightsHolds(intake, license, licenseText) {
+  const holds = [];
+  const add = (component, source, value, { perStatement = false, ...options } = {}) => {
+    for (const text of statements(value)) for (const hit of findCopyleft(text, options)) {
+      // Two packages under one license are two decisions. A license file repeats its own name.
+      const key = [component, hit.license.toLowerCase().replace(/[^a-z0-9]+/g, ""), ...(perStatement ? [hit.text] : [])].join(" ");
+      if (!holds.some(hold => hold.key === key)) holds.push({ key, component, source, ...hit });
+    }
+  };
+  const declarations = [intake?.license, intake?.terms?.license_labels].flat();
+  for (const value of [...declarations, intake?.terms?.license_name, intake?.terms?.license_link].flat()) add("Model", "card metadata", value);
+  const labels = [...new Set(declarations.filter(isUnsettledLabel))];
+  for (const label of labels.length ? labels : [intake?.terms?.license_name].filter(isUnsettledLabel)) {
+    if (!holds.some(hold => hold.text === label.trim())) holds.push({ key: "Model " + label, component: "Model", source: "card metadata", license: label, text: "not a license label this workflow can clear" });
+  }
+  for (const flag of Array.isArray(intake?.review) ? intake.review : []) add("Model", "intake review", flag);
+  if (typeof licenseText === "string") {
+    add("Model", "pinned license file", licenseText);
+    for (const label of [...(hasNcText(licenseText) ? ["noncommercial terms"] : []), ...matchUseRestrictions(licenseText),
+      // Most permissive files say this too, next to the permission itself.
+      ...(/\ball\s+rights\s+reserved\b/i.test(licenseText) && !/\b(?:permission\s+is\s+(?:hereby\s+)?granted|licen[cs]ed\s+under\s+the\s+(?:mit|bsd|apache|isc|zlib)|redistribution\s+and\s+use|apache\s+license|permission\s+to\s+use[^.]{0,160}\s+is\s+(?:hereby\s+)?granted)\b/i.test(licenseText) ? ["all rights reserved"] : [])])
+      holds.push({ key: "Model " + label, component: "Model", source: "pinned license file", license: label, text: licenseText.trim().split("\n")[0].slice(0, 160) });
+  }
+  if (license && typeof license === "object") {
+    add("Model", "terms", license.terms);
+    add("Dependency", "dependencies", license.dependencies, { perStatement: true });
+    add("Training data", "trainingData", license.trainingData, { trainingData: true, perStatement: true });
+    for (const [i, text] of (Array.isArray(license.resolutions) ? license.resolutions : []).entries()) add("Review finding", `resolution ${i + 1}`, text);
+  }
+  return holds.map(({ key, ...hold }) => hold);
+}
+
+// Older intakes have only the summary. When detailed findings exist they must agree with it.
+export function validIntake(intake) {
+  if (!Array.isArray(intake.blocked) || intake.blocked.length || !Array.isArray(intake.review)
+    || intake.status !== (intake.review.length ? "review" : "candidate")) return false;
+  if (intake.findings === undefined) return true;
+  return intake.findings && !Array.isArray(intake.findings) && typeof intake.findings === "object"
+    && Object.values(intake.findings).every(group => Array.isArray(group)
+      && group.every(item => item?.severity === "review" && intake.review.includes(item.message)));
+}
+
 export function clearRights(intake, rights) {
-  assert(["candidate", "review"].includes(intake.status) && !intake.blocked.length && Array.isArray(intake.review));
-  assert(rights.model === intake.model && rights.revision === intake.revision && rights.rights === "pass");
+  assert(validIntake(intake), "Intake is blocked or incomplete");
+  assert(rights.model === intake.model && rights.revision === intake.revision && rights.rights === "pass", "Rights record is not a pass for this model and revision");
   const license = report(rights.licenseEvidence, intake);
-  assert.equal(license.card, "https://huggingface.co/" + intake.model + "/tree/" + intake.revision);
+  assert.equal(license.card, "https://huggingface.co/" + intake.model + "/tree/" + intake.revision, "License report names another card");
   const licenseFile = fingerprint(license.file);
   assert.notEqual(licenseFile.key, fingerprint(rights.licenseEvidence).key, "License text must be separate from license report");
   assert(licenseFile.bytes >= 20 && readFileSync(licenseFile.path, "utf8").trim().length >= 16, "Missing or empty pinned license text");
-  assert.equal(license.licenseSha256, licenseFile.sha256);
+  assert.equal(license.licenseSha256, licenseFile.sha256, "Pinned license text changed");
   assert.deepEqual(license.flags, intake.review, "Review flags changed");
-  assert(Array.isArray(license.resolutions) && license.resolutions.length === intake.review.length);
-  assert(intake.status !== "review" || intake.review.length, "Unresolved review");
+  assert(Array.isArray(license.resolutions) && license.resolutions.length === intake.review.length, "Record one resolution per review flag");
+  for (const text of [license.terms, license.dependencies, license.trainingData])
+    assert(!approvalOnly(text), "Unresolved review or training data. Record the evidence behind the approval");
   const fields = [license.terms, license.dependencies, license.trainingData, ...license.resolutions];
   for (const text of fields)
     assert(typeof text === "string" && text.trim().length >= 12 && !/\b(pending|unknown|todo|unresolved)\b|more\s+information\s+needed/i.test(text), "Unresolved review or training data");
+  const keys = new Set();
+  for (const [i, text] of license.resolutions.entries()) {
+    assert(!approvalOnly(text) && !intake.review.some(flag => repeatsFlag(flag, text)), `Resolution ${i + 1} repeats its flag. Record what you found and where`);
+    const key = resolutionKey(text);
+    assert(!keys.has(key), `Resolution ${i + 1} copies another resolution. Record one finding per flag`);
+    keys.add(key);
+  }
+  for (const [name, text] of [["terms", license.terms], ["dependencies", license.dependencies],
+    ["trainingData", license.trainingData], ...license.resolutions.map((text, i) => [`resolution ${i + 1}`, text])]) {
+    const [hit] = findAdmittedRestrictions(text, { trainingData: name === "trainingData" });
+    assert(!hit, hit && `Rights cannot pass: ${name} records ${hit.label} ("${hit.text}")`);
+  }
+  const holds = rightsHolds(intake, license, readFileSync(licenseFile.path, "utf8"));
+  assert(!holds.length, `Human hold: ${holds.length} rights ${holds.length === 1 ? "decision" : "decisions"} open. ${holds.map(describeHold).join(" ")}`);
   return license;
 }
 
@@ -81,7 +154,7 @@ export function qualify(intake, checks, id) {
   }
   assert.notEqual(input.key, baseline.key, "Save the model-off run separately");
   if (checks.scorer !== undefined) {
-    imageScore({ ...run, scorer: checks.scorer, modelOff: checks.modelOff }, checks.outputEvidence);
+    scoreEvidence({ ...run, scorer: checks.scorer, modelOff: checks.modelOff }, checks.outputEvidence);
   } else {
     assert.notEqual(contentKey(input), contentKey(output), "Pass-through CPU example");
     contrast(run.expected, checks.outputEvidence, checks.modelOff);
@@ -116,9 +189,23 @@ export function contrast(expected, cpu, disabled) {
   assert.notEqual(contentKey(off), contentKey(reference), "Model-off result also passes");
 }
 
-export function imageScore({ scorer, input, expected, modelOff }, ...outputs) {
+export function exportExtension({ scorer, expected }) {
+  if (scorer === undefined) return extname(expected);
+  if (scorer === "row-labels") return ".csv";
+  if (scorer === "punctuation") return ".txt";
+  assert(["png-rmse", "ruled-page", "png-rgba-exact"].includes(scorer), "Unknown scorer");
+  return ".png";
+}
+
+// Existing generated browser specs import this name.
+export { scoreEvidence as imageScore };
+
+export function scoreEvidence({ scorer, input, expected, modelOff }, ...outputs) {
+  assert(scorer && outputs.length, "Require a scorer and an export");
+  exportExtension({ scorer });
   const files = [expected, input, modelOff, ...outputs].map(fingerprint);
-  assert.equal(new Set(files.map(f => f.key)).size, files.length, "Reused image evidence");
+  assert.equal(new Set(files.map(f => f.key)).size, files.length, "Reused evidence");
+  if (isTextScorer(scorer)) return textScore(scorer, files);
   const result = spawnSync(process.execPath, [fileURLToPath(new URL("./image-score.mjs", import.meta.url)),
     scorer, ...files.map(f => f.path)], { encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, 0, result.stderr || "Scoring failed");

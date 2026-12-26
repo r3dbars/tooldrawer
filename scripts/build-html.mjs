@@ -1,27 +1,22 @@
 // Builds the chat panels, the website's tool pages and their hashed code into public/ and
-// src/worker/html.generated.js. Takes no flags. Run it with `npm run build:ui`: it needs Bun.
-import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
-import { compactChat } from "./compact-chat.mjs";
-import { siteAssets } from "./site-assets.mjs";
-import { buildEditVideo } from "./edit-video-asset.mjs";
-import { buildMediaTools } from "./media-tools-asset.mjs";
-import { extractStudioNeeds, buildDrawerToolAssets, buildGuidePayloads, buildPackedChatDrawers, createWebsiteSplitPlugin } from "./drawer-tools-asset.mjs";
-import { sourceHash } from "./ui-sources.mjs";
-import { projectLinks } from "../src/project-links.js";
-import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
-import { directoryIds } from "../src/edition.js";
-import { websiteApps } from "../src/website.js";
-import { DRAWERS } from "../src/tools/drawers.js";
+// src/worker/html.generated.js. Pass --force directly (or TOOLDRAWER_FORCE_BUILD=1 with
+// `npm run build:ui`) to bypass the verified content-hash skip. Run it with `npm run build:ui`: it needs Bun.
+import {
+  atomicWriteFile, canSkipBuild, cleanStaleTempFiles, computeBuildState, fluxBetaAssets, fluxBetaEnabled,
+  isCacheDisabled, isForceBuild, readBuildManifest, removeBuildManifest,
+  retryFreshBuild, syncOutputMtimeOnSkip, trustedBrotliMap, withBuildLock, writeBuildManifest, writeStaticOutput,
+} from "./build-cache.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { deepStrictEqual } from "node:assert";
 import { Worker } from "node:worker_threads";
-import { minify } from "terser";
-import { brotliCompressSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMain, readArgs } from "./args.mjs";
+import { libraryVersion } from "./edit-video-runtime.mjs";
+import { buildOfflineWorker } from "./build-offline-worker.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -303,39 +298,27 @@ export const compactHtml = html => html
 // whitespace separating inline elements and hash exactly what we serve.
 export const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
 
-// Single-block models repeat the same digest in hex and base64. Ship it
-// once and verify the expanded manifest against every field at build time.
-function expandManifest(manifest) {
-  const hex = digest => Array.from(atob(digest), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
-  for (const {files} of Object.values(manifest)) {
-    for (const [name, [bytes, hashes, digest, gzip, compact]] of Object.entries(files)) {
-      const parts = hashes ? hashes.split(" ") : [];
-      files[name] = {bytes, parts, sha256: hex(digest || parts[0])};
-      if (gzip) files[name].gzip = gzip;
-      if (compact) {
-        const [size, pieces, sha256, decoded] = compact;
-        files[name].compact = {bytes: size, parts: pieces, sha256: hex(sha256), decoded: hex(decoded)};
-      }
-    }
-  }
-  return manifest;
-}
-
+// The worker thread runs Terser + compactChat on secondary bundles.
 const compactChatUrl = pathToFileURL(path.join(__dirname, "compact-chat.mjs")).href;
 const workerScript = `
 import { parentPort } from "node:worker_threads";
 import { minify } from "terser";
-import { compactChat } from ${JSON.stringify(compactChatUrl)};
+import { compactChat, chatIdentifiers } from ${JSON.stringify(compactChatUrl)};
 parentPort.on("message", async (jobs) => {
   try {
     const results = [];
     for (const job of jobs) {
       const opts = job.sdkRegex
-        ? { ...job.options, mangle: { properties: { regex: new RegExp(job.sdkRegex) } } }
+        ? {
+            ...job.options,
+            mangle: job.chatIds
+              ? { nth_identifier: chatIdentifiers, properties: { regex: new RegExp(job.sdkRegex), nth_identifier: chatIdentifiers } }
+              : { properties: { regex: new RegExp(job.sdkRegex) } },
+          }
         : job.options;
       let code = (await minify(job.code, opts)).code;
       if (job.keepSmaller && code.length >= job.code.length) code = job.code;
-      if (job.compact) code = compactChat(code);
+      if (job.compact) code = compactChat(code, job.compact);
       results.push({ id: job.id, code });
     }
     parentPort.postMessage({ ok: true, results });
@@ -353,32 +336,56 @@ parentPort.on("message", async (jobs) => {
 export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local|clean-local|edit-video-local|media-tools-local|tool-local)-[\w-]+\.js$/;
 export const STATIC_DIR = "static";
 
-export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
-  for (const name of fs.readdirSync(publicDir)) {
-    if (GENERATED_CHUNK.test(name)) fs.rmSync(path.join(publicDir, name));
-  }
-  fs.rmSync(path.join(publicDir, STATIC_DIR), { recursive: true, force: true });
-  for (const [name, code] of Object.entries(chunks)) {
-    if (!GENERATED_CHUNK.test(name.slice(1))) throw Error(`Unexpected chunk name ${name}`);
-    fs.writeFileSync(path.join(publicDir, name.slice(1)), code);
-  }
-  const { assets = {}, ...rest } = design;
-  const staticAssets = {};
-  for (const [route, { version, data, type }] of Object.entries({ ...versioned, ...assets })) {
-    if (!/^[0-9a-f]{12}$/.test(version)) throw Error(`Unexpected version for ${route}`);
-    const file = `/${STATIC_DIR}/${version}${route}`;
-    fs.mkdirSync(path.dirname(path.join(publicDir, file)), { recursive: true });
-    fs.writeFileSync(path.join(publicDir, file), data);
-    // The edge compresses on the fly at a low level. The Worker sends this copy instead.
-    fs.writeFileSync(path.join(publicDir, file + ".br"), brotliCompressSync(data));
-    staticAssets[route] = { version, file, type };
-  }
-  return { design: rest, staticAssets };
+export function writeStaticFiles({ chunks, design, versioned, extraStatic = {} }, publicDir = path.join(root, "public"), options = {}) {
+  return writeStaticOutput({
+    chunks, design, versioned, extraStatic, publicDir,
+    generatedChunkRe: GENERATED_CHUNK, staticDir: STATIC_DIR, ...options,
+  });
 }
 
-async function runBuild() {
-  // Stable client source fingerprint. A retained panel can outlive its serving Worker.
-  const appBuild = sourceHash(root);
+async function runBuild({ force = false } = {}) {
+  const bypass = isForceBuild({ force });
+  const cacheDisabled = isCacheDisabled();
+  // The entry point and its static imports are already loaded when a waiter starts.
+  const bootstrap = () => ["build-html", "build-cache", "ui-sources", "args"].map(name =>
+    crypto.createHash("sha256").update(fs.readFileSync(path.join(__dirname, name + ".mjs"))).digest("hex")
+  ).join("");
+  const loaded = bootstrap();
+  const outcome = await withBuildLock(root, async () => {
+    cleanStaleTempFiles(root);
+    const state = computeBuildState(root);
+    if (loaded !== bootstrap()) return { changedDuringBuild: true };
+    const { appBuild, key, statKey, runtime, platform } = state;
+    if (!bypass) {
+      const cached = canSkipBuild({ root, appBuild, key, runtime, platform, generatedChunkRe: GENERATED_CHUNK, staticDir: STATIC_DIR });
+      if (cached) {
+        syncOutputMtimeOnSkip(root);
+        // An editor can save while the output hashes are being checked.
+        if (computeBuildState(root).key !== key) return { changedDuringBuild: true };
+        console.log(`ToolDrawer UI bundle up to date: ${cached.htmlKb} KB (hash: ${cached.hash})`);
+        return { skipped: true };
+      }
+    }
+    const fluxAssets = fluxBetaAssets(root, process.env);
+    const trustedBrotli = bypass ? null : trustedBrotliMap(readBuildManifest(root), { runtime, platform });
+
+    // Defer app/build ESM imports until after acquiring the lock and hashing inputs so a
+    // fast cache hit skips loading terser/esbuild/acorn and startup ESM imports can never
+    // be older than the input fingerprint (closes H06r).
+    const [
+      { toolSwitch, soundSwitch },
+      { compactChat, chatIdentifiers, CHAT_COMPACT_OPTIONS, CHAT_MEDIA_LABEL_SWAPS, packManifestModule, createChatPrunePlugin },
+      { siteAssets },
+      { buildEditVideo }, { buildMediaTools },
+      { extractStudioNeeds, buildDrawerToolAssets, buildGuidePayloads, buildPackedChatDrawers, createWebsiteSplitPlugin },
+      { projectLinks }, { wordmarkSvg, siteName, iconSvg }, { directoryIds },
+      { websiteApps }, { DRAWERS }, { SEARCH_PATHS }, { minify },
+    ] = await Promise.all([
+      import("../src/ui/components/header.js"), import("./compact-chat.mjs"), import("./site-assets.mjs"),
+      import("./edit-video-asset.mjs"), import("./media-tools-asset.mjs"), import("./drawer-tools-asset.mjs"),
+      import("../src/project-links.js"), import("../src/brand.js"), import("../src/edition.js"),
+      import("../src/website.js"), import("../src/tools/drawers.js"), import("../src/search-paths.js"), import("terser"),
+    ]);
 
   // Spawn worker threads immediately so terser/acorn imports overlap with Bun.build and CSS/HTML prep.
   const cpus = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
@@ -420,19 +427,7 @@ async function runBuild() {
     const packedManifestCache = new Map();
     function buildPackedManifest(subset, key) {
       if (packedManifestCache.has(key)) return packedManifestCache.get(key);
-      const packed = structuredClone(subset);
-      for (const {files} of Object.values(packed)) {
-        const b64 = sha256 => Buffer.from(sha256, "hex").toString("base64");
-        for (const [name, {bytes, parts, sha256, gzip, compact}] of Object.entries(files)) {
-          // A space cannot occur in a base64 digest. The round trip below checks every part.
-          files[name] = [bytes, parts.join(" ")];
-          if (parts.length !== 1) files[name].push(b64(sha256));
-          if (gzip) files[name][3] = gzip;
-          if (compact) files[name][4] = [compact.bytes, compact.parts, b64(compact.sha256), b64(compact.decoded)];
-        }
-      }
-      deepStrictEqual(expandManifest(structuredClone(packed)), subset);
-      const code = `export default (${expandManifest})(${JSON.stringify(packed)})`;
+      const code = packManifestModule(subset);
       packedManifestCache.set(key, code);
       return code;
     }
@@ -509,27 +504,11 @@ async function runBuild() {
     if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
     const dirManifest = manifestPlugin(dirModels, "directory", { packDrawers: true });
 
-    // Prune website-only UI and metadata from chat resources.
-    // Chat never renders model-note, websiteIntros, websiteFacts, websiteApps
-    // titles or downloadMB (only the key order of websiteApps for startingTools).
     const chatAppOrder = Object.keys(websiteApps);
-    const chatPrune = {
-      name: "chat-site-prune",
-      setup(build) {
-        swapImport(build, "src/ui/app.js", "./model-note.js", [], ["loadModel", "showModelNote", "refreshModelNote", "stopModelDownloads"]);
-        swapImport(build, "src/tools/studio.js", "./model-storage.js", [], ["allowDownload", "downloadMB"]);
-        build.onResolve({ filter: /^\.\.\/website\.js$/ }, ({ importer }) => {
-          if (importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) {
-            swapped.add("chat website order");
-            return { path: "chat-website", namespace: "chat-prune" };
-          }
-        });
-        build.onLoad({ filter: /^chat-website$/, namespace: "chat-prune" }, () => ({
-          contents: `export const websiteApps = Object.fromEntries(${JSON.stringify(chatAppOrder)}.map(k => [k, 1])); export const websiteIntros = {};`,
-          loader: "js",
-        }));
-      },
-    };
+    const drawerIds = DRAWERS.map(d => d.id);
+    const makeChatPrune = (focused) => createChatPrunePlugin({
+      root, chatAppOrder, drawerIds, searchPaths: SEARCH_PATHS, sameEdition, focused, swapImport, swapped,
+    });
 
     // Prune unreachable tool modules from the focused directory build based on
     // src/edition.js directoryIds so unused engines never ship in DIRECTORY_HTML.
@@ -564,7 +543,7 @@ async function runBuild() {
         plugins: [
           inlineVersion,
           focused ? dirManifest : compactChatManifest,
-          chatPrune,
+          makeChatPrune(focused),
           ...(focused ? [directoryPrune] : []),
           editVideo.plugin,
           mediaTools.plugin,
@@ -620,8 +599,12 @@ async function runBuild() {
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
         plugins: [inlineVersion, compactManifest, lazyAppExtras, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
-        target: "browser", minify: true, splitting: true, write: false, metafile: true,
-        define: { __SITE_BUILD__: "true", __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild) },
+        target: "browser", minify: true, splitting: true, write: false, metafile: true, modulePreload: false, // Worker preloads only the active tool's graph.
+        define: {
+          __SITE_BUILD__: "true", __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild),
+          __FLUX_DEV__: JSON.stringify(process.env.TOOLDRAWER_FLUX_DEV === "1"),
+          __FLUX_BETA__: JSON.stringify(fluxBetaEnabled(process.env)),
+        },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/guides-client.js")],
@@ -690,7 +673,11 @@ async function runBuild() {
     if (!localSpeech.success) throw new AggregateError(localSpeech.logs, "Local speech worker build failed");
     if (!uiChatBundle.success) throw new AggregateError(uiChatBundle.logs, "Chat bundle failed");
     if (dirChatBundle && !dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
-    for (const key of [...swaps.keys(), "chat website order", "lazy registry mounts", "lazy site registry", "site edition", "transcribe download size", "lazy site need loaders", "split studio needs"])
+    for (const key of [
+      ...swaps.keys(), "chat website order", "chat search paths", "chat edition",
+      ...CHAT_MEDIA_LABEL_SWAPS.map(([spec]) => "chat media labels " + spec),
+      "lazy registry mounts", "lazy site registry", "site edition", "transcribe download size", "lazy site need loaders", "split studio needs",
+    ])
       if (!swapped.has(key)) throw Error(`build-html: import swap ${key} never matched. Update scripts/build-html.mjs.`);
 
     const entry = site.outputs.find(o => o.kind === "entry-point");
@@ -716,8 +703,7 @@ async function runBuild() {
     ]);
     const guideRaw = patch(compactMarkup(guideClientRaw), "src/guides-client.js", "__GUIDE_DATA_BASE__", `/static/${guideDataVersion}/guides/`);
 
-    // A final compression pass keeps both self-contained chat resources under
-    // the host payload budget. The website and chat share the same interaction code.
+    // Single quotes in the inline chat code avoid an escape per quote in resources/read.
     // Only shorten private implementation fields of the bundled MCP client.
     // Keep transport events, JSON-RPC fields (especially _meta) and public APIs intact.
     const sdkFields = /^_(?:request[A-Z]|notification[A-Z]|responseHandlers|progressHandlers|timeoutInfo|pendingDebounced|negotiated|instrumentation|supportedProtocol|shouldDrop|outbound|envelopeOutbound|resolve[A-Z]|getRequest|withMiddleware|setupTimeout|resetTimeout|cleanupTimeout|startInbound|startOutbound|sendNotification|isAccepted|operationSession|wrapHandler|middlewareFor|eventSlots|ensureEventSlot|appCapabilities|hostCapabilities|hostContext|registered|initializedSent|assert[A-Z]|everHadListener|toolHandlers|acceptedResult|extensionMiddleware|customSchema|transport$|methods$|appInfo$|hostInfo$|options$|on(?:error|close|cancel|progress|response|request|notification|teardown|calltool|listtools)$)/;
@@ -725,8 +711,9 @@ async function runBuild() {
     const modOpts = { module: true, ecma: 2022, compress: { passes: 2 } };
     const topOpts = { ecma: 2022, toplevel: true, compress: { passes: 2 } };
 
+    const chatOpts = { ...topOpts, format: { quote_style: 1 } };
     const secondaryJobs = [
-      ...(dirChatRaw ? [{ id: "dirChat", code: compactMarkup(dirChatRaw), options: topOpts, sdkRegex, compact: true, weight: dirChatRaw.length * 1.4 }] : []),
+      ...(dirChatRaw ? [{ id: "dirChat", code: compactMarkup(dirChatRaw), options: chatOpts, sdkRegex, chatIds: true, compact: CHAT_COMPACT_OPTIONS, weight: dirChatRaw.length * 1.4 }] : []),
       { id: "tools", code: compactMarkup(entryRaw), options: modOpts, weight: entryRaw.length },
       { id: "guide", code: guideRaw, options: modOpts, keepSmaller: true, weight: guideRaw.length },
       { id: "engine", code: compactMarkup(engineRaw), options: modOpts, keepSmaller: true, weight: engineRaw.length },
@@ -771,21 +758,25 @@ async function runBuild() {
     } else {
       for (const job of secondaryJobs) {
         const opts = job.sdkRegex
-          ? { ...job.options, mangle: { properties: { regex: sdkFields } } }
+          ? {
+              ...job.options,
+              mangle: job.chatIds
+                ? { nth_identifier: chatIdentifiers, properties: { regex: sdkFields, nth_identifier: chatIdentifiers } }
+                : { properties: { regex: sdkFields } },
+            }
           : job.options;
         let code = (await minify(job.code, opts)).code;
         if (job.keepSmaller && code.length >= job.code.length) code = job.code;
-        if (job.compact) code = compactChat(code);
+        if (job.compact) code = compactChat(code, job.compact);
         outMap.set(job.id, code);
       }
     }
 
-    // Run critical-path UI_HTML minification + constant interning on the main thread
-    // concurrently with all worker batches.
+    // Pin both name sequences so serial and parallel minification agree.
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
-      // The embedded script is JSON encoded twice. Single quotes avoid escaped delimiters.
-      ...topOpts, format: { quote_style: 1 }, mangle: { properties: { regex: sdkFields } },
-    })).code, { minSavings: 1, dataKeys: true, optionalMembers: true });
+      ...chatOpts,
+      mangle: { nth_identifier: chatIdentifiers, properties: { regex: sdkFields, nth_identifier: chatIdentifiers } },
+    })).code, CHAT_COMPACT_OPTIONS);
 
     await Promise.all(workerPromises);
 
@@ -895,26 +886,30 @@ async function runBuild() {
       [/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, ""]);
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
-    // Hashed chunks and versioned scripts and styles ship as static files
-    // (wrangler.toml [assets]), so the Worker never parses them on a cold start.
-    const { design: workerDesign, staticAssets } = writeStaticFiles({
-      chunks, design,
+    const preWrite = computeBuildState(root);
+    if (preWrite.key !== key || preWrite.statKey !== statKey) { removeBuildManifest(root); return { changedDuringBuild: true }; }
+    removeBuildManifest(root);
+    const offline = await buildOfflineWorker({
+      root, page: standalone, build: appBuild, script: "/tools.js?v=" + jsVersion, pages: Object.keys(websiteApps).map(id => "/" + id),
+      files: Object.fromEntries([
+        ["/tools.js?v=" + jsVersion, js], ["/tools.css?v=" + version, siteCss], ["/guides.js?v=" + guideVersion, guideJs],
+        ...[...siteChunks.map(chunk => "/" + path.basename(chunk.path)), editVideo.path, mediaTools.path].map(name => [name, chunks[name]]),
+        ...Object.entries(guidePayloads).map(([id, payload]) => [`/static/${guideDataVersion}/guides/${id}.json`, payload])]) });
+    // Phase 1: publish chunks and versioned static assets additively before swapping html.generated.js,
+    // then prune superseded files in Phase 3 after html.generated.js is atomically live.
+    const extraStatic = {};
+    for (const [file, data] of homeFiles) extraStatic[`home/${file}`] = data;
+    for (const [id, payload] of Object.entries(guidePayloads)) extraStatic[`${guideDataVersion}/guides/${id}.json`] = payload;
+    const { design: workerDesign, staticAssets, prune } = writeStaticFiles({
+      chunks, design, extraStatic,
       versioned: {
+        ...fluxAssets,
         "/tools.js": { version: jsVersion, data: js, type: "js" },
         "/tools.css": { version: version, data: siteCss, type: "css" },
         "/guides.js": { version: guideVersion, data: guideJs, type: "js" },
+        "/sw.js": { ...offline, type: "js" },
       },
-    });
-    const mediaDir = path.join(root, "public", STATIC_DIR, "home");
-    fs.mkdirSync(mediaDir, { recursive: true });
-    for (const [file, data] of homeFiles) fs.writeFileSync(path.join(mediaDir, file), data);
-    // Per-tool guide JSONs live under public/static/<hash>/guides/ (immutable
-    // static assets, zero Worker cold-start cost).
-    const guidesDir = path.join(root, "public", STATIC_DIR, guideDataVersion, "guides");
-    fs.mkdirSync(guidesDir, { recursive: true });
-    for (const [id, payload] of Object.entries(guidePayloads)) {
-      fs.writeFileSync(path.join(guidesDir, `${id}.json`), payload);
-    }
+    }, path.join(root, "public"), { trustedBrotli, stagingParent: path.join(root, "dist"), deferPrune: true });
 
     // Deduplicate the shared HTML/CSS shell (and full chat JS when both editions
     // serve the same tools) inside html.generated.js, while exporting exact
@@ -937,7 +932,7 @@ async function runBuild() {
       SITE_TOOL_CHUNKS: siteToolChunks, SITE_NEED_CHUNKS: siteNeedChunks,
       GUIDE_VERSION: guideVersion,
       JS_VERSION: jsVersion, CSS_VERSION: version, UI_HASH: hash,
-      STANDALONE_HTML: standalone,
+      STANDALONE_HTML: standalone, VIDEO_LIBRARIES: libraryVersion(),
     };
     const chatPartLines = [
       `const _CH = ${JSON.stringify(escHead)};\n`,
@@ -949,19 +944,40 @@ async function runBuild() {
         ? `export const DIRECTORY_HTML_JSON = '"' + _CH + ${JSON.stringify(jsonFrag(dirPrefix))} + _CJ + _CT + '"';\n`
         : `export const DIRECTORY_HTML_JSON = '"' + _CH + _CD + _CT + '"';\n`,
     ];
-    fs.writeFileSync(
-      path.join(root, "src/worker/html.generated.js"),
+    const htmlOutPath = path.join(root, "src/worker/html.generated.js");
+    atomicWriteFile(
+      htmlOutPath,
       Object.entries(exports).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join("") +
-        chatPartLines.join("")
+        chatPartLines.join(""),
+      { tmpDir: path.join(root, "dist") }
     );
+    prune();
+    const postWrite = computeBuildState(root);
+    if (postWrite.key !== key || postWrite.statKey !== statKey) { removeBuildManifest(root); return { changedDuringBuild: true }; }
+    if (!cacheDisabled) {
+      writeBuildManifest({
+        root, key, appBuild, runtime, platform, hash, htmlKb: (html.length / 1024).toFixed(1),
+        chunkNames: Object.keys(chunks).map(c => c.slice(1)),
+        trackedRels: [
+          "src/worker/html.generated.js",
+          ...Object.keys(chunks).map(c => "public" + c),
+          ...Object.values(staticAssets).flatMap(({ file }) => ["public" + file, "public" + file + ".br"]),
+          ...[...homeFiles.keys()].map(file => `public/${STATIC_DIR}/home/${file}`),
+          ...Object.keys(guidePayloads).map(id => `public/${STATIC_DIR}/${guideDataVersion}/guides/${id}.json`),
+        ],
+      });
+    }
     console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
     console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);
+    return { skipped: false };
   } finally {
     await Promise.all(workers.map(w => w.terminate()));
   }
+  });
+  if (outcome?.changedDuringBuild) retryFreshBuild(import.meta.url, { force });
 }
 
 if (isMain(import.meta)) {
-  readArgs(null, import.meta);
-  await runBuild();
+  const { force } = readArgs(null, import.meta, { force: { type: "boolean" } });
+  await runBuild({ force });
 }

@@ -4,6 +4,34 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addCaptions } from "../src/tools/edit-video.mjs";
+import { drawCaptions } from "../src/core/caption-render.mjs";
+
+test("touching caption cues switch directly while real gaps still clear the picture", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "caption-boundary-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  async function render(end) {
+    const words = [{ text: "Go!", start: 1, end }, { text: "?!", start: 2, end: 2.84 }];
+    await drawCaptions(dir, words, { style: "solo", color: "#00ff00" },
+      { width: 320, height: 180 }, 3.5, new AbortController().signal, () => {});
+    const manifest = await readFile(join(dir, "frames.txt"), "utf8");
+    const durations = [...manifest.matchAll(/^duration (.+)$/gm)].map(m => Number(m[1]));
+    const images = await Promise.all(durations.map((_, i) => readFile(join(dir, i + ".png"))));
+    return { durations, images };
+  }
+  const exact = await render(1.84);
+  assert.deepEqual(exact.durations, [1, 1, 1, 0.5]);
+  assert.ok(!exact.images[2].equals(exact.images[0]));
+  // 1 + 0.84 + the 160 ms hold ends just shy of 2 in floating point.
+  const computed = await render(1 + 0.84);
+  assert.deepEqual(computed.durations, exact.durations);
+  assert.deepEqual(computed.images, exact.images);
+  for (const gap of [0.04, 0.000001]) {
+    const separated = await render(1.84 - gap);
+    assert.deepEqual(separated.durations, [1, 1 - gap, gap, 1, 0.5]);
+    assert.ok(separated.images[2].equals(exact.images[0]));
+    assert.ok(separated.images[3].equals(exact.images[2]));
+  }
+});
 
 test("caption errors preserve the video and all supplied review files", async t => {
   const dir = await mkdtemp(join(tmpdir(), "caption-test-"));

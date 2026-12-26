@@ -4,6 +4,7 @@
 // justified exemption in scripts/loop/gate-keys.mjs, and when the list stops covering a gate.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ import { buildEntries, drifts, loadNoise, MIN_REPEATS, writeNoise } from "../scr
 import { classify, currentCheck, currentKey, EXEMPT, exemptionProblems, fillFor, gateOf, inventoryProblems, lastRuns, loadInventory, writeInventory } from "../scripts/loop/gate-keys.mjs";
 import { releaseRequired } from "../scripts/loop/noise-required.mjs";
 import { noiseMain } from "../scripts/loop/noise-cli.mjs";
+import { OWN_CONFIG } from "../scripts/qa/flows.mjs";
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
 const rec = (commit, metric, { check = "qa.e2e-images", tool = null, value = 1, dirty = false, at = "2026-12-18T10:00:00Z", unit = "count", better = "higher" } = {}) =>
@@ -163,6 +165,21 @@ test("a noise command refuses an option it does not read, before or after its na
 
 test("committed inventory covers every gate, shipped task, e2e flow and release requirement", async () => {
   assert.deepEqual(inventoryProblems(loadInventory(), await releaseRequired()), []);
+});
+
+test("only an e2e spec whose own config writes no scores is left out of the inventory", async () => {
+  const release = await releaseRequired(), inv = loadInventory();
+  inv.gates.qa = inv.gates.qa.filter(k => !k.startsWith("qa.e2e-audio|"));
+  assert.ok(inventoryProblems(inv, release).includes("Missing QA flow: e2e-audio"));
+  const own = Object.entries(OWN_CONFIG).filter(([file]) => file.startsWith("e2e-"));
+  assert.ok(own.length);
+  for (const [file, config] of own) {
+    // In its own process: the config reads the environment as it loads.
+    const code = `const { default: c } = await import(${JSON.stringify(new URL("../" + config, import.meta.url).href)}); console.log(JSON.stringify([c.reporter, c.testMatch]))`;
+    const [reporter, match] = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, E2E_PROD: "1" }, encoding: "utf8" }));
+    assert.deepEqual(reporter, [["list"]], config);
+    assert.deepEqual(match, [file], config);
+  }
 });
 
 test("the committed score data is about tools and checks that exist", () => {

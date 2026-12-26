@@ -1,9 +1,9 @@
 // Local diagnostics log viewer. Reads the in-memory log kept by metrics.js.
 // Nothing here is stored or sent. "Copy report" puts plain text on the
 // clipboard only when someone taps it, built from the bounded log alone.
-// The log never holds text, audio, files or names; message strings are
-// scrubbed again here before they are shown or copied.
-import { scrubMessage } from "../telemetry/vocab.js";
+// Even a scrubbed error can contain part of a filename. Only the local
+// view displays the message.
+import { ERROR_CODES, ERROR_NAMES, ERROR_SITES, scrubMessage } from "../telemetry/vocab.js";
 
 const RECENT = 100;
 const LOADS = 8;
@@ -136,9 +136,23 @@ export function formatModelLoad(l) {
 
 export const recentEntries = (log, n = RECENT) => log.slice(-n).reverse();
 
-// The plain-text report someone pastes into a support message. Built only
-// from the summary and the bounded log; every string field is scrubbed again.
-export function buildReport(log, summary, { now, wall, cleared = false } = {}) {
+// An error appears in both Errors and Recent events. Keep its fixed labels
+// in both sections without changing the local log, even for older entries.
+const errorLabels = { err_name: ERROR_NAMES, err_code: ERROR_CODES, err_site: ERROR_SITES };
+function reportEntry(entry) {
+  const fields = {};
+  for (const [key, v] of Object.entries(entry.fields ?? {})) {
+    if (Object.hasOwn(errorLabels, key)) {
+      if (errorLabels[key].includes(v)) fields[key] = v;
+    } else if (key !== "err_msg" && key !== "message" && key !== "msg" && key !== "stack") {
+      fields[key] = v;
+    }
+  }
+  return { ...entry, fields };
+}
+
+export function buildReport(entries, summary, { now, wall, cleared = false } = {}) {
+  const log = entries.map(reportEntry);
   const errors = errorEntries(log), loads = modelLoads(log).slice(-LOADS), recent = recentEntries(log);
   const out = ["ToolDrawer diagnostics report", ...headerLines(summary)];
   if (Number.isFinite(now) && Number.isFinite(wall)) {

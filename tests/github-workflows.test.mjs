@@ -21,15 +21,14 @@ test("npm publication requires a manual request for the exact public main commit
 test("only the isolated publish job gets an identity, and it must use the checked tarball", async () => {
   const yml = await read("workflows/publish-npm.yml");
   const [verify, publish] = yml.split("\n  publish:\n");
-  assert.doesNotMatch(verify, /id-token: write/);
+  assert.match(verify, /^permissions:\n  contents: read\n+\S/m);
+  assert.doesNotMatch(verify, /^ +permissions:|id-token: write/m);
   assert.match(verify, /npm test --prefix packages\/tooldrawer/);
   assert.match(verify, /npm pack --json/);
   assert.match(verify, /npm publish .*--dry-run/);
-  assert.match(verify, /actions\/upload-artifact@/);
   assert.match(publish, /needs: verify/);
-  assert.match(publish, /id-token: write/);
+  assert.match(publish, /^    permissions:\n      contents: read\n      id-token: write\n+    \S/m);
   assert.doesNotMatch(publish, /actions\/checkout|npm (ci|install)|secrets\./);
-  assert.match(publish, /actions\/download-artifact@/);
   const send = publish.indexOf("npm publish ./tooldrawer.tgz --ignore-scripts");
   for (const check of ["openssl dgst -sha512", '"$EXPECTED"', "commits/main", "has($v)", "($v | parts) >"]) {
     assert.ok(publish.includes(check) && publish.indexOf(check) < send, check);
@@ -43,13 +42,105 @@ test("only the isolated publish job gets an identity, and it must use the checke
   assert.match(publish, /exit 1\s*$/);
 });
 
-test("workflows pin every action to a full commit SHA", async () => {
-  for (const name of ["local-package.yml", "publish-npm.yml", "publish-mcp.yml"]) {
+test("npm hands one verified tarball to the publish workspace in the same run", async () => {
+  const yml = await read("workflows/publish-npm.yml");
+  const [verify, publish] = yml.split("\n  confirm:\n")[0].split("\n  publish:\n");
+  function artifactInputs(job, action) {
+    const steps = job.split("\n      - ").filter(step => step.startsWith(`uses: actions/${action}@`));
+    assert.equal(steps.length, 1, action);
+    assert.match(steps[0], /^        with:$/m);
+    return steps[0].split("\n").filter(line => /^          [\w-]+:/.test(line)).map(line => line.trim()).sort();
+  }
+  // Direct uploads ignore the artifact name. Keep ZIP defaults and download
+  // by name into the workspace without a token or a different run ID.
+  assert.ok(verify.includes('mv "$archive" "$RUNNER_TEMP/tooldrawer.tgz"'));
+  assert.deepEqual(artifactInputs(verify, "upload-artifact"), [
+    "if-no-files-found: error",
+    "name: verified-cli",
+    "path: ${{ runner.temp }}/tooldrawer.tgz",
+    "retention-days: 1",
+  ]);
+  assert.deepEqual(artifactInputs(publish, "download-artifact"), ["name: verified-cli"]);
+  assert.ok(publish.includes("openssl dgst -sha512 -binary tooldrawer.tgz"));
+});
+
+function assertCheckoutCredentialsOff(name, yml) {
+  const total = [...yml.matchAll(/uses:\s*actions\/checkout@/g)].length;
+  const checkouts = [...yml.matchAll(/uses:\s*actions\/checkout@[^\n]*\n([\s\S]*?)(?=\n {6}- |\n {2}[\w-]+:\n|(?![\s\S]))/g)];
+  assert.equal(checkouts.length, total, `${name}: parsed every actions/checkout step`);
+  for (const [, block] of checkouts) {
+    assert.match(block, /^\s+persist-credentials:\s*false(?:\s*#.*)?$/m, `${name}: actions/checkout must set persist-credentials: false`);
+  }
+}
+
+function assertPushOnlyCacheSaves(name, yml, expectedMin) {
+  assert.doesNotMatch(yml, /uses:\s*actions\/cache@/, `${name}: use actions/cache/restore + conditional actions/cache/save instead of combined actions/cache`);
+  const totalSaves = [...yml.matchAll(/uses:\s*actions\/cache\/save@/g)].length;
+  assert.ok(totalSaves >= expectedMin, `${name}: expected at least ${expectedMin} actions/cache/save step(s), found ${totalSaves}`);
+  const guarded = [...yml.matchAll(/^\s+if:\s*([^\n]+)\n\s+uses:\s*actions\/cache\/save@/gm)].map(m => m[1].trim());
+  assert.equal(guarded.length, totalSaves, `${name}: every actions/cache/save must have an immediately preceding if:`);
+  for (const cond of guarded) {
+    assert.match(cond, /^github\.event_name == 'push'(?: && [^|]+)?$/, `${name}: cache save must be strictly push-only: ${cond}`);
+  }
+}
+
+test("workflows pin every action to a full commit SHA and keep checkout credentials off", async () => {
+  for (const name of ["check.yml", "local-package.yml", "publish-npm.yml", "publish-mcp.yml"]) {
     const yml = await read(`workflows/${name}`);
     for (const [, ref] of yml.matchAll(/uses:\s*(\S+)/g)) {
       assert.match(ref, /@[0-9a-f]{40}$/, `${name}: ${ref}`);
     }
+    assertCheckoutCredentialsOff(name, yml);
+    assert.doesNotMatch(
+      yml,
+      /Add-MpPreference|Set-MpPreference|DisableRealtimeMonitoring|ExclusionPath|Stop-Service[^\n]*WinDefend/i,
+      `${name}: must not weaken Defender or runner security controls`,
+    );
   }
+  // Prove mutating persist-credentials in check.yml/local-package.yml (with inline `# v...` tags) fails.
+  const checkYml = await read("workflows/check.yml");
+  assert.throws(() => assertCheckoutCredentialsOff("check.yml", checkYml.replace("persist-credentials: false", "persist-credentials: true")));
+});
+
+test("local package workflow preserves full OS matrix, container check, cache safety and read-only permissions", async () => {
+  const yml = await read("workflows/local-package.yml");
+  assert.match(yml, /^permissions:\n {2}contents: read$/m);
+  assert.match(yml, /^ {2}workflow_dispatch:/m);
+  assert.match(yml, /^ {2}pull_request:/m);
+  assert.match(yml, /^ {2}push:\n {4}branches: \[dev, main\]/m);
+  assert.match(yml, /^concurrency:\n {2}group: local-package-\$\{\{ github\.event_name \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
+  assert.match(yml, /^ {8}os: \[ubuntu-latest, ubuntu-24\.04-arm, macos-latest, windows-latest\]$/m);
+  assert.match(yml, /^ {8}node: \["22", "24"\]$/m);
+  assert.match(yml, /node: \$\{\{ needs\.engines\.outputs\.floor \}\}/);
+
+  const jobsSection = yml.split(/^jobs:\n/m)[1] ?? "";
+  for (const jobName of ["verify", "container"]) {
+    const match = jobsSection.match(new RegExp(`^ {2}${jobName}:\\n([\\s\\S]*?)(?=^ {2}[\\w-]+:\\n|(?![\\s\\S]))`, "m"));
+    assert.ok(match, `missing ${jobName} job`);
+    const body = match[1];
+    assert.doesNotMatch(body, /^ {4}if:/m, `${jobName} job must not be conditionally skipped`);
+    assert.doesNotMatch(body, /^\s+exclude:/m, `${jobName} matrix must not exclude platforms`);
+    assert.doesNotMatch(body, /^\s+continue-on-error:/m, `${jobName} must not swallow failures`);
+  }
+
+  assert.match(yml, /node --test tests\/local-package\.test\.mjs/);
+  assert.match(yml, /image: node:22-bookworm-slim/);
+  assert.match(yml, /bash scripts\/container-npx-check\.sh/);
+  assert.match(yml, /node scripts\/verify-local-package\.mjs/);
+  assert.match(yml, /--npm-cache/, "verify-local-package must receive an isolated empty --npm-cache");
+  // Never run two npm ci processes concurrently against the shared npm cache.
+  assert.doesNotMatch(yml, /npm ci[^\n]*(?<!&)&\s*$/m, "npm ci must not run concurrently against shared cache");
+  // edit-video-runtime cache keys must include scripts/edit-video-runtime.mjs, package-lock.json, and OS/container isolation.
+  const keys = [...yml.matchAll(/key:\s*(edit-video-runtime-[^\n]+)/g)].map(m => m[1]);
+  assert.equal(keys.length, 2, "local-package.yml caches edit-video-runtime in verify and container");
+  for (const key of keys) {
+    assert.ok(key.includes("'scripts/edit-video-runtime.mjs'"), key);
+    assert.ok(key.includes("'package-lock.json'"), key);
+  }
+  assert.ok(keys.some(k => k.includes("${{ runner.os }}")), "verify edit-video-runtime key must include runner.os");
+  assert.ok(keys.some(k => k.includes("-container-")), "container edit-video-runtime key must stay isolated from host zstd cache");
+  // Cache saves stay strictly push-only to avoid PR cache eviction.
+  assertPushOnlyCacheSaves("local-package.yml", yml, 2);
 });
 
 test("MCP registry publish sets its Node version", async () => {

@@ -239,6 +239,12 @@ test("current shipped catalog passes every strict scaling contract", { skip: !ex
   assert.equal(report.checkoutUnchanged, true);
   assert.equal(report.summary.ok, true, JSON.stringify(report.scaleResults[0].evaluation.checks.filter((c) => !c.pass), null, 2));
   assert.equal(report.scaleResults[0].measured.navigation.featuredSlotsPreserved, true);
+  for (const result of Object.values(report.scaleResults[0].measured.search.originalHoldout)) {
+    const groups = Object.values(result.byTrainingStatus);
+    for (const key of ["total", "top1"]) {
+      assert.equal(groups.reduce((sum, group) => sum + group[key], 0), result[key]);
+    }
+  }
 });
 
 test("live isolated-clone fault injection catches broken featured eight and blown MCP context budget", { skip: !existsSync(generatedPath) && "run npm run build:ui first" }, async () => {

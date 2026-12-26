@@ -1,3 +1,4 @@
+import { imageGenerator } from "../tools/image-generator-meta.js";
 import { guides, pageData, renderGuide } from "../guides.js";
 import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
 import { SEARCH_PATHS } from "../search-paths.js";
@@ -40,7 +41,7 @@ const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
 // Precompute catalog partitions and path lookup once at module load.
 const CATALOG = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG.filter(Boolean) : [];
 const LIVE_TOOLS = [];
-const LIVE_BY_PATH = new Map();
+const LIVE_BY_PATH = new Map([[imageGenerator.path, imageGenerator]]);
 for (let i = 0; i < CATALOG.length; i++) {
   const tool = CATALOG[i];
   if (tool.status === "live") {
@@ -67,7 +68,8 @@ function getToolRouteMeta(tool) {
   const escDesc = escapeHtml(description);
   const escName = escapeHtml(websiteApps[tool.id] || tool.name);
   const escPath = escapeHtml("/" + tool.id);
-  const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
+  const beta = tool === imageGenerator;
+  const escImgPath = beta ? "/art/tools/generate-image.svg" : escapeHtml("/art/" + tool.id + ".webp");
   const schemaParts = (JSON.stringify(schema).replaceAll("<", "\\u003c") + "</script>").split(ORIGIN_TOKEN);
   const kind = tool.id === "voice" ? "voice" : tool.id === "transcribe" ? "transcribe" : "studio";
   // The tool cannot start without its own chunks, so they load beside tools.css
@@ -99,11 +101,12 @@ function getToolRouteMeta(tool) {
     later.map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("") +
     `<script id="td-tool-data" type="application/json">${JSON.stringify(seed).replaceAll("<", "\\u003c")}</script>`;
   meta = {
+    id: tool.id,
     h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
     h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
-    h3: `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
-    h4: `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
+    h3: beta ? `${escImgPath}">\n<meta name="robots" content="noindex">\n` : `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
+    h4: beta ? `<script type="application/ld+json">` : `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
     schemaParts,
     h5: `\n${NO_JS_STYLE}`,
     preloads,
@@ -134,7 +137,7 @@ function toolHead(meta, site) {
     meta.h2 +
     escOrigin +
     meta.h3 +
-    escOrigin +
+    (meta.id === imageGenerator.id ? "" : escOrigin) +
     meta.h4 +
     meta.schemaParts.join(jsonOrigin) +
     meta.h5
@@ -681,11 +684,11 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p id="basic-state" role="status"></p>
     <p>Turning this off stops reports right away, clears the visit ID and stores a plain off setting in this browser. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
     <h3 id="detailed">Detailed usage (opt-in)</h3>
-    <p>When you turn this on, ToolDrawer also sends which buttons and controls you use, file selections, drops, paste and edit activity, feedback, return-day buckets, model and voice settings, experiment variant, local quality counts (never inputs), delivery gaps, a storage quota band (under 1 GB, 1 GB, 10 GB or 100 GB and up) and coarse GPU memory-limit bands. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Errors include the error message with links, paths, filenames, emails, numbers and quoted text removed. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
+    <p>When you turn this on, ToolDrawer also sends which buttons and controls you use, file selections, drops, paste and edit activity, feedback, return-day buckets, model and voice settings, experiment variant, local quality counts (never inputs), delivery gaps, a storage quota band (under 1 GB, 1 GB, 10 GB or 100 GB and up) and coarse GPU memory-limit bands. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Error reports include the step, error type and code. Error messages stay on your device. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share detailed usage and error reports from this browser</label>
     <p id="usage-state" role="status"></p>
     <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. Turn this off to stop detailed reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy in the card and include the same details for that card. Some hosts prevent reporting.</p>
-    <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy report puts it on your clipboard, so you decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
+    <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy report leaves out error messages and puts the report on your clipboard. You decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
     <script>
       (() => {
         const key = "td-metrics-v1", off = "td-basic-v1";
@@ -746,7 +749,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>Reframe Video uses LR-ASD to work out who is speaking, LeanScene to find cuts, YuNet to find faces, D-FINE Nano to find people and objects and Silero VAD to find speech. Face positions stay on your device and are not used to identify anyone. See its <a href="/licenses/reframe-video.txt">model and library notices</a>. Your browser converts the LR-ASD weights to another file format on your device.</p>
     </details>
     <details class="topic"><summary>5. Browser cache storage</summary>
-    <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
+    <p>Your browser can save model files, voice presets and the public sample clip locally. Once a tool’s model is saved, the website also saves its own tool pages and code, so the tool can open without a connection. Your files, text and results are not part of that copy. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
     <p>The tool library stores favorite and recent tool IDs on this device where allowed. You can remove stars and clear recent tools under Device &amp; privacy. Clearing site data also removes these preferences. Copy diagnostics includes capability flags and the last recorded issue category, never your file contents.</p>
     </details>
@@ -769,7 +772,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <ul>
       <li><strong>Cloudflare</strong> hosts the website and MCP server on Workers, serves model files from R2 and counts MCP requests.</li>
       <li><strong>PostHog</strong> stores diagnostics, usage reports and MCP Analytics categories forwarded by ToolDrawer’s server.</li>
-      <li><strong>Sentry</strong> stores error categories from the website, chat cards and ToolDrawer’s server, plus scrubbed error messages from detailed reports.</li>
+      <li><strong>Sentry</strong> stores error categories from the website, chat cards and ToolDrawer’s server.</li>
     </ul>
     <p>Model and library hosts in section 4 deliver public files and are not sent your content. Your chat provider handles your conversation under its own policy.</p>
     </details>

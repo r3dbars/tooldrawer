@@ -9,6 +9,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { main } from "../scripts/new-tool.mjs";
 import { DRAWER_ACCEPTS, plan } from "../scripts/new-tool/plan.mjs";
+import { HELD_OUT_SETS } from "../scripts/new-tool/templates.mjs";
+import { SEALED_SETS } from "../scripts/loop/targets.mjs";
 import { TOOL_CATEGORIES } from "../src/tools/registry.js";
 import { DISCOVERY_SETS } from "./discovery-sets.mjs";
 import { Element } from "./helpers.mjs";
@@ -40,6 +42,8 @@ function run(root, args) {
 }
 const read = (root, file) => readFileSync(join(root, file), "utf8");
 
+test("the generator leaves every held-out set empty", () => assert.deepEqual(HELD_OUT_SETS, SEALED_SETS));
+
 test("a drawer lands in every contract list and --remove restores each file byte for byte", async () => {
   const root = copyRepo();
   try {
@@ -70,7 +74,8 @@ test("a drawer lands in every contract list and --remove restores each file byte
     assert.match(read(root, "src/examples.js"), /"paper-lantern": /);
     for (const folder of Object.keys(DISCOVERY_SETS)) {
       const phrases = JSON.parse(read(root, `tests/${folder}/paper-lantern.json`));
-      assert.equal(new Set(phrases.map((p) => p.toLowerCase())).size, 10);
+      // The held-out sets stay empty: phrases from the generator would match the ones search is tuned on.
+      assert.equal(new Set(phrases.map((p) => p.toLowerCase())).size, SEALED_SETS.includes(folder) ? 0 : 10, folder);
     }
     for (const file of ["src/tools/paper-lantern.js", "art/tools/paper-lantern.svgfrag", "tests/qa/paper-lantern.spec.mjs"])
       assert.match(read(root, file), /TODO\(new-tool paper-lantern\)/, file);

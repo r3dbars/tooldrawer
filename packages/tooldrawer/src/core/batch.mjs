@@ -300,7 +300,7 @@ export async function runBatch({
   if (typeof outputDir !== "string" || !outputDir.trim()) {
     throw inputError("An output folder is required.", "Pass a folder for the results.");
   }
-  const root = resolve(localPath(outputDir.trim()));
+  const root = resolve(localPath(outputDir));
   const manifestPath = join(root, MANIFEST_NAME);
   const omitted = { files: 0, folders: 0 };
   // Only existing subtitle jobs may have legacy filenames. Under the lock
@@ -410,6 +410,11 @@ export async function runBatch({
         for (current of planned) {
           const info = await statOrNull(current.outputPath);
           const record = checkpoints.get(keyOf(current.outputPath));
+          // Planning happens before the lock. Even an unfinished checkpoint
+          // may only be replaced by the tool and format that created it.
+          if (record && (record.tool !== current.tool || record.format !== (current.format ?? null))) {
+            throw inTheWay(current.outputPath);
+          }
           if (!info) { found.push(null); continue; }
           if (!info.isFile() || !record?.output?.sha256) throw inTheWay(current.outputPath);
           const now = await hashFile(current.outputPath, signal);
@@ -426,32 +431,38 @@ export async function runBatch({
         await ensureReadableFile(inputPath);
         // Taken before the hash, so a file still being copied here is noticed.
         let source = inputPath, before = await stat(source), input = await hashFile(source, signal);
-        // A person may have discarded an intermediate after finishing. Verify
-        // every link to the final file before skipping the missing work. Never
-        // report a discarded file as present or re-encode under existing cues.
-        if (found.at(-1) && found.includes(null)) {
+        // Check the chain to the last finished result before filling a gap.
+        // Rebuilding a discarded intermediate could hide a changed input if
+        // it produces identical bytes, even when adding steps to the plan.
+        const gap = found.indexOf(null);
+        const lastDone = found.findLastIndex(file => file?.record.itemDone);
+        let resumeAt = 0;
+        if (gap >= 0 && lastDone > gap) {
+          const prefix = planned.slice(0, lastDone + 1);
           let previous = input.sha256;
-          const intact = planned.every((step, i) => {
+          const intact = prefix.every(step => {
             const record = checkpoints.get(keyOf(step.outputPath));
-            if (!record?.itemDone || record.input?.sha256 !== previous || !record.output?.sha256 ||
-                record.tool !== step.tool || record.format !== (step.format ?? null)) return false;
+            if (!record?.itemDone || record.input?.sha256 !== previous || !record.output?.sha256) return false;
             previous = record.output.sha256;
             return true;
           });
-          if (intact) {
-            item.outputs = planned.flatMap((step, i) => found[i] ?
-              [describeOutput(step, found[i].output)] : []);
-            item.status = "succeeded";
-            item.skipped = true;
-            return;
+          if (!intact) {
+            current = planned[lastDone];
+            throw inputChanged(current.outputPath);
           }
+          item.outputs = prefix.flatMap((step, i) => found[i] ?
+            [describeOutput(step, found[i].output)] : []);
+          resumeAt = prefix.length;
+          source = planned[lastDone].outputPath;
+          before = await stat(source);
+          input = found[lastDone].output;
         }
-        for (const [at, step] of planned.entries()) {
+        for (let at = resumeAt; at < planned.length; at++) {
+          const step = planned[at];
           current = step;
           signal?.throwIfAborted();
           const { record, output: kept } = found[at] ?? {};
-          const matches = kept && !found[at].retry && record.tool === step.tool && record.format === (step.format ?? null) &&
-            record.input?.sha256 === input.sha256;
+          const matches = kept && !found[at].retry && record.input?.sha256 === input.sha256;
           let output = kept;
           if (!matches) {
             // Finished work stays. Only an unfinished item's own leftovers are redone.
@@ -472,11 +483,11 @@ export async function runBatch({
             let script;
             if (at && planned[at - 1].tool === "speak" && ["srt", "vtt"].includes(step.format)) {
               const speech = checkpoints.get(keyOf(source));
+              // A discarded transcript cannot supply words for new captions.
+              const path = at === 1 ? inputPath : planned[at - 2].outputPath;
+              const available = at === 1 || item.outputs.at(-2)?.path === path;
               // Spelling out a name keeps the word in the script. Skipping it does not.
-              if (!speech.warning || speech.warning === SPELLING_NOTE) script = {
-                path: at === 1 ? inputPath : planned[at - 2].outputPath,
-                sha256: speech.input.sha256,
-              };
+              if (available && (!speech.warning || speech.warning === SPELLING_NOTE)) script = { path, sha256: speech.input.sha256 };
             }
             output = await runStep(step, { inputPath: source, input, before, replacing: kept?.sha256, tell, script });
           }

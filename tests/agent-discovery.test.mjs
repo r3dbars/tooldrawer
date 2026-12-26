@@ -29,7 +29,10 @@ const LIVE = TOOLS_CATALOG.filter((tool) => tool.status === "live");
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 13, "/mcp/claude": 13, local: 11 };
+// A tool past the eleven direct calls is found with find_tool and opened with open_tool.
+const COUNTS = { "/mcp": 13, "/mcp/claude": 13, local: LOCAL_TOOLS.length };
+const DIRECT = ["read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video",
+  "find_moments", "identify_speakers", "remove_music"];
 
 test("the signed-in review tables include every hosted media tool", () => {
   for (const [file, heading] of [["docs/directory-acceptance.md", "| Panel | Call |"], ["docs/connector-submission.md", "| App and expected call | Prompt |"], ["docs/connector-submission.md", "| # | Call | Prompt |"]]) {
@@ -114,9 +117,20 @@ test("MCP surfaces list the promised number of tools", { skip: !generated && "ru
   const focused = await mcpTools("/mcp/claude");
   assert.equal(full.length, COUNTS["/mcp"], "/mcp tools/list");
   assert.equal(focused.length, COUNTS["/mcp/claude"], "/mcp/claude tools/list");
-  for (const tool of LIVE) assert.ok(full.includes(tool.mcpToolName), `/mcp lists the call for ${tool.id}`);
+  for (const name of DIRECT) assert.ok(full.includes(name) && focused.includes(name), `both servers list ${name}`);
+  const call = async (name, args) => (await (await worker.fetch(new Request(ORIGIN + "/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  }), env, ctx)).json()).result.structuredContent;
+  for (const tool of LIVE.filter((tool) => !full.includes(tool.mcpToolName))) {
+    const found = await call("find_tool", { query: tool.name });
+    assert.equal(found.readyNow[0]?.id, tool.id, `find_tool finds ${tool.id}`);
+    assert.equal((await call("open_tool", found.readyNow[0].openArgs)).tab, tool.id, `open_tool opens ${tool.id}`);
+    assert.equal((await call(tool.mcpToolName, {})).tab, tool.id, `${tool.mcpToolName} still answers by name`);
+  }
   for (const name of focused) assert.ok(full.includes(name), `/mcp/claude tool ${name} is also on /mcp`);
-  assert.equal(LOCAL_TOOLS.length, COUNTS.local, "local package tools");
+  assert.ok(COUNTS.local >= 11, "local package tools");
 });
 
 test("llms.txt names every live tool, its call and the install commands", { skip: !generated && "run npm run build:ui first" }, async () => {

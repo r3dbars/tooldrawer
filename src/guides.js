@@ -9,6 +9,7 @@ import { searchPagesFor } from "./search-paths.js";
 // The model behind each tool and its license. The entry screen speaks plainly
 // about privacy and download size; the technical name lives here, in How it works.
 const MODELS = {
+  "generate-image": websiteFacts["generate-image"].model,
   voice: "Kokoro 82M",
   transcribe: "Moonshine Tiny",
   ...Object.fromEntries(DRAWERS.map(d => [d.id, d.model])),
@@ -16,6 +17,7 @@ const MODELS = {
   "reframe-video": "LR-ASD",
 };
 const LICENSES = {
+  "generate-image": "Apache 2.0",
   voice: "Apache 2.0",
   transcribe: "MIT",
   "clean-audio": "BSD 3-Clause",
@@ -34,6 +36,19 @@ export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
+// The direct local preview has no published agent guide.
+const previewGuide = {
+    title: "Image Generator", heading: "Generate an image on this computer", linkText: "Image Generator",
+    description: "Turn a description into a PNG in your browser.",
+    summary: "This desktop preview uses WebGPU. Your description and picture stay in your browser.",
+    steps: ["Describe a subject, a setting and a style.", "Download the model on first use.", "Check the picture and save the PNG."],
+    question: "Will I need to download it again?",
+    answer: "This browser can reuse the model on this site until site data is cleared or evicted.",
+    input: "Text", output: "Square, landscape or portrait PNG up to 1024 × 1024", limit: "Requires WebGPU, substantial GPU memory and about 16 GB of free storage.",
+    related: ["upscale", "cutout"],
+};
+const guideFor = id => id === "generate-image" ? previewGuide : guides[id];
+
 export const guides = {
   "find-moments": {
     summary: "Search a video locally by plain-English description, a reference photo or automatic visual and audio highlights. Jump straight to matching moments, save a clip or frame, and copy timestamps. Your video stays on this device.",
@@ -53,7 +68,7 @@ export const guides = {
     ],
     question: "Can I turn found clips into vertical shorts?",
     answer: "Yes. Save a clip here, then open it in Reframe Video and Add Captions, or run all three steps from the ToolDrawer CLI.",
-    related: ["reframe-video", "add-captions"],
+    related: ["reframe-video", "add-captions", "edit-video"],
   },
   "identify-speakers": {
     summary: "Identify who spoke when in any audio or video recording, right on your device. See up to 8 speakers on a color-coded timeline, listen to a short voice sample for each person, rename or merge speakers, and export JSON, SRT, VTT or TXT.",
@@ -73,7 +88,7 @@ export const guides = {
     ],
     question: "Can I attach a transcript to the speaker labels?",
     answer: "Yes. Transcribe the recording first in Speech to Text, then attach the JSON, SRT or VTT file here to label each line by speaker.",
-    related: ["transcribe", "remove-music"],
+    related: ["transcribe", "remove-music", "clean-audio", "voice"],
   },
   "remove-music": {
     summary: "Separate spoken voice from background music and soundtracks on your device. Flip instantly between Voice only, Original and Music only at the exact same second at matched loudness, then save a clean voice WAV or music WAV.",
@@ -93,7 +108,7 @@ export const guides = {
     ],
     question: "How is this different from Clean Up Audio?",
     answer: "Clean Up Audio reduces steady mic noise like fan hum, static and room hiss. Remove Background Music separates songs and music beds from dialogue.",
-    related: ["clean-audio", "transcribe"],
+    related: ["clean-audio", "transcribe", "identify-speakers", "voice"],
   },
   "reframe-video": {
     summary: `Free vertical video maker, in your browser. Turn a wide video up to ${MAX_VIDEO_MINUTES} minutes into a 9:16 one that follows the person talking. Check every scene, change any of them and save the vertical copy. No account, and the video stays on your device.`,
@@ -114,7 +129,7 @@ export const guides = {
     ],
     question: "Should I cut the video first?",
     answer: "Yes. Take out ums, pauses and mistakes in Remove Fillers & Pauses, save that copy, then make it vertical here. Your original stays as it was.",
-    related: ["edit-video", "add-captions"],
+    related: ["edit-video", "add-captions", "find-moments"],
   },
   "add-captions": {
     summary: "Add captions to a video for free in your browser. Follow the speech one word at a time or highlight words in a phrase. Your video stays on this device.",
@@ -134,7 +149,7 @@ export const guides = {
     ],
     question: "Can I change the style without transcribing again?",
     answer: "Yes. Try all six styles while the video plays. Save a new copy for each style you want to keep.",
-    related: ["edit-video", "reframe-video"],
+    related: ["edit-video", "reframe-video", "find-moments"],
   },
   "edit-video": {
     summary: `Free video editing by transcript, in your browser. Cut words, ums and long pauses from an English video up to ${MAX_VIDEO_MINUTES} minutes, preview the cuts and save a new video. No account, and the video stays on your device.`,
@@ -155,7 +170,7 @@ export const guides = {
     ],
     question: "Does this change my original video?",
     answer: "No. Save video makes a new file and leaves the original alone. Keep the original until you have watched the new one through.",
-    related: ["add-captions", "reframe-video", "clean-audio", "transcribe"],
+    related: ["add-captions", "reframe-video", "find-moments", "clean-audio", "transcribe"],
   },
   upscale: {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
@@ -201,7 +216,7 @@ export const guides = {
     ],
     question: "Does playback speed change my download?",
     answer: "No. The WAV always saves at 1×. Press the speed button to cycle through 1.25×, 1.5× and 0.8×. Try 0.8× while proofreading to catch missing words, then return to 1× to hear the exported pace.",
-    related: ["transcribe", "clean-audio"],
+    related: ["transcribe", "clean-audio", "identify-speakers", "remove-music"],
   },
   transcribe: {
     summary: `Free English transcription, in your browser. Choose a recording up to ${MAX_FILE_MB} MB or record up to ${MAX_RECORDING_MINUTES} minutes, then copy the text or save a TXT file. No account, and the recording stays on your device.`,
@@ -220,7 +235,7 @@ export const guides = {
     ],
     question: "What gets downloaded?",
     answer: `When you open this tool, your browser can download Moonshine Tiny, a speech model. The download is about ${DOWNLOAD_SIZE.transcribe}. Your recording stays on this device.`,
-    related: ["voice", "clean-audio"],
+    related: ["voice", "clean-audio", "identify-speakers", "remove-music"],
   },
   "clean-audio": {
     summary: "Free noise reduction for recorded speech, in your browser. Choose a recording or video up to 2 hours long and save the cleaned voice as a WAV. No account, and the recording stays on your device.",
@@ -238,7 +253,7 @@ export const guides = {
     ],
     question: "Will my recording stay in stereo?",
     answer: "Clean Up Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
-    related: ["transcribe", "voice"],
+    related: ["transcribe", "voice", "identify-speakers", "remove-music"],
   },
   cutout: {
     summary: "Free background removal for photos, in your browser. Save the subject as a PNG with a transparent, white or dark background. No account, and the photo stays on your device.",
@@ -278,14 +293,14 @@ let lastPageBucket;
 function getPageMeta(id) {
   let meta = pageMetaCache[id];
   if (!meta) {
-    const { title, description } = guides[id];
+    const { title, description } = guideFor(id);
     const sep = title.indexOf(" | ");
     meta = {
       title: title + " | ToolDrawer",
       name: websiteApps[id] || (sep === -1 ? title : title.slice(0, sep)),
       description,
       path: "/" + id,
-      imagePath: "/art/" + id + ".webp",
+      imagePath: id === "generate-image" ? "/art/tools/generate-image.svg" : "/art/" + id + ".webp",
     };
     pageMetaCache[id] = meta;
   }
@@ -359,7 +374,7 @@ const guideHtmlCache = Object.create(null);
 
 /** The facts about a tool as [label, value] rows, for the page, its Markdown and its schema. */
 export function guideFacts(id) {
-  const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guides[id];
+  const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guideFor(id);
   const size = websiteFacts[id]?.size ?? DOWNLOAD_SIZE[id];
   return [
     ["Input", input],
@@ -374,7 +389,7 @@ export function guideFacts(id) {
 export function renderGuide(id) {
   const cached = guideHtmlCache[id];
   if (cached !== undefined) return cached;
-  const { heading, summary, steps, question, answer, related } = guides[id];
+  const { heading, summary, steps, question, answer, related } = guideFor(id);
   const factsHtml = guideFacts(id).map(([label, value]) =>
     `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("\n      ");
   // These open beside the tool, so unsaved work stays where it is.

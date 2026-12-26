@@ -32,7 +32,7 @@ export const MEDIA_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local video file (MP4, MOV, MKV or WebM; requires ffmpeg on PATH).",
+            description: "Path to a local video file (MP4, M4V, MOV, MKV or WebM; requires ffmpeg on PATH).",
           },
           query: {
             type: "string",
@@ -82,7 +82,7 @@ export const MEDIA_TOOLS = Object.freeze([
             minimum: -1,
             maximum: 1,
             default: 0.16,
-            description: "Minimum similarity score floor from -1 to 1 (default 0.16 for text queries, 0.35 for image matches; CLI: --min-score).",
+            description: "Minimum similarity score floor from -1 to 1 (default 0.16 for text queries, 0.35 for image matches). Ignored for highlights (CLI: --min-score).",
           },
           startSec: {
             type: "number",
@@ -107,7 +107,7 @@ export const MEDIA_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Optional destination JSON file path to save the moments and YouTube chapters (CLI: --out).",
+            description: "Optional destination JSON path for ranked moments and YouTube chapters (CLI: --out or --output). Set full to include per-query lists.",
           },
           overwrite: {
             type: "boolean",
@@ -239,7 +239,7 @@ export const MEDIA_TOOLS = Object.freeze([
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Optional destination path for the speaker timeline (CLI: --out). Defaults to <name>-speakers.<format> beside the input.",
+            description: "Optional destination path for the speaker timeline (CLI: --out or --output). Defaults to <name>-speakers.<format> beside the input.",
           },
           format: {
             type: "string",
@@ -348,7 +348,7 @@ export const MEDIA_TOOLS = Object.freeze([
     model: "SCNet (ONNX)",
     approxSize: "~43 MB",
     summary: "Separate speech from background music locally and save a clean voice WAV or stream-copied video.",
-    input: "Local audio or video file (WAV natively; MP3, M4A, FLAC, OGG, MP4, MOV, MKV, WebM via ffmpeg) plus optional stem choice.",
+    input: "Local audio or video file (WAV natively; MP3, M4A, FLAC, OGG, MP4, M4V, MOV, MKV, WebM via ffmpeg) plus optional stem choice.",
     output: "44.1 kHz stereo WAV or stream-copied video with separated audio, optional music stem WAV, separation metrics, bytes and SHA-256.",
     exampleCli: "tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4 --json",
     jsonSchema: Object.freeze({
@@ -360,12 +360,12 @@ export const MEDIA_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio or video file (WAV natively; MP3, M4A, FLAC, OGG, MP4, MOV, MKV, WebM via ffmpeg).",
+            description: "Path to a local audio or video file (WAV natively; MP3, M4A, FLAC, OGG, MP4, M4V, MOV, MKV, WebM via ffmpeg).",
           },
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Optional destination path (.wav for audio, or .mp4, .mov, .mkv, .webm for video inputs; defaults beside the input) (CLI: --out).",
+            description: "Destination path (CLI: --out or --output). Defaults beside the input. Use .wav for audio or .mp4, .m4v, .mov, .mkv or .webm for video.",
           },
           stem: {
             type: "string",

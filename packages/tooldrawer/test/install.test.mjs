@@ -10,8 +10,10 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { INSTALL_CLIENTS, install } from "../src/install.mjs";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { MAX_DIRECT_LOCAL_TOOLS } from "../src/mcp-discovery.mjs";
 import { LOCAL_MCP_COMMAND, LOCAL_STDIO } from "../src/shared/connectors.js";
 import { clientSetup } from "../src/shared/client-setup.js";
 
@@ -83,7 +85,8 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     const ran = await calls();
     for (const id of ["claude-code", "codex", "gemini"]) assert.ok(ran.includes(clientSetup(id).local.command), id);
     assert.deepEqual((await readJson(cursorFile)).mcpServers, { [NAME]: ENTRY });
-    assert.deepEqual(result.check.tools, [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]);
+    assert.deepEqual(result.check.tools, LOCAL_TOOLS.length > MAX_DIRECT_LOCAL_TOOLS
+      ? ["run_batch", "find_tool", "run_tool"] : [...LOCAL_TOOLS.map((tool) => tool.mcpName), "run_batch"]);
     assert.match(result.next, /voiceover/);
   });
 
@@ -122,7 +125,19 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.match(description, /photo background removal.*transparent PNG/i);
     assert.match(guide, /--offline.*--json/);
     assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
-    for (const tool of LOCAL_TOOLS) assert.ok(guide.includes("tooldrawer " + tool.cliName + " "));
+    const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map(match => match[1]);
+    const lookup = guide.match(/`tooldrawer (list --json --index)`/);
+    let names;
+    if (lookup) {
+      const { stdout } = await promisify(execFile)(process.execPath, [BIN, ...lookup[1].split(" ")]);
+      names = JSON.parse(stdout).tools.map(t => t.cliName);
+      for (const command of examples) assert.ok(names.includes(command));
+    } else {
+      const groups = [...guide.matchAll(/^- \w+ — (.+)$/gm)].flatMap(match => match[1].split(" "));
+      const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
+      names = [...examples, ...groups, ...others];
+    }
+    assert.deepEqual(names.sort(), LOCAL_TOOLS.map(t => t.cliName).sort());
     assert.equal((await json("cursor", "--yes")).skills[0].status, "current");
     await writeFile(file, guide.replace("Hello", "Personal wording"));
     assert.equal((await json("cursor", "--yes")).skills[0].status, "preserved");

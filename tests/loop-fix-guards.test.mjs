@@ -1,9 +1,8 @@
 // loop:fix with a target's held-out guards: guards run on both sides only after the agent stops,
 // stay out of what the agent sees, and a fix is kept only when every guard held.
-import { after, test } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { runFix, defaultDeps, parseArgs, fixerSettings, prBody, copyMeasurements, sealedTokens, EXIT, DEFAULT_SCORES,
@@ -13,6 +12,7 @@ import { TARGETS, guardPaths, protectedPaths } from "../scripts/loop/targets.mjs
 import { sealPlan, sealedFrom } from "../scripts/check-fast.mjs";
 import { readLedger } from "../scripts/loop/ledger.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
+import { testTempDir } from "./fixture-dir.mjs";
 
 const ID = "target.cutout-requests";
 const TUNE = "node tune-score.mjs --set dev-3";
@@ -27,9 +27,8 @@ const TARGET = {
 };
 const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-function setup({ entry = {} } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "loop-fix-guards-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+function setup(t, { entry = {} } = {}) {
+  const dir = testTempDir(t, "loop-fix-guards-");
   const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
   git(dir, "init", "-q", "--bare", "-b", "dev", origin);
   git(dir, "init", "-q", "-b", "dev", repo);
@@ -115,8 +114,8 @@ const run = (ctx, deps, extra = {}) => runFix({ id: ID, root: ctx.repo, ledger: 
   now: new Date("2026-12-18T12:00:00Z"), pr: false, extraScores: [TUNE], target: "discovery/dev3_top1_rate", repeat: 2,
   targets: [TARGET], guard: TARGET.id, ...extra }, deps);
 
-test("a fix that raises the tuning score but lowers a guard is a revert: guard regressed", () => {
-  const ctx = setup();
+test("a fix that raises the tuning score but lowers a guard is a revert: guard regressed", t => {
+  const ctx = setup(t);
   const deps = fakeDeps({ model: { tune: 0.9, guard: 0.3 } });
   const r = run(ctx, deps);
   assert.equal(r.code, EXIT.revert);
@@ -141,8 +140,8 @@ test("a fix that raises the tuning score but lowers a guard is a revert: guard r
   assert.equal(summary.guards.held, false);
 });
 
-test("a fix that raises the tuning score and holds every guard is kept, with the guards in the pull request", () => {
-  const ctx = setup();
+test("a fix that raises the tuning score and holds every guard is kept, with the guards in the pull request", t => {
+  const ctx = setup(t);
   const r = run(ctx, fakeDeps({ model: { tune: 0.7, guard: 0.65 } }));
   assert.equal(r.code, EXIT.keep, r.reason);
   assert.equal(r.guards.held, true);
@@ -152,23 +151,23 @@ test("a fix that raises the tuning score and holds every guard is kept, with the
   assert.match(body, /## Held-out guards\n\n\| Verdict \| Check \| Tool \| Metric \| Base \| Head \| Tolerance \|/);
   assert.match(body, /\| held \| guard\.bench\.cutout-hard \| cutout \| boundary_f\.hair-busy \| 0\.571 \| 0\.65 \| 0 \|/);
   // A guard that only holds flat is held too: the bar is "no worse".
-  const flat = run(setup(), fakeDeps({ model: { tune: 0.7, guard: 0.571 } }));
+  const flat = run(setup(t), fakeDeps({ model: { tune: 0.7, guard: 0.571 } }));
   assert.equal(flat.verdict, "keep", flat.reason);
 });
 
-test("a guard with no value on either side is a revert", () => {
-  const head = run(setup(), fakeDeps({ model: { tune: 0.7, guard: 0.65 }, guardWrites: { base: true, head: false } }));
+test("a guard with no value on either side is a revert", t => {
+  const head = run(setup(t), fakeDeps({ model: { tune: 0.7, guard: 0.65 }, guardWrites: { base: true, head: false } }));
   assert.equal(head.verdict, "revert");
   assert.equal(head.step, "guards");
   assert.match(head.reason, /^guard unmeasured: guard\.bench\.cutout-hard boundary_f\.hair-busy 0\.571 to -$/);
-  const base = run(setup(), fakeDeps({ model: { tune: 0.7, guard: 0.65 }, guardWrites: { base: false, head: true } }));
+  const base = run(setup(t), fakeDeps({ model: { tune: 0.7, guard: 0.65 }, guardWrites: { base: false, head: true } }));
   assert.equal(base.verdict, "revert");
   assert.equal(base.guards.rows[0].verdict, "unmeasured");
 });
 
-test("guard commands run on both sides only after the agent stopped, and only when everything else passed", () => {
+test("guard commands run on both sides only after the agent stopped, and only when everything else passed", t => {
   const deps = fakeDeps({ model: { tune: 0.9, guard: 0.3 } });
-  run(setup(), deps);
+  run(setup(t), deps);
   const agentAt = deps.calls.order.indexOf("agent");
   const guards = deps.calls.order.map((c, i) => [c, i]).filter(([c]) => c.startsWith(GUARD));
   assert.deepEqual(guards.map(([c]) => c), [GUARD + "@base", GUARD + "@head"]);
@@ -176,15 +175,15 @@ test("guard commands run on both sides only after the agent stopped, and only wh
   assert.ok(guards.every(([, i]) => i > deps.calls.order.lastIndexOf(TUNE + "@head")), "guards run after the tuning scores");
   // A fix the tuning scores already revert never spends time on the guards.
   const none = fakeDeps({ model: { tune: 0.5, guard: 0.9 } });
-  const r = run(setup(), none);
+  const r = run(setup(t), none);
   assert.equal(r.step, "compare");
   assert.equal(r.guards, null);
   assert.ok(!none.calls.sh.some(([c]) => c === GUARD));
 });
 
-test("the agent never sees a guard record, a guard output, the guard command or a guard value", () => {
+test("the agent never sees a guard record, a guard output, the guard command or a guard value", t => {
   const deps = fakeDeps({ model: { tune: 0.9, guard: 0.3 } });
-  const r = run(setup(), deps);
+  const r = run(setup(t), deps);
   // dist/loop/base holds the base's tuning records and bench outputs only.
   assert.ok(deps.calls.seen.base.includes("bench-4621/results.json"), "bench outputs are copied for the agent");
   assert.ok(!deps.calls.seen.base.some(f => /guard/.test(f)), "no guard outputs in the base folder: " + deps.calls.seen.base.join(", "));
@@ -219,7 +218,7 @@ test("the fixer's settings deny Read and Edit on guard paths, in its worktree an
   assert.ok(deny.includes("Read(//h/loop/scores/**)"));
   // Commands that name a sealed path (git show <rev>:<path> reads Git's objects), score the
   // sealed sets or run a bench guard.
-  for (const rule of ["Bash(*guards.mjs*)", "Bash(*holdout-v3*)", "Bash(*--guard*)", "Bash(npm run check)", "Bash(npm run bench:discovery)"])
+  for (const rule of ["Bash(*guards.mjs*)", "Bash(*holdout-v3*)", "Bash(*--guard*)", "Bash(*--all-sets*)", "Bash(npm run check)", "Bash(npm run bench:discovery)"])
     assert.ok(deny.includes(rule), rule);
   assert.ok(!deny.includes("Bash(npm run check:fast)"));
   assert.deepEqual(s.env, { [SEALED_ENV]: GUARD_FILE + ",tests/holdout-v3/" });
@@ -230,8 +229,8 @@ test("the fixer's settings deny Read and Edit on guard paths, in its worktree an
   assert.deepEqual(sealedTokens(["scripts/bench/guards.mjs", "tests/adversarial-v2/"]), ["guards.mjs", "adversarial-v2"]);
 });
 
-test("the run's settings file seals the guard paths and the gate refuses a fix that edits a protected path", () => {
-  const ctx = setup();
+test("the run's settings file seals the guard paths and the gate refuses a fix that edits a protected path", t => {
+  const ctx = setup(t);
   const deps = fakeDeps();
   deps.agent = opts => {
     deps.calls.agent.push(opts);
@@ -248,21 +247,20 @@ test("the run's settings file seals the guard paths and the gate refuses a fix t
   assert.ok(MEASURE_PATHS.includes(GUARD_FILE) && GATE_PATHS.includes(GUARD_FILE), "every run refuses an edit to the guard generator");
 });
 
-test("a score target's ledger entry names its guards by itself; --guard must name a target", () => {
-  const ctx = setup({ entry: { target_id: "cutout-requests" } });
+test("a score target's ledger entry names its guards by itself; --guard must name a target", t => {
+  const ctx = setup(t, { entry: { target_id: "cutout-requests" } });
   const r = runFix({ id: ID, root: ctx.repo, ledger: ctx.ledger, home: ctx.home, port: "4621", now: new Date("2026-12-18T12:00:00Z"),
     pr: false, extraScores: [TUNE], target: "discovery/dev3_top1_rate", repeat: 2, targets: [TARGET] },
   fakeDeps({ model: { tune: 0.9, guard: 0.3 } }));
   assert.equal(r.guard_target, "cutout-requests");
   assert.equal(r.step, "guards");
-  assert.throws(() => run(setup(), fakeDeps(), { guard: "no-such-target" }), /--guard no-such-target is not a hill-climb target/);
+  assert.throws(() => run(setup(t), fakeDeps(), { guard: "no-such-target" }), /--guard no-such-target is not a hill-climb target/);
   assert.equal(parseArgs(["x", "--guard", "cutout-discovery"]).guard, "cutout-discovery");
   assert.throws(() => parseArgs(["x", "--guard", "Bad Id"]), /--guard takes a target id/);
 });
 
-test("copyMeasurements drops guard records and guard outputs", () => {
-  const dir = mkdtempSync(join(tmpdir(), "loop-fix-guards-copy-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+test("copyMeasurements drops guard records and guard outputs", t => {
+  const dir = testTempDir(t, "loop-fix-guards-copy-");
   const dist = join(dir, "dist"), dest = join(dir, "out");
   mkdirSync(join(dist, "scores"), { recursive: true });
   mkdirSync(join(dist, "guard-9172"), { recursive: true });
@@ -326,15 +324,14 @@ function depsGraph(imports) {
   return { files: new Set(), edges, dirEdges: [], reverse };
 }
 
-test("gate commands never inherit the runner's own supervision variables", () => {
+test("gate commands never inherit the runner's own supervision variables", t => {
   // A fix can reach tests/loop-auto.test.mjs, whose crash tests start loop:fix. With LOOP_FIX_WORKER
   // inherited, that loop:fix would run as a bare worker and the tests would fail in the gate.
   const env = commandEnv({ QA_PORT: "9172" }, { PATH: "/bin", LOOP_FIX_WORKER: "1", LOOP_FIX_SUPERVISOR: "7", LOOP_FIX_PARENT: "8",
     LOOP_AUTO_RUN: "auto-x", TOOLDRAWER_LOOP_HOME: "/h" });
   assert.deepEqual(env, { PATH: "/bin", TOOLDRAWER_LOOP_HOME: "/h", QA_PORT: "9172" });
   const sh = defaultDeps().sh;
-  const dir = mkdtempSync(join(tmpdir(), "loop-fix-env-"));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = testTempDir(t, "loop-fix-env-");
   const saved = process.env.LOOP_FIX_WORKER;
   process.env.LOOP_FIX_WORKER = "1";
   try { sh('echo "worker=${LOOP_FIX_WORKER:-none}"', { cwd: dir, env: {}, timeout: 10000, log: join(dir, "x.log") }); }
@@ -342,7 +339,7 @@ test("gate commands never inherit the runner's own supervision variables", () =>
   assert.equal(readFileSync(join(dir, "x.log"), "utf8").trim(), "worker=none");
 });
 
-test("text targets seal the panel checks and reject output loss before scoring or opening a PR", () => {
+test("text targets seal the panel checks and reject output loss before scoring or opening a PR", t => {
   const file = "tests/loop-text-output.test.mjs";
   assert.ok(GATE_PATHS.includes(file));
   const deps = fakeDeps({ model: { tune: 1, guard: 1 } });
@@ -353,7 +350,7 @@ test("text targets seal the panel checks and reject output loss before scoring o
     assert.ok(deps.calls.agent[0].env[SEALED_ENV].split(",").includes(file));
     return { status: 1 };
   };
-  const r = run(setup(), deps, { target: "bench.transcribe-hard/wer_hard" });
+  const r = run(setup(t), deps, { target: "bench.transcribe-hard/wer_hard" });
   assert.equal(r.step, "text-output");
   assert.equal(r.verdict, "revert");
   assert.equal(r.gates.text_output, "fail");

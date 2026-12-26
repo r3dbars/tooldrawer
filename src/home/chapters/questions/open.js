@@ -28,7 +28,7 @@ const blankFront = (f, d, card) => {
 const answerTray = ({ v, tall }, low) => ({ deep: (tall ? 80 : 30) * v, drop: 1.2 * v, rx: mix(.52, .36, low) });
 const blankTray = ({ tall }, d) => ({ deep: d.h * (tall ? 1.9 : 1.25), drop: 8, rx: .5 });
 
-// It comes straight at you until all of it is clear of the wall, also of the one that is always ajar.
+// It comes straight at you until all of it is clear of the wall.
 export const openAt = (eye, f, grid, d, title) => {
   const card = f.box(d.tray), { deep, drop, rx } = d.answer ? answerTray(f, d.row / (grid.rows - 1)) : blankTray(f, d);
   const z = deep * Math.cos(rx) + 100 * f.u, lens = eye.D / (eye.D - z), seen = lens * Math.cos(rx); // how much of a px on the front you see

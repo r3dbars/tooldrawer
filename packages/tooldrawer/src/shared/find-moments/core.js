@@ -244,8 +244,13 @@ export function sampleTimestamps(durationSec, fps, { startSec = 0, endSec } = {}
     if (t >= end - 0.05) break;
     out.push(round2(t));
   }
-  if (!out.length) out.push(round2(start + windowDur * 0.5));
-  return out;
+  if (out.length) return out;
+
+  const midpoint = start + windowDur * 0.5;
+  const rounded = round2(midpoint);
+  if (rounded >= start && rounded < end) return [rounded];
+  // Even the unrounded midpoint can land on the excluded end for adjacent floats.
+  return [midpoint < end ? midpoint : start];
 }
 
 /** Half-window in seconds around each frame timestamp for audio RMS calculation. */
@@ -699,16 +704,18 @@ export function formatTimestamp(sec) {
   return `${totalMin}:${s}`;
 }
 
-/** Formats moments chronologically as YouTube-style chapter lines (`0:12 Visual reveal`). */
+/** Keep one chapter per displayed second, even when padding gives several hits the same start. */
 export function formatChapters(moments) {
   if (!Array.isArray(moments) || !moments.length) return "";
   const sorted = moments.slice().sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
-  return sorted
-    .map((m) => {
-      const label = String(m.label || m.query || m.reason || "Moment").replace(/[\r\n]+/g, " ").trim();
-      return `${formatTimestamp(m.start)} ${label}`;
-    })
-    .join("\n");
+  const chapters = new Map();
+  const clean = value => String(value || "").replace(/\s+/g, " ").trim();
+  for (const m of sorted) {
+    const time = formatTimestamp(m.start);
+    if (!chapters.has(time)) chapters.set(time, new Set());
+    chapters.get(time).add(clean(m.label) || clean(m.query) || clean(m.reason) || "Moment");
+  }
+  return Array.from(chapters, ([time, labels]) => `${time} ${[...labels].join(" / ")}`).join("\n");
 }
 
 function csvCell(value) {

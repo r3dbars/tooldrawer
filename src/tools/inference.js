@@ -2,6 +2,7 @@ import { restoreInterior } from "./cutout-interior.js";
 import { compactScript } from "./compact-worker.js";
 import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed, SECOND } from "./cutout-gpu.js";
 import { gpuUpscaleFailed, upscaleGpuScript, upscaleRunner } from "./upscale-gpu.js";
+import { codeReport } from "./offline-code.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
@@ -307,11 +308,11 @@ export function cutoutScript(models) {
 function workerScript(type, models) {
   if (slotOf(type) !== "cutout") {
     // Chat panels never pick a GPU (upscaleRunner), so their file leaves its program out.
-    return new Blob([typeof __SITE_BUILD__ !== "undefined" && type === "upscale-gpu" ? upscaleGpuScript() : compactScript(upscaleThreads())],
+    return new Blob([codeReport(), typeof __SITE_BUILD__ !== "undefined" && type === "upscale-gpu" ? upscaleGpuScript() : compactScript(upscaleThreads())],
       { type: "text/javascript" });
   }
   // Chat panels never pick a GPU (cutoutRunner), so their file leaves its program out.
-  if (!scripts.has(type)) scripts.set(type, new Blob([
+  if (!scripts.has(type)) scripts.set(type, new Blob([codeReport(),
     typeof __SITE_BUILD__ === "undefined" || type === "cutout" ? pipelineScript(type, models)
       : cutoutGpuScript(models, type === "cutout-gpu"),
   ], { type: "text/javascript" }));

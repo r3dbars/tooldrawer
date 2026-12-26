@@ -25,7 +25,9 @@ import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
-const BATCH_STEPS = LOCAL_TOOLS.map((tool) => tool.cliName);
+const BATCH_STEPS = BATCH.jsonSchema.input.properties.steps.items.enum;
+// Trimming a path can select a different file or folder.
+const INPUT_PATH = z.string().min(1).refine(value => /\S/.test(value), "Provide a nonblank input path.");
 
 // Process-wide queue so concurrent heavy ONNX/WASM calls never OOM or corrupt shared sessions.
 // A failed or cancelled job can never poison the queue.
@@ -150,12 +152,24 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
   };
   let seconds = 0;
   const progressToken = _meta?.progressToken;
-  const timer = progressToken === undefined ? null : setInterval(() => {
-    sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++seconds, message } })
-      .catch(() => {}); // The client has gone. The call itself reports that.
-  }, PROGRESS_MS);
+  let timer;
+  const stopProgress = () => {
+    clearInterval(timer);
+    timer = undefined;
+  };
   try {
+    signal?.throwIfAborted();
+    if (progressToken !== undefined) {
+      timer = setInterval(() => {
+        sendNotification({ method: "notifications/progress", params: { progressToken, progress: ++seconds, message } })
+          .catch(() => {}); // The client has gone. The call itself reports that.
+      }, PROGRESS_MS);
+      signal?.addEventListener("abort", stopProgress, { once: true });
+    }
+    // Stop progress immediately on cancellation, but let the worker finish
+    // before releasing the queue. Only a late success becomes a cancellation.
     const reply = await run(onProgress);
+    if (!reply.isError && reply.structuredContent?.ok !== false) signal?.throwIfAborted();
     if (downloaded) {
       reply.structuredContent.note = "This run downloaded model files. Later runs reuse them.";
       reply.content[0].text = JSON.stringify(reply.structuredContent);
@@ -167,7 +181,10 @@ async function withProgress({ _meta, sendNotification, signal } = {}, run) {
     if (signal?.aborted && err === signal.reason) throw new DOMException("Call cancelled.", "AbortError");
     throw err;
   } finally {
-    clearInterval(timer);
+    if (timer !== undefined) {
+      signal?.removeEventListener("abort", stopProgress);
+      stopProgress();
+    }
   }
 }
 
@@ -316,10 +333,10 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("speak") },
       description:
         "Turn English text into a 24 kHz mono WAV voiceover on this computer with a preset Kokoro voice. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
+        "Pass {} for a free browser tool and instructions. " +
         "Use it for narration or read-aloud audio. To revise a take in this session, pass its takeId and only the fields that change. " +
         "Not for other languages, voice cloning or imitation, or transcribing audio (use transcribe). " +
-        "Downloads a ~35 MB model once, then runs offline. Text is never uploaded. " +
+        "Downloads ~35 MB by default or ~92 MB with compact=false, plus ~0.5 MB per voice. Text is never uploaded. " +
         "Writes to outputPath or the speech directory. Replacing a file requires overwrite=true. Returns path, takeId, durationSec and a warning if words were skipped or spelled out. For subtitles pass path to transcribe. For TXT files use run_batch with a speak step.",
       inputSchema: z.strictObject({
         text: z
@@ -463,11 +480,11 @@ export function createMcpServer({
       title: "Speech to Text",
       _meta: { "tooldrawer.app/composition": compositionFor("transcribe") },
       description:
-        "Transcribe English speech in a local recording into plain text, timed segments or subtitles with Moonshine Tiny. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for voice memos, interviews or meetings. To save a transcript or subtitles, set outputPath, e.g. talk.srt; the reply is then a short receipt with the path, without the words, unless full is true. " +
+        "Transcribe English audio or video into text, timed segments or subtitles. " +
+        "Pass {} for a free browser tool and instructions. " +
+        "Use it for interviews or memos. To save a file, set outputPath, e.g. talk.srt. The receipt omits the words unless full is true. " +
         "Not for YouTube links, non-English audio or voice cloning. For speaker labels use identify_speakers. For a denoised recording use clean_audio. For many files use run_batch. " +
-        "WAV works directly; other formats need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
+        "Use FFmpeg for non-WAV formats. Moonshine downloads ~21 MB for up to 12 hours. With wordTimestamps=true, Cohere downloads ~547 MB for up to 30 minutes. Audio is never uploaded. " +
         "Without outputPath it returns text, timed segments, SRT, WebVTT and durationSec. Replaces a file only when overwrite is true.",
       inputSchema: z.strictObject({
         inputPath: z
@@ -525,10 +542,10 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("cutout") },
       description:
         "Remove the background from a local photo and save a transparent PNG by default. Pass inputPath to mask the original subject without redrawing faces or products. " +
-        "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
-        "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. " +
+        "Pass {} for a free browser tool and instructions. " +
+        "Use it for product shots, portraits or stickers. " +
         "Not for erasing objects inside the picture, enlarging small images (use upscale), or other edits. Pass background, trim or square only when a filled, tight or square result is wanted. " +
-        "The first call downloads ~30 MB, plus ~39 MB once if a hole needs checking; the image is never uploaded. " +
+        "The default model downloads ~30 MB, plus ~39 MB once if a hole needs checking. Use solidBackground=true for a uniform border without a model. The image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. To enlarge a small cutout pass path to upscale.",
       inputSchema: z.strictObject({
         inputPath: z
@@ -589,18 +606,14 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("clean-audio") },
       description:
         "Reduce noise in speech recordings and optionally shorten long pauses. " +
-        "For how-to questions or missing input, call with {} for a free browser tool. No account or upload needed. " +
-        "Use it for podcasts or memos. Set shortenPauses=true to tighten gaps of at least 900 ms to 450 ms by default. Omit it to keep timing. " +
+        "Pass {} for a free browser tool and instructions. " +
+        "Use it for podcasts. Pass shortenPauses=true to trim gaps of at least 900 ms to 450 ms by default. " +
         "Not for music, speaker labels (use identify_speakers) or transcription (use transcribe). For removing background music use remove_music. For video pauses use edit_video. " +
         "RNNoise always denoises first. Pause cuts crossfade room tone and leave leading and trailing silence in place. " +
-        "Downloads nothing and uses no network. WAV works directly; other formats need ffmpeg. " +
+        "Audio is never uploaded. Pass offline=true to skip diagnostics. No model download is needed. Use FFmpeg for non-WAV formats. " +
         "Writes a 48 kHz mono WAV to <name>-clean.wav or outputPath (only replaces if overwrite is true) and returns path, durations and pause cuts.",
       inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        inputPath: INPUT_PATH.optional()
           .describe("Absolute path to a local voice recording to clean, up to 12 hours long, e.g. memo.wav (other formats need ffmpeg)."),
         outputPath: z
           .string()
@@ -653,11 +666,11 @@ export function createMcpServer({
       title: "Remove Fillers & Pauses",
       _meta: { "tooldrawer.app/composition": compositionFor("edit-video") },
       description:
-        "Remove filler words (um, uh) and shorten long pauses in English video. Cut both tracks together. Save H.264/AAC MP4. " +
-        "For how-to questions or missing input, call with {} for a free browser tool. No account or upload needed. " +
-        "Use it for interviews and lessons up to 30 minutes. Not for cutting chosen words, captions or music. For moments use find_moments, music use remove_music, vertical crop use reframe_video, captions use add_captions, audio use clean_audio. " +
-        "Made for Mac and Windows; Chrome on Linux usually lacks AAC. Needs Google Chrome installed. The first call downloads ~580 MB once; never uploaded. " +
-        "If long video times out, run `tooldrawer edit-video` in a terminal. Large frames may shrink; HDR becomes SDR. " +
+        "Remove fillers and shorten pauses in English video. Save both tracks together as H.264/AAC MP4. " +
+        "Pass {} for a free browser tool and instructions. " +
+        "Use it for interviews and lessons. Not for cutting chosen words, captions or music. For moments use find_moments, music use remove_music, vertical crop use reframe_video, captions use add_captions, audio use clean_audio. " +
+        "Use Chrome with H.264 and AAC for up to 30 minutes. FFmpeg with libx264, AAC and ffprobe supports up to 5 minutes and 4,096 px per side. The first run downloads ~580 MB. Video is never uploaded. " +
+        "For timeouts use `tooldrawer edit-video` in a terminal. Large frames may shrink and HDR becomes SDR. " +
         "Writes <name>-edited.mp4 or outputPath (only replaces if overwrite is true) and returns path and cut counts. Pass path to transcribe.",
       inputSchema: z.strictObject({
         inputPath: z
@@ -709,7 +722,7 @@ export function createMcpServer({
       title: "Add Captions",
       _meta: { "tooldrawer.app/composition": compositionFor("add-captions") },
       description: "Burn word-timed English captions into a new local MP4. Use it after reframe_video to highlight each spoken word. " +
-        "Use FFmpeg and ffprobe or Chrome for videos up to 30 minutes. The first call downloads about 547 MB unless wordsPath is supplied. " +
+        "Exports use Chrome by default for videos up to 30 minutes. FFmpeg can take over. Previews require FFmpeg and ffprobe. Both engines can cache word timings and detect split screens. Recognition downloads ~547 MB unless timings are cached or supplied via wordsPath. " +
         "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. " +
         "Writes <name>-captioned.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, duration and word count. Full results include the spoken words.",
       inputSchema: z.strictObject({
@@ -767,12 +780,12 @@ export function createMcpServer({
       _meta: { "tooldrawer.app/composition": compositionFor("reframe-video") },
       description:
         "Crop a local wide video to vertical 9:16 so it follows whoever is speaking, and save a new H.264/AAC MP4 (720x1280 or 1080x1920). " +
-        "For how-to questions or missing input, call with {} for a free browser tool. " +
-        "Use it for interviews, podcasts and calls up to 30 minutes. Pass analyzeOnly=true to inspect scenes, then overrides to re-export from cache. " +
-        "Not for trimming. For moments use find_moments. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
-        "Uses FFmpeg and ffprobe or Chrome. The first call downloads ~23 MB once; the video is never uploaded. " +
-        "The choice of speaker can be wrong. Watch the result and use full=true to see each scene. " +
-        "Writes <name>-vertical.mp4 or outputPath (only replaces if overwrite is true) and returns path, size, counts, bytes and sha256. analyzeOnly=true returns scenes without saving; full=true adds them.",
+        "Pass {} for a free browser tool. " +
+        "Use it for interviews up to 30 minutes. Pass analyzeOnly=true to inspect scenes before exporting with overrides. " +
+        "Not for trimming the timeline. For moments use find_moments. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
+        "Chrome runs by default, with FFmpeg and ffprobe as fallback. Speaker tracking downloads ~23 MB. Use mode=fit alone to skip tracking. Video is never uploaded. " +
+        "Review the video because the choice of speaker can be wrong. " +
+        "Writes <name>-vertical.mp4 or outputPath (only replaces if overwrite is true) and returns path, size, counts, bytes and sha256. Use full=true for scenes with an export or analyzeOnly=true for scenes alone.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional()
           .describe("Absolute path to a local wide video up to 30 minutes long, e.g. interview.mp4 (MP4, MOV or WebM)."),
@@ -838,7 +851,7 @@ export function createMcpServer({
         "Returns counts and manifestPath. Read the linked resource for output paths. Skips count as successes. Check omitted for excluded entries and firstFailure before retrying.",
       inputSchema: z.strictObject({
         inputs: z
-          .array(z.string().trim().min(1))
+          .array(INPUT_PATH)
           .min(1)
           .describe('Absolute file or folder paths the user supplied, e.g. ["/recordings"]. A folder adds only the supported files directly inside it.'),
         steps: z
@@ -847,8 +860,8 @@ export function createMcpServer({
           .describe('Steps to run on each file in order, such as ["edit-video", "transcribe"]. Each must accept what the step before it saves. speak reads .txt files.'),
         outputDir: z
           .string()
-          .trim()
           .min(1)
+          .refine(value => /\S/.test(value), "Provide a nonblank output folder.")
           .describe("Absolute folder path for the results and manifest, such as /recordings/transcripts. It cannot be an input folder. Use the same one to resume."),
         voice: z.string().trim().min(1).optional().describe("Preset for all speak steps, such as Emma (British). Default af_heart."),
         width: z.number().int().min(1).max(3072).optional().describe("Width for upscale in pixels, up to 3× input."),

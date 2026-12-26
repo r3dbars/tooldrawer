@@ -76,7 +76,7 @@ describe("every option is the same everywhere", () => {
     client = new Client({ name: "options-test", version: "1.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const jobs = { run: async (_tool, options) => globalThis.standIn(options), stop() {} };
-    await Promise.all([createMcpServer({ jobs }).connect(a), client.connect(b)]);
+    await Promise.all([createMcpServer({ jobs, discoveryMode: "direct" }).connect(a), client.connect(b)]);
     listed = (await client.listTools()).tools;
   });
   after(() => client.close());
@@ -87,6 +87,25 @@ describe("every option is the same everywhere", () => {
     const sink = { write: (text) => { out += text; } };
     const code = await runCli(args, { stdout: sink, stderr: sink, runBatch: globalThis.standIn });
     return { code, out };
+  }
+
+  for (const [name, destination] of [
+    ["find-moments", "moments.json"], ["identify-speakers", "turns.txt"], ["remove-music", "voice.wav"],
+  ]) {
+    it(`${name} documents --output and forwards it like --out`, async () => {
+      const path = join(dir, destination);
+      const { out: help } = await cli(name, "--help");
+      const { out: schema } = await cli("schema", name);
+      const flags = name === "identify-speakers" ? ["--format", "text"] : [];
+      await cli(name, file, "--output", path, ...flags);
+      assert.equal(given.outputPath, path);
+      assert.match(help, /--output\b/);
+      assert.match(JSON.parse(schema).input.properties.outputPath.description, /--output\b/);
+      if (flags.length) {
+        assert.equal(given.format, "text");
+        assert.match(help, /--format.*\btext\b/);
+      }
+    });
   }
 
   for (const { cliName, mcpName, jsonSchema: { input } } of [...LOCAL_TOOLS, BATCH]) {

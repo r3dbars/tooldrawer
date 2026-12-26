@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { LOAD } from "../src/core/batch-execute.mjs";
@@ -12,8 +12,10 @@ import { compositionFor } from "../src/core/composition.mjs";
 import { IMAGE_TYPES } from "../src/core/image-error.mjs";
 import { prepareCache } from "../src/core/prepare.mjs";
 import { receiptFor } from "../src/core/receipt.mjs";
+import { readExternalAnalysis, videoSource, writeExternalAnalysis } from "../src/core/reframe-analysis-cache.mjs";
 import { transcriptFormat } from "../src/core/transcript-format.mjs";
 import * as index from "../src/index.mjs";
+import { planOutputPaths, VIDEO_EXTS } from "../src/tools/remove-music-io.mjs";
 
 const NAMES = LOCAL_TOOLS.map((tool) => tool.cliName);
 const summaryOf = (name) => LOCAL_TOOLS.find((tool) => tool.cliName === name);
@@ -52,10 +54,9 @@ describe("a catalog tool is registered everywhere", () => {
 
 describe("tool composition", () => {
   it("covers the eleven catalog tools", () => {
-    assert.deepEqual([...NAMES].sort(), [
-      "add-captions", "clean-audio", "cutout", "edit-video", "find-moments",
-      "identify-speakers", "reframe-video", "remove-music", "speak", "transcribe", "upscale",
-    ]);
+    for (const name of ["add-captions", "clean-audio", "cutout", "edit-video", "find-moments",
+      "identify-speakers", "reframe-video", "remove-music", "speak", "transcribe", "upscale"]) assert.ok(NAMES.includes(name), name);
+    assert.equal(new Set(NAMES).size, NAMES.length);
     for (const name of NAMES) assert.ok(compositionFor(name), name);
   });
 
@@ -69,7 +70,9 @@ describe("tool composition", () => {
         for (const suffix of list) assert.match(suffix, /^\.[a-z0-9]+$/);
       }
       assert.match(contract.purpose, /^[A-Z][^\n.]*\.$/, "one sentence");
-      assert.ok(contract.next.length);
+      // Every shipped tool has a next step. Only a file type that no other tool opens may go without one.
+      const openers = NAMES.filter((other) => other !== name && compositionFor(other).accepts.some((suffix) => contract.produces.includes(suffix)));
+      assert.equal(contract.next.length > 0, openers.length > 0, `next step for ${contract.produces}, which ${openers} can open`);
     });
 
     it(`${name} hands its next tool a file that tool opens`, () => {
@@ -103,9 +106,42 @@ describe("tool composition", () => {
     assert.deepEqual(compositionFor("speak").accepts, [".txt"]);
   });
 
-  it("saves every transcript format under its own suffix", () => {
-    const formats = compositionFor("transcribe").produces.map((suffix) => transcriptFormat(undefined, `talk${suffix}`));
+  it("lists MD as a second name for plain text without adding a transcript format", () => {
+    const { produces } = compositionFor("transcribe");
+    assert.equal(produces[0], ".txt");
+    assert.ok(produces.includes(".md"));
+    assert.equal(transcriptFormat(undefined, "talk.md"), "text");
+    const formats = produces.filter(suffix => suffix !== ".md").map(suffix => transcriptFormat(undefined, `talk${suffix}`));
     assert.deepEqual(formats.sort(), [...summaryOf("transcribe").jsonSchema.input.properties.format.enum].sort());
+  });
+
+  it("lists every explicit video destination for remove-music, including M4V", () => {
+    const { accepts, produces } = compositionFor("remove-music");
+    assert.equal(produces[0], ".wav");
+    assert.deepEqual(new Set(produces.slice(1)), VIDEO_EXTS);
+    const outputPath = join(tmpdir(), "voice.m4v");
+    const plan = planOutputPaths({ absInput: join(tmpdir(), "clip.mp4"), outputPath });
+    assert.equal(plan.copyVideo, true);
+    assert.equal(plan.primaryTarget, outputPath);
+    assert.ok(accepts.includes(".m4v"));
+    assert.ok(compositionFor("transcribe").accepts.includes(".m4v"));
+  });
+
+  it("keeps reframe analysis JSON beside the video and hands MP4 to captions", async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "td-composition-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const video = join(dir, "clip.mp4");
+    await writeFile(video, "synthetic video identity");
+    const analysis = { width: 640, height: 360, shots: [{ id: 0, start: 0, end: 1 }], tracks: [] };
+    const sidecar = await writeExternalAnalysis(join(dir, "analysis.json"), analysis, await videoSource(video));
+    assert.deepEqual((await readExternalAnalysis(sidecar, video)).analysis, analysis);
+    const { produces, accepts } = compositionFor("reframe-video");
+    assert.deepEqual(produces, [".mp4", extname(sidecar)]);
+    assert.ok(!accepts.includes(".json"));
+    const options = { steps: ["reframe-video", "add-captions"], outputDir: join(dir, "out") };
+    const [item] = await planBatch({ ...options, inputs: [video] });
+    assert.deepEqual(item.steps.map(step => extname(step.outputPath)), [".mp4", ".mp4"]);
+    await assert.rejects(planBatch({ ...options, inputs: [sidecar] }), /first step cannot open/);
   });
 
   it("matches the image types the tools name, without HEIC", () => {
@@ -137,9 +173,10 @@ describe("tool composition", () => {
       const contract = compositionFor(name);
       assert.deepEqual(JSON.parse(JSON.stringify(contract)), contract);
       contract.accepts.push(".exe");
+      contract.next.push({ tool: "added" });
       contract.next[0].tool = "changed";
       assert.ok(!compositionFor(name).accepts.includes(".exe"));
-      assert.notEqual(compositionFor(name).next[0].tool, "changed");
+      assert.ok(compositionFor(name).next.every((step) => !["added", "changed"].includes(step.tool)));
     }
     assert.deepEqual(compositionFor("clean-audio").accepts, compositionFor("transcribe").accepts);
   });

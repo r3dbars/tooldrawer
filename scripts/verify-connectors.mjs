@@ -1,10 +1,10 @@
 // Manual acceptance. The MCP smoke test cannot tell whether a chat client opened the panel.
 //
-//   npm run verify:connectors -- --status      every result saved for this checkout
+//   npm run verify:connectors -- --status      latest manual results for this checkout
 //   npm run verify:connectors -- <claude|chatgpt|grokbot> <web|mac|windows|iphone>   ask, then save one
 //   npm run verify:connectors -- --challenge   compare the live OpenAI challenge with OPENAI_APPS_CHALLENGE
 import { guardArgs } from "./args.mjs";
-import { AUDIT_MCP_URL, METHOD, NOT_TRIED, clients, surfaces, interview, outcome, latest, target } from "./connector-acceptance.mjs";
+import { AUDIT_MCP_URL, METHOD, live, toolOutcome, clients, surfaces, interview, outcome, latest, target } from "./connector-acceptance.mjs";
 import { createInterface } from "node:readline/promises";
 import { mkdir, writeFile, readdir, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
@@ -18,6 +18,10 @@ async function checkRelease() {
   const response = await get("/health");
   if (!response.ok || (await response.json()).release !== sha)
     throw Error("The live site does not match this commit. No host result recorded.");
+}
+
+function summary(record) {
+  return live.map(({ id }) => id + "=" + toolOutcome(record, id)).join(" ");
 }
 
 async function verify() {
@@ -39,9 +43,9 @@ async function verify() {
     console.log("Manual results for checkout " + sha);
     for (const name of Object.keys(clients)) for (const device of surfaces) {
       const r = latest(records, sha, name, device);
-      console.log(name, device, r ? [outcome(r), r.checkedAt, r.version || "", r.voice, r.transcribe].join(" ") : "pending");
+      console.log(name, device, r ? [outcome(r), r.checkedAt, r.version || "", summary(r)].join(" ") : "pending");
     }
-    console.log("No result covers " + NOT_TRIED.join(", ") + ".");
+    console.log("Required tools (" + live.length + "): " + live.map(t => t.id).join(", "));
     console.log("Run npm run verify:connectors -- <claude|chatgpt|grokbot> <web|mac|windows|iphone>");
     return;
   }
@@ -52,7 +56,7 @@ async function verify() {
   try {
     const result = await interview(client, surface, q => terminal.question(q), async path => {
       try { return await readFile(path); }
-      catch { throw Error("Cannot read the synthetic WAV. No host result recorded."); }
+      catch { console.error("Cannot read this export. File evidence missing."); }
     });
     await checkRelease();
     const record = { ...result, sha, method: METHOD, endpoint: AUDIT_MCP_URL, checkedAt: new Date().toISOString() };
@@ -60,7 +64,7 @@ async function verify() {
     const path = dir + "/" + client + "-" + surface + "-" + crypto.randomUUID() + ".json";
     await writeFile(path, JSON.stringify(record, null, 2) + "\n", { flag: "wx", mode: 0o600 });
     console.log(outcome(record), path);
-    console.log("Not tried: " + NOT_TRIED.join(", ") + ".");
+    console.log(summary(record));
     if (outcome(record) !== "passed") process.exitCode = 1;
   } finally {
     terminal.close();

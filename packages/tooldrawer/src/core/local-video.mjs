@@ -8,12 +8,13 @@ import { Worker } from "node:worker_threads";
 import { ToolError, inputError, unsupportedError } from "./errors.mjs";
 import { readWordTimes } from "../shared/caption-paint.js";
 import { splitScenes } from "./split-scenes.mjs";
+import { VIDEO_AUDIO_FILTER } from "./audio.mjs";
 import { captionWords } from "./caption-cache.mjs";
 import { saveMp4 } from "./video-output.mjs";
 import { CAPTION_FILES, VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 
 const execute = promisify(execFile);
-export const source = path => ["-protocol_whitelist", "file", "-f", /[.]webm$/i.test(path) ? "matroska" : "mov", "-i", path];
+export const source = path => ["-protocol_whitelist", "file", "-f", /[.](?:webm|mkv)$/i.test(path) ? "matroska" : "mov", "-i", path];
 const failed = () => new ToolError("Local video processing failed.", {
   hint: "Check the video, temporary space, FFmpeg and ffprobe. FFmpeg needs libx264 and AAC.",
 });
@@ -21,7 +22,7 @@ const failed = () => new ToolError("Local video processing failed.", {
 async function analyze(pcm, wordsOnly, offline, signal, tell) {
   // Prepare outside the worker so network and cache policy stay in the CLI.
   for (const [key, name] of wordsOnly ? CAPTION_FILES : VIDEO_FILES) {
-    await fetchVideoFile(key, name, { offline, signal });
+    await fetchVideoFile(key, name, { offline, signal, tool: wordsOnly ? "add-captions" : "edit-video" });
   }
   signal.throwIfAborted();
   const worker = new Worker(new URL("./video-worker.mjs", import.meta.url), { workerData: { pcm, wordsOnly } });
@@ -52,7 +53,7 @@ export async function videoPcm(path, signal) {
   const limit = 1800 * 16000;
   try {
     const { stdout } = await execute("ffmpeg", ["-v", "error", "-nostdin", ...source(path),
-      "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], {
+      "-vn", "-map", "0:a:0", "-af", VIDEO_AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], {
       signal, encoding: "buffer", maxBuffer: (limit + 16000) * 4,
     });
     if (stdout.length > (limit + 1600) * 4) throw inputError("Word timing supports up to 30 minutes of audio.");
@@ -99,12 +100,49 @@ export function editPlan({ pieces, held }, duration, fillers, pauses) {
     fillerCuts: cuts.filter(c => c.filler).length, pauseCuts: cuts.filter(c => c.pause).length } };
 }
 
+async function previewTail(run, inputPath, audio, origin, from, to) {
+  if (!audio) return;
+  const end = Number(audio.start_time) - origin + Number(audio.duration);
+  if (Number.isFinite(end) && Number(audio.duration) > 0) {
+    const endUs = Math.round(end * 1e6);
+    if (Math.round(from * 1e6) >= endUs) return "silent";
+    if (Math.round(to * 1e6) > endUs) return "crossing";
+    return;
+  }
+  // Matroska can omit stream duration. Look for one decoded audio frame
+  // after the cut before allowing a video-only result.
+  if (!from) return;
+  const samples = await run("ffmpeg", ["-xerror", "-nostdin", ...source(inputPath), "-map", "0:a:0",
+    "-ss", String(from), "-frames:a", "1", "-ac", "1", "-f", "s16le", "-"]);
+  if (!samples.length) return "silent";
+}
+
+function captionBackground(startUs, tailStartUs) {
+  if (tailStartUs !== undefined) {
+    // Keep the frame already on screen when the preview starts, even if the
+    // entire clip falls between two pictures. Round up so only pictures at
+    // or before zero can fill that first tick. Keep later timestamps intact.
+    return `[0:v]settb=AVTB,setpts=PTS-(${tailStartUs}),split[hold][live];` +
+      "[hold]fps=25:start_time=0:round=up,trim=end_frame=1,settb=AVTB[first];" +
+      "[live]trim=start_pts=1[rest];[first][rest]interleave[picture];[picture]";
+  }
+  if (!startUs) return "[0:v]";
+  // Overlay only paints at picture timestamps. Give opening words a black
+  // background at the caption strip's 25 Hz cadence until the first picture.
+  const stepUs = 40_000;
+  const frames = Math.max(1, Math.round(startUs / stepUs));
+  // tpad normally shifts every picture. Anchor the first one at its original
+  // movie time, then keep each actual frame interval (including variable rates).
+  const clock = `if(lt(N,${frames}),N*${stepUs},if(eq(N,${frames}),${startUs},PREV_OUTPTS+PTS-PREV_INPTS))`;
+  return `[0:v]settb=AVTB,tpad=start=${frames},setpts='${clock}'[picture];[picture]`;
+}
+
 export async function localVideo({ tool, inputPath, outPath, signal, overwrite, offline, captions, inputPaths = [inputPath], size, removeFillers, shortenPauses, tell }) {
   const dir = await scratchDirectory(outPath);
   const output = join(dir, "out.mp4");
   const run = async (cmd, args, maxBuffer = 1048576) =>
     (await execute(cmd, ["-v", "error", ...args], { cwd: dir, signal, encoding: "buffer", maxBuffer })).stdout;
-  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate:stream_side_data=rotation:format=duration", "-of", "json", ...source(path)]));
+  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate,start_time,duration:stream_side_data=rotation:format=duration,start_time", "-of", "json", ...source(path)]));
   try {
     tell({ stage: "start", message: tool === "reframe-video" ? "Using FFmpeg to fit the whole picture without speaker tracking" : "Using local speech analysis and FFmpeg" });
     const info = await probe(inputPath);
@@ -114,6 +152,11 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     if (!video || !(duration > 0 && duration <= maxMinutes * 60) || video.width > 4096 || video.height > 4096) {
       throw inputError("For FFmpeg, choose a video up to " + maxMinutes + " minutes and 4096 pixels per side.");
     }
+    const audioStream = info.streams.find(s => s.codec_type === "audio");
+    // FFmpeg rebases both streams to the container start, which can be nonzero.
+    const firstPicture = captions && Number(audioStream?.start_time) < Number(video.start_time)
+      ? Number(video.start_time) - Number(info.format.start_time) : 0;
+    if (firstPicture > duration) throw inputError("The first picture starts after the video ends.");
     if (Math.abs(video.side_data_list?.find(s => s.rotation)?.rotation) % 180 === 90) {
       [video.width, video.height] = [video.height, video.width];
     }
@@ -130,7 +173,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         width: video.width, height: video.height, needsRecognition: !reviewed };
     }
     const args = ["-nostdin", ...source(inputPath)];
-    let facts, expectedDuration = duration;
+    let facts, expectedDuration = duration, tail;
     if (tool === "reframe-video") {
       const width = size ?? (Math.min(video.width, video.height) >= 1080 ? 1080 : 720), height = width * 16 / 9;
       const dim = width + ":" + height;
@@ -155,9 +198,20 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         }
       }
       if (captions) {
+        const from = captions.previewStart ?? 0;
+        const leadUs = firstPicture > from ? Math.round((firstPicture - from) * 1e6) : 0;
+        let tailStartUs;
         if (captions.previewDuration) {
-          expectedDuration = Math.min(duration - captions.previewStart, captions.previewDuration);
-          args.splice(1, 0, "-ss", String(captions.previewStart), "-t", String(expectedDuration));
+          expectedDuration = Math.min(duration - from, captions.previewDuration);
+          const origin = Number(info.format.start_time ?? 0);
+          tail = await previewTail(run, inputPath, audioStream, origin, from, from + expectedDuration);
+          // Seeking before the first picture can jump to its keyframe and
+          // discard the very speech the preview needs. Trim after decoding.
+          if (!leadUs && tail) {
+            // Keep preroll and subtract the movie time on the finer filter clock.
+            tailStartUs = Math.round((origin + from) * 1e6);
+            args.splice(1, 0, "-ss", String(from), "-noaccurate_seek", "-copyts");
+          } else if (!leadUs) args.splice(1, 0, "-ss", String(from), "-t", String(expectedDuration));
         }
         const { drawCaptions } = await import("./caption-render.mjs");
         let words = reviewed, analysisCached = false;
@@ -174,8 +228,33 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         }
         await drawCaptions(dir, words, { ...captions, scenes }, video, duration, signal, tell);
         tell({ stage: "encode", message: "Saving captioned MP4", progress: 0.81 });
-        args.push("-f", "concat", "-safe", "1", "-i", "frames.txt", "-filter_complex",
-          "[0:v][1:v]overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]", "-map", "[v]", "-map", "0:a:0?", "-preset", "veryfast", "-crf", "18");
+        // The 25 Hz caption strip can round its end down before the last
+        // picture. Hold its final state through the bounded preview.
+        const strip = tail ? "[1:v]tpad=stop=1:stop_mode=clone[strip];" : "";
+        const overlay = tail ? "[strip]" : "[1:v]";
+        args.push("-f", "concat", "-safe", "1", "-i", "frames.txt");
+        // A video keyframe seek can skip the last audio packets in an edit
+        // list. Decode just the sound separately and trim on the movie clock.
+        const separateAudio = tail === "crossing" && !leadUs;
+        if (separateAudio) args.push("-vn", ...source(inputPath));
+        args.push("-filter_complex",
+          strip + captionBackground(leadUs, tailStartUs) + overlay + "overlay=0:0:eof_action=pass,pad=ceil(iw/2)*2:ceil(ih/2)*2[v]",
+          "-map", "[v]", "-preset", "veryfast", "-crf", "18");
+        if (tail !== "silent") args.push("-map", separateAudio ? "2:a:0" : "0:a:0?");
+        if (leadUs || tail) {
+          // Keep the filter's microsecond clock. Reordering B frames across
+          // two frame rates can make the MP4 end before its last picture.
+          args.push("-fps_mode:v", "passthrough", "-enc_time_base:v", "1:1000000", "-bf:v", "0");
+          if (captions.previewDuration) {
+            // -t stops new frames but a final frame can still last a whole
+            // camera interval, even when the preview ends on black.
+            const endUs = Math.round(expectedDuration * 1e6);
+            if (separateAudio) args.push("-af", `atrim=start=${tailStartUs}us,asetpts=PTS-round(${tailStartUs}/1000000/TB)`);
+            else if (tail !== "silent") args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`);
+            args.push("-t", String(expectedDuration),
+              "-bsf:v", `setts=duration='if(gt(NEXT_PTS,PTS),NEXT_PTS,${endUs})-PTS'`);
+          }
+        }
         facts = { wordCount: words.length, analysisCached, engine: "ffmpeg", width: video.width, height: video.height,
           ...(captions.includeWords && { words }) };
       } else {
@@ -187,7 +266,6 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     }
     // Never extend the picture to the final caption strip. Keep AAC packets
     // and use their time base so the MP4 duration survives both operations.
-    const audioStream = info.streams.find(s => s.codec_type === "audio");
     const copyAudio = tool !== "edit-video" && !captions?.previewDuration && audioStream?.codec_name === "aac";
     if (copyAudio) args.push("-movie_timescale", audioStream.sample_rate);
     await run("ffmpeg", [...args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a",
@@ -195,7 +273,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     const check = await probe(output);
     const durationSec = Number(check.format.duration);
     if (!(durationSec > 0) || !check.streams.some(s => s.codec_type === "video") ||
-        (info.streams.some(s => s.codec_type === "audio") && !check.streams.some(s => s.codec_type === "audio"))) throw failed();
+        (audioStream && tail !== "silent" && !check.streams.some(s => s.codec_type === "audio"))) throw failed();
     if (captions) {
       const encoded = check.streams.find(s => s.codec_type === "video");
       if (encoded.codec_name !== "h264" || Math.abs(durationSec - expectedDuration) > 0.15 ||

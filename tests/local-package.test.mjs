@@ -2,8 +2,8 @@
 // No network and no model downloads; the verifier itself runs in CI
 // (.github/workflows/local-package.yml).
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -117,6 +117,41 @@ describe("bundled dependencies", () => {
   const kit = "package/node_modules/@example/kit";
   const problems = (files) => tarballProblems(readTarGz(tarGz(files)));
 
+  it("refuses to pack when a bundled dependency or one of its dependencies is missing", async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "td-prepack-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const cwd = path.join(root, "packages/tooldrawer");
+    const manifest = await readFile(new URL("../packages/tooldrawer/package.json", import.meta.url), "utf8");
+    const { dependencies, bundleDependencies: [bundled] } = JSON.parse(manifest);
+    // Exercise the real prepack script with only package metadata and a stand-in build.
+    await mkdir(path.join(root, "scripts"));
+    await writeFile(path.join(root, "scripts/build-video-cli.mjs"), "");
+    const dependency = async (name, version, requires = {}) => {
+      const dir = path.join(cwd, "node_modules", name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "package.json"), JSON.stringify({ name, version, dependencies: requires }));
+      return dir;
+    };
+    for (const [name, version] of Object.entries(dependencies)) {
+      await dependency(name, version, name === bundled ? { "example-child": "1.0.0" } : {});
+    }
+    const child = await dependency("example-child", "1.0.0");
+    await writeFile(path.join(cwd, "package.json"), manifest);
+    const pack = () => spawnSync("npm", ["pack", "--offline", "--dry-run", "--foreground-scripts"], {
+      cwd, encoding: "utf8", shell: process.platform === "win32",
+    });
+    const complete = pack();
+    assert.equal(complete.status, 0, complete.stderr);
+    await rm(child, { recursive: true });
+    const incomplete = pack();
+    assert.equal(incomplete.status, 1, incomplete.stderr);
+    assert.match(incomplete.stderr, /example-child/);
+    await rm(path.join(cwd, "node_modules", bundled), { recursive: true });
+    const missing = pack();
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.ok(missing.stderr.includes(bundled), missing.stderr);
+  });
+
   it("accepts a bundled dependency with its license", () => {
     assert.deepEqual(problems({ ...base, [`${kit}/package.json`]: "{}", [`${kit}/LICENSE`]: "MIT\n" }), []);
   });
@@ -192,6 +227,39 @@ describe("model hosts", () => {
 });
 
 describe("Edit Video on this computer", () => {
+  it("requires the right offline error for each video engine", async t => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "td-video-refusal-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const native = { ffprobe: true, h264: true, aac: true, captions: true };
+    for (const name of ["edit-video", "add-captions"]) {
+      const fixture = FIXTURES.find(f => f.cliName === name);
+      const fallback = fixture.blocker("no_mp4", { native });
+      const refused = fixture.blocker("no_mp4", {});
+      assert.equal(fallback.fallback, true);
+      assert.equal(refused.fallback, false);
+      assert.equal(fixture.blocker("no_mp4", { native: { ...native, captions: false } }).fallback, name === "edit-video");
+      const check = (blocker, error) => fixture.refusal({
+        dir, state: { updateMp4: path.join(dir, "update.mp4") },
+        async cli(args, { expectExit }) {
+          assert.equal(args[0], name);
+          assert.ok(args.includes("--offline"));
+          assert.equal(expectExit, blocker.fallback ? 3 : 4);
+          return { json: { ok: false, error } };
+        },
+      }, blocker);
+      const miss = { code: "network_error", message: "Model missing, offline mode is on.",
+        hint: "Run `tooldrawer cache prepare " + name + "` while online." };
+      const unsupported = { code: "unsupported", message: "This browser cannot save an MP4.", hint: "Use Mac or Windows." };
+      await check(fallback, miss);
+      await check(refused, unsupported);
+      await assert.rejects(check(fallback, unsupported), /network_error/);
+      await assert.rejects(check(refused, miss), /unsupported/);
+      await assert.rejects(check(fallback, { ...miss, message: "Connection reset" }), /offline/);
+      await assert.rejects(check(fallback, { ...miss, hint: "Run `tooldrawer cache prepare speak`" }), /cache command/);
+      await assert.rejects(check(refused, { ...unsupported, message: "Unsupported input" }), /MP4/);
+    }
+  });
+
   it("checks actual encoder support and refuses an inconclusive probe", () => {
     const fit = FIXTURES.find(f => f.cliName === "reframe-video"), cut = FIXTURES.find(f => f.cliName === "edit-video");
     assert.equal(fit.blocker("no_mp4", { canReframeAac: true }), null, "the test clip already has AAC sound");
