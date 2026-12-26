@@ -8,7 +8,7 @@
 // mirror_gzip (.bin.gz with Content-Encoding or gunzipSync fallback + gzip-drop
 // Range resume) -> mirror (.bin) -> pinned origin with zero tool code changes.
 import { createHash } from "node:crypto";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";

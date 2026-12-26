@@ -108,7 +108,7 @@ test("waiters run one at a time under the same digest", async t => {
 });
 
 test("a truncated cached file is deleted and fetched again", async t => {
-  const dir = await sandbox(t);
+  await sandbox(t);
   const body = Buffer.from("verified-cache-bytes");
   const digest = sha256(body);
   manifest.fixture = { files: { weights: { bytes: body.length, sha256: digest } } };
@@ -125,7 +125,7 @@ test("a truncated cached file is deleted and fetched again", async t => {
 });
 
 test("a same-size hash mismatch is deleted and fetched again", async t => {
-  const dir = await sandbox(t);
+  await sandbox(t);
   const body = Buffer.from("hash-checked-weights");
   const digest = sha256(body);
   manifest.fixture = { files: { weights: { bytes: body.length, sha256: digest } } };

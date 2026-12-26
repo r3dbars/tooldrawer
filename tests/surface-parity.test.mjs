@@ -112,7 +112,7 @@ test("hosted panel descriptions name the website limits, not the CLI ones", () =
   }
   assert.doesNotMatch(byName.read_aloud, new RegExp(String(MAX_SPEECH_CHARS)));
   assert.match(byName.identify_speakers, new RegExp(`Up to ${MAX_FILE_MB} MB and ${MAX_SPEAKERS} speakers`));
-  assert.match(byName.cutout, /Accepts JPG, PNG or WebP/);
+  assert.match(byName.cutout, /Accepts JPG, PNG, WebP or HEIC/);
   for (const name of ["edit_video", "add_captions", "reframe_video", "find_moments"]) {
     assert.match(byName[name], /MP4, MOV or WebM/);
   }
