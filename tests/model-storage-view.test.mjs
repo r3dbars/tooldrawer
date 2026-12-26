@@ -52,7 +52,7 @@ test("browser scope, measured bytes and unknown storage stay distinct from missi
     { ...ready, id: "e", label: "Sun", state: "missing" }], () => assert.fail("unexpected removal"));
   assert.match(root.textContent, /Checking storage/);
   await tick();
-  assert.match(root.textContent, /this browser.*download it again.*File sizes match · 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
+  assert.match(root.textContent, /this browser.*download it again.*Downloaded · 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
   assert.doesNotMatch(root.textContent, /Sun/);
   assert.equal(action("Remove Cloud"), undefined);
   assert.ok(action("Remove Moon"));

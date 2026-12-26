@@ -1,7 +1,7 @@
 import { button, el, line } from "../tools/controls.js";
 
 const states = {
-  ready: "File sizes match",
+  ready: "Downloaded",
   partial: "Partly downloaded",
   unchecked: "Not yet verified",
   unknown: "Storage unavailable",
