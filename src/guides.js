@@ -267,7 +267,7 @@ export const guides = {
     steps: [
       "Choose a JPG, PNG, WebP or HEIC photo with a clear subject.",
       "Slide across the preview to compare the cutout with the original. Check fine edges against light and dark backgrounds.",
-      "Choose Save transparent PNG to add your own background later. To keep White or Dark, pick that color under Preview background and use the save button that names it.",
+      "Choose Save transparent PNG to add your own background later. To keep White or Dark, pick that color under Background and use the save button, which names it.",
     ],
     question: "Will the preview background appear in my PNG?",
     answer: "Only if you choose the save button that names the color. Save transparent PNG and Upscale transparent PNG both keep the background transparent.",

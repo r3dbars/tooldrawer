@@ -194,7 +194,7 @@ export const SEARCH_PAGES = [
         h: "How to check a cutout before using it on a product page",
         steps: [
           "Open [Background Remover with a flower photo](/cutout#example) and choose Cut out the daisy sample.",
-          "Switch Preview background between Dark and White. Look for missing petal tips and bits of the old background between petals. For a product photo, check narrow gaps like the inside of a mug handle.",
+          "Switch Background between Dark and White. Look for missing petal tips and bits of the old background between petals. For a product photo, check narrow gaps like the inside of a mug handle.",
           "Choose Save transparent PNG. Place the file on a colored slide. The slide color should show through the gaps.",
         ],
       },
@@ -219,7 +219,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Is my photo uploaded?", a: "No. The model runs in your browser, and the photo stays on your device." },
-      { q: "Can I get a white background instead?", a: "Yes. Pick White under Preview background, then choose Save with white background." },
+      { q: "Can I get a white background instead?", a: "Yes. Pick White under Background, then choose Save with white background." },
       { q: "Is there a watermark or size limit?", a: "There is no watermark. Photos larger than 4,096 pixels on the longest side are scaled down." },
     ],
     related: ["/upscale-small-image", "/free-text-to-speech", "/free-transcription"],
@@ -1238,7 +1238,7 @@ function workflowPages() {
           "Near-white wall: 0.82. A fifth of the image was left partly see-through, and part of the shadow stayed.",
         ] },
         { h: "Check before you upload", steps: [
-          "Choose Dark under Preview background and look inside the handle, then around the rim.",
+          "Choose Dark under Background and look inside the handle, then around the rim.",
           "Choose White and look for a gray smudge under the product. That is leftover shadow.",
           "Save the transparent PNG, or the white version if the listing needs a plain white photo.",
         ] },

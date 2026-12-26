@@ -254,7 +254,7 @@
   .standalone .studio :is(input:not([type="range"]), textarea) {
     border-color: var(--line-strong);
   }
-  .standalone .rail[aria-label="Preview background"] > span {
+  .standalone .rail[aria-label="Background"] > span {
     flex-basis: 100%;
   }
   .standalone .studio :is(input, textarea):focus-visible {

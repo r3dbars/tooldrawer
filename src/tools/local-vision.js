@@ -602,13 +602,15 @@ export async function cutout(ctx, file) {
       if (cancelled()) feedback.textContent = "";
       if (!inactive()) setSaving(false);
     }
-  });
+  }, true);
   tag(exportButton, "vision.cutout_save_color");
   function preview(index) {
     color = ["", "#fff", "#222"][index];
     stage.style.background = color;
     stage.style.border = index === 1 ? "1px solid var(--line, #e2ddd5)" : "1px solid transparent";
+    // One button, and it saves what is on screen.
     exportButton.hidden = !color;
+    transparentButton.hidden = !!color;
     if (color) exportButton.textContent = colorSaveLabel(index === 1 ? "white" : "dark");
     feedback.textContent = "";
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
@@ -642,11 +644,11 @@ export async function cutout(ctx, file) {
     }
   });
   if (upscale) tag(upscale, "vision.cutout_upscale");
-  const backgroundLabel = el("span", "", "Preview background");
+  const backgroundLabel = el("span", "", "Background");
   backgroundLabel.setAttribute("aria-hidden", "true");
   const backgrounds = line(backgroundLabel, ...swatches);
   backgrounds.setAttribute("role", "group");
-  backgrounds.setAttribute("aria-label", "Preview background");
+  backgrounds.setAttribute("aria-label", "Background");
   const saves = line(transparentButton, exportButton);
   saves.setAttribute("role", "group");
   saves.setAttribute("aria-label", "Save");
