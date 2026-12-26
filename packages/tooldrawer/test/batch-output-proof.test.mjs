@@ -268,19 +268,18 @@ describe("CLI batch real non-speech folder workflow", () => {
 
     // Run 1: 2 eligible fixtures succeed, 1 real oversized fixture fails upscale, 1 txt & 1 folder omitted.
     const first = await runCliBatch([inputDir, "--steps", "upscale", "-o", outputDir]);
-    assert.equal(first.code, 1, first.stdout);
+    assert.equal(first.code, 5, first.stdout);
     assert.equal(first.body.ok, false);
     assert.deepEqual(
       [first.body.total, first.body.succeeded, first.body.failed, first.body.skipped],
       [3, 2, 1, 0],
     );
     assert.deepEqual(first.body.omitted, { files: 1, folders: 1 });
-    assert.deepEqual(first.body.firstFailure, {
-      file: "podcast.webp",
-      path: oversizedPath,
-      step: "upscale",
-      code: "invalid_input",
-    });
+    assert.equal(first.body.firstFailure.file, "podcast.webp");
+    assert.equal(first.body.firstFailure.path, oversizedPath);
+    assert.equal(first.body.firstFailure.step, "upscale");
+    assert.equal(first.body.firstFailure.code, "invalid_input");
+    assert.equal(first.body.firstFailure.reason, "step_failed");
     assert.equal(first.body.error.code, "batch_incomplete");
     await assertNoTempArtifacts(outputDir);
     await assertSnapshotsUnchanged(initialInputs, "after CLI run 1");
@@ -390,7 +389,7 @@ describe("CLI batch real non-speech folder workflow", () => {
     const corruptPayload = Buffer.from("CORRUPTED-AFTER-SUCCESS-NOT-A-PNG");
     await writeFile(dialOut.path, corruptPayload);
     const afterCorrupt = await runCliBatch([inputDir, "--steps", "upscale", "-o", outputDir]);
-    assert.equal(afterCorrupt.code, 1, afterCorrupt.stdout);
+    assert.equal(afterCorrupt.code, 5, afterCorrupt.stdout);
     assert.equal(afterCorrupt.body.ok, false);
     assert.deepEqual(
       [afterCorrupt.body.total, afterCorrupt.body.succeeded, afterCorrupt.body.failed, afterCorrupt.body.skipped],
@@ -401,6 +400,7 @@ describe("CLI batch real non-speech folder workflow", () => {
       path: dialPath,
       step: "upscale",
       code: "invalid_input",
+      reason: "output_conflict",
     });
     const manifestCorrupt = await readManifest(afterCorrupt.body.manifestPath);
     assert.match(itemFor(manifestCorrupt, dialPath).error.message, /did not make is in the way/);
@@ -444,11 +444,13 @@ describe("CLI batch real non-speech folder workflow", () => {
     // 4. Changed input after success: never reuses stale output and never overwrites earlier saved PNG.
     await copyFixture(FIXTURES.macaw, dialPath);
     const afterInputChange = await runCliBatch([inputDir, "--steps", "upscale", "-o", outputDir]);
-    assert.equal(afterInputChange.code, 1, afterInputChange.stdout);
+    assert.equal(afterInputChange.code, 5, afterInputChange.stdout);
     assert.deepEqual(
       [afterInputChange.body.ok, afterInputChange.body.total, afterInputChange.body.succeeded, afterInputChange.body.failed, afterInputChange.body.skipped],
       [false, 3, 2, 1, 2],
     );
+    assert.equal(afterInputChange.body.firstFailure.reason, "input_changed");
+    assert.equal(afterInputChange.body.error.code, "batch_incomplete");
     const manifestChanged = await readManifest(afterInputChange.body.manifestPath);
     assert.match(itemFor(manifestChanged, dialPath).error.message, /input changed after this result was saved/);
     await assertSnapshotsUnchanged(allHealthy, "earlier PNGs preserved when input changed after success");
@@ -477,17 +479,16 @@ describe("CLI batch real non-speech folder workflow", () => {
     // Colliding filenames across folders and extensions produce distinct verified PNGs,
     // and failing namesake is pinpointed by full path in firstFailure.
     const run = await runCliBatch([setA, setB, "--steps", "upscale", "-o", outputDir]);
-    assert.equal(run.code, 1, run.stdout);
+    assert.equal(run.code, 5, run.stdout);
     assert.deepEqual(
       [run.body.ok, run.body.total, run.body.succeeded, run.body.failed, run.body.skipped],
       [false, 4, 3, 1, 0],
     );
-    assert.deepEqual(run.body.firstFailure, {
-      file: "item.webp",
-      path: bWebp,
-      step: "upscale",
-      code: "invalid_input",
-    });
+    assert.equal(run.body.firstFailure.file, "item.webp");
+    assert.equal(run.body.firstFailure.path, bWebp);
+    assert.equal(run.body.firstFailure.step, "upscale");
+    assert.equal(run.body.firstFailure.code, "invalid_input");
+    assert.equal(run.body.firstFailure.reason, "step_failed");
 
     const manifest = await readManifest(run.body.manifestPath);
     const aPngOut = itemFor(manifest, aPng).outputs[0];
@@ -744,12 +745,11 @@ describe("Local MCP run_batch real multi-step non-speech folder workflow", mcpOp
       [afterCorrupt.structuredContent.total, afterCorrupt.structuredContent.succeeded, afterCorrupt.structuredContent.failed, afterCorrupt.structuredContent.skipped],
       [3, 2, 1, 2],
     );
-    assert.deepEqual(afterCorrupt.structuredContent.firstFailure, {
-      file: "subject.png",
-      path: daisyPath,
-      step: "upscale",
-      code: "invalid_input",
-    });
+    assert.equal(afterCorrupt.structuredContent.firstFailure.file, "subject.png");
+    assert.equal(afterCorrupt.structuredContent.firstFailure.path, daisyPath);
+    assert.equal(afterCorrupt.structuredContent.firstFailure.step, "upscale");
+    assert.equal(afterCorrupt.structuredContent.firstFailure.code, "invalid_input");
+    assert.equal(afterCorrupt.structuredContent.firstFailure.reason, "output_conflict");
     assert.equal(afterCorrupt.structuredContent.error.code, "batch_incomplete");
     assert.ok((await readFile(daisyUp.path)).equals(corruptedBytes), "MCP batch must not overwrite corrupted output");
     await assertSnapshotsUnchanged(healthyOther, "healthy outputs preserved during MCP corruption check");

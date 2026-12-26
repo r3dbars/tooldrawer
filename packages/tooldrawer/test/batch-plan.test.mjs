@@ -107,7 +107,7 @@ describe("batch plan", () => {
       voice: ["a.txt", "speak", "Emma"], width: ["a.png", "upscale", 720], keepPauses: ["a.mp4", "edit-video", true],
       solidBackground: ["a.png", "cutout", true], format: ["a.wav", "transcribe", "srt"],
     };
-    const settings = Object.keys(BATCH.jsonSchema.input.properties).filter((name) => !["inputs", "steps", "outputDir", "offline"].includes(name));
+    const settings = Object.keys(BATCH.jsonSchema.input.properties).filter((name) => !["inputs", "steps", "outputDir", "offline", "failFast"].includes(name));
     assert.deepEqual(Object.keys(samples).sort(), settings.sort(), "Add a new setting to SETTINGS in core/batch-plan.mjs, and here.");
     for (const [name, [file, tool, value]] of Object.entries(samples)) {
       const job = { inputs: [await add(file)], steps: [tool] };
@@ -137,6 +137,17 @@ describe("batch plan", () => {
     assert.equal((await plan({ inputs: [media], steps: ["transcribe"] })).length, 2);
   });
 
+  it("keeps a missing or unsupported file in the plan so the rest can still run", async () => {
+    const wav = await add("ok.wav");
+    const png = await add("notes.png");
+    const gone = path.join(media, "gone.wav");
+    const mixed = await plan({ inputs: [wav, gone, png], steps: ["transcribe"] });
+    assert.deepEqual(mixed.map((item) => [path.basename(item.inputPath), item.issue ?? null]), [
+      ["ok.wav", null], ["gone.wav", "missing_input"], ["notes.png", "unsupported_type"],
+    ]);
+    assert.equal(new Set(mixed.flatMap((item) => item.steps.map((step) => step.outputPath))).size, 3);
+  });
+
   it("refuses an output that is an input", async () => {
     const input = await add("a.wav"), steps = ["clean-audio"];
     await refuses({ inputs: [media], steps, outputDir: media }, /also an input folder/);
@@ -155,7 +166,6 @@ describe("batch plan", () => {
     const wav = await add("a.wav"), png = await add("a.png");
     await refuses({ inputs: [wav], steps: ["transcribe", "clean-audio"] }, /clean-audio cannot open the \.txt/);
     await refuses({ inputs: [png], steps: ["cutout", "transcribe"] }, /transcribe cannot open the \.png/);
-    await refuses({ inputs: [png], steps: ["transcribe"] }, /first step cannot open/);
   });
 
   it("refuses malformed requests", async () => {
@@ -168,7 +178,6 @@ describe("batch plan", () => {
     await refuses({ inputs: [wav], steps: ["transcribe", "speak"], format: "srt" }, /last step/);
     await refuses({ inputs: [wav], steps: ["transcribe"], outputDir: " " }, /outputDir must be/);
     await refuses({ inputs: [wav], steps: ["transcribe"], outputDir: wav }, /Cannot save/);
-    await refuses({ inputs: [path.join(media, "gone.wav")], steps: ["transcribe"] }, /not found/);
     await refuses({ inputs: [media], steps: ["cutout"] }, /No supported files/);
   });
 
@@ -184,7 +193,8 @@ describe("batch plan", () => {
     assert.equal(path.extname(movOnly.steps[0].outputPath), ".mov");
     const [audioOnly] = await plan({ inputs: [wav], steps: ["remove-music"] });
     assert.equal(path.extname(audioOnly.steps[0].outputPath), ".wav");
-    await refuses({ inputs: [wav], steps: ["remove-music", "reframe-video"] }, /first step cannot open/);
+    const [blocked] = await plan({ inputs: [wav], steps: ["remove-music", "reframe-video"] });
+    assert.equal(blocked.issue, "unsupported_type");
   });
 
   it("supports format for identify-speakers as the final step", async () => {

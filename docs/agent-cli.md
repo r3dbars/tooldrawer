@@ -245,7 +245,8 @@ A command that works exits with `0`. With `--json`, a failed one prints `{ "ok":
 | `invalid_input` | `2` | An option or the input file is wrong. Change what the message names. The same call fails again. |
 | `network_error` | `3` | A download failed, or `--offline` is on and the model is not on this computer. Check the connection and try again, or run `tooldrawer cache prepare <tool>` while online. |
 | `unsupported` | `4` | This computer or this file format can't do it. The hint names what is missing, such as Chrome or ffmpeg. |
-| `batch_incomplete` | `1` | Some files of a batch failed. Read the manifest, fix those files and run the same batch again. It skips finished files. |
+| `batch_incomplete` | `5` | Some files of a batch succeeded and others failed. Read the manifest, fix the failed files and run the same batch again. It skips finished files. |
+| `batch_failed` | `1` | Every file of a batch failed. Read the manifest, fix the inputs or output conflicts, then run the same batch again. |
 | `aborted` | `1` | Something stopped the command. Run it again. |
 | `cache_error` | `1` | The model folder can't be used. Free up disk space, or set `TOOLDRAWER_CACHE_DIR` to a folder you can write to. |
 | `runtime_missing` | `1` | A file of the package itself is missing. Reinstall `tooldrawer`, or run `npm run build:video-cli` in a checkout. |
@@ -351,15 +352,16 @@ Both return counts and paths, never the contents. This is the CLI reply. MCP add
 | `--steps` | `steps` | Tools in order. A pair that can't connect is refused before any work. Use `speak` with `.txt` files or a plain text transcript. |
 | `-o`, `--out` | `outputDir` | Where results and the manifest go. It can't be one of the input folders. |
 | `--format` | `format` | `text` (default), `srt`, `vtt` or `json`. `transcribe` must be the last step. |
+| `--fail-fast` | `failFast: true` | Stop after the first file that fails. Remaining files stay pending. Run the same command again to continue. |
 | `--offline` | `offline: true` | Fail instead of downloading missing models. |
 
 - **To resume or retry**, run the same command or call again. It checks each saved file's SHA-256, skips finished work and retries what failed. There is no resume flag. `skipped` counts files that were already done, and `succeeded` includes them.
 - **Wait for a recording to finish saving.** If ToolDrawer detects missing audio in a WAV, RF64, W64, AIFF, MP3, FLAC, Ogg, MP4 or M4A file, it stops before saving the result. Let the copy finish and run the same command again. Some partial recordings look complete, including MP3 and FLAC files cut between frames, files without length information and some streaming formats.
 - **If an input or a result changed** since the last run, the batch keeps the saved file and reports that item as failed. Move the old result or choose another output folder.
-- **If `failed` is above 0**, read the manifest at `manifestPath`. It has a result or error for each file. One bad file doesn't stop the others, and the CLI exits `1`.
+- **If `failed` is above 0**, read the manifest at `manifestPath`. Each item has a status (`succeeded`, `failed` or `pending`), a fixed `reason`, output paths and timings. One bad file doesn't stop the others unless you passed `--fail-fast`. The CLI exits `5` when at least one file succeeded and `1` when none did. `--json` also lists short per-file receipts under `items`.
 - **To find a result**, use the paths in the manifest. Output names include a short hash so files with the same name don't collide. A local MCP client can call `resources/read` on the manifest link for a snapshot of the saved outputs, with each tool, path, byte count and SHA-256. The server keeps up to four lists of up to 1 MiB each in the current session. It never opens a file for this request. Use a local file reader for the full manifest, larger lists and earlier sessions.
 - **Check the optional `omitted` counts.** Unsupported files and subfolders in a folder scan are outside `total`. Hidden entries are ignored.
-- **Check the result.** `firstFailure` names the first failed file, its full path, the step and the error code. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
+- **Check the result.** `firstFailure` names the first failed file, its full path, the step, the error code and a fixed `reason`. The manifest includes available measurements such as durations, cut counts and image sizes. A successful tool call can still have `ok: false`.
 - **Check captions.** New SRT and VTT files share the preceding media filename. Previously saved captions keep their paths on resume. When `speak` immediately precedes subtitle generation, a verified script supplies the words for narration under 25 seconds. Skipped words, angle brackets or longer recordings trigger ordinary recognition. Check timing and wording before delivery.
 
 ## Burn captions into a vertical video

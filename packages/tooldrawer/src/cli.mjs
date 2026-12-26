@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
+import { EXIT_CODES, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
 import { aboutTool } from "./cli-list.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
@@ -495,9 +495,10 @@ const COMMAND_HELP = {
     "Usage: tooldrawer batch <file-or-folder>... --steps <tool,tool> -o <folder> [options]",
     "",
     "Run the same steps over many files on this computer. Each step opens the file the",
-    "step before it saved. A file that fails does not stop the others. Run the same",
-    "command again to continue: finished files are skipped and failed ones are retried.",
-    "A folder adds the files directly inside it that the first step can open.",
+    "step before it saved. A file that fails does not stop the others, unless you pass",
+    "--fail-fast. Run the same command again to continue: finished files are skipped",
+    "and failed ones are retried. A folder adds the files directly inside it that the",
+    "first step can open.",
     "",
     "Options:",
     "  --steps <a,b>        Tools to run in order, by command name, separated by commas",
@@ -507,8 +508,9 @@ const COMMAND_HELP = {
     "  --keep-pauses        Edit videos for fillers only",
     "  --solid-background   Cut out only the flat background touching the border",
     "  --format <fmt>       Output format for transcribe or identify-speakers: text | json | srt | vtt",
+    "  --fail-fast          Stop after the first file that fails; the rest stay pending",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit counts and the manifest path as JSON only to stdout",
+    "  --json               Emit counts, per-file receipts and the manifest path as JSON only to stdout",
     "  -q, --quiet          Suppress progress and print only the output folder",
     "  -h, --help           Show this help",
     "",
@@ -657,7 +659,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 }
 
 async function executeCli(args, io, runtime = {}) {
-  const { createProgressLogger, deliveryFields, formatBytes, localPath, noteFailure, receiptFor, withoutBytes } = runtime;
+  const { createProgressLogger, deliveryFields, formatBytes, localPath, noteFailure, receiptFor, batchItemReceipt, withoutBytes } = runtime;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -1002,6 +1004,7 @@ async function executeCli(args, io, runtime = {}) {
             "solid-background": { type: "boolean" },
             out: { type: "string", short: "o" },
             format: { type: "string" },
+            "fail-fast": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
@@ -1035,29 +1038,36 @@ async function executeCli(args, io, runtime = {}) {
             ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", schema.width) }),
             ...(values["keep-pauses"] && { keepPauses: true }),
             ...(values["solid-background"] && { solidBackground: true }),
+            ...(values["fail-fast"] && { failFast: true }),
             inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
             signal: cancelled, onProgress,
           });
         };
-        const { ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure } =
+        const { ok, total, succeeded, failed, skipped, pending, manifestPath, outputDir, omitted, warning, firstFailure, items } =
           await (signal ? work(signal) : cancelOnSignal(work));
-        const done = ok && failed === 0;
-        const { error } = done ? {} : serializeError(batchError({ total, failed, manifestPath }));
+        const done = Boolean(ok) && failed === 0 && !pending;
+        const { error } = done ? {} : serializeError(batchError({ total, failed, succeeded, manifestPath }));
+        const compactItems = Array.isArray(items) && batchItemReceipt ? items.map(batchItemReceipt) : undefined;
 
         if (jsonMode) {
           writeOut(JSON.stringify({
-            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error,
+            ok: done, total, succeeded, failed, skipped, ...(pending ? { pending } : {}),
+            manifestPath, outputDir, omitted, warning, firstFailure, error,
+            ...(compactItems && { items: compactItems }),
           }));
         } else {
           // `succeeded` already includes the files an earlier run finished.
-          const meta = [`${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`, failed > 0 && `${failed} failed`];
+          const meta = [
+            `${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`,
+            failed > 0 && `${failed} failed`, pending > 0 && `${pending} not started`,
+          ];
           if (omitted) meta.push(`${omitted.files} unsupported files and ${omitted.folders} subfolders left out`);
           if (warning && !quiet) meta.push(warning);
           writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
           if (warning && quiet) writeErr(warning);
           if (error) writeErr(`Error: ${error.message}\nHint: ${error.hint}`);
         }
-        return done ? EXIT_CODES.OK : EXIT_CODES.ERROR;
+        return batchExitCode({ failed, succeeded, pending: pending || 0 });
       }
 
       case "speak": {

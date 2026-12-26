@@ -192,7 +192,7 @@ test("identify primary file links without opening paths or mistaking extra clips
 
 test("a partial batch with successful files remains a result", () => {
   const batch = { server: local.server, name: "run_batch", args: {} };
-  const partial = { tool: batch.name, ok: false, total: 2, succeeded: 1, failed: 1, skipped: 0, error: { code: "batch_failed" } };
+  const partial = { tool: batch.name, ok: false, total: 2, succeeded: 1, failed: 1, skipped: 0, error: { code: "batch_incomplete" } };
   check(batch, reply(partial), false);
   check(batch, { ...reply(partial), isError: true }, true);
 });

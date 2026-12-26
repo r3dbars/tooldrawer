@@ -17,6 +17,7 @@ import { planBatch } from "./batch-plan.mjs";
 import { noteFirstFailure } from "./diagnostics.mjs";
 import { ToolError, inputError, serializeError } from "./errors.mjs";
 import { assertOutputFolder, atomicWriteFile, ensureReadableFile, hashFile, localPath } from "./io.mjs";
+import { BATCH_REASONS, batchItemReceipt } from "./receipt.mjs";
 import { shortSpeechWarning, SPELLING_NOTE } from "./speech-warning.mjs";
 
 export const MANIFEST_NAME = "tooldrawer-batch.json";
@@ -196,6 +197,7 @@ function checkPlan(plan, outputDir, reserved) {
   }
   const inputs = new Set(plan.map((item) => item.inputPath));
   const outputs = new Set();
+  const folded = new Set([...reserved].map((path) => path.toLowerCase()));
   for (const { inputPath, steps } of plan) {
     if (!isAbsolute(inputPath ?? "") || !Array.isArray(steps) || !steps.length) {
       throw new ToolError("The batch plan is not valid.");
@@ -206,14 +208,16 @@ function checkPlan(plan, outputDir, reserved) {
       if (!inside || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
         throw new ToolError(`The batch plan saves outside the output folder: ${outputPath}`);
       }
-      if (inputs.has(outputPath) || outputs.has(outputPath) || reserved.has(outputPath)) {
+      const key = outputPath.toLowerCase();
+      if (inputs.has(outputPath) || outputs.has(outputPath) || reserved.has(outputPath) || folded.has(key)) {
         throw inputError(
           `Two files in this batch would use the same path: ${outputPath}`,
           "Choose an output folder that does not hold the inputs, and give the inputs different names.",
-          { path: outputPath },
+          { path: outputPath, reason: "output_conflict" },
         );
       }
       outputs.add(outputPath);
+      folded.add(key);
     }
   }
 }
@@ -223,13 +227,13 @@ function checkPlan(plan, outputDir, reserved) {
 const inTheWay = (path) => inputError(
   `A file this batch did not make is in the way: ${path}`,
   "It was kept. Move or rename it, or choose another output folder, then run the batch again.",
-  { path },
+  { path, reason: "output_conflict" },
 );
 
 const inputChanged = (path) => inputError(
   `The input changed after this result was saved: ${path}`,
   "The earlier result was kept. Move it, or choose another output folder, then run the batch again.",
-  { path },
+  { path, reason: "input_changed" },
 );
 
 // Puts a finished file under its final name without replacing anything, except
@@ -255,15 +259,36 @@ async function publish(staged, target, replacing, signal) {
   }
 }
 
+function reasonFromError(err, fallback) {
+  const fromDetails = err?.details?.reason;
+  if (BATCH_REASONS.includes(fromDetails)) return fromDetails;
+  if (BATCH_REASONS.includes(fallback)) return fallback;
+  const code = typeof err?.code === "string" ? err.code : "";
+  const message = String(err?.message ?? "");
+  if (code === "unsupported") {
+    return "unsupported_type";
+  }
+  if (/A file this batch did not make is in the way|Two files in this batch would use the same path|Output file already exists/i.test(message)) {
+    return "output_conflict";
+  }
+  if (/The input changed/i.test(message)) return "input_changed";
+  if (/without saving a result|missing or incomplete|saved file is missing/i.test(message)) return "incomplete_output";
+  if (/File not found|not accessible|Cannot stat/i.test(message)) return "missing_input";
+  if (/This file is empty/i.test(message)) return "empty_input";
+  if (/cannot open this file|Path is not a regular file|Expected a file/i.test(message)) return "unsupported_type";
+  if (/not a UTF-8|Could not read|missing fmt|decode/i.test(message)) return "corrupt_input";
+  return "step_failed";
+}
+
 // Plain facts for the manifest. A work folder path would mean nothing later.
-function describeError(err, tool, stagedDir, target) {
+function describeError(err, tool, stagedDir, target, reason) {
   const { code, message, hint } = serializeError(err).error;
   const tidy = (text) => {
     if (!text) return null;
     const shown = stagedDir ? String(text).replaceAll(stagedDir, dirname(target)) : String(text);
     return shown.length > MAX_ERROR_TEXT ? `${shown.slice(0, MAX_ERROR_TEXT - 1)}…` : shown;
   };
-  return { step: tool, code, message: tidy(message), hint: tidy(hint) };
+  return { step: tool, code, reason, message: tidy(message), hint: tidy(hint) };
 }
 
 // Persist a short, typed set of facts, never raw replies, scripts or transcripts.
@@ -286,15 +311,17 @@ function outputFacts(reply, step) {
  * Run `steps` over every input and save the results in `outputDir`.
  *
  * Repeating the same call resumes: results that still match the manifest are
- * kept, everything else runs. One bad file never stops the others. A stop
- * through `signal` saves the progress so far and throws the signal's reason.
+ * kept, everything else runs. One bad file never stops the others, unless
+ * `failFast` is set. A stop through `signal` saves the progress so far and
+ * throws the signal's reason.
  *
- * Returns counts and the manifest path. The MCP worker can also request the
- * verified output list for a separate resource, never the full manifest.
- * `skipped` counts the successes that needed no work this time.
+ * Returns counts, per-file receipts and the manifest path. The MCP worker can
+ * also request the verified output list for a separate resource, never the
+ * full manifest. `skipped` counts the successes that needed no work this time.
  */
 export async function runBatch({
-  inputs, steps, outputDir, format, offline = false, signal, onProgress, execute, includeOutputIndex = false, ...settings
+  inputs, steps, outputDir, format, offline = false, failFast = false,
+  signal, onProgress, execute, includeOutputIndex = false, ...settings
 } = {}) {
   signal?.throwIfAborted();
   if (typeof outputDir !== "string" || !outputDir.trim()) {
@@ -327,11 +354,13 @@ export async function runBatch({
     const count = () => {
       const succeeded = items.filter((item) => item.status === "succeeded").length;
       const failed = items.filter((item) => item.status === "failed").length;
+      const pending = items.filter((item) => item.status === "pending").length;
       return {
         ...(omitted.files || omitted.folders ? { omitted } : {}),
         ...items.some(item => item.outputs.some(o => o.warning)) && { warning: "Check the manifest for voiceovers with skipped or spelled-out words." },
         ok: succeeded === items.length, total: items.length, succeeded, failed,
         skipped: items.filter((item) => item.skipped).length,
+        ...(pending ? { pending } : {}),
       };
     };
     const save = async (state) => {
@@ -360,7 +389,10 @@ export async function runBatch({
         const made = await statOrNull(staged);
         // Only a recording without speech may give an empty file.
         if (!made?.isFile() || (!made.size && step.tool !== "transcribe")) {
-          throw new ToolError(`${step.tool} finished without saving a result.`, { hint: "Run the batch again to retry this file." });
+          throw new ToolError(`${step.tool} finished without saving a result.`, {
+            hint: "Run the batch again to retry this file.",
+            details: { reason: "incomplete_output" },
+          });
         }
         const output = await hashFile(staged);
         const key = keyOf(step.outputPath), earlier = checkpoints.get(key);
@@ -401,9 +433,11 @@ export async function runBatch({
       return { tool: step.tool, path: step.outputPath, ...output, ...(facts && { facts }), ...(warning && { warning }) };
     };
     async function runItem(index) {
-      const { inputPath, steps: planned } = plan[index], item = items[index];
+      const { inputPath, steps: planned, issue } = plan[index], item = items[index];
       const total = plan.length;
       let current = planned[0], worked = false;
+      const started = performance.now();
+      item.startedAt = new Date().toISOString();
       try {
         // Look at every output first: no slow work for a result that cannot be saved.
         const found = [];
@@ -428,6 +462,19 @@ export async function runBatch({
           } else throw inTheWay(current.outputPath);
         }
         current = planned[0];
+        if (issue === "missing_input") {
+          throw inputError(`File not found: ${inputPath}`, "Check the path and try again.", { path: inputPath, reason: issue });
+        }
+        if (issue === "unreadable_input") {
+          throw inputError(`File is not accessible: ${inputPath}`, "Check file permissions and try again.", { path: inputPath, reason: issue });
+        }
+        if (issue === "unsupported_type") {
+          throw inputError(
+            `The first step cannot open this file: ${inputPath}`,
+            "Use a file type the first step can open, or leave this file out of the batch.",
+            { path: inputPath, reason: issue },
+          );
+        }
         await ensureReadableFile(inputPath);
         // Taken before the hash, so a file still being copied here is noticed.
         let source = inputPath, before = await stat(source), input = await hashFile(source, signal);
@@ -467,6 +514,13 @@ export async function runBatch({
           if (!matches) {
             // Finished work stays. Only an unfinished item's own leftovers are redone.
             if (kept && record.itemDone !== false) throw inputChanged(step.outputPath);
+            if (at === 0 && source === inputPath && !before.size) {
+              throw inputError(
+                `This file is empty: ${inputPath}`,
+                "Give the file contents, then run the same batch again.",
+                { path: inputPath, reason: "empty_input" },
+              );
+            }
             const batch = { item: index + 1, total, step: at + 1, steps: planned.length, tool: step.tool };
             const label = `[${index + 1}/${total}] ${basename(inputPath)}`;
             const tell = (event) => {
@@ -498,14 +552,19 @@ export async function runBatch({
         }
         for (const step of planned) checkpoints.get(keyOf(step.outputPath)).itemDone = true;
         item.status = "succeeded";
+        item.reason = worked ? "ok" : "already_done";
         item.skipped = !worked;
       } catch (err) {
         if (fatal) throw fatal.err;
         // A stop is not this file's fault. It stays pending for the next run.
         signal?.throwIfAborted();
         item.status = "failed";
+        item.reason = reasonFromError(err, issue);
         firstError ??= err;
-        item.error = describeError(err, current.tool, stagedAt.get(err), current.outputPath);
+        item.error = describeError(err, current.tool, stagedAt.get(err), current.outputPath, item.reason);
+      } finally {
+        item.elapsedMs = Math.max(0, Math.round(performance.now() - started));
+        item.finishedAt = new Date().toISOString();
       }
       // The last save covers items that needed no work.
       if (!item.skipped) await saveOrStop("running");
@@ -518,6 +577,12 @@ export async function runBatch({
       for (let index = 0; index < plan.length; index += 1) {
         signal?.throwIfAborted();
         await runItem(index);
+        if (failFast && items[index].status === "failed") {
+          for (let rest = index + 1; rest < items.length; rest += 1) {
+            items[rest].reason = "fail_fast";
+          }
+          break;
+        }
       }
     } catch (err) {
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -526,16 +591,21 @@ export async function runBatch({
       throw err;
     }
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
-    await save("finished");
+    const leftover = items.some((item) => item.status === "pending");
+    await save(leftover ? "stopped" : "finished");
     // Surface one actionable failure without including arbitrary decoder text
     // or a list that grows with the batch. The manifest has every error. `path`
     // tells apart two files with the same name.
     const problem = items.find(item => item.status === "failed");
     const firstFailure = problem && {
       file: basename(problem.inputPath), path: problem.inputPath, step: problem.error.step, code: problem.error.code,
+      ...(problem.reason && { reason: problem.reason }),
     };
     if (problem) noteFirstFailure(firstError);
-    const result = { ...count(), manifestPath, outputDir: root, ...(firstFailure && { firstFailure }) };
+    const result = {
+      ...count(), manifestPath, outputDir: root, ...(firstFailure && { firstFailure }),
+      items: items.map(batchItemReceipt),
+    };
     if (includeOutputIndex) {
       // Use only facts established by this run. Do not relay input names,
       // error messages, checkpoint data or any later edits to the manifest.
