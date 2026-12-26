@@ -144,7 +144,9 @@ async function enlarge(ctx, file, step) {
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
     viewport.setAttribute("data-focus-result", "");
-    const detail = range("Detail", 0, 100, web ? 100 : UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
+    // Chat still mixes the 2016 model at a chosen strength. Real-ESRGAN on the
+    // website is already the result, so a Detail slider would only fade it.
+    const detail = web ? null : range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -174,7 +176,7 @@ async function enlarge(ctx, file, step) {
           throw Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
         }
         job.status?.("Saving PNG...");
-        // Save the detail the slider shows, not the redraw before it.
+        // Save the pixels on screen, including a Detail move that is still drawing.
         await redrawing;
         job.signal.throwIfAborted();
         const w = widthField.valueAsNumber;
@@ -213,7 +215,8 @@ async function enlarge(ctx, file, step) {
       original = next;
       before.setAttribute("aria-pressed", original);
       after.setAttribute("aria-pressed", !original);
-      widthField.disabled = detail.field.disabled = original;
+      widthField.disabled = original;
+      if (detail) detail.field.disabled = original;
       widthField.oninput();
       // A redraw in progress paints the enhanced photo when it is whole.
       if (original || !redrawing) g.putImageData(original ? base : adjusted, 0, 0);
@@ -223,8 +226,9 @@ async function enlarge(ctx, file, step) {
     async function redraw() {
       // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
       if (!web) baseDiff ??= lumaDiff(p, enhanced);
-      while (!disposed && drawn !== detail.field.value) {
-        drawn = detail.field.value;
+      const position = () => detail?.field.value ?? "100";
+      while (!disposed && drawn !== position()) {
+        drawn = position();
         const amount = Number(drawn) / 100;
         let slice = performance.now();
         for (let i = 0; i < width * height * scale * scale; i += SLICE) {
@@ -246,9 +250,9 @@ async function enlarge(ctx, file, step) {
     await draw();
     ctx.signal.throwIfAborted();
     show(false);
-    ctx.show(...(web ? [comparison] : [line(before, after), viewport]), detail.wrap,
+    ctx.show(...(web ? [comparison] : [line(before, after), viewport, detail.wrap]),
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
-        (web ? " px. Drag the line to compare. Zoom in to check small text. Lower Detail if letters change." : " px. Check fine edges and lettering at full size. Lower Detail if letters change.")),
+        (web ? " px. Drag the line to compare. Zoom in to check small text." : " px. Check fine edges and lettering at full size. Lower Detail if letters change.")),
       dimensions, web ? line(saveButton) : line(zoom, saveButton));
     ctx.cleanup(() => {
       disposed = true;
