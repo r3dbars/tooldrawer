@@ -758,4 +758,3 @@ test("subtitle wrap, escape, cue numbering, and TXT sanitizing stay valid", () =
     ["speaker_1", "speaker_2"],
   );
 });
-

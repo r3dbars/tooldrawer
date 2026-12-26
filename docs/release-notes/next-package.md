@@ -4,7 +4,32 @@
 
 - **iPhone HEIC photos in Background Remover and Image Upscaler.** The website uses the browser's own decoder first (Safari on iPhone and Mac, no extra download). If that fails, it parses the HEIF file and decodes HEVC through WebCodecs using the OS codec. The CLI and local MCP do the same parse and hand the HEVC bitstream to ffmpeg. PNG exports strip location metadata. A browser without HEVC says to open the page in Safari or export JPEG. Convert-HEIC-to-JPG stays out of scope.
 
-# ToolDrawer 0.9.0
+## For agents and scripts
+
+- **Start from a short tool list.** `tooldrawer list --json --index` returns each command name and a one-sentence summary. Add `--query "remove background noise"` and optionally `--limit 3` to narrow it. Then call `tooldrawer schema <cliName>` for options. The full `list --json` reply is unchanged. An older copy that lacks `--index` in `list --help` can still use `list --json`.
+- **Empty search limits are kept.** `list --query "" --limit 1` and the matching local `find_tool` call return one row, not the whole catalog.
+- **A misspelled command still fails.** The hint names a live command when the typed name is a close, unambiguous edit of one. It no longer suggests a tool because the words “file”, “video” or “audio” appeared in the request.
+- **Batch steps accept either spelling.** `run_batch` and `tooldrawer batch --steps` take CLI names (`clean-audio`) or MCP names (`clean_audio`). Output folders you pass are used as written.
+- **`--output` matches `--out`.** `identify-speakers` and `remove-music` accept either flag. `--words` is an alias for `--transcript`. `--format text` means `txt`.
+- **Search says when the job cannot finish.** Website search and hosted `find_tool` still transcribe an MP3 and still make a transparent PNG from a JPEG. Asking for a PDF transcript, a WebP cutout, or to add noise, pauses or filler words now returns an explanation and related tools instead of opening a neighbour. Local two-stage `run_tool` stays inside the tools `find_tool` selected.
+
+## Video, captions and speakers
+
+- **Imported subtitles keep their names and turns.** Named SRT cues, comparisons and speaker changes inside a phrase survive when word timings are incomplete. Contradictory transcripts are rejected. Speaker sidecar files stay separate from ordinary subtitles in a batch.
+- **Caption timing holds at the edges.** Consecutive cues that touch no longer flash a blank frame. Punctuation that reaches the timed-word limit is kept. Previews that sit entirely after the audio still show the words. Early captions draw over black until the first picture.
+- **Saved clips start on a real frame.** Find Video Moments exports and thumbnails use the first picture and keep speech across edit-list seeks. Native Reframe Video keeps first-picture timing, validates a saved plan before copy, and can show both people for a brief closing reply when speech resumes and the second face takes the lead.
+- **M4V files keep their clocks.** Transcription of M4V video follows the media timeline, including delayed audio tracks. Compact CLI summaries list video inputs and M4V.
+
+## Files, cancellation and small screens
+
+- **A failed or cancelled save does not replace an existing file.** Grouped Remove Background Music stems, video exports and retries leave the previous output in place when the new write does not finish.
+- **A batch you run again skips finished files.** Completed steps stay in the manifest. Literal input paths over local MCP are not rewritten.
+- **Cancel stops the work.** Local MCP progress ends on cancellation and a late success is rejected. Short-phone Voice download Cancel stays hittable. Text to Speech Retry stays under the finger when voices finish loading. Choosing the same file again refreshes the picker.
+- **Image Upscaler controls stay put** on a 320-pixel-wide phone while the model downloads. Related guide links work when JavaScript is off.
+- **A damaged model download can be repaired.** Clearing the offline cache no longer comes back from a late save. Idle workers and discarded previews are released.
+- **Reports do not carry filenames or free-text errors.** Local troubleshooting is unchanged.
+
+## Earlier changes in 0.9.0
 
 ## Moving from 0.8.1
 
@@ -18,6 +43,31 @@
 - **Install or update.** The installer keeps existing tool limits and respects custom Copilot and Gemini configuration folders. The main ToolDrawer skill now installs alongside the eight focused skills.
 
 See the [command reference](../agent-cli.md) for the full list, limits and examples. Add Captions opens in the browser or in a supported chat panel. Local transcription can save separate SRT and VTT files.
+
+## For agents and scripts
+
+- **Start from a short tool list.** `tooldrawer list --json --index` returns each command name and a one-sentence summary. Add `--query "remove background noise"` and optionally `--limit 3` to narrow it. Then call `tooldrawer schema <cliName>` for options. The full `list --json` reply is unchanged. An older copy that lacks `--index` in `list --help` can still use `list --json`.
+- **Empty search limits are kept.** `list --query "" --limit 1` and the matching local `find_tool` call return one row, not the whole catalog.
+- **A misspelled command still fails.** The hint names a live command when the typed name is a close, unambiguous edit of one. It no longer suggests a tool because the words “file”, “video” or “audio” appeared in the request.
+- **Batch steps accept either spelling.** `run_batch` and `tooldrawer batch --steps` take CLI names (`clean-audio`) or MCP names (`clean_audio`). Output folders you pass are used as written.
+- **`--output` matches `--out`.** `identify-speakers` and `remove-music` accept either flag. `--words` is an alias for `--transcript`. `--format text` means `txt`.
+- **Search says when the job cannot finish.** Website search and hosted `find_tool` still transcribe an MP3 and still make a transparent PNG from a JPEG. Asking for a PDF transcript, a WebP cutout, or to add noise, pauses or filler words now returns an explanation and related tools instead of opening a neighbour. Local two-stage `run_tool` stays inside the tools `find_tool` selected.
+
+## Video, captions and speakers
+
+- **Imported subtitles keep their names and turns.** Named SRT cues, comparisons and speaker changes inside a phrase survive when word timings are incomplete. Contradictory transcripts are rejected. Speaker sidecar files stay separate from ordinary subtitles in a batch.
+- **Caption timing holds at the edges.** Consecutive cues that touch no longer flash a blank frame. Punctuation that reaches the timed-word limit is kept. Previews that sit entirely after the audio still show the words. Early captions draw over black until the first picture.
+- **Saved clips start on a real frame.** Find Video Moments exports and thumbnails use the first picture and keep speech across edit-list seeks. Native Reframe Video keeps first-picture timing, validates a saved plan before copy, and can show both people for a brief closing reply when speech resumes and the second face takes the lead.
+- **M4V files keep their clocks.** Transcription of M4V video follows the media timeline, including delayed audio tracks. Compact CLI summaries list video inputs and M4V.
+
+## Files, cancellation and small screens
+
+- **A failed or cancelled save does not replace an existing file.** Grouped Remove Background Music stems, video exports and retries leave the previous output in place when the new write does not finish.
+- **A batch you run again skips finished files.** Completed steps stay in the manifest. Literal input paths over local MCP are not rewritten.
+- **Cancel stops the work.** Local MCP progress ends on cancellation and a late success is rejected. Short-phone Voice download Cancel stays hittable. Text to Speech Retry stays under the finger when voices finish loading. Choosing the same file again refreshes the picker.
+- **Image Upscaler controls stay put** on a 320-pixel-wide phone while the model downloads. Related guide links work when JavaScript is off.
+- **A damaged model download can be repaired.** Clearing the offline cache no longer comes back from a late save. Idle workers and discarded previews are released.
+- **Reports do not carry filenames or free-text errors.** Local troubleshooting is unchanged.
 
 ## Earlier changes for people upgrading from 0.6.0
 

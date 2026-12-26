@@ -276,4 +276,3 @@ export function doctorTelemetry(report = {}) {
     ...cohort(),
   };
 }
-
