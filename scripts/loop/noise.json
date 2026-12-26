@@ -74,6 +74,7 @@
     "bench.cutout-hard|cutout|completed|darwin": {"unit":"bool","better":"higher","n":5,"median":1,"sigma":0,"rel_sigma":0,"min":1,"max":1,"exact":true,"commit":"f6752da428","date":"2026-12-19"},
     "bench.cutout-hard|cutout|false_holes.hair-busy|darwin": {"unit":"count","better":"lower","n":5,"median":0,"sigma":0,"rel_sigma":0,"min":0,"max":0,"exact":true,"commit":"f6752da428","date":"2026-12-19"},
     "bench.cutout-hard|cutout|false_holes.hair|darwin": {"unit":"count","better":"lower","n":5,"median":0,"sigma":0,"rel_sigma":0,"min":0,"max":0,"exact":true,"commit":"f6752da428","date":"2026-12-19"},
+    "bench.cutout-hard|cutout|false_holes.pet-dark|darwin": {"unit":"count","better":"lower","n":5,"median":0,"sigma":0,"rel_sigma":0,"min":0,"max":0,"exact":true,"commit":"f6752da428","date":"2026-12-19"},
     "bench.cutout-hard|cutout|false_holes.pet-flat|darwin": {"unit":"count","better":"lower","n":5,"median":0,"sigma":0,"rel_sigma":0,"min":0,"max":0,"exact":true,"commit":"f6752da428","date":"2026-12-19"},
     "bench.cutout-hard|cutout|first_ms|darwin": {"unit":"ms","better":"lower","n":5,"median":10263.6,"sigma":456.641,"rel_sigma":0.0444913,"min":9955.6,"max":10979.7,"commit":"f6752da428","date":"2026-12-19","sessions":8,"session_rel_sigma":0.248271},
     "bench.cutout-hard|cutout|iou.hair-busy|darwin": {"unit":"ratio","better":"higher","n":5,"median":0.839544,"sigma":0,"rel_sigma":0,"min":0.839544,"max":0.839544,"exact":true,"commit":"f6752da428","date":"2026-12-19"},

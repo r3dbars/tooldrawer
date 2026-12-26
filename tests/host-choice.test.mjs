@@ -147,10 +147,19 @@ test("Remove Background recovers on try 1 when our host dies mid-stream and orig
   const calls = workers(t, { [repo]: { revision: "pinned", files: { [file]: entry({ gzip: 9 }) } } },
     url => fromOurs(url) ? dying() : new Response(data),
     self => ({
-      env: { backends: { onnx: { wasm: { wasmPaths: {} } } } }, RawImage: { read: async () => ({ channels: 3 }) },
+      env: { backends: { onnx: { wasm: { wasmPaths: {} } } } },
+      // The worker runs the pipeline's processor and model itself to keep the 1024 px mask.
+      RawImage: {
+        read: async () => ({ channels: 3, clone: () => ({ putAlpha: () => ({ width: 1, height: 1, data: [0, 0, 0, 255], channels: 4, toBlob: async () => "cutout" }) }) }),
+        fromTensor: () => ({ resize: async () => ({}) }),
+      },
       pipeline: async (_, model) => {
         bytes = Buffer.from(await (await self.fetch(`https://huggingface.co/${model}/resolve/main/${file}`)).arrayBuffer());
-        return async () => [{ width: 1, height: 1, data: [0, 0, 0, 255], channels: 4, toBlob: async () => "cutout" }];
+        const item = { data: new Float32Array(1), mul_() { return this; }, to: () => ({ dims: [1, 1, 1], data: new Uint8Array(1) }) };
+        return {
+          processor: async () => ({ pixel_values: {} }),
+          model: Object.assign(async () => ({ alphas: [item] }), { sessions: { model: { inputNames: ["pixel_values"], outputNames: ["alphas"] } } }),
+        };
       },
     }));
   const attempt = () => infer({ signal: new AbortController().signal, status() {}, tool: { id: "cutout" } }, "cutout", "photo");

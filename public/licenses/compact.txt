@@ -18,6 +18,12 @@ from it, and falls back to the unchanged original if that fails.
   from https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64
   ToolDrawer changed the stored weights to 16-bit floats. The MIT notice
   below applies to the changed copy.
+- IS-Net general-use (Apache-2.0), onnx/model.onnx
+  from https://huggingface.co/BritishWerewolf/IS-Net/tree/9783722d9f964c0286a411e7e8e6fede947d5a53
+  (an ONNX export of IS-Net, https://github.com/xuebinqin/DIS).
+  Background Remover uses it as a second opinion on holes inside a subject.
+  ToolDrawer changed the stored weights to 8-bit steps per output row in a
+  compact lossy encoding.
 
 Attention Heatmap — UniSal, LiteRT conversion (Apache-2.0)
 https://huggingface.co/litert-community/UniSal-Saliency-LiteRT

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { floatCutout } from "../src/tools/cutout-float.js";
-import { cutoutGpu } from "../src/tools/cutout-gpu.js";
+import { cutoutGpu, cutoutGpuScript, SECOND } from "../src/tools/cutout-gpu.js";
+import { cutoutHoles, fillHoles, secondInput, secondMask } from "../src/tools/cutout-holes.js";
 import models from "../src/tools/model-files.json" with { type: "json" };
 
 // ---- A tiny quantized model in ONNX's protobuf form. ----
@@ -130,7 +131,7 @@ function figure() {
   }
   return out;
 }
-function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, throwOnRun } = {}) {
+function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, throwOnRun, second = null, secondSession, caches, serve } = {}) {
   const posted = [], canvases = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
   let runs = 0, sessions = 0, live = 0, released = 0, options, scopes = [];
   const asked = [];
@@ -156,6 +157,7 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, t
     env: { wasm: {}, webgpu: { device: Promise.resolve(device) } },
     Tensor: class { constructor() { hold(this); } dispose() {} },
     InferenceSession: { create: async (model, given) => {
+      if (given.executionProviders[0] === "wasm") return secondSession(model);
       sessions++;
       options = given;
       if (create) return create();
@@ -185,9 +187,9 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, t
     return new Uint8Array(1);
   };
   const source = cutoutGpu.toString().replace(/await import\(/g, "await __import(");
-  new Function("self", "__import", "OffscreenCanvas", "fetch", "WebAssembly", "return (" + source + ")")(self,
-    async url => (asked.push(url.split("/").at(-1)), ort), Canvas, async url => (asked.push(url.split("/").at(-1)), new Response("x")), wasm)(
-    { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }));
+  new Function("self", "__import", "OffscreenCanvas", "fetch", "WebAssembly", "caches", "return (" + source + ")")(self,
+    async url => (asked.push(url.split("/").at(-1)), ort), Canvas, async url => (asked.push(url.split("/").at(-1)), serve?.(url) ?? new Response("x")), wasm, caches)(
+    { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }), second);
   return { self, posted, asked, gpu, scopes, canvases, counts: () => ({ runs, sessions, live, released }), options: () => options, send: data => self.onmessage({ data }) };
 }
 const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++; } });
@@ -323,6 +325,92 @@ test("a photo with no subject is blank only after the GPU proves itself again", 
   assert.ok(w.posted.at(-1).result);
   assert.deepEqual(w.counts(), { runs: 3, sessions: 1, live: 0, released: 0 });
   assert.deepEqual(w.scopes, [], "every error scope is closed");
+});
+
+// ---- The second opinion on holes inside the subject. ----
+// The drawn figure with two holes in its body, as a pet's eyes come out.
+function holed() {
+  const out = figure();
+  for (const x0 of [440, 560]) for (let y = 700; y < 724; y++) out.fill(0, y * SIDE + x0, y * SIDE + x0 + 24);
+  return out;
+}
+const at = (x, y) => (y * SIDE + x) * 4 + 3;
+const sha = b => createHash("sha256").update(b).digest("hex");
+// The second model sees subject in the first hole and background in the second.
+function opinion({ damaged = false, broken = false, marked = false } = {}) {
+  const graph = Buffer.from("second model"), url = "https://models.test/second.onnx", store = new Map(), given = [], fetched = [];
+  if (damaged) store.set(url, new Response("other bytes"));
+  const answer = new Float32Array(AREA).fill(3);
+  for (let i = 0; i < AREA; i++) if (i % SIDE >= 540 && i % SIDE < 600 && i >= 690 * SIDE && i < 730 * SIDE) answer[i] = 0;
+  return { given, fetched, store, options: {
+    second: { url, sha256: marked ? "original" : sha(graph), decoded: sha(graph), cutoutHoles, secondInput, secondMask, fillHoles },
+    caches: { open: async () => ({ match: async u => store.get(u)?.clone(), put: async (u, r) => { store.set(u, r); }, delete: async u => store.delete(u) }) },
+    serve: u => u === url ? (fetched.push(u), new Response(graph, { headers: marked ? { "x-tooldrawer-decoded": sha(graph) } : {} })) : undefined,
+    secondSession: async model => {
+      given.push(Buffer.from(model).toString());
+      if (broken) throw Error("no memory");
+      return { inputNames: ["image"], outputNames: ["mask"], run: async () => ({ mask: { data: answer } }) };
+    },
+  } };
+}
+const large = () => ({ ...photo(), width: SIDE, height: SIDE });
+
+test("a hole the second model sees as subject is filled, and a real gap stays open", async () => {
+  const o = opinion(), w = worker(o.options);
+  await w.send({ preload: true, cached: true });
+  assert.deepEqual(o.fetched, [], "loading the tool never loads the second model");
+  w.gpu.answers = [holed(), holed()];
+  await w.send({ input: large() });
+  assert.deepEqual([w.self.mask[at(450, 710)], w.self.mask[at(570, 710)]], [255, 0]);
+  const reply = w.posted.at(-1);
+  assert.ok(reply.result);
+  assert.deepEqual([reply.holes, reply.filled], [2, 1]);
+  assert.deepEqual(w.posted.filter(m => m.second).map(m => m.second), ["start", "ready"]);
+  // The next photo reuses the session.
+  await w.send({ input: large() });
+  assert.equal(o.given.length, 1);
+  assert.equal(w.posted.filter(m => m.second).length, 2);
+});
+
+test("a photo without holes never loads the second model", async () => {
+  const o = opinion(), w = worker(o.options);
+  await w.send({ input: large() });
+  assert.deepEqual([o.fetched, o.given], [[], []]);
+  assert.equal(w.posted.at(-1).holes, undefined);
+});
+
+test("the second model is read from its saved copy, and a damaged copy is replaced", async () => {
+  for (const marked of [false, true]) {
+    const o = opinion({ damaged: true, marked });
+    for (const downloads of [1, 1]) {
+      const w = worker(o.options);
+      w.gpu.answers = [figure(), holed()];
+      await w.send({ input: large() });
+      assert.equal(o.fetched.length, downloads);
+      assert.equal(w.posted.at(-1).filled, 1);
+    }
+    assert.deepEqual(o.given, ["second model", "second model"], "a session only ever gets verified bytes");
+  }
+});
+
+test("when the second model cannot run, the photo keeps the first mask and still saves", async () => {
+  const o = opinion({ broken: true }), w = worker(o.options);
+  w.gpu.answers = [figure(), holed()];
+  await w.send({ input: large() });
+  assert.equal(w.posted.some(m => m.error), false);
+  assert.deepEqual(w.posted.filter(m => m.second).map(m => m.second), ["start", "failed"]);
+  assert.deepEqual([w.self.mask[at(450, 710)], w.posted.at(-1).holes, w.posted.at(-1).filled], [0, 2, 0]);
+});
+
+test("the GPU worker's program pins the second model only when the manifest has it", () => {
+  const isnet = models[SECOND].files["onnx/model.onnx"];
+  const program = cutoutGpuScript(models, true);
+  assert.doesNotThrow(() => new Function("self", program));
+  assert.ok(program.includes(isnet.compact.decoded) && program.includes(models[SECOND].repo));
+  const { [SECOND]: _, ...alone } = models;
+  const without = cutoutGpuScript(alone, true);
+  assert.doesNotThrow(() => new Function("self", without));
+  assert.equal(without.includes(isnet.sha256), false);
 });
 
 // ---- The page's choice of GPU or CPU. ----

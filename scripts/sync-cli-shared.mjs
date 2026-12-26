@@ -43,6 +43,7 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/kokoro-js/english.js", "packages/tooldrawer/src/shared/english.js"],
   ["src/tools/kokoro-compact.js", "packages/tooldrawer/src/shared/kokoro-compact.js"],
   ["src/tools/upscale-tiles.js", "packages/tooldrawer/src/shared/upscale-tiles.js"],
+  ["src/tools/cutout-holes.js", "packages/tooldrawer/src/shared/cutout-holes.js"],
   ["src/tools/encode-wav.js", "packages/tooldrawer/src/shared/encode-wav.js"],
   ["src/tools/voice-pcm.js", "packages/tooldrawer/src/shared/voice-pcm.js"],
   ["src/tools/voice-sentences.js", "packages/tooldrawer/src/shared/voice-sentences.js"],

@@ -75,6 +75,8 @@ Transcription never asks for the GPU. `canAccelerate()` returns false for every 
 
 The GPU mask is close to the CPU mask, not identical. Compare pictures, not hashes.
 
+- **Holes get a second look on the CPU.** When the mask has a small hole inside the subject, the same worker loads IS-Net on one CPU thread and fills the holes it sees as subject. If that fails, the photo keeps the first mask and stays on the GPU. Its speed here is not measured yet. Phones and tablets skip this pass until a physical device has been tried.
+
 **Untested.** The recorded runs are desktop Chrome on an Apple M5 Max. There is no recorded run on a physical phone, on Windows, in another browser, or of the 32-bit weights on a real GPU. Phones stay on the CPU. Windows and other browsers with a hardware adapter do get the GPU, with only the self-check and the CPU fallback behind them.
 
 ## How Image Upscaler picks GPU or CPU (Exists)

@@ -564,7 +564,7 @@ export function createMcpServer({
         "Pass {} for a free browser tool and instructions. " +
         "Use it for product shots, portraits or stickers. " +
         "Not for generating a new image, erasing objects inside the picture, enlarging small images (use upscale), or other edits. Pass background, trim or square only when a filled, tight or square result is wanted. " +
-        "The default model downloads ~30 MB. Use solidBackground=true for a uniform border without a model. The image is never uploaded. " +
+        "The default model downloads ~30 MB, plus ~39 MB once if a hole needs checking. Use solidBackground=true for a uniform border without a model. The image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. To enlarge a small cutout pass path to upscale.",
       inputSchema: z.strictObject({
         inputPath: z

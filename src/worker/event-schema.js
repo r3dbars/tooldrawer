@@ -105,7 +105,7 @@ const options = {
     "reframe_video_results",
     "add_captions_results",
     "edit_video_results",
-    "clean_audio_output", "upscale_invalid_detail", "cutout_images",
+    "clean_audio_output", "upscale_invalid_detail", "cutout_images", "cutout_holes",
   ],
   error: ["busy", "other"],
   experiment: ["voice_startup"],

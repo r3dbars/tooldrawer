@@ -1,10 +1,12 @@
 import { restoreInterior } from "./cutout-interior.js";
 import { compactScript } from "./compact-worker.js";
-import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed } from "./cutout-gpu.js";
+import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed, SECOND } from "./cutout-gpu.js";
 import { gpuUpscaleFailed, upscaleGpuScript, upscaleRunner } from "./upscale-gpu.js";
 import { codeReport } from "./offline-code.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
+import { decodeKokoroCompact } from "./kokoro-compact.js";
+import { cutoutHoles, fillHoles, secondInput, secondMask } from "./cutout-holes.js";
 import { hostChoice } from "./host-choice.js";
 import { handheld } from "./device.js";
 import { claim, keep, prepare } from "./warm.js";
@@ -41,6 +43,9 @@ export const LABELS_OF = {
     ? modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT)
     : modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
   "upscale-gpu": modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT_GPU),
+  // Background Remover's second opinion, loaded only for holes inside the subject.
+  "cutout-second": modelLabels("IS-Net", "fp32", TRANSFORMERS),
+  "cutout-second-gpu": modelLabels("IS-Net", "fp32", ORT_GPU),
 };
 const report = (stage, error, data) => { try { reportError(stage, error, data); } catch {} };
 // A worker's error with the fixed fields it sent (name, stage, status, code).
@@ -57,12 +62,49 @@ export function workerError(data) {
   return error;
 }
 
-export function inference(model, threads, repair, restoreInterior) {
+export function inference(model, threads, repair, restoreInterior, second) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
-  let loading, ready = false, savedOnly = false, RawImage, imported = false, skipped = false;
+  let loading, ready = false, savedOnly = false, RawImage, lib, checker, imported = false, skipped = false;
   // Whether this load reached its ONNX session, and how many of those failed.
   let session = false, failures = 0;
+  // Background Remover's second opinion (cutout-holes.js): only when the
+  // first mask has a hole inside the subject, load IS-Net once and fill the
+  // holes it sees as subject. Any failure keeps the first mask as it is.
+  async function check(mask, pixels) {
+    const [h, w] = mask.dims.slice(-2), holes = second.cutoutHoles(mask.data, w, h);
+    if (!holes.length) return {};
+    let filled = 0;
+    try {
+      if (second.guard(self.navigator)) throw new Error("guard");
+      self.postMessage({ status: "Double-checking with a second model…" });
+      // The page times the second model's first load in this worker.
+      const fresh = !checker, sizes = new Map();
+      if (fresh) self.postMessage({ second: "start" });
+      const isnet = await (checker ??= lib.AutoModel.from_pretrained(second.model, {
+        device: "wasm", dtype: "fp32",
+        progress_callback(p) {
+          if (self.tdMeasured || p.status !== "progress" || !p.loaded) return;
+          sizes.set(p.file, p.loaded);
+          const mb = Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6);
+          self.postMessage({ status: "Double-checking with a second model · " + mb + " MB" });
+        },
+      }).catch(async (e) => {
+        checker = null;
+        self.postMessage({ second: "failed", errorName: e?.name });
+        // Drop a damaged saved copy, so the next check downloads a good one.
+        await repair?.(second.name);
+        throw e;
+      }));
+      if (fresh) self.postMessage({ second: "ready", compact: self.tdDelivery?.compact === "used" });
+      const run = isnet.sessions.model, input = second.secondInput(pixels.data);
+      const out = await isnet({ [run.inputNames[0]]: new lib.Tensor("float32", input, pixels.dims) });
+      filled = second.fillHoles(mask.data, second.secondMask(out[run.outputNames[0]].data, w * h), holes, w);
+    } catch {
+      // Keep the first model's mask.
+    }
+    return { holes: holes.length, filled };
+  }
   // Note once a weights write the library fails silently.
   let unsaved = false;
   try {
@@ -92,7 +134,7 @@ export function inference(model, threads, repair, restoreInterior) {
     session = false;
     // The library keeps a failed session for good, so the next load needs its own copy.
     const cdn = "https://cdn.jsdelivr.net/", library = "npm/@huggingface/transformers@4.3.2" + (failures ? "?session=" + failures : "");
-    let host = cdn, lib;
+    let host = cdn;
     try {
       lib = await import(host + library);
     } catch {
@@ -193,7 +235,16 @@ export function inference(model, threads, repair, restoreInterior) {
         for (let i = 0; i < own.length; i++) own[i] = raw.data[i * 4 + 3];
         if (own.every((a) => a === 255)) own = null;
       }
-      const [image] = await pipe([raw]);
+      // What the background-removal pipeline does, keeping the 1024 px
+      // mask so the second opinion can check it before it is resized.
+      const { inputNames, outputNames } = pipe.model.sessions.model;
+      const inputs = await pipe.processor([raw]);
+      if (!inputNames.includes("pixel_values")) inputs[inputNames[0]] = inputs.pixel_values;
+      const item = (await pipe.model(inputs))[outputNames[0]][0];
+      if (item.data.some((x) => x < -1e-5 || x > 1 + 1e-5)) item.sigmoid_();
+      const mask = item.mul_(255).to("uint8");
+      const holes = second ? await check(mask, inputs.pixel_values) : {};
+      const image = raw.clone().putAlpha(await RawImage.fromTensor(mask).resize(raw.width, raw.height));
       if (own && own.length !== image.width * image.height) own = null;
       // The pipeline truncates its mask, so a solid subject stops at 254
       // and the background keeps a faint 1 to 4. Make both exact.
@@ -204,14 +255,56 @@ export function inference(model, threads, repair, restoreInterior) {
         px[i] = a;
       }
       if (step && !own) restoreInterior(px, image.width, image.height);
-      self.postMessage({ result: await image.toBlob("image/png") });
+      self.postMessage({ result: await image.toBlob("image/png"), ...holes });
     } catch (e) {
       self.postMessage({ errorName: e.name, errorStage: stage, errorCode: typeof e.code === "string" ? e.code : undefined,
         errorStatus: e.status, dropped: ready ? undefined : self.tdDelivery?.dropped, error: e.message || "The local model stopped." });
     }
   };
 }
+// The cutout's second model has its own td_model_load timeline, from its first
+// load in a worker: `start`, then `ready` (compact when its compact copy was
+// used) or `failed`. state holds the open timer. Never throws.
+function secondLoad(state, data, tool, type) {
+  try {
+    if (data.second === "start") {
+      state.clock = modelTimer(modelOf("cutout"), { backend: "wasm", ...LABELS_OF[type === "cutout" ? "cutout-second" : "cutout-second-gpu"] });
+      state.clock.mark("start", { tool });
+    } else if (data.second === "ready") state.clock?.done({ tool, ...(data.compact === true && { model_variant: "compact" }) });
+    else if (data.second === "failed") state.clock?.fail({ name: data.errorName || "Error", message: "The second model did not load." }, "model_fetch", { tool });
+  } catch {}
+}
+// Reuse the immutable script. A cancelled or failed job destroys its worker.
 const scripts = new Map();
+// The second model adds a ~39 MB download, a decode to 179 MB and a second
+// session in the same worker. Phones and tablets have not been tried on a
+// real device yet, so they keep the first model's mask. Runs in the worker on
+// its own navigator. To lift the guard after a physical-device check, stop
+// matching that platform here.
+export function secondGuard(nav) {
+  const ua = String(nav?.userAgent || "");
+  return /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && nav?.maxTouchPoints > 1) || !!nav?.userAgentData?.mobile;
+}
+// The cutout worker program: OR-MBG, and IS-Net as its second opinion when
+// the manifest pins it, both through verified delivery. IS-Net's compact file
+// comes first, decoded in the worker; the original file is its fallback.
+export function cutoutScript(models) {
+  const key = "ormbg-ONNX", entry = models[key], isnet = models[SECOND];
+  const lock = isnet ? { [key]: entry, [SECOND]: isnet } : { [key]: entry };
+  const decode = isnet ? `, undefined, ${decodeKokoroCompact.toString()}` : "";
+  // Explicit toString calls keep the chat packer from substituting page-only constants inside the worker.
+  const second = isnet ? `{ name: ${JSON.stringify(SECOND)}, model: ${JSON.stringify(isnet.repo)}, guard: ${secondGuard.toString()},
+    cutoutHoles: ${cutoutHoles.toString()}, secondInput: ${secondInput.toString()}, secondMask: ${secondMask.toString()}, fillHoles: ${fillHoles.toString()} }` : "null";
+  return `const files = ${JSON.stringify(lock)};
+    const delivery = (${installDelivery.toString()})(files, self, self.tdDelivery = {}${decode});
+    delivery.onBytes = (file, received, total, unpacking) => {
+      self.tdMeasured = true;
+      const first = file === "onnx/model_quantized.onnx";
+      self.postMessage({ status: first ? "Loading model…" : "Double-checking with a second model…", transfer: { received, total, unpacking } });
+    };
+    (${inference.toString()})(${JSON.stringify(entry?.repo || "onnx-community/" + key)}, ${cutoutThreads()},
+      (name = ${JSON.stringify(key)}) => (${dropDamaged.toString()})(files, name), ${restoreInterior.toString()}, ${second});`;
+}
 function workerScript(type, models) {
   if (slotOf(type) !== "cutout") {
     // Chat panels never pick a GPU (upscaleRunner), so their file leaves its program out.
@@ -231,19 +324,11 @@ export const cutoutThreads = (n = navigator) =>
   handheld(n) ? 2 : Math.min(4, Math.max(2, Math.ceil((n.hardwareConcurrency || 2) / 2)));
 // The Upscaler has not run with threads on a physical phone at all yet.
 export const upscaleThreads = (n = navigator) => handheld(n) ? 1 : cutoutThreads(n);
-// The worker program for the cutout pipeline, through verified delivery.
+// The worker program for the cutout pipeline. The quality benchmark runs the
+// same program (scripts/bench/run.mjs).
 export function pipelineScript(type, models) {
-  const key = "ormbg-ONNX";
-  const entry = models[key];
-  const model = entry.repo || "onnx-community/" + key;
-  return `const files = ${JSON.stringify({ [key]: entry })};
-      const delivery = (${installDelivery.toString()})(files, self, self.tdDelivery = {});
-      delivery.onBytes = (_, received, total, unpacking) => {
-        self.tdMeasured = true;
-        self.postMessage({ status: "Loading model…", transfer: { received, total, unpacking } });
-      };
-      (${inference.toString()})(${JSON.stringify(model)}, ${cutoutThreads()},
-        () => (${dropDamaged.toString()})(files, ${JSON.stringify(key)}), ${restoreInterior.toString()});`;
+  if (type !== "cutout") throw new TypeError("Unknown pipeline " + type);
+  return cutoutScript(models);
 }
 
 export function executionBlocked(error) {
@@ -482,13 +567,15 @@ export async function infer(ctx, type, input) {
     };
     arm();
     main.onerror = blocked;
+    const second = {};
     main.onmessageerror = unreadable;
     main.onmessage = ({ data }) => {
       // This job waited for a preparation to finish, so it did not start warm.
       if (data?.prepare && data.loaded) ctx.warm = false;
       // Preparation and storage notes belong to their listeners, not this job.
       if (!data || ctx.signal.aborted || data.prepare || data.recovered) return;
-      if (data.error) failed(data);
+      if (data.second) secondLoad(second, data, ctx.tool?.id, type);
+      else if (data.error) failed(data);
       else if (data.loaded) {
         host?.loaded();
         cold.loaded(data.cache, data.fallback_reason);
@@ -509,6 +596,8 @@ export async function infer(ctx, type, input) {
       } else {
         done = true;
         cold.result();
+        // Cutout: holes found inside the subject, and how many the second model filled.
+        if (data.holes) ctx.measure?.("cutout_holes", data.holes, data.filled);
         resolve(data.result);
       }
     };

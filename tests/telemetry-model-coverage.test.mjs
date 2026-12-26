@@ -47,8 +47,8 @@ const LOAD_SITES = {
   "src/tools/kokoro-js/runtime.js": { loaders: 2, labels: "forward.js LABELS.kokoro (q8, tooldrawer-js)" },
   "src/tools/kokoro-js/telemetry.js": { loaders: 1, labels: "the recorder itself; records go through forward.js LABELS" },
   "src/tools/moonshine-js/runtime.js": { loaders: 1, labels: "forward.js LABELS.moonshine (q8, tooldrawer-js)" },
-  "src/tools/inference.js": { loaders: 1, labels: "LABELS_OF.cutout" },
-  "src/tools/cutout-gpu.js": { loaders: 1, labels: "inference.js LABELS_OF: cutout-gpu fp16, cutout-gpu32 fp32" },
+  "src/tools/inference.js": { loaders: 2, labels: "LABELS_OF.cutout; IS-Net, the cutout's second opinion, LABELS_OF[\"cutout-second\"]" },
+  "src/tools/cutout-gpu.js": { loaders: 2, labels: "inference.js LABELS_OF: cutout-gpu fp16, cutout-gpu32 fp32; IS-Net, LABELS_OF[\"cutout-second-gpu\"]" },
   "src/tools/compact-worker.js": { loaders: 1, labels: "inference.js LABELS_OF.upscale" },
   "src/tools/upscale-gpu.js": { loaders: 1, labels: "inference.js LABELS_OF[\"upscale-gpu\"]" },
   "src/tools/denoise-simd.js": { loaders: 2, labels: "sound.js DENOISE_LABELS: RNNoise weights bundled in the package" },
@@ -66,7 +66,7 @@ const LOAD_SITES = {
 const TIMERS = {
   "src/tools/edit-video/loads.js": 1,
   "src/tools/engine.js": 1,
-  "src/tools/inference.js": 2,
+  "src/tools/inference.js": 3,
   "src/tools/reframe-video/loads.js": 1,
   "src/tools/worker-load.js": 1,
   "src/tools/sound.js": 2,
@@ -202,7 +202,7 @@ test("every pinned model file is named by a modelLabels call", () => {
 });
 
 test("every infer() job type has labels", () => {
-  assert.deepEqual(Object.keys(INFER_LABELS).sort(), ["cutout", "cutout-gpu", "cutout-gpu32", "upscale", "upscale-gpu"]);
+  assert.deepEqual(Object.keys(INFER_LABELS).sort(), ["cutout", "cutout-gpu", "cutout-gpu32", "cutout-second", "cutout-second-gpu", "upscale", "upscale-gpu"]);
   for (const [type, labels] of Object.entries(INFER_LABELS))
     assert.deepEqual(Object.keys(labels).sort(), [...KEYS].sort(), type);
 });
@@ -260,7 +260,7 @@ test("every label set passes the collector, and the coverage table prints", () =
     assert.equal(validEvent(e), true, `${where} ${JSON.stringify(labels)}`);
     rows.push([where, model_id === "other" ? "-" : model_id, labels.model_rev, labels.model_variant, labels.runtime]);
   };
-  const INFER_IDS = { cutout: "segment", "cutout-gpu": "segment", "cutout-gpu32": "segment", upscale: "upscale", "upscale-gpu": "upscale" };
+  const INFER_IDS = { cutout: "segment", "cutout-gpu": "segment", "cutout-gpu32": "segment", upscale: "upscale", "upscale-gpu": "upscale", "cutout-second": "segment", "cutout-second-gpu": "segment" };
   for (const [t, l] of Object.entries(INFER_LABELS)) add(`infer:${t}`, INFER_IDS[t], l);
   for (const [t, l] of Object.entries(FORWARD_LABELS)) add(`worker:${t}`, t, l);
   for (const [t, l] of Object.entries(VIDEO_LABELS)) add(`edit-video:${t}`, VIDEO_MODELS[t], l);

@@ -37,4 +37,10 @@ test("the shipped cutout's false holes on the cartoon dog are a gated score", ()
     .find(r => r.metric === "false_holes.pet-flat");
   assert.deepEqual([pick(0).value, pick(0).unit, pick(0).better, pick(0).verdict], [0, "count", "lower", "pass"]);
   assert.equal(pick(1).verdict, "fail", "one hole fails the gate");
+  const dark = (falseHoles) => ({ task: "cutout-hard", id: "ormbg", coldBytes: 1, firstMs: 1, medianMs: 1, deltaMiB: 1,
+    scores: [{ name: "pet-dark", iou: 0.99, alphaMAE: 0.01, boundaryF: 0.99, falseHoles }] });
+  const pickDark = (falseHoles) => benchScores(dark(falseHoles), { git: { commit: "a".repeat(40), dirty: false }, at: "2026-12-18T00:00:00.000Z" })
+    .find(r => r.metric === "false_holes.pet-dark");
+  assert.equal(pickDark(0).verdict, "pass");
+  assert.equal(pickDark(1).verdict, "fail", "one hole on pet-dark fails the gate");
 });

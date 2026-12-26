@@ -502,6 +502,12 @@ export async function cutout(ctx, file) {
   pic.setAttribute("role", "img");
   pic.setAttribute("aria-label", "Transparent cutout");
   stage.append(pic);
+  // The pressed button is gone when the result appears: the shell moves focus
+  // here, so a screen reader names the result instead of staying silent.
+  stage.tabIndex = 0;
+  stage.setAttribute("role", "group");
+  stage.setAttribute("aria-label", "Cutout preview");
+  stage.setAttribute("data-focus-result", "");
   slide.type = "range";
   slide.value = 0;
   slide.setAttribute("aria-label", "Reveal original photo");

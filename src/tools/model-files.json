@@ -348,5 +348,85 @@
         "gzip": 3175578
       }
     }
+  },
+  "IS-Net": {
+    "revision": "9783722d9f964c0286a411e7e8e6fede947d5a53",
+    "repo": "BritishWerewolf/IS-Net",
+    "files": {
+      "onnx/model.onnx": {
+        "bytes": 178648008,
+        "parts": [
+          "yjr9wjDCAdmExBBA3cQCUzDAYwYMfEbg3hcYJgCYovU=",
+          "20EsOkmGhSMQD5l2Uuy99gI0gIDEK4ZHJQuM3GX+mKA=",
+          "wf2PkRGPgx16sdUeGhZcGQMNSkb8mhfep1mPC/rOaIY=",
+          "E/0dIMNmbdQMyYn6W6lpboshLdy2HSfWFxSl7e4ezy4=",
+          "eicDZ9IJa4E9DJjDp/yx4zrxqRmSnE3xnSWHWwUvEwQ=",
+          "ypDFfzf/FDNaAZtkJ5CV3kkhMVdpKKYEomnMyj7ATJ8=",
+          "GhlKRuFDk8w5BmvO3cAq8//Mvk4vR60hBdijRal44NE=",
+          "buHoD2tsm0IX02D+JkW3dJ9tlZO6FmPRa7BfBycepJA=",
+          "4MkIjPPBoRKffMtdxM99ytMYAcxkiLwhCckldiQ7BVY=",
+          "fxXkFzC1X3fjwvVp4V96irZSUY3ciSXjRnGilg836PQ=",
+          "Fzg6leWX4zU+FW+C4yuidmJdhhGbWl6FfLnOZxnrgSk=",
+          "uLi+r4ViRcAwJNkkkCl/F8htVRRmFh0whkTUqw2aXYA=",
+          "mJp0zqTHJYSymy47JD/OImFntRAtCC7oJUmqqTzVO34=",
+          "Aoo10O1pfq1aI5zNh86ysjz4sodWfA0HEIN8AMVkqQs=",
+          "ZlUhIFoPjn8PkmY6HAsoXfaoZc99iKmxEbyXd1GW9NE=",
+          "Mw6WnZPP2Xvt/ok0udyHU9TetCQZ/sdMCdMzwdl2PJQ=",
+          "u1LWy88RlaFER1PTh2kuwKHMR33KSAzhriorjzE8YRE=",
+          "QS+M15E4qjioVj0AddSppfORuYxCSgpxWOFQ0sJ7/qE=",
+          "RcJiz2c17v1ffvtB9SjtOVC9A4Pf83ctl9eGEtaDAGI=",
+          "qUhYdhtFqZyuxlJ+RadwwDetW14C+hiIYl3RPRVLYRA=",
+          "fe7wyunNGGdgP50acPvp3Rc+AsWeeQSnwPThy2UM+mE=",
+          "+eH6oXUFJcUUzGm8EczUU6IvOFIGhN4VjyCaAMEksZg=",
+          "6sMlOYiHfPJdGFxsHfnD0JNEA0i62PmE+eWg7Gh/n78=",
+          "MptPGOyDlFwOYQwM0Tp/xCc6Uk+3iQjHKmdDDwTbQjM=",
+          "XCOFvim37SnCohELMzTYC+ger+lnnG0FynKOaxBMAqY=",
+          "8+xABXfVWudXP/IvnyCK9/hshfEOWwbZWrxqfM1t+tg=",
+          "nWjceS1Q7oekqOIIcz0fWgMIhULUrIxHH42u3GCRHDY=",
+          "eyGWh4N8pbGf3DqFC7KTK1CVzEHLibfuS/IYY8rtqpo=",
+          "CDjbvJXNjIsRSOxaWvrEPQTCroq6w+XZUdCLWHWzZBc=",
+          "SqfLJQk8VqDXPbqXK7rIwXVeqdkak3F/xcSv/snwfQk=",
+          "DZU/TlALqZma1CYeoGmZJ3MvoJDsqEXcj/6qCzKdATE=",
+          "RECgHaq8tCjmXnMR6AVc68D1p0U9BuT8ajvcS1+I6jo=",
+          "FcXf+ITcGVauvgUwYk1Bkwtpu/w8QGi587XhP7munZw=",
+          "qxQWzPH4JXK6r6FXM9y5LZk5eq+zSz4Q+TY6JhoHeiE=",
+          "CKbS12pcOfwk9vfnxZayyZGusKHlmHfpAo+ZNUl7u60=",
+          "GErkN0H57Ap/L2SZWWo+AkFE2FfHLpkU4I+D5gJnjFU=",
+          "V3VWB7PN4s6CzwOyruw8P+qP45qKML6GSrQvOd9bsO8=",
+          "4Czr9Q2ig/tCGGRkZGIkUty1cISI0HqyEJk15GbvnUA=",
+          "f85xIy91tN1BFF7Ih28EPhY60CX9gW0k3YT2nTLaGNA=",
+          "by9KP2QP9u8OqqYMggPE3RBUL9bpZYhoI3pRIxRkU48=",
+          "yjbBE7NSWKQ5ydphC0hrJa+8zJyCaBrsnL0Xzt5Lg+c=",
+          "8kGJA0oCyZ10a2Mw8wyPjIgY1OlI97d7VC97qymLxd4=",
+          "R66L3TQyMOAkqzwDdVFvG5HNi3vtEtzNFpic7akZsms="
+        ],
+        "sha256": "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a",
+        "gzip": 163757298,
+        "compact": {
+          "bytes": 38615315,
+          "parts": [
+            "wOTsqE0tODqC/Kcdqbs0sOgRdnCvPX2eIptahumvgwA=",
+            "vTvVBR3XnCpPXua2REW+cAIFKCC3UMMkLpOgGSIRCWk=",
+            "qDwl4zNnsUQLlHzVT0Oz/LI/h5D7EzkRE7EY4ajd71E=",
+            "lpOErx/vEZbcaHWxJa0gSFwjcNCDFu3khVAHcQoKZ64=",
+            "QwCgvFtkx+fjOENydn0fDi8RIZwqSYNpXSbWRflcd+8=",
+            "BnmOWWQMY/KlVxPJLqUhWbC4IH0zS850HXwgKACTsi0=",
+            "xZVFb/7N4RIrCFCun2hYDi7bI+DFugFMJotfFpaRLtQ=",
+            "J9GoYwdr1v7J/LfscExAhDENBQxXXLSfD/Dwpdgfy8A=",
+            "4A9To1kakkNLVj/GJ7kVx5KDCWiDcI6UZVM2XstYWUU=",
+            "fi7yrItPHKq2xH7KafjVI+Bp3AFN1q+xRV4PWU5p/T0="
+          ],
+          "sha256": "797754f392520ff30249f47f2989445adc752595bead1000100413951078435f",
+          "decoded": "e72dcd202caa6ecffa8623e4dc9bf8c08f1a92c59a43d95aebb9d1d1f5f6e876"
+        }
+      },
+      "config.json": {
+        "bytes": 520,
+        "parts": [
+          "SzJqxWX/p06FOA3nl3ZBg7CXAyqdpmVtjafU0KcJYiM="
+        ],
+        "sha256": "4b326ac565ffa74e85380de797764183b097032a9da6656d8da7d4d0a7096223"
+      }
+    }
   }
 }

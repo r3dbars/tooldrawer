@@ -4,12 +4,16 @@
 // come out. Phones, Linux, low memory and data saver stay on the CPU
 // (cpuPolicyReason), and any GPU failure sends the photo there too.
 import { cachedModel } from "./cached-model.js";
+import { cutoutHoles, fillHoles, secondInput, secondMask } from "./cutout-holes.js";
+import { decodeKokoroCompact } from "./kokoro-compact.js";
 import { floatCutout } from "./cutout-float.js";
 import { installDelivery } from "./delivery.js";
 import { cpuPolicyReason, noteBackend, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
 
 // The ONNX Runtime build that the pinned Transformers.js on the CPU path uses.
 const RUNTIME = "onnxruntime-web@1.31.0-dev.20260914-8d85527a0";
+// The second model's manifest key: it checks holes inside the subject (cutout-holes.js).
+export const SECOND = "IS-Net";
 const KEY = "ormbg-ONNX", WEIGHTS = "onnx/model_quantized.onnx";
 
 let choice, broken = false;
@@ -54,18 +58,24 @@ export function cutoutGpuScript(models, half) {
     integrity: "sha256-" + btoa(String.fromCharCode(...sha256.match(/../g).map(x => parseInt(x, 16)))),
     bytes, half, runtime: RUNTIME,
   };
-  return `(${installDelivery.toString()})(${JSON.stringify({ [KEY]: models[KEY] })}, self, self.tdDelivery = {}).onBytes = (_, received, total, unpacking) => {
+  const isnet = models[SECOND], lock = { [KEY]: models[KEY], ...(isnet && { [SECOND]: isnet }) };
+  const decode = isnet ? `, undefined, ${decodeKokoroCompact.toString()}` : "";
+  const graph = isnet?.files["onnx/model.onnx"];
+  const second = isnet ? `{ url: ${JSON.stringify("https://huggingface.co/" + isnet.repo + "/resolve/main/onnx/model.onnx")},
+      sha256: ${JSON.stringify(graph.sha256)}, decoded: ${JSON.stringify(graph.compact?.decoded)}, cutoutHoles: ${cutoutHoles.toString()},
+      secondInput: ${secondInput.toString()}, secondMask: ${secondMask.toString()}, fillHoles: ${fillHoles.toString()} }` : "null";
+  return `(${installDelivery.toString()})(${JSON.stringify(lock)}, self, self.tdDelivery = {}${decode}).onBytes = (name, received, total, unpacking) => {
       self.tdMeasured = true;
-      self.postMessage({ status: "Loading model…", transfer: { received, total, unpacking } });
+      self.postMessage({ status: name === ${JSON.stringify(WEIGHTS)} ? "Loading model…" : "Double-checking with a second model…", transfer: { received, total, unpacking } });
     };
-    (${cutoutGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${floatCutout.toString()});`;
+    (${cutoutGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${floatCutout.toString()}, ${second});`;
 }
 
 // Serialized: no imports or outside variables. Speaks the same messages as
 // inference() in inference.js. A job's input is an ImageBitmap, and so is its result.
-export function cutoutGpu(file, loadCached, toFloat) {
+export function cutoutGpu(file, loadCached, toFloat, second) {
   const SIDE = 1024, AREA = SIDE * SIDE;
-  let loading, ready = false, session;
+  let loading, ready = false, session, runtimeReady, checker;
   // Where a failure happened, for telemetry. ERROR_STAGES values only.
   let stage = "model_fetch";
   const coded = (message, code) => Object.assign(Error(message), { code });
@@ -124,7 +134,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
     // Only a failed weights download is a model_fetch: the CPU path needs the
     // same file. It can still help a browser that cannot run this runtime.
     stage = "model_session";
-    const ort = await runtime;
+    const ort = runtimeReady = await runtime;
     const { model, files } = toFloat(saved, file.half);
     // The default cache keeps every buffer a photo used until the worker ends.
     // This one frees them after each photo, which halves what waiting holds.
@@ -188,6 +198,60 @@ export function cutoutGpu(file, loadCached, toFloat) {
     if (!(wrong / AREA < 0.05)) throw coded("The GPU gave a wrong result", "webgpu_validation");
   }
 
+  // The second model's file, checked on every read. Its saved copy can be the
+  // original or the decoded compact one, which a header marks, as on the CPU path.
+  async function secondGraph() {
+    const mark = "x-tooldrawer-decoded", cache = await caches.open("transformers-cache").catch(() => null);
+    const hit = await cache?.match(second.url).catch(() => null);
+    if (hit) {
+      const bytes = new Uint8Array(await hit.arrayBuffer());
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+      if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") === (hit.headers.has(mark) ? second.decoded : second.sha256)) return bytes;
+      self.postMessage({ recovered: { stage: "model_verify", name: "Error", code: "hash_mismatch" } });
+      await cache.delete(second.url).catch(() => {});
+    }
+    // Delivery verifies what it downloads.
+    const response = await fetch(second.url);
+    if (!response.ok) throw coded("Model download failed", "fetch_failed");
+    const bytes = new Uint8Array(await response.arrayBuffer()), decoded = response.headers.get(mark);
+    await cache?.put(second.url, new Response(bytes, { headers: decoded ? { [mark]: decoded } : {} })).catch(() => {});
+    return bytes;
+  }
+  // A second opinion on holes inside the subject (cutout-holes.js), as in the
+  // CPU pipeline and with the same math: this model runs on the CPU. Only a
+  // photo with such holes loads it. Any failure keeps the first mask as it is.
+  async function check(mask, pixels) {
+    const holes = second.cutoutHoles(mask, SIDE, SIDE);
+    if (!holes.length) return {};
+    let filled = 0;
+    try {
+      self.postMessage({ status: "Double-checking with a second model…" });
+      const fresh = !checker;
+      if (fresh) self.postMessage({ second: "start" });
+      const session = await (checker ??= (async () => {
+        self.onlyCachedModels = false;
+        return runtimeReady.InferenceSession.create(await secondGraph(), { executionProviders: ["wasm"] });
+      })().catch(e => {
+        checker = null;
+        self.postMessage({ second: "failed", errorName: e?.name });
+        throw e;
+      }));
+      if (fresh) self.postMessage({ second: "ready", compact: self.tdDelivery?.compact === "used" });
+      const input = new runtimeReady.Tensor("float32", second.secondInput(pixels), [1, 3, SIDE, SIDE]);
+      let answers;
+      try {
+        answers = await session.run({ [session.inputNames[0]]: input });
+        filled = second.fillHoles(mask, second.secondMask(answers[session.outputNames[0]].data, AREA), holes, SIDE);
+      } finally {
+        input.dispose?.();
+        for (const output of Object.values(answers || {})) output.dispose?.();
+      }
+    } catch {
+      // Keep the first model's mask.
+    }
+    return { holes: holes.length, filled };
+  }
+
   const canvas = (width, height, options) => {
     const c = new OffscreenCanvas(width, height), g = c.getContext("2d", options);
     if (!g) throw coded("Could not allocate image memory", "out_of_memory");
@@ -212,12 +276,15 @@ export function cutoutGpu(file, loadCached, toFloat) {
       // A solid subject can stop just short of opaque, and the background can
       // keep a faint trace. Both become exact, as in the CPU pipeline.
       const exact = a => a < 5 ? 0 : a > 250 ? 255 : a;
+      const alpha = new Uint8ClampedArray(AREA);
       let total = 0;
-      for (let i = 0; i < AREA; i++) total += exact(px[i * 4 + 3] = Math.floor(alphas[i] * 255));
+      for (let i = 0; i < AREA; i++) total += exact(alpha[i] = Math.floor(alphas[i] * 255));
       // Not a number anywhere: 16-bit weights can overflow on one photo and not on others.
       if (Number.isNaN(total)) throw coded("The GPU gave a wrong result", "webgpu_validation");
       // Nothing or everything is a rare answer, and a failing GPU's likeliest one.
       if (!total || total === 255 * AREA) await selfCheck(run);
+      const found = second ? await check(alpha, pixels) : {};
+      for (let i = 0; i < AREA; i++) px[i * 4 + 3] = alpha[i];
       g.putImageData(frame, 0, 0);
       // At the photo's size, because resizing the mask makes more faint pixels.
       const { c: out, g: o } = canvas(width, height);
@@ -229,7 +296,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
         // Keep the photo where the mask is. Its own transparency multiplies in.
         o.globalCompositeOperation = "source-in";
         o.drawImage(photo, 0, 0);
-        return out.transferToImageBitmap();
+        return { result: out.transferToImageBitmap(), found };
       } finally {
         out.width = 0;
         out.height = 0;
@@ -259,8 +326,8 @@ export function cutoutGpu(file, loadCached, toFloat) {
       if (preload) return;
       stage = "model_infer";
       self.postMessage({ status: "Separating subject…", singlePassUnits: 1 });
-      const result = await cut(run, input);
-      self.postMessage({ result }, [result]);
+      const { result, found } = await cut(run, input);
+      self.postMessage({ result, ...found }, [result]);
     } catch (e) {
       loading = null;
       ready = false;

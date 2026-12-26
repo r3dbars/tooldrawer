@@ -301,6 +301,14 @@ test("a download that fails twice names its cause, and one brief failure is retr
   assert.deepEqual([refused.calls, refused.last.errorStatus], [1, 403]);
 });
 
+// The worker runs the pipeline's processor and model itself, so stand in for those.
+const cutoutImage = { read: async () => ({ clone: () => ({ putAlpha: () => ({ toBlob: async () => "cutout" }) }) }), fromTensor: () => ({ resize: async () => ({}) }) };
+const cutoutPipe = () => {
+  const item = { data: new Float32Array(1), mul_() { return this; }, to: () => ({ dims: [1, 1, 1], data: new Uint8Array(1) }) };
+  return { processor: async () => ({ pixel_values: {} }),
+    model: Object.assign(async () => ({ alphas: [item] }), { sessions: { model: { inputNames: ["pixel_values"], outputNames: ["alphas"] } } }) };
+};
+
 test("a damaged saved Background Remover model is replaced within the same job, in a fresh copy of the library", async () => {
   // The library keeps its first failed session, so each copy that met the damaged file stays broken.
   let damaged = true;
@@ -309,12 +317,12 @@ test("a damaged saved Background Remover model is replaced within the same job, 
     asked.push(url);
     return {
       env: { backends: { onnx: { wasm: { wasmPaths: {} } } } },
-      RawImage: { read: async () => ({}) },
+      RawImage: cutoutImage,
       pipeline: async (task, model, { progress_callback }) => {
         progress_callback({ status: "done", file: "onnx/model_quantized.onnx" });
         if (damaged) broken.add(url);
         if (broken.has(url)) throw Error("Can't create a session.");
-        return async () => [{ toBlob: async () => "cutout" }];
+        return cutoutPipe();
       },
     };
   };
@@ -354,7 +362,7 @@ test("both image workers move to the backup code host, module and WASM together"
       () => ({ env: { wasm: {} }, Tensor: class {}, InferenceSession: { create: async () => ({ run: async () => ({ output: { data: new Float32Array(672 * 672) } }) }) } })],
     [inference, { input: "blob:a" }, () => ({
       env: { backends: { onnx: { wasm: { wasmPaths: { mjs: cdn + "npm/ort/a.asyncify.mjs", wasm: cdn + "npm/ort/a.asyncify.wasm" } } } } },
-      RawImage: { read: async () => ({}) }, pipeline: async () => async () => [{ toBlob: async () => "cutout" }] })],
+      RawImage: cutoutImage, pipeline: async () => cutoutPipe() })],
   ]) {
     const asked = [], library = lib();
     const w = harness(fn, (url) => {
@@ -392,12 +400,20 @@ test("inference worker prepares only from cached weights and keeps the pipeline"
   let built = 0, cachedWeights = false;
   const lib = {
     env: { backends: { onnx: { wasm: { wasmPaths: {} } } } },
-    RawImage: { read: async (input) => ({ input }) },
+    // The worker runs the pipeline's processor and model itself to keep the 1024 px mask.
+    RawImage: {
+      read: async (input) => ({ input, clone: () => ({ putAlpha: () => ({ toBlob: async () => "cutout of " + input }) }) }),
+      fromTensor: () => ({ resize: async () => ({}) }),
+    },
     pipeline: async () => {
       if (self.onlyCachedModels && !cachedWeights) throw Error("Skipped uncached model download");
       cachedWeights = true;
       built++;
-      return async ([image]) => [{ toBlob: async () => "cutout of " + image.input }];
+      const item = { data: new Float32Array(1), mul_() { return this; }, to: () => ({ dims: [1, 1, 1], data: new Uint8Array(1) }) };
+      return {
+        processor: async () => ({ pixel_values: {} }),
+        model: Object.assign(async () => ({ alphas: [item] }), { sessions: { model: { inputNames: ["pixel_values"], outputNames: ["alphas"] } } }),
+      };
     },
   };
   const results = (posted) => posted.filter((m) => "result" in m).map((m) => m.result);

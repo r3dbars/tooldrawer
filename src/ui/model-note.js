@@ -33,6 +33,8 @@ export const models = {
   cutout: {
     name: "OR-MBG", repo: "onnx-community/ormbg-ONNX",
     files: ["onnx/model_quantized.onnx"],
+    // The second model it may load for holes inside the subject. Removing the tool's model removes both.
+    also: "BritishWerewolf/IS-Net",
   },
   "clean-audio": {
     name: "RNNoise", compact: true, repo: "models?search=rnnoise",
@@ -107,7 +109,7 @@ async function stored(model, remove = false) {
   if (model === models["remove-music"]) return storedVideo(musicBucket, remove);
   const buckets = [model.compact ? compactBucket : modelBucket];
   if (model === models.kokoro) buckets.push(voiceBucket);
-  let prefixes = [model.repo, model.voices].filter(Boolean).map(repo => "https://huggingface.co/" + repo + "/resolve/");
+  let prefixes = [model.repo, model.voices, model.also].filter(Boolean).map(repo => "https://huggingface.co/" + repo + "/resolve/");
   let exact;
   if (model === models.upscale) {
     exact = webUpscaler.url;
