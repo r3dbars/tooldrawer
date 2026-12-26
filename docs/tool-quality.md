@@ -77,8 +77,18 @@ Run `npm run dev`. Use light and dark, phone and desktop widths, mouse, keyboard
 - [ ] **/edit-video** Try the sample in desktop Chrome. Press **Remove fillers** and **Shorten pauses**, then play across each cut. No other word is clipped, and the saved video is shorter.
 - [ ] **/add-captions** Correct a word and change the style. The saved video shows both, and the last line is still in time.
 - [ ] **/reframe-video** The frame follows the person talking. Pick another person in one section. The saved video is vertical and as long as the original.
+- [ ] **/find-moments** Find the red sneaker in the sample. Check the saved frame against playback and the ranked time in the JSON.
+- [ ] **/identify-speakers** Rename one voice. Check the saved labels and turn times against both voices in the recording.
+- [ ] **/remove-music** Save both tracks. Listen for clear words in the voice WAV and for speech leaking into the music WAV.
 
 ## Record
+
+Run `node scripts/proof/acceptance-ledger.mjs` to print a blank JSON worksheet for every catalog tool. Save it outside Git and fill in the full candidate commit. A successful command means the worksheet was generated. All results start at `not_run`.
+
+- `surfaces` lists the declared routes and calls. Record each reopened export separately. Compare the [parity cases](parity.md) and [audit the saved bytes](output-audit.md). The panel and directory cases simulate hosts. Use [signed-in checks](host-acceptance.md) for actual clients.
+- `iphone` describes the [private Safari proof](device-qa.md#private-iphone-proof-before-publication). A false entry means no matching automated check. A null file entry means the tool takes text. Record physical browser results separately, including an actual save and reopen on the device.
+- `next` lists candidate handoffs by file extension. `inLocalParity` means a CLI and stdio comparison requests a saved file in a compatible format. For example, Speech to Text parity compares reply text. Test a real TXT save separately. Run the next command with that file and inspect its result before crediting the handoff.
+- Keep a separate observation for each target. Include the run ID, date, hardware, OS, browser or client version, backend, check performed, result and remaining gaps. Record failed, skipped, blocked and unavailable checks explicitly. Follow the [audit rules](../AGENTS.md#keep-our-testing-out-of-adoption-metrics) and verify delivery separately.
 
 | Tool | Automated (commit, counts) | Human (who, device, browser, date) | Notes |
 |---|---|---|---|
@@ -90,5 +100,8 @@ Run `npm run dev`. Use light and dark, phone and desktop widths, mouse, keyboard
 | edit-video | | | |
 | add-captions | | | |
 | reframe-video | | | |
+| find-moments | | | |
+| identify-speakers | | | |
+| remove-music | | | |
 
 Leave cells blank until run. Use synthetic or public samples, and keep recordings, reports and results out of Git.
