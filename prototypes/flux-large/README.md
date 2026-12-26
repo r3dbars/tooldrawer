@@ -4,7 +4,9 @@ For a prompt and requested dimensions, the goal is a local image the person can 
 
 ## Composition
 
-Run `node --test tests/flux-large.test.mjs` offline. In a private harness, import `buildLargeWorker` from [worker.mjs](worker.mjs) and pass the original [worker source](../../public/flux/engine.js) at `e7825e70` plus **trusted local source** beginning with `function att(`. The return value is the complete classic worker source for the existing Blob worker. Apply other worker edits after composition. The builder expects the original source anchors. Never accept code from a prompt or request.
+Run `node --test tests/flux-large.test.mjs` offline. The proof exercises the original worker schedule at `e7825e70` independently of changes to the app. [baseline.mjs](baseline.mjs) uses Node built-ins to decompress and verify the SHA-256 of the original `public/flux/engine.js` and `shapes.json` from the [static fixtures](e7825e70/). They contain source and tensor metadata only. No Git checkout, model files or network access are needed for the test.
+
+In a private Node harness, import `engine` from [baseline.mjs](baseline.mjs) and `buildLargeWorker` from [worker.mjs](worker.mjs). Call `buildLargeWorker(engine, tiledAttention)` with **trusted local source** beginning with `function att(`. The return value is the complete classic worker source for the existing Blob worker. Apply other worker edits after composition. The builder expects the original source anchors. Never accept code from a prompt or request.
 
 The replacement must synchronously enqueue tiled attention in the scope of `generate`, using `buf` and `dispatch` for checked allocations and dispatches. Return one FP32 buffer shaped like Q. Preserve `att(q, k, v, n, h, dim = 128, causal = false)`, including causal Qwen with 8 KV heads and `valid` keys, joint attention with 24 heads and 128 channels, and the VAE with one head and 512 channels. At 2048 the VAE sees **65,536** tokens. Map workgroups across dimensions if necessary. Do not flush or destroy caller buffers. The builder supplies no attention implementation.
 
