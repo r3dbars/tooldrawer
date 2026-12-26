@@ -195,6 +195,20 @@ function mainHelpText() {
   ].join("\n");
 }
 
+// The development relay is started separately. Never accept a destination or
+// put a prompt or reference file in the link.
+const IMAGE_BETA_URL = "http://127.0.0.1:60948/generate-image?td_probe=audit";
+const IMAGE_BETA_HELP = [
+  "Usage: tooldrawer generate-image [--json]",
+  "Print the local Image Generator beta link. The CLI does not generate images.",
+  "Run npm run dev:flux from the ToolDrawer repository, then open the link in a desktop browser with WebGPU.",
+  "Enter your prompt there, check the image and save the PNG.",
+].join("\n");
+
+function isImageHandoff(name) {
+  return name === "generate-image" && process.env.TOOLDRAWER_FLUX_BETA === "1";
+}
+
 const COMMAND_HELP = {
   speak: [
     "Usage: tooldrawer speak [text] [options]",
@@ -647,7 +661,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   const first = COMMAND_ALIASES.get(argv[0]?.toLowerCase()) ?? argv[0]?.toLowerCase();
   // These commands only print catalog data, even on errors. Offline jobs still
   // need delivery tracking so their receipts can name the source of a model.
-  if (!first || ["help", "version", "list", "schema"].includes(first)) return executeCli(argv, io);
+  if (!first || isImageHandoff(first) || ["help", "version", "list", "schema"].includes(first)) return executeCli(argv, io);
 
   const runtime = await import("./cli-runtime.mjs");
   const tool = LOCAL_TOOLS.find(t => t.cliName === first);
@@ -693,7 +707,7 @@ async function executeCli(args, io, runtime = {}) {
   const schema = (command === "batch" ? BATCH : findTool(command))?.jsonSchema.input.properties;
 
   const writeHelp = (name) => {
-    const help = name ? COMMAND_HELP[name] : mainHelpText();
+    const help = isImageHandoff(name) ? IMAGE_BETA_HELP : name ? COMMAND_HELP[name] : mainHelpText();
     writeOut(wantsJson ? JSON.stringify({ ok: true, command: name, help }) : help);
   };
 
@@ -704,8 +718,27 @@ async function executeCli(args, io, runtime = {}) {
         if (positionals.length > 1) throw inputError("Expected at most one command name.", "Usage: tooldrawer help [command]");
         const typed = positionals[0] ?? (values.help ? command : undefined);
         const name = COMMAND_ALIASES.get(typed?.toLowerCase()) ?? typed?.toLowerCase();
-        if (typed && !Object.hasOwn(COMMAND_HELP, name)) throw unknownCommandError(typed);
+        if (typed && !isImageHandoff(name) && !Object.hasOwn(COMMAND_HELP, name)) throw unknownCommandError(typed);
         writeHelp(name);
+        return EXIT_CODES.OK;
+      }
+
+      case "generate-image": {
+        if (!isImageHandoff(command)) throw unknownCommandError(first);
+        let values;
+        try {
+          ({ values } = parseArgs({ args: rest, strict: true, allowPositionals: false, options: HELP_OPTIONS }));
+        } catch {
+          // Parser errors can echo private input.
+          throw inputError("This command only prints a link. Enter prompts and choose reference images in the browser.");
+        }
+        if (values.help) {
+          writeHelp(command);
+          return EXIT_CODES.OK;
+        }
+        writeOut(wantsJson
+          ? JSON.stringify({ ok: true, command, mode: "browser-handoff", url: IMAGE_BETA_URL, generated: false })
+          : IMAGE_BETA_URL);
         return EXIT_CODES.OK;
       }
 
