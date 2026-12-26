@@ -92,23 +92,49 @@ test("harmless trailing punctuation and dash variants recover exact live tools a
     ["remove\u2013music", "remove-music"],
     ["find\u2013moments!", "find-moments"],
     ["Remove Fillers & Pauses!", "edit-video"],
+    ["Remove Fillers & Pauses:", "edit-video"],
+    ["\u00abRemove Fillers & Pauses\u00bb", "edit-video"],
+    ["\u00abRemove Fillers & Pauses\u00bb:", "edit-video"],
     ["Remove Fillers&Pauses", "edit-video"],
     ["Remove Fillers& Pauses", "edit-video"],
     ["Remove Fillers &Pauses", "edit-video"],
     ["Remove Fillers&Pauses!", "edit-video"],
+    ["Remove Fillers \uff06 Pauses", "edit-video"],
+    ["Remove Fillers\uff06Pauses", "edit-video"],
+    ["Remove Fillers\uff06 Pauses", "edit-video"],
+    ["Remove Fillers \uff06Pauses", "edit-video"],
+    ["Remove Fillers + Pauses", "edit-video"],
+    ["Remove Fillers+Pauses", "edit-video"],
+    ["Remove Fillers+ Pauses", "edit-video"],
+    ["Remove Fillers +Pauses", "edit-video"],
+    ["Remove Fillers \uff0b Pauses", "edit-video"],
+    ["\u201cRemove Fillers \uff06 Pauses\u201d", "edit-video"],
+    ["\u201cRemove Fillers + Pauses\u201d!", "edit-video"],
     ["Remove  Fillers  &  Pauses", "edit-video"],
     ["Remove_Fillers_&_Pauses", "edit-video"],
     ["Remove Fillers and Pauses?", "edit-video"],
     ["Remove background music\u3002", "remove-music"],
+    ["Remove Background Music:", "remove-music"],
+    ["Remove Background Music\uff1a", "remove-music"],
     ["clean-audio\uff01", "clean-audio"],
     ["find-moments\uff1f", "find-moments"],
     ["edit-video\uff0e", "edit-video"],
     ["cutout\u3001", "cutout"],
     ["9:16 video", "reframe-video"],
     ["9:16 video!", "reframe-video"],
+    ["9 : 16 video", "reframe-video"],
+    ["9 \u00d7 16 video", "reframe-video"],
+    ["9\u00d716 video", "reframe-video"],
+    ["9 x 16 video", "reframe-video"],
+    ["9x16 video", "reframe-video"],
     ["9\u223616 video", "reframe-video"],
     ["9\uff1a16 video", "reframe-video"],
     ["crop to 9:16", "reframe-video"],
+    ["crop to 9 : 16", "reframe-video"],
+    ["crop to 9 \u00d7 16", "reframe-video"],
+    ["crop to 9\u00d716", "reframe-video"],
+    ["crop to 9 x 16", "reframe-video"],
+    ["crop to 9x16", "reframe-video"],
     ["crop to 9\u223616", "reframe-video"],
     ["crop to 9\uff1a16", "reframe-video"],
     ["\u201ccrop video\u201d", "reframe-video"],
@@ -180,16 +206,28 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
     "./clean-audio",
     "read/aloud",
     "C:\\tools\\speak",
-    // Code, flags, quotes, symbols and edge inputs
+    // Code, flags, quotes, ratios, symbols and edge inputs
     "speak()",
     '"speak()"',
+    "\u00abspeak()\u00bb",
     "cutout()",
     "read_aloud()",
     "clean()",
     "speak;",
     "cutout;",
-    "voice:",
-    "voice\uff1a",
+    "https://example.com/speak:",
+    "/speak:",
+    "cutout.png:",
+    "\u00ab/speak\u00bb",
+    "\u00abcutout.png\u00bb",
+    "\u00ab\u00abvoice\u00bb\u00bb",
+    '\u00abvoice"',
+    "91:6 video",
+    "91 : 6 video",
+    "91 \u00d7 6 video",
+    "916 video",
+    "crop to 91:6",
+    "crop to 916",
     "--speak",
     "--cutout",
     "-clean",
@@ -206,6 +244,15 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
     "a&b",
     "a && b",
     "a&&b",
+    "a ++ b",
+    "c++",
+    "+voice",
+    "voice+",
+    "clean+audio",
+    "clean + audio",
+    "clean & audio",
+    "crop+video",
+    "read+aloud",
     "&voice",
     "voice&",
     "!!!",
@@ -245,6 +292,13 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
     "cutout.png",
     "voice.wav",
     "read/aloud",
+    "clean+audio",
+    "crop+video",
+    "read+aloud",
+    "clean & audio",
+    "91:6 video",
+    "crop to 91:6",
+    "916 video",
   ]) {
     assert.equal(getToolById(trap), null, `trap getToolById(${JSON.stringify(trap)})`);
     const res = searchTools(trap);
@@ -455,15 +509,23 @@ test("live IDs and display names beat former aliases and legacy synonyms while p
   assert.deepEqual(synth.searchCatalog("foo_bar").liveMatches.map((t) => t.id), ["foo_bar"]);
   assert.deepEqual(synth.searchCatalog("foo-bar").liveMatches.map((t) => t.id), ["foo-bar"]);
 
-  // 5. "&" vs "and" display names: literal name wins on collision; otherwise "&" matches "and" and compact "&".
+  // 5. "&" vs "and" display names: literal name wins on collision; conjunction equivalents stay limited to actual "&" names.
   assert.equal(synth.getToolById("Trim & Split")?.id, "trim-split");
   assert.equal(synth.getToolById("Trim&Split")?.id, "trim-split");
   assert.equal(synth.getToolById("Trim& Split")?.id, "trim-split");
   assert.equal(synth.getToolById("Trim &Split")?.id, "trim-split");
+  assert.equal(synth.getToolById("Trim \uff06 Split")?.id, "trim-split");
+  assert.equal(synth.getToolById("Trim + Split")?.id, "trim-split");
+  assert.equal(synth.getToolById("\u00abTrim & Split\u00bb:")?.id, "trim-split");
   assert.equal(synth.getToolById("Trim  &  Split!")?.id, "trim-split");
   assert.equal(synth.getToolById("Trim and Split")?.id, "trim-and-split-alt");
   assert.equal(synth.getToolById("Trim and Split!")?.id, "trim-and-split-alt");
-  for (const q of ["Mix & Master", "Mix&Master", "Mix and Master", "mix-and-master", "Mix and Master!"]) {
+  // Tools without "&" do not accept "+" or "&" as word separators.
+  assert.equal(synth.getToolById("crop + video"), null);
+  assert.equal(synth.getToolById("crop & video"), null);
+  assert.equal(synth.getToolById("audio + trim"), null);
+  assert.equal(synth.getToolById("audio & trim"), null);
+  for (const q of ["Mix & Master", "Mix&Master", "Mix \uff06 Master", "Mix + Master", "Mix and Master", "mix-and-master", "Mix and Master!"]) {
     assert.equal(synth.getToolById(q)?.id, "mix-master", `getToolById(${JSON.stringify(q)})`);
     assert.deepEqual(synth.searchCatalog(q).liveMatches.map((t) => t.id), ["mix-master"], `searchCatalog(${JSON.stringify(q)})`);
   }
