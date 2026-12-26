@@ -2,7 +2,10 @@
 // and keyboard/touch grid navigation over the server-rendered tool links.
 import { categoriesFor, categoryId, categoryLabel, expandTitleMatches, quickMatch, toolMatchesCategory } from "../../tools/categories.js";
 import { classifyIntent } from "../../tools/intent-category.js";
+import { isBareFilename } from "../../tools/search-filenames.js";
 import { metric, reportError } from "../metrics.js";
+
+const noMatch = "No clear match for this request.";
 
 const isTextEntry = (el) =>
   Boolean(el && (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT" ||
@@ -101,12 +104,18 @@ export function installDirectory() {
     }
   }
 
+  function matches(query) {
+    if (!query) return { tools: catalog, matched: catalog.length, message: "" };
+    if (intentMod) return intentMod.rankTools(query, catalog);
+    // Enter can open a quick match before the full ranker loads.
+    if (isBareFilename(query.slice(0, 512), catalog)) return { tools: catalog, matched: 0, message: noMatch };
+    return quickMatch(query, catalog);
+  }
+
   function render() {
     const query = search.value.trim();
     if (clearBtn) clearBtn.hidden = !search.value;
-    const found = query
-      ? (intentMod ? intentMod.rankTools(query, catalog) : quickMatch(query, catalog))
-      : { tools: catalog, matched: catalog.length, message: "" };
+    const found = matches(query);
 
     syncCats(found, query);
 
@@ -156,7 +165,7 @@ export function installDirectory() {
         );
       } else if (found.message || query.length >= 3) {
         setNote(
-          found.message || "No clear match for this request.",
+          found.message || noMatch,
           "Clear search",
           () => {
             search.value = "";
