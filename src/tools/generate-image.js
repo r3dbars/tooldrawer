@@ -8,6 +8,28 @@ import { showTransfer } from "../ui/components/model-progress.js";
 // Keep removal available even on a fresh visit without the manifest.
 const offlineRevision = "e7b7dc27f91deacad38e78976d1f2b499d76a294";
 const storageHint = "Allow 16 GB of free space for the model, plus extra room for your browser.";
+function amount(bytes) {
+  return bytes >= 1e9 ? Math.ceil(bytes / 1e8) / 10 + " GB" : Math.ceil(bytes / 1e6) + " MB";
+}
+
+// Count only bytes received since the first sample of this transfer.
+// Repairs can increase the total, and verification can pause the network.
+function downloadEstimate() {
+  let start, last;
+  return ({ received, total }) => {
+    const now = performance.now();
+    if (!last || total !== last.total || received < last.received || now - last.time > 15000)
+      start = { received, time: now };
+    last = { received, total, time: now };
+    const elapsed = now - start.time;
+    const bytes = received - start.received;
+    if (elapsed < 3000 || bytes <= 0 || received >= total) return "";
+    const seconds = (total - received) * elapsed / bytes / 1000;
+    if (seconds < 60) return "Less than a minute left to download";
+    return "About " + Math.ceil(seconds / 60) + " min left to download";
+  };
+}
+
 const filename = "tooldrawer-image.png";
 
 // Run the same storage and graphics checks as the engine before offering
@@ -31,8 +53,10 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   function emit(label) {
     try { onImageEvent?.(label); } catch { /* Reporting must never interrupt a job. */ }
   }
-  const pro = el("a", "note", "About ToolDrawer Pro");
+  const pro = el("a", "note", "Explore future paid cloud generation with ToolDrawer Pro");
   pro.href = "/pro";
+  pro.target = "_blank";
+  pro.rel = "noopener noreferrer";
   pro.hidden = true;
   pro.onclick = () => { if (!disposed && !pro.hidden) emit("pro_interest"); };
   const panel = el("div", "studio");
@@ -44,6 +68,13 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   const note = el("div", "note", "Checking this browser…");
   note.role = "status";
   const transfer = el("div");
+  const estimate = el("div", "note");
+  estimate.setAttribute("aria-live", "off");
+  let stale;
+  function clearTransfer() {
+    clearTimeout(stale);
+    transfer.replaceChildren();
+  }
   const picture = el("img");
   picture.style.cssText =
     "width:min(100%,512px);height:auto;border-radius:14px;align-self:center";
@@ -161,7 +192,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     worker = null;
     composition.setBusy(false);
     onBusyChange(false);
-    transfer.replaceChildren();
+    clearTransfer();
     cancel.hidden = true;
     upscale.disabled = false;
     example.disabled =
@@ -170,9 +201,22 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       remove.disabled =
         false;
   }
-  function offer(label, allowDownload = false) {
+  function offer(label, allowDownload = false, deviceMessage) {
     submit.textContent = label;
-    submit.onclick = () => run("generate", allowDownload);
+    if (allowDownload) {
+      const warning = deviceMessage?.includes("Free space is unknown")
+        ? "Free space is unknown. Check your disk first. " : "";
+      transfer.replaceChildren(el("div", "note", warning +
+        (delivery === "direct"
+          ? "Even after checks pass, generation can run out of memory. On a 24 GB or 32 GB computer, start at 512 × 512. "
+          : "") +
+        "Your prompt and reference stay on this device."));
+    }
+    // A queued click must not authorize a different offer after reinspection.
+    const start = () => {
+      if (submit.onclick === start) return run("generate", allowDownload);
+    };
+    submit.onclick = start;
   }
   function removed() {
     stop();
@@ -195,10 +239,13 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     if (disposed || worker || loading) return;
     if (action === "generate" && composition.pending) return;
     if (action === "generate" && !field.value.trim()) {
-      note.textContent = "Describe your picture first, or try an example.";
+      const hint = "Describe your picture first, or try an example.";
+      if (!note.textContent.startsWith(hint))
+        note.textContent = hint + " " + note.textContent;
       field.focus();
       return;
     }
+    clearTransfer();
     if (action !== "generate") release();
     pro.hidden = true;
     note.textContent = action === "inspect" ? checking :
@@ -266,6 +313,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     composition.setBusy(true);
     cancel.hidden = action !== "generate";
     if (!cancel.hidden) onBusyChange(true);
+    let eta = downloadEstimate();
     let downloading = false, generating = false;
     function beginGeneration() {
       if (generating) return;
@@ -282,11 +330,11 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       // Even a worker crash before its first progress report may leave parts.
       if (action === "inspect") offline = true;
       if (allowDownload || action === "inspect") remove.hidden = false;
-      if (recovery === "quota" || /free (more )?disk space|check free disk space/i.test(message))
+      if (recovery === "quota" || /free (more |enough )?disk space/i.test(message))
         note.textContent = "Free up disk space, then choose Check model to resume. " + storageHint;
       if (recovery === "needs_download") {
         offer("Download or repair & generate", true);
-        if (delivery === "direct") note.textContent += " Files come from Hugging Face. " + storageHint;
+        note.textContent += (delivery === "direct" ? " Files come from Hugging Face." : "") + " " + storageHint;
       } else {
         retry();
       }
@@ -300,9 +348,18 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       if (data.transfer) {
         if (!downloading) emit("download_started");
         downloading = true;
-        if (data.transfer.received === data.transfer.total) note.textContent = "Checking the download…";
-        else note.textContent = "Downloading model. Cancel to resume later.";
-        return showTransfer(transfer, data.transfer);
+        const stage = data.transfer.received === data.transfer.total
+          ? "Checking the download…" : "Downloading model. Cancel to resume later.";
+        if (note.textContent !== stage) note.textContent = stage;
+        showTransfer(transfer, data.transfer);
+        clearTimeout(stale);
+        const remaining = eta(data.transfer);
+        if (remaining) {
+          if (transfer.children[1] !== estimate) transfer.append(estimate);
+          estimate.textContent = remaining;
+          stale = setTimeout(() => { estimate.textContent = ""; }, 15000);
+        } else estimate.textContent = "";
+        return;
       }
       if (data.status) {
         // The engine enters prompt processing only after checking every file.
@@ -311,7 +368,8 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
           remove.hidden = false;
           beginGeneration();
         }
-        transfer.replaceChildren();
+        clearTransfer();
+        eta = downloadEstimate();
         note.textContent = data.status;
         return;
       }
@@ -365,8 +423,18 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         };
         probe.onmessage = ({ data: check }) => {
           if (worker !== probe) return;
+          if (check.code === "quota" || check.code === "quota_unknown") {
+            stop();
+            retry();
+            const missing = data.total - data.stored;
+            note.textContent = check.code === "quota_unknown" ? check.message :
+              "Not enough space in this browser. " +
+              (missing > 0 ? "Allow about " + amount(missing + missing / 10) + " free including extra room. " : "") +
+              "Free up space, then choose Check model. Saved files stay here.";
+            return;
+          }
           if (check.ok !== true) return blocked(check.message);
-          present(data);
+          present(data, check.message);
         };
         const { width, height } = composition.options();
         probe.postMessage({ width, height, handheld: handheld(), stored: data.stored, total: data.total });
@@ -376,22 +444,24 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         if (probeURL) URL.revokeObjectURL(probeURL);
       }
     };
-    function present(data) {
+    function present(data, deviceMessage) {
       stop();
       const complete = data.total > 0 && data.stored === data.total;
       if (data.ready) offer("Generate image");
       else if (complete) offer("Check model & generate");
-      else if (data.stored) offer("Resume download & generate", true);
-      else offer("Download 16 GB & generate", true);
+      else if (data.stored) offer("Resume download & generate", true, deviceMessage);
+      else offer("Download 16 GB & generate", true, deviceMessage);
       note.textContent = data.blob
         ? (data.width ?? data.size) + " × " + (data.height ?? data.size) + " PNG · Created on this device"
         : data.ready
-          ? "Ready to generate. Your prompt and reference stay on this device."
+          ? "Ready to generate for free. Your prompt and reference stay on this device."
           : complete
-            ? "Model files found. Check them before generating."
-            : (data.stored ? "Resume the download. " : "") + storageHint +
-              (delivery === "direct" ? " Files come from Hugging Face." : "") +
-              " Your prompt and reference stay here. Generation needs a high-memory desktop with WebGPU.";
+            ? "Model files found. We’ll check them locally and ask before downloading repairs."
+            : (data.stored >= 1e6
+              ? "About " + amount(data.total - data.stored) + " left, up to 16 GB with repairs. Allow 10% extra space."
+              : storageHint) +
+              (delivery === "direct" ? " Files come from Hugging Face." : "");
+
       if (data.blob && openLocal && upscale.hidden)
         note.textContent += " · Too large for Image Upscaler";
     }

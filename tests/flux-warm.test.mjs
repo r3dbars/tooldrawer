@@ -544,3 +544,85 @@ test("a pending reference replacement cannot submit the previous file", async t 
   assert.equal(submit.disabled, false);
   assert.equal(generate().sent.reference, replacement);
 });
+
+test("resume measures new bytes only and drops stale estimates on stalls, repair and cancel", async t => {
+  let now = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { generate, transfer, note, cancel, workers } = await panel(t,
+    { stored: 12e9, total: 16e9, revision: "A" }, undefined, { performance: { now: () => now } });
+  assert.match(note.textContent, /4 GB left.*16 GB with repairs/);
+  const worker = generate();
+  const sample = (received, total = 4e9) => worker.reply({ transfer: { received, total } });
+  sample(1e9);
+  now = 2000;
+  sample(1.04e9);
+  assert.equal(transfer.children.length, 1);
+  now = 5000;
+  sample(1.1e9);
+  const estimate = transfer.children[1];
+  assert.match(estimate.textContent, /About 3 min/);
+  now += 16000;
+  t.mock.timers.tick(16000);
+  assert.equal(estimate.textContent, "");
+  sample(2e9);
+  assert.equal(estimate.textContent, "");
+  now += 5000;
+  sample(3e9);
+  assert.match(estimate.textContent, /Less than a minute/);
+  sample(3.1e9, 5e9);
+  assert.equal(estimate.textContent, "");
+  cancel.onclick();
+  sample(5e9, 5e9);
+  assert.equal(transfer.children.length, 0);
+  assert.equal(workers.at(-1).sent.allowDownload, false);
+});
+
+test("space recovery keeps saved files and requires fresh consent after the browser check", async t => {
+  const inventory = { stored: 12e9, total: 16e9, revision: "A" };
+  const events = [];
+  const { workers, submit, remove, pro, transfer, note, generate, size, tool } =
+    await panel(t, inventory, label => events.push(label), { __FLUX_BETA__: true });
+  workers.at(-1).reply({ ok: false, code: "quota" });
+  assert.match(note.textContent, /4.4 GB.*Check model/);
+  assert.ok(pro.hidden && !remove.hidden);
+  submit.onclick();
+  assert.equal(workers.at(-1).sent.allowDownload, false);
+  workers.at(-1).reply(inventory);
+  workers.at(-1).reply({ ok: true, message: "Free space is unknown. Check disk space before downloading." });
+  const warning = transfer.children[0].textContent;
+  assert.match(warning, /Free space is unknown.*run out of memory.*24 GB or 32 GB.*512 × 512/);
+  assert.match(warning, /stay on this device/);
+  generate("  ");
+  assert.match(note.textContent, /Hugging Face/);
+  tool.applyInput({ text: "A green kite above a lake" });
+  const stale = submit.onclick;
+  const staleCount = workers.length;
+  size.dispatchEvent(new Event("change"));
+  workers.at(-1).reply({ ...inventory, ready: true, stored: inventory.total, revision: "B" });
+  workers.at(-1).reply({ ok: true });
+  assert.match(note.textContent, /Ready to generate/);
+  assert.equal(transfer.children.length, 0);
+  const count = workers.length;
+  assert.equal(count, staleCount + 2);
+  stale();
+  assert.equal(workers.length, count);
+  assert.equal(generate().sent.allowDownload, false);
+  assert.deepEqual(events, []);
+});
+
+test("unsupported desktops can explore future Pro separately without sharing the draft", async t => {
+  const events = [];
+  const { workers, pro, tool } = await panel(t, { stored: 0, total: 16e9, revision: "A" },
+    (...args) => events.push(args), { __FLUX_BETA__: true });
+  tool.applyInput({ text: "A yellow bicycle near the sea" });
+  workers.at(-1).reply({ ok: false, code: "webgpu", message: "Enable hardware acceleration." });
+  assert.deepEqual(events, [["unsupported"]]);
+  assert.equal(pro.href, "/pro");
+  assert.equal(pro.target, "_blank");
+  assert.match(pro.rel, /noreferrer/);
+  assert.match(pro.textContent, /future paid cloud/);
+  pro.onclick();
+  assert.deepEqual(events, [["unsupported"], ["pro_interest"]]);
+  assert.equal(workers.length, 2);
+  assert.ok(workers.every(w => !w.sent.allowDownload && !("prompt" in w.sent)));
+});
