@@ -46,7 +46,7 @@ What the audit leaves open:
 
 - **A batch shares settings.** A folder can use one voice, target image width, solid background option or video pause policy. For different settings, group the files or use individual calls.
 - **Matching file types aren't enough.** The agent has to compare lengths and image sizes with the limits above before it joins two tools.
-- **Permanent captions need a person.** Add Captions currently runs on the website and in hosted panels. A local agent can deliver a separate SRT or VTT. Only promise a video with captions on the picture when a person can finish the export.
+- **Check the version before promising captions on the picture.** Since 0.10.0 an agent can burn them in with `add-captions` or local MCP `add_captions`. On an older copy it can only deliver a separate SRT or VTT. See [the steps](agent-cli.md#burn-captions-into-a-vertical-video).
 - **Check the files.** Follow the [composition trials](agent-trials.md#testing-whether-an-agent-can-combine-local-tools) and [quality checklist](tool-quality.md#agent-execution-and-handoff). A successful call can still produce an unusable result.
 
 ## What we aim for

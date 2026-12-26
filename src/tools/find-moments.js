@@ -267,6 +267,10 @@ export async function runFindMoments(ctx, files) {
   searchActions.append(keyRow, bestChip);
   searchForm.append(inputWrap, searchActions, photoInput);
 
+  // A failed search keeps the last results, so say beside the field that they are not new.
+  const searchNote = el("p", "fm-clip-note");
+  searchNote.setAttribute("role", "status");
+
   const refChipRow = el("div");
   refChipRow.hidden = true;
 
@@ -352,7 +356,8 @@ export async function runFindMoments(ctx, files) {
     saveFrameBtn.textContent = "Saving…";
     try {
       const pngBlob = await captureFramePng(player, m.peakSec, wsSignal);
-      if (!wsSignal.aborted && pngBlob) {
+      if (!wsSignal.aborted) {
+        if (!pngBlob) throw new Error("No frame to save");
         const stamp = formatTimestamp(m.peakSec).replaceAll(":", "m") + "s";
         save(pngBlob, outputName(file.name, `frame-${stamp}.png`, `frame-${stamp}.png`));
       }
@@ -470,7 +475,7 @@ export async function runFindMoments(ctx, files) {
     exportBar.append(sendBtn);
   }
 
-  root.append(searchForm, refChipRow, stage, summaryRow, saveRow, listEl, exportBar);
+  root.append(searchForm, searchNote, refChipRow, stage, summaryRow, saveRow, listEl, exportBar);
 
   // ---- Playback wiring ----
   let rafId = 0;
@@ -637,7 +642,7 @@ export async function runFindMoments(ctx, files) {
 
     const count = state.moments.length;
     if (state.mode === "highlights") {
-      summaryText.textContent = count ? `${count} best moments found` : "No standout moments detected";
+      summaryText.textContent = count ? `${count} best ${count === 1 ? "moment" : "moments"} found` : "No standout moments detected";
     } else if (state.mode === "image") {
       summaryText.textContent = count
         ? `${count} matching ${count === 1 ? "moment" : "moments"} for reference photo`
@@ -651,6 +656,7 @@ export async function runFindMoments(ctx, files) {
     copyBtn.disabled = count === 0;
     saveClipBtn.disabled = saveFrameBtn.disabled = count === 0;
     say("");
+    searchNote.textContent = "";
     saveJsonBtn.disabled = count === 0;
     resetSend();
 
@@ -745,6 +751,7 @@ export async function runFindMoments(ctx, files) {
     } catch (err) {
       if (!isAbortError(err, wsSignal) && gen === searchGen) {
         reportError("model_infer", err, { tool: "find-moments" });
+        searchNote.textContent = "Could not search for that. Press Find to try again.";
       }
     } finally {
       if (gen === searchGen) {
@@ -780,6 +787,7 @@ export async function runFindMoments(ctx, files) {
     } catch (err) {
       if (!isAbortError(err, wsSignal) && gen === searchGen) {
         reportError("input_decode", err, { tool: "find-moments" });
+        searchNote.textContent = "Could not match this photo. Try a JPG, PNG or WebP.";
       }
     } finally {
       if (gen === searchGen) {

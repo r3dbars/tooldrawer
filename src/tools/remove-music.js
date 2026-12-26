@@ -833,15 +833,24 @@ export async function runRemoveMusic(ctx, files) {
   deck.append(notice);
 
   // 4. Visible 1-click Save voice WAV (primary) + Save music WAV (secondary).
-  const exportStem = (stem, eventName) => {
+  // A failure is said here, beside the keys. The tracks stay ready to save again.
+  const exportStem = async (stem, eventName) => {
     if (gone) return;
+    let blob;
+    notice.textContent = warningText;
     try {
-      const blob = stem.blob();
-      report(eventName);
-      save(blob, stem.filename);
+      blob = stem.blob();
     } catch (error) {
       reportError("output", error, { tool: TOOL_ID });
-      throw markReported(error);
+      notice.textContent = "Could not prepare this WAV. Try again.";
+      return;
+    }
+    report(eventName);
+    try {
+      await save(blob, stem.filename);
+    } catch {
+      // save() has already reported why.
+      if (!gone) notice.textContent = "Could not save this WAV. Try again.";
     }
   };
 
