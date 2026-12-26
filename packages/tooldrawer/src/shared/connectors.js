@@ -53,7 +53,7 @@ export const SETUP = {
     action: "Open ChatGPT",
     steps: [
       "In Plugins on chatgpt.com, choose + → Add custom MCP server.",
-      "Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install.",
+      "Name it ToolDrawer and describe it, for example “Transcribe audio on my device.” Under Connection, paste the URL and choose no authentication. Review the warning before you continue. Choose Create as a plugin, review the tools, then select Install.",
       "In a new chat, type @ and select ToolDrawer.",
     ],
     phone: "On a phone, use chatgpt.com in your browser. The ChatGPT app can’t add custom servers.",

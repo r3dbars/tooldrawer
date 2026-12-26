@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { websiteApps } from "../src/website.js";
+import { runCli } from "../packages/tooldrawer/src/cli.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
 import { CLIENT_SETUP, clientSetup } from "../src/client-setup.js";
@@ -9,8 +10,8 @@ import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { shareImageAlt } from "../src/brand.js";
 import { INSTALL_LEDE, INSTALL_TOOLS, NOT_ON_NPM, installMarkdown } from "../src/worker/install-md.js";
 import worker from "../src/worker/index.js";
-import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, LOCAL_STDIO, SETUP } from "../src/connectors.js";
-import { read } from "./helpers.mjs";
+import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, LOCAL_STDIO, SETUP, firstRun } from "../src/connectors.js";
+import { read, readJson } from "./helpers.mjs";
 
 const PUBLIC = new URL("../public/", import.meta.url);
 const html = read("public/install.html");
@@ -46,7 +47,6 @@ const COMMANDS = {
   "cmd-codex": cli("codex"),
   "cmd-gemini": cli("gemini"),
   "cmd-openclaw": cli("openclaw"),
-  "cmd-cli": 'npx -y tooldrawer speak "Hello from ToolDrawer." -o hello.wav',
   "cmd-stdio": LOCAL_MCP_COMMAND,
   "prefetch-claude-desktop": LOCAL_PREFETCH,
   "prefetch-windsurf": LOCAL_PREFETCH,
@@ -147,13 +147,41 @@ test("editor config files register the same stdio server", () => {
   assert.match(html, /~\/\.config\/devin\/mcp_config\.json/);
 });
 
-test("the terminal and agent examples produce the same recording", () => {
-  assert.doesNotMatch(html, /youtube/i);
-  for (const id of ["ask-speak", "cmd-cli"]) {
-    assert.match(pre(id), /hello\.wav/);
-    assert.match(pre(id), /Hello from ToolDrawer/);
+test("the two copyable commands pass the same recording to the subtitle tool", async () => {
+  const markdown = installMarkdown("https://tooldrawer.app");
+  const prompt = pre("ask-speak");
+  assert.ok(markdown.includes(prompt));
+  const sentence = "The red kite sailed over the dunes.";
+  const sink = { write: () => true };
+  for (const [id, args] of [
+    ["cmd-cli", ["speak", sentence, "-o", "kite.wav"]],
+    ["cmd-subtitles", ["transcribe", "kite.wav", "--format", "srt", "-o", "kite.srt"]],
+  ]) {
+    const command = pre(id);
+    const expected = args.map(arg => arg.includes(" ") ? JSON.stringify(arg) : arg).join(" ");
+    assert.equal(command, LOCAL_PREFETCH.replace("--version", expected));
+    for (const guide of [markdown, read("llms-install.md"), read("docs/agent-cli.md")]) assert.ok(guide.includes(command), id);
+    assert.equal(await runCli([...args, "--help"], { stdout: sink, stderr: sink }), 0, id);
+    assert.ok(prompt.includes(args.at(-1)));
   }
-  assert.match(html, /Play <code>hello\.wav/);
+  assert.ok(prompt.includes(sentence));
+  assert.match(html, /Play <code>kite\.wav/);
+});
+
+test("the workflow links resolve to indexed agent skills in both install formats", () => {
+  const site = "https://example.com";
+  const markdown = installMarkdown(site);
+  const { skills } = readJson("public/.well-known/agent-skills/index.json");
+  for (const name of ["free-text-to-speech", "subtitle-generator"]) {
+    const { url } = skills.find(skill => skill.name === name);
+    assert.ok(html.includes(`href="${url}"`));
+    assert.ok(markdown.includes(`](${site}${url})`));
+    assert.ok(read("public" + url).includes("name: " + name));
+  }
+});
+
+test("the local call names match the CLI commands", () => {
+  assert.doesNotMatch(html, /youtube/i);
   for (const id of Object.keys(websiteApps)) {
     const cli = id === "voice" ? "speak" : id;
     assert.equal(LOCAL_TOOLS.find(t => t.cliName === cli)?.mcpName, cli.replaceAll("-", "_"));
@@ -196,7 +224,25 @@ test("Claude and ChatGPT visitors find their own next steps and the privacy rule
     const text = decode(section).replace(/\s+/g, " ");
     for (const step of SETUP[host].steps.slice(1)) assert.ok(text.includes(step), step);
   }
-  assert.ok(html.includes(FILE_PRIVACY));
+  const markdown = installMarkdown("https://example.com");
+  for (const part of [FILE_PRIVACY, firstRun("claude"), SETUP.claude.limits, SETUP.chatgpt.limits]) {
+    assert.ok(decode(html).includes(part), part);
+    assert.ok(markdown.includes(part), part);
+  }
+  assert.ok(html.includes('href="/transcribe"'));
+  assert.ok(markdown.includes("[open Speech to Text in the browser](https://example.com/transcribe)"));
+});
+
+test("the chat setup check routes to Speech to Text without sending a recording", async () => {
+  const res = await worker.fetch(new Request("https://example.com/mcp?td_probe=audit", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "transcribe_audio", arguments: {} } }),
+  }), {});
+  assert.equal(res.status, 200);
+  const { result } = await res.json();
+  assert.equal(result.structuredContent.tab, "transcribe");
+  assert.equal(new URL(result.structuredContent.webUrl).pathname, "/transcribe");
 });
 
 test("the site's coding-agent commands are the ones verified here", () => {

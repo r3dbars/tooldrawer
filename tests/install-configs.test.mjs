@@ -264,9 +264,13 @@ test("setup offers the commands npm has and none it lacks", () => {
   assert.ok(page.includes(VIDEO_NOTE) && read("public/install.html").includes(VIDEO_NOTE));
   assert.ok(page.includes(BATCH_NOTE) && decodeHtml(read("public/install.html")).includes(BATCH_NOTE.replaceAll("`", "")));
   assert.match(VIDEO_NOTE, /Reframe Video needs the same setup\. Its local command needs version 0\.9\.0 or later/);
-  // The setup prompt and llms-install.md say how many calls a current server lists: each tool and run_batch.
-  assert.equal(LOCAL_TOOLS.length - NOT_ON_NPM.length + 1, 9);
-  assert.match(SETUP_PROMPT, /0\.10\.0 or later has nine, including add_captions, reframe_video and run_batch/);
+  // Check capabilities by name. A newer server can list extra tools.
+  const published = new Set([...INSTALL_TOOLS.map(tool => tool.local), "run_batch"]);
+  for (const call of ["speak", "transcribe", "add_captions", "reframe_video", "run_batch"]) {
+    assert.ok(published.has(call), call);
+    assert.ok(SETUP_PROMPT.includes(call), call);
+  }
+  assert.match(SETUP_PROMPT, /0\.10\.0 or later/);
   const install = read("llms-install.md");
   for (const name of [...LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName), "run_batch"]) assert.ok(install.includes("`" + name + "`"), `llms-install.md: ${name}`);
   assert.match(VIDEO_NOTE, /0\.12\.0 or later it also cuts chosen words by number\. To pick words on screen, open it in chat or on the website/);
