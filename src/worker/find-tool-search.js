@@ -29,7 +29,7 @@ export function searchWith(rank) {
   const single = (query, scope, step = false) => {
     let ranked;
     const opinion = () => ranked ??= rank(query);
-    const result = search(query, scope, opinion, termsWith(opinion));
+    const result = search(query, scope, opinion, termsWith(opinion, scope));
     if (!ranked || result.boundary || !result.liveMatches.length) return result;
 
     // If a chain needs a specific hidden job, the next available class is
@@ -123,10 +123,12 @@ function conversionSteps(single, query, scope, [first, next], [source, target]) 
 // request ("and summarize it", "for a collage"). When a tool's own job is named
 // strongly too, and the word model picks that same tool over "unsupported",
 // that job is the point of the request: rank the tools.
-function termsWith(rank) {
+function termsWith(rank, scope) {
   const mainJob = (q) => {
     const { strong } = jobTerms.scoreTerms(q);
-    return strong.size > 0 && strong.has(rank(q)[0]?.id);
+    if (!strong.size) return false;
+    const id = rank(q)[0]?.id;
+    return strong.has(id) && (!scope || scope[id]);
   };
   const boundaryRules = jobTerms.boundaryRules.map((rule) =>
     rule.sideJob ? { ...rule, test: (q) => rule.test(q) && !mainJob(q) } : rule);
@@ -175,9 +177,13 @@ function search(query, scope, rank, terms) {
     (id !== "edit-video" || id === current || jobTerms.namesVideo(query)) &&
     (id !== "reframe-video" || wantsVerticalVideo(normalized));
   if (live.has(current) && !rankedClasses.some(r => r.id === current) && eligible(current)) return result;
+  const eligibleClasses = rankedClasses.filter(r => eligible(r.id));
+  // A hidden model winner does not endorse the next available tool.
+  const winner = eligibleClasses[0]?.id;
+  if (scope && live.has(winner) && !scope[winner]) return result;
   // Strong catalog evidence limits the word model to the shortlist.
-  const pool = rankedClasses.filter(r => available(r) &&
-    (!result.strongCatalog || result.liveMatches.some(t => t.id === r.id)) && eligible(r.id));
+  const pool = eligibleClasses.filter(r => available(r) &&
+    (!result.strongCatalog || result.liveMatches.some(t => t.id === r.id)));
   const challenger = pool[0]?.id;
   const short = wordCount <= SHORT_WORDS;
   // On short requests, an input alone can push several plausible tools
