@@ -2090,7 +2090,7 @@ export function createVoiceTool({
     setAttr(b, "role", "radio");
     setAttr(b, "aria-label", `${v.name}, ${v.reg}, ${v.tone}`);
     b.innerHTML =
-      `<span class="krow"><i class="kled"></i><span class="kreg">${v.reg}</span></span>` +
+      `<span class="krow"><span class="kreg">${v.reg}</span></span>` +
       `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
     kregEls.push(b.querySelector(".kreg"));
     bind(b, "click", () => {

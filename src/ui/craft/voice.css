@@ -36,19 +36,16 @@
   color: var(--td-accent);
   text-decoration-color: var(--td-gold);
 }
+/* The card's outline and the check mark show the picked voice. */
 :where(body.standalone) #v-keys .key[aria-checked="true"] {
-  background: var(--td-soft);
-  box-shadow:
-    inset 0 0 0 1px var(--td-line),
-    inset 0 -1px 0 var(--td-gold);
-  border-radius: var(--td-radius);
+  background: none;
+  box-shadow: none;
+}
+:where(body.standalone) #v-keys .krow {
+  justify-content: flex-end;
 }
 :where(body.standalone) .key[aria-checked="true"] .kname {
   color: var(--td-ink);
-}
-:where(body.standalone) .key[aria-checked="true"] .kled {
-  background: var(--td-gold);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--td-gold) 22%, transparent);
 }
 :where(body.standalone) .app.editing .editor:focus {
   box-shadow: inset 0 0 0 1px var(--td-ring);
@@ -62,7 +59,7 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :where(body.standalone) :is(.sent, #v-keys .key, .kled) {
+  :where(body.standalone) :is(.sent, #v-keys .key) {
     transition:
       color var(--td-fast) var(--td-ease),
       background-color var(--td-fast) var(--td-ease),
