@@ -252,7 +252,7 @@ Add a `compact` object to the file's entry in [`src/tools/model-files.json`](../
 - `bytes`, `parts` and `sha256` describe the `.tdk` file itself. `parts` holds one base64 SHA-256 per 4 MiB block, the same as for originals.
 - `decoded` is the hex SHA-256 of the decoded ONNX file. Its length must equal the original's `bytes`.
 - Use exactly these four keys. No `gzip` key: compact objects have no gzip copy. The test `tests/kokoro-compact.test.mjs` enforces this, and `scripts/build-html.mjs` packs exactly these four fields into the built manifest.
-- Only the two Kokoro loader files have compact entries today. `tests/kokoro-compact.test.mjs` asserts them, so update it when you add one.
+- Only the two Kokoro loader files and IS-Net (Background Remover's second opinion) have compact entries today. `tests/kokoro-compact.test.mjs` and `tests/cutout-second-opinion.test.mjs` assert them, so update those when you add one.
 - A modified file needs a notice that says what changed. Add it to [`public/licenses/compact.txt`](../public/licenses/compact.txt). Apache-2.0 requires one for every changed file.
 
 ### Upload
@@ -300,6 +300,7 @@ For a new model, add a guard like this for any host where the compact path is no
 | Whisper tiny.en | encoder + decoder (int8) | 24,216,287 B | 17,717,729 B | −26.8% | 80 synthetic utterances, WER +0.40 pt vs shipped | research only (`lab/O18`) |
 | Moonshine tiny | encoder + decoder (int8) | 20,418,755 B | 15,676,869 B | −23.2% | 80 synthetic utterances, WER −0.13 pt vs shipped | research only (`lab/O18`) |
 | Kokoro FP32, lossless | WebGPU | 301,263,805 B | 268,398,097 B | −10.9% | byte-exact | research only (`lab/O15`) |
+| IS-Net general-use | Background Remover second opinion (FP32 graph) | 163,757,298 B | 38,615,315 B (8-bit row steps) | −76.4% | 38 photos paired against FP32: all 156 hole decisions the same, cutout IoU change 0 | this change; [model benchmarks](model-benchmarks.md#background-remover-second-opinion) |
 
 About the speech-to-text rows:
 
@@ -335,7 +336,7 @@ These were measured, so don't retry them without a new idea (sources in `lab/*/N
 
 The encoder, judge and data are in a gitignored research folder on one machine: `dist/tensor/` of the `research/lossless-model-codec-1217` worktree. Only the browser decoder and delivery code are in the repo.
 
-**Decision: not in the repo yet.** The plan is a new `scripts/compress/` folder, which does not exist. The core is about 2,350 lines, which is close to the size limit, but it is not clean enough to move as is:
+**Decision: not in the repo yet.** The plan is a new `scripts/compress/` folder. It holds only the simple encoder so far: [`tdk-rows.mjs`](../scripts/compress/tdk-rows.mjs) writes kind 2 records with one 8-bit step per output row and no GPTQ, and reproduces IS-Net's compact file byte for byte. The Kokoro encoder below is still outside the repo. The core is about 2,350 lines, which is close to the size limit, but it is not clean enough to move as is:
 
 - It reads data from six other lab folders: `O08/q8map.json`, `O16/harness/` (judge base and inputs), `O17/inputs.json` (calibration sentences), `O27/sens.json` (sensitivity), `O31` (GPTQ core) and the `kokoro/` folder.
 - It has hard-coded absolute paths and temporary scratch folders (`O31_SCRATCH`, `/private/tmp/...`) for the captured activations and the GPTQ cache.

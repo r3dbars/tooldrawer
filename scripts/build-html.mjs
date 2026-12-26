@@ -515,7 +515,7 @@ async function runBuild({ force = false } = {}) {
     const dirModels = {};
     if (dirSet.has("voice")) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
     if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
-    if (dirSet.has("cutout")) dirModels["ormbg-ONNX"] = modelFilesRaw["ormbg-ONNX"];
+    if (dirSet.has("cutout")) Object.assign(dirModels, { "ormbg-ONNX": modelFilesRaw["ormbg-ONNX"], "IS-Net": modelFilesRaw["IS-Net"] });
     if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
     const dirManifest = manifestPlugin(dirModels, "directory", { packDrawers: true });
 

@@ -204,7 +204,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 | voice | voice | voice, voice:everyday, **voice:hard**, voice:hard-second-voice | 4 | kokoro | engine-runtime.js, voice-sentences.js | 5 | Meets the bar |
 | transcribe | transcribe, transcribe-hard | transcribe-hard, transcribe-hard:four-voices-babble-3db, **transcribe-hard:small-voices-0db**, transcribe-hard:two-voices-5db, transcribe:0db, transcribe:10db, transcribe:clean | 3 | moonshine, moonshine | engine-runtime.js, transcribe-chunks.js | 5 | Meets the bar |
 | clean-audio | cleanup | cleanup:0db, **cleanup:10db** | 1 | rnnoise | voice-mix.js | 5 | Meets the bar |
-| cutout | cutout, cutout-hard | cutout, cutout-hard:hair, **cutout-hard:hair-busy**, cutout-hard:pet-flat | 4 | ormbg, ormbg | inference.js | 5 | Meets the bar |
+| cutout | cutout, cutout-hard | cutout, cutout-hard:hair, **cutout-hard:hair-busy**, cutout-hard:pet-dark, cutout-hard:pet-flat | 5 | ormbg, ormbg | inference.js | 5 | Meets the bar |
 | edit-video | edit-video | edit-video:clean, edit-video:leave-alone, **edit-video:noisy-pair** | 7 | cohere-nano | analyze.js, cuts.js, edits.js | 5 | Meets the bar |
 | add-captions | add-captions | add-captions:clean, **add-captions:noisy** | 2 | cohere-words | analyze.js | 5 | Meets the bar |
 | reframe-video | reframe-video | reframe-video:clean, **reframe-video:hard**, **reframe-video:walk** | 7 | framing-planner | planner.js | 5 | Meets the bar |
@@ -358,6 +358,27 @@ Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heav
 
 - **Keeping the loaded model helps Background Remover little.** A repeat after Start over went from 8776–8980 ms to 7429–8510 ms (medians of three), with the same output hash. Over 95% is the session run ([see above](#cutout-execution-options)).
 - **First downloads on the real network:** Background Remover 33.1 MB, Clean Up Audio 3.1 MB and Image Upscaler 2.2 MB. The website's upscaler has used a larger model since.
+
+## Background Remover second opinion
+
+Shipped on the branch that adds [`src/tools/cutout-holes.js`](../src/tools/cutout-holes.js). OR-MBG cuts false holes through some subjects, such as both eyes of a golden retriever in front of a dark bookcase and one eye of a grey cat. The holes are already in its 1024 × 1024 mask. After OR-MBG, the worker looks for clear regions (alpha under 128) that the subject fully encloses, from 0.05% to 2% of the subject and at least 16 px. Only then does it load IS-Net general-use (Apache-2.0, [pinned](../src/tools/model-files.json) as `IS-Net`) and fill each hole where IS-Net's mean alpha is at least half, taking the larger alpha per pixel and reaching up to 3 px into the hole's soft rim. A hole IS-Net also sees as clear stays clear. Any failure keeps OR-MBG's mask. Phones and tablets skip the second pass until a physical device has been tried. The CLI and local MCP run the same functions.
+
+Measured December 18, 2026 in Node (ONNX Runtime, same 1024 px input as the CLI) on the 22 held-out photos and 18 full-size photos (CC0, 824 px to 23 MP, 14 pets and 4 products). The photos, reference masks and scripts stay outside Git.
+
+| | OR-MBG alone | With the second opinion |
+| --- | --- | --- |
+| Held-out false holes (photos with any) | 37 (7) | 10 (5) |
+| Held-out real holes kept | 107 | 105 (a headphone-band gap and a bike-stand gap filled) |
+| Held-out IoU / boundary F vs reference | 0.7606 / 0.640 | 0.7641 / 0.644 |
+| Retriever eyes, grey cat eye | 2 holes, 1 hole | 0, 0 |
+| Enclosed holes left on the 18 full-size photos | 35 | 20, none through a pet (rug, bedding, floor and lamp-fringe gaps checked by eye) |
+| Photos that load IS-Net | none | 13 of 22 held-out, 12 of 18 full-size |
+
+- **What is left.** Bike frames, where IS-Net also sees the gap as clear, and white mug or teapot bodies that OR-MBG clears wholesale (16% and 52% of the subject), over the 2% cap. Without a cap, held-out IoU rises to 0.784 and false holes fall to 8 with real holes unchanged; that needs more photos before the cap moves.
+- **Trigger rate.** The held-out and pet sets lean hard (bikes, chairs, mugs, pets on rugs), so most of them trigger. Plain studio shots and pets on plain floors do not.
+- **Compact copy.** IS-Net's FP32 file is 178.6 MB (163.8 MB gzip). [`scripts/compress/tdk-rows.mjs`](../scripts/compress/tdk-rows.mjs) stores one 8-bit step per output row with rANS-coded indices: 38.6 MB, 7.0 bits per weight, weight SNR 35.2 dB. Paired against FP32 on all 40 photos, every one of 161 hole decisions is the same (largest gap in a hole's mean alpha 11 of 255), and the final cutout IoU change is 0 (95% interval −0.00001 to 0). IS-Net's own IoU against the reference ties (−0.0017, interval −0.0045 to +0.0011). A 7-bit copy (33.0 MB) also agreed, with less margin (gap 28); a 6-bit copy (27.4 MB) flipped 3 holes.
+- **Bench gate.** `cutout-hard` now runs the app's own cutout worker and has a `pet-dark` case: the flat cartoon dog drawn at 1024 px on a brown backdrop the colour of its eyes. OR-MBG alone cuts both eyes out there; `false_holes.pet-dark` is gated at 0. Drawn at 512 px and upscaled, the holes came and went with the resize kernel, so the case is drawn at the model's size.
+- **Memory.** ONNX Runtime's WASM build, one thread, the same build the site loads: OR-MBG then IS-Net in one heap peaked at 1.66 GB resident in Node, against 1.28 GB for OR-MBG alone. The native CLI build is heavier: a CLI run that loads IS-Net peaks at 5.5 GB with its memory arena off (6.1 GB with it), against 1.2 GB without the second pass.
 
 ## Audio Enhancer
 

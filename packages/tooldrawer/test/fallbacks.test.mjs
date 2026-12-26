@@ -223,3 +223,21 @@ test("diagnostics rows carry a fixed err_code on failure and the first fallback 
     if (typeof v === "string") assert.ok(k === "version" ? /^\d+\.\d+\.\d+$/.test(v) : LABEL.test(v), k + "=" + v);
   void dir;
 });
+
+test("cutout checks its pinned second model source after the mirror fails", async t => {
+  await sandbox(t);
+  const key = "IS-Net", name = "onnx/model.onnx", { repo, revision } = manifest[key];
+  const body = Buffer.from("verified second mask");
+  fixture(t, key, name, body);
+  Object.assign(manifest[key], { repo, revision });
+  const calls = network(t, [
+    ["models.tooldrawer.app", () => new Response(null, { status: 404 })],
+    [`huggingface.co/${repo}/resolve/${revision}/${name}`, () => new Response(body)],
+  ]);
+  await assert.rejects(fetchAsset(key, name, { offline: true }));
+  assert.equal(calls.length, 0);
+  const asset = await fetchAsset(key, name);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(asset.bytes, body);
+  assert.deepEqual(asset.fallbacks, [{ from: "mirror", to: "origin", reason: "mirror_http_4xx" }]);
+});

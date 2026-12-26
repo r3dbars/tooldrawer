@@ -15,7 +15,7 @@ The [reframing models](reframe-video.md#model-files) come from pinned Hugging Fa
 - [`src/tools/model-files.json`](../src/tools/model-files.json) is the manifest. It pins each file's source revision, byte size, SHA-256 and one SHA-256 per 4 MiB block.
 - Files are served from the public R2 bucket `tooldrawer-models` at `https://models.tooldrawer.app/v1/<sha256>.bin`. The key is the lowercase hex SHA-256 of the original file. Objects never change.
 - A file with a `gzip` size is first requested as `<sha256>.bin.gz`. The browser decodes it, and the decoded bytes are checked against the original hashes.
-- A file with a `compact` entry (the two Kokoro weight files) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
+- A file with a `compact` entry (the two Kokoro weight files and Background Remover's IS-Net file) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
 - If the preferred copy fails, the next one is tried: compact, then gzip, then the original R2 object, then the pinned Hugging Face revision. The CLI and local MCP server use the same order, in [`assets.mjs`](../packages/tooldrawer/src/core/assets.mjs). They also keep the start of an interrupted download and ask the original R2 object for the rest with `Range`, since R2 ignores `Range` on a gzip object.
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
 - A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Clean Up Audio) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
@@ -26,6 +26,8 @@ Image Upscaler has its own loaders and two models. Both are checked against a pi
 - **Chat panels and the CLI, 3x.** The 240 KB model comes only from a pinned Hugging Face revision. In a panel the browser verifies the whole response before exposing bytes. Allow 30 seconds per attempt and retry once on timeout, a network error or a server error. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them.
 
 The [CPU upscaler worker](../src/tools/compact-worker.js) uses the same pinned ONNX Runtime version on the website and in chat. After 12 seconds without progress loading the runtime it can switch once from jsDelivr to its Fastly endpoint, taking the module and WASM together. Each new chunk restarts the WASM timer. The worker stops timing once it has all the bytes, so slow compilation does not count as a stalled download.
+
+Background Remover's workers (`cutoutScript` in [`inference.js`](../src/tools/inference.js) and [`cutout-gpu.js`](../src/tools/cutout-gpu.js)) pass the compact decoder to `installDelivery` for their second model, IS-Net, which loads only for a cutout with holes inside the subject.
 
 The rest of this guide covers the shared manifest path.
 
@@ -87,7 +89,7 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 | A stalled network read fails after 12 s of no data. Hashing time does not count. | `inactivityMs` in `delivery.js`; `tests/stalled-read.test.mjs` |
 | The gzip object must decode to the original bytes. Hashes and sizes stay those of the original. | `checkedBody` with `compressed`; `tests/delivery.test.mjs` ("gzip delivery preserves decoded length") |
 | Gzip objects need `Content-Encoding: gzip` and `no-transform`. All objects need `immutable` and `Access-Control-Allow-Origin: *`. | `scripts/models.mjs --verify`, run by `scripts/release.mjs` |
-| Only `onnx/model.onnx` and `onnx/model_quantized.onnx` (Kokoro) have `compact` entries. Compact entries have exactly `bytes`, `parts`, `sha256`, `decoded`, no `gzip`, and `decoded` never equals the original hash. | `tests/kokoro-compact.test.mjs` ("manifest pins both compact Kokoro objects") |
+| Only `onnx/model.onnx` and `onnx/model_quantized.onnx` (Kokoro) and IS-Net's `onnx/model.onnx` (Background Remover's second opinion) have `compact` entries. Compact entries have exactly `bytes`, `parts`, `sha256`, `decoded`, no `gzip`, and `decoded` never equals the original hash. | `tests/kokoro-compact.test.mjs` ("manifest pins both compact Kokoro objects"); `tests/cutout-second-opinion.test.mjs` ("manifest pins IS-Net") |
 | Decoded compact bytes must match `bytes` and the `decoded` SHA-256 before any loader sees them. | `expand` in `delivery.js`; `tests/kokoro-compact.test.mjs` |
 | Decoded compact responses carry `x-tooldrawer-decoded: <decoded sha256>`. That header follows them into Cache Storage. Readers that expect the original file must skip entries with it. | `respond` in `delivery.js`; `kokoro-patch.js`; `tests/kokoro-compact.test.mjs` ("the Q8 rebuild skips a decoded FP32 entry") |
 | Displayed Kokoro sizes match the compact byte counts. | `tests/kokoro-compact.test.mjs` ("visible Kokoro sizes") |

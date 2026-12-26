@@ -6,6 +6,7 @@ import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
 import { imageError } from "../core/image-error.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
+import { cutoutHoles, fillHoles, secondInput, secondMask } from "../shared/cutout-holes.js";
 
 const MODEL_KEY = "ormbg-ONNX";
 const MODEL_FILE = "onnx/model_quantized.onnx";
@@ -23,6 +24,10 @@ export const NAMED_BACKGROUNDS = Object.freeze({
 
 let cachedSession = null;
 let sessionPromise = null;
+let secondPromise = null;
+// Cutout's second model (manifest key and file), loaded only when a cutout has
+// a hole inside the subject. Without it, offline runs keep OR-MBG's mask.
+const SECOND_OPINION = ["IS-Net", "onnx/model.onnx"];
 
 function parseBackground(background) {
   if (typeof background !== "string") {
@@ -150,6 +155,56 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
   }
 }
 
+// IS-Net, the second opinion for holes inside the subject: loaded once, only
+// when a cutout has such a hole. The compact file is preferred, then the original.
+function getSecondSession({ offline, signal, onProgress }) {
+  secondPromise ??= (async () => {
+    const [key, file] = SECOND_OPINION;
+    const asset = await fetchAsset(key, file, {
+      offline,
+      signal,
+      preferCompact: true,
+      onProgress:
+        typeof onProgress === "function"
+          ? ({ loaded, total }) =>
+              onProgress({
+                stage: "second-model",
+                message: "Downloading a second model to double-check",
+                loaded,
+                total,
+                progress: 0.6 + (total > 0 ? Math.min(1, loaded / total) : 0) * 0.15,
+              })
+          : undefined,
+    });
+    // Without the arena the FP32 run peaks about 0.6 GB lower, at the same speed.
+    return ort.InferenceSession.create(asset.path, { executionProviders: ["cpu"], logSeverityLevel: 3, enableCpuMemArena: false });
+  })().catch((err) => {
+    secondPromise = null;
+    throw err;
+  });
+  return secondPromise;
+}
+
+// Fill holes OR-MBG cut through the subject where IS-Net sees subject
+// (src/tools/cutout-holes.js, shared with the website). Any failure keeps
+// OR-MBG's mask unchanged.
+async function secondOpinion(mask1024, pixels, { offline, signal, onProgress }) {
+  const holes = cutoutHoles(mask1024, MODEL_SIZE, MODEL_SIZE);
+  if (!holes.length) return { holes: 0, filled: 0 };
+  emitProgress(onProgress, { stage: "second-model", message: "Double-checking with a second model", progress: 0.6 });
+  try {
+    const session = await getSecondSession({ offline, signal, onProgress });
+    signal?.throwIfAborted();
+    const input = new ort.Tensor("float32", secondInput(pixels), [1, 3, MODEL_SIZE, MODEL_SIZE]);
+    const outputs = await session.run({ [session.inputNames[0]]: input });
+    const second = secondMask(outputs[session.outputNames[0]].data, PLANE_SIZE);
+    return { holes: holes.length, filled: fillHoles(mask1024, second, holes, MODEL_SIZE) };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { holes: holes.length, filled: 0 };
+  }
+}
+
 function buildInputTensor(rgb1024) {
   const tensorData = new Float32Array(3 * PLANE_SIZE);
   for (let i = 0, p = 0; i < PLANE_SIZE; i++, p += 3) {
@@ -239,6 +294,8 @@ async function subjectMask(origRgba, width, height, { offline, signal, onProgres
   }
 
   const mask1024 = alphasToUint8Mask(alphaTensor.data);
+  const { holes, filled } = await secondOpinion(mask1024, inputTensor.data, { offline, signal, onProgress });
+  signal?.throwIfAborted();
   const maskFull =
     width === MODEL_SIZE && height === MODEL_SIZE
       ? mask1024
@@ -252,7 +309,7 @@ async function subjectMask(origRgba, width, height, { offline, signal, onProgres
   if (maskFull.length !== width * height) {
     throw new Error(`Unexpected resized alpha mask byte length: ${maskFull.length}`);
   }
-  return { maskFull, cachedModel };
+  return { maskFull, cachedModel, holes, filled };
 }
 
 export async function cutout({
@@ -310,7 +367,7 @@ export async function cutout({
     });
   }
 
-  const { maskFull, cachedModel } = solidBackground
+  const { maskFull, cachedModel, holes = 0, filled = 0 } = solidBackground
     ? { maskFull: outerMask(origRgba, width, height), cachedModel: false }
     : await subjectMask(origRgba, width, height, { offline, signal, onProgress });
   signal?.throwIfAborted();
@@ -502,5 +559,7 @@ export async function cutout({
     bytes: pngBuf.length,
     sha256: sha256(pngBuf),
     cachedModel,
+    holesFound: holes,
+    holesFilled: filled,
   };
 }
