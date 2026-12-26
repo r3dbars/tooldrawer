@@ -543,6 +543,14 @@ body:not(.standalone) .studio .is-turns {
     max-width: 100%;
   }
 
+  /* Without a transcript a turn is only a name and a time, so one line holds both. */
+  .studio .is-turn:not(:has(.is-turn-text)) {
+    grid-template-columns: minmax(0, auto) auto;
+    justify-content: start;
+    align-items: center;
+    gap: 6px 10px;
+  }
+
   .studio .is-exports .studio-btn {
     flex: 1 1 auto;
     min-width: 96px;
