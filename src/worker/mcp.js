@@ -17,6 +17,7 @@ import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch } from "./discovery.js";
 import { serverCard } from "./server-card.js";
 import { VERSION } from "../version.js";
+import { contentLengthExceeds, isJsonContentType, readCapped } from "./accept.js";
 import { CATALOG_LIST, LIVE_TOOLS, PROTOCOLS, DEFAULT_PROTOCOL, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_202_INIT, CORS_204_INIT, CORS_404_INIT, JSON_CORS_INIT } from "./shared.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
@@ -433,7 +434,7 @@ const VOICE_NAME_ALIASES = new Map([
   ...VOICE_IDS.map(id => [id.split("_")[1], id]),
 ]);
 const VOICE_PREFIX_RE = /^[ab][fm]_/;
-const UTF8_DECODER = new TextDecoder();
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
 
 const claudeDomainCache = new Map();
 const searchClaudeDomainCache = new Map();
@@ -1099,36 +1100,21 @@ const MCP_TOO_LARGE_INIT = Object.freeze({
   status: 413,
   headers: new Headers({ "content-type": "application/json", ...CORS_HEADER_OBJ }),
 });
+const MCP_UNSUPPORTED_MEDIA_INIT = Object.freeze({
+  status: 415,
+  headers: new Headers({ "content-type": "application/json", ...CORS_HEADER_OBJ }),
+});
 
 function tooLarge() {
   return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request too large" } }), MCP_TOO_LARGE_INIT);
 }
 
-// Read at most limit bytes. Returns null once the body runs past it, so a
-// chunked upload without a length cannot fill memory before the check.
-async function readCapped(request, limit) {
-  if (!request.body) return new Uint8Array(0);
-  const reader = request.body.getReader();
-  const parts = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > limit) {
-      reader.cancel().catch(() => {});
-      return null;
-    }
-    parts.push(value);
-  }
-  if (parts.length === 1) return parts[0];
-  const out = new Uint8Array(size);
-  let pos = 0;
-  for (const part of parts) {
-    out.set(part, pos);
-    pos += part.byteLength;
-  }
-  return out;
+function unsupportedMedia() {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported Media Type" } }), MCP_UNSUPPORTED_MEDIA_INIT);
+}
+
+function rpcMethodLabel(method) {
+  return typeof method === "string" && method.length <= 80 && /^[\w./-]+$/.test(method) ? method : "unknown";
 }
 
 // Exceptions inside an MCP call that the RPC metrics already recorded.
@@ -1317,7 +1303,7 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
     }
 
     default:
-      return jsonRpcError(id, -32601, `Method not found: ${method}`);
+      return jsonRpcError(id, -32601, `Method not found: ${rpcMethodLabel(method)}`);
   }
 }
 
@@ -1330,8 +1316,8 @@ export async function mcpResponse(request, env, ctx, url, asked) {
     let cachedHostHint;
     const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
     const metricsOn = env?.MCP_METRICS === "on" && env.PROBE !== "smoke";
-    const declared = request.headers.get("content-length");
-    if (declared !== null && !(Number(declared) <= MCP_MAX_BODY_BYTES)) return tooLarge();
+    if (!isJsonContentType(request.headers.get("content-type"))) return unsupportedMedia();
+    if (contentLengthExceeds(request.headers.get("content-length"), MCP_MAX_BODY_BYTES)) return tooLarge();
     let body;
     try {
       const raw = await readCapped(request, MCP_MAX_BODY_BYTES);

@@ -242,6 +242,17 @@ test("a native QA connector URL names its run on the tool call and on card repor
   }
 });
 
+test("verifyTicket never throws on crypto or decode failures and rejects non-strings", async t => {
+  const key = randomUUID(), now = Date.now();
+  const ticket = await issueTicket(key, now, "openai");
+  assert.equal(await verifyTicket("", ticket, now), false);
+  assert.equal(await verifyTicket(key, null, now), false);
+  assert.equal(await verifyTicket(key, { ticket }, now), false);
+  assert.equal(await issueTicket("", now), undefined);
+  t.mock.method(crypto.subtle, "verify", () => { throw new Error("synthetic verify failure"); });
+  assert.equal(await verifyTicket(key, ticket, now), false);
+});
+
 test("panel ticket HMAC key cache hits once per secret, invalidates on rotation, and never poisons on failed import", async t => {
   const keyA = randomUUID(), keyB = randomUUID(), keyC = randomUUID(), now = Date.now();
   const origImport = crypto.subtle.importKey.bind(crypto.subtle);

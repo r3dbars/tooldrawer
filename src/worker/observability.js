@@ -6,7 +6,8 @@ import { CLIENTS, clientFamily } from "../telemetry/client.js";
 import { errorName, classifyError } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { SEARCH_PATHS } from "../search-paths.js";
-import { limited } from "./rate-limit.js";
+import { isJsonContentType } from "./accept.js";
+import { connectingIp, limited, limitHeaders } from "./rate-limit.js";
 
 // The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
 // by the router only on audit traffic. Never present on real traffic.
@@ -918,21 +919,24 @@ export async function collect(request, env, ctx, card = false) {
     : { "Cache-Control": "no-store", Vary: "Origin" };
   if (method !== "POST") return reject(env, ctx, card, "method", 405, headers);
   const type = request.headers.get("content-type");
-  if (card ? !/^text\/plain(?:;\s*charset=utf-8)?$/i.test(type) : type !== "application/json")
+  if (card ? !/^text\/plain(?:;\s*charset=utf-8)?$/i.test(type) : !isJsonContentType(type))
     return reject(env, ctx, card, "type", 415, headers);
   if (!env.EVENT_LIMIT && env.RELEASE_SHA) return reject(env, ctx, card, "config", 503, headers);
   // Two limits. EVENT_IP_LIMIT caps everything from one address. EVENT_LIMIT then
   // gives each page or card (visit) its own budget at that address, so a busy tab
   // or many cards behind one address do not use up each other's reports. Without
   // the address cap, EVENT_LIMIT keys on the address alone, as before.
-  const ip = request.headers.get("CF-Connecting-IP") || "local";
+  const ip = connectingIp(request);
   const perVisit = !!(env.EVENT_LIMIT && env.EVENT_IP_LIMIT);
   // A limiter that fails is not a refused report. worker.fetch reports the 503 and the page sends the batch again.
   const overLimit = async (limiter, key) => {
     const waitStart = Date.now();
     const status = await limited(limiter, key);
     noteUpstream(card ? "panel_events" : "events", "ratelimit", status === 503 ? "transport" : "2xx", Date.now() - waitStart);
-    if (status) return status === 503 ? new Response(null, { status, headers }) : reject(env, ctx, card, "rate", status, headers);
+    if (status) {
+      const replyHeaders = limitHeaders(status, headers);
+      return status === 503 ? new Response(null, { status, headers: replyHeaders }) : reject(env, ctx, card, "rate", status, replyHeaders);
+    }
   };
   if (env.EVENT_LIMIT) {
     const refused = await overLimit(perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT, ip);
