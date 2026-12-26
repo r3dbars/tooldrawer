@@ -245,6 +245,17 @@ describe("local discovery precision and recall", () => {
     }
   });
 
+  it("sends a request to cut chosen words from a video to edit-video, and nothing near it", () => {
+    for (const query of [
+      "remove my false starts from this video", "remove a flubbed line from video.mp4", "cut chosen words from a video",
+      "delete the repeated take in my talking head video", "cut out the part where I say sorry in the video",
+    ]) assert.equal(searchLocalTools(query).matches[0]?.cliName, "edit-video", query);
+    for (const query of [
+      "cut a sentence from an mp3", "delete a sentence from my essay", "remove words from a photo",
+      "trim first 10 seconds of video", "cut the first take of my song",
+    ]) assert.ok(!searchLocalTools(query).matches.some((tool) => tool.cliName === "edit-video"), query);
+  });
+
   it("distinguishes supported capability boundaries from near-miss unsupported pairs", async () => {
     const pairs = [
       // Wide-to-portrait dimensions vs expanding portrait to widescreen

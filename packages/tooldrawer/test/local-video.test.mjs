@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { editPlan, localVideo } from "../src/core/local-video.mjs";
+import { chosenPlan, editPlan, localVideo } from "../src/core/local-video.mjs";
 import { resultNotice } from "../src/tools/reframe-video.mjs";
 
 const speech = { held: 1, pieces: [
@@ -19,6 +19,16 @@ test("FFmpeg cuts the same ranges in picture and sound", () => {
   assert.equal(editPlan(speech, 4, false, true).facts.fillerCuts, 0);
   assert.equal(editPlan(speech, 4, true, false).facts.pauseCuts, 0);
   assert.throws(() => editPlan({ pieces: [{ start: 0, end: 4, pause: true }] }, 4, false, true));
+});
+
+test("FFmpeg cuts chosen words in one piece", () => {
+  const word = (text, start, end, more) => ({ text, start, end, cutStart: start, cutEnd: end, ...more });
+  const analysis = { length: 6, held: 2, pieces: [word("Um", 0.5, 1, { filler: true }), word("so", 2, 2.5), word("sorry", 2.5, 3.5), word("Hello", 4, 5)] };
+  const { graph, facts } = chosenPlan(analysis, 6, { removeFillers: false, shortenPauses: false, cuts: [[1, 2]] });
+  assert.deepEqual(facts, { fillerCuts: 0, pauseCuts: 0, chosenWords: 2, originalDurationSec: 6, held: 2 });
+  assert.match(graph, /start=0:end=2,/);
+  assert.match(graph, /start=3\.5:end=6,/);
+  assert.match(graph, /concat=n=2:/);
 });
 
 test("FFmpeg merges overlapping, unsorted and out-of-bounds cuts", () => {

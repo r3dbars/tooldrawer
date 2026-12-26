@@ -269,7 +269,7 @@ test("setup offers the commands npm has and none it lacks", () => {
   assert.match(SETUP_PROMPT, /0\.10\.0 or later has nine, including add_captions, reframe_video and run_batch/);
   const install = read("llms-install.md");
   for (const name of [...LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName), "run_batch"]) assert.ok(install.includes("`" + name + "`"), `llms-install.md: ${name}`);
-  assert.match(VIDEO_NOTE, /local command cuts ums and long pauses only.*choose which words to cut, open it in chat or on the website/);
+  assert.match(VIDEO_NOTE, /0\.12\.0 or later it also cuts chosen words by number\. To pick words on screen, open it in chat or on the website/);
   // It ships inside the package and can be read beside an older copy, so it says how to check.
   const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];
   for (const [title, command] of [["Clean up a video", "list"], ["Make a wide video vertical", "list"], ["Run the same steps on many files", "batch --help"]]) {
@@ -294,7 +294,11 @@ test("the Remove Fillers & Pauses guide runs from npm or a checkout, then hands 
 
   const [result, calls] = [...guide.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
   const schema = Object.fromEntries(LOCAL_TOOLS.map((tool) => [tool.mcpName, tool.jsonSchema]));
-  assert.deepEqual(Object.keys(result).filter((key) => key !== "ok").sort(), Object.keys(schema.edit_video.output.properties).sort());
+  // The guide shows a saved edit. A list of numbered words is the other result.
+  const { output } = schema.edit_video, check = new AjvJsonSchemaValidator().getValidator(output);
+  assert.ok(check(result).valid, check(result).errorMessage);
+  assert.equal(check({ ...result, analyzedOnly: true }).valid, false);
+  assert.deepEqual(Object.keys(result).filter((key) => key !== "ok" && !Object.hasOwn(output.properties, key)), []);
   for (const { name, arguments: args } of calls) for (const key of Object.keys(args)) assert.ok(key in schema[name].input.properties, `${name}.${key}`);
   assert.equal(calls[1].arguments.inputPath, calls[0].arguments.outputPath);
   for (const key of Object.keys(schema.edit_video.input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);

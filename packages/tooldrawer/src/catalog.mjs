@@ -10,6 +10,8 @@ import {
 } from "./core/composition.mjs";
 
 export { MAX_SPEECH_CHARS };
+// Kept here because this file loads instantly.
+export const MAX_CUTS = 200;
 
 // Every tool takes `full`. A saved file comes back as a short receipt unless it is true.
 const FULL = Object.freeze({
@@ -451,9 +453,9 @@ export const LOCAL_TOOLS = Object.freeze([
     title: "Remove Fillers & Pauses",
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector, run in installed Chrome",
     approxSize: "~580 MB, one time",
-    summary: "Cut filler words and shorten long pauses in an English talking-head video locally, then save an edited MP4.",
+    summary: "Cut filler words, long pauses and any words you choose from an English talking-head video locally, then save an edited MP4.",
     inputSummary: `Local English talking-head video up to ${MAX_VIDEO_MINUTES} minutes (${formatList(EDIT_VIDEO)}). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.`,
-    outputSummary: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256.",
+    outputSummary: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256 (or a numbered transcript only with --analyze-only).",
     exampleCli: "tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
     jsonSchema: Object.freeze({
       input: {
@@ -479,12 +481,31 @@ export const LOCAL_TOOLS = Object.freeze([
           removeFillers: {
             type: "boolean",
             default: true,
-            description: "Cut filler words such as um and uh (CLI: --keep-fillers turns this off). Cannot be off together with shortenPauses.",
+            description: "Cut filler words such as um and uh (CLI: --keep-fillers turns this off). Without cuts, cannot be off together with shortenPauses.",
           },
           shortenPauses: {
             type: "boolean",
             default: true,
-            description: "Shorten long pauses between words (CLI: --keep-pauses turns this off). Cannot be off together with removeFillers.",
+            description: "Shorten long pauses between words (CLI: --keep-pauses turns this off). Without cuts, cannot be off together with removeFillers.",
+          },
+          analyzeOnly: {
+            type: "boolean",
+            default: false,
+            description: "Return the transcript with a number on every word and pause, and save no video (CLI: --analyze-only). Keeps the numbers on this computer for the cuts that follow.",
+          },
+          cuts: {
+            type: "array",
+            maxItems: MAX_CUTS,
+            description: "Ranges to cut, using the numbers from analyzeOnly for this same file (CLI: --cut 12-16, repeatable). Every run edits the original, so pass all the cuts to keep.",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["from"],
+              properties: {
+                from: { type: "integer", minimum: 1, description: "Number of the first word or pause to cut." },
+                to: { type: "integer", minimum: 1, description: "Number of the last one, included. Default: the same as from." },
+              },
+            },
           },
           offline: {
             type: "boolean",
@@ -499,18 +520,44 @@ export const LOCAL_TOOLS = Object.freeze([
         properties: {
           tool: { type: "string", const: "edit-video" },
           inputPath: { type: "string" },
-          path: { type: "string", description: "Absolute path to the edited MP4. Pass it to another tool as its input." },
+          path: { type: "string", description: "Absolute path to the edited MP4 (omitted when analyzeOnly=true). Pass it to another tool as its input." },
           outputPath: OUTPUT_PATH,
+          analyzedOnly: { type: "boolean", description: "True when analyzeOnly=true listed the words without saving an MP4." },
+          analysisCached: { type: "boolean", description: "True when the saved numbers for this file were reused without listening again." },
+          wordCount: { type: "integer", description: "Words in the numbered transcript." },
+          transcript: { type: "string", description: "One line per sentence with its start time. Every word and long pause has a number to use in cuts." },
           originalDurationSec: { type: "number" },
           durationSec: { type: "number" },
           removedSec: { type: "number" },
           fillerCuts: { type: "integer", description: "Filler words cut. 0 with pauseCuts 0 means the MP4 is a re-encoded copy with nothing removed." },
           pauseCuts: { type: "integer", description: "Pauses shortened." },
+          chosenWords: { type: "integer", description: "Words removed by cuts, not counting fillers already cut." },
+          chosenCuts: {
+            type: "array",
+            description: "Each range from cuts with the words it removed. Check these before sharing.",
+            items: {
+              type: "object",
+              properties: { from: { type: "integer" }, to: { type: "integer" }, text: { type: "string" } },
+              required: ["from", "to", "text"],
+            },
+          },
           held: { type: "integer", description: "Possible cuts left in because cutting could damage speech, or because the picture changes during the pause." },
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-        required: [...SAVED, "originalDurationSec", "durationSec", "removedSec", "fillerCuts", "pauseCuts", "held"],
+        required: ["originalDurationSec"],
+        oneOf: [
+          {
+            title: "Edited video",
+            required: [...SAVED, "durationSec", "removedSec", "fillerCuts", "pauseCuts", "held"],
+            properties: { analyzedOnly: false, transcript: false },
+          },
+          {
+            title: "Numbered transcript",
+            required: ["analyzedOnly", "analysisCached", "wordCount", "transcript"],
+            properties: { analyzedOnly: { const: true }, path: false, outputPath: false, bytes: false, sha256: false },
+          },
+        ],
       },
     }),
   }),

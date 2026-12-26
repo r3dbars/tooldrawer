@@ -361,8 +361,11 @@ const COMMAND_HELP = {
   "edit-video": [
     "Usage: tooldrawer edit-video <file> [options]",
     "",
-    "Cut filler words and shorten long pauses in an English talking-head video up to",
-    "30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
+    "Cut filler words, long pauses and any words you choose from an English talking-head",
+    "video up to 30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
+    "",
+    "To choose words, run --analyze-only first. It numbers every word and pause. Then pass",
+    "the numbers with --cut. Every run edits the original, so pass all the cuts to keep.",
     "",
     "If Chrome cannot start or encode MP4, FFmpeg and ffprobe can take over",
     "for clips up to 5 minutes and 4,096 pixels per side.",
@@ -382,11 +385,17 @@ const COMMAND_HELP = {
     "  --overwrite          Replace the output file if it already exists",
     "  --keep-fillers       Only shorten pauses",
     "  --keep-pauses        Only cut filler words",
+    "  --analyze-only       Print the numbered transcript and save no video",
+    "  --cut <from-to>      Cut these numbers, such as 12-16 or 40 (repeat for more)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Print a short receipt with the path, size and SHA-256",
     "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
+    "",
+    "Cut a false start:",
+    "  tooldrawer edit-video update.mp4 --analyze-only",
+    "  tooldrawer edit-video update.mp4 --cut 12-16 --cut 40 -o update-edited.mp4 --json",
     "",
     "The saved MP4 works as input for the next command (transcribe needs ffmpeg for MP4):",
     "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
@@ -1552,6 +1561,8 @@ async function executeCli(args, io, runtime = {}) {
             overwrite: { type: "boolean" },
             "keep-fillers": { type: "boolean" },
             "keep-pauses": { type: "boolean" },
+            "analyze-only": { type: "boolean" },
+            cut: { type: "string", multiple: true },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             full: { type: "boolean" },
@@ -1572,8 +1583,13 @@ async function executeCli(args, io, runtime = {}) {
         if (positionals.length > 1) {
           throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
         }
-        if (values["keep-fillers"] && values["keep-pauses"]) {
-          throw inputError("Nothing to edit: --keep-fillers and --keep-pauses leave the video as it is.", "Pass only one of them, or neither.");
+        const cuts = values.cut?.map((range) => {
+          const [, from, to] = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(range) ?? [];
+          if (!from) throw inputError(`--cut needs numbers such as 12-16 or 40 (received "${range}").`, "See the numbers with --analyze-only.");
+          return { from: Number(from), ...(to && { to: Number(to) }) };
+        });
+        if (values["keep-fillers"] && values["keep-pauses"] && !cuts && !values["analyze-only"]) {
+          throw inputError("Nothing to edit: --keep-fillers and --keep-pauses leave the video as it is.", "Pass only one of them, neither, or add --cut.");
         }
 
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
@@ -1585,6 +1601,8 @@ async function executeCli(args, io, runtime = {}) {
             overwrite: Boolean(values.overwrite),
             removeFillers: !values["keep-fillers"],
             shortenPauses: !values["keep-pauses"],
+            ...(values["analyze-only"] && { analyzeOnly: true }),
+            ...(cuts && { cuts }),
             offline: Boolean(values.offline),
             signal: cancelled,
             onProgress,
@@ -1592,18 +1610,21 @@ async function executeCli(args, io, runtime = {}) {
         };
         const cleaned = withoutBytes(await (signal ? edit(signal) : cancelOnSignal(edit)));
 
-        if (jsonMode) {
+        if (cleaned.analyzedOnly) {
+          writeOut(jsonMode ? JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }) : cleaned.transcript);
+        } else if (jsonMode) {
           writeSaved("edit-video", cleaned, values.full);
         } else if (quiet) {
           writeOut(cleaned.path);
         } else {
-          const { fillerCuts, pauseCuts, held } = cleaned;
+          const { fillerCuts, pauseCuts, chosenWords = 0, held } = cleaned;
           const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
           const meta = [
             `${cleaned.durationSec.toFixed(2)}s`,
             fillerCuts > 0 && `${count(fillerCuts, "filler")} cut`,
             pauseCuts > 0 && `${count(pauseCuts, "pause")} shortened`,
-            fillerCuts + pauseCuts > 0 ? `-${cleaned.removedSec}s` : "nothing cut, saved a re-encoded copy",
+            chosenWords > 0 && `${count(chosenWords, "chosen word")} cut`,
+            cleaned.removedSec > 0 ? `-${cleaned.removedSec}s` : "nothing cut, saved a re-encoded copy",
             held > 0 && `${count(held, "possible cut")} left in`,
             formatBytes(cleaned.bytes),
           ];

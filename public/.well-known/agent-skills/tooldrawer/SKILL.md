@@ -1,6 +1,6 @@
 ---
 name: tooldrawer
-description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
+description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
 ---
 
 # ToolDrawer
@@ -16,7 +16,7 @@ With version 0.10.0, run the matching command directly. Substitute the chosen fi
 - `tooldrawer identify-speakers interview.wav -o speakers.json` detects up to 8 speakers and aligns optional transcripts.
 - `tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4` separates speech from background music with lossless video stream copy.
 - `tooldrawer find-moments demo.mp4 -q "whiteboard" --top 5 --json` finds matching video moments or highlights.
-- `tooldrawer edit-video in.mp4 -o cut.mp4` removes fillers and shortens pauses.
+- `tooldrawer edit-video in.mp4 -o cut.mp4` removes fillers and shortens pauses. In 0.12.0 or later, `--analyze-only` numbers the words and `--cut 12-16` removes the ones you choose.
 - `tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4` makes 720×1280 video.
 - `tooldrawer add-captions tall.mp4 -o final.mp4` highlights each spoken word in gold.
 
@@ -27,7 +27,7 @@ Match the request to a supported result. Respect a tool the person has already c
 - When they ask how to do a job or have no file here, offer the matching browser link from Common jobs and a concrete way to check the result. They can pick their file there without attaching it to chat. Do not download anything or create a file for an advice question.
 - When they ask you to do the work, use the connected local tool on the file they chose. Ask for the missing input if needed. Never guess a file path. The eleven local MCP calls are `speak`, `transcribe`, `clean_audio`, `cutout`, `upscale`, `edit_video`, `add_captions`, `reframe_video`, `find_moments`, `identify_speakers` and `remove_music`. `run_batch` handles many files. `reframe_video` and `run_batch` need 0.9.0 or later. Some hosted call names differ.
 - Both servers have calls named `edit_video`, `add_captions` and `reframe_video`. The local ones take `inputPath` and save an MP4: `edit_video` cuts the ums and shortens long pauses, `reframe_video` crops to 9:16 and `add_captions` burns in the words. The hosted ones take no file and open a panel.
-- The local video command cannot cut chosen words or a sentence. For that, open the hosted `edit_video` panel or give them https://tooldrawer.app/edit-video, even if the file is on this computer. Check for `add_captions` in the local tool list first. Older installations including npm 0.9.0 require the hosted panel for captions.
+- To cut chosen words, a false start or a sentence, check the local `edit_video` for a `cuts` argument (0.12.0 or later). Call it with `analyzeOnly: true`, read the numbers, then call it with `cuts`. Older copies cannot cut chosen words. For those, or to click words on screen, open the hosted `edit_video` panel or give them https://tooldrawer.app/edit-video. Check for `add_captions` in the local tool list first. Older installations including npm 0.9.0 require the hosted panel for captions.
 - When one result feeds the next step, pass on the returned `path`. For video highlights, use `exportedClips[].path`. Never rebuild it from the input name. See [Combine tools](#combine-tools-and-run-many-files).
 - Distinguish opening a panel from completing a job. Verify the output before reporting success. If a feature is unavailable or the input exceeds a limit, explain it and suggest a suitable alternative.
 
@@ -43,7 +43,7 @@ Supported jobs
 - **Find video moments:** search a local video by plain-English query, reference photo or automatic highlights, with optional exported MP4 clips and thumbnails.
 - **Video captions:** show the spoken words on the picture and save a new video. Use local `add_captions` when installed or offer the hosted panel.
 - **Vertical video:** a wide video cropped to a 9:16 MP4 (up to 1080x1920) that follows whoever is speaking, with the same length and sound.
-- **Video edit:** ums and long pauses cut from an English talking-head video in one pass, saved as a new MP4. Cutting chosen words from the transcript is browser or chat panel only.
+- **Video edit:** ums and long pauses cut from an English talking-head video in one pass, saved as a new MP4. Chosen words can go too, by number in 0.12.0 or later or by clicking them in the browser or chat panel.
 
 Do **not** reach for it for writing, summarizing or translating text, for unrelated advice, for jobs no tool here does (cloning or imitating a voice, music generation, PDF or Office conversion, or other video work such as trimming to a set time, making a vertical video wide, compressing, effects or GIFs), or when a tool the person already chose does the job. Never use `speak` or `transcribe` as steps toward a job ToolDrawer does not do, such as cloning a voice.
 
@@ -67,7 +67,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Burn captions into a video | `tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json` (0.10.0 or later) | `add_captions` | https://tooldrawer.app/add-captions |
 | Cut ums and long pauses from a video | `npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json` (needs 0.8.0 or later, see below) | `edit_video` | https://tooldrawer.app/edit-video |
-| Cut chosen words from a video | None. Use the panel or browser | `edit_video` | https://tooldrawer.app/edit-video |
+| Cut chosen words from a video | `tooldrawer edit-video ./talk.mp4 --analyze-only`, then `--cut 12-16` (needs 0.12.0 or later) | `edit_video` | https://tooldrawer.app/edit-video |
 | Make a wide video vertical, 9:16 | `npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json` (needs 0.9.0 or later, see below) | `reframe_video` | https://tooldrawer.app/reframe-video |
 | Find moments or highlights in a video | `tooldrawer find-moments ./demo.mp4 -q "whiteboard" --top 5 --json` (development build) | `find_moments` | https://tooldrawer.app/find-moments |
 | Identify who speaks and when | `tooldrawer identify-speakers ./interview.wav -o speakers.json --json` (development build) | `identify_speakers` | https://tooldrawer.app/identify-speakers |

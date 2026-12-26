@@ -17,7 +17,7 @@ import { createJobs } from "./core/jobs.mjs";
 import { compositionFor, formatList, recordingFormats, IMAGES, EDIT_VIDEO } from "./core/composition.mjs";
 import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
-import { BATCH, LOCAL_TOOLS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
+import { BATCH, LOCAL_TOOLS, MAX_CUTS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { createMediaTools } from "./mcp-media-tools.mjs";
 import { enableTwoStageDiscovery, MAX_DIRECT_LOCAL_TOOLS, TWO_STAGE_LOCAL_INSTRUCTIONS } from "./mcp-discovery.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
@@ -237,7 +237,7 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 // the requested result and keep the limits visible before any call.
 export const LOCAL_INSTRUCTIONS = [
   "ToolDrawer runs locally. Use supplied inputs and absolute paths (relative paths start in the server folder). Models download once. Call any tool with {} for its free browser link.",
-  "Cut ums and pauses in video with edit_video; reframe_video crops vertical; add_captions burns captions; find_moments searches scenes.",
+  "Cut ums, pauses or chosen sentences in video with edit_video; reframe_video crops vertical; add_captions burns captions; find_moments searches scenes.",
   "Tools: speak (English TTS, no voice cloning), transcribe, identify_speakers, clean_audio, remove_music, cutout, upscale. Use run_batch for many files.",
   "Call these tools directly. Do not write ffmpeg scripts. Not for PDFs, Office, translation, writing, summaries, GIFs, trim-to-time, compress, pitch-shift, frame rate or generating images or music.",
   "Saves return a short receipt with path. Check output after timeouts; repeat speak, transcribe, find_moments, identify_speakers or remove_music to resume. Use CLI for long video.",
@@ -678,16 +678,17 @@ export function createMcpServer({
 
   registerFileTools(server, { FULL_RESULT, WRITE_LOCAL_ANNOTATIONS, measured, enqueueInference, toolReply, jobs });
 
-  // edit_video (filler and pause cuts in a headless Chrome)
+  // edit_video (filler, pause and chosen cuts in a headless Chrome)
   server.registerTool(
     "edit_video",
     {
       title: "Remove Fillers & Pauses",
       _meta: { "tooldrawer.app/composition": compositionFor("edit-video") },
       description:
-        "Remove fillers and shorten pauses in English video. Save both tracks together as H.264/AAC MP4. " +
+        "Remove fillers, long pauses and any words you choose from English video. Saves both tracks together as H.264/AAC MP4. " +
         "Pass {} for a free browser tool and instructions. " +
-        "Use it for interviews and lessons. Not for cutting chosen words, captions, music, trim-to-time, compressing or GIFs. For moments use find_moments, music use remove_music, vertical crop use reframe_video, captions use add_captions, audio use clean_audio. " +
+        "Use it for interviews and lessons. For false starts or chosen words, get numbers with analyzeOnly=true, then pass cuts. " +
+        "Not for trim-to-time, compressing or GIFs. For moments use find_moments, music use remove_music, vertical crop use reframe_video, captions use add_captions, audio use clean_audio. " +
         "Use Chrome with H.264 and AAC for up to 30 minutes. FFmpeg with libx264, AAC and ffprobe supports up to 5 minutes and 4,096 px per side. The first run downloads ~580 MB. Video is never uploaded. " +
         "For timeouts use `tooldrawer edit-video` in a terminal. Large frames may shrink and HDR becomes SDR. " +
         "Writes <name>-edited.mp4 or outputPath (only replaces if overwrite is true) and returns path and cut counts. Pass path to transcribe.",
@@ -711,11 +712,23 @@ export function createMcpServer({
         removeFillers: z
           .boolean()
           .optional()
-          .describe("Cut filler words such as um and uh (default true). Cannot be false together with shortenPauses."),
+          .describe("Cut filler words such as um and uh (default true). Without cuts, cannot be false together with shortenPauses."),
         shortenPauses: z
           .boolean()
           .optional()
-          .describe("Shorten long pauses between words (default true). Time before the first word and after the last stays in. Cannot be false together with removeFillers."),
+          .describe("Shorten long pauses between words (default true). Time before the first word and after the last stays in. Without cuts, cannot be false together with removeFillers."),
+        analyzeOnly: z
+          .boolean()
+          .optional()
+          .describe("Return the transcript with a number on every word and pause, and save no video (default false). Omit cuts and outputPath."),
+        cuts: z
+          .array(z.strictObject({
+            from: z.number().int().min(1).describe("Number of the first word or pause to cut."),
+            to: z.number().int().min(1).optional().describe("Number of the last one, included. Default: the same as from."),
+          }))
+          .max(MAX_CUTS)
+          .optional()
+          .describe("Ranges to cut, using the numbers from analyzeOnly for this same file, e.g. [{ from: 12, to: 16 }]. Every call edits the original, so send all the cuts to keep. Leave one out to put those words back."),
         offline: z
           .boolean()
           .optional()
@@ -725,8 +738,8 @@ export function createMcpServer({
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("edit-video", async ({ full, ...args }, { signal, onProgress }) => {
-      if (args.removeFillers === false && args.shortenPauses === false) {
-        throw inputError("Nothing to edit: removeFillers and shortenPauses are both false.", "Set at least one of them to true, or omit both.");
+      if (args.removeFillers === false && args.shortenPauses === false && !args.analyzeOnly && !args.cuts?.length) {
+        throw inputError("Nothing to edit: removeFillers and shortenPauses are both false.", "Set at least one of them to true, omit both or pass cuts.");
       }
       return await enqueueInference(async () => {
         const result = await jobs.run("edit-video", args, { signal, onProgress });

@@ -3,10 +3,10 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
+      "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:9087ac2b110721a98d947266dceeff687e5aeda414fd0d803c8e7df35e50dc13"
+      "digest": "sha256:b8a098ee2ec161ef764f3219d4e320c779888fecd82c1cacb93695a0186cdf5c"
     },
     {
       "name": "audio-cleanup",
@@ -59,10 +59,10 @@
     },
     {
       "name": "talking-head-video",
-      "description": "Cut the ums and long pauses out of one English talking-head video or a whole folder of them on this computer, save new MP4s, and make matching subtitles or transcripts when asked. Use for updates, lessons and interviews up to 30 minutes each.",
+      "description": "Cut the ums, long pauses, false starts or chosen sentences out of an English talking-head video on this computer, or clean up a whole folder, save new MP4s, and make matching subtitles or transcripts when asked. Use for updates, lessons and interviews up to 30 minutes each.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/talking-head-video/SKILL.md",
-      "digest": "sha256:b3860922b387eee46bc9437e9f2a8aef583fe2582553d28e795b1d90ce12e0e9"
+      "digest": "sha256:19661e1e902dcab2f111670ee8838a226c2449fc1ab717efd037312c7109405b"
     }
   ]
 }

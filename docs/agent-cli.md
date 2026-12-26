@@ -39,7 +39,7 @@ npx -y tooldrawer transcribe voiceover.wav --json
 | Background Remover | `cutout` | `cutout` | `cutout` |
 | Clean Up Audio | `clean-audio` | `clean_audio` | `clean_audio` |
 | Image Upscaler | `upscale` | `upscale` | `upscale` |
-| Remove Fillers & Pauses | `edit-video` (automatic cuts) | `edit_video` (automatic cuts) | `edit_video` (opens the editor) |
+| Remove Fillers & Pauses | `edit-video` | `edit_video` | `edit_video` (opens the editor) |
 | Add Captions | `add-captions` (0.10.0 or later) | `add_captions` | `add_captions` |
 | Reframe Video | `reframe-video` (0.9.0 or later) | `reframe_video` (0.9.0 or later) | `reframe_video` |
 
@@ -518,7 +518,7 @@ npx -y tooldrawer upscale photo.jpg --detail 75 --offline
 
 ### 6. Remove Fillers & Pauses — `edit-video` / MCP `edit_video` (0.8.0 or later)
 
-Cuts filler words and shortens long pauses in an English talking-head video, then saves a new MP4. The original file stays as it was. A video can be up to 30 minutes long. It chooses the cuts itself. To choose which words go, use the [browser editor](edit-video.md). Pauses are shortened between words only. Time before the first word and after the last stays in, and `held` does not count it.
+Cuts filler words and shortens long pauses in an English talking-head video, then saves a new MP4. The original file stays as it was. A video can be up to 30 minutes long. It finds those cuts itself. From 0.12.0 it can also [cut words you choose](#cut-words-you-choose). To click words on screen, use the [browser editor](edit-video.md). Pauses are shortened between words only. Time before the first word and after the last stays in, and `held` does not count it.
 
 Use desktop Google Chrome on macOS or Windows with H.264 and AAC encoding. Chrome on Linux may lack AAC encoding. The editor re-encodes the video and may shrink large frames or convert HDR to standard color. The command runs it in the background and opens no window. Without Chrome it exits `4`.
 
@@ -572,7 +572,7 @@ Pass the `path` from the first result to `transcribe`. Subtitles made from the o
 }
 ```
 
-`held` counts possible cuts it left in, because a cut there could damage a word or lose something shown during a pause. When `fillerCuts` and `pauseCuts` are both 0, the MP4 is a re-encoded copy with nothing removed.
+`held` counts possible cuts it left in, because a cut there could damage a word or lose something shown during a pause. When `fillerCuts` and `pauseCuts` are both 0 and you passed no cuts, the MP4 is a re-encoded copy with nothing removed.
 
 | CLI | Local MCP | What it does |
 | --- | --- | --- |
@@ -580,11 +580,13 @@ Pass the `path` from the first result to `transcribe`. Subtitles made from the o
 | `-o`, `--out` | `outputPath` | Where to save the MP4. The default is `<name>-edited.mp4` beside the input. |
 | `--keep-fillers` | `removeFillers: false` | Only shorten pauses |
 | `--keep-pauses` | `shortenPauses: false` | Only cut fillers |
+| `--analyze-only` | `analyzeOnly: true` | 0.12.0 or later. Return the numbered transcript and save no video |
+| `--cut 12-16` | `cuts: [{ "from": 12, "to": 16 }]` | 0.12.0 or later. Cut these numbers too. Repeat it for more ranges, up to 200 |
 | `--overwrite` | `overwrite: true` | Replace an existing output. It never replaces the input. |
 | `--offline` | `offline: true` | Fail instead of downloading missing models |
 | `--full` | `full: true` | 0.9.0 or later. Return every field instead of the [short receipt](#short-replies-for-saved-files) |
 
-Both edits run by default. Turning both off is an error.
+Both edits run by default. Turning both off is an error unless you pass cuts.
 
 For a local agent, [connect the local server](#setup-for-coding-agents-local-stdio-mcp) and call the two tools in order:
 
@@ -609,6 +611,41 @@ await transcribe({ inputPath: edit.path, outputPath: "update-edited.srt" });
 ```
 
 Play the MP4 and listen across the cuts before you share it.
+
+<a id="cut-words-you-choose"></a>
+
+#### Cut words you choose
+
+This needs 0.12.0 or later. Use it for a false start, a repeated take or a sentence that should go. First list the words:
+
+```sh
+npx -y tooldrawer edit-video update.mp4 --analyze-only
+```
+
+```text
+[0:03] 12:Uh,(filler) 13:it 14:boils 15:water 16:in 17:two 18:minutes. 19:(0.5s pause)
+[0:06] 20:Um,(filler) 21:sorry, 22:let 23:me 24:start 25:over. 26:(0.5s pause)
+```
+
+Every word and long pause has a number. Pass the numbers that should go:
+
+```sh
+npx -y tooldrawer edit-video update.mp4 --cut 20-26 -o update-edited.mp4 --json
+```
+
+Over local MCP the same two calls are:
+
+```json
+[
+  { "name": "edit_video", "arguments": { "inputPath": "/abs/path/update.mp4", "analyzeOnly": true } },
+  { "name": "edit_video", "arguments": { "inputPath": "/abs/path/update.mp4", "cuts": [{ "from": 20, "to": 26 }], "outputPath": "/abs/path/update-edited.mp4" } }
+]
+```
+
+- **Check what went.** `chosenCuts` repeats each range with the words it removed, and `chosenWords` counts them.
+- **Every run starts from the original.** Pass all the cuts you want each time. Leave one out to put those words back.
+- **Fillers and long pauses are cut too.** Add `--keep-fillers --keep-pauses` to remove only the words you chose.
+- **The numbers belong to one file.** ToolDrawer saves them on this computer, so the second call does not listen again. If the video changes, or you run `tooldrawer cache clear`, list the words again. The saved list holds the transcript.
 
 <a id="reframe-video-local"></a>
 

@@ -15,6 +15,7 @@
 
 ## Video, captions and speakers
 
+- **Agents can choose what to cut from a video.** `edit_video` with `analyzeOnly: true` returns the transcript with a number on every word and long pause, and saves no video. Pass the numbers as `cuts` to remove a false start, a repeated take or a sentence. The command uses `--analyze-only` and `--cut 12-16`. The result repeats the words each cut removed. Every run starts from the original, so leaving a cut out puts its words back. Fillers and pauses work as before.
 - **Imported subtitles keep their names and turns.** Named SRT cues, comparisons and speaker changes inside a phrase survive when word timings are incomplete. Contradictory transcripts are rejected. Speaker sidecar files stay separate from ordinary subtitles in a batch.
 - **Caption timing holds at the edges.** Consecutive cues that touch no longer flash a blank frame. Punctuation that reaches the timed-word limit is kept. Previews that sit entirely after the audio still show the words. Early captions draw over black until the first picture.
 - **Saved clips start on a real frame.** Find Video Moments exports and thumbnails use the first picture and keep speech across edit-list seeks. Native Reframe Video keeps first-picture timing, validates a saved plan before copy, and can show both people for a brief closing reply when speech resumes and the second face takes the lead.

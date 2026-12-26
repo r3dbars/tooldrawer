@@ -19,6 +19,8 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/edit-video/caption-paint.js", "packages/tooldrawer/src/shared/caption-paint.js"],
   ["src/tools/edit-video/caption-text.js", "packages/tooldrawer/src/shared/caption-text.js"],
   ["src/tools/edit-video/cut-ranges.js", "packages/tooldrawer/src/shared/cut-ranges.js"],
+  ["src/tools/edit-video/cuts.js", "packages/tooldrawer/src/shared/cuts.js"],
+  ["src/tools/edit-video/edits.js", "packages/tooldrawer/src/shared/edits.js"],
   ["src/tools/edit-video/split-scenes.js", "packages/tooldrawer/src/shared/split-scenes.js"],
   ["src/tools/cutout-interior.js", "packages/tooldrawer/src/shared/cutout-interior.js"],
   ["src/tools/heif.js", "packages/tooldrawer/src/shared/heif.js"],

@@ -55,7 +55,7 @@ For files in the [model manifest](../src/tools/model-files.json), [delivery](../
 
 Image Upscaler uses the same Real-ESRGAN general v3 file on the website, in chat and in the CLI. The [browser worker](../src/tools/compact-worker.js) caches it by a URL pinned to a Hugging Face revision, after trying the mirror. The [Node loader](../packages/tooldrawer/src/core/assets.mjs) uses the same [digest pin](../src/tools/upscale-model.json) via `scripts/sync-cli-shared.mjs`. GPU inference is website-only. See [model delivery](model-delivery.md) before changing the pin.
 
-Remove Fillers & Pauses keeps its own pins. Its [worker](../src/tools/edit-video/worker.js) fetches each model from Hugging Face or PyPI, checks the hash and saves it in the browser. There is no mirror copy. The [`edit-video` command](agent-cli.md#remove-fillers-and-pauses-locally) uses the same pins and makes the automatic cuts only. See [how it finds a cut](edit-video.md#how-it-finds-a-cut). Reframe Video works the same way with [its own pins](reframe-video.md#model-files).
+Remove Fillers & Pauses keeps its own pins. Its [worker](../src/tools/edit-video/worker.js) fetches each model from Hugging Face or PyPI, checks the hash and saves it in the browser. There is no mirror copy. The [`edit-video` command](agent-cli.md#remove-fillers-and-pauses-locally) uses the same pins. It makes the automatic cuts and any an agent chose by word number. See [how it finds a cut](edit-video.md#how-it-finds-a-cut). Reframe Video works the same way with [its own pins](reframe-video.md#model-files).
 
 ## Why a sample can play so quickly
 

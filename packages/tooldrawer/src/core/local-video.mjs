@@ -7,7 +7,9 @@ import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 import { ToolError, inputError, unsupportedError } from "./errors.mjs";
 import { readWordTimes } from "../shared/caption-paint.js";
-import { keptFromCuts } from "../shared/cut-ranges.js";
+import { keptFromCuts, tidyRanges } from "../shared/cut-ranges.js";
+import { precisePieces } from "../shared/cuts.js";
+import { applyEdits, createEdits } from "../shared/edits.js";
 import { splitScenes } from "./split-scenes.mjs";
 import { VIDEO_AUDIO_FILTER } from "./audio.mjs";
 import { captionWords } from "./caption-cache.mjs";
@@ -82,10 +84,7 @@ export function timedSpeech(pcm, duration, { offline, signal = new AbortControll
   return captionWords(pcm, duration, () => analyze(pcm, true, offline, signal, onProgress), signal, cache);
 }
 
-export function editPlan({ pieces, held }, duration, fillers, pauses) {
-  const cuts = pieces.filter(p => (fillers && p.filler) || (pauses && p.pause));
-  const kept = keptFromCuts(cuts, duration);
-  if (!kept.length) throw failed();
+function keepGraph(kept) {
   const filters = [], streams = [];
   for (const [start, end] of kept) {
     const n = streams.length, span = "start=" + start + ":end=" + end;
@@ -94,8 +93,24 @@ export function editPlan({ pieces, held }, duration, fillers, pauses) {
     streams.push("[v" + n + "][a" + n + "]");
   }
   filters.push(streams.join("") + "concat=n=" + streams.length + ":v=1:a=1[v][a]");
-  return { graph: filters.join(";"), facts: { held, originalDurationSec: duration,
+  return filters.join(";");
+}
+
+export function editPlan({ pieces, held }, duration, fillers, pauses) {
+  const cuts = pieces.filter(p => (fillers && p.filler) || (pauses && p.pause));
+  const kept = keptFromCuts(cuts, duration);
+  if (!kept.length) throw failed();
+  return { graph: keepGraph(kept), facts: { held, originalDurationSec: duration,
     fillerCuts: cuts.filter(c => c.filler).length, pauseCuts: cuts.filter(c => c.pause).length } };
+}
+
+/** The same plan from numbered words, with the editor's own rules for joining cuts. */
+export function chosenPlan({ pieces, held, length }, duration, options) {
+  const edits = createEdits(pieces, length), { chosenWords, ...counts } = applyEdits(edits, options);
+  const kept = tidyRanges(edits.kept, duration);
+  if (edits.empty || !kept.length) throw failed();
+  return { graph: keepGraph(kept), facts: { ...counts, ...(options.cuts?.length && { chosenWords }), originalDurationSec: duration,
+    held: held + pieces.filter(p => p.manual && !p.cut).length } };
 }
 
 async function previewTail(run, inputPath, audio, origin, from, to) {
@@ -135,7 +150,7 @@ function captionBackground(startUs, tailStartUs) {
   return `[0:v]settb=AVTB,tpad=start=${frames},setpts='${clock}'[picture];[picture]`;
 }
 
-export async function localVideo({ tool, inputPath, outPath, signal, overwrite, offline, captions, inputPaths = [inputPath], size, removeFillers, shortenPauses, tell }) {
+export async function localVideo({ tool, inputPath, outPath, signal, overwrite, offline, captions, inputPaths = [inputPath], size, removeFillers, shortenPauses, analyzeOnly, analysis, cuts, tell }) {
   const dir = await scratchDirectory(outPath);
   const output = join(dir, "out.mp4");
   const run = async (cmd, args, maxBuffer = 1048576) =>
@@ -187,7 +202,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         scenes: [{ scene: null, start: 0, end: duration, layout: "fit", speaker: null, people: [], why: "Whole picture retained without speaker tracking." }] };
     } else {
       let pcm;
-      if (!captions?.timings) {
+      if (!captions?.timings && !analysis) {
         if (!info.streams.some(s => s.codec_type === "audio")) throw inputError("Choose a video with speech or supply timed words.");
         if (captions) pcm = await videoPcm(inputPath, signal);
         else {
@@ -256,8 +271,13 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         facts = { wordCount: words.length, analysisCached, engine: "ffmpeg", width: video.width, height: video.height,
           ...(captions.includeWords && { words }) };
       } else {
-        const result = await analyze(pcm, false, offline, signal);
-        const plan = editPlan(result, duration, removeFillers, shortenPauses);
+        const result = analysis ?? await analyze(pcm, false, offline, signal);
+        if (analyzeOnly) {
+          if (!result.pieces.some(p => !p.pause)) throw inputError("No speech found. Try a video with a clear voice.");
+          return { analysis: { length: duration, held: result.held ?? 0, pieces: precisePieces(result.pieces, duration, pcm) } };
+        }
+        const plan = analysis ? chosenPlan(analysis, duration, { removeFillers, shortenPauses, cuts })
+          : editPlan(result, duration, removeFillers, shortenPauses);
         args.push("-filter_complex", plan.graph, "-map", "[v]", "-map", "[a]");
         facts = plan.facts;
       }

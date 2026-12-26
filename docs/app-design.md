@@ -39,7 +39,7 @@ This is an audit of the source checkout on December 22, 2026, from its code and 
 | Background Remover<br>`cutout` | Remove the background from a photo and save the subject as a PNG. | `upscale` to enlarge a small cutout | One main subject. iPhone HEIC photos work. A large cutout is over the upscaler's limit. |
 | Clean Up Audio<br>`clean-audio` | Reduce background noise in a voice recording and save a WAV. | `transcribe` for text that matches the cleaned recording | 12 hours. Saves sound only, even from a video. Anything but WAV needs ffmpeg. |
 | Image Upscaler<br>`upscale` | Enlarge a small image up to 4× and save a PNG. | `cutout` to isolate the subject at the larger size | 12 MB, 1,024 pixels per side and 600,000 pixels in total. iPhone HEIC photos work. |
-| Remove Fillers & Pauses<br>`edit-video` | Cut filler words and long pauses from an English talking-head video and save an MP4. | `transcribe` for subtitles that match the edit | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 580 MB download. Choosing which words to cut needs the browser editor. |
+| Remove Fillers & Pauses<br>`edit-video` | Cut filler words and long pauses from an English talking-head video and save an MP4. | `transcribe` for subtitles that match the edit | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 580 MB download. Agents and the command choose words by number. Clicking words needs the browser editor. |
 | Reframe Video<br>`reframe-video` | Crop a wide video to a vertical 9:16 MP4 that follows the person talking. | `transcribe` for subtitles that match the vertical video | 30 minutes. Needs desktop Chrome, usually on a Mac or Windows computer, and a 23 MB download. |
 
 What the audit leaves open:
