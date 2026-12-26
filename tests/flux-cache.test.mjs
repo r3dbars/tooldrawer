@@ -125,8 +125,8 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
   async function run(action = "generate", options = {}) {
     const messages = [];
     const context = vm.createContext({
-      crypto: webcrypto, btoa, performance, TextEncoder, Uint8Array,
-      self: { location: { origin: "https://example.com" } },
+      crypto: webcrypto, btoa, performance, TextEncoder, Uint8Array, AbortController, setTimeout, clearTimeout,
+      self: { location: { origin: "https://example.com" }, FLUX_PACKED: fault.packed },
       postMessage(data) {
         if (data.status) (trace.statuses ??= []).push(data.status);
         if (data.ready && data.status) trace.ready.push(structuredClone(data));
@@ -158,18 +158,27 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
           if (fault.offline) throw Error("Offline");
           return { ok: true, json: () => structuredClone(manifest) };
         }
+        if (url.startsWith("https://example.com/flux/packed/")) {
+          (trace.packed ??= []).push(url);
+          return fault.frame(url, options);
+        }
         if (fault.network) return fault.network(url, options);
         const [, name, i] = /^https:\/\/example\.com\/flux\/files\/(\w+)\?part=(\d+)$/.exec(url);
         trace.downloads.push([name, +i]);
         if (fault.interrupt === +i) return { ok: false };
         const chunk = source[name].subarray(i * block, (+i + 1) * block);
-        return { ok: true, arrayBuffer: () => fault.bad ? Buffer.alloc(chunk.length) : chunk };
+        return new Response(fault.bad ? Buffer.alloc(chunk.length) : chunk);
       },
     });
     context.probeFluxDevice = () => ({ ok: true });
     context.self.importScripts = url => {
       if (url === "https://example.com/flux/device.js") return;
       trace.imports.push(url);
+      if (url === "https://example.com/flux/unpack.js") {
+        if (!fault.unpack) throw Error("Decoder missing");
+        context.self.unpackFlux = fault.unpack;
+        return;
+      }
       assert.equal(url, "https://example.com/flux/delivery.js");
       if (fault.network) {
         Object.assign(context, { Response, URL, AbortController, setTimeout, clearTimeout });
@@ -640,4 +649,89 @@ test("only an exact 10 GiB quota pad permits an oversized attempt, real write er
   assert.match((await download()).error, /Free disk space and retry to resume/);
   assert.deepEqual(trace.downloads, [["item", 0]]);
   assert.deepEqual(trace.ready, []);
+});
+
+test("packed relay requires consent, resumes original blocks and counts only this attempt", async () => {
+  const data = Buffer.alloc(block + 7, 42);
+  const { fault, run, download, trace, entry, manifest } = browser({ item: data });
+  fault.packed = true;
+  const base = "https://example.com/flux/packed/item?part=";
+  const decoded = [];
+  fault.frame = url => new Response(Uint8Array.of(Number(url.at(-1)), 42));
+  fault.unpack = async (frame, size, expected) => {
+    decoded.push([Array.from(frame), size, expected]);
+    return Buffer.alloc(size, frame[1]);
+  };
+  await run("inspect", { allowDownload: true });
+  assert.equal((await run("generate", { allowDownload: 1 })).code, "needs_download");
+  fault.estimate = { quota: block, usage: 0 };
+  assert.match((await download()).error, /space/);
+  assert.deepEqual(trace.imports, []);
+  assert.equal(trace.packed, undefined);
+  delete fault.estimate;
+  const frame = fault.frame;
+  fault.frame = url => url.endsWith("1") ? Promise.reject(Error()) : frame(url);
+  fault.interrupt = 1;
+  assert.match((await download()).error, /interrupted/);
+  assert.equal(entry("item").data.length, block);
+  fault.frame = frame;
+  assert.equal(await download(), "generated");
+  assert.deepEqual(trace.packed, [base + 0, base + 1, base + 1]);
+  assert.deepEqual(trace.downloads, [["item", 1]]);
+  assert.deepEqual(decoded, [
+    [[0, 42], block, manifest.files.item.parts[0]],
+    [[1, 42], 7, manifest.files.item.parts[1]],
+  ]);
+  assert.deepEqual(trace.transfers.at(-1), { received: 7, total: 7, packed: true, wireBytes: 2 });
+  assert.deepEqual(entry("item").data, data);
+  assert.equal(await run(), "generated");
+  entry("item").data[0] ^= 1;
+  assert.equal((await run()).code, "needs_download");
+  assert.equal(trace.packed.length, 3);
+  assert.equal(trace.imports.length, 2);
+});
+
+test("packed fallback verifies the original and includes discarded frames in wire bytes", async () => {
+  const { fault, trace, download, entry } = browser({ a: Buffer.alloc(50, 4), b: Buffer.alloc(60, 5) });
+  fault.packed = true;
+  fault.frame = () => new Response(Uint8Array.of(4));
+  fault.unpack = async (frame, size) => Buffer.alloc(size, frame[0]);
+  assert.equal(await download(), "generated");
+  assert.deepEqual(trace.downloads, [["b", 0]]);
+  assert.deepEqual(trace.transfers.at(-1), { received: 110, total: 110, packed: true, wireBytes: 62 });
+  entry("b").data[0] ^= 1;
+  fault.bad = true;
+  assert.match((await download()).error, /verification/);
+  assert.equal(trace.generated.length, 1);
+});
+
+test("packed relay bounds response bodies and recovers from missing or broken decoders", async () => {
+  for (const scenario of ["missing", "404", "short", "oversize", "declared", "decode"]) {
+    const { fault, trace, download } = browser();
+    fault.packed = true;
+    let decoded = false, signal;
+    if (scenario !== "missing") fault.unpack = () => { decoded = true; throw Error(); };
+    fault.frame = (_, options) => {
+      signal = options.signal;
+      if (scenario === "404") return new Response("missing", { status: 404 });
+      if (scenario === "oversize") return new Response(Buffer.alloc(70000));
+      const length = scenario === "declared" ? 1e9 : scenario === "short" ? 2 : 1;
+      return new Response("x", { headers: { "content-length": String(length) } });
+    };
+    assert.equal(await download(), "generated", scenario);
+    assert.equal(decoded, scenario === "decode");
+    if (["oversize", "declared"].includes(scenario)) assert.equal(signal.aborted, true);
+    assert.deepEqual(trace.downloads, [["item", 0]]);
+  }
+});
+
+test("direct delivery and non-boolean preview flags keep the original transfer contract", async () => {
+  for (const direct of [true, false]) {
+    const { fault, trace, run, download } = browser();
+    fault.packed = direct || "true";
+    assert.equal(await (direct ? run("generate", directJob) : download()), "generated");
+    assert.equal(trace.packed, undefined);
+    assert.deepEqual(trace.imports, direct ? ["https://example.com/flux/delivery.js"] : []);
+    assert.deepEqual(trace.transfers, [{ received: 17, total: 17 }]);
+  }
 });
