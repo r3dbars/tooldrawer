@@ -19,7 +19,9 @@ Check the transparent cutout against light and dark colors first. A white rim on
 
 Open the new PNG at 100% and compare the label and edges with the cutout. The output keeps the cutout's dimensions and position. Fully opaque pixels keep their decoded 8-bit sRGB colors. Clear pixels show the backdrop. Soft edges mix both and can retain a fringe from the old photo. Only the backdrop scales and crops from the center to fill the frame. Pick a scene with matching light and perspective. The script adds no shadows.
 
-Use still images up to 12 million pixels and 8192 pixels per side each. The 8-bit cutout PNG needs both clear and fully opaque pixels. The background must be opaque throughout. The JSON receipt includes the saved path, dimensions, SHA-256, counts for each kind of pixel and whether the PNG fits Image Upscaler's size limits. Keep the original PNG if exact pixels matter.
+Use still images up to 12 million pixels and 8192 pixels per side each. The 8-bit cutout PNG needs both clear and fully opaque pixels. The background must be opaque throughout.
+
+The JSON receipt includes the saved path, dimensions, SHA-256, counts for each kind of pixel and whether the PNG fits Image Upscaler's size limits. Keep the original PNG if exact pixels matter.
 
 For a folder, import `replaceBackground({ cutout, background, output, signal })` from `replace.mjs` and call it sequentially with a shared backdrop and distinct destinations. Record successful receipts and retry failed inputs only. Existing files are never replaced.
 
