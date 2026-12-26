@@ -45,3 +45,5 @@
 /* On a short phone the headline stands on one line, so that there is room for the pencil. On a very short one the small print goes too. */
 @media(max-aspect-ratio:1/1) and (max-height:719px){.transcribe h2 br{display:none}}
 @media(max-height:519px),(max-aspect-ratio:1/1) and (max-height:619px){.transcribe .foot>:first-child .small{display:none}}
+/* The smallest phones on their side: the link keeps to one line, and the foot stays on the screen. */
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:639px){.transcribe{--gap:1.2svh}.transcribe>.pin{min-height:max(310px,100svh)}.transcribe .in{padding-top:86px}.transcribe ol{margin-top:2.6svh}.transcribe .go{white-space:nowrap;font-size:15px}.transcribe>.pin>.foot{bottom:12px}}
