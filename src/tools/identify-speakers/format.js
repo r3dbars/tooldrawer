@@ -3,6 +3,7 @@
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
+import { subtitleBlocks, subtitleText } from "../formats.js";
 import {
   assignSegmentsToSpeakers,
   buildInterveneIndex,
@@ -261,26 +262,10 @@ function parseTimestampToken(raw) {
   return NaN;
 }
 
-function stripCueTags(text) {
-  return String(text || "")
-    .replace(/<v\s+[^>]*>/gi, "")
-    .replace(/<\/?[^>]+>/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function parseSrtOrVtt(text) {
-  const normalized = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  const blocks = normalized.split(/\n{2,}/);
   const segments = [];
 
-  for (const rawBlock of blocks) {
-    const lines = rawBlock.split("\n").map((l) => l.trimEnd());
-    if (!lines.length) continue;
-    const first = lines[0].trim();
-    if (!first || /^WEBVTT\b/i.test(first) || /^NOTE\b/i.test(first) || /^STYLE\b/i.test(first) || /^REGION\b/i.test(first)) {
-      continue;
-    }
+  for (const lines of subtitleBlocks(text)) {
     const timeIdx = lines.findIndex((l) => l.includes("-->"));
     if (timeIdx < 0) continue;
     const timeLine = lines[timeIdx];
@@ -289,7 +274,7 @@ function parseSrtOrVtt(text) {
     const start = parseTimestampToken(match[1]);
     const end = parseTimestampToken(match[2]);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    const body = stripCueTags(lines.slice(timeIdx + 1).join(" "));
+    const body = subtitleText(lines.slice(timeIdx + 1));
     if (!body) continue;
     segments.push({
       start: round3(Math.max(0, start)),
