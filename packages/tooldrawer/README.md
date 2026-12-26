@@ -105,7 +105,16 @@ tooldrawer transcribe update-edited.mp4 -o update-edited.srt --json
 
 Play `update-edited.mp4` to check the cuts. The second line makes a separate subtitle file timed to the edit. It needs ffmpeg to read the MP4. No captions are added to the picture. In an MCP client, pass the `path` that `edit_video` returns to `transcribe` as `inputPath`.
 
-The command chooses the cuts. To pick which words go, use the [browser editor](https://tooldrawer.app/edit-video). Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`.
+To cut a false start or any other words, list them first, then pass their numbers. This needs 0.12.0 or later:
+
+```sh
+tooldrawer edit-video update.mp4 --analyze-only
+tooldrawer edit-video update.mp4 --cut 12-16 --cut 40 -o update-edited.mp4 --json
+```
+
+`--analyze-only` prints a transcript with a number on every word and long pause. In an MCP client use `analyzeOnly: true`, then `cuts: [{ "from": 12, "to": 16 }]`. Every run edits the original, so pass all the cuts you want each time. Leave one out to put those words back. The word list is saved on your computer, and `tooldrawer cache clear` removes it. You can also click the words in the [browser editor](https://tooldrawer.app/edit-video).
+
+Fillers and long pauses go too unless you say otherwise. Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`.
 
 ## Make a wide video vertical
 

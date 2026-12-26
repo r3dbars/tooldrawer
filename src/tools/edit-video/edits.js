@@ -82,3 +82,15 @@ export function createEdits(pieces, length) {
     redo: () => travel(undone, done),
   };
 }
+
+// Every edit a command asked for, on fresh `edits`. `cuts` holds the [first, last]
+// positions somebody chose. They go last, so one that covers an um or a pause
+// already cut takes the margins between them too, as it does in the editor.
+export function applyEdits(edits, { removeFillers, shortenPauses, cuts = [] }) {
+  const { words: fillerCuts, pauses: pauseCuts } = (removeFillers && shortenPauses ? edits.cleanUp()
+    : removeFillers ? edits.removeFillers()
+    : shortenPauses ? edits.shortenPauses() : null) ?? { words: 0, pauses: 0 };
+  let chosenWords = 0;
+  for (const [first, last] of cuts) chosenWords += edits.cut(first, last)?.words ?? 0;
+  return { fillerCuts, pauseCuts, chosenWords };
+}

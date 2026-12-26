@@ -33,9 +33,9 @@ const descriptions = {
     outputSummary: "PNG preserving transparency.",
   },
   "edit-video": {
-    summary: "Cut fillers and shorten pauses.",
+    summary: "Cut fillers, pauses or chosen words.",
     inputSummary: "English video. Chrome, or FFmpeg with ffprobe up to 5 min and 4,096 px per side.",
-    outputSummary: "H.264/AAC MP4 and cut counts.",
+    outputSummary: "H.264/AAC MP4 and cut counts, or a numbered transcript.",
   },
   "add-captions": {
     summary: "Burn in timed captions.",

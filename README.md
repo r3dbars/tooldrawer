@@ -126,7 +126,7 @@ To cut the ums and long pauses out of an English video, use version 0.8.0 or lat
 npx -y tooldrawer edit-video talk.mp4 -o talk-edited.mp4
 ```
 
-The first run downloads about 580 MB. Your agent can pass the new MP4 to `transcribe` for a separate subtitle file. To choose which words to cut, use the [browser editor](https://tooldrawer.app/edit-video). [See the `edit-video` options](docs/agent-cli.md#remove-fillers-and-pauses-locally).
+The first run downloads about 580 MB. Your agent can pass the new MP4 to `transcribe` for a separate subtitle file. From version 0.12.0 your agent can also cut chosen words, such as a false start. To pick them on screen, use the [browser editor](https://tooldrawer.app/edit-video). [See the `edit-video` options](docs/agent-cli.md#remove-fillers-and-pauses-locally).
 
 With version 0.9.0 or later and the same Chrome, `reframe-video` [turns a wide video into a vertical MP4](docs/agent-cli.md#reframe-video-local) that follows the speaker:
 

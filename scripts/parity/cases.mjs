@@ -105,7 +105,7 @@ export const PARITY_CASES = named("first", {
   },
 });
 
-const ONLY_CLEANS = "Only cleans up. Choosing words needs the transcript.";
+const BY_NUMBER = "Cuts chosen words by number. This case clicks them in the transcript.";
 
 // What people bring: a script of several sentences in another voice, and a stereo 44.1 kHz MP3 of
 // over a minute, which every surface has to decode, resample and split into parts. For video, a
@@ -117,7 +117,7 @@ export const SECOND_CASES = named("second", {
   // Everything a person can do: delete a sentence in the transcript, remove the ums, then shorten
   // the pause.
   "edit-video": {
-    ...VIDEO, surfaces: ["web", "panel"], leftOut: { cli: ONLY_CLEANS, "local-mcp": ONLY_CLEANS },
+    ...VIDEO, surfaces: ["web", "panel"], leftOut: { cli: BY_NUMBER, "local-mcp": BY_NUMBER },
     edit: { from: /^quick$/i, to: /^friday\W?$/i, gone: ["opening", "um"], kept: ["launch", "days", "question"] },
   },
 });

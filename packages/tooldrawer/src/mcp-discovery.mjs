@@ -101,6 +101,11 @@ function withinOneEdit(a, b) {
   return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
 }
 
+// Words somebody wants out of a recording, and the retakes they left in it.
+const SAID = String.raw`(?:false starts?|restarts?|retakes?|(?:bad|repeated|extra) takes?|first (?:attempt|take|try)|flubs?|flubbed \w+|(?:chosen|selected|specific|spoken|repeated)(?: spoken)? (?:words?|lines?|phrases?|sentences?)|(?:sentence|line|phrase|part|bit|words?) where (?:i|he|she|they|we)\b)`;
+const CHOSEN_CUT = new RegExp(String.raw`\b(?:cut|remove|delete|strike|drop|take|edit|get rid of)(?: out)? (?:\w+ ){0,4}${SAID}`, "g");
+const SPOKEN_VIDEO = /\b(?:videos?|mp4|mov|webm|m4v|footage|vlogs?|talking head)\b/;
+
 const QUERY_PHRASES = [
   [/\b(?:speech|audio|video|recording|mp3|m4a|wav|mp4|webm|mov|ogg|flac|voice[\s-]+memo)\s+(?:files?\s+)?(?:in)?to\s+(?:(?!(?:speech|audio|wav|mp3|mp4|video)\b)\w+\s+){0,3}(?:text|txt|writing)\b/g, " stt transcribe "],
   [/\b(?:write\s+(?:out|down)|type\s+(?:out|up)|extract|pull)\s+(?:\w+\s+){0,3}(?:spoken\s+)?words\s+(?:from|in|of)\s+(?:\w+\s+){0,4}(?:audio|speech|voice|recording|memo|interview|meeting|podcast|video|wav|mp3|m4a|mp4)\b/g, " stt transcribe "],
@@ -199,6 +204,7 @@ const QUERY_PHRASES = [
 
 function expandQuery(value) {
   let out = ` ${preprocess(value)} `;
+  if (SPOKEN_VIDEO.test(out)) out = out.replace(CHOSEN_CUT, " edit-video filler ");
   for (const [pattern, replacement] of QUERY_PHRASES) out = out.replace(pattern, replacement);
   return out.trim();
 }

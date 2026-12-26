@@ -31,7 +31,7 @@ const FIELDS = {
   "add-captions": { width: "number", height: "number", engine: "string", analysisCached: "boolean", durationSec: "number", wordCount: "number" },
   "edit-video": {
     originalDurationSec: "number", durationSec: "number", removedSec: "number",
-    fillerCuts: "number", pauseCuts: "number", held: "number",
+    fillerCuts: "number", pauseCuts: "number", chosenWords: "number", held: "number",
   },
   "reframe-video": {
     engine: "string",
@@ -56,6 +56,8 @@ const FIELDS = {
 
 // Compact structured summary arrays kept in receipts for bounded-cardinality outputs.
 const COMPACT_ARRAY_ITEMS = {
+  // Only the ranges the caller sent, with a clipped excerpt to check them by.
+  "edit-video": { chosenCuts: { from: "number", to: "number", text: "string" } },
   "find-moments": {
     moments: {
       rank: "number", start: "number", end: "number", peakSec: "number",

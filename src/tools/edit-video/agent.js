@@ -8,7 +8,7 @@
 import { finishCaption } from "./caption-text.js";
 import { captionPosition, cueAt, paint, phrases, readWordTimes } from "./caption-paint.js";
 import { precisePieces } from "./cuts.js";
-import { createEdits } from "./edits.js";
+import { applyEdits, createEdits } from "./edits.js";
 import { detectSplitScenes, exportVideo, openVideo, protectScenes, speech } from "./media.js";
 import { clampScenes } from "./split-scenes.js";
 import { MAX_VIDEO_MINUTES } from "../limits.js";
@@ -93,7 +93,9 @@ async function analyze(pcm, report, wordsOnly = false) {
 // Resolves with the MP4 even when there was nothing to cut. To cancel, close the page.
 // progress receives a rising fraction, and 1 only once the video is ready.
 // `held` counts cuts left alone: unsafe for the speech, or a pause that shows something.
-export async function run(file, { removeFillers = true, shortenPauses = true, captions } = {}, progress = () => {}) {
+// analyzeOnly saves no video and resolves with { analysis }. Pass that back as `analysis`
+// to skip the listening, with `cuts` as [first, last] positions in analysis.pieces.
+export async function run(file, { removeFillers = true, shortenPauses = true, captions, analyzeOnly = false, analysis, cuts = [] } = {}, progress = () => {}) {
   let told = -1;
   const step = (from, to) => fraction => {
     const at = from + (to - from) * fraction;
@@ -163,19 +165,25 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
       ...((captions.includeWords || captions.returnWords) && { words }),
     };
   }
-  const { pcm, length } = await readSound(file, step(0, HEARD))
-    .catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed"));
-  const found = await analyze(pcm, step(HEARD, ANALYZED))
-    .catch(orElse("Could not finish checking the sound. Try again.", "worker_failed"));
-  if (!found.pieces.some(piece => !piece.pause)) throw plain("No speech found. Try a video with a clear voice.", "empty_input");
-  // Marks pauses where the picture changes, so they stay in.
-  if (shortenPauses) await protectScenes(file, found.pieces);
+  if (analysis) await readVideoInfo(file).catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed"));
+  else {
+    const { pcm, length } = await readSound(file, step(0, HEARD))
+      .catch(orElse("Could not read this video. Try an MP4 copy.", "decode_failed"));
+    const found = await analyze(pcm, step(HEARD, ANALYZED))
+      .catch(orElse("Could not finish checking the sound. Try again.", "worker_failed"));
+    if (!found.pieces.some(piece => !piece.pause)) throw plain("No speech found. Try a video with a clear voice.", "empty_input");
+    // Marks pauses where the picture changes, so they stay in.
+    if (shortenPauses || analyzeOnly) await protectScenes(file, found.pieces);
+    analysis = { length, held: found.held ?? 0, pieces: precisePieces(found.pieces, length, pcm) };
+  }
+  if (analyzeOnly) {
+    progress(1);
+    return { analysis };
+  }
   step(ANALYZED, LOOKED)(1);
 
-  const edits = createEdits(precisePieces(found.pieces, length, pcm), length);
-  const cuts = (removeFillers && shortenPauses ? edits.cleanUp()
-    : removeFillers ? edits.removeFillers()
-    : shortenPauses ? edits.shortenPauses() : null) ?? { words: 0, pauses: 0 };
+  const { length, held } = analysis, edits = createEdits(analysis.pieces, length);
+  const { chosenWords, ...counts } = applyEdits(edits, { removeFillers, shortenPauses, cuts });
   if (edits.empty) throw plain("There are only filler words in this video, so nothing would be left.", "empty_input");
 
   const { blob, mp4, length: durationSec } = await exportVideo(file, edits.kept, { onProgress: step(LOOKED, SAVED) })
@@ -184,7 +192,7 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
   progress(1);
   return {
     blob, originalDurationSec: length, durationSec, removedSec: Math.max(0, length - durationSec),
-    fillerCuts: cuts.words, pauseCuts: cuts.pauses,
-    held: (found.held ?? 0) + edits.pieces.filter(piece => piece.manual).length,
+    ...counts, ...(cuts.length && { chosenWords }),
+    held: held + edits.pieces.filter(piece => piece.manual && !piece.cut).length,
   };
 }

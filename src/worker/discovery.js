@@ -33,8 +33,8 @@ export const BATCH_SINCE = "0.9.0"; // minimum release
 export const CLI_SINCE = { upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0", "add-captions": "0.10.0" }; // minimum release
 const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
   .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later.`).join(" ") + " Check with `npx -y tooldrawer --version`. If a command is missing, use `npx -y tooldrawer@latest` in place of `npx -y tooldrawer`.";
-// The editor cuts any words a person picks. The local command makes only the automatic cuts.
-export const VIDEO_CLI_SCOPE = "The local command cuts ums and long pauses only. To cut chosen words, use the panel or the browser.";
+// The editor cuts any words a person picks. The local command can too, by number, from 0.12.0.
+export const VIDEO_CLI_SCOPE = "The local command cuts ums and long pauses. In tooldrawer 0.12.0 or later it also cuts chosen words by number. To pick words on screen, use the panel or the browser.";
 const VIDEO_CLI_NEEDS = "It needs Google Chrome, normally on a Mac or Windows computer, and downloads about 580 MB once.";
 export const REFRAME_CLI_NEEDS = `The local command needs tooldrawer ${CLI_SINCE["reframe-video"]} or later and Google Chrome, normally on a Mac or Windows computer. It downloads about 23 MB once.`;
 const CLI_NOTES = { "edit-video": `${VIDEO_CLI_SCOPE} ${VIDEO_CLI_NEEDS}`, "reframe-video": REFRAME_CLI_NEEDS };
@@ -110,7 +110,7 @@ function quickRow(site, [id, job]) {
   const cli = LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "";
   const devCli = DEV_CLI_COMMANDS[id] || "";
   const local = cli
-    ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; ums and long pauses only" : ""})` : "")
+    ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; chosen words need 0.12.0" : ""})` : "")
     : devCli
       ? "`" + devCli + "` (development build)"
       : "Hosted or browser only";

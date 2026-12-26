@@ -44,6 +44,7 @@ const SAMPLES = {
   query: "red basketball shoe", queries: ["red shoe", "cell phone"], imagePath: file, endSec: 60,
   exportClipsDir: dir, thumbnailsDir: dir, transcriptPath: file, speakerNames: ["Host", "Guest"],
   musicOutputPath: outputPath,
+  cuts: [{ from: 12, to: 16 }],
   font: "Inter", textColor: "#FFFFFF", highlightColor: "#FFD700",
 };
 const sample = (key, field) => {
@@ -142,6 +143,8 @@ describe("every option is the same everywhere", () => {
           ? [flag]
           : key === "queries"
             ? value.map((item) => `${flag}=${item}`)
+            : key === "cuts"
+              ? value.map(({ from, to }) => `${flag}=${from}-${to}`)
             : [`${flag}=${key === "steps" || key === "speakerNames" ? value.join() : typeof value === "object" ? JSON.stringify(value) : value}`];
         const { out } = await cli(cliName, ...words, ...flagArgs);
         assert.ok(given, `${flag}: ${out}`);

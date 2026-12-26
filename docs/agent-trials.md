@@ -32,7 +32,7 @@ In the December 22, 2026 trial, 20 Opus 5.6 agents at high effort used these goa
 | File | What they are |
 | --- | --- |
 | [tasks-local.json](../tests/agent-trials/tasks-local.json) | Jobs for the eight local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
-| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | Requests for the hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
+| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | Requests for the hosted panels. The person chooses the file after the panel opens. Here, a request to cut a chosen sentence should open the editor. |
 | `tasks-cannot.json` | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.

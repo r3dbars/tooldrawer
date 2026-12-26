@@ -17,10 +17,13 @@ const SECONDS = ["originalDurationSec", "durationSec", "removedSec"], COUNTS = [
 export function checkFacts(facts) {
   const known = SECONDS.every((key) => Number.isFinite(facts?.[key]) && facts[key] >= 0) &&
     COUNTS.every((key) => Number.isSafeInteger(facts[key]) && facts[key] >= 0);
+  const { chosenWords } = facts ?? {};
+  if (chosenWords !== undefined && !(Number.isSafeInteger(chosenWords) && chosenWords >= 0)) throw badVideo();
   if (!known || !facts.durationSec || !facts.originalDurationSec) throw badVideo();
   return Object.fromEntries([
     ...SECONDS.map((key) => [key, Number(facts[key].toFixed(3))]),
     ...COUNTS.map((key) => [key, facts[key]]),
+    ...(chosenWords === undefined ? [] : [["chosenWords", chosenWords]]),
   ]);
 }
 

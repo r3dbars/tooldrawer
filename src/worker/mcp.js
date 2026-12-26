@@ -322,7 +322,7 @@ for (const tool of CALLABLE_TOOLS) {
     const extra = {
       ...(tool.name === "read_aloud" ? { text: TEXT_OUT, voice: outStr("Voice ID.") } : {}),
       ...(TEXT_CAPABLE_TOOL_IDS.has(id) ? { text: TEXT_OUT } : {}),
-      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: id === "edit-video" ? outStr("Terminal command for the automatic cuts only.") : CLI_OUT } : {}),
+      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: id === "edit-video" ? outStr("Terminal command for the automatic cuts. Add --analyze-only, then --cut, to choose words in 0.12.0 or later.") : CLI_OUT } : {}),
     };
     tool.outputSchema = Object.keys(extra).length ? panelOutput(extra) : PANEL_OUTPUT;
   }
