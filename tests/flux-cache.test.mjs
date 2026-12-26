@@ -7,6 +7,9 @@ import vm from "node:vm";
 const engine = new vm.Script(
   readFileSync(new URL("../public/flux/engine.js", import.meta.url), "utf8"),
 );
+const pinnedRevision = JSON.parse(
+  readFileSync(new URL("../public/flux/manifest.json", import.meta.url), "utf8"),
+).revision;
 const block = 4194304;
 const hash = (data, format = "base64") =>
   createHash("sha256").update(data).digest(format);
@@ -22,10 +25,10 @@ function pin(data) {
 function browser(source = { item: Buffer.from("synthetic weights") }) {
   const files = {};
   for (const [name, data] of Object.entries(source)) files[name] = pin(data);
-  const manifest = { revision: "test", files };
+  const manifest = { revision: pinnedRevision, files };
   const disk = new Map();
   const fault = {};
-  const trace = { downloads: [], scanned: [], sampled: [], generated: [], transfers: [] };
+  const trace = { imports: [], direct: [], ready: [], downloads: [], scanned: [], sampled: [], generated: [], transfers: [] };
   let clock = 1000, locked = false, handles = 0;
   function entry(name) {
     return disk.get(files[name].sha256);
@@ -35,6 +38,10 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
   }
   const missing = () => new DOMException("Missing", "NotFoundError");
   const dir = {
+    *values() {
+      for (const [name, item] of disk)
+        yield { kind: "file", name, getFile: () => ({ size: item.data.length }) };
+    },
     removeEntry(key) {
       if (fault.invalidate) throw Error("Cannot invalidate");
       if (!disk.delete(key)) throw missing();
@@ -84,10 +91,12 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
               return item.data.copy(view, 0, at, at + view.length);
             },
             write(bytes, { at }) {
+              if (fault.writeFull) throw new DOMException("Full", "QuotaExceededError");
               const count = bytes.length - (fault.short ? 1 : 0);
               if (at + count > item.data.length)
                 item.data = Buffer.concat([item.data], at + count);
               item.data.set(bytes.subarray(0, count), at);
+              if (fault.corruptWrite) item.data[at] ^= 1;
               item.time = ++clock;
               return count;
             },
@@ -118,7 +127,11 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
       crypto: webcrypto, btoa, performance, TextEncoder, Uint8Array,
       self: { location: { origin: "https://example.com" } },
       postMessage(data) {
+<<<<<<< HEAD
         if (data.status) (trace.statuses ??= []).push(data.status);
+=======
+        if (data.ready && data.status) trace.ready.push(structuredClone(data));
+>>>>>>> coord/flux-beta-engine
         if (data.transfer) trace.transfers.push(structuredClone(data.transfer));
         messages.push(structuredClone(data));
       },
@@ -154,6 +167,20 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
         return { ok: true, arrayBuffer: () => fault.bad ? Buffer.alloc(chunk.length) : chunk };
       },
     });
+    context.probeFluxDevice = () => ({ ok: true });
+    context.self.importScripts = url => {
+      if (url === "https://example.com/flux/device.js") return;
+      trace.imports.push(url);
+      assert.equal(url, "https://example.com/flux/delivery.js");
+      context.self.fetchFluxPart = async (...args) => {
+        const [name, index] = args;
+        assert.deepEqual(args, [name, index, manifest]);
+        trace.direct.push([name, index]);
+        if (fault.interrupt === index) throw Error("private upstream details");
+        const bytes = source[name].subarray(index * block, (index + 1) * block);
+        return fault.bad ? Buffer.alloc(bytes.length) : bytes;
+      };
+    };
     engine.runInContext(context);
     context.generate = async (_, snapshots) => {
       assert.equal(locked, true);
@@ -180,11 +207,17 @@ test("restart samples pinned blocks, rechecks a changed file and repairs only it
   const { sha256 } = manifest.files.large;
   // Migrate an existing complete cache without downloading or trusting its size.
   disk.set(sha256, { data: Buffer.from(large), time: 500 });
-  assert.deepEqual(await run("inspect"), { stored: large.length, total: large.length + 5, revision: "test", ready: false });
+  assert.deepEqual(await run("inspect"), { stored: large.length, total: large.length + 5, revision: pinnedRevision, ready: false });
   assert.equal(await download(), "generated");
   assert.deepEqual(trace.downloads, [["small", 0]]);
   assert.equal(trace.scanned.length, 5);
-  assert.deepEqual(await run("inspect"), { stored: large.length + 5, total: large.length + 5, revision: "test", ready: true });
+  assert.deepEqual(await run("inspect"), { stored: large.length + 5, total: large.length + 5, revision: pinnedRevision, ready: true });
+  assert.deepEqual(trace.sampled, [
+    [manifest.files.small.sha256, 0], // Read back the write before issuing a receipt.
+    ...[0, 2, 4, 1, 3].map(i => [sha256, i]),
+    [manifest.files.small.sha256, 0],
+  ]);
+  trace.sampled.length = 0;
   assert.equal(await run(), "generated");
   assert.deepEqual(trace.sampled.slice(0, 3), [0, 2, 4].map(i => [sha256, i]));
   assert.equal(trace.scanned.length, 5);
@@ -242,7 +275,7 @@ test("interrupted download keeps verified prefix, repairs truncation and drops e
   const { run, download, entry, marker, fault, trace } = browser({ item: Buffer.alloc(block + 7, 3) });
   fault.interrupt = 1;
   assert.match((await download()).error, /interrupted/);
-  assert.deepEqual(await run("inspect"), { stored: block, total: block + 7, revision: "test", ready: false });
+  assert.deepEqual(await run("inspect"), { stored: block, total: block + 7, revision: pinnedRevision, ready: false });
   assert.equal(marker("item"), undefined);
   delete fault.interrupt;
   assert.equal(await download(), "generated");
@@ -321,9 +354,9 @@ test("generation holds the shared lock through use, removal clears weights and r
   }
   assert.equal(await pending, "generated");
   for (let i = 0; i < 2; i++)
-    assert.deepEqual(await run("remove", { revision: "test" }), { stored: 0, ready: false });
+    assert.deepEqual(await run("remove", { revision: pinnedRevision }), { stored: 0, ready: false });
   assert.equal(disk.size, 0);
-  assert.deepEqual(await run("inspect"), { stored: 0, total: 17, revision: "test", ready: false });
+  assert.deepEqual(await run("inspect"), { stored: 0, total: 17, revision: pinnedRevision, ready: false });
   assert.equal(await download(), "generated");
   assert.equal(trace.downloads.length, 2);
 });
@@ -356,17 +389,21 @@ test("stale generation and same-size repair each need fresh explicit transfer pe
 });
 
 test("offline removal uses the inspected revision or the exact private preview pin", async () => {
-  const { run, download, disk, fault, manifest } = browser();
+  const { run, download, disk, fault } = browser();
   assert.equal(await download(), "generated");
   const { revision } = await run("inspect");
   fault.offline = true;
+  assert.deepEqual(await run("inspect"), {
+    offline: true, stored: 17, total: 0, ready: false, revision: pinnedRevision,
+  });
   assert.match((await run("remove", { revision: "../other" })).error, /revision/);
+  assert.match((await run("remove", { revision: "a".repeat(40) })).error, /revision/);
   assert.equal(disk.size, 2);
   assert.deepEqual(await run("remove", { revision }), { stored: 0, ready: false });
   assert.equal(disk.size, 0);
-  manifest.revision = JSON.parse(
-    readFileSync(new URL("../public/flux/manifest.json", import.meta.url), "utf8"),
-  ).revision;
+  assert.deepEqual(await run("inspect"), {
+    offline: true, stored: 0, total: 0, ready: false, revision: pinnedRevision,
+  });
   fault.offline = false;
   assert.equal(await download(), "generated");
   fault.offline = true;
@@ -389,6 +426,7 @@ test("invalid block counts and digests fail before any model file access", async
   assert.equal(trace.downloads.length, 0);
 });
 
+<<<<<<< HEAD
 test("masked storage allows an approved large download to start and reports uncertainty", async () => {
   const free = 10 * 1024 ** 3, usage = 12345;
   for (const delta of [-1, 0, 1]) {
@@ -415,3 +453,99 @@ test("masked storage allows an approved large download to start and reports unce
   assert.match((await download()).error, /disk space/);
   assert.deepEqual(trace.generated, []);
 });
+=======
+const directJob = { delivery: "direct", allowDownload: true, prompt: "A paper boat" };
+
+test("direct delivery requires the fixed revision and fresh boolean consent before import", async () => {
+  const { run, manifest, trace, disk } = browser();
+  manifest.revision = "a".repeat(40);
+  assert.match((await run("generate", directJob)).error, /revision/);
+  manifest.revision = pinnedRevision;
+  assert.match((await run("generate", { ...directJob, revision: "other" })).error, /revision/);
+  assert.equal(disk.size, 0);
+  assert.equal((await run("inspect", directJob)).ready, false);
+  for (const allowDownload of [undefined, false, 1, "true"])
+    assert.equal((await run("generate", { ...directJob, allowDownload })).code, "needs_download");
+  assert.deepEqual(trace.downloads, []);
+  assert.equal(await run("generate", { allowDownload: true }), "generated");
+  assert.equal(await run("generate", directJob), "generated");
+  assert.deepEqual(trace.downloads, [["item", 0]]);
+  assert.deepEqual(trace.imports, []);
+  assert.deepEqual(trace.direct, []);
+});
+
+test("direct retry verifies the prefix and downloads only the failed tail", async () => {
+  const { run, manifest, trace, fault, entry } = browser({ item: Buffer.alloc(block + 7, 5) });
+  manifest.revision = pinnedRevision;
+  fault.interrupt = 1;
+  assert.deepEqual(await run("generate", directJob), { error: "Download interrupted. Retry to resume." });
+  assert.equal(entry("item").data.length, block);
+  assert.equal(trace.imports.length, 1);
+  delete fault.interrupt;
+  fault.bad = true;
+  assert.match((await run("generate", directJob)).error, /verification/);
+  assert.equal(entry("item").data.length, block);
+  assert.deepEqual(trace.ready, []);
+  fault.bad = false;
+  assert.equal(await run("generate", directJob), "generated");
+  assert.deepEqual(trace.direct.map(([, index]) => index), [0, 1, 1, 1]);
+  assert.deepEqual(trace.downloads, []);
+  assert.deepEqual(trace.transfers.at(-1), { received: 7, total: 7 });
+  assert.equal(trace.ready.length, 1);
+  assert.match(trace.ready[0].status, /Download complete/);
+  assert.equal(trace.ready[0].stored, block + 7);
+  assert.equal(trace.ready[0].total, block + 7);
+  assert.equal(trace.ready[0].revision, pinnedRevision);
+});
+
+test("same-stamp damage outside the old sample blocks readiness and silent direct repair", async () => {
+  const { run, manifest, trace, entry } = browser({ item: Buffer.alloc(block * 3 + 1, 8) });
+  manifest.revision = pinnedRevision;
+  assert.equal(await run("generate", directJob), "generated");
+  entry("item").data[block] ^= 1;
+  assert.equal((await run("inspect", directJob)).ready, false);
+  assert.equal((await run("generate", { delivery: "direct" })).code, "needs_download");
+  assert.equal(trace.ready.length, 1);
+  assert.equal(trace.imports.length, 1);
+  assert.equal(await run("generate", directJob), "generated");
+  assert.deepEqual(trace.direct.map(([, index]) => index), [0, 1, 2, 3, 1]);
+  assert.equal((await run("inspect")).ready, true);
+});
+
+test("a full-length corrupt write cannot publish readiness or a receipt", async () => {
+  const { download, fault, marker, trace } = browser();
+  fault.corruptWrite = true;
+  assert.match((await download()).error, /save/);
+  assert.equal(marker("item"), undefined);
+  assert.deepEqual(trace.ready, []);
+  assert.deepEqual(trace.generated, []);
+});
+
+test("a revision change after inspection blocks even a proxy transfer", async () => {
+  const { run, manifest, trace } = browser();
+  const { revision } = await run("inspect");
+  manifest.revision = "a".repeat(40);
+  assert.match((await run("generate", { revision, allowDownload: true })).error, /revision/);
+  assert.deepEqual(trace.downloads, []);
+  assert.deepEqual(trace.imports, []);
+});
+
+test("only an exact 10 GiB quota pad permits an oversized attempt, real write errors still stop it", async () => {
+  const { download, manifest, trace, fault } = browser({ item: Buffer.alloc(block, 7) });
+  const pad = 10 * 1024 ** 3;
+  const pin = manifest.files.item;
+  pin.bytes = pad + block * 2;
+  pin.parts = Array(pin.bytes / block).fill(pin.parts[0]);
+  const usage = 98765;
+  for (const available of [0, pad - 1, pad + 1]) {
+    fault.estimate = { usage, quota: usage + available };
+    assert.match((await download()).error, /disk space/);
+  }
+  assert.deepEqual(trace.downloads, []);
+  fault.estimate = { usage, quota: usage + pad };
+  fault.writeFull = true;
+  assert.match((await download()).error, /Free disk space and retry to resume/);
+  assert.deepEqual(trace.downloads, [["item", 0]]);
+  assert.deepEqual(trace.ready, []);
+});
+>>>>>>> coord/flux-beta-engine

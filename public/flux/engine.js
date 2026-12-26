@@ -23,6 +23,7 @@ function imageGrid({ width, height, size }) {
   return { width, height, gridWidth, gridHeight, N: gridWidth * gridHeight };
 }
 async function prepare(request) {
+  const pinnedRevision = "e7b7dc27f91deacad38e78976d1f2b499d76a294";
   const { action, prompt, reference, allowDownload, revision } = request;
   const grid =
     action === "inspect" || action === "remove" ? null : imageGrid(request);
@@ -39,16 +40,42 @@ async function prepare(request) {
       if (e.name !== "NotFoundError") throw e;
     }
   }
+  // Workers are recreated between inspection, generation and removal. Never
+  // let a stale panel authorize a different revision, even when offline.
+  if (revision !== undefined && revision !== pinnedRevision)
+    throw Error("Invalid model revision. Reload and try again.");
   if (action === "remove") {
-    // Use the revision the person inspected. Older callers have only this
-    // private preview's fixed pin. Neither path needs a network request.
-    const version = revision ?? "e7b7dc27f91deacad38e78976d1f2b499d76a294";
-    await remove(root, directory(version), true);
+    await remove(root, directory(pinnedRevision), true);
     return postMessage({ stored: 0, ready: false });
   }
-  const response = await fetch(self.location.origin + "/flux/manifest.json");
-  if (response.ok === false) throw Error("Could not load the model manifest.");
-  const manifest = await response.json();
+  const direct = request.delivery === "direct";
+  let manifest;
+  try {
+    const response = await fetch(self.location.origin + "/flux/manifest.json", {
+      redirect: "error", mode: "same-origin",
+    });
+    if (response.ok === false) throw Error();
+    manifest = await response.json();
+  } catch {
+    if (action !== "inspect") throw Error("Could not load the model manifest.");
+    // Count only model bytes, never receipts. No manifest means we cannot
+    // verify the cache, but the person can still reclaim its disk space.
+    let stored = 0;
+    try {
+      const saved = await root.getDirectoryHandle(directory(pinnedRevision));
+      for await (const handle of saved.values()) {
+        if (handle.kind === "file" && /^[a-f0-9]{64}$/.test(handle.name))
+          stored += (await handle.getFile()).size;
+      }
+    } catch (error) {
+      if (error.name !== "NotFoundError") throw error;
+    }
+    return postMessage({
+      offline: true, stored, total: 0, ready: false, revision: pinnedRevision,
+    });
+  }
+  if ((direct || revision !== undefined) && manifest.revision !== pinnedRevision)
+    throw Error("Invalid model revision. Reload and try again.");
   const key = directory(manifest.revision);
   const pins = Object.entries(manifest.files ?? {});
   if (!pins.length) throw Error("Incomplete model manifest. Reload and try again.");
@@ -108,19 +135,27 @@ async function prepare(request) {
       await writer?.abort().catch(() => {});
     }
   }
-  // OPFS timestamps can be coarse. Also check pinned blocks on the exact
-  // snapshot used for generation. Silent changes elsewhere that preserve
-  // both size and timestamp are outside this fast path's trust model.
-  async function spotCheck(file, pin) {
+  // A receipt and coarse OPFS timestamp cannot rule out same-size damage.
+  // Check the former sample first for early failure, then every other block.
+  let lastCheck = 0;
+  async function verifySnapshot(file, pin, indices) {
     const n = pin.parts.length;
-    for (const i of new Set([0, Math.floor(n / 2), n - 1])) {
+    const order = indices ?? new Set([0, Math.floor(n / 2), n - 1, ...pin.parts.keys()]);
+    let done = 0;
+    for (const i of order) {
       const bytes = await file.slice(i * block, (i + 1) * block).arrayBuffer();
       if ((await digest(bytes)) !== pin.parts[i]) return false;
+      done += bytes.byteLength;
+      if (performance.now() - lastCheck > 500) {
+        lastCheck = performance.now();
+        status("Checking saved model · " + Math.floor(100 * (verifiedBytes + done) / total) + "%");
+      }
     }
     return true;
   }
   const entries = [];
-  let stored = 0,
+  let verifiedBytes = 0,
+    stored = 0,
     transferTotal = 0,
     total = 0;
   for (const [name, pin] of pins) {
@@ -135,12 +170,23 @@ async function prepare(request) {
     total += pin.bytes;
     entries.push({ handle, name, pin, file, marker, verified });
   }
-  if (action === "inspect")
+  if (action === "inspect") {
+    let ready = entries.every((entry) => entry.verified);
+    if (ready) {
+      for (const { file, pin } of entries) {
+        if (!await verifySnapshot(file, pin)) {
+          ready = false;
+          break;
+        }
+        verifiedBytes += pin.bytes;
+      }
+    }
     return postMessage({
       stored, total, revision: manifest.revision,
-      ready: entries.every((entry) => entry.verified),
+      ready,
     });
-  if (allowDownload && typeof self.importScripts === "function") {
+  }
+  if (action === "generate" && allowDownload === true && typeof self.importScripts === "function") {
     status("Checking graphics and storage…");
     self.importScripts(self.location.origin + "/flux/device.js");
     const probe = await globalThis.probeFluxDevice({ ...grid, total, stored, handheld: request.handheld });
@@ -185,28 +231,50 @@ async function prepare(request) {
   // A different tab may have removed the model since inspect. Permission
   // applies only to this request, including repair of same-size damage.
   function requireDownload() {
-    if (allowDownload !== true)
+    if (action !== "generate" || allowDownload !== true)
       throw Object.assign(Error("Download or repair the model to continue."), {
         code: "needs_download",
       });
   }
+  async function downloadPart(name, index) {
+    requireDownload();
+    try {
+      if (direct) {
+        if (!self.fetchFluxPart) self.importScripts(self.location.origin + "/flux/delivery.js");
+        const part = await self.fetchFluxPart(name, index, manifest);
+        if (part?.ok === false) throw Error();
+        if (part instanceof Uint8Array) return part;
+        if (typeof part?.arrayBuffer === "function") return new Uint8Array(await part.arrayBuffer());
+        return new Uint8Array(part);
+      }
+      const response = await fetch(
+        self.location.origin + "/flux/files/" + name + "?part=" + index,
+        { cache: "no-store", redirect: "error" },
+      );
+      if (!response.ok) throw Error();
+      return new Uint8Array(await response.arrayBuffer());
+    } catch {
+      throw Error("Download interrupted. Retry to resume.");
+    }
+  }
   if (stored < total) requireDownload();
   const files = {};
-  let checked = 0,
-    received = 0,
+  let received = 0,
     last = 0;
   status(maskedSpace
     ? "Free space is unknown. If the download stops, free disk space and retry to resume."
     : stored ? "Verifying saved model…" : "Downloading to this browser…");
   for (const { handle, name, pin, file, marker, verified } of entries) {
-    if (verified && (await spotCheck(file, pin))) {
+    if (verified && (await verifySnapshot(file, pin))) {
       files[name] = file;
-      checked += pin.bytes;
+      verifiedBytes += pin.bytes;
       continue;
     }
     // Invalidate before any truncation or repair, even if the worker is
     // terminated between writes and the timestamp does not advance.
     if (canRemember && pin.sha256) await remove(dir, marker);
+    const fileEnd = verifiedBytes + pin.bytes;
+    const written = [];
     const stream = await handle.createSyncAccessHandle();
     try {
       if (stream.getSize() > pin.bytes) stream.truncate(pin.bytes);
@@ -220,29 +288,23 @@ async function prepare(request) {
           throw Error("Could not read the saved model. Retry to resume.");
         const download = !present || (await digest(view)) !== pin.parts[i];
         if (download) {
-          requireDownload();
           if (present) {
             transferTotal += size;
             status("Repairing the saved model…");
           }
-          const response = await fetch(
-            self.location.origin + "/flux/files/" + name + "?part=" + i,
-            {
-              cache: "no-store",
-            },
-          );
-          if (!response.ok)
-            throw Error("Download interrupted. Retry to resume.");
-          const bytes = new Uint8Array(await response.arrayBuffer());
+          const bytes = await downloadPart(name, i);
           if (bytes.length !== size || (await digest(bytes)) !== pin.parts[i])
             throw Error(
               "The model download failed verification. Retry to resume.",
             );
           if (stream.write(bytes, { at }) !== size)
             throw Error("Could not save the model. Check free disk space.");
+          written.push(i);
           received += size;
+          // Bound the unflushed prefix if the worker is cancelled mid-file.
+          if (written.length % 16 === 0) stream.flush();
         }
-        checked += size;
+        if (!download) verifiedBytes += size;
         if (performance.now() - last > 180 || (download && received === transferTotal)) {
           last = performance.now();
           if (download)
@@ -250,7 +312,7 @@ async function prepare(request) {
           else
             status(
               "Checking saved model · " +
-                Math.floor((checked / total) * 100) +
+                Math.floor((verifiedBytes / total) * 100) +
                 "%",
             );
         }
@@ -262,9 +324,16 @@ async function prepare(request) {
     files[name] = await handle.getFile();
     if (files[name].size !== pin.bytes)
       throw Error("Could not save the model. Check free disk space.");
+    if (written.length && typeof files[name].slice === "function" &&
+        !await verifySnapshot(files[name], pin, written))
+      throw Error("Could not save the model. Check free disk space.");
+    verifiedBytes = fileEnd;
     await remember(marker, await receipt(name, pin, files[name]));
   }
-  status("Reading your description…");
+  postMessage({
+    status: received ? "Download complete. Reading your description…" : "Reading your description…",
+    ready: true, stored: total, total, revision: manifest.revision,
+  });
   await generate(prompt, files, a, grid, limit, picture);
   if (resident) resident.inventory = entries.map(({name, handle}) => ({
     handle, size: files[name].size, stamp: files[name].lastModified,
