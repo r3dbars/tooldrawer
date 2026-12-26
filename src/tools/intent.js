@@ -1,4 +1,5 @@
-import { NO_TOOL, cutsVideoSpeech, searchCatalog, transcriptionFirst, wantsVerticalVideo } from "../worker/catalog.js";
+import { NO_TOOL, TOOLS_CATALOG, cutsVideoSpeech, searchCatalog, transcriptionFirst, wantsVerticalVideo } from "../worker/catalog.js";
+import { isBareFilename } from "./search-filenames.js";
 
 export function intentFor(query) {
   const q = String(query).toLowerCase().replace(/[\W_]+/g, " ").trim();
@@ -34,6 +35,7 @@ export function rankTools(query, tools) {
   const q = String(query ?? "").trim().slice(0, 512);
   const browse = { tools, matched: tools.length, message: "" };
   if (!q) return browse;
+  if (isBareFilename(q, TOOLS_CATALOG)) return { tools, matched: 0, message: NO_TOOL.message };
   const byId = Object.fromEntries(tools.map(t => [t.id, t]));
   const { liveMatches, boundary, clear, strongCatalog } = searchCatalog(q, byId);
   // Filler words browse in the usual order, even in a filtered list.
