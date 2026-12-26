@@ -1,6 +1,7 @@
 // Private offline runner for small, trusted PNG fixtures. No registered tool.
 import { closeSync, openSync, readSync, statSync, writeFileSync } from "node:fs";
 import { decodePngRgba } from "../../.agents/skills/new-tool/scripts/model-proof-formats.mjs";
+import { isMain } from "../../scripts/args.mjs";
 import { encodePng } from "../../scripts/fixtures/encoders.mjs";
 import { checkSize, restore } from "./restore.mjs";
 
@@ -23,6 +24,6 @@ export function restoreFile(input, output) {
   return { output, width, height, changed };
 }
 
-if (import.meta.main) {
+if (isMain(import.meta)) {
   console.log(JSON.stringify(restoreFile(...process.argv.slice(2))));
 }

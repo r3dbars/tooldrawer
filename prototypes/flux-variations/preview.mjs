@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { registerHooks } from "node:module";
+import { isMain } from "../../scripts/args.mjs";
 import { variationWorker } from "./worker-source.mjs";
 
 const base = new URL("../../", import.meta.url);
@@ -45,6 +46,6 @@ export function serve(request, response) {
   response.end(assets.get(path));
 }
 
-if (import.meta.main) {
+if (isMain(import.meta)) {
   createServer(serve).listen(60948, "127.0.0.1", () => console.log("http://" + host + page));
 }
