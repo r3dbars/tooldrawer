@@ -9,6 +9,7 @@ import { searchPagesFor } from "./search-paths.js";
 // The model behind each tool and its license. The entry screen speaks plainly
 // about privacy and download size; the technical name lives here, in How it works.
 const MODELS = {
+  "generate-image": websiteFacts["generate-image"].model,
   voice: "Kokoro 82M",
   transcribe: "Moonshine Tiny",
   ...Object.fromEntries(DRAWERS.map(d => [d.id, d.model])),
@@ -16,6 +17,7 @@ const MODELS = {
   "reframe-video": "LR-ASD",
 };
 const LICENSES = {
+  "generate-image": "Apache 2.0",
   voice: "Apache 2.0",
   transcribe: "MIT",
   "clean-audio": "BSD 3-Clause",
@@ -34,6 +36,19 @@ export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
+// The direct local preview has no published agent guide.
+const previewGuide = {
+    title: "Image Generator", heading: "Generate an image on this computer", linkText: "Image Generator",
+    description: "Turn a description into a square PNG in your browser.",
+    summary: "This desktop preview uses WebGPU. Your description and picture stay in your browser.",
+    steps: ["Describe a subject, a setting and a style.", "Download the model on first use.", "Check the picture and save the PNG."],
+    question: "Will I need to download it again?",
+    answer: "This browser can reuse the model on this site until site data is cleared or evicted.",
+    input: "Text", output: "512 × 512 or 1024 × 1024 PNG", limit: "Requires WebGPU, substantial GPU memory and about 16 GB of free storage.",
+    related: ["upscale", "cutout"],
+};
+const guideFor = id => id === "generate-image" ? previewGuide : guides[id];
+
 export const guides = {
   "find-moments": {
     summary: "Search a video locally by plain-English description, a reference photo or automatic visual and audio highlights. Jump straight to matching moments, save a clip or frame, and copy timestamps. Your video stays on this device.",
@@ -278,7 +293,7 @@ let lastPageBucket;
 function getPageMeta(id) {
   let meta = pageMetaCache[id];
   if (!meta) {
-    const { title, description } = guides[id];
+    const { title, description } = guideFor(id);
     const sep = title.indexOf(" | ");
     meta = {
       title: title + " | ToolDrawer",
@@ -359,7 +374,7 @@ const guideHtmlCache = Object.create(null);
 
 /** The facts about a tool as [label, value] rows, for the page, its Markdown and its schema. */
 export function guideFacts(id) {
-  const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guides[id];
+  const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guideFor(id);
   const size = websiteFacts[id]?.size ?? DOWNLOAD_SIZE[id];
   return [
     ["Input", input],
@@ -374,7 +389,7 @@ export function guideFacts(id) {
 export function renderGuide(id) {
   const cached = guideHtmlCache[id];
   if (cached !== undefined) return cached;
-  const { heading, summary, steps, question, answer, related } = guides[id];
+  const { heading, summary, steps, question, answer, related } = guideFor(id);
   const factsHtml = guideFacts(id).map(([label, value]) =>
     `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("\n      ");
   // These open beside the tool, so unsaved work stays where it is.

@@ -1,3 +1,4 @@
+import { imageGenerator } from "../tools/image-generator-meta.js";
 import { guides, pageData, renderGuide } from "../guides.js";
 import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
 import { SEARCH_PATHS } from "../search-paths.js";
@@ -40,7 +41,7 @@ const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
 // Precompute catalog partitions and path lookup once at module load.
 const CATALOG = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG.filter(Boolean) : [];
 const LIVE_TOOLS = [];
-const LIVE_BY_PATH = new Map();
+const LIVE_BY_PATH = new Map([[imageGenerator.path, imageGenerator]]);
 for (let i = 0; i < CATALOG.length; i++) {
   const tool = CATALOG[i];
   if (tool.status === "live") {

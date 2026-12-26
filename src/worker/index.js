@@ -1,3 +1,4 @@
+import { imageGenerator } from "../tools/image-generator-meta.js";
 // The Worker's entry: the website, the files agents read to find us, and the collector routes.
 // mcp.js answers /mcp and /mcp/claude.
 import { localEvents } from "./local-events.js";
@@ -38,6 +39,7 @@ import { CATALOG_LIST, LIVE_TOOLS, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resour
 import { SERVER_INFO, VIDEO_CONNECT_DOMAIN, CSP_CONFIG, TOOLS, directoryTools, TOOLS_BY_NAME, summarizeLiveTool, computeClaudeDomain, observedRpcErrors, mcpResponse } from "./mcp.js";
 
 const LIVE_TOOL_BY_PATH = new Map(LIVE_TOOLS.map(tool => [tool.path, tool]));
+LIVE_TOOL_BY_PATH.set(imageGenerator.path, imageGenerator);
 const LIVE_TOOL_BY_MD_PATH = new Map(LIVE_TOOLS.map(tool => [tool.path + ".md", tool]));
 
 const healthCache = new Map();
@@ -267,7 +269,7 @@ const CLAUDE_HTML_INIT = Object.freeze({
 const DIRECTORY_ETAG = 'W/"' + DIRECTORY_HASH + '"';
 const TOOL_HTML_INITS = new Map();
 // Both tool and task pages mount the same application.
-for (const path of [...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS]) {
+for (const path of [imageGenerator.path, ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS]) {
   TOOL_HTML_INITS.set(path, Object.freeze({
     status: 200,
     headers: new Headers({
@@ -903,7 +905,7 @@ async function route(request, env, ctx, asked) {
 
       const tool = LIVE_TOOL_BY_PATH.get(pathname);
       if (tool !== undefined) {
-        if (prefersMarkdown(request.headers.get("accept"))) {
+        if (tool !== imageGenerator && prefersMarkdown(request.headers.get("accept"))) {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
           return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
         }

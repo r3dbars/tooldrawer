@@ -18,6 +18,10 @@ export function loadTool(id) {
       if (!toolById(id) && !catalogReady()) await ensureCatalog();
       const def = toolById(id);
       if (!def || def.mount) return;
+      if (id === "generate-image") {
+        def.mount = (await import("./generate-image.js")).createImageTool;
+        return;
+      }
       if (id === "voice") {
         const m = await import("./voice.js");
         def.mount = m.createVoiceTool;

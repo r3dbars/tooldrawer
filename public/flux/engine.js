@@ -1,0 +1,716 @@
+// A single dedicated worker owns the device and file handles for this run.
+const block = 4 * 1024 ** 2;
+const status = (message) => postMessage({ status: message });
+async function digest(bytes) {
+  return btoa(
+    String.fromCharCode(
+      ...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    ),
+  );
+}
+async function prepare({ action, prompt, size }) {
+  const manifest = await (
+    await fetch(self.location.origin + "/flux/manifest.json")
+  ).json();
+  const key = "klein-" + manifest.revision;
+  const root = await navigator.storage.getDirectory();
+  if (action === "remove") {
+    await root.removeEntry(key, { recursive: true });
+    return postMessage({ stored: 0, ready: false });
+  }
+  const dir = await root.getDirectoryHandle(key, { create: true });
+  const entries = [];
+  let stored = 0,
+    total = 0;
+  for (const [name, pin] of Object.entries(manifest.files)) {
+    const handle = await dir.getFileHandle(pin.sha256, { create: true });
+    const size = (await handle.getFile()).size;
+    stored += Math.min(size, pin.bytes);
+    total += pin.bytes;
+    entries.push({ handle, name, pin });
+  }
+  if (action === "inspect")
+    return postMessage({ stored, ready: stored === total });
+  const a = await navigator.gpu?.requestAdapter({
+    powerPreference: "high-performance",
+  });
+  if (
+    !a ||
+    a.info?.isFallbackAdapter ||
+    Math.min(a.limits.maxStorageBufferBindingSize, a.limits.maxBufferSize) <
+      805306368
+  )
+    throw Error(
+      "This preview needs a WebGPU device with 768 MiB storage buffers. No model was downloaded.",
+    );
+  // Largest FP32 attention tensor is 24 heads × (512 text + 4096 image tokens)².
+  const side = size === 1024 ? 1024 : 512;
+  const limit = Math.max(805306368, 4 * 24 * (512 + (side / 16) ** 2) ** 2);
+  if (Math.min(a.limits.maxStorageBufferBindingSize, a.limits.maxBufferSize) < limit)
+    throw Error("This GPU cannot allocate a 1024 image. Choose 512 × 512.");
+  const { quota, usage } = await navigator.storage.estimate();
+  if (quota - usage < total - stored)
+    throw Error("Free more disk space for this browser, then try again.");
+  const files = {};
+  let received = 0,
+    last = 0;
+  status(stored ? "Verifying saved model…" : "Downloading to this browser…");
+  for (const { handle, name, pin } of entries) {
+    const stream = await handle.createSyncAccessHandle();
+    try {
+      if (stream.getSize() > pin.bytes) stream.truncate(pin.bytes);
+      let chunk = new Uint8Array(block);
+      for (let i = 0; i < pin.parts.length; i++) {
+        const at = i * block,
+          size = Math.min(block, pin.bytes - at);
+        const view = chunk.subarray(0, size);
+        if (
+          stream.getSize() < at + size ||
+          stream.read(view, { at }) !== size ||
+          (await digest(view)) !== pin.parts[i]
+        ) {
+          const response = await fetch(
+            self.location.origin + "/flux/files/" + name + "?part=" + i,
+            {
+              cache: "no-store",
+            },
+          );
+          if (!response.ok)
+            throw Error("Download interrupted. Retry to resume.");
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          if (bytes.length !== size || (await digest(bytes)) !== pin.parts[i])
+            throw Error(
+              "The model download failed verification. Retry to resume.",
+            );
+          if (stream.write(bytes, { at }) !== size)
+            throw Error("Could not save the model. Check free disk space.");
+        }
+        received += size;
+        if (performance.now() - last > 180) {
+          last = performance.now();
+          if (stored === total)
+            status(
+              "Checking saved model · " +
+                Math.floor((received / total) * 100) +
+                "%",
+            );
+          else postMessage({ transfer: { received, total } });
+        }
+      }
+      stream.flush();
+    } finally {
+      stream.close();
+    }
+    files[name] = await handle.getFile();
+  }
+  status("Reading your description…");
+  await generate(prompt, files, a, side, limit);
+}
+self.onmessage = ({ data }) =>
+  navigator.locks
+    .request("td-klein", { ifAvailable: data.action !== "inspect" }, async (lock) => {
+      if (!lock)
+        throw Error("Another tab is using the model. Wait for it to finish.");
+      await prepare(data);
+    })
+    .catch((e) =>
+      postMessage({
+        error:
+          e.name === "QuotaExceededError"
+            ? "Free disk space and retry to resume."
+            : e.message || "Generation failed. Try again.",
+      }),
+    );
+
+async function generate(input, files, a, S, limit) {
+  const G = S / 16,
+    N = G * G,
+    T = 512,
+    L = T + N,
+    D = 3072;
+  const meta = await (
+    await fetch(self.location.origin + "/flux/shapes.json")
+  ).json();
+  const { model, added_tokens } = JSON.parse(
+    await files["tokenizer/tokenizer.json"].text(),
+  );
+  const special = Object.fromEntries(
+    added_tokens.map((x) => [x.content, x.id]),
+  );
+
+  function encode(s) {
+    let lookup = new Map(model.merges.map(([l, r], i) => [l + " " + r, i])),
+      e = new TextEncoder(),
+      c = 256;
+    let table = Array.from({ length: 256 }, (_, k) =>
+      String.fromCodePoint(
+        (k >= 33 && k <= 126) || (k >= 161 && k <= 172) || k >= 174 ? k : c++,
+      ),
+    );
+    function part(s) {
+      let ans = [];
+      for (let z of s
+        .normalize("NFC")
+        .matchAll(
+          /'s|'t|'re|'ve|'m|'ll|'d|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+/giu,
+        )) {
+        let a = Array.from(e.encode(z[0]), (x) => table[x]);
+        while (a.length > 1) {
+          let best = Infinity,
+            j = -1;
+          for (let i = 0; i < a.length - 1; i++) {
+            let score = lookup.get(a[i] + " " + a[i + 1]);
+            if (score < best) {
+              best = score;
+              j = i;
+            }
+          }
+          if (j == -1) break;
+          a.splice(j, 2, a[j] + a[j + 1]);
+        }
+        ans.push(...a.map((x) => model.vocab[x]));
+      }
+      return ans;
+    }
+    let ids = [
+      151644,
+      ...part("user\n" + s),
+      151645,
+      ...part("\n"),
+      151644,
+      ...part("assistant\n"),
+      special["<think>"],
+      ...part("\n\n"),
+      special["</think>"],
+      ...part("\n\n"),
+    ];
+    let valid = ids.length;
+    if (valid > 512 || !ids.every(Number.isInteger))
+      throw Error("Try a shorter description.");
+    while (ids.length < 512) ids.push(151643);
+    return [ids, valid];
+  }
+  const [tokens, valid] = encode(input);
+  const d = await a.requestDevice({
+    requiredLimits: {
+      maxStorageBufferBindingSize: limit,
+      maxBufferSize: limit,
+    },
+  });
+  let fail = null;
+  d.onuncapturederror = (e) => {
+    fail = e.error;
+  };
+  d.lost.then(() => {
+    fail = Error("GPU disconnected. Close other apps and retry.");
+  });
+  const cache = new Map(),
+    weights = new Map(),
+    temps = new Set();
+  let enc = d.createCommandEncoder();
+  function buf(n, arr) {
+    const b = d.createBuffer({ size: Math.ceil(n / 4) * 4, usage: 140 });
+    if (arr) d.queue.writeBuffer(b, 0, arr);
+    temps.add(b);
+    return b;
+  }
+  function put(x) {
+    return buf(x.byteLength, x);
+  }
+  async function flush(...keep) {
+    d.queue.submit([enc.finish()]);
+    enc = d.createCommandEncoder();
+    await d.queue.onSubmittedWorkDone();
+    for (let b of temps)
+      if (!keep.includes(b)) {
+        b.destroy();
+        temps.delete(b);
+      }
+    if (fail) throw fail;
+  }
+  function clear() {
+    for (let b of weights.values()) b.destroy();
+    weights.clear();
+  }
+  async function load(prefix) {
+    let names = Object.keys(meta).filter(
+      (n) =>
+        prefix.some((q) => n.startsWith(q)) &&
+        !weights.has(n) &&
+        meta[n][1] == "BF16",
+    );
+    await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        while (names.length) {
+          let n = names.shift();
+          const [, , name, off, size] = meta[n];
+          let data = await files[name].slice(off, off + size).arrayBuffer();
+          if (data.byteLength != meta[n][4]) throw Error(n);
+          if (data.byteLength % 4) {
+            let pad = new Uint8Array(data.byteLength + 2);
+            pad.set(new Uint8Array(data));
+            data = pad.buffer;
+          }
+          let b = put(data);
+          temps.delete(b);
+          weights.set(n, b);
+        }
+      }),
+    );
+  }
+  function w(n) {
+    if (!weights.has(n)) throw Error(n);
+    return weights.get(n);
+  }
+  function dispatch(inputs, body, x, y = 1, z = 1) {
+    let code =
+      inputs
+        .map(
+          (b, i) =>
+            `@group(0) @binding(${i}) var<storage,${i == inputs.length - 1 ? "read_write" : "read"}> ${"abcdefghij"[i]}:array<${b.w ? "u32" : "f32"}>;`,
+        )
+        .join("\n") +
+      `
+fn bf(v:u32,i:u32)->f32{return bitcast<f32>((v<<select(0u,16u,(i&1u)==0u))&0xffff0000u);}
+fn silu(v:f32)->f32{return v/(1.+exp(-v));}
+${body}`;
+    let p = cache.get(code);
+    if (!p) {
+      p = d.createComputePipeline({
+        layout: "auto",
+        compute: { module: d.createShaderModule({ code }) },
+      });
+      cache.set(code, p);
+    }
+    let s = enc.beginComputePass();
+    s.setPipeline(p);
+    s.setBindGroup(
+      0,
+      d.createBindGroup({
+        layout: p.getBindGroupLayout(0),
+        entries: inputs.map((b, i) => ({
+          binding: i,
+          resource: { buffer: b.w || b },
+        })),
+      }),
+    );
+    s.dispatchWorkgroups(x, y, z);
+    s.end();
+  }
+  const W = (n) => ({ w: w(n) }),
+    bf = (b, i) => `bf(${b}[(${i})/2u],${i})`;
+  function op(n, ins, expr, pre = "") {
+    let o = buf(n * 4);
+    dispatch(
+      [...ins, o],
+      `@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) gID:vec3u){let i=gID.x+gID.y*4194304u;if(i>=${n}u){return;}${pre} ${"abcdefghij"[ins.length]}[i]=${expr};}`,
+      Math.min(32768, Math.ceil(n / 128)),
+      Math.ceil(n / 4194304),
+    );
+    return o;
+  }
+  function cut(b, i, n) {
+    let o = buf(4 * n);
+    enc.copyBufferToBuffer(b, i * 4, o, 0, 4 * n);
+    return o;
+  }
+  function cat(...bs) {
+    let o = buf(bs.reduce((s, b) => s + b.size, 0)),
+      i = 0;
+    for (let b of bs) {
+      enc.copyBufferToBuffer(b, 0, o, i, b.size);
+      i += b.size;
+    }
+    return o;
+  }
+  function mm(A, name, M, conv = 0) {
+    const [O, C, K = 1] = meta[name + ".weight"][0],
+      R = C * K * K,
+      Y = buf(M * O * 4);
+    const read = K == 1 ? "a[row*R+k]" : `readA(row,k)`;
+    dispatch(
+      [A, W(name + ".weight"), Y],
+      `
+const M=${M}u;const R=${R}u;const O=${O}u;
+${K == 1 ? "" : `fn readA(row:u32,k:u32)->f32{let x=row%${conv}u+k%3u-1u;let y=row/${conv}u+(k/3u)%3u-1u;if(x>=${conv}u||y>=${conv}u){return 0.;}return a[(y*${conv}u+x)*${C}u+k/9u];}`}
+var<workgroup> ta:array<f32,512>; var<workgroup> tb:array<f32,512>;
+@compute @workgroup_size(8,8) fn main(@builtin(local_invocation_id) l:vec3u,@builtin(workgroup_id) g:vec3u){
+let id=l.y*8u+l.x;let m=g.y*32u;let n=g.x*32u;
+var r0=vec4f(0.);var r1=r0;var r2=r0;var r3=r0;
+for(var t=0u;t<R;t+=16u){
+for(var j=id;j<512u;j+=64u){let row=m+j/16u;let col=n+j/16u;let k=t+j%16u;
+ta[j]=select(0.,${read},row<M);let ix=col*R+k;tb[j]=select(0.,bf(b[ix/2u],ix),col<O);}
+workgroupBarrier();
+for(var j=0u;j<16u;j++){let q=l.x*16u+j;let v=vec4f(tb[q],tb[q+128u],tb[q+256u],tb[q+384u]);let u=l.y*16u+j;
+r0+=ta[u]*v;r1+=ta[u+128u]*v;r2+=ta[u+256u]*v;r3+=ta[u+384u]*v;}
+workgroupBarrier();}
+${[0, 1, 2, 3].map((i) => `{let row=m+l.y+${i * 8}u;if(row<M){for(var j=0u;j<4u;j++){let col=n+l.x+j*8u;if(col<O){c[row*O+col]=r${i}[j];}}}}`).join("")}
+}`,
+      Math.ceil(O / 32),
+      Math.ceil(M / 32),
+    );
+    if (weights.has(name + ".bias"))
+      return op(
+        M * O,
+        [Y, W(name + ".bias")],
+        `a[i]+${bf("b", "i%" + O + "u")}`,
+      );
+    return Y;
+  }
+  const add = (x, y) => op(x.size / 4, [x, y], "a[i]+b[i]"),
+    silu = (x) => op(x.size / 4, [x], "silu(a[i])");
+  async function read(b) {
+    let o = d.createBuffer({ size: b.size, usage: 9 });
+    enc.copyBufferToBuffer(b, 0, o, 0, b.size);
+    d.queue.submit([enc.finish()]);
+    enc = d.createCommandEncoder();
+    await o.mapAsync(1);
+    let x = new Float32Array(o.getMappedRange()).slice();
+    o.unmap();
+    o.destroy();
+    return x;
+  }
+
+  function norm(
+    x,
+    C,
+    name = null,
+    mod = null,
+    base = 0,
+    final = false,
+    groups = 0,
+    activate = false,
+  ) {
+    let size = x.size / 4,
+      o = buf(x.size),
+      n = groups || size / C,
+      K = size / n,
+      src = groups
+        ? `(j/${C / 32}u*${C}u+row*${C / 32}u+j%${C / 32}u)`
+        : `(row*${C}u+j)`;
+    let ins = groups
+      ? [x, W(name + ".weight"), W(name + ".bias")]
+      : [x, name ? W(name + ".weight") : mod];
+    let formula = groups
+      ? `v*${bf("b", "ix%" + C + "u")}+${bf("c", "ix%" + C + "u")}`
+      : name
+        ? `v*${bf("b", "j")}`
+        : `v*(1.+b[${base + (final ? 0 : C)}u+j])+b[${base + (final ? C : 0)}u+j]`;
+    dispatch(
+      [...ins, o],
+      `var<workgroup> tm:array<vec2f,128>;
+@compute @workgroup_size(128) fn main(@builtin(local_invocation_index) il:u32,@builtin(workgroup_id) gid:vec3u){
+let row=gid.x+gid.y*32768u;if(row>=${n}u){return;}var s=vec2f(0.);
+for(var j=il;j<${K}u;j+=128u){let val=a[${src}];s+=vec2f(val,val*val);}tm[il]=s;workgroupBarrier();
+for(var k=64u;k>0u;k/=2u){if(il<k){tm[il]+=tm[il+k];}workgroupBarrier();}
+let mean=${name && !groups ? "0." : "tm[0].x/" + K + "."};let r=inverseSqrt(max(0.,tm[0].y/${K}.-mean*mean)+0.000001);
+for(var j=il;j<${K}u;j+=128u){let ix=${src};let v=(a[ix]-mean)*r;let res=${formula};${groups ? "d" : "c"}[ix]=${activate ? "silu(res)" : "res"};}
+}`,
+      Math.min(32768,n), Math.ceil(n/32768),
+    );
+    return o;
+  }
+  function rope(x, heads, qwen = false) {
+    return op(
+      x.size / 4,
+      [x],
+      `a[i]*cos(theta)+signum*a[other]*sin(theta)`,
+      `let h=i%128u;let t=i/${heads * 128}u;${
+        qwen
+          ? `let theta=f32(t)*pow(1000000.,-f32(h%64u)/64.);let other=i^64u;let signum=select(-1.,1.,h>=64u);`
+          : `let axis=h/32u;let p=t-512u;var coord=0u;if(t<512u && axis==3u){coord=t;}if(t>=512u){if(axis==1u){coord=p/${G}u;}if(axis==2u){coord=p%${G}u;}}
+let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=select(-1.,1.,(h&1u)==1u);`
+      }`,
+    );
+  }
+  function att(q, k, v, n, h, dim = 128, causal = false) {
+    const hk = causal ? 8 : h,
+      sz = causal ? valid : n;
+    let sc = op(
+      h * n * sz,
+      [q, k],
+      `dotSum*${1 / Math.sqrt(dim)}`,
+      `let j=i%${sz}u;let r=i/${sz}u;let idx=r%${h}u;let key=(j*${hk}u+idx/${h / hk}u)*${dim}u;var dotSum=0.;for(var o=0u;o<${dim}u;o+=1u){dotSum+=a[r*${dim}u+o]*b[key+o];}${causal ? `if(j>r/32u){dotSum=-1e20;}` : ""}`,
+    );
+    let prob = buf(sc.size);
+    dispatch(
+      [sc, prob],
+      `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u){
+let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j]);}var sum=0.;for(var j=0u;j<${sz}u;j++){sum+=exp(a[off+j]-mx);}for(var j=0u;j<${sz}u;j++){b[off+j]=exp(a[off+j]-mx)/sum;}}`,
+      Math.ceil((n * h) / 64),
+    );
+    return op(
+      q.size / 4,
+      [prob, v],
+      "s",
+      `let r=i/${dim}u;let j=i%${dim}u;let offset=(r%${h}u/${h / hk}u)*${dim}u+j;var s=0.;for(var t=0u;t<${sz}u;t++){s+=a[r*${sz}u+t]*b[t*${hk * dim}u+offset];}`,
+    );
+  }
+  function columns(x, width, offset, num) {
+    return op(
+      (x.size / 4 / width) * num,
+      [x],
+      `a[i/${num}u*${width}u+${offset}u+i%${num}u]`,
+    );
+  }
+  function join(x, y, n) {
+    let u = x.size / 4 / n,
+      v = y.size / 4 / n;
+    return op(
+      n * (u + v),
+      [x, y],
+      `select(b[r*${v}u+j-${u}u],a[r*${u}u+j],j<${u}u)`,
+      `let r=i/${u + v}u;let j=i%${u + v}u;`,
+    );
+  }
+  async function textEncoder() {
+    await load(["model.embed_tokens."]);
+    let ids = put(Float32Array.from(tokens));
+    let x = op(
+      T * 2560,
+      [ids, W("model.embed_tokens.weight")],
+      bf("b", "j"),
+      "let j=u32(a[i/2560u])*2560u+i%2560u;",
+    );
+    await flush(x);
+    clear();
+    let states = [];
+    for (let i = 0; i < 27; i++) {
+      let p = "model.layers." + i + ".",
+        u = p + "self_attn.",
+        f = p + "mlp.";
+      await load([p]);
+      let y = norm(x, 2560, p + "input_layernorm");
+      let q = rope(norm(mm(y, u + "q_proj", T), 128, u + "q_norm"), 32, true);
+      let k = rope(norm(mm(y, u + "k_proj", T), 128, u + "k_norm"), 8, true);
+      x = add(
+        x,
+        mm(
+          att(q, k, mm(y, u + "v_proj", T), T, 32, 128, true),
+          u + "o_proj",
+          T,
+        ),
+      );
+      y = norm(x, 2560, p + "post_attention_layernorm");
+      x = add(
+        x,
+        mm(
+          op(
+            T * 9728,
+            [mm(y, f + "gate_proj", T), mm(y, f + "up_proj", T)],
+            "silu(a[i])*b[i]",
+          ),
+          f + "down_proj",
+          T,
+        ),
+      );
+      if ((i + 1) % 9 == 0) {
+        states.push(x);
+        status("Reading your description · " + (i + 1) + "/27");
+      }
+      await flush(x, ...states);
+      clear();
+    }
+    return join(join(states[0], states[1], T), states[2], T);
+  }
+  function gated(x, y, m, offset) {
+    return op(x.size / 4, [x, y, m], `a[i]+b[i]*c[${offset}u+i%3072u]`);
+  }
+  function swiglu(x, k) {
+    return op(
+      x.size / 8,
+      [x],
+      `silu(a[j])*a[j+${k}u]`,
+      `let j=i/${k}u*${k * 2}u+i%${k}u;`,
+    );
+  }
+  async function flux(z, prompt, sigma) {
+    let t = put(
+      Float32Array.from({ length: 256 }, (_, i) =>
+        (i < 128 ? Math.cos : Math.sin)(
+          1000 * sigma * 10000 ** (-(i % 128) / 128),
+        ),
+      ),
+    );
+    let te = "time_guidance_embed.timestep_embedder.",
+      emb = silu(mm(silu(mm(t, te + "linear_1", 1)), te + "linear_2", 1));
+    let mi = mm(emb, "double_stream_modulation_img.linear", 1),
+      mt = mm(emb, "double_stream_modulation_txt.linear", 1),
+      ms = mm(emb, "single_stream_modulation.linear", 1),
+      fin = mm(emb, "norm_out.linear", 1);
+    let img = mm(z, "x_embedder", N),
+      txt = mm(prompt, "context_embedder", T);
+    for (let i = 0; i < 5; i++) {
+      let p = "transformer_blocks." + i + ".",
+        r = p + "attn.",
+        a = norm(txt, D, null, mt),
+        b = norm(img, D, null, mi);
+      function both(k) {
+        let u = mm(a, r + "add_" + k + "_proj", T),
+          v = mm(b, r + "to_" + k, N);
+        return k == "v"
+          ? cat(u, v)
+          : rope(
+              cat(
+                norm(u, 128, r + "norm_added_" + k),
+                norm(v, 128, r + "norm_" + k),
+              ),
+              24,
+            );
+      }
+      let y = att(both("q"), both("k"), both("v"), L, 24);
+      function FF(x, m, o, n, h, f) {
+        x = gated(x, mm(cut(y, o, n * D), r + h, n), m, D * 2);
+        let z = swiglu(
+          mm(norm(x, D, null, m, D * 3), p + f + ".linear_in", n),
+          D * 3,
+        );
+        return gated(x, mm(z, p + f + ".linear_out", n), m, D * 5);
+      }
+      txt = FF(txt, mt, 0, T, "to_add_out", "ff_context");
+      img = FF(img, mi, T * D, N, "to_out.0", "ff");
+      await flush(z, prompt, mi, mt, ms, fin, img, txt);
+    }
+    let x = cat(txt, img);
+    for (let i = 0; i < 20; i++) {
+      let p = "single_transformer_blocks." + i + ".attn.",
+        v = mm(norm(x, D, null, ms), p + "to_qkv_mlp_proj", L);
+      const Q = (j, k) =>
+        rope(norm(columns(v, D * 9, j * D, D), 128, p + "norm_" + k), 24);
+      let y = att(Q(0, "q"), Q(1, "k"), columns(v, D * 9, D * 2, D), L, 24);
+      let ff = swiglu(columns(v, D * 9, 3 * D, 6 * D), 3 * D);
+      x = gated(x, mm(join(y, ff, L), p + "to_out", L), ms, D * 2);
+      await flush(z, prompt, ms, fin, x);
+    }
+    return mm(norm(cut(x, T * D, N * D), D, null, fin, 0, true), "proj_out", N);
+  }
+  async function decode(z) {
+    await load(["decoder.", "post_quant_conv.", "bn."]);
+    let size = G * 2,
+      c = 512;
+    let x = op(
+      N * 128,
+      [z, W("bn.running_mean"), W("bn.running_var")],
+      `a[r*128u+j]*sqrt(${bf("c", "j")}+0.0001)+${bf("b", "j")}`,
+      `let px=i/32u;let y=px/${size}u;let col=px%${size}u;let j=i%32u*4u+y%2u*2u+col%2u;let r=y/2u*${G}u+col/2u;`,
+    );
+    const conv = (x, name) => mm(x, name, size * size, size);
+    x = conv(conv(x, "post_quant_conv"), "decoder.conv_in");
+    async function block(name) {
+      let y = conv(
+        norm(x, c, name + ".norm1", null, 0, false, 32, true),
+        name + ".conv1",
+      );
+      let next = meta[name + ".conv1.weight"][0][0];
+      y = conv(
+        norm(y, next, name + ".norm2", null, 0, false, 32, true),
+        name + ".conv2",
+      );
+      x = add(next != c ? conv(x, name + ".conv_shortcut") : x, y);
+      c = next;
+      await flush(x);
+    }
+    await block("decoder.mid_block.resnets.0");
+    let p = "decoder.mid_block.attentions.0.",
+      y = norm(x, c, p + "group_norm", null, 0, false, 32);
+    x = add(
+      x,
+      conv(
+        att(
+          conv(y, p + "to_q"),
+          conv(y, p + "to_k"),
+          conv(y, p + "to_v"),
+          size * size,
+          1,
+          512,
+        ),
+        p + "to_out.0",
+      ),
+    );
+    await block("decoder.mid_block.resnets.1");
+    for (let i = 0; i < 4; i++) {
+      let u = "decoder.up_blocks." + i + ".";
+      for (let j = 0; j < 3; j++) await block(u + "resnets." + j);
+      if (i < 3) {
+        size *= 2;
+        x = conv(
+          op(
+            size * size * c,
+            [x],
+            `a[((i/${c * size * 2}u)*${size / 2}u+(i/${c * 2}u)%${size / 2}u)*${c}u+i%${c}u]`,
+          ),
+          u + "upsamplers.0.conv",
+        );
+        await flush(x);
+      }
+    }
+    return conv(
+      norm(x, c, "decoder.conv_norm_out", null, 0, false, 32, true),
+      "decoder.conv_out",
+    );
+  }
+  async function draw(z) {
+    let x = await read(await decode(z));
+    if (!x.every(Number.isFinite)) throw Error("non-finite RGB");
+    let cn = new OffscreenCanvas(S, S);
+    let ctx = cn.getContext("2d"),
+      im = ctx.createImageData(S, S);
+    for (let i = 0; i < S * S; i++) {
+      for (let j = 0; j < 3; j++)
+        im.data[i * 4 + j] = (1 + x[i * 3 + j]) * 127.5;
+      im.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(im, 0, 0);
+    const blob = await cn.convertToBlob({ type: "image/png" });
+    postMessage({ blob, size:S, stored: true, ready: true });
+  }
+  async function main() {
+    let prompt = await textEncoder();
+    await flush(prompt);
+    clear();
+    let seed = crypto.getRandomValues(new Uint32Array(1))[0],
+      rand = () =>
+        ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) + 1) /
+        4294967297;
+    let z = put(
+      Float32Array.from(
+        { length: N * 128 },
+        () => Math.sqrt(-2 * Math.log(rand())) * Math.cos(2 * Math.PI * rand()),
+      ),
+    );
+    status("Preparing image…");
+    await load([
+      "context_embedder.",
+      "x_embedder.",
+      "single_",
+      "double_",
+      "time_guidance_",
+      "proj_out.",
+      "norm_out.",
+      "transformer_blocks.",
+    ]);
+    let a = 0.0000873809524 * N + 1.89833333,
+      b = 0.00016927 * N + 0.45666666,
+      mu = a + ((4 - 10) * (b - a)) / 190;
+    let sigmas = [1, 0.75, 0.5, 0.25, 0].map((t) =>
+      t ? Math.exp(mu) / (Math.exp(mu) + 1 / t - 1) : 0,
+    );
+    for (let i = 0; i < 4; i++) {
+      status("Drawing · Step " + (i + 1) + " of 4");
+      let v = await flux(z, prompt, sigmas[i]);
+      z = op(N * 128, [z, v], `a[i]+b[i]*(${sigmas[i + 1] - sigmas[i]})`);
+      await flush(z, prompt);
+      let ar = await read(z);
+      if (!ar.every(Number.isFinite)) throw Error("non-finite");
+    }
+    clear();
+    status("Finishing image…");
+    await draw(z);
+  }
+  try {
+    await main();
+  } finally {
+    clear();
+    d.destroy();
+  }
+}

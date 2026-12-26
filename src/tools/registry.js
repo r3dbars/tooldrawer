@@ -1,3 +1,4 @@
+import { imageGenerator } from "./image-generator-meta.js";
 import { websiteApps, websiteIntros } from "../website.js";
 import { inEdition } from "../edition.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "./drawers.js";
@@ -58,6 +59,8 @@ export const TOOL_REGISTRY = [
 ].filter(t => inEdition(t.id));
 
 if (typeof __SITE_BUILD__ !== "undefined") {
+  TOOL_REGISTRY.push({ ...imageGenerator, label: imageGenerator.name, title: imageGenerator.name,
+    category: "images", blurb: imageGenerator.tagline, shortDesc: imageGenerator.tagline, tags: ["text to image", "flux"] });
   for (const tool of TOOL_REGISTRY) {
     if (websiteApps[tool.id]) tool.label = websiteApps[tool.id];
   }
