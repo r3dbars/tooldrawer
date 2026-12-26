@@ -9,8 +9,11 @@ import { fileURLToPath } from "node:url";
 import manifest from "../src/shared/model-files.json" with { type: "json" };
 import { runCli } from "../src/cli.mjs";
 import { EXIT_CODES, unsupportedError } from "../src/core/errors.mjs";
+import { inspectCachedAsset } from "../src/core/assets.mjs";
+import { doctorTelemetry } from "../src/core/diagnostics.mjs";
 import {
   compareModels, diskBand, formatDoctor, isGlobalInstall, manifestDigest, modelRows, probePath, resolveSite, runDoctor,
+  scoreTool, TOOL_IDS, TOOL_READINESS,
 } from "../src/core/doctor.mjs";
 import { MIN_NODE, compareVersions } from "../src/version.mjs";
 
@@ -94,7 +97,7 @@ describe("doctor checks", () => {
     assert.equal(report.exitCode, EXIT_CODES.OK);
     assert.deepEqual(report.problems, []);
     const c = report.checks;
-    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "models", "video", "network", "site", "release"]);
+    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "ffmpeg", "models", "video", "tools", "network", "site", "release"]);
     assert.deepEqual(c.node, { status: "ok", version: "22.3.0", required: ">=" + MIN_NODE });
     assert.deepEqual(c.disk, { status: "ok", free_band: "over_20gb" });
     assert.equal(c.cache.writable, true);
@@ -114,6 +117,15 @@ describe("doctor checks", () => {
       ["https://registry.npmjs.org/tooldrawer/latest", "GET"],
     ]);
     assert.equal(c.release.status, "ok");
+    assert.equal(c.ffmpeg.status, "skipped");
+    assert.equal(report.tools.length, 11);
+    assert.deepEqual(report.tools.map(t => t.tool), TOOL_IDS);
+    assert.ok(report.tools.every(t => t.status === "ready"));
+    assert.deepEqual(report.summary, { ready: 11, needs_model_download: 0, degraded: 0, unavailable: 0 });
+    assert.equal(report.labels.tool, "doctor");
+    assert.equal(report.labels.tools_ready, 11);
+    assert.doesNotMatch(JSON.stringify(report.labels), /\/cache/);
+    assert.match(formatDoctor(report), /11 of 11 tools ready/);
     assert.match(formatDoctor(report), /\nOK$/);
   });
 
@@ -325,6 +337,154 @@ describe("doctor checks", () => {
       assert.throws(() => resolveSite(bad), { code: "invalid_input" });
     }
   });
+
+  it("maps a healthy machine with FFmpeg and Chrome to 11 ready tools", async () => {
+    const report = await runDoctor(options({
+      offline: true,
+      checkNative: async () => ({
+        ffmpeg: true, ffprobe: true, h264: true, aac: true, canvas: true, captions: true, speakerTracking: true,
+      }),
+    }));
+    assert.equal(report.ok, true);
+    assert.equal(report.checks.ffmpeg.status, "ok");
+    assert.equal(report.summary.ready, 11);
+    assert.ok(report.tools.every(t => t.status === "ready" && t.fix === null && t.blockers.length === 0));
+    assert.match(formatDoctor(report), /FFmpeg: on PATH \(ffprobe, libx264, AAC/);
+    assert.match(formatDoctor(report), /speak: 3 of 3 model files verified \(ready\)/);
+  });
+
+  it("marks find-moments unavailable and WAV tools degraded when FFmpeg is missing", async () => {
+    const none = { ffmpeg: false, ffprobe: false, h264: false, aac: false, canvas: false, captions: false, speakerTracking: false };
+    const report = await runDoctor(options({ offline: true, checkNative: async () => none }));
+    assert.equal(report.ok, true);
+    assert.equal(report.exitCode, EXIT_CODES.OK);
+    assert.equal(report.checks.ffmpeg.status, "warn");
+    const by = Object.fromEntries(report.tools.map(t => [t.tool, t]));
+    assert.equal(by.speak.status, "ready");
+    assert.equal(by.cutout.status, "ready");
+    assert.equal(by.upscale.status, "ready");
+    assert.equal(by["edit-video"].status, "ready", "Chrome can still save the MP4");
+    assert.equal(by["add-captions"].status, "ready");
+    assert.equal(by["reframe-video"].status, "ready");
+    for (const tool of ["transcribe", "clean-audio", "identify-speakers", "remove-music"]) {
+      assert.equal(by[tool].status, "degraded", tool);
+      assert.ok(by[tool].warnings.includes("ffmpeg"), tool);
+      assert.match(by[tool].fix, /ffmpeg to read formats other than WAV/);
+    }
+    assert.equal(by["find-moments"].status, "unavailable");
+    assert.deepEqual(by["find-moments"].blockers, ["ffmpeg"]);
+    assert.match(by["find-moments"].fix, /Install ffmpeg/);
+    assert.match(formatDoctor(report), /find-moments: 2 of 2 model files found \(hashes are checked when it runs\) \(unavailable\)/);
+    assert.doesNotMatch(JSON.stringify(report.tools), /\/home\/|\/Users\/|\\\\Users\\\\/);
+  });
+
+  it("marks video tools unavailable when Chrome cannot save MP4 and FFmpeg cannot either", async () => {
+    const error = unsupportedError("Chrome on this computer cannot make H.264 video.", "Run the video commands with Google Chrome on a Mac or Windows computer.");
+    const none = { ffmpeg: false, ffprobe: false, h264: false, aac: false, canvas: false, captions: false, speakerTracking: false };
+    const report = await runDoctor(options({
+      offline: true,
+      checkVideo: async () => ({ chrome: "no_mp4", error }),
+      checkNative: async () => none,
+    }));
+    assert.equal(report.ok, true);
+    const by = Object.fromEntries(report.tools.map(t => [t.tool, t]));
+    assert.equal(by.speak.status, "ready");
+    for (const tool of ["edit-video", "add-captions", "reframe-video"]) {
+      assert.equal(by[tool].status, "unavailable", tool);
+      assert.ok(by[tool].blockers.includes("chrome"), tool);
+    }
+    assert.equal(by["find-moments"].status, "unavailable");
+    assert.match(formatDoctor(report), /\[FAIL\] edit-video: .* \(unavailable\)/);
+    assert.doesNotMatch(JSON.stringify(report), /home\/example|Users\/priya/);
+  });
+
+  it("treats a corrupt cache as unavailable and tells the agent to re-prepare", async () => {
+    const report = await runDoctor(options({
+      offline: true,
+      inspectAsset: async (key) => key === "Kokoro-82M-v1.0-ONNX"
+        ? { status: "corrupt", reason: "hash_mismatch" }
+        : { status: "verified" },
+    }));
+    assert.equal(report.ok, true);
+    const speak = report.checks.models.tools.find(t => t.tool === "speak");
+    assert.equal(speak.status, "corrupt");
+    assert.equal(speak.corrupt, 3);
+    assert.equal(speak.verified, 0);
+    const row = report.tools.find(t => t.tool === "speak");
+    assert.equal(row.status, "unavailable");
+    assert.deepEqual(row.blockers, ["models"]);
+    assert.match(row.fix, /cache prepare speak/);
+    assert.ok(report.problems.some(p => p.message.includes("failed an integrity check") && p.hint.includes("cache prepare speak")));
+    assert.doesNotMatch(JSON.stringify(report.problems), /onnx\/|voices\/|af_heart|\.bin/);
+    assert.match(formatDoctor(report), /speak: 3 of 3 model files failed an integrity check \(unavailable\)/);
+  });
+
+  it("marks tools with cached models degraded on a read-only cache, and missing ones unavailable", async () => {
+    const fs = { ...okFs(), writeFile: async () => { throw Object.assign(Error("denied"), { code: "EACCES" }); } };
+    const cached = await runDoctor(options({ fs, offline: true }));
+    assert.equal(cached.exitCode, EXIT_CODES.ERROR);
+    assert.equal(cached.checks.cache.writable, false);
+    assert.ok(cached.tools.every(t => t.status === "degraded"), "existing files still run");
+    assert.ok(cached.tools.every(t => t.warnings.includes("cache")));
+    assert.match(cached.tools[0].fix, /TOOLDRAWER_CACHE_DIR/);
+
+    const empty = await runDoctor(options({
+      fs, offline: true,
+      findAsset: async () => null,
+      reframeStatus: reframeStatus(false),
+      findMomentsStatus: originStatus(2, 45e6)(false),
+      identifySpeakersStatus: originStatus(2, 42e6)(false),
+      removeMusicStatus: originStatus(1, 43e6)(false),
+    }));
+    assert.equal(empty.exitCode, EXIT_CODES.ERROR);
+    const by = Object.fromEntries(empty.tools.map(t => [t.tool, t]));
+    assert.equal(by["clean-audio"].status, "degraded", "bundled, nothing to write");
+    for (const tool of TOOL_IDS.filter(name => name !== "clean-audio")) {
+      assert.equal(by[tool].status, "unavailable", tool);
+      assert.ok(by[tool].blockers.includes("cache"), tool);
+    }
+    assert.doesNotMatch(JSON.stringify(empty.labels), /\/cache|TOOLDRAWER_CACHE_DIR/);
+  });
+
+  it("never puts a cache path or file name in diagnostics labels", async () => {
+    const report = await runDoctor(options({
+      cacheDir: "/Users/priya/Quarterly lanterns",
+      offline: true,
+    }));
+    assert.equal(report.checks.cache.dir, "/Users/priya/Quarterly lanterns");
+    const labels = doctorTelemetry(report);
+    assert.equal(labels.cache, "ok");
+    assert.equal(labels.tools_ready, 11);
+    assert.doesNotMatch(JSON.stringify(labels), /priya|lanterns|Users|Quarterly|\/cache/);
+    for (const [k, v] of Object.entries(labels)) {
+      if (typeof v === "string") {
+        assert.ok(k === "process" || /^[a-z0-9][a-z0-9_-]{0,39}$/.test(v), k + "=" + v);
+      }
+    }
+  });
+
+  it("scoreTool prefers unavailable over a model download, then degraded", () => {
+    assert.equal(scoreTool({ tool: "speak" }).status, "ready");
+    assert.equal(scoreTool({ tool: "transcribe", models: "missing" }).status, "needs-model-download");
+    assert.equal(scoreTool({
+      tool: "transcribe", models: "ready",
+      native: { ffmpeg: false },
+    }).status, "degraded");
+    assert.equal(scoreTool({
+      tool: "find-moments", models: "missing",
+      native: { ffmpeg: false },
+    }).status, "unavailable");
+    assert.equal(scoreTool({
+      tool: "edit-video", models: "missing",
+      video: { chrome: "no_mp4" },
+      native: { ffmpeg: false, ffprobe: false, h264: false, aac: false, captions: false },
+    }).status, "unavailable");
+    assert.equal(scoreTool({
+      tool: "edit-video", models: "ready",
+      video: { chrome: "no_mp4" },
+      native: { ffmpeg: true, ffprobe: true, h264: true, aac: true, captions: false },
+    }).status, "degraded");
+  });
 });
 
 describe("tooldrawer doctor command", () => {
@@ -342,6 +502,9 @@ describe("tooldrawer doctor command", () => {
     assert.equal(report.ok, true);
     assert.equal(report.checks.site.url, "https://example.com/api/status");
     assert.equal(report.error, undefined);
+    assert.equal(report.tools.length, 11);
+    assert.ok(report.tools.every(t => t.status === "ready" && t.mcp && Array.isArray(t.blockers)));
+    assert.equal(report.labels.tools_ready, 11);
   });
 
   it("--json failure keeps the shared error shape", async () => {
@@ -388,6 +551,10 @@ describe("tooldrawer doctor command", () => {
       assert.equal(report.checks.cache.writable, true);
       assert.equal(report.checks.network.status, "skipped");
       assert.ok(["ok", "warn"].includes(report.checks.models.status));
+      assert.equal(report.tools.length, 11);
+      assert.ok(report.tools.every(t => TOOL_READINESS.includes(t.status)));
+      assert.equal(report.labels.tool, "doctor");
+      assert.doesNotMatch(JSON.stringify(report.labels), /home\/|Users\/|\.bin|\.onnx/);
       // Depends on the Chrome here, if any. It is asked either way, and exit 0 holds.
       assert.ok(["ready", "missing", "no_mp4", "failed"].includes(report.checks.video.chrome));
     } finally {
@@ -418,6 +585,13 @@ describe("read-only cache lookups", () => {
       await writeFile(target, bytes);
       assert.equal((await findCachedAsset("fixture", "config.json")).path, target);
       assert.deepEqual(await readdir(dir), [file.sha256 + ".bin"], "lookups create nothing");
+      await writeFile(target, "x".repeat(file.bytes));
+      assert.deepEqual(await inspectCachedAsset("fixture", "config.json"), { status: "corrupt", reason: "hash_mismatch" });
+      await writeFile(target, "short");
+      assert.deepEqual(await inspectCachedAsset("fixture", "config.json"), { status: "corrupt", reason: "size_mismatch" });
+      await writeFile(target, bytes);
+      assert.deepEqual(await inspectCachedAsset("fixture", "config.json"), { status: "verified" });
+      assert.equal("path" in await inspectCachedAsset("fixture", "config.json"), false);
     } finally {
       delete manifest.fixture;
       for (const [k, v] of [["TOOLDRAWER_CACHE_DIR", saved.cache], ["QA_MODEL_DIR", saved.qa]]) {

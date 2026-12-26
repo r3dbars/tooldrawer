@@ -246,3 +246,34 @@ export async function measure(tool, version, client, offline, run) {
     } catch { /* Diagnostics must never change tool output or exit status. */ }
   }
 }
+
+const CHECK_STATUSES = new Set(["ok", "warn", "fail", "skipped"]);
+const DISK_BANDS = new Set(["under_1gb", "1_5gb", "5_20gb", "over_20gb", "unknown"]);
+const CHROME_STATES = new Set(["ready", "missing", "no_mp4", "failed", "unknown", "skipped"]);
+const pick = (value, allowed, fallback) => allowed.has(value) ? value : fallback;
+
+// Fixed labels from a `tooldrawer doctor` report. Counts and enums only: never a
+// cache path, file name, host, version string or hint. Doctor itself does not
+// send this; it is the shape a diagnostics row may carry if reporting is on.
+export function doctorTelemetry(report = {}) {
+  const checks = report.checks && typeof report.checks === "object" ? report.checks : {};
+  const tools = Array.isArray(report.tools) ? report.tools : [];
+  const count = status => tools.reduce((n, tool) => n + (tool?.status === status ? 1 : 0), 0);
+  return {
+    tool: "doctor",
+    ok: report.ok === true,
+    node: pick(checks.node?.status, CHECK_STATUSES, "skipped"),
+    platform: pick(checks.platform?.status, CHECK_STATUSES, "skipped"),
+    cache: pick(checks.cache?.status, CHECK_STATUSES, "skipped"),
+    disk: pick(checks.disk?.free_band, DISK_BANDS, "unknown"),
+    chrome: pick(checks.video?.chrome, CHROME_STATES, "unknown"),
+    ffmpeg: pick(checks.ffmpeg?.status, CHECK_STATUSES, "skipped"),
+    models: pick(checks.models?.status, CHECK_STATUSES, "skipped"),
+    tools_ready: count("ready"),
+    tools_download: count("needs-model-download"),
+    tools_degraded: count("degraded"),
+    tools_unavailable: count("unavailable"),
+    ...cohort(),
+  };
+}
+

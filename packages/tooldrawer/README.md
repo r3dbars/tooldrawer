@@ -277,7 +277,10 @@ npx -y tooldrawer cache prepare speak --voice af_heart
 npx -y tooldrawer cache prepare transcribe
 npx -y tooldrawer cache status --json
 npx -y tooldrawer doctor --offline
+npx -y tooldrawer doctor --offline --json
 ```
+
+`doctor --json` lists each of the 11 tools as `ready`, `needs-model-download`, `degraded` or `unavailable`, with a `fix`. `labels` is counts and fixed enums for diagnostics: it never includes a cache path or file name.
 
 An MCP client may stop waiting while the first call downloads a model. Call again and the download continues where it stopped, or run `cache prepare` for each tool before the first call. The server sends progress about once a second to clients that ask for it.
 
