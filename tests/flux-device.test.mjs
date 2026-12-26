@@ -108,12 +108,19 @@ function worker({ answer = 42, memory, quota = total * 2, usage = 0 } = {}) {
   return { probe, events, buffers, requests, storage, handle, file, gpu, adapter, device, context };
 }
 
-test("all supported sizes request the dense attention limit but allocate only two floats", async () => {
+test("all supported sizes request the tiled engine limit but allocate only two floats", async () => {
   for (const [width, height, limit] of [
     [512, 512, 805306368], [576, 1024, 805306368], [1024, 576, 805306368],
-    [768, 1024, 1233125376], [1024, 768, 1233125376], [1024, 1024, 2038431744],
+    [768, 1024, 805306368], [1024, 768, 805306368], [1024, 1024, 1073741824],
   ]) {
     const w = worker();
+    for (const field of ["maxBufferSize", "maxStorageBufferBindingSize"]) {
+      const short = worker();
+      short.adapter.limits[field] = limit - 1;
+      assert.equal((await short.probe({ width, height })).code, limit === 805306368 ? "gpu_limit" : "gpu_size");
+      assert.equal(short.requests.length, 0);
+      w.adapter.limits[field] = limit;
+    }
     const result = await w.probe({ width, height, size: 512 });
     assert.equal(result.limit, limit);
     assert.deepEqual(Object.keys(result).sort(), ["code", "limit", "message", "ok"]);
@@ -122,7 +129,7 @@ test("all supported sizes request the dense attention limit but allocate only tw
     assert.deepEqual(w.events, ["estimate", "create", "flush", "close", "remove",
       "adapter", "dispatch", "map", "unmap", "destroy"]);
   }
-  assert.equal((await worker().probe({ size: 1024 })).limit, 2038431744);
+  assert.equal((await worker().probe({ size: 1024 })).limit, 1073741824);
   assert.equal((await worker().probe()).limit, 805306368);
 });
 
@@ -194,7 +201,7 @@ test("rejects missing or fallback adapters and checks both GPU limits at their b
     assert.equal(w.requests.length, 0);
   }
   for (const field of ["maxBufferSize", "maxStorageBufferBindingSize"]) {
-    for (const [max, code] of [[805306367, "gpu_limit"], [2038431743, "gpu_size"], [2038431744, "ok"]]) {
+    for (const [max, code] of [[805306367, "gpu_limit"], [1073741823, "gpu_size"], [1073741824, "ok"]]) {
       const w = worker();
       w.adapter.limits[field] = max;
       assert.equal((await w.probe({ size: 1024 })).code, code);

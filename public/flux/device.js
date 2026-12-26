@@ -8,10 +8,9 @@ function fluxBufferLimit({ size = 512, width, height }) {
   if (!(short === 512 && long === 512) &&
       !(long === 1024 && [576, 768, 1024].includes(short))) return null;
 
-  // Match the engine's 768 MiB floor and dense FP32 attention binding.
-  // This is a per-buffer limit, never an estimate of available GPU memory.
-  const tokens = 512 + (width / 16) * (height / 16);
-  return Math.max(768 * 1024 ** 2, 4 * 24 * tokens ** 2);
+  // Tiled attention leaves the decoder as the largest text-to-image binding.
+  // The engine also checks the combined projection once it knows the reference size.
+  return Math.max(768 * 1024 ** 2, width * height * 256 * 4);
 }
 
 async function fluxStorageTest(storage, signal) {
