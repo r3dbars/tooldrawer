@@ -53,6 +53,7 @@
   .clean .talk{position:static;translate:none;flex:none;width:auto;margin:6px var(--edge) 0}.clean :is(.talk,.said){justify-items:start}
   .clean .said{font-size:clamp(17px,2.700vw,26px);line-height:1.350;min-height:2.700em}.clean .said li{text-wrap:balance}.clean .tip{line-height:1.350}
 }
+@media(min-width:700px){.clean .foot>:first-child{flex:1}.clean .foot .small{max-width:none;text-wrap:balance}.clean .hear{flex:none}}
 @media(max-width:699px){.clean .hear{flex-direction:row;justify-content:flex-start;gap:12px}.clean .foot .small{max-width:none}}
 /* The smallest phones: everything a little closer together, and the wave gets the room of the small print. */
 @media(max-width:349px){.clean :is(.tags,.tip){font-size:13px}.clean .hear{gap:8px}.clean .hear .btn{min-width:7em;padding:0 12px}.clean .switch .pick{padding:0 13px}}
