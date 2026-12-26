@@ -212,6 +212,8 @@
     @media(hover:none){.foot{gap:0}.side{flex-flow:row;gap:10px}}
     .send{flex:none}
   }
+  /* The smallest of those: the words end above the button, and the button ends beside the clip. */
+  @media(max-height:339px) and (min-aspect-ratio:1/1){--top:84px;--big:36px;--low:12px;.talk{--y:calc(var(--below) + 10px)}.count{margin-top:.2em;font-size:14.5px}.side .btn{font-size:15px;padding:0 12px;min-width:0;min-height:46px}}
   /* On a tablet the button that sends the link has the corner, so the big one stands above it. */
   @media(min-width:700px) and (min-height:520px) and (hover:none) and (pointer:coarse){.listen{bottom:calc(var(--low) + 64px)}.side{gap:12px}}
   /* The clip meets the pattern, and the words change lines. So both stand on whole cells of it, and nothing is ever half a pixel off. */
