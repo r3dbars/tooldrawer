@@ -105,6 +105,14 @@ git grep -niwE "(seven|eight|ten) ([a-z-]+ ){0,2}(tools|calls|panels)" -- "*.md"
 
 Describe input types, output formats and failure cases so an agent can choose the tool and use its result without opening a panel. For saved files, keep the default response small and make content retrieval explicit. Preserve existing callers when migrating older responses. Prove [agent execution and handoff](tool-quality.md#agent-execution-and-handoff) separately from the panel checks.
 
+#### The local CLI and MCP contract
+
+`defineTool()`, `inspectRegisteredTools()`, `runDeclaredTool()`, `cliOptionsFromSchema()`, `mcpInputFromSchema()`, `validateToolArgs()`, `declaredReceipt()` and `verifyToolOutput()` live in [packages/tooldrawer/src/core/tool-contract.mjs](../packages/tooldrawer/src/core/tool-contract.mjs). They declare a catalog-shaped first-party tool, map CLI flags and an all-optional MCP input from JSON Schema, and apply the same validation, cancellation, short receipt and saved-file checks as the shipped commands. `withoutBytes` is in [packages/tooldrawer/src/core/receipt.mjs](../packages/tooldrawer/src/core/receipt.mjs).
+
+`inspectRegisteredTools()` checks every `LOCAL_TOOLS` row. A second independently authored workflow is [packages/tooldrawer/test/fixtures/count-lines-tool.mjs](../packages/tooldrawer/test/fixtures/count-lines-tool.mjs); the first is [packages/tooldrawer/test/fixtures/echo-bytes-tool.mjs](../packages/tooldrawer/test/fixtures/echo-bytes-tool.mjs). Neither is registered. Third-party plugins stay out: do not add a loader.
+
+Shipped commands still add a catalog row, a CLI `case` and an MCP `registerTool` by hand so public CLI and MCP behavior does not change. Copy the `defineTool` fields into `LOCAL_TOOLS`. [packages/tooldrawer/test/tool-contract.test.mjs](../packages/tooldrawer/test/tool-contract.test.mjs) fails until the row matches.
+
 ### 8. Telemetry
 
 Read the [rules](telemetry.md#rules). Use fixed labels for the tool and action, and counts or timings for results. Keep filenames, URLs, prompts and results out of reports. Check both successful runs and failures with synthetic input.

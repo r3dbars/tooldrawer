@@ -9,6 +9,17 @@ export { findMoments } from "./tools/find-moments.mjs";
 export { identifySpeakers } from "./tools/identify-speakers.mjs";
 export { removeMusic } from "./tools/remove-music.mjs";
 export { LOCAL_TOOLS, findTool } from "./catalog.mjs";
+export {
+  defineTool,
+  inspectRegisteredTools,
+  runDeclaredTool,
+  validateToolArgs,
+  cliOptionsFromSchema,
+  mcpInputFromSchema,
+  declaredReceipt,
+  verifyToolOutput,
+  withoutBytes,
+} from "./core/tool-contract.mjs";
 export { runCli } from "./cli.mjs";
 export { createMcpServer, startMcpServer } from "./mcp-server.mjs";
 export { listCache, clearCache, getCacheDir } from "./core/assets.mjs";
