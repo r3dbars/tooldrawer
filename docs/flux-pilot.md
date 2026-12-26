@@ -142,6 +142,9 @@ are descriptive. A single pass cannot establish a supported hardware tier.
 Keep small groups private. Report missing configurations and repeat failures
 before widening access.
 
+Use the [offline barrier calculator](flux-barriers.md) to compare first blockers
+within a desktop group. Keep these counts separate from website visits.
+
 The sheet records human observations. Run [release QA](tool-quality.md) and
 [audit delivery checks](telemetry.md) separately. Worksheet results cannot
 prove event delivery or zero adoption matches.
