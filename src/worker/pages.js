@@ -528,7 +528,7 @@ export const renderDocsPage = makeOriginPageRenderer({
 });
 
 export const renderProPage = makeOriginPageRenderer({
-  title: "Pro is coming soon | ToolDrawer",
+  title: "Pro is paused | ToolDrawer",
   description: "ToolDrawer runs free on your device. Pro is paused right now while I focus on the free on-device tools.",
   pathname: "/pro",
   bodyParts: [
@@ -545,9 +545,8 @@ export const renderProPage = makeOriginPageRenderer({
       .pro-foot-cta{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
       @media (hover:hover){.content .pro-pick:hover{background:var(--hover);border-color:var(--mid);text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 20%,var(--panel))}}
     </style>
-    <p class="eyebrow">ToolDrawer Pro</p>
-    <h1>ToolDrawer Pro is coming soon.</h1>
-    <p class="lead">Pro is paused right now while I focus on the free on-device tools. When I pick it back up, it would be a paid option for AI models too large to run on your device. You can use the free tools today without an account.</p>
+    <h1>ToolDrawer Pro is paused.</h1>
+    <p class="lead">I’m working on the free tools first. Pro would be a paid option for AI models too large to run on your device.</p>
 
     <h2 id="free-commitment">What stays free?</h2>
     <p>If a model runs well on your phone or laptop, I want you to run it there for free. You already paid for the hardware.</p>
