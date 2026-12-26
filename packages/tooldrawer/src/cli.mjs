@@ -195,13 +195,13 @@ function mainHelpText() {
   ].join("\n");
 }
 
-// The development relay is started separately. Never accept a destination or
+// The beta server is started separately. Never accept a destination or
 // put a prompt or reference file in the link.
-const IMAGE_BETA_URL = "http://127.0.0.1:60948/generate-image?td_probe=audit";
+const IMAGE_BETA_URL = "http://127.0.0.1:61548/generate-image?td_probe=audit";
 const IMAGE_BETA_HELP = [
   "Usage: tooldrawer generate-image [--json]",
   "Print the local Image Generator beta link. The CLI does not generate images.",
-  "Run npm run dev:flux from the ToolDrawer repository, then open the link in a desktop browser with WebGPU.",
+  "Run npm run dev:flux:beta from the ToolDrawer repository, then open the link in a desktop browser with WebGPU.",
   "Enter your prompt there, check the image and save the PNG.",
 ].join("\n");
 

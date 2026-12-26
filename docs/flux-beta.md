@@ -5,6 +5,19 @@ Describe a picture or edit one you have, then save a PNG. This free, private
 API key. Regular builds omit it. There’s no hosted rendering, CPU fallback,
 chat panel, CLI command or MCP tool for image generation.
 
+## Run the private beta
+
+Run `npm run dev:flux:beta` and open the [desktop beta](http://127.0.0.1:61548/generate-image?td_probe=audit).
+This starts the local website on port 61548. The browser requests pinned files
+directly from Hugging Face after you approve the download. Use the same port
+and profile on later visits. The [local cache preview](flux-dev.md) uses a
+different port and separate browser storage.
+
+With the beta running, `TOOLDRAWER_FLUX_BETA=1 node packages/tooldrawer/bin/tooldrawer.mjs generate-image`
+prints the local link. The full beta MCP endpoint can also suggest the page for
+an image generation request. Both handoffs leave the prompt and file selection
+to the person in the browser. Neither runs inference.
+
 ## Before you download
 
 Use a high-memory desktop or laptop with hardware WebGPU and allow the site

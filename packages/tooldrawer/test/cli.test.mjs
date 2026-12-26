@@ -603,7 +603,7 @@ describe("tooldrawer CLI contract", () => {
 });
 
 describe("generate-image browser handoff", () => {
-  const url = "http://127.0.0.1:60948/generate-image?td_probe=audit";
+  const url = "http://127.0.0.1:61548/generate-image?td_probe=audit";
   const beta = { env: { TOOLDRAWER_FLUX_BETA: "1", TOOLDRAWER_FLUX_URL: "https://example.invalid/" } };
   const off = { env: { TOOLDRAWER_FLUX_BETA: undefined } };
 
@@ -613,7 +613,7 @@ describe("generate-image browser handoff", () => {
         const result = await runCli([...args, "--json"], { env: { TOOLDRAWER_FLUX_BETA: flag } });
         assert.equal(result.code, 2);
         assert.match(assertValidJsonError(result, "disabled").error.message, /Unknown command/);
-        assert.doesNotMatch(result.stdout + result.stderr, /60948/);
+        assert.doesNotMatch(result.stdout + result.stderr, /61548/);
       }
     }
   });
@@ -638,7 +638,7 @@ describe("generate-image browser handoff", () => {
       const result = await runCli(["generate-image", "--json", ...args], beta);
       assert.equal(result.code, 2);
       assertValidJsonError(result, "unsupported input");
-      assert.doesNotMatch(result.stdout + result.stderr, /private|example\.invalid|60948/);
+      assert.doesNotMatch(result.stdout + result.stderr, /private|example\.invalid|61548/);
     }
   });
 

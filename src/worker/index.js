@@ -717,7 +717,10 @@ async function route(request, env, ctx, asked) {
       return new Response(null, CORS_204_INIT);
     }
 
-    if (pathname === "/mcp" || pathname === "/mcp/claude") return mcpResponse(request, env, ctx, url, asked);
+    if (pathname === "/mcp" || pathname === "/mcp/claude") {
+      const bindings = !hasFluxBeta && env?.FLUX_BETA === "1" ? { ...env, FLUX_BETA: "0" } : env;
+      return mcpResponse(request, bindings, ctx, url, asked);
+    }
 
     if (method === "GET" || method === "HEAD") {
       const isHead = method === "HEAD";

@@ -12,7 +12,10 @@ test("image preview requires the development binding, loopback and local relay",
   }
   const page = await route(local, "1", true);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Image Generator/);
+  const html = await page.text();
+  assert.match(html, /Image Generator/);
+  assert.doesNotMatch(html, /generate-image\.(md|webp)/);
+  assert.match(html, /name="robots" content="noindex"/);
 });
 
 test("the image beta needs both the site build and the exact Worker binding", async () => {
@@ -43,4 +46,18 @@ test("the image beta needs both the site build and the exact Worker binding", as
     }
   }
   assert.equal((await route("/flux/files/weights", "1")).status, 404);
+});
+
+test("discovery cannot advertise a generator omitted from the build", async () => {
+  const { STATIC_ASSETS } = await import("../src/worker/html.generated.js");
+  const request = new Request("https://example.com/mcp?td_probe=audit", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "find_tool", arguments: { query: "image generator" } } }),
+  });
+  const reply = await worker.fetch(request, { FLUX_BETA: "1" }, { waitUntil() {} });
+  const { result } = await reply.json();
+  assert.ok(result.structuredContent);
+  assert.equal(JSON.stringify(result).includes("/generate-image?td_probe=audit"),
+    Object.hasOwn(STATIC_ASSETS, "/flux/delivery.js"));
 });

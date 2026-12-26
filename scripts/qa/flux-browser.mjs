@@ -85,7 +85,7 @@ async function scenario(browser, origin, run, blocked) {
     extraHTTPHeaders: { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run },
   });
   const failures = [], downloads = [];
-  let events = 0, bytes = 0, manifests = 0;
+  let probes = 0, events = 0, bytes = 0, manifests = 0;
   try {
     await context.routeWebSocket("**/*", socket => {
       failures.push("websocket");
@@ -108,6 +108,14 @@ async function scenario(browser, origin, run, blocked) {
         return route.abort();
       }
       if (route.request().url() === origin + "/flux/manifest.json" && response.ok()) manifests++;
+      if (route.request().url() === origin + "/flux/device.js") {
+        probes++;
+        // Exercise the beta panel with a deterministic preflight, independent of the host.
+        const body = blocked
+          ? 'self.probeFluxDevice = async () => ({ok:false,message:"Use a browser with hardware WebGPU enabled."})'
+          : 'self.probeFluxDevice = async () => ({ok:true})';
+        return route.fulfill({ response, body });
+      }
       if (kind !== "engine") return route.fulfill({ response });
       const body = await response.text() + "\n;(" + simulate.toString() + ")(" + blocked + ");";
       return route.fulfill({ response, body });
@@ -133,7 +141,8 @@ async function scenario(browser, origin, run, blocked) {
     const picture = page.getByAltText("Generated preview");
     const save = page.getByRole("button", { name: "Save PNG", exact: true });
     const jobs = () => page.evaluate(() => window.fluxJobs);
-    await start.waitFor();
+    const rejected = page.getByText(/Use a browser with hardware WebGPU enabled/i);
+    await start.or(rejected).first().waitFor();
     await field.fill(prompt);
     await page.waitForLoadState("networkidle");
     const inspect = ["inspect", false, false, undefined, undefined];
@@ -142,7 +151,7 @@ async function scenario(browser, origin, run, blocked) {
     assert.deepEqual(failures, []);
     assert.equal(downloads.length, 0);
     assert.equal(await save.isVisible(), false);
-    await start.click();
+    if (!probes || !blocked) await start.click();
     if (blocked) {
       await page.getByText(/Use a browser with hardware WebGPU enabled/i).waitFor();
       await page.getByRole("button", { name: "Check model", exact: true }).waitFor();
@@ -156,7 +165,7 @@ async function scenario(browser, origin, run, blocked) {
       const [download] = await Promise.all([page.waitForEvent("download"), save.click()]);
       bytes = await verifyPNG(page, picture, download);
     }
-    assert.deepEqual(await jobs(), [inspect, ["generate", true, true, 512, 512]]);
+    assert.deepEqual(await jobs(), probes && blocked ? [inspect] : [inspect, ["generate", true, true, 512, 512]]);
     assert.equal(await page.evaluate(key => [location.href, JSON.stringify(localStorage),
       JSON.stringify(sessionStorage)].some(value => value.includes(key)), marker), false);
     await page.goto("about:blank");

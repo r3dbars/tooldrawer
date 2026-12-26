@@ -500,7 +500,7 @@ async function openSession(files, a, side, limit) {
 async function generate(input, files, a, grid, limit, picture) {
   const { width, height, gridWidth, gridHeight, N } = grid;
   const T = 512,
-    imageTokens = N + (picture ? picture.width * picture.height / 256 : 0),
+    imageTokens = N + (picture ? (picture.width * picture.height) / 256 : 0),
     L = T + imageTokens,
     D = 3072;
   const reused = !!resident;
@@ -511,9 +511,7 @@ async function generate(input, files, a, grid, limit, picture) {
       e = new TextEncoder(),
       c = 256;
     let table = Array.from({ length: 256 }, (_, k) =>
-      String.fromCodePoint(
-        (k >= 33 && k <= 126) || (k >= 161 && k <= 172) || k >= 174 ? k : c++,
-      ),
+      String.fromCodePoint((k >= 33 && k <= 126) || (k >= 161 && k <= 172) || k >= 174 ? k : c++),
     );
     function part(s) {
       let ans = [];
@@ -553,13 +551,13 @@ async function generate(input, files, a, grid, limit, picture) {
       ...part("\n\n"),
     ];
     let valid = ids.length;
-    if (valid > 512 || !ids.every(Number.isInteger))
-      throw Error("Try a shorter description.");
+    if (valid > 512 || !ids.every(Number.isInteger)) throw Error("Try a shorter description.");
     while (ids.length < 512) ids.push(151643);
     return [ids, valid];
   }
   const [tokens, valid] = encode(input);
-  const cache = new Map(), temps = new Set();
+  const cache = new Map(),
+    temps = new Set();
   let enc = d.createCommandEncoder();
   function buf(n, arr) {
     const b = d.createBuffer({ size: Math.ceil(n / 4) * 4, usage: 140 });
@@ -589,10 +587,7 @@ async function generate(input, files, a, grid, limit, picture) {
   async function load(prefix) {
     if (reused) return;
     let names = Object.keys(meta).filter(
-      (n) =>
-        prefix.some((q) => n.startsWith(q)) &&
-        !weights.has(n) &&
-        meta[n][1] == "BF16",
+      (n) => prefix.some((q) => n.startsWith(q)) && !weights.has(n) && meta[n][1] == "BF16",
     );
     await Promise.all(
       Array.from({ length: 3 }, async () => {
@@ -679,7 +674,7 @@ ${body}`;
     return o;
   }
   if (!self.fluxKernels) self.importScripts(self.location.origin + "/flux/kernels.js");
-  const {mm, att} = self.fluxKernels({meta, weights, buf, dispatch, W, bf, op, valid});
+  const { mm, att } = self.fluxKernels({ meta, weights, buf, dispatch, W, bf, op, valid });
   const add = (x, y) => op(x.size / 4, [x, y], "a[i]+b[i]"),
     silu = (x) => op(x.size / 4, [x], "silu(a[i])");
   async function read(b) {
@@ -697,26 +692,13 @@ ${body}`;
     }
   }
 
-  function norm(
-    x,
-    C,
-    name = null,
-    mod = null,
-    base = 0,
-    final = false,
-    groups = 0,
-    activate = false,
-  ) {
+  function norm(x, C, name = null, mod = null, base = 0, final = false, groups = 0, activate = false) {
     let size = x.size / 4,
       o = buf(x.size),
       n = groups || size / C,
       K = size / n,
-      src = groups
-        ? `(j/${C / 32}u*${C}u+row*${C / 32}u+j%${C / 32}u)`
-        : `(row*${C}u+j)`;
-    let ins = groups
-      ? [x, W(name + ".weight"), W(name + ".bias")]
-      : [x, name ? W(name + ".weight") : mod];
+      src = groups ? `(j/${C / 32}u*${C}u+row*${C / 32}u+j%${C / 32}u)` : `(row*${C}u+j)`;
+    let ins = groups ? [x, W(name + ".weight"), W(name + ".bias")] : [x, name ? W(name + ".weight") : mod];
     let formula = groups
       ? `v*${bf("b", "ix%" + C + "u")}+${bf("c", "ix%" + C + "u")}`
       : name
@@ -732,7 +714,8 @@ for(var k=64u;k>0u;k/=2u){if(il<k){tm[il]+=tm[il+k];}workgroupBarrier();}
 let mean=${name && !groups ? "0." : "tm[0].x/" + K + "."};let r=inverseSqrt(max(0.,tm[0].y/${K}.-mean*mean)+0.000001);
 for(var j=il;j<${K}u;j+=128u){let ix=${src};let v=(a[ix]-mean)*r;let res=${formula};${groups ? "d" : "c"}[ix]=${activate ? "silu(res)" : "res"};}
 }`,
-      Math.min(32768,n), Math.ceil(n/32768),
+      Math.min(32768, n),
+      Math.ceil(n / 32768),
     );
     return o;
   }
@@ -754,11 +737,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     );
   }
   function columns(x, width, offset, num) {
-    return op(
-      (x.size / 4 / width) * num,
-      [x],
-      `a[i/${num}u*${width}u+${offset}u+i%${num}u]`,
-    );
+    return op((x.size / 4 / width) * num, [x], `a[i/${num}u*${width}u+${offset}u+i%${num}u]`);
   }
   function join(x, y, n) {
     let u = x.size / 4 / n,
@@ -790,23 +769,12 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
       let y = norm(x, 2560, p + "input_layernorm");
       let q = rope(norm(mm(y, u + "q_proj", T), 128, u + "q_norm"), 32, true);
       let k = rope(norm(mm(y, u + "k_proj", T), 128, u + "k_norm"), 8, true);
-      x = add(
-        x,
-        mm(
-          att(q, k, mm(y, u + "v_proj", T), T, 32, 128, true),
-          u + "o_proj",
-          T,
-        ),
-      );
+      x = add(x, mm(att(q, k, mm(y, u + "v_proj", T), T, 32, 128, true), u + "o_proj", T));
       y = norm(x, 2560, p + "post_attention_layernorm");
       x = add(
         x,
         mm(
-          op(
-            T * 9728,
-            [mm(y, f + "gate_proj", T), mm(y, f + "up_proj", T)],
-            "silu(a[i])*b[i]",
-          ),
+          op(T * 9728, [mm(y, f + "gate_proj", T), mm(y, f + "up_proj", T)], "silu(a[i])*b[i]"),
           f + "down_proj",
           T,
         ),
@@ -824,19 +792,12 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     return op(x.size / 4, [x, y, m], `a[i]+b[i]*c[${offset}u+i%3072u]`);
   }
   function swiglu(x, k) {
-    return op(
-      x.size / 8,
-      [x],
-      `silu(a[j])*a[j+${k}u]`,
-      `let j=i/${k}u*${k * 2}u+i%${k}u;`,
-    );
+    return op(x.size / 8, [x], `silu(a[j])*a[j+${k}u]`, `let j=i/${k}u*${k * 2}u+i%${k}u;`);
   }
   async function flux(z, prompt, sigma) {
     let t = put(
       Float32Array.from({ length: 256 }, (_, i) =>
-        (i < 128 ? Math.cos : Math.sin)(
-          1000 * sigma * 10000 ** (-(i % 128) / 128),
-        ),
+        (i < 128 ? Math.cos : Math.sin)(1000 * sigma * 10000 ** (-(i % 128) / 128)),
       ),
     );
     let te = "time_guidance_embed.timestep_embedder.",
@@ -857,23 +818,14 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
           v = mm(b, r + "to_" + k, imageTokens);
         return k == "v"
           ? cat(u, v)
-          : rope(
-              cat(
-                norm(u, 128, r + "norm_added_" + k),
-                norm(v, 128, r + "norm_" + k),
-              ),
-              24,
-            );
+          : rope(cat(norm(u, 128, r + "norm_added_" + k), norm(v, 128, r + "norm_" + k)), 24);
       }
       let y = att(both("q"), both("k"), both("v"), L, 24);
       // Retire query/key/value intermediates before the feed-forward expansion.
       await flush(z, prompt, mi, mt, ms, fin, img, txt, positions, referenceTokens, y);
       function FF(x, m, o, n, h, f) {
         x = gated(x, mm(cut(y, o, n * D), r + h, n), m, D * 2);
-        let z = swiglu(
-          mm(norm(x, D, null, m, D * 3), p + f + ".linear_in", n),
-          D * 3,
-        );
+        let z = swiglu(mm(norm(x, D, null, m, D * 3), p + f + ".linear_in", n), D * 3);
         return gated(x, mm(z, p + f + ".linear_out", n), m, D * 5);
       }
       txt = FF(txt, mt, 0, T, "to_add_out", "ff_context");
@@ -884,8 +836,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     for (let i = 0; i < 20; i++) {
       let p = "single_transformer_blocks." + i + ".attn.",
         v = mm(norm(x, D, null, ms), p + "to_qkv_mlp_proj", L);
-      const Q = (j, k) =>
-        rope(norm(columns(v, D * 9, j * D, D), 128, p + "norm_" + k), 24);
+      const Q = (j, k) => rope(norm(columns(v, D * 9, j * D, D), 128, p + "norm_" + k), 24);
       let y = att(Q(0, "q"), Q(1, "k"), columns(v, D * 9, D * 2, D), L, 24);
       // The MLP still reads the fused projection, but no longer needs Q/K/V.
       await flush(z, prompt, ms, fin, x, positions, referenceTokens, v, y);
@@ -909,16 +860,10 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     const conv = (x, name) => mm(x, name, cols * rows, cols);
     x = conv(conv(x, "post_quant_conv"), "decoder.conv_in");
     async function block(name) {
-      let y = conv(
-        norm(x, c, name + ".norm1", null, 0, false, 32, true),
-        name + ".conv1",
-      );
+      let y = conv(norm(x, c, name + ".norm1", null, 0, false, 32, true), name + ".conv1");
       if (cols === width) await flush(x, y);
       let next = meta[name + ".conv1.weight"][0][0];
-      y = conv(
-        norm(y, next, name + ".norm2", null, 0, false, 32, true),
-        name + ".conv2",
-      );
+      y = conv(norm(y, next, name + ".norm2", null, 0, false, 32, true), name + ".conv2");
       x = add(next != c ? conv(x, name + ".conv_shortcut") : x, y);
       c = next;
       await flush(x);
@@ -929,14 +874,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     x = add(
       x,
       conv(
-        att(
-          conv(y, p + "to_q"),
-          conv(y, p + "to_k"),
-          conv(y, p + "to_v"),
-          cols * rows,
-          1,
-          512,
-        ),
+        att(conv(y, p + "to_q"), conv(y, p + "to_k"), conv(y, p + "to_v"), cols * rows, 1, 512),
         p + "to_out.0",
       ),
     );
@@ -958,10 +896,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
         await flush(x);
       }
     }
-    return conv(
-      norm(x, c, "decoder.conv_norm_out", null, 0, false, 32, true),
-      "decoder.conv_out",
-    );
+    return conv(norm(x, c, "decoder.conv_norm_out", null, 0, false, 32, true), "decoder.conv_out");
   }
   async function draw(z) {
     let x = await read(await decode(z));
@@ -971,8 +906,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     let ctx = cn.getContext("2d"),
       im = ctx.createImageData(width, height);
     for (let i = 0; i < width * height; i++) {
-      for (let j = 0; j < 3; j++)
-        im.data[i * 4 + j] = (1 + x[i * 3 + j]) * 127.5;
+      for (let j = 0; j < 3; j++) im.data[i * 4 + j] = (1 + x[i * 3 + j]) * 127.5;
       im.data[i * 4 + 3] = 255;
     }
     ctx.putImageData(im, 0, 0);
@@ -985,16 +919,24 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     if (picture) {
       status("Reading your picture…");
       referenceTokens = await self.fluxEdit.encode(picture, {
-        load, put, mm, norm, add, att, flush: (...keep) => flush(prompt, ...keep),
-        read, op, bf, W, meta,
+        load,
+        put,
+        mm,
+        norm,
+        add,
+        att,
+        flush: (...keep) => flush(prompt, ...keep),
+        read,
+        op,
+        bf,
+        W,
+        meta,
       });
       positions = put(self.fluxEdit.positions(T, gridWidth, gridHeight, picture));
       clear();
     }
     let seed = crypto.getRandomValues(new Uint32Array(1))[0],
-      rand = () =>
-        ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) + 1) /
-        4294967297;
+      rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) + 1) / 4294967297;
     let z = put(
       Float32Array.from(
         { length: N * 128 },
@@ -1015,9 +957,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     let a = 0.0000873809524 * N + 1.89833333,
       b = 0.00016927 * N + 0.45666666,
       mu = a + ((4 - 10) * (b - a)) / 190;
-    let sigmas = [1, 0.75, 0.5, 0.25, 0].map((t) =>
-      t ? Math.exp(mu) / (Math.exp(mu) + 1 / t - 1) : 0,
-    );
+    let sigmas = [1, 0.75, 0.5, 0.25, 0].map((t) => (t ? Math.exp(mu) / (Math.exp(mu) + 1 / t - 1) : 0));
     for (let i = 0; i < 4; i++) {
       status("Drawing · Step " + (i + 1) + " of 4");
       let v = await flux(z, prompt, sigmas[i]);
@@ -1033,7 +973,16 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
   try {
     const blob = await main();
     if (session.error) throw session.error;
-    postMessage({ blob, width, height, ...(width === height && {size:width}), stored: true, ready: true, resident: retain, reused });
+    postMessage({
+      blob,
+      width,
+      height,
+      ...(width === height && { size: width }),
+      stored: true,
+      ready: true,
+      resident: retain,
+      reused,
+    });
   } finally {
     for (const b of temps) b.destroy();
     if (!retain) release();

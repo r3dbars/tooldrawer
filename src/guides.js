@@ -300,7 +300,7 @@ function getPageMeta(id) {
       name: websiteApps[id] || (sep === -1 ? title : title.slice(0, sep)),
       description,
       path: "/" + id,
-      imagePath: "/art/" + id + ".webp",
+      imagePath: id === "generate-image" ? "/art/tools/generate-image.svg" : "/art/" + id + ".webp",
     };
     pageMetaCache[id] = meta;
   }

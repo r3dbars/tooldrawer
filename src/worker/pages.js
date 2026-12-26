@@ -68,7 +68,8 @@ function getToolRouteMeta(tool) {
   const escDesc = escapeHtml(description);
   const escName = escapeHtml(websiteApps[tool.id] || tool.name);
   const escPath = escapeHtml("/" + tool.id);
-  const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
+  const beta = tool === imageGenerator;
+  const escImgPath = beta ? "/art/tools/generate-image.svg" : escapeHtml("/art/" + tool.id + ".webp");
   const schemaParts = (JSON.stringify(schema).replaceAll("<", "\\u003c") + "</script>").split(ORIGIN_TOKEN);
   const kind = tool.id === "voice" ? "voice" : tool.id === "transcribe" ? "transcribe" : "studio";
   // The tool cannot start without its own chunks, so they load beside tools.css
@@ -100,11 +101,12 @@ function getToolRouteMeta(tool) {
     later.map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("") +
     `<script id="td-tool-data" type="application/json">${JSON.stringify(seed).replaceAll("<", "\\u003c")}</script>`;
   meta = {
+    id: tool.id,
     h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
     h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
-    h3: `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
-    h4: `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
+    h3: beta ? `${escImgPath}">\n<meta name="robots" content="noindex">\n` : `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
+    h4: beta ? `<script type="application/ld+json">` : `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
     schemaParts,
     h5: `\n${NO_JS_STYLE}`,
     preloads,
@@ -135,7 +137,7 @@ function toolHead(meta, site) {
     meta.h2 +
     escOrigin +
     meta.h3 +
-    escOrigin +
+    (meta.id === imageGenerator.id ? "" : escOrigin) +
     meta.h4 +
     meta.schemaParts.join(jsonOrigin) +
     meta.h5
