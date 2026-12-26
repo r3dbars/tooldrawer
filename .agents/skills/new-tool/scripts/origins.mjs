@@ -65,8 +65,9 @@ throw Error("Model adapter pending.");
 import origins from "./origins.json" with { type: "json" };
 
 export const assets = listOriginAssets(origins);
-export const fetchAsset = ({ key, file }, signal, progress, note) =>
-  fetchOriginAsset(origins, key, file, "td-${id}-v1", signal, progress, note);
+// Pass { allowDownload: true, signal, progress, note } only for an authorized job.
+export const fetchAsset = ({ key, file }, options) =>
+  fetchOriginAsset(origins, key, file, "td-${id}-v1", options);
 `,
     [shared + "/core.js"]: core,
   };

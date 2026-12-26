@@ -20,8 +20,6 @@ export function fetchIdentifySpeakersAsset(file, signal, progress, note) {
     IDENTIFY_SPEAKERS_MODEL_KEY,
     file,
     IDENTIFY_SPEAKERS_CACHE,
-    signal,
-    progress,
-    note,
+    { signal, progress, note, allowDownload: true },
   );
 }

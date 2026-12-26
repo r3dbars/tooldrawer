@@ -10,6 +10,18 @@ The [video models](edit-video.md#model-files) come directly from pinned Hugging 
 
 The [reframing models](reframe-video.md#model-files) come from pinned Hugging Face revisions, about 23 MB in six files. The browser keeps them in the `td-reframe-video-v1` cache and rebuilds LR-ASD as ONNX on the device from its checked original. The local agent command uses the same pins and keeps the files in its own subfolder of the CLI cache.
 
+## Downloading a pinned file in a bundled worker
+
+For an `origins.json` file, use [fetchOriginAsset](../src/tools/origin-assets.js). By default it reads only a verified local copy. After the tool has approved the job, pass the decision with the job's signal. Never store the decision in the pin.
+
+```js
+const bytes = await fetchOriginAsset(origins, key, file, cacheName, {
+  allowDownload: approved, offline, signal, progress, note,
+});
+```
+
+On a missing or damaged copy, `offline: true` always stops with `offline`. Otherwise only `allowDownload: true` permits a request. A refused download returns a `cancelled` error. Aborting the signal also stops retries and host changes. Only the final host retries, up to four times between newly verified blocks. Replaying an old block never restores those tries.
+
 ## Summary
 
 - [`src/tools/model-files.json`](../src/tools/model-files.json) is the manifest. It pins each file's source revision, byte size, SHA-256 and one SHA-256 per 4 MiB block.
