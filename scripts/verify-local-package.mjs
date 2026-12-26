@@ -797,7 +797,7 @@ async function main() {
     await writeFile(path.join(batchDir, "bad.wav"), "not audio");
     const args = ["batch", batchDir, "--steps", "clean-audio", "-o", batchOut, "--offline", "--json"];
 
-    const first = (await cli(args, { expectExit: 1 })).json;
+    const first = (await cli(args, { expectExit: 5 })).json;
     assertBatch(first, { total: 3, succeeded: 2, failed: 1, skipped: 0 }, batchOut);
     const before = await savedWavs(batchOut);
     if (before.size !== 2) throw new Error(`Expected 2 saved WAV files, found ${before.size}.`);
