@@ -25,7 +25,7 @@ import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
-const BATCH_STEPS = LOCAL_TOOLS.map((tool) => tool.cliName);
+const BATCH_STEPS = BATCH.jsonSchema.input.properties.steps.items.enum;
 // Trimming a path can select a different file or folder.
 const INPUT_PATH = z.string().min(1).refine(value => /\S/.test(value), "Provide a nonblank input path.");
 

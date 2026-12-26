@@ -141,7 +141,9 @@ describe("list and schema", () => {
     const all = await json(["schema"]);
     const catalog = [...LOCAL_TOOLS, BATCH];
     assert.deepEqual(listed.map((tool) => tool.mcpName), catalog.map((tool) => tool.mcpName));
-    assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, list.body.tools.map((t) => t.cliName));
+    const stepNames = new Set(list.body.tools.map(t => t.cliName));
+    for (const tool of list.body.tools) stepNames.add(tool.mcpName);
+    assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, [...stepNames]);
 
     for (const [i, tool] of listed.entries()) {
       // Only the descriptive prose can change. Preserve identifiers, examples,
@@ -183,6 +185,25 @@ describe("batch", () => {
     const io = { runBatch: async () => ({ ...summary, warning: "Check the manifest." }) }, args = ["batch", "a.txt", "--steps", "speak", "-o", "/out"];
     assert.match((await run(args, io)).stdout, /100 of 100 done · Check the manifest\./);
     assert.deepEqual(await run([...args, "--quiet"], io), { code: 0, stdout: "/out\n", stderr: "Check the manifest.\n" });
+  });
+
+  it("accepts CLI and MCP batch steps and passes canonical names to the planner", async () => {
+    const { input } = (await json(["schema", "batch"])).body;
+    const validate = new AjvJsonSchemaValidator().getValidator(input);
+    for (const { cliName, mcpName } of LOCAL_TOOLS) {
+      for (const name of new Set([cliName, mcpName])) {
+        assert.ok(validate({ inputs: ["files"], steps: [name], outputDir: "/out" }).valid, name);
+        const { code, calls } = await batch(["files", "--steps", name, "-o", "/out", "--offline"]);
+        assert.equal(code, 0, name);
+        assert.deepEqual(calls[0].steps, [cliName]);
+      }
+    }
+    for (const name of ["batch", "run_batch", "run_tool", "transcribe_audio", "unknown_step"]) {
+      assert.equal(validate({ inputs: ["files"], steps: [name], outputDir: "/out" }).valid, false, name);
+      const { code, calls } = await batch(["files", "--steps", name, "-o", "/out", "--offline"]);
+      assert.equal(code, 2, name);
+      assert.equal(calls.length, 0);
+    }
   });
 
   it("passes one plan for many inputs and returns only the summary", async () => {

@@ -777,6 +777,9 @@ export function findTool(query) {
   );
 }
 
+// Keep the canonical commands first, then add distinct MCP spellings.
+const BATCH_STEPS = [...new Set([...LOCAL_TOOLS.map(t => t.cliName), ...LOCAL_TOOLS.map(t => t.mcpName)])];
+
 // Batch runs the commands above. Keep it discoverable without advertising
 // another model or requiring another browser panel.
 export const BATCH = {
@@ -788,7 +791,7 @@ export const BATCH = {
       type: "object", additionalProperties: false, required: ["inputs", "steps", "outputDir"],
       properties: {
         inputs: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "Files or folders, one level deep." },
-        steps: { type: "array", minItems: 1, items: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) }, description: "Tools to run on each file in order. Each must open what the one before it saves." },
+        steps: { type: "array", minItems: 1, items: { type: "string", enum: BATCH_STEPS }, description: "Tools to run on each file in order. Each must open what the one before it saves." },
         outputDir: { type: "string", minLength: 1, description: "Folder for the results and the manifest (CLI: --out). Use the same one to resume." },
         voice: { type: "string", minLength: 1, description: "Preset for all speak steps, e.g. Emma." },
         width: { type: "integer", minimum: 1, maximum: 3072, description: "Output width for upscale, at most 3× input." },

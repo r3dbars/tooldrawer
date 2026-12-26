@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 // The same rubric the hosted endpoints are graded with (docs/tool-grading.md).
 import { gradeServer } from "../../../scripts/tool-grade/rubric.mjs";
 
@@ -398,13 +398,13 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(initialized.instructions, /short receipt/i);
   });
 
-  it("describes a batch as inputs, command-name steps and one output folder", () => {
+  it("describes a batch as inputs, CLI or MCP steps and one output folder", () => {
     const { properties, required } = tools.find(({ name }) => name === "run_batch").inputSchema;
     assert.deepEqual(Object.keys(properties).sort(), ["format", "inputs", "keepPauses", "offline", "outputDir", "solidBackground", "steps", "voice", "width"]);
     assert.deepEqual([...required].sort(), ["inputs", "outputDir", "steps"]);
     assert.deepEqual([properties.inputs.type, properties.inputs.items.type], ["array", "string"]);
     assert.equal(properties.steps.type, "array");
-    assert.deepEqual(properties.steps.items.enum, LOCAL_TOOLS.map(({ cliName }) => cliName));
+    assert.deepEqual(properties.steps.items.enum, BATCH.jsonSchema.input.properties.steps.items.enum);
     assert.deepEqual([...properties.format.enum].sort(), ["json", "srt", "text", "vtt"]);
   });
 
