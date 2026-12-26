@@ -697,7 +697,7 @@ export const SEARCH_PAGES = [
     path: "/remove-background-music",
     tool: "remove-music",
     title: "Remove Background Music from Audio or Video | ToolDrawer",
-    description: "Separate voice from background music, songs or soundtracks on your device. Preview Voice only, Music only or Original and export WAV or video.",
+    description: "Separate a voice from background music in audio or video for free on your device. Compare both tracks with the original and save either as a stereo WAV.",
     h1: "Remove background music and keep the voice",
     lede: "Choose a recording with music behind the voice. You get the voice and the music as two separate files. Your original stays as it was.",
     sections: [
