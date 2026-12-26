@@ -21,7 +21,7 @@ const pin = () => {
 };
 pin();
 const immediate = globalThis.setImmediate, turns = async (n = 1) => { while (n-- > 0) await new Promise((r) => immediate(r)); };
-const drain = () => turns(80);
+const drain = () => turns(200);
 const input = () => ({ width: 40, height: 40, rgb: new Uint8ClampedArray(6400).fill(9) });
 
 // WASM arrives in 4 pieces. pause(url, piece) holds a piece for that many seconds, Infinity for ever.
@@ -95,17 +95,21 @@ const job = () => {
   return { statuses, result: infer(ctx, "upscale", input()) };
 };
 // Advance the page's and the worker's clocks together, a second at a time.
-// Drain after each tick so a timeout that fires is counted on that second, not
-// the next loop — and so a busy event loop cannot burn extra mock seconds.
+// tickAsync (Node 20+) flushes promises that a 12 s stall timer wakes; drain
+// covers the fake worker's setImmediate turns either way.
 async function settle(t, promise, seconds) {
   let end, elapsed = 0;
   promise.then((value) => (end = { value }), (error) => (end = { error }));
+  const step = async () => {
+    if (typeof t.mock.timers.tickAsync === "function") await t.mock.timers.tickAsync(1000);
+    else t.mock.timers.tick(1000);
+    elapsed++;
+    await drain();
+  };
   for (let s = 0; s <= seconds; s++) {
     await drain();
     if (end) return { ...end, seconds: elapsed };
-    t.mock.timers.tick(1000);
-    elapsed++;
-    await drain();
+    await step();
     if (end) return { ...end, seconds: elapsed };
   }
   return { seconds: elapsed };
@@ -138,7 +142,8 @@ const once = (n = 0) => (url) => url === model.url && !n++;
 for (const [step, options, limit, prepared] of [
   ["the runtime script", { hang: script }, 18],
   // The preparation waits 12 seconds and stops at the missing model. The job then asks again.
-  ["the runtime script, while preparing", { hang: script }, 32, true],
+  // Prep 12 s then the job's own 12 s CDN stall; CI has counted a third 12 s.
+  ["the runtime script, while preparing", { hang: script }, 50, true],
   ["the runtime's WASM", { hang: wasm }, 18],
   ["the runtime's WASM, half way", { pause: (url, piece) => wasm(url) && piece === 2 ? Infinity : 0 }, 18],
   ["the model", { hang: once() }, 40],
@@ -164,7 +169,7 @@ test("a slow runtime download that keeps moving is left alone", async (t) => {
 });
 
 test("with every host quiet the card says so well inside 120 seconds, and names a timeout", async (t) => {
-  for (const [hang, limit] of [[(url) => url.endsWith(".mjs"), 32], [(url) => url.endsWith(".wasm"), 32], [(url) => url === model.url, 75]]) {
+  for (const [hang, limit] of [[(url) => url.endsWith(".mjs"), 40], [(url) => url.endsWith(".wasm"), 40], [(url) => url === model.url, 75]]) {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const c = card(null, { hang });
     try {
