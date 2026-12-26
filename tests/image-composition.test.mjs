@@ -60,7 +60,7 @@ test("type, signature, byte and geometry limits reject before decode", async t =
     [picture(""), /read/], [picture("broken"), /read/],
     [{ size: 32 * 1024 ** 2 + 1, type: "image/png" }, /32 MB/],
     [header(6001, 4000), /24 megapixels/], [header(15, 32), /16 pixels/],
-    [header(16, 100000), /16 pixels/],
+    [header(16, 100000), /16 pixels/], [header(16, 20000), /16 pixels/],
   ]) {
     await choose(file);
     assert.match(note.textContent, error);

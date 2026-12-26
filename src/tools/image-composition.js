@@ -9,7 +9,7 @@ function dimensionsError({ width, height }) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)) return unreadable;
   if (width * height > 24000000) return "Choose a picture up to 24 megapixels.";
   // The edit engine fits the reference into one megapixel before cropping to a 16px grid.
-  const scale = Math.min(1, 1024 / Math.sqrt(width * height));
+  const scale = Math.min(1, 1024 / Math.sqrt(width * height), 16384 / Math.max(width, height));
   if (Math.min(width, height) < 16 || Math.round(Math.min(width, height) * scale) < 16)
     return "Choose a less narrow picture with at least 16 pixels on each side.";
 }
@@ -46,7 +46,7 @@ export const formats = [
   [576, 1024, "Tall"],
 ];
 
-export function imageComposition(field, note, { editing = false, shapes = formats, onChecking } = {}) {
+export function imageComposition(field, note, { editing = false, shapes = formats, onChecking, onReferenceChange } = {}) {
   const size = el("select", "studio-btn");
   size.setAttribute("aria-label", "Image dimensions");
   for (const [w, h, name] of shapes) {
@@ -59,7 +59,7 @@ export function imageComposition(field, note, { editing = false, shapes = format
   preview.width = preview.height = 60;
   preview.style.cssText = "border-radius:8px;object-fit:contain";
   let file, url, version = 0, disposed = false, pending = false;
-  let message, previous, textOnly = false;
+  let message, previous;
   let input = el("input");
   input.type = "file";
   input.accept = types.join(",");
@@ -70,7 +70,8 @@ export function imageComposition(field, note, { editing = false, shapes = format
   const remove = button("Remove reference", () => {
     cancel();
     set(null);
-    pick.focus();
+    onReferenceChange?.();
+    (pick.hidden ? field : pick).focus();
   });
   // The generator also owns this status line. Leave newer model messages alone.
   function status(text) {
@@ -97,17 +98,13 @@ export function imageComposition(field, note, { editing = false, shapes = format
     if (file) preview.src = url;
     else preview.removeAttribute("src");
     checking(false);
-    show();
-  }
-  function show() {
-    pick.hidden = textOnly;
-    reference.hidden = !file || textOnly;
-    field.placeholder = file && !textOnly ? "Describe what to change" : "Describe your image";
+    reference.hidden = !file;
+    field.placeholder = file ? "Describe what to change" : "Describe your image";
     field.setAttribute("aria-label", field.placeholder);
   }
   input.oncancel = cancel;
   input.onchange = async () => {
-    if (disposed || input.disabled) return;
+    if (disposed || input.disabled || pick.hidden) return;
     const next = input.files[0];
     input = resetPicker(input);
     if (!next) return cancel();
@@ -121,6 +118,7 @@ export function imageComposition(field, note, { editing = false, shapes = format
       if (error) return status(error);
       set(next);
       status("");
+      onReferenceChange?.();
       field.focus();
     } catch {
       if (current()) status(unreadable);
@@ -139,15 +137,14 @@ export function imageComposition(field, note, { editing = false, shapes = format
   return {
     controls, reference, size, setBusy,
     get pending() { return pending; },
-    // Keep the person's reference for when they switch back.
-    setTextOnly(active) {
-      cancel();
-      textOnly = active;
-      show();
+    get hasReference() { return !!file; },
+    // An existing reference stays visible and removable on a text-only model.
+    setEditing(enabled) {
+      pick.hidden = !enabled;
     },
     options() {
       const [width, height] = size.value.split("x").map(Number);
-      return { width, height, ...(file && !textOnly ? { reference: file } : {}) };
+      return { width, height, ...(file ? { reference: file } : {}) };
     },
     dispose() {
       disposed = true;

@@ -194,12 +194,16 @@ async function panel(t, compact) {
   }
   const node = tag => Object.assign(new EventTarget(), {
     tag, children: [], style: {}, attrs: {}, focus() {}, removeAttribute() {},
+    cloneNode: () => node(tag), replaceWith(next) { this.next = next; },
+    classList: { toggle() {} }, querySelector() { return this.children[0]; },
     setAttribute(key, value) { this.attrs[key] = value; },
-    replaceChildren(...nodes) { this.children = nodes; }, append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    append(...nodes) { this.children.push(...nodes); this.firstChild = this.children[0]; },
   });
   for (const [key, value] of Object.entries({
     window: Object.assign(new EventTarget(), { confirm: text => { confirms.push(text); return true; } }),
     document: Object.assign(new EventTarget(), { createElement: node, querySelector: () => null }), Worker,
+    createImageBitmap: async file => ({ ...parsePng(Buffer.from(await file.bytes())), close() {} }),
     fetch: async url => { fetched.push(url); return { ok: true, blob: async () => new Blob() }; },
   })) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -212,8 +216,14 @@ async function panel(t, compact) {
   await settle();
   const all = root => [root, ...root.children.filter(Boolean).flatMap(all)];
   const find = test => all(container).find(test);
+  let input = find(n => n.type === "file");
   return {
     workers, fetched, confirms, settle, find,
+    async attach(file) {
+      input.files = [file];
+      await input.onchange();
+      input = input.next;
+    },
     async choose(value) {
       this.model.value = value;
       this.model.onchange();
@@ -338,6 +348,96 @@ test("planned staging still allows a warm repeat, but memory pressure prevents o
     assert.equal(job.sent.retain, !pressure);
     job.reply({ ...ready, size: 512, blob: new Blob(), resident: !pressure });
   }
+});
+
+const reference = () => new File([
+  encodePng(48, 64, Buffer.alloc(48 * 64 * 4, Buffer.from([200, 65, 10, 255]))),
+], "kite.png", { type: "image/png" });
+const edit = { total: 68851712, stored: 0, ready: false };
+const cached = { stored: 10, total: 10, ready: true, revision };
+
+test("editing permission follows the exact model and attachment, with separate base and editing costs", async t => {
+  const p = await panel(t, true);
+  p.size.value = "768x1024";
+  p.field.value = "Make the kite blue";
+  p.workers[0].reply({ stored: 0, total: fluxCompact.q4.bytes, revision, edit });
+  assert.equal(p.button("Add reference").hidden, false);
+  const textConsent = p.button("Download 4.04 GB & generate").onclick;
+  const file = reference();
+  await p.attach(file);
+  textConsent();
+  assert.equal(p.workers.length, 1);
+  assert.equal(p.field.placeholder, "Describe what to change");
+  const both = p.button("Download 4.04 GB + 69 MB & generate").onclick;
+  assert.match(p.text(), /69 MB of extra files/);
+  both();
+  const job = p.workers.at(-1);
+  assert.equal(job.sent.reference, file);
+  assert.deepEqual([job.sent.width, job.sent.height], [768, 1024]);
+  assert.equal(job.sent.allowDownload, true);
+  assert.equal(job.sent.allowEditDownload, true);
+  job.reply({ transfer: { edit: true, received: block, total: edit.total } });
+  assert.match(p.text(), /Downloading editing files/);
+  p.button("Cancel").onclick();
+  assert.ok(job.stopped);
+  p.workers.at(-1).reply({ ...cached, edit: { ...edit, stored: block } });
+  const resume = p.button("Download 69 MB & generate").onclick;
+  p.button("Remove reference").onclick();
+  resume();
+  assert.equal(p.workers.length, 3);
+  p.button("Generate image").onclick();
+  const text = p.workers.at(-1);
+  assert.equal(text.sent.allowDownload, false);
+  assert.ok(!text.sent.allowEditDownload && !text.sent.reference);
+  text.reply({ ...cached, edit, width: 768, height: 1024, blob: new Blob() });
+  await p.attach(file);
+  const beforeSwitch = p.button("Download 69 MB & generate").onclick;
+  const larger = await p.choose("q8");
+  assert.deepEqual(larger.sent, { action: "inspect", delivery: "local", allowDownload: false });
+  larger.reply({ ...cached, edit });
+  beforeSwitch();
+  assert.equal(p.workers.at(-1), larger);
+  p.button("Download 69 MB & generate").onclick();
+  const next = p.workers.at(-1);
+  assert.equal(next.sent.allowDownload, false);
+  assert.equal(next.sent.allowEditDownload, true);
+  assert.equal(next.sent.reference, file);
+  assert.equal(next.sent.prompt, "Make the kite blue");
+  assert.deepEqual([next.sent.width, next.sent.height], [768, 1024]);
+  next.reply({ ...cached, edit: { ...edit, stored: edit.total, ready: true }, width: 768, height: 1024, blob: new Blob() });
+  p.button("Generate image").onclick();
+  const repeat = p.workers.at(-1);
+  assert.ok(!repeat.sent.allowEditDownload && !repeat.sent.allowDownload);
+  assert.equal(repeat.sent.reference, file);
+  repeat.reply({ error: "Editing files need repair.", code: "needs_edit_download", edit });
+  p.button("Download 69 MB & generate").onclick();
+  assert.equal(p.workers.at(-1).sent.allowEditDownload, true);
+  assert.equal(p.workers.at(-1).sent.allowDownload, false);
+});
+
+test("an unavailable encoder never silently drops a reference or authorizes a fallback", async t => {
+  const p = await panel(t, true);
+  p.workers[0].reply({ ...cached, edit });
+  p.size.value = "1024x576";
+  p.field.value = "Make it blue";
+  const file = reference();
+  await p.attach(file);
+  (await p.choose("q8")).reply(cached);
+  assert.ok(p.button("Generate image").disabled);
+  assert.match(p.text(), /Choose Original to edit this picture/);
+  assert.equal(p.button("Remove reference").hidden, false);
+  (await p.choose("original")).reply(cached);
+  p.button("Generate image").onclick();
+  const job = p.workers.at(-1);
+  assert.equal(job.sent.reference, file);
+  assert.equal(job.sent.width, 1024);
+  assert.ok(!job.sent.allowDownload && !job.sent.allowEditDownload);
+  job.reply({ ...cached, width: 1024, height: 576, blob: new Blob() });
+  (await p.choose("q8")).reply(cached);
+  p.button("Remove reference").onclick();
+  assert.equal(p.button("Generate image").disabled, false);
+  p.button("Generate image").onclick();
+  assert.ok(!p.workers.at(-1).sent.reference);
 });
 
 // Set TOOLDRAWER_FLUX_PACKAGES to the folder holding both private packages.

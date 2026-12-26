@@ -69,7 +69,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   const choices = delivery === "local" && typeof __FLUX_COMPACT__ !== "undefined" && __FLUX_COMPACT__
     ? { q4: compact(fluxCompact.q4), q8: compact(fluxCompact.q8), original: { ...original } }
     : { original: { ...original } };
-  let model = Object.values(choices)[0];
+  let model = Object.values(choices)[0], edit, refreshOffer;
   function emit(label) {
     try { onImageEvent?.(label); } catch { /* Reporting must never interrupt a job. */ }
   }
@@ -116,6 +116,9 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     onChecking(active) {
       if (!disposed && !worker && !loading) submit.disabled = chooser.disabled = remove.disabled = active;
     },
+    onReferenceChange() {
+      refreshOffer?.();
+    },
   });
   const example = button("Try an example", () => {
     field.value =
@@ -125,7 +128,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   const cancel = button("Cancel", () => {
     if (disposed || cancel.hidden) return;
     stop();
-    run("inspect", false, "Cancelled. Checking saved files…");
+    run("inspect", { checking: "Cancelled. Checking saved files…" });
   });
   const download = button("Save PNG", async () => {
     if (disposed || !result || download.disabled) return false;
@@ -156,7 +159,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     if (
       window.confirm(
         model.compact
-          ? "Remove the " + model.size + " model from this browser? Other models and your saved pictures will stay."
+          ? "Remove the " + model.size + " model and its editing files from this browser? Other models and your saved pictures will stay."
           : "Remove image model " + revision + " from this browser? Your saved pictures will stay.",
       )
     )
@@ -167,7 +170,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   for (const [value, name] of [
     ["q4", "Standard · " + fluxCompact.q4.size],
     ["q8", "Larger · " + fluxCompact.q8.size],
-    ["original", "Original · 16 GB · edits"],
+    ["original", "Original · 16 GB"],
   ]) {
     const option = el("option", "", name);
     option.value = value;
@@ -178,13 +181,14 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     release();
     stop();
     model = choices[chooser.value];
-    composition.setTextOnly(model.compact === true);
+    edit = undefined;
+    composition.setEditing(!model.compact);
     revision = offlineRevision;
     offline = false;
     remove.hidden = true;
     run("inspect");
   };
-  composition.setTextOnly(model.compact === true);
+  composition.setEditing(!model.compact);
   let worker,
     idle,
     pressure = false,
@@ -260,24 +264,46 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       chooser.disabled =
         false;
   }
+  function privacyNote() {
+    return model.compact && !edit
+      ? "Choose Original to edit a picture. Your prompt stays on this device."
+      : "Your prompt and reference stay on this device.";
+  }
   function offer(label, allowDownload = false, deviceMessage) {
-    submit.textContent = label;
-    if (allowDownload) {
+    // Recalculate consent locally on every attachment, replacement or removal.
+    // The model and the optional editing files have independent inventories.
+    refreshOffer = () => offer(label, allowDownload, deviceMessage);
+    clearTransfer();
+    const editing = model.compact === true && composition.hasReference;
+    submit.disabled = editing && !edit;
+    if (submit.disabled) {
+      submit.textContent = "Generate image";
+      submit.onclick = null;
+      transfer.replaceChildren(el("div", "note", "Choose Original to edit this picture, or remove the reference to generate from text."));
+      return;
+    }
+    const allowEditDownload = editing && !edit.ready;
+    submit.textContent = allowEditDownload
+      ? "Download " + (allowDownload ? model.size + " + " : "") + amount(edit.total) + " & generate"
+      : label;
+    if (allowDownload || allowEditDownload) {
       const warning = deviceMessage?.includes("Free space is unknown")
         ? "Free space is unknown. Check your disk first. " : "";
+      const modelCopy = model.compact && allowDownload
+        ? "This copies the " + model.size + " model from this computer into this browser. " +
+          "Fine details can differ from the original. Larger images need more memory. Start at 512 × 512. "
+        : "";
+      const editCopy = allowEditDownload
+        ? "Editing needs up to " + amount(edit.total) + " of extra files per model, copied from this computer. "
+        : "";
       transfer.replaceChildren(el("div", "note", warning +
         (delivery === "direct"
           ? "Even after checks pass, generation can run out of memory. On a 24 GB or 32 GB computer, start at 512 × 512. "
-          : "") +
-        (model.compact
-          ? "This copies the " + model.size + " model from this computer into this browser. " +
-            "Fine details can differ from the original. Larger images need more memory. Start at 512 × 512. " +
-            "Choose Original to edit a picture. Your prompt stays on this device."
-          : "Your prompt and reference stay on this device.")));
+          : "") + modelCopy + editCopy + privacyNote()));
     }
     // A queued click must not authorize a different offer after reinspection.
     const start = () => {
-      if (submit.onclick === start) return run("generate", allowDownload);
+      if (submit.onclick === start) return run("generate", { allowDownload, allowEditDownload });
     };
     submit.onclick = start;
   }
@@ -298,7 +324,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     pro.hidden = false;
     emit("unsupported");
   }
-  async function run(action, allowDownload = false, checking = "Checking this browser…") {
+  async function run(action, { allowDownload = false, allowEditDownload = false, checking = "Checking this browser…" } = {}) {
     if (disposed || worker || loading) return;
     if (action === "generate" && composition.pending) return;
     if (action === "generate" && !field.value.trim()) {
@@ -308,6 +334,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       field.focus();
       return;
     }
+    refreshOffer = undefined;
     clearTransfer();
     if (action !== "generate") release();
     pro.hidden = true;
@@ -404,18 +431,21 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         note.textContent = phase + " No update for 30 seconds. You can wait or cancel.";
       }, 30000);
     }
-    const fail = (message, recovery) => {
+    const fail = (message, recovery, inventory) => {
       if (worker !== w) return;
       if (recovery === "unsupported") return blocked(message);
       stop();
-      if (action === "generate" && recovery !== "needs_download") emit("generate_failed");
+      if (action === "generate" && recovery !== "needs_download" && recovery !== "needs_edit_download") emit("generate_failed");
       note.textContent = message;
       // Even a worker crash before its first progress report may leave parts.
       if (action === "inspect") offline = true;
-      if (allowDownload || action === "inspect") remove.hidden = false;
+      if (allowDownload || allowEditDownload || action === "inspect") remove.hidden = false;
       if (recovery === "quota" || /free (more |enough )?disk space/i.test(message))
         note.textContent = "Free up disk space, then choose Check model to resume. We’ll check how much space you still need.";
-      if (recovery === "needs_download") {
+      if (recovery === "needs_edit_download" && edit && composition.hasReference) {
+        edit = { ...edit, ...inventory, ready: false };
+        offer(allowDownload ? model.download : "Generate image", allowDownload);
+      } else if (recovery === "needs_download") {
         offer("Download or repair & generate", true);
         note.textContent += (delivery === "direct" ? " Files come from Hugging Face." : "") + " " + model.storage;
       } else {
@@ -427,14 +457,15 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     w.onmessage = ({ data }) => {
       // Expiry may already have been queued when this job claimed the worker.
       if (worker !== w || data.released) return;
-      if (data.error) return fail(data.error, data.code);
+      if (data.error) return fail(data.error, data.code, data.edit);
       if (data.activity === true) return progress(data);
       if (data.transfer) {
         endActivity();
         if (!downloading) emit("download_started");
         downloading = true;
         const stage = data.transfer.received === data.transfer.total
-          ? "Checking the download…" : "Downloading model. Cancel to resume later.";
+          ? "Checking the download…" : data.transfer.edit
+            ? "Downloading editing files. Cancel to resume later." : "Downloading model. Cancel to resume later.";
         if (note.textContent !== stage) note.textContent = stage;
         const { packed, wireBytes } = data.transfer;
         showTransfer(transfer, packed ? { ...data.transfer, unpacking: true } : data.transfer);
@@ -496,7 +527,11 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       }
       if (action === "remove" && (delivery === "direct" || offline || model.compact)) return removed();
       if (data.revision) revision = data.revision;
-      remove.hidden = !data.stored;
+      if (model.compact) {
+        edit = Number.isSafeInteger(data.edit?.total) && data.edit.total > 0 ? data.edit : undefined;
+        composition.setEditing(!!edit);
+      }
+      remove.hidden = !data.stored && !edit?.stored;
       offline = !!data.offline;
       if (offline) {
         stop();
@@ -551,7 +586,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       note.textContent = data.blob
         ? (data.width ?? data.size) + " × " + (data.height ?? data.size) + " PNG · " + model.created
         : data.ready
-          ? "Ready to generate for free. Your prompt " + (model.compact ? "stays" : "and reference stay") + " on this device."
+          ? (model.compact ? "Model ready. " : "Ready to generate for free. ") + privacyNote()
           : complete
             ? "Model files found. We’ll check them locally and ask before downloading repairs."
             : (data.stored >= 1e6 && missing > 0
@@ -571,6 +606,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         ...(action !== "inspect" && { revision }),
         ...(action === "generate" && {
           ...composition.options(),
+          ...(allowEditDownload && { allowEditDownload: true }),
           handheld: handheld(),
           prompt: field.value.trim(),
           retain,
