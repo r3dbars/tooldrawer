@@ -529,10 +529,6 @@ body:not(.standalone) .studio .is-turns {
     padding: 10px;
   }
 
-  .studio .is-lanes-wrap {
-    --is-lane-label-w: 66px;
-  }
-
   .studio .is-speakers {
     grid-template-columns: minmax(0, 1fr);
   }
