@@ -100,6 +100,7 @@ export function imageComposition(field, note, { editing = false, shapes = format
     show();
   }
   function show() {
+    pick.hidden = textOnly;
     reference.hidden = !file || textOnly;
     field.placeholder = file && !textOnly ? "Describe what to change" : "Describe your image";
     field.setAttribute("aria-label", field.placeholder);
@@ -138,17 +139,15 @@ export function imageComposition(field, note, { editing = false, shapes = format
   return {
     controls, reference, size, setBusy,
     get pending() { return pending; },
-    // Some engines only draw a 512 square from text. Keep the person's
-    // reference and size for when they switch back.
+    // Keep the person's reference for when they switch back.
     setTextOnly(active) {
       cancel();
-      textOnly = controls.hidden = active;
+      textOnly = active;
       show();
     },
     options() {
-      if (textOnly) return { width: 512, height: 512 };
       const [width, height] = size.value.split("x").map(Number);
-      return { width, height, ...(file ? { reference: file } : {}) };
+      return { width, height, ...(file && !textOnly ? { reference: file } : {}) };
     },
     dispose() {
       disposed = true;
