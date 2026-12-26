@@ -84,11 +84,12 @@ export async function encodePng(canvas) {
   try {
     const image = await createImageBitmap(canvas);
     const source = URL.createObjectURL(new Blob([`onmessage = async ({ data }) => {
+      const canvas = new OffscreenCanvas(data.width, data.height);
       try {
-        const canvas = new OffscreenCanvas(data.width, data.height);
         canvas.getContext("bitmaprenderer").transferFromImageBitmap(data);
         postMessage(await canvas.convertToBlob({ type: "image/png" }));
       } catch { postMessage(null); }
+      finally { canvas.width = 0; canvas.height = 0; }
     }`], { type: "text/javascript" }));
     try { worker = new Worker(source); } finally { URL.revokeObjectURL(source); }
     const blob = await new Promise((resolve) => {

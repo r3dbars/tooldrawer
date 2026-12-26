@@ -129,17 +129,30 @@ export async function runSileroVad(ort, sileroBytes, pcm, sessionOpts, onProgres
   try {
     const sr = new ort.Tensor("int64", BigInt64Array.of(BigInt(RATE)), []);
     let state = new ort.Tensor("float32", new Float32Array(256), [2, 1, 128]);
-    for (let part = 0; part < pcm.length; part += TURN) {
-      if (part % (8 * TURN) === 0) onProgress(part / pcm.length);
-      await turn(async () => {
-        for (let i = part; i < Math.min(pcm.length, part + TURN); i += 512) {
-          const x = new Float32Array(576);
-          for (let k = 0, at = i - 64; k < 576; k++, at++) if (at >= 0 && at < pcm.length) x[k] = pcm[at] * scale;
-          const { output, stateN } = await session.run({ state, sr, input: new ort.Tensor("float32", x, [1, 576]) });
-          state = stateN;
-          voice.push(output.data[0]);
-        }
-      });
+    try {
+      for (let part = 0; part < pcm.length; part += TURN) {
+        if (part % (8 * TURN) === 0) onProgress(part / pcm.length);
+        await turn(async () => {
+          for (let i = part; i < Math.min(pcm.length, part + TURN); i += 512) {
+            const x = new Float32Array(576);
+            for (let k = 0, at = i - 64; k < 576; k++, at++) if (at >= 0 && at < pcm.length) x[k] = pcm[at] * scale;
+            const input = new ort.Tensor("float32", x, [1, 576]);
+            let output, stateN;
+            try {
+              ({ output, stateN } = await session.run({ state, sr, input }));
+              voice.push(output.data[0]);
+            } finally {
+              input.dispose?.();
+              output?.dispose?.();
+              state.dispose?.();
+            }
+            state = stateN;
+          }
+        });
+      }
+    } finally {
+      sr.dispose?.();
+      state?.dispose?.();
     }
   } finally {
     await turn(() => session.release());

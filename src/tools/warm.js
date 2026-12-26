@@ -98,3 +98,9 @@ export function release(key) {
   claim(key)?.terminate();
   idle.delete(key);
 }
+
+// Drop every parked worker. pagehide and a hidden tab call this so iOS Safari
+// does not keep a prepared model in a tab that is about to be killed.
+export function releaseAll() {
+  for (const key of [...idle.keys()]) release(key);
+}

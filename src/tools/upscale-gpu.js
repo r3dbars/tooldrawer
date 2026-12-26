@@ -71,10 +71,15 @@ export function upscaleGpuScript() {
 // compactWorker() in compact-worker.js, and answers with the same RGB pixels.
 export function upscaleGpu(file, loadCached, plan, downloadCopy) {
   const TILE = 324;
-  let loading, ready = false, fetched = false, switched;
+  let loading, ready = false, fetched = false, switched, session;
   // Where a failure happened, for telemetry. ERROR_STAGES values only.
   let stage = "model_fetch";
   const coded = (message, code, more) => Object.assign(Error(message), { code, ...more });
+  const dropSession = async () => {
+    const held = session;
+    session = undefined;
+    try { await held?.release?.(); } catch {}
+  };
 
   // Whether WebAssembly here can wait for the GPU by itself. The same check as
   // canPause() in cutout-gpu.js, which says more.
@@ -133,7 +138,9 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
     // same file. It can still help a browser that cannot run this runtime.
     stage = "model_session";
     const ort = await runtime;
-    const session = await ort.InferenceSession.create(saved, { executionProviders: ["webgpu"] });
+    session = await ort.InferenceSession.create(saved, {
+      executionProviders: [{ name: "webgpu", storageBufferCacheMode: "lazyRelease" }],
+    });
     const device = await ort.env.webgpu.device, kinds = ["validation", "out-of-memory", "internal"];
     // A call can wait forever on a GPU that is gone, for example after a driver restart.
     const gone = device.lost.then(() => { throw coded("GPU device lost", "webgpu_device_lost"); });
@@ -145,21 +152,35 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
       // The runtime can miss a GPU error, such as too little memory, and answer
       // with zeros: a black tile. Collect every error this tile causes.
       for (const kind of kinds) device.pushErrorScope(kind);
+      let pending = kinds.length;
       const input = new ort.Tensor("float32", pixels, [1, 3, high, wide]);
-      const output = (await Promise.race([session.run({ [session.inputNames[0]]: input }), gone]))[session.outputNames[0]];
+      let output;
       try {
+        output = (await Promise.race([session.run({ [session.inputNames[0]]: input }), gone]))[session.outputNames[0]];
         const data = await Promise.race([output.getData(), gone]);
-        const errors = await Promise.race([Promise.all(kinds.map(() => device.popErrorScope())), gone]);
+        const errors = await Promise.race([Promise.all(kinds.map(() => {
+          pending--;
+          return device.popErrorScope();
+        })), gone]);
         const error = errors.find(Boolean);
         if (error) throw coded(error.message || "The GPU reported an error", errors[1] ? "webgpu_oom" : "webgpu_validation");
         if (data.length !== 48 * wide * high) throw coded("Unexpected image dimensions.", "webgpu_validation");
         take(data);
       } finally {
-        output.dispose();
+        output?.dispose?.();
         input.dispose();
+        while (pending > 0) {
+          pending--;
+          try { await device.popErrorScope(); } catch {}
+        }
       }
     };
-    await selfCheck(run);
+    try {
+      await selfCheck(run);
+    } catch (error) {
+      await dropSession();
+      throw error;
+    }
     return run;
   }
 
@@ -234,6 +255,7 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
     } catch (e) {
       loading = null;
       ready = false;
+      await dropSession();
       self.postMessage({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
         errorCode: typeof e?.code === "string" ? e.code : undefined, error: e?.message || "The local model stopped." });
     }

@@ -65,10 +65,15 @@ export function cutoutGpuScript(models, half) {
 // inference() in inference.js. A job's input is an ImageBitmap, and so is its result.
 export function cutoutGpu(file, loadCached, toFloat) {
   const SIDE = 1024, AREA = SIDE * SIDE;
-  let loading, ready = false;
+  let loading, ready = false, session;
   // Where a failure happened, for telemetry. ERROR_STAGES values only.
   let stage = "model_fetch";
   const coded = (message, code) => Object.assign(Error(message), { code });
+  const dropSession = async () => {
+    const held = session;
+    session = undefined;
+    try { await held?.release?.(); } catch {}
+  };
 
   async function download() {
     const response = await fetch(file.url), reader = response.body.getReader(), bytes = new Uint8Array(file.bytes);
@@ -123,7 +128,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
     const { model, files } = toFloat(saved, file.half);
     // The default cache keeps every buffer a photo used until the worker ends.
     // This one frees them after each photo, which halves what waiting holds.
-    const session = await ort.InferenceSession.create(model,
+    session = await ort.InferenceSession.create(model,
       { executionProviders: [{ name: "webgpu", storageBufferCacheMode: "lazyRelease" }], externalData: files });
     const device = await ort.env.webgpu.device, kinds = ["validation", "out-of-memory", "internal"];
     // A call can wait forever on a GPU that is gone, for example after a driver restart.
@@ -133,20 +138,34 @@ export function cutoutGpu(file, loadCached, toFloat) {
       // The runtime can miss a GPU error, such as too little memory, and answer
       // with zeros. Collect every error this run causes.
       for (const kind of kinds) device.pushErrorScope(kind);
+      let pending = kinds.length;
       const input = new ort.Tensor("float32", pixels, [1, 3, SIDE, SIDE]);
-      const { alphas } = await Promise.race([session.run({ pixel_values: input }), gone]);
+      let alphas;
       try {
+        ({ alphas } = await Promise.race([session.run({ pixel_values: input }), gone]));
         const answer = await Promise.race([alphas.getData(), gone]);
-        const errors = await Promise.race([Promise.all(kinds.map(() => device.popErrorScope())), gone]);
+        const errors = await Promise.race([Promise.all(kinds.map(() => {
+          pending--;
+          return device.popErrorScope();
+        })), gone]);
         const error = errors.find(Boolean);
         if (error) throw coded(error.message || "The GPU reported an error", errors[1] ? "webgpu_oom" : "webgpu_validation");
         return answer;
       } finally {
-        alphas.dispose();
+        alphas?.dispose?.();
         input.dispose();
+        while (pending > 0) {
+          pending--;
+          try { await device.popErrorScope(); } catch {}
+        }
       }
     };
-    await selfCheck(run);
+    try {
+      await selfCheck(run);
+    } catch (error) {
+      await dropSession();
+      throw error;
+    }
     return run;
   }
 
@@ -178,37 +197,47 @@ export function cutoutGpu(file, loadCached, toFloat) {
   async function cut(run, photo) {
     const { width, height } = photo;
     const { c: small, g } = canvas(SIDE, SIDE, { willReadFrequently: true });
-    // The model saw transparent areas as black.
-    g.fillStyle = "#000";
-    g.fillRect(0, 0, SIDE, SIDE);
-    g.drawImage(photo, 0, 0, SIDE, SIDE);
-    const frame = g.getImageData(0, 0, SIDE, SIDE), px = frame.data, pixels = new Float32Array(3 * AREA);
-    for (let i = 0; i < AREA; i++) {
-      pixels[i] = px[i * 4] / 255;
-      pixels[AREA + i] = px[i * 4 + 1] / 255;
-      pixels[2 * AREA + i] = px[i * 4 + 2] / 255;
+    try {
+      // The model saw transparent areas as black.
+      g.fillStyle = "#000";
+      g.fillRect(0, 0, SIDE, SIDE);
+      g.drawImage(photo, 0, 0, SIDE, SIDE);
+      const frame = g.getImageData(0, 0, SIDE, SIDE), px = frame.data, pixels = new Float32Array(3 * AREA);
+      for (let i = 0; i < AREA; i++) {
+        pixels[i] = px[i * 4] / 255;
+        pixels[AREA + i] = px[i * 4 + 1] / 255;
+        pixels[2 * AREA + i] = px[i * 4 + 2] / 255;
+      }
+      const alphas = await run(pixels);
+      // A solid subject can stop just short of opaque, and the background can
+      // keep a faint trace. Both become exact, as in the CPU pipeline.
+      const exact = a => a < 5 ? 0 : a > 250 ? 255 : a;
+      let total = 0;
+      for (let i = 0; i < AREA; i++) total += exact(px[i * 4 + 3] = Math.floor(alphas[i] * 255));
+      // Not a number anywhere: 16-bit weights can overflow on one photo and not on others.
+      if (Number.isNaN(total)) throw coded("The GPU gave a wrong result", "webgpu_validation");
+      // Nothing or everything is a rare answer, and a failing GPU's likeliest one.
+      if (!total || total === 255 * AREA) await selfCheck(run);
+      g.putImageData(frame, 0, 0);
+      // At the photo's size, because resizing the mask makes more faint pixels.
+      const { c: out, g: o } = canvas(width, height);
+      try {
+        o.drawImage(small, 0, 0, width, height);
+        const mask = o.getImageData(0, 0, width, height), m = mask.data;
+        for (let i = 3; i < m.length; i += 4) m[i] = exact(m[i]);
+        o.putImageData(mask, 0, 0);
+        // Keep the photo where the mask is. Its own transparency multiplies in.
+        o.globalCompositeOperation = "source-in";
+        o.drawImage(photo, 0, 0);
+        return out.transferToImageBitmap();
+      } finally {
+        out.width = 0;
+        out.height = 0;
+      }
+    } finally {
+      small.width = 0;
+      small.height = 0;
     }
-    const alphas = await run(pixels);
-    // A solid subject can stop just short of opaque, and the background can
-    // keep a faint trace. Both become exact, as in the CPU pipeline.
-    const exact = a => a < 5 ? 0 : a > 250 ? 255 : a;
-    let total = 0;
-    for (let i = 0; i < AREA; i++) total += exact(px[i * 4 + 3] = Math.floor(alphas[i] * 255));
-    // Not a number anywhere: 16-bit weights can overflow on one photo and not on others.
-    if (Number.isNaN(total)) throw coded("The GPU gave a wrong result", "webgpu_validation");
-    // Nothing or everything is a rare answer, and a failing GPU's likeliest one.
-    if (!total || total === 255 * AREA) await selfCheck(run);
-    g.putImageData(frame, 0, 0);
-    // At the photo's size, because resizing the mask makes more faint pixels.
-    const { c: out, g: o } = canvas(width, height);
-    o.drawImage(small, 0, 0, width, height);
-    const mask = o.getImageData(0, 0, width, height), m = mask.data;
-    for (let i = 3; i < m.length; i += 4) m[i] = exact(m[i]);
-    o.putImageData(mask, 0, 0);
-    // Keep the photo where the mask is. Its own transparency multiplies in.
-    o.globalCompositeOperation = "source-in";
-    o.drawImage(photo, 0, 0);
-    return out.transferToImageBitmap();
   }
 
   self.onmessage = async ({ data: { input, preload, cached, backup } }) => {
@@ -235,6 +264,7 @@ export function cutoutGpu(file, loadCached, toFloat) {
     } catch (e) {
       loading = null;
       ready = false;
+      await dropSession();
       self.postMessage({ errorName: e?.name, errorStage: stage, errorStatus: e?.status,
         errorCode: typeof e?.code === "string" ? e.code : undefined,
         dropped: stage === "model_fetch" ? self.tdDelivery.dropped : undefined, error: e?.message || "The local model stopped." });

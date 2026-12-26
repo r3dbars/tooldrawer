@@ -421,3 +421,30 @@ test("the iPhone trial respects memory and data limits and leaves Android unchan
   navigator.userAgent = "Android";
   assert.equal(await probe(), false);
 });
+
+test("leaving a tool drops or holds the warm model by whether the tab is hidden", async t => {
+  const withDocument = (st, hidden) => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+    Object.defineProperty(globalThis, "document", { configurable: true, value: { hidden } });
+    st.after(() => previous ? Object.defineProperty(globalThis, "document", previous) : delete globalThis.document);
+  };
+  await t.test("a hidden tab drops the model at once", async t => {
+    const { workers } = harness(t, w => w.reply({ result: "ok" }));
+    withDocument(t, true);
+    const engine = createEngine("voice");
+    assert.equal(await engine.run(voice), "ok");
+    assert.equal(!!workers[0].stopped, false);
+    engine.deactivate();
+    assert.equal(workers[0].stopped, true);
+    assert.equal(engine.ready, false);
+  });
+  await t.test("a visible tool keeps the model until it is cleared", async t => {
+    const { workers } = harness(t, w => w.reply({ result: "ok" }));
+    withDocument(t, false);
+    const engine = createEngine("voice");
+    assert.equal(await engine.run(voice), "ok");
+    engine.deactivate();
+    assert.equal(!!workers[0].stopped, false);
+    assert.equal(engine.ready, true);
+  });
+});

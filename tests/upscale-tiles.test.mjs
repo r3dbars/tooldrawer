@@ -8,7 +8,11 @@ import { createRequire } from "node:module";
 import { upscaleTiles } from "../src/tools/upscale-tiles.js";
 import { resizeUpscaler, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 
-class Tensor { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } }
+class Tensor {
+  constructor(type, data, dims) { Tensor.live++; Object.assign(this, { type, data, dims }); }
+  dispose() { Tensor.live--; }
+}
+Tensor.live = 0;
 const photo = (width, height, seed = 1) => {
   const rgb = new Uint8ClampedArray(width * height * 4);
   for (let k = 0; k < rgb.length; k++) rgb[k] = (Math.imul(k + 1, 2654435761 + seed) >>> 13) & 255;
@@ -25,7 +29,8 @@ const session = {
       const y = Math.floor(j / 3), x = Math.floor(i / 3);
       out[j * wide * 3 + i] = y < 5 || x < 5 || y >= high - 5 || x >= wide - 5 ? NaN : data[y * wide + x];
     }
-    return { output: { data: out } };
+    Tensor.live++;
+    return { output: { data: out, dispose() { Tensor.live--; } } };
   },
 };
 const luma = ({ rgb }, k) => Math.fround((0.299 * rgb[k] + 0.587 * rgb[k + 1] + 0.114 * rgb[k + 2]) / 255) * 255;
@@ -43,7 +48,30 @@ test("every pixel comes from the middle of a tile, at every kind of size", async
     // One size of tile per photo, so one session. Progress counts each tile once.
     assert.equal(sizes.length, 1);
     assert.deepEqual(steps, steps.map((_, n) => [n + 1, steps.length]));
+    assert.equal(Tensor.live, 0, `${width}x${height} tensors are let go`);
   }
+});
+
+test("a failed tile still lets go of its tensors so the next photo starts clean", async () => {
+  let calls = 0;
+  const broken = {
+    async run({ input: { dims: [, , high, wide] } }) {
+      calls++;
+      if (calls === 2) throw new Error("tile failed");
+      Tensor.live++;
+      return { output: { data: new Float32Array(high * wide * 9), dispose() { Tensor.live--; } } };
+    },
+  };
+  await assert.rejects(upscaleTiles(photo(400, 400), { Tensor }, () => broken, () => {}));
+  assert.equal(Tensor.live, 0);
+  const recovered = {
+    async run({ input: { dims: [, , high, wide] } }) {
+      Tensor.live++;
+      return { output: { data: new Float32Array(high * wide * 9), dispose() { Tensor.live--; } } };
+    },
+  };
+  await upscaleTiles(photo(32, 32), { Tensor }, recovered, () => {});
+  assert.equal(Tensor.live, 0);
 });
 
 test("a small photo is not padded out to the model's own square", async () => {

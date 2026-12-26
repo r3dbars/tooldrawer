@@ -130,10 +130,21 @@ function figure() {
   }
   return out;
 }
-function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped } = {}) {
-  const posted = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
-  let runs = 0, sessions = 0, options, scopes = [];
+function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, throwOnRun } = {}) {
+  const posted = [], canvases = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
+  let runs = 0, sessions = 0, live = 0, released = 0, options, scopes = [];
   const asked = [];
+  const hold = obj => {
+    live++;
+    const drop = obj.dispose;
+    obj.dispose = () => {
+      if (obj.dropped) return;
+      obj.dropped = true;
+      live--;
+      drop?.call(obj);
+    };
+    return obj;
+  };
   // A GPU whose next run can lose the device, hang or cause an error.
   const gpu = { answers: [], error: {} };
   const device = {
@@ -143,16 +154,22 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped } 
   };
   const ort = {
     env: { wasm: {}, webgpu: { device: Promise.resolve(device) } },
-    Tensor: class { dispose() {} },
+    Tensor: class { constructor() { hold(this); } dispose() {} },
     InferenceSession: { create: async (model, given) => {
       sessions++;
       options = given;
       if (create) return create();
-      return { run: async () => ({ alphas: { getData: async () => (runs++, await gpu.wait, gpu.answers.shift() ?? alphas), dispose() {} } }) };
+      return {
+        run: async () => {
+          if (throwOnRun) throw Object.assign(Error("run failed"), { code: "webgpu_validation" });
+          return { alphas: hold({ getData: async () => (runs++, await gpu.wait, gpu.answers.shift() ?? alphas), dispose() {} }) };
+        },
+        release: async () => { released++; },
+      };
     } },
   };
   class Canvas {
-    constructor(w, h) { Object.assign(this, { width: w, height: h }); }
+    constructor(w, h) { Object.assign(this, { width: w, height: h }); canvases.push(this); }
     getContext() {
       const data = this.data = new Uint8ClampedArray(this.width * this.height * 4);
       return { fillRect() {}, drawImage: from => { if (from.data?.length === data.length) data.set(from.data); },
@@ -171,7 +188,7 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped } 
   new Function("self", "__import", "OffscreenCanvas", "fetch", "WebAssembly", "return (" + source + ")")(self,
     async url => (asked.push(url.split("/").at(-1)), ort), Canvas, async url => (asked.push(url.split("/").at(-1)), new Response("x")), wasm)(
     { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }));
-  return { self, posted, asked, gpu, scopes, counts: () => ({ runs, sessions }), options: () => options, send: data => self.onmessage({ data }) };
+  return { self, posted, asked, gpu, scopes, canvases, counts: () => ({ runs, sessions, live, released }), options: () => options, send: data => self.onmessage({ data }) };
 }
 const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++; } });
 
@@ -179,14 +196,15 @@ test("a preloaded worker proves the GPU first, then answers photos without loadi
   const w = worker();
   await w.send({ preload: true, cached: true });
   assert.deepEqual(w.posted.splice(0), [{ status: "Loading model…" }, { loaded: true, cache: true }]);
-  assert.deepEqual(w.counts(), { runs: 1, sessions: 1 });
+  assert.deepEqual(w.counts(), { runs: 1, sessions: 1, live: 0, released: 0 });
   const input = photo();
   await w.send({ input });
   await w.send({ input: photo() });
-  assert.deepEqual(w.counts(), { runs: 3, sessions: 1 });
+  assert.deepEqual(w.counts(), { runs: 3, sessions: 1, live: 0, released: 0 });
   assert.deepEqual(w.posted.filter(m => m.result).map(m => m.result), [{ width: 40, height: 30 }, { width: 40, height: 30 }]);
   assert.equal(w.posted.some(m => /^Loading/.test(m.status)), false);
   assert.equal(input.closed, 1, "the photo's pixels are freed");
+  assert.ok(w.canvases.length && w.canvases.every(c => c.width === 0 && c.height === 0), "scratch canvases are zeroed");
 });
 
 test("a dropped download names its reason for the page, which hands it back to the next worker", async () => {
@@ -222,7 +240,7 @@ test("a preload answers once the GPU is ready, and again when it already was", a
   await w.send({ preload: true });
   await w.send({ preload: true });
   assert.deepEqual(w.posted, [{ status: "Loading model…" }, { loaded: true, cache: true }, { loaded: true, cache: true }]);
-  assert.deepEqual(w.counts(), { runs: 1, sessions: 1 });
+  assert.deepEqual(w.counts(), { runs: 1, sessions: 1, live: 0, released: 0 });
 });
 
 test("the mask makes nearly solid and nearly clear pixels exact", async () => {
@@ -247,17 +265,20 @@ test("a load from saved files stops when there are none, and the first photo dow
 
 test("wrong numbers, a missing device and NaN all stop before a photo is cut", async () => {
   const cases = [
-    [{ alphas: new Float32Array(AREA).fill(1) }, "webgpu_validation"],
-    [{ alphas: new Float32Array(AREA).fill(NaN) }, "webgpu_validation"],
-    [{ create: () => { throw Object.assign(Error("no device"), { code: "webgpu_no_adapter" }); } }, "webgpu_no_adapter"],
+    [{ alphas: new Float32Array(AREA).fill(1) }, "webgpu_validation", 1],
+    [{ alphas: new Float32Array(AREA).fill(NaN) }, "webgpu_validation", 1],
+    [{ create: () => { throw Object.assign(Error("no device"), { code: "webgpu_no_adapter" }); } }, "webgpu_no_adapter", 0],
   ];
-  for (const [options, code] of cases) {
+  for (const [options, code, released] of cases) {
     const w = worker(options);
     await w.send({ preload: true });
     assert.deepEqual([w.posted[1].errorStage, w.posted[1].errorCode], ["model_session", code]);
+    assert.equal(w.counts().live, 0);
+    assert.equal(w.counts().released, released);
     await w.send({ input: photo() });
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_session", code]);
     assert.equal(w.posted.some(m => m.result), false);
+    assert.equal(w.counts().live, 0);
   }
 });
 
@@ -278,7 +299,20 @@ test("a photo the GPU gets wrong is an error, never a blank or partial picture",
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_infer", code]);
     assert.equal(w.posted.some(m => m.result), false);
     assert.equal(input.closed, 1);
+    assert.equal(w.counts().live, 0);
+    assert.equal(w.counts().released, 1, "a failed photo drops the GPU session");
+    assert.deepEqual(w.scopes, [], "error scopes close even when the run throws");
   });
+});
+
+test("a run that throws before it answers still frees its input tensor and session", async () => {
+  const w = worker({ throwOnRun: true }), input = photo();
+  await w.send({ input });
+  assert.equal(w.posted.at(-1).errorStage, "model_session");
+  assert.equal(w.counts().live, 0);
+  assert.equal(w.counts().released, 1);
+  assert.equal(input.closed, 1);
+  assert.deepEqual(w.scopes, []);
 });
 
 test("a photo with no subject is blank only after the GPU proves itself again", async () => {
@@ -287,7 +321,7 @@ test("a photo with no subject is blank only after the GPU proves itself again", 
   w.gpu.answers = [new Float32Array(AREA)];
   await w.send({ input: photo() });
   assert.ok(w.posted.at(-1).result);
-  assert.deepEqual(w.counts(), { runs: 3, sessions: 1 });
+  assert.deepEqual(w.counts(), { runs: 3, sessions: 1, live: 0, released: 0 });
   assert.deepEqual(w.scopes, [], "every error scope is closed");
 });
 
@@ -380,6 +414,16 @@ test("a GPU failure sends the photo to the CPU and the page stays there", async 
     await preload({ ...context(), preloadOnly: true }, "cutout");
     assert.equal(await cutoutOnGpu(context(), {}), picture);
     assert.deepEqual(made.map(w => [w.jobs, !!w.dead]), [[2, false]]);
+    release("cutout");
+    hold("cutout");
+  });
+  await t.test("a hidden tab does not keep the GPU worker after a photo", async t => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+    Object.defineProperty(globalThis, "document", { configurable: true, value: { hidden: true } });
+    t.after(() => previous ? Object.defineProperty(globalThis, "document", previous) : delete globalThis.document);
+    const made = workers(t, [{ result: picture }]);
+    assert.equal(await cutoutOnGpu(context(), {}), picture);
+    assert.equal(made[0].dead, true);
     release("cutout");
     hold("cutout");
   });

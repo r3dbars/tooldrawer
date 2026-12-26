@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { claim, discard, hold, keep, prepare, release } from "../src/tools/warm.js";
+import { claim, discard, hold, keep, prepare, release, releaseAll } from "../src/tools/warm.js";
 
 const rest = 5 * 60_000;
 const worker = () => ({
@@ -57,4 +57,18 @@ test("leaving the idle pool cancels the timer that holds the worker", t => {
   assert.equal(discard(key, next), true);
   assert.equal(pending.size, 0);
   assert.equal(next.stops, 1);
+});
+
+test("releaseAll terminates every parked worker", t => {
+  const cutout = worker(), upscale = worker();
+  t.after(() => { release("cutout"); release("upscale"); });
+  hold("cutout");
+  keep("cutout", cutout);
+  hold("upscale");
+  keep("upscale", upscale);
+  releaseAll();
+  assert.equal(cutout.stops, 1);
+  assert.equal(upscale.stops, 1);
+  assert.equal(claim("cutout"), undefined);
+  assert.equal(claim("upscale"), undefined);
 });
