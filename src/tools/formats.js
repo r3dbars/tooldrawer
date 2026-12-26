@@ -18,7 +18,9 @@ export function phrases(words) {
   return out;
 }
 export function timestamp(seconds, sep = ".") {
-  const ms = Math.round(seconds * 1000);
+  // Compare in seconds because scaling can move a value onto or off a half millisecond.
+  const whole = Math.floor(seconds * 1000);
+  const ms = seconds >= (whole + 0.5) / 1000 ? whole + 1 : whole;
   const pair = (n) => String(Math.floor(n)).padStart(2, "0");
   return (
     pair(ms / 3600000) +

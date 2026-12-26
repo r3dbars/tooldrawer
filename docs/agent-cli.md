@@ -306,6 +306,19 @@ When a tool saves a file, `--json` and local MCP return a short receipt: `path`,
 - **To get everything in the reply**, ask before the job runs with `--json --full` or MCP `full: true`.
 - **Without an output path**, `transcribe` saves nothing, so it returns the transcript.
 
+### Use exported highlights as video inputs
+
+In the development build, `find-moments --export-clips` adds a start time to each MP4 filename. Read `exportedClips[].path` from the reply. If you also save a report with `-o`, the top-level `path` points to that JSON file.
+
+This example uses `jq` to list the clips from this run. If the list is missing or empty, stop before processing any video.
+
+```sh
+tooldrawer find-moments ./long.mp4 --highlights --top 5 --pad 12 --export-clips ./clips/ --json |
+  jq -er '.exportedClips[]?.path'
+```
+
+For each clip, pass its path to `reframe-video` unless you ran `remove-music` first. In that case use the returned MP4 path. Keep any `identify-speakers` JSON separate. The [vertical clips example](../public/.well-known/agent-skills/tooldrawer/SKILL.md#long-video-to-vertical-clips) shows both optional steps and captions.
+
 ### Many files in one command
 
 Use `tooldrawer schema batch` for the batch contract. The local MCP server also supplies each tool’s accepted formats and handoffs under `_meta["tooldrawer.app/composition"]`. If the client times out twice without finishing a file, raise the timeout or run the CLI batch with the same output directory. A stopped video encode starts that file over.

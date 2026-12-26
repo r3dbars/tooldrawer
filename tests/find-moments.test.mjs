@@ -485,6 +485,19 @@ test("DEFAULT_TOP, defaultHighlightMinGap, sampleTimestamps, and audioRmsSampleW
   );
 });
 
+test("sampleTimestamps keeps the fallback inside the half-open window after rounding", () => {
+  const sample = (startSec, endSec) => sampleTimestamps(3700, 1, { startSec, endSec });
+  assert.deepEqual(sample(3600.001, 3600.005), [3600.003]);
+  assert.deepEqual(sample(3600.006, 3600.01), [3600.008]);
+  assert.deepEqual(sample(3600, 3600.004), [3600]); // The start is inclusive.
+  assert.deepEqual(sample(3600.008, 3600.014), [3600.01]);
+  assert.deepEqual(sampleTimestamps(3600.01, 1, { startSec: 3600.006, endSec: 3700 }), [3600.008]);
+
+  // Adjacent floats have no representable interior midpoint.
+  const start = 1 + Number.EPSILON;
+  assert.deepEqual(sample(start, start + Number.EPSILON), [start]);
+});
+
 test("core.js is byte-for-byte synced with packages/tooldrawer and no default exports exist", () => {
   const browserCore = readFileSync(path.join(REPO_ROOT, "src/tools/find-moments/core.js"));
   const cliCore = readFileSync(path.join(REPO_ROOT, "packages/tooldrawer/src/shared/find-moments/core.js"));

@@ -9,6 +9,8 @@ export { layoutGuide } from "./guide.js";
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const shortcut = mod + " ⇧ K";
 const panel = () => document.querySelector("#tool-panels > main[data-panel]:not([hidden])");
+// An IME can still send 229 on the key that confirms a candidate after compositionend.
+const composing = (e) => e.isComposing || e.keyCode === 229;
 
 export function install() {
   installSkip();
@@ -165,7 +167,7 @@ export function install() {
   });
   input.oninput = filter;
   input.onkeydown = (e) => {
-    if (!dialog.open || e.isComposing || !["Enter", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) return;
+    if (!dialog.open || composing(e) || !["Enter", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) return;
     e.stopPropagation();
     e.preventDefault();
     if (e.key === "Escape") {
@@ -180,7 +182,7 @@ export function install() {
       if (
         e.defaultPrevented ||
         e.repeat ||
-        e.isComposing ||
+        composing(e) ||
         e.altKey ||
         !e.shiftKey ||
         !(e.metaKey || e.ctrlKey) ||
