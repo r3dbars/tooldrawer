@@ -652,17 +652,13 @@ let toolsByKey, liveByKey, synonymsByKey;
 // "Clean Up Audio", "clean_up_audio", "clean–audio", "clean-audio!" and quoted names share one key.
 // Bounded outer quotes and trailing sentence punctuation are normalized without touching paths, filenames or code.
 const DASH_SEP = /[\s_\u2010-\u2015\u2212-]+/g;
-const TRAIL_PUNCT = /[.,!?\u2026:\u3001\u3002\uff01\uff0c\uff0e\uff1a\uff1f]+$/;
-const OUTER_QUOTES = /^(?:"([^"]*)"|'([^']*)'|\u201c([^\u201c\u201d]*)\u201d|\u2018([^\u2018\u2019]*)\u2019|\u00ab([^\u00ab\u00bb]*)\u00bb)$/;
+const TRAIL_PUNCT = /(?:[.,!?\u2026:\u3001\u3002\uff01\uff0c\uff0e\uff1a\uff1f]+|[;\uff1b])$/;
+const OUTER_QUOTES = /^(?:"([^"]*)"|'([^']*)'|\u201c([^\u201c\u201d]*)\u201d|\u2018([^\u2018\u2019]*)\u2019|\u00ab([^\u00ab\u00bb]*)\u00bb|\u300c([^\u300c\u300d]*)\u300d|\u300e([^\u300e\u300f]*)\u300f)$/;
 const CLEAN_KEY = /^[a-z0-9]+(?:(?:-|(?<=\d):(?=\d))[a-z0-9]+)*$/;
+const stripTrail = (s) => s.replace(TRAIL_PUNCT, "").trim();
 const toolKey = (name) =>
-  normalize(name)
-    .replace(TRAIL_PUNCT, "")
-    .trim()
-    .replace(OUTER_QUOTES, "$1$2$3$4$5")
-    .trim()
-    .replace(TRAIL_PUNCT, "")
-    .trim()
+  stripTrail(normalize(name))
+    .replace(OUTER_QUOTES, (_, a, b, c, d, e, f, g) => stripTrail(a ?? b ?? c ?? d ?? e ?? f ?? g))
     .replace(/(?<=\d)\s*[:\u2236\uff1a\u00d7x]\s*(?=\d)/g, ":")
     .replace(DASH_SEP, "-")
     .replace(/(?<=[a-z0-9])-?[&\uff06+\uff0b]-?(?=[a-z0-9])/g, "-&-");
