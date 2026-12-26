@@ -277,13 +277,17 @@
     background: var(--text);
     box-shadow: 0 0 0 4px var(--well);
   }
-  /* Errors keep a warm edge and their alert role; the box itself stays neutral. */
+  /* The same neutral box and type as an error in the other tools. The alert role announces it. */
   .standalone .err {
+    margin-inline: var(--pad);
+    padding: 11px 12px;
     background: var(--card-2);
-    box-shadow:
-      inset 0 0 0 1px var(--line-strong),
-      inset 3px 0 0 var(--signal-ink);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
     color: var(--text);
+    font: 400 14px/1.45 var(--sans);
+  }
+  .standalone .tx .err {
+    margin: 0;
   }
   .standalone :is(.js-notice, #tool-guide) {
     color: var(--soft);
