@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import manifest from "../public/flux/manifest.json" with { type: "json" };
+import { inspectFlux } from "../src/tools/flux-inventory.js";
 import { listLocalModels } from "../src/tools/local-model-inventory.js";
 
 const pins = Object.values(manifest.files);
@@ -23,7 +24,7 @@ function fixture() {
     },
   };
   const options = {
-    storage: null, fluxBeta: true,
+    storage: null, fluxBeta: true, inspectFlux: () => inspectFlux(options),
     opfs: { getDirectory: () => root },
     locks: { request(name, config, run) { calls.push([name, config]); return run({}); } },
   };

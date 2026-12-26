@@ -1,0 +1,136 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createModelStorage } from "../src/tools/local-model-removal.js";
+import { compactBucket, videoBucket, sampleBucket } from "../src/tools/model-storage.js";
+import { webUpscaler } from "../src/tools/real-upscale.js";
+import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
+
+const speech = VIDEO_ASSETS.find(file => file.path.startsWith("nano/") && !file.optional);
+const extras = VIDEO_ASSETS.filter(file => !file.path.startsWith("nano/"));
+const optional = VIDEO_ASSETS.find(file => file.optional);
+const code = value => error => error.code === value;
+
+function fixture() {
+  const deleted = [], opened = [], stores = new Map();
+  function put(bucket, { url, bytes }) {
+    if (!stores.has(bucket)) stores.set(bucket, new Map());
+    stores.get(bucket).set(url, { status: 200, headers: new Headers({ "Content-Length": String(bytes) }) });
+  }
+  const storage = {
+    match: (url, { cacheName }) => stores.get(cacheName)?.get(url),
+    has: bucket => stores.has(bucket),
+    open(bucket) {
+      opened.push(bucket);
+      const files = stores.get(bucket);
+      return {
+        match: url => files.get(url),
+        delete(url) {
+          deleted.push([bucket, url]);
+          return files.delete(url);
+        },
+      };
+    },
+  };
+  const locks = { request: (_name, _options, run) => run({}) };
+  const options = { storage, locks, origin: "https://example.com" };
+  return { put, stores, deleted, opened, options, ...createModelStorage(options) };
+}
+
+test("removes only the observed current key, excluding samples, other buckets, old revisions and unrelated entries", async () => {
+  const f = fixture();
+  f.put(compactBucket, webUpscaler);
+  f.put(sampleBucket, webUpscaler);
+  f.put(compactBucket, { url: webUpscaler.url.replace(/resolve\/[^/]+/, "resolve/old"), bytes: 9 });
+  f.put(compactBucket, { url: "https://example.com/other", bytes: 7 });
+  await f.listLocalModels();
+  assert.deepEqual(await f.removeModel("upscale"), { removed: 1, shared: 0 });
+  assert.deepEqual(f.deleted, [[compactBucket, webUpscaler.url]]);
+  assert.equal(f.stores.get(compactBucket).size, 2);
+  assert.equal(f.stores.get(sampleBucket).size, 1);
+  await assert.rejects(f.removeModel("upscale"), code("unavailable"));
+});
+
+test("shared speech and optional files survive removal from either tool", async () => {
+  const f = fixture();
+  for (const file of [speech, optional, ...extras]) f.put(videoBucket, file);
+  await f.listLocalModels();
+  await assert.rejects(f.removeModel("add-captions"), code("shared"));
+  assert.deepEqual(f.opened, []);
+  await f.listLocalModels();
+  const result = await f.removeModel("edit-video");
+  assert.deepEqual(result, { removed: new Set(extras.map(file => file.url)).size, shared: 1 });
+  assert.deepEqual([...f.stores.get(videoBucket).keys()], [speech.url, optional.url]);
+});
+
+test("changed partial sets, sizes and vanished buckets invalidate the listing before any deletion", async () => {
+  const f = fixture();
+  f.put(videoBucket, extras[0]);
+  f.put(videoBucket, extras[1]);
+  await f.listLocalModels();
+  f.stores.get(videoBucket).delete(extras[1].url);
+  f.put(videoBucket, { ...extras[2], bytes: extras[1].bytes });
+  await assert.rejects(f.removeModel("edit-video"), code("stale"));
+  await f.listLocalModels();
+  f.put(videoBucket, { ...extras[2], bytes: 1 });
+  await assert.rejects(f.removeModel("edit-video"), code("stale"));
+  await f.listLocalModels();
+  f.stores.clear();
+  await assert.rejects(f.removeModel("edit-video"), code("stale"));
+  assert.equal(f.opened.length, 2);
+  assert.deepEqual(f.deleted, []);
+});
+
+test("no listing, unknown ids, FLUX, missing files and unreadable caches cannot authorize removal", async () => {
+  const f = fixture();
+  await assert.rejects(f.removeModel("upscale"), code("unavailable"));
+  f.options.fluxBeta = true;
+  f.options.inspectFlux = () => ({ id: "generate-image", state: "ready" });
+  await f.listLocalModels();
+  for (const id of ["generate-image", "constructor", "__proto__", webUpscaler.url]) {
+    await assert.rejects(f.removeModel(id), code("unavailable"));
+  }
+  await assert.rejects(f.removeModel("upscale"), code("missing"));
+  f.options.storage.match = () => { throw Error("private"); };
+  await f.listLocalModels();
+  await assert.rejects(f.removeModel("upscale"), code("unknown"));
+  assert.deepEqual(f.opened, []);
+});
+
+test("a busy or unavailable lock prevents deletion, and local calls cannot overlap", async () => {
+  const f = fixture();
+  f.put(compactBucket, webUpscaler);
+  await f.listLocalModels();
+  f.options.locks.request = (name, options, run) => {
+    assert.equal(name, "td-model-removal:" + compactBucket);
+    assert.deepEqual(options, { ifAvailable: true });
+    return run(null);
+  };
+  const pending = f.removeModel("upscale");
+  await Promise.all([
+    assert.rejects(pending, code("busy")),
+    assert.rejects(f.removeModel("upscale"), code("busy")),
+    assert.rejects(f.listLocalModels(), code("busy")),
+  ]);
+  await f.listLocalModels();
+  f.options.locks = null;
+  await assert.rejects(f.removeModel("upscale"), code("unavailable"));
+  assert.deepEqual(f.opened, []);
+});
+
+test("a concurrent refill is reported and never deleted a second time", async () => {
+  const f = fixture();
+  f.put(compactBucket, webUpscaler);
+  const open = f.options.storage.open;
+  f.options.storage.open = bucket => {
+    const cache = open(bucket);
+    return { ...cache, delete(url) {
+      cache.delete(url);
+      f.put(bucket, webUpscaler);
+      return true;
+    } };
+  };
+  await f.listLocalModels();
+  await assert.rejects(f.removeModel("upscale"), code("stale"));
+  assert.equal(f.deleted.length, 1);
+  assert.ok(f.stores.get(compactBucket).has(webUpscaler.url));
+});
