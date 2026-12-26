@@ -40,25 +40,25 @@ Use your own files or download the [headphones](public/examples/studio.webp) and
 
 ## Put captions on a video
 
-[Add Captions](https://tooldrawer.app/add-captions) puts the words on an English video as they’re spoken. Choose a video in desktop Chrome, try six styles, fix any mistakes in **Edit text** and select **Save video**. The captions stay visible in the saved copy. [Show each word as it’s spoken](https://tooldrawer.app/word-by-word-captions) · [How caption timing works](docs/add-captions.md)
+[Add Captions](https://tooldrawer.app/add-captions) puts the words on an English video as they’re spoken. Choose a video in desktop Chrome, try six styles, fix any mistakes in **Edit text** and select **Save video**. The captions stay visible in the saved copy. [Add captions to a video](https://tooldrawer.app/add-captions-to-video) · [Show each word as it’s spoken](https://tooldrawer.app/word-by-word-captions) · [How caption timing works](docs/add-captions.md)
 
 ## Cut words out of a video
 
 Open [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in Chrome on a computer and choose a video of someone speaking English, up to 30 minutes long. Press **Clean up video** to cut the ums and shorten the long pauses. **Remove fillers** and **Shorten pauses** do one at a time, and you can delete any other words in the transcript. Play the preview before you choose **Save video**. Your original file doesn't change.
 
-The models are about 580 MB on first use and run on your processor. The tool removes parts of a video. It doesn't add captions, music or effects. [Remove ums and pauses from a video](https://tooldrawer.app/remove-filler-words) · [What to check and where the models come from](docs/edit-video.md)
+The models are about 580 MB on first use and run on your processor. The tool removes parts of a video. It doesn't add captions, music or effects. [Remove ums and pauses from a video](https://tooldrawer.app/remove-filler-words) · [Cut long pauses from a talking-head video](https://tooldrawer.app/remove-pauses-from-video) · [What to check and where the models come from](docs/edit-video.md)
 
 ## Make a wide video vertical
 
 Open [Reframe Video](https://tooldrawer.app/reframe-video) in Chrome on a computer and choose a wide video, up to 30 minutes long. It crops to 9:16 and follows the person talking. Select a section on the timeline. You can pick a different person, stack two people or keep the whole picture. Then choose **Save video**. Your original file doesn't change.
 
-The models are about 23 MB. If you want to cut words as well, start with [Remove Fillers & Pauses](https://tooldrawer.app/edit-video). [Turn a horizontal video vertical](https://tooldrawer.app/horizontal-to-vertical-video) · [What to check and where the models come from](docs/reframe-video.md)
+The models are about 23 MB. If you want to cut words as well, start with [Remove Fillers & Pauses](https://tooldrawer.app/edit-video). [Turn a horizontal video vertical](https://tooldrawer.app/horizontal-to-vertical-video) · [Crop a wide video to 9:16](https://tooldrawer.app/vertical-video-9-16) · [What to check and where the models come from](docs/reframe-video.md)
 
 ## Search footage, identify speakers and remove music
 
-- [Find Video Moments](https://tooldrawer.app/find-moments) indexes a video locally so you can search scenes by text, drop a reference photo or pull highlights. [Search a video for moments by text or photo](https://tooldrawer.app/find-video-moments)
-- [Identify Speakers](https://tooldrawer.app/identify-speakers) runs local speaker diarization for up to 8 speakers, lets you rename speakers inline and saves JSON, SRT, VTT or TXT. [See who spoke when in a recording](https://tooldrawer.app/who-is-speaking)
-- [Remove Background Music](https://tooldrawer.app/remove-music) separates spoken dialogue from songs and soundtracks locally so you can preview and save Voice only or Music only. [Remove background music and keep the voice](https://tooldrawer.app/remove-background-music)
+- [Find Video Moments](https://tooldrawer.app/find-moments) indexes a video locally so you can search scenes by text, drop a reference photo or pull highlights. [Search a video for moments by text or photo](https://tooldrawer.app/find-video-moments) · [Find highlight moments in a video](https://tooldrawer.app/find-video-highlights)
+- [Identify Speakers](https://tooldrawer.app/identify-speakers) runs local speaker diarization for up to 8 speakers, lets you rename speakers inline and saves JSON, SRT, VTT or TXT. [See who spoke when in a recording](https://tooldrawer.app/who-is-speaking) · [Identify speakers in an audio recording](https://tooldrawer.app/identify-speakers-in-audio)
+- [Remove Background Music](https://tooldrawer.app/remove-music) separates spoken dialogue from songs and soundtracks locally so you can preview and save Voice only or Music only. [Remove background music and keep the voice](https://tooldrawer.app/remove-background-music) · [Remove music from a video and keep the voice](https://tooldrawer.app/remove-music-from-video)
 
 ## Why I built it
 
@@ -171,7 +171,7 @@ The reply gives counts and a manifest path. The words stay in the files until th
 [Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)
 
 <details>
-<summary>25 step-by-step guides with a working browser tool</summary>
+<summary>31 step-by-step guides with a working browser tool</summary>
 
 - [Clean a podcast and make a spoken intro](https://tooldrawer.app/podcast-intro)
 - [Clean dialogue without losing video sync](https://tooldrawer.app/video-dialogue)
@@ -198,6 +198,12 @@ The reply gives counts and a manifest path. The words stay in the files until th
 - [Double a thumbnail to an exact width](https://tooldrawer.app/double-image-size)
 - [Enlarge a transparent PNG for a slide](https://tooldrawer.app/enlarge-transparent-png)
 - [Check lettering after enlarging an image](https://tooldrawer.app/upscale-lettering)
+- [Add captions to a video](https://tooldrawer.app/add-captions-to-video)
+- [Cut long pauses from a talking-head video](https://tooldrawer.app/remove-pauses-from-video)
+- [Crop a wide video to 9:16](https://tooldrawer.app/vertical-video-9-16)
+- [Find highlight moments in a video](https://tooldrawer.app/find-video-highlights)
+- [Identify speakers in an audio recording](https://tooldrawer.app/identify-speakers-in-audio)
+- [Remove music from a video and keep the voice](https://tooldrawer.app/remove-music-from-video)
 
 </details>
 

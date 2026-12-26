@@ -362,7 +362,46 @@ export const SEARCH_PAGES = [
       { q: "What file do I get?", a: "An MP4 where the browser can make one, otherwise a WebM. The picture is encoded again so that cuts can land between key frames." },
       { q: "Can I only clean up the sound?", a: "Yes. [Clean Up Audio](/clean-audio) reduces steady noise and saves a WAV without changing the picture." },
     ],
-    related: ["/remove-background-noise", "/video-dialogue"],
+    related: ["/remove-pauses-from-video", "/remove-background-noise"],
+  },
+  {
+    path: "/remove-pauses-from-video",
+    tool: "edit-video",
+    title: "Cut Long Pauses From a Video Free | ToolDrawer",
+    description:
+      "Shorten long silences in an English talking-head video without uploading it. Preview every join, undo a bad cut, and save a new file. The original is unchanged.",
+    h1: "Cut long pauses from a talking-head video",
+    lede: `Choose an English talking-head clip of at most ${MAX_VIDEO_MINUTES} minutes in Chrome on a computer. Shorten pauses shrinks the long gaps after the transcript is ready. Breaths that are already brief stay.`,
+    sections: [
+      {
+        h: "Shorten the gaps, then listen across each join",
+        steps: [
+          "Open [Remove Fillers & Pauses with the sample](/edit-video#example). The sample is built from [this spoken update](/examples/speech/v1/af_heart-draft.mp3) with a two-second gap added.",
+          "Choose Shorten pauses on its own, not Clean up video, so ums stay in the transcript while the long silence shrinks.",
+          "Play from a few words before each join. If a gesture is cut in half, choose Undo and leave that gap.",
+        ],
+      },
+      {
+        h: "When a pause should stay",
+        list: [
+          "A pause marked review stays, because the picture changes during it.",
+          "A gap that is already short is left alone. Only the long ones shrink.",
+          "If the sound has to match finished captions or a music bed, leave the timing as it is.",
+        ],
+      },
+      {
+        h: "What to expect from the first run",
+        p: [
+          `The models download once, about ${DOWNLOAD_SIZE["edit-video"]}. Use Wi-Fi and keep the tab open. Phones are untested, so start this on a computer that can encode video.`,
+          "The tool only removes parts. After you save, [Add Captions](/add-captions) can put the words on the shorter copy.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Does Shorten pauses also delete ums?", a: "No. That button only shrinks long silences. Remove fillers cuts ums. Clean up video does both." },
+      { q: "Will a jump in the picture show?", a: "Often, yes, if the speaker moves during the gap. Cover a jump with a still or a second shot in a video editor." },
+    ],
+    related: ["/remove-filler-words", "/word-by-word-captions"],
   },
   {
     path: "/horizontal-to-vertical-video",
@@ -410,7 +449,46 @@ export const SEARCH_PAGES = [
       { q: "What size is the file?", a: "Normally an MP4 at 1080 × 1920 from a 1080p or larger video, and 720 × 1280 from a 720p one. A browser that can’t make an MP4 saves a WebM." },
       { q: "Can it go from vertical to horizontal?", a: "No. It only takes videos that are wider than 9:16." },
     ],
-    related: ["/remove-filler-words"],
+    related: ["/vertical-video-9-16", "/remove-filler-words"],
+  },
+  {
+    path: "/vertical-video-9-16",
+    tool: "reframe-video",
+    title: "Crop a Video to 9:16 Vertical Free | ToolDrawer",
+    description:
+      "Take a 16:9 clip and save a 9:16 copy that follows the speaker. Check each scene, then export 1080 by 1920 when the source is large enough. No upload.",
+    h1: "Crop a wide video to 9:16",
+    lede: `A 16:9 frame is too wide for a phone. This crop keeps the person talking inside a 9:16 window. You check every scene before Save video. Clips can be ${MAX_VIDEO_MINUTES} minutes at most.`,
+    sections: [
+      {
+        h: "See the 9:16 window on two speakers",
+        steps: [
+          "Open [Reframe Video with the sample](/reframe-video#example). One person sits on each side, reading [this voice](/examples/speech/v1/af_heart-draft.mp3) and [this one](/examples/speech/v1/am_michael-draft.mp3).",
+          "Press Play. The 9:16 frame should move when the other voice starts.",
+          "Pick Follow speaker for one person at a time, Split screen to stack two faces, or Whole picture for slides and screen recordings.",
+        ],
+      },
+      {
+        h: "How large the 9:16 file is",
+        p: [
+          "From 1080p or larger, the usual save is 1080 × 1920. From 720p it is 720 × 1280. A browser that cannot write MP4 saves WebM.",
+          "A 1920 × 1080 source leaves a strip about 608 pixels wide, then enlarges it, so the upright copy looks softer. A 3840 × 2160 source leaves about 1215 pixels, so nothing has to be enlarged.",
+        ],
+      },
+      {
+        h: "What this crop does not do",
+        list: [
+          "It does not pick highlights or change the length. Trim first in [Remove Fillers & Pauses](/edit-video) if you need a shorter clip.",
+          "It does not add captions. Open the upright copy in [Add Captions](/add-captions) after you save.",
+          `The models download once, about ${DOWNLOAD_SIZE["reframe-video"]}. Chrome on a computer only. Phones are untested.`,
+        ],
+      },
+    ],
+    faq: [
+      { q: "Can I post a 9:16 file from a 1080p camera?", a: "Yes. Expect a softer picture, because most of the width is discarded and the rest is enlarged to 1080. Film in 4K when you know you will crop." },
+      { q: "What if two people talk at once?", a: "Follow speaker can pick the wrong face. Step through that scene and choose the person, or switch that scene to Split screen." },
+    ],
+    related: ["/horizontal-to-vertical-video", "/remove-filler-words"],
   },
   {
     path: "/word-by-word-captions",
@@ -435,7 +513,46 @@ export const SEARCH_PAGES = [
       { q: "Do I have to transcribe again to change the color?", a: "No. Pick another color while the preview is open and save a second copy." },
       { q: "Should I cut the video first?", a: "Yes. Save the shorter copy from [Remove Fillers & Pauses](/edit-video) and caption that copy so the words follow the new timing." },
     ],
-    related: ["/remove-filler-words", "/local-subtitles"],
+    related: ["/add-captions-to-video", "/remove-filler-words", "/local-subtitles"],
+  },
+  {
+    path: "/add-captions-to-video",
+    tool: "add-captions",
+    title: "Add Captions to a Video Free, No Upload | ToolDrawer",
+    description:
+      "Burn English captions onto a video in your browser. Pick a style, fix names, then save a copy with the words on the picture. Nothing is uploaded.",
+    h1: "Add captions to a video",
+    lede: `Open Chrome on a computer and choose an English clip of at most ${MAX_VIDEO_MINUTES} minutes. The words appear on the picture. Save video writes a new file and leaves the original alone.`,
+    sections: [
+      {
+        h: "Burn the words onto the picture",
+        steps: [
+          "Open [Add Captions with the sample](/add-captions#example) and press Play. Watch [the English clip](/examples/podcast.mp3) with the sound off and read the line as it appears.",
+          "Try One word, Highlight, Karaoke, Stack, Editorial and Classic. Gold, Mint, Pink, Sky and White only change the colour.",
+          "Open Edit text, fix a name or number, press that line’s timestamp to hear it, then choose Save video.",
+        ],
+      },
+      {
+        h: "What stays visible after you save",
+        p: [
+          "The new MP4 or WebM has the captions drawn on every frame. Viewers cannot hide them. For a file people can turn off, make a [separate SRT](/local-subtitles) instead.",
+          `The speech model downloads once, about ${DOWNLOAD_SIZE["add-captions"]}. Later visits reuse it. A matching timed-words JSON next to the video skips that listen.`,
+        ],
+      },
+      {
+        h: "Limits of burned-in captions",
+        list: [
+          "English speech only, in Chrome on a computer.",
+          `Clips longer than ${MAX_VIDEO_MINUTES} minutes are refused before work starts.`,
+          "Large videos may save at a lower resolution. Watch the last line of the saved copy before you post.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Can I caption a video I already shortened?", a: "Yes. Save the shorter copy from [Remove Fillers & Pauses](/edit-video) first, then caption that file so the words follow the new timing." },
+      { q: "Do the captions leave my computer?", a: "No. The words are found and drawn in this tab. See the [privacy policy](/privacy)." },
+    ],
+    related: ["/word-by-word-captions", "/remove-filler-words"],
   },
   {
     path: "/find-video-moments",
@@ -466,7 +583,46 @@ export const SEARCH_PAGES = [
       { q: "Does it understand spoken dialogue?", a: "Visual search matches what appears in the frames. To search by spoken words, transcribe the file first with [Speech to Text](/transcribe)." },
       { q: "Can I turn a found clip into a vertical short?", a: "Yes. Export the matching clip, then open it in [Reframe Video](/reframe-video) and [Add Captions](/add-captions)." },
     ],
-    related: ["/horizontal-to-vertical-video", "/word-by-word-captions"],
+    related: ["/find-video-highlights", "/horizontal-to-vertical-video"],
+  },
+  {
+    path: "/find-video-highlights",
+    tool: "find-moments",
+    title: "Find Video Highlights Free, No Upload | ToolDrawer",
+    description:
+      "Scan a video on your device and jump to the standout moments. Best moments ranks visual shifts without a query. Save a clip or a JSON list of times.",
+    h1: "Find highlight moments in a video",
+    lede: `Index a clip of at most ${MAX_VIDEO_MINUTES} minutes once in this tab. Best moments then lists the energetic cuts. Click a card to jump there, then Save clip or Save JSON.`,
+    sections: [
+      {
+        h: "Let Best moments pick the cuts",
+        steps: [
+          "Open [Find Video Moments with the sample](/find-moments#example) and pick the sample clip. Your browser scans the frames locally.",
+          "Leave Best moments pressed. You should see gold markers and a count such as “best moments found”.",
+          "Click a card or a gold pin to jump there. Widen or shrink the window, then Save clip for an MP4 or Save JSON for the times.",
+        ],
+      },
+      {
+        h: "What “best” actually ranks",
+        list: [
+          "Visual shifts: a new slide, a cut, a prop entering the frame, a camera move.",
+          "Energetic stretches of picture and sound, not a judgment of which joke landed.",
+          "Spoken lines are not searched. To hunt a phrase, type it after the index is ready, or transcribe first with [Speech to Text](/transcribe).",
+        ],
+      },
+      {
+        h: "Reuse the index",
+        p: [
+          `The model downloads once, about ${DOWNLOAD_SIZE["find-moments"]}. After the first scan, a new query or a [reference photo](/examples/studio.webp) re-ranks in this tab without scanning again.`,
+          "Save JSON keeps the timestamps. You can search the same footage later without waiting through it.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Does Best moments read the dialogue?", a: "No. It ranks what the picture does. Type a visual phrase, or transcribe the file, if you need the words." },
+      { q: "Can I post a highlight as a 9:16 short?", a: "Save clip, then open that MP4 in [Reframe Video](/reframe-video). Caption it after the crop so the words match the upright picture." },
+    ],
+    related: ["/find-video-moments", "/vertical-video-9-16"],
   },
   {
     path: "/who-is-speaking",
@@ -497,7 +653,46 @@ export const SEARCH_PAGES = [
       { q: "Does it recognize real names automatically?", a: "No. It separates voices into Speaker 1, Speaker 2 and so on. You type each person’s name once to relabel every turn." },
       { q: "Does the audio leave my computer?", a: "No. Diarization runs locally on your device in the browser or terminal." },
     ],
-    related: ["/free-transcription", "/remove-background-music"],
+    related: ["/identify-speakers-in-audio", "/free-transcription"],
+  },
+  {
+    path: "/identify-speakers-in-audio",
+    tool: "identify-speakers",
+    title: "Identify Speakers in Audio Free, No Upload | ToolDrawer",
+    description:
+      "Label who spoke when in a WAV, MP3 or M4A on your device. Hear a short sample per voice, type names, and save JSON, SRT, VTT or TXT. Up to eight people.",
+    h1: "Identify speakers in an audio recording",
+    lede: "Choose a meeting, interview or podcast file. The timeline colours each voice. Play a short sample from a chip, type the name, and every turn with that voice updates.",
+    sections: [
+      {
+        h: "Name each voice in a two-person clip",
+        steps: [
+          "Open [Identify Speakers with the sample](/identify-speakers#example) to hear [speaker one](/examples/speech/v1/af_heart-draft.mp3) and [speaker two](/examples/speech/v1/am_michael-draft.mp3) take turns.",
+          "Press play on a speaker chip to hear a three-second sample, then type the person’s name. Every bar for that voice updates.",
+          "Choose Save JSON for the timeline, Save SRT or Save VTT for captions, or Save TXT for a plain list of turns.",
+        ],
+      },
+      {
+        h: "Audio files it opens",
+        p: [
+          "WAV, MP3 and M4A open directly. A video file works too if the browser can play its sound. One recording at a time, up to eight voices, including two people talking over each other.",
+          "Drop a matching JSON, SRT or VTT from [Speech to Text](/transcribe) beside the recording if you want each line labelled. Attach transcript loads that file after the voices are split.",
+        ],
+      },
+      {
+        h: "Where labels go wrong",
+        list: [
+          `The model downloads once, about ${DOWNLOAD_SIZE["identify-speakers"]}. It works in any language. You still type the names.`,
+          "Very similar voices, or a song behind the talk, blur the boundaries. If music covers the conversation, run [Remove Background Music](/remove-music) first.",
+          "A file over 500 MB will not open. Check overlapping turns on the timeline before you export.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Will it guess people’s names?", a: "No. Voices start as Speaker 1, Speaker 2 and so on. You type each name once." },
+      { q: "Can I label a video’s soundtrack the same way?", a: "Yes. Choose the video. The picture is for checking; the labels still come from the sound. Save SRT if you want captions with names." },
+    ],
+    related: ["/who-is-speaking", "/free-transcription"],
   },
   {
     path: "/remove-background-music",
@@ -528,7 +723,46 @@ export const SEARCH_PAGES = [
       { q: "How is this different from Clean Up Audio?", a: "Clean Up Audio reduces steady background noise like fans and traffic. Remove Background Music separates musical instruments and soundtracks from spoken dialogue." },
       { q: "Can I keep the music track instead?", a: "Yes. Both Voice only and Music only tracks are ready to preview and download after one pass." },
     ],
-    related: ["/remove-background-noise", "/who-is-speaking"],
+    related: ["/remove-music-from-video", "/remove-background-noise"],
+  },
+  {
+    path: "/remove-music-from-video",
+    tool: "remove-music",
+    title: "Remove Music From a Video Free, Keep Voice | ToolDrawer",
+    description:
+      "Strip a soundtrack from a video in your browser and keep the spoken track as a stereo WAV. Compare Voice only with Original at the same second. No upload.",
+    h1: "Remove music from a video and keep the voice",
+    lede: "Choose an MP4, MOV or WebM with talk over a song. Switch Voice only, Original and Music only without losing your place. Save voice WAV, then mute the camera track in your editor.",
+    sections: [
+      {
+        h: "Split the soundtrack from the talk",
+        steps: [
+          "Open [Remove Background Music with the sample](/remove-music#example) to hear narration over a bed of music, or compare with [this voice clip](/examples/podcast.mp3).",
+          "Press Play and flip between Voice only and Original at a quiet word. The playhead stays put.",
+          "Choose Save voice WAV. In your editor, mute the camera sound and line the WAV up with the first frame.",
+        ],
+      },
+      {
+        h: "What the browser keeps, and what it does not",
+        p: [
+          "This tab always saves 44.1 kHz stereo WAV. It does not rewrite the picture. Mute the original audio so you do not hear both.",
+          "On a computer the clip can be 15 min. On a phone it can be 5 min. Files larger than 200 MB are refused. A source checkout of the CLI can copy the video stream and replace only the sound.",
+        ],
+      },
+      {
+        h: "When this is the wrong tool",
+        list: [
+          `The model downloads once, about ${DOWNLOAD_SIZE["remove-music"]}. It separates songs and music beds from speech.`,
+          "Fan hum, hiss and traffic without a song belong in [Clean Up Audio](/clean-audio).",
+          "If you also need to know who talked, label the voice WAV in [Identify Speakers](/identify-speakers).",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Why is the saved file not a video?", a: "The browser export is a WAV of the voice, or of the music if you pick Save music WAV. Place it under the picture yourself. The terminal can keep the original video stream." },
+      { q: "Will stereo panning survive?", a: "Yes. Unlike Clean Up Audio, this export stays stereo at 44.1 kHz." },
+    ],
+    related: ["/remove-background-music", "/who-is-speaking"],
   },
   ...workflowPages(),
 ];

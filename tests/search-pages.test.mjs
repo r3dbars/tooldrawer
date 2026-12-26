@@ -6,9 +6,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { SEARCH_PAGES, plainText } from "../src/search-pages.js";
-import { SEARCH_PATHS, searchPageTool } from "../src/search-paths.js";
+import { SEARCH_PATHS, searchPageTool, searchPagesFor } from "../src/search-paths.js";
 import { guides, renderGuide } from "../src/guides.js";
 import { websiteApps } from "../src/website.js";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { retiredTool } from "../src/tools/tool-names.js";
 
 const legacyApps = { ...websiteApps };
 const origin = "https://tooldrawer.app";
@@ -21,11 +23,27 @@ const ASSETS = {
 const get = (path, init) => worker.fetch(new Request(origin + path, init), { ASSETS });
 const attr = (html, re) => html.match(re)?.[1];
 
+const liveIds = new Set(TOOLS_CATALOG.filter(tool => tool.status === "live").map(tool => tool.id));
+const HIGH_INTENT = {
+  "add-captions": "/add-captions-to-video",
+  "edit-video": "/remove-pauses-from-video",
+  "reframe-video": "/vertical-video-9-16",
+  "find-moments": "/find-video-highlights",
+  "identify-speakers": "/identify-speakers-in-audio",
+  "remove-music": "/remove-music-from-video",
+};
+
 test("legacy task links still open their original tools", () => {
   assert.deepEqual(new Set(SEARCH_PAGES.map(page => page.tool)), new Set(Object.keys(legacyApps)));
   assert.equal(new Set(SEARCH_PAGES.map(p => p.path)).size, SEARCH_PAGES.length);
+  assert.equal(new Set(SEARCH_PAGES.map(p => p.title)).size, SEARCH_PAGES.length);
+  assert.equal(new Set(SEARCH_PAGES.map(p => p.description)).size, SEARCH_PAGES.length);
+  assert.equal(new Set(SEARCH_PAGES.map(p => p.h1)).size, SEARCH_PAGES.length);
   for (const page of SEARCH_PAGES) {
     assert.ok(Object.hasOwn(legacyApps, page.tool), `${page.path} opens a website tool`);
+    assert.ok(liveIds.has(page.tool), `${page.path} opens a live tool`);
+    assert.equal(retiredTool(page.tool), null, `${page.path} must not open a retired tool`);
+    assert.equal(retiredTool(page.path.slice(1)), null, `${page.path} must not reuse a retired id`);
     assert.equal(SEARCH_PATHS[page.path][0], page.tool);
     assert.equal(searchPageTool(page.path), page.tool);
     assert.equal(searchPageTool(page.path + "/"), page.tool);
@@ -35,8 +53,16 @@ test("legacy task links still open their original tools", () => {
     // Two questions of their own. Every guide used to repeat the same account and setup questions.
     assert.ok(page.faq.length >= 2 && page.sections.length >= 2, page.path);
   }
+  for (const id of Object.keys(websiteApps)) {
+    assert.ok(searchPagesFor(id).length >= 2, `${id} needs more than one task page`);
+  }
+  for (const [id, path] of Object.entries(HIGH_INTENT)) {
+    assert.equal(SEARCH_PATHS[path][0], id, path);
+    assert.ok(SEARCH_PAGES.some(page => page.path === path && page.tool === id), path);
+  }
   assert.equal(searchPageTool("/voice"), undefined);
   assert.equal(searchPageTool("/constructor"), undefined);
+  assert.equal(searchPageTool("/redact"), undefined);
 });
 
 test("page data is plain text", () => {
@@ -77,6 +103,11 @@ test("task pages render a self-canonical page with the working tool mounted", as
     assert.equal((html.match(/rel="canonical"/g) || []).length, 1);
     assert.equal(attr(html, /<link rel="canonical" href="([^"]*)"/), origin + page.path);
     assert.equal(attr(html, /<meta property="og:url" content="([^"]*)"/), origin + page.path);
+    assert.equal(attr(html, /<meta property="og:title" content="([^"]*)"/), page.title.replaceAll("&", "&amp;"));
+    assert.equal(attr(html, /<meta property="og:description" content="([^"]*)"/).replaceAll("&#39;", "'"), page.description);
+    assert.equal(attr(html, /<meta property="og:type" content="([^"]*)"/), "website");
+    assert.equal(attr(html, /<meta name="twitter:title" content="([^"]*)"/), page.title.replaceAll("&", "&amp;"));
+    assert.equal(attr(html, /<meta name="twitter:description" content="([^"]*)"/).replaceAll("&#39;", "'"), page.description);
     assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="${origin}${page.path}.md"`));
     assert.ok(res.headers.get("link").includes(`<${page.path}.md>; rel="alternate"; type="text/markdown"`));
     assert.equal(res.headers.get("vary"), "Accept");
@@ -138,6 +169,49 @@ test("the machine-readable indexes list every guide, and the noindex tools page 
     assert.ok(!tools.includes(`<a href="${page.path}">${SEARCH_PATHS[page.path][1]}</a>`), page.path);
   }
   assert.equal(directory.tools.find(tool => tool.id === "redact"), undefined);
+  for (const id of Object.keys(websiteApps)) {
+    const tool = TOOLS_CATALOG.find(entry => entry.id === id);
+    assert.ok(tool && tool.status === "live", id);
+    const entry = directory.tools.find(item => item.id === id);
+    assert.ok(entry, `/tools.json missing ${id}`);
+    assert.equal(entry.mcpToolName, tool.mcpToolName);
+  }
+});
+
+test("the noindex tools directory lists every live website tool and complete share tags", async () => {
+  const res = await get("/tools");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-robots-tag"), "noindex");
+  const html = await res.text();
+  assert.equal(attr(html, /<title>([^<]*)<\/title>/), "All tools | ToolDrawer");
+  assert.equal(attr(html, /<link rel="canonical" href="([^"]*)"/), origin + "/tools");
+  assert.equal(attr(html, /<meta property="og:url" content="([^"]*)"/), origin + "/tools");
+  assert.equal(attr(html, /<meta property="og:title" content="([^"]*)"/), "All tools | ToolDrawer");
+  assert.equal(attr(html, /<meta property="og:type" content="([^"]*)"/), "website");
+  assert.equal(attr(html, /<meta name="twitter:title" content="([^"]*)"/), "All tools | ToolDrawer");
+  assert.equal(attr(html, /<meta property="og:description" content="([^"]*)"/), "Browse 11 free tools for audio, images and video. Pick a tool and open it in your browser.");
+  assert.equal(attr(html, /<meta name="twitter:description" content="([^"]*)"/), "Browse 11 free tools for audio, images and video. Pick a tool and open it in your browser.");
+  assert.match(html, /Browse 11 free tools for audio, images and video/);
+  for (const [id, name] of Object.entries(websiteApps)) {
+    assert.ok(html.includes(`data-tool="${id}"`), id);
+    assert.ok(html.includes(`href="/${id}"`), id);
+    assert.ok(html.includes(`<h2>${name.replaceAll("&", "&amp;")}</h2>`), name);
+  }
+  for (const id of ["redact", "ocr", "youtube", "caption", "audiobook"]) {
+    assert.ok(!html.includes(`data-tool="${id}"`), id);
+  }
+});
+
+test("llms-install.md names every live hosted call and no retired tool ids", () => {
+  const install = readFileSync(new URL("../llms-install.md", import.meta.url), "utf8");
+  assert.match(install, /eleven live tools/);
+  for (const id of Object.keys(websiteApps)) {
+    const tool = TOOLS_CATALOG.find(entry => entry.id === id);
+    assert.ok(install.includes("`" + tool.mcpToolName + "`"), tool.mcpToolName);
+    assert.ok(install.includes("https://tooldrawer.app/" + id), id);
+  }
+  assert.ok(install.includes("`find_tool`") && install.includes("`open_tool`"));
+  assert.doesNotMatch(install, /`redact`|`ocr`|`youtube_transcript`|\/redact|\/ocr\b/);
 });
 
 // Static HTML is served by the asset layer before requests reach the Worker.

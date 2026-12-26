@@ -35,6 +35,8 @@ Version 0.10.0 or later has nine calls: `speak`, `transcribe`, `cutout`, `clean_
 
 To check the install, list the server's tools and confirm all nine appear. If `run_batch` is missing, the copy is older than 0.9.0. Check that the client starts `tooldrawer@latest`, as above, and restart it. If the client says disconnected or timed out, the download may still be running. Wait a minute and check again. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. Version 0.6.0 replaces an existing output file, and even the input file if you give the same path. Always use a new output name.
 
+The hosted server also lists `find_moments`, `identify_speakers` and `remove_music`. Those three run in a panel or the browser. They are not in the npm package yet, so this local server will not list them.
+
 The same tools run without an MCP client. This round trip makes a voiceover and reads it back:
 
 ```sh
@@ -45,6 +47,20 @@ npx -y tooldrawer transcribe voiceover.wav --json
 ## Hosted server
 
 Add `https://tooldrawer.app/mcp` as a remote server with Streamable HTTP and no authentication. Each tool opens a panel where the person chooses files on their own device. In clients that do not show panels, each tool returns a link to the same tool in the browser. The hosted server lists eleven panels plus `find_tool` and `open_tool`.
+
+`tools/list` should include these eleven live tools, plus `find_tool` and `open_tool`:
+
+- `read_aloud`: [Text to Speech](https://tooldrawer.app/voice)
+- `transcribe_audio`: [Speech to Text](https://tooldrawer.app/transcribe)
+- `clean_audio`: [Clean Up Audio](https://tooldrawer.app/clean-audio)
+- `cutout`: [Background Remover](https://tooldrawer.app/cutout)
+- `upscale`: [Image Upscaler](https://tooldrawer.app/upscale)
+- `edit_video`: [Remove Fillers & Pauses](https://tooldrawer.app/edit-video)
+- `add_captions`: [Add Captions](https://tooldrawer.app/add-captions)
+- `reframe_video`: [Reframe Video](https://tooldrawer.app/reframe-video)
+- `find_moments`: [Find Video Moments](https://tooldrawer.app/find-moments)
+- `identify_speakers`: [Identify Speakers](https://tooldrawer.app/identify-speakers)
+- `remove_music`: [Remove Background Music](https://tooldrawer.app/remove-music)
 
 ```sh
 claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp
