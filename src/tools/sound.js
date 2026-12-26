@@ -664,11 +664,19 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   player.addEventListener("pause", () => pending && player.paused && (pending.playing = false));
   const download = actionKey(clean.label, { primary: true });
   download.title = clean.filename;
+  // file() and save() report their own errors. The person hears about it beside the
+  // player, and every version stays ready to try again.
+  function failedNote(message) {
+    if (!gone) result.textContent = message;
+  }
   download.addEventListener("click", async () => {
-    const chosen = selected, file = await chosen.file();
+    const chosen = selected;
+    let file;
+    syncResult(chosen);
+    try { file = await chosen.file(); } catch { return failedNote("Could not prepare this WAV. Try again."); }
     if (gone) return;
     report("save_" + chosen.name, chosen.timing());
-    save(file, chosen.filename);
+    try { await save(file, chosen.filename); } catch { failedNote("Could not save this WAV. Try again."); }
   });
   const keys = el("div", "transport td-keys");
   keys.append(download);
@@ -694,6 +702,15 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
+    show(next);
+    if (!fallback?.select(next.name, next.samples)) return follow(next).catch(() => {
+      // The player still holds the last version, so the buttons and Save must name that one.
+      if (gone || selected !== next) return;
+      show(loaded);
+      result.textContent = "Could not open that version. Try again.";
+    });
+  }
+  function show(next) {
     selected = next;
     display.replaceChildren(next.plot);
     download.firstChild.textContent = next.label;
@@ -702,7 +719,6 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
     syncResult(next);
-    if (!fallback?.select(next.name, next.samples)) return follow(next);
   }
   // Move the player to the chosen version. The comparison and a new WAV take
   // a moment to build, and the person may have chosen again by then.
@@ -754,7 +770,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
         edited = await shorten(out, 48000);
       } catch (error) {
         reportError("output", error, { tool: CLEAN });
-        throw markReported(error);
+        return failedNote("Could not shorten the pauses. Try again.");
       } finally {
         editing = false;
       }
