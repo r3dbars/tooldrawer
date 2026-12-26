@@ -5,6 +5,8 @@ import { siteTools, toolIllustration } from "./site-tools.js";
 import { toolPrefetch } from "./landing.js";
 
 const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+const TOOLS_TITLE = "All tools | ToolDrawer";
+const TOOLS_DESCRIPTION = `Browse ${siteTools.length} free tools for audio, images and video. Pick a tool and open it in your browser.`;
 const categories = categoriesFor(siteTools);
 const categoryChips = categories.map((c, i) =>
   `<button type="button" class="dir-cat" data-dir-cat="${escape(c.id)}" aria-pressed="${i === 0 ? "true" : "false"}" tabindex="${i === 0 ? "0" : "-1"}">${escape(c.label)}<span class="dir-n">${c.count}</span></button>`
@@ -20,12 +22,19 @@ export function renderToolsPage(origin) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
-<title>All tools | ToolDrawer</title>
-<meta name="description" content="Browse free tools for audio, images and video. Pick a tool and open it in your browser.">
+<title>${escape(TOOLS_TITLE)}</title>
+<meta name="description" content="${escape(TOOLS_DESCRIPTION)}">
 <link rel="canonical" href="${escape(origin)}/tools">
+<meta property="og:title" content="${escape(TOOLS_TITLE)}">
+<meta property="og:description" content="${escape(TOOLS_DESCRIPTION)}">
+<meta property="og:url" content="${escape(origin)}/tools">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ToolDrawer">
 <meta property="og:image" content="${escape(origin)}${shareImage}">
 <meta property="og:image:alt" content="${escape(shareImageAlt)}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${escape(TOOLS_TITLE)}">
+<meta name="twitter:description" content="${escape(TOOLS_DESCRIPTION)}">
 <meta name="twitter:image" content="${escape(origin)}${shareImage}">
 ${iconLinks}
 ${toolPrefetch()}<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}a{text-decoration:none}nav,main,footer{margin:auto}nav,footer,.title{display:flex;align-items:center;justify-content:space-between;gap:16px}nav a{display:flex;align-items:center;min-height:44px}.td-wordmark{height:auto}h1,h2,p{margin:0}button{letter-spacing:inherit}.grid{display:grid}.tool{position:relative;display:flex;align-items:center}h2{text-wrap:balance}.tool p{text-wrap:pretty}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}</style>

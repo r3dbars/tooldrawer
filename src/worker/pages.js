@@ -251,6 +251,8 @@ function searchHead(page, tool, origin) {
 <meta property="og:image" content="${escapeHtml(origin + "/art/" + tool.id + ".webp")}">
 <meta property="og:image:alt" content="ToolDrawer ${escapeHtml(websiteApps[tool.id] || tool.name)} icon">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="${title}">
+<meta name="twitter:description" content="${desc}">
 <link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(ld).replaceAll("<", "\\u003c")}</script>
