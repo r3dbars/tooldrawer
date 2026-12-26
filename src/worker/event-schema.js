@@ -1,6 +1,7 @@
 // Every event, action and field the collector accepts, and the checks that
 // enforce them. observability.js runs the checks and delivers what passes.
 import { TOOLS_CATALOG } from "./catalog.js";
+import { imageGenerator } from "../tools/image-generator-meta.js";
 import { intentCategories } from "../tools/intent-category.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, ERROR_SITES, MODEL_STAGES, MODEL_IDS,
@@ -322,7 +323,9 @@ export function validEvent(e) {
   if (
     allowedActions === undefined ||
     !allowedActions.has(e.action) ||
-    !ids.has(e.tool) ||
+    // Accept the website shell and beta controls without registering a live MCP tool.
+    (e.tool === imageGenerator.id ? e.surface !== "web" : !ids.has(e.tool)) ||
+    (ev === "control" && e.action.startsWith("image.") && e.tool !== imageGenerator.id) ||
     (e.surface !== "web" && e.surface !== "panel") ||
     (e.edition !== "full" && e.edition !== "focused") ||
     (ev === "voice_load" && e.tool !== "voice") ||
