@@ -1,6 +1,6 @@
 # Private direct Q4 pilot on a 16 or 24 GiB Mac
 
-Can this Mac generate a 512 × 512 PNG, then use the same worker and weights
+Can this Mac generate a square PNG, then use the same worker and weights
 for a different prompt? Keep one private receipt per attempt, including
 failures. Confirm physical hardware with the operator. Browser memory hints
 and unsigned reports cannot establish that on their own.
@@ -14,9 +14,11 @@ Inspection needs the existing Standard package in
 ```sh
 node --test prototypes/flux-q4-device-pilot/run.test.mjs
 node prototypes/flux-q4-device-pilot/run.mjs --inspect
+node prototypes/flux-q4-device-pilot/run.mjs --inspect --size 1024
 ```
 
-Look for `target: true` and an inventory. Inspection checks the pinned manifest,
+Look for `target: true` and an inventory. The size records the intended trial.
+Inspection never checks GPU capacity at either size. It checks the pinned manifest,
 file sizes, tokenizer, tensor metadata and worker syntax. Tensor payloads get
 checked during real upload. The buffer estimate sums aligned weight sizes.
 It excludes activations, other GPU buffers, browser overhead and the OS.
@@ -34,6 +36,11 @@ Leave an existing lock alone.
 QA_PORT=63287 TOOLDRAWER_DIAGNOSTICS=audit npm run loop:slot -- run \
   --owner direct-q4-mac -- node prototypes/flux-q4-device-pilot/run.mjs --physical
 ```
+
+Start at 512 × 512 (the default). For a separate 1024 × 1024 trial, append
+`--size 1024` to the command after `--physical`. Each attempt starts a fresh
+browser and runs both prompts at the requested size. Keep results separate
+by physical RAM and size. A successful 512 trial leaves 1024 untested.
 
 The driver prints a new receipt path under
 `~/tooldrawer-lab/flux/runs/compact26/hardware`. It uses an offline page in
@@ -55,6 +62,6 @@ or Original files are required.
   An interrupted or failed run leaves the result inconclusive.
 
 Keep exact host details and PNGs private. This trial covers one direct path
-on one machine. Larger sizes, edits, download consent, cache recovery, the
+on one machine. Other dimensions, edits, download consent, cache recovery, the
 website Save control and telemetry need separate tests. See the
 [hardware worksheet](../../docs/flux-pilot.md) for the browser checks.
