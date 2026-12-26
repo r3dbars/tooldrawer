@@ -3,7 +3,6 @@ import {
   compactBucket, modelBucket, noisePath, videoBucket, reframeBucket,
   momentsBucket, speakersBucket, musicBucket,
 } from "./model-storage.js";
-import { inspectFlux } from "./flux-inventory.js";
 import { models } from "./model-manifest.js";
 import { webUpscaler } from "./real-upscale.js";
 import { kittenRuntime } from "./kitten.js";
@@ -71,7 +70,7 @@ async function inspect(storage, bucket, url) {
 // reported sizes. Ready means all expected lengths match, not a checksum or
 // a guarantee that the runtime is available offline. Loaders still verify.
 export async function listLocalModels({
-  storage, origin = globalThis.location?.origin, fluxBeta = false, opfs, locks,
+  storage, origin = globalThis.location?.origin, fluxBeta = false, inspectFlux,
 } = {}) {
   if (storage === undefined) {
     try { storage = globalThis.caches; } catch { /* Storage may be blocked. */ }
@@ -101,6 +100,6 @@ export async function listLocalModels({
     }
     return { id, label, ...result };
   }));
-  if (fluxBeta === true) rows.push(await inspectFlux({ opfs, locks }));
+  if (fluxBeta === true && typeof inspectFlux === "function") rows.push(await inspectFlux());
   return rows;
 }
