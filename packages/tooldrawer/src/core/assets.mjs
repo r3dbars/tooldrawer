@@ -322,6 +322,15 @@ async function downloadBufferImpl(
         const { done, value } = await reader.read();
         if (done) break;
         if (value?.length) {
+          // Fetch may already have expanded gzip. Headerless gzip objects
+          // are also smaller than the original by manifest contract.
+          if (start + loaded + value.length > expectedTotal) {
+            throw coded(networkError(
+              `The download of ${modelKey}/${fileName} is larger than expected.`,
+              "Retry the download.",
+              { modelKey, fileName },
+            ), "size_mismatch");
+          }
           chunks.push(value);
           if (file) {
             try {
@@ -340,6 +349,7 @@ async function downloadBufferImpl(
     } catch (err) {
       await reader.cancel(err).catch(() => {});
       if (signal?.aborted) throw signal.reason ?? err;
+      if (err instanceof ToolError) throw err;
       if (timedOut) {
         throw coded(networkError(
           `Download stalled for ${modelKey}/${fileName}.`,
@@ -404,7 +414,7 @@ async function downloadVerified({ url, digest, size, gzip = false }, cacheDir, {
       if (gzip && isGzipMagic(data) && !matches()) {
         const rawLen = data.length;
         try {
-          data = gunzipSync(data);
+          data = gunzipSync(data, { maxOutputLength: size });
           transfer = { wireBytes: rawLen, decodedBytes: data.length, measured: true, estimated: false, compressed: true };
         } catch (unzipErr) {
           throw coded(networkError(
