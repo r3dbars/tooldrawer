@@ -601,3 +601,52 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(speakerHelp.code, 0, speakerHelp.stderr);
   });
 });
+
+describe("generate-image browser handoff", () => {
+  const url = "http://127.0.0.1:60948/generate-image?td_probe=audit";
+  const beta = { env: { TOOLDRAWER_FLUX_BETA: "1", TOOLDRAWER_FLUX_URL: "https://example.invalid/" } };
+  const off = { env: { TOOLDRAWER_FLUX_BETA: undefined } };
+
+  it("requires the exact opt-in for the command and its help", async () => {
+    for (const flag of [undefined, "0", "true", "1 "]) {
+      for (const args of [["generate-image"], ["help", "generate-image"]]) {
+        const result = await runCli([...args, "--json"], { env: { TOOLDRAWER_FLUX_BETA: flag } });
+        assert.equal(result.code, 2);
+        assert.match(assertValidJsonError(result, "disabled").error.message, /Unknown command/);
+        assert.doesNotMatch(result.stdout + result.stderr, /60948/);
+      }
+    }
+  });
+
+  it("prints only a fixed link or a browser handoff receipt", async () => {
+    assert.deepEqual(await runCli(["generate-image"], { ...beta, stdinText: "private sample" }),
+      { code: 0, stdout: url + "\n", stderr: "" });
+    const result = await runCli(["--json", "--offline", "generate-image", "-q"], beta);
+    assert.equal(result.code, 0);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(parseCleanJsonStdout(result.stdout, "handoff"),
+      { ok: true, command: "generate-image", mode: "browser-handoff", url, generated: false });
+    const help = await runCli(["generate-image", "--help"], beta);
+    assert.equal(help.code, 0);
+    assert.match(help.stdout, /CLI does not generate images/);
+    assert.deepEqual(await runCli(["help", "generate-image"], beta), help);
+  });
+
+  it("rejects inputs and destinations without echoing them", async () => {
+    for (const args of [["private prompt"], ["--prompt=private"], ["--open"], ["--url", "https://example.invalid/"],
+      ["--", "private.png"], ["-o", "private.png"]]) {
+      const result = await runCli(["generate-image", "--json", ...args], beta);
+      assert.equal(result.code, 2);
+      assertValidJsonError(result, "unsupported input");
+      assert.doesNotMatch(result.stdout + result.stderr, /private|example\.invalid|60948/);
+    }
+  });
+
+  it("leaves discovery, aliases and batch unchanged even when enabled", async () => {
+    for (const args of [["list", "--json"], ["capabilities"], ["batch", "--help"], ["generate_image", "--json"]]) {
+      const original = await runCli(args, off);
+      assert.equal(original.code, args[0] === "generate_image" ? 2 : 0);
+      assert.deepEqual(await runCli(args, beta), original);
+    }
+  });
+});
