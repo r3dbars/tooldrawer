@@ -103,6 +103,8 @@ const PHRASES = [
   [/\bpower lines?\b/g, " wire "],
   [/\b(?:date[- ]?)?timestamps? (?:numbers? )?(?:in|on|from|off)\b/g, " date stamp $& "],
   [/\btranscod(?:e|ing|es|ed)\b/g, " convert "],
+  // "$150/night" is a price, not a nighttime photo.
+  [/\$?\d[\d,.]*\s*(?:\/|per|a|an)\s*(?:nights?|days?|weeks?|months?|hours?)\b/g, " "],
 ];
 
 function expandPhrases(text) {

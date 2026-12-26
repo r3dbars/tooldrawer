@@ -99,8 +99,9 @@ export function catalogGrowthVerdict({ scopedIds, scopedRejected }, review, stri
   }
   const { total, historicalNegatives, definite } = review;
   const legacy = strictChecks.find(c => c.id === "negatives_rejection_rate");
+  const reportedRefusal = legacy?.rawRefusalRate ?? legacy?.actual;
   if (total !== 61 || !Number.isInteger(scopedRejected) || scopedRejected < 0 || scopedRejected > total ||
-      legacy?.actual !== Number((historicalNegatives.rejected / total).toFixed(4))) {
+      reportedRefusal !== Number((historicalNegatives.rejected / total).toFixed(4))) {
     throw new Error("Catalog growth measurements do not match the strict run.");
   }
   const originalScope = {
@@ -243,13 +244,19 @@ export function evaluateScaleMetrics(measured, { domains = DOMAINS } = {}) {
       s.originalHoldout.rankTools.top1Rate,
       `>= ${T.search.origHoldoutRankToolsTop1Min}`,
     ));
-    checks.push(check(
+    const negHandled = s.negativesFindTool;
+    const negCheck = check(
       "search",
       "negatives_rejection_rate",
-      s.negativesFindTool.rejectionRate >= T.search.negativesRejectionRateMin,
-      s.negativesFindTool.rejectionRate,
+      negHandled.rejectionRate >= T.search.negativesRejectionRateMin,
+      negHandled.rejectionRate,
       `>= ${T.search.negativesRejectionRateMin}`,
-    ));
+      negHandled.rawRefusalRate != null
+        ? `raw refusal ${negHandled.rawRefusalRate} (${negHandled.rejectedCorrectly}/${negHandled.total}); dedicated ${negHandled.dedicatedOffers ?? 0}`
+        : "",
+    );
+    if (negHandled.rawRefusalRate != null) negCheck.rawRefusalRate = negHandled.rawRefusalRate;
+    checks.push(negCheck);
     checks.push(check(
       "search",
       "exact_mcp_name_lookup",

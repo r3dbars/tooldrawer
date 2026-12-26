@@ -227,6 +227,7 @@ test("deliberate regression injection is caught across all five domains", () => 
   assert.ok(failIds((m) => { m.search.originalHoldout.findTool.top1Rate = 0.91; }).includes("orig_holdout_find_tool_top1"));
   assert.ok(failIds((m) => { m.search.newToolsHeldOut.findTool.top1Rate = 0.45; }).includes("new_tools_find_tool_top1"));
   assert.ok(failIds((m) => { m.search.newToolsHeldOut.staleBoundaryBlockRate = 0.16; }).includes("new_tools_stale_boundary_block_rate"));
+  assert.ok(failIds((m) => { m.search.negativesFindTool.rejectionRate = 0.90; }).includes("negatives_rejection_rate"));
   assert.ok(failIds((m) => { m.search.exactLookupCollisions.push({ expected: "crop-video", query: "crop_video", got: "reframe-video" }); }).includes("exact_mcp_name_lookup"));
   assert.ok(failIds((m) => {
     m.search.sealedFindTool = {
@@ -271,6 +272,24 @@ test("deliberate regression injection is caught across all five domains", () => 
   const genFailedIds = genFail.checks.filter((c) => !c.pass).map((c) => c.id);
   assert.deepEqual(genFailedIds, ["text_flag_3x_valid_set", "text_flag_open_desc_le_240"]);
   assert.ok("text_flag_3x_valid_set" in KNOWN_BASELINE_GAPS);
+});
+
+test("a dedicated new listing counts as handling a historical negative", () => {
+  const m = healthyBaselineMetrics(50);
+  m.search.negativesFindTool = {
+    total: 61,
+    rejectedCorrectly: 50,
+    dedicatedOffers: 10,
+    falsePositives: 1,
+    rawRefusalRate: 0.8197,
+    rejectionRate: 0.9836,
+  };
+  const res = evaluateScaleMetrics(m, { domains: ["search"] });
+  const neg = res.checks.find((c) => c.id === "negatives_rejection_rate");
+  assert.equal(neg.pass, true);
+  assert.equal(neg.actual, 0.9836);
+  assert.equal(neg.rawRefusalRate, 0.8197);
+  assert.match(neg.detail, /dedicated 10/);
 });
 
 test("current shipped catalog passes every strict scaling contract", { skip: !existsSync(generatedPath) && "run npm run build:ui first" }, async () => {

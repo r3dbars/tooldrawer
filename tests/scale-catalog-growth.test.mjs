@@ -97,6 +97,18 @@ function strict(rejectedCorrectly, top1Rate = 1) {
   }, { domains: ["search"] });
 }
 
+test("handled negatives still pin the catalog-aware check to raw refusals", () => {
+  const { review, predictions } = sample();
+  const row = scoreGrowth(review, predictions).sizes[1];
+  const current = predictions[0].ids;
+  const checks = strict(61).checks;
+  const legacy = checks.find(c => c.id === "negatives_rejection_rate");
+  legacy.rawRefusalRate = Number((58 / 61).toFixed(4));
+  assert.equal(catalogGrowthVerdict({ scopedRejected: 61, scopedIds: current }, row, checks, current).ok, true);
+  legacy.rawRefusalRate = 1;
+  assert.throws(() => catalogGrowthVerdict({ scopedRejected: 61, scopedIds: current }, row, checks, current), /strict run/);
+});
+
 test("the supplemental gate preserves the strict verdict, both ambiguous counts and unrelated failures", () => {
   const { review, predictions } = sample();
   const row = scoreGrowth(review, predictions).sizes[1];

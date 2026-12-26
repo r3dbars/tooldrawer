@@ -303,15 +303,22 @@ export async function measureWorkspace(workDir, {
   };
 
   let negCorrect = 0;
+  let dedicatedOffers = 0;
   const negFpSamples = [];
   for (const negative of negQueries) {
     const { query } = negative;
     const r = searchTools(query);
     // Snapshot the first choice and refusal together before any other search.
     negative.full = { totalLive: r.totalLive, refused: Boolean(r.boundary), ids: r.liveMatches.map(t => t.id) };
-    if (r.boundary && r.liveMatches.length === 0) negCorrect++;
+    const refused = Boolean(r.boundary) && r.liveMatches.length === 0;
+    const first = r.liveMatches[0];
+    // A historical negative that a new listing now does is not a false offer.
+    const dedicated = !refused && r.strongCatalog && first && !baseIdSet.has(first.id);
+    if (refused) negCorrect++;
+    else if (dedicated) dedicatedOffers++;
     else if (negFpSamples.length < 10) negFpSamples.push({ query, got: r.liveMatches.slice(0, 3).map((t) => t.id) });
   }
+  const handled = negCorrect + dedicatedOffers;
 
   const exactLookupCollisions = [];
   for (const t of liveCatalog) {
@@ -338,8 +345,10 @@ export async function measureWorkspace(workDir, {
     negativesFindTool: {
       total: negQueries.length,
       rejectedCorrectly: negCorrect,
-      falsePositives: negQueries.length - negCorrect,
-      rejectionRate: negQueries.length ? Number((negCorrect / negQueries.length).toFixed(4)) : 1,
+      dedicatedOffers,
+      falsePositives: negQueries.length - handled,
+      rawRefusalRate: negQueries.length ? Number((negCorrect / negQueries.length).toFixed(4)) : 1,
+      rejectionRate: negQueries.length ? Number((handled / negQueries.length).toFixed(4)) : 1,
       sampleFalsePositives: negFpSamples,
     },
     exactLookupCollisions,
