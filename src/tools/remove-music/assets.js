@@ -4,6 +4,8 @@
 import { fetchOriginAsset, listOriginAssets } from "../origin-assets.js";
 import { modelLabels } from "../../telemetry/vocab.js";
 import origins from "./origins.json" with { type: "json" };
+// The website repairs saved files from the same pins.
+export { origins as musicOrigins };
 
 export const REMOVE_MUSIC_MODEL_LABELS = modelLabels("rostrumstudios/scnet", "fp32", "onnxruntime-web@1.31.1");
 

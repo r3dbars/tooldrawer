@@ -5,6 +5,8 @@ import { cachedModel } from "../cached-model.js";
 import { buildTargetPlan, originUrlOf } from "../delivery-policy.js";
 import { LR_ASD_CACHE, download, fault, loadLrAsd, sha256 } from "./lr-asd.js";
 import origins from "./origins.json" with { type: "json" };
+// The website repairs saved files from the same pins.
+export { origins as reframeOrigins };
 
 export const REFRAME_CACHE = LR_ASD_CACHE;
 

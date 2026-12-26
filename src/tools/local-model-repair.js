@@ -5,16 +5,15 @@ import { noisePath } from "./model-storage.js";
 import { buildTargetPlan } from "./delivery-policy.js";
 import { downloadVerifiedAsset, listOriginAssets, sha256Hex } from "./origin-assets.js";
 import upscale from "./upscale-model.json" with { type: "json" };
-import video from "./edit-video/origins.json" with { type: "json" };
-import clarity from "./edit-video/clarity-origin.json" with { type: "json" };
-import reframe from "./reframe-video/origins.json" with { type: "json" };
-import moments from "./find-moments/origins.json" with { type: "json" };
-import speakers from "./identify-speakers/origins.json" with { type: "json" };
-import music from "./remove-music/origins.json" with { type: "json" };
+import { clarityOrigin, videoOrigins } from "./edit-video/assets.js";
+import { reframeOrigins } from "./reframe-video/assets.js";
+import { momentsOrigins } from "./find-moments/assets.js";
+import { speakersOrigins } from "./identify-speakers/assets.js";
+import { musicOrigins } from "./remove-music/assets.js";
 
 export function repairSources(origin = globalThis.location?.origin) {
   const sources = new Map();
-  for (const manifest of [models, upscale, video, clarity, reframe, moments, speakers, music]) {
+  for (const manifest of [models, upscale, videoOrigins, clarityOrigin, reframeOrigins, momentsOrigins, speakersOrigins, musicOrigins]) {
     for (const { key, file, url, pin } of listOriginAssets(manifest)) {
       const entry = manifest[key];
       const cacheKey = manifest !== models ? url : key === "rnnoise" ? origin + noisePath + pin.sha256 :
