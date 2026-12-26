@@ -7,7 +7,7 @@ import { imageGenerator } from "./image-generator-meta.js";
 export async function inspectFlux({ opfs, locks } = {}) {
   const pins = Object.values(manifest.files);
   const row = {
-    id: imageGenerator.id, label: imageGenerator.model,
+    id: imageGenerator.id, label: imageGenerator.model, usedBy: [imageGenerator.name],
     stored: 0, total: pins.reduce((total, pin) => total + pin.bytes, 0), state: "unknown",
   };
   try {
