@@ -8,6 +8,7 @@ import { VIDEO_FOLDER, canEditVideo } from "./edit-video/support.js";
 import { REFRAME_FOLDER, canReframeVideo } from "./reframe-video/support.js";
 import { el, button, line, editGuard, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
+import { drawerDiagnostic, drawerRecovery } from "./studio-recovery.js";
 import { wasReported } from "../telemetry/reported.js";
 import { exampleLanding } from "../search-paths.js";
 
@@ -123,7 +124,7 @@ export function mountDrawer(tool, options) {
         }, 1000);
       }
     } catch (err) {
-      reportError("ui", err, { tool: tool.id });
+      reportError("ui", drawerDiagnostic(err), { tool: tool.id });
       unavailable();
     }
   }
@@ -206,7 +207,7 @@ export function mountDrawer(tool, options) {
   pick.hidden = true;
   // Retry's onclick changes with each failure; count the press here. Clean
   // Audio already records its file choice as audio_control pick_file, and a
-  // programmatic hero.click() (Retry after a decoding error) is not a press.
+  // Retry after a decoding error opens the picker directly.
   retry.addEventListener("click", () => ctl("studio.retry"));
   if (!clean) hero.addEventListener("click", (event) => event.isTrusted && ctl("studio.pick"));
   // Tests and the command palette find every drawer's file control by .pick.
@@ -491,24 +492,17 @@ export function mountDrawer(tool, options) {
         clearTimeout(warmTimer);
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
         const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), (err) => {
-          reportError("network", err, { tool: tool.id, err_site: "studio_runner" });
+          reportError("network", drawerDiagnostic(err), { tool: tool.id, err_site: "studio_runner" });
           return false;
         });
         if (signal.aborted || job !== local) return;
-        const lost = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message);
-        const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
-          (videoTool && lost);
         const beforeResult = opening && !committed;
+        const recovery = blocked ? null : drawerRecovery(e, {
+          id: tool.id, noun: inputNoun(tool), source, replacing, videoTool: !!videoTool,
+        });
         try {
           // The tool may have reported it already, at a more specific stage.
-          if (!wasReported(e)) {
-            const stage = blocked ? "run"
-              : e?.name === "EncodingError" ? "input_decode"
-              : beforeResult && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name) ? "input_read"
-              : failedImport ? "network"
-              : "run";
-            reportError(stage, e, { tool: tool.id });
-          }
+          if (!wasReported(e)) reportError(recovery?.stage || "run", drawerDiagnostic(e), { tool: tool.id });
         } catch {}
         // The stage the run reached (model load, inference, output) when the
         // page knows one; else whether a result had been shown.
@@ -518,19 +512,13 @@ export function mountDrawer(tool, options) {
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
-        else if (videoTool && e?.code === "worker_failed" && !options.isStandalone())
-          unavailable("Couldn’t process the video here. Retry or open ");
-        else if (e?.name === "EncodingError") {
-          notice.textContent = e.message;
-          retry.onclick = () => hero.click();
-        } else if (beforeResult && (e?.code === "too_large" || e?.code === "unsupported_format")) {
-          notice.textContent = e.message;
-          retry.onclick = null;
-        } else if (beforeResult && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
-          unavailable("Reselect your file or open ");
-        else if (failedImport || lost)
-          notice.textContent = (e.sample && !failedImport ? "Could not open the example." : "Could not load this tool.") + " Check your connection, then choose Retry.";
-        else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
+        else {
+          if (recovery.action === "replace") retry.onclick = null;
+          if (recovery.action === "pick") retry.onclick = choose;
+          const message = (replacing ? "Your previous result is still here. " : "") + recovery.message;
+          if (recovery.browser && !options.isStandalone()) unavailable(message + " Or open ");
+          else notice.textContent = message;
+        }
       }
     } finally {
       // A job context can outlive its result. Drop the closure over the preview nodes.
@@ -714,7 +702,7 @@ export function mountDrawer(tool, options) {
         if (opened !== activation || document.hidden || slowConnection() || !canCompile()) return;
         // A job is already loading the model. Keep its worker, not a second one.
         if (job) return hold(key);
-        const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
+        const failed = (err) => reportError("network", drawerDiagnostic(err), { tool: tool.id, err_site: "studio_warm" });
         import("./inference.js").then((m) => opened === activation && m.prepareModel(key, tool.id), failed);
       }, 250);
     },
