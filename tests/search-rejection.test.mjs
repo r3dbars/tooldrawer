@@ -151,3 +151,41 @@ test("visual search uses an image as a reference for matching video scenes", () 
     assert.equal(rejectUnsupported(q, moments, unsupported), true, q);
   }
 });
+
+test("editing a document cannot also delete the original file", () => {
+  const rotate = { name: "Page turner", tagline: "Rotate PDF pages clockwise." };
+  const prune = { name: "Page remover", tagline: "Delete selected PDF pages." };
+  for (const q of [
+    "Rotate a PDF and delete the source file",
+    "Delete the source file and rotate my PDF",
+    "Rotate this PDF then please delete the original",
+    "Discard my original document after rotating the PDF",
+    "Delete the original PDF and then rotate the copy",
+    "Rotate a PDF and delete the source file from disk",
+  ]) assert.equal(rejectUnsupported(q, offer(rotate, prune), []), true, q);
+
+  for (const q of [
+    "Rotate the PDF and do not delete the original",
+    "Don't delete the original file and rotate the PDF",
+    "Rotate a PDF without deleting the source file",
+    "Rotate my PDF then delete pages from the original file",
+    "Delete the original PDF pages and rotate my PDF",
+  ]) assert.equal(rejectUnsupported(q, offer(rotate, prune), []), false, q);
+});
+
+test("source deletion is distinct from deleting content in an original recording or photo", () => {
+  const mute = offer({ name: "Mute video", tagline: "Remove the audio track from a video." });
+  assert.equal(rejectUnsupported("Trim the video and remove the original audio", mute, []), false);
+  assert.equal(rejectUnsupported("Trim the video and remove the original audio file", mute, []), true);
+  for (const [id, edit] of [
+    ["clean-audio", "Delete silence from the original recording"],
+    ["cutout", "Remove the original image background"],
+    ["remove-music", "Delete the music from my original video"],
+    ["edit-video", "Delete filler words in the source video"],
+  ]) {
+    const result = offer(getToolById(id));
+    assert.equal(rejectUnsupported(edit, result, []), false, edit);
+    assert.equal(rejectUnsupported(edit + " and never delete the source file", result, []), false, edit);
+    assert.equal(rejectUnsupported(edit + " then delete the input file", result, []), true, edit);
+  }
+});
