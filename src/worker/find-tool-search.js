@@ -7,6 +7,7 @@
 import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
+import { contradictsJob } from "./search-requirements.js";
 import { capabilityMatcher } from "./search-capabilities.js";
 import { conversionRequest, rejectUnsupported } from "./search-rejection.js";
 export { toolResults } from "../tools/search-boundary-more.js";
@@ -26,7 +27,7 @@ const capability = capabilityMatcher([...live.values()], jobTerms.hasCuratedTerm
 
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
 export function searchWith(rank) {
-  const single = (query, scope, step = false) => {
+  const select = (query, scope, step = false) => {
     let ranked;
     const opinion = () => ranked ??= rank(query);
     const result = search(query, scope, opinion, termsWith(opinion));
@@ -69,6 +70,15 @@ export function searchWith(rank) {
     }
     return { ...result, liveMatches: [], boundary: NO_TOOL };
   };
+  // Check the actual proposed tool after conversion and scope handling
+  // have had a chance to promote a compatible runner-up.
+  const single = capability ? (query, scope, step) => {
+    const result = select(query, scope, step);
+    const [first] = result.liveMatches;
+    if (first && !jobTerms.hasCuratedTerms(first.id) && result.clear && !getToolById(query)
+        && contradictsJob(query, first)) return { ...result, liveMatches: [], boundary: NO_TOOL };
+    return result;
+  } : select;
   return (query, scope) => {
     if (typeof query === "string" && /\bthen\b/i.test(query) && !getToolById(query)) {
       const steps = query.slice(0, 512).split(/,?\s+(?:and\s+)?then\s+/i);
