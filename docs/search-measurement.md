@@ -126,6 +126,24 @@ Recheck missing URLs. Record the date range and compare the latest 28 complete d
 - **Impressions** count reported appearances of site links. **Clicks** count clicks through to the site. **CTR** is clicks divided by impressions, undefined at zero impressions. These counts cannot establish unique visitors or completed tasks.
 - Separate queries containing “ToolDrawer”, “Tool Drawer” or the domain from other reported queries. For a recurring nonbrand query with impressions but few clicks, check whether the page title and snippet answer the request.
 
+## Did a search visit reach a result?
+
+[Search outcomes](../scripts/analytics/search-outcomes.mjs) prints a read-only query and reads saved aggregates offline. It never connects to a service. Keep the files outside Git.
+
+```sh
+node scripts/analytics/search-outcomes.mjs --query
+node scripts/analytics/search-outcomes.mjs --report dist/telemetry/search.json
+node scripts/analytics/search-outcomes.mjs --pages dist/telemetry/pages.json
+```
+
+For an authorized measurement, run the printed query in PostHog and save its complete response as the report input. It covers 28 UTC days ending **before** yesterday so every entry has 24 hours of follow-up. Set `--until YYYY-MM-DD` on the query for an earlier cutoff. Add `--tool voice` to restrict runs to a public tool. The denominator still includes all qualifying entries. Never sum reports across tools.
+
+- Each row counts website visits with one labeled entry. Search and AI chat referrals stay separate. Listing links take precedence and are excluded. The shared QA filter applies to entries and runs. Remaining visits are unattributed. Blocked reporting and missing referrals leave gaps. No individual page or search term is available from these events.
+- Each count includes a visit at most once. A result requires one start and one later `ready` or `step_complete` on the same run, tool and view. `input_results` excludes sample and step starts. Completion cannot prove the result was useful or saved. A retry can give one visit both a failure and a result.
+- Device failures require an explicit memory or device capability error on a failed, blocked or timed-out run. The device is the entry device class. An unfinished run stays unresolved. A close or interruption is counted separately. Possible abandonment means a cancellation or unfinished close without any success in scope. Silence, hiding a tab and missing starts alone do not qualify.
+- The seven-day return share uses only detailed entries with a known local day band. Same-day visits count. `return_results` counts those returning visits with a result. This cannot show that an earlier visit used the same tool or came from search. Rates are fractions, with `null` for missing denominators.
+- Optionally pass `--pages` alone or alongside `--report` with a saved [Search Console Web response](https://developers.google.com/webmaster-tools/v1/searchanalytics/query) grouped only by `page` (`responseAggregationType: byPage`). Keep its date range separately. The reader accepts exact public home, install, tool and task addresses and prints fixed page labels, clicks, impressions and CTR. Other addresses are skipped. Search Console can omit rows and include internal activity. Keep visibility separate from outcomes and never use clicks as the denominator for tool success.
+
 ## Bing AI citations
 
 For each window, export [Bing AI Performance](https://www.bing.com/webmasters/help/ai-performance-9f8e7d6c). Record **total citations**, **average unique pages cited per day** and citation counts for the four launch URLs. Select a recurring grounding query and check which page Bing cites for that task.
