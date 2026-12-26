@@ -32,22 +32,28 @@ export function intentFor(query) {
  */
 export function rankTools(query, tools) {
   const q = String(query ?? "").trim().slice(0, 512);
-  if (!q) return { tools, matched: tools.length, message: "" };
+  const browse = { tools, matched: tools.length, message: "" };
+  if (!q) return browse;
   const byId = Object.fromEntries(tools.map(t => [t.id, t]));
   const { liveMatches, boundary, clear, strongCatalog } = searchCatalog(q, byId);
-  // Only filler words, like "what do you have": browse, in the usual order.
-  if (clear === undefined && liveMatches.length === tools.length) return { tools, matched: tools.length, message: "" };
-  // Pauses and words cut from a video are an edit. From sound alone, pauses are Clean Up Audio's job.
-  // Checked here, not in intentFor, which must stay free of imports.
+  // Filler words browse in the usual order, even in a filtered list.
+  if (!boundary && clear === undefined) return browse;
   const lower = q.toLowerCase();
   const first = liveMatches[0]?.id;
   const video = clear && ["add-captions", "edit-video", "reframe-video"].includes(first);
-  // Let the catalog keep the requested order of transcription and speaker labeling.
-  const wordsFirst = first === "transcribe" && transcriptionFirst(lower);
-  const intent = boundary || video || wordsFirst || strongCatalog ? null : cutsVideoSpeech(lower) ? "edit-video" :
-    wantsVerticalVideo(lower) ? "reframe-video" : intentFor(q);
-  const likely = [...new Set([intent, ...liveMatches.map(t => t.id)])].map(id => byId[id]).filter(Boolean);
-  // One or two letters are a word being typed, not a miss.
-  const message = boundary?.message ?? (likely.length && (intent || clear) || q.length < 3 ? "" : NO_TOOL.message);
-  return { tools: [...likely, ...tools.filter(t => !likely.includes(t))], matched: likely.length, message };
+  const transcript = first === "transcribe";
+  const intent = boundary || video || strongCatalog || transcript && transcriptionFirst(lower) ? null :
+    cutsVideoSpeech(lower) ? "edit-video" : wantsVerticalVideo(lower) ? "reframe-video" : intentFor(q);
+  // A hidden tool cannot lend its confidence to an unrelated result.
+  if (boundary || intent && !byId[intent] ||
+      !strongCatalog && /^(please )?(clone (\w+ ){0,2}voice|voice clon\w*)\b/.test(lower)) {
+    return { tools, matched: 0, message: (boundary ?? NO_TOOL).message };
+  }
+  const likely = new Set(intent ? [byId[intent]] : []);
+  for (const t of liveMatches) likely.add(byId[t.id]);
+  // These phrases confirm a weak first choice without changing the order.
+  const visual = first === "find-moments" && /\b(search|find) .*\b(video|footage) (for|where)\b/.test(lower);
+  const written = transcript && /\b(verbatim|typed out|written out)\b/.test(lower);
+  const message = intent || first && clear || visual || written || q.length < 3 ? "" : NO_TOOL.message;
+  return { tools: [...likely, ...tools.filter(t => !likely.has(t))], matched: likely.size, message };
 }
