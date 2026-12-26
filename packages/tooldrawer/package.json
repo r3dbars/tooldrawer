@@ -61,7 +61,7 @@
     "@shiguredo/rnnoise-wasm": "2025.1.5",
     "cmu-pronouncing-dictionary": "3.0.0",
     "onnxruntime-node": "1.31.1",
-    "playwright-core": "1.66.0",
+    "playwright-core": "1.66.1",
     "sharp": "0.35.6",
     "zod": "4.6.7"
   },
