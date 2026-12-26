@@ -147,3 +147,104 @@ test("full-size attention splits queries in order while retaining all keys and v
   assert.equal(lengths.reduce((a, b) => a + b), q.length);
   assert.equal(next, q.length);
 });
+
+test("oriented portrait is cropped upright and translucent pixels blend over white in sRGB", async () => {
+  const bitmap = { width: 19, height: 37, close() {} };
+  const file = new Blob(["synthetic rotated photo"], { type: "image/jpeg" });
+  const mock = load({
+    async createImageBitmap(input, options) {
+      assert.equal(input, file);
+      return options.imageOrientation === "from-image" ? bitmap : { ...bitmap, width: 37, height: 19 };
+    },
+    OffscreenCanvas: class {
+      constructor(w, h) {
+        assert.deepEqual([w, h], [16, 32]);
+      }
+      getContext(type, options) {
+        assert.deepEqual([type, options.colorSpace], ["2d", "srgb"]);
+        const data = new Uint8ClampedArray(16 * 32 * 4);
+        return {
+          fillRect(...rect) {
+            assert.equal(this.fillStyle, "white");
+            assert.deepEqual(rect, [0, 0, 16, 32]);
+            data.fill(255);
+          },
+          drawImage(image, ...rect) {
+            assert.equal(image, bitmap);
+            assert.deepEqual(rect, [-1, -2, 19, 37]);
+            assert.equal(this.imageSmoothingQuality, "high");
+            // Synthetic source-over raster. Leave the transparent corner
+            // untouched and blend half-opaque red at the opposite corner.
+            data[data.length - 3] *= 127 / 255;
+            data[data.length - 2] *= 127 / 255;
+          },
+          getImageData: () => ({ data }),
+        };
+      }
+    },
+  });
+  const { width, height, rgb } = await mock.prepare(file);
+  assert.deepEqual([width, height], [16, 32]);
+  assert.deepEqual([...rgb.slice(0, 3)], [1, 1, 1]);
+  assert.deepEqual([...rgb.slice(-3)], [1, Math.fround(-1 / 255), Math.fround(-1 / 255)]);
+});
+
+test("reference rounding stays within 4096 tokens in either orientation", () => {
+  for (const [w, h] of [[2626, 400], [16385, 99], [8000, 6000], [16, 16], [1024, 1024], [32000, 128]]) {
+    for (const [x, y] of [[w, h], [h, w]]) {
+      const { width, height, left, top, scaledWidth, scaledHeight } = edit.geometry(x, y);
+      assert.ok(width * height <= 1024 ** 2);
+      for (const [side, scaled, offset] of [[width, scaledWidth, left], [height, scaledHeight, top]]) {
+        assert.ok(side >= 16 && side <= 16384 && side % 16 === 0);
+        assert.ok(offset >= 0 && offset === Math.floor((scaled - side) / 2));
+      }
+    }
+  }
+  for (const side of [0, NaN, Infinity, -1, 16.5])
+    assert.throws(() => edit.geometry(side, 32), /dimensions/);
+  assert.throws(() => edit.geometry(60000, 16), /Crop/);
+});
+
+test("bad files fail before drawing and oversize files skip decode", async () => {
+  let attempts = 0;
+  const mock = load({
+    createImageBitmap() {
+      attempts++;
+      throw Error("private decoder detail");
+    },
+  });
+  class LargeBlob extends Blob {
+    get size() { return 64 * 1024 ** 2 + 1; }
+  }
+  await assert.rejects(mock.prepare(new LargeBlob()), /64 MiB/);
+  await assert.rejects(mock.prepare({ size: 1 }), /Choose an image/);
+  assert.equal(attempts, 0);
+  await assert.rejects(mock.prepare(new Blob(["broken"])), /^Error: Could not open the picture\. Try a PNG or JPEG\.$/);
+  assert.equal(attempts, 1);
+});
+
+test("decoded references close even on oversized input, lost canvas or truncated readback", async () => {
+  for (const failure of ["large", "missing", "lost", "short"]) {
+    let closed = 0, allocations = 0;
+    const mock = load({
+      async createImageBitmap() {
+        return { width: failure === "large" ? 8001 : 16, height: failure === "large" ? 8000 : 16,
+          close() { closed++; } };
+      },
+      OffscreenCanvas: class {
+        getContext() {
+          allocations++;
+          if (failure === "missing") return null;
+          return {
+            fillRect() {}, drawImage() {},
+            isContextLost: () => failure === "lost",
+            getImageData: () => ({ data: new Uint8ClampedArray(failure === "short" ? 4 : 1024) }),
+          };
+        }
+      },
+    });
+    await assert.rejects(mock.prepare(new Blob(["picture"])), failure === "large" ? /64 megapixels/ : /smaller PNG/);
+    assert.equal(allocations, failure === "large" ? 0 : 1);
+    assert.equal(closed, 1);
+  }
+});

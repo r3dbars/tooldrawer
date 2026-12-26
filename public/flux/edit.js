@@ -1,19 +1,36 @@
 // Loaded only by the classic worker for a single-reference FLUX.2 klein edit.
 // worker.postMessage({ action: "generate", prompt, size, reference: file });
 // Pass one browser-decodable File or Blob, or omit it for text-to-image.
-// size (512 or 1024) controls the output only. The reference keeps its own
+// size controls the output only. The reference keeps its own
 // grid, downscaled to 1 MP and center-cropped to multiples of 16 if needed.
 // Listen for {status}, {transfer}, {error} or {blob, size, stored, ready}.
 // Keep the returned PNG Blob for saving. Terminate the worker to cancel.
 self.fluxEdit = (() => {
+  // Bound encoded bytes before decoding, then check the oriented bitmap
+  // before allocating a canvas. Allow large phone photos (including 48 MP).
+  const maxBytes = 64 * 1024 ** 2;
+  const maxPixels = 1024 ** 2;
+
   function geometry(width, height) {
+    if (![width, height].every((n) => Number.isSafeInteger(n) && n > 0))
+      throw Error("Could not read the picture dimensions. Try a PNG or JPEG.");
+    if (width * height > 64_000_000)
+      throw Error("Resize the picture to 64 megapixels or less.");
+    if (Math.min(width, height) < 16)
+      throw Error("Choose a larger picture with at least 16 pixels on each side.");
     // Match mflux reference_dims independently of the output canvas.
-    const scale = Math.min(1, 1024 / Math.sqrt(width * height));
+    const scale = Math.min(1, 1024 / Math.sqrt(width * height), 16384 / Math.max(width, height));
     const w = Math.round(width * scale), h = Math.round(height * scale);
     width = w - w % 16;
     height = h - h % 16;
     if (width < 16 || height < 16)
-      throw Error("Choose a larger picture with at least 16 pixels on each side.");
+      throw Error("Crop the long side of the picture so the shorter side stays at least 16 pixels.");
+    // Rounding can push the grid over 4096 tokens. Keep the short side
+    // intact and fit as many whole tiles as possible on the long side.
+    if (width * height > maxPixels) {
+      if (width >= height) width = 16 * Math.floor(maxPixels / (16 * height));
+      else height = 16 * Math.floor(maxPixels / (16 * width));
+    }
     return {
       width, height, scaledWidth: w, scaledHeight: h,
       left: Math.floor((w - width) / 2), top: Math.floor((h - height) / 2),
@@ -22,17 +39,29 @@ self.fluxEdit = (() => {
 
   async function prepare(blob) {
     if (!(blob instanceof Blob) || !blob.size) throw Error("Choose an image to edit.");
-    const image = await createImageBitmap(blob, { imageOrientation: "from-image" })
-      .catch(() => { throw Error("Could not open the picture. Try a PNG or JPEG."); });
+    if (blob.size > maxBytes) throw Error("Choose a picture no larger than 64 MiB.");
+    let image;
+    try {
+      image = await createImageBitmap(blob, { imageOrientation: "from-image" });
+    } catch {
+      throw Error("Could not open the picture. Try a PNG or JPEG.");
+    }
     try {
       const { width, height, scaledWidth, scaledHeight, left, top } =
         geometry(image.width, image.height);
-      const ctx = new OffscreenCanvas(width, height).getContext("2d");
-      ctx.fillStyle = "white";
-      ctx.fillRect(0, 0, width, height);
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(image, -left, -top, scaledWidth, scaledHeight);
-      const { data } = ctx.getImageData(0, 0, width, height);
+      let data;
+      try {
+        const ctx = new OffscreenCanvas(width, height).getContext("2d", { colorSpace: "srgb" });
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, width, height);
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(image, -left, -top, scaledWidth, scaledHeight);
+        data = ctx.getImageData(0, 0, width, height).data;
+        if (ctx.isContextLost?.() || data.length !== width * height * 4)
+          throw Error("Incomplete picture");
+      } catch {
+        throw Error("Could not read the picture. Try a smaller PNG or JPEG.");
+      }
       const rgb = new Float32Array(width * height * 3);
       for (let i = 0, j = 0; i < data.length; i += 4)
         for (let c = 0; c < 3; c++) rgb[j++] = 2 * (data[i + c] / 255) - 1;
