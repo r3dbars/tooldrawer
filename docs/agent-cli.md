@@ -1,6 +1,6 @@
 # Use ToolDrawer from a terminal or an agent
 
-ToolDrawer in this checkout runs all eight website tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open all eight tools in Claude or ChatGPT.
+ToolDrawer in this checkout runs the website tools from a terminal or a local agent. It is free and needs no account or API key. Use `https://tooldrawer.app/mcp` to open the full hosted catalog in Claude or ChatGPT. The Claude directory endpoint (`/mcp/claude`) lists Speech to Text only.
 
 ### Video in restricted terminals
 
@@ -816,7 +816,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs list --json` and `s
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
 | `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version with the same files | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
-| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` and `/mcp/claude` each list eight tools plus discovery and routing | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
+| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` lists 11 media tools plus discovery and routing, `/mcp/claude` lists Speech to Text plus those helpers | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
 | Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/client-setup.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
 | `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. |
 

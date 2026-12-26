@@ -256,8 +256,8 @@ const MAX_SEARCH_RESULTS = 8;
 const MAX_INSTEAD_ITEMS = 12;
 const MAX_SUGGESTIONS = 8;
 const META_NAMES = new Set(["find_tool", "open_tool"]);
-const OPEN_TOOL_ID_DESCRIPTION =
-  "home for the library, or a lowercase tool ID from find_tool, such as voice, transcribe, cutout or clean-audio.";
+const FULL_QUERY_EXAMPLE = "remove a photo background";
+const DIRECTORY_QUERY_EXAMPLE = "transcribe a voice memo";
 
 const directoryUri = `ui://tooldrawer/claude-${DIRECTORY_HASH}.html`;
 const directoryMeta = {
@@ -335,24 +335,46 @@ export const TOOLS = selectListedTools(CALLABLE_TOOLS, MAX_DIRECT_LIST_TOOLS);
 export const ALL_TOOLS = selectListedTools(CALLABLE_TOOLS, Infinity);
 const LISTED_FULL_NAMES = new Set(TOOLS.map(t => t.name));
 
+function withDirectoryQuery(tool) {
+  const swap = text => text.replaceAll(FULL_QUERY_EXAMPLE, DIRECTORY_QUERY_EXAMPLE);
+  return {
+    ...tool,
+    description: swap(tool.description),
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        query: {
+          ...tool.inputSchema.properties.query,
+          description: swap(tool.inputSchema.properties.query.description),
+        },
+      },
+    },
+  };
+}
+
 const DIRECTORY_CALLABLE_TOOLS = CALLABLE_TOOLS
   .filter(t => directoryNames.has(t.name) || META_NAMES.has(t.name))
   .map(t => {
-    if (t.name === "find_tool") return t;
+    if (t.name === "find_tool") return withDirectoryQuery(t);
     const entry = { ...t, _meta: directoryMeta };
     if (t.name === "open_tool") {
+      const ids = directoryIds.join(", ");
+      const openOut = { ...t.outputSchema.properties };
+      delete openOut.text;
+      delete openOut.voice;
+      entry.description =
+        `Open one ToolDrawer tool panel by tool_id (${ids}), or the library with home, and return its webUrl. Use it to browse, not when a direct call fits. To search by task use find_tool. Nothing runs until the user acts in the panel; files stay on the device. IDs outside this list are refused.`;
       entry.inputSchema = {
         ...t.inputSchema,
         properties: {
           tool_id: {
             type: "string",
             ...(directoryIds.length <= MAX_DIRECT_LIST_TOOLS ? { enum: ["home", ...directoryIds] } : {}),
-            description: OPEN_TOOL_ID_DESCRIPTION,
+            description: `home for the library, or a lowercase tool ID from find_tool: ${ids}.`,
           },
-          text: { type: "string", description: OPEN_TOOL_TEXT_DESCRIPTION },
-          voice: { type: "string", enum: VOICE_IDS, description: "Optional voice ID, such as af_heart. Only for tool_id voice." },
         },
       };
+      entry.outputSchema = { ...t.outputSchema, properties: openOut };
     }
     return entry;
   });
@@ -462,11 +484,13 @@ const DIR_UI_META_PREFIX = DIR_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":'
 
 const INSTRUCTIONS_BASE =
   "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool. Never claim the file has already been processed.";
+const FOCUSED_INSTRUCTIONS =
+  "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Never claim the file has already been processed. For other tasks call find_tool, then open the result with open_tool.";
 const MCP_INSTRUCTIONS = {
   full:
     INSTRUCTIONS_BASE +
     " For other tasks call find_tool, then open the result with open_tool. ToolDrawer is free and needs no account. When someone asks how to get a supported result, offer the matching panel and explain the next step. They can use the returned webUrl on another device. Respect a chosen alternative.",
-  focused: INSTRUCTIONS_BASE + " For other tasks call find_tool, then open the result with open_tool.",
+  focused: FOCUSED_INSTRUCTIONS,
 };
 
 function initializeTails(instructions) {
@@ -656,9 +680,11 @@ function getFindAllCached(origin, focused) {
 
   const truncated = liveMatches.length > MAX_FULL_BROWSE;
   const shown = truncated ? featuredBrowseSlice(liveMatches, focused) : liveMatches;
+  const readyCount = liveMatches.length;
+  const readyPhrase = readyCount === 1 ? "1 ready tool" : `${readyCount} ready tools`;
   const note = truncated
     ? `ToolDrawer has ${totalLive} ready tools (${categoryBreakdown(liveMatches)}). Showing ${shown.length} featured tools. Pass a short task query to find_tool to search all ${totalLive} tools, then open any result with open_tool. Choose files in the panel for local processing.`
-    : `ToolDrawer has ${liveMatches.length} ready tools. Pick the one that makes the result the user wants. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+    : `ToolDrawer has ${readyPhrase}. Pick the one that makes the result the user wants. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
 
   const readyNow = shown.map((tool) => summarizeLiveTool(tool, origin, focused));
   const payload = {
@@ -759,10 +785,10 @@ function buildFindToolPayload(query, origin, focused) {
 
 // The local server and saved prompts use other names for the same tools. Say
 // which call works here. Never repeats the caller's text.
-function unknownCallMessage(name) {
+function unknownCallMessage(name, served = TOOLS_BY_NAME) {
   if (name === localBatch.call.name) return `Unknown tool. ${name} is on the local server only, in tooldrawer ${BATCH_SINCE} or later. To process many files in a terminal, run ${localBatch.cliCommand}`;
   const tool = getToolById(name);
-  if (!tool) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
+  if (!tool || !served.has(tool.mcpToolName)) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
   return `Unknown tool. On this server the call is ${tool.mcpToolName}.${tool.id === "voice" ? "" : " " + fileHelp(tool)}`;
 }
 
@@ -877,7 +903,7 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         uri,
         name: "ToolDrawer Interactive App",
         description: focused
-          ? "ToolDrawer local audio, image and video tools."
+          ? "ToolDrawer Speech to Text. Choose a recording in the panel; processing stays on the device."
           : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Remove Fillers & Pauses, Add Captions, Reframe Video and Image Upscaler).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
@@ -1078,7 +1104,7 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
 
       const toolMap = focused ? DIRECTORY_TOOLS_BY_NAME : TOOLS_BY_NAME;
       const schema = toolMap.get(name)?.inputSchema;
-      if (!schema) return jsonRpcError(id, -32602, unknownCallMessage(name));
+      if (!schema) return jsonRpcError(id, -32602, unknownCallMessage(name, toolMap));
       const required = schema.required;
       if (required) {
         for (let i = 0; i < required.length; i++) {

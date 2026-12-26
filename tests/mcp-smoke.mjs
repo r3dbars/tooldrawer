@@ -703,9 +703,7 @@ const featuredLinks = Object.keys(websiteApps).map(id => "/" + id);
 deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved homepage tools in order");
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
-deepStrictEqual(list.sort(), [
-  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music", "open_tool", "find_tool",
-].sort());
+deepStrictEqual(list.sort(), ["transcribe_audio", "open_tool", "find_tool"].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");
 const focusedUri = focusedHome._meta.ui.resourceUri;

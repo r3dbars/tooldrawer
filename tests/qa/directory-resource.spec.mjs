@@ -76,14 +76,14 @@ test("@directory @embedded every directory tool opens from its own call without 
 test("@directory @embedded teardown answers the host and stops accepting tool results", async ({ page, request }) => {
   const app = await open(page, request);
   const panel = app.getByRole("main");
-  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "cutout", arguments: {} }));
-  await expect(panel).toHaveAttribute("data-panel", "cutout");
+  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "transcribe_audio", arguments: {} }));
+  await expect(panel).toHaveAttribute("data-panel", "transcribe");
   const reply = await page.evaluate(() => new Promise(resolve => {
     addEventListener("message", event => event.data?.id === 77 && resolve(event.data));
     document.querySelector("iframe").contentWindow.postMessage({ jsonrpc: "2.0", id: 77, method: "ui/resource-teardown", params: {} }, "*");
   }));
   expect(reply).toEqual({ result: {}, jsonrpc: "2.0", id: 77 });
-  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "upscale", arguments: {} }));
+  await post(page, "ui/notifications/tool-result", await call(request, "tools/call", { name: "open_tool", arguments: { tool_id: "home" } }));
   await page.waitForTimeout(300);
-  await expect(panel).toHaveAttribute("data-panel", "cutout");
+  await expect(panel).toHaveAttribute("data-panel", "transcribe");
 });

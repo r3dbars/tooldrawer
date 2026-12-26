@@ -30,16 +30,25 @@ const LIVE = TOOLS_CATALOG.filter((tool) => tool.status === "live");
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
 // A tool past the eleven direct calls is found with find_tool and opened with open_tool.
-const COUNTS = { "/mcp": 13, "/mcp/claude": 13, local: LOCAL_TOOLS.length };
+const COUNTS = { "/mcp": 13, "/mcp/claude": 3, local: LOCAL_TOOLS.length };
 const DIRECT = ["read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video",
   "find_moments", "identify_speakers", "remove_music"];
 
-test("the signed-in review tables include every hosted media tool", () => {
-  for (const [file, heading] of [["docs/directory-acceptance.md", "| Panel | Call |"], ["docs/connector-submission.md", "| App and expected call | Prompt |"], ["docs/connector-submission.md", "| # | Call | Prompt |"]]) {
+test("the signed-in review tables include every hosted media tool", async () => {
+  const { directoryIds } = await import("../src/edition.js");
+  const { getToolById } = await import("../src/worker/catalog.js");
+  for (const [file, heading] of [["docs/directory-acceptance.md", "| Panel | Call |"], ["docs/connector-submission.md", "| App and expected call | Prompt |"]]) {
     const body = readFileSync(path.join(ROOT, file), "utf8");
     const table = body.split(/\n\s*\n/).find(block => block.includes(heading));
     assert.ok(table, file);
     for (const tool of LIVE) assert.ok(table.includes(tool.mcpToolName), file + " needs a test for " + tool.mcpToolName);
+  }
+  const claude = readFileSync(path.join(ROOT, "docs/connector-submission.md"), "utf8").split(/^### Claude$/m)[1]?.split(/^### ChatGPT$/m)[0] ?? "";
+  const numbered = claude.split(/\n\s*\n/).find(block => block.includes("| # | Call | Prompt |"));
+  assert.ok(numbered, "Claude packet needs a numbered review table");
+  for (const id of directoryIds) {
+    const name = getToolById(id).mcpToolName;
+    assert.ok(numbered.includes(name), "Claude packet needs a test for " + name);
   }
 });
 
@@ -117,7 +126,8 @@ test("MCP surfaces list the promised number of tools", { skip: !generated && "ru
   const focused = await mcpTools("/mcp/claude");
   assert.equal(full.length, COUNTS["/mcp"], "/mcp tools/list");
   assert.equal(focused.length, COUNTS["/mcp/claude"], "/mcp/claude tools/list");
-  for (const name of DIRECT) assert.ok(full.includes(name) && focused.includes(name), `both servers list ${name}`);
+  for (const name of DIRECT) assert.ok(full.includes(name), `/mcp lists ${name}`);
+  assert.deepEqual([...focused].sort(), ["find_tool", "open_tool", "transcribe_audio"]);
   const call = async (name, args) => (await (await worker.fetch(new Request(ORIGIN + "/mcp", {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
@@ -190,10 +200,9 @@ test("the local video command edits a file and the hosted call only opens the ed
   const local = LOCAL_TOOLS.find((tool) => tool.mcpName === "edit_video");
   assert.deepEqual(local.jsonSchema.input.required, ["inputPath"]);
   assert.ok(local.jsonSchema.output.required.includes("path"), "the next step needs the saved path");
-  for (const endpoint of ["/mcp", "/mcp/claude"]) {
-    const hosted = (await mcpToolList(endpoint)).find((tool) => tool.name === "edit_video");
-    assert.deepEqual(Object.keys(hosted.inputSchema.properties ?? {}).filter((key) => /path|remove|shorten/i.test(key)), [], endpoint);
-  }
+  const hosted = (await mcpToolList("/mcp")).find((tool) => tool.name === "edit_video");
+  assert.deepEqual(Object.keys(hosted.inputSchema.properties ?? {}).filter((key) => /path|remove|shorten/i.test(key)), [], "/mcp");
+  assert.equal((await mcpToolList("/mcp/claude")).find((tool) => tool.name === "edit_video"), undefined);
   for (const page of ["/llms.txt", "/llms-full.txt", ...["tooldrawer", VIDEO_SKILL].map(skillPath)]) {
     assert.ok((await (await get(page)).text()).includes(`${ORIGIN}/edit-video`), page + " links the editor");
   }

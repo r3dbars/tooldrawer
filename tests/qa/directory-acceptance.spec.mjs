@@ -350,10 +350,11 @@ test.describe("@directory-acceptance ChatGPT review cases at 390px", () => {
   }
 });
 
-// The five directory prompts do not exercise the video workers. Use a real
-// upload for Reframe because its built-in sample skips the analysis worker.
+// The Claude edition is Speech to Text only, so these video workers run on the
+// ChatGPT /mcp review path. Use a real upload for Reframe because its built-in
+// sample skips the analysis worker.
 for (const name of ["edit_video", "add_captions", "reframe_video"]) {
-  test(`@directory-acceptance @${name} ChatGPT video panel with blob workers only`, async ({ page, request }) => {
+  test(`@directory-acceptance @${name.replaceAll("_", "-")} ChatGPT video panel with blob workers only`, { tag: "@required" }, async ({ page, request }) => {
     const t = await launch(page, request, HOSTS.chatgpt, name);
     if (name === "reframe_video") {
       await t.panel.locator('input[type="file"]').setInputFiles(WIDE_CLIP);
