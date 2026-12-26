@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Image variations · Private preview</title>
+<style>
+  body { max-width: 980px; margin: 3rem auto; padding: 0 1rem; color: #20252a; background: #faf9f6; font: 16px/1.45 system-ui }
+  p { max-width: 70ch }
+  .rail { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin:.8rem 0 }
+  [hidden] { display:none }
+  textarea, input, button, select { font:inherit; border:1px solid #aaa; border-radius:8px; padding:.6rem; background:white; color:inherit; box-sizing:border-box; max-width:100%; min-height:44px }
+  textarea { width:100%; min-height:5rem; display:block; margin:.5rem 0 }
+  button, summary { cursor:pointer; font-weight:600 }
+  .primary { background:#20252a; color:white }
+  :disabled { opacity:.65; cursor:default }
+  summary { padding:.6rem 0 }
+  .gallery { display:grid; gap:1rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)) }
+  .gallery img { width:100%; height:auto; display:block; margin-top:.5rem }
+</style>
+<main>
+  <h1>Make three variations of a picture</h1>
+  <p>Choose Add reference, describe a change and compare each version with the original. Check faces, lettering and small details before you save a PNG.</p>
+  <p>Private desktop preview. Your picture stays here. Requires WebGPU and the saved 16 GB Original model. No model downloads. Use one PNG, JPEG or WebP up to 32 MiB and 24 megapixels.</p>
+  <section id="panel"></section>
+</main>
+<script type="module" src="./start.mjs"></script>
+</html>
