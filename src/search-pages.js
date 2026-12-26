@@ -163,29 +163,29 @@ export const SEARCH_PAGES = [
   {
     path: "/remove-background",
     tool: "cutout",
-    title: "Remove Background From a Photo Free, No Upload | ToolDrawer",
+    title: "Remove a Photo Background for Free Without Uploading | ToolDrawer",
     description:
       "Remove a photo background for free in your browser and save a transparent PNG. No sign-up, and the photo never leaves your device.",
     h1: "Remove a photo background for free",
-    lede: "Choose a photo. Check the edges against a dark background, then switch back to Transparent and save the PNG. Your photo stays in your browser.",
+    lede: "Choose a photo with one clear subject. Cut it out in your browser and save a transparent PNG. No upload or account needed.",
     sections: [
       {
-        h: "How to check a cutout before using it on a product page",
+        h: "How do I check that the background is really transparent?",
         steps: [
           "Open [Background Remover with a flower photo](/cutout#example) and choose Cut out the daisy sample.",
-          "Switch Background between Dark and White. Look for missing petal tips and bits of the old background between petals. For a product photo, check narrow gaps like the inside of a mug handle.",
-          "Choose Save transparent PNG. Place the file on a colored slide. The slide color should show through the gaps.",
+          "Switch between Dark and White. Look for missing petal tips and bits of the old background in the gaps.",
+          "Switch back to Transparent and choose Save transparent PNG. Place the file on a colored slide. The slide color should show between the petals.",
         ],
       },
       {
-        h: "Why nothing is uploaded",
+        h: "What does my browser download?",
         p: [
-          `On first use, your browser downloads OR-MBG, an open background removal model. The download is about ${DOWNLOAD_SIZE.cutout}. It runs in this tab, so your photo never leaves your device. There is no account and no watermark.`,
+          `The first time you use the tool, your browser downloads about ${DOWNLOAD_SIZE.cutout} for the background removal model. It runs in this tab.`,
         ],
       },
       {
-        h: "What you keep",
-        p: ["A PNG of your photo with a transparent background, or with a solid white or dark one. The preview background only appears in the file if you choose the save button that names it."],
+        h: "Use your own photo",
+        p: ["Choose a JPG, PNG, WebP or HEIC. Drag the slider toward Original to see what the tool removed. Slide back to Cutout and pick Transparent, White or Dark. The save button names the background you’ll get."],
       },
       {
         h: "Limits",
@@ -197,11 +197,11 @@ export const SEARCH_PAGES = [
       },
     ],
     faq: [
-      { q: "Is my photo uploaded?", a: "No. The model runs in your browser, and the photo stays on your device." },
-      { q: "Can I get a white background instead?", a: "Yes. Pick White under Background, then choose Save with white background." },
+      { q: "Can I put the subject on a different photo?", a: "Yes. Save the transparent PNG and layer it over the other photo in an image editor. This page offers transparent, white and dark backgrounds." },
+      { q: "Can I get a white background instead?", a: "Yes. Pick White under Background, then choose Save with white background. See [how to check a product photo](/product-photo) for leftover shadows." },
       { q: "Is there a watermark or size limit?", a: "There is no watermark. Photos larger than 4,096 pixels on the longest side are scaled down." },
     ],
-    related: ["/upscale-small-image", "/free-text-to-speech", "/free-transcription"],
+    related: ["/portrait-cutout", "/transparent-sticker", "/upscale-small-image"],
   },
   {
     path: "/remove-background-noise",
@@ -253,45 +253,41 @@ export const SEARCH_PAGES = [
     tool: "upscale",
     title: "Free Small Image Upscaler | Enlarge up to 4× | ToolDrawer",
     description:
-      "Enlarge a small logo, icon or thumbnail up to 4× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
-    h1: "Enlarge a small image up to 4×",
-    lede: "Try a small JPG, PNG, WebP or HEIC. Check the edges at 100% before you save the PNG. The original can be up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
+      "Enlarge a small image up to 4× for free in your browser. Compare the original and enhanced versions, set the width and save a PNG. No upload or account.",
+    h1: "Enlarge a small image up to 4× for free",
+    lede: "Enlarge a JPG, PNG, WebP or HEIC in your browser and save a PNG. Input limits are 600,000 pixels, 1,024 pixels per side and 12 MB.",
     sections: [
       {
-        h: "Enlarge a 240 × 160 photo for a slide",
+        h: "How do I make a 240 × 160 photo four times as wide?",
         steps: [
           "Open [Image Upscaler with a small photo](/upscale#example) and choose Upscale the butterfly sample.",
-          "Zoom in and drag the divider across the wing edges. Check that the outline is a single edge.",
-          "Choose Save PNG at the full 4× size. Check the saved image properties for 960 × 640 pixels. For a smaller slide image, enter 480 in Export width to get 480 × 320.",
+          "Use + to zoom in. Drag the divider across a wing to compare Original with Enhanced. Look for a second outline along the edge.",
+          "Leave Export width at 960 and choose Save PNG. Open the saved file and check that it measures 960 × 640 pixels.",
         ],
       },
       {
         h: "Will my image fit?",
         p: [
-          "Multiply the width by the height. An 800 × 750 thumbnail fits exactly. A 900 × 900 image has 810,000 pixels, so crop it first. Neither side can exceed 1,024 pixels.",
+          "Multiply the width by the height. An 800 × 750 thumbnail fits exactly. A 900 × 900 image has 810,000 pixels. Crop it to the part you need before choosing it here.",
         ],
       },
       {
-        h: "Check the edges before saving",
-        steps: [
-          "Choose a small image. Your browser downloads the model and enlarges the image on your device.",
-          "Zoom in and drag the divider to compare curves, thin lines and lettering.",
-          "Keep the full 4× size or enter a smaller Export width. Check the height beside it and choose Save PNG.",
-        ],
+        h: "Choose the size you need",
+        p: ["The preview shows the full 4× enlargement. For a narrower image, enter a lower Export width and check the height beside it. The tool resizes the image when you save, so check the PNG at the size you’ll use it."],
       },
       {
         h: "What happens to a transparent background?",
         p: [
-          "The PNG keeps transparency. Place it over a contrasting color to check the edges. To isolate a subject first, use [Background Remover](/remove-background). For cutouts up to 1,024 pixels per side, it offers to enlarge the transparent PNG and shows any resizing needed first.",
+          "The PNG keeps transparency. To isolate a subject first, use [Background Remover](/remove-background). For cutouts up to 1,024 pixels per side, it offers to enlarge the transparent PNG and shows any resizing needed first.",
         ],
       },
     ],
     faq: [
       { q: "Is my image uploaded?", a: "No. The image stays in your browser. The tool is free and needs no account. See the [privacy policy](/privacy)." },
-      { q: "Can it recover unreadable text?", a: "No. The model estimates detail and can change letter shapes. Check any lettering against the original." },
+      { q: "Can it recover unreadable text?", a: "No. The model estimates detail and can change letter shapes. [Check the lettering](/upscale-lettering) against the original." },
       { q: "Can I double the size instead?", a: "Yes. For a 320 × 180 image, enter 640 in Export width. The height adjusts to 360 pixels." },
     ],
-    related: ["/remove-background"],
+    related: ["/double-image-size", "/enlarge-transparent-png", "/upscale-lettering"],
   },
   {
     path: "/remove-filler-words",
@@ -1158,129 +1154,122 @@ function workflowPages() {
       ],
     },
     "/product-photo": {
-      description: "Cut out a product for a shop listing. How a mug scored on a contrasting wall and a white one, what to check, and a square white image in one command.",
-      lede: "Photograph the product against a wall of a different color. In our test that gave a clean edge. A white mug on a near-white wall kept part of its shadow and came out partly see-through.",
+      title: "Put a Product Photo on a White Background for Free | ToolDrawer",
+      description: "Give your product photo a white background for free. Check for shadows around the edges and save a PNG for your shop without uploading the original.",
+      lede: "Give your product a white background for free. Choose a photo, pick White and check for leftover shadows before saving the PNG.",
       sections: [
-        { h: "Contrast decides the edge", p: ["We compared each cutout with the known outline of a drawn mug. A score of 1 is a perfect match."], list: [
-          "Contrasting wall: 0.99. The hole in the handle was fully clear and the shadow was gone.",
-          "Near-white wall: 0.82. A fifth of the image was left partly see-through, and part of the shadow stayed.",
+        { h: "How do I get a clean white background around a product?", steps: [
+          "Photograph one item against a contrasting wall. For a white mug, try a dark sheet behind it.",
+          "Choose the photo here. Switch to Dark to check the rim and the gap inside the handle, then to White to spot leftover shadow under the mug.",
+          "Choose Save with white background. Open the PNG on a colored page. The area around the product should stay white.",
         ] },
-        { h: "Check before you upload", steps: [
-          "Choose Dark under Background and look inside the handle, then around the rim.",
-          "Choose White and look for a gray smudge under the product. That is leftover shadow.",
-          "Save the transparent PNG, or the white version if the listing needs a plain white photo.",
-        ] },
-        { h: "Make a square listing image", p: ["This command centers the product on a white 1,000 pixel square with a margin of about 8% on each side."],
+        { h: "Why the original background matters", p: ["We compared two cutouts with the known outline of a drawn mug. On a contrasting wall the handle stayed open and the shadow disappeared. On a near-white wall part of the shadow stayed and the mug turned partly transparent."] },
+        { h: "Make a square listing image in a terminal", p: ["The browser keeps the shape of your photo. This command centers the product on a white 1,000 × 1,000 canvas with at least 80 pixels of margin on each side."],
           code: "npx -y tooldrawer cutout mug.jpg --square 1000 --bg white -o mug-square.png" },
       ],
       faq: [
-        { q: "What if the handle fills in?", a: "The wall seen through the hole is too close to the mug's color. Hang a darker or lighter sheet behind it and take the photo again." },
-        { q: "Does it work on glass?", a: "Glass shows the room behind it, so expect to redo it by hand. A plain backdrop close to your shop's background color hides most of the problem." },
+        { q: "What if the handle fills in?", a: "Try a backdrop that stands out through the handle. Leave space between the mug and the wall to soften the shadow." },
+        { q: "Does it work on glass?", a: "Clear glass can keep reflections and colors from the room. Photograph it against white to begin with and check the result for patches that need touching up." },
       ],
     },
     "/portrait-cutout": {
-      description: "Cut out a portrait for a slide and keep the hair. How thin a strand can be before it fades, why cropping first helps, and how to match several speakers.",
-      lede: "Crop to head and shoulders, cut out the portrait and check the hair on the slide's own color. Thick strands stay. Single hairs come out faint.",
+      title: "Free Headshot Cutout for a Speaker Slide | ToolDrawer",
+      description: "Cut out a headshot for free on your device. Check hair and glasses against light and dark colors, then save a transparent PNG for a speaker slide.",
+      lede: "Start with a headshot. Cut it out for free in your browser, check the hairline and save a transparent PNG to place over your slide.",
       sections: [
-        { h: "What happened to hair in our test", p: ["We drew a portrait with loose strands of known widths and measured how solid each one was afterward."], list: [
-          "4 and 8 pixels wide: fully kept.",
-          "2 pixels wide: 45% to 93% solid.",
-          "1 pixel wide: 39% to 63% solid.",
+        { h: "How do I keep fine hair when cutting out a portrait?", steps: [
+          "Crop to head and shoulders in your photo editor first. Leave room around loose strands, then choose the cropped photo here.",
+          "Switch between White and Dark. Compare the hairline and the arms of the glasses with the original.",
+          "Return to Transparent and choose Save transparent PNG. Place it on the slide and check the outline at presentation size.",
         ] },
-        { h: "Why cropping first helps", p: ["The model looks at every photo at 1,024 × 1,024 pixels, then the result is scaled back to full size. In a full-length photo the head gets a small share of those pixels. Crop to head and shoulders and each strand gets more."] },
-        { h: "Put it on the slide", steps: [
-          "Crop the photo, choose it here and compare the edge on White and on Dark.",
-          "Save the transparent PNG and place it on the slide at its final size.",
-          "Look at it from across the room. Faint strands that bother you at full zoom usually vanish.",
-        ] },
-        { h: "Match several speakers", p: ["Run this on each photo. Every portrait is centered in the same 800 pixel square, so they line up on the slide."],
+        { h: "Why cropping first helps", p: ["The model looks at a 1,024 × 1,024 version of the photo. In a full-length portrait the head takes up very few of those pixels. Cropping gives the model more detail to work with."] },
+        { h: "Which strands can disappear?", p: ["In our test with a drawn portrait, strands four pixels wide stayed solid. Single-pixel strands came out partly transparent. The contrast between the hair and the wall matters too."] },
+        { h: "Match several speakers", p: ["Run this command on each photo with a different output name. Each portrait gets an 800 × 800 transparent canvas. Check that the eyes line up when you arrange them on the slide."],
           code: "npx -y tooldrawer cutout speaker.jpg --square 800 -o speaker-square.png" },
       ],
       faq: [
-        { q: "Why is there a pale edge on a dark slide?", a: "The edge pixels still hold some of the old background. A photo taken against a color close to the slide hides it." },
-        { q: "What about glasses?", a: "Look through the lenses for wall color left behind. That part needs an image editor." },
+        { q: "Why is there a pale edge on a dark slide?", a: "The edge pixels can hold some of the old background color. Try a photo taken against a darker wall." },
+        { q: "What about glasses?", a: "Look through the lenses for wall color left behind. Use an image editor to touch up those areas." },
       ],
     },
     "/transparent-sticker": {
-      description: "Turn a photo into a transparent PNG sticker. Trim the empty edge, fit it into 512 pixels, and avoid the black box a JPEG adds.",
-      lede: "Cut out one clear subject and save the transparent PNG. The page keeps the photo's full frame, and one command can trim it to a 512 pixel sticker.",
+      title: "Make a Transparent PNG Sticker From a Photo for Free | ToolDrawer",
+      description: "Make a transparent sticker from a photo for free. Check the gaps around the subject, save a PNG and optionally trim it to a 512 × 512 square in a terminal.",
+      lede: "Cut out one subject for free and save a transparent PNG. The browser keeps the full frame, so crop your photo first for a tighter fit.",
       sections: [
-        { h: "Cut out the shape", steps: [
-          "Choose a photo with one subject and nothing overlapping it. A boot, a toy or a leaf works well.",
-          "Check thin parts such as laces on White and on Dark.",
-          "Save the transparent PNG.",
-        ], after: "In [this flower photo](/examples/daisy.png) and [its cutout](/examples/daisy-cutout.webp), look at the gaps between the petals." },
-        { h: "Trim it to sticker size", p: ["This removes the empty space, then centers the subject in a 512 pixel square."],
+        { h: "How do I make a photo sticker without a box around it?", steps: [
+          "Choose a photo with a clear outline, such as a boot with loose laces. Anything crossing the boot can end up in the sticker.",
+          "Check the gaps between the laces on White and Dark. Switch back to Transparent and choose Save transparent PNG.",
+          "Place the PNG over a bright color. You should see that color around the boot and through the gaps.",
+        ], after: "Try the same check with [this flower](/examples/daisy.png) and [its cutout](/examples/daisy-cutout.webp). Look between the petals." },
+        { h: "Make a 512 × 512 sticker in a terminal", p: ["Run this on the original photo. It trims empty space and centers the boot in a transparent square with a little padding."],
           code: "npx -y tooldrawer cutout boot.jpg --trim --square 512 -o boot-sticker.png",
           after: "Our 1,600 × 1,200 test picture became a 15 KB PNG. With --trim alone it became 1,153 × 898 pixels and 33 KB." },
-        { h: "Keep it a PNG", p: ["We saved the same sticker as a JPEG and its clear corners turned black. JPEG has no transparency, so an app that converts the file fills them in."] },
       ],
       faq: [
-        { q: "Why is there a box around my sticker?", a: "The app changed the file to JPEG or put its own background behind it. Send the PNG as a file, not as a photo." },
+        { q: "Why did the corners turn black when I sent the sticker?", a: "Some apps convert photos to JPEG, which cannot store transparent pixels. Send the original PNG as a file to keep the corners clear." },
         { q: "How do I add a white border?", a: "Open the transparent PNG in an image editor and add an outline or stroke to the layer. This page does not draw one." },
       ],
     },
     "/double-image-size": {
-      description: "Double a thumbnail from 320 × 180 to 640 × 360. Set an exact export width, see how it compares with ordinary resizing, and which sizes fit.",
-      lede: "Type the new width in Export width before you save. For a 320 × 180 thumbnail, enter 640 and the height becomes 360.",
+      title: "Double a Thumbnail to an Exact Pixel Width for Free | ToolDrawer",
+      description: "Double a 320 × 180 thumbnail to 640 × 360 for free. Set the width, check the height and save a PNG without stretching the image or uploading it.",
+      lede: "To double a 320 × 180 thumbnail for free, enter 640 in Export width. The height changes to 360 automatically. Choose Save PNG.",
       sections: [
-        { h: "Set the size", steps: [
-          "Choose the thumbnail and wait for the comparison to appear.",
-          "Enter the width in Export width. The height beside it follows the shape of the image.",
-          "Look at diagonal edges at 100%. Compare them with the original, then choose Save PNG.",
+        { h: "How do I double both dimensions without stretching the image?", steps: [
+          "Choose a thumbnail. The preview starts at 4×, so a thumbnail 320 pixels wide opens with an export width of 1,280.",
+          "Multiply the original width by two. Enter that number in Export width and check the height beside it.",
+          "Choose Save PNG. Open the file properties to confirm 640 × 360 pixels for this example. Check diagonal lines in the saved image for jagged edges.",
         ] },
         { h: "Compared with ordinary resizing", p: [
-          "We shrank a drawn 640 × 360 picture to 320 × 180, enlarged it again and compared it with the original. The Image Upscaler scored 35.9 dB. Ordinary bicubic resizing scored 33.2. Higher is closer to the original.",
-          "The PNG is larger too. It went from 5 KB to 57 KB. To judge by eye, compare [a 224 pixel macaw](/examples/macaw.webp) with [the 672 pixel version](/examples/macaw-3x.webp).",
+          "We reduced a 640 × 360 drawing to 320 × 180 and doubled it again. In this test, Image Upscaler came closer to the original than ordinary bicubic resizing. A different image can give a different result.",
+          "The PNG grew from 5 KB to 57 KB. For a 3× example, compare [a 224-pixel macaw](/examples/macaw.webp) with [the 672-pixel version](/examples/macaw-3x.webp).",
         ] },
-        { h: "Do it in a terminal", code: "npx -y tooldrawer upscale thumb.png --width 640 -o thumb-640.png",
-          after: "The CLI, chat panel and website all enlarge up to 4×. Asking for 1280 here stops with “Width must be an integer from 1 to 1280.”" },
+        { h: "Set the same width in a terminal", code: "npx -y tooldrawer upscale thumb.png --width 640 -o thumb-640.png",
+          after: "For the full 4× enlargement of the same thumbnail, replace --width 640 with --width 1280 and use a new output name." },
       ],
       faq: [
-        { q: "Will my image fit?", a: "It can have up to 600,000 pixels. 1,024 × 576 fits. 1,280 × 720 does not, because one side is over 1,024." },
-        { q: "Can I run it twice to go past 4×?", a: "Only while the first result still fits those limits. The second pass works from estimated detail, so look for a larger original first." },
+        { q: "Will my thumbnail fit?", a: "Start with a file up to 12 MB, 600,000 pixels in total and 1,024 pixels per side. A 1,024 × 576 thumbnail fits. A 1,280 × 720 thumbnail is too wide." },
+        { q: "Can I choose the height separately?", a: "The height follows the width. For a square result, crop the original to a square first." },
       ],
     },
     "/enlarge-transparent-png": {
-      description: "Enlarge a small transparent PNG up to 4× and keep it transparent. What happened to a 256 pixel badge, and how large it will look on a slide.",
-      lede: "Transparency is kept. A 256 × 256 test badge became 1,024 × 1,024 with fully clear corners and a solid middle.",
+      title: "Enlarge a PNG for Free Without Losing Transparency | ToolDrawer",
+      description: "Enlarge a transparent logo or badge up to 4× for free. Keep the corners clear, check for a fringe on your slide and save the larger PNG.",
+      lede: "Choose a transparent PNG to enlarge it for free without filling in the background. A 256 × 256 badge can become a 1,024 × 1,024 PNG.",
       sections: [
-        { h: "What we measured on the badge", list: [
-          "Corners stayed 100% clear and the middle 100% solid.",
-          "Across the whole image, opacity was off by a quarter of one percent on average.",
-          "The soft edge was 1 to 2 pixels wide, so the outline does not look cut with scissors.",
-          "The file grew from 6 KB to 132 KB.",
+        { h: "How can I tell if my enlarged logo is still transparent?", steps: [
+          "Choose the PNG. Zoom in and drag the divider across the outline to compare the original and enlarged edges.",
+          "Keep the full 4× size or set Export width to the width you need. Choose Save PNG.",
+          "Place the saved file on a colored slide. The color should show through the corners and holes in the logo. Try a dark slide too, so you can spot a pale fringe.",
         ] },
-        { h: "How big it will look", p: ["On a 1,920 pixel wide slide, a 256 pixel badge covers 13% of the width before it starts to blur. At 1,024 pixels it covers 53%."] },
-        { h: "Check it on the slide", steps: [
-          "Save the PNG and place it over the slide's real background, not a white page.",
-          "Look at the corners first, then at any holes in the shape.",
-          "If the outline looks hard or doubled, compare it with the original at 100% before you save.",
-        ] },
+        { h: "What we measured on a 256 × 256 badge", p: ["After enlargement the corners stayed fully clear and the center stayed solid. The soft edge was one to two pixels wide. The file grew from 6 KB to 132 KB."] },
+        { h: "How much of a slide will it fill?", p: ["On a 1,920-pixel-wide slide, the original badge covers about 13% of the width at its native size. The enlarged badge covers 53%."] },
       ],
       faq: [
-        { q: "What if my logo has a white box around it?", a: "Then it is not transparent yet. Use [Background Remover](/remove-background) first. It offers to enlarge the result." },
-        { q: "Is there a better source to ask for?", a: "Yes. If the designer has an SVG, use it. It stays sharp at any size and needs no enlarging." },
+        { q: "What if my logo already has a white box around it?", a: "A white background stays white when enlarged. Use [Background Remover](/remove-background) first and check the cutout. If you see Upscale transparent PNG, choose it to pass the cutout straight to Image Upscaler." },
+        { q: "Is there a size limit for the original?", a: "Use a PNG up to 12 MB and 600,000 pixels, with neither side over 1,024 pixels. If you have the original SVG, you can size it directly in a slide editor that supports it." },
       ],
     },
     "/upscale-lettering": {
-      description: "Can you enlarge an image and trust the text? In our test 10 pixel type stayed right and 8 pixel type was misread after enlarging.",
-      lede: "Enlarging makes readable text smoother. It cannot recover text you cannot read. In our test 10 pixel type stayed right, and 8 pixel type changed.",
+      title: "Can I Enlarge a Label for Free and Trust the Text? | ToolDrawer",
+      description: "Enlarge a label for free and compare the lettering with the original. Small digits can change. Learn what to check before saving the PNG.",
+      lede: "Enlarge a label for free and compare it with the original before saving a PNG. The tool can change a digit or invent a letter that was too blurry to read.",
       sections: [
-        { h: "One label at six sizes", p: ["We drew “LOT 4078 B6 EXP 09/27”, enlarged it and read the result with text recognition."], list: [
-          "10 to 20 pixel type: every version read correctly.",
-          "8 pixel type: the original read correctly. After enlarging, “B6” read as “B8”.",
-          "6 pixel type: the enlarged label read “LOY 4D78 B5 EXP 02127”.",
-        ], after: "Sizes are font sizes. A capital letter is about 0.7 of that, so 10 pixel type has capitals about 7 pixels tall." },
-        { h: "Check a label", steps: [
-          "Read the original at 100% and write the text down before you look at the enlarged copy.",
-          "Compare the pairs that swap most easily: B and 8, 5 and 6, 0 and D, 1 and slash.",
-          "If the two disagree, trust the original.",
+        { h: "How do I check the lettering after enlarging a label?", steps: [
+          "Write down what you can read in the original. Choose the image here, then zoom in and slide the divider across one character at a time.",
+          "Look closely at similar shapes such as B and 8, 5 and 6, or 0 and D. If a digit is unclear, check another copy or take a sharper photo.",
+          "Choose Save PNG for a larger illustration. Reopen it at the size you’ll use and check the text again.",
         ] },
-        { h: "Where it does help", p: ["Large type gains most. At 20 pixels the enlarged label was 2.1 dB closer to a true high-resolution drawing than ordinary resizing. At 6 pixels the gain was only 0.5 dB."] },
+        { h: "When B6 became B8", p: ["We drew “LOT 4078 B6 EXP 09/27” at six font sizes and ran text recognition on the originals and enlarged copies."], list: [
+          "At 10 to 20 pixels, the software read every enlarged version correctly.",
+          "At 8 pixels, it read “B6” correctly in the original and “B8” in the enlargement.",
+          "At 6 pixels, it read the enlarged label as “LOY 4D78 B5 EXP 02127”.",
+        ], after: "These results apply to this label. A different font, background or blur can change which characters are easy to confuse." },
       ],
       faq: [
         { q: "Can I recover an unreadable serial number?", a: "No. The model fills in likely shapes, and a likely digit is not evidence. Take a sharper photo or find another record." },
+        { q: "What if the label is a small part of a large photo?", a: "Crop a copy around the label first. The upscaler accepts up to 1,024 pixels per side, 600,000 pixels in total and 12 MB." },
         { q: "Is there a better way to enlarge a sign or poster?", a: "Set the words again in the same typeface at the size you need. Enlarge only the picture behind them." },
       ],
     },
