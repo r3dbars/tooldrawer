@@ -14,22 +14,50 @@ Run these commands from the root in a Mac terminal or Windows Command Prompt
 
 ```sh
 node --test scripts/flux-pilot.test.mjs
+node scripts/flux-pilot.mjs --kit > ../check.html
 node scripts/flux-pilot.mjs --sheet > ../pilot.html
 ```
 
-The sheet embeds the candidate's device checks. It needs no server, packages,
-model or network. Keep it private. Only use approved devices and distribution
+Both files embed the candidate's device checks. Keep them private. Only use approved devices and distribution
 channels. Never give out repository credentials, open the relay to the LAN
-or expose a tunnel. Desktop preflight needs the checkout. The full beta also
-needs the normal development dependencies prepared by the maintainer.
+or expose a tunnel. Only the maintainer needs the checkout to prepare the files.
+The full beta needs a checkout and development dependencies.
 
 Cover physical Macs with 24 and 32 GB unified memory, a higher-memory control,
 Windows PCs with dedicated and integrated graphics, iPhone Safari and Android
 Chrome. Use normal settings, no spoofing, emulators or forced GPU flags.
-Keep a single final report per device per candidate, including failures.
+Keep one final report per method, device and candidate, including failures.
 A retry belongs in the same observation. Counts cannot detect duplicates.
 
-## Choose what to test
+## No-install desktop check
+
+Give the tester just `check.html`. On a Mac or Windows PC, open the file in a
+regular desktop Chrome window. No terminal, install, server or network is
+needed. Leave browser protections on. Choose memory and graphics bands only
+if known, then press **Check this browser**. Allow 20 seconds. Review the
+single JSON line. Copy it only if you agree to share it. Closing the page
+discards the report. No need to run the worksheet or download a model.
+
+The local check uses browser hints to identify Windows or macOS and a
+Chromium-family browser. These are estimates. The worker assumes zero saved
+bytes against the full pinned inventory, even for a smaller transfer. It
+doesn't inspect model files, change transfers or measure download savings.
+It stops at the first blocker.
+
+| Result | What you can conclude |
+| --- | --- |
+| `low_memory` | The browser reported a low memory band. Exact RAM is unknown. |
+| `quota`, `quota_unknown`, `opfs` | Browser storage prevented the check. GPU capability remains unknown. |
+| `webgpu`, `gpu_limit`, `gpu_size`, `gpu_test`, `gpu_memory` | The browser couldn't complete the graphics check. This doesn't measure available VRAM. |
+| `worker`, `timeout`, `unavailable` or another blocker | Inconclusive. Local file restrictions may prevent the check. |
+| `ok` | The worker wrote, read and removed four temporary bytes, encoded a one-pixel PNG, checked limits for 512 × 512 and read back a tiny GPU calculation. |
+
+Even on success Chrome can mask disk space. Check free space separately.
+A local file and the beta use different storage origins. If needed, a
+maintainer can repeat the [loopback check](flux-device.md) separately.
+Never disable security or promote a local result to a beta pass.
+
+## Worksheet for physical tests
 
 Participation and sharing are optional. Open the sheet locally, choose the
 actual device and keep the tab open. Changing device or reloading clears
@@ -93,6 +121,12 @@ Keep no sender metadata. Discard individual lines after verification.
 ```sh
 node scripts/flux-pilot.mjs --summary < ../reports.jsonl
 ```
+
+Version 2 lines from `check.html` count only under `portable`, grouped by
+platform, probe result and optional memory and graphics bands. Download,
+generation and saved PNG must all be `not_run`. Keep one final line per
+device for each method. Do not add portable and worksheet totals together.
+The version 1 worksheet counts below cover human observations.
 
 Unknown fields or labels invalidate the batch. Empty groups have no evidence.
 Missing counts mean zero observations of that outcome. Review failures and
