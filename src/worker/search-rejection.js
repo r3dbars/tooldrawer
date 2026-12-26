@@ -28,17 +28,69 @@ function conversion(q) {
   return reversed ? [reversed[2], reversed[1]] : null;
 }
 
-function canConvert(tool, [source, target]) {
+const prefix = /^(?:(?:please|can you|could you|i need to|i want to|help me) ){1,2}/;
+const separator = / (?:and then|then|and) /;
+const implied = new RegExp(String.raw`^(?:(?:convert|change|turn|export|save) (?:it |that |the result )?)?(?:(?:in)?to |as )?(?:an? )?${format}(?=$| or | please$| for )`);
+const alternative = new RegExp(String.raw`\bor (?:to )?(?:an? )?${format}\b`);
+
+function request(query) {
+  return normalize(query).trim().replace(prefix, "");
+}
+
+function leadingConversion(first) {
+  return convert.test(first) ? conversion(first) : null;
+}
+
+/** Return the first requested format pair, without interpreting later steps. */
+export function conversionRequest(query) {
+  return leadingConversion(request(query).split(separator, 1)[0]);
+}
+
+function accepts(tool, [pattern, mime], input) {
+  if (tool.accept) return tool.accept.includes(mime) || tool.accept.includes(`.${input.match(pattern)[0]}`);
+  // Some built-in tools have a description instead of a file picker.
+  return pattern.test(normalize(`${tool.category} ${tool.name} ${tool.tagline} ${tool.description}`));
+}
+
+function canConvert(tool, source, target) {
   const job = normalize(`${tool.name} ${tool.tagline} ${toolResults[tool.id] ?? ""}`);
   const direction = conversion(job);
-  if (direction && direction[0] === target && direction[1] === source) return false;
-  // An extraction tool may mention the input extension in its title. Check
-  // which file it accepts before crediting a match on the requested result.
+  if (direction) {
+    const [from, to] = direction;
+    if (from === target && to === source) return false;
+    // A converter naming a specific input isn't a converter for the entire medium.
+    if (from !== source && !/^(?:image|video|audio)$/.test(from) && !job.includes(` ${source} `)) return false;
+  }
   const input = media.find(([pattern]) => pattern.test(source));
-  if (input && tool.accept && !tool.accept.includes(input[1]) && !job.includes(` ${source} `)) return false;
-  if (!input && !job.includes(` ${source} `) && !tool.accept?.includes(`.${source}`)) return false;
+  if (input) {
+    if (!accepts(tool, input, source)) return false;
+  } else if (!job.includes(` ${source} `) && !tool.accept?.includes(`.${source}`)) return false;
   if (/^(?:image|video|audio)$/.test(target)) return media.some(([pattern]) => pattern.test(target) && pattern.test(job));
   return job.includes(` ${target} `);
+}
+
+// Check each hop against its own input. A second step can use a different
+// scoped tool even when the caller is testing a single first choice.
+function supportsConversion(steps, pair, matches, scoped) {
+  let [source, target] = pair;
+  for (const [i, step] of steps.entries()) {
+    if (i) {
+      const next = leadingConversion(step);
+      if (next) [source, target] = next;
+      else {
+        source = target;
+        target = step.match(implied)?.[1];
+        if (!target) break;
+      }
+    }
+    const options = i ? scoped : matches;
+    const other = step.match(alternative)?.[1];
+    if (source !== target && !options.some(tool => canConvert(tool, source, target))) {
+      if (!other || !options.some(tool => canConvert(tool, source, other))) return false;
+      target = other;
+    }
+  }
+  return true;
 }
 
 const create = /^(?:create|generate|make|add|insert|write|put) (?:me )?(?:(?:an?|the|some|new|my) ){0,3}(qr code|barcode|echo|reverb|gps|metadata|watermark|signature|page numbers?)\b(?! (?:reduction|removal|suppression|bigger|larger|smaller|readable|clearer|disappear)\b)/;
@@ -51,23 +103,66 @@ const privacy = /^(?:blur|redact|pixelate|censor) (?:\w+ ){0,3}?(faces?|plates?|
 function supportsEdit(q, matches, action) {
   const inputs = media.filter(([pattern]) => pattern.test(q));
   return matches.some(tool => {
-    if (inputs.length === 1 && tool.accept && !tool.accept.includes(inputs[0][1])) return false;
+    if (inputs.length === 1 && !accepts(tool, inputs[0], q)) return false;
     return action(normalize(`${tool.name} ${tool.tagline}`));
   });
 }
 
-export function rejectUnsupported(query, result, ranked) {
+// A requested property of the existing subject, not an instruction to draw it.
+function imageEdit(tail) {
+  return /^(?:(?:image|scan|sticker|png) )?(?:transparent|a transparent|twice|three times|\d+x|bigger|larger|sharper|higher resolution)\b/.test(tail) ||
+    /\b(?:remove|removing|erase|erasing|without) (?:\w+ ){0,3}background\b/.test(tail) ||
+    /\btransparent background from (?:\w+ ){0,2}(?:image|scan)\b/.test(tail);
+}
+
+const metadata = /\b(?:gps|exif|metadata|meta data|geotags?)\b/;
+const metadataRequest = new RegExp(String.raw`^(\w+) (?:(?:me|the|all|any|my|this|its|embedded|hidden|private|location|image|file) ){0,4}${metadata.source}`);
+const inspect = /\b(?:read|show|display|view|list|inspect|extract|check)\b/;
+const strip = /\b(?:strip|delete|remove|erase|clear|scrub)\b/;
+const compress = /\b(?:compress|shrink|reduce|downsample|re encode)\b/;
+
+function documentAction(step) {
+  if (/^rotate\b/.test(step)) return /\brotat(?:e|ion)\b/;
+  if (/^(?:delete|remove|drop|erase) (?:\w+ ){0,3}pages?\b(?! numbers?)/.test(step)) {
+    return /\b(?:(?:delete|remove|drop|erase) (?:\w+ ){0,3}pages?(?! numbers?)|page (?:remov\w*|delet\w*))\b/;
+  }
+  if (/^(?:e )?sign (?:it|(?:\w+ ){0,2}pdf)\b/.test(step)) return /\b(?:sign|signature)\b/;
+  if (/^(?:compress|shrink)\b/.test(step)) return compress;
+  if (/^crop\b/.test(step)) return /\bcrop\b/;
+}
+
+// The same PDF rule covers several independent operations. A tool that
+// rotates pages cannot vouch for deleting them or compressing another file.
+function supportsDocument(steps, matches, scoped) {
+  for (const [i, step] of steps.entries()) {
+    const action = documentAction(step);
+    if (!action) continue;
+    const input = media.some(([pattern]) => pattern.test(step)) ? step : "pdf";
+    if (!supportsEdit(input, i ? scoped : matches, job => action.test(job))) return false;
+  }
+  return true;
+}
+
+export function rejectUnsupported(query, result, ranked, scoped = result.liveMatches) {
   const matches = result.liveMatches;
   if (result.boundary || !matches.length || typeof query !== "string") return false;
-  // Check the main request only. A narrated sentence, negation or side job
-  // may name an action that isn't being requested at all.
-  const q = normalize(query).trim().replace(/^(?:(?:please|can you|could you|i need to|i want to|help me) ){1,2}/, "");
-  if (convert.test(q)) {
-    const pair = conversion(q);
-    if (pair && pair[0] !== pair[1] && !matches.some(tool => canConvert(tool, pair))) return true;
+  const q = request(query);
+  const steps = q.split(separator);
+  const first = steps[0];
+  const pair = leadingConversion(first);
+  if (pair) return !supportsConversion(steps, pair, matches, scoped);
+  const verb = first.match(metadataRequest)?.[1];
+  if (verb) {
+    const action = strip.test(verb) ? strip : inspect.test(verb) ? inspect : null;
+    if (action) return !supportsEdit(first, matches, job => metadata.test(job) && action.test(job));
   }
-  const object = q.match(create)?.[1];
-  if (object) return !supportsEdit(q, matches, job =>
+  if (steps.length > 1 && /\bpdfs?\b/.test(q) && documentAction(first)) {
+    return !supportsDocument(steps, matches, scoped);
+  }
+  const creation = first.match(create);
+  const object = creation?.[1];
+  if (object && first.startsWith("make ") && imageEdit(first.slice(creation[0].length).trim())) return false;
+  if (object) return !supportsEdit(first, matches, job =>
     job.includes(` ${object} `) && /\b(?:add|insert|generate|make|create|place|write|overlay|encode)\b/.test(job));
   if (swapFace.test(q)) return !supportsEdit(q, matches, job => swapFace.test(job.trim()));
   const mask = q.match(privacy)?.[1];
@@ -79,6 +174,6 @@ export function rejectUnsupported(query, result, ranked) {
   // Unsupported is a second opinion, never a veto on a newly available job.
   if (ranked[0]?.id !== "unsupported") return false;
   if (author.test(q)) return !matches.some(tool => /\b(?:compose|write|draft)\b/.test(normalize(tool.name)));
-  if (/^(?:compress|shrink)\b/.test(q)) return !supportsEdit(q, matches, job => /\b(?:compress|shrink|reduce|re encode)\b/.test(job));
+  if (/^(?:compress|shrink)\b/.test(q)) return !supportsEdit(q, matches, job => compress.test(job));
   return false;
 }
