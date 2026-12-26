@@ -1,5 +1,7 @@
 // Seconds on the video being captioned. An edited video must come with times
 // measured after its cuts, never the original recording's clock.
+import { remapWords } from "./cut-ranges.js";
+
 export function readWordTimes(json, length) {
   const list = Array.isArray(json) ? json : json?.words;
   const invalid = () => { throw Object.assign(new Error("Choose timed words for this video, or choose the video alone to transcribe it."), { plain: true, code: "unsupported_format" }); };
@@ -19,18 +21,26 @@ export const styles = [
 ];
 export const colors = [["Gold", "#ffdc41"], ["Mint", "#77ffbc"], ["Pink", "#ff98d1"], ["Sky", "#92e4ff"], ["White", "#ffffff"]];
 
+function captionWords(words, { kept, length } = {}) {
+  const timed = kept?.length ? remapWords(words, kept, length) : words;
+  return (timed ?? []).filter(word => typeof word?.text === "string" && word.text.trim()
+    && Number.isFinite(word.start) && Number.isFinite(word.end) && word.end > word.start);
+}
+
 // Short, steady lines. Never carry a phrase through a pause or put the
 // previous sentence above the first words of the next one.
-export function phrases(words, { maxWords = 5, maxLines = 2 } = {}) {
+export function phrases(words, options = {}) {
+  const list = captionWords(words, options);
+  const { maxWords = 5, maxLines = 2 } = options;
   const cues = [];
-  for (let i = 0; i < words.length;) {
+  for (let i = 0; i < list.length;) {
     const first = i++;
-    let size = words[first].text.length;
-    while (i < words.length && i - first < maxWords && size + words[i].text.length < 28 &&
-      words[i].start - words[i - 1].end < 0.52 && !/[.!?…]["’”']?$/.test(words[i - 1].text)) {
-      size += 1 + words[i++].text.length;
+    let size = list[first].text.length;
+    while (i < list.length && i - first < maxWords && size + list[i].text.length < 28 &&
+      list[i].start - list[i - 1].end < 0.52 && !/[.!?…]["’”']?$/.test(list[i - 1].text)) {
+      size += 1 + list[i++].text.length;
     }
-    const group = words.slice(first, i);
+    const group = list.slice(first, i);
     let split = group.length, best = Infinity;
     if (maxLines > 1 && (group.length > 3 || size > 15)) {
       for (let k = 1, n = 0; k < group.length; k++) {

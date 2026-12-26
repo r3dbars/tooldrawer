@@ -35,11 +35,13 @@ export function timestamp(seconds, sep = ".") {
 
 // Share cue boundaries and plain text, leaving clock validation to each reader.
 export function* subtitleBlocks(source) {
-  const normalized = source.trim().replace(/\r\n?/g, "\n");
-  const srtTiming = /^\d+:\d{2}:\d{2},\d{3}\s+-->\s+\d+:\d{2}:\d{2},\d{3}(?:\s|$)/;
+  const normalized = String(source ?? "").replace(/^\uFEFF/, "").trim().replace(/\r\n?/g, "\n");
+  const srtTiming = /^\d+:\d{2}:\d{2}[.,]\d{1,3}\s+-->\s+\d+:\d{2}:\d{2}[.,]\d{1,3}(?:\s|$)/;
   let webVtt = false;
   for (const block of normalized.split(/\n(?:[^\S\n]*\n)+/)) {
-    const lines = block.split("\n");
+    if (!block.trim()) continue;
+    // Extra blank lines can leave a leading newline on the next cue.
+    const lines = block.replace(/^\n+/, "").split("\n");
     const first = lines[0].trim();
     // NOTE can introduce a comment after a space or tab. NOTE-1 is a cue ID.
     const header = /^WEBVTT(?:[ \t]|$)/.test(first);
