@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { newQaRun } from "../src/telemetry/qa-run.js";
+import { SITE_HTML_CSP } from "../src/worker/security-headers.js";
 
 // Run the same Worker with and without beta assets in a single offline run.
 async function loadWorker(beta) {
   const assets = beta ? {
     "/flux/delivery.js": { file: "/static/delivery.js", version: "abc123", type: "text/javascript" },
   } : {};
-  const fixture = `export const STATIC_ASSETS = ${JSON.stringify(assets)}, SITE_TOOL_CHUNKS = {},
+  const fixture = `export const STATIC_ASSETS = ${JSON.stringify(assets)}, SITE_TOOL_CHUNKS = { shared: [], studio: [], later: [] },
     APP_BUILD = "test", ENGINE_PATH = "/engine", DIRECTORY_HASH = "test", DIRECTORY_HTML_JSON = "{}",
-    UI_HTML_JSON = "{}", UI_HASH = "test", STANDALONE_HTML = "", VIDEO_LIBRARIES = {};`;
+    UI_HTML_JSON = "{}", UI_HASH = "test", STANDALONE_HTML = "<body><!--TOOL_PRELOADS--></body>", VIDEO_LIBRARIES = {};`;
   const hook = registerHooks({
     resolve(specifier, context, next) {
       if (specifier === "./html.generated.js")
@@ -24,6 +25,44 @@ async function loadWorker(beta) {
     hook.deregister();
   }
 }
+
+test("a warm generator page stays behind its gate and has no public Markdown guide", async () => {
+  const local = "http://127.0.0.1:60949", site = "https://example.com";
+  for (const beta of [false, true]) {
+    const worker = await loadWorker(beta);
+    const origin = beta ? site : local;
+    const env = beta ? { FLUX_BETA: "1" } : { FLUX_DEV: "1" };
+    const relay = { "x-tooldrawer-flux": "local" };
+    const get = (base, bindings, headers, method = "GET", path = "/generate-image") =>
+      worker.fetch(new Request(base + path + "?td_probe=audit", {
+        method, headers: { accept: "text/html", ...headers },
+      }), bindings, { waitUntil() {} });
+    const page = await get(origin, env, beta ? {} : relay);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /Image Generator/);
+    assert.equal(page.headers.get("content-security-policy"), SITE_HTML_CSP);
+    assert.equal(page.headers.get("cross-origin-embedder-policy"), "require-corp");
+    assert.equal(page.headers.get("x-robots-tag"), "noindex");
+    assert.equal((await get(origin, env, relay, "GET", "/generate-image.md")).status, 404);
+    const links = page.headers.get("link");
+    assert.ok(links.includes(`<${origin}/generate-image>; rel="canonical"`));
+    assert.match(links, /<\/tools\.json>; rel="service-desc"/);
+    assert.doesNotMatch(links, /generate-image\.md/);
+    assert.equal(page.headers.get("cache-control"), "no-store");
+    const conditional = { "if-none-match": page.headers.get("etag") || "*" };
+    for (const method of ["GET", "HEAD"]) {
+      for (const [base, bindings, headers] of [
+        [origin, {}, relay], [local, { FLUX_DEV: "1" }, {}], [site, { FLUX_DEV: "1" }, relay],
+        [site, { FLUX_BETA: beta ? "0" : "1" }, relay],
+      ]) {
+        const denied = await get(base, bindings, { ...headers, ...conditional }, method);
+        assert.equal(denied.status, 404);
+        assert.equal(denied.headers.get("etag"), null);
+        assert.doesNotMatch(await denied.text(), /Image Generator/);
+      }
+    }
+  }
+});
 
 test("a stale tab cannot revalidate or read a cached beta asset after access closes", async () => {
   const worker = await loadWorker(true);

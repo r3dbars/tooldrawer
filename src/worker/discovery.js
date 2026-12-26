@@ -5,6 +5,7 @@ import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connec
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { bytesEtag, cachedPage } from "./etag.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { imageGenerator } from "../tools/image-generator-meta.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
 import { websiteApps } from "../website.js";
 
@@ -239,6 +240,8 @@ const AGENT_LINKS_SUFFIX =
 
 const precomputedAgentLinks = new Map([
   ["/", '<https://tooldrawer.app/>; rel="canonical", </llms.txt>; rel="alternate"; type="text/plain"' + AGENT_LINKS_SUFFIX],
+  // The generator has a website preview but no public Markdown guide.
+  [imageGenerator.path, `<https://tooldrawer.app${imageGenerator.path}>; rel="canonical"` + AGENT_LINKS_SUFFIX],
 ]);
 for (const tool of tools) {
   precomputedAgentLinks.set(

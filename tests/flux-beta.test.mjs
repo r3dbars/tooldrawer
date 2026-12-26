@@ -20,15 +20,21 @@ test("only an explicit beta packages the generator and a normal rebuild removes 
     assert.equal(fluxBetaEnabled(env), false);
     assert.deepEqual(fluxBetaAssets(root, env), {});
   }
-  assert.notEqual(key(beta), key({}));
+  const preview = { TOOLDRAWER_FLUX_DEV: "1" };
+  const compact = { ...preview, TOOLDRAWER_FLUX_COMPACT: "1" };
+  assert.equal(new Set([{}, beta, preview, compact].map(key)).size, 4, "a private build cannot reuse another mode's output");
   for (const name of [...files, "flux/unlisted.js", "flux/files/weights"]) {
     mkdirSync(dirname(join(publicDir, name)), { recursive: true });
     writeFileSync(join(publicDir, name), name);
   }
-  const publish = env => writeStaticOutput({
-    publicDir, design: {}, chunks: {}, generatedChunkRe: /^chunk-/, versioned: fluxBetaAssets(root, env),
-  }).staticAssets;
-  const assets = publish(beta);
+  const publish = (env, chunks = {}) => {
+    const output = writeStaticOutput({
+      publicDir, design: {}, chunks, generatedChunkRe: /^chunk-/, versioned: fluxBetaAssets(root, env), deferPrune: true,
+    });
+    output.prune();
+    return output.staticAssets;
+  };
+  const assets = publish(beta, { "/chunk-generator.js": "preview" });
   assert.deepEqual(Object.keys(assets).sort(), files.map(name => "/" + name).sort());
   for (const name of files) {
     const asset = assets["/" + name];
@@ -39,7 +45,10 @@ test("only an explicit beta packages the generator and a normal rebuild removes 
   }
   rmSync(join(publicDir, "flux/delivery.js"));
   assert.throws(() => fluxBetaAssets(root, beta), /delivery\.js/);
-  publish({});
+  assert.ok(existsSync(join(publicDir, "chunk-generator.js")));
+  publish({}, { "/chunk-public.js": "ordinary" });
+  assert.ok(existsSync(join(publicDir, "chunk-public.js")));
+  assert.ok(!existsSync(join(publicDir, "chunk-generator.js")));
   for (const { file } of Object.values(assets)) {
     assert.equal(existsSync(join(publicDir, file)), false);
     assert.equal(existsSync(join(publicDir, file + ".br")), false);
