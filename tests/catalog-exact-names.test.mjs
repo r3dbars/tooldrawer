@@ -92,12 +92,38 @@ test("harmless trailing punctuation and dash variants recover exact live tools a
     ["remove\u2013music", "remove-music"],
     ["find\u2013moments!", "find-moments"],
     ["Remove Fillers & Pauses!", "edit-video"],
+    ["Remove Fillers&Pauses", "edit-video"],
+    ["Remove Fillers& Pauses", "edit-video"],
+    ["Remove Fillers &Pauses", "edit-video"],
+    ["Remove Fillers&Pauses!", "edit-video"],
     ["Remove  Fillers  &  Pauses", "edit-video"],
     ["Remove_Fillers_&_Pauses", "edit-video"],
     ["Remove Fillers and Pauses?", "edit-video"],
+    ["Remove background music\u3002", "remove-music"],
+    ["clean-audio\uff01", "clean-audio"],
+    ["find-moments\uff1f", "find-moments"],
+    ["edit-video\uff0e", "edit-video"],
+    ["cutout\u3001", "cutout"],
     ["9:16 video", "reframe-video"],
     ["9:16 video!", "reframe-video"],
+    ["9\u223616 video", "reframe-video"],
+    ["9\uff1a16 video", "reframe-video"],
     ["crop to 9:16", "reframe-video"],
+    ["crop to 9\u223616", "reframe-video"],
+    ["crop to 9\uff1a16", "reframe-video"],
+    ["\u201ccrop video\u201d", "reframe-video"],
+    ['"crop video"', "reframe-video"],
+    ["'crop video'", "reframe-video"],
+    ["\u2018crop video\u2019", "reframe-video"],
+    ["\u201ccrop video\u201d!", "reframe-video"],
+    ["\u201ccrop video!\u201d", "reframe-video"],
+    ["\u201ctranscription\u201d", "transcribe"],
+    ["\u201cRemove background music\u201d\u3002", "remove-music"],
+    ["burn in captions", "add-captions"],
+    ["\u201cburn in captions\u201d", "add-captions"],
+    ["burn captions", "add-captions"],
+    ["video captions", "add-captions"],
+    ["caption video", "add-captions"],
     ["cleanaudio", "clean-audio"],
     ["removemusic", "remove-music"],
     ["findmoments", "find-moments"],
@@ -109,10 +135,13 @@ test("harmless trailing punctuation and dash variants recover exact live tools a
 });
 
 test("plainCaptions ambiguity and scoped exclusions are preserved", () => {
-  for (const query of ["captions", "captions!", "caption generator"]) {
+  for (const query of ["captions", "captions!", "auto captions", "caption generator"]) {
     assert.deepEqual(searchCatalog(query).liveMatches.map((t) => t.id), ["add-captions", "transcribe"], query);
   }
-  assert.deepEqual(searchCatalog("add-captions!").liveMatches.map((t) => t.id), ["add-captions"]);
+  for (const query of ["add-captions!", "burn in captions", "burn captions", "video captions", "caption video"]) {
+    assert.deepEqual(searchCatalog(query).liveMatches.map((t) => t.id), ["add-captions"], query);
+    assert.equal(searchCatalog(query).lead, undefined, `direct match for ${query}`);
+  }
   assert.equal(getToolById("captions")?.id, "add-captions");
 
   const withoutRemoveMusic = Object.fromEntries(TOOLS_CATALOG.filter((t) => t.id !== "remove-music").map((t) => [t.id, t]));
@@ -129,10 +158,13 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
     "https://tooldrawer.app/cutout",
     "https://tooldrawer.app/voice?",
     "https://example.com/speak",
+    "https\uff1a//example.com/voice",
     "tooldrawer.app/cutout",
     // Filenames and paths
     "cutout.png",
     "cutout.png.",
+    "cutout.png\u3002",
+    '"cutout.png"',
     "voice.wav",
     "clean-audio.mp3",
     "edit_video.mp4",
@@ -143,18 +175,21 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
     "no.bg",
     "text.to.speech",
     "/speak",
+    '"/speak"',
     "/cutout",
     "./clean-audio",
     "read/aloud",
     "C:\\tools\\speak",
     // Code, flags, quotes, symbols and edge inputs
     "speak()",
+    '"speak()"',
     "cutout()",
     "read_aloud()",
     "clean()",
     "speak;",
     "cutout;",
     "voice:",
+    "voice\uff1a",
     "--speak",
     "--cutout",
     "-clean",
@@ -163,13 +198,21 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
     "$speak",
     "@voice",
     "#cutout",
-    '"speak"',
     "`read_aloud`",
+    '\'speak"',
+    '""speak""',
+    'tool("speak")',
+    '"a" + "b"',
     "a&b",
     "a && b",
+    "a&&b",
+    "&voice",
+    "voice&",
     "!!!",
     "???",
     "---",
+    "\u3002\u3002\u3002",
+    "\u201c...\u201d",
     "",
     "   ",
     "constructor",
@@ -362,10 +405,11 @@ test("live IDs and display names beat former aliases and legacy synonyms while p
   }),
 `);
 
-  // 1. Live ID beats legacy OTHER_NAMES alias across punctuation, dashes, and folding.
+  // 1. Live ID beats legacy OTHER_NAMES alias across punctuation, dashes, quotes, and folding.
   for (const q of [
     "crop-video", "crop_video", "crop video", "crop-video!", "crop_video?",
     "crop--video", "crop - video", "crop\u2010video", "crop\u2013video", "crop\u2014video",
+    "\u201ccrop video\u201d", '"crop video"', "'crop video'", "\u201ccrop video\u201d!",
     "cropvideo", "cropvideo!",
   ]) {
     assert.equal(synth.getToolById(q)?.id, "crop-video", `getToolById(${JSON.stringify(q)})`);
@@ -411,12 +455,15 @@ test("live IDs and display names beat former aliases and legacy synonyms while p
   assert.deepEqual(synth.searchCatalog("foo_bar").liveMatches.map((t) => t.id), ["foo_bar"]);
   assert.deepEqual(synth.searchCatalog("foo-bar").liveMatches.map((t) => t.id), ["foo-bar"]);
 
-  // 5. "&" vs "and" display names: literal name wins on collision; otherwise "&" matches "and".
+  // 5. "&" vs "and" display names: literal name wins on collision; otherwise "&" matches "and" and compact "&".
   assert.equal(synth.getToolById("Trim & Split")?.id, "trim-split");
+  assert.equal(synth.getToolById("Trim&Split")?.id, "trim-split");
+  assert.equal(synth.getToolById("Trim& Split")?.id, "trim-split");
+  assert.equal(synth.getToolById("Trim &Split")?.id, "trim-split");
   assert.equal(synth.getToolById("Trim  &  Split!")?.id, "trim-split");
   assert.equal(synth.getToolById("Trim and Split")?.id, "trim-and-split-alt");
   assert.equal(synth.getToolById("Trim and Split!")?.id, "trim-and-split-alt");
-  for (const q of ["Mix & Master", "Mix and Master", "mix-and-master", "Mix and Master!"]) {
+  for (const q of ["Mix & Master", "Mix&Master", "Mix and Master", "mix-and-master", "Mix and Master!"]) {
     assert.equal(synth.getToolById(q)?.id, "mix-master", `getToolById(${JSON.stringify(q)})`);
     assert.deepEqual(synth.searchCatalog(q).liveMatches.map((t) => t.id), ["mix-master"], `searchCatalog(${JSON.stringify(q)})`);
   }

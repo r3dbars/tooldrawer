@@ -486,7 +486,7 @@ const NAMED_JOB = 20;
 
 function findDirectMatch(available, typed, phrase) {
   const maps = available.length === live.length ? liveKeyIndex() : buildKeyMaps(available);
-  return lookupDirect(maps, typed, !plainCaptions(phrase));
+  return lookupDirect(maps, typed, !plainCaptions(phrase) || wantsCaptionedVideo(phrase));
 }
 
 /**
@@ -645,11 +645,23 @@ export function searchCatalog(query, scope, jobTerms) {
 // The frozen catalog is indexed once. Strict canonical IDs and MCP call names are
 // indexed before normalized keys, display names, aliases and legacy synonyms.
 let toolsByKey, liveByKey;
-// "Clean Up Audio", "clean_up_audio", "clean–audio" and "clean-audio!" share one key.
-// Trailing sentence punctuation is stripped without touching paths, filenames or code.
+// "Clean Up Audio", "clean_up_audio", "clean–audio", "clean-audio!" and quoted names share one key.
+// Bounded outer quotes and trailing sentence punctuation are normalized without touching paths, filenames or code.
 const DASH_SEP = /[\s_\u2010-\u2015\u2212-]+/g;
+const TRAIL_PUNCT = /[.,!?\u2026\u3001\u3002\uff01\uff0c\uff0e\uff1f]+$/;
+const OUTER_QUOTES = /^(?:"([^"]*)"|'([^']*)'|\u201c([^\u201c\u201d]*)\u201d|\u2018([^\u2018\u2019]*)\u2019)$/;
 const CLEAN_KEY = /^[a-z0-9]+(?:(?:-&-|-|(?<=\d):(?=\d))[a-z0-9]+)*$/;
-const toolKey = (name) => normalize(name).replace(/[.,!?\u2026]+$/, "").trim().replace(DASH_SEP, "-");
+const toolKey = (name) =>
+  normalize(name)
+    .replace(TRAIL_PUNCT, "")
+    .trim()
+    .replace(OUTER_QUOTES, "$1$2$3$4")
+    .trim()
+    .replace(TRAIL_PUNCT, "")
+    .trim()
+    .replace(/(?<=\d)[\u2236\uff1a](?=\d)/g, ":")
+    .replace(DASH_SEP, "-")
+    .replace(/(?<=[a-z0-9])-?&-?(?=[a-z0-9])/g, "-&-");
 const andName = (name) => (name.includes(" & ") ? name.replaceAll(" & ", " and ") : "");
 
 function buildKeyMaps(list) {
