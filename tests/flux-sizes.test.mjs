@@ -13,7 +13,7 @@ async function run(options, limit, variant) {
   let live = 0, peak = 0, largestBinding = 0;
   const check = (b) => assert.ok(b && !b.destroyed);
   const shaders = [], readbacks = [];
-  let result, requested, canvas, fetched = 0;
+  let result, requested, canvas, rgba, fetched = 0;
   const noop = () => {};
   const pass = {
     setPipeline: noop, setBindGroup: noop, end: noop,
@@ -56,7 +56,10 @@ async function run(options, limit, variant) {
         getMappedRange() {
           readbacks.push(size);
           const data = new Float32Array(size / 4);
-          if (size !== 128 * 4) data.set([-1, 0, 1], data.length - 3);
+          // Model the RGB readback with shadows, midtones, highlights and clipping.
+          const pixels = (options.width ?? options.size) * (options.height ?? options.size);
+          if (data.length === pixels * 3)
+            data.set([-1.1, -0.875, -0.5, -0.25, 0.25, 0.5, 0.875, 0.98, 1.1, -1, 0, 1], data.length - 12);
           return data.buffer;
         },
       };
@@ -106,7 +109,7 @@ async function run(options, limit, variant) {
         assert.deepEqual([w, h], canvas);
         return { data: new Uint8ClampedArray(w * h * 4) };
       }
-      putImageData({ data }) { assert.deepEqual([...data.slice(-4)], [0, 128, 255, 255]); }
+      putImageData({ data }) { rgba = [...data.slice(-16)]; }
       convertToBlob({ type }) { return { type }; }
     },
   });
@@ -118,6 +121,9 @@ async function run(options, limit, variant) {
   }
   await self.onmessage({ data: { action: "generate", prompt: "fox", ...options } });
   assert.equal(live, 0);
+  if (result.blob) assert.deepEqual(rgba, [
+    0, 16, 64, 255, 96, 159, 191, 255, 239, 252, 255, 255, 0, 128, 255, 255,
+  ]);
   return { result, requested, canvas, fetched, shaders, readbacks, peak, largestBinding };
 }
 
