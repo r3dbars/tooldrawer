@@ -7,11 +7,13 @@ I have a centered 512 × 512 product photo and a description of a setting. I wan
 From this directory with Node 24.2+ or 26, pass a **new** destination under an existing folder.
 
 ```sh
-node --test compose.test.mjs
-node demo.mjs "$HOME/tooldrawer-lab/flux/max/18/example"
+node --test compose.test.mjs demo.test.mjs
+node demo.mjs "$HOME/tooldrawer-lab/flux/wire/17/example"
 ```
 
-Open photo.png, subject.png, reference.png, scene.png and product.png in order. The synthetic red tin should retain four blue bars. The gray background should become teal above a sand-colored tabletop. The demo substitutes a known mask and painted scene for both models. It exercises the same composition function and writes PNGs with Node built-ins. It never starts a browser, downloads models or sends events.
+Open the printed `review` path (index.html) directly in a browser. Compare the original and result, then choose **Save PNG**. The standalone page embeds the two saved files and uses a native download link so it works without a server, scripts, website telemetry or the chat host. Reopen product-photo.png and compare it byte for byte with product.png using `cmp`. If the browser blocks saving, product.png remains in the output folder.
+
+For intermediate checks, open photo.png, subject.png, reference.png, scene.png and product.png in order. The synthetic red tin should retain four blue bars. The gray background should become teal above a sand-colored tabletop. The demo substitutes a known mask and painted scene for both models. It exercises the same composition function and writes PNGs with Node built-ins. It never starts a browser, downloads models or sends events.
 
 ## Private desktop browser QA (pending)
 
