@@ -4,6 +4,11 @@ Can someone using regular Chrome on a Mac or Windows PC describe a picture,
 check it, and keep a working PNG after removing the model? On phones, test
 only whether the desktop restriction catches the device before model work.
 
+For the private Standard model on a physical 16 or 24 GiB Mac, use the
+[direct Q4 pilot](../prototypes/flux-q4-device-pilot/README.md). It checks
+two local renders and saved PNGs. Keep those receipts separate from the
+browser reports below. The worksheet groups all memory below 24 GB together.
+
 ## Prepare one candidate
 
 Use an authorized private checkout with Node 24 or 26. Keep each candidate's
