@@ -12,14 +12,18 @@ const additions = [
   ["Filter Microphone Pops", "Audio", "Suppress plosive bursts in audio.", "pops plosive microphone"],
   ["Remux AVI to MP4", "Video", "Convert AVI to MP4 video.", "avi mp4 convert video remux"],
   ["Remux MP4 to AVI", "Video", "Convert MP4 to AVI video.", "avi mp4 convert video remux"],
-].map(([name, category, tagline, tags]) => ({
+  ["Remux AVI to MOV", "Video", "Convert AVI to MOV.", "avi mov convert video remux"],
+  ["Turn Pages", "PDF", "Rotate PDF pages clockwise.", "rotate orientation"],
+  ["Prune Pages", "PDF", "Delete pages from a PDF.", "delete pages remove"],
+  ["Shift Cues", "Text", "Shift SRT subtitle timings forward or back.", "shift cues srt subtitle", ".vtt,.srt"],
+].map(([name, category, tagline, tags, accept]) => ({
   id: name.toLowerCase().replaceAll(" ", "-"), mcpToolName: name.toLowerCase().replaceAll(" ", "_"),
-  name, category, tagline, tags: tags.split(" "), status: "live",
+  name, category, tagline, accept, tags: tags.split(" "), status: "live",
 }));
 DRAWERS.push(...additions);
 const { searchTools, searchWith } = await import("../src/worker/find-tool-search.js");
 DRAWERS.splice(-additions.length);
-const [steady, reduce, scenery, detail, filter, toMP4, toAVI] = additions;
+const [steady, reduce, scenery, detail, filter, toMP4, toAVI, toMOV, rotate, prune, shift] = additions;
 
 test("an operation in the listing's tags can retire a stale rule only in scope", () => {
   const query = "Stabilize my shaky video";
@@ -114,4 +118,37 @@ test("a conversion and an independent edit of the source retain both tools in or
 test("a subsequent format change uses the result as its input", () => {
   const result = searchTools("Convert AVI to MP4 then back to AVI");
   assert.deepEqual(result.liveMatches.map(t => t.id), [toMP4.id, toAVI.id]);
+});
+
+test("the second format may have a purpose, a polite ending or an alternative", () => {
+  for (const suffix of ["to MOV please", "to MOV for editing", "to MOV or MKV", "to MKV or MOV"]) {
+    const q = "Convert MP4 to AVI then " + suffix;
+    assert.deepEqual(searchTools(q).liveMatches.map(t => t.id), [toAVI.id, toMOV.id], q);
+    assert.deepEqual(searchTools(q, { [toAVI.id]: true }).liveMatches, [], q);
+    assert.deepEqual(searchTools(q, { [toMOV.id]: true }).liveMatches, [], q);
+  }
+  for (const suffix of ["to MKV for editing", "to MOV and MKV", "to MOV then to MKV", "to MOV and translate it"]) {
+    assert.deepEqual(searchTools("Convert MP4 to AVI then " + suffix).liveMatches, [], suffix);
+  }
+});
+
+test("two PDF operations each need a scoped tool, in the requested order", () => {
+  for (const [q, ids] of [
+    ["Delete pages and rotate the PDF", [prune.id, rotate.id]],
+    ["Rotate my PDF and delete pages", [rotate.id, prune.id]],
+  ]) {
+    assert.deepEqual(searchTools(q).liveMatches.map(t => t.id), ids);
+    for (const id of ids) assert.deepEqual(searchTools(q, { [id]: true }).liveMatches, []);
+  }
+  assert.deepEqual(searchTools("Rotate my PDF and save it").liveMatches.map(t => t.id), [rotate.id]);
+});
+
+test("an optional transcript cannot substitute for a required recording", () => {
+  const prefix = "Convert my video to SRT then ";
+  for (const action of ["shorten pauses", "remove the background music", "identify speakers"]) {
+    const result = searchTools(prefix + action + " in the resulting subtitle file only");
+    assert.deepEqual(result.liveMatches, [], action);
+  }
+  assert.deepEqual(searchTools(prefix + "shift cues in the resulting SRT file").liveMatches.map(t => t.id),
+    ["transcribe", shift.id]);
 });

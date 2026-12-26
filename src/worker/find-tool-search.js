@@ -47,7 +47,21 @@ export function searchWith(rank) {
     if (result.liveMatches.length === 1) {
       if (!capability?.incompatible(query, first) && !rejectUnsupported(query, result, ranked)) return result;
     } else {
+      // A multi-action request may need two different listings. Check
+      // whether the selected first tool also supports the later action
+      // before dropping a runner-up that only handles that step.
       const firstFits = fits(first);
+      if (/\b(?:and|then)\b/i.test(query)) {
+        const start = firstFits ? first : result.liveMatches.slice(1).find(fits);
+        if (start) {
+          const completes = tool => !rejectUnsupported(query, { liveMatches: [start] }, ranked, [tool]);
+          if (!completes(start)) {
+            const follow = result.liveMatches.find(completes);
+            if (follow) return { ...result, liveMatches: [start, follow] };
+            return { ...result, liveMatches: [], boundary: NO_TOOL };
+          }
+        }
+      }
       if (firstFits && !conversionRequest(query)) return result;
       const rest = result.liveMatches.slice(1).filter(fits);
       if (firstFits) return { ...result, liveMatches: [first, ...rest] };
@@ -71,19 +85,33 @@ export function searchWith(rank) {
 function conversionSteps(single, query, scope, [first, next], [source, target]) {
   const start = single(first, scope, true);
   if (!start.liveMatches.length) return { ...start, query, boundary: start.boundary ?? NO_TOOL };
-  const implied = next.match(/^(?:(?:convert|turn|change|save|export) (?:it |that |the result )?)?(?:back )?(?:(?:in)?to |as )?(?:an? )?(\w+)[.?!]?$/i);
-  const hop = implied && `convert ${target} to ${implied[1]}`;
+  // Keep the requested alternatives and any trailing purpose. "Then to
+  // MOV or MKV" is one choice. "Then to MOV and MKV" requires both.
+  const implied = next.replace(/^(?:(?:convert|turn|change|save|export) (?:it |that |the result )?)?(?:back )?(?:(?:in)?to |as )?(?:an? )?/i, "");
+  const hop = `convert ${target} to ${implied}`;
+  const explicit = conversionRequest(next);
+  const resultOnly = /\b(?:resulting|generated|output|result|newly created|subtitle file only)\b/i.test(next);
   let follow = next, inferred;
-  if (hop && conversionRequest(hop)) follow = hop;
-  else if (/^(?:back )?(?:to|into|as) /i.test(next)) return { ...start, query, liveMatches: [], boundary: NO_TOOL };
-  else if (!conversionRequest(next) && !/\b(?:video|audio|image|photo|recording|pdf|mp4|mp3|wav|mov)\b/i.test(next)) {
+  if (!explicit && conversionRequest(hop)) {
+    if (/\b(?:and|then)\b/i.test(implied)) return { ...start, query, liveMatches: [], boundary: NO_TOOL };
+    follow = hop;
+  } else if (/^(?:back )?(?:to|into|as) /i.test(next)) {
+    return { ...start, query, liveMatches: [], boundary: NO_TOOL };
+  } else if (!explicit && !resultOnly && !/\b(?:video|audio|image|photo|recording|pdf|mp4|mp3|wav|mov)\b/i.test(next)) {
     follow = `${next} in my ${source}`;
     if (/^(audio|wav|mp3|m4a|ogg|flac|aac)$/.test(source)) inferred = "audio/";
     if (/^(video|mp4|mov|avi|mkv|webm)$/.test(source)) inferred = "video/";
   }
   const end = single(follow, scope, true);
-  const accept = end.liveMatches[0]?.accept;
-  if (!end.liveMatches.length || (end.liveMatches.length === end.totalLive && !end.clear) ||
+  const edit = end.liveMatches[0];
+  const accept = edit?.accept;
+  // Subtitle files offered as optional sidecars do not supply a recording.
+  // Look for the extension anywhere in a text tool's accepted formats.
+  const subtitleOnly = resultOnly && /^(?:srt|vtt)$/.test(target);
+  const sidecar = edit?.multiple && /(?:audio|video)\//.test(accept);
+  const primaryText = !sidecar && accept?.split(",").some(type =>
+    type === "." + target || type === "text/*" || type === "text/" + target);
+  if (!edit || (subtitleOnly && !primaryText) || (end.liveMatches.length === end.totalLive && !end.clear) ||
       (inferred && accept && !accept.includes(inferred) && !accept.includes("." + target))) {
     return { ...start, query, liveMatches: [], boundary: end.boundary ?? NO_TOOL };
   }
