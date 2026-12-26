@@ -11,7 +11,8 @@ const media = [
 ];
 const format = "(gif|webp|png|jpg|svg|heic|bmp|tiff|mp4|mov|mkv|avi|webm|wav|mp3|m4a|ogg|flac|aac|pdf|docx?|pptx?|xlsx?|spreadsheet|csv|json|html|markdown|srt|vtt|video|audio|image)";
 const convert = new RegExp(String.raw`^(?:convert|turn|make|create|change|export|save|transform|${format})\b`);
-const forward = new RegExp(String.raw`\b${format}(?: file)? (?:in)?to (?:an? )?(?:animated |looping )?${format}\b`);
+const labeled = String.raw`(?: file| logo| icon| image| photo| picture| badge| drawing)?`;
+const forward = new RegExp(String.raw`\b${format}${labeled} (?:in)?to (?:an? )?(?:animated |looping )?${format}\b`);
 const backward = new RegExp(String.raw`\b${format} (?:out of|from) (?:an? |my |the |this )?(?:animated )?${format}\b`);
 
 function normalize(text) {

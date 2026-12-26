@@ -1,0 +1,39 @@
+{
+  "note": "Held-out paraphrases for hosted find_tool scale checks. Written to be disjoint from synthetic eval/train strings and from discovery folders the scale runner already scores. Do not copy misses from those sets back into ranking code.",
+  "unsupported": [
+    "how many cups of flour for banana muffins that serve twelve",
+    "what's the pound to yen fx quote this afternoon",
+    "a pattern that matches us phone numbers in javascript",
+    "make this take sound like a cartoon chipmunk impersonation",
+    "lookup the title of the tune in this recording",
+    "book a round trip to osaka next month under four hundred",
+    "will it rain on saturday in portland",
+    "solve eighteen percent tip on a sixty four dollar bill",
+    "write a cover letter for a museum internship",
+    "find the cheapest toner for a home laser printer",
+    "explain tides to a third grader using a beach story",
+    "schedule dentist follow-up every six months starting in march",
+    "translate this korean street menu into italian",
+    "merge these two excel workbooks by customer id",
+    "predict next quarter revenue from last year's csv",
+    "password-protect this zip of tax forms"
+  ],
+  "newTools": [
+    { "id": "trim-silence", "query": "shorten quiet bits in this lecture wav" },
+    { "id": "remove-reverb", "query": "take the bathroom echo off this voice memo" },
+    { "id": "isolate-vocals", "query": "save an acapella wav of the lead singing from this track" },
+    { "id": "split-stems", "query": "break this song into drums bass and the rest" },
+    { "id": "erase-object", "query": "paint over the stranger standing behind us in this snapshot" },
+    { "id": "blur-faces", "query": "hide every face in this group photo before I share it" },
+    { "id": "remove-watermark", "query": "scrub the orange date stamp off this old print" },
+    { "id": "make-gif", "query": "export this mp4 as a looping gif for slack" },
+    { "id": "blur-video-faces", "query": "pixelate faces throughout this mp4 hallway recording" },
+    { "id": "split-scenes", "query": "cut this film wherever the shot changes" },
+    { "id": "redact-pii", "query": "black out names and phone numbers in this memo" },
+    { "id": "clean-transcript", "query": "add punctuation to this raw speech dump" },
+    { "id": "convert-subtitles", "query": "save this srt as a webvtt file" },
+    { "id": "stabilize-video", "query": "smooth the bounce in this handheld hike clip" },
+    { "id": "detect-bpm", "query": "what's the tempo of this drum loop in beats per minute" },
+    { "id": "split-pdf", "query": "split this pdf into a separate file for every page" }
+  ]
+}
