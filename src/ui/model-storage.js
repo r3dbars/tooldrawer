@@ -14,7 +14,7 @@ function size(bytes) {
 
 // The host owns cache keys, active jobs and any shared files. Only hand it
 // the confirmed inventory ID. No model identifiers belong in control labels.
-export function mountModelStorage(container, { listLocalModels, removeModel }) {
+export function mountModelStorage(container, { listLocalModels, removeModel }, active = () => true) {
   const view = el("section", "studio");
   const status = el("p", "note");
   status.setAttribute("role", "status");
@@ -32,7 +32,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel }) {
   container.replaceChildren(view);
 
   let busy = false;
-  const current = () => container.firstChild === view;
+  const current = () => active() && container.firstChild === view;
 
   function row({ id, label, stored, total, state, canRemove = true }) {
     const item = el("li");
@@ -125,5 +125,5 @@ export function mountModelStorage(container, { listLocalModels, removeModel }) {
   }
 
   refresh();
-  return () => { if (current()) view.remove(); };
+  return () => { if (container.firstChild === view) view.remove(); };
 }

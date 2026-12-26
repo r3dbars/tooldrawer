@@ -24,17 +24,20 @@ export function installModelStorage({ listLocalModels, removeModel, load } = {})
     reset();
     if (!details.open) return;
     const request = revision;
+    // The open property changes before the queued toggle event resets the view.
+    const active = () => request === revision && details.open;
     const message = document.createElement("p");
     message.setAttribute("role", "status");
     content.append(message);
     message.textContent = "Opening saved models…";
     try {
       const { mountModelStorage } = await import("./model-storage.js");
+      if (!active()) return;
       const adapter = load ? await load() : { listLocalModels, removeModel };
-      if (request !== revision || !details.open) return;
-      dispose = mountModelStorage(content, adapter);
+      if (!active()) return;
+      dispose = mountModelStorage(content, adapter, active);
     } catch {
-      if (request === revision) message.textContent = "Couldn’t load saved models. Close and reopen to try again.";
+      if (active()) message.textContent = "Couldn’t load saved models. Close and reopen to try again.";
     }
   };
 
