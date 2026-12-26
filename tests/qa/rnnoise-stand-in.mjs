@@ -37,7 +37,7 @@ export async function standInRnnoise(page, body) {
       : fetch(input, init);
     subtle.digest = async (algorithm, data) => {
       const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
-      if (algorithm === "SHA-256" && bytes[0] === head[0] && bytes[1] === head[1])
+      if (algorithm === "SHA-256")
         for (const [block, pin] of pins) if (same(bytes, block)) return pin.slice(0);
       return digest(algorithm, data);
     };
