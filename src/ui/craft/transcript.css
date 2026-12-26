@@ -240,6 +240,11 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   color: var(--td-quiet);
   font-size: 13px;
 }
+.standalone .sb-left .saved-models[open] { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere }
+.standalone .saved-models summary { cursor: pointer; line-height: 44px; font-weight: 500 }
+.standalone .saved-models ul { padding: 0; list-style: none }
+.standalone .saved-models li { margin-block: 12px }
+.standalone .saved-models progress { max-width: 100% }
 #tx-help #clearCacheBtn { min-height: 44px; font-size: inherit }
 #tx-help :focus-visible { outline: 2px solid var(--td-ring); outline-offset: 2px }
 

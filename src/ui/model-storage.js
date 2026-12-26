@@ -23,15 +23,18 @@ export function mountModelStorage(container, { listLocalModels, removeModel }) {
   const retry = button("Check again", () => refresh());
   retry.dataset.tdControl = "studio.retry";
   retry.hidden = true;
+  const writable = typeof removeModel === "function";
   view.append(el("h2", "", "Models in this browser"),
-    el("p", "note", "Removing a model keeps your saved files. Tools that use it will need to download it again."),
+    el("p", "note", writable
+      ? "Removing a model keeps your saved files. Tools that use it will need to download it again."
+      : "You can check saved models here. Individual removal is unavailable."),
     status, list, retry);
   container.replaceChildren(view);
 
   let busy = false;
   const current = () => container.firstChild === view;
 
-  function row({ id, label, stored, total, state }) {
+  function row({ id, label, stored, total, state, canRemove = true }) {
     const item = el("li");
     item.append(el("strong", "", label));
     const known = state !== "unknown";
@@ -48,7 +51,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel }) {
       progress.setAttribute("aria-label", label + " saved in this browser");
       item.append(progress);
     }
-    if (known && stored > 0) {
+    if (known && stored > 0 && writable && canRemove) {
       const remove = button("Remove", () => {
         if (busy || !current() || !list.contains(remove)) return;
         const keep = button("Keep", () => {
@@ -67,6 +70,8 @@ export function mountModelStorage(container, { listLocalModels, removeModel }) {
       remove.setAttribute("aria-label", "Remove " + label);
       const actions = line(remove);
       item.append(actions);
+    } else if (known && stored > 0 && writable) {
+      item.append(el("span", "note", "Individual removal unavailable"));
     }
     return item;
   }
