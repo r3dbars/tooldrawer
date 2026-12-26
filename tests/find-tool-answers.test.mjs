@@ -142,6 +142,8 @@ for (const path of ["/mcp", "/mcp/claude"]) {
   if (path === "/mcp") test(`${path}: Image Upscaler is the answer for making a small icon bigger`, async () => {
     const [match] = (await find("make this icon 4x bigger", path)).readyNow;
     assert.equal(match.id, "upscale");
+    assert.equal(match.webUrl, "https://tooldrawer.app/upscale");
+    assert.match(match.howToOpen, /open_tool.*"tool_id":"upscale"/);
     for (const { note } of [await call("upscale", {}, path), await open("upscale", path)]) {
       assert.match(note, /4×/, note);
     }
@@ -169,13 +171,6 @@ test("/mcp/claude: catalog search never offers tools outside the edition", async
       assert.ok(directoryIds.includes(hit.id), `${query} offered ${hit.id}`);
     }
   }
-});
-
-test("/mcp: every Image Upscaler answer names the page that makes 4×", async () => {
-  const page = "https://tooldrawer.app/upscale makes up to 4×.";
-  const [match] = (await find("make this icon 4x bigger", "/mcp")).readyNow;
-  assert.ok(match.id === "upscale" && match.howToOpen.includes(page));
-  for (const { note } of [await call("upscale", {}), await open("upscale")]) assert.ok(note.includes(page), note);
 });
 
 test("translating and retiming subtitles stay unsupported", async () => {
