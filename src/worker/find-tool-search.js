@@ -5,7 +5,7 @@
 // the browser bundles, which also import the catalog, carry neither.
 // tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
 import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
-import { searchFilenames } from "../tools/search-filenames.js";
+import { isBareFilename, searchFilenames } from "../tools/search-filenames.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 import { contradictsJob } from "./search-requirements.js";
@@ -177,6 +177,7 @@ const rankRequest = searchWith(rankByModel);
 export function searchTools(input, scope) {
   const raw = typeof input === "string" ? input : "";
   const query = raw.slice(0, 512);
+  if (isBareFilename(query)) return { ...searchCatalog("", scope), query, liveMatches: [], boundary: NO_TOOL };
   const request = searchFilenames(query, raw.length > query.length);
   const result = rankRequest(request, scope);
   return request === query ? result : { ...result, query };

@@ -4,6 +4,38 @@ import { searchFilenames } from "../src/tools/search-filenames.js";
 import { searchTools } from "../src/worker/find-tool-search.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
+test("a local filename or extension alone gives no job, even in a one-tool scope", () => {
+  for (const query of [
+    "voice.wav", "  voice.WAV;  ", "read_aloud.wav", "cutout.png!", "remove-music.mp4", ".wav",
+    "./add-captions/trim-ums.mp4", "C:\\clips\\transcribe.MOV", "あ/clean-audio.flac",
+    "(voice.wav)", "[voice.wav]", "../clean-audio(1).wav",
+    '"voice.wav"', "'clean-audio.mp3'", "`upscale.png`", "“./New Files/Add Captions.mp4”",
+  ]) {
+    for (const scope of [undefined, { transcribe: true }]) {
+      const result = searchTools(query, scope);
+      assert.equal(result.query, query);
+      assert.deepEqual(result.liveMatches, [], query);
+      assert.equal(result.boundary?.id, "no-tool", query);
+      if (scope) assert.equal(result.totalLive, 1);
+    }
+  }
+  const prefix = "voice.wav".padEnd(512);
+  assert.deepEqual(searchTools(prefix + "transcribe"), searchTools(prefix));
+});
+
+test("a filename guard preserves quoted instructions, aliases and conversion direction", () => {
+  for (const [query, ids] of [
+    ['"Transcribe voice.wav"', ["transcribe"]],
+    ["“Clean the hiss from take.wav”", ["clean-audio"]],
+    ["read_aloud", ["voice"]], ["stt", ["transcribe"]], ["“Clean Up Audio”", ["clean-audio"]],
+    ["Convert ./script.txt to output.wav", ["voice"]],
+    ["voice.wav to notes.txt", ["transcribe"]],
+    ['"./voice.wav to notes.txt"', ["transcribe"]],
+    ['"voice.wav" to "notes.txt"', ["transcribe"]],
+    ["Convert voice.mp4 to notes.srt then remove the music from the original video", ["transcribe", "remove-music"]],
+  ]) assert.deepEqual(searchTools(query).liveMatches.map(t => t.id), ids, query);
+});
+
 test("local names do not add jobs to a request", () => {
   for (const file of [
     "d301.mp4", "add-captions.mp4", "./voice-over/add_captions.v2.mp4",

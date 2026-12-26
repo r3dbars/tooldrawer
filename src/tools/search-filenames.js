@@ -2,6 +2,19 @@
 // Keep the final extension in place so "from" and "to" still have meaning.
 const extension = /\.(mp[34]|m4[av]|wav|ogg|flac|aac|opus|aiff?|mov|webm|mkv|avi|wmv|jpe?g|png|webp|gif|heic|heif|avif|tiff?|bmp|svg|pdf|docx?|pptx?|xlsx?|csv|txt|md|srt|vtt|json)$/i;
 
+// Decide before masking: a lone recording would otherwise become a search for
+// "wav". A whole quoted sentence may still be an instruction ending in a file.
+export function isBareFilename(query) {
+  if (!query.includes(".")) return false;
+  const text = query.trim().replace(/[.,;:!?]+$/, "");
+  const name = text.replace(/^(["'`])(.+)\1$|^“(.+)”$|^\((.+)\)$|^\[(.+)\]$/, "$2$3$4$5");
+  if (!extension.test(name)) return false;
+  if (/^(?:[a-z]:)?[\p{L}\p{M}\p{N}_.~+()\[\]\\/-]+$/iu.test(name)) return true;
+  // A quoted path can have spaces. Keep both files in "./in.wav to out.txt".
+  return name !== text && /^(?:[a-z]:|\.{1,2}|~)?[\\/]/i.test(name) &&
+    !name.split(/\s+/).slice(0, -1).some(part => extension.test(part));
+}
+
 // Consume URLs intact. Quoted names may contain spaces. Leave punctuation
 // outside a bare filename and preserve a sentence quoted as a whole.
 const token = /(^|[\s([{"'`=,;→>“])(?:(?:\w+:\/\/|www\.)\S+|(["'`])([^\r\n]+?)\2|“([^”\r\n]+)”|((?:[a-z]:)?[\p{L}\p{M}\p{N}_.~+\\/-]+?))(?=$|[\s)\]}"'`,;:!?→”]|->|\.(?=\s|$))/giu;
