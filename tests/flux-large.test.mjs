@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { engine, meta } from "../prototypes/flux-large/baseline.mjs";
 import { largePlan, largeKernels } from "../prototypes/flux-large/kernels.mjs";
 import { buildLargeWorker } from "../prototypes/flux-large/worker.mjs";
 
-const read = (name) =>
-  readFileSync(new URL("../public/flux/" + name, import.meta.url), "utf8");
-const engine = read("engine.js");
-const meta = JSON.parse(read("shapes.json"));
 const limits = {
   maxBufferSize: 768 * 1024 ** 2,
   maxStorageBufferBindingSize: 768 * 1024 ** 2,
