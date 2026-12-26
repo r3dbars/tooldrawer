@@ -118,7 +118,7 @@ npx -y tooldrawer transcribe kite.wav
 
 Play `kite.wav` and compare it with the transcript. You should see “The red kite sailed over the dunes.”
 
-The [npm package](https://www.npmjs.com/package/tooldrawer) runs all eight website tools in version 0.10.0 or later. Reframe Video and batch jobs need 0.9.0 or later. Run `npx -y tooldrawer list` to see which tools your copy has. [Compare versions](docs/agent-cli.md#which-tools-are-installed).
+The [npm package](https://www.npmjs.com/package/tooldrawer) at 0.10.0 or later runs eight website tools. This checkout has eleven, including Find Video Moments, Identify Speakers and Remove Background Music. Reframe Video and batch jobs need 0.9.0 or later. Run `npx -y tooldrawer list` to see which tools your copy has. [Compare versions](docs/agent-cli.md#which-tools-are-installed).
 
 To cut the ums and long pauses out of an English video, use version 0.8.0 or later with Google Chrome on a Mac or Windows computer.
 

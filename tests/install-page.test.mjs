@@ -223,8 +223,9 @@ test("the page says what ToolDrawer is to search engines and link previews", () 
   const jobs = {
     voice: "text to speech", transcribe: "transcription", "clean-audio": "audio cleanup", cutout: "background removal", upscale: "image upscaling",
     "add-captions": "captions", "edit-video": "video editing", "reframe-video": "video reframing",
+    "find-moments": "scene search", "identify-speakers": "speaker labels", "remove-music": "music removal",
   };
-  assert.deepEqual(Object.keys(jobs).sort(), Object.keys(websiteApps).filter((id) => !NOT_ON_NPM.includes(id)).sort());
+  assert.deepEqual(Object.keys(jobs).sort(), Object.keys(websiteApps).sort());
   for (const [id, job] of Object.entries(jobs)) assert.ok(INSTALL_LEDE.includes(job), `the opening line leaves out ${id}`);
   const lede = html.indexOf(`<p class="lede">${INSTALL_LEDE}</p>`);
   assert.ok(lede > 0, "public/install.html and INSTALL_LEDE say the same");

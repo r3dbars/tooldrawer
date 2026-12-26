@@ -44,7 +44,7 @@ npx -y tooldrawer transcribe voiceover.wav --json
 
 ## Hosted server
 
-Add `https://tooldrawer.app/mcp` as a remote server with Streamable HTTP and no authentication. Each tool opens a panel where the person chooses files on their own device. In clients that do not show panels, each tool returns a link to the same tool in the browser.
+Add `https://tooldrawer.app/mcp` as a remote server with Streamable HTTP and no authentication. Each tool opens a panel where the person chooses files on their own device. In clients that do not show panels, each tool returns a link to the same tool in the browser. The hosted server lists eleven panels plus `find_tool` and `open_tool`.
 
 ```sh
 claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp

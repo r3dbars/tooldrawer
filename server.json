@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.r3dbars/tooldrawer",
   "title": "ToolDrawer",
-  "description": "On-device voiceovers, transcripts, audio cleanup, background removal, upscaling, captions and video.",
+  "description": "On-device voiceovers, transcripts, audio, background, upscaling, captions, video, speakers, music.",
   "version": "0.12.0",
   "repository": {
     "url": "https://github.com/r3dbars/tooldrawer",

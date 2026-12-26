@@ -8,11 +8,15 @@ meta:
     - background-removal
     - audio-enhancement
     - image-upscaling
+    - captions
+    - video-editing
+    - speaker-diarization
+    - music-separation
     - productivity
     - remote
 about:
   title: ToolDrawer
-  description: Open small tools for text to speech, transcription, background removal, audio cleanup and image upscaling. Files you choose in a tool are processed on your device. No account or API key.
+  description: Open small tools for text to speech, transcription, background removal, audio cleanup, image upscaling, captions, filler cuts, vertical reframes, scene search, speaker labels and music removal. Files you choose in a tool are processed on your device. No account or API key.
   icon: https://tooldrawer.app/favicon.svg
 remote:
   transport_type: streamable-http

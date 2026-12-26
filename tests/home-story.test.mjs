@@ -22,7 +22,7 @@ test("the homepage describes itself in its heading's and lede's words and keeps 
   assert.deepEqual([...opening.matchAll(/href="\/([^"]+)"/g)].map(m => m[1]),
     [...featured.map(tool => tool.path), "tools"]);
   assert.match(opening, /href="\/tools">View all tools/);
-  assert.equal(DESCRIPTION, "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup, image upscaling and video editing. No account needed.");
+  assert.equal(DESCRIPTION, "Free AI tools that run on your device: text to speech, speech to text, background removal, audio cleanup, image upscaling, captions, video editing, speaker labels and music removal. No account needed.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + DESCRIPTION + '">'), tag);
   assert.ok(html.includes('"description":' + JSON.stringify(DESCRIPTION)), "JSON-LD description");
