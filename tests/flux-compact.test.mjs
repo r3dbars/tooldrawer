@@ -146,7 +146,7 @@ test("a text-only worker refuses references, invalid sizes and an unpinned packa
   const job = { action: "generate", prompt: "Pears", allowDownload: true, width: 1024, height: 1024 };
   assert.match((await b.send({ ...job, height: 512 })).error, /supported image size/);
   const refused = await b.send({ ...job, width: 512, height: 512, reference: new Blob(["picture"]) });
-  assert.ok(refused.error, "a missing encoder must never fall back to drawing from text");
+  assert.equal(refused.code, "edit_unavailable");
   assert.deepEqual(b.requests, []);
   assert.deepEqual(b.jobs, []);
   assert.throws(() => compactWorker(pack, f.raw), /does not match its pin/);
@@ -321,6 +321,23 @@ test("both compact models send every selected size and keep the last full PNG af
   assert.deepEqual(await saved.bytes(), await preview.bytes());
   const { width, height } = parsePng(Buffer.from(await saved.bytes()));
   assert.deepEqual([width, height], [576, 1024]);
+});
+
+test("planned staging still allows a warm repeat, but memory pressure prevents one", async t => {
+  const p = await panel(t, true);
+  const ready = { stored: 10, total: 10, ready: true, revision };
+  (await p.choose("q8")).reply(ready);
+  p.field.value = "A red kite";
+  for (const pressure of [false, true]) {
+    p.size.value = "1024x1024";
+    p.button("Generate image").onclick();
+    p.workers.at(-1).reply({ ...ready, width: 1024, height: 1024, blob: new Blob(), resident: false, pressure });
+    p.size.value = "512x512";
+    p.button("Generate image").onclick();
+    const job = p.workers.at(-1);
+    assert.equal(job.sent.retain, !pressure);
+    job.reply({ ...ready, size: 512, blob: new Blob(), resident: !pressure });
+  }
 });
 
 // Set TOOLDRAWER_FLUX_PACKAGES to the folder holding both private packages.
