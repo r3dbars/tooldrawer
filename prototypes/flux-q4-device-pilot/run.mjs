@@ -47,9 +47,15 @@ const prepare = `async function prepare(request) {
 }`;
 
 export function directWorker(source) {
-  const before = source.match(/^async function prepare\(request\) \{[^]*?^\}$/gm);
-  if (before?.length !== 1) throw Error("Unexpected worker layout");
-  const code = asset("device.js") + "\n" + source.replace(before[0], () => prepare);
+  // Text pictures never save the picture encoder. Drop that download too, so
+  // the pilot's worker holds no code that can reach a server.
+  for (const [name, next] of [["prepare\\(request", prepare],
+    ["saveEncoder\\(", 'function saveEncoder() { throw Error("The pilot is offline"); }']]) {
+    const before = source.match(new RegExp("^async function " + name + "[^]*?^\\}$", "gm"));
+    if (before?.length !== 1) throw Error("Unexpected worker layout");
+    source = source.replace(before[0], () => next);
+  }
+  const code = asset("device.js") + "\n" + source;
   new Script(code);
   return code;
 }
