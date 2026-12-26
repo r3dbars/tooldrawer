@@ -78,3 +78,5 @@
 :is(.flat,html:not(.js)) .voice .hear{position:static}:is(.flat,html:not(.js)) .voice .type{position:static;height:auto;font-size:calc(20.500*var(--v))}:is(.flat,html:not(.js)) .voice .type i{letter-spacing:-.045em;text-shadow:none}
 @media(min-aspect-ratio:1/1){:is(.flat,html:not(.js)) .voice .line{grid-template-columns:auto 1fr}}
 @media(max-aspect-ratio:1/1){:is(.flat,html:not(.js)) .voice .type{flex-direction:column;align-items:flex-start;margin-left:-.06em;font-size:calc(46*var(--v))}:is(.flat,html:not(.js)) .voice .type span{height:.81em}}
+/* On the narrowest phones the button and the whole link fit on one line. */
+@media(max-width:349px){.voice .foot{column-gap:12px}.voice .listen{min-width:0;padding:0 13px}.voice .go{font-size:15px;gap:6px}.voice .go svg{width:17px;height:17px}}
