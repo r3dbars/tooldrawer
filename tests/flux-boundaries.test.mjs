@@ -56,7 +56,7 @@ test("a stale tab cannot revalidate or read a cached beta asset after access clo
 });
 
 test("audit discovery keeps personal data out of links and metrics on both MCP endpoints", async () => {
-  for (const beta of [false, true]) {
+  for (const [beta, enabled] of [[false, false], [true, true], [false, true]]) {
     const worker = await loadWorker(beta);
     for (const path of ["/mcp/", "/mcp/claude/"]) {
       const run = newQaRun(), points = [], jobs = [];
@@ -66,10 +66,10 @@ test("audit discovery keeps personal data out of links and metrics on both MCP e
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
           params: { name: "find_tool", arguments: { query: "generate image" } } }),
       });
-      const reply = await worker.fetch(request, {
-        FLUX_BETA: beta ? "1" : undefined, MCP_METRICS: "on",
+      const reply = await worker.fetch(request, Object.create({
+        FLUX_BETA: enabled ? "1" : undefined, MCP_METRICS: "on",
         MCP_USAGE: { writeDataPoint: point => points.push(point) },
-      }, { waitUntil: job => jobs.push(job) });
+      }), { waitUntil: job => jobs.push(job) });
       const body = await reply.json();
       await Promise.all(jobs);
       assert.doesNotMatch(JSON.stringify([body, points]), /canary/);

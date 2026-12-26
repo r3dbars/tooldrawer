@@ -2,6 +2,7 @@
 // discovery files around them. Typed lists here are the release contract, on purpose.
 //
 //   npm run test:mcp -- [origin]   default TOOLDRAWER_URL, else http://127.0.0.1:8787
+import { fluxBetaEnabled } from "../scripts/build-cache.mjs";
 import { websiteApps } from "../src/website.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
@@ -700,6 +701,7 @@ const library = await getRoute(new URL(home.structuredContent.webUrl).pathname);
 assert(library.status === 200, "Library fallback must load");
 const libraryLinks = [...library.text.matchAll(/<a class="tool" href="([^"]+)"/g)].map(m => m[1]);
 const featuredLinks = Object.keys(websiteApps).map(id => "/" + id);
+if (fluxBetaEnabled(process.env)) featuredLinks.push("/generate-image");
 deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved homepage tools in order");
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);

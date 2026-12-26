@@ -501,12 +501,13 @@ function getToolsJsonBytes(site) {
   return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
 }
 
-function getHomeHtmlBytes(site) {
-  return homeHtmlCache.get(site) ?? boundedSet(homeHtmlCache, site, UTF8_ENCODER.encode(homepage(site)));
+function getHomeHtmlBytes(site, beta) {
+  const key = beta ? site + "\0beta" : site;
+  return homeHtmlCache.get(key) ?? boundedSet(homeHtmlCache, key, UTF8_ENCODER.encode(homepage(site, beta)));
 }
 
-function getStaticPageHtmlBytes(site, pathname, renderFn) {
-  const key = site + "\0" + pathname;
+function getStaticPageHtmlBytes(site, pathname, renderFn, beta = false) {
+  const key = site + "\0" + pathname + (beta ? "\0beta" : "");
   const cached = staticPageCache.get(key);
   if (cached !== undefined) return cached;
   return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(stylePage(renderFn(site), pathname)), MAX_ORIGINS * 6);
@@ -718,7 +719,7 @@ async function route(request, env, ctx, asked) {
     }
 
     if (pathname === "/mcp" || pathname === "/mcp/claude") {
-      const bindings = !hasFluxBeta && env?.FLUX_BETA === "1" ? { ...env, FLUX_BETA: "0" } : env;
+      const bindings = !hasFluxBeta && env?.FLUX_BETA === "1" ? Object.create(env, { FLUX_BETA: { value: "0" } }) : env;
       return mcpResponse(request, bindings, ctx, url, asked);
     }
 
@@ -747,7 +748,7 @@ async function route(request, env, ctx, asked) {
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
           {
-            const bytes = getHomeHtmlBytes(site);
+            const bytes = getHomeHtmlBytes(site, beta);
             return cachedPage(request, isHead, bytes, await bytesEtag(bytes), siteInit(site, HOME_HTML_INIT));
           }
 
@@ -826,7 +827,7 @@ async function route(request, env, ctx, asked) {
           return new Response(isHead ? null : VOICE_ENGINE_BYTES, VOICE_ENGINE_INIT);
 
         case "/tools": {
-          const bytes = getStaticPageHtmlBytes(site, "/tools", renderToolsPage);
+          const bytes = getStaticPageHtmlBytes(site, "/tools", origin => renderToolsPage(origin, beta), beta);
           return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
         }
 

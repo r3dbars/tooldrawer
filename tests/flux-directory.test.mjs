@@ -26,6 +26,10 @@ async function pages(flag) {
     assert.deepEqual(Object.keys(websiteApps), siteTools.map(t => t.id));
     const { homepage } = await import("../src/worker/site.js" + suffix);
     const { renderToolsPage } = await import("../src/worker/tools-page.js" + suffix);
+    if (flag) {
+      for (const page of [homepage, renderToolsPage])
+        assert.doesNotMatch(page("https://example.com", false), /generate-image|Image Generator/);
+    }
     return [homepage("https://example.com"), renderToolsPage("https://example.com")];
   } finally {
     delete globalThis.__FLUX_BETA__;

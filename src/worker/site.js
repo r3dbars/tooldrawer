@@ -7,7 +7,7 @@ const json = data => JSON.stringify(data).replaceAll("<", "\\u003c");
 
 const toolLinks = tools.map(t => `<a href="${t.path}" data-tool-card data-tool="${t.id}">${t.name}</a>`).join("");
 
-export function homepage(site) {
+export function homepage(site, beta = true) {
   const { home, startVersion, tourVersion } = build.DESIGN;
   return landingHead(site) + `</script>
     <script>
@@ -34,7 +34,7 @@ export function homepage(site) {
         <a href="/install#claude">Claude</a>
         <a href="/install#agents">Agents &amp; terminal</a>
       </div>
-    ${desktopBeta ? `<div class="in"><a class="btn" href="${desktopBeta.path}">${desktopBeta.name} (desktop beta)</a></div>` : ""}</main>${home.footer}</div>
+    ${beta && desktopBeta ? `<div class="in"><a class="btn" href="${desktopBeta.path}">${desktopBeta.name} (desktop beta)</a></div>` : ""}</main>${home.footer}</div>
     ${home.gate}
     <div hidden id="sample-links">${toolLinks}</div>
     <script type="module" id="tour" data-module="/tour.js?v=${tourVersion}" src="/start.js?v=${startVersion}"></script>
