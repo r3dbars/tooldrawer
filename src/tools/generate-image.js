@@ -1,6 +1,7 @@
 import { fluxActivity } from "../ui/flux-activity.js";
 import { imageEvent } from "./image-events.js";
 import { imageComposition } from "./image-composition.js";
+import { cutoutHandoff } from "./flux-cutout-handoff.js";
 import { el, editor, button, line, save } from "./controls.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { handheld, limitedDevice } from "./device.js";
@@ -146,8 +147,13 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       download.disabled = false;
     }
   });
+  const currentPng = () => disposed || container.hidden || loading || worker ? null : result;
+  const cutout = typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__ && typeof openLocal === "function"
+    ? button("Remove background", cutoutHandoff(openLocal, currentPng, () => {
+      note.textContent = "Couldn’t open Background Remover. Try again or save the PNG.";
+    })) : null;
   const upscale = button("Upscale PNG", () => {
-    if (disposed || worker || upscale.hidden) return;
+    if (!currentPng() || upscale.hidden) return;
     try {
       openLocal("upscale", new File([result], filename, { type: "image/png" }));
     } catch {
@@ -199,6 +205,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     loading = false,
     disposed = false;
   picture.hidden = download.hidden = upscale.hidden = remove.hidden = cancel.hidden = true;
+  if (cutout) cutout.hidden = true;
   panel.append(
     ...(choices.q4 ? [line(chooser)] : []),
     field,
@@ -209,7 +216,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     activity.element,
     transfer,
     picture,
-    line(download, ...(choices.q4 ? [fullSize] : []), upscale, remove),
+    line(download, ...(choices.q4 ? [fullSize] : []), upscale, ...(cutout ? [cutout] : []), remove),
     pro,
   );
   container.append(panel);
@@ -257,6 +264,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     clearTransfer();
     cancel.hidden = true;
     upscale.disabled = false;
+    if (cutout) cutout.disabled = false;
     example.disabled =
       submit.disabled =
       field.disabled =
@@ -390,6 +398,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       }
     }
     upscale.disabled = true;
+    if (cutout) cutout.disabled = true;
     const retain = !pressure && !document.hidden && !limitedDevice();
     let w;
     try {
@@ -506,6 +515,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         }
         if (url) URL.revokeObjectURL(url);
         result = data.blob;
+        if (cutout) cutout.hidden = false;
         picture.src = url = next;
         if (choices.q4) {
           fullSize.href = next;
