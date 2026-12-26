@@ -13,7 +13,7 @@ export function registerFileTools(server, { FULL_RESULT, WRITE_LOCAL_ANNOTATIONS
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         `Use it to sharpen small logos, icons, product thumbnails or screenshots up to ${MAX_UPSCALE_MB} MB, ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total. ` +
         "Not for generating images, large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
-        "The first call downloads the Real-ESRGAN model once, then runs offline; the image is never uploaded. " +
+        "Downloads Real-ESRGAN once and runs offline. The image stays on this device. " +
         "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. The PNG can go to cutout next.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional().describe(`Absolute path to a local still image (${formatList(IMAGES)}), up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side. HEIC needs ffmpeg.`),

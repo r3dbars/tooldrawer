@@ -191,7 +191,7 @@ test("docs/parity.md records the intentional surface differences this test allow
   for (const needle of [
     "Surface contracts",
     "4×",
-    "3×",
+    "Real-ESRGAN general v3",
     "30,000",
     "12 hours",
     `${MAX_FILE_MB} MB`,
