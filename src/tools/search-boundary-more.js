@@ -9,6 +9,7 @@
 // job win over it when the word model agrees (src/worker/find-tool-search.js).
 
 import { wantsCaptionedVideo, wantsVerticalVideo } from "./video-intent.js";
+import { MAX_SPEAKERS } from "./limits.js";
 
 // Words that show a request is about a file or recording the person has.
 const boundaryHasInput = /\b(?:photos?|pictures?|pics?|images?|pdfs?|files?|recordings?|audio|video|screenshots?|scans?|documents?|transcripts?|clips?|attached|uploaded|mp3|mp4|wav|png|jpe?g|csv|srt|notes|survey|feedback|draft)\b/;
@@ -26,7 +27,7 @@ export const toolResults = {
   "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
   "reframe-video": "A vertical 9:16 copy of a wide video that follows the speaker",
   "find-moments": "Ranked video timestamps, thumbnails and optional MP4 clips matching a visual query, photo or highlight signals",
-  "identify-speakers": "Speaker-labeled turns and speaking-time stats saved as JSON, SRT, VTT or TXT (up to 8 speakers)",
+  "identify-speakers": `Speaker-labeled turns and speaking-time stats saved as JSON, SRT, VTT or TXT (up to ${MAX_SPEAKERS} speakers)`,
   "remove-music": "A clean voice-only stereo WAV (or stream-copied video without music) separated from background music",
 };
 

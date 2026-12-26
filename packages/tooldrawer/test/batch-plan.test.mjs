@@ -174,7 +174,10 @@ describe("batch plan", () => {
     for (const inputs of [undefined, [], "a.wav", [""], [1]]) await refuses({ inputs, steps: ["transcribe"] }, /inputs must be/);
     for (const steps of [undefined, [], "transcribe"]) await refuses({ inputs: [wav], steps }, /steps must be/);
     for (const step of ["clean_audio", "toString", null, {}]) await refuses({ inputs: [wav], steps: [step] }, /Unknown step/);
-    await refuses({ inputs: [wav], steps: ["transcribe"], format: "txt" }, /Unknown transcript format/);
+    const [txtAlias] = await plan({ inputs: [wav], steps: ["transcribe"], format: "txt" });
+    assert.equal(txtAlias.steps[0].format, "text");
+    assert.equal(path.extname(last(txtAlias)), ".txt");
+    await refuses({ inputs: [wav], steps: ["transcribe"], format: "docx" }, /Unknown transcript format/);
     await refuses({ inputs: [wav], steps: ["transcribe", "speak"], format: "srt" }, /last step/);
     await refuses({ inputs: [wav], steps: ["transcribe"], outputDir: " " }, /outputDir must be/);
     await refuses({ inputs: [wav], steps: ["transcribe"], outputDir: wav }, /Cannot save/);
@@ -190,7 +193,10 @@ describe("batch plan", () => {
       ["remove-music", ".mp4"], ["reframe-video", ".mp4"], ["add-captions", ".mp4"],
     ]);
     const [movOnly] = await plan({ inputs: [mov], steps: ["remove-music"] });
-    assert.equal(path.extname(movOnly.steps[0].outputPath), ".mov");
+    assert.equal(path.extname(movOnly.steps[0].outputPath), ".mp4");
+    const mkv = await add("clip.mkv");
+    const [mkvOnly] = await plan({ inputs: [mkv], steps: ["remove-music"] });
+    assert.equal(path.extname(mkvOnly.steps[0].outputPath), ".mkv");
     const [audioOnly] = await plan({ inputs: [wav], steps: ["remove-music"] });
     assert.equal(path.extname(audioOnly.steps[0].outputPath), ".wav");
     const [blocked] = await plan({ inputs: [wav], steps: ["remove-music", "reframe-video"] });

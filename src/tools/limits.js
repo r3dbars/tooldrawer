@@ -1,6 +1,6 @@
-// The limits that several files enforce or name. Clean Audio's are in sound.js.
-// Numbers alone and no imports, because the video editor bundled for the CLI
-// reads this too.
+// The limits that several files enforce or name. Clean Audio's in-memory window
+// stays in sound.js (CLEAN_MAX_SECONDS). Numbers alone and no imports, because
+// the video editor bundled for the CLI reads this too.
 
 // Speech to Text reads and decodes the whole file in memory, so a larger one
 // is refused before reading starts. A microphone take stops itself at the limit.
@@ -17,3 +17,16 @@ export const MAX_VIDEO_MINUTES = 30;
 export const MAX_UPSCALE_MB = 12;
 export const MAX_UPSCALE_SIDE = 1024;
 export const MAX_UPSCALE_PIXELS = 600000;
+
+// Browser audio tools. Clean Up Audio and Remove Background Music both decode in
+// memory, so a larger file is refused before mixing. Clean Up Audio then chunks
+// a recording longer than CLEAN_MAX_SECONDS up to this wall clock.
+export const MAX_BROWSER_AUDIO_MB = 200;
+export const MAX_CLEAN_AUDIO_HOURS = 2;
+
+// Remove Background Music on the website. Phones get a shorter window.
+export const MAX_REMOVE_MUSIC_MINUTES = 15;
+export const MAX_REMOVE_MUSIC_PHONE_MINUTES = 5;
+
+// Identify Speakers. Same cap on the page, panels, CLI and local MCP.
+export const MAX_SPEAKERS = 8;

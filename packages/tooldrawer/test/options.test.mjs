@@ -147,9 +147,17 @@ describe("every option is the same everywhere", () => {
         assert.ok(given, `${flag}: ${out}`);
         if (reachesTool(cliName, key)) assert.deepEqual(given[key], value, `${flag} does not reach the tool as ${key}`);
 
-        const { minimum, maximum } = field;
+        const { minimum, maximum, exclusiveMinimum, exclusiveMaximum } = field;
         for (const wrong of field.enum ? ["nope"] : minimum === undefined ? [] : [minimum - 1, maximum + 1]) {
           assert.equal((await cli(cliName, ...words, `${flag}=${wrong}`)).code, 2, `${flag} takes ${wrong}`);
+          assert.equal(given, undefined);
+        }
+        if (!field.enum && exclusiveMinimum !== undefined) {
+          assert.equal((await cli(cliName, ...words, `${flag}=${exclusiveMinimum}`)).code, 2, `${flag} takes exclusiveMinimum ${exclusiveMinimum}`);
+          assert.equal(given, undefined);
+        }
+        if (!field.enum && exclusiveMaximum !== undefined) {
+          assert.equal((await cli(cliName, ...words, `${flag}=${exclusiveMaximum}`)).code, 2, `${flag} takes exclusiveMaximum ${exclusiveMaximum}`);
           assert.equal(given, undefined);
         }
       }

@@ -448,11 +448,17 @@ describe("MCP calls", () => {
   it("enforces find_moments query max length, links exported clips, and normalizes identify_speakers format text -> txt", async () => {
     const seen = [];
     const clipPath = path.join(dir, "clip-01.mp4");
+    const thumbPath = path.join(dir, "moment-01.jpg");
     const jsonPath = path.join(dir, "moments.json");
     const txtPath = path.join(dir, "speakers.txt");
+    const voicePath = path.join(dir, "voice.wav");
+    const musicPath = path.join(dir, "music.wav");
     await writeFile(clipPath, "mp4");
+    await writeFile(thumbPath, "jpg");
     await writeFile(jsonPath, "{}");
     await writeFile(txtPath, "Speaker 1: hi\n");
+    await writeFile(voicePath, "wav");
+    await writeFile(musicPath, "wav");
     const fakeJobs = {
       stop() {},
       async run(tool, options) {
@@ -461,9 +467,18 @@ describe("MCP calls", () => {
           return {
             tool: "find-moments", inputPath: options.inputPath, outputPath: jsonPath, path: jsonPath,
             mode: "query", query: options.query, durationSec: 10, fps: 1, sampledFrames: 10, matchCount: 1,
-            moments: [{ rank: 1, start: 1, end: 5, peakSec: 3, score: 0.4, confidence: "high", reason: "match", clipPath }],
+            moments: [{ rank: 1, start: 1, end: 5, peakSec: 3, score: 0.4, confidence: "high", reason: "match", clipPath, thumbnailPath: thumbPath }],
             exportedClips: [{ rank: 1, path: clipPath, start: 1, end: 5, bytes: 3 }],
-            thumbnails: [], indexCached: false, bytes: 2, sha256: "a".repeat(64),
+            thumbnails: [{ rank: 1, path: thumbPath, peakSec: 3, bytes: 3 }],
+            indexCached: false, bytes: 2, sha256: "a".repeat(64),
+          };
+        }
+        if (tool === "remove-music") {
+          return {
+            tool: "remove-music", inputPath: options.inputPath, outputPath: voicePath, path: voicePath,
+            musicPath, stem: "both", videoCopied: false, durationSec: 1, sampleRate: 44100, channels: 2,
+            musicRemovedDb: 10, voiceRatio: 0.8, lowVoiceWarning: false, bytes: 4, sha256: "c".repeat(64),
+            musicBytes: 5, musicSha256: "d".repeat(64),
           };
         }
         return {
@@ -485,7 +500,7 @@ describe("MCP calls", () => {
       const fm = await cli.callTool({ name: "find_moments", arguments: { inputPath: clipPath, query: "red shoe" } });
       assert.ok(!fm.isError, fm.content?.[0]?.text);
       const links = fm.content.filter((c) => c.type === "resource_link");
-      assert.equal(links.length, 2);
+      assert.equal(links.length, 3);
       assert.deepEqual(links[1], {
         type: "resource_link",
         uri: pathToFileURL(clipPath).href,
@@ -493,7 +508,25 @@ describe("MCP calls", () => {
         mimeType: "video/mp4",
         size: 3,
       });
-      assert.ok(!("thumbnails" in fm.structuredContent));
+      assert.deepEqual(links[2], {
+        type: "resource_link",
+        uri: pathToFileURL(thumbPath).href,
+        name: "moment-01.jpg",
+        mimeType: "image/jpeg",
+        size: 3,
+      });
+      assert.equal(fm.structuredContent.thumbnails.length, 1);
+
+      const rm = await cli.callTool({ name: "remove_music", arguments: { inputPath: clipPath, stem: "both" } });
+      assert.ok(!rm.isError, rm.content?.[0]?.text);
+      const musicLink = rm.content.find((c) => c.type === "resource_link" && c.name === "music.wav");
+      assert.deepEqual(musicLink, {
+        type: "resource_link",
+        uri: pathToFileURL(musicPath).href,
+        name: "music.wav",
+        mimeType: "audio/wav",
+        size: 5,
+      });
 
       const is = await cli.callTool({ name: "identify_speakers", arguments: { inputPath: clipPath, format: "text", outputPath: txtPath } });
       assert.ok(!is.isError, is.content?.[0]?.text);

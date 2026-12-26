@@ -9,8 +9,9 @@ import { audioFallback } from "../mp4-audio.js";
 import { videoWorker } from "../video-worker.js";
 import { workerLoad } from "../worker-load.js";
 import { SAMPLE_RATE, formatClock, formatSpeakersTxt, resamplePcmLinear } from "./core.js";
+import { MAX_FILE_MB } from "../limits.js";
 
-export const MAX_MEDIA_FILE_BYTES = 500 * 1024 * 1024;
+export const MAX_MEDIA_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
 export const CHAT_CONTEXT_MAX_TURNS = 40;
 const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
 
@@ -305,7 +306,7 @@ export async function decodeMediaTo16k(file, signal) {
   signal?.throwIfAborted();
   if (Number.isFinite(file?.size) && file.size > MAX_MEDIA_FILE_BYTES) {
     throw Object.assign(
-      new Error("Choose a recording under 500 MB to open on this device."),
+      new Error(`Choose a recording under ${MAX_FILE_MB} MB to open on this device.`),
       { code: "too_large" },
     );
   }
@@ -331,7 +332,7 @@ export async function decodeMediaTo16k(file, signal) {
       const adts = retry ? audioFallback(retry) : null;
       if (!adts) {
         throw Object.assign(
-          new Error("Could not decode audio from this file. Try WAV, MP3, M4A, MP4, or WebM."),
+          new Error("Could not decode audio from this file. Try WAV, MP3, M4A, MP4, MOV or WebM."),
           { name: "EncodingError", cause: firstErr },
         );
       }

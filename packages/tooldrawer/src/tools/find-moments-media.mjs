@@ -56,7 +56,7 @@ export async function checkAndProbeVideo(inputPath, signal) {
   if (!hasVideo) {
     throw inputError(
       `No readable video stream found in ${inputPath}.`,
-      "Pass a playable video file such as MP4, MOV, MKV, or WebM.",
+      "Pass a playable video file such as MP4, M4V, MOV, MKV, or WebM.",
       { inputPath },
     );
   }

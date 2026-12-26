@@ -80,6 +80,10 @@ test("identifySpeakers validates options and fails fast offline when cache is em
       () => identifySpeakers({ inputPath: wavPath, minTurnSec: 0 }),
       /Invalid minTurnSec/i,
     );
+    await assert.rejects(
+      () => identifySpeakers({ inputPath: wavPath, minTurnSec: 0.04 }),
+      /Invalid minTurnSec/i,
+    );
 
     const badTx = join(dir, "bad.json");
     await writeFile(badTx, "{not-valid-json", "utf8");

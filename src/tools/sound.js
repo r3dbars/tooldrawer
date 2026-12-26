@@ -13,6 +13,7 @@ import { markReported } from "../telemetry/reported.js";
 import { actionKey } from "../ui/components/controls.js";
 import { deliveredImport, forgetImport } from "./verified-import.js";
 import { loadDenoiser } from "./denoise-simd.js";
+import { MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS } from "./limits.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -460,12 +461,12 @@ function comparison(ctx, player, clean, original, originalGain = 1) {
     return { src: null, resume() {}, select() {} };
   }
 }
-export const MAX_AUDIO_FILE_BYTES = 200 * 1024 * 1024;
+export const MAX_AUDIO_FILE_BYTES = MAX_BROWSER_AUDIO_MB * 1024 * 1024;
 // A decoded recording longer than maxSeconds is refused before it is mixed, so a long file never
 // holds a second full-length copy. The person sees `tooLong`; the drawer reports it as too_large.
 export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
   if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
-    throw Object.assign(new Error("Choose a file under 200 MB to open on this device."), { code: "too_large" });
+    throw Object.assign(new Error(`Choose a file under ${MAX_BROWSER_AUDIO_MB} MB to open on this device.`), { code: "too_large" });
   }
   const decoder = new OfflineAudioContext(1, 1, rate);
   let buffer, data;
@@ -801,7 +802,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   ctx.show(compare, deck, keys, ...(stored ? [] : [more]));
 }
 export const CLEAN_MAX_SECONDS = 600;
-export const LONG_CLEAN_SECONDS = 7200;
+export const LONG_CLEAN_SECONDS = MAX_CLEAN_AUDIO_HOURS * 3600;
 
 async function longDecoder() {
   if (typeof __SITE_BUILD__ !== "undefined") return import("./long-clean.js");
@@ -851,7 +852,7 @@ export async function soundTool(ctx, file) {
       if (typeof HTMLMediaElement !== "undefined" && await needsStreaming(file, ctx.signal)) return null;
       ctx.signal.throwIfAborted();
       try {
-        return await mono(file, 48000, CLEAN_MAX_SECONDS, "Choose a recording up to 2 hours long to clean.");
+        return await mono(file, 48000, CLEAN_MAX_SECONDS, `Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`);
       } catch (error) {
         // Variable-rate files can report a duration shorter than the decoded track.
         if (typeof HTMLMediaElement !== "undefined" && error.code === "too_large") return null;

@@ -1,7 +1,7 @@
 import { websiteApps, websiteFacts } from "./website.js";
 import { examples } from "./examples.js";
 import { DOWNLOAD_SIZE, DRAWERS } from "./tools/drawers.js";
-import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
+import { MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_SPEAKERS, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
 import { searchPagesFor } from "./search-paths.js";
@@ -54,7 +54,7 @@ export const guides = {
     summary: "Search a video locally by plain-English description, a reference photo or automatic visual and audio highlights. Jump straight to matching moments, save a clip or frame, and copy timestamps. Your video stays on this device.",
     input: "One MP4, MOV or WebM video, plus an optional reference photo",
     output: "Ranked timestamps with preview frames, saved MP4 clips, PNG frames or JSON timestamps",
-    limit: "Videos up to 30 minutes. Visual search matches what is visible on screen rather than spoken words. Check each clip before posting.",
+    limit: `Videos up to ${MAX_VIDEO_MINUTES} minutes. Visual search matches what is visible on screen rather than spoken words. Check each clip before posting.`,
     modelNote: ". TinyCLIP ViT-40M-32 (MIT) indexes frames on your device so follow-up searches run in milliseconds. Full notices are at /licenses/find-moments.txt",
     downloadNote: ". Once indexed, new queries on the same video run instantly without re-scanning",
     linkText: "Find moments in a video",
@@ -71,11 +71,11 @@ export const guides = {
     related: ["reframe-video", "add-captions", "edit-video"],
   },
   "identify-speakers": {
-    summary: "Identify who spoke when in any audio or video recording, right on your device. See up to 8 speakers on a color-coded timeline, listen to a short voice sample for each person, rename or merge speakers, and export JSON, SRT, VTT or TXT.",
+    summary: `Identify who spoke when in any audio or video recording, right on your device. See up to ${MAX_SPEAKERS} speakers on a color-coded timeline, listen to a short voice sample for each person, rename or merge speakers, and export JSON, SRT, VTT or TXT.`,
     input: "One WAV, MP3, M4A or video recording, plus an optional JSON, SRT or VTT transcript",
     output: "Speaker-labeled turns and speaking-time breakdown as JSON, SRT, VTT or TXT",
-    limit: "Up to 8 speakers per recording. Very similar voices or heavy background music can confuse boundaries, so check turns and rename speakers before exporting.",
-    modelNote: ". Nemotron-3-Diarization (OpenMDW 1.1) detects up to 8 speakers including overlapping speech in any language. Full notices are at /licenses/identify-speakers.txt",
+    limit: `Files up to ${MAX_FILE_MB} MB. Up to ${MAX_SPEAKERS} speakers per recording. Very similar voices or heavy background music can confuse boundaries, so check turns and rename speakers before exporting.`,
+    modelNote: `. Nemotron-3-Diarization (OpenMDW 1.1) detects up to ${MAX_SPEAKERS} speakers including overlapping speech in any language. Full notices are at /licenses/identify-speakers.txt`,
     downloadNote: ". Works in any language without uploading your recording",
     linkText: "Identify speakers in a recording",
     title: "Identify Speakers | Local Speaker Diarization in Your Browser",
@@ -173,12 +173,12 @@ export const guides = {
     related: ["add-captions", "reframe-video", "find-moments", "clean-audio", "transcribe"],
   },
   upscale: {
-    summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
+    summary: `Free enlarging for small images, in your browser. An image of up to ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.`,
     input: "Small JPG, PNG or WebP",
     output: "PNG up to 4× the original width and height",
     // Machine-readable copy only. Name the page: /claude/upscale stops at 3× too.
     agentNote: "In chat and from a terminal the result is up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
-    limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
+    limit: `Use up to ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels, ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_MB} MB. Crop larger photos first.`,
     linkText: "Enlarge a small photo",
     title: "Image Upscaler | Enlarge a Small Image 4×",
     description: "Enlarge a small image 2× or 4× in your browser. Compare fine edges at 100% and save a PNG that keeps the original transparency.",
@@ -238,16 +238,16 @@ export const guides = {
     related: ["voice", "clean-audio", "identify-speakers", "remove-music"],
   },
   "clean-audio": {
-    summary: "Free noise reduction for recorded speech, in your browser. Choose a recording or video up to 2 hours long and save the cleaned voice as a WAV. No account, and the recording stays on your device.",
+    summary: `Free noise reduction for recorded speech, in your browser. Choose a recording or video up to ${MAX_CLEAN_AUDIO_HOURS} hours long and save the cleaned voice as a WAV. No account, and the recording stays on your device.`,
     input: "One audio or video file",
     output: "48 kHz mono WAV",
-    limit: "Recordings up to 2 hours. Best on steady noise behind one voice, such as a fan, hum, hiss or traffic. It does not remove echo or other voices. The export combines stereo channels.",
+    limit: `Recordings up to ${MAX_CLEAN_AUDIO_HOURS} hours. Best on steady noise behind one voice, such as a fan, hum, hiss or traffic. It does not remove echo or other voices. The export combines stereo channels.`,
     linkText: "Clean up audio",
     title: "Clean Up Audio | Remove Background Noise Free",
     description: "Reduce steady noise like a fan behind a voice. Compare the original and cleaned audio, then save a mono WAV or transcribe it.",
     heading: "How to clean up a noisy recording",
     steps: [
-      "Choose a voice memo, interview or video up to 2 hours long. For long recordings, keep this tab open and allow several GB of free space.",
+      `Choose a voice memo, interview or video up to ${MAX_CLEAN_AUDIO_HOURS} hours long. For long recordings, keep this tab open and allow several GB of free space.`,
       "Press Play. Switch between Original and Cleaned to check that softer words still come through.",
       "Select Cleaned and choose Save clean WAV. For recordings up to 10 minutes and 200 MB, More options also lets you shorten pauses or transcribe.",
     ],

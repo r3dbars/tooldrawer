@@ -49,6 +49,31 @@ There are two sets of cases:
 - **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Remove Fillers & Pauses cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay. Reframe Video gets a wide picture of one person at a microphone, left of the middle. Each saved file has to be 720 × 1280, as long as the original, and an undistorted cut of it around that person.
 - **Second cases**, for the three audio tools and Remove Fillers & Pauses. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Remove Fillers & Pauses gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
 
+## Surface contracts
+
+`npm run parity` compares saved results. `tests/surface-parity.test.mjs` compares the contracts agents and people read: tool names, titles, option limits, format lists and duration/size copy. A future PR that changes one surface's schema or advertised formats without the others fails that test.
+
+The same input should produce the same result where the runtime and model are the same. These differences are intentional and must stay documented rather than "fixed" into equality:
+
+| Topic | Website and hosted panels | CLI and local MCP |
+| --- | --- | --- |
+| Image Upscaler model | Real-ESRGAN 4× PNG | ESPCN 3× PNG |
+| Text to Speech length | No 30,000 character cap on `read_aloud` | `speak` refuses more than 30,000 characters |
+| Text to Speech speed | Playback-only in the panel | Baked into the saved WAV |
+| Speech to Text | 500 MB file, 60 minute microphone take, TXT | 12 hours, ffmpeg formats, `text` / `json` / `srt` / `vtt` (`txt` is an alias for `text`) |
+| Clean Up Audio | 2 hours, 200 MB | 12 hours via ffmpeg |
+| Remove Background Music | 15 min on a computer, 5 min on a phone, WAV export | Multi-hour, ffmpeg formats, video remux including M4V. Default video dest keeps WebM/MKV and remuxes MOV/M4V to MP4 |
+| Find Video Moments formats | MP4, MOV or WebM in the page (HTML video) | MP4, M4V, MOV, MKV or WebM via ffmpeg |
+| Find Video Moments duration | 30 minutes in the page | No extra duration cap beyond ffmpeg |
+| Find Video Moments pad | Page buttons 2 / 5 / 10 seconds | `--pad` 0–60 seconds |
+| Find Video Moments stills | PNG frames on the page | JPEG thumbnails via `--thumbnails` |
+| Identify Speakers | 500 MB, WAV-first in the page; TXT export | 12 hours, ffmpeg formats; canonical `txt` (`text` is an alias) |
+| Add Captions defaults | Solo / Sky in the panel | `highlight` / `gold` in the catalog |
+| Image Upscaler Detail | 100 on the website slider | 50 in the CLI/MCP catalog |
+| Remove Fillers FFmpeg fallback | 30 minutes in Chrome | FFmpeg path: 5 minutes and 4,096 px per side |
+
+Limits that *are* shared live in `src/tools/limits.js` (website and panels) and `packages/tooldrawer/src/core/composition.mjs` (file types the package can open, plus the package numbers for duration, speech length, speaker count and upscale copy). Hosted `/mcp` descriptions interpolate the website numbers so they cannot drift from the page. Package catalog and MCP `inputPath` descriptions are built from `recordingFormats()` / `formatList()` so they cannot omit a type `compositionFor` accepts. `defaultRemoveMusicOutputExt` is the one default destination for batch, CLI and local MCP. Schema bounds for `chunkSec`, `fps` and `minTurnSec` are enforced in the tool functions, not only by Zod.
+
 ## What is compared
 
 Every pair of a case's surfaces is compared. `hash_equal` says whether the saved bytes are identical. The fields compared depend on the result:

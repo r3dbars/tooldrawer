@@ -28,7 +28,6 @@ import {
   DEFAULT_TOP,
   adaptiveFps,
   averageEmbeddings,
-  clampFps,
   createClipTokenizer,
   defaultHighlightMinGap,
   formatChapters,
@@ -334,14 +333,20 @@ export async function findMoments({
   origins,
 } = {}) {
   signal?.throwIfAborted();
+  if (fps !== undefined && fps !== null) {
+    const parsedFps = Number(fps);
+    if (!Number.isFinite(parsedFps) || parsedFps < 0.1 || parsedFps > 2) {
+      throw inputError(`Invalid fps: ${String(fps)}.`, "Use a number between 0.1 and 2.0 frames per second.", { fps });
+    }
+  }
   const input = await ensureReadableFile(inputPath);
 
   const topN = Number(top);
   if (!Number.isInteger(topN) || topN < 1 || topN > 25) {
     throw inputError(`Invalid top count: ${String(top)}.`, "Use an integer between 1 and 25.", { top });
   }
-  if (!Number.isFinite(Number(padSec)) || Number(padSec) < 0) {
-    throw inputError(`Invalid padSec: ${String(padSec)}.`, "Use a non-negative number of seconds.", { padSec });
+  if (!Number.isFinite(Number(padSec)) || Number(padSec) < 0 || Number(padSec) > 60) {
+    throw inputError(`Invalid padSec: ${String(padSec)}.`, "Use a number of seconds between 0 and 60.", { padSec });
   }
   const pad = Number(padSec);
   let explicitMinScore;
@@ -366,6 +371,17 @@ export async function findMoments({
     ? queries.map((q) => String(q ?? "").trim()).filter(Boolean)
     : [];
   const trimmedQuery = typeof query === "string" ? query.trim() : "";
+  if (trimmedQuery.length > 500) {
+    throw inputError("query is too long.", "Use at most 500 characters.", { query });
+  }
+  if (normalizedQueries.length > 25) {
+    throw inputError("Too many queries.", "Pass between 1 and 25 queries.", { queries });
+  }
+  for (const item of normalizedQueries) {
+    if (item.length > 500) {
+      throw inputError("A query is too long.", "Use at most 500 characters per query.", { queries });
+    }
+  }
 
   const hasTextMode = Boolean(trimmedQuery) || normalizedQueries.length > 0;
   const hasImageMode = Boolean(imagePath);
@@ -420,7 +436,7 @@ export async function findMoments({
   }
   const effectiveEnd = rangeEnd !== null ? Math.min(durationSec, rangeEnd) : durationSec;
   const windowDur = Math.max(0.1, effectiveEnd - rangeStart);
-  const resolvedFps = fps !== undefined && fps !== null ? clampFps(fps) : adaptiveFps(windowDur);
+  const resolvedFps = fps !== undefined && fps !== null ? Number(fps) : adaptiveFps(windowDur);
   const stepSec = 1 / resolvedFps;
 
   const cacheKey = {

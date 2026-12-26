@@ -1,4 +1,4 @@
-import { compositionFor } from "../src/core/composition.mjs";
+import { compositionFor, formatLabels } from "../src/core/composition.mjs";
 // Directory-grade checks for the stdio MCP server's tool definitions, the way a registry
 // inspects it: start `tooldrawer mcp` in a fresh home with the network blocked, send
 // `initialize` and `tools/list` over raw stdio, and judge every listed tool's purpose,
@@ -422,6 +422,34 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.equal(properties.steps.type, "array");
     assert.deepEqual(properties.steps.items.enum, BATCH.jsonSchema.input.properties.steps.items.enum);
     assert.deepEqual([...properties.format.enum].sort(), ["json", "srt", "text", "vtt"]);
+    const transcribe = tools.find(({ name }) => name === "transcribe").inputSchema.properties.format;
+    assert.deepEqual([...transcribe.enum].sort(), ["json", "srt", "text", "vtt"]);
+  });
+
+  it("names every composition input type in inputPath descriptions", () => {
+    const token = /\b(WAV|MP3|M4A|AAC|OGG|OPUS|FLAC|MP4|M4V|MOV|WebM|MKV|PNG|JPEG|JPG|WebP|AVIF|TIFF|GIF)\b/gi;
+    const toExts = (label) => ({
+      WAV: [".wav"], MP3: [".mp3"], M4A: [".m4a"], AAC: [".aac"], OGG: [".ogg"], OPUS: [".opus"],
+      FLAC: [".flac"], MP4: [".mp4"], M4V: [".m4v"], MOV: [".mov"], WEBM: [".webm"], MKV: [".mkv"],
+      PNG: [".png"], JPEG: [".jpg", ".jpeg"], JPG: [".jpg", ".jpeg"], WEBP: [".webp"], AVIF: [".avif"],
+      TIFF: [".tif", ".tiff"], GIF: [".gif"],
+    }[label.toUpperCase()] ?? []);
+    for (const { cliName, mcpName } of LOCAL_TOOLS) {
+      const advertised = tools.find(({ name }) => name === mcpName).inputSchema.properties.inputPath?.description;
+      if (!advertised) continue;
+      const accepts = compositionFor(cliName).accepts;
+      const promised = advertised.match(token) ?? [];
+      for (const type of promised) {
+        const accepted = toExts(type).some((ext) => accepts.includes(ext));
+        if (!accepted && type.toUpperCase() === "AAC" && !accepts.includes(".aac")) continue;
+        assert.ok(accepted, `${mcpName} advertises ${type}`);
+      }
+      if (promised.length) {
+        for (const label of formatLabels(accepts)) {
+          assert.match(advertised, new RegExp(`\\b${label}\\b`, "i"), `${mcpName} omits ${label}`);
+        }
+      }
+    }
   });
 
   it("sets every annotation explicitly and consistently with what the tool does", () => {

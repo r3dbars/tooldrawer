@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { EXIT_CODES, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
 import { aboutTool } from "./cli-list.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { MAX_AUDIO_HOURS, MAX_SPEAKERS, MAX_VIDEO_MINUTES } from "./core/composition.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
@@ -64,9 +65,24 @@ function hasFlagBeforeDoubleDash(argv, flag) {
   return false;
 }
 
+function numberRangeLabel({ minimum: min = -Infinity, maximum: max = Infinity, exclusiveMinimum, exclusiveMaximum }) {
+  const lo = exclusiveMinimum !== undefined
+    ? `> ${exclusiveMinimum}`
+    : Number.isFinite(min) ? `>= ${min}` : null;
+  const hi = exclusiveMaximum !== undefined
+    ? `< ${exclusiveMaximum}`
+    : Number.isFinite(max) ? `<= ${max}` : null;
+  if (exclusiveMinimum === undefined && exclusiveMaximum === undefined && Number.isFinite(min) && Number.isFinite(max)) {
+    return `between ${min} and ${max}`;
+  }
+  if (lo && hi) return `${lo} and ${hi}`;
+  return lo ?? hi ?? "a finite number";
+}
+
 // The limits are the ones in the catalog's schema for this option.
-function parseFiniteNumber(raw, flagName, { type, minimum: min = -Infinity, maximum: max = Infinity }) {
+function parseFiniteNumber(raw, flagName, schema = {}) {
   if (raw === undefined) return undefined;
+  const { type, minimum: min = -Infinity, maximum: max = Infinity, exclusiveMinimum, exclusiveMaximum } = schema;
   const trimmed = String(raw).trim();
   if (!trimmed) {
     throw inputError(`${flagName} requires a numeric value.`);
@@ -78,14 +94,10 @@ function parseFiniteNumber(raw, flagName, { type, minimum: min = -Infinity, maxi
   if (type === "integer" && !Number.isInteger(num)) {
     throw inputError(`${flagName} must be an integer (received "${raw}").`);
   }
-  if (num < min || num > max) {
-    const range =
-      Number.isFinite(min) && Number.isFinite(max)
-        ? `between ${min} and ${max}`
-        : Number.isFinite(min)
-          ? `>= ${min}`
-          : `<= ${max}`;
-    throw inputError(`${flagName} must be ${range} (received ${num}).`);
+  const belowMin = exclusiveMinimum !== undefined ? num <= exclusiveMinimum : num < min;
+  const aboveMax = exclusiveMaximum !== undefined ? num >= exclusiveMaximum : num > max;
+  if (belowMin || aboveMax) {
+    throw inputError(`${flagName} must be ${numberRangeLabel(schema)} (received ${num}).`);
   }
   return num;
 }
@@ -238,15 +250,15 @@ const COMMAND_HELP = {
   transcribe: [
     "Usage: tooldrawer transcribe <file> [options]",
     "",
-    "Transcribe English audio or video locally with Moonshine Tiny (up to 12 hours).",
+    `Transcribe English audio or video locally with Moonshine Tiny (up to ${MAX_AUDIO_HOURS} hours).`,
     "",
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
     "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       Output format: text | json | srt | vtt (default: from the",
-    "                       --out file name, otherwise text). text is one paragraph",
-    "                       without times; the others have them",
-    "  --word-timestamps    Time words for add-captions with Cohere (up to 30 minutes, ~547 MB).",
+    "  --format <fmt>       Output format: text | json | srt | vtt (txt is an alias for",
+    "                       text; default: from the --out file name, otherwise text).",
+    "                       text is one paragraph without times; the others have them",
+    `  --word-timestamps    Time words for add-captions with Cohere (up to ${MAX_VIDEO_MINUTES} minutes, ~547 MB).`,
     "                       Save as .json to keep individual word times.",
     "  --no-cache           Skip reading and saving recognized words with --word-timestamps",
     "  --chunk-sec <num>    Moonshine chunk window in seconds (5–30, default: 25)",
@@ -445,10 +457,10 @@ const COMMAND_HELP = {
     "  --highlights           Find highlights (default without a query or image)",
     "  --top <n>              Maximum ranked moments to return (1-25, default: 5)",
     "  --fps <num>            Frame sampling rate (0.1-2.0, default: adaptive 1.0/0.5/0.25)",
-    "  --pad <sec>            Padding before and after each matched range in seconds (default: 2)",
+    "  --pad <sec>            Padding before and after each matched range in seconds (0-60, default: 2)",
     "  --min-score <num>      Similarity floor from -1 to 1 (text 0.16, image 0.35, ignored for highlights)",
     "  --start <sec>          Start time of search window in seconds (default: 0)",
-    "  --end <sec>            End time of search window in seconds",
+    "  --end <sec>            End time of search window in seconds (greater than 0 and --start)",
     "  --export-clips <dir>   Export each matched moment as an MP4 clip into <dir>",
     "  --thumbnails <dir>     Save a JPEG thumbnail at each moment's peak frame into <dir>",
     "  --no-index-cache       Skip reading and writing the cached frame-embedding index",
@@ -465,7 +477,7 @@ const COMMAND_HELP = {
   "identify-speakers": [
     "Usage: tooldrawer identify-speakers <file> [options]",
     "",
-    "Identify who speaks and when (up to 8 speakers) in a local audio or video recording",
+    `Identify who speaks and when (up to ${MAX_SPEAKERS} speakers) in a local audio or video recording`,
     "using Nemotron-3-Diarization (Q4 ONNX). WAV works natively; other formats need ffmpeg.",
     "The first run downloads ~83 MB once. Optionally align an existing JSON, SRT or VTT transcript.",
     "",
@@ -476,7 +488,7 @@ const COMMAND_HELP = {
     "  --transcript <path>    Align detected speakers with a ToolDrawer JSON, SRT or VTT transcript",
     "  --speakers <a,b,...>   Comma-separated custom speaker names in order of appearance",
     "  --speaker <name>       Custom speaker name (repeatable; combines with --speakers)",
-    "  --max-speakers <1-8>   Maximum number of speakers to keep (default: 8)",
+    `  --max-speakers <1-${MAX_SPEAKERS}>   Maximum number of speakers to keep (default: ${MAX_SPEAKERS})`,
     "  --min-turn <sec>       Minimum speaking turn length in seconds (0.05-30, default: 0.25)",
     "  --overwrite            Replace the output file if it already exists",
     "  --offline              Fail instead of downloading missing model files",
@@ -525,6 +537,7 @@ const COMMAND_HELP = {
     "  --keep-pauses        Edit videos for fillers only",
     "  --solid-background   Cut out only the flat background touching the border",
     "  --format <fmt>       Output format for transcribe or identify-speakers: text | json | srt | vtt",
+    "                       (txt is an alias for text; identify-speakers also accepts txt as canonical)",
     "  --fail-fast          Stop after the first file that fails; the rest stay pending",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit counts, per-file receipts and the manifest path as JSON only to stdout",
@@ -1791,7 +1804,7 @@ async function executeCli(args, io, runtime = {}) {
         const padSec = parseFiniteNumber(values.pad, "--pad", schema.padSec);
         const minScore = parseFiniteNumber(values["min-score"], "--min-score", schema.minScore);
         const startSec = parseFiniteNumber(values.start, "--start", schema.startSec);
-        const endSec = parseFiniteNumber(values.end, "--end", { minimum: 0 });
+        const endSec = parseFiniteNumber(values.end, "--end", schema.endSec);
         const rawQueries = Array.isArray(values.query) ? values.query : [];
         const query = rawQueries.length === 1 ? rawQueries[0] : undefined;
         const queries = rawQueries.length > 1 ? rawQueries : undefined;
