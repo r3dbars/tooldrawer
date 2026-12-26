@@ -174,7 +174,7 @@ export const DRAWERS = [
       examplePrompt: "Remove the background music from my podcast recording and keep the voice",
       accept: media,
       pick: "Choose file",
-      formats: `WAV, MP3, M4A or video, up to ${MAX_REMOVE_MUSIC_MINUTES} min · exports WAV in browser`,
+      formats: `WAV, MP3, M4A or video, up to ${MAX_REMOVE_MUSIC_MINUTES} min`,
     }),
     size: DOWNLOAD_SIZE["remove-music"],
   },
