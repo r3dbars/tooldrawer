@@ -30,7 +30,7 @@ async function actions(t) {
     },
   });
   const win = new EventTarget();
-  const globals = { document: doc, window: win, getComputedStyle: () => ({ visibility: "visible" }) };
+  const globals = { document: doc, window: win, getComputedStyle: () => ({ visibility: "visible" }), matchMedia: () => ({ matches: false }) };
   for (const [key, value] of Object.entries(globals)) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, value });
