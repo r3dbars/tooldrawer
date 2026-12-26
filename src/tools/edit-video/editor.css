@@ -125,14 +125,12 @@
   .studio .ev .rail.ev-helpers { gap: 8px }
   .studio .ev .rail.ev-helpers > .studio-btn { flex: 1 1 0; padding-inline: 6px }
   .studio .ev .rail.ev-helpers > .primary { flex-basis: 100% }
+  /* Two lines, so a longer message does not push the words down. */
+  .studio .ev-note { min-height: 2.8em }
   .studio .ev-tools { flex-wrap: wrap; gap: 8px 4px }
   .studio .ev-tools > .studio-btn { min-width: 44px }
   .studio .ev-tools > .ev-delete { min-width: 84px }
   .studio .ev-tools .td-keys { flex: 1 1 128px }
-}
-@media (max-width: 360px) {
-  /* Two lines, so a longer message does not push the words down. */
-  .studio .ev-note { min-height: 2.8em }
 }
 @media (forced-colors: active) {
   .ev-text .now { outline: 2px solid Highlight }
