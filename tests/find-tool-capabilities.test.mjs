@@ -10,6 +10,8 @@ const additions = [
   ["Remove Scenery", "Video", "Erase the background behind a person in a video.", "background remove"],
   ["Restore Detail", "Images", "Correct motion blur in a photo.", "shaky blur stabilize"],
   ["Filter Microphone Pops", "Audio", "Suppress plosive bursts in audio.", "pops plosive microphone"],
+  ["Remux AVI to MP4", "Video", "Convert AVI to MP4 video.", "avi mp4 convert video remux"],
+  ["Remux MP4 to AVI", "Video", "Convert MP4 to AVI video.", "avi mp4 convert video remux"],
 ].map(([name, category, tagline, tags]) => ({
   id: name.toLowerCase().replaceAll(" ", "-"), mcpToolName: name.toLowerCase().replaceAll(" ", "_"),
   name, category, tagline, tags: tags.split(" "), status: "live",
@@ -17,7 +19,7 @@ const additions = [
 DRAWERS.push(...additions);
 const { searchTools, searchWith } = await import("../src/worker/find-tool-search.js");
 DRAWERS.splice(-additions.length);
-const [steady, reduce, scenery, detail, filter] = additions;
+const [steady, reduce, scenery, detail, filter, toMP4, toAVI] = additions;
 
 test("an operation in the listing's tags can retire a stale rule only in scope", () => {
   const query = "Stabilize my shaky video";
@@ -53,4 +55,18 @@ test("browse, exact names and no available tools retain the catalog result", () 
   assert.equal(search(steady.name).liveMatches[0].id, steady.id);
   assert.equal(search("", { [detail.id]: true }).liveMatches[0].id, detail.id);
   assert.deepEqual(search("what tools are available", {}).liveMatches, []);
+});
+
+test("only the runner-up can provide the requested conversion direction", () => {
+  let calls = 0;
+  const search = searchWith(() => {
+    calls++;
+    return [{ id: toMP4.id, score: 50 }, { id: toAVI.id, score: 0 }];
+  });
+  assert.equal(search("Convert MP4 to AVI").liveMatches[0]?.id, toAVI.id);
+  assert.equal(calls, 1);
+  assert.equal(search("Convert AVI to MP4").liveMatches[0]?.id, toMP4.id);
+  assert.deepEqual(search("Convert MP4 to AVI", { [toMP4.id]: true }).liveMatches, []);
+  assert.deepEqual(search("Convert AVI to MP4 and translate it").liveMatches, []);
+  assert.equal(calls, 4);
 });

@@ -8,6 +8,7 @@ import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, w
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 import { capabilityMatcher } from "./search-capabilities.js";
+import { rejectUnsupported } from "./search-rejection.js";
 export { toolResults } from "../tools/search-boundary-more.js";
 export { wantsSubtitles } from "../tools/search-terms.js";
 
@@ -25,8 +26,23 @@ const capability = capabilityMatcher([...live.values()], jobTerms.hasCuratedTerm
 
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
 export function searchWith(rank) {
-  const terms = termsWith(rank);
-  return (query, scope) => search(query, scope, rank, terms);
+  return (query, scope) => {
+    let ranked;
+    const opinion = () => ranked ??= rank(query);
+    const result = search(query, scope, opinion, termsWith(opinion));
+    if (!ranked || result.boundary || !result.liveMatches.length) return result;
+    if (rejectUnsupported(query, result, ranked)) {
+      return { ...result, liveMatches: [], boundary: NO_TOOL };
+    }
+    // A runner-up may be the only listing that declares the requested
+    // conversion direction. Don't let it vouch for an incompatible winner.
+    // Keep the scoped list available for any separate follow-up step.
+    const fits = tool => !rejectUnsupported(query, { ...result, liveMatches: [tool] }, ranked, result.liveMatches);
+    if (result.liveMatches.length > 1 && !fits(result.liveMatches[0])) {
+      return { ...result, liveMatches: result.liveMatches.filter(fits) };
+    }
+    return result;
+  };
 }
 
 // A rule marked sideJob in search-boundary-more.js often names only a side
