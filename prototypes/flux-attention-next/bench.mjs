@@ -1,3 +1,4 @@
+import { isMain } from "../../scripts/args.mjs";
 import { html, samples, reference, errors } from "../../tests/flux-attention-bench.mjs";
 import { withCachedQueries } from "./candidate.mjs";
 
@@ -82,4 +83,4 @@ window.attentionResults = (${compare})(setup, ${samples}, ${reference}, ${errors
 </script>`;
 }
 
-if (import.meta.main) console.log(page());
+if (isMain(import.meta)) console.log(page());

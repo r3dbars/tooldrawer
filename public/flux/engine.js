@@ -2,24 +2,18 @@
 const block = 4 * 1024 ** 2;
 const status = (message) => postMessage({ status: message });
 async function digest(bytes) {
-  return btoa(
-    String.fromCharCode(
-      ...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-    ),
-  );
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return btoa(String.fromCharCode(...new Uint8Array(hash)));
 }
 // Generate accepts a pixel pair or the original square-only size field.
 function imageGrid({ width, height, size }) {
   if (width === undefined && height === undefined)
     width = height = size === 1024 ? 1024 : 512;
-  if (
-    !(width === 512 && height === 512) &&
+  if (!(width === 512 && height === 512) &&
     !(width === 1024 && [576, 768, 1024].includes(height)) &&
-    !(height === 1024 && [576, 768].includes(width))
-  )
+    !(height === 1024 && [576, 768].includes(width)))
     throw Error("Choose a supported image size.");
-  const gridWidth = width / 16,
-    gridHeight = height / 16;
+  const gridWidth = width / 16, gridHeight = height / 16;
   return { width, height, gridWidth, gridHeight, N: gridWidth * gridHeight };
 }
 async function prepare(request) {
@@ -232,73 +226,16 @@ async function prepare(request) {
   // applies only to this request, including repair of same-size damage.
   function requireDownload() {
     if (action !== "generate" || allowDownload !== true)
-      throw Object.assign(Error("Download or repair the model to continue."), {
-        code: "needs_download",
-      });
+      throw Object.assign(Error("Download or repair the model to continue."), { code: "needs_download" });
   }
   // Only the local relay preview can opt in. Direct delivery must never
   // switch hosts, and storage and resume offsets always use original bytes.
   const packed = !direct && self.FLUX_PACKED === true;
-  let wireBytes = 0, decoderMissing = false;
-  async function readPart(url, limit) {
-    const stop = new AbortController();
-    let timeout;
-    function resetTimeout() {
-      clearTimeout(timeout);
-      timeout = setTimeout(() => stop.abort(), 30000);
-    }
-    resetTimeout();
-    try {
-      const response = await fetch(url, {
-        cache: "no-store", redirect: "error", mode: "same-origin",
-        signal: stop.signal,
-      });
-      const length = response.headers.get("content-length");
-      // Fetch transparently decodes HTTP encodings. Only identity bodies
-      // give us an exact wire count from the chunks we consume.
-      const encoding = response.headers.get("content-encoding");
-      if (Number(length) > limit || (encoding && encoding !== "identity")) throw Error();
-      const reader = response.body.getReader();
-      const bytes = new Uint8Array(limit);
-      let offset = 0;
-      for (;;) {
-        resetTimeout();
-        const { done, value } = await reader.read();
-        if (done) break;
-        // Count discarded frames too, including a partial transfer on error.
-        wireBytes += value.byteLength;
-        if (offset + value.byteLength > limit) throw Error();
-        bytes.set(value, offset);
-        offset += value.byteLength;
-      }
-      if (!response.ok || !offset || (length !== null && Number(length) !== offset))
-        throw Error();
-      return bytes.subarray(0, offset);
-    } catch (error) {
-      stop.abort();
-      throw error;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
+  const reader = packed ? self.createPackedReader(digest) : null;
   async function downloadPart(name, index, size, expected) {
     requireDownload();
-    if (packed && !decoderMissing) {
-      try {
-        if (!self.unpackFlux) self.importScripts(self.location.origin + "/flux/unpack.js");
-        if (typeof self.unpackFlux !== "function") throw Error();
-        // Allow framing overhead even for a short, incompressible tail.
-        const url = self.location.origin + "/flux/packed/" + name + "?part=" + index;
-        const frame = await readPart(url, size + 65536);
-        const bytes = await self.unpackFlux(frame, size, expected);
-        if (bytes instanceof Uint8Array && bytes.length === size && await digest(bytes) === expected)
-          return bytes;
-      } catch {
-        // Skip repeated failed script loads, but retry packed delivery
-        // on the next block after a single bad frame.
-        decoderMissing = typeof self.unpackFlux !== "function";
-      }
-    }
+    const decoded = await reader?.decode(name, index, size, expected);
+    if (decoded) return decoded;
     const bytes = await originalPart(name, index, size);
     if (bytes.length !== size || (await digest(bytes)) !== expected)
       throw Error("The model download failed verification. Retry to resume.");
@@ -315,7 +252,7 @@ async function prepare(request) {
         return new Uint8Array(part);
       }
       const url = self.location.origin + "/flux/files/" + name + "?part=" + index;
-      if (packed) return await readPart(url, size);
+      if (packed) return await reader.readPart(url, size);
       const response = await fetch(url, { cache: "no-store", redirect: "error" });
       if (!response.ok) throw Error();
       return new Uint8Array(await response.arrayBuffer());
@@ -325,8 +262,7 @@ async function prepare(request) {
   }
   if (stored < total) requireDownload();
   const files = {};
-  let received = 0,
-    last = 0;
+  let received = 0, last = 0;
   status(maskedSpace
     ? "Free space is unknown. If the download stops, free disk space and retry to resume."
     : stored ? "Verifying saved model…" : "Downloading to this browser…");
@@ -371,7 +307,7 @@ async function prepare(request) {
           last = performance.now();
           if (download) {
             const transfer = { received, total: transferTotal };
-            if (packed) Object.assign(transfer, { packed, wireBytes });
+            if (packed) Object.assign(transfer, { packed, wireBytes: reader.wireBytes });
             postMessage({ transfer });
           } else
             status(

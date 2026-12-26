@@ -1,3 +1,4 @@
+import { withPackedReader } from "../scripts/flux-packed-worker.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, webcrypto } from "node:crypto";
@@ -5,7 +6,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const engine = new vm.Script(
-  readFileSync(new URL("../public/flux/engine.js", import.meta.url), "utf8"),
+  withPackedReader(readFileSync(new URL("../public/flux/engine.js", import.meta.url), "utf8")),
 );
 const pinnedManifest = JSON.parse(
   readFileSync(new URL("../public/flux/manifest.json", import.meta.url), "utf8"),

@@ -1,3 +1,4 @@
+import { withPackedReader } from "../scripts/flux-packed-worker.mjs";
 import assert from "node:assert/strict";
 import { createHash, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,7 +10,7 @@ import { block, digest, pack } from "../prototypes/flux-transport/codec.mjs";
 
 const origin = "https://example.com";
 const read = file => readFileSync(new URL("../public/flux/" + file, import.meta.url), "utf8");
-const engine = new vm.Script(read("engine.js"));
+const engine = new vm.Script(withPackedReader(read("engine.js")));
 const { revision } = JSON.parse(read("manifest.json"));
 const name = "vae/diffusion_pytorch_model.safetensors";
 const parts = [

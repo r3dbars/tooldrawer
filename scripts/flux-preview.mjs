@@ -6,6 +6,7 @@
 // Generate. This exposes standard HTTP metadata and can transfer 16 GB.
 // No POSTs are forwarded. Stop the preview with Ctrl+C.
 // --packed serves losslessly packed blocks from the local cache only.
+import { withPackedReader } from "../scripts/flux-packed-worker.mjs";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer, request } from "node:http";
@@ -63,7 +64,7 @@ export async function startFluxPreview({
     ["/flux/shapes.json", asset("shapes.json")],
   ]);
   if (packed) {
-    assets.set("/flux/engine.js", "self.FLUX_PACKED=true;\n" + engine);
+    assets.set("/flux/engine.js", "self.FLUX_PACKED=true;\n" + withPackedReader(engine));
     assets.set("/flux/unpack.js", asset("unpack.js"));
   }
   const art = new Map(["flat", "tools"].map(kind => {

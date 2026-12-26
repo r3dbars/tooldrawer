@@ -88,7 +88,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     const pipeline = await device.createComputePipelineAsync({
       layout: "auto", compute: { module: device.createShaderModule({ code }), entryPoint: "main" },
     });
-    const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = GPUBufferUsage;
+    const { STORAGE, COPY_SRC, COPY_DST, MAP_READ } = globalThis.GPUBufferUsage;
     const input = allocate(count / 64 * 68, STORAGE | COPY_DST);
     const output = allocate(count * 4, STORAGE | COPY_SRC | COPY_DST);
     const sentinel = new Float32Array(count).fill(NaN);
@@ -109,7 +109,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       pass.end();
       encoder.copyBufferToBuffer(output, 0, staging, 0, count * 4);
       device.queue.submit([encoder.finish()]);
-      await staging.mapAsync(GPUMapMode.READ);
+      await staging.mapAsync(globalThis.GPUMapMode.READ);
       try {
         check(vector, new Float32Array(staging.getMappedRange()));
       } finally {
