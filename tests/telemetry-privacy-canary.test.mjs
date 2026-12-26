@@ -7,9 +7,7 @@
 // events. Every outbound body is captured with fakes: what the page sends to
 // the Worker, PostHog batches, Sentry envelopes, Analytics Engine data points
 // and the Worker's own log lines. None may hold a canary or a fragment of one,
-// at basic or at detailed level. Detailed `err_msg` is the one documented
-// exception: a bounded message that scrubMessage has cleaned, so the canary
-// must be gone from it too.
+// at basic or at detailed level.
 //
 // Coverage is driven by the schema, not by a hand list: every field the
 // collector accepts (schemaFields()), every event type and action, every MCP
@@ -184,7 +182,6 @@ const VALUE = {
   outcome: (v) => typeof v === "string" && (LABEL.test(v) || /^-\d{5}$/.test(v)),
   error_name: (v) => ERROR_NAMES.includes(v) || ["ProtocolError", "other", "none"].includes(v),
   band: (v) => BANDS.has(v),
-  scrubbed: (v) => isScrubbedMessage(v),
   static: (v) => STATIC.has(v),
   static_list: (v) => Array.isArray(v) && v.every((x) => STATIC.has(x)),
   numstr: (v) => typeof v === "string" && /^\d{1,7}$/.test(v),
@@ -238,7 +235,6 @@ function schemaValueOk(key, v, ev) {
   if (kind === "number") return Number.isInteger(v) && v >= 0 && v <= eventSchema.numeric[key];
   if (kind === "flag") return typeof v === "boolean";
   if (kind === "id") return typeof v === "string" && (UUID.test(v) || /^[0-9a-f]{12}$/.test(v));
-  if (kind === "scrubbed") return isScrubbedMessage(v);
   if (kind === "envelope") {
     if (key === "action") return eventSchema.actions[ev]?.includes(v) || (ev === "control" && CONTROLS.includes(v));
     if (key === "tool") return TOOL_IDS.has(v);
@@ -306,7 +302,7 @@ function checkSentry(body, where) {
   }
   for (const [k, v] of Object.entries(item.extra || {})) {
     seen("sentry:extra", k);
-    const cls = k === "err_msg" ? "scrubbed" : workerClass(k);
+    const cls = workerClass(k);
     assert.ok(cls, `${where}: unclassified Sentry extra ${k}`);
     assert.ok(VALUE[cls](v), `${where}: extra ${k} = ${JSON.stringify(v)}`);
   }
@@ -343,7 +339,7 @@ function audit(s, where, { page = [] } = {}) {
 
 test("every field the collector accepts has a canary classification", (t) => {
   const kinds = Object.entries(KINDS);
-  const allowed = new Set(["enum", "number", "flag", "id", "scrubbed", "envelope"]);
+  const allowed = new Set(["enum", "number", "flag", "id", "envelope"]);
   for (const [key, kind] of kinds)
     assert.ok(allowed.has(kind), `collector field ${key} is ${kind}. Give it a rule of a known kind (bounded enum, number, flag or id) in src/worker/event-schema.js; free text is never a field.`);
   // Bounded enums hold fixed labels only. Error constructor names are the one capitalized list.
@@ -354,8 +350,8 @@ test("every field the collector accepts has a canary classification", (t) => {
   for (const [key, max] of Object.entries(eventSchema.numeric)) assert.ok(Number.isInteger(max) && max > 0, key);
   assert.deepEqual(kinds.filter(([, k]) => k === "envelope").map(([key]) => key).sort(),
     ["action", "edition", "event", "id", "surface", "tool", "visit"]);
-  assert.deepEqual(kinds.filter(([, k]) => k === "scrubbed").map(([key]) => key), ["err_msg"]);
-  for (const key of BASIC_FIELD_SET) assert.ok(KINDS[key] && KINDS[key] !== "scrubbed", `basic field ${key}`);
+  assert.ok(!Object.hasOwn(KINDS, "err_msg"));
+  for (const key of BASIC_FIELD_SET) assert.ok(KINDS[key], `basic field ${key}`);
   const by = {};
   for (const [, kind] of kinds) by[kind] = (by[kind] || 0) + 1;
   t.diagnostic(`collector schema: ${kinds.length} fields ${JSON.stringify(by)}`);
@@ -395,7 +391,6 @@ test("canaries in every schema field reach no sink, from either collector, at ba
   const env = workerEnv(s);
   const ticket = await issueTicket(KEY, Date.now(), "claude");
   const fields = Object.keys(KINDS);
-  const freeText = [CANARY.sentence, CANARY.client];
   let accepted = 0;
   for (const surface of ["web", "panel"]) {
     for (const basic of [true, false]) {
@@ -403,38 +398,17 @@ test("canaries in every schema field reach no sink, from either collector, at ba
       const control = baseEvent("error", "model_fetch", surface, basic);
       assert.ok(validEvent({ ...control }), JSON.stringify(control));
       const events = [];
-      for (const field of fields)
+      // Include legacy clients that still send error messages.
+      for (const field of [...fields, "err_msg"])
         for (const value of CANARIES) events.push({ ...baseEvent("error", "model_fetch", surface, basic), [field]: value });
       for (const value of CANARIES) events.push({ ...baseEvent("error", "model_fetch", surface, basic), [value]: 1 });
       for (let i = 0; i < events.length; i += 8) {
-        const before = s.posthog.length;
         const res = await post(env, surface, events.slice(i, i + 8), ticket);
         accepted += Number(res.headers.get("x-accepted-events") || 0);
-        // A detailed err_msg of unquoted free text keeps the shape of a developer
-        // message, so the collector cannot tell it from one. That is the documented
-        // limit (docs/telemetry-reference.md#scrubbing-and-limits): it is checked below, apart.
-        const sent = s.posthog.splice(before);
-        for (const body of sent) {
-          for (const row of JSON.parse(body).batch) {
-            if (!basic && freeText.includes(row.properties.err_msg)) {
-              assert.ok(isScrubbedMessage(row.properties.err_msg));
-              assert.equal(row.event, "td_error");
-              delete row.properties.err_msg;
-            }
-            s.posthog.push(JSON.stringify({ api_key: "phc_synthetic", batch: [row] }));
-          }
-        }
       }
       entry(`schema field injection (${surface}, ${basic ? "basic" : "detailed"})`, events.length);
     }
   }
-  // Sentry gets the same err_msg only in `extra`; drop the documented case there too.
-  s.sentry = s.sentry.map((b) => {
-    const [h, ty, item] = b.split("\n");
-    const it = JSON.parse(item);
-    if (freeText.includes(it.extra?.err_msg)) delete it.extra.err_msg;
-    return [h, ty, JSON.stringify(it), ""].join("\n");
-  });
   // Each field with an allowed value, so the guard checks every field's forwarded form.
   const sample = (key) => {
     const kind = KINDS[key];
@@ -442,7 +416,6 @@ test("canaries in every schema field reach no sink, from either collector, at ba
     if (kind === "number") return eventSchema.numeric[key];
     if (kind === "flag") return true;
     if (kind === "id") return key === "app_build" ? "0123456789ab" : randomUUID();
-    if (kind === "scrubbed") return scrubMessage(THROWN[0]);
   };
   let forwardedFields = 0;
   for (const field of fields.filter((k) => KINDS[k] !== "envelope")) {
@@ -450,7 +423,7 @@ test("canaries in every schema field reach no sink, from either collector, at ba
     await post(env, "web", [{ ...baseEvent("error", "model_fetch", "web", false), [field]: sample(field) }], ticket);
     if (s.posthog.slice(before).some((b) => JSON.parse(b).batch.some((r) => field in r.properties))) forwardedFields++;
   }
-  t.diagnostic(`${fields.length} schema fields × ${CANARIES.length} canaries (+ canary keys) × 2 collectors × 2 levels; ${accepted} stripped events accepted; ${forwardedFields} fields forwarded with an allowed value and class-checked`);
+  t.diagnostic(`${fields.length} schema fields plus legacy err_msg × ${CANARIES.length} canaries (+ canary keys) × 2 collectors × 2 levels; ${accepted} stripped events accepted; ${forwardedFields} fields forwarded with an allowed value and class-checked`);
   assert.ok(accepted > 0, "stripped basic events still go out");
   audit(s, "schema injection");
 });
@@ -557,7 +530,7 @@ function optIn(p) {
 // and keys made of content, all set to canaries.
 function canaryData(i = 0) {
   const out = {};
-  const names = ["text", "filename", "file", "name", "url", "href", "path", "query", "search", "message", "label", "title",
+  const names = ["text", "filename", "file", "name", "url", "href", "path", "query", "search", "message", "err_msg", "label", "title",
     "value", "script", "transcript", "voice", "prompt", "argument", ...Object.keys(KINDS)];
   names.forEach((k, j) => { out[k] = CANARIES[(i + j) % CANARIES.length]; });
   for (const c of CANARIES) out[c] = 1;
@@ -582,8 +555,6 @@ function driveClient(m, id = "cutout") {
     m.reportError(ERROR_STAGES[i % ERROR_STAGES.length], new TypeError(msg), data);
     m.reportError(ERROR_STAGES[(i + 7) % ERROR_STAGES.length], Object.assign(new Error(msg), { name: CANARY.client, status: CANARY.rpc }), data);
     m.reportError("host", new Error(msg), data);
-    // An error we threw ourselves, with a fixed code, whose message wrongly
-    // holds content: the only kind whose scrubbed message may leave, detailed only.
     // A distinct stage each, since a repeat of stage, code and name is dropped.
     const stages = ERROR_STAGES.filter((stage) => stage !== "host");
     m.reportError(stages[(i + 3) % stages.length], Object.assign(new Error(msg), { code: "not_supported" }), data);
@@ -638,12 +609,8 @@ for (const surface of ["web", "card"]) {
         return Array.isArray(body) ? body : body.events;
       });
       assert.ok(events.length > 10, "events still go out");
-      // Detailed errors keep a scrubbed message, with the canary gone from it.
-      const msgs = events.filter((e) => e.err_msg !== undefined).map((e) => e.err_msg);
-      if (level === "detailed") assert.ok(msgs.length >= 4, "detailed errors carry their scrubbed message");
-      else assert.deepEqual(msgs, []);
-      for (const msg of msgs) assert.ok(isScrubbedMessage(msg), msg);
-      for (const e of events) assert.ok(!e.err_msg || e.action !== "host", "host errors never send a message");
+      assert.ok(events.filter(e => e.event === "error" && e.err_code === "not_supported").length >= 4);
+      assert.ok(events.every(e => !("err_msg" in e)));
       const env = workerEnv(s);
       await replay(env, p.posts);
       assert.ok(s.posthog.length > 0, "the collector forwards the reports");
@@ -653,6 +620,28 @@ for (const surface of ["web", "card"]) {
   }
 }
 
+for (const surface of ["web", "card"]) {
+  test(`detailed ${surface} playback and download errors keep labels without filename fragments`, async (t) => {
+    const s = sinks(t);
+    const p = await (surface === "card" ? card : page)(t, s, { detailed: true });
+    assert.equal(p.m.diagnosticSummary().reporting, "detailed");
+    p.m.opened("clean-audio", "route");
+    const cases = [["playback", "autoplay_blocked"], ["export", "download_blocked"]];
+    for (const [stage, code] of cases)
+      p.m.reportError(stage, Object.assign(new Error("Could not open Quindle Meadow rehearsal.wav"), { code }));
+    p.flush();
+    await replay(workerEnv(s), p.posts);
+
+    const rows = s.posthog.flatMap(body => JSON.parse(body).batch).filter(row => row.event === "td_error");
+    const items = s.sentry.map(body => JSON.parse(body.split("\n")[2]));
+    assert.deepEqual(rows.map(({ properties: e }) => [e.action, e.err_code]), cases);
+    assert.deepEqual(items.map(item => item.fingerprint), cases.map(pair => ["clean-audio", ...pair]));
+    const bodies = { page: p.posts.map(x => x.init.body), posthog: s.posthog, sentry: s.sentry };
+    const leaks = Object.keys(bodies).filter(key => /quindle|meadow|rehearsal|err_msg/i.test(bodies[key].join("")));
+    assert.deepEqual(leaks, []);
+  });
+}
+
 test("the detailed client still sends every schema field given an allowed value", async (t) => {
   const s = sinks(t);
   const p = await page(t, s, { detailed: true });
@@ -660,22 +649,19 @@ test("the detailed client still sends every schema field given an allowed value"
   for (const [key, kind] of Object.entries(KINDS)) {
     if (kind === "envelope") continue;
     data[key] = kind === "enum" ? eventSchema.options[key][0] : kind === "number" ? 1 : kind === "flag" ? true
-      : kind === "scrubbed" ? scrubMessage(THROWN[0]) : key === "app_build" ? "0123456789ab" : randomUUID();
+      : key === "app_build" ? "0123456789ab" : randomUUID();
   }
-  p.m.metric("error", "model_fetch", data);
+  p.m.metric("error", "model_fetch", { ...data, err_msg: CANARY.rpc });
   // The message of an error we threw ourselves, with a fixed code.
   p.m.reportError("model_cache", Object.assign(new Error(THROWN[0]), { code: "not_supported" }));
   p.flush();
   const events = s.page.flatMap(({ init }) => JSON.parse(init.body));
   const sent = events.find((e) => e.event === "error" && e.action === "model_fetch");
-  // The page sets these two itself and ignores a caller's value. err_msg comes
-  // only from reportError's own scrubbed message, never from a caller's data:
-  // a name without quotes can look scrubbed (docs/telemetry-reference.md).
-  const dropped = Object.keys(data).filter((k) => !(k in sent) && !["debug", "missing_events", "err_msg"].includes(k));
+  const dropped = Object.keys(data).filter((k) => !(k in sent) && !["debug", "missing_events"].includes(k));
   assert.deepEqual(dropped, [], "the shape rule keeps every field the collector accepts");
   assert.equal(sent.err_msg, undefined, "a caller's err_msg is never sent");
   const own = events.find((e) => e.event === "error" && e.action === "model_cache");
-  assert.equal(own.err_msg, scrubMessage(THROWN[0]), "reportError still sends its scrubbed message");
+  assert.equal(own.err_msg, undefined, "even fixed-code errors keep their messages local");
 });
 
 // ---- 4. The card's host payloads, through src/ui/host-input.js. ----
@@ -906,10 +892,10 @@ test("CLI local events with canaries in every field reach no sink", async (t) =>
   audit(s, "local events");
 });
 
-// ---- 8. The one documented limit, pinned so it cannot widen. ----
+// ---- 8. The local scrubber cannot make free text safe to send. ----
 
-test("documented limit: unquoted free text in a thrown message survives only in a detailed, scrubbed err_msg", () => {
-  // Basic reports never carry err_msg, so this concerns detailed opt-in only.
+test("local Diagnostics can retain unquoted text in a scrubbed message", () => {
+  // A stable scrubbed result can still contain a name.
   const msg = scrubMessage("Could not open " + CANARY.sentence + " " + CANARY.file + " from " + CANARY.url);
   assert.ok(isScrubbedMessage(msg) && msg.length <= 160);
   for (const f of ["7f3a.pdf", "example.com"]) assert.ok(!msg.includes(f), msg);
