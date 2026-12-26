@@ -23,17 +23,19 @@ const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) =>
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
 export function searchWith(rank) {
   const terms = termsWith(rank);
-  return (query, scope) => search(query, scope, rank, terms);
+  return (query, scope) => search(query, scope, rank, scope ? termsWith(rank, scope) : terms);
 }
 
 // A rule marked sideJob in search-boundary-more.js often names only a side
 // request ("and summarize it", "for a collage"). When a tool's own job is named
 // strongly too, and the word model picks that same tool over "unsupported",
 // that job is the point of the request: rank the tools.
-function termsWith(rank) {
+function termsWith(rank, scope) {
   const mainJob = (q) => {
     const { strong } = jobTerms.scoreTerms(q);
-    return strong.size > 0 && strong.has(rank(q)[0]?.id);
+    if (!strong.size) return false;
+    const id = rank(q)[0]?.id;
+    return strong.has(id) && (!scope || scope[id]);
   };
   const boundaryRules = jobTerms.boundaryRules.map((rule) =>
     rule.sideJob ? { ...rule, test: (q) => rule.test(q) && !mainJob(q) } : rule);
@@ -55,7 +57,12 @@ function search(query, scope, rank, terms) {
   if (current === "add-captions" || current === "reframe-video") return result;
   const normalized = jobTerms.normalizeRequest(query);
   if (current === "transcribe" && transcriptionFirst(normalized)) return result;
-  const candidates = rank(query)
+  const rankedClasses = rank(query);
+  // A model vote for an unavailable job is not a vote for the runner-up.
+  // Keep the scoped catalog's own match or refusal in that case.
+  const winner = rankedClasses[0]?.id;
+  if (scope && live.has(winner) && !scope[winner]) return result;
+  const candidates = rankedClasses
     .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
     .filter((r) => !(result.strongCatalog && r.id === "unsupported"))
     .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(normalized))
