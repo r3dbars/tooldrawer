@@ -7,26 +7,28 @@ import { showTransfer } from "../ui/components/model-progress.js";
 
 // Keep removal available even on a fresh visit without the manifest.
 const offlineRevision = "e7b7dc27f91deacad38e78976d1f2b499d76a294";
-const storageHint = "Allow 16 GB of free space for the model, plus extra room for your browser.";
+const storageHint = "Allow 16 GB of free space for the full model, plus 10% extra room for your browser.";
 function amount(bytes) {
   return bytes >= 1e9 ? Math.ceil(bytes / 1e8) / 10 + " GB" : Math.ceil(bytes / 1e6) + " MB";
 }
 
-// Count only bytes received since the first sample of this transfer.
+// Measure completed model bytes since the first sample. Packed transfers
+// have no known network total, so use decoded units for both rate and work.
 // Repairs can increase the total, and verification can pause the network.
 function downloadEstimate() {
   let start, last;
-  return ({ received, total }) => {
+  return ({ received, total, packed, wireBytes }) => {
     const now = performance.now();
-    if (!last || total !== last.total || received < last.received || now - last.time > 15000)
+    if (!last || total !== last.total || packed !== last.packed || wireBytes < last.wireBytes ||
+        received < last.received || now - last.time > 15000)
       start = { received, time: now };
-    last = { received, total, time: now };
+    last = { received, total, packed, wireBytes, time: now };
     const elapsed = now - start.time;
     const bytes = received - start.received;
     if (elapsed < 3000 || bytes <= 0 || received >= total) return "";
     const seconds = (total - received) * elapsed / bytes / 1000;
-    if (seconds < 60) return "Less than a minute left to download";
-    return "About " + Math.ceil(seconds / 60) + " min left to download";
+    const time = seconds < 60 ? "Less than a minute" : "About " + Math.ceil(seconds / 60) + " min";
+    return time + (packed ? " left to download and unpack" : " left to download");
   };
 }
 
@@ -331,7 +333,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       if (action === "inspect") offline = true;
       if (allowDownload || action === "inspect") remove.hidden = false;
       if (recovery === "quota" || /free (more |enough )?disk space/i.test(message))
-        note.textContent = "Free up disk space, then choose Check model to resume. " + storageHint;
+        note.textContent = "Free up disk space, then choose Check model to resume. We’ll check how much space you still need.";
       if (recovery === "needs_download") {
         offer("Download or repair & generate", true);
         note.textContent += (delivery === "direct" ? " Files come from Hugging Face." : "") + " " + storageHint;
@@ -351,13 +353,17 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         const stage = data.transfer.received === data.transfer.total
           ? "Checking the download…" : "Downloading model. Cancel to resume later.";
         if (note.textContent !== stage) note.textContent = stage;
-        showTransfer(transfer, data.transfer);
+        const { packed, wireBytes } = data.transfer;
+        showTransfer(transfer, packed ? { ...data.transfer, unpacking: true } : data.transfer);
         clearTimeout(stale);
         const remaining = eta(data.transfer);
-        if (remaining) {
+        const received = packed && Number.isSafeInteger(wireBytes) && wireBytes >= 0
+          ? (wireBytes > 0 && wireBytes < 1e5 ? "<0.1" : Math.floor(wireBytes / 1e5) / 10) +
+            " MB received this time" : "";
+        if (received || remaining) {
           if (transfer.children[1] !== estimate) transfer.append(estimate);
-          estimate.textContent = remaining;
-          stale = setTimeout(() => { estimate.textContent = ""; }, 15000);
+          estimate.textContent = [received, remaining].filter(Boolean).join(" · ");
+          if (remaining) stale = setTimeout(() => { estimate.textContent = received; }, 15000);
         } else estimate.textContent = "";
         return;
       }
@@ -450,15 +456,17 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       if (data.ready) offer("Generate image");
       else if (complete) offer("Check model & generate");
       else if (data.stored) offer("Resume download & generate", true, deviceMessage);
-      else offer("Download 16 GB & generate", true, deviceMessage);
+      else offer("Download up to 16 GB & generate", true, deviceMessage);
+      const missing = data.total - data.stored;
       note.textContent = data.blob
         ? (data.width ?? data.size) + " × " + (data.height ?? data.size) + " PNG · Created on this device"
         : data.ready
           ? "Ready to generate for free. Your prompt and reference stay on this device."
           : complete
             ? "Model files found. We’ll check them locally and ask before downloading repairs."
-            : (data.stored >= 1e6
-              ? "About " + amount(data.total - data.stored) + " left, up to 16 GB with repairs. Allow 10% extra space."
+            : (data.stored >= 1e6 && missing > 0
+              ? "About " + amount(missing) + " left to store. Allow " + amount(missing + missing / 10) +
+                " free including extra room. Downloads can use up to 16 GB with repairs."
               : storageHint) +
               (delivery === "direct" ? " Files come from Hugging Face." : "");
 
