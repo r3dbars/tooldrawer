@@ -3,8 +3,188 @@
 // calls the same property with the same receiver. Private
 // fields and serialized worker functions keep their source text. No eval,
 // external scripts or changes to the MCP wire vocabulary.
+import fs from "node:fs";
+import path from "node:path";
 import { parse } from "acorn";
+import { deepStrictEqual } from "node:assert";
 import { Script } from "node:vm";
+
+export const CHAT_COMPACT_OPTIONS = Object.freeze({
+  minSavings: 4, dataKeys: true, patternKeys: true, singleQuote: true, shortNames: true,
+});
+
+// Single-block models repeat the same digest in hex and base64, and multi-block
+// models pay four bytes of JSON array punctuation per 44-char SHA-256 digest.
+// Pack uniform 44-char "=" padded part lists as one concatenated 43-char string
+// and verify the expanded manifest against every field at build time.
+export function expandManifest(manifest) {
+  const hex = digest => Array.from(atob(digest), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+  const split = raw => typeof raw === "string" ? raw.match(/.{43}/g).map(p => p + "=") : raw;
+  for (const { files } of Object.values(manifest)) {
+    for (const [name, [bytes, rawParts, digest, gzip, compact]] of Object.entries(files)) {
+      const parts = split(rawParts);
+      files[name] = { bytes, parts, sha256: hex(digest || parts[0]) };
+      if (gzip) files[name].gzip = gzip;
+      if (compact) {
+        const [size, pieces, sha256, decoded] = compact;
+        files[name].compact = { bytes: size, parts: split(pieces), sha256: hex(sha256), decoded: hex(decoded) };
+      }
+    }
+  }
+  return manifest;
+}
+
+export function packManifestModule(subset) {
+  const packed = structuredClone(subset);
+  const b64 = sha256 => Buffer.from(sha256, "hex").toString("base64");
+  const packParts = parts => Array.isArray(parts) && parts.length > 0 &&
+    parts.every(p => typeof p === "string" && p.length === 44 && p.endsWith("="))
+    ? parts.map(p => p.slice(0, -1)).join("")
+    : parts;
+  for (const { files } of Object.values(packed)) {
+    for (const [name, { bytes, parts, sha256, gzip, compact }] of Object.entries(files)) {
+      files[name] = [bytes, packParts(parts)];
+      if (parts.length !== 1) files[name].push(b64(sha256));
+      if (gzip) files[name][3] = gzip;
+      if (compact) files[name][4] = [compact.bytes, packParts(compact.parts), b64(compact.sha256), b64(compact.decoded)];
+    }
+  }
+  deepStrictEqual(expandManifest(structuredClone(packed)), subset);
+  return `export default (${expandManifest})(${JSON.stringify(packed)})`;
+}
+
+// boot.js only resolves a task-page pathname to a tool id and never displays
+// the link text in SEARCH_PATHS. Group paths by tool id for chat builds.
+export function packSearchPathsModule(searchPaths) {
+  const groups = Object.create(null);
+  for (const [route, [id]] of Object.entries(searchPaths)) {
+    if (!route.startsWith("/") || route.includes("|")) {
+      throw Error(`compact-chat: unexpected search path ${route}`);
+    }
+    (groups[id] ??= []).push(route.slice(1));
+  }
+  const packed = Object.fromEntries(Object.entries(groups).map(([id, list]) => [id, list.join("|")]));
+  return (
+    `const M = Object.create(null);\n` +
+    `for (const [id, paths] of Object.entries(${JSON.stringify(packed)}))\n` +
+    `  for (const p of paths.split("|")) M["/" + p] = id;\n` +
+    `export const searchPageTool = pathname => M[String(pathname || "").replace(/\\/+$/, "").toLowerCase()];\n`
+  );
+}
+
+// Chat only needs the key order of websiteApps (for startingTools). Reuse the
+// live tool ids already bundled in DRAWERS as compact index runs so chat HTML
+// does not repeat the full tool-id list a second time as the catalog grows.
+export function packChatWebsiteModule(chatAppOrder, drawerIds, drawersImport) {
+  const all = ["voice", "transcribe", ...drawerIds];
+  const indexOf = new Map(all.map((id, i) => [id, i]));
+  const runs = [];
+  for (const id of chatAppOrder) {
+    if (/^(?:0|[1-9]\d*)$/.test(id)) throw Error(`compact-chat: numeric tool id ${id} breaks key order`);
+    const idx = indexOf.get(id);
+    if (idx === undefined) {
+      runs.push(id);
+      continue;
+    }
+    const prev = runs[runs.length - 1];
+    if (typeof prev === "number" && idx === prev + 1) runs[runs.length - 1] = [prev, idx];
+    else if (Array.isArray(prev) && idx === prev[1] + 1) prev[1] = idx;
+    else runs.push(idx);
+  }
+  const check = [];
+  for (const item of runs) {
+    if (typeof item === "number") check.push(all[item]);
+    else if (Array.isArray(item)) for (let i = item[0]; i <= item[1]; i++) check.push(all[i]);
+    else check.push(item);
+  }
+  deepStrictEqual(check, chatAppOrder);
+  return (
+    `import { DRAWERS } from ${JSON.stringify(drawersImport)};\n` +
+    `const all = ["voice", "transcribe", ...DRAWERS.map(d => d.id)], apps = {};\n` +
+    `for (const x of ${JSON.stringify(runs)}) {\n` +
+    `  if (Array.isArray(x)) for (let i = x[0]; i <= x[1]; i++) apps[all[i]] = 1;\n` +
+    `  else apps[typeof x === "number" ? all[x] : x] = 1;\n` +
+    `}\n` +
+    `export const websiteApps = apps;\n` +
+    `export const websiteIntros = {};\n`
+  );
+}
+
+// worker-load.js only imports telemetry label constants from media-tool asset
+// modules. Extracting the exact export keeps origins.json and listOriginAssets
+// inside the lazy /media-tools-local bundle instead of every chat panel.
+export function extractModelLabelModule(src, file, exportName, vocabImport) {
+  const re = new RegExp(`^export const ${exportName} = modelLabels\\([^;\\n]+\\);$`, "m");
+  const match = src.match(re);
+  if (!match) {
+    throw Error(`compact-chat: ${file} no longer exports ${exportName} = modelLabels(...). Update scripts/build-html.mjs.`);
+  }
+  return `import { modelLabels } from ${JSON.stringify(vocabImport)};\n${match[0]}\n`;
+}
+
+export const CHAT_MEDIA_LABEL_SWAPS = Object.freeze([
+  ["./find-moments/assets.js", "src/tools/find-moments/assets.js", "FIND_MOMENTS_MODEL_LABELS"],
+  ["./identify-speakers/assets.js", "src/tools/identify-speakers/assets.js", "IDENTIFY_SPEAKERS_MODEL_LABELS"],
+  ["./remove-music/assets.js", "src/tools/remove-music/assets.js", "REMOVE_MUSIC_MODEL_LABELS"],
+]);
+
+// Prune website-only UI and metadata from chat resources.
+export function createChatPrunePlugin({ root, chatAppOrder, drawerIds, searchPaths, sameEdition, focused, swapImport, swapped }) {
+  const chatWebsiteCode = packChatWebsiteModule(chatAppOrder, drawerIds, path.join(root, "src/tools/drawers.js"));
+  const chatSearchPathsCode = packSearchPathsModule(searchPaths);
+  const vocabPath = path.join(root, "src/telemetry/vocab.js");
+  const mediaLabelModules = new Map(
+    CHAT_MEDIA_LABEL_SWAPS.map(([spec, rel, exportName]) => [
+      spec,
+      extractModelLabelModule(fs.readFileSync(path.join(root, rel), "utf8"), rel, exportName, vocabPath),
+    ])
+  );
+  const editionPath = path.join(root, "src/edition.js");
+  return {
+    name: "chat-site-prune",
+    setup(build) {
+      swapImport(build, "src/ui/app.js", "./model-note.js", [], ["loadModel", "showModelNote", "refreshModelNote", "stopModelDownloads", "forgetOffline"]);
+      swapImport(build, "src/tools/studio.js", "./model-storage.js", [], ["allowDownload", "downloadMB"]);
+      build.onResolve({ filter: /^\.\.\/website\.js$/ }, ({ importer }) => {
+        if (importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) {
+          swapped.add("chat website order");
+          return { path: "chat-website", namespace: "chat-prune" };
+        }
+      });
+      build.onResolve({ filter: /^\.\.\/search-paths\.js$/ }, ({ importer }) => {
+        if (importer.replaceAll("\\", "/").endsWith("/src/ui/boot.js")) {
+          swapped.add("chat search paths");
+          return { path: "chat-search-paths", namespace: "chat-prune" };
+        }
+      });
+      build.onResolve({ filter: /^\.\/(?:find-moments|identify-speakers|remove-music)\/assets\.js$/ }, ({ path: spec, importer }) => {
+        if (importer.replaceAll("\\", "/").endsWith("/src/tools/worker-load.js") && mediaLabelModules.has(spec)) {
+          swapped.add("chat media labels " + spec);
+          return { path: "media-labels:" + spec, namespace: "chat-prune" };
+        }
+      });
+      if (sameEdition || !focused) {
+        build.onResolve({ filter: /\/edition\.js$/ }, ({ path: spec, importer }) => {
+          if (importer && path.resolve(path.dirname(importer), spec) === editionPath) {
+            swapped.add("chat edition");
+            return { path: "chat-edition", namespace: "chat-prune" };
+          }
+        });
+      }
+      build.onLoad({ filter: /.*/, namespace: "chat-prune" }, ({ path: id }) => {
+        if (id === "chat-website") return { contents: chatWebsiteCode, loader: "js" };
+        if (id === "chat-search-paths") return { contents: chatSearchPathsCode, loader: "js" };
+        if (id === "chat-edition") {
+          return {
+            contents: `export const directoryIds = []; export const directoryBuild = ${sameEdition ? "!!globalThis.__TD_DIR__" : "false"}; export const inEdition = () => true;`,
+            loader: "js",
+          };
+        }
+        if (id.startsWith("media-labels:")) return { contents: mediaLabelModules.get(id.slice("media-labels:".length)), loader: "js" };
+      });
+    },
+  };
+}
 
 const ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_";
 const ID_ALPHA = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -39,6 +219,18 @@ export function compactChat(source, options = {}) {
   const members = new Set();
   const candidates = new Map();
   const names = new Set();
+  const barePeriodSlots = new Set();
+  // Slots where `id + '.'` binds cleanly without enclosing parentheses.
+  const isBarePeriodSlot = (node, parent) => {
+    if (!parent) return false;
+    const pt = parent.type;
+    return pt === "ArrayExpression" || pt === "ReturnStatement" || pt === "SequenceExpression" ||
+      (pt === "Property" && parent.value === node) ||
+      ((pt === "CallExpression" || pt === "NewExpression") && parent.callee !== node) ||
+      (pt === "VariableDeclarator" && parent.init === node) ||
+      (pt === "AssignmentExpression" && parent.right === node) ||
+      (pt === "ConditionalExpression" && (parent.consequent === node || parent.alternate === node));
+  };
   // These functions are serialized as standalone worker programs. They must
   // remain independent of the document's constant pool.
   const serialized = new Set(Array.from(source.matchAll(/([\w$]+)\??\.toString\(\)/g), m => m[1]));
@@ -79,7 +271,8 @@ export function compactChat(source, options = {}) {
       // In {name: binding}, only the key becomes computed. Keep shorthand
       // bindings, methods and the special prototype setter as written.
       const value = node.key.name ?? node.key.value;
-      if (value.length > 4 && value !== "__proto__") {
+      const keyLen = node.key.end - node.key.start;
+      if (value !== "__proto__" && (keyLen > 4 || (options.shortNames && keyLen === 4))) {
         let spans = candidates.get(value);
         if (!spans) candidates.set(value, spans = []);
         members.add(node.key.start);
@@ -102,6 +295,7 @@ export function compactChat(source, options = {}) {
         if (value.length >= 3 && !value.includes("__KOKORO") && !value.startsWith("ui/")) {
           let spans = candidates.get(value);
           if (!spans) candidates.set(value, spans = []);
+          if (value.length >= 20 && value.endsWith(".") && isBarePeriodSlot(node, parent)) barePeriodSlots.add(node.start);
           spans.push(node.start, node.end);
         }
       }
@@ -136,34 +330,57 @@ export function compactChat(source, options = {}) {
     }
   }
 
-  // Count token-separator spaces and only pool profitable candidates.
+  // Count token-separator spaces and only pool profitable spans and candidates.
+  const available = options.shortNames ? [...POOL_LETTERS].filter(id => !names.has(id)) : [];
   const ranked = [];
   const sourceLen = source.length;
   for (const [value, spans] of candidates) {
-    const count = spans.length >> 1;
-    if (count < 2) continue;
+    if (spans.length < 4) continue;
     const literal = jsLiteral(value, options.singleQuote);
-    let rawSaved = 0;
+    const spanGains = [];
     for (let i = 0; i < spans.length; i += 2) {
       const start = spans[i];
       const end = spans[i + 1];
-      const pad = members.has(start) ? 2 : (start > 0 && WORD_CHAR.test(source[start - 1]) ? 1 : 0) +
-                  (end < sourceLen && WORD_CHAR.test(source[end]) ? 1 : 0);
-      rawSaved += (end - start) - pad - (periods.has(start) ? 6 : 0);
+      const isMember = members.has(start);
+      const isPeriod = periods.has(start);
+      const pad = isMember ? 2
+        : (start > 0 && WORD_CHAR.test(source[start - 1]) ? 1 : 0) +
+          (!isPeriod && end < sourceLen && WORD_CHAR.test(source[end]) ? 1 : 0);
+      const periodCost = isPeriod ? (barePeriodSlots.has(start) ? 4 : 6) : 0;
+      spanGains.push((end - start) - pad - periodCost);
     }
-    const estNet = rawSaved - count * 2 - (literal.length + 4);
-    if (estNet >= minSavings) ranked.push({ value, literal, spans, count, rawSaved, estNet });
+    const netFor = idLen => {
+      let saved = 0, used = 0;
+      for (let i = 0; i < spanGains.length; i++) {
+        const delta = spanGains[i] - idLen;
+        if (delta > 0) { saved += delta; used++; }
+      }
+      return used >= 2 ? saved - (literal.length + idLen + 2) : -Infinity;
+    };
+    const net2 = netFor(2);
+    const net1 = available.length ? netFor(1) : -Infinity;
+    if (net2 < minSavings && net1 < minSavings) continue;
+    const gain1 = net1 >= minSavings ? net1 - (net2 >= minSavings ? net2 : 0) : -Infinity;
+    ranked.push({ value, literal, spans, spanGains, net1, net2, gain1 });
   }
   if (!ranked.length) return source;
-  const available = options.shortNames ? [...POOL_LETTERS].filter(id => !names.has(id)) : [];
-  if (options.shortNames) {
-    // Each use saves one byte with a single letter. Give nearby constants
-    // similar two-letter names so the compressed response shares prefixes.
-    ranked.sort((a, b) => b.count - a.count);
-    const rest = ranked.splice(available.length);
-    rest.sort((a, b) => a.spans[0] - b.spans[0]);
-    ranked.push(...rest);
-  } else ranked.sort((a, b) => b.estNet - a.estNet);
+  if (options.shortNames && available.length) {
+    // Assign single-letter IDs by marginal byte gain (including 4-char object
+    // keys and 3-char member names that only save with 1-char IDs). Sort the
+    // remaining 2-char constants by first position for better gzip locality.
+    const singles = ranked
+      .filter(item => item.gain1 > 0)
+      .sort((a, b) => b.gain1 - a.gain1 || b.net1 - a.net1 || a.spans[0] - b.spans[0])
+      .slice(0, available.length);
+    const singleSet = new Set(singles);
+    const rest = ranked
+      .filter(item => !singleSet.has(item) && item.net2 >= minSavings)
+      .sort((a, b) => a.spans[0] - b.spans[0]);
+    ranked.length = 0;
+    ranked.push(...singles, ...rest);
+  } else {
+    ranked.sort((a, b) => b.net2 - a.net2);
+  }
 
   // Keep large embedded apps on two-character IDs longer. An uppercase
   // first letter avoids keywords. Skip all existing names, including globals.
@@ -190,13 +407,21 @@ export function compactChat(source, options = {}) {
   const edits = [];
   for (let i = 0; i < ranked.length; i++) {
     const item = ranked[i];
-    const id = available.shift() ?? nextId();
+    const single = available.length > 0 && item.gain1 > 0;
+    const id = single ? available[0] : nextId();
+    let saved = 0, usedCount = 0;
+    for (let j = 0; j < item.spanGains.length; j++) {
+      const delta = item.spanGains[j] - id.length;
+      if (delta > 0) { saved += delta; usedCount++; }
+    }
     const init = id + "=" + item.literal;
-    if (item.rawSaved - item.count * id.length - (init.length + 1) < minSavings) continue;
+    if (usedCount < 2 || saved - (init.length + 1) < minSavings) continue;
+    if (single) available.shift();
     chosen.push({ value: item.value, init });
     const spans = item.spans;
-    for (let j = 0; j < spans.length; j += 2) {
-      edits.push({ start: spans[j], end: spans[j + 1], id });
+    for (let j = 0; j < item.spanGains.length; j++) {
+      if (item.spanGains[j] - id.length <= 0) continue;
+      edits.push({ start: spans[j * 2], end: spans[j * 2 + 1], id });
     }
   }
   if (!chosen.length) return source;
@@ -215,10 +440,14 @@ export function compactChat(source, options = {}) {
       parts.push("[", id, "]");
     } else {
       if (start > 0 && WORD_CHAR.test(source[start - 1])) parts.push(" ");
-      if (periods.has(start)) parts.push("(", id, "+'.')");
-      else parts.push(id);
+      if (periods.has(start)) {
+        if (barePeriodSlots.has(start)) parts.push(id, "+'.'");
+        else parts.push("(", id, "+'.')");
+      } else {
+        parts.push(id);
+        if (end < sourceLen && WORD_CHAR.test(source[end])) parts.push(" ");
+      }
     }
-    if (end < sourceLen && WORD_CHAR.test(source[end])) parts.push(" ");
     offset = end;
   }
   parts.push(source.slice(offset));
