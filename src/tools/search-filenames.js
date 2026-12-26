@@ -2,14 +2,21 @@
 // Keep the final extension in place so "from" and "to" still have meaning.
 const extension = /\.(mp[34]|m4[av]|wav|ogg|flac|aac|opus|aiff?|mov|webm|mkv|avi|wmv|jpe?g|png|webp|gif|heic|heif|avif|tiff?|bmp|svg|pdf|docx?|pptx?|xlsx?|csv|txt|md|srt|vtt|json)$/i;
 
-// Consume URLs intact. Only allow spaces inside a quoted path, so ordinary
-// prose before a bare file stays in the request. Leave punctuation outside.
-const token = /(^|[\s([{"'`=,;→>“])(?:(?:\w+:\/\/|www\.)\S+|["'`“]((?!www\.)(?:[a-z]:)?[^\s:"'`/\\]*[\\/][^"'`”\r\n]+)["'`”]|((?:[a-z]:)?[\p{L}\p{M}\p{N}_.~+\\/-]+?))(?=$|[\s)\]}"'`,;:!?→”]|->|\.(?=\s|$))/giu;
+// Consume URLs intact. Quoted names may contain spaces. Leave punctuation
+// outside a bare filename and preserve a sentence quoted as a whole.
+const token = /(^|[\s([{"'`=,;→>“])(?:(?:\w+:\/\/|www\.)\S+|(["'`])([^\r\n]+?)\2|“([^”\r\n]+)”|((?:[a-z]:)?[\p{L}\p{M}\p{N}_.~+\\/-]+?))(?=$|[\s)\]}"'`,;:!?→”]|->|\.(?=\s|$))/giu;
 
-export function searchFilenames(query) {
-  if (typeof query !== "string" || !query.includes(".")) return query;
-  return query.replace(token, (text, before, path, bare, offset) => {
-    const name = path || bare;
+// A path cut off by the search limit has no reliable extension. Do not
+// interpret directory names as actions or look past the limit to find it.
+const partialPath = /(^|\s)(?:["'`“](?!(?:\w+:\/\/|www\.))[^"'`”\r\n]*|(?!www\.)(?:[a-z]:)?[^\s:"'`/\\]*[\\/]\S*)$/i;
+
+export function searchFilenames(query, truncated = false) {
+  if (typeof query !== "string") return query;
+  if (truncated && !extension.test(query)) query = query.replace(partialPath, "$1file");
+  if (!query.includes(".")) return query;
+  return query.replace(token, (text, before, _quote, quoted, curly, bare, offset) => {
+    const name = quoted || curly || bare;
+    if (!bare && name && (/^(?:\w+:\/\/|www\.)/i.test(name) || text.trim() === query.trim())) return text;
     const match = name?.match(extension);
     if (!match?.index) return text;
     // Keep a source shape suffix only when a new shape is requested.

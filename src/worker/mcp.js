@@ -11,6 +11,7 @@ import { LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH } from "./html.generated.js";
 import { TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
+import { searchFilenames } from "../tools/search-filenames.js";
 import { retiredTool } from "../tools/tool-names.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch } from "./discovery.js";
@@ -688,8 +689,10 @@ function scopeSearch(result, focused) {
   result.totalLive = result.totalCatalog = directoryIds.length;
 }
 
-function buildFindToolPayload(query, origin, focused) {
-  const result = searchTools(query) || {};
+function buildFindToolPayload(input, origin, focused) {
+  const result = searchTools(input);
+  // Hints about speakers, subtitles and batches should describe the job too.
+  const query = searchFilenames(result.query, input.length > result.query.length);
   scopeSearch(result, focused);
   const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
   const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : LIVE_TOOLS.length;
@@ -739,7 +742,7 @@ function buildFindToolPayload(query, origin, focused) {
       shownMatches.some(tool => LOCAL_CLI_EXAMPLES[tool.id])) note += LOCAL_BATCH_NOTE;
 
   const payload = {
-    query,
+    query: result.query,
     readyNow: shownMatches.map((tool) => {
       const summary = summarizeLiveTool(tool, origin, focused);
       return tool === subtitles ? { ...summary, localCli: SUBTITLE_CLI } : summary;
