@@ -277,7 +277,8 @@ for (const path of [imageGenerator.path, ...LIVE_TOOLS.map(tool => tool.path), .
       "content-type": "text/html; charset=utf-8",
       "cache-control": BUILD_HTML_CACHE,
       vary: "Accept",
-      link: agentLinks(path),
+      // The browser-only preview has no Markdown guide or agent catalog entry.
+      link: path === imageGenerator.path ? `<https://tooldrawer.app${path}>; rel="canonical"` : agentLinks(path),
       ...(!sitemapPaths.includes(path) && { "x-robots-tag": "noindex" }),
       "cross-origin-opener-policy": "same-origin",
       "cross-origin-embedder-policy": "require-corp",
@@ -301,6 +302,7 @@ const VOICE_ENGINE_INIT = Object.freeze({
   headers: new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
+    "x-robots-tag": "noindex",
     "referrer-policy": "no-referrer",
     "permissions-policy": "camera=(), display-capture=(), geolocation=(), microphone=(), payment=(), usb=(), browsing-topics=()",
     ...BASE_SECURITY_HEADERS,
@@ -571,6 +573,7 @@ function getMdInit(site, path, isDotMd) {
           ...BASE_SECURITY_HEADERS,
           link: canonical,
           vary: "Accept",
+          ...(!sitemapPaths.includes(path) && { "x-robots-tag": "noindex" }),
         }),
       }),
     };
