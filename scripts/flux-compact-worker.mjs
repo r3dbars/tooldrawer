@@ -1,6 +1,6 @@
 // Private preview only. Turn the unmodified image engine into one that loads
 // a pinned four-bit or eight-bit package. Storage, resume, repair, locking and rendering
-// stay the engine's own code. Only the inventory and the weight reads change.
+// use the engine's code with the compact inventory and local block reader.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
@@ -36,6 +36,12 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
   patch('return "klein-" + version;', "return " + JSON.stringify(pack.directory) + ";");
   patch(section("  let manifest;\n", "  if ((direct || revision"), "  const manifest = JSON.parse(compactRaw);\n");
   patch('"/flux/files/"', JSON.stringify("/flux/" + pack.id + "/files/"));
+  patch(`      const response = await fetch(url, { cache: "no-store", redirect: "error" });
+      if (!response.ok) throw Error();
+      return new Uint8Array(await response.arrayBuffer());`, "      return await compactBlock(url);");
+  // Repair totals grow as later files are checked. Hold the last progress
+  // update until every file has passed readback, even on a one-block repair.
+  patch("postMessage({ transfer });", "if (received < transferTotal) postMessage({ transfer });");
   patch("await generate(prompt, files, a, grid, limit, picture);", `
   const model = await verifyPackage({ manifest: new Blob([compactRaw]), files }, compactPin, compactShapes, compactOriginal, ${pack.bits});
   if (picture) {
@@ -74,6 +80,7 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
     throw Object.assign(Error("Edit download needed"), { code: "needs_edit_download" });
 `);
   patch('  postMessage({\n    status: received ? "Download complete.', `
+  if (received) postMessage({ transfer: { received, total: transferTotal } });
   if (picture && !encoder.file) {
     status("Copying the picture encoder…");
     encoder = await saveEncoder(dir, compactEncoder.file, digest,
