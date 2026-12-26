@@ -16,6 +16,15 @@ const tool = (name, description, properties = {}) => ({
   inputSchema: { type: "object", additionalProperties: false, properties },
 });
 
+test("an empty tool list is an F, not a silent pass", () => {
+  const { summary } = gradeServer([]);
+  assert.equal(summary.toolCount, 0);
+  assert.equal(summary.overallTier, "F");
+  assert.equal(summary.minTdqs, 0);
+  assert.equal(summary.descriptionQuality, 0);
+  assert.throws(() => gradeServer(null), /array/);
+});
+
 test("score arithmetic follows the published spec", () => {
   // Worked example from the spec: 4, 2, 2, 3, 4, 2 is 2.85, rounded half-up to 2.9.
   const scores = Object.fromEntries(DIMENSIONS.map(([key], i) => [key, [4, 2, 2, 3, 4, 2][i]]));
