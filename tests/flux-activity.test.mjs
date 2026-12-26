@@ -33,8 +33,8 @@ test("worker stages reveal a fixed ornament and activity resumes it without adva
   const [style, ...layers] = element.children;
   assert.equal(style.tag, "style");
   assert.match(style.textContent, /prefers-reduced-motion:no-preference/);
-  assert.match(style.textContent, /:not\(\[data-quiet="true"\]\)::after/);
-  assert.deepEqual(layers.map(node => node.className), ["far", "near", "sun"]);
+  assert.match(style.textContent, /:not\(\[data-quiet="true"\]\):not\(\[data-rest\]\)::after/);
+  assert.deepEqual([...new Set(layers.map(node => node.className))], ["far", "near", "sun"]);
   for (const layer of layers) {
     assert.equal(layer.tag, "span");
     for (const dot of layer.style.boxShadow.split(",")) {
@@ -71,9 +71,59 @@ test("restarting clears the old scene even on the minimal worker harness DOM", t
   update({ status: "Finishing image…" });
   start(512, 768);
   assert.equal(element.attributes.has("data-stage"), false);
-  assert.equal(element.children.length, 4);
+  assert.equal(element.children.filter(node => node.attributes.has("data-lit")).length, 0);
   update({ activity: true });
   stop();
   stop();
   assert.equal(element.children.length, 0);
+});
+
+test("ridges fill only from counts the engine reports", t => {
+  const { element, start, update } = mount(t);
+  start();
+  const lit = name => element.children.filter(node => node.className === name)
+    .map(node => node.attributes.get("data-lit") ?? "-").join(" ");
+  update({ status: "Reading your description…" });
+  assert.equal(lit("far"), "- - - -");
+  update({ status: "Reading your description · 9/27" });
+  assert.equal(lit("far"), "done - - -");
+  for (let i = 0; i < 9; i++) update({ activity: true });
+  assert.equal(lit("far"), "done - - -");
+  update({ status: "Reading your description · 27/27" });
+  update({ status: "Reading your picture…" });
+  assert.equal(lit("far"), "done done done done");
+  update({ status: "Preparing image…" });
+  assert.equal(lit("near"), "- - - -");
+  for (const [step, expected] of [
+    [1, "now - - -"], [2, "done now - -"], [3, "done done now -"], [4, "done done done now"],
+  ]) {
+    update({ status: `Drawing · Step ${step} of 4` });
+    update({ activity: true });
+    assert.equal(lit("near"), expected);
+  }
+  update({ status: "Finishing image…" });
+  assert.equal(lit("near"), "done done done done");
+});
+
+test("each pass of light needs a new report and rests without one", t => {
+  const { element, start, update, stop } = mount(t);
+  const resting = () => element.attributes.has("data-rest");
+  const pass = () => element.onanimationiteration({ animationName: "flux-drift" });
+  start();
+  assert.equal(resting(), true);
+  update({ status: "Drawing · Step 1 of 4" });
+  assert.equal(resting(), false);
+  update({ activity: true });
+  element.onanimationiteration({ animationName: "flux-glow" });
+  pass();
+  assert.equal(resting(), false);
+  update({});
+  pass();
+  assert.equal(resting(), true);
+  update({ activity: true });
+  assert.equal(resting(), false);
+  pass();
+  assert.equal(resting(), true, "one report earns one pass");
+  stop();
+  assert.equal(resting(), false);
 });
