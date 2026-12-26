@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { resolveObjectURL } from "node:buffer";
 import { createHash, webcrypto } from "node:crypto";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -10,6 +11,8 @@ import { startFluxPreview } from "../scripts/flux-preview.mjs";
 import { compactWorker, openCompact } from "../scripts/flux-compact-worker.mjs";
 import { createImageTool } from "../src/tools/generate-image.js";
 import { fluxCompact } from "../src/tools/flux-compact.js";
+import { encodePng, parsePng } from "../scripts/fixtures/encoders.mjs";
+import { setHostSave } from "../src/tools/controls.js";
 
 const block = 4 * 1024 ** 2;
 const revision = "e7b7dc27f91deacad38e78976d1f2b499d76a294";
@@ -138,11 +141,14 @@ for (const pack of Object.values(fluxCompact)) test(pack.id + " asks first, resu
   assert.deepEqual([...b.dirs.keys()], ["klein-" + revision, other.directory], "the other models stay");
 });
 
-test("the served worker refuses references, other sizes and an unpinned package", async () => {
+test("a text-only worker refuses references, invalid sizes and an unpinned package", async () => {
   const pack = fluxCompact.q8, f = fixture(pack), b = browser(pack, f);
-  for (const extra of [{ width: 1024, height: 1024 }, { width: 512, height: 512, reference: {} }])
-    assert.match((await b.send({ action: "generate", prompt: "Pears", allowDownload: true, ...extra })).error, /supported image size/);
+  const job = { action: "generate", prompt: "Pears", allowDownload: true, width: 1024, height: 1024 };
+  assert.match((await b.send({ ...job, height: 512 })).error, /supported image size/);
+  const refused = await b.send({ ...job, width: 512, height: 512, reference: new Blob(["picture"]) });
+  assert.ok(refused.error, "a missing encoder must never fall back to drawing from text");
   assert.deepEqual(b.requests, []);
+  assert.deepEqual(b.jobs, []);
   assert.throws(() => compactWorker(pack, f.raw), /does not match its pin/);
 });
 
@@ -193,7 +199,7 @@ async function panel(t, compact) {
   });
   for (const [key, value] of Object.entries({
     window: Object.assign(new EventTarget(), { confirm: text => { confirms.push(text); return true; } }),
-    document: Object.assign(new EventTarget(), { createElement: node }), Worker,
+    document: Object.assign(new EventTarget(), { createElement: node, querySelector: () => null }), Worker,
     fetch: async url => { fetched.push(url); return { ok: true, blob: async () => new Blob() }; },
   })) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -208,6 +214,12 @@ async function panel(t, compact) {
   const find = test => all(container).find(test);
   return {
     workers, fetched, confirms, settle, find,
+    async choose(value) {
+      this.model.value = value;
+      this.model.onchange();
+      await settle();
+      return workers.at(-1);
+    },
     text: () => all(container).map(n => n.textContent).filter(Boolean).join("\n"),
     model: find(n => n.attrs?.["aria-label"] === "Image model"),
     size: find(n => n.attrs?.["aria-label"] === "Image dimensions"),
@@ -225,7 +237,6 @@ test("the original stays the default and normal previews show no model choice", 
 test("the smallest model is the default and each choice discloses and removes only itself", async t => {
   const p = await panel(t, true);
   const empty = total => ({ stored: 0, total, ready: false, revision });
-  const choose = async value => { p.model.value = value; p.model.onchange(); await p.settle(); return p.workers.at(-1); };
   assert.deepEqual(p.model.children.map(o => o.value), ["q4", "q8", "original"]);
   assert.deepEqual(p.fetched, ["/flux/q4/engine.js"], "a visit checks only the default");
   assert.deepEqual([p.workers[0].sent.action, p.workers[0].sent.allowDownload], ["inspect", false]);
@@ -237,31 +248,79 @@ test("the smallest model is the default and each choice discloses and removes on
   p.field.value = "A red kite";
   p.button("Download 4.04 GB & generate").onclick();
   const job = p.workers.at(-1);
-  assert.deepEqual([job.sent.width, job.sent.height, job.sent.allowDownload, job.sent.reference], [512, 512, true, undefined]);
+  assert.deepEqual([job.sent.width, job.sent.height, job.sent.allowDownload, job.sent.reference], [1024, 1024, true, undefined]);
   assert.ok(!("seed" in job.sent));
   assert.equal(p.model.disabled, true);
-  job.reply({ blob: new Blob(["png"]), width: 512, height: 512, stored: true, ready: true, resident: true, model: "q4" });
-  assert.match(p.text(), /512 × 512 PNG · Created on this device with the 4\.04 GB model/);
+  job.reply({ blob: new Blob(["png"]), width: 1024, height: 1024, stored: true, ready: true, resident: true, model: "q4" });
+  assert.match(p.text(), /1024 × 1024 PNG · Created on this device with the 4\.04 GB model/);
   assert.equal(p.model.disabled, false);
 
-  const larger = await choose("q8");
+  const larger = await p.choose("q8");
   assert.ok(job.stopped, "the last engine lets go of the GPU before another model is checked");
   assert.equal(p.fetched.at(-1), "/flux/q8/engine.js");
   assert.deepEqual([larger.sent.action, larger.sent.allowDownload], ["inspect", false]);
   larger.reply(empty(fluxCompact.q8.bytes));
   assert.match(p.text(), /Allow 8\.3 GB/);
   assert.ok(p.button("Download 7.54 GB & generate"));
-  (await choose("q8")).reply({ stored: 9, total: 9, ready: true, revision });
+  (await p.choose("q8")).reply({ stored: 9, total: 9, ready: true, revision });
   p.button("Remove model").onclick();
   assert.match(p.confirms[0], /Remove the 7\.54 GB model.*Other models.*stay/);
   p.workers.at(-1).reply({ stored: 0, ready: false });
   assert.match(p.text(), /Model removed from this browser/);
   assert.ok(p.button("Check model"));
 
-  (await choose("original")).reply({ stored: 10, total: 10, ready: true, revision });
+  (await p.choose("original")).reply({ stored: 10, total: 10, ready: true, revision });
   p.button("Generate image").onclick();
   assert.equal(p.workers.at(-1).sent.width, 1024, "the original keeps its other sizes");
   assert.deepEqual(p.fetched, ["/flux/q4/engine.js", "/flux/q8/engine.js", "/flux/engine.js"]);
+});
+
+test("both compact models send every selected size and keep the last full PNG after failure", async t => {
+  const p = await panel(t, true);
+  const ready = { stored: 10, total: 10, ready: true, revision };
+  const sizes = ["512x512", "1024x1024", "1024x768", "768x1024", "1024x576", "576x1024"];
+  const view = p.find(n => n.textContent === "View full size");
+  assert.ok(view.hidden);
+  assert.deepEqual(p.size.children.map(o => o.value), sizes);
+  p.field.value = "A green kite over the dunes";
+  for (const id of ["q4", "q8"]) {
+    const inspect = id === "q4" ? p.workers[0] : await p.choose(id);
+    inspect.reply(ready);
+    assert.ok(!p.find(n => n.children.includes(p.size)).hidden);
+    assert.ok(p.button("Add reference").hidden, "no encoder is available");
+    if (id === "q8") assert.equal(p.size.value, "576x1024");
+    let previous;
+    for (const size of sizes) {
+      p.size.value = size;
+      p.size.dispatchEvent(new Event("change"));
+      p.button("Generate image").onclick();
+      const job = p.workers.at(-1);
+      if (previous) assert.equal(job, previous, "reuse the compact worker across sizes");
+      previous = job;
+      const [width, height] = size.split("x").map(Number);
+      assert.deepEqual([job.sent.width, job.sent.height, job.sent.allowDownload], [width, height, false]);
+      assert.equal(job.sent.prompt, "A green kite over the dunes");
+      assert.ok(p.size.disabled);
+      const pixels = Buffer.alloc(width * height * 4, Buffer.from([15, 80, 60, 255]));
+      const blob = new Blob([encodePng(width, height, pixels)], { type: "image/png" });
+      job.reply({ ...ready, width, height, blob, resident: true });
+      assert.equal(view.hidden, false);
+      assert.equal(view.href, p.find(n => n.alt === "Generated preview").src);
+      assert.ok(p.text().includes(width + " × " + height + " PNG"));
+    }
+  }
+  const last = view.href;
+  const preview = resolveObjectURL(last);
+  p.button("Generate image").onclick();
+  p.workers.at(-1).reply({ error: "GPU disconnected" });
+  assert.equal(view.href, last);
+  let saved;
+  setHostSave(async blob => { saved = blob; return true; });
+  t.after(() => setHostSave(undefined));
+  assert.equal(await p.button("Save PNG").onclick(), true);
+  assert.deepEqual(await saved.bytes(), await preview.bytes());
+  const { width, height } = parsePng(Buffer.from(await saved.bytes()));
+  assert.deepEqual([width, height], [576, 1024]);
 });
 
 // Set TOOLDRAWER_FLUX_PACKAGES to the folder holding both private packages.

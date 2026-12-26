@@ -17,7 +17,7 @@ const original = {
 };
 // Offered by the private preview server only, which starts on the first one.
 const compact = pack => ({
-  engine: pack.engine, directory: pack.directory, size: pack.size, textOnly: true,
+  engine: pack.engine, directory: pack.directory, size: pack.size, compact: true,
   download: "Download " + pack.size + " & generate",
   storage: "Allow " + pack.room + " of free space for this model and extra room for your browser.",
   created: "Created on this device with the " + pack.size + " model",
@@ -106,11 +106,15 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   picture.style.cssText =
     "width:min(100%,512px);height:auto;border-radius:14px;align-self:center";
   picture.alt = "Generated preview";
+  const fullSize = el("a", "studio-btn", "View full size");
+  fullSize.target = "_blank";
+  fullSize.rel = "noopener noreferrer";
+  fullSize.hidden = true;
   const submit = button("Generate image", () => run("generate"), true);
   const composition = imageComposition(field, note, {
     editing: true,
     onChecking(active) {
-      if (!disposed && !worker && !loading) submit.disabled = active;
+      if (!disposed && !worker && !loading) submit.disabled = chooser.disabled = remove.disabled = active;
     },
   });
   const example = button("Try an example", () => {
@@ -151,7 +155,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     if (disposed || remove.hidden || remove.disabled || loading || worker) return;
     if (
       window.confirm(
-        model.textOnly
+        model.compact
           ? "Remove the " + model.size + " model from this browser? Other models and your saved pictures will stay."
           : "Remove image model " + revision + " from this browser? Your saved pictures will stay.",
       )
@@ -163,7 +167,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   for (const [value, name] of [
     ["q4", "Standard · " + fluxCompact.q4.size],
     ["q8", "Larger · " + fluxCompact.q8.size],
-    ["original", "Original · 16 GB · edits, sizes"],
+    ["original", "Original · 16 GB · edits"],
   ]) {
     const option = el("option", "", name);
     option.value = value;
@@ -174,13 +178,13 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     release();
     stop();
     model = choices[chooser.value];
-    composition.setTextOnly(model.textOnly === true);
+    composition.setTextOnly(model.compact === true);
     revision = offlineRevision;
     offline = false;
     remove.hidden = true;
     run("inspect");
   };
-  composition.setTextOnly(model.textOnly === true);
+  composition.setTextOnly(model.compact === true);
   let worker,
     idle,
     pressure = false,
@@ -201,7 +205,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     activity.element,
     transfer,
     picture,
-    line(download, upscale, remove),
+    line(download, upscale, remove, ...(choices.q4 ? [fullSize] : [])),
     pro,
   );
   container.append(panel);
@@ -236,7 +240,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   window.addEventListener?.("pagehide", interrupt, options);
   window.addEventListener?.("memorypressure", interrupt, options);
   composition.size.addEventListener?.("change", () => {
-    release();
+    if (!model.compact) release();
     if (delivery === "direct") run("inspect");
   }, options);
 
@@ -265,10 +269,10 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         (delivery === "direct"
           ? "Even after checks pass, generation can run out of memory. On a 24 GB or 32 GB computer, start at 512 × 512. "
           : "") +
-        (model.textOnly
+        (model.compact
           ? "This copies the " + model.size + " model from this computer into this browser. " +
-            "Fine details can differ from the original model, and generation can still run out of memory. " +
-            "It draws 512 × 512 pictures from text. Choose Original for other sizes or to edit a picture. Your prompt stays on this device."
+            "Fine details can differ from the original. Larger images need more memory. Start at 512 × 512. " +
+            "Choose Original to edit a picture. Your prompt stays on this device."
           : "Your prompt and reference stay on this device.")));
     }
     // A queued click must not authorize a different offer after reinspection.
@@ -337,6 +341,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     }
     if (!model.url) {
       loading = true;
+      composition.setBusy(true);
       example.disabled = submit.disabled = chooser.disabled = true;
       try {
         const response = await fetch(model.engine, { signal: life.signal });
@@ -469,6 +474,10 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         if (url) URL.revokeObjectURL(url);
         result = data.blob;
         picture.src = url = next;
+        if (choices.q4) {
+          fullSize.href = next;
+          fullSize.hidden = false;
+        }
         emit("generate_completed");
         picture.hidden = download.hidden = false;
         // Hand off the original or keep it here. Never shrink it to fit.
@@ -483,7 +492,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         if (!composition.options().reference && retain && data.resident === false) pressure = true;
         if (data.resident && !document.hidden && !pressure) park(w);
       }
-      if (action === "remove" && (delivery === "direct" || offline || model.textOnly)) return removed();
+      if (action === "remove" && (delivery === "direct" || offline || model.compact)) return removed();
       if (data.revision) revision = data.revision;
       remove.hidden = !data.stored;
       offline = !!data.offline;
@@ -540,7 +549,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       note.textContent = data.blob
         ? (data.width ?? data.size) + " × " + (data.height ?? data.size) + " PNG · " + model.created
         : data.ready
-          ? "Ready to generate for free. Your prompt " + (model.textOnly ? "stays" : "and reference stay") + " on this device."
+          ? "Ready to generate for free. Your prompt " + (model.compact ? "stays" : "and reference stay") + " on this device."
           : complete
             ? "Model files found. We’ll check them locally and ask before downloading repairs."
             : (data.stored >= 1e6 && missing > 0

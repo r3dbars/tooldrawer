@@ -40,21 +40,27 @@ a file size or the image engine has changed.
 
 | Image model | Browser copy | What it does |
 | --- | --- | --- |
-| **Standard** (default) | 4,042,551,812 bytes | 512 × 512 pictures from text. Four-bit weights. |
-| **Larger** | 7,537,291,780 bytes | 512 × 512 pictures from text. Eight-bit weights. |
+| **Standard** (default) | 4,042,551,812 bytes | All six sizes from text. Four-bit weights. |
+| **Larger** | 7,537,291,780 bytes | All six sizes from text. Eight-bit weights. |
 | **Original** | 15,975,635,268 bytes | Every size and reference edits. |
 
-1. Describe a picture and choose **Download 4.04 GB & generate**. The browser
-   copies the model from this computer and checks every 4 MiB block. Nothing
-   comes from the internet.
-2. Check the picture and choose **Save PNG**. Later pictures use the saved copy.
-3. To compare, change **Image model**. Changing it never starts a download. Each
-   model keeps its own copy, and **Remove model** clears only the selected one.
+1. Describe a picture. Start with **Quick square** (512 × 512). Try **Large
+   square** (1024 × 1024), **Landscape** (1024 × 768), **Portrait** (768 × 1024),
+   **Wide** (1024 × 576) or **Tall** (576 × 1024) if you need a different shape.
+   Choose **Original** to edit a reference picture.
+2. On Standard, choose **Download 4.04 GB & generate**. The browser copies
+   the model from this computer and checks every 4 MiB block.
+3. Choose **View full size** to inspect the PNG in a new tab. **Save PNG**
+   keeps the same file. A failed or cancelled attempt leaves the last picture
+   available. Save it before another successful render replaces it.
+4. Change **Image model** to compare. Your prompt and dimensions stay selected.
+   Switching never starts a model download. Each model keeps its own copy,
+   and **Remove model** clears only the selected one.
 
 Every visit starts on **Standard**. Choose your model again after a reload to use
-its saved copy. Fine details can differ from the original. The page still refuses
-phones and computers that fail the graphics check, and a pass doesn't guarantee
-enough memory.
+its saved copy. Fine details can differ from the original. Use a desktop
+browser with WebGPU. A larger output needs more memory and can still fail
+after the graphics check. If that happens, try **Quick square**.
 
 The [worker builder](../scripts/flux-compact-worker.mjs) patches the image engine
 when the preview starts and swaps in the [packed loader](../scripts/flux-compact-loader.mjs).
