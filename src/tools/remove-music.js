@@ -871,10 +871,7 @@ export async function runRemoveMusic(ctx, files) {
     }
   };
 
-  const statsText = metrics.musicRemovedDb >= 0.5
-    ? `Music reduced by ${metrics.musicRemovedDb} dB · 44.1 kHz stereo`
-    : "Music reduced · 44.1 kHz stereo";
-  const statsLine = el("p", "rm-stats", statsText);
+  const statsLine = el("p", "rm-stats", "Both files are 44.1 kHz stereo WAV.");
 
   const moreBody = el("div", "rm-more-body");
   if (typeof ctx.openLocal === "function") {
