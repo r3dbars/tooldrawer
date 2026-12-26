@@ -8,7 +8,7 @@ const CONNECT = 'https://claude.ai/customize/connectors?modal=add-custom-connect
 const TURNS = [
   ['clean', 'claude', 'Use ToolDrawer and take the traffic out of this recording.', 'I’ve opened Clean Up Audio.', 'Choose your recording and it takes the traffic out.'],
   ['voice', 'openai', 'Read this article out loud in George’s voice.', 'I’ve opened Text to Speech and picked George.', 'Press Play to hear it.'],
-  ['upscale', 'claude', 'Make this photo bigger.', 'I’ve opened Image Upscaler.', 'Choose your photo and it gets bigger, up to three times as wide.'],
+  ['upscale', 'claude', 'Make this photo bigger.', 'I’ve opened Image Upscaler.', 'Choose your photo and it gets bigger, up to four times as wide.'],
   ['captions', 'openai', 'Put captions on this video.', 'I’ve opened Add Captions.', 'Choose your video and your words appear on it as you say them.'],
   ['reframe', 'claude', 'Make this into a vertical video.', 'I’ve opened Reframe Video.', 'Choose your video. It turns tall and follows whoever is talking.'],
 ];

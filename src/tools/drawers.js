@@ -20,8 +20,8 @@ export const DOWNLOAD_SIZE = Object.freeze({
   transcribe: "21 MB",
   "clean-audio": "3 MB",
   cutout: "30 MB",
-  // A 240 KB model plus the 2 MB compressed ONNX runtime.
-  upscale: "2.2 MB",
+  // Real-ESRGAN general v3 plus the compressed ONNX runtime (~3 MB).
+  upscale: "8 MB",
   // The speech model plus the smaller ones that place each cut.
   "add-captions": "547 MB",
   "edit-video": "580 MB",
@@ -183,9 +183,9 @@ export const DRAWERS = [
       id: "upscale",
       name: "Image Upscaler",
       category: "Images",
-      model: typeof __SITE_BUILD__ !== "undefined" ? "Real-ESRGAN General x4v3" : "ESPCN",
-      tagline: typeof __SITE_BUILD__ !== "undefined" ? "Enlarge a small photo to four times its size." : "Enlarge a small photo to three times its size.",
-      keywords: "upscale enlarge bigger sharper sharpen enhance photo image picture thumbnail resolution pixels 3x small",
+      model: "Real-ESRGAN General x4v3",
+      tagline: "Enlarge a small photo to four times its size.",
+      keywords: "upscale enlarge bigger sharper sharpen enhance photo image picture thumbnail resolution pixels 4x 3x small",
       examplePrompt: "Make this small photo bigger and sharper",
       accept: "image/jpeg,image/png,image/webp",
       pick: "Choose a small photo",

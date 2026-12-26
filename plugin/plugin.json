@@ -10,7 +10,7 @@
       "interface": {
         "displayName": "ToolDrawer",
         "shortDescription": "Audio, photo and video tools",
-        "longDescription": "Text to Speech turns a script into a downloadable voiceover. Speech to Text transcribes English recordings. Identify Speakers shows who spoke when. Clean Up Audio reduces background noise. Remove Background Music separates voices from music.\n\nBackground Remover saves your subject as a transparent PNG. Image Upscaler enlarges a small photo up to 3x.\n\nFind Video Moments lets you search for a scene by describing it. With Remove Fillers & Pauses, edit an English video by its transcript, preview your cuts and save a copy. It takes videos up to 30 minutes and works best in Chrome on a computer. Its first use downloads about 580 MB. Add Captions puts the words on screen and saves a captioned video. Reframe Video turns a wide video vertical and follows the person talking.\n\nFiles you choose inside ToolDrawer are processed on your device and are not uploaded. Models download on first use. ToolDrawer's server receives the tool arguments ChatGPT sends, such as text for narration, plus basic diagnostics with no text, audio or files. Every tool has a built-in sample. No ToolDrawer account or subscription required.",
+        "longDescription": "Text to Speech turns a script into a downloadable voiceover. Speech to Text transcribes English recordings. Identify Speakers shows who spoke when. Clean Up Audio reduces background noise. Remove Background Music separates voices from music.\n\nBackground Remover saves your subject as a transparent PNG. Image Upscaler enlarges a small photo up to 4x.\n\nFind Video Moments lets you search for a scene by describing it. With Remove Fillers & Pauses, edit an English video by its transcript, preview your cuts and save a copy. It takes videos up to 30 minutes and works best in Chrome on a computer. Its first use downloads about 580 MB. Add Captions puts the words on screen and saves a captioned video. Reframe Video turns a wide video vertical and follows the person talking.\n\nFiles you choose inside ToolDrawer are processed on your device and are not uploaded. Models download on first use. ToolDrawer's server receives the tool arguments ChatGPT sends, such as text for narration, plus basic diagnostics with no text, audio or files. Every tool has a built-in sample. No ToolDrawer account or subscription required.",
         "developerName": "ToolDrawer",
         "category": "Productivity",
         "websiteURL": "https://tooldrawer.app",
@@ -54,10 +54,10 @@
               "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls clean_audio with no arguments. Clean Up Audio opens inline. Select Try a sample: a short street recording with speech loads and is cleaned on the device. Switch between Original and Cleaned during playback and hear less street noise with the speech still clear. Select Save clean WAV and play the file."
             },
             {
-              "description": "Enlarge a small sample photo 3x",
+              "description": "Enlarge a small sample photo 4x",
               "prompt": "Open ToolDrawer to upscale a small photo.",
               "tools_triggered": "upscale",
-              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls upscale with no arguments. Image Upscaler opens inline. Select Try a sample: a small photo loads and enlarges 3x on the device. Compare Original and Enhanced at 100%, then select Save PNG."
+              "expected_behavior": "No sign-in or account. Allow the one-time model download when asked. ChatGPT calls upscale with no arguments. Image Upscaler opens inline. Select Try a sample: a small photo loads and enlarges 4x on the device. Compare Original and Enhanced at 100%, then select Save PNG."
             }
           ],
           "negative": [

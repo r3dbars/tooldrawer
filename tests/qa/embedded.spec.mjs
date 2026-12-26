@@ -383,7 +383,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
     else if (id === "upscale") {
       const bytes = Buffer.from(file.blob, "base64");
       expect(bytes.toString("ascii", 1, 4)).toBe("PNG");
-      expect(bytes.readUInt32BE(16)).toBe(768);
+      expect(bytes.readUInt32BE(16)).toBe(1024);
       expect(bytes.length).toBeGreaterThan(1000);
     } else if (id === "cutout") {
       const { clear, solid } = await page.evaluate(async () => {

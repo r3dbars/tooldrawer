@@ -469,13 +469,13 @@ describe("tooldrawer end-to-end verification", () => {
     await sharp(Buffer.from(svg)).png().toFile(inputPath);
     const result = await runCliJson(["upscale", inputPath, "--detail", "100", "--json"]);
     assert.equal(result.path, path.join(tmpDir, "blocks-upscaled.png"));
-    assert.deepEqual([result.width, result.height, result.detail], [711, 657, 100]);
+    assert.deepEqual([result.width, result.height, result.detail], [948, 876, 100]);
     const png = await readFile(result.path);
     assert.equal(sha256Hex(png), result.sha256);
     const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
-    assert.deepEqual([info.width, info.height, info.channels], [711, 657, 4]);
+    assert.deepEqual([info.width, info.height, info.channels], [948, 876, 4]);
     assert.equal(data[3], 0);
-    assert.ok(data[(100 * 711 + 100) * 4] > 190);
+    assert.ok(data[(100 * 948 + 100) * 4] > 190);
     const blue = data.subarray(-4);
     assert.ok(blue[2] > blue[0] + 50 && blue[3] === 255);
     const patch = await sharp(png).extract({ left: 612, top: 612, width: 26, height: 26 }).extractChannel(0).raw().toBuffer();
@@ -505,7 +505,7 @@ describe("tooldrawer end-to-end verification", () => {
     await assert.rejects(upscale({ inputPath, offline: true }), { code: "invalid_input" });
     await sharp({ create: { width: 10, height: 20, channels: 3, background: "blue" } }).png().toFile(inputPath);
     const original = await readFile(inputPath);
-    for (const options of [{ width: 31 }, { detail: -1 }, { outputPath: inputPath }, { outputPath: inputPath + ".jpg" }])
+    for (const options of [{ width: 41 }, { detail: -1 }, { outputPath: inputPath }, { outputPath: inputPath + ".jpg" }])
       await assert.rejects(upscale({ inputPath, ...options, offline: true }), { code: "invalid_input" });
     assert.deepEqual(await readFile(inputPath), original);
   });

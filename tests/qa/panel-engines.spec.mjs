@@ -87,7 +87,7 @@ test("@mcp @embedded neither chat resource carries code only the website runs", 
     // GPU cutout, drag-to-compare view, processing meter and model note.
     for (const only of ["ConvInteger", "ort.webgpu.min.mjs", "compare-divider", "td-meter", "remove-model"])
       expect(text.includes(only), path + " " + only).toBe(false);
-    expect(text.includes("super-resolution-10.onnx"), path + " keeps the 3x upscaler").toBe(true);
+    expect(text.includes("realesr-general-x4v3.onnx"), path + " keeps the 4x upscaler").toBe(true);
   }
 });
 
@@ -174,7 +174,7 @@ async function threads(page) {
   }
 }
 
-test("@mcp @embedded @upscale panels enlarge three times on one thread, to the same pixels", async ({ page, request, modelOrigin }) => {
+test("@mcp @embedded @upscale panels enlarge four times on one thread, to the same pixels", async ({ page, request, modelOrigin }) => {
   await countThreads(page);
   const models = new Set(), seen = {};
   page.context().on("request", r => { const m = r.url().match(/[\w.-]+\.onnx$/); if (m) models.add(m[0]); });
@@ -183,12 +183,12 @@ test("@mcp @embedded @upscale panels enlarge three times on one thread, to the s
     await t.sample();
     const bytes = await t.save("Save PNG");
     // The sample is 256 px wide.
-    expect(bytes.readUInt32BE(16), policy).toBe(768);
+    expect(bytes.readUInt32BE(16), policy).toBe(1024);
     seen[policy] = { ...await threads(page), file: sha(bytes) };
   }
   await test.info().attach("result.json", { body: JSON.stringify(seen), contentType: "application/json" });
   for (const policy of ["declared", "none"]) expect(seen[policy], policy).toEqual({ threads: 0, isolated: false, file: seen.declared.file });
-  expect([...models]).toEqual(["super-resolution-10.onnx"]);
+  expect([...models]).toEqual(["realesr-general-x4v3.onnx"]);
 });
 
 test("@mcp @embedded @cutout panels never ask for a GPU, and cut out the photo on the CPU", async ({ page, request, modelOrigin }) => {

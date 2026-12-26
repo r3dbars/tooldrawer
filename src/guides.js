@@ -161,8 +161,8 @@ export const guides = {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
     input: "Small JPG, PNG or WebP",
     output: "PNG up to 4× the original width and height",
-    // Machine-readable copy only. Name the page: /claude/upscale stops at 3× too.
-    agentNote: "In chat and from a terminal the result is up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
+    // Machine-readable copy only. The panel, local command and website all enlarge 4×.
+    agentNote: "Enlarges up to 4× on the website, in chat and from a terminal.",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
     title: "Image Upscaler | Enlarge a Small Image 4×",

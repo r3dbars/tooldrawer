@@ -201,7 +201,7 @@ test("image worker loads carry the labels of the file that ran", async () => {
     terminate() {}
   }
   for (const [type, tool, variant, revRe, runtime] of [
-    ["upscale", "upscale", "fp32", /^super-resolution-10-395472c$/, "ort-1-23-2"],
+    ["upscale", "upscale", "fp32", /^realesr-general-x4v3-onnx-c6a9717$/, "ort-1-23-2"],
     ["cutout", "cutout", "q8", /^ormbg-onnx-/, "transformers-4-3-2"],
   ]) {
     release(type);

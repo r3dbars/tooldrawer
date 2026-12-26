@@ -9,7 +9,7 @@ It may import `src/ui`, `src/telemetry` and the files directly in `src`. It may 
 - `studio.js` is the shell of the six tools that take a file: choosing, progress, Cancel, Retry and errors. Its `needs` table names each tool's panel file, worker and checks. `voice.js` and `transcribe.js` draw their whole panel. Both kinds return the members listed above `def.mount` in `../ui/app.js`.
 - `drawers.js` declares those six. `drawer({…})` drops any field it does not name, so add others beside it: `{ ...drawer({…}), multiple: true }`. The two speech tools are declared in `registry.js`. `DOWNLOAD_SIZE` in `drawers.js` holds the download size of all eight, and `limits.js` holds the limits.
 - Model code: speech is in `engine.js`, `engine-runtime.js`, `kokoro-js/`, `kitten.js` and `phonon.js`. Transcripts use `engine.js`, `transcribe-chunks.js` and `moonshine-js/`. The two photo tools run in `inference.js`. Clean Up Audio uses `sound.js`, `denoise-simd.js` and, for long files, `long-clean.js`. The video tools have `edit-video/`, which also draws captions, and `reframe-video/`.
-- Image Upscaler runs two different models: 4x on the website, 3x in chat and the CLI.
+- Image Upscaler runs Real-ESRGAN general v3 at 4× on the website, in chat and in the CLI. GPU is website-only.
 - `device.js` says whether this is a phone or a slow connection. Ask it instead of reading the browser's name again.
 - `controls.js` makes elements and saves files. The shared keys and players are in `../ui/components/`. `examples.js` opens sample files; the example prompts are in `../examples.js`.
 - `search-model.js` is for the Worker only. Never import it in browser code.
@@ -17,7 +17,7 @@ It may import `src/ui`, `src/telemetry` and the files directly in `src`. It may 
 
 ## Model files
 
-- `npm run add-model` pins Kokoro, Moonshine, Background Remover and RNNoise in `model-files.json`. The other pins sit beside the code that loads them: `upscale-model.json` (4x), `compact-worker.js` (3x), `kitten.js`, `phonon.js`, `phonon-voices.js`, `edit-video/origins.json`, `edit-video/clarity-origin.json` and `reframe-video/origins.json`. After you change one of those, run `node scripts/model-labels.mjs` and `node scripts/sync-cli-shared.mjs`.
+- `npm run add-model` pins Kokoro, Moonshine, Background Remover and RNNoise in `model-files.json`. The other pins sit beside the code that loads them: `upscale-model.json` (Real-ESRGAN 4×, shared with the CLI), `kitten.js`, `phonon.js`, `phonon-voices.js`, `edit-video/origins.json`, `edit-video/clarity-origin.json` and `reframe-video/origins.json`. After you change one of those, run `node scripts/model-labels.mjs` and `node scripts/sync-cli-shared.mjs`.
 - A smaller model file ships only with a pinned decoded SHA-256, a tested fallback to the original, and a guard for any host not yet tried on a real device. Judge lossy files on held-out inputs, paired per clip against the shipped file.
 - Measure download savings through the app, not `bench:models`; the benchmark bypasses the app's delivery layer.
 

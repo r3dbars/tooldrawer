@@ -13,7 +13,7 @@ export const MAX_RECORDING_MINUTES = 60;
 // The three video tools refuse a longer video before they start work.
 export const MAX_VIDEO_MINUTES = 30;
 
-// Image Upscaler. One limit for two models: 4× on the website, 3× in chat and the CLI.
+// Image Upscaler. Same 4× Real-ESRGAN path on the website, in chat and in the CLI.
 export const MAX_UPSCALE_MB = 12;
 export const MAX_UPSCALE_SIDE = 1024;
 export const MAX_UPSCALE_PIXELS = 600000;

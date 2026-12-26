@@ -45,7 +45,7 @@ export const TOLERANCES = {
   // (imageSmoothingQuality high); the package uses sharp (cubic up, its default kernel down).
   // Interior pixels agree; 1.6% of pixels, all on the subject's edge, differ.
   cutout: { pixel_mae: 0.0031, alpha_iou: 0.998, alpha_mae: 0.0014 },
-  // The model's luma tiles are shared code and agree; the smooth 3x base the detail is added to is
+  // The model's RGB tiles are shared code and agree; the smooth 4x base the detail is added to is
   // canvas in the browser and a bicubic sharp affine in Node. 15% of pixels differ, by at most 14.
   upscale: { pixel_mae: 0.0014 },
 };

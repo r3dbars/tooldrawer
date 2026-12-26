@@ -22,7 +22,7 @@ Kokoro speech, Background Remover, the website's Image Upscaler and two of Refra
 | Background Remover, GPU | `src/tools/cutout-gpu.js`, `cutout-float.js` | onnxruntime-web 1.31.0 (the dev build Transformers 4.3.2 uses) | `webgpu`, `fp16` or `fp32` | the CPU row's file, rewritten in memory |
 | Background Remover, CPU | `src/tools/inference.js` | Transformers 4.3.2 | `wasm`, `q8`, up to 4 threads | `ormbg-ONNX`, 44 MB |
 | Image Upscaler, GPU (website) | `src/tools/upscale-gpu.js` | the Background Remover GPU row's build (`ort-1-31-0-dev-20260914`) | `webgpu`, `fp32` | the CPU row's file |
-| Image Upscaler, CPU | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, up to 4 threads on computers, 1 on phones | website: `realesr-general-x4v3.onnx`, 4.9 MB ([hosts](model-delivery.md#summary)); chat panels: a 240 KB 3x model from its pinned Hugging Face revision. SHA-256 checked on download and on every read from Cache Storage |
+| Image Upscaler, CPU | `src/tools/compact-worker.js` | onnxruntime-web 1.23.2 | `wasm`, up to 4 threads on computers, 1 on phones | `realesr-general-x4v3.onnx`, 4.9 MB ([hosts](model-delivery.md#summary)), same file on the website, in chat and in the CLI. SHA-256 checked on download and on every read from Cache Storage |
 | Reframe Video, GPU: D-FINE Nano and the reader (`front`) of LR-ASD | `src/tools/reframe-video/accelerate.js`, `worker.js` | onnxruntime-web 1.31.1, JSPI build, served by ToolDrawer | `webgpu`, `fp32` | the CPU row's files |
 | Reframe Video, CPU: the same two when there is no GPU, and always LeanScene, YuNet, Silero VAD and the scorer (`back`) of LR-ASD | `src/tools/reframe-video/worker.js` | onnxruntime-web 1.31.1, served by ToolDrawer | `wasm`, up to 4 threads on computers, 2 on phones and tablets | [five models, 23 MB](reframe-video.md#model-files), pinned in `src/tools/reframe-video/origins.json` |
 | Clean Up Audio | `src/tools/sound.js`, `denoise-simd.js` | `@shiguredo/rnnoise-wasm` 2025.1.5 | `wasm` on the page, one function in SIMD | inside the package, pinned as `rnnoise` in `model-files.json` |
@@ -79,7 +79,7 @@ The GPU mask is close to the CPU mask, not identical. Compare pictures, not hash
 
 ## How Image Upscaler picks GPU or CPU (Exists)
 
-`upscaleRunner()` in `src/tools/upscale-gpu.js` follows the Background Remover's rules above, including the CPU fallback and its two exceptions. Chat panels and the CLI run a smaller 3x model and stay on the CPU.
+`upscaleRunner()` in `src/tools/upscale-gpu.js` follows the Background Remover's rules above, including the CPU fallback and its two exceptions. Chat panels and the CLI stay on the CPU. The GPU path is website-only.
 
 - **Firefox stays on the CPU.** Firefox 162 on a Mac cannot compile one of the runtime's shaders for this model. Each visit would fetch the runtime and lose about 3 seconds before the CPU took over. Firefox on Windows is untested. The Background Remover's model does start there.
 - **Same picture.** Both paths run the pinned 32-bit file. On 15 photos no color value differed by more than 1 of 255. 16-bit weights were up to 12 off and saved about 0.1 to 0.4 seconds a photo, so the GPU does not use them.

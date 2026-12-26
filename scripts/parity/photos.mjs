@@ -1,5 +1,5 @@
-// The 4× website and the 3× card and package ship different upscalers. Pin their
-// decoded CPU results separately. docs/parity.md records where the pixels came from.
+// Every surface runs Real-ESRGAN 4×. Pin each decoded CPU result separately.
+// docs/parity.md records where the pixels came from.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { maskScores } from "../bench/metrics.mjs";
@@ -61,7 +61,7 @@ export async function inspectPhotos(c, results, dir, limits) {
     const actual = outputs[surface] = fingerprint(image);
     if (c.tool === "upscale") {
       const target = reference[profile[surface]];
-      actual.model = surface === "web" ? "Real-ESRGAN 4×" : "ESPCN 3×";
+      actual.model = "Real-ESRGAN 4×";
       actual.sizeMatch = actual.width === target.width && actual.height === target.height;
       actual.pixelMatch = actual.sha256 === target.sha256;
     }

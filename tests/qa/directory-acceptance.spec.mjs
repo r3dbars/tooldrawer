@@ -302,7 +302,7 @@ const REVIEW = {
     await t.ready();
     const file = await t.save("Save PNG");
     const stats = await pngStats(page, file.blob);
-    expect(stats.width).toBe(256 * 3);
+    expect(stats.width).toBe(256 * 4);
     expect(stats.height).toBeGreaterThan(0);
     expect(stats.solid).toBe(stats.width * stats.height);
   },

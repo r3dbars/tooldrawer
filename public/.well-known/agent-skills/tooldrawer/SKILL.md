@@ -36,7 +36,7 @@ Supported jobs
 - **Speech:** a WAV voiceover of an English script in a natural voice.
 - **Transcription:** text, SRT or VTT from an English recording.
 - **Image cutout:** a transparent PNG of a photo's subject. It keeps the photo's own pixels, where an image generator redraws them.
-- **Upscaling:** a small image enlarged up to 3×, or up to 4× on the web page.
+- **Upscaling:** a small image enlarged up to 4×.
 - **Noise cleanup:** a recording with background noise removed, or long pauses tightened.
 - **Speaker diarization:** who speaks and when (up to 8 speakers), saved as JSON, SRT, VTT or TXT, optionally aligned with a transcript.
 - **Background music removal:** speech separated from background music into a clean stereo WAV or stream-copied video, with optional music stem.
@@ -63,7 +63,7 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Transcribe a recording | `npx -y tooldrawer transcribe ./recording.wav -o transcript.txt --json` | `transcribe_audio` | https://tooldrawer.app/transcribe |
 | Remove a photo background | `npx -y tooldrawer cutout ./photo.png -o cutout.png --json` | `cutout` | https://tooldrawer.app/cutout |
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
-| Enlarge a small image 3× (4× in the browser) | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
+| Enlarge a small image 4× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Burn captions into a video | `tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json` (0.10.0 or later) | `add_captions` | https://tooldrawer.app/add-captions |
 | Cut ums and long pauses from a video | `npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json` (needs 0.8.0 or later, see below) | `edit_video` | https://tooldrawer.app/edit-video |
@@ -142,7 +142,7 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Transcript of a recording or microphone input | `transcribe` | `transcribe_audio` |
 | Remove an image background for a transparent PNG | `cutout` | `cutout` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
-| Enlarge a small picture 3× | `upscale` | `upscale` |
+| Enlarge a small picture 4× | `upscale` | `upscale` |
 | Put captions on an English video | `add-captions` | `add_captions` |
 | Cut words, ums and long pauses from an English video | `edit-video` | `edit_video` |
 | Make a wide video vertical, following the speaker | `reframe-video` | `reframe_video` |

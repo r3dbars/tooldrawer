@@ -8,7 +8,7 @@ import { hold, release } from "../src/tools/warm.js";
 import { infer, prepareModel } from "../src/tools/inference.js";
 import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
-import { upscaleTiles } from "../src/tools/upscale-tiles.js";
+import { realUpscale, tilePlan } from "../src/tools/real-upscale.js";
 
 const CDN = "https://cdn.jsdelivr.net/", BACKUP = "https://fastly.jsdelivr.net/";
 // Each card gets a model of its own. The download lock is named after the hash, and a
@@ -60,7 +60,8 @@ function card(t, { lag = () => 1, hang = () => false, pause = () => 0, saved = n
         let started;
         const ort = { env: { wasm: {} }, Tensor: class { constructor(_t, _d, dims) { this.dims = dims; } }, InferenceSession: { create: async () => {
           await (started ??= this.self.fetch(ort.env.wasm.wasmPaths + "ort-wasm-simd-threaded.wasm").then((r) => r.arrayBuffer()));
-          return { release: async () => {}, run: async ({ input: { dims: [, , h, w] } }) => { await turns(lag("run")); return { output: { data: new Float32Array(w * h * 9).fill(0.5) } }; } };
+          return { release: async () => {}, inputNames: ["input"], outputNames: ["output"],
+            run: async ({ input: { dims: [, , h, w] } }) => { await turns(lag("run")); return { output: { data: new Float32Array(w * h * 48).fill(0.5) } }; } };
         } } };
         if (!copies.has(from)) copies.set(from, ort);
         return copies.get(from);
@@ -85,7 +86,7 @@ function card(t, { lag = () => 1, hang = () => false, pause = () => 0, saved = n
       this.started = turns(lag("start")).then(() => new Function("self", "__imports", "fetch", "...args", "return (" + source + ")(...args)")(this.self,
         async (url) => { await network(url); return runtime(url); },
         async (url, { signal } = {}) => { await network(url, signal); return new Response(FAKE); },
-        { ...model }, cachedModel, upscaleTiles, 1, (graph) => graph));
+        { ...model }, cachedModel, (input, ort, session, progress) => realUpscale(input, ort, session, progress, tilePlan), 1));
     }
     postMessage(data) { this.started = this.started.then(() => { if (!this.dead) this.self.onmessage({ data }); }); }
     terminate() { this.dead = true; }
@@ -138,9 +139,20 @@ test("any order of preparation, claim and job gives a picture", async () => {
       let j;
       if (order === 0) { hold("upscale"); j = job(); await turns(wait); prepareModel("upscale", "upscale"); }
       else { prepareModel("upscale", "upscale"); await turns(order === 1 ? wait : 0); j = job(); }
-      const out = await Promise.race([j.result, turns(3000).then(() => "stalled")]);
+      // Pump in-flight SHA-256 the way settle() does. A burst of setImmediate
+      // turns otherwise starves libuv and the job never sees its cache check.
+      const out = await Promise.race([j.result, (async () => {
+        for (let n = 0; n < 3000; n++) {
+          await turns(1);
+          for (let pass = 0; pass < 20 && c.pendingDigests.size; pass++) {
+            await Promise.allSettled([...c.pendingDigests]);
+            await turns(1);
+          }
+        }
+        return "stalled";
+      })()]);
       assert.notEqual(out, "stalled", `case ${i}: order ${order}, wait ${wait}, saved ${saved.size}`);
-      assert.equal(out.length, 40 * 40 * 9);
+      assert.equal(out.length, 40 * 40 * 48);
       seen.add([order, c.workers.length].join());
     } finally { c.restore(); }
   }
@@ -162,7 +174,7 @@ for (const [step, options, limit, prepared] of [
   if (prepared) { prepareModel("upscale", "upscale"); await turns(20); } else hold("upscale");
   const end = await settle(t, job().result, 200, c.pendingDigests);
   assert.equal(end.error?.message, undefined);
-  assert.equal(end.value?.length, 40 * 40 * 9);
+  assert.equal(end.value?.length, 40 * 40 * 48);
   assert.ok(end.seconds <= limit, `took ${end.seconds} s`);
   assert.equal(c.asked.some((url) => url.startsWith(BACKUP)), step !== "the model");
 });
@@ -172,7 +184,7 @@ test("a slow runtime download that keeps moving is left alone", async (t) => {
   const c = card(t, { pause: () => 11 });
   hold("upscale");
   const end = await settle(t, job().result, 100, c.pendingDigests);
-  assert.equal(end.value?.length, 40 * 40 * 9);
+  assert.equal(end.value?.length, 40 * 40 * 48);
   assert.ok(end.seconds > 40);
   assert.ok(!c.asked.some((url) => url.startsWith(BACKUP)));
 });

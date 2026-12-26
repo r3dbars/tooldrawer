@@ -465,7 +465,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     </details>
     <details class="topic"><summary id="tools">MCP tools and example prompts</summary>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
-    <p>Ask for a tool by name, or use these two shortcuts. The other cards describe each tool as it runs in chat. On the website, Image Upscaler enlarges up to 4×.</p>
+    <p>Ask for a tool by name, or use these two shortcuts. The other cards describe each tool as it runs in chat. Image Upscaler enlarges up to 4×.</p>
     <div class="grid">
       <div class="card">
         <span class="tag">find_tool</span>

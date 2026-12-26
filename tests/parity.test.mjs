@@ -171,14 +171,14 @@ test("the upscaler uses the same text pixels as the three released reference ima
   const { path } = (await buildInputs(["upscale.png"], tmp()))["upscale.png"];
   const input = fingerprint(await readImage(readFileSync(path)));
   assert.deepEqual(input, upscaleReference.input);
-  for (const [surface, scale] of [["web", 4], ["panel", 3], ["package", 3]]) {
+  for (const [surface, scale] of [["web", 4], ["panel", 4], ["package", 4]]) {
     const ref = upscaleReference[surface];
     assert.deepEqual([ref.width, ref.height], [input.width * scale, input.height * scale]);
     assert.match(ref.sha256, /^[a-f0-9]{64}$/);
   }
 });
 
-test("web vs 3× needs both releases and the default save, while the 3× pairs still compare pixels", () => {
+test("web vs other surfaces needs both releases and the default save, while same-rasterizer pairs still compare pixels", () => {
   const ok = () => ({ sizeMatch: true, pixelMatch: true });
   const outputs = { web: ok(), cli: ok(), panel: ok() }, photos = { outputs, webDefault: { ok: true } };
   const checks = () => {
@@ -222,7 +222,7 @@ test("matching blank saves cannot replace shipped results, even when checking ju
   const { sharp } = await import("../scripts/parity/media.mjs");
   const png = width => sharp({ create: { width, height: 3 * width / 4, channels: 4, background: "white" } }).png().toBuffer();
   const web = await png(960), small = await png(720), meta = JSON.stringify({ backend: "wasm" });
-  const dir = results({ "web.png": web, "web.meta.json": meta, "panel.png": small, "directory.png": small, "cli.png": small, "local-mcp.png": small });
+  const dir = results({ "web.png": web, "web.meta.json": meta, "panel.png": web, "directory.png": web, "cli.png": web, "local-mcp.png": web });
   const c = PARITY_CASES.upscale;
   const missing = await compareCase(c, dir);
   assert.ok(missing.pairs[0].failing.includes("web_default_equal"));

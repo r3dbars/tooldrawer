@@ -21,7 +21,7 @@ export const toolResults = {
   transcribe: "Text from an English recording saved as a file, or SRT and VTT with the local command",
   "clean-audio": "A WAV of a recording with less background noise or shorter pauses",
   cutout: "A transparent PNG of the main subject of one photo, or of one video frame saved as an image",
-  upscale: "A PNG up to three times larger of one small image, or of one video frame saved as an image",
+  upscale: "A PNG up to four times larger of one small image, or of one video frame saved as an image",
   "add-captions": "An English video with permanent captions",
   "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
   "reframe-video": "A vertical 9:16 copy of a wide video that follows the speaker",

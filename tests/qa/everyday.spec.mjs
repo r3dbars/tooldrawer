@@ -70,7 +70,7 @@ test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha"
 
 test("@upscale @error an oversized image never starts the model or silently shrinks", async ({ page }) => {
   const models = [];
-  page.on("request", r => { if (r.url().includes("super-resolution")) models.push(r.url()); });
+  page.on("request", r => { if (r.url().includes("realesr-general-x4v3")) models.push(r.url()); });
   await page.goto("/upscale");
   const panel = page.getByRole("main");
   const data = await page.evaluate(() => {

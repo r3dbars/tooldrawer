@@ -66,7 +66,7 @@ JS
 
 So **for candidates, cold bytes cannot show savings from compact or gzip delivery**. Treat their column as upstream bytes for the adapter, not what a user downloads. To measure delivery, test through the app: [kokoro-compact.spec.mjs](../tests/qa/kokoro-compact.spec.mjs) checks the compact download and its fallback, and the [gzip delivery benchmark](#gzip-delivery-benchmark) times transfers. Use `bench:models` for quality and compute time only.
 
-**No task scores the website's Image Upscaler.** `upscale` runs the small model that chat panels and the command line use. The website runs [a larger one](#image-upscaler).
+`upscale` scores Real-ESRGAN general v3, the same model the website, chat panels and the command line share. The website can also run it on the GPU; the bench stays on the CPU.
 
 A lossy model (quantized, pruned or re-encoded) also needs more than this small fixture set. Judge it on held-out inputs that were not used to tune it, compared pair by pair with the shipped file. See [model compression](model-compression.md).
 
@@ -132,9 +132,9 @@ The shipped models already do so well on the fixtures above (WER 0 on clean spee
 | --- | --- | --- | --- |
 | `transcribe-hard` | Speech to Text | The shipped voice samples joined into 27–55 s clips: two voices at 5 dB white noise, four voices under 3 dB babble, two small-model voices at 0 dB. Cut near pauses with the app's `speechCuts` | WER per clip and pooled |
 | `cutout-hard` | Background Remover | A subject with 160–220 hair-like strokes 1–3 px wide, on plain and busy ground, and a flat cartoon dog with dark eyes and nose | IoU, alpha MAE, boundary F-score (2 px tolerance) and false holes: holes cut through the subject, gated at 0 on the dog |
-| `upscale` | Image Upscaler in chat panels and the command line | Shapes and lines of text drawn at 720 × 540, then shrunk to 240 × 180 by averaging each 3 × 3 block; text-heavy and shape-heavy | PSNR on luminance against the drawing, and its gain in dB over the smooth 3× enlargement the panel starts from (3 px border left out) |
+| `upscale` | Image Upscaler in chat panels and the command line | Shapes and lines of text drawn at 960 × 720, then shrunk to 240 × 180 by averaging each 4 × 4 block; text-heavy and shape-heavy | PSNR on luminance against the drawing, and its gain in dB over the smooth 4× enlargement the panel starts from (3 px border left out) |
 
-`upscale` runs the app's own worker program (`compactScript`) and the panel's own luminance merge in [photo-detail.js](../src/tools/photo-detail.js).
+`upscale` runs the app's own worker program (`compactScript`) and the panel's RGB Detail blend in [photos.js](../src/tools/photos.js).
 
 Every run appends [score records](agent-loop.md#score-records) to `dist/scores/<commit>.jsonl`: check `bench.<task>` for the shipped adapter, with the thresholds in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs), and `bench.<task>.<adapter>` for a candidate, without them. A failed row records `completed` as fail and each gate as skip. A row that finished but left a gated metric without a value (a case it did not produce, or not a number) records that gate as fail.
 
@@ -357,7 +357,7 @@ Measured December 18, 2026 in Node with the shipped q8 file, on the 22 held-out 
 Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heavy load (load average 50–180), with `tests/qa/perf/tool-latency.spec.mjs`.
 
 - **Keeping the loaded model helps Background Remover little.** A repeat after Start over went from 8776–8980 ms to 7429–8510 ms (medians of three), with the same output hash. Over 95% is the session run ([see above](#cutout-execution-options)).
-- **First downloads on the real network:** Background Remover 33.1 MB, Clean Up Audio 3.1 MB and Image Upscaler 2.2 MB. The website's upscaler has used a larger model since.
+- **First downloads on the real network:** Background Remover 33.1 MB, Clean Up Audio 3.1 MB and Image Upscaler about 8 MB (Real-ESRGAN general v3 plus the ONNX runtime).
 
 ## Audio Enhancer
 
@@ -383,14 +383,11 @@ That time predates the denoiser's [SIMD layer](local-runtime-plan.md#the-denoise
 
 ## Image Upscaler
 
-The website and the other surfaces run different models. Both are unmodified publisher files at a pinned revision. The [public notices](../public/licenses/compact.txt) cover both.
+The website, chat panels and the command line share Real-ESRGAN General x4v3 in an [ONNX conversion](https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/tree/c6a971706797c7502945a2b4c4274fce4900d4ab), BSD-3-Clause, 4.9 MB, 4×. The pin and tiling live in [real-upscale.js](../src/tools/real-upscale.js). [The website picks GPU or CPU](local-runtime-plan.md#how-image-upscaler-picks-gpu-or-cpu-exists) for each visit. Chat panels and the CLI stay on the CPU. On an isolated page a computer can use up to four threads.
 
-- **Website:** Real-ESRGAN General x4v3 in an [ONNX conversion](https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/tree/c6a971706797c7502945a2b4c4274fce4900d4ab), BSD-3-Clause, 4.9 MB, 4×. [It picks GPU or CPU](local-runtime-plan.md#how-image-upscaler-picks-gpu-or-cpu-exists) for each visit.
-- **Chat panels and the command line:** [ESPCN from ONNX Model Zoo](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3), Apache-2.0, 240,078 bytes, 3×. It takes luminance tiles of up to 224 × 224 px, one at a time, and discards a five-pixel halo around each. On an isolated page a computer can use up to four threads, about 3 to 5 times sooner with the same pixels.
+All three surfaces accept up to 600,000 pixels. At that limit each RGBA buffer of the result takes 38.4 MB at 4×, and several exist at once during comparison and export. Speed, memory and battery use on a physical phone are unmeasured.
 
-Both accept up to 600,000 pixels. At that limit each RGBA buffer of the result takes 21.6 MB at 3× and 38.4 MB at 4×, and several exist at once during comparison and export. Speed, memory and battery use on a physical phone are unmeasured.
-
-For a visual sanity check of ESPCN, a 256 × 171 thumbnail was enlarged to 768 × 513 and compared with the source artwork drawn at that size over the same blue background. RGB PSNR was 26.96 dB at zero detail, 27.33 dB at the default 50% and 26.72 dB at full detail. This one synthetic illustration cannot establish general photo quality. Check halos and text manually. The [browser tests](browser-qa.md#photo-upscaler) cover downloaded results and host consent.
+The [browser tests](browser-qa.md#photo-upscaler) cover downloaded results and host consent. Check halos and text manually.
 
 ## Gzip delivery benchmark
 

@@ -173,7 +173,7 @@ Speech to Text runs Moonshine in plain JavaScript there (`src/tools/moonshine-js
 - [ ] **Model runtime.** Record the backend, cold or cached start and time to first audible word. Reload and confirm the cached run downloads nothing new. Turn on data saver and confirm nothing downloads before Play.
 - [ ] **Clean Up Audio.** Run the sample. Switch between Original and Cleaned mid-sentence. Save the WAV, play it from Files and check that it is as long as the original.
 - [ ] **Background Remover.** Run the sample. Check the edges on White and on Dark. Save the transparent PNG and reopen it over another color.
-- [ ] **Image Upscaler.** Run the sample. Compare Original and Enhanced. Save the PNG and check it is four times as wide, or three times in a chat panel.
+- [ ] **Image Upscaler.** Run the sample. Compare Original and Enhanced. Save the PNG and check it is four times as wide.
 
 ## Hosted MCP in real chats
 

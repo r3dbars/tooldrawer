@@ -210,7 +210,10 @@ async function verifyPngOnDisk(
       transparentRatio > 0.05 && transparentRatio < 0.95,
       `Expected transparentRatio in (0.05, 0.95), got ${transparentRatio.toFixed(4)} for ${outputEntry.path}`,
     );
-    assert.ok(solid > pixelCount * 0.05, `Expected solid subject pixels in ${outputEntry.path}`);
+    // Cutouts keep a solid core. 4× bicubic on a sparse alpha matte (daisy-cutout)
+    // turns some of those 255s into 254, so the upscaled file is allowed a thinner core.
+    const minSolid = outputEntry.tool === "cutout" ? 0.05 : 0.03;
+    assert.ok(solid > pixelCount * minSolid, `Expected solid subject pixels in ${outputEntry.path}`);
     if (outputEntry.tool === "cutout") {
       assert.equal(faintHaze, 0, `Expected zero faint 1..4 alpha haze in cutout ${outputEntry.path}`);
       assert.ok(
@@ -295,14 +298,14 @@ describe("CLI batch real non-speech folder workflow", () => {
     assert.deepEqual(oversizedItem.outputs, []);
 
     await verifyPngOnDisk(daisyCutoutOut, manifest1, outputDir, {
-      expectedWidth: 1020,
-      expectedHeight: 660,
+      expectedWidth: 1360,
+      expectedHeight: 880,
       expectAlphaSeparation: true,
       expectTransparentCorners: true,
     });
     const macawVerified = await verifyPngOnDisk(macawOut, manifest1, outputDir, {
-      expectedWidth: 672,
-      expectedHeight: 672,
+      expectedWidth: 896,
+      expectedHeight: 896,
     });
 
     // Only the 2 succeeded PNGs + manifest exist on disk.
@@ -330,8 +333,8 @@ describe("CLI batch real non-speech folder workflow", () => {
     const manifest2 = await readManifest(second.body.manifestPath);
     const dialOut = itemFor(manifest2, oversizedPath).outputs[0];
     const dialVerified = await verifyPngOnDisk(dialOut, manifest2, outputDir, {
-      expectedWidth: 672,
-      expectedHeight: 672,
+      expectedWidth: 896,
+      expectedHeight: 896,
     });
     assert.notEqual(dialVerified.sha256, macawVerified.sha256, "distinct inputs must produce distinct PNGs");
 
@@ -381,8 +384,8 @@ describe("CLI batch real non-speech folder workflow", () => {
     await assertSnapshotsUnchanged(keptTwo, "untouched outputs during missing-output recovery");
     const manifestAfterMissing = await readManifest(afterMissing.body.manifestPath);
     await verifyPngOnDisk(itemFor(manifestAfterMissing, macawPath).outputs[0], manifestAfterMissing, outputDir, {
-      expectedWidth: 672,
-      expectedHeight: 672,
+      expectedWidth: 896,
+      expectedHeight: 896,
     });
 
     // 2. Output corruption after success: corrupted PNG fails loudly and is never silently overwritten or counted as done.
@@ -417,8 +420,8 @@ describe("CLI batch real non-speech folder workflow", () => {
     );
     const manifestRecovered = await readManifest(recovered.body.manifestPath);
     await verifyPngOnDisk(itemFor(manifestRecovered, dialPath).outputs[0], manifestRecovered, outputDir, {
-      expectedWidth: 672,
-      expectedHeight: 672,
+      expectedWidth: 896,
+      expectedHeight: 896,
     });
     await assertSnapshotsUnchanged(keptBeforeCorrupt, "healthy outputs after corruption recovery");
 
@@ -496,16 +499,16 @@ describe("CLI batch real non-speech folder workflow", () => {
     assert.equal(new Set([aPngOut.path, bPngOut.path, aWebpOut.path]).size, 3, "colliding inputs need distinct output paths");
 
     const vAPng = await verifyPngOnDisk(aPngOut, manifest, outputDir, {
-      expectedWidth: 720,
-      expectedHeight: 480,
+      expectedWidth: 960,
+      expectedHeight: 640,
     });
     const vBPng = await verifyPngOnDisk(bPngOut, manifest, outputDir, {
-      expectedWidth: 2040,
-      expectedHeight: 1320,
+      expectedWidth: 2720,
+      expectedHeight: 1760,
     });
     const vAWebp = await verifyPngOnDisk(aWebpOut, manifest, outputDir, {
-      expectedWidth: 672,
-      expectedHeight: 672,
+      expectedWidth: 896,
+      expectedHeight: 896,
     });
     assert.equal(new Set([vAPng.sha256, vBPng.sha256, vAWebp.sha256]).size, 3);
     await assertSnapshotsUnchanged(inputsBefore, "colliding inputs unchanged");
@@ -642,8 +645,8 @@ describe("Local MCP run_batch real multi-step non-speech folder workflow", mcpOp
     assert.ok(alpha.filter(a => a === 0).length > alpha.length * 0.1);
 
     await verifyPngOnDisk(macawUp, manifest1, outputDir, {
-      expectedWidth: 672,
-      expectedHeight: 672,
+      expectedWidth: 896,
+      expectedHeight: 896,
       expectAlphaSeparation: true,
     });
     const vButterflyCut = await verifyPngOnDisk(butterflyCut, manifest1, outputDir, {
@@ -652,8 +655,8 @@ describe("Local MCP run_batch real multi-step non-speech folder workflow", mcpOp
       expectAlphaSeparation: true,
     });
     const vButterflyUp = await verifyPngOnDisk(butterflyUp, manifest1, outputDir, {
-      expectedWidth: 720,
-      expectedHeight: 480,
+      expectedWidth: 960,
+      expectedHeight: 640,
       expectAlphaSeparation: true,
     });
     const vDaisyCut = await verifyPngOnDisk(daisyCut, manifest1, outputDir, {
@@ -662,8 +665,8 @@ describe("Local MCP run_batch real multi-step non-speech folder workflow", mcpOp
       expectAlphaSeparation: true,
     });
     const vDaisyUp = await verifyPngOnDisk(daisyUp, manifest1, outputDir, {
-      expectedWidth: 2040,
-      expectedHeight: 1320,
+      expectedWidth: 2720,
+      expectedHeight: 1760,
       expectAlphaSeparation: true,
     });
 
@@ -724,8 +727,8 @@ describe("Local MCP run_batch real multi-step non-speech folder workflow", mcpOp
     await assertSnapshotsUnchanged(macawCutSnap, "intact intermediate reused when final output missing");
     const manifestAfterMissingFinal = await readManifest(s1.manifestPath);
     await verifyPngOnDisk(itemFor(manifestAfterMissingFinal, macawPath).outputs[1], manifestAfterMissingFinal, outputDir, {
-      expectedWidth: 672,
-      expectedHeight: 672,
+      expectedWidth: 896,
+      expectedHeight: 896,
       expectAlphaSeparation: true,
     });
     const indexAfterMissingFinal = await readOutputIndex(afterMissingFinal, s1.manifestPath);
@@ -770,8 +773,8 @@ describe("Local MCP run_batch real multi-step non-speech folder workflow", mcpOp
     const manifestRecovered = await readManifest(s1.manifestPath);
     const regeneratedDaisyUp = itemFor(manifestRecovered, daisyPath).outputs[1];
     await verifyPngOnDisk(regeneratedDaisyUp, manifestRecovered, outputDir, {
-      expectedWidth: 2040,
-      expectedHeight: 1320,
+      expectedWidth: 2720,
+      expectedHeight: 1760,
       expectAlphaSeparation: true,
     });
     assert.equal(regeneratedDaisyUp.sha256, vDaisyUp.sha256);

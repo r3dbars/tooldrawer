@@ -4,8 +4,8 @@ import { prepare, hold, claim, keep, release } from "../src/tools/warm.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { cachedModel } from "../src/tools/cached-model.js";
-import { compactWorker, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
-import { upscaleTiles } from "../src/tools/upscale-tiles.js";
+import { compactWorker } from "../src/tools/compact-worker.js";
+import { realUpscale, tilePlan, webUpscaler } from "../src/tools/real-upscale.js";
 import { cutoutThreads, inference } from "../src/tools/inference.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
 
@@ -140,6 +140,14 @@ function harness(fn, imports, { cached = new Map(), digest, args = [], network }
 const FAKE = new Uint8Array([1, 2, 3]);
 const fakeModel = { url: "https://example.test/model.onnx", bytes: FAKE.length,
   integrity: "sha256-" + createHash("sha256").update(FAKE).digest("base64") };
+const enlarge = (input, ort, session, progress) => realUpscale(input, ort, session, progress, tilePlan);
+const fakeSession = (extra = {}) => ({
+  inputNames: ["input"],
+  outputNames: ["output"],
+  release: async () => {},
+  run: async ({ input: { dims: [, , h, w] } }) => ({ output: { data: new Float32Array(w * h * 48).fill(0.5) } }),
+  ...extra,
+});
 
 test("compactWorker prepares only from cached weights and reuses one session", async () => {
   let sessions = 0;
@@ -149,13 +157,13 @@ test("compactWorker prepares only from cached weights and reuses one session", a
     InferenceSession: {
       create: async () => {
         sessions++;
-        return { run: async () => ({ output: { data: new Float32Array(672 * 672).fill(0.5) } }) };
+        return fakeSession();
       },
     },
   };
   const input = { width: 4, height: 4, rgb: new Uint8ClampedArray(64).fill(9) };
   // Nothing cached: preparing downloads nothing and reports nothing.
-  const cold = harness(compactWorker, ort, { args: [fakeModel, cachedModel, upscaleTiles] });
+  const cold = harness(compactWorker, ort, { args: [fakeModel, cachedModel, enlarge] });
   await cold.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.deepEqual(cold.fetched, []);
   assert.deepEqual(cold.posted, []);
@@ -168,7 +176,7 @@ test("compactWorker prepares only from cached weights and reuses one session", a
 
   // Cached: the prepared session serves both jobs with identical results.
   sessions = 0;
-  const warm = harness(compactWorker, ort, { cached: cold.cached, args: [fakeModel, cachedModel, upscaleTiles] });
+  const warm = harness(compactWorker, ort, { cached: cold.cached, args: [fakeModel, cachedModel, enlarge] });
   const preparing = warm.self.onmessage({ data: { type: "upscale", prepare: true } });
   const job = warm.self.onmessage({ data: { type: "upscale", input } });
   await Promise.all([preparing, job]);
@@ -179,33 +187,25 @@ test("compactWorker prepares only from cached weights and reuses one session", a
   assert.deepEqual(results, [expected, expected]);
 });
 
-test("the Upscaler worker keeps one session, for the size of tile it used last", async () => {
+test("the Upscaler worker keeps one session for every tile size", async () => {
   const made = [], released = [];
   const ort = {
     env: { wasm: {} },
     Tensor: class { constructor(type, data, dims) { Object.assign(this, { dims }); } },
     InferenceSession: { create: async (graph) => {
-      if (graph[0] === 99) throw new RangeError("could not allocate memory");
       const id = made.push([...graph]) - 1;
-      return { release: async () => { released.push(id); }, run: async ({ input: { dims: [, , h, w] } }) => ({ output: { data: new Float32Array(w * h * 9).fill(0.5) } }) };
+      return fakeSession({ release: async () => { released.push(id); } });
     } },
   };
-  // Stands in for resizeUpscaler: the tile's size is all the graph holds.
-  const w = harness(compactWorker, ort, { args: [fakeModel, cachedModel, upscaleTiles, 1, (graph, width, height) => new Uint8Array([width, height])] });
+  const w = harness(compactWorker, ort, { args: [fakeModel, cachedModel, enlarge] });
   const run = async (width, height) => {
     await w.self.onmessage({ data: { type: "upscale", input: { width, height, rgb: new Uint8ClampedArray(width * height * 4) } } });
     return w.posted.at(-1);
   };
-  assert.equal((await run(20, 10)).result.length, 1800);
+  assert.equal((await run(20, 10)).result.length, 20 * 10 * 48);
   assert.ok((await run(20, 10)).result);
-  assert.deepEqual([made, released], [[[1, 2, 3], [30, 20]], [0]], "a second photo of the same size reuses it");
   assert.ok((await run(40, 10)).result);
-  assert.deepEqual([made.at(-1), released], [[50, 20], [0, 1]]);
-  // One that cannot be made says so, and the worker still has the last one.
-  const failed = await run(89, 10);
-  assert.deepEqual([failed.errorName, failed.errorStage], ["RangeError", "model_session"]);
-  assert.ok((await run(40, 10)).result);
-  assert.equal(made.length, 3);
+  assert.deepEqual([made, released], [[[1, 2, 3]], []], "one session serves every photo");
 });
 
 // Finds its .wasm file the way the pinned runtime (onnxruntime-web 1.23.2) does. With threads it runs a
@@ -240,12 +240,15 @@ test("the website's Upscaler starts its runtime on one thread and on four, from 
 });
 
 test("the Upscaler pins the same file as the package", () => {
-  const { "super-resolution-10": pin } = JSON.parse(readFileSync(new URL("../packages/tooldrawer/src/core/origin-models.json", import.meta.url)));
-  const [[name, file]] = Object.entries(pin.files);
-  assert.deepEqual(UPSCALE_MODEL, {
-    url: `https://huggingface.co/${pin.repo}/resolve/${pin.revision}/${name}`,
+  const pin = JSON.parse(readFileSync(new URL("../packages/tooldrawer/src/shared/upscale-model.json", import.meta.url)))["realesr-general-x4v3-onnx"];
+  const file = pin.files["realesr-general-x4v3.onnx"];
+  assert.deepEqual(webUpscaler, {
+    repo: pin.repo,
+    url: `https://huggingface.co/${pin.repo}/resolve/${pin.revision}/realesr-general-x4v3.onnx`,
+    object: `https://models.tooldrawer.app/v1/${file.sha256}.bin`,
     bytes: file.bytes,
     integrity: "sha256-" + Buffer.from(file.sha256, "hex").toString("base64"),
+    runtimeBytes: 11905541,
   });
 });
 
@@ -253,22 +256,22 @@ test("a damaged saved Upscaler model is replaced by a good one, before or during
   const graphs = [];
   const ort = {
     env: { wasm: {} },
-    Tensor: class {},
+    Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
     InferenceSession: { create: async (graph) => {
       graphs.push([...graph]);
-      return { run: async () => ({ output: { data: new Float32Array(672 * 672) } }) };
+      return fakeSession();
     } },
   };
   const input = { width: 4, height: 4, rgb: new Uint8ClampedArray(64) };
   const notes = (w) => w.posted.filter((m) => m.recovered).map((m) => m.recovered);
   // Right length, wrong bytes: only the hash tells.
-  const swapped = harness(compactWorker, ort, { cached: new Map([[fakeModel.url, new Uint8Array([9, 9, 9])]]), args: [fakeModel, cachedModel, upscaleTiles] });
+  const swapped = harness(compactWorker, ort, { cached: new Map([[fakeModel.url, new Uint8Array([9, 9, 9])]]), args: [fakeModel, cachedModel, enlarge] });
   await swapped.self.onmessage({ data: { type: "upscale", input } });
   assert.deepEqual(notes(swapped), [{ stage: "model_verify", name: "Error", code: "hash_mismatch" }]);
   assert.deepEqual([...swapped.cached.get(fakeModel.url)], [1, 2, 3], "the good copy is saved");
   assert.ok(swapped.posted.at(-1).result);
   // A preparation drops the damaged copy, downloads nothing and starts no session.
-  const opened = harness(compactWorker, ort, { cached: new Map([[fakeModel.url, new Uint8Array(4096).fill(7)]]), args: [fakeModel, cachedModel, upscaleTiles] });
+  const opened = harness(compactWorker, ort, { cached: new Map([[fakeModel.url, new Uint8Array(4096).fill(7)]]), args: [fakeModel, cachedModel, enlarge] });
   await opened.self.onmessage({ data: { type: "upscale", prepare: true } });
   assert.deepEqual(notes(opened), [{ stage: "model_verify", name: "Error", code: "size_mismatch" }]);
   assert.equal(opened.posted.length, 1);
@@ -280,11 +283,11 @@ test("a damaged saved Upscaler model is replaced by a good one, before or during
 });
 
 test("a download that fails twice names its cause, and one brief failure is retried", async () => {
-  const ort = { env: { wasm: {} }, Tensor: class {}, InferenceSession: { create: async () => ({ run: async () => ({ output: { data: new Float32Array(672 * 672) } }) }) } };
+  const ort = { env: { wasm: {} }, Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } }, InferenceSession: { create: async () => fakeSession() } };
   const input = { width: 4, height: 4, rgb: new Uint8ClampedArray(64) };
   const job = async (...replies) => {
     let calls = 0;
-    const w = harness(compactWorker, ort, { args: [fakeModel, cachedModel, upscaleTiles], network: async (url, options) => {
+    const w = harness(compactWorker, ort, { args: [fakeModel, cachedModel, enlarge], network: async (url, options) => {
       assert.equal(options.integrity, fakeModel.integrity);
       return replies[calls++]();
     } });
@@ -351,7 +354,7 @@ test("both image workers move to the backup code host, module and WASM together"
   const cdn = "https://cdn.jsdelivr.net/", backup = "https://fastly.jsdelivr.net/";
   for (const [fn, data, lib] of [
     [compactWorker, { type: "upscale", input: { width: 4, height: 4, rgb: new Uint8ClampedArray(64) } },
-      () => ({ env: { wasm: {} }, Tensor: class {}, InferenceSession: { create: async () => ({ run: async () => ({ output: { data: new Float32Array(672 * 672) } }) }) } })],
+      () => ({ env: { wasm: {} }, Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } }, InferenceSession: { create: async () => fakeSession() } })],
     [inference, { input: "blob:a" }, () => ({
       env: { backends: { onnx: { wasm: { wasmPaths: { mjs: cdn + "npm/ort/a.asyncify.mjs", wasm: cdn + "npm/ort/a.asyncify.wasm" } } } } },
       RawImage: { read: async () => ({}) }, pipeline: async () => async () => [{ toBlob: async () => "cutout" }] })],
@@ -361,7 +364,7 @@ test("both image workers move to the backup code host, module and WASM together"
       asked.push(url);
       if (url.startsWith(cdn)) throw new TypeError("Failed to fetch dynamically imported module: " + url);
       return library;
-    }, { args: fn === compactWorker ? [fakeModel, cachedModel, upscaleTiles] : ["onnx-community/ormbg-ONNX", 1] });
+    }, { args: fn === compactWorker ? [fakeModel, cachedModel, enlarge] : ["onnx-community/ormbg-ONNX", 1] });
     const previous = globalThis.self;
     globalThis.self = w.self;
     try { await w.self.onmessage({ data }); } finally { globalThis.self = previous; }

@@ -603,7 +603,7 @@ describe("Group C: Full fallback chains, redirect host safety, all browser paths
     }
   });
 
-  test("C3. Cancellation safety, chat 3x upscaler integrity check, and Kitten/Phonon transient retry", async () => {
+  test("C3. Cancellation safety, chat upscaler integrity check, and Kitten/Phonon transient retry", async () => {
     // 1. Cancellation stops installDelivery without fallback or stats.dropped
     const rev = "7777777777777777777777777777777777777777";
     const mainUrl = "https://huggingface.co/onnx-community/synth-cancel/resolve/main/w.bin";
@@ -617,7 +617,7 @@ describe("Group C: Full fallback chains, redirect host safety, all browser paths
     assert.equal(srv.logs.length, 0);
     assert.equal(stats.dropped, undefined);
 
-    // 2. Chat 3x compactWorker rejects corrupt bytes both via native SRI and via Web Crypto SHA-256 when fetch ignores integrity
+    // 2. Chat compactWorker rejects corrupt bytes both via native SRI and via Web Crypto SHA-256 when fetch ignores integrity
     const posted = [];
     const mockCaches = createMockCacheStorage();
     const selfStub = { postMessage: m => posted.push(m) };
@@ -632,7 +632,7 @@ describe("Group C: Full fallback chains, redirect host safety, all browser paths
       const loadFn = new Function("caches", "globalThis", "return " + cachedModel.toString())(mockCaches, { crypto, caches: mockCaches });
       workerFn({ url: `${srv.origin}/origin/chat-3x.onnx`, bytes: SMALL_RAW.length, integrity: SMALL_SRI }, loadFn, null, 1);
       await selfStub.onmessage({ data: { type: "upscale", preload: true } });
-      assert.equal(posted.at(-1).errorCode, "hash_mismatch", "chat 3x upscaler maps native SRI failure to hash_mismatch");
+      assert.equal(posted.at(-1).errorCode, "hash_mismatch", "chat upscaler maps native SRI failure to hash_mismatch");
       // Now strip init.integrity to prove Web Crypto SHA-256 verification also catches corruption
       const noSriFetch = (input, init = {}) => {
         const next = { ...init };
@@ -646,7 +646,7 @@ describe("Group C: Full fallback chains, redirect host safety, all browser paths
       );
       workerFn2({ url: `${srv.origin}/origin/chat-3x.onnx`, bytes: SMALL_RAW.length, integrity: SMALL_SRI }, loadFn, null, 1);
       await selfStub2.onmessage({ data: { type: "upscale", preload: true } });
-      assert.equal(posted2.at(-1).errorCode, "hash_mismatch", "chat 3x upscaler verifies SHA-256 via Web Crypto even if fetch ignores integrity");
+      assert.equal(posted2.at(-1).errorCode, "hash_mismatch", "chat upscaler verifies SHA-256 via Web Crypto even if fetch ignores integrity");
     } finally {
       globalThis.fetch = prevFetch;
     }

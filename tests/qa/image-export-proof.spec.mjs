@@ -6,7 +6,6 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect, rpc, localMedia } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
-import { UPSCALE_MODEL } from "../../src/tools/compact-worker.js";
 import { webUpscaler } from "../../src/tools/real-upscale.js";
 
 // Reopens actual exported PNG files from both the local website and a simulated
@@ -25,7 +24,6 @@ const FIXTURES = {
   dial: join(ROOT, "public/examples/dial.webp"),
 };
 
-const PANEL_UPSCALE_SHA = "85f36ff88cc504a24af5e0602148bc56a8aa09a58eca8c0da2756f3e8186035e";
 const WEB_UPSCALE_SHA = webUpscaler.object.match(/\/([0-9a-f]{64})\.bin$/)?.[1] || "";
 
 function findCachedFile(sha, expectedBytes) {
@@ -425,10 +423,9 @@ async function setupLocalAuditRouting(page, { allowExamples = false } = {}) {
       }
     }
     const mirror = /^https:\/\/models\.tooldrawer\.app\/v1\/([a-f0-9]{64})\.bin(?:\.gz)?$/.exec(url.href);
-    const panel = url.href === UPSCALE_MODEL.url;
-    const sha = panel ? PANEL_UPSCALE_SHA : url.href === webUpscaler.url ? WEB_UPSCALE_SHA : mirror?.[1];
+    const sha = url.href === webUpscaler.url ? WEB_UPSCALE_SHA : mirror?.[1];
     if (sha) {
-      const path = findCachedFile(sha, panel ? UPSCALE_MODEL.bytes : sha === WEB_UPSCALE_SHA ? webUpscaler.bytes : undefined);
+      const path = findCachedFile(sha, sha === WEB_UPSCALE_SHA ? webUpscaler.bytes : undefined);
       if (path) {
         cachedHits.push(sha);
         return route.fulfill({ path, headers, contentType: "application/octet-stream" });
@@ -745,13 +742,13 @@ test("@site @cutout @upscale negative control proves wrong, blank, flattened and
     actualName: "butterfly-upscaled.png",
   }), /blank\/flat/i));
 
-  // 8. Upscale blank transparent PNG at exact 3x dimensions fails nonblank pixel check.
-  const blankClear3x = await encodePngFromCanvas(page, "blank-transparent", { width: 720, height: 480 });
-  results.push(await expectRejection("upscale-blank-transparent-3x", () => verifyUpscaleExport(page, {
-    exportBytes: blankClear3x,
+  // 8. Upscale blank transparent PNG at exact 4x dimensions fails nonblank pixel check.
+  const blankClear4x = await encodePngFromCanvas(page, "blank-transparent", { width: 960, height: 640 });
+  results.push(await expectRejection("upscale-blank-transparent-4x", () => verifyUpscaleExport(page, {
+    exportBytes: blankClear4x,
     inputBytes: butterflyBytes,
     inputMime: "image/png",
-    scale: 3,
+    scale: 4,
     expectedName: /^butterfly-upscaled\.png$/,
     actualName: "butterfly-upscaled.png",
   }), /transparent\/blank/i));

@@ -449,7 +449,7 @@ describe("tooldrawer stdio MCP server", () => {
   it("keeps a batch's finished step when the next one cannot run", async () => {
     const inputPath = path.join(tmpDir, "wide.png"), outputDir = path.join(tmpDir, "wide-out");
     await sharp({ create: { width: 400, height: 300, channels: 3, background: "#c33" } }).png().toFile(inputPath);
-    // The first pass saves 1200 x 900, which is too large for the second.
+    // The first pass saves 1600 x 1200, which is too large for the second.
     const run = () => client.callTool({ name: "run_batch", arguments: { inputs: [inputPath], steps: ["upscale", "upscale"], outputDir } });
     const reply = await run();
     assert.equal(reply.isError, true);
@@ -461,7 +461,7 @@ describe("tooldrawer stdio MCP server", () => {
     assert.deepEqual(others, [], "nothing saved for the step that failed");
     const saved = path.join(outputDir, enlarged), before = await stat(saved);
     const { width, height } = await sharp(saved).metadata();
-    assert.deepEqual([width, height], [1200, 900]);
+    assert.deepEqual([width, height], [1600, 1200]);
     assert.equal((await run()).structuredContent.failed, 1);
     assert.deepEqual(await pngs(), [enlarged]);
     assert.equal((await stat(saved)).mtimeMs, before.mtimeMs, "the retry starts from the saved step");

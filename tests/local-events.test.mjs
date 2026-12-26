@@ -75,7 +75,7 @@ test("CLI rows may name the model and library that ran, and every label the pack
   // The shared manifest gets the website's own labels.
   assert.equal(modelIdentity("Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "cache").model_rev, MODEL_REVS["Kokoro-82M-v1.0-ONNX"]);
   assert.deepEqual(modelIdentity("Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "compact").model_variant, "compact");
-  assert.deepEqual(modelIdentity("super-resolution-10", "super-resolution-10.onnx", "network").model_variant, "fp32");
+  assert.deepEqual(modelIdentity("realesr-general-x4v3-onnx", "realesr-general-x4v3.onnx", "network").model_variant, "fp32");
   assert.equal(modelIdentity("nope", "x.onnx", "cache"), undefined);
   // RNNoise: the same labels the website sends for Clean Audio (src/telemetry/model-labels.js).
   const { SOURCE_REVS, RUNTIME_LABELS } = await import("../src/telemetry/model-labels.js");

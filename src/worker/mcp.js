@@ -128,11 +128,11 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "cutout",
-    "Remove the background behind a photo's main subject and save a transparent PNG. Use it to isolate a subject, not to enlarge a photo. To enlarge a small image 3× use upscale. " + panelCall("a photo") + " Check fine edges and hair; share webUrl if no panel shows."
+    "Remove the background behind a photo's main subject and save a transparent PNG. Use it to isolate a subject, not to enlarge a photo. To enlarge a small image 4× use upscale. " + panelCall("a photo") + " Check fine edges and hair; share webUrl if no panel shows."
   ),
   drawerTool(
     "upscale",
-    "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG or WebP up to 0.6 megapixels and 1,024 px per side; detail can alter small lettering."
+    "Enlarge a small photo, drawing or icon up to 4× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG or WebP up to 0.6 megapixels and 1,024 px per side; detail can alter small lettering."
   ),
   drawerTool(
     "edit_video",
@@ -360,10 +360,8 @@ const DIRECTORY_CALLABLE_TOOLS = CALLABLE_TOOLS
 export const directoryTools = selectListedTools(DIRECTORY_CALLABLE_TOOLS, MAX_DIRECT_LIST_TOOLS);
 const LISTED_DIR_NAMES = new Set(directoryTools.map(t => t.name));
 
-// What an agent must know before it picks the panel or localCli. Name the upscale page:
-// on /mcp/claude the reply's own webUrl opens the chat version, which stops at 3×.
+// What an agent must know before it picks the panel or localCli.
 const CLI_LIMITS = {
-  upscale: "The panel and the local command enlarge up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
   "edit-video": `${VIDEO_CLI_SCOPE} The command needs tooldrawer ${CLI_SINCE["edit-video"]} or later and Google Chrome, normally on a Mac or Windows computer.`,
   "reframe-video": REFRAME_CLI_NEEDS,
 };
@@ -398,6 +396,8 @@ for (const tool of LIVE_TOOLS) {
         ? "Choose an audio or video recording in the panel or try the sample. First use downloads about 83 MB. Review the speaker timeline, rename or merge speakers, optionally attach a transcript, and save JSON, SRT, VTT or TXT."
         : tool.id === "remove-music"
         ? "Choose audio or video in the panel or try the sample. First use downloads about 43 MB. Switch between Voice only, Original and Music only while playing, then save Voice only or Music only WAV."
+        : tool.id === "upscale"
+        ? "Select “" + tool.pick + "” inside the panel or try a sample. It enlarges up to 4×."
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,

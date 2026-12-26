@@ -51,7 +51,8 @@ on:
       # Sources copied into the package (SHARED_FILES in scripts/sync-cli-shared.mjs).
       - "src/tools/kokoro-js/english.js"
       - "src/tools/kokoro-compact.js"
-      - "src/tools/upscale-tiles.js"
+      - "src/tools/real-upscale.js"
+      - "src/tools/upscale-model.json"
       - "src/tools/encode-wav.js"
       - "src/tools/voice-pcm.js"
       - "src/tools/voice-sentences.js"
@@ -106,7 +107,8 @@ on:
       # Sources copied into the package (SHARED_FILES in scripts/sync-cli-shared.mjs).
       - "src/tools/kokoro-js/english.js"
       - "src/tools/kokoro-compact.js"
-      - "src/tools/upscale-tiles.js"
+      - "src/tools/real-upscale.js"
+      - "src/tools/upscale-model.json"
       - "src/tools/encode-wav.js"
       - "src/tools/voice-pcm.js"
       - "src/tools/voice-sentences.js"

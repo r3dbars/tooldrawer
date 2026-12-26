@@ -245,7 +245,7 @@ export function cutoutStats({ width, height, rgba }, backdrop = [0xc8, 0xdc, 0xe
 }
 
 // Box-shrink the enlarged image and compare it with the input: PSNR over RGB. These runs use the
-// website, which enlarges 4x. The chat panel and the command enlarge 3x with another model.
+// website, which enlarges 4x. Chat panels and the CLI use the same 4x model.
 export const WEB_SCALE = 4;
 export function upscaleStats(out, input, scale = WEB_SCALE) {
   const res = { width: out.width, height: out.height, input_width: input.width, input_height: input.height,

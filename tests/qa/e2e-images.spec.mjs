@@ -337,7 +337,7 @@ async function ready(root, timeout = 180_000) {
 }
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
 
-if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a saved 3× card image", async ({ page, request }) => {
+if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a saved 4× card image", async ({ page, request }) => {
   test.setTimeout(120_000);
   const asked = [];
   await page.route(/^https:\/\/(cdn|fastly)\.jsdelivr\.net\/npm\/onnxruntime-web@[^/]+\/dist\/ort\.wasm\.min\.mjs$/, route => {
@@ -353,7 +353,7 @@ if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a sav
   expect(asked).toContain("cdn.jsdelivr.net");
   expect(asked).toContain("fastly.jsdelivr.net");
   const saved = await surf.save(btn(root, "Save PNG"), /\.png$/);
-  expect(pngSize(saved)).toEqual({ width: 768, height: 513 });
+  expect(pngSize(saved)).toEqual({ width: 1024, height: 684 });
   await surf.log.settle(events => events.some(e => e.event === "export" && e.action === "host_confirmed"), "saved after a stall");
 });
 
