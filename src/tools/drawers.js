@@ -1,4 +1,4 @@
-import { MAX_REMOVE_MUSIC_MINUTES, MAX_VIDEO_MINUTES } from "./limits.js";
+import { MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_VIDEO_MINUTES } from "./limits.js";
 
 // Names a tool used before it took its current one. Saved prompts, host
 // payloads and searches can still use them, so they keep resolving.
@@ -158,7 +158,7 @@ export const DRAWERS = [
       examplePrompt: "Identify who spoke when in my interview recording",
       accept: "audio/*,video/*,.json,.srt,.vtt",
       pick: "Choose a recording",
-      formats: "WAV, MP3, M4A or video",
+      formats: `WAV, MP3, M4A or video, up to ${MAX_FILE_MB} MB`,
     }),
     multiple: true,
     size: DOWNLOAD_SIZE["identify-speakers"],

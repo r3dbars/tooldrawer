@@ -103,7 +103,7 @@ test("the website upscaler has Export width and no Detail slider, and Save write
   assert.deepEqual(fields.map((n) => n.type), ["number"], "Export width is the only field: no Detail slider");
   assert.equal(widthField.type, "number");
   assert.equal(Number(widthField.value), W * 4);
-  assert.match(note.textContent, /Drag the line to compare\. Zoom in to check small text\.$/);
+  assert.match(note.textContent, /^Zoom in to check small text\.$/);
   assert.doesNotMatch(note.textContent, /Detail/);
   assert.deepEqual(photo.pixels, full, "opens at the Real-ESRGAN result");
 

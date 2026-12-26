@@ -443,7 +443,7 @@ const TOOLS = {
       if (surface === "web") {
         await expect(root.getByRole("slider", { name: "Detail" })).toHaveCount(0);
         await expect(root.getByText(/Lower Detail/)).toHaveCount(0);
-        await expect(root.getByText(/Drag the line to compare/)).toBeVisible();
+        await expect(root.getByText("Zoom in to check small text.")).toBeVisible();
         const compare = root.getByRole("slider", { name: "Compare original and enhanced" });
         await compare.press("End");
         await expect(compare).toHaveAttribute("aria-valuenow", "100");
