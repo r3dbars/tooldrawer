@@ -7,7 +7,7 @@ import { cpus, platform, release } from "node:os";
 import { delimiter } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
+import { rendererMiB, monitorRenderer } from "./renderer-memory.mjs";
 import { pipelineScript } from "../../src/tools/inference.js";
 import { speechCuts } from "../../src/tools/transcribe-chunks.js";
 import { compactScript } from "../../src/tools/compact-worker.js";
@@ -135,17 +135,6 @@ const report = {
   dirty: Boolean((await run("git", ["status", "--porcelain"])).stdout),
 };
 
-// Sampling the owned renderer(s) includes native WASM allocations that JS heap metrics omit.
-async function sample(cdp) {
-  try {
-    const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
-    const pids = processInfo.filter(p => p.type === "renderer").map(p => p.id);
-    if (!pids.length || platform() === "win32") return null;
-    const { stdout } = await run("ps", ["-o", "rss=", "-p", pids.join(",")]);
-    return stdout.trim().split(/\s+/).reduce((sum, v) => sum + Number(v), 0) / 1024;
-  } catch { return null; }
-}
-
 async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();
   // Voice can add a Moonshine grading pass outside the selected tasks.
@@ -211,16 +200,7 @@ async function measure(browser, row, voice, profile) {
   assert.deepEqual(hashes, report.fixtureHashes[row.task], "Mismatched input fixtures");
   const cdp = await browser.newBrowserCDPSession();
   const transfers = trackTransfers(context);
-  row.baseMiB = await sample(cdp);
-  row.peakMiB = row.baseMiB;
-  let active = true;
-  const monitor = (async () => {
-    while (active) {
-      const rss = await sample(cdp);
-      if (rss) row.peakMiB = Math.max(row.peakMiB || 0, rss);
-      await delay(125);
-    }
-  })();
+  const stop = await monitorRenderer(() => rendererMiB(cdp));
   try {
     Object.assign(row, await page.evaluate(() => window.bench.first()));
     Object.assign(row, await transfers.read(OFFLINE.has(row.task)));
@@ -228,9 +208,7 @@ async function measure(browser, row, voice, profile) {
     Object.assign(row, await page.evaluate(() => window.bench.repeat()));
   } finally {
     transfers.detach();
-    active = false;
-    await monitor;
-    row.deltaMiB = row.baseMiB && row.peakMiB ? row.peakMiB - row.baseMiB : null;
+    Object.assign(row, await stop());
   }
   const { scores, clips } = await page.evaluate(() => window.bench.score());
   row.scores = scores;

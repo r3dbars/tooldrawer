@@ -84,21 +84,30 @@ npm run bench:local-speech -- --cold
 
 ### What a person waits for on the website
 
-[`web-latency.mjs`](../scripts/bench/web-latency.mjs) times the real app in installed desktop Chrome with its real GPU. It covers every tool except the three for video. It records when the page is ready, the first result on a later visit, repeats in the same tab, how long the page was blocked and a hash of the transcript or picture. It does not hash audio.
+[`web-latency.mjs`](../scripts/bench/web-latency.mjs) times the real app in installed desktop Chrome with its real GPU. It covers Text to Speech, Speech to Text, Background Remover, Clean Up Audio and Image Upscaler. It records when the page is ready, the first result on a later visit, repeats in the same tab, how long the page was blocked and a hash of the transcript or picture. It does not hash audio.
 
 ```sh
 npm run dev -- --port 8961            # in another terminal
 node scripts/bench/web-latency.mjs --base http://127.0.0.1:8961 --label new
 node scripts/bench/web-latency.mjs --tools cutout --input cutout=photo.jpg --cold --choose 4000 --label choose
 node scripts/bench/web-latency.mjs --tools voice --pause 1000 --label pause
+npm run loop:slot -- run --owner "website benchmark" -- node scripts/bench/web-latency.mjs --tools upscale --off webgpu --cold --resources --visits 3 --repeats 3 --label app
 ```
 
 Results go to `dist/web-latency/<label>.json`. Each tool gets a new browser profile, and its first visit fills the caches. Use synthetic files.
 
-- **`--cold`** also reports that first visit. It includes every model download over the real network.
+- **`--cold`** includes the first visit in the report. The tool can download models even without this flag. Each invocation gives one cold observation per tool. Use a new label for each independent run.
+- **`--resources`** adds raw visits and jobs on a loopback HTTP site. Use it on both builds when comparing them because polling adds work. Keep the served build revision with each report. `resources.runner` identifies the checkout running the benchmark, which can differ from the server.
 - **`--choose <ms>`** presses Choose, takes that long to pick the file, and times the wait from the pick. With `--cold` it shows how much of the download the picker hides. The image tools and Clean Up Audio need an `--input` file for it. Without one they open the sample and ignore the option. Speech to Text uses its bundled clip. Text to Speech has no Choose.
 - **`--pause <ms>`** is for Text to Speech: the time between writing a script and pressing Play. The default is 0, which presses Play before any early speech exists. Rendering starts after a 400 ms pause, so allow about 1000.
 - **`--off webgpu`** hides the GPU, to time the CPU path of the same build.
+
+Read `resources.visits` in order. `ready` is the elapsed time from navigation until the input control appears. Each visit has a first job in a fresh tab, either `cold` in an empty profile or `return` in the same profile. Later jobs in that tab are `warm`. These labels describe the procedure. Check for repeated transfers before concluding that a cache worked.
+
+- `ms` runs from Play, sample click or file selection until speech playback starts in the browser, the transcript can be copied, or the result's Save button is available. `export_ms` waits for Copy or Save, including Save WAV after streaming speech. `navigation_to_result_ms` on the first job includes the configured pauses and automation time. Playback scheduling cannot establish audible onset. Check audio and exported files separately.
+- `download.bodyBytes` sums HTTPS response bodies across the browser context, including workers, runtime and fallback requests. The first job starts tracking before navigation, repeats before resetting the tool. Tracking ends when the job returns with export available, before hashing the output. The local HTTP page is excluded. `page_kb` is an earlier page snapshot. Keep it separate. `spanMs` spans the first request through the last finish, including gaps. A request-free repeat records zero observed bytes and no span. Failed, unfinished or unmeasurable requests and a cold visit with no requests leave the total and span null. `gaps.measuredBytes` is a lower bound. Inspect `byHost` for unexpected traffic.
+- `renderer` samples Chrome renderer RSS before and after the same job and about every 125 ms. Compare `baseMiB`, `peakMiB`, `deltaMiB` and `endMiB` alongside `samples` and `missed`. This can miss brief peaks and count shared pages twice. It excludes the GPU process. Unsupported measurements are null. A prior output may still occupy memory when the next job starts.
+- Compare timings only with matching inputs and successful outputs. The upscaler now hashes the enhanced canvas. Earlier reports hashed the original. Text to Speech rotates through six scripts, so long runs may replay one.
 
 **Compare timings only from the same machine and the same hour.** They move with whatever else the machine and network are doing. On December 22, 2026 one unchanged build, measured twice six minutes apart on the shared M5 Max, gave Clean Up Audio repeat medians of 287 and 503 ms. Serve the old and new builds on two ports and alternate them for at least three rounds. Report the medians and the spread. Do not compare a new run with a number on this page. Output hashes, bytes and request counts do not depend on load, so prefer them where they answer the question.
 
