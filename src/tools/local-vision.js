@@ -513,7 +513,6 @@ export async function cutout(ctx, file) {
   slide.setAttribute("aria-label", "Reveal original photo");
   scrollSafe(slide);
   watchSlider(slide, "vision.cutout_compare", "cutout");
-  reveal.style.minWidth = "12ch";
   // Defer a second full-size decode until a comparison starts.
   let loading = false;
   const clip = () => "inset(0 " + (100 - slide.value) + "% 0 0)";
@@ -544,8 +543,9 @@ export async function cutout(ctx, file) {
   slide.oninput = () => {
     if (slide.value > 0) loadOriginal();
     if (before) before.style.clipPath = clip();
-    reveal.textContent = slide.value + "% original";
-    slide.setAttribute("aria-valuetext", reveal.textContent);
+    // The words name the two ends. The number is for screen readers only.
+    reveal.textContent = "Original";
+    slide.setAttribute("aria-valuetext", slide.value + "% original");
   };
   slide.oninput();
   const swatches = ["Transparent", "White", "Dark"].map((text, i) =>
