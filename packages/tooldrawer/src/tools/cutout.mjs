@@ -5,6 +5,8 @@ import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
 import { imageError } from "../core/image-error.mjs";
+import { openStillRgba, readFileHead } from "../core/still-image.mjs";
+import { shouldDecodeHevc } from "../shared/heif.js";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 
 const MODEL_KEY = "ormbg-ONNX";
@@ -289,18 +291,26 @@ export async function cutout({
   let width;
   let height;
   try {
-    const decoded = await sharp(absInput, { failOn: "error" })
-      .rotate()
-      .toColorspace("srgb")
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true });
-    origRgba = decoded.data;
-    width = decoded.info.width;
-    height = decoded.info.height;
+    const peek = await readFileHead(absInput);
+    if (shouldDecodeHevc(peek, { name: absInput })) {
+      const decoded = await openStillRgba(absInput, { failOn: "error", signal });
+      origRgba = decoded.data;
+      width = decoded.width;
+      height = decoded.height;
+    } else {
+      const decoded = await sharp(absInput, { failOn: "error" })
+        .rotate()
+        .toColorspace("srgb")
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      origRgba = decoded.data;
+      width = decoded.info.width;
+      height = decoded.info.height;
+    }
   } catch (err) {
     if (signal?.aborted) throw err;
-    throw imageError(err, absInput);
+    throw err?.code ? err : imageError(err, absInput);
   }
   signal?.throwIfAborted();
 

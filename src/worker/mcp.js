@@ -130,11 +130,11 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "cutout",
-    "Remove the background behind a photo's main subject and save a transparent PNG. Use it to isolate a subject, not to enlarge a photo. To enlarge a small image 3× use upscale. " + panelCall("a photo") + " Check fine edges and hair; share webUrl if no panel shows."
+    "Remove the background behind a photo's main subject and save a transparent PNG. Use it to isolate a subject, not to enlarge a photo. To enlarge a small image 3× use upscale. " + panelCall("a photo") + " Accepts JPG, PNG, WebP or HEIC. Check fine edges and hair; share webUrl if no panel shows."
   ),
   drawerTool(
     "upscale",
-    "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG or WebP up to 0.6 megapixels and 1,024 px per side; detail can alter small lettering."
+    "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG, WebP or HEIC up to 0.6 megapixels and 1,024 px per side; detail can alter small lettering."
   ),
   drawerTool(
     "edit_video",

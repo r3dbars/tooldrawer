@@ -51,7 +51,7 @@ To enlarge as well, use `--steps upscale,cutout`. Without `batch`, follow the pr
 
 ## Check the result
 
-1. Compare `total` with the number of approved images. A lower number means some files were in a subfolder or an unsupported format such as HEIC. `succeeded` and `failed` add up to `total`. `skipped` counts successes already finished in an earlier run. A nonzero exit can still leave good files.
+1. Compare `total` with the number of approved images. A lower number means some files were in a subfolder or a type these tools do not open. HEIC/HEIF from iPhone is supported when ffmpeg with HEVC is on PATH. `succeeded` and `failed` add up to `total`. `skipped` counts successes already finished in an earlier run. A nonzero exit can still leave good files.
 2. If `failed` is above 0, open the file at `manifestPath` to see which images failed and why. Fix those, then run the same command with the same output folder. Finished files are skipped.
 3. Take file paths from the manifest. Each entry in `items` lists its `outputs` in step order, and the last one is the final image. Names include a short code, so do not guess them. With two steps the enlarged image is saved as well.
 4. Inspect a fine edge on the first and last cutouts. Counts do not prove an edge looks right.

@@ -4,8 +4,8 @@
 
 // WAV is read directly. ffmpeg reads the rest, using only the sound of a video.
 const RECORDINGS = [".wav", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".mp4", ".m4v", ".mov", ".webm", ".mkv"];
-// Still images. HEIC is missing on purpose: its codec is not bundled.
-const IMAGES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".tif", ".tiff", ".gif"];
+// Still images. HEIC/HEIF decode through ffmpeg and HEVC on this machine.
+const IMAGES = [".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".gif"];
 
 const COMPOSITIONS = {
   speak: {

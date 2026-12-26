@@ -174,7 +174,7 @@ export const guides = {
   },
   upscale: {
     summary: "Free enlarging for small images, in your browser. An image of up to 600,000 pixels becomes a PNG up to 4× as wide and 4× as tall. No account, and the image stays on your device.",
-    input: "Small JPG, PNG or WebP",
+    input: "Small JPG, PNG, WebP or HEIC",
     output: "PNG up to 4× the original width and height",
     // Machine-readable copy only. Name the page: /claude/upscale stops at 3× too.
     agentNote: "In chat and from a terminal the result is up to 3×. https://tooldrawer.app/upscale makes up to 4×.",
@@ -257,7 +257,7 @@ export const guides = {
   },
   cutout: {
     summary: "Free background removal for photos, in your browser. Save the subject as a PNG with a transparent, white or dark background. No account, and the photo stays on your device.",
-    input: "One photo such as JPG, PNG or WebP",
+    input: "One photo such as JPG, PNG, WebP or HEIC",
     output: "PNG with a transparent, white or dark background",
     limit: "Photos up to 4,096 pixels on the longest side keep their full size. Larger photos are scaled down.",
     linkText: "Remove a photo background",
@@ -265,7 +265,7 @@ export const guides = {
     description: "Remove a photo background in your browser. Save a transparent PNG or give the subject a solid white or dark background.",
     heading: "How to make a transparent product photo",
     steps: [
-      "Choose a JPG, PNG or WebP photo with a clear subject.",
+      "Choose a JPG, PNG, WebP or HEIC photo with a clear subject.",
       "Slide across the preview to compare the cutout with the original. Check fine edges against light and dark backgrounds.",
       "Choose Save transparent PNG to add your own background later. To keep White or Dark, pick that color under Preview background and use the save button that names it.",
     ],

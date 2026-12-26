@@ -7,7 +7,7 @@ const panels = [
   ["transcribe", "audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov"],
   ["clean-audio", "audio/*,video/*"],
   ["cutout", "image/*"],
-  ["upscale", "image/jpeg,image/png,image/webp"],
+  ["upscale", "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif"],
 ];
 
 for (const [id, accept, multiple = false] of panels) {

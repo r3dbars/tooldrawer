@@ -20,7 +20,7 @@
       "description": "Run background removal, enlargement or both over a folder of product images locally with one command. Keep a PNG for every original, skip finished files on a rerun and identify failed items.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/batch-image-processing/SKILL.md",
-      "digest": "sha256:964e68e92c78ecf94f7a6d430c39968f2e984ad5aebb5430ed96cfcfbe848f0c"
+      "digest": "sha256:ed7ef913b1aee404f953124dcccdddb783af91bba76cd541a8ad8e1e7279905c"
     },
     {
       "name": "free-text-to-speech",

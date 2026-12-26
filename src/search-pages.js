@@ -276,7 +276,7 @@ export const SEARCH_PAGES = [
     description:
       "Enlarge a small logo, icon or thumbnail up to 4× in your browser. Use images up to 600,000 pixels and 1,024 per side. Save a PNG without uploading.",
     h1: "Enlarge a small image up to 4×",
-    lede: "Try a small JPG, PNG or WebP. Check the edges at 100% before you save the PNG. The original can be up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
+    lede: "Try a small JPG, PNG, WebP or HEIC. Check the edges at 100% before you save the PNG. The original can be up to 600,000 pixels, 1,024 pixels per side and 12 MB.",
     sections: [
       {
         h: "Enlarge a 240 × 160 photo for a slide",

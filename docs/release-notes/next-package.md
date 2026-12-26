@@ -1,3 +1,7 @@
+# Unreleased
+
+- **iPhone HEIC photos in Background Remover and Image Upscaler.** The website uses the browser's own decoder first (Safari on iPhone and Mac, no extra download). If that fails, it parses the HEIF file and decodes HEVC through WebCodecs using the OS codec. The CLI and local MCP do the same parse and hand the HEVC bitstream to ffmpeg. PNG exports strip location metadata. A browser without HEVC says to open the page in Safari or export JPEG. Convert-HEIC-to-JPG stays out of scope.
+
 # ToolDrawer 0.9.0
 
 ## Moving from 0.8.1

@@ -5,6 +5,8 @@ import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
 import { IMAGE_TYPES, imageError } from "../core/image-error.mjs";
+import { heifDisplaySize, shouldDecodeHevc } from "../shared/heif.js";
+import { openStillRgba, readFileHead } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
 import { upscaleTiles } from "../shared/upscale-tiles.js";
@@ -13,10 +15,24 @@ const MAX_PIXELS = 600000;
 
 async function readImage(path) {
   if ((await stat(path)).size > 12e6) throw inputError("Choose an image up to 12 MB.");
+  const peek = await readFileHead(path, 512 * 1024);
+  const heif = heifDisplaySize(peek);
+  if (heif || shouldDecodeHevc(peek, { name: path })) {
+    if (heif && (Math.max(heif.width, heif.height) > 1024 || heif.width * heif.height > MAX_PIXELS)) {
+      throw inputError(`This image is ${heif.width} × ${heif.height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`);
+    }
+    const opened = await openStillRgba(path, { limitInputPixels: MAX_PIXELS });
+    const { data, width, height } = opened;
+    if (Math.max(width, height) > 1024 || width * height > MAX_PIXELS) {
+      throw inputError(`This image is ${width} × ${height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`);
+    }
+    for (let k = 0; k < data.length; k += 4) if (!data[k + 3]) data.fill(0, k, k + 3);
+    return { rgb: data, width, height };
+  }
   const image = sharp(path, { limitInputPixels: MAX_PIXELS, failOn: "error" });
   // Read the size without the pixel limit so the error can name it. This decodes nothing.
   const meta = await sharp(path, { limitInputPixels: false }).metadata().catch((err) => { throw imageError(err, path); });
-  // sharp reports AVIF as heif too. HEIC itself fails in the decode below.
+  // sharp reports AVIF as heif too.
   if (!["jpeg", "png", "webp", "tiff", "heif", "gif"].includes(meta.format)) {
     throw inputError(`Image Upscaler cannot read ${meta.format.toUpperCase()} files.`, IMAGE_TYPES, { path });
   }

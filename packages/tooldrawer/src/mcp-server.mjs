@@ -553,7 +553,7 @@ export function createMcpServer({
           .trim()
           .min(1)
           .optional()
-          .describe("Absolute path to a local image file (PNG, JPEG, WebP, TIFF, AVIF)."),
+          .describe("Absolute path to a local image file (PNG, JPEG, WebP, HEIC, TIFF, AVIF). HEIC needs ffmpeg."),
         outputPath: z
           .string()
           .trim()

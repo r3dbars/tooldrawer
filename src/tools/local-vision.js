@@ -2,8 +2,11 @@ import { el, line, button, encodePng, outputName, save, scrollSafe } from "./con
 import { cutoutOnGpu, infer } from "./inference.js";
 import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { limitedDevice } from "./device.js";
+import { heifDisplaySize, looksLikeHeif, shouldDecodeHevc } from "./heif.js";
 import { control, reportError } from "../ui/metrics.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
+
+const PHOTO = "Try a JPG, PNG, WebP or HEIC photo.";
 
 // Report `err` at `stage` unless it was already reported. `thrown` is the
 // product error that carries on to the caller when `err` only describes it.
@@ -47,47 +50,92 @@ export function tag(node, id) {
   } catch {}
   return node;
 }
-async function decodePhoto(file) {
-  // Some webviews can decode a camera photo only through an image element. The
-  // first failure is reported only if that fallback works, so a file neither
-  // can read sends one error with a fixed code.
+async function decodePhoto(file, { maxSide } = {}) {
+  // Safari and iOS decode HEIC natively. Chrome often cannot, so a failed
+  // bitmap or <img> load can still succeed through WebCodecs + the OS HEVC
+  // decoder, loaded only for that file.
   let first;
+  let peek = null;
+  if (typeof file?.slice === "function") {
+    try { peek = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer()); }
+    catch {}
+  }
+  const size = peek && heifDisplaySize(peek);
+  const bitmapOpts = { imageOrientation: "from-image" };
+  if (size && maxSide > 0) {
+    const scale = Math.min(1, maxSide / Math.max(size.width, size.height));
+    if (scale < 1) {
+      bitmapOpts.resizeWidth = Math.max(1, Math.round(size.width * scale));
+      bitmapOpts.resizeHeight = Math.max(1, Math.round(size.height * scale));
+      bitmapOpts.resizeQuality = "high";
+    }
+  }
   if (typeof createImageBitmap === "function") {
     try {
-      return await createImageBitmap(file, { imageOrientation: "from-image" });
+      return await createImageBitmap(file, bitmapOpts);
     } catch (e) {
       first = e;
     }
+    if (bitmapOpts.resizeWidth) {
+      try { return await createImageBitmap(file, { imageOrientation: "from-image" }); }
+      catch (e) { first ??= e; }
+    }
+  }
+  if (typeof ImageDecoder === "function" && file instanceof Blob && looksLikeHeif(peek)) {
+    try {
+      const decoder = new ImageDecoder({ data: file, type: file.type || "image/heic" });
+      const { image } = await decoder.decode();
+      decoder.close?.();
+      if (first) reportOnce("input_decode", first, { fallback: true });
+      return image;
+    } catch (e) {
+      first ??= e;
+    }
   }
   if (!(file instanceof Blob)) {
-    const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
+    const e = new Error("Could not open this photo. " + PHOTO);
     reportOnce("input_decode", fault("decode_failed", "EncodingError"), {}, e);
     markReported(first);
     throw e;
   }
   const image = el("img");
   const url = URL.createObjectURL(file);
+  let drew = false;
   try {
-    await new Promise((resolve, reject) => {
-      image.onload = () => {
-        if (first) reportOnce("input_decode", first, { fallback: true });
-        resolve();
-      };
-      image.onerror = () => {
-        const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
-        reportOnce("input_decode", fault("decode_failed", "EncodingError"), {}, e);
-        markReported(first);
-        reject(e);
-      };
+    drew = await new Promise((resolve) => {
+      image.onload = () => resolve(image.naturalWidth > 0);
+      image.onerror = () => resolve(false);
       image.src = url;
     });
-    // Finish decoding while the object URL still exists; drawing a lazily
-    // decoded image after revoking it can come out blank in some webviews.
-    await image.decode?.().catch(() => {});
-    return image;
+    if (drew) {
+      if (first) reportOnce("input_decode", first, { fallback: true });
+      // Finish decoding while the object URL still exists; drawing a lazily
+      // decoded image after revoking it can come out blank in some webviews.
+      await image.decode?.().catch(() => {});
+      return image;
+    }
   } finally {
     URL.revokeObjectURL(url);
   }
+  if (shouldDecodeHevc(peek, file)) {
+    try {
+      const bytes = file.size && peek && peek.length >= file.size ? peek : new Uint8Array(await file.arrayBuffer());
+      const decoded = await (await import("./heic-decode.js")).decodeHeic(bytes, { maxSide });
+      if (first) reportOnce("input_decode", first, { fallback: true });
+      return decoded;
+    } catch (e) {
+      if (e?.name === "HeicUnsupportedError") {
+        reportOnce("input_decode", fault("unsupported_format", "EncodingError"), {}, e);
+        markReported(first);
+        throw e;
+      }
+      first ??= e;
+    }
+  }
+  const e = new Error("Could not open this photo. " + PHOTO);
+  reportOnce("input_decode", fault("decode_failed", "EncodingError"), {}, e);
+  markReported(first);
+  throw e;
 }
 
 // Free a canvas's pixel memory now instead of waiting for garbage collection.
@@ -138,15 +186,11 @@ export function imageSize(bytes) {
       i += 2 + len;
     }
   }
-  return null;
+  return heifDisplaySize(b);
 }
 
 function isHeicOrAvif(source, bytes) {
-  if (bytes && bytes.length >= 12) {
-    const box = String.fromCharCode(...bytes.subarray(4, 8));
-    const brand = String.fromCharCode(...bytes.subarray(8, 12));
-    if (box === "ftyp" && /^(heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1|avif|avis)$/i.test(brand)) return true;
-  }
+  if (looksLikeHeif(bytes)) return true;
   return /^image\/(heic|heif|avif)/i.test(source?.type || "") || /\.(heic|heif|avif)$/i.test(source?.name || "");
 }
 
@@ -179,7 +223,7 @@ async function precheck(source, validateSize, maxPixels) {
     const limit = heicAvif ? (limited ? 1e6 : 2e6) : limited ? 2e6 : Infinity;
     if (source.size > limit) {
       throw Object.assign(
-        new Error(`This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG or WebP (${UPSCALE_LIMIT}).`),
+        new Error(`This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG, WebP or HEIC (${UPSCALE_LIMIT}).`),
         { code: "too_large" },
       );
     }
@@ -267,14 +311,14 @@ async function refuseCutOff(source) {
 // and every canvas element is cleared.
 export async function raster(source, validateSize, { maxSide = 3200, maxPixels, apart } = {}) {
   if (!source) {
-    const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
+    const e = new Error("Could not open this photo. " + PHOTO);
     reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
     throw e;
   }
   await precheck(source, validateSize, maxPixels);
   await refuseCutOff(source);
   const canvas = apart ? new OffscreenCanvas(1, 1) : el("canvas");
-  const image = await decodePhoto(source);
+  const image = await decodePhoto(source, { maxSide });
   try {
     const width = image?.naturalWidth ?? image?.width;
     const height = image?.naturalHeight ?? image?.height;

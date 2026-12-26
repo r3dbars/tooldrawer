@@ -59,7 +59,7 @@ const BROWSER = new Set(`Audio AudioBuffer AudioBufferSourceNode AudioContext Au
   CanvasRenderingContext2D ClipboardEvent CompositionEvent DOMMatrix DOMParser DOMPoint DataTransfer DragEvent ErrorEvent FileReader FontFace GPUAdapter
   HTMLCanvasElement HTMLImageElement HTMLMediaElement Image ImageData InputEvent IntersectionObserver KeyboardEvent MediaRecorder MutationObserver
   NetworkInformation NodeFilter OfflineAudioContext OffscreenCanvas OffscreenCanvasRenderingContext2D Option PageTransitionEvent Path2D PointerEvent
-  ResizeObserver SpeechSynthesisUtterance VTTCue VideoEncoder VideoFrame Worker WorkerGlobalScope addEventListener caches cancelAnimationFrame createImageBitmap
+  ResizeObserver SpeechSynthesisUtterance VTTCue VideoDecoder VideoEncoder VideoFrame EncodedVideoChunk ImageDecoder Worker WorkerGlobalScope addEventListener caches cancelAnimationFrame createImageBitmap
   crossOriginIsolated devicePixelRatio dispatchEvent document getComputedStyle getSelection history indexedDB innerHeight innerWidth localStorage
   location matchMedia parent postMessage removeEventListener requestAnimationFrame screen scrollTo scrollX scrollY self sessionStorage speechSynthesis top
   visualViewport window`.split(/\s+/));
