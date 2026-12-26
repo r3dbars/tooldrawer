@@ -22,13 +22,13 @@ import findMomentsOrigins from "../shared/find-moments-origins.json" with { type
 import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
 import manifest from "../shared/model-files.json" with { type: "json" };
-import { getCacheDir } from "./cache-dir.mjs";
+import { getCacheDir, isInsideDir, sweepCacheDebris } from "./cache-dir.mjs";
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
 import { withModelLock } from "./model-lock.mjs";
 import { atomicWriteFile, formatBytes, sha256, stderrLog } from "./io.mjs";
 
-export { getCacheDir };
+export { getCacheDir, isInsideDir, sweepCacheDebris };
 
 // Some browser models are pinned upstream and have no ToolDrawer mirror.
 const videoModels = { ...videoOrigins, ...clarityOrigin };
@@ -78,12 +78,14 @@ function isExistingDir(dirPath) {
 
 // Why the cache could not be used, with what to do about it.
 function cacheError(err, dir, bytes) {
-  const code = nodeErrorCode(err);
+  const code = err?.code === "hash_mismatch" ? "cache_unavailable" : nodeErrorCode(err);
   const [message, hint] = code === "quota_exceeded"
     ? [`There is not enough disk space for this model in ${dir}.`, `Free up at least ${formatBytes(bytes)}, or set TOOLDRAWER_CACHE_DIR to a folder on another disk.`]
     : code === "permission_denied"
       ? [`Cannot write to the model cache: ${dir}`, "Set TOOLDRAWER_CACHE_DIR to a folder you can write to."]
-      : [`The model cache is not a folder: ${dir}`, "Set TOOLDRAWER_CACHE_DIR to a folder you can write to."];
+      : err?.code === "hash_mismatch"
+        ? [`Could not save a verified model copy in ${dir}.`, "Free some space, or set TOOLDRAWER_CACHE_DIR to a folder you can write to."]
+        : [`The model cache is not a folder: ${dir}`, "Set TOOLDRAWER_CACHE_DIR to a folder you can write to."];
   return coded(new ToolError(message, { code: "cache_error", hint, details: { cacheDir: dir }, cause: err }), code);
 }
 
@@ -99,8 +101,12 @@ function warnUnsaved(err, dir, bytes) {
 
 export async function saveModel(dir, digest, bytes) {
   try {
-    return await atomicWriteFile(join(dir, `${digest}.bin`), bytes);
+    return await atomicWriteFile(join(dir, `${digest}.bin`), bytes, { digest, sync: true });
   } catch (err) {
+    if (err?.code === "hash_mismatch") {
+      warnUnsaved(err, dir, bytes.length);
+      return null;
+    }
     throw canRunFromMemory(err) ? cacheError(err, dir, bytes.length) : err;
   }
 }
@@ -147,15 +153,31 @@ function getSearchDirs() {
   return [...new Set(dirs)];
 }
 
-async function readVerifiedFile(filePath, { expectedBytes = null, expectedSha256 }) {
+function canRepairCachePath(filePath) {
+  return isInsideDir(getCacheDir(), filePath);
+}
+
+// Read a cached model only if its size and SHA-256 match the pin. A truncated
+// or altered copy in the writable cache is deleted so the next load fetches a
+// clean file instead of failing forever.
+export async function readVerifiedCacheFile(filePath, { expectedBytes = null, expectedSha256, repair = false }) {
+  const drop = async () => { if (repair) await unlink(filePath).catch(() => {}); };
   try {
-    if (expectedBytes !== null) {
-      const info = await stat(filePath);
-      if (!info.isFile() || info.size !== expectedBytes) return null;
+    const info = await stat(filePath);
+    if (!info.isFile()) return null;
+    if (expectedBytes !== null && info.size !== expectedBytes) {
+      await drop();
+      return null;
     }
     const bytes = await readFile(filePath);
-    if (expectedBytes !== null && bytes.length !== expectedBytes) return null;
-    if (sha256(bytes) !== expectedSha256) return null;
+    if (expectedBytes !== null && bytes.length !== expectedBytes) {
+      await drop();
+      return null;
+    }
+    if (sha256(bytes) !== expectedSha256) {
+      await drop();
+      return null;
+    }
     return bytes;
   } catch (err) {
     if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
@@ -406,12 +428,13 @@ async function downloadVerified({ url, digest, size, gzip = false }, cacheDir, {
   }
 }
 
-async function lookupCached(file, preferCompact, searchDirs) {
+async function lookupCached(file, preferCompact, searchDirs, { repair = false } = {}) {
   for (const dir of searchDirs) {
     const standardPath = join(dir, `${file.sha256}.bin`);
-    const standardBytes = await readVerifiedFile(standardPath, {
+    const standardBytes = await readVerifiedCacheFile(standardPath, {
       expectedBytes: file.bytes,
       expectedSha256: file.sha256,
+      repair: repair && canRepairCachePath(standardPath),
     });
     if (standardBytes) {
       return {
@@ -426,8 +449,9 @@ async function lookupCached(file, preferCompact, searchDirs) {
 
     if (preferCompact && file.compact?.decoded) {
       const compactPath = join(dir, `${file.compact.decoded}.bin`);
-      const compactBytes = await readVerifiedFile(compactPath, {
+      const compactBytes = await readVerifiedCacheFile(compactPath, {
         expectedSha256: file.compact.decoded,
+        repair: repair && canRepairCachePath(compactPath),
       });
       if (compactBytes) {
         return {
@@ -526,10 +550,11 @@ async function fetchAssetImpl(
   }
 
   const cacheDir = getCacheDir();
+  await sweepCacheDebris(cacheDir);
   // Fault probes must exercise the configured cache even when browser QA has a verified copy.
   const searchDirs = allowFallbackCache ? getSearchDirs() : [cacheDir];
 
-  const lookup = () => lookupCached(file, preferCompact, searchDirs);
+  const lookup = () => lookupCached(file, preferCompact, searchDirs, { repair: true });
   const cached = await lookup();
   if (cached) return cached;
 
@@ -796,6 +821,10 @@ export async function clearCache() {
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
     }
+  }
+  for (const folder of [cacheDir, join(cacheDir, REFRAME_FOLDER), join(cacheDir, FIND_MOMENTS_FOLDER),
+    join(cacheDir, IDENTIFY_SPEAKERS_FOLDER), join(cacheDir, REMOVE_MUSIC_FOLDER)]) {
+    await sweepCacheDebris(folder, { abandonedMs: 0 });
   }
   return { cacheDir, removedFiles, freedBytes };
 }
