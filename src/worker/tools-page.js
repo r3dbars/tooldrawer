@@ -1,16 +1,19 @@
 import { iconLinks, shareImage, shareImageAlt, wordmarkSvg } from "../brand.js";
 import { projectLinks } from "../project-links.js";
 import { categoriesFor } from "../tools/categories.js";
-import { siteTools, toolIllustration } from "./site-tools.js";
+import { desktopBeta } from "../website.js";
+import { siteTools as publishedTools, toolIllustration } from "./site-tools.js";
 import { toolPrefetch } from "./landing.js";
 
 const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+const siteTools = desktopBeta ? [...publishedTools, desktopBeta] : publishedTools;
 const categories = categoriesFor(siteTools);
 const categoryChips = categories.map((c, i) =>
   `<button type="button" class="dir-cat" data-dir-cat="${escape(c.id)}" aria-pressed="${i === 0 ? "true" : "false"}" tabindex="${i === 0 ? "0" : "-1"}">${escape(c.label)}<span class="dir-n">${c.count}</span></button>`
 ).join("");
 const cards = siteTools.map((t, i) => {
-  return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}">${toolIllustration(t.id, { lazy: i >= 8 })}<div><h2>${escape(t.name)}</h2><p>${escape(t.tagline)}</p></div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>`;
+  const aliases = t === desktopBeta ? ` data-dir-beta="${escape(t.aliases)}"` : "";
+  return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}"${aliases}>${toolIllustration(t.id, { lazy: i >= 8 })}<div><h2>${escape(t.name)}</h2><p>${escape(t.tagline)}</p></div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>`;
 }).join("");
 
 export function renderToolsPage(origin) {

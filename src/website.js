@@ -1,4 +1,15 @@
 import { imageGenerator } from "./tools/image-generator-meta.js";
+
+// Only the website directory and homepage link to this beta. Keep it out of
+// websiteApps, which also drives catalog discovery and the chat build.
+export const desktopBeta = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__ === true
+  ? {
+      ...imageGenerator,
+      tagline: `Describe a picture and save it as a PNG. Desktop beta, ${imageGenerator.size} download.`,
+      aliases: "image generator|image generation|generate image|generate an image|create an image|make an image|text to image|flux",
+    }
+  : null;
+
 // The website is curated independently of the full MCP registry and direct URLs.
 // Insertion order is shared by the homepage and the standalone tool switcher.
 export const websiteApps = Object.freeze({
