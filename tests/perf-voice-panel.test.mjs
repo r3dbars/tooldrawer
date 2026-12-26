@@ -221,12 +221,15 @@ function zip64Npz(entries) {
 }
 
 // The serialized Kitten runtime with stub modules. `output(feeds)` is the model's audio.
-async function stubKitten(nano08, output) {
+async function stubKitten(nano08, output, Tensor = class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } }) {
   const ort = {
     env: { wasm: {} },
-    Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
+    Tensor,
     InferenceSession: {
-      create: async () => ({ outputNames: ["waveform"], run: async feeds => ({ waveform: { data: output(feeds) } }) }),
+      create: async () => ({ outputNames: ["waveform"], run: async feeds => {
+        const data = output(feeds);
+        return { waveform: new Tensor("float32", data, [data.length]) };
+      } }),
     },
   };
   const modules = { "ort.wasm": ort, "phonemizer": { phonemize: async () => ["hɛloʊ"] } };
@@ -246,6 +249,23 @@ async function stubKitten(nano08, output) {
   const runtime = new Function("__import", "fetch", "crypto", `return (${source})`)(stubImport, stubFetch, stubCrypto);
   return runtime(false).kitten(nano08);
 }
+
+test("Kitten lets go of each take's tensors so a later sentence does not keep the last", async () => {
+  let live = 0;
+  class Tensor {
+    constructor(type, data, dims) { live++; Object.assign(this, { type, data, dims }); }
+    dispose() { if (!this.dropped) { this.dropped = true; live--; } }
+  }
+  const speak = await stubKitten(false, () => take(20000), Tensor);
+  const afterLoad = live;
+  assert.ok(afterLoad >= 1, "speed priors stay for reuse");
+  await speak("Hello there.", "2-f");
+  assert.equal(live, afterLoad);
+  await speak("Another line to speak.", "4-f");
+  assert.equal(live, afterLoad);
+  await assert.rejects(speak("Hello there.", "9-x"), /Unexpected voice archive/);
+  assert.equal(live, afterLoad, "a failed take still drops the tensors it made");
+});
 
 test("serialized kittenRuntime finds every voice in a ZIP64 voice archive", async () => {
   const runs = [];

@@ -22,12 +22,19 @@ export async function upscaleTiles({ width, height, rgb }, ort, session, progres
           tile[j * wide + i] = (0.299 * rgb[k] + 0.587 * rgb[k + 1] + 0.114 * rgb[k + 2]) / 255;
         }
       }
-      const { output } = await model.run({ input: new ort.Tensor("float32", tile, [1, 1, high, wide]) });
-      const pixels = output.data, across = 3 * Math.min(stepX, width - x);
-      for (let j = 0; j < 3 * Math.min(stepY, height - y); j++) {
-        const start = (j + halo * 3) * wide * 3 + halo * 3;
-        const offset = (3 * y + j) * width * 3 + x * 3;
-        for (let i = 0; i < across; i++) result[offset + i] = pixels[start + i] * 255;
+      const input = new ort.Tensor("float32", tile, [1, 1, high, wide]);
+      let output;
+      try {
+        ({ output } = await model.run({ input }));
+        const pixels = output.data, across = 3 * Math.min(stepX, width - x);
+        for (let j = 0; j < 3 * Math.min(stepY, height - y); j++) {
+          const start = (j + halo * 3) * wide * 3 + halo * 3;
+          const offset = (3 * y + j) * width * 3 + x * 3;
+          for (let i = 0; i < across; i++) result[offset + i] = pixels[start + i] * 255;
+        }
+      } finally {
+        input.dispose?.();
+        output?.dispose?.();
       }
     }
   }

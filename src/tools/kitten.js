@@ -240,18 +240,24 @@ export function kittenRuntime(persist = false, report) {
       }
       if (nano08) raw[n++] = 10n;
       const off = start + (nano08 ? Math.min(text.length, 399) * 1024 : 0), u = off & 3;
-      const audio = (await session.run({
-        input_ids: new Tensor("int64", raw.subarray(0, ++n), [1, n]),
-        style: f32(new Float32Array(u ? voices.slice(off, off + 1024) : voices, u ? 0 : off, 256), [1, 256]),
-        speed: voice === "4-m" ? speed4m : speedDef,
-      }))[outName].data;
-      if (nano08) return audio.slice(0, -5000);
-      // Nano 0.2 speaks almost to the end of its output, so the reference code's
-      // 10,000-sample end trim cut off the last word. Only the final 5 ms are not
-      // speech: a click, the same in every take. Drop it and fade out the 10 ms before.
-      const pcm = audio.slice(5000, -120);
-      for (let i = 0; i < Math.min(240, pcm.length); i++) pcm[pcm.length - 1 - i] *= i / 240;
-      return pcm;
+      const ids = new Tensor("int64", raw.subarray(0, ++n), [1, n]);
+      const style = f32(new Float32Array(u ? voices.slice(off, off + 1024) : voices, u ? 0 : off, 256), [1, 256]);
+      let out;
+      try {
+        out = await session.run({ input_ids: ids, style, speed: voice === "4-m" ? speed4m : speedDef });
+        const audio = out[outName].data;
+        if (nano08) return audio.slice(0, -5000);
+        // Nano 0.2 speaks almost to the end of its output, so the reference code's
+        // 10,000-sample end trim cut off the last word. Only the final 5 ms are not
+        // speech: a click, the same in every take. Drop it and fade out the 10 ms before.
+        const pcm = audio.slice(5000, -120);
+        for (let i = 0; i < Math.min(240, pcm.length); i++) pcm[pcm.length - 1 - i] *= i / 240;
+        return pcm;
+      } finally {
+        ids.dispose?.();
+        style.dispose?.();
+        out?.[outName]?.dispose?.();
+      }
     };
     let inferred = false;
     return async (text, voice = "2-f", current = () => true) => {

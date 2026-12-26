@@ -436,10 +436,13 @@ export async function infer(ctx, type, input) {
   if (!main) cold.start();
   main ??= spawn(type, models, ctx.tool?.id);
   const host = slotOf(type) === "cutout" ? cutoutHost : null, backup = host?.backup;
-  let timer, abort, kept;
+  let timer, abort, kept, done;
   return new Promise((resolve, reject) => {
     abort = () => {
       cold.cancel();
+      if (done) return;
+      done = true;
+      try { main.terminate(); } catch {}
       reject(ctx.signal.reason);
     };
     const arm = () => {
@@ -454,12 +457,14 @@ export async function infer(ctx, type, input) {
     const tags = { tool: ctx.tool?.id, model_id: modelOf(type), backend: backendOf(type) };
     // The worded SecurityError hides the worker's own error. Report that first.
     const blocked = event => {
+      done = true;
       event.preventDefault();
       const info = { name: "ErrorEvent", message: event?.message || "Worker error", code: "worker_failed" };
       if (!cold.fail(info, "worker")) report("worker", info, tags);
       reject(Object.assign(new DOMException("Local model blocked.", "SecurityError"), { stage: "worker" }));
     };
     const failed = async data => {
+      done = true;
       const error = workerError(data);
       host?.failed(data.dropped);
       // The saved copy was incomplete. Nothing failed for anyone.
@@ -470,6 +475,7 @@ export async function infer(ctx, type, input) {
     };
     // A reply that cannot be cloned would otherwise wait out the stall timer.
     const unreadable = () => {
+      done = true;
       const info = { name: "DataCloneError", code: "worker_failed" };
       if (!cold.fail(info, "worker")) report("worker", info, tags);
       reject(markReported(Object.assign(new Error("Could not read the local result. Try again."), { code: "worker_failed", stage: "worker" })));
@@ -501,6 +507,7 @@ export async function infer(ctx, type, input) {
         ctx.status(data.status, data.fraction, data.transfer, data.singlePassUnits);
         arm();
       } else {
+        done = true;
         cold.result();
         resolve(data.result);
       }
@@ -510,7 +517,7 @@ export async function infer(ctx, type, input) {
     // A cutout's bitmap moves to its GPU worker without a copy.
     main.postMessage({ type, input, ...(backup && { backup }) }, type.startsWith("cutout-gpu") ? [input] : []);
   }).then((result) => {
-    kept = !ctx.signal.aborted && keep(slotOf(type), main, { tool: ctx.tool?.id, model_id: modelOf(type), backend: backendOf(type) });
+    kept = !ctx.signal.aborted && !globalThis.document?.hidden && keep(slotOf(type), main, { tool: ctx.tool?.id, model_id: modelOf(type), backend: backendOf(type) });
     return result;
   }, (error) => {
     if (claimed) reused.add(error);

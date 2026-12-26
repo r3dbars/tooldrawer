@@ -750,7 +750,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     },
     cancel,
     clear() { cancel(); clear(idleTimer); reset(); },
-    deactivate() { cancel(); deferReset(); },
+    deactivate() { cancel(); globalThis.document?.hidden ? reset() : deferReset(); },
   };
 }
 

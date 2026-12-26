@@ -37,18 +37,21 @@ function repeated({ width, height, rgb }) {
 }
 
 test("the CPU path joins the same picture from its tiles", async () => {
-  class Tensor { constructor(type, data, dims) { assert.equal(type, "float32"); Object.assign(this, { data, dims }); } }
+  let live = 0;
+  class Tensor { constructor(type, data, dims) { assert.equal(type, "float32"); live++; Object.assign(this, { data, dims }); } dispose() { live--; } }
   const session = { inputNames: ["input"], outputNames: ["output"], run: async ({ input: { data, dims: [, , high, wide] } }) => {
     const n = high * wide, out = new Float32Array(48 * n);
     for (let c = 0; c < 3; c++) for (let y = 0; y < 4 * high; y++) for (let x = 0; x < 4 * wide; x++)
       out[16 * c * n + y * 4 * wide + x] = data[c * n + (y >> 2) * wide + (x >> 2)];
-    return { output: { data: out } };
+    live++;
+    return { output: { data: out, dispose() { live--; } } };
   } };
   for (const [width, height, tiles] of [[1, 1, 1], [240, 160, 1], [388, 388, 1], [400, 90, 2], [400, 700, 4]]) {
     const input = photo(width, height), steps = [];
     const out = await realUpscale(input, { Tensor }, session, (tile, total) => steps.push(tile + "/" + total), tilePlan);
     assert.ok(Buffer.from(out.buffer).equals(repeated(input)), `${width}x${height}`);
     assert.deepEqual(steps, Array.from({ length: tiles }, (_, i) => i + 1 + "/" + tiles));
+    assert.equal(live, 0, `${width}x${height} tensors are let go`);
   }
 });
 
@@ -64,9 +67,20 @@ test("the website's CPU worker program stands alone", t => {
 // ---- The worker, with the runtime mocked. ----
 // A stand-in network repeats each pixel 4 by 4. On the self-check's pattern, the first run,
 // it gives the CPU's answers.
-function worker({ check = CHECK, create, cached = true, network, down = () => false, wasm = {}, runtime = new Uint8Array(20000) } = {}) {
+function worker({ check = CHECK, create, cached = true, network, down = () => false, wasm = {}, runtime = new Uint8Array(20000), throwOnRun } = {}) {
   const posted = [], shapes = [], self = { postMessage: (m, transfer = []) => posted.push(transfer.length ? { ...m, transfer } : m) };
-  let sessions = 0;
+  let sessions = 0, live = 0, released = 0, options;
+  const hold = obj => {
+    live++;
+    const drop = obj.dispose;
+    obj.dispose = () => {
+      if (obj.dropped) return;
+      obj.dropped = true;
+      live--;
+      drop?.call(obj);
+    };
+    return obj;
+  };
   // A GPU whose next run can lose the device, hang or cause an error.
   const gpu = { error: {} }, scopes = [], asked = [];
   const device = {
@@ -76,11 +90,13 @@ function worker({ check = CHECK, create, cached = true, network, down = () => fa
   };
   const ort = {
     env: { wasm: {}, webgpu: { device: Promise.resolve(device) } },
-    Tensor: class { constructor(type, data, dims) { assert.equal(type, "float32"); Object.assign(this, { data, dims }); } dispose() {} },
-    InferenceSession: { create: async () => {
+    Tensor: class { constructor(type, data, dims) { assert.equal(type, "float32"); Object.assign(this, { data, dims }); hold(this); } dispose() {} },
+    InferenceSession: { create: async (_model, given) => {
       sessions++;
+      options = given;
       create?.();
-      return { inputNames: ["input"], outputNames: ["output"], run: async ({ input: { data, dims: [, , high, wide] } }) => {
+      return { inputNames: ["input"], outputNames: ["output"], release: async () => { released++; }, run: async ({ input: { data, dims: [, , high, wide] } }) => {
+        if (throwOnRun) throw Object.assign(Error("run failed"), { code: "webgpu_validation" });
         const n = high * wide, out = new Float32Array(48 * n), first = !shapes.length;
         shapes.push([wide, high]);
         for (let c = 0; c < 3; c++) for (let y = 0; y < 4 * high; y++) for (let x = 0; x < 4 * wide; x++)
@@ -89,7 +105,7 @@ function worker({ check = CHECK, create, cached = true, network, down = () => fa
           const k = i + 1, big = 4 * wide;
           out[(k % 3) * big * big + (k * 811 % big) * big + k * 397 % big] = level / 255;
         });
-        return { output: { getData: async () => (await gpu.wait, network?.(out) ?? out), dispose() {} } };
+        return { output: hold({ getData: async () => (await gpu.wait, network?.(out) ?? out), dispose() {} }) };
       } };
     } },
   };
@@ -103,7 +119,7 @@ function worker({ check = CHECK, create, cached = true, network, down = () => fa
   const copy = new Function("fetch", "return " + downloadPinned.toString())(fetch);
   new Function("self", "__import", "fetch", "WebAssembly", "return (" + source + ")")(self, async url => (asked.push(url.split("/").at(-1)), ort), fetch, wasm)(
     { url: "https://example.test/model.onnx", object: "https://ours.test/model.bin", integrity, bytes: 5000, runtime: "runtime@1", builds: [{ module: "small.mjs", wasm: "small.wasm", bytes: 20000 }, { module: "usual.mjs", wasm: "usual.wasm", bytes: 20000 }], check: CHECK }, load, tilePlan, copy);
-  return { self, posted, shapes, fetched, asked, gpu, scopes, sessions: () => sessions, send: data => self.onmessage({ data }) };
+  return { self, posted, shapes, fetched, asked, gpu, scopes, sessions: () => sessions, counts: () => ({ live, released, sessions }), options: () => options, send: data => self.onmessage({ data }) };
 }
 
 test("a photo comes back 4 times as large, joined from its tiles", async () => {
@@ -118,6 +134,9 @@ test("a photo comes back 4 times as large, joined from its tiles", async () => {
     assert.equal(new Set(w.shapes.slice(seen).map(String)).size, 1, "one tile size per photo");
   }
   assert.equal(w.sessions(), 1);
+  assert.equal(w.counts().live, 0);
+  assert.equal(w.counts().released, 0);
+  assert.deepEqual(w.options(), { executionProviders: [{ name: "webgpu", storageBufferCacheMode: "lazyRelease" }] });
   const progress = w.posted.filter(m => m.status).slice(-6);
   assert.ok(progress.every(m => m.status === "Enlarging photo" && m.fraction >= 0 && m.fraction < 1));
 });
@@ -189,7 +208,19 @@ test("a tile the GPU could not finish is an error, never a black patch", async t
     await w.send({ input: photo(8, 8) });
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_infer", code]);
     assert.equal(w.posted.some(m => m.result), false);
+    assert.equal(w.counts().live, 0);
+    assert.equal(w.counts().released, 1);
+    assert.deepEqual(w.scopes, [], "error scopes close even when the run throws");
   });
+});
+
+test("a tile run that throws before it answers still frees its input tensor and session", async () => {
+  const w = worker({ throwOnRun: true });
+  await w.send({ input: photo(8, 8) });
+  assert.equal(w.posted.at(-1).errorStage, "model_session");
+  assert.equal(w.counts().live, 0);
+  assert.equal(w.counts().released, 1);
+  assert.deepEqual(w.scopes, []);
 });
 
 test("wrong numbers and a missing device both stop before a photo is enlarged", async () => {
@@ -205,9 +236,11 @@ test("wrong numbers and a missing device both stop before a photo is enlarged", 
     const w = worker(options);
     await w.send({ preload: true });
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_session", code]);
+    assert.equal(w.counts().live, 0);
     await w.send({ input: photo(8, 8) });
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_session", code]);
     assert.equal(w.posted.some(m => m.result), false);
+    assert.equal(w.counts().live, 0);
   }
 });
 
