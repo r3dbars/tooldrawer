@@ -545,6 +545,39 @@ test("a pending reference replacement cannot submit the previous file", async t 
   assert.equal(generate().sent.reference, replacement);
 });
 
+test("packed downloads separate received bytes from unpacked progress and remaining storage", async t => {
+  let now = 0;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const inventory = { stored: 0, total: 16e9, revision: "A" };
+  const { generate, submit, note, transfer, cancel, workers } = await panel(t,
+    inventory, undefined, { performance: { now: () => now } });
+  assert.equal(workers[0].sent.allowDownload, false);
+  assert.match(submit.textContent, /Download up to 16 GB/);
+  assert.match(note.textContent, /16 GB of free space/);
+  const worker = generate();
+  assert.equal(worker.sent.allowDownload, true);
+  const sample = (received, wireBytes) =>
+    worker.reply({ transfer: { packed: true, received, total: 16e9, wireBytes } });
+  sample(1e9, 700e6);
+  now = 5000;
+  sample(1.5e9, 900e6);
+  const [meter, detail] = transfer.children;
+  assert.equal(meter.children[1].textContent, "1500.0 / 16000.0 MB unpacked");
+  assert.equal(detail.textContent, "900 MB received this time · About 3 min left to download and unpack");
+  t.mock.timers.tick(16000);
+  assert.equal(detail.textContent, "900 MB received this time");
+  now += 16000;
+  sample(2e9);
+  assert.equal(detail.textContent, "");
+  sample(16e9, 11e9);
+  assert.match(note.textContent, /Checking the download/);
+  assert.equal(detail.textContent, "11000 MB received this time");
+  cancel.onclick();
+  workers.at(-1).reply({ ...inventory, stored: 12e9 });
+  assert.match(note.textContent, /4 GB left to store.*4.4 GB free.*16 GB with repairs/);
+  assert.equal(transfer.children.length, 1);
+});
+
 test("resume measures new bytes only and drops stale estimates on stalls, repair and cancel", async t => {
   let now = 0;
   t.mock.timers.enable({ apis: ["setTimeout"] });
