@@ -1,3 +1,7 @@
+import { appEl, state, refreshCacheInfo } from "./app.js";
+import { modelInUse } from "./model-use.js";
+import { invalidateModelNote } from "./model-note.js";
+import { deferModel } from "../tools/model-storage.js";
 import { boot } from "./boot.js";
 import { installModelStorage } from "./model-storage-entry.js";
 import { watchCode } from "./offline.js";
@@ -90,15 +94,29 @@ installModelStorage({
     const options = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__
       ? { fluxBeta: true, inspectFlux: (await import("../tools/flux-inventory.js")).inspectFlux }
       : {};
-    const storage = createModelStorage(options);
+    const inUse = () => modelInUse(state, appEl);
+    const storage = createModelStorage({ ...options, inUse });
     return {
-      async listLocalModels() {
-        const rows = await storage.listLocalModels();
-        return rows.map(row => ({
-          ...row, canRemove: row.id !== "generate-image" && row.id !== "add-captions",
-        }));
+      listLocalModels: storage.listLocalModels,
+      async removeModel(id) {
+        const result = await storage.removeModel(id);
+        deferModel(id);
+        invalidateModelNote(id);
+        // Only release an idle engine. A full clear can discard finished audio.
+        const voice = ["kokoro", "kitten08", "kitten", "phonon"].includes(id);
+        const selected = document.getElementById("v-voiceMeta")?.dataset.engine || "kokoro";
+        const tool = voice && selected !== id ? null : state.mountedTools.get(voice ? "voice" : id);
+        if (tool && !await inUse()) {
+          if (tool.releaseModel) await tool.releaseModel();
+          else if (id === "transcribe") tool.clearCache?.();
+        }
+        await refreshCacheInfo();
+        return result;
       },
-      removeModel: storage.removeModel,
+      async repairModel(id, callbacks) {
+        try { return await storage.repairModel(id, callbacks); }
+        finally { await refreshCacheInfo(); }
+      },
     };
   },
 });

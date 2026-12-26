@@ -1,3 +1,4 @@
+import { markModelUse } from "./model-use.js";
 import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
@@ -143,7 +144,7 @@ function modelLink(item, label) {
   return a;
 }
 
-let stop, refresh, cancelOpen, load, noiseReady = false;
+let stop, refresh, cancelOpen, load, invalidate, noiseReady = false;
 // The open tool's model did not start, so a saved copy is not a ready one.
 let failed = false;
 // Opening a tool loads its model: quietly from a saved copy, or as a download
@@ -157,6 +158,11 @@ export { forgetOffline };
 export function stopModelDownloads() {
   cancelOpen?.();
   for (const key of Object.keys(downloadMB)) deferModel(key);
+}
+
+export function invalidateModelNote(key) {
+  if (key === "clean-audio") noiseReady = false;
+  invalidate?.(key);
 }
 
 export function refreshModelNote(loadedTool) {
@@ -232,6 +238,7 @@ export function showModelNote(id, bar, instance) {
       if (latest) showTransfer(meter, latest);
       panel.hidden = false;
     }, 150);
+    markModelUse(controller, true);
     try {
       const ready = await tool.preloadModel(transfer => {
         if (running !== controller) return;
@@ -246,6 +253,7 @@ export function showModelNote(id, bar, instance) {
       // A speculative failure must leave the normal file, recording or Play path usable.
       if (running === controller) failed = true;
     } finally {
+      markModelUse(controller, false);
       clearTimeout(reveal);
       if (running === controller) {
         running = null;
@@ -337,6 +345,13 @@ export function showModelNote(id, bar, instance) {
     clearTimeout(timer);
     if ((saved || (!ready && !deferred)) && !attempted && !document.hidden) timer = setTimeout(start, 200);
   };
+  invalidate = key => {
+    if (selected !== key) return;
+    clearTimeout(timer);
+    prepared = saved = false;
+    attempted = true;
+    revision++;
+  };
   load = start;
   refresh();
   const observer = new MutationObserver(refresh);
@@ -355,6 +370,6 @@ export function showModelNote(id, bar, instance) {
     window.removeEventListener("focus", refresh);
     note.remove();
     remove.remove();
-    refresh = stop = load = undefined;
+    refresh = stop = load = invalidate = undefined;
   };
 }

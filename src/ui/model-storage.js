@@ -24,7 +24,7 @@ function storageSummary(saved) {
 
 // The host owns cache keys, active jobs and any shared files. Only hand it
 // the confirmed inventory ID. No model identifiers belong in control labels.
-export function mountModelStorage(container, { listLocalModels, removeModel }, active = () => true) {
+export function mountModelStorage(container, { listLocalModels, removeModel, repairModel }, active = () => true) {
   const view = el("section", "studio");
   const status = el("p", "note");
   status.setAttribute("role", "status");
@@ -43,7 +43,9 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
     status, summary, list, retry);
   container.replaceChildren(view);
 
-  let busy = false;
+  const activity = el("div");
+  view.append(activity);
+  let busy = false, controller;
   const current = () => active() && container.firstChild === view;
 
   function row(entry) {
@@ -77,27 +79,40 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
       progress.setAttribute("aria-label", label + " saved in this browser");
       item.append(progress);
     }
-    if (known && stored > 0 && writable && canRemove) {
-      const remove = button("Remove", () => {
-        if (busy || !current() || !list.contains(remove)) return;
-        const keep = button("Keep", () => {
-          actions.replaceChildren(remove);
-          remove.focus();
+    const choices = [];
+    function action(repair) {
+      const verb = repair ? "Repair" : "Remove";
+      const open = button(verb, () => {
+        if (busy || !current() || !list.contains(open)) return;
+        const keep = button(repair ? "Cancel" : "Keep", () => {
+          actions.replaceChildren(...choices);
+          open.focus();
         });
-        keep.dataset.tdControl = "app.clear_cache_cancel";
-        const confirm = button("Remove model", () => {
-          if (list.contains(confirm)) return refresh({ id, label });
+        keep.dataset.tdControl = repair ? "app.model_repair_cancel" : "app.clear_cache_cancel";
+        const confirm = button(verb + " model", () => {
+          if (list.contains(confirm)) return refresh({ id, label, repair, otherCopy: entry.otherCopy });
         });
-        confirm.dataset.tdControl = "app.clear_cache";
-        confirm.setAttribute("aria-label", "Remove model " + label);
-        actions.replaceChildren(el("span", "", "Remove " + label + " from this browser?"), keep, confirm);
+        confirm.dataset.tdControl = repair ? "app.model_repair" : "app.clear_cache";
+        confirm.setAttribute("aria-label", verb + " model " + label);
+        const scope = entry.hasShared ? "files used only by " + label : label;
+        const question = repair
+          ? "Check " + scope + " (" + size(entry.repairBytes) + ") and download missing or damaged files?"
+          : "Remove " + scope + " from this browser?";
+        const notice = (entry.shared ? " Shared files stay in place." : "") +
+          (entry.otherCopy ? " The other version stays in place." : "");
+        actions.replaceChildren(el("span", "", question + notice), keep, confirm);
         keep.focus();
       });
-      remove.setAttribute("aria-label", "Remove " + label);
-      const actions = line(remove);
-      item.append(actions);
-    } else if (known && stored > 0 && writable) {
-      item.append(el("span", "note", "Individual removal unavailable"));
+      open.dataset.tdControl = repair ? "app.model_repair_open" : "app.model_remove_open";
+      open.setAttribute("aria-label", verb + " " + label);
+      return open;
+    }
+    if (known && writable && canRemove && (stored > 0 || entry.canRemove === true)) choices.push(action(false));
+    if (known && entry.canRepair && typeof repairModel === "function") choices.push(action(true));
+    const actions = choices.length && line(...choices);
+    if (actions) item.append(actions);
+    else if (known && writable) {
+      item.append(el("span", "note", entry.shared ? "Shared files are kept for other tools." : "Individual removal unavailable"));
     }
     return item;
   }
@@ -111,14 +126,37 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
     summary.textContent = "";
     list.replaceChildren();
     list.setAttribute("aria-busy", "true");
-    let failed = false;
+    let failure, result;
+    const unconfirmed = target?.repair ? "Couldn’t confirm repair. Check storage again." : "Couldn’t confirm removal. Check storage again.";
     try {
       if (target) {
-        status.textContent = "Removing " + target.label + "…";
         try {
-          await removeModel(target.id);
-        } catch {
-          failed = true;
+          if (target.repair) {
+            status.textContent = "Checking " + target.label + "…";
+            controller = new AbortController();
+            const request = controller;
+            const cancel = button("Cancel repair", () => request.abort());
+            cancel.dataset.tdControl = "app.model_repair_cancel";
+            const transfer = el("progress");
+            transfer.hidden = true;
+            transfer.setAttribute("aria-label", "Current file download");
+            activity.replaceChildren(transfer, cancel);
+            result = await repairModel(target.id, { signal: request.signal, progress(received, total) {
+              if (!current() || request.signal.aborted) return;
+              if (transfer.hidden) status.textContent = "Repairing " + target.label + "…";
+              transfer.max = total;
+              transfer.value = received;
+              transfer.hidden = false;
+            } });
+          } else {
+            status.textContent = "Removing " + target.label + "…";
+            result = await removeModel(target.id);
+          }
+        } catch (error) {
+          failure = error?.code || "unavailable";
+        } finally {
+          controller = undefined;
+          activity.replaceChildren();
         }
         if (!current()) return;
       }
@@ -133,9 +171,20 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
       let message = "";
       if (target) {
         const remaining = saved.find(model => model.id === target.id);
-        if (failed || remaining?.state === "unknown") {
-          message = "Couldn’t confirm removal. Check storage again.";
+        if (failure || remaining?.state === "unknown" || (target.repair && !remaining)) {
+          message = failure === "busy" ? "A tool or download is busy. Try again when it finishes." :
+            failure === "cancelled" ? "Repair stopped. Completed files are kept." :
+            failure === "stale" ? "Storage changed. Check the list before trying again." : unconfirmed;
           retry.hidden = false;
+        } else if (target.repair) {
+          message = result.repaired ? "Repaired " + result.repaired + (result.repaired === 1 ? " file" : " files") + " for " + target.label + "." :
+            "Checked " + target.label + ". No repairs needed.";
+          if (remaining.state === "partial") message += remaining.hasShared
+            ? " Open the tool to finish downloading shared files." : " Some files are still missing.";
+        } else if (result?.shared && remaining?.shared && !remaining.canRemove) {
+          message = "Removed files used only by " + target.label + ". Shared files were kept.";
+        } else if (target.otherCopy && remaining) {
+          message = "Removed one version of " + target.label + ". The other version was kept.";
         } else if (remaining) {
           retry.hidden = false;
           message = "Some files for " + target.label + " remain. Check storage again.";
@@ -146,7 +195,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
       status.textContent = message || (saved.length ? "Storage checked." : "No models saved in this browser.");
     } catch {
       if (!current()) return;
-      status.textContent = target ? "Couldn’t confirm removal. Check storage again." : "Couldn’t check storage. Try again.";
+      status.textContent = target ? unconfirmed : "Couldn’t check storage. Try again.";
       retry.hidden = false;
     } finally {
       list.setAttribute("aria-busy", "false");
@@ -155,5 +204,5 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
   }
 
   refresh();
-  return () => { if (container.firstChild === view) view.remove(); };
+  return () => { controller?.abort(); if (container.firstChild === view) view.remove(); };
 }

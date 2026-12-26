@@ -253,6 +253,7 @@ export function mountDrawer(tool, options) {
     brief;
   const view = () => {
     const busy = !!job;
+    options.onModelUse?.(busy);
     if (!busy) brief = clearTimeout(brief);
     retry.hidden = busy || !retry.onclick;
     clear.disabled = busy;

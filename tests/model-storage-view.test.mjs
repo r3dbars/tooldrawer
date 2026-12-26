@@ -254,3 +254,90 @@ test("each opening loads a fresh adapter and ignores a late inventory from a clo
   assert.match(details.textContent, /Sketch/);
   dispose();
 });
+
+test("repair explains its scope and size, waits for confirmation and reports measured progress", async t => {
+  const { root } = website(t);
+  const calls = [], gate = Promise.withResolvers();
+  const model = { ...part, canRepair: true, repairBytes: 3500, shared: 1, hasShared: true };
+  const dispose = installModelStorage({
+    listLocalModels: async () => [calls.length ? { ...model, state: "ready" } : model],
+    async repairModel(id, { signal, progress }) {
+      calls.push(id);
+      assert.ok(!signal.aborted);
+      progress(2, 4);
+      await gate.promise;
+      return { repaired: 1 };
+    },
+  });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  const action = name => root.find("button", name);
+  action("Repair Ink").onclick();
+  assert.match(root.textContent, /files used only by Ink.*3.5 KB.*Shared files stay in place/);
+  const stale = action("Repair model Ink");
+  assert.equal(document.activeElement, action("Cancel"));
+  action("Cancel").onclick();
+  stale.onclick();
+  assert.deepEqual(calls, []);
+  action("Repair Ink").onclick();
+  const confirm = action("Repair model Ink");
+  assert.equal(confirm.dataset.tdControl, "app.model_repair");
+  const transfer = confirm.onclick();
+  confirm.onclick();
+  assert.equal(root.find("progress").value, 2);
+  assert.equal(root.find("progress").max, 4);
+  assert.deepEqual(calls, ["b"]);
+  gate.resolve();
+  await transfer;
+  assert.match(root.textContent, /Repaired 1 file for Ink/);
+  dispose();
+});
+
+test("cancel and closing the disclosure abort repairs without a success message", async t => {
+  const { root } = website(t);
+  let cancelled = 0;
+  const dispose = installModelStorage({
+    listLocalModels: async () => [{ ...part, canRepair: true, repairBytes: 1000 }],
+    repairModel: (_id, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => { cancelled++; reject({ code: "cancelled" }); });
+    }),
+  });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  const start = () => {
+    root.find("button", "Repair Ink").onclick();
+    return root.find("button", "Repair model Ink").onclick();
+  };
+  const transfer = start();
+  root.find("button", "Cancel repair").onclick();
+  await transfer;
+  assert.match(root.textContent, /Repair stopped/);
+  const second = start();
+  details.open = false;
+  await details.ontoggle();
+  await second;
+  assert.equal(cancelled, 2);
+  assert.doesNotMatch(root.textContent, /Repaired|Ink/);
+  dispose();
+});
+
+test("a blocked removal can be retried and retained shared files are explained", async t => {
+  let calls = 0;
+  const { root, action } = setup(t, async () => [{ ...part, shared: 2, hasShared: true, canRemove: calls < 2 }],
+    async () => {
+      if (!calls++) throw Object.assign(Error("private"), { code: "busy" });
+      return { removed: 1, shared: 2 };
+    });
+  await tick();
+  action("Remove Ink").onclick();
+  assert.match(root.textContent, /Shared files stay in place/);
+  await action("Remove model Ink").onclick();
+  assert.match(root.textContent, /busy.*Try again/);
+  assert.doesNotMatch(root.textContent, /private|Removed/);
+  action("Remove Ink").onclick();
+  await action("Remove model Ink").onclick();
+  assert.match(root.textContent, /Removed files used only by Ink. Shared files were kept/);
+  assert.equal(action("Remove Ink"), undefined);
+});
