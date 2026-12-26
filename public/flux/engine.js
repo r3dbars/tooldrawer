@@ -561,6 +561,114 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
   function att(q, k, v, n, h, dim = 128, causal = false) {
     const hk = causal ? 8 : h,
       sz = causal ? valid : n;
+    // The preview uses a blob worker. For A/B runs, prepend
+    // self.FLUX_ATTENTION = "tiled"; to the worker source.
+    const variant = self.FLUX_ATTENTION ?? "original";
+    if (
+      ![n, h, dim, sz].every(Number.isSafeInteger) ||
+      n < 1 || h < 1 || dim < 1 || sz < 1 || sz > n ||
+      (causal && h !== 32) || n * h * dim > 0xffffffff ||
+      q.size !== n * h * dim * 4 ||
+      k.size !== n * hk * dim * 4 || v.size !== k.size
+    )
+      throw Error("Invalid attention shape");
+    if (variant === "tiled" && (dim === 128 || dim === 512)) {
+      if (Math.ceil(n / 16) > 65535 || h > 65535)
+        throw Error("Attention dispatch too large");
+      const out = buf(q.size);
+      // Each 16x16 group owns one head and 16 queries. Each lane computes
+      // one score, then accumulates every 16th vec4 of its query's output.
+      // Stage Q/K in 64-channel chunks so even the decoder fits in 16 KiB.
+      dispatch(
+        [q, k, v, out],
+        `
+const width = ${dim}u;
+const packs = ${dim / 64}u;
+var<workgroup> queries: array<vec4f, 272>;
+var<workgroup> keys: array<vec4f, 272>;
+var<workgroup> scores: array<f32, 256>;
+var<workgroup> weights: array<f32, 256>;
+
+@compute @workgroup_size(16, 16)
+fn main(@builtin(local_invocation_id) l: vec3u, @builtin(workgroup_id) g: vec3u) {
+  let row = g.x * 16u + l.y;
+  let query = min(row, ${n - 1}u);
+  let qoff = (query * ${h}u + g.y) * width;
+  let kvHead = g.y / ${h / hk}u;
+  let end = ${causal ? `min(query + 1u, ${sz}u)` : `${sz}u`};
+  let tileEnd = ${causal ? `min(g.x * 16u + 16u, ${sz}u)` : `${sz}u`};
+  let start = l.y * 16u;
+  let slot = start + l.x;
+  // Pad each shared row by one vector so adjacent keys use distinct banks.
+  let pos = l.y * 17u + l.x;
+  var acc: array<vec4f, packs>;
+  var mass = 0.0;
+  var peak = 0.0;
+  for (var base = 0u; base < tileEnd; base += 16u) {
+    let key = min(base + l.y, ${sz - 1}u);
+    let koff = (key * ${hk}u + kvHead) * width;
+    var score = 0.0;
+    for (var part = 0u; part < packs; part++) {
+      let off = part * 64u + l.x * 4u;
+      let qi = qoff + off;
+      let ki = koff + off;
+      queries[pos] = vec4f(a[qi], a[qi+1u], a[qi+2u], a[qi+3u]);
+      keys[pos] = vec4f(b[ki], b[ki+1u], b[ki+2u], b[ki+3u]);
+      workgroupBarrier();
+      for (var j = 0u; j < 16u; j++) {
+        score += dot(queries[l.y * 17u + j], keys[l.x * 17u + j]);
+      }
+      workgroupBarrier();
+    }
+    scores[slot] = score * ${1 / Math.sqrt(dim)};
+    workgroupBarrier();
+
+    // Causal tiles stop at the group's diagonal. Each row has at least
+    // one visible key in each visited tile, including padded text queries.
+    let count = min(16u, end - base);
+    var next = scores[start];
+    for (var j = 1u; j < count; j++) {
+      next = max(next, scores[start + j]);
+    }
+    var scale = 0.0;
+    if (base != 0u) {
+      next = max(peak, next);
+      scale = exp(peak - next);
+    }
+    peak = next;
+    mass *= scale;
+    for (var p = 0u; p < packs; p++) { acc[p] *= scale; }
+    if (l.x < count) { weights[slot] = exp(scores[slot] - peak); }
+    workgroupBarrier();
+
+    for (var j = 0u; j < count; j++) {
+      let w = weights[start + j];
+      mass += w;
+      let voff = ((base + j) * ${hk}u + kvHead) * width + l.x * 4u;
+      for (var p = 0u; p < packs; p++) {
+        let i = voff + p * 64u;
+        acc[p] += w * vec4f(c[i], c[i+1u], c[i+2u], c[i+3u]);
+      }
+    }
+  }
+  if (row < ${n}u) {
+    for (var p = 0u; p < packs; p++) {
+      let i = qoff + p * 64u + l.x * 4u;
+      let value = acc[p] / mass;
+      d[i] = value.x;
+      d[i+1u] = value.y;
+      d[i+2u] = value.z;
+      d[i+3u] = value.w;
+    }
+  }
+}`,
+        Math.ceil(n / 16),
+        h,
+      );
+      return out;
+    }
+    if (n * h * sz > 0xffffffff || Math.ceil(n * h / 64) > 65535)
+      throw Error("Attention dispatch too large");
     let sc = op(
       h * n * sz,
       [q, k],
@@ -571,7 +679,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     dispatch(
       [sc, prob],
       `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u){
-let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j]);}var sum=0.;for(var j=0u;j<${sz}u;j++){sum+=exp(a[off+j]-mx);}for(var j=0u;j<${sz}u;j++){b[off+j]=exp(a[off+j]-mx)/sum;}}`,
+if(gid.x>=${n * h}u){return;}let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j]);}var sum=0.;for(var j=0u;j<${sz}u;j++){sum+=exp(a[off+j]-mx);}for(var j=0u;j<${sz}u;j++){b[off+j]=exp(a[off+j]-mx)/sum;}}`,
       Math.ceil((n * h) / 64),
     );
     return op(
