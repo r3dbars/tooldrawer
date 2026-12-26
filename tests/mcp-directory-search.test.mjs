@@ -88,6 +88,60 @@ test("a related input is not a second job, but a separately requested output is"
   }
 });
 
+test("either missing step limits a compound request to the other job and marks it partial", async () => {
+  const available = await directoryWithout("reframe-video");
+  for (const [left, right, a, b] of [
+    ["Remove background noise from wav", "transcribe the recording", "clean-audio", "transcribe"],
+    ['Remove background noise from "./recordings/take-1.wav"', "transcribe the recording", "clean-audio", "transcribe"],
+    ["Transcribe mp4", "label each speaker", "transcribe", "identify-speakers"],
+    ['Transcribe "./session-12.mp4"', "label each speaker", "transcribe", "identify-speakers"],
+    ["Remove the photo background", "upscale the image", "cutout", "upscale"],
+  ]) {
+    const onlyA = await directoryWithout(b);
+    const onlyB = await directoryWithout(a);
+    const neither = await directoryWithout(a, b);
+    for (const query of [left + " and " + right, right + " and " + left]) {
+      for (const [server, id] of [[onlyA, a], [onlyB, b]]) {
+        const reply = await server.find(query);
+        assert.deepEqual(idsOf(reply.readyNow), [id], query);
+        assert.match(reply.note, /part of the request/, query);
+        assert.equal((await server.call("open_tool", reply.readyNow[0].openArgs)).tab, id);
+      }
+      const missing = await neither.find(query);
+      assert.deepEqual(missing.readyNow, [], query);
+      assert.ok(missing.unsupported);
+      assert.ok(missing.instead.every(t => neither.ids.includes(t.id) && !t.webUrl));
+
+      // Hiding an unrelated tool must not change a complete match.
+      const full = await neither.find(query, "/mcp");
+      const both = await available.find(query);
+      assert.deepEqual(idsOf(full.readyNow), [a, b].sort(), query);
+      assert.deepEqual(both.readyNow.map(t => t.id), full.readyNow.map(t => t.id), query);
+      for (const reply of [both, full]) assert.doesNotMatch(reply.note, /part of the request/);
+    }
+  }
+});
+
+test("a step after then can dominate the ranking even when the first job is missing", async () => {
+  const { find } = await directoryWithout("clean-audio");
+  const reply = await find("Clean the audio and then transcribe it");
+  assert.deepEqual(idsOf(reply.readyNow), ["transcribe"]);
+  assert.match(reply.note, /part of the request/);
+});
+
+test("an input description or two parts of one edit do not imply an unavailable step", async () => {
+  for (const [hidden, query, job] of [
+    ["transcribe", "I have a transcript and I want it read aloud", "voice"],
+    ["identify-speakers", "My recording has multiple speakers and I need the words as text", "transcribe"],
+    ["clean-audio", "Cut pauses and ums from a video", "edit-video"],
+  ]) {
+    const { find } = await directoryWithout(hidden);
+    const result = await find(query);
+    assert.equal(result.readyNow[0]?.id, job, query);
+    assert.doesNotMatch(result.note, /part of the request/, query);
+  }
+});
+
 test("an unavailable tool describing the input does not hide a supported output", async () => {
   const { find } = await directoryWithout("transcribe", "add-captions");
   for (const [query, id] of [
