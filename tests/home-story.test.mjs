@@ -2,16 +2,22 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { featured } from "../src/home/parts/bits.mjs";
+import opening from "../src/home/chapters/open/markup.mjs";
 import { DESCRIPTION } from "../src/worker/landing.js";
 import { publicAssets } from "./build-output.mjs";
 
 const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + path, init), { ASSETS: publicAssets });
 
+test("the opening heading keeps its two device words apart in the raw page", () => {
+  const h1 = /<h1>(.*?)<\/h1>/.exec(opening)[1];
+  assert.equal(h1.replace(/<[^>]+>/g, ""), "AI tools for the computer phone you already own.");
+});
+
 test("the homepage describes itself in its heading's and lede's words and keeps the hero short", async () => {
   const html = await (await get("/")).text();
   const h1 = /<h1>(.*?)<\/h1>/.exec(html)?.[1];
   for (const [hidden, noun] of [["phone", "computer"], ["computer", "phone"]]) {
-    const words = h1.replace(new RegExp('<span class="on-' + hidden + '">.*?</span>'), "").replace(/<[^>]+>/g, "");
+    const words = h1.replace(new RegExp('<span class="on-' + hidden + '">.*?</span>'), "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
     assert.equal(words, "AI tools for the " + noun + " you already own.");
   }
   const lede = /<p class="lede-copy">(.*?)<\/p>/.exec(html)?.[1];
