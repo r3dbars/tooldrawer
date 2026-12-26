@@ -8,7 +8,7 @@ import { VIDEO_FOLDER, canEditVideo } from "./edit-video/support.js";
 import { REFRAME_FOLDER, canReframeVideo } from "./reframe-video/support.js";
 import { el, button, line, editGuard, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
-import { drawerDiagnostic, drawerRecovery } from "./studio-recovery.js";
+import { drawerDiagnostic } from "../telemetry/vocab.js";
 import { wasReported } from "../telemetry/reported.js";
 import { exampleLanding } from "../search-paths.js";
 
@@ -495,9 +495,11 @@ export function mountDrawer(tool, options) {
           reportError("network", drawerDiagnostic(err), { tool: tool.id, err_site: "studio_runner" });
           return false;
         });
+        const advise = blocked ? null : await import("./studio-recovery.js").then(m => m.drawerRecovery, () => () =>
+          ({ message: "Could not load this tool. Check your connection, then choose Retry.", stage: "network" }));
         if (signal.aborted || job !== local) return;
         const beforeResult = opening && !committed;
-        const recovery = blocked ? null : drawerRecovery(e, {
+        const recovery = advise?.(e, {
           id: tool.id, noun: inputNoun(tool), source, replacing, videoTool: !!videoTool,
         });
         try {

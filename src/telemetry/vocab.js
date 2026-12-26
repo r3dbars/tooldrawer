@@ -375,3 +375,9 @@ export function editShape(before, after) {
   const b = typeof after === "string" ? after.length : 0;
   return { chars: Math.min(1000000, b), chars_added: Math.min(1000000, Math.max(0, b - a)), chars_removed: Math.min(1000000, Math.max(0, a - b)) };
 }
+
+// Classify before dropping the message, even for the local diagnostic log.
+export function drawerDiagnostic(error) {
+  const { err_name: name, err_code: code, status } = errorFields(error);
+  return { name, code, status };
+}

@@ -1,190 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mountDrawer, needs, registerNeed } from "../src/tools/studio.js";
-import { drawerRecovery } from "../src/tools/studio-recovery.js";
-import { wordLoadFailure } from "../src/tools/inference.js";
-import { checkWhole } from "../src/tools/edit-video/cut-short.js";
-import { DRAWERS } from "../src/tools/drawers.js";
-import { latestOutcome } from "../src/ui/run-outcome.js";
+import { needs, registerNeed } from "../src/tools/studio.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
-import { checkReports } from "./reports.mjs";
-
-class MockClassList {
-  constructor() { this.set = new Set(); }
-  add(...names) { for (const n of names) this.set.add(n); }
-  remove(...names) { for (const n of names) this.set.delete(n); }
-  contains(name) { return this.set.has(name); }
-  toggle(name, force) {
-    const on = force === undefined ? !this.set.has(name) : !!force;
-    if (on) this.set.add(name);
-    else this.set.delete(name);
-    return on;
-  }
-}
-
-class MockNode extends EventTarget {
-  constructor(tag) {
-    super();
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.classList = new MockClassList();
-    this.className = "";
-    this._text = "";
-    this.hidden = false;
-    this.disabled = false;
-    this.inert = false;
-    this.value = "";
-    this.style = { removeProperty(k) { delete this[k]; } };
-    this.dataset = {};
-    this.open = false;
-    this.returnValue = "";
-  }
-  get textContent() { return this._text; }
-  set textContent(v) {
-    this._text = v == null ? "" : String(v);
-    this.children = [];
-  }
-  get firstChild() { return this.children[0] ?? null; }
-  append(...nodes) {
-    for (const n of nodes) {
-      if (typeof n === "string") this.children.push({ textContent: n });
-      else if (n) { n.parentNode = this; this.children.push(n); }
-    }
-  }
-  prepend(...nodes) { this.children.unshift(...nodes); }
-  replaceChildren(...nodes) {
-    this.children = [];
-    this._text = "";
-    for (const n of nodes) {
-      if (typeof n === "string") this._text += n;
-      else if (n) {
-        n.parentNode = this;
-        this.children.push(n);
-        if (n.textContent) this._text += n.textContent;
-      }
-    }
-  }
-  setAttribute(k, v) { this.attributes.set(k, String(v)); }
-  removeAttribute(k) { this.attributes.delete(k); }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-  querySelectorAll(sel) {
-    const out = [];
-    const match = (el) => {
-      if (!el?.tagName) return false;
-      if (sel === "dialog[open]") return el.tagName === "DIALOG" && el.open;
-      if (sel.startsWith(".")) return (el.className || "").split(/\s+/).includes(sel.slice(1));
-      if (sel.startsWith("[") && sel.endsWith("]")) return el.attributes?.has(sel.slice(1, -1));
-      return el.tagName.toLowerCase() === sel.toLowerCase();
-    };
-    const walk = (el) => {
-      for (const c of el.children || []) {
-        if (match(c)) out.push(c);
-        walk(c);
-      }
-    };
-    walk(this);
-    return out;
-  }
-  contains(node) { return node === this || (this.children || []).some((c) => c === node || c.contains?.(node)); }
-  focus() { if (globalThis.document) globalThis.document.activeElement = this; }
-  click() {
-    if (this.disabled) return;
-    const event = new Event("click");
-    this.onclick?.(event);
-    this.dispatchEvent(event);
-  }
-  remove() {
-    if (!this.parentNode) return;
-    const i = this.parentNode.children.indexOf(this);
-    if (i >= 0) this.parentNode.children.splice(i, 1);
-    this.parentNode = null;
-  }
-  showModal() { this.open = true; }
-  close(value) {
-    if (!this.open) return;
-    this.open = false;
-    this.returnValue = value ?? "";
-    this.dispatchEvent(new Event("close"));
-  }
-  cloneNode() {
-    const copy = new MockNode(this.tagName);
-    Object.assign(copy, { type: this.type, accept: this.accept, multiple: this.multiple, hidden: this.hidden, className: this.className });
-    return copy;
-  }
-  replaceWith(next) {
-    if (!this.parentNode) return;
-    const i = this.parentNode.children.indexOf(this);
-    if (i >= 0) { this.parentNode.children[i] = next; next.parentNode = this.parentNode; this.parentNode = null; }
-  }
-}
-
-function stubNeed(t, id, open) {
-  const prev = needs[id];
-  t.after(() => registerNeed(id, prev));
-  registerNeed(id, { open });
-}
-function withSiteBuild(t) {
-  const prev = globalThis.__SITE_BUILD__;
-  globalThis.__SITE_BUILD__ = true;
-  t.after(() => {
-    if (prev === undefined) delete globalThis.__SITE_BUILD__;
-    else globalThis.__SITE_BUILD__ = prev;
-  });
-}
-
-function setupStudio(t, toolOverrides = {}) {
-  checkReports(t, toolOverrides.id ?? "upscale");
-  const prevDoc = globalThis.document;
-  const prevCreateUrl = URL.createObjectURL;
-  const prevRevokeUrl = URL.revokeObjectURL;
-  const revoked = [];
-  let urlSeq = 0;
-
-  const docBody = new MockNode("body");
-  globalThis.document = {
-    hidden: false,
-    activeElement: null,
-    body: docBody,
-    hasFocus: () => false,
-    querySelector: (sel) => docBody.querySelector(sel),
-    createElement: (tag) => new MockNode(tag),
-  };
-  URL.createObjectURL = () => `blob:mock-${++urlSeq}`;
-  URL.revokeObjectURL = (u) => revoked.push(u);
-
-  t.after(() => {
-    globalThis.document = prevDoc;
-    URL.createObjectURL = prevCreateUrl;
-    URL.revokeObjectURL = prevRevokeUrl;
-  });
-
-  const container = new MockNode("main");
-  const statuses = [];
-  const tool = {
-    id: "upscale",
-    name: "Image Upscaler",
-    pick: "Choose a photo",
-    accept: "image/*",
-    formats: "JPG, PNG or WebP · up to 0.6 MP and 1,024 px per side",
-    ...toolOverrides,
-  };
-  const drawer = mountDrawer(tool, {
-    container,
-    onStatus: (s) => statuses.push(s),
-    isStandalone: () => !!globalThis.__SITE_BUILD__,
-    isConnected: () => false,
-    browserLink: () => new MockNode("a"),
-  });
-  const studio = container.children[0];
-  const face = studio.querySelector(".intake");
-  const body = studio.querySelector(".output");
-  const notice = studio.querySelector(".note");
-  const fileName = studio.querySelector(".filename");
-  const retry = studio.querySelectorAll("button").find((b) => b.textContent === "Retry");
-  return { drawer, studio, face, body, notice, fileName, retry, revoked, statuses };
-}
+import { MockNode, privateError, stubNeed, withSiteBuild, setupStudio, flush, until } from "./studio-page.mjs";
 
 test("studio drop handler accepts files directly in chat panels and calls preventDefault", (t) => {
   const originalCutout = needs.cutout;
@@ -258,117 +76,6 @@ test("studio keeps an existing result intact when an invalid drop arrives", (t) 
   assert.equal(face.hidden, true);
   assert.equal(body.children[0], resultNode);
 });
-
-const flush = async () => {
-  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 2));
-};
-const until = async (check) => {
-  for (let i = 0; i < 120 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
-  assert.ok(check(), String(check));
-};
-
-const privateText = "orchid-canary transcript https://example.com/secret.wav";
-const privateError = fields => Object.assign(new Error(privateText), { plain: true, ...fields });
-
-test("only reviewed copy survives an error, including a truncated video and model failure", async () => {
-  const file = { id: "edit-video", noun: "video", source: "file", videoTool: true };
-  // An MP4 mdat box declares more bytes than this copy contains.
-  const clip = new File([Uint8Array.of(0, 0, 0, 255), "mdat", privateText], "orchid-canary.mp4");
-  await assert.rejects(checkWhole(clip), error => {
-    const advice = drawerRecovery(error, file);
-    assert.match(advice.message, /end of this video is missing.*download it again/);
-    assert.equal(advice.action, "replace");
-    error.message += " " + privateText;
-    assert.match(drawerRecovery(error, file).message, /Choose an MP4/);
-    return true;
-  });
-  const model = privateError({ message: "stalled " + privateText, stage: "model_fetch", code: "fetch_failed" });
-  await wordLoadFailure(model);
-  const download = drawerRecovery(model, file);
-  assert.match(download.message, /Check your connection.*fetch_failed/);
-  const sample = drawerRecovery(privateError({ code: "worker_failed" }), { ...file, source: "sample" });
-  assert.match(sample.message, /Retry.*sample/);
-  assert.equal(sample.browser, true);
-  const save = drawerRecovery(privateError({ code: "worker_crashed" }), { ...file, source: "step" });
-  assert.match(save.message, /result is still here/);
-  assert.doesNotMatch(save.message, /Retry/);
-  const damaged = drawerRecovery(privateError({ stage: "model_decode", code: "unsupported_format" }), file);
-  assert.match(damaged.message, /model.*Retry.*same file/);
-  assert.equal(damaged.action, undefined);
-  const unknown = drawerRecovery(privateError({ code: privateText, name: privateText }), file);
-  assert.match(unknown.message, /Retry.*same file/);
-  assert.doesNotMatch(JSON.stringify([download, sample, save, damaged, unknown]), /orchid-canary|secret.wav|example.com/);
-});
-
-for (const [id, reason, formats] of [
-  ["cutout", { code: "unsupported_format" }, /JPG.*PNG/],
-  ["remove-music", { name: "EncodingError" }, /WAV.*MP3/],
-  ["edit-video", { code: "unsupported_format" }, /MP4.*WebM/],
-  ["upscale", { code: "too_large" }, /smaller crop.*1,024.*600,000/],
-]) {
-  test(id + " shows safe file guidance and never reprocesses unreadable bytes", async t => {
-    let calls = 0, picks = 0;
-    stubNeed(t, id, async () => { calls++; throw privateError(reason); });
-    const { drawer, studio, notice, retry, body, face } = setupStudio(t, DRAWERS.find(tool => tool.id === id));
-    t.after(() => drawer.dispose());
-    const events = [];
-    t.after(onDiagnostic(row => events.push(row)));
-    studio.querySelector("input").click = () => { picks++; };
-    drawer.acceptFiles([new File([privateText], "orchid-canary.bin")]);
-    await until(() => !body.inert);
-    assert.match(notice.textContent, formats);
-    assert.equal(body.children.length, 0);
-    assert.equal(face.hidden, false);
-    assert.ok(events.some(row => row.event === "error"));
-    assert.doesNotMatch(JSON.stringify([notice.textContent, events, latestOutcome()]), /orchid-canary|secret.wav|example.com|err_msg/);
-    if (reason.name === "EncodingError") {
-      assert.equal(retry.hidden, false);
-      assert.match(notice.textContent, /Retry.*choose/i);
-      retry.click();
-      assert.equal(picks, 1);
-    } else {
-      assert.equal(retry.hidden, true);
-      assert.equal(retry.onclick, null);
-    }
-    assert.equal(calls, 1);
-  });
-}
-
-for (const [id, code] of [["identify-speakers", "worker_failed"], ["upscale", "worker_crashed"]]) {
-  test(id + " retries an interrupted worker with the original file and no private error text", async t => {
-    if (id === "upscale") withSiteBuild(t);
-    const input = new File([privateText], id === "upscale" ? "orchid-canary.png" : "orchid-canary.wav");
-    const attempts = [];
-    stubNeed(t, id, async (ctx, [file]) => {
-      attempts.push(file);
-      if (attempts.length === 1) throw privateError({ stage: "worker", code });
-      const result = document.createElement("p");
-      result.textContent = "Review ready";
-      ctx.show(result);
-    });
-    const { drawer, body, retry, notice } = setupStudio(t, DRAWERS.find(tool => tool.id === id));
-    t.after(() => drawer.dispose());
-    const events = [];
-    t.after(onDiagnostic(row => events.push(row)));
-    drawer.acceptFiles([input]);
-    await until(() => !body.inert);
-    assert.match(notice.textContent, /stopped.*Retry.*same file/);
-    assert.equal(retry.hidden, false);
-    assert.equal(latestOutcome().err_code, code);
-    assert.equal(events.find(row => row.event === "error").fields.err_code, code);
-    assert.doesNotMatch(JSON.stringify([notice.textContent, events, latestOutcome()]), /orchid-canary|secret.wav|example.com|err_msg/);
-    retry.click();
-    await until(() => !body.inert);
-    assert.equal(attempts.length, 2);
-    assert.equal(attempts[1], input);
-    assert.equal(body.firstChild.textContent, "Review ready");
-    assert.equal(retry.hidden, true);
-    assert.equal(notice.textContent, "");
-    const starts = events.filter(row => row.event === "run_started");
-    assert.equal(starts[1].fields.retry_of, starts[0].fields.run);
-    assert.doesNotMatch(JSON.stringify(events), /orchid-canary|secret.wav|example.com|err_msg/);
-  });
-}
 
 test("a failed replacement restores lost focus without taking it from another control or frame", async t => {
   stubNeed(t, "upscale", async (ctx, [file]) => {
@@ -673,7 +380,7 @@ test("Clean Up Audio keeps the last recording until a confirmed voice handoff su
     if (file.name === "broken.wav") throw new Error("Could not clean recording");
     ctx.show(Object.assign(document.createElement("div"), { textContent: file.name }));
   });
-  const { drawer, body, fileName } = setupStudio(t, { id: "clean-audio", name: "Clean Up Audio" });
+  const { drawer, body, fileName, retry } = setupStudio(t, { id: "clean-audio", name: "Clean Up Audio" });
   t.after(() => drawer.dispose());
   const send = name => drawer.acceptFiles([new File(["wav"], name)], { via: "other" });
   const confirm = () => document.querySelector("dialog[open]").querySelectorAll("button")
@@ -688,6 +395,12 @@ test("Clean Up Audio keeps the last recording until a confirmed voice handoff su
   await until(() => !body.inert);
   assert.equal(body.children[0].textContent, "first.wav");
   assert.equal(fileName.textContent, "first.wav");
+  // The person already agreed to this replacement, so Retry starts it.
+  retry.click();
+  assert.equal(document.querySelector("dialog[open]"), null);
+  assert.ok(body.inert);
+  await until(() => !body.inert);
+  assert.equal(body.children[0].textContent, "first.wav");
   send("second.wav");
   confirm();
   await until(() => body.children[0]?.textContent === "second.wav" && !body.inert);

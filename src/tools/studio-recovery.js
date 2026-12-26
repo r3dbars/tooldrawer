@@ -1,16 +1,10 @@
-import { errorFields } from "../telemetry/vocab.js";
+// Loaded only after a failure, so its wording adds nothing to a page's first load.
 import { INCOMPLETE_WAV } from "./wav-input.js";
 import { NO_AUDIO_TRACK } from "./mp4-audio.js";
 import {
   MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES,
   MAX_REMOVE_MUSIC_PHONE_MINUTES, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES,
 } from "./limits.js";
-
-// Classify before dropping the message, even for the local diagnostic log.
-export function drawerDiagnostic(error) {
-  const { err_name: name, err_code: code, status } = errorFields(error);
-  return { name, code, status };
-}
 
 // The panel and the tool can be bundled separately. Only wordLoadFailure sets
 // this, from fixed model codes. A worker reply cannot supply symbol properties.
@@ -54,7 +48,7 @@ function fileAdvice(id, noun, { code, name, message }) {
     if (noun === "recording") return `Choose a shorter recording under ${id === "identify-speakers" ? MAX_FILE_MB : MAX_BROWSER_AUDIO_MB} MB.`;
     return "This file is too large. Choose a smaller copy.";
   }
-  if (name === "HeicUnsupportedError") return "This browser cannot read HEIC photos. Export a JPEG copy and choose it here.";
+  if (name === "HeicUnsupportedError") return "This browser can’t open HEIC photos. Export a JPEG copy and choose it here.";
   if (code === "empty_input") return noun === "video" ? "No speech found. Try a video with a clear voice." : "This file is empty. Choose another copy.";
   if (id === "identify-speakers" && code === "bad_format") return transcriptAdvice + " You can also open the recording alone.";
   if (noun === "photo") return photoAdvice;

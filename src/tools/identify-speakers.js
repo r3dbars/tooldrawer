@@ -10,10 +10,11 @@ import {
   resetPicker,
   save,
 } from "./controls.js";
-import { drawerDiagnostic, transcriptAdvice } from "./studio-recovery.js";
+import { transcriptAdvice } from "./studio-recovery.js";
 import { playFailed, transport, waveform } from "./transport.js";
 import { control, reportError } from "../ui/metrics.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
+import { drawerDiagnostic } from "../telemetry/vocab.js";
 import {
   SAMPLE_RATE,
   applySpeakerEdits,

@@ -126,7 +126,7 @@ test("a cutout round trip preserves transparency, export size and the previous r
   cutoutResult = null;
   button(dialog(), "Replace result").click();
   await ready();
-  assert.match(cutout.textContent, /Could not create the cutout/);
+  assert.match(cutout.textContent, /Your previous result is still here/);
   button(cutout, "Transparent").click();
   await button(cutout, "Save transparent PNG").onclick();
   assert.deepEqual(await saved.at(-1).blob.bytes(), await transparent.bytes());
