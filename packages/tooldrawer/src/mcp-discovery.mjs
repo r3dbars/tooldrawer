@@ -13,31 +13,218 @@ const MAX_BROWSE_LOCAL = 15;
 const MAX_SEARCH_LOCAL = 8;
 
 const STOPWORDS = new Set((
-  "a an and any are be can do does for from get got has have help how i in into is it me my " +
-  "need now of on or out please ready show so some something that the there this to tool tools " +
-  "tooldrawer up want what which who with you your list all available"
+  "a about after all also am an and any are as at available be before between both but by can could " +
+  "do does each either else every few for from get got has have help here how i if in into is it its " +
+  "just less let like list may me might more most much must my need no nor not now of off on once one " +
+  "only or other our out over own per please plus ready same should show since so some something still " +
+  "such than that the their them then there these they this those through to too tool tools tooldrawer " +
+  "under until up very via want was we were what when where whether which while who will with without " +
+  "would you your"
 ).split(" "));
 
 const GENERIC = new Set((
-  "audio sound voice speech recording recordings video videos clip clips footage movie film " +
-  "photo photos image images picture pictures file files document documents pdf pdfs text txt " +
-  "mp3 mp4 wav m4a mov webm ogg flac png jpg jpeg webp save export local locally computer free " +
-  "copy new make create turn use run open result input output"
+  "audio sound voice voices speech recording recordings video videos vid vids clip clips footage movie movies film films " +
+  "vlog vlogs reel reels scene scenes frame frames photo photos image images picture pictures pic pics screenshot screenshots " +
+  "file files folder folders directory document documents doc docs pdf pdfs page pages text txt email emails " +
+  "media podcast podcasts interview interviews meeting meetings memo memos stream streams track tracks song songs music " +
+  "mp3 mp4 wav m4a m4v mov webm ogg flac aac opus wma aiff aif mkv avi wmv flv " +
+  "png jpg jpeg webp tiff tif avif heic heif gif svg bmp ico json csv xml yaml yml html md markdown " +
+  "docx pptx ppt xlsx xls zip tar gz rar pcm khz hz mono stereo h.264 h264 libx264 hdr sdr " +
+  "save saved export exported share shared local locally computer device desktop phone web online browser free offline " +
+  "private privately copy copied new make maker create turn use run open result results return input output " +
+  "path paths name names metadata size sizes length width height dimensions pixel pixels px duration durations " +
+  "second seconds sec minute minutes min hour hours time times timed byte bytes mb kb gb sha sha256 hash " +
+  "format formats count counts total max min default optional optionally short long small large big wide full " +
+  "plain raw clear simple fast quick old good better best super english word words line lines paragraph paragraphs " +
+  "content contents data info description argument stdin mode auto preset level detail speed start end " +
+  "score confidence reason metrics statistics stats receipt multiple query queries controls true false " +
+  "ffmpeg ffprobe chrome google mac windows linux node wasm onnx quantized bundled installed natively native " +
+  "add edit edited editing editor remove remover removal find finder search cut trim read separate separated " +
+  "separation extract extractor reduce reduction detect detector identify label labels strip align keep keeps " +
+  "clean cleaned cleaner cleanup enhance enhanced enhancer generate generated generating generator burn burned burning " +
+  "follow follows following reference ranked background subject talking head horizontal landscape"
 ).split(" "));
 
+// Common English words one edit away from a catalog keyword that are not typos.
+const NOT_TYPOS = new Set((
+  "audit chapter charter clatter clear noise output recover remote render rename revolution " +
+  "scale scene shall share smell sneak speed spoken stall steak"
+).split(" "));
+
+const EXTRA_TERMS_BY_CLI = Object.freeze({
+  speak: "spoken",
+  transcribe: "srt vtt webvtt",
+  cutout: "transparent backdrop foreground silhouette",
+  "clean-audio": "noisy hiss static hum buzz rumble chatter",
+  upscale: "pixelated sharpen",
+  "edit-video": "uh uhs",
+  "add-captions": "karaoke hardcoded",
+  "reframe-video": "shorts reels tiktok",
+  "remove-music": "dialogue instrumental backing bgm",
+});
+
+// High-value words that are generic on their own (so "music" or "background" alone
+// never offers a tool) but still benefit from 1-edit typo correction inside job phrases
+// like "remove backgroud from photo" or "remove musci from video".
+const PHRASE_TYPO_WORDS = ["background", "music"];
+
+const isPureNumber = (token) => /^\d+(?:\.\d+)?$/.test(token);
+const isGenericToken = (token) => GENERIC.has(token) || isPureNumber(token);
+
 const norm = (value) => String(value ?? "").toLowerCase().trim();
-const tokenize = (value) => norm(value)
-  .split(/[^a-z0-9+.#]+/)
-  .map((t) => t.replace(/^[.#]+|[.#]+$/g, ""))
+const preprocess = (value) => norm(value)
+  .replace(/(\d)\s*×/g, "$1x")
+  .replace(/\.(mp3|m4a|m4v|wav|mp4|webm|mov|mkv|ogg|flac|aac|jpe?g|png|webp|heic|heif|tiff?|avif|gif|svg|pdf|txt|srt|vtt|json|csv)\b/g, " $1")
+  .replace(/(?<!\d):|:(?!\d)/g, " ");
+const tokenize = (value) => preprocess(value)
+  .split(/[^a-z0-9+.#:]+/)
+  .map((t) => t.replace(/^[.#:]+|[.#:]+$/g, ""))
   .filter((t) => t && !STOPWORDS.has(t));
-const stem = (word) => (word.length <= 4 ? word : word.replace(/(ing|ers|er|ed|es|s|e|ion|ions)$/, ""));
+const stem = (word) => {
+  if (word.length <= 4) return word;
+  if (word === "speaker" || word === "speakers") return "speaker";
+  if (word === "spoken") return "spoken";
+  return word.replace(/(ing|ers|er|ed|es|s|e|ion|ions)$/, "");
+};
+
+function withinOneEdit(a, b) {
+  if (a === b) return true;
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0;
+  while (i < la && i < lb && a[i] === b[i]) i++;
+  if (la === lb) {
+    if (a.slice(i + 1) === b.slice(i + 1)) return true;
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
+  }
+  return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+
+const QUERY_PHRASES = [
+  [/\b(?:speech|audio|video|recording|mp3|m4a|wav|mp4|webm|mov|ogg|flac)[\s-]+(?:in)?to[\s-]+(?:text|txt)\b/g, " stt "],
+  [/\btext[\s-]*(?:in)?to[\s-]*(?:speech|audio|wav|spoken(?:\s+(?:wav|audio))?)\b/g, " tts "],
+  [/\b(?:turn|convert)\s+(?:my\s+|this\s+|the\s+)?(?:text|script|notes?|paragraph|article|draft)\s+(?:in)?to\s+(?:a\s+|an\s+)?(?:spoken\s+)?(?:wav|audio|speech|voice)\b/g, " tts "],
+  [/\bbackground[\s-]+(?:noise|chatter|hiss|hum|buzz|static)\b/g, " denoise "],
+  [/\b(?:remove|strip|cut|delete|erase|drop|clear|separate|split|get rid of|take out)\s+(?:(?:the|my|this|all|any|background)\s+){0,2}(?:music|song|soundtrack|bgm|backing track)\b/g, " soundtrack vocal isolation "],
+  [/\b(?:no|remove(?:\s+the)?|erase(?:\s+the)?)\s+background\b(?!\s+(?:noise|music|soundtrack|song|hiss|hum|chatter|static)\b)/g, " cutout background "],
+  [/\bcut[\s-]+out\b/g, " cutout "],
+  [/\bout[\s-]+loud\b/g, " aloud "],
+  [/\b9\s*x\s*16\b/g, " 9:16 "],
+  [/\b16\s*x\s*9\b/g, " 16:9 "],
+  [/\b(?:clean[\s-]+up|enhance)\s+(?:my\s+|this\s+|the\s+|our\s+|a\s+)?(?:(?:noisy|podcast|interview|meeting|voice|audio)\s+){0,2}(?:audio|voice|speech|recording|podcast|interview|sound|wav|mp3|m4a)\b/g, " denoise clean audio "],
+  [/\b(?:burn(?:ed|ing)?|hard ?cod(?:e|ed|ing)|embed(?:ded|ding)?)\s+(?:\w+\s+){0,3}(?:srt|vtt|webvtt|subtitles?)\s+(?:files?\s+)?(?:in|into|on|onto)\s+(?:\w+\s+){0,2}(?:videos?|mp4|mov|webm|clips?)\b/g, " burn captions "],
+  [/\bsearch\s+(?:a\s+|my\s+|this\s+|the\s+|local\s+)?(?:videos?|mp4|mov|mkv|webm|footage|clips?)\b/g, " find moments search video "],
+];
+
+function expandQuery(value) {
+  let out = ` ${preprocess(value)} `;
+  for (const [pattern, replacement] of QUERY_PHRASES) out = out.replace(pattern, replacement);
+  return out.trim();
+}
+
+const QUERY_DOMAIN_RE = [
+  ["audio", /\b(?:audio|wav|mp3|m4a|ogg|flac|aac|podcast|voice ?(?:memos?|notes?|recordings?)|voicemail|sound|recordings?|songs?|tracks?|vocals?|dialogue|narration|speech|music|soundtrack)\b/],
+  ["video", /\b(?:videos?|vids?|mp4|mov|webm|mkv|m4v|footage|vlogs?|reels?|tiktoks?|shorts|films?|movies?|clips?|webcam|screen recordings?)\b/],
+  ["image", /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|heic|heif|avif|tiff?|svg|gif|selfies?|headshots?|portraits?|screenshots?|icons?|logos?|stickers?|scans?|scanned)\b/],
+  ["pdf", /\b(?:pdfs?)\b/],
+  ["text", /\b(?:text|txt|markdown|md|json|csv|xml|yaml|html|srt|vtt|subtitles?|transcripts?|scripts?|drafts?|essays?|articles?|emails?|paragraphs?|sentences?|notes?|words|docx?)\b/],
+];
+
+const TOOL_DOMAIN_RE = [
+  ["audio", /\b(?:audio|wav|mp3|m4a|ogg|flac|speech|voice|spoken|recording|podcast|vocals?|music|soundtrack|denoise|noise|diariz\w*|speakers?)\b/i],
+  ["video", /\b(?:videos?|mp4|mov|webm|mkv|m4v|footage|vlog|talking[- ]head|9:16|vertical|captions?|highlights?|moments?|scenes?)\b/i],
+  ["image", /\b(?:photos?|pictures?|images?|png|jpe?g|webp|tiff|avif|pixels?|cutout|upscal\w*|exif|thumbnails?|still image)\b/i],
+  ["pdf", /\b(?:pdfs?)\b/i],
+  ["text", /\b(?:text|txt|script|transcripts?|subtitles?|srt|vtt|aloud|narrat\w*)\b/i],
+];
+
+function domainsOfQuery(phrase) {
+  const domains = new Set();
+  for (const [name, re] of QUERY_DOMAIN_RE) {
+    if (re.test(phrase)) domains.add(name);
+  }
+  return domains;
+}
+
+function domainsOfTool(tool) {
+  const domains = new Set();
+  const text = [tool.id.replaceAll("-", " "), tool.title, tool.summary, tool.inputSummary ?? tool.input ?? ""].join(" ");
+  for (const [name, re] of TOOL_DOMAIN_RE) {
+    if (re.test(text)) domains.add(name);
+  }
+  return domains;
+}
+
+const IMAGE_FMT = "heic|heif|png|jpe?g|webp|bmp|tiff?|svg|avif|ico|gif";
+const MEDIA_FMT = "mp3|m4a|wav|ogg|opus|flac|aac|wma|aiff?|mp4|m4v|mov|avi|mkv|webm|wmv|flv|3gp";
+const SUPPORTED_JOB_WORD = /\b(?:background|transparent|cut ?out|upscal\w*|enlarge|super ?res\w*|resolution|\d ?x|transcri\w*|subtitles?|captions?|srt|vtt|noise|noisy|denoise|fillers?|ums?|uhs?|pauses?|vertical|portrait|9:16|9 16|reframe|music|soundtrack|vocals?|speakers?|diari[sz]\w*|moments?|highlights?|aloud|narrat\w*|voice ?over|tts|stt|spoken)\b/;
+const OTHER_LANG = "german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch|spanish|polish|vietnamese|thai|turkish";
+const IMAGE_PAIR_RE = new RegExp(`\\b(${IMAGE_FMT})(?: (?:files?|images?|photos?|pictures?))? (?:in)?to (?:an? )?(${IMAGE_FMT})\\b`);
+const MEDIA_PAIR_RE = new RegExp(`\\b(${MEDIA_FMT}|videos?|audio|recordings?)(?: files?)? (?:in)?to (?:an? )?(${MEDIA_FMT}|gif)\\b`);
+const FOREIGN_SPEECH_RE = new RegExp(`\\b(?:${OTHER_LANG}) (?:language )?(?:speech|audio|recordings?|interviews?|videos?|voice memos?|calls?|podcasts?|transcri\\w*|subtitles?|captions?|mp[34]|wav)\\b|\\b(?:in|into|to) (?:${OTHER_LANG})\\b`);
+
+// Compact local guards for explicitly unsupported operations (format conversion,
+// compression, translation, opposite-direction edits). Self-retires if a tool in
+// `tools` covers the rule in its own title/summary.
+const LOCAL_BOUNDARIES = [
+  {
+    test: (q) => {
+      if (SUPPORTED_JOB_WORD.test(q)) return false;
+      const img = q.match(IMAGE_PAIR_RE);
+      if (img && img[1].replace("jpeg", "jpg") !== img[2].replace("jpeg", "jpg")) return true;
+      const media = q.match(MEDIA_PAIR_RE);
+      if (media && media[1] !== media[2]) return true;
+      return /\b(?:save|export|convert\w*|turn|change) (?:\w+ ){0,4}(?:as|to|into) (?:an? )?(?:mp3|m4a|ogg|aac|flac|opus|avi|mov|mkv|gif|jpe?g|webp|svg|heic|tiff?|pdf|docx?|word|pptx?|xlsx?|csv)\b/.test(q);
+    },
+  },
+  {
+    test: (q) =>
+      /\b(?:compress\w*|shrink|reduce (?:the |its |their )?(?:file )?size|smaller (?:file|size))\b/.test(q) &&
+      /\b(?:pdfs?|videos?|mp4|mov|images?|photos?|pictures?|jpe?g|png|files?|zip)\b/.test(q) &&
+      !/\b(?:pauses?|silences?|gaps?|dead air)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /(?<!\bwithout )\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||
+      (/\b(?:transcri\w*|speech to text|audio to text|subtitles?|captions?)\b/.test(q) && FOREIGN_SPEECH_RE.test(q)),
+  },
+  {
+    test: (q) =>
+      /(?<!not |don t |without )\b(?:add|put|insert|mix in|overlay|generate|create|make) (?:(?!(?:and|then|to|on|with|remove|strip|keep|no|not|captions?|subtitles?)\b)\w+ ){0,3}(?:music|song|soundtrack|noise|hiss|pauses?|silence|filler words?)\b(?! (?:remov\w*|reduction|suppression)\b)/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:remove|erase|strip|delete|hide|disable|turn off|get rid of) (?:(?!(?:add|and(?! captions| subtitles| subs)|then|from|ums?|fillers?|words?|pauses?|silences?|noise|background|music)\b)\w+ ){0,3}(?:captions?|subtitles?|subs)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\bblur(?:ring|red)?\b/.test(q) && !/\b(?:unblur|sharpen|upscal\w*|super resolution)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|clips?)\b/.test(q) &&
+      /\b(?:make|turn|convert|change|crop|resize|reframe|export) (?:\w+ ){0,6}(?:to |into |as )?(?:a |an )?(?:square|horizontal|landscape|widescreen|16:9|16 9|1:1|1 1|4:5|4 5)\b/.test(q) &&
+      !/\b(?:to|into|as|for) (?:a |an )?(?:vertical|portrait|9:16|9 16|shorts|reels|tiktok)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      !/\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|clips?|audio|wav|mp3|m4a|podcast|recording)\b/.test(q) &&
+      /\b(?:captions?|subtitles?)\b/.test(q) &&
+      /\b(?:photos?|pictures?|pics?|images?|selfies?|screenshots?|png|jpe?g|posts?|instagram|social)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:fade (?:in|out)|loop)\b/.test(q) &&
+      /\b(?:music|song|soundtrack|audio|track|video)\b/.test(q),
+  },
+];
 
 function bigramsOf(text) {
   const raw = tokenize(text);
   const out = [];
   for (let i = 0; i + 1 < raw.length; i++) {
     const a = raw[i], b = raw[i + 1];
-    if (a === b || (GENERIC.has(a) && GENERIC.has(b))) continue;
+    if (a === b || (isGenericToken(a) && isGenericToken(b))) continue;
     const ra = stem(a), rb = stem(b);
     if (ra.length >= 2 && rb.length >= 2) out.push(ra + "_" + rb);
   }
@@ -48,38 +235,81 @@ const OTHER_BY_CLI = new Map(
   Object.entries(OTHER_NAMES).map(([id, names]) => [id === "voice" ? "speak" : id, names]),
 );
 
+const EXACT_ALIAS_TO_CLI = new Map(
+  Object.entries(OTHER_NAMES).flatMap(([id, names]) => {
+    const cli = id === "voice" ? "speak" : id;
+    return [id, ...names].map((name) => [fold(name), cli]);
+  }),
+);
+
 function buildLocalIndex(tools) {
   const rootDf = new Map();
   const bigramDf = new Map();
+  const exactWords = new Set();
+  const specificWords = new Set();
+  const specificRoots = new Set();
+  const foldedTargets = [];
+  const seenFolded = new Set();
+  const addTarget = (name, tool) => {
+    const key = fold(name);
+    if (key.length >= 5 && !seenFolded.has(key)) {
+      seenFolded.add(key);
+      foldedTargets.push({ key, tool });
+    }
+  };
   const items = tools.map((tool, index) => {
     const wordsByInitial = new Map();
     const roots = new Set();
     const bigrams = new Set();
     const aliases = OTHER_BY_CLI.get(tool.cliName) ?? [];
-    for (const [text, weight, forBg] of [
-      [tool.id.replaceAll("-", " "), 6, true],
-      [tool.cliName.replaceAll("-", " "), 6, true],
-      [tool.title, 6, true],
-      [tool.mcpName.replaceAll("_", " "), 5, false],
-      [aliases.join(" "), 4, true],
-      [tool.summary, 3, true],
-      [tool.inputSummary, 2, false],
-      [tool.outputSummary, 2, false],
-      [tool.model, 1.5, false],
+    const extraTerms = EXTRA_TERMS_BY_CLI[tool.cliName] ?? "";
+    addTarget(tool.id, tool);
+    addTarget(tool.cliName, tool);
+    addTarget(tool.mcpName, tool);
+    addTarget(tool.title, tool);
+    for (const alias of aliases) addTarget(alias, tool);
+    for (const [text, weight, forBg, canSpecify] of [
+      [tool.id.replaceAll("-", " "), 6, true, true],
+      [tool.cliName.replaceAll("-", " "), 6, true, true],
+      [tool.title, 6, true, true],
+      [tool.mcpName.replaceAll("_", " "), 5, false, true],
+      [aliases.join(" "), 4, true, true],
+      [extraTerms, 3.5, false, true],
+      [tool.summary, 3, true, true],
+      [tool.model, 1.5, false, true],
+      [tool.inputSummary ?? tool.input, 0.8, false, false],
+      [tool.outputSummary ?? tool.output, 0.8, false, false],
     ]) {
       for (const word of tokenize(text)) {
         const root = stem(word);
-        if (weight >= 2) roots.add(root);
+        exactWords.add(word);
+        if (canSpecify) {
+          roots.add(root);
+          if (!isGenericToken(word) && word.length >= 5) {
+            specificWords.add(word);
+            specificRoots.add(root);
+          }
+        }
         if (!wordsByInitial.has(word[0])) wordsByInitial.set(word[0], []);
-        wordsByInitial.get(word[0]).push({ word, root, weight });
+        wordsByInitial.get(word[0]).push({ word, root, weight, canSpecify });
       }
       if (forBg) for (const bg of bigramsOf(text)) bigrams.add(bg);
     }
     for (const root of roots) rootDf.set(root, (rootDf.get(root) ?? 0) + 1);
     for (const bg of bigrams) bigramDf.set(bg, (bigramDf.get(bg) ?? 0) + 1);
-    return { tool, index, wordsByInitial, bigrams };
+    const jobText = ` ${preprocess([tool.id.replaceAll("-", " "), tool.title, tool.summary].join(" "))} `;
+    return { tool, index, wordsByInitial, bigrams, domains: domainsOfTool(tool), jobText };
   });
-  return { items, n: items.length, rootDf, bigramDf };
+  return {
+    items,
+    n: items.length,
+    rootDf,
+    bigramDf,
+    exactWords,
+    specificWords: [...new Set([...specificWords, ...PHRASE_TYPO_WORDS])],
+    specificRoots,
+    foldedTargets,
+  };
 }
 
 const smoothIdf = (df, n) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
@@ -91,6 +321,33 @@ function getLocalIndex(tools) {
     indexCache.set(tools, idx);
   }
   return idx;
+}
+
+function correctToken(token, corpus) {
+  if (token.length < 5 || isGenericToken(token) || NOT_TYPOS.has(token)) return token;
+  if (corpus.exactWords.has(token) || corpus.specificRoots.has(stem(token))) return token;
+  let best = null;
+  for (const word of corpus.specificWords) {
+    const sameStart = word[0] === token[0] || (token.length >= 6 && word[0] === token[1] && word[1] === token[0]);
+    if (!sameStart || !withinOneEdit(token, word)) continue;
+    if (best && best !== word) return token;
+    best = word;
+  }
+  return best ?? token;
+}
+
+function findTypoTarget(exactFold, typed, corpus) {
+  if (exactFold.length < 5 || typed.split(/\s+/).length > 3) return null;
+  const rawWords = tokenize(typed);
+  if (rawWords.length && rawWords.every((w) => isGenericToken(w) || NOT_TYPOS.has(w))) return null;
+  let winner = null;
+  let tie = false;
+  for (const { key, tool } of corpus.foldedTargets) {
+    if (!withinOneEdit(exactFold, key)) continue;
+    if (!winner) winner = tool;
+    else if (winner !== tool) tie = true;
+  }
+  return winner && !tie ? winner : null;
 }
 
 /**
@@ -113,17 +370,40 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit = MAX_SEARC
   const exactFold = fold(typed);
   const direct =
     tools.find((t) => fold(t.id) === exactFold || fold(t.cliName) === exactFold || fold(t.mcpName) === exactFold) ??
-    tools.find((t) => fold(t.title) === exactFold);
+    tools.find((t) => fold(t.title) === exactFold || fold(t.title.replace("&", "and")) === exactFold);
   if (direct) return { query: typed, total: tools.length, truncated: false, matches: [direct] };
 
-  // Pass 2: alias lookup from OTHER_NAMES when no live tool owns that exact name.
-  const aliasCmd = suggestCommand(typed, { toolsOnly: true });
-  if (aliasCmd && typed.split(/\s+/).length <= 3) {
-    const aliased = tools.find((t) => t.cliName === aliasCmd);
+  // Non-Latin queries have no English terms to match; never fall back to browse.
+  if (/\p{L}/u.test(typed) && !/[a-z0-9]/i.test(typed)) {
+    return { query: typed, total: tools.length, truncated: false, matches: [] };
+  }
+
+  // Pass 2: exact alias lookup from OTHER_NAMES when no live tool owns that exact name.
+  const exactAliasCli = EXACT_ALIAS_TO_CLI.get(exactFold) ?? (exactFold.length >= 4 ? EXACT_ALIAS_TO_CLI.get(exactFold.replace(/s$/, "")) : undefined);
+  if (exactAliasCli) {
+    const aliased = tools.find((t) => t.cliName === exactAliasCli);
     if (aliased) return { query: typed, total: tools.length, truncated: false, matches: [aliased] };
   }
 
-  const tokens = [...new Set(tokenize(typed))].map((token) => ({ token, root: stem(token) }));
+  const corpus = getLocalIndex(tools);
+
+  // Pass 2b: single-edit misspelling of a live tool name or known alias.
+  const typoMatch = findTypoTarget(exactFold, typed, corpus);
+  if (typoMatch) return { query: typed, total: tools.length, truncated: false, matches: [typoMatch] };
+
+  // Pass 3: reject explicitly unsupported operations unless a live tool covers them.
+  const boundaryPhrase = ` ${preprocess(typed).replace(/[^a-z0-9:]+/g, " ").trim()} `;
+  for (const rule of LOCAL_BOUNDARIES) {
+    if (!rule.test(boundaryPhrase)) continue;
+    if (!corpus.items.some((item) => rule.test(item.jobText))) {
+      return { query: typed, total: tools.length, truncated: false, matches: [] };
+    }
+  }
+
+  const correctedQuery = preprocess(typed).replace(/[a-z]{5,}/g, (w) => correctToken(w, corpus));
+  const expanded = expandQuery(correctedQuery);
+  const rawTokens = tokenize(expanded).map((t) => correctToken(t, corpus));
+  const tokens = [...new Set(rawTokens)].map((token) => ({ token, root: stem(token) }));
   if (!tokens.length) {
     const truncated = tools.length > MAX_BROWSE_LOCAL;
     return {
@@ -134,20 +414,26 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit = MAX_SEARC
     };
   }
 
-  const queryBigrams = [...new Set(bigramsOf(typed))];
-  const corpus = getLocalIndex(tools);
-  const scored = corpus.items.map(({ tool, index, wordsByInitial, bigrams }) => {
+  const queryBigrams = [...new Set(bigramsOf(rawTokens.join(" ")))];
+  const qDomains = domainsOfQuery(` ${preprocess(typed)} `);
+  const scored = corpus.items.map(({ tool, index, wordsByInitial, bigrams, domains }) => {
     let score = 0;
     let specificHits = 0;
     for (const { token, root } of tokens) {
       const bucket = wordsByInitial.get(token[0]);
       if (!bucket) continue;
       for (const cand of bucket) {
+        if (root === "speaker" && cand.root === "speak") continue;
         const exact = cand.word === token || (root.length >= 4 && cand.root === root);
-        if (exact || (token.length >= 3 && cand.word.startsWith(token)) || (cand.word.length >= 4 && token.startsWith(cand.word))) {
+        const morph = !exact && (
+          (tokens.length === 1 && token.length >= 4 && !isGenericToken(token) && cand.word.startsWith(token)) ||
+          (root.length >= 4 && !isGenericToken(token) && !isGenericToken(cand.word) && cand.word.startsWith(root) && cand.word.length <= root.length + 5) ||
+          (cand.root.length >= 5 && !isGenericToken(token) && !isGenericToken(cand.word) && token.startsWith(cand.root) && token.length <= cand.root.length + 6)
+        );
+        if (exact || morph) {
           const idf = smoothIdf(corpus.rootDf.get(cand.root) ?? 1, corpus.n);
           const precision = exact ? 1.15 : 0.85;
-          if (GENERIC.has(token) || GENERIC.has(cand.word)) {
+          if (!cand.canSpecify || isGenericToken(token) || isGenericToken(cand.word)) {
             score += 0.35 * cand.weight * Math.min(idf, 1.2);
           } else {
             score += cand.weight * idf * precision;
@@ -163,13 +449,15 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit = MAX_SEARC
         specificHits += 1;
       }
     }
-    return { tool, index, score, specificHits };
+    const domainMatch = qDomains.size === 0 || domains.size === 0 || [...qDomains].some((d) => domains.has(d));
+    return { tool, index, score, specificHits, domainMatch };
   });
 
-  const top = Math.max(0, ...scored.map((r) => r.score));
-  const floor = Math.max(2, top * 0.35);
-  const matches = scored
-    .filter((r) => r.score >= floor && (tokens.length < 2 || r.specificHits > 0))
+  const eligible = scored.filter((r) => r.specificHits > 0 && r.domainMatch);
+  const top = Math.max(0, ...eligible.map((r) => r.score));
+  const floor = Math.max(2, top * 0.25);
+  const matches = eligible
+    .filter((r) => r.score >= floor)
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .slice(0, limit)
     .map((r) => r.tool);
