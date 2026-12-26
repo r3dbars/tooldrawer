@@ -16,6 +16,7 @@ import {
   audioRmsSampleWindows,
   averageEmbeddings,
   clampFps,
+  compareMomentRank,
   cosineSim,
   createClipTokenizer,
   defaultHighlightMinGap,
@@ -23,6 +24,8 @@ import {
   formatMomentsCsv,
   formatTimestamp,
   l2Normalize,
+  MIN_MOMENT_SEC,
+  padMomentWindow,
   queryPrompts,
   rankHighlightMoments,
   rankQueryMoments,
@@ -496,6 +499,307 @@ test("sampleTimestamps keeps the fallback inside the half-open window after roun
   // Adjacent floats have no representable interior midpoint.
   const start = 1 + Number.EPSILON;
   assert.deepEqual(sample(start, start + Number.EPSILON), [start]);
+});
+
+function assertFiniteMoments(moments, durationSec) {
+  assert.ok(Array.isArray(moments));
+  for (const m of moments) {
+    assert.equal(Number.isFinite(m.start), true, "start must be finite");
+    assert.equal(Number.isFinite(m.end), true, "end must be finite");
+    assert.equal(Number.isFinite(m.peakSec), true, "peakSec must be finite");
+    assert.equal(Number.isFinite(m.score), true, "score must be finite");
+    assert.equal(Number.isNaN(m.score), false);
+    assert.ok(m.start >= 0, `start ${m.start} >= 0`);
+    assert.ok(m.end <= durationSec + 1e-12, `end ${m.end} <= duration ${durationSec}`);
+    assert.ok(m.end >= m.start, `end ${m.end} >= start ${m.start}`);
+    assert.ok(m.peakSec >= m.start - 1e-12 && m.peakSec <= m.end + 1e-12, "peak inside clip");
+    const dur = m.end - m.start;
+    if (m.end < durationSec - 1e-9 && durationSec + 1e-12 >= MIN_MOMENT_SEC) {
+      assert.ok(dur + 1e-9 >= MIN_MOMENT_SEC, `clip ${dur}s respects min duration when EOF has room`);
+    }
+  }
+}
+
+test("cosineSim and l2Normalize stay finite for zero, NaN, and infinite vectors", () => {
+  assert.equal(cosineSim([Infinity, 1], [1, 0]), 0);
+  assert.equal(cosineSim([NaN, 1], [1, 0]), 0);
+  assert.equal(cosineSim([], [1]), 0);
+  assert.deepEqual(Array.from(l2Normalize([Infinity, 1])), [0, 0]);
+  assert.deepEqual(Array.from(l2Normalize([NaN, 1])), [0, 0]);
+  assert.deepEqual(Array.from(l2Normalize([0, 0])), [0, 0]);
+  assert.deepEqual(
+    Array.from(averageEmbeddings([new Float32Array([NaN, 1]), l2Normalize([1, 0])])),
+    [1, 0],
+  );
+});
+
+test("padMomentWindow clamps to the file, respects min duration, and never rounds past EOF", () => {
+  assert.equal(MIN_MOMENT_SEC, 0.5);
+  assert.deepEqual(padMomentWindow(9.9, 9.9, 2, 10.006), { start: 7.9, end: 10.006 });
+  assert.ok(padMomentWindow(9.9, 9.9, 2, 10.006).end <= 10.006);
+  assert.deepEqual(padMomentWindow(0.1, 0.1, 2, 0.2), { start: 0, end: 0.2 });
+  assert.deepEqual(padMomentWindow(0, 0, 2, 10), { start: 0, end: 2 });
+  assert.deepEqual(padMomentWindow(0, 0, 0, 10), { start: 0, end: 0.5 });
+  assert.deepEqual(padMomentWindow(9.9, 9.9, 0, 10), { start: 9.9, end: 10 });
+  assert.deepEqual(padMomentWindow(0.63, 0.63, 0, 3.1), { start: 0.63, end: 1.13 });
+  assert.deepEqual(padMomentWindow(-4, 1, 2, 8), { start: 0, end: 3 });
+  assert.deepEqual(padMomentWindow(6, 2, 1, 10), padMomentWindow(2, 6, 1, 10));
+  assert.deepEqual(padMomentWindow(5, 5, 1e9, 10), { start: 0, end: 10 });
+  assert.deepEqual(padMomentWindow(5, 5, NaN, 10), { start: 3, end: 7 });
+  assert.deepEqual(padMomentWindow(1, 2, 1, 0), { start: 0, end: 0 });
+  assert.deepEqual(padMomentWindow(1, 2, 1, Infinity), { start: 0, end: 0 });
+  assert.deepEqual(padMomentWindow(NaN, NaN, 2, 10), { start: 0, end: 2 });
+});
+
+test("compareMomentRank is a deterministic total order", () => {
+  const a = { score: 0.4, peakSec: 12, start: 10, frameIndex: 3, query: "b" };
+  const b = { score: 0.4, peakSec: 12, start: 10, frameIndex: 4, query: "a" };
+  const c = { score: 0.5, peakSec: 99, start: 90, frameIndex: 0, query: "z" };
+  assert.ok(compareMomentRank(c, a) < 0);
+  assert.ok(compareMomentRank(a, b) < 0);
+  assert.equal(compareMomentRank(a, b), -compareMomentRank(b, a));
+  assert.equal(compareMomentRank(a, a), 0);
+  const nan = { score: NaN, peakSec: 0, start: 0, frameIndex: 0 };
+  assert.ok(compareMomentRank(a, nan) < 0);
+});
+
+test("rankHighlightMoments handles silent, constant-volume, short, and invalid inputs without NaN", () => {
+  const q = l2Normalize([1, 0, 0, 0]);
+  assert.deepEqual(rankHighlightMoments([]), []);
+  assert.deepEqual(rankHighlightMoments([{ t: 1, embedding: new Float32Array(4) }]), []);
+  assert.deepEqual(rankHighlightMoments([{ t: 1, embedding: new Float32Array([NaN, 0, 0, 1]) }]), []);
+  assert.deepEqual(rankHighlightMoments([{ t: 1, embedding: new Float32Array([Infinity, 0, 0, 0]) }]), []);
+
+  const tiny = rankHighlightMoments(
+    [{ t: 0.1, embedding: q, audioRms: null }],
+    { durationSec: 0.2, padSec: 2 },
+  );
+  assert.equal(tiny.length, 1);
+  assertFiniteMoments(tiny, 0.2);
+  assert.equal(tiny[0].start, 0);
+  assert.equal(tiny[0].end, 0.2);
+  assert.equal(tiny[0].confidence, "low");
+
+  const silent = [];
+  for (let i = 0; i < 12; i++) {
+    silent.push({ t: i + 0.5, embedding: q, audioRms: 0 });
+  }
+  const silentHits = rankHighlightMoments(silent, { durationSec: 12, padSec: 2 });
+  assert.ok(silentHits.length >= 1);
+  assertFiniteMoments(silentHits, 12);
+  assert.ok(silentHits.every((m) => m.confidence === "low" && m.score < 0.7));
+
+  const constant = [];
+  for (let i = 0; i < 40; i++) {
+    constant.push({
+      t: i + 0.5,
+      embedding: q,
+      audioRms: 0.1 + (i === 22 ? 1e-7 : 0),
+    });
+  }
+  const constantHits = rankHighlightMoments(constant, { durationSec: 40, top: 5, padSec: 2 });
+  assertFiniteMoments(constantHits, 40);
+  assert.ok(
+    constantHits.every((m) => m.confidence === "low" && m.reason !== "High energy" && m.score < 0.7),
+    `constant-volume jitter must not become high-energy, got ${JSON.stringify(constantHits)}`,
+  );
+
+  const eof = rankHighlightMoments(
+    [{ t: 9.9, embedding: l2Normalize([0, 1, 0, 0]), audioRms: 0.2 }],
+    { durationSec: 10.006, padSec: 2 },
+  );
+  assertFiniteMoments(eof, 10.006);
+  assert.ok(eof[0].end <= 10.006);
+
+  const negative = rankHighlightMoments(
+    [
+      { t: -2, embedding: l2Normalize([0, 1, 0, 0]) },
+      { t: 1, embedding: q },
+    ],
+    { durationSec: 5, padSec: 2 },
+  );
+  assertFiniteMoments(negative, 5);
+  assert.ok(negative.every((m) => m.peakSec >= 0));
+});
+
+test("rankHighlightMoments NMS keeps the top peak and is stable for unsorted frames and ties", () => {
+  const base = l2Normalize([1, 0, 0, 0]);
+  const reveal = l2Normalize([0, 1, 0, 0]);
+  const later = l2Normalize([0, 0, 1, 0]);
+  const frames = [];
+  for (let t = 0; t < 40; t++) {
+    let emb = base;
+    if (t >= 10 && t <= 12) emb = reveal;
+    else if (t === 30) emb = later;
+    frames.push({ t, embedding: emb, audioRms: 0.05 });
+  }
+  // A 3s reveal plateau plus a later scene: NMS keeps one peak from the
+  // plateau (the highest-ranked) and still returns the later distinct scene.
+  const hits = rankHighlightMoments(frames, { durationSec: 40, top: 4, padSec: 2, minGapSec: 8 });
+  assertFiniteMoments(hits, 40);
+  const peaks = hits.map((m) => m.peakSec);
+  assert.equal(hits[0].rank, 1);
+  const plateau = peaks.filter((p) => p >= 9 && p <= 13);
+  assert.equal(plateau.length, 1, `one peak from the reveal plateau, got ${peaks}`);
+  assert.ok(peaks.includes(30), `later scene kept, got ${peaks}`);
+  assert.ok(hits[0].score >= hits[hits.length - 1].score);
+
+  const strip = (ms) => ms.map(({ frameIndex: _i, ...rest }) => rest);
+  const sorted = rankHighlightMoments(frames, { durationSec: 40, minGapSec: 8 });
+  const shuffled = rankHighlightMoments([...frames].reverse(), { durationSec: 40, minGapSec: 8 });
+  assert.deepEqual(strip(shuffled), strip(sorted));
+
+  const tied = [];
+  for (let i = 0; i < 16; i++) tied.push({ t: i + 0.5, embedding: base, audioRms: 0.04 });
+  const a = rankHighlightMoments(tied, { durationSec: 16, top: 3 });
+  const b = rankHighlightMoments(tied.slice().reverse(), { durationSec: 16, top: 3 });
+  assert.deepEqual(a.map((m) => m.peakSec), b.map((m) => m.peakSec));
+  for (let i = 1; i < a.length; i++) {
+    assert.ok(a[i - 1].score > a[i].score || a[i - 1].peakSec <= a[i].peakSec);
+  }
+  for (let n = 0; n < 5; n++) {
+    assert.deepEqual(rankHighlightMoments(tied, { durationSec: 16, top: 3 }), a);
+  }
+});
+
+test("rankQueryMoments returns a clean empty result for unusable inputs and clamps padded clips", () => {
+  const q = l2Normalize([1, 0, 0, 0]);
+  assert.deepEqual(rankQueryMoments([], q), []);
+  assert.deepEqual(rankQueryMoments([{ t: 1, embedding: q }], new Float32Array(4)), []);
+  assert.deepEqual(rankQueryMoments([{ t: 1, embedding: q }], new Float32Array([NaN, 0, 0, 1])), []);
+  assert.deepEqual(
+    rankQueryMoments([{ t: 1, embedding: new Float32Array([NaN, 1, 0, 0]) }], q, { minScore: 0 }),
+    [],
+  );
+
+  const eof = rankQueryMoments(
+    [{ t: 9.99, embedding: l2Normalize([0.3, Math.sqrt(1 - 0.09), 0, 0]) }],
+    q,
+    { durationSec: 10.006, padSec: 2, minScore: 0.16 },
+  );
+  assert.equal(eof.length, 1);
+  assertFiniteMoments(eof, 10.006);
+
+  const negative = rankQueryMoments(
+    [
+      { t: -3, embedding: l2Normalize([0.4, Math.sqrt(1 - 0.16), 0, 0]) },
+      { t: 1, embedding: l2Normalize([0.2, Math.sqrt(1 - 0.04), 0, 0]) },
+    ],
+    q,
+    { durationSec: 6, padSec: 2, minScore: 0.16 },
+  );
+  assertFiniteMoments(negative, 6);
+  assert.ok(negative.every((m) => m.peakSec >= 0 && m.start >= 0));
+});
+
+test("rankQueryMoments merges overlapping and near-adjacent pads without dropping the top peak", () => {
+  const q = l2Normalize([1, 0, 0, 0]);
+  const sim = (s) => l2Normalize([s, Math.sqrt(1 - s * s), 0, 0]);
+  // Overlapping post-pad windows: higher score at t=10 must remain rank 1 after merge.
+  const overlap = rankQueryMoments(
+    [
+      { t: 10, embedding: sim(0.24) },
+      { t: 13, embedding: sim(0.22) },
+    ],
+    q,
+    { durationSec: 40, padSec: 5, minScore: 0.16, mergeGapSec: 0 },
+  );
+  assert.equal(overlap.length, 1);
+  assert.equal(overlap[0].peakSec, 10);
+  assert.equal(overlap[0].score, 0.24);
+  assert.equal(overlap[0].start, 5);
+  assert.equal(overlap[0].end, 18);
+  assertFiniteMoments(overlap, 40);
+
+  const laterWins = rankQueryMoments(
+    [
+      { t: 10, embedding: sim(0.22) },
+      { t: 13, embedding: sim(0.24) },
+    ],
+    q,
+    { durationSec: 40, padSec: 5, minScore: 0.16, mergeGapSec: 0 },
+  );
+  assert.equal(laterWins.length, 1);
+  assert.equal(laterWins[0].peakSec, 13);
+  assert.equal(laterWins[0].score, 0.24);
+  assert.equal(laterWins[0].start, 5);
+  assert.equal(laterWins[0].end, 18);
+
+  // 0.04s gap after padding is near-adjacent and must merge; 0.2s stays split.
+  const near = rankQueryMoments(
+    [
+      { t: 10, embedding: sim(0.28) },
+      { t: 14.04, embedding: sim(0.22) },
+    ],
+    q,
+    { durationSec: 40, padSec: 2, minScore: 0.16, mergeGapSec: 0 },
+  );
+  assert.equal(near.length, 1);
+  assert.equal(near[0].peakSec, 10);
+  assert.equal(near[0].start, 8);
+  assert.equal(near[0].end, 16.04);
+
+  const split = rankQueryMoments(
+    [
+      { t: 10, embedding: sim(0.28) },
+      { t: 14.3, embedding: sim(0.22) },
+    ],
+    q,
+    { durationSec: 40, padSec: 2, minScore: 0.16, mergeGapSec: 0 },
+  );
+  assert.equal(split.length, 2);
+  assert.equal(split[0].peakSec, 10);
+  assert.equal(split[1].peakSec, 14.3);
+  assert.ok(split[0].end < split[1].start);
+  const strip = (ms) => ms.map(({ frameIndex: _i, ...rest }) => rest);
+  assert.deepEqual(
+    strip(rankQueryMoments(
+      [
+        { t: 14.3, embedding: sim(0.22) },
+        { t: 10, embedding: sim(0.28) },
+      ],
+      q,
+      { durationSec: 40, padSec: 2, minScore: 0.16, mergeGapSec: 0 },
+    )),
+    strip(split),
+  );
+});
+
+test("tryDecodeAudioRms stays finite when a window is empty or a sample is non-finite", async (t) => {
+  const { tryDecodeAudioRms } = await import("../src/tools/find-moments/scan.js");
+  const before = {
+    OfflineAudioContext: globalThis.OfflineAudioContext,
+    AudioContext: globalThis.AudioContext,
+  };
+  t.after(() => {
+    if (before.OfflineAudioContext === undefined) delete globalThis.OfflineAudioContext;
+    else globalThis.OfflineAudioContext = before.OfflineAudioContext;
+    if (before.AudioContext === undefined) delete globalThis.AudioContext;
+    else globalThis.AudioContext = before.AudioContext;
+  });
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData() {
+      return {
+        sampleRate: 16000,
+        numberOfChannels: 1,
+        length: 16000,
+        getChannelData() {
+          const data = new Float32Array(16000);
+          data[100] = NaN;
+          data[200] = Infinity;
+          data[8000] = 0.5;
+          return data;
+        },
+      };
+    }
+    async close() {}
+  };
+  const file = { size: 10, async arrayBuffer() { return new ArrayBuffer(8); } };
+  const rms = await tryDecodeAudioRms(file, [0.5], 1);
+  assert.equal(rms.length, 1);
+  assert.equal(Number.isFinite(rms[0]), true);
+  assert.ok(rms[0] >= 0);
+  assert.deepEqual(await tryDecodeAudioRms(file, [], 1), []);
 });
 
 test("core.js is byte-for-byte synced with packages/tooldrawer and no default exports exist", () => {
