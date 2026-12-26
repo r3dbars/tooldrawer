@@ -10,6 +10,13 @@ const input = {
   delivery: "direct", allowDownload: true, retain: true, consent: true,
 };
 
+// Even an approved simulation must stay offline. Count attempts separately
+// so a caught transport error cannot look like a passing failure case.
+test.beforeEach(t => {
+  const fetch = t.mock.method(globalThis, "fetch", () => { throw Error("offline"); });
+  t.after(() => assert.equal(fetch.mock.callCount(), 0));
+});
+
 function simulate(options = {}) {
   const messages = [];
   const requests = [];
@@ -36,6 +43,14 @@ test("default stays local even on failure and unknown routes fail closed", () =>
   assert.throws(() => imageWorker({ ...options, route: "auto" }), /unknown_route/);
   const local = { postMessage() {} };
   assert.equal(imageWorker({ local: () => local }), local);
+});
+
+test("a local submission error cannot promote a draft to a simulated job", t => {
+  const consent = t.mock.fn(({ decide }) => decide(true));
+  const local = { postMessage() { throw Error("worker_stopped"); } };
+  const worker = imageWorker({ local: () => local, requestConsent: consent });
+  assert.throws(() => worker.postMessage({ ...input, route: "pro-simulation" }), /worker_stopped/);
+  assert.equal(consent.mock.callCount(), 0);
 });
 
 test("one decision covers only the reviewed job and PNG is readable", async () => {

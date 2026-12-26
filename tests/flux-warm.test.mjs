@@ -181,7 +181,7 @@ async function panel(t, initial, onImageEvent, overrides = {}) {
   t.after(() => { unsubscribe(); assert.deepEqual(events, []); });
   const workers = [], busy = [];
   class Worker {
-    constructor() { workers.push(this); }
+    constructor(url) { this.url = url; workers.push(this); }
     postMessage(data) { this.sent = data; }
     terminate() { this.stopped = true; }
     reply(data) { this.onmessage({ data }); }
@@ -642,6 +642,61 @@ test("space recovery keeps saved files and requires fresh consent after the brow
   assert.equal(workers.length, count);
   assert.equal(generate().sent.allowDownload, false);
   assert.deepEqual(events, []);
+});
+
+test("a free edit stays in the local worker across a crash, unsupported device and retry", async t => {
+  const events = [], requests = [];
+  const sendBeacon = t.mock.fn(() => false);
+  const { workers, input, generate, submit, pro, picture, finish } =
+    await panel(t, undefined, (...args) => events.push(args), {
+      __FLUX_BETA__: true,
+      navigator: { sendBeacon },
+      createImageBitmap: () => ({ width: 32, height: 32, close() {} }),
+      fetch: async (url, options) => {
+        requests.push([url, Object.keys(options ?? {})]);
+        return new Response("engine");
+      },
+    });
+  const probe = () => {
+    assert.deepEqual(workers.at(-1).sent, { action: "inspect", delivery: "direct", allowDownload: false });
+    workers.at(-1).reply({ ready: true, stored: 10, total: 10, revision: "synthetic" });
+    assert.deepEqual(workers.at(-1).sent, { width: 512, height: 512, handheld: false, stored: 10, total: 10 });
+    return workers.at(-1);
+  };
+  probe().reply({ ok: true });
+  const png = encodePng(32, 32, Buffer.alloc(32 * 32 * 4, 180));
+  const reference = new File([png], "kite.png", { type: "image/png" });
+  input.files = [reference];
+  await input.onchange();
+  const prompt = "Make the kite blue";
+  const first = generate(prompt);
+  assert.equal(first.sent.action, "generate");
+  assert.equal(first.sent.delivery, "direct");
+  assert.equal(first.sent.prompt, prompt);
+  assert.equal(first.sent.reference, reference);
+  assert.equal(first.sent.allowDownload, false);
+  first.onerror();
+  assert.ok(first.stopped && pro.hidden);
+  assert.equal(workers.length, 3);
+  submit.onclick();
+  probe().reply({ ok: false, code: "webgpu", message: "Graphics unavailable." });
+  assert.equal(pro.hidden, false);
+  assert.equal(pro.href, "/pro");
+  assert.equal(workers.length, 5);
+  submit.onclick();
+  probe().reply({ ok: true });
+  assert.ok(pro.hidden);
+  submit.onclick();
+  const retry = workers.at(-1);
+  assert.equal(retry.sent.prompt, prompt);
+  assert.equal(retry.sent.reference, reference);
+  assert.deepEqual(retry.sent, first.sent);
+  finish(retry);
+  assert.match(picture.src, /^blob:/);
+  for (const worker of workers) assert.match(worker.url, /^blob:/);
+  assert.deepEqual(events, [["generate_failed"], ["unsupported"], ["generate_started"], ["generate_completed"]]);
+  assert.equal(sendBeacon.mock.callCount(), 0);
+  assert.deepEqual(requests, [["/flux/engine.js", ["signal"]]]);
 });
 
 test("unsupported desktops can explore future Pro separately without sharing the draft", async t => {

@@ -30,7 +30,7 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
   const manifest = { revision: pinnedRevision, files };
   const disk = new Map();
   const fault = {};
-  const trace = { imports: [], direct: [], ready: [], downloads: [], scanned: [], sampled: [], generated: [], transfers: [] };
+  const trace = { requests: [], imports: [], direct: [], ready: [], downloads: [], scanned: [], sampled: [], generated: [], transfers: [] };
   let clock = 1000, locked = false, handles = 0;
   function entry(name) {
     return disk.get(files[name].sha256);
@@ -155,6 +155,7 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
         },
       },
       async fetch(url, options) {
+        trace.requests.push([url, { ...options }]);
         if (url === "https://example.com/flux/manifest.json") {
           if (fault.offline) throw Error("Offline");
           return { ok: true, json: () => structuredClone(manifest) };
@@ -200,6 +201,7 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
       for (const [name, expected] of Object.entries(files))
         assert.equal(snapshots[name].checksum(), expected.sha256);
       trace.generated.push(Object.keys(snapshots));
+      if (fault.generateError) throw fault.generateError;
       fault.started?.resolve();
       await fault.hold;
       messages.push("generated");
@@ -372,6 +374,25 @@ test("generation holds the shared lock through use, removal clears weights and r
   assert.deepEqual(await run("inspect"), { stored: 0, total: 17, revision: pinnedRevision, ready: false });
   assert.equal(await download(), "generated");
   assert.equal(trace.downloads.length, 2);
+});
+
+test("a cached free job, engine failure and retry only fetch the manifest", async () => {
+  for (const delivery of ["local", "direct"]) {
+    const { run, download, fault, trace } = browser();
+    assert.equal(await download(), "generated");
+    trace.requests.length = 0;
+    const job = { delivery, prompt: "A ceramic blue kite", allowDownload: false, revision: pinnedRevision };
+    assert.equal(await run("generate", job), "generated");
+    fault.generateError = Error(job.prompt);
+    assert.deepEqual(await run("generate", job), { error: "The image engine stopped. Try again." });
+    fault.generateError = null;
+    assert.equal(await run("generate", job), "generated");
+    assert.deepEqual(trace.requests, Array(3).fill([
+      "https://example.com/flux/manifest.json", { redirect: "error", mode: "same-origin" },
+    ]));
+    assert.deepEqual(trace.imports, []);
+    assert.equal(trace.downloads.length, 1);
+  }
 });
 
 test("stale generation and same-size repair each need fresh explicit transfer permission", async () => {
@@ -557,6 +578,14 @@ test("direct HTTPS resumes verified ranges, reuses local bytes and removes them 
   fault.offline = false;
   assert.equal((await run("generate", local)).code, "needs_download");
   assert.equal(requests.length, 7);
+  // Include failed and resumed transfers. The prompt must never ride along
+  // with the file request, even when the engine catches the fetch error.
+  for (const [url, options] of trace.requests) {
+    assert.equal(options.method ?? "GET", "GET");
+    assert.equal(options.body, undefined);
+    if (url === "https://example.com/flux/manifest.json") assert.equal(options.headers, undefined);
+    else assert.deepEqual(Object.keys(options.headers), ["Range"]);
+  }
 });
 
 test("direct delivery requires the fixed revision and fresh boolean consent before import", async () => {
