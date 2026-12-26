@@ -118,6 +118,7 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
       crypto: webcrypto, btoa, performance, TextEncoder, Uint8Array,
       self: { location: { origin: "https://example.com" } },
       postMessage(data) {
+        if (data.status) (trace.statuses ??= []).push(data.status);
         if (data.transfer) trace.transfers.push(structuredClone(data.transfer));
         messages.push(structuredClone(data));
       },
@@ -133,7 +134,7 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
         },
         storage: {
           getDirectory: () => root,
-          estimate: () => ({ quota: fault.full ? 0 : 2 ** 30, usage: 0 }),
+          estimate: () => fault.estimate ?? ({ quota: fault.full ? 0 : 2 ** 30, usage: 0 }),
         },
         gpu: {
           requestAdapter: () => ({
@@ -386,4 +387,31 @@ test("invalid block counts and digests fail before any model file access", async
   assert.equal(disk.size, 0);
   assert.equal(trace.generated.length, 0);
   assert.equal(trace.downloads.length, 0);
+});
+
+test("masked storage allows an approved large download to start and reports uncertainty", async () => {
+  const free = 10 * 1024 ** 3, usage = 12345;
+  for (const delta of [-1, 0, 1]) {
+    const { manifest, fault, trace, download } = browser();
+    // Only the inventory is large. Interrupt before receiving the first byte.
+    const item = manifest.files.item;
+    item.bytes = free + block;
+    item.parts = Array(item.bytes / block).fill(item.parts[0]);
+    fault.estimate = { quota: usage + free + delta, usage };
+    fault.interrupt = 0;
+    const result = await download();
+    if (delta) {
+      assert.match(result.error, /disk space/);
+      assert.deepEqual(trace.downloads, []);
+    } else {
+      assert.match(result.error, /interrupted/);
+      assert.deepEqual(trace.downloads, [["item", 0]]);
+      assert.ok(trace.statuses.some(message => /space.*unknown/i.test(message)));
+    }
+  }
+  const { fault, download, trace } = browser();
+  fault.estimate = { quota: free, usage: 0 };
+  fault.flush = true;
+  assert.match((await download()).error, /disk space/);
+  assert.deepEqual(trace.generated, []);
 });

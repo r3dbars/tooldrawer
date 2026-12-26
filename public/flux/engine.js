@@ -178,7 +178,9 @@ async function prepare(request) {
   if (Math.min(a.limits.maxStorageBufferBindingSize, a.limits.maxBufferSize) < limit)
     throw Error("This image is too large for this GPU. Choose 512 × 512.");
   const { quota, usage } = await navigator.storage.estimate();
-  if (quota - usage < total - stored)
+  // Match device.js. A fixed 10 GiB delta can hide the actual quota.
+  const maskedSpace = stored < total && quota - usage === 10 * 1024 ** 3;
+  if (!maskedSpace && quota - usage < total - stored)
     throw Error("Free more disk space for this browser, then try again.");
   // A different tab may have removed the model since inspect. Permission
   // applies only to this request, including repair of same-size damage.
@@ -193,7 +195,9 @@ async function prepare(request) {
   let checked = 0,
     received = 0,
     last = 0;
-  status(stored ? "Verifying saved model…" : "Downloading to this browser…");
+  status(maskedSpace
+    ? "Free space is unknown. If the download stops, free disk space and retry to resume."
+    : stored ? "Verifying saved model…" : "Downloading to this browser…");
   for (const { handle, name, pin, file, marker, verified } of entries) {
     if (verified && (await spotCheck(file, pin))) {
       files[name] = file;
