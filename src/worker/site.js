@@ -1,5 +1,5 @@
 import * as build from "./html.generated.js";
-import { websiteApps } from "../website.js";
+import { desktopBeta, websiteApps } from "../website.js";
 import { siteTools as tools } from "./site-tools.js";
 import { landingHead } from "./landing.js";
 
@@ -34,7 +34,7 @@ export function homepage(site) {
         <a href="/install#claude">Claude</a>
         <a href="/install#agents">Agents &amp; terminal</a>
       </div>
-    </main>${home.footer}</div>
+    ${desktopBeta ? `<div class="in"><a class="btn" href="${desktopBeta.path}">${desktopBeta.name} (desktop beta)</a></div>` : ""}</main>${home.footer}</div>
     ${home.gate}
     <div hidden id="sample-links">${toolLinks}</div>
     <script type="module" id="tour" data-module="/tour.js?v=${tourVersion}" src="/start.js?v=${startVersion}"></script>
