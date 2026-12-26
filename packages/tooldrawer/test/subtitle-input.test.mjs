@@ -23,6 +23,20 @@ test("subtitle readers distinguish named cues from WebVTT metadata and comments"
   assert.deepEqual(parseTranscript(source), expected);
 });
 
+test("a WebVTT keyword can name a timed SRT cue without exposing WebVTT comments", () => {
+  const first = "1\n00:00:00,000 --> 00:00:01,000\nOne.";
+  const second = "00:00:01,000 --> 00:00:02,000\nTwo.";
+  const expected = [{ start: 0, end: 1, text: "One." }, { start: 1, end: 2, text: "Two." }];
+  for (const id of ["NOTE", "NOTE text", "STYLE", "REGION", "WEBVTT"]) {
+    const srt = [first, id + "\n" + second].join("\n\n");
+    assert.deepEqual(subtitleWords(srt), expected, id);
+    assert.deepEqual(parseTranscript(srt), expected, id);
+  }
+  const vtt = "WEBVTT\n\n00:00.000 --> 00:01.000\nOne.\n\nNOTE example\n" + second;
+  assert.deepEqual(subtitleWords(vtt), expected.slice(0, 1));
+  assert.deepEqual(parseTranscript(vtt), expected.slice(0, 1));
+});
+
 test("subtitle readers keep literal comparisons alongside formatting and line breaks", () => {
   const source = "1\n00:00:00,000 --> 00:00:03,000\n<b>Keep</b> x < 5 and\ny > <font color='red'>2.</font>";
   const text = "Keep x < 5 and y > 2.";

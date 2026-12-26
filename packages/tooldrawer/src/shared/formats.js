@@ -34,11 +34,21 @@ export function timestamp(seconds, sep = ".") {
 // Share cue boundaries and plain text, leaving clock validation to each reader.
 export function* subtitleBlocks(source) {
   const normalized = source.trim().replace(/\r\n?/g, "\n");
+  const srtTiming = /^\d+:\d{2}:\d{2},\d{3}\s+-->\s+\d+:\d{2}:\d{2},\d{3}(?:\s|$)/;
+  let webVtt = false;
   for (const block of normalized.split(/\n(?:[^\S\n]*\n)+/)) {
     const lines = block.split("\n");
     const first = lines[0].trim();
     // NOTE can introduce a comment after a space or tab. NOTE-1 is a cue ID.
-    if (/^(?:WEBVTT|NOTE)(?:[ \t]|$)/.test(first) || /^(?:STYLE|REGION)$/.test(first)) continue;
+    const header = /^WEBVTT(?:[ \t]|$)/.test(first);
+    if (header || /^NOTE(?:[ \t]|$)/.test(first) || /^(?:STYLE|REGION)$/.test(first)) {
+      // Headerless SRT can use even a reserved word as the ID before a clock.
+      if (webVtt) continue;
+      if (!srtTiming.test(lines[1])) {
+        webVtt = header;
+        continue;
+      }
+    }
     yield lines;
   }
 }
