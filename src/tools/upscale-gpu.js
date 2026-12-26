@@ -36,7 +36,7 @@ export function upscaleRunner(tool) {
     noteBackend({ tool, model_id: "upscale", backend: cpu_reason ? "wasm" : "webgpu", cpu_reason });
     return type;
   };
-  // Chat panels keep the smaller 3x model.
+  // Chat panels stay on the CPU. GPU is website-only.
   if (typeof __SITE_BUILD__ === "undefined") return choice = Promise.resolve(chosen("upscale", "cpu_only"));
   const n = navigator, policy = cpuPolicyReason(n);
   if (policy === "slow_net" || policy === "save_data") return Promise.resolve(chosen("upscale", policy));

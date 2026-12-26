@@ -188,7 +188,7 @@ test("upscale releases photo canvas on early failure and guards saveButton statu
   URL.revokeObjectURL = () => {};
   globalThis.Worker = class {
     postMessage() {
-      queueMicrotask(() => this.onmessage({ data: { result: new Uint8ClampedArray(24 * 24) } }));
+      queueMicrotask(() => this.onmessage({ data: { result: new Uint8ClampedArray(8 * 8 * 48) } }));
     }
     terminate() {}
   };

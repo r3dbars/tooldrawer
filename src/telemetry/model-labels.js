@@ -31,7 +31,6 @@ export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
   "onnx-community/cohere-transcribe-2.0-nano-ONNX": "cohere-transcribe-2-0-nano-onnx-772ddbc",
   "onnx-community/dfine-nano-coco-ONNX": "dfine-nano-coco-onnx-89df95b",
   "onnx-community/pyannote-segmentation-3.0": "pyannote-segmentation-3-0-733a93b",
-  "onnxmodelzoo/super-resolution-10": "super-resolution-10-395472c",
   "pollen-robotics/face_detection_yunet_2026may": "face-detection-yunet-2026may-2b8e922",
   "rostrumstudios/scnet": "scnet-03ed135",
   "saracen9/lr-asd-talkset": "lr-asd-talkset-9a8dada",

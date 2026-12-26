@@ -6,7 +6,9 @@ import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" 
 import findMomentsOrigins from "../shared/find-moments-origins.json" with { type: "json" };
 import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
-import manifest from "../shared/model-files.json" with { type: "json" };
+import manifestFiles from "../shared/model-files.json" with { type: "json" };
+import upscaleModels from "../shared/upscale-model.json" with { type: "json" };
+const manifest = Object.assign(manifestFiles, upscaleModels);
 
 // Which pinned model file, weight variant and library a command ran, as the
 // same fixed labels the website sends on td_model_load (docs/telemetry-reference.md,

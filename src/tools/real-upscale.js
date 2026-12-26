@@ -1,6 +1,8 @@
 import models from "./upscale-model.json" with { type: "json" };
 
-// Origin-only web model. The CLI and embedded panels still use ESPCN.
+// Real-ESRGAN general v3, 4× RGB. The website, chat panels and CLI share this
+// pin and the tiling below (scripts/sync-cli-shared.mjs copies both files).
+export const UPSCALE_SCALE = 4;
 const pin = models["realesr-general-x4v3-onnx"];
 const file = "realesr-general-x4v3.onnx";
 const { bytes, sha256 } = pin.files[file];

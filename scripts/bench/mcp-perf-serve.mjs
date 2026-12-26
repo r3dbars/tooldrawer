@@ -11,7 +11,6 @@ import { QA_MODELS, VIDEO_PINS } from "../qa/video-models.mjs";
 import { FIND_MOMENTS_ASSETS } from "../../src/tools/find-moments/assets.js";
 import { IDENTIFY_SPEAKERS_ASSETS } from "../../src/tools/identify-speakers/assets.js";
 import { REMOVE_MUSIC_ASSETS } from "../../src/tools/remove-music/assets.js";
-import { UPSCALE_MODEL } from "../../src/tools/compact-worker.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TYPES = { ".mp3": "audio/mpeg", ".wav": "audio/wav", ".webp": "image/webp", ".png": "image/png", ".svg": "image/svg+xml",
@@ -53,7 +52,7 @@ export async function serveWorker(worker) {
   return { origin: "http://127.0.0.1:" + server.address().port, close: () => server.close() };
 }
 
-// Offline browser QA only. Keep the six origin-only downloads separate from the
+// Offline browser QA only. Keep the origin-only downloads separate from the
 // ordinary video cache, where an absent file deliberately exercises the network.
 function offlineWeights(env) {
   if (env.QA_MODEL_CACHE !== "1" || env.QA_OFFLINE_WEIGHTS !== "1") return false;
@@ -64,12 +63,10 @@ function offlineWeights(env) {
 
 const ORIGIN_PINS = new Map([...FIND_MOMENTS_ASSETS, ...IDENTIFY_SPEAKERS_ASSETS, ...REMOVE_MUSIC_ASSETS]
   .map(({ url, pin }) => [url, pin]));
-ORIGIN_PINS.set(UPSCALE_MODEL.url, {
-  bytes: UPSCALE_MODEL.bytes, sha256: Buffer.from(UPSCALE_MODEL.integrity.slice(7), "base64").toString("hex"),
-});
 const ORIGIN_FILES = new Map([...ORIGIN_PINS.values()].map(pin => ["/" + pin.sha256 + ".bin", pin]));
 const repos = new Set([...ORIGIN_PINS.keys()].map(url => url.split("/resolve/")[0]));
-const ORIGIN_REPOS = new RegExp("^(?:" + [...repos].map(url => RegExp.escape(url)).join("|") + ")/");
+const escapeRe = s => typeof RegExp.escape === "function" ? RegExp.escape(s) : s.replace(/[\\^$*+?.()|[\]{}]/g, "\\$&");
+const ORIGIN_REPOS = new RegExp("^(?:" + [...repos].map(url => escapeRe(url)).join("|") + ")/");
 
 export async function verifiedWeight(dir, { bytes, sha256 }) {
   const file = join(dir, sha256 + ".bin");
@@ -111,7 +108,7 @@ export async function serveModels({ dir = QA_MODELS, env = process.env } = {}) {
 }
 
 const VIDEO_SHA = new Map(VIDEO_PINS.map(pin => [pin.url, pin.sha256]));
-const VIDEO_URL = new RegExp("^(?:" + [...VIDEO_SHA.keys()].map(url => RegExp.escape(url)).join("|") + ")$");
+const VIDEO_URL = new RegExp("^(?:" + [...VIDEO_SHA.keys()].map(url => escapeRe(url)).join("|") + ")$");
 
 export async function routeModels(context, modelOrigin, videoDir = QA_MODELS, env = process.env) {
   if (offlineWeights(env)) {

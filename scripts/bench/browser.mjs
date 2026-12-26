@@ -1,6 +1,6 @@
 import { fixtures } from "./fixtures.mjs";
 import { errors, audioStats, maskScores, cleanupScores } from "./metrics.mjs";
-import { load, smooth3x } from "./models.mjs";
+import { load, smooth4x } from "./models.mjs";
 import { regionScores, binaryMask, psnr, enclosedHoles } from "./quality.mjs";
 import { speakable } from "./references-legacy.mjs";
 
@@ -25,7 +25,7 @@ async function toolScore(task, reference, out, input) {
   if (task === "upscale") {
     // Gain over the smooth enlargement the panel starts from. A 3 px border is left out.
     const { width, height, rgba } = reference;
-    const enhanced = psnr(rgba, out, width, height, 3), smooth = psnr(rgba, smooth3x(input), width, height, 3);
+    const enhanced = psnr(rgba, out, width, height, 3), smooth = psnr(rgba, smooth4x(input), width, height, 3);
     return { psnr: enhanced, smoothPsnr: smooth, gainDb: enhanced - smooth };
   }
 }

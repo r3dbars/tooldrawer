@@ -9,13 +9,11 @@ import { routeModels, serveModels, verifiedWeight } from "../scripts/bench/mcp-p
 import { FIND_MOMENTS_ASSETS } from "../src/tools/find-moments/assets.js";
 import { IDENTIFY_SPEAKERS_ASSETS } from "../src/tools/identify-speakers/assets.js";
 import { REMOVE_MUSIC_ASSETS } from "../src/tools/remove-music/assets.js";
-import { UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 
 const offline = { QA_MODEL_CACHE: "1", QA_OFFLINE_WEIGHTS: "1" };
 const origin = "http://127.0.0.1:1234";
 const pins = [...FIND_MOMENTS_ASSETS, ...IDENTIFY_SPEAKERS_ASSETS, ...REMOVE_MUSIC_ASSETS]
   .map(({ url, pin }) => [url, pin.sha256]);
-pins.push([UPSCALE_MODEL.url, Buffer.from(UPSCALE_MODEL.integrity.slice(7), "base64").toString("hex")]);
 
 async function router(env, destination = origin) {
   const routes = [];
@@ -53,14 +51,15 @@ test("target overrides leave ordinary cache runs alone without the two replay fl
     const server = await serveModels({ env });
     try {
       const ask = await router(env, server.origin);
-      assert.equal(await ask(UPSCALE_MODEL.url), "unmatched");
+      assert.equal(await ask(pins[0][0]), "unmatched");
     } finally { server.close(); }
   }
 });
 
-test("only the six exact GETs redirect to their own local objects", async () => {
+test("only the exact origin GETs redirect to their own local objects", async () => {
   const ask = await router({ ...offline, E2E_PROD: "", QA_DIRECTORY_ORIGIN: "" });
-  assert.equal(new Set(pins.map(([url]) => url)).size, 6);
+  assert.equal(new Set(pins.map(([url]) => url)).size, pins.length);
+  assert.equal(pins.length, 5);
   for (const [url, sha] of pins) {
     assert.deepEqual(await ask(url), { status: 302, headers: {
       "access-control-allow-origin": "*", location: origin + "/" + sha + ".bin",

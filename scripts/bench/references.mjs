@@ -32,8 +32,8 @@ export function strokeLayout(seed, { count, cx, cy, radius, length }) {
   });
 }
 
-// Image Upscaler: shapes and lines of text drawn at three times the input size. The input is
-// that drawing shrunk by averaging each 3 by 3 block, so the drawing is the exact answer.
+// Image Upscaler: shapes and lines of text drawn at four times the input size. The input is
+// that drawing shrunk by averaging each 4 by 4 block, so the drawing is the exact answer.
 const WORDS = ["harbor", "maple", "lantern", "orchard", "copper", "meadow", "pebble", "willow", "summit", "violet",
   "canyon", "biscuit", "ferry", "garden", "thistle", "marble"];
 export function upscaleScene(seed, { width, height, shapes, lines }) {

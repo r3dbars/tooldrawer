@@ -28,7 +28,7 @@ const descriptions = {
     outputSummary: "48 kHz mono WAV and stats.",
   },
   upscale: {
-    summary: "Enlarge an image up to 3×.",
+    summary: "Enlarge an image up to 4×.",
     inputSummary: "Small still image.",
     outputSummary: "PNG preserving transparency.",
   },

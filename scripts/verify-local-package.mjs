@@ -719,13 +719,13 @@ async function main() {
 
     await modelCheck("downloads contact only pinned model hosts", async () => {
       const log = (await readNetLog(netLog)).filter(e => e.mode === "observe");
-      // The upscaler and the video tools have no mirror. Allow their exact pinned files
-      // and the hosts those redirect to, for the processes that ask for them. All
-      // other downloads still require the mirror. The CLI follows redirects itself
-      // (redirect: "manual"), so the CDN hop shows up as a fetch of its own.
-      const origins = JSON.parse(await readFile(path.join(installedDir, "src/core/origin-models.json"), "utf8"));
-      const model = origins["super-resolution-10"];
-      const pinned = [{ url: `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`, redirects: ".cdn.hf.co" }];
+      // The upscaler is mirrored; if that copy is missing it falls back to Hugging Face.
+      // Video tools have no mirror. Allow their exact pinned files and the hosts those
+      // redirect to. All other downloads still require the mirror. The CLI follows
+      // redirects itself (redirect: "manual"), so the CDN hop shows up as a fetch of its own.
+      const upscale = JSON.parse(await readFile(path.join(installedDir, "src/shared/upscale-model.json"), "utf8"));
+      const model = upscale["realesr-general-x4v3-onnx"];
+      const pinned = [{ url: `https://huggingface.co/${model.repo}/resolve/${model.revision}/realesr-general-x4v3.onnx`, redirects: ".cdn.hf.co" }];
       for (const { url } of videoModels) {
         const host = new URL(url).hostname;
         if (!VIDEO_HOSTS.has(host)) throw new Error(`A video tool pins a file on ${host}. Expected ${[...VIDEO_HOSTS.keys()].join(" or ")}.`);

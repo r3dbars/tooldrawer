@@ -28,7 +28,7 @@ export const IMAGE_FIXTURES = Object.freeze([
         maxAlphaMae: 0.05,
         transparentRatioRange: [0.35, 0.85],
       },
-      upscale: { scale3xWidth: 1536, scale3xHeight: 1536 },
+      upscale: { scale4xWidth: 2048, scale4xHeight: 2048 },
     },
   },
   {
@@ -97,17 +97,17 @@ export const IMAGE_FIXTURES = Object.freeze([
     seed: 104,
     sources: [],
     companions: [
-      { role: "ground-truth-hires", filename: "images/upscale-text-shapes-standard.ref3x.png", mimeType: "image/png" },
+      { role: "ground-truth-hires", filename: "images/upscale-text-shapes-standard.ref4x.png", mimeType: "image/png" },
     ],
-    description: "240x180 crisp geometric shapes and bitmap text downsampled by exact 3x3 averaging from a 720x540 ground-truth reference.",
+    description: "240x180 crisp geometric shapes and bitmap text downsampled by exact 4x4 averaging from a 960x720 ground-truth reference.",
     expected: {
       valid: true,
       width: 240,
       height: 180,
       hasAlpha: true,
       upscale: {
-        scale3xWidth: 720,
-        scale3xHeight: 540,
+        scale4xWidth: 960,
+        scale4xHeight: 720,
         minPsnrDb: 20,
         textLines: ["HARBOR 204", "MAPLE LANTERN", "NORTHWIND 89"],
       },
@@ -133,8 +133,8 @@ export const IMAGE_FIXTURES = Object.freeze([
       transparentCornerPixel: [2, 2],
       opaqueCenterPixel: [64, 64],
       upscale: {
-        scale3xWidth: 384,
-        scale3xHeight: 384,
+        scale4xWidth: 512,
+        scale4xHeight: 512,
         preserveTransparency: true,
       },
     },

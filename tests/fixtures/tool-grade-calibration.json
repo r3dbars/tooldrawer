@@ -550,7 +550,7 @@
   {
    "name": "upscale",
    "title": "Image Upscaler",
-   "description": "Enlarge a small photo to 3× width and height. Choose the image locally, compare detail and save a PNG. Estimated detail can change lettering.",
+   "description": "Enlarge a small photo to 4× width and height. Choose the image locally, compare detail and save a PNG. Estimated detail can change lettering.",
    "inputSchema": {
     "type": "object",
     "properties": {},

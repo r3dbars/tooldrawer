@@ -1,6 +1,6 @@
 # Surface parity
 
-A tool can run in five places: the website, the chat panel (the hosted MCP resource inside a chat app), the directory edition's panel, the `tooldrawer` CLI and the local stdio MCP server. Given the same input and model, each should give the same result. Image Upscaler uses two models. Each must still reproduce the pixels it shipped with. `npm run parity` checks that by running every tool on every surface it has and comparing the saved results. If two surfaces drift apart, a `parity.<tool>` score goes red.
+A tool can run in five places: the website, the chat panel (the hosted MCP resource inside a chat app), the directory edition's panel, the `tooldrawer` CLI and the local stdio MCP server. Given the same input and model, each should give the same result. Image Upscaler must still reproduce the pixels it shipped with. `npm run parity` checks that by running every tool on every surface it has and comparing the saved results. If two surfaces drift apart, a `parity.<tool>` score goes red.
 
 ## Run it
 
@@ -31,7 +31,7 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-Image Upscaler runs on web, panel, CLI and local MCP. It is not in the Claude directory edition. The website makes a 4× PNG and the other three surfaces make 3× PNGs. Each must match its own [released reference](#checking-the-photo-tools). Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
+Image Upscaler runs on web, panel, CLI and local MCP. It is not in the Claude directory edition. Every surface makes a 4× PNG with Real-ESRGAN general v3. Each must match its own [released reference](#checking-the-photo-tools). Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that names each of them: in `surfaces` to compare it, or in `leftOut` with the reason it cannot give the same result. `tests/parity.test.mjs` fails when one is missing, so a tool that gains a surface needs a case before `npm run check` passes.
 
@@ -100,10 +100,10 @@ For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 syntheti
 | Surface | Model | Expected picture | Source |
 | --- | --- | --- | --- |
 | Website CPU | Real-ESRGAN 4× | 960 × 720 | Released website at `1f1fc6cf`, Chrome |
-| Both chat panels | ESPCN 3× | 720 × 540 | Both hosted resources at `1f1fc6cf`, Chrome |
-| CLI and local MCP | ESPCN 3× | 720 × 540 | Published npm package 0.8.1 |
+| Both chat panels | Real-ESRGAN 4× | 960 × 720 | Re-pin after this model change |
+| CLI and local MCP | Real-ESRGAN 4× | 960 × 720 | Re-pin after this model change |
 
-Each save must match its own dimensions and decoded pixel hash exactly. The six 3× pairs also keep their existing pixel checks. For the four pairs across models, the report records `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes. These pairs have different pixel grids. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
+Each save must match its own dimensions and decoded pixel hash exactly. Pairs that share a rasterizer still compare pixels. Pairs that mix the website with another surface record `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes, because canvas, GPU and Detail defaults can still differ. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
 
 For Reframe Video and Add Captions each surface also records what it gives the encoder ([encoder.mjs](../scripts/parity/encoder.mjs)), including the settings, time, quality and SHA-256 of every full-size frame. `encoder_input_equal` is 1 only when all of it is identical, and a missing or incomplete record fails. This catches a crop that is 0.03 pixels off, which `pixel_mae` on scaled-down frames can hide.
 
@@ -147,7 +147,7 @@ Why four of the tools are not exact between the browser and Node:
 - **Text to Speech.** The website's CPU voice runs Kokoro through the npm library kokoro-js in WebAssembly (not `src/tools/kokoro-js`, the engine for chats that block WebAssembly); the package runs the same Q8 model in onnxruntime-node, on a Mac with its [convolutions in float](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path). The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so a take is about 4% longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead. Both split the script into the same sentences, so the pauses fall in the same places.
 - **Clean Up Audio.** The same RNNoise build (same SHA-256) gets the same samples in Chrome and in Node and still returns slightly different output. Our code around it matches, including the plain average of the channels.
 - **Background Remover.** The website resizes the photo to the model's 1024 square, and the mask back, with canvas; the package uses sharp. Only edge pixels differ.
-- **Image Upscaler.** The panels and package share the 3× model. The smooth base under the detail comes from canvas in the browser and a bicubic sharp affine in Node. The website has its own 4× reference.
+- **Image Upscaler.** Every surface uses Real-ESRGAN 4×. The smooth base under the detail comes from canvas in the browser and a bicubic sharp affine in Node. The website also has a GPU path.
 
 ## Subtitle timing
 

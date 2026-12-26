@@ -89,8 +89,8 @@ function verifyImageArtifact(entry, filePath, bytes, dir) {
         }
       }
     } else if (comp.role === "ground-truth-hires") {
-      if (cParsed.width !== exp.upscale.scale3xWidth || cParsed.height !== exp.upscale.scale3xHeight) {
-        issues.push(`Hi-res ref ${cParsed.width}x${cParsed.height} !== ${exp.upscale.scale3xWidth}x${exp.upscale.scale3xHeight}`);
+      if (cParsed.width !== exp.upscale.scale4xWidth || cParsed.height !== exp.upscale.scale4xHeight) {
+        issues.push(`Hi-res ref ${cParsed.width}x${cParsed.height} !== ${exp.upscale.scale4xWidth}x${exp.upscale.scale4xHeight}`);
       }
     } else if (comp.role === "ground-truth-depth" && cParsed.pixels) {
       for (const pt of exp.depthOrder ?? []) {

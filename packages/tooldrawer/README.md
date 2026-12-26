@@ -25,7 +25,7 @@ If you have an older installation, `edit-video` needs 0.8.0 or later, `reframe-v
 | `transcribe` | `transcribe` | Moonshine Tiny or Cohere Transcribe 2 Nano for word timing | ~21 MB by default or ~547 MB with `--word-timestamps` |
 | `cutout` | `cutout` | OR-MBG (quantized ONNX) | ~30 MB or none with `--solid-background` |
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
-| `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
+| `upscale` | `upscale` | Real-ESRGAN General x4v3 (ONNX) | 4.9 MB |
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
 | `add-captions` | `add_captions` | Cohere Transcribe 2 Nano locally | ~547 MB shared with edit-video, or none with supplied timings |
 | `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB for speaker tracking |

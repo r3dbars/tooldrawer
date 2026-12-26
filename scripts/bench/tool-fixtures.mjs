@@ -131,10 +131,10 @@ function petCase(name, { backdrop = "#e9edf0", eyes = "#16100c", scale = 1 } = {
   return { name, input: c.canvas.toDataURL(), reference: alphaOf(m) };
 }
 
-// Image Upscaler: draw at three times the input size, then average each 3 by 3 block. The
+// Image Upscaler: draw at four times the input size, then average each 4 by 4 block. The
 // drawing is the reference; the panel enlarges the small copy.
 function upscaleCase(name, seed, opts) {
-  const W = 720, H = 540, w = W / 3, h = H / 3, scene = upscaleScene(seed, { width: W, height: H, ...opts });
+  const W = 960, H = 720, w = W / 4, h = H / 4, scene = upscaleScene(seed, { width: W, height: H, ...opts });
   const c = canvas(W, H);
   c.fillStyle = "hsl(" + scene.background + " 30% 88%)";
   c.fillRect(0, 0, W, H);
@@ -155,8 +155,8 @@ function upscaleCase(name, seed, opts) {
     for (let x = 0; x < w; x++)
       for (let k = 0; k < 4; k++) {
         let sum = 0;
-        for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) sum += hi[4 * ((3 * y + dy) * W + 3 * x + dx) + k];
-        img.data[4 * (y * w + x) + k] = Math.round(sum / 9);
+        for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 4; dx++) sum += hi[4 * ((4 * y + dy) * W + 4 * x + dx) + k];
+        img.data[4 * (y * w + x) + k] = Math.round(sum / 16);
       }
   small.putImageData(img, 0, 0);
   return { name, seed, input: small.canvas, reference: { width: W, height: H, rgba: hi } };

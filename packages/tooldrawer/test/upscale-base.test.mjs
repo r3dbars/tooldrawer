@@ -1,5 +1,5 @@
 // upscale's interpolated base: no models, no network. The model's tiles put
-// output pixel 3x+1 at the center of input pixel x, so the base must too.
+// output pixel 4x+1.5 at the center of input pixel x, so the base must too.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { enlargeBase } from "../src/tools/upscale.mjs";
@@ -16,35 +16,35 @@ describe("upscale base", () => {
     const source = image(30, 20, (x, y) => (x === 15 && y === 9 ? [255, 255, 255, 255] : [0, 0, 0, 255]));
     const base = await enlargeBase(source);
     let sx = 0, sy = 0, sum = 0;
-    for (let y = 0; y < 60; y++)
-      for (let x = 0; x < 90; x++) {
-        const v = base[(y * 90 + x) * 4];
+    for (let y = 0; y < 80; y++)
+      for (let x = 0; x < 120; x++) {
+        const v = base[(y * 120 + x) * 4];
         sx += v * x;
         sy += v * y;
         sum += v;
       }
-    assert.ok(Math.abs(sx / sum - 46) < 0.05, `x centroid ${sx / sum}, expected 46`);
-    assert.ok(Math.abs(sy / sum - 28) < 0.05, `y centroid ${sy / sum}, expected 28`);
+    assert.ok(Math.abs(sx / sum - 61.5) < 0.05, `x centroid ${sx / sum}, expected 61.5`);
+    assert.ok(Math.abs(sy / sum - 37.5) < 0.05, `y centroid ${sy / sum}, expected 37.5`);
   });
 
   it("uses a cubic kernel like the browser's smooth enlargement, not a linear ramp", async () => {
     // A bright dot on gray. A cubic kernel undershoots just past the dot,
-    // while a linear one stays flat gray beyond 3 output pixels.
+    // while a linear one stays flat gray beyond 4 output pixels.
     const base = await enlargeBase(image(15, 15, (x, y) => (x === 7 && y === 7 ? [255, 255, 255, 255] : [128, 128, 128, 255])));
-    const row = Array.from({ length: 45 }, (_, x) => base[(22 * 45 + x) * 4]);
-    assert.equal(row[22], 255);
-    assert.ok(row[18] < 124 && row[26] < 124, `no undershoot beside the dot: ${row.slice(16, 29)}`);
-    assert.equal(row[18], row[26], "the dot spreads evenly to both sides");
+    const row = Array.from({ length: 60 }, (_, x) => base[(29 * 60 + x) * 4]);
+    assert.ok(row[29] > 240 && row[30] > 240, `peak ${row[29]}, ${row[30]}`);
+    assert.ok(row[25] < 124 && row[34] < 124, `no undershoot beside the dot: ${row.slice(23, 37)}`);
+    assert.equal(row[25], row[34], "the dot spreads evenly to both sides");
   });
 
   it("keeps a flat border and the color of translucent edges", async () => {
     const flat = await enlargeBase(image(7, 5, () => [200, 120, 40, 255]));
-    assert.equal(flat.length, 21 * 15 * 4);
+    assert.equal(flat.length, 28 * 20 * 4);
     for (let i = 0; i < flat.length; i += 4) assert.deepEqual([...flat.subarray(i, i + 4)], [200, 120, 40, 255]);
     // Hidden pixels carry zero color, as readImage leaves them.
     const half = await enlargeBase(image(10, 4, x => (x < 5 ? [255, 255, 255, 255] : [0, 0, 0, 0])));
-    for (let x = 0; x < 30; x++) {
-      const [r, , , a] = half.subarray((6 * 30 + x) * 4, (6 * 30 + x) * 4 + 4);
+    for (let x = 0; x < 40; x++) {
+      const [r, , , a] = half.subarray((8 * 40 + x) * 4, (8 * 40 + x) * 4 + 4);
       if (a > 16) assert.ok(r > 250, `edge pixel ${x} darkened to ${r} at alpha ${a}`);
     }
   });

@@ -21,7 +21,10 @@ import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" 
 import findMomentsOrigins from "../shared/find-moments-origins.json" with { type: "json" };
 import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
-import manifest from "../shared/model-files.json" with { type: "json" };
+import manifestFiles from "../shared/model-files.json" with { type: "json" };
+import upscaleModels from "../shared/upscale-model.json" with { type: "json" };
+// Same object tests mutate (loopback synth keys). Keep upscale pins on it.
+const manifest = Object.assign(manifestFiles, upscaleModels);
 import { getCacheDir, isInsideDir, sweepCacheDebris } from "./cache-dir.mjs";
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
@@ -42,7 +45,7 @@ export const PREPARE_TARGETS = {
   transcribe: ["moonshine-tiny-ONNX", "config.json", "tokenizer.json",
     "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"],
   cutout: ["ormbg-ONNX", "onnx/model_quantized.onnx"],
-  upscale: ["super-resolution-10", "super-resolution-10.onnx"],
+  upscale: ["realesr-general-x4v3-onnx", "realesr-general-x4v3.onnx"],
 };
 
 // Where a model's publisher keeps one pinned file. Null for a file pinned by npm version.

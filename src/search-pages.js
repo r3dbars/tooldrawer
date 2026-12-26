@@ -1302,11 +1302,11 @@ function workflowPages() {
           "Look at diagonal edges at 100%. Compare them with the original, then choose Save PNG.",
         ] },
         { h: "Compared with ordinary resizing", p: [
-          "We shrank a drawn 640 × 360 picture to 320 × 180, enlarged it again and compared it with the original. The 3× CLI model scored 35.9 dB. Ordinary bicubic resizing scored 33.2. Higher is closer to the original.",
+          "We shrank a drawn 640 × 360 picture to 320 × 180, enlarged it again and compared it with the original. The Image Upscaler scored 35.9 dB. Ordinary bicubic resizing scored 33.2. Higher is closer to the original.",
           "The PNG is larger too. It went from 5 KB to 57 KB. To judge by eye, compare [a 224 pixel macaw](/examples/macaw.webp) with [the 672 pixel version](/examples/macaw-3x.webp).",
         ] },
         { h: "Do it in a terminal", code: "npx -y tooldrawer upscale thumb.png --width 640 -o thumb-640.png",
-          after: "The CLI supports up to 3× and the website supports up to 4×. Asking for 1280 here stops with “Width must be an integer from 1 to 960.”" },
+          after: "The CLI, chat panel and website all enlarge up to 4×. Asking for 1280 here stops with “Width must be an integer from 1 to 1280.”" },
       ],
       faq: [
         { q: "Will my image fit?", a: "It can have up to 600,000 pixels. 1,024 × 576 fits. 1,280 × 720 does not, because one side is over 1,024." },
@@ -1315,7 +1315,7 @@ function workflowPages() {
     },
     "/enlarge-transparent-png": {
       description: "Enlarge a small transparent PNG up to 4× and keep it transparent. What happened to a 256 pixel badge, and how large it will look on a slide.",
-      lede: "Transparency is kept. A 256 × 256 test badge became 768 × 768 with fully clear corners and a solid middle.",
+      lede: "Transparency is kept. A 256 × 256 test badge became 1,024 × 1,024 with fully clear corners and a solid middle.",
       sections: [
         { h: "What we measured on the badge", list: [
           "Corners stayed 100% clear and the middle 100% solid.",
@@ -1323,7 +1323,7 @@ function workflowPages() {
           "The soft edge was 1 to 2 pixels wide, so the outline does not look cut with scissors.",
           "The file grew from 6 KB to 132 KB.",
         ] },
-        { h: "How big it will look", p: ["On a 1,920 pixel wide slide, a 256 pixel badge covers 13% of the width before it starts to blur. At 768 pixels it covers 40%."] },
+        { h: "How big it will look", p: ["On a 1,920 pixel wide slide, a 256 pixel badge covers 13% of the width before it starts to blur. At 1,024 pixels it covers 53%."] },
         { h: "Check it on the slide", steps: [
           "Save the PNG and place it over the slide's real background, not a white page.",
           "Look at the corners first, then at any holes in the shape.",
@@ -1339,7 +1339,7 @@ function workflowPages() {
       description: "Can you enlarge an image and trust the text? In our test 10 pixel type stayed right and 8 pixel type was misread after enlarging.",
       lede: "Enlarging makes readable text smoother. It cannot recover text you cannot read. In our test 10 pixel type stayed right, and 8 pixel type changed.",
       sections: [
-        { h: "One label at six sizes", p: ["We drew “LOT 4078 B6 EXP 09/27”, enlarged it 3× and read the result with text recognition."], list: [
+        { h: "One label at six sizes", p: ["We drew “LOT 4078 B6 EXP 09/27”, enlarged it and read the result with text recognition."], list: [
           "10 to 20 pixel type: every version read correctly.",
           "8 pixel type: the original read correctly. After enlarging, “B6” read as “B8”.",
           "6 pixel type: the enlarged label read “LOY 4D78 B5 EXP 02127”.",
@@ -1349,7 +1349,7 @@ function workflowPages() {
           "Compare the pairs that swap most easily: B and 8, 5 and 6, 0 and D, 1 and slash.",
           "If the two disagree, trust the original.",
         ] },
-        { h: "Where it does help", p: ["Large type gains most. At 20 pixels the enlarged label was 2.1 dB closer to a true 3× drawing than ordinary resizing. At 6 pixels the gain was only 0.5 dB."] },
+        { h: "Where it does help", p: ["Large type gains most. At 20 pixels the enlarged label was 2.1 dB closer to a true high-resolution drawing than ordinary resizing. At 6 pixels the gain was only 0.5 dB."] },
       ],
       faq: [
         { q: "Can I recover an unreadable serial number?", a: "No. The model fills in likely shapes, and a likely digit is not evidence. Take a sharper photo or find another record." },

@@ -138,6 +138,14 @@ for (const path of ["/mcp", "/mcp/claude"]) {
       assert.doesNotMatch(note, /add_captions/, query);
     }
   });
+
+  if (path === "/mcp") test(`${path}: Image Upscaler is the answer for making a small icon bigger`, async () => {
+    const [match] = (await find("make this icon 4x bigger", path)).readyNow;
+    assert.equal(match.id, "upscale");
+    for (const { note } of [await call("upscale", {}, path), await open("upscale", path)]) {
+      assert.match(note, /4×/, note);
+    }
+  });
 }
 
 test("/mcp: captions are words on a video or a file of them, so both tools are listed", async () => {

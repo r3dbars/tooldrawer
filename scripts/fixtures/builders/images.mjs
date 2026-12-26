@@ -1,6 +1,6 @@
 // Deterministic pure-Node builders for the Images fixture domain.
 // Produces standard, difficult, and failure fixtures plus independent ground-truth
-// companion masks, 3x high-res references, and depth maps.
+// companion masks, 4x high-res references, and depth maps.
 import { readFileSync } from "node:fs";
 import { resolveClearedSource } from "../catalog.mjs";
 import {
@@ -106,7 +106,7 @@ function buildPetEyesFixture() {
 }
 
 function buildUpscaleTextShapesFixture(seed) {
-  const W = 720, H = 540;
+  const W = 960, H = 720;
   const hi = new Surface(W, H);
   hi.fillGradientY([246, 244, 236], [228, 234, 240]);
   const rand = mulberry32(seed);
@@ -128,13 +128,13 @@ function buildUpscaleTextShapesFixture(seed) {
   for (let k = 0; k < 8; k++) {
     hi.fillRect(460, 48 + k * 14, 210, 5, [30, 38, 48, 255]);
   }
-  // Crisp bitmap text lines at 3x scale.
+  // Crisp bitmap text lines at 4x scale.
   hi.fillRoundRect(36, 276, 648, 228, 12, [252, 252, 250, 242]);
   drawBitmapText(hi, "HARBOR 204", 60, 306, 6, [24, 30, 38, 255]);
   drawBitmapText(hi, "MAPLE LANTERN", 60, 372, 6, [24, 30, 38, 255]);
   drawBitmapText(hi, "NORTHWIND 89", 60, 438, 6, [42, 127, 98, 255]);
 
-  const small = downsampleBox(hi, 3);
+  const small = downsampleBox(hi, 4);
   return {
     primary: small.toPng(),
     companions: {

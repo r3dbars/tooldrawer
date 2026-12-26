@@ -6,7 +6,7 @@
       "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:2cffff71238d960efa21dbded7f2442a67c472517bd10b045b310e97614d0f11"
+      "digest": "sha256:9087ac2b110721a98d947266dceeff687e5aeda414fd0d803c8e7df35e50dc13"
     },
     {
       "name": "audio-cleanup",
@@ -20,7 +20,7 @@
       "description": "Run background removal, enlargement or both over a folder of product images locally with one command. Keep a PNG for every original, skip finished files on a rerun and identify failed items.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/batch-image-processing/SKILL.md",
-      "digest": "sha256:ed7ef913b1aee404f953124dcccdddb783af91bba76cd541a8ad8e1e7279905c"
+      "digest": "sha256:5c28b784bb4807b7de9898d08b34e29819c2a9c5ed5b8c335b10b5c2f3b855bb"
     },
     {
       "name": "free-text-to-speech",

@@ -81,18 +81,30 @@ test("CLI cutout to upscale keeps the white inside an outlined tile and clears o
   const original = await hash(input);
   const cut = await save(["cutout", input, "--solid-background"], join(dir, "cut.png"));
   const big = await save(["upscale", cut.path], join(dir, "large.png"));
-  for (const [file, scale] of [[cut, 1], [big, 3]]) {
+  for (const [file, scale] of [[cut, 1], [big, 4]]) {
     const image = sharp(file.path);
     assert.equal((await image.metadata()).format, "png");
     const { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
     assert.deepEqual([info.width, info.height, info.channels], [7 * scale, 7 * scale, 4]);
-    // Sample the center of every original pixel, away from interpolated edges.
+    // Inside: the center of the original pixel, away from interpolated edges.
+    // Outside: the outer edge of that pixel, away from the opaque outline.
     const center = Math.floor(scale / 2);
     const outline = [], interior = [];
     for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) {
-      const offset = 4 * ((y * scale + center) * info.width + x * scale + center);
       const outside = x === 0 || y === 0 || x === 6 || y === 6;
-      assert.equal(data[offset + 3], outside ? 0 : 255, `${scale}x alpha at ${x},${y}`);
+      const sx = x === 0 ? 0 : x === 6 ? scale - 1 : center;
+      const sy = y === 0 ? 0 : y === 6 ? scale - 1 : center;
+      const offset = 4 * ((y * scale + sy) * info.width + x * scale + sx);
+      const inner = x >= 2 && x <= 4 && y >= 2 && y <= 4;
+      if (outside) {
+        // 4× bicubic can leave a 1-level fringe on a 1 px clear border.
+        assert.ok(data[offset + 3] < 8, `${scale}x alpha at ${x},${y}: ${data[offset + 3]}`);
+      } else if (inner) {
+        assert.equal(data[offset + 3], 255, `${scale}x alpha at ${x},${y}`);
+      } else {
+        // Outline pixels sit next to the clear ring, so 4× smoothing can dip below 255.
+        assert.ok(data[offset + 3] > 200, `${scale}x alpha at ${x},${y}: ${data[offset + 3]}`);
+      }
       if (!outside) {
         const samples = pixels[y * 7 + x] === 255 ? interior : outline;
         samples.push(...data.subarray(offset, offset + 3));

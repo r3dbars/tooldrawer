@@ -39,9 +39,7 @@ export const LABELS_OF = {
   cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
   "cutout-gpu": modelLabels("ormbg-ONNX", "fp16", ORT_GPU),
   "cutout-gpu32": modelLabels("ormbg-ONNX", "fp32", ORT_GPU),
-  upscale: typeof __SITE_BUILD__ !== "undefined"
-    ? modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT)
-    : modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
+  upscale: modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT),
   "upscale-gpu": modelLabels("CoderViking/realesr-general-x4v3-onnx", "fp32", ORT_GPU),
   // Background Remover's second opinion, loaded only for holes inside the subject.
   "cutout-second": modelLabels("IS-Net", "fp32", TRANSFORMERS),

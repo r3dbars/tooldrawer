@@ -68,7 +68,7 @@ function planChain(steps, format, settings) {
     if (!steps.includes(SETTINGS[name].tool)) throw inputError(`${name} needs a ${SETTINGS[name].tool} step.`);
   }
   const { voice, width } = settings;
-  if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 3072)) throw inputError("width must be an integer from 1 to 3072.");
+  if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 4096)) throw inputError("width must be an integer from 1 to 4096.");
   if (voice !== undefined && !isText(voice)) throw inputError("Choose a voice by name.");
   // Resolve voices before naming files so aliases share a checkpoint and raw input never enters a path.
   const chosen = given.filter(([, value]) => value !== false)

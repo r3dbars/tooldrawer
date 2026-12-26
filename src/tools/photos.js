@@ -2,8 +2,8 @@ import { imageCompare } from "../ui/components/image-compare.js";
 import { el, button, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
 import { raster, png, release, UPSCALE_LIMIT } from "./local-vision.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
-import { applyDetail, lumaDiff, UPSCALE_DETAIL } from "./photo-detail.js";
 import { enlargePhoto } from "./inference.js";
+import { blend } from "./photo-detail.js";
 import { control, reportError } from "../ui/metrics.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
 
@@ -81,18 +81,6 @@ function pixels(c) {
   }
   return img;
 }
-// The website's model returns finished RGB. Mix it over the smoothly enlarged photo, less where the
-// photo is see-through, and keep the photo's own transparency.
-function blend(base, rgb, amount, out) {
-  for (let k = 0, i = 0; k < base.length; k += 4, i += 3) {
-    const r = base[k], g = base[k + 1], b = base[k + 2], a = base[k + 3], weight = amount * a / 255;
-    out[k] = r + weight * (rgb[i] - r);
-    out[k + 1] = g + weight * (rgb[i + 1] - g);
-    out[k + 2] = b + weight * (rgb[i + 2] - b);
-    out[k + 3] = a;
-  }
-}
-
 export async function upscale(ctx, file) {
   let stage = "input_read";
   try {
@@ -122,8 +110,8 @@ async function enlarge(ctx, file, step) {
     for (let i = 3; i < rgba.length && !alpha; i += 4) alpha = rgba[i] < 255;
     step("model_infer");
     const web = typeof __SITE_BUILD__ !== "undefined";
-    const scale = web ? 4 : 3;
-    const expected = width * height * (web ? 48 : 9);
+    const scale = 4;
+    const expected = width * height * 48;
     const enhanced = await enlargePhoto(ctx, { width, height, rgb: rgba });
     ctx.signal.throwIfAborted();
     step("output");
@@ -144,9 +132,7 @@ async function enlarge(ctx, file, step) {
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
     viewport.setAttribute("data-focus-result", "");
-    // Chat still mixes the 2016 model at a chosen strength. Real-ESRGAN on the
-    // website is already the result, so a Detail slider would only fade it.
-    const detail = web ? null : range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
+    const detail = web ? null : range("Detail", 0, 100, 100, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -210,7 +196,7 @@ async function enlarge(ctx, file, step) {
       saveButton.disabled = widthField.disabled || !widthField.validity.valid;
       heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";
     };
-    let original = false, drawn, redrawing, baseDiff;
+    let original = false, drawn, redrawing;
     function show(next) {
       original = next;
       before.setAttribute("aria-pressed", original);
@@ -224,8 +210,6 @@ async function enlarge(ctx, file, step) {
     // A whole photo takes longer than a frame, several on a phone, so work in slices of a few
     // milliseconds and let the thumb move between them. Positions passed meanwhile are skipped.
     async function redraw() {
-      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
-      if (!web) baseDiff ??= lumaDiff(p, enhanced);
       const position = () => detail?.field.value ?? "100";
       while (!disposed && drawn !== position()) {
         drawn = position();
@@ -233,8 +217,7 @@ async function enlarge(ctx, file, step) {
         let slice = performance.now();
         for (let i = 0; i < width * height * scale * scale; i += SLICE) {
           const end = i + SLICE, from = p.subarray(4 * i, 4 * end), to = q.subarray(4 * i, 4 * end);
-          if (web) blend(from, enhanced.subarray(3 * i, 3 * end), amount, to);
-          else applyDetail(from, baseDiff.subarray(i, end), amount, to);
+          blend(from, enhanced.subarray(3 * i, 3 * end), amount, to);
           if (performance.now() - slice > 6) {
             await nextTask();
             if (disposed) return;

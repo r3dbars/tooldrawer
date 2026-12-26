@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { UPSCALE_MODEL } from "../../../src/tools/compact-worker.js";
+import { webUpscaler } from "../../../src/tools/real-upscale.js";
 import { capture } from "../capture-metrics.mjs";
 import { download, expect, localMedia, test } from "../fixture.mjs";
 import { openPanel } from "./media-inference.mjs";
@@ -10,9 +10,12 @@ export async function imageTool(page, request, tool, panel) {
   await capture(page);
   const headers = { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" };
   await page.route("https://tooldrawer.app/art/**", route => localMedia(route) ?? route.abort());
-  // The panel upscaler requests its pinned file directly, bypassing the mirror.
-  const sha = Buffer.from(UPSCALE_MODEL.integrity.slice(7), "base64").toString("hex");
-  await page.route(UPSCALE_MODEL.url, route => route.fulfill({ headers, path: "dist/qa-models/" + sha + ".bin" }));
+  // The panel upscaler uses the same mirrored Real-ESRGAN file as the website.
+  const sha = webUpscaler.object.match(/\/([0-9a-f]{64})\.bin$/)?.[1];
+  const file = "dist/qa-models/" + sha + ".bin";
+  await page.route(webUpscaler.object + ".gz", route => route.fulfill({ headers, path: file }));
+  await page.route(webUpscaler.object, route => route.fulfill({ headers, path: file }));
+  await page.route(webUpscaler.url, route => route.fulfill({ headers, path: file }));
 
   const scope = panel ? await openPanel(page, request, tool) : page;
   if (!panel) await page.goto("/" + tool + "?td_probe=audit");

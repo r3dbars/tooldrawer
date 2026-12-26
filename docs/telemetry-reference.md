@@ -742,7 +742,7 @@ The precision of a file whose name does not state it was read from the file once
 | Cutout on the CPU | ormbg | `q8` | `transformers-4-3-2` |
 | Cutout on the GPU | ormbg | `fp16`, or `fp32` on a GPU without `shader-f16`. The same `q8` file downloads and the worker widens it, so this is what ran, not what was downloaded. | `ort-1-31-0-dev-20260914` |
 | Upscale on the website | realesr-general-x4v3 | `fp32` | `ort-1-31-0-dev-20260914` on the GPU, `ort-1-23-2` on the CPU |
-| Upscale in chat panels | super-resolution-10 | `fp32` | `ort-1-23-2` |
+| Upscale in chat panels | realesr-general-x4v3 | `fp32` | `ort-1-23-2` |
 | Remove Fillers & Pauses, words | Cohere Transcribe 2 Nano | `q4` | `transformers-4-4-0-next-1`, built from a pinned commit |
 | Remove Fillers & Pauses, sound checks | filler-detector, silero-vad, marblenet-vad, firered-vad, pyannote-segmentation-3.0, and the two sound preprocessors from onnx-asr; ced-tiny | `fp32`; ced-tiny `q8` | `ort-1-31-1` |
 | Reframe Video | dfine-nano-coco, leanscene, face-detection-yunet-2026may, lr-asd-talkset, silero-vad | `fp32` | `ort-1-31-1` |
