@@ -192,7 +192,7 @@ export function scoreTool({
     if (quality === "none") {
       const chromeHint = video?.error?.hint
         || (video?.chrome === "missing"
-          ? `Install Google Chrome from https://www.google.com/chrome, or install FFmpeg with libx264 and AAC.`
+          ? `Install Google Chrome from www.google.com/chrome, or install FFmpeg with libx264 and AAC.`
           : `Use Google Chrome on a Mac or Windows computer, or install FFmpeg with libx264 and AAC.`);
       noteBlock(video?.chrome === "no_mp4" || video?.chrome === "missing" || video?.chrome === "failed" ? "chrome" : "ffmpeg", chromeHint);
     } else if (quality === "native" || quality === "copy-aac") {
