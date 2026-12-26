@@ -35,10 +35,11 @@ export function searchWith(rank) {
     // A runner-up may be the only listing that declares the requested
     // conversion direction. Don't let it vouch for an incompatible winner.
     // Keep the scoped list available for any separate follow-up step.
-    const fits = tool => !rejectUnsupported(query, { ...result, liveMatches: [tool] }, ranked, result.liveMatches);
+    const fits = tool => !capability?.incompatible(query, tool) &&
+      !rejectUnsupported(query, { ...result, liveMatches: [tool] }, ranked, result.liveMatches);
     const [first] = result.liveMatches;
     if (result.liveMatches.length === 1) {
-      if (!rejectUnsupported(query, result, ranked)) return result;
+      if (!capability?.incompatible(query, first) && !rejectUnsupported(query, result, ranked)) return result;
     } else {
       if (fits(first)) return result;
       const rest = result.liveMatches.slice(1).filter(fits);
@@ -77,7 +78,7 @@ function search(query, scope, rank, terms) {
   const rankedClasses = rank(query);
   const available = r => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id]));
   const model = capability && rankedClasses.find(available)?.id;
-  const match = capability?.(query, scope, result.liveMatches[0]?.id, named, terms, model);
+  const match = capability?.match(query, scope, result.liveMatches[0]?.id, named, terms, model);
   if (match) {
     const { boundary, ...found } = result;
     return { ...found, liveMatches: [match, ...result.liveMatches.filter(t => t !== match)], clear: true, strongCatalog: true };

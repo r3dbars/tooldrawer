@@ -70,3 +70,23 @@ test("only the runner-up can provide the requested conversion direction", () => 
   assert.deepEqual(search("Convert AVI to MP4 and translate it").liveMatches, []);
   assert.equal(calls, 4);
 });
+
+test("the first action and its input must both belong to the same job", () => {
+  for (const mode of ["agrees", "disagrees", "missing"]) {
+    const search = searchWith(() => {
+      const other = { id: "unsupported", score: 1 };
+      const newer = { id: reduce.id, score: mode === "agrees" ? 10 : 0 };
+      return mode === "missing" ? [other] : [other, newer].sort((a, b) => b.score - a.score);
+    });
+    assert.equal(search("Compress a PDF").liveMatches[0]?.id, reduce.id);
+    for (const q of ["Compress an MP3 referenced in a PDF", "Rotate the PDF and compress my audio"]) {
+      assert.deepEqual(search(q).liveMatches, [], q);
+    }
+  }
+});
+
+test("a shared target cannot reverse the requested edit", () => {
+  const scope = { [scenery.id]: true };
+  assert.equal(searchTools("remove the background from my video", scope).liveMatches[0]?.id, scenery.id);
+  assert.deepEqual(searchTools("add a background to my video", scope).liveMatches, []);
+});

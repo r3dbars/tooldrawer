@@ -64,6 +64,23 @@ function covers(item, tokens, rules, modelAgrees) {
   return rules.every(({ rule }) => rule.test(projection) || modelAgrees && !rule.test(remainder));
 }
 
+// A shared noun is not evidence for the opposite operation. Check the
+// leading verb and its immediate object rather than incidental words later
+// in the request ("join the video files but keep the original audio").
+function conflicts(item, phrase) {
+  const main = phrase.replace(/^(?:please |can you |could you |i want to |i need to )+/, "");
+  const verb = root(main.split(" ", 1)[0]);
+  if (opposite.some(([a, b]) => verb === a && item.action === b)) return true;
+  if (/^(?:write|rewrite|compose|reverse) /.test(main) && !item.vocabulary.has(verb)) return true;
+  const edit = main.match(/^(?:shrink|compress|crop|merge|combine|join|stitch|rotate|stabilize) (?:a |an |my |this |the |these |those )?(\w+)\b/);
+  if (edit) {
+    const source = medium.get(root(edit[1]));
+    if (source && !item.media.has(source)) return true;
+  }
+  const target = main.match(/^(?:mute|blur|remove|delete|erase|add|crop) (?:the |a |an |my |these |this )?(\w+) (?:from|on|out of|in|to) /)?.[1];
+  return Boolean(target && !item.vocabulary.has(root(target)) && !item.vocabulary.has("object"));
+}
+
 function index(entries, curated) {
   const counts = new Map();
   for (const { vocabulary } of entries) {
@@ -78,7 +95,12 @@ export function capabilityMatcher(tools, curated) {
   if (tools.every(t => curated(t.id))) return null;
   const entries = tools.map(listing);
   const all = index(entries, curated);
-  return (query, scope, leader, named, terms, model) => {
+  const listings = new Map(all.candidates.map(item => [item.tool.id, item]));
+  const incompatible = (query, tool) => {
+    const item = listings.get(tool.id);
+    return item && conflicts(item, normalizeBoundaryText(query).trim());
+  };
+  const match = (query, scope, leader, named, terms, model) => {
     if (!named) {
       const { strong } = terms.scoreTerms(query);
       if (strong.has(model) || model === "unsupported" && strong.has(leader)) return;
@@ -91,6 +113,7 @@ export function capabilityMatcher(tools, curated) {
     const verb = [...keys].find(w => verbs.has(w));
     const object = phrase.match(/\b(?:remove|erase|delete|strip|blur|add|put|insert) (?:\w+ ){0,3}?(\w+) (?:from|in|to|on|out of|off) /)?.[1];
     const exhaustive = /\b(?:export|save|extract) (?:all|every|each)\b/.test(phrase);
+    const steps = named ? phrase.split(/ (?:and then|then|and) /) : [];
     const inputs = [...keys].map(w => medium.get(w)).filter(Boolean);
     const rules = named ? matchingBoundaries(query, terms.boundaryRules) : [];
     if (named && !rules.some(r => r.id === named.id)) return;
@@ -99,6 +122,11 @@ export function capabilityMatcher(tools, curated) {
     let best, top = 0;
     for (const item of candidates) {
       if (inputs.length && !inputs.some(m => item.media.has(m))) continue;
+      // One named refusal can cover several actions. No single match can
+      // retire it using an action from one clause and a medium from another.
+      if (steps.length > 1 && steps.some(step => conflicts(item, step) ||
+        /^(?:add|remove|delete|rotate|crop|shrink|compress|sign|translate)\b/.test(step) &&
+        !item.vocabulary.has(root(step.split(" ", 1)[0])))) continue;
       if (opposite.some(([a, b]) => keys.has(a) && item.action === b)) continue;
       if (verb && named && !item.vocabulary.has(verb)) continue;
       if (named && object && !item.targets.has(root(object)) && (item.vocabulary.get(root(object)) ?? 0) < 3) {
@@ -125,11 +153,12 @@ export function capabilityMatcher(tools, curated) {
       if (!named && curated(model) && !(anchors >= 2 && action)) continue;
       if (action) score += 4;
       if (agrees) score += 3;
-      if (score > top && covers(item, tokens, rules, agrees)) {
+      if (score > top && !conflicts(item, phrase) && covers(item, tokens, rules, agrees)) {
         best = item.tool;
         top = score;
       }
     }
     return best;
   };
+  return { match, incompatible };
 }
