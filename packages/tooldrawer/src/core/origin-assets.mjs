@@ -154,6 +154,10 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
       let total = 0;
       for await (const piece of response.body) {
         patient();
+        // A mirror may serve the original instead of a smaller gzip copy.
+        if (total + piece.length > model.bytes) {
+          throw fail(`The download of ${model.name} is larger than expected.`, "size_mismatch");
+        }
         chunks.push(piece);
         total += piece.length;
         onProgress?.({ modelKey, fileName, loaded: Math.min(total, model.bytes), total: model.bytes });
@@ -163,7 +167,7 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
       let compressed = false;
       if (isGzipMagic(raw) && !(raw.length === model.bytes && sha256(raw) === model.sha256)) {
         try {
-          decoded = gunzipSync(raw);
+          decoded = gunzipSync(raw, { maxOutputLength: model.bytes });
           compressed = true;
         } catch {
           throw fail(`Failed to decompress ${model.name}.`, "decompress_failed");
@@ -211,6 +215,9 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
         onProgress?.({ modelKey, fileName, loaded: used, total: model.bytes });
       }
     } catch (streamErr) {
+      // A bad gzip trailer can surface after the final block. There is
+      // no remaining range to request, so retry from the beginning.
+      if (state.checked === model.bytes) state.checked = 0;
       if ((requestedGzip || gzipHeader) && isDecompressError(streamErr)) {
         throw fail(`Failed to decompress ${model.name}.`, "decompress_failed");
       }

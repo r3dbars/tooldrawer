@@ -526,10 +526,13 @@ export function trackTransfers(context, options = {}) {
   let failed = 0;
   let startDiagErrors = 0;
   let frozenPendingHosts = null;
+  // Optional wall span, including idle gaps between overlapping or serial requests.
+  let firstStart, lastEnd;
 
   function start(req) {
     const parsed = new URL(req.url());
     if (parsed.protocol === "https:") {
+      if (options?.timing) firstStart ??= performance.now();
       pending.add(req);
       try {
         hostByReq.set(req, classifyHost(parsed.hostname));
@@ -541,6 +544,7 @@ export function trackTransfers(context, options = {}) {
   }
   function finish(req) {
     if (!pending.delete(req)) return;
+    if (options?.timing) lastEnd = performance.now();
     const host = hostByReq.get(req) ?? "other";
     hostByReq.delete(req);
     const sizesPromise = awaitWithDeadline(() => req.sizes(), performance.now() + sizesTimeoutMs)
@@ -599,6 +603,7 @@ export function trackTransfers(context, options = {}) {
   }
   function fail(req) {
     if (!pending.delete(req)) return;
+    if (options?.timing) lastEnd = performance.now();
     failed++;
     const host = hostByReq.get(req) ?? "other";
     hostByReq.delete(req);
@@ -635,6 +640,7 @@ export function trackTransfers(context, options = {}) {
     }
     const complete = !failed && !pending.size && !unavailable && (requests || offline);
     const result = { requests, coldBytes: complete ? measuredBytes : null };
+    if (options?.timing) result.spanMs = complete && requests ? Math.round(lastEnd - firstStart) : null;
     if (!complete) result.transferGaps = { failed, pending: pending.size, unavailable, measuredBytes };
 
     try {

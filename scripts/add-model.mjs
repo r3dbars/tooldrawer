@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Pin model files in src/tools/model-files.json, or check every pinned entry offline.
+// Pin model files in src/tools/model-files.json, or check every pin file under src/tools offline.
 // Never uploads anything. See docs/model-delivery.md for the rules this follows.
 //
 //   node scripts/add-model.mjs <owner/repo> --revision <40-hex commit> --files <path,path,...>
@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { createGunzip, createGzip } from "node:zlib";
 import { guardArgs, isMain, usageText } from "./args.mjs";
 import { MODEL_IDS } from "../src/telemetry/vocab.js";
+import { pinFiles } from "./pin-files.mjs";
 import { syncSharedFiles } from "./sync-cli-shared.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -275,20 +276,32 @@ async function readText(file) {
   return existsSync(file) ? readFile(file, "utf8") : undefined;
 }
 
+// Without --manifest this covers the shared manifest and every tool's own pins.
 async function runCheck(opts, log) {
-  const file = path.resolve(opts.manifest ?? MANIFEST);
+  if (opts.manifest) return checkFile(path.resolve(opts.manifest), log);
+  let failed = 0;
+  for (const name of pinFiles()) failed |= await checkFile(path.join(ROOT, name), log);
+  return failed;
+}
+
+async function checkFile(file, log) {
+  const name = path.relative(ROOT, file);
   const text = await readFile(file, "utf8");
-  const manifest = JSON.parse(text);
+  let manifest;
+  try { manifest = JSON.parse(text); } catch (error) {
+    log.error(`Manifest check failed in ${name}: ${error.message}`);
+    return 1;
+  }
   const real = file === MANIFEST;
   const cliCopy = real ? (await readText(CLI_COPY)) ?? "" : undefined;
   const problems = checkManifest(manifest, { text, cliCopy });
   const count = Object.values(manifest).reduce((n, m) => n + Object.keys(m.files ?? {}).length, 0);
   if (problems.length) {
-    log.error(`Manifest check failed (${problems.length} problem${problems.length > 1 ? "s" : ""}):`);
+    log.error(`Manifest check failed in ${name} (${problems.length} problem${problems.length > 1 ? "s" : ""}):`);
     for (const p of problems) log.error("  - " + p);
     return 1;
   }
-  log.log(`Manifest OK: ${Object.keys(manifest).length} models, ${count} files${real ? ", CLI copy matches" : ""}.`);
+  log.log(`Manifest OK: ${name}, ${Object.keys(manifest).length} models, ${count} files${real ? ", CLI copy matches" : ""}.`);
   return 0;
 }
 

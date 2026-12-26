@@ -10,6 +10,18 @@ The [video models](edit-video.md#model-files) come directly from pinned Hugging 
 
 The [reframing models](reframe-video.md#model-files) come from pinned Hugging Face revisions, about 23 MB in six files. The browser keeps them in the `td-reframe-video-v1` cache and rebuilds LR-ASD as ONNX on the device from its checked original. The local agent command uses the same pins and keeps the files in its own subfolder of the CLI cache.
 
+## Downloading a pinned file in a bundled worker
+
+For an `origins.json` file, use [fetchOriginAsset](../src/tools/origin-assets.js). By default it reads only a verified local copy. After the tool has approved the job, pass the decision with the job's signal. Never store the decision in the pin.
+
+```js
+const bytes = await fetchOriginAsset(origins, key, file, cacheName, {
+  allowDownload: approved, offline, signal, progress, note,
+});
+```
+
+On a missing or damaged copy, `offline: true` always stops with `offline`. Otherwise only `allowDownload: true` permits a request. A refused download returns a `cancelled` error. Aborting the signal also stops retries and host changes. Only the final host retries, up to four times between newly verified blocks. Replaying an old block never restores those tries.
+
 ## Summary
 
 - [`src/tools/model-files.json`](../src/tools/model-files.json) is the manifest. It pins each file's source revision, byte size, SHA-256 and one SHA-256 per 4 MiB block.
@@ -27,6 +39,28 @@ The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js)
 The [CPU upscaler worker](../src/tools/compact-worker.js) uses the same pinned ONNX Runtime version on the website and in chat. After 12 seconds without progress loading the runtime it can switch once from jsDelivr to its Fastly endpoint, taking the module and WASM together. Each new chunk restarts the WASM timer. The worker stops timing once it has all the bytes, so slow compilation does not count as a stalled download.
 
 Background Remover's workers (`cutoutScript` in [`inference.js`](../src/tools/inference.js) and [`cutout-gpu.js`](../src/tools/cutout-gpu.js)) pass the compact decoder to `installDelivery` for their second model, IS-Net, which loads only for a cutout with holes inside the subject.
+
+## Which path a new tool takes
+
+Start with a **bundled module worker and its own pin file**. Remove Fillers & Pauses, Reframe Video, Find Video Moments, Identify Speakers and Remove Background Music work this way, and the [new-tool skill](../.agents/skills/new-tool/SKILL.md) writes it with `--origins`. It needs four files in `src/tools/<id>/`:
+
+| File | What it holds |
+| --- | --- |
+| `origins.json` | The tool's pins, written by `npm run add-model -- <repo> --revision <commit> --files <a,b> --manifest src/tools/<id>/origins.json` |
+| `assets.js` | `listOriginAssets` and `fetchOriginAsset` from [`origin-assets.js`](../src/tools/origin-assets.js), with a cache name of its own |
+| `core.js` | Preparing the input and reading the output, shared with the CLI |
+| `worker.js` | The session and its messages. It imports the other files as usual, and the build bundles it. |
+
+It downloads from the pinned source, checks every block and the whole file, keeps one copy and checks that copy on each read. The generated `fetchAsset` reads only a saved copy until the job passes [`allowDownload: true`](#downloading-a-pinned-file-in-a-bundled-worker). Nothing needs an upload unless you set `"mirror": true`. `tests/worker-reuse.test.mjs` bundles these files for a made-up tool, runs them in a worker and lists exactly what the bundle contains.
+
+The other two paths belong to the tools that already use them. Extend them only for those tools:
+
+| Path | Used by | What to watch |
+| --- | --- | --- |
+| Worker text from `name.toString()`, with `installDelivery` replacing `fetch` | Text to Speech, Speech to Text, Background Remover | Each function is sent alone. It cannot use an import, a name outside itself, a page object or a relative path. The library must ask for the `resolve/main` address, or its request is not checked. |
+| Worker text with `downloadPinned` | Image Upscaler | The same limits. It loads one whole file. |
+
+`tests/source-rules.test.mjs` checks every function sent as text, including the image previews in `scripts/`. It also fails if a tool's `worker.js` reaches panel code.
 
 The rest of this guide covers the shared manifest path.
 
@@ -47,7 +81,7 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
    - It adds a gzip copy (level 9) only if it saves at least 32 KiB, and checks the copy decodes back to the original.
    - It writes `bytes`, `sha256`, 4 MiB `parts` and `gzip` into `model-files.json` in the existing format. It omits `repo` when it is `onnx-community/<key>`.
    - It ends with a "Next steps" list: each mirror object to upload, with its headers and upload command marked as needing approval. It never uploads.
-3. **Check every entry offline:** `npm run add-model -- --check`. It validates hash formats, part counts, gzip sizes, compact keys, revisions and the CLI copy. `npm run check` runs it.
+3. **Check every entry offline:** `npm run add-model -- --check`. It validates hash formats, part counts, gzip sizes, compact keys and revisions in every pin file under `src/tools`, and the CLI copy of the shared manifest. `npm run check` runs it.
 4. **Upload (with approval).** Upload new objects before the manifest change reaches any user. Never overwrite or delete an existing key: open tabs still use it.
    - `v1/<sha256>.bin`: the original bytes. `Cache-Control: public, max-age=31536000, immutable`.
    - `v1/<sha256>.bin.gz`: the gzip copy, keyed by the **original** hash. Add `Content-Encoding: gzip` and `Cache-Control: public, max-age=31536000, immutable, no-transform`.

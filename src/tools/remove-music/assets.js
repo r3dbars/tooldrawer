@@ -13,5 +13,5 @@ export const REMOVE_MUSIC_TOTAL_BYTES = REMOVE_MUSIC_ASSETS.reduce((sum, asset) 
 
 export async function fetchRemoveMusicAsset(file = "scnet.onnx", signal, progress, note) {
   const cleanFile = String(file).replace(/^scnet\//, "");
-  return fetchOriginAsset(origins, "scnet", cleanFile, REMOVE_MUSIC_CACHE, signal, progress, note);
+  return fetchOriginAsset(origins, "scnet", cleanFile, REMOVE_MUSIC_CACHE, { signal, progress, note, allowDownload: true });
 }

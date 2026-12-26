@@ -1,21 +1,103 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { installDelivery } from "../src/tools/delivery.js";
 
 const url = "https://huggingface.co/onnx-community/test/resolve/main/weights";
 const stride = 4 * 1024 * 1024;
 const sha = bytes => createHash("sha256").update(bytes).digest();
-function worker(data, fetch) {
+function worker(data, fetch, gzip) {
   const parts = [];
   for (let i = 0; i < data.length; i += stride) {
     parts.push(sha(data.subarray(i, i + stride)).toString("base64"));
   }
-  const weights = { bytes: data.length, parts, sha256: sha(data).toString("hex") };
-  const scope = { fetch };
-  installDelivery({ test: { revision: "pinned", files: { weights } } }, scope);
+  const weights = { bytes: data.length, gzip, parts, sha256: sha(data).toString("hex") };
+  const scope = { fetch, stats: {} };
+  scope.start = installDelivery({ test: { revision: "pinned", files: { weights } } }, scope, scope.stats);
   return scope;
 }
+
+test("empty chunks cannot keep an idle transfer alive", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const data = Buffer.from("voice");
+  const waiting = Promise.withResolvers();
+  let requests = 0, cancelled;
+  const scope = worker(data, () => ++requests > 1 ? new Response(data) : new Response(new ReadableStream({
+    start(controller) { controller.enqueue(data.subarray(0, 2)); },
+    pull(controller) { waiting.resolve(controller); },
+    cancel(reason) { cancelled = reason; },
+  }, { highWaterMark: 0 })));
+  const result = scope.fetch(url);
+  const stream = await waiting.promise;
+  t.mock.timers.tick(11000);
+  stream.enqueue(new Uint8Array());
+  await new Promise(setImmediate);
+  t.mock.timers.tick(1000);
+  await new Promise(setImmediate);
+  assert.equal(cancelled?.code, "timeout");
+  assert.equal(await (await result).text(), "voice");
+  assert.equal(requests, 2);
+});
+
+test("raw gzip times the incoming bytes even before the first decoded byte", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const data = Buffer.from("voice");
+  const wire = gzipSync(data);
+  for (const stalled of [false, true]) {
+    const reads = [Promise.withResolvers(), Promise.withResolvers()];
+    let requests = 0, pulls = 0;
+    const scope = worker(data, () => ++requests > 1 ? new Response(data) : new Response(new ReadableStream({
+      start(controller) { controller.enqueue(wire.subarray(0, 2)); },
+      pull(controller) { reads[pulls++].resolve(controller); },
+    }, { highWaterMark: 0 })), wire.length);
+    const result = scope.fetch(url);
+    const first = await reads[0].promise;
+    t.mock.timers.tick(7000);
+    first.enqueue(wire.subarray(2, 6));
+    const next = await reads[1].promise;
+    t.mock.timers.tick(stalled ? 12000 : 7000);
+    if (!stalled) {
+      next.enqueue(wire.subarray(6));
+      next.close();
+    }
+    assert.equal(await (await result).text(), "voice");
+    assert.equal(requests, stalled ? 2 : 1);
+    assert.equal(scope.stats.fallback_reason, stalled ? "mirror_timeout" : undefined);
+    assert.equal(scope.stats.transfer_kb * 1024, stalled ? 6 + data.length : wire.length);
+  }
+});
+
+test("missing EOF resumes at the verified block and reports completion only after recovery", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const data = Buffer.alloc(stride + 37, 7);
+  data.fill(9, stride);
+  const waiting = Promise.withResolvers();
+  const ranges = [], progress = [];
+  const scope = worker(data, (_, init) => {
+    ranges.push(init.headers?.Range);
+    if (ranges.length === 1) return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(data.subarray(0, stride));
+        controller.enqueue(data.subarray(stride));
+      },
+      pull() { waiting.resolve(); },
+    }, { highWaterMark: 0 }));
+    return new Response(data.subarray(stride), {
+      status: 206, headers: { "Content-Range": `bytes ${stride}-${data.length - 1}/${data.length}` },
+    });
+  });
+  scope.start.onBytes = (_, received, total) => progress.push([received, total]);
+  const result = (await scope.fetch(url)).arrayBuffer();
+  await waiting.promise;
+  assert.deepEqual(progress, [[stride, data.length]]);
+  t.mock.timers.tick(12000);
+  assert.deepEqual(Buffer.from(await result), data);
+  assert.deepEqual(ranges, [undefined, `bytes=${stride}-`]);
+  assert.equal(scope.stats.fallback_reason, "mirror_timeout");
+  assert.equal(scope.stats.transfer_kb * 1024, data.length + 37);
+  assert.deepEqual(progress, [[stride, data.length], [data.length, data.length]]);
+});
 
 test("shared downloads time out on missing bytes and missing EOF, then retry cleanly", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

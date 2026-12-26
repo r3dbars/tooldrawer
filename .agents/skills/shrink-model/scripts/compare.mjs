@@ -49,10 +49,13 @@ async function compare(input, report, dir) {
   ];
   for (const [variant, data, decode] of codecs) {
     const start = performance.now();
-    const decoded = decode(data);
+    const decoded = decode(data, { maxOutputLength: size });
     const decodeMs = performance.now() - start;
-    assert.equal(hash(decoded), pin);
-    report.candidates.push({ variant, encodedBytes: data.length, decodeMs, kind: "transport", decodedSha256: hash(decoded), exact: true, downloadBytes: null });
+    assert.equal(decoded.length, size);
+    const decodedSha256 = hash(decoded);
+    assert.equal(decodedSha256, pin);
+    assert(decoded.equals(raw), "Decoded bytes differ from the original");
+    report.candidates.push({ variant, encodedBytes: data.length, decodeMs, kind: "transport", decodedSha256, exact: true, downloadBytes: null });
   }
   const reference = asset?.compact?.bytes ?? asset?.gzip ?? size;
   report.fileShortlist = report.candidates.filter(c => c.encodedBytes < reference).sort((a,b) => a.encodedBytes - b.encodedBytes).map(c => c.variant);
