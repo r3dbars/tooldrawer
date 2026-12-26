@@ -504,7 +504,7 @@ tooldrawer clean-audio noisy.wav -o tight.wav --shorten-pauses --json
 
 ### 5. Image Upscaler — `upscale` (0.6.0 or later)
 
-Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. The CLI, local MCP and chat panels use ESPCN at 3× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to change the enhancement (default 50). The website uses Real-ESRGAN at 4× and opens at Detail 100. Compare small lettering with the original at full size. Lower Detail if letters change.
+Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. The CLI, local MCP and chat panels use ESPCN at 3× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to change the enhancement (default 50). The website uses Real-ESRGAN at 4× with no Detail slider. Compare small lettering with the original at full size.
 
 ```sh
 npx -y tooldrawer upscale photo.jpg -o enlarged.png --json

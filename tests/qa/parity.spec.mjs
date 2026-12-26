@@ -163,10 +163,15 @@ const RUN = {
     },
   },
   upscale: {
-    async run({ root, save, input }) {
+    async run({ root, save, input, surface }) {
       await root.locator("input[type=file]").setInputFiles(input);
       await ready(root);
-      await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
+      if (surface === "web") {
+        await expect(root.getByRole("slider", { name: "Detail" })).toHaveCount(0);
+        await expect(root.getByRole("spinbutton", { name: /Export width/ })).toBeVisible();
+      } else {
+        await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
+      }
       return save(btn(root, "Save PNG"));
     },
   },
