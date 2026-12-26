@@ -1204,8 +1204,10 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
       if (name === "transcribe_audio") return replyCachedLaunch(id, origin, focused, TRANSCRIBE_TOOL, callId);
 
       if (name === "find_tool") {
-        const query = typeof args.query === "string" ? args.query.trim() : "";
-        if (!query) {
+        const input = typeof args.query === "string" ? args.query : "";
+        // Preserve the original 512-character window and the ranker's truncation flag.
+        const query = input.length > 512 ? input : input.trim();
+        if (!query.slice(0, 512).trim()) {
           const cached = getFindAllCached(origin, focused);
           return noteToolResult(jsonRpcOkTail(id, cached.tailBytes, cached.tagValue), TOOL_RESULT_DATA);
         }

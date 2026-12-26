@@ -283,3 +283,19 @@ test("truncated searches report exact shown vs total matching counts and accurat
   assert.match(restrictedNine.note, /ToolDrawer has 9 ready tools for this\. Showing the top 8 of 9 matches\./);
   assert.match(restrictedNine.note, /Open one directly by name or with open_tool, or share the webUrl\./);
 });
+
+test("find_tool bounds the original request before trimming, ranking or adding hints", async () => {
+  const { find } = await loadMcp({ directoryIds: defaultDirectoryIds.filter(id => id !== "voice") });
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    const blank = " ".repeat(512);
+    assert.deepEqual(await find(blank + "transcribe_audio", path), await find("", path));
+
+    const prefix = '    Transcribe "batch and speakers.mp4"'.padEnd(512, " ");
+    const result = await find(prefix + " and translate it", path);
+    assert.equal(result.query, prefix);
+    assert.deepEqual(result.readyNow.map(tool => tool.id), ["transcribe"]);
+    assert.doesNotMatch(result.note, /speaker labels|batch command|SRT file/);
+    assert.deepEqual(await find(prefix + " and label speakers", path), result);
+    assert.equal((await find("  transcribe_audio  ", path)).query, "transcribe_audio");
+  }
+});
