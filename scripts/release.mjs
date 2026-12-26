@@ -2,6 +2,7 @@
 //
 //   npm run release                       check the current commit and print the exact publish command
 //   npm run release -- --publish <sha>    go live. Only the owner decides that
+//   --flux-beta                          include desktop Image Generator (off by default). Omit on the next release to disable.
 //   --allow-regression "<reason>"         accept the scores that got worse. The reason is recorded
 //   --allow-package-drift "<reason>"      accept a CLI package that differs from the one on npm
 //   --from-dev <full-commit> <checkout>   first of all flags: release an older commit from its own clean clone
@@ -116,12 +117,15 @@ export function parseReleaseArgs(args, sha) {
   const rest = [...args];
   const take = flag => {
     const at = rest.indexOf(flag);
+    requireState(at < 0 || !rest[at + 1]?.startsWith("--"), flag + " needs a reason in quotes.");
     return at < 0 ? null : parseReason(rest.splice(at, 2)[1], flag);
   };
   const allow = take("--allow-regression"), allowDrift = take("--allow-package-drift");
+  const beta = rest.indexOf("--flux-beta");
+  if (beta >= 0) rest.splice(beta, 1);
   const publish = rest.length === 2 && rest[0] === "--publish" && rest[1] === sha;
   requireState(!rest.length || publish, "Run npm run release to check the current commit first.");
-  return { publish, allow, allowDrift };
+  return { publish, allow, allowDrift, ...(beta >= 0 && { fluxBeta: true }) };
 }
 
 // The release runs check and local-package itself (check also runs the discovery sets), never the
@@ -149,6 +153,28 @@ export function requireScores(sha, { allow = null, gate = scoreGate, write = wri
 
 const shellArg = value => "'" + value.replaceAll("'", "'\\''") + "'";
 
+// The shell may still be configured for a loopback preview. Only the reviewed
+// release flag can opt into direct delivery, the Worker route and site links.
+export function releaseMode(fluxBeta = false) {
+  requireState(typeof fluxBeta === "boolean", "Invalid desktop beta selection.");
+  const bit = fluxBeta ? "1" : "0";
+  return {
+    env: { TOOLDRAWER_FLUX_DEV: "0", TOOLDRAWER_FLUX_BETA: bit },
+    worker: ["--var", "FLUX_BETA:" + bit, "--define", "__FLUX_BETA__:" + fluxBeta],
+    flag: fluxBeta ? " --flux-beta" : "",
+  };
+}
+
+// Run the ordinary release checks first with the public defaults. Then exercise
+// the optional build separately, including the exact Wrangler switches for it.
+export function checkFluxBeta(exec = run, env = process.env) {
+  const mode = releaseMode(true);
+  Object.assign(env, mode.env);
+  exec("npm", "run", "build:ui");
+  exec("node", "--test", "scripts/release-flux.test.mjs", "tests/flux-route.test.mjs");
+  exec("npm", "run", "check:worker", "--", ...mode.worker);
+}
+
 // A second clean clone keeps the target's dependencies, checks and build apart
 // from newer work on dev. Never reset a branch or copy scores between commits.
 async function release() {
@@ -168,12 +194,15 @@ async function release() {
     selection = " --from-dev " + sha + " " + shellArg(root);
     process.chdir(root);
   }
-  const { publish, allow, allowDrift } = parseReleaseArgs(args, sha);
+  const { publish, allow, allowDrift, fluxBeta = false } = parseReleaseArgs(args, sha);
+  Object.assign(process.env, releaseMode(false).env);
+  console.log("Desktop Image Generator beta: " + (fluxBeta ? "on" : "off"));
   verify(sha, fromOrigin);
   // Each version owns its package manifest, required benchmarks, score store,
   // pinned Wrangler binary and deployment smoke tests (relative to import.meta.url).
   const target = historical ? await import(pathToFileURL(join(process.cwd(), "scripts/release.mjs")).href)
-    : { requireCandidateScores, requirePublishedPackage, requireSamePackage, requireScores, publishRelease };
+    : { requireCandidateScores, requirePublishedPackage, requireSamePackage, requireScores, publishRelease, checkFluxBeta };
+  requireState(!fluxBeta || typeof target.checkFluxBeta === "function", "This candidate does not support --flux-beta.");
   // Bootstrap or rotate only the three ingestion secrets, with the approved
   // Worker version. Normal releases retain the existing Worker secrets.
   const secrets = process.env.TOOLDRAWER_SECRETS_FILE;
@@ -193,17 +222,18 @@ async function release() {
   run("node", "scripts/models.mjs", "--verify");
   run("node", "scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn");
   run("npm", "run", "check");
+  if (fluxBeta) target.checkFluxBeta();
   verify(sha, fromOrigin);
   const gate = target.requireScores(sha, { allow });
   const allowFlag = (allow ? " --allow-regression " + shellArg(allow) : "") +
     (allowDrift ? " --allow-package-drift " + shellArg(allowDrift) : "");
   if (!publish) {
-    console.log("Checked only. After approval run npm run release --" + selection + " --publish " + sha + allowFlag);
+    console.log("Checked only. After approval run npm run release --" + selection + " --publish " + sha + releaseMode(fluxBeta).flag + allowFlag);
     return;
   }
 
   const date = new Date().toISOString().slice(0, 10).replaceAll("-", "");
-  await target.publishRelease(sha, "live-" + date + "-" + sha.slice(0, 7), { secrets, gate, allow, allowDrift: drift.length ? allowDrift : null });
+  await target.publishRelease(sha, "live-" + date + "-" + sha.slice(0, 7), { secrets, gate, allow, fluxBeta, allowDrift: drift.length ? allowDrift : null });
 }
 
 // The published release becomes the next baseline: keep its scores and the fact it shipped.
@@ -218,7 +248,7 @@ export const rollbackCommand = sha => "wrangler rollback --message \"Roll back T
 // Deploy and prove the site before main moves, so a failed deploy or smoke
 // check leaves main and the tags untouched and the same command can retry.
 export async function publishRelease(sha, tag, {
-  secrets, site = "https://tooldrawer.app", run: exec = run, git: gitOut = git,
+  secrets, fluxBeta = false, site = "https://tooldrawer.app", run: exec = run, git: gitOut = git,
   fetch: get = fetch, delay: wait = delay, log = console.log, published = requirePublishedPackage,
   wrangler: wranglerBin = wrangler, gate = null, allow = null, allowDrift = null, recordPublished = recordRelease,
 } = {}) {
@@ -236,10 +266,12 @@ export async function publishRelease(sha, tag, {
     ? "Production now serves " + sha.slice(0, 7) + ". To restore the previous Worker version run:\n  "
     : "Run wrangler deployments list. Only if it shows ToolDrawer " + sha + " as current, restore the previous version with:\n  ") +
     rollbackCommand(sha));
+  const mode = releaseMode(fluxBeta);
+  Object.assign(process.env, mode.env);
   process.env.TOOLDRAWER_DEPLOY = "release"; // scripts/guard-deploy.mjs refuses a deploy without it
   try {
     exec(wranglerBin, "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha,
-      "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on",
+      ...mode.worker, "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on",
       ...(secrets ? ["--secrets-file", secrets] : []));
   } catch (error) { throw stopped("Cloudflare deploy failed: " + error.message, false); }
 
@@ -258,6 +290,23 @@ export async function publishRelease(sha, tag, {
   }
   for (const signal of signals) process.off(signal, interrupted);
   if (!live) throw stopped("Cloudflare deployment could not be verified at " + site + "/health.");
+  if (fluxBeta) {
+    try {
+      for (const path of ["/", "/tools", "/generate-image", "/flux/delivery.js"]) {
+        const response = await get(site + path + "?td_probe=audit", {
+          headers: healthHeaders, signal: AbortSignal.timeout(10000), cache: "no-store", redirect: "error",
+        });
+        requireState(response.status === 200, path + " returned " + response.status);
+        if (path.endsWith(".js")) {
+          requireState(response.headers.get("content-type")?.includes("javascript"), "Missing delivery script.");
+          await response.body?.cancel();
+        } else {
+          const marker = path === "/generate-image" ? "Image Generator" : 'href="/generate-image"';
+          requireState((await response.text()).includes(marker), "Missing desktop beta on " + path);
+        }
+      }
+    } catch (error) { throw stopped("Desktop beta smoke check failed: " + error.message); }
+  }
   try { exec("node", "tests/mcp-smoke.mjs", site); }
   catch (error) { throw stopped("MCP smoke check failed on " + site + ": " + error.message); }
 
@@ -269,7 +318,7 @@ export async function publishRelease(sha, tag, {
   const allowed = gate?.allowed ? "\n\nScore regressions allowed by the owner: " + allow + "\n" +
     gate.failing.map(r => r.status + " " + r.key).join("\n") : "";
   const drifted = allowDrift ? "\n\nThe npm package differs from this commit, allowed by the owner: " + allowDrift : "";
-  exec("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString() + allowed + drifted);
+  exec("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString() + mode.flag + allowed + drifted);
   let untagged;
   try { exec("git", "push", "origin", "refs/tags/" + tag); } catch (error) { untagged = error; }
   recordPublished(sha); // Also without the tag: the next release is compared with this one.
