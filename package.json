@@ -10,6 +10,7 @@
     "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs && node scripts/edit-video-runtime.mjs && npm run build:video-cli",
     "build:video-cli": "node scripts/build-video-cli.mjs",
     "components": "bun scripts/components.mjs && npm run dev -- --assets dist/component-preview",
+    "dev:flux": "node scripts/flux-dev.mjs",
     "dev": "npm run build:ui && wrangler dev --infer-origin-from-routes=false",
     "deploy": "node scripts/release.mjs",
     "verify:connectors": "node scripts/verify-connectors.mjs",

@@ -30,6 +30,7 @@ export const FINGERPRINT_ENV_VARS = Object.freeze([
   "BUN_OPTIONS",
   "BUN_ENV",
   "BUN_DEBUG",
+  "TOOLDRAWER_FLUX_DEV",
 ]);
 
 const EXTRA_INPUT_FILES = Object.freeze([

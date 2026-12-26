@@ -1,1 +1,4 @@
 models/**
+flux/**
+art/flat/generate-image.svg
+art/tools/generate-image.svg

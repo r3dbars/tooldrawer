@@ -39,7 +39,6 @@ import { CATALOG_LIST, LIVE_TOOLS, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resour
 import { SERVER_INFO, VIDEO_CONNECT_DOMAIN, CSP_CONFIG, TOOLS, directoryTools, TOOLS_BY_NAME, summarizeLiveTool, computeClaudeDomain, observedRpcErrors, mcpResponse } from "./mcp.js";
 
 const LIVE_TOOL_BY_PATH = new Map(LIVE_TOOLS.map(tool => [tool.path, tool]));
-LIVE_TOOL_BY_PATH.set(imageGenerator.path, imageGenerator);
 const LIVE_TOOL_BY_MD_PATH = new Map(LIVE_TOOLS.map(tool => [tool.path + ".md", tool]));
 
 const healthCache = new Map();
@@ -903,7 +902,10 @@ async function route(request, env, ctx, asked) {
         return cachedPage(request, isHead, page, await bytesEtag(page), siteInit(site, TOOL_HTML_INITS.get(pathname)));
       }
 
-      const tool = LIVE_TOOL_BY_PATH.get(pathname);
+      // Only the loopback development relay supplies the pinned model blocks.
+      const preview = pathname === imageGenerator.path && url.hostname === "127.0.0.1" &&
+        env?.FLUX_DEV === "1" && request.headers.get("x-tooldrawer-flux") === "local";
+      const tool = preview ? imageGenerator : LIVE_TOOL_BY_PATH.get(pathname);
       if (tool !== undefined) {
         if (tool !== imageGenerator && prefersMarkdown(request.headers.get("accept"))) {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);

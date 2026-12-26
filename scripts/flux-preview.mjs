@@ -1,5 +1,5 @@
 // Usage: node scripts/flux-preview.mjs [--port 60948] [--site-port 60949] [--hugging-face]
-// Run alongside npm run dev -- --ip 127.0.0.1 --port 60949. Keep the same
+// Use npm run dev:flux to start both processes. Keep the same
 // preview port and browser profile to reuse the existing verified OPFS files.
 // By default read only the local Hugging Face cache. --hugging-face instead
 // lets the browser request missing blocks directly from Hugging Face on
@@ -22,7 +22,7 @@ function relay(req, res, sitePort, run) {
     host, port: sitePort, path: req.url,
     headers: {
       host: req.headers.host, accept: req.headers.accept || "*/*", "accept-encoding": "identity",
-      "x-tooldrawer-probe": "audit", "x-tooldrawer-qa-run": run,
+      "x-tooldrawer-flux": "local", "x-tooldrawer-probe": "audit", "x-tooldrawer-qa-run": run,
     },
   }, reply => {
     const headers = { ...reply.headers };
@@ -53,6 +53,10 @@ export async function startFluxPreview({ port = 60948, sitePort = 60949, direct 
     ["/flux/manifest.json", JSON.stringify(manifest)],
     ["/flux/shapes.json", asset("shapes.json")],
   ]);
+  const art = new Map(["flat", "tools"].map(kind => {
+    const path = "/art/" + kind + "/generate-image.svg";
+    return [path, readFileSync(new URL("../public" + path, import.meta.url))];
+  }));
   let active = 0;
   const server = createServer(async (req, res) => {
     const authority = host + ":" + req.socket.localPort;
@@ -66,6 +70,8 @@ export async function startFluxPreview({ port = 60948, sitePort = 60949, direct 
     if (req.method !== "GET") return reject(405);
     if (!/^\/(?!\/)/.test(req.url) || req.url.includes("\\") || req.headers["transfer-encoding"] ||
         Number(req.headers["content-length"] || 0)) return reject(400);
+    const path = req.url.split("?", 1)[0];
+    if (art.has(path)) return res.writeHead(200, { "Content-Type": "image/svg+xml" }).end(art.get(path));
     if (!req.url.startsWith("/flux/")) return relay(req, res, sitePort, run);
     if (assets.has(req.url)) {
       const type = req.url.endsWith(".js") ? "text/javascript" : "application/json";

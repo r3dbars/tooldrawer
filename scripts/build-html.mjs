@@ -595,7 +595,7 @@ async function runBuild({ force = false } = {}) {
         entrypoints: [path.join(root, "src/ui/standalone.js")],
         plugins: [inlineVersion, compactManifest, lazyAppExtras, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
         target: "browser", minify: true, splitting: true, write: false, metafile: true, modulePreload: false, // Worker preloads only the active tool's graph.
-        define: { __SITE_BUILD__: "true", __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild) },
+        define: { __SITE_BUILD__: "true", __FLUX_DEV__: JSON.stringify(process.env.TOOLDRAWER_FLUX_DEV === "1"), __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/guides-client.js")],

@@ -119,6 +119,8 @@ test("preview preserves the original worker, isolates cache routes and drops POS
   assert.equal(headers.cookie, undefined);
   assert.equal(headers.authorization, undefined);
   assert.equal(headers["x-tooldrawer-probe"], "audit");
+  assert.equal(headers["x-tooldrawer-flux"], "local");
+  assert.match((await send(port, "/art/tools/generate-image.svg")).body, /<svg/);
   assert.match(headers["x-tooldrawer-qa-run"], /^[a-z0-9]{10}$/);
 });
 

@@ -18,7 +18,7 @@ export function loadTool(id) {
       if (!toolById(id) && !catalogReady()) await ensureCatalog();
       const def = toolById(id);
       if (!def || def.mount) return;
-      if (id === "generate-image") {
+      if (typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__ && id === "generate-image") {
         def.mount = (await import("./generate-image.js")).createImageTool;
         return;
       }

@@ -1,0 +1,71 @@
+// Usage: npm run dev:flux -- [--hugging-face] [--port 60948] [--site-port 60949]
+// Build the private image generator and start its loopback website and model relay.
+// The default source is the local Hugging Face cache. --hugging-face lets the
+// browser request missing blocks from Hugging Face after explicit consent (16 GB).
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { isMain, readArgs, refuse } from "./args.mjs";
+import { cachedPart } from "./flux-delivery.mjs";
+import { startFluxPreview } from "./flux-preview.mjs";
+
+async function start() {
+  const flags = readArgs("dev:flux", import.meta, {
+    port: { type: "string", default: "60948" },
+    "site-port": { type: "string", default: "60949" },
+    "hugging-face": { type: "boolean" },
+  });
+  const port = Number(flags.port), sitePort = Number(flags["site-port"]);
+  if (![flags.port, flags["site-port"]].every(value => /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535) ||
+      port === sitePort) refuse("Choose two distinct ports from 1 to 65535.", import.meta);
+  const direct = Boolean(flags["hugging-face"]);
+  if (!direct) {
+    const { files } = JSON.parse(readFileSync(new URL("../public/flux/manifest.json", import.meta.url)));
+    try {
+      for (const pin of Object.values(files))
+        await cachedPart(pin, { start: 0, size: Math.min(pin.bytes, 4194304), index: 0 });
+    } catch {
+      console.warn("Local model incomplete. A saved browser copy can still run. For a new download restart with npm run dev:flux -- --hugging-face.");
+    }
+  }
+  const env = { ...process.env, TOOLDRAWER_FLUX_DEV: "1", WRANGLER_SEND_METRICS: "false" };
+  const run = args => spawn(process.execPath, args, { env, stdio: "inherit" });
+  const build = spawn("npm", ["run", "build:ui"], { env, stdio: "inherit", shell: process.platform === "win32" });
+  const [code] = await once(build, "exit");
+  if (code !== 0) return process.exitCode = code ?? 1;
+
+  const host = "127.0.0.1";
+  const page = "/generate-image?td_probe=audit";
+  const site = run(["node_modules/wrangler/bin/wrangler.js", "dev", "--infer-origin-from-routes=false",
+    "--local", "--inspector-port", "0", "--ip", host, "--port", String(sitePort), "--var", "FLUX_DEV:1"]);
+  const done = once(site, "exit");
+  let proxy;
+  const stop = () => site.kill("SIGTERM");
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  try {
+    for (let i = 0; i < 120 && site.exitCode === null && !site.signalCode; i++) {
+      try {
+        const res = await fetch("http://" + host + ":" + sitePort + page, {
+          headers: { "x-tooldrawer-flux": "local", "x-tooldrawer-probe": "audit" },
+          redirect: "error", signal: AbortSignal.timeout(1500),
+        });
+        if (res.ok && (await res.text()).includes("Image Generator")) break;
+      } catch { /* Wrangler is still starting. */ }
+      if (i === 119) throw Error("The local image page did not become ready.");
+      await delay(250);
+    }
+    if (site.exitCode !== null || site.signalCode) return process.exitCode = site.exitCode ?? 1;
+    proxy = await startFluxPreview({ port, sitePort, direct });
+    console.log(direct ? "Hugging Face downloads enabled (up to 16 GB)." : "Local model cache only.");
+    console.log("http://" + host + ":" + port + page);
+    const [status] = await done;
+    process.exitCode = status ?? 0;
+  } finally {
+    proxy?.close();
+    stop();
+  }
+}
+
+if (isMain(import.meta)) await start();

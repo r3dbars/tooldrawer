@@ -237,6 +237,7 @@ test("env flags, path checks and buildFingerprint invalidate on env, BUN_*, hois
   fs.writeFileSync(path.join(altCwd, "node_modules/three/LICENSE"), "DIFFERENT-CWD-LICENSE\n");
 
   const envVariants = [
+    ["FLUX development preview", { ...baseOpts, env: { TOOLDRAWER_FLUX_DEV: "1" } }],
     ["NODE_ENV empty", { ...baseOpts, env: { NODE_ENV: "" } }],
     ["NODE_ENV production", { ...baseOpts, env: { NODE_ENV: "production" } }],
     ["NODE_ENV development", { ...baseOpts, env: { NODE_ENV: "development" } }],
