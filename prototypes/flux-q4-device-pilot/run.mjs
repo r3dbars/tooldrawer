@@ -28,7 +28,8 @@ const prompts = [
 
 // Replace only the preview's OPFS and transfer path. Keep the current worker's
 // locking, session reuse, packed uploads, per-tensor checks and render loop.
-async function prepare(request) {
+// Kept as text because every name in it belongs to the worker.
+const prepare = `async function prepare(request) {
   const grid = imageGrid(request);
   if (request.action !== "generate" || request.allowDownload !== false || request.reference ||
       grid.width !== 512 || grid.height !== 512 || navigator.deviceMemory < 8) throw Error();
@@ -40,12 +41,12 @@ async function prepare(request) {
   const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
   postMessage({ adapter: { vendor: "apple", maxBufferSize, maxStorageBufferBindingSize } });
   await generate(request.prompt, files, adapter, grid, fluxBufferLimit(grid));
-}
+}`;
 
 export function directWorker(source) {
   const before = source.match(/^async function prepare\(request\) \{[^]*?^\}$/gm);
   if (before?.length !== 1) throw Error("Unexpected worker layout");
-  const code = asset("device.js") + "\n" + source.replace(before[0], () => prepare.toString());
+  const code = asset("device.js") + "\n" + source.replace(before[0], () => prepare);
   new Script(code);
   return code;
 }
