@@ -235,7 +235,7 @@ export async function runFindMoments(ctx, files) {
   const inputWrap = el("div", "fm-input-wrap");
   const queryInput = el("input", "fm-query");
   queryInput.type = "search";
-  queryInput.placeholder = "Describe a moment, e.g. holding up a red shoe";
+  queryInput.placeholder = "Describe a moment";
   queryInput.setAttribute("aria-label", "Describe a moment to find in this video");
   queryInput.setAttribute("data-focus-result", "");
 
