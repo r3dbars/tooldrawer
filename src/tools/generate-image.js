@@ -154,6 +154,10 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       note.textContent = "Couldn’t open Image Upscaler. Try again or save the PNG.";
     }
   });
+  // A failed replacement changes the job status but leaves the last PNG here.
+  const upscaleNote = el("div", "note");
+  upscaleNote.role = "status";
+  upscaleNote.hidden = true;
   const remove = button("Remove model", () => {
     if (disposed || remove.hidden || remove.disabled || loading || worker) return;
     if (
@@ -211,6 +215,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     picture,
     line(download, ...(choices.q4 ? [fullSize] : []), upscale, remove),
     pro,
+    upscaleNote,
   );
   container.append(panel);
   // Only park an engine after it returned a finished PNG. Detach the job
@@ -515,12 +520,12 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         picture.hidden = download.hidden = false;
         // Hand off the original or keep it here. Never shrink it to fit.
         const { width = data.size, height = data.size } = data;
-        upscale.hidden =
-          !openLocal ||
-          !(width > 0 && height > 0) ||
-          Math.max(width, height) > MAX_UPSCALE_SIDE ||
-          width * height > MAX_UPSCALE_PIXELS ||
-          result.size > MAX_UPSCALE_MB * 1e6;
+        const tooLarge = Math.max(width, height) > MAX_UPSCALE_SIDE ||
+          width * height > MAX_UPSCALE_PIXELS || result.size > MAX_UPSCALE_MB * 1e6;
+        upscale.hidden = !openLocal || !(width > 0 && height > 0) || tooLarge;
+        upscaleNote.hidden = !openLocal || !tooLarge;
+        upscaleNote.textContent = upscaleNote.hidden ? "" :
+          "Too large for Image Upscaler. For your next image, choose Quick square, Wide or Tall.";
         // Compact workers also stage large images by design. Only an actual
         // memory failure should prevent later, smaller jobs from staying warm.
         if (model.compact ? data.pressure === true :
@@ -596,9 +601,6 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
                 " free including extra room. Downloads can use up to " + model.size + " with repairs."
               : model.storage) +
               (delivery === "direct" ? " Files come from Hugging Face." : "");
-
-      if (data.blob && openLocal && upscale.hidden)
-        note.textContent += " · Too large for Image Upscaler";
     }
     try {
       w.postMessage({
