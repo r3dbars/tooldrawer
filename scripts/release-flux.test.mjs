@@ -1,7 +1,7 @@
 // Offline release wiring checks. Run with node --test scripts/release-flux.test.mjs.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fluxBetaAssets } from "./build-cache.mjs";
+import { fluxBetaAssets, fluxBetaEnabled, fluxCompactEnabled } from "./build-cache.mjs";
 import { checkFluxBeta, parseReleaseArgs, publishRelease, releaseMode } from "./release.mjs";
 
 const sha = "a".repeat(40);
@@ -20,6 +20,16 @@ test("only an explicit flag enables the desktop beta, including on the printed p
   assert.throws(() => parseReleaseArgs(["--publish", "wrong", "--flux-beta"], sha));
   assert.throws(() => parseReleaseArgs(["--allow-regression", "--flux-beta"], sha));
   assert.throws(() => releaseMode("0"));
+});
+
+test("neither release mode can inherit a compact preview from the shell", () => {
+  const preview = { TOOLDRAWER_FLUX_DEV: "1", TOOLDRAWER_FLUX_COMPACT: "1", TOOLDRAWER_FLUX_BETA: "1" };
+  assert.equal(fluxCompactEnabled(preview), true);
+  for (const beta of [false, true]) {
+    const env = { ...preview, ...releaseMode(beta).env };
+    assert.equal(fluxCompactEnabled(env), false);
+    assert.equal(fluxBetaEnabled(env), beta);
+  }
 });
 
 test("the beta replaces loopback settings before building and dry runs the same Worker switches", () => {

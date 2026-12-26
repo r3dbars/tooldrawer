@@ -21,7 +21,8 @@ import { stillSaved } from "./offline.js";
 const BUILD = __OFFLINE_BUILD__;
 const PREFIX = "td-offline-", SHELLS = PREFIX + "shell-", SHELL = SHELLS + BUILD.id, CODE = PREFIX + "code-v1";
 const DONE = "/td-offline-complete", HASH = "x-td-sha256";
-const PAGE = /^\/[a-z0-9-]+$/;
+// An old shell must not reopen a generator preview after its route closes.
+const offlinePage = path => path !== "/generate-image" && /^\/[a-z0-9-]+$/.test(path);
 const FILE = /^\/(?:(?:chunk|edit-video-local|media-tools-local)-[\w-]+\.js|tools\.(?:js|css)|guides\.js|static\/[0-9a-f]+\/guides\/[\w-]+\.json|fonts\/[\w-]+\.woff2)$/;
 const origin = self.location.origin;
 
@@ -99,7 +100,10 @@ async function saveShell(cache, code) {
   const others = [], pages = new Set(BUILD.pages);
   for (const { name } of await shells()) if (name !== SHELL) others.push(await caches.open(name));
   // Task pages somebody opened, such as /lecture-notes, come along to the new build.
-  for (const old of others) for (const { url } of await old.keys()) if (PAGE.test(new URL(url).pathname) && !url.endsWith(DONE)) pages.add(new URL(url).pathname);
+  for (const old of others) for (const { url } of await old.keys()) {
+    const path = new URL(url).pathname;
+    if (path !== DONE && offlinePage(path)) pages.add(path);
+  }
   await each(Object.entries(BUILD.files), async ([address, hash]) => {
     if (await read(cache, address, hash)) return;
     for (const old of others) {
@@ -155,7 +159,7 @@ async function keep({ keep: list, page, model }) {
   // Reusing the registration skips activate too. A tab opened while it was
   // unregistered still needs a controller before it can go offline.
   if (restoring) await self.clients.claim();
-  if (typeof page === "string" && PAGE.test(page)) await savePage(cache, page).catch(() => {});
+  if (typeof page === "string" && offlinePage(page)) await savePage(cache, page).catch(() => {});
   await each((Array.isArray(list) ? list : []).filter(address => typeof address === "string" && isOfflineCode(address, origin)).slice(0, 200), async address => {
     // Transformers.js keeps its own copy of the runtime and reads that one.
     if (await caches.match(address, { cacheName: "transformers-cache" })) return;
@@ -250,6 +254,6 @@ self.addEventListener("fetch", event => {
   const { request } = event, url = new URL(request.url);
   if (request.method !== "GET" || request.headers.has("range")) return;
   if (request.mode === "navigate") {
-    if (url.origin === origin && PAGE.test(url.pathname)) event.respondWith(answerPage(event, url.pathname));
+    if (url.origin === origin && offlinePage(url.pathname)) event.respondWith(answerPage(event, url.pathname));
   } else if ((url.origin === origin && FILE.test(url.pathname)) || isOfflineCode(request.url, origin)) event.respondWith(answerFile(request));
 });

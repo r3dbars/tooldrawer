@@ -27,6 +27,8 @@ if (!existsSync(generatedUrl)) {
     GUIDE_VERSION: JSON.stringify("guide1234567"),
     JS_VERSION: JSON.stringify("jsversion123"),
     CSS_VERSION: JSON.stringify("cssversion12"),
+    DESIGN: JSON.stringify({ home: { styles: "", header: "", opening: "", footer: "", gate: "" } }),
+    SITE_TOOL_CHUNKS: JSON.stringify({ shared: [], voice: [], transcribe: [], studio: [], later: [] }),
     STATIC_ASSETS: JSON.stringify({
       "/tools.js": { version: "jsversion123", file: "/static/jsversion123/tools.js", type: "js" },
       "/tools.css": { version: "cssversion12", file: "/static/cssversion12/tools.css", type: "css" },
@@ -37,6 +39,8 @@ if (!existsSync(generatedUrl)) {
       '<!doctype html><html><head><title>ToolDrawer</title><meta name="description" content="desc"><link rel="icon" href="/favicon.png"></head><body><header id="topbar" aria-label="ToolDrawer" hidden></header><div class="intro" id="intro" hidden><h1></h1><p></p></div><!--TOOL_GUIDE--></body></html>'
     ),
   };
+  // Namespace imports such as build.DESIGN are absent from the named imports above.
+  for (const key of Object.keys(stubs)) exported.add(key);
   registerHooks({
     resolve(specifier, context, next) {
       if (specifier === "./html.generated.js" && context.parentURL?.startsWith(workerDir.href)) {

@@ -275,7 +275,7 @@ for (const path of [imageGenerator.path, ...LIVE_TOOLS.map(tool => tool.path), .
     status: 200,
     headers: new Headers({
       "content-type": "text/html; charset=utf-8",
-      "cache-control": BUILD_HTML_CACHE,
+      "cache-control": path === imageGenerator.path ? "no-store" : BUILD_HTML_CACHE,
       vary: "Accept",
       link: agentLinks(path),
       ...(!sitemapPaths.includes(path) && { "x-robots-tag": "noindex" }),
