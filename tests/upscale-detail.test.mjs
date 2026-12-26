@@ -169,7 +169,8 @@ test("the chat Detail slider skips passed positions and Save waits for the one i
 
   assert.deepEqual(fields.map((n) => n.type), ["range", "number"]);
   assert.match(note.textContent, /Check fine edges and lettering at full size\. Lower Detail if letters change/);
-  assert.deepEqual(photo.pixels, expected(1), "opens at the chat default");
+  assert.equal(Number(slider.value), 50);
+  assert.deepEqual(photo.pixels, expected(0.5), "opens at the chat default");
 
   const puts = photo.puts;
   for (const value of ["80", "55", "20", "35"]) {
