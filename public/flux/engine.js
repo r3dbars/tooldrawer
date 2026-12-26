@@ -14,23 +14,90 @@ async function prepare({ action, prompt, size }) {
   ).json();
   const key = "klein-" + manifest.revision;
   const root = await navigator.storage.getDirectory();
+  async function remove(dir, name, recursive = false) {
+    try {
+      await dir.removeEntry(name, { recursive });
+    } catch (e) {
+      if (e.name !== "NotFoundError") throw e;
+    }
+  }
   if (action === "remove") {
-    await root.removeEntry(key, { recursive: true });
+    await remove(root, key, true);
     return postMessage({ stored: 0, ready: false });
   }
   const dir = await root.getDirectoryHandle(key, { create: true });
+  // One receipt per fully verified file, under the same Web Lock and in
+  // the same removable OPFS directory as the bytes. Bind the block pins
+  // too, even if a manifest changes without a new revision or filename.
+  async function receipt(name, pin, file) {
+    if (
+      file.size !== pin.bytes ||
+      !Number.isSafeInteger(file.lastModified) ||
+      file.lastModified <= 0 ||
+      !/^[a-f0-9]{64}$/.test(pin.sha256)
+    )
+      return null;
+    const fields = [
+      "verified-v1", manifest.revision, name, pin.sha256, block,
+      pin.bytes, pin.parts, file.lastModified,
+    ];
+    return digest(new TextEncoder().encode(JSON.stringify(fields)));
+  }
+  async function matches(marker, expected) {
+    if (!expected) return false;
+    try {
+      const saved = await (await dir.getFileHandle(marker)).getFile();
+      return saved.size === expected.length && (await saved.text()) === expected;
+    } catch {
+      return false;
+    }
+  }
+  async function remember(marker, value) {
+    if (!value) return;
+    let writer;
+    try {
+      const handle = await dir.getFileHandle(marker, { create: true });
+      writer = await handle.createWritable();
+      await writer.write(value);
+      await writer.close();
+    } catch {
+      // A missing or torn receipt only costs another full check next time.
+      await writer?.abort().catch(() => {});
+    }
+  }
+  // OPFS timestamps can be coarse. Also check pinned blocks on the exact
+  // snapshot used for generation. Silent changes elsewhere that preserve
+  // both size and timestamp are outside this fast path's trust model.
+  async function spotCheck(file, pin) {
+    const n = pin.parts.length;
+    for (const i of new Set([0, Math.floor(n / 2), n - 1])) {
+      const bytes = await file.slice(i * block, (i + 1) * block).arrayBuffer();
+      if ((await digest(bytes)) !== pin.parts[i]) return false;
+    }
+    return true;
+  }
   const entries = [];
   let stored = 0,
     total = 0;
   for (const [name, pin] of Object.entries(manifest.files)) {
+    if (
+      !Number.isSafeInteger(pin.bytes) ||
+      pin.bytes <= 0 ||
+      !Array.isArray(pin.parts) ||
+      pin.parts.length !== Math.ceil(pin.bytes / block)
+    )
+      throw Error("Incomplete model manifest. Reload and try again.");
     const handle = await dir.getFileHandle(pin.sha256, { create: true });
-    const size = (await handle.getFile()).size;
-    stored += Math.min(size, pin.bytes);
+    const file = await handle.getFile();
+    const marker = "verified-" + pin.sha256;
+    const verified = await matches(marker, await receipt(name, pin, file));
+    stored += Math.min(file.size, pin.bytes);
     total += pin.bytes;
-    entries.push({ handle, name, pin });
+    entries.push({ handle, name, pin, file, marker, verified });
   }
+  if (!entries.length) throw Error("Incomplete model manifest. Reload and try again.");
   if (action === "inspect")
-    return postMessage({ stored, ready: stored === total });
+    return postMessage({ stored, ready: entries.every((entry) => entry.verified) });
   const a = await navigator.gpu?.requestAdapter({
     powerPreference: "high-performance",
   });
@@ -55,20 +122,27 @@ async function prepare({ action, prompt, size }) {
   let received = 0,
     last = 0;
   status(stored ? "Verifying saved model…" : "Downloading to this browser…");
-  for (const { handle, name, pin } of entries) {
+  for (const { handle, name, pin, file, marker, verified } of entries) {
+    if (verified && (await spotCheck(file, pin))) {
+      files[name] = file;
+      received += pin.bytes;
+      continue;
+    }
+    // Invalidate before any truncation or repair, even if the worker is
+    // terminated between writes and the timestamp does not advance.
+    if (pin.sha256) await remove(dir, marker);
     const stream = await handle.createSyncAccessHandle();
     try {
       if (stream.getSize() > pin.bytes) stream.truncate(pin.bytes);
-      let chunk = new Uint8Array(block);
+      const chunk = new Uint8Array(block);
       for (let i = 0; i < pin.parts.length; i++) {
         const at = i * block,
           size = Math.min(block, pin.bytes - at);
         const view = chunk.subarray(0, size);
-        if (
-          stream.getSize() < at + size ||
-          stream.read(view, { at }) !== size ||
-          (await digest(view)) !== pin.parts[i]
-        ) {
+        const present = stream.getSize() >= at + size;
+        if (present && stream.read(view, { at }) !== size)
+          throw Error("Could not read the saved model. Retry to resume.");
+        if (!present || (await digest(view)) !== pin.parts[i]) {
           const response = await fetch(
             self.location.origin + "/flux/files/" + name + "?part=" + i,
             {
@@ -102,6 +176,9 @@ async function prepare({ action, prompt, size }) {
       stream.close();
     }
     files[name] = await handle.getFile();
+    if (files[name].size !== pin.bytes)
+      throw Error("Could not save the model. Check free disk space.");
+    await remember(marker, await receipt(name, pin, files[name]));
   }
   status("Reading your description…");
   await generate(prompt, files, a, side, limit);
