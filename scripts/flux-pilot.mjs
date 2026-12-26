@@ -2,9 +2,11 @@
 // Run node scripts/flux-pilot.mjs --kit > check.html
 // Run node scripts/flux-pilot.mjs --sheet > pilot.html
 // Run node scripts/flux-pilot.mjs --summary < reports.jsonl
+// Add --standard to each command for a separate Standard (Q4) desktop batch.
 // See docs/flux-pilot.md for physical device checks and sharing rules.
 import { readFileSync } from "node:fs";
 import { isMain, readArgs, refuse } from "./args.mjs";
+import { candidate } from "./qa/flux-device.mjs";
 import { handheld } from "../src/tools/device.js";
 
 const targets = ["mac_chrome", "windows_chrome", "iphone_safari", "android_chrome"];
@@ -24,25 +26,53 @@ const checks = {
   remove: "Model removed, saved PNG still opens",
 };
 const fields = {
-  ram: ["unknown", "under_24", "24", "32", "over_32"],
-  graphics: ["unknown", "unified", "integrated", "dedicated"],
+  ram: ["unknown", "16", "under_24", "24", "32", "over_32"],
+  graphics: ["unknown", "unified", "integrated", "dedicated_nvidia", "dedicated_amd", "dedicated"],
   probe: probes,
   firstRender: ["unknown", "under_30s", "30_to_119s", "120s_plus"],
   ...Object.fromEntries(Object.keys(checks).map(key => [key, ["not_run", "pass", "fail", "blocked"]])),
 };
+const firstImage = ["consent", "render", "quality", "png"];
+const core = [...firstImage, "resume", "cancel", "reuse", "remove"];
 const phoneFields = { gate: ["not_run", "desktop", "missed", "error"] };
 
-export function summarize(input) {
-  const counts = Object.fromEntries(targets.map(target => [target, {}]));
+const optionLabels = {
+  under_24: "under 24 except 16", dedicated_nvidia: "dedicated NVIDIA",
+  dedicated_amd: "dedicated AMD", dedicated: "dedicated (other or unknown)",
+};
+
+// Never promote legacy "under_24" or generic "dedicated" to a specific target.
+function desktopGroup({ target, ram, graphics }) {
+  if (target.startsWith("mac_") && graphics === "unified" && ["16", "24", "32"].includes(ram))
+    return "mac_" + ram;
+  if (target.startsWith("windows_") && ["integrated", "dedicated_nvidia", "dedicated_amd"].includes(graphics))
+    return "windows_" + graphics;
+  return "other";
+}
+
+export function summarize(input, standard = false) {
+  const counts = Object.fromEntries((standard ? targets.slice(0, 2) : targets).map(target => [target, {}]));
+  counts.model = standard ? "q4" : "original";
+  counts.desktop = Object.fromEntries(["mac_16", "mac_24", "mac_32", "windows_integrated",
+    "windows_dedicated_nvidia", "windows_dedicated_amd", "other"].map(key => [key, {
+      portableReports: 0, portableOk: 0, worksheets: 0, probeOk: 0, firstPng: 0, corePassed: 0, allChecksPassed: 0,
+    }]));
   for (const line of input.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const row = JSON.parse(line);
+    if (standard) {
+      if (row?.model !== "q4" || targets.indexOf(row.target) >= 2) throw Error("Invalid report");
+      delete row.model;
+    }
     if (row?.version === 2) {
       const expected = portableReport(row.target, row.ram, row.graphics, row.probe, profiles);
       if (Object.keys(row).length !== Object.keys(expected).length ||
           Object.entries(expected).some(([key, value]) => row[key] !== value)) throw Error("Invalid report");
       const group = counts.portable ??= {};
       const results = group[row.target] ??= {};
+      const cell = counts.desktop[desktopGroup(row)];
+      cell.portableReports++;
+      if (row.probe === "ok") cell.portableOk++;
       for (const key of ["reports", "probe." + row.probe, [row.ram, row.graphics, row.probe].join(".")])
         results[key] = (results[key] ?? 0) + 1;
       continue;
@@ -56,13 +86,27 @@ export function summarize(input) {
     const add = key => { group[key] = (group[key] ?? 0) + 1; };
     add("reports");
     for (const key of Object.keys(schema)) add(key + "." + row[key]);
-    if (phone || row.probe !== "ok") continue;
-    const core = ["consent", "resume", "render", "quality", "png", "cancel", "reuse", "remove"];
+    if (phone) continue;
+    const cell = counts.desktop[desktopGroup(row)];
+    cell.worksheets++;
+    const cohort = "first." + row.ram + "." + row.graphics + ".";
+    add(cohort + "reports");
+    add(cohort + "probe." + row.probe);
+    if (row.probe !== "ok") continue;
+    cell.probeOk++;
+    for (const key of firstImage) add(cohort + key + "." + row[key]);
+    if (row.render === "pass") add(cohort + "time." + row.firstRender);
+    if (firstImage.every(key => row[key] === "pass")) {
+      add(cohort + "passed");
+      cell.firstPng++;
+    }
     if (core.every(key => row[key] === "pass")) {
+      cell.corePassed++;
       add("corePassed");
       add("core." + row.ram + "." + row.graphics);
     }
     if (Object.keys(checks).every(key => row[key] === "pass")) {
+      cell.allChecksPassed++;
       add("allChecksPassed");
       add("passed." + row.ram + "." + row.graphics);
     }
@@ -70,7 +114,7 @@ export function summarize(input) {
   return counts;
 }
 
-function worksheet(targets, fields, checks, phoneFields, handheld, total) {
+function worksheet(targets, fields, checks, phoneFields, labels, handheld, total, standard) {
   const byId = id => document.getElementById(id);
   const target = byId("target");
   const form = byId("fields");
@@ -82,6 +126,7 @@ function worksheet(targets, fields, checks, phoneFields, handheld, total) {
     form.replaceChildren();
     const phone = targets.indexOf(target.value) >= 2;
     const row = current = { version: 1, target: target.value };
+    if (standard) row.model = "q4";
     byId("prepare").disabled = !target.value;
     if (!target.value) return;
     if (phone) {
@@ -103,7 +148,7 @@ function worksheet(targets, fields, checks, phoneFields, handheld, total) {
       const label = document.createElement("label");
       label.textContent = checks[key] ?? key;
       const select = document.createElement("select");
-      for (const value of values) select.add(new Option(value.replaceAll("_", " "), value));
+      for (const value of values) select.add(new Option(labels[value] ?? value.replaceAll("_", " "), value));
       select.autocomplete = "off";
       row[key] = values[0];
       select.onchange = () => {
@@ -136,7 +181,7 @@ function portableReport(target, ram, graphics, probe, profiles) {
   };
 }
 
-function portablePage(handheld, profiles, portableReport) {
+function portablePage(handheld, profiles, portableReport, labels, standard) {
   const byId = id => document.getElementById(id);
   const button = byId("check"), status = byId("status"), report = byId("report");
   const ua = navigator.userAgent;
@@ -148,10 +193,13 @@ function portablePage(handheld, profiles, portableReport) {
   const ram = byId("ram"), graphics = byId("graphics");
   let code;
   function review() {
-    if (code) report.textContent = JSON.stringify(portableReport(target, ram.value, graphics.value, code, profiles));
+    if (!code) return;
+    const row = portableReport(target, ram.value, graphics.value, code, profiles);
+    if (standard) row.model = "q4";
+    report.textContent = JSON.stringify(row);
   }
   for (const select of [ram, graphics]) {
-    for (const value of profiles[select.id]) select.add(new Option(value.replaceAll("_", " "), value));
+    for (const value of profiles[select.id]) select.add(new Option(labels[value] ?? value.replaceAll("_", " "), value));
     select.value = "unknown";
     select.onchange = review;
   }
@@ -189,8 +237,8 @@ function portablePage(handheld, profiles, portableReport) {
   };
 }
 
-export function kit() {
-  const { total, source } = candidate();
+export function kit(standard = false) {
+  const { total, source, label } = candidate(standard);
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; worker-src blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -199,7 +247,7 @@ export function kit() {
 button,select{font:inherit;padding:.5em}label{display:block;margin:1em 0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}</style>
 <h1>Check this browser for Image Generator</h1>
-<p>Allow 20 seconds. This checks browser space for a fresh ${(total / 1e9).toFixed(2)} GB model,
+<p>Allow 20 seconds. This checks browser space for a fresh ${label} model,
 writes and removes a tiny temporary file, encodes a one-pixel PNG and tries a small GPU calculation
 for the 512 × 512 settings. It stops at the first blocker.</p>
 <p>No download, generation or saved image test. Nothing is sent. System details below are optional.</p>
@@ -215,18 +263,12 @@ self.onmessage = async () => {
   self.postMessage({ ok, code });
 };
 </script>
-<script> (${portablePage})(${handheld}, ${JSON.stringify(profiles)}, ${portableReport});</script></html>`;
+<script> (${portablePage})(${handheld}, ${JSON.stringify(profiles)}, ${portableReport}, ${JSON.stringify(optionLabels)}, ${standard});</script></html>`;
 }
 
-function candidate() {
-  const read = name => readFileSync(new URL("../public/flux/" + name, import.meta.url), "utf8");
-  const total = Object.values(JSON.parse(read("manifest.json")).files).reduce((sum, file) => sum + file.bytes, 0);
-  if (!Number.isSafeInteger(total) || total <= 0) throw Error("Invalid model inventory");
-  return { total, source: read("device.js") };
-}
-
-export function sheet() {
-  const { total, source } = candidate();
+export function sheet(standard = false) {
+  const { total, source, label } = candidate(standard);
+  const devices = standard ? targets.slice(0, 2) : targets;
   return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -234,27 +276,29 @@ export function sheet() {
 <style>body{font:17px/1.5 system-ui;margin:2em auto;padding:0 1em;max-width:42em}
 label{display:flex;align-items:center;justify-content:space-between;gap:1em;border-bottom:1px solid #ccc}
 button,select{font:inherit;padding:.55em;margin:.4em 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>
-<h1>Image Generator pilot</h1>
-<p>Use the pilot instructions. This sheet sends and saves nothing. Choosing a phone checks
-local browser hints for desktop-only protection. Changing device clears answers.</p>
+<h1>Image Generator pilot · ${label}</h1>
+<p>Use the pilot instructions. This sheet sends and saves nothing. ${standard ? "" :
+    "Choosing a phone checks local browser hints for desktop-only protection. "}Changing device clears answers.</p>
+<p>Use system RAM and the graphics used by Chrome. If unsure, choose unknown.</p>
 <label>Physical device<select id="target"><option value="">Choose</option></select></label>
 <div id="fields"></div>
 <button id="prepare" disabled>Review report</button>
 <p>Sharing is optional. Only copy the line below if you agree to share it.</p>
 <pre id="report"></pre>
 <script>${source}
-(${worksheet})(${[targets, fields, checks, phoneFields].map(value => JSON.stringify(value)).join(",")}, ${handheld}, ${total});
+(${worksheet})(${[devices, fields, checks, phoneFields, optionLabels].map(value => JSON.stringify(value)).join(",")}, ${handheld}, ${total}, ${standard});
 </script></html>`;
 }
 
 if (isMain(import.meta)) {
-  const args = readArgs(null, import.meta, { kit: { type: "boolean" }, sheet: { type: "boolean" }, summary: { type: "boolean" } });
+  const { standard, ...args } = readArgs(null, import.meta, { kit: { type: "boolean" }, sheet: { type: "boolean" },
+    summary: { type: "boolean" }, standard: { type: "boolean" } });
   if (Object.keys(args).length !== 1) refuse("Choose one mode.", import.meta);
-  if (args.kit) console.log(kit());
-  else if (args.sheet) console.log(sheet());
+  if (args.kit) console.log(kit(standard));
+  else if (args.sheet) console.log(sheet(standard));
   else {
     try {
-      console.log(JSON.stringify(summarize(readFileSync(0, "utf8")), null, 2));
+      console.log(JSON.stringify(summarize(readFileSync(0, "utf8"), standard), null, 2));
     } catch {
       refuse("Cannot read pilot reports. Check each line locally.", import.meta);
     }

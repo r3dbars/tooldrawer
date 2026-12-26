@@ -2,12 +2,13 @@
 
 From a trusted development checkout on Windows or macOS, run
 `node scripts/qa/flux-device.mjs` in the repository root with Node 24 or 26.
-No dependencies or model files are needed.
+Add `--standard` for the private 4.04 GB Standard text model. The default
+checks the 16 GB Original. No dependencies or model files are needed.
 
 1. Open the printed 127.0.0.1 address on that computer in a regular browser
    window. Keep normal security and graphics settings. Leave the terminal open.
 2. Choose **Check this browser**. Allow about 20 seconds. The worker checks
-   available browser quota for the full pinned model, writes and removes a
+   available browser quota for the selected model, writes and removes a
    four-byte test file in private browser storage and tries a tiny WebGPU
    calculation. It stops at the first blocker. No weights, inference or telemetry.
 3. Read the advice and optionally copy just the JSON report. Keep console logs,

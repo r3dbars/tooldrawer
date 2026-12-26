@@ -4,10 +4,11 @@ Can someone using regular Chrome on a Mac or Windows PC describe a picture,
 check it, and keep a working PNG after removing the model? On phones, test
 only whether the desktop restriction catches the device before model work.
 
-For the private Standard model on a physical 16 or 24 GiB Mac, use the
+For the private Standard model on a physical 16, 24 or 32 GiB Mac, use the
 [direct Q4 pilot](../prototypes/flux-q4-device-pilot/README.md). It checks
 two local renders and saved PNGs. Keep those receipts separate from the
-browser reports below. The worksheet groups all memory below 24 GB together.
+browser reports below. Use the browser pilot on both Mac and Windows
+to check the website, transfer, visual quality and Save PNG.
 
 ## Prepare one candidate
 
@@ -28,11 +29,43 @@ channels. Never give out repository credentials, open the relay to the LAN
 or expose a tunnel. Only the maintainer needs the checkout to prepare the files.
 The full beta needs a checkout and development dependencies.
 
-Cover physical Macs with 24 and 32 GB unified memory, a higher-memory control,
-Windows PCs with dedicated and integrated graphics, iPhone Safari and Android
-Chrome. Use normal settings, no spoofing, emulators or forced GPU flags.
+Cover Apple silicon Macs with 16, 24 and 32 GB unified memory and Windows
+PCs using integrated, dedicated NVIDIA and dedicated AMD graphics. Keep
+a higher-memory Mac as a separate control. The Original worksheet also
+covers iPhone Safari and Android Chrome. Use normal settings, no spoofing,
+emulators or forced GPU flags.
 Keep one final report per method, device and candidate, including failures.
 A retry belongs in the same observation. Counts cannot detect duplicates.
+
+Use known system memory, never video memory or a browser hint. Choose 16
+only for exactly 16 GB. On hybrid PCs check locally which GPU Chrome uses
+during the exercise. An integrated AMD GPU goes under integrated. If the
+active GPU changes or is unclear, choose unknown. Keep exact details private.
+
+### Standard on either desktop
+
+The default commands check Original. To test the smaller Standard model,
+use a separate folder and include `--standard` throughout. The two offline
+pages and the loopback probe need no installed weights.
+
+```sh
+node scripts/flux-pilot.mjs --standard --kit > ../standard-check.html
+node scripts/flux-pilot.mjs --standard --sheet > ../standard-pilot.html
+node scripts/qa/flux-device.mjs --standard
+```
+
+Use the printed loopback check for the worksheet. Confirm the report shows
+`"model": "q4"` before copying the code. The probe assumes a fresh 4.04 GB
+text model. Allow at least 4.5 GB browser space plus free disk headroom.
+Get separate agreement before copying any weights into the browser.
+
+For the optional run below substitute [the compact preview](flux-dev.md#try-the-smaller-models)
+for the beta. It requires both private packages already on that computer.
+If missing, stop after preflight. Reserve two unused ports, for example
+`npm run dev:flux:compact -- --port 63280 --site-port 63281`. Use the
+printed audit link. Stay on Standard and check the selection after each
+reload. The copy comes from the local relay. Reference edits need a separate
+69 MB encoder and permission. Leave edit unrun if unavailable.
 
 ## No-install desktop check
 
@@ -45,9 +78,8 @@ discards the report. No need to run the worksheet or download a model.
 
 The local check uses browser hints to identify Windows or macOS and a
 Chromium-family browser. These are estimates. The worker assumes zero saved
-bytes against the full pinned inventory, even for a smaller transfer. It
-doesn't inspect model files, change transfers or measure download savings.
-It stops at the first blocker.
+bytes against the selected model's pinned inventory. It doesn't inspect model
+files, change transfers or measure download savings. It stops at the first blocker.
 
 | Result | What you can conclude |
 | --- | --- |
@@ -81,20 +113,22 @@ nor phone inference. Keep those checks unverified until separately exercised
 on an approved physical build. Never bypass the block.
 
 **Desktop preflight.** Choose the RAM band in GB and graphics type if known.
-Run `node scripts/qa/flux-device.mjs` and follow the [browser check](flux-device.md)
-in Chrome. Copy only the code into the probe field. Stop on anything except
-`ok`. A successful preflight still leaves actual rendering untested.
+Run `node scripts/qa/flux-device.mjs` (add `--standard` for Standard) and follow
+the [browser check](flux-device.md) in Chrome. Copy only the code into the
+probe field. Stop on anything except `ok`. A successful preflight still leaves
+actual rendering untested.
 
 ## Optional desktop run
 
-Get separate agreement before the [beta](flux-beta.md) download. Allow 16 GB
-plus disk headroom and possible retry traffic. Hugging Face sees connection
-metadata. Rendering stays local. Declining leaves remaining checks unrun.
+For Original, get separate agreement before the [beta](flux-beta.md) download.
+Allow 16 GB plus disk headroom and possible retry traffic. Hugging Face sees
+connection metadata. Rendering stays local. Declining leaves remaining checks unrun.
 There is no paid fallback. A future Pro trial would require separate explicit
 consent for remote processing, what leaves the device and any cost.
 
-1. Use a fresh regular test profile. Run `npm run dev:flux:beta` and open the
-   printed loopback image link with `?td_probe=audit`. Keep this port and profile.
+1. Use a fresh regular test profile. Run the compact preview above for Standard
+   or `npm run dev:flux:beta` for Original. Open the printed loopback image
+   link with `?td_probe=audit`. Keep this port and profile.
    Watch Network locally for model requests before approval. If any start,
    stop and mark consent failed. Never export the network log.
 2. Enter “A blue tool chest on a wooden bench.” Choose 512 × 512. Approve the
@@ -127,11 +161,23 @@ Keep no sender metadata. Discard individual lines after verification.
 node scripts/flux-pilot.mjs --summary < ../reports.jsonl
 ```
 
-Version 2 lines from `check.html` count only under `portable`, grouped by
+Version 2 lines from `check.html` count as portable probes, grouped by
 platform, probe result and optional memory and graphics bands. Download,
 generation and saved PNG must all be `not_run`. Keep one final line per
 device for each method. Do not add portable and worksheet totals together.
-The version 1 worksheet counts below cover human observations.
+The version 1 worksheet counts below cover human observations. For Standard
+use `node scripts/flux-pilot.mjs --standard --summary < ../standard.jsonl`.
+Mixing marked Standard and unmarked Original reports rejects the batch.
+
+Read `desktop` first. Each of the six groups starts at zero. `other` includes
+controls, ambiguous hardware and legacy groups such as `under_24` on Mac or
+unspecified `dedicated` on Windows. `portableOk` counts local file checks.
+`probeOk` counts worksheet preflights. `firstPng` requires an OK preflight,
+consent, render, visual quality and a reopened, matching PNG in one worksheet.
+Look under each platform's `first.<ram>.<graphics>.*` counts for blockers and
+timings. Time bands include visible renders even if saving later failed.
+Keep fresh installs and cached runs in separate batches. The operator must
+verify the candidate and physical hardware before counting reports.
 
 Unknown fields or labels invalidate the batch. Empty groups have no evidence.
 Missing counts mean zero observations of that outcome. Review failures and
