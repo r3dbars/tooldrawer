@@ -506,12 +506,12 @@ async function runBuild({ force = false } = {}) {
       root, chatAppOrder, drawerIds, searchPaths: SEARCH_PATHS, sameEdition, focused, swapImport, swapped,
     });
 
-    // Prune unreachable tool modules from the focused directory build based on
-    // src/edition.js directoryIds so unused engines never ship in DIRECTORY_HTML.
+    // Prune unreachable modules from the focused directory build using directoryIds.
     const directoryPrune = {
       name: "directory-edition-prune",
       setup(build) {
         if (!dirSet.has("voice")) swapImport(build, "src/tools/registry-mounts.js", "./voice.js", [], ["createVoiceTool"]);
+        build.onLoad({ filter: /\/src\/tools\/engine\.js$/ }, async ({ path: p }) => ({ contents: patch(await fs.promises.readFile(p, "utf8"), p, 'input?.phonon ? import("./phonon.js") : input?.quick ? import("./kitten.js") : null', "null", !dirSet.has("voice")), loader: "js" }));
         build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
           src = patch(src, p, 'return (await import("./photos.js")).upscale(ctx, file);', "", !dirSet.has("upscale"));

@@ -1,10 +1,13 @@
 // Exercise the actual RPC dispatcher with fewer tools in the focused edition.
 // Only the unbuilt HTML and the edition's configuration differ from a normal import.
+// Stub from the live catalog so these cases stay independent of the production
+// Speech to Text directoryIds list in src/edition.js.
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { directoryIds } from "../src/edition.js";
-import { getToolById } from "../src/worker/catalog.js";
+import { getToolById, TOOLS_CATALOG } from "../src/worker/catalog.js";
+
+const directoryIds = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
 
 async function directoryWithout(...hidden) {
   const ids = directoryIds.filter(id => !hidden.includes(id));

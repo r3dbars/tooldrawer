@@ -7,8 +7,11 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
-import { directoryIds as defaultDirectoryIds } from "../src/edition.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+
+// Ranking and truncation cases stub a full live catalog so they stay independent
+// of the production Speech to Text directoryIds list in src/edition.js.
+const defaultDirectoryIds = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
 
 let instance = 0;
 

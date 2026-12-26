@@ -37,10 +37,14 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
       expect(new URL(result.structuredContent.webUrl).pathname).toBe("/claude/" + tool.id);
     }
   }
-  // Any name people use for a live tool opens it. Removed and unknown names open nothing.
+  // Names for tools outside the edition, and unknown names, open nothing.
   for (const hint of ["Text to Speech", "Voice", "read_aloud", "READ ALOUD"]) {
     const { structuredContent } = await invoke("open_tool", { tool_id: hint });
-    expect(new URL(structuredContent.webUrl).pathname, hint).toBe("/claude/voice");
+    expect(structuredContent.status, hint).toBe("not_found");
+  }
+  for (const hint of ["Speech to Text", "transcribe_audio", "transcribe"]) {
+    const { structuredContent } = await invoke("open_tool", { tool_id: hint });
+    expect(new URL(structuredContent.webUrl).pathname, hint).toBe("/claude/transcribe");
   }
   for (const hint of ["audiobook", "something-unknown"]) {
     const { structuredContent } = await invoke("open_tool", { tool_id: hint });
@@ -149,8 +153,10 @@ test("@mcp directory browser fallback filters deep links and switcher", async ({
   await page.locator("#toolSwitch").click();
   await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);
   await page.locator("#drawerSearch").fill("read aloud");
-  await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", "voice");
-  await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);
+  await expect(page.locator(".dr-item")).toHaveCount(0);
+  await page.locator("#drawerSearch").fill("speech to text");
+  await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", "transcribe");
+  await expect(page.locator(".dr-item")).toHaveCount(1);
 });
 
 test("@workflow transparent cutout to a resized upscale preserves alpha", async ({ page }) => {

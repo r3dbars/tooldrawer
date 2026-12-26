@@ -39,7 +39,7 @@ function cases(tool, liveIds) {
     for (const id of ids) out.push({ tool_id: id });
     out.push({ tool_id: "home" });
     if (!props.tool_id.enum) out.push({ tool_id: "voice", text: "Read this.", voice: "af_bella" });
-    out.push({ tool_id: "redact", text: "Call Ada at 555-0100." });
+    out.push(props.text ? { tool_id: "redact", text: "Call Ada at 555-0100." } : { tool_id: "redact" });
   } else if (props.text) out.push({ text: "Example text from chat." });
   return out;
 }

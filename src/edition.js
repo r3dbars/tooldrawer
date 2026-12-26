@@ -1,9 +1,9 @@
 // Public directory builds use the same list at the protocol and UI boundaries.
 // Selection depends on the endpoint, never on a client-supplied User-Agent.
-export const directoryIds = [
-  "voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video",
-  "find-moments", "identify-speakers", "remove-music",
-];
+// Anthropic's directory policy (§4B) excludes software that uses AI models to
+// generate audio, video or images, and image-editing models, so this list is
+// shorter than hosted /mcp. See docs/connector-submission.md#claude before adding an id.
+export const directoryIds = ["transcribe"];
 export const directoryBuild = typeof __DIRECTORY_BUILD__ === "boolean"
   ? __DIRECTORY_BUILD__
   : typeof __SITE_BUILD__ === "undefined" && !!globalThis.__TD_DIR__;

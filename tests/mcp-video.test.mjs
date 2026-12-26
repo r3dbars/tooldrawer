@@ -19,7 +19,7 @@ const rpc = async (path, method, params, env = {}) => JSON.parse(await (await wo
 const call = async (name, args, path = "/mcp") => rpc(path, "tools/call", { name, arguments: args });
 
 test("edit_video opens its panel and says nothing has run", async () => {
-  for (const [path, webUrl] of [["/mcp", ORIGIN + "/edit-video"], ["/mcp/claude", ORIGIN + "/claude/edit-video"]]) {
+  for (const [path, webUrl] of [["/mcp", ORIGIN + "/edit-video"]]) {
     const { result } = await call("edit_video", {}, path);
     const { tab, note, ...rest } = result.structuredContent;
     assert.equal(tab, "edit-video");
@@ -41,7 +41,7 @@ test("edit_video opens its panel and says nothing has run", async () => {
 });
 
 test("reframe_video names the version and browser its local command needs, and batch has a version too", async () => {
-  for (const path of ["/mcp", "/mcp/claude"]) {
+  for (const path of ["/mcp"]) {
     const { note, localCli } = (await call("reframe_video", {}, path)).result.structuredContent;
     assert.equal(localCli, LOCAL_CLI_EXAMPLES["reframe-video"]);
     assert.match(note, /No file has been processed yet/);

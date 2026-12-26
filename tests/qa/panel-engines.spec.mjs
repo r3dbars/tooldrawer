@@ -87,7 +87,7 @@ test("@mcp @embedded neither chat resource carries code only the website runs", 
     // GPU cutout, drag-to-compare view, processing meter and model note.
     for (const only of ["ConvInteger", "ort.webgpu.min.mjs", "compare-divider", "td-meter", "remove-model"])
       expect(text.includes(only), path + " " + only).toBe(false);
-    expect(text.includes("super-resolution-10.onnx"), path + " keeps the 3x upscaler").toBe(true);
+    expect(text.includes("super-resolution-10.onnx"), path + " 3x upscaler").toBe(path === "/mcp");
   }
 });
 

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 const ORIGIN = "https://tooldrawer.app";
 const { default: worker } = await import("../src/worker/index.js");
 const { TOOLS_CATALOG } = await import("../src/worker/catalog.js");
+const { directoryIds } = await import("../src/edition.js");
 
 function post(body, { path = "/mcp", headers = {}, env = {} } = {}) {
   const init = { method: "POST", headers: { "content-type": "application/json", ...headers } };
@@ -68,11 +69,17 @@ test("a refused argument says what the call takes and repeats nothing", async ()
       for (const key of required) assert.match(await refused(name, {}), new RegExp(`requires ${key}\\b`));
     }
     const missing = await refused("open_tool", {});
-    for (const id of ["home", ...TOOLS_CATALOG.map((tool) => tool.id)]) assert.ok(missing.includes(id), `${path} leaves out ${id}`);
-    assert.match(await refused("open_tool", { tool_id: "cutout", text: "canary" }), /takes only tool_id for cutout\. It takes no file path.*npx -y tooldrawer cutout /);
-    for (const [name, args] of [["read_aloud", { text: "Hello" }], ["open_tool", { tool_id: "voice" }]]) {
-      const message = await refused(name, { ...args, voice: "canary" });
-      for (const voice of schemas.read_aloud.properties.voice.enum) assert.ok(message.includes(voice), `${path} ${name} leaves out ${voice}`);
+    const offered = path === "/mcp" ? ["home", ...TOOLS_CATALOG.map((tool) => tool.id)] : ["home", ...directoryIds];
+    for (const id of offered) assert.ok(missing.includes(id), `${path} leaves out ${id}`);
+    if (path === "/mcp") {
+      assert.match(await refused("open_tool", { tool_id: "cutout", text: "canary" }), /takes only tool_id for cutout\. It takes no file path.*npx -y tooldrawer cutout /);
+      for (const [name, args] of [["read_aloud", { text: "Hello" }], ["open_tool", { tool_id: "voice" }]]) {
+        const message = await refused(name, { ...args, voice: "canary" });
+        for (const voice of schemas.read_aloud.properties.voice.enum) assert.ok(message.includes(voice), `${path} ${name} leaves out ${voice}`);
+      }
+    } else {
+      assert.match(await refused("open_tool", { tool_id: "cutout", text: "canary" }), /takes only these arguments: tool_id/);
+      assert.match(await refused("read_aloud", { text: "Hello" }), /Unknown tool/);
     }
     for (const [method, list] of [["skills/get", "skills/list"], ["resources/read", "resources/list"]]) {
       const { error } = await send(method, { uri: "ui://canary" });

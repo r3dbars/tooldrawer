@@ -122,9 +122,10 @@ test("Add buttons use the custom setup until a directory listing URL is set", as
 
 test("the Claude screenshot set covers exactly the tools the directory build opens", async () => {
   const { directoryIds } = await import("../src/edition.js");
+  const { shotTool } = await import("../scripts/claude-review-shots.mjs");
   const read = f => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const prompts = [...read("plugin/claude-review/prompts.md").matchAll(/^- ([a-z-]+)\.png — .+$/gm)].map(m => m[1]);
-  assert.deepEqual(prompts.toSorted(), [...directoryIds].sort());
+  assert.deepEqual([...new Set(prompts.map(id => shotTool(id)))].sort(), [...directoryIds].sort());
   const steps = read("scripts/capture-claude-review.mjs").match(/const STEPS = \{([\s\S]*?)\n\};/)[1];
   for (const id of prompts) assert.match(steps, new RegExp(`^  (?:async )?"?${id}"?[(:]`, "m"), id + " has a capture step");
 });
@@ -155,14 +156,12 @@ test("the Claude review ZIP holds 3 to 5 chosen screenshots and only their promp
   };
 
   pack();
-  check(["voice", "transcribe", "clean-audio", "cutout", "edit-video"]);
-  pack("edit-video", "upscale", "voice");
-  check(["voice", "upscale", "edit-video"]);
+  check(["transcribe-start", "transcribe", "transcribe-edit"]);
 
   const fails = (ids, message) => assert.throws(() => pack(...ids), e => message.test(String(e.stderr)));
-  fails(["voice", "edit-video"], /3 to 5 screenshots/);
-  fails(all, /3 to 5 screenshots/);
-  fails(["voice", "voice", "edit-video"], /Name each tool once/);
-  fails(["voice", "cutout", "missing"], /missing is not in prompts\.md/);
+  fails(["transcribe", "transcribe-edit"], /3 to 5 screenshots/);
+  fails(["voice", "cutout", "upscale"], /not in prompts\.md/);
+  fails(["transcribe", "transcribe", "transcribe-edit"], /Name each tool once/);
+  fails(["transcribe-start", "transcribe", "missing"], /missing is not in prompts\.md/);
   assert.equal(readFileSync(join(cwd, "plugin/claude-review/prompts.md"), "utf8"), source);
 });

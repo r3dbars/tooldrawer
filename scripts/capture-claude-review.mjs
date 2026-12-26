@@ -6,7 +6,7 @@
 //   QA_PORT=8965 node scripts/capture-claude-review.mjs [tool ...]
 //   npm run package:claude-review
 //
-// Writes dist/claude-review/<tool id>.png for every entry in
+// Writes dist/claude-review/<tool id>[-<view>].png for every entry in
 // plugin/claude-review/prompts.md. Set QA_REUSE=1 to use a Worker already running
 // on QA_PORT. Models download on first use, so a cold run takes a few minutes.
 // The voice memo is synthetic speech made by the local Text to Speech from
@@ -15,8 +15,8 @@ import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { directoryIds } from "../src/edition.js";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
+import { shotTool } from "./claude-review-shots.mjs";
 import { guardArgs, refuse } from "./args.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -37,7 +37,7 @@ const only = process.argv.slice(2);
 const unknown = only.find(id => !listed.some(s => s.id === id));
 if (unknown) refuse(`${unknown} is not in plugin/claude-review/prompts.md.`, import.meta);
 const shots = listed.filter(s => !only.length || only.includes(s.id));
-for (const { id } of shots) if (!directoryIds.includes(id)) throw Error(id + " is outside the Claude edition");
+for (const shot of shots) shot.tool = shotTool(shot.id);
 
 const panelOf = page => page.frameLocator("iframe").getByRole("main");
 const button = (panel, name) => panel.getByRole("button", { name, exact: true }).first();
@@ -62,6 +62,14 @@ const STEPS = {
     await panel.locator("input[type=file]").first().setInputFiles(memo);
     await panel.locator("#tx-output").getByText(/Harbor Street/i).first().waitFor({ timeout: 300_000 });
     await ready(panel, 300_000);
+  },
+  async "transcribe-start"(panel) {
+    await button(panel, "Choose audio").waitFor();
+  },
+  async "transcribe-edit"(panel) {
+    await STEPS.transcribe(panel);
+    await button(panel, "Edit text").click();
+    await panel.locator("#tx-editor").waitFor();
   },
   async voice(panel) {
     await panel.locator("#v-playBtn").click();
@@ -105,6 +113,10 @@ const STEPS = {
   "identify-speakers": sample,
   "remove-music": sample,
 };
+
+for (const shot of shots) {
+  if (!STEPS[shot.id]) throw Error("No capture steps for " + shot.id);
+}
 
 async function startWorker() {
   if (process.env.QA_REUSE === "1") return null;
@@ -232,21 +244,21 @@ let failed = 0;
 try {
   const { resources: [{ uri }] } = await rpc("resources/list");
   const { contents: [resource] } = await rpc("resources/read", { uri });
-  if (shots.some(s => s.id === "transcribe")) await makeMemo(browser);
-  for (const { id, prompt } of shots) {
+  if (shots.some(s => s.tool === "transcribe" && s.id !== "transcribe-start")) await makeMemo(browser);
+  for (const { id, tool, prompt } of shots) {
     const page = await browser.newPage({ viewport: { width: WIDTH, height: 900 }, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light" });
     const outside = outsideFiles(page);
     try {
       const problems = await mount(page, resource);
-      const name = TOOL_REGISTRY.find(t => t.id === id).mcpToolName;
+      const name = TOOL_REGISTRY.find(t => t.id === tool).mcpToolName;
       // A narration prompt quotes its script; every other panel opens with no arguments.
-      const args = id === "voice" ? { text: prompt.match(/“([^”]+)”/)[1] } : {};
+      const args = tool === "voice" ? { text: prompt.match(/“([^”]+)”/)[1] } : {};
       const result = await rpc("tools/call", { name, arguments: args });
       if (result._meta?.ui?.resourceUri !== uri) throw Error(name + " is not bound to " + uri);
       await post(page, "ui/notifications/tool-input", { arguments: args });
       await post(page, "ui/notifications/tool-result", result);
       const panel = panelOf(page);
-      await panel.and(page.frameLocator("iframe").locator(`[data-panel="${id}"]`)).waitFor({ timeout: 30_000 });
+      await panel.and(page.frameLocator("iframe").locator(`[data-panel="${tool}"]`)).waitFor({ timeout: 30_000 });
       await STEPS[id](panel);
       await page.frameLocator("iframe").locator("body").evaluate(() => document.fonts.ready);
       await page.waitForTimeout(800);
