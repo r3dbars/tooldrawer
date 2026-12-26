@@ -832,7 +832,7 @@ test("end-to-end parallel builds serialize cleanly and startup/ABA mid-build edi
     fs.statSync = function(p, ...rest) {
       if (!flipped && String(p).endsWith("/src/guides.js")) {
         flipped = true;
-        fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace(/"find-moments": [{][^"]*"/, "$&H06R_POST_EDIT_S2 "));
+        fs.writeFileSync(target, fs.readFileSync(target, "utf8").replace(/"find-moments": [{][^"]*"(?!H06R)/, "$&H06R_POST_EDIT_S2 "));
       }
       return origStat.call(this, p, ...rest);
     };
