@@ -154,13 +154,12 @@ describe("tool composition", () => {
     assert.equal(blocked.issue, "unsupported_type");
   });
 
-  it("matches the image types the tools name, without HEIC", () => {
-    const named = { ".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WebP", ".avif": "AVIF", ".tif": "TIFF", ".tiff": "TIFF", ".gif": "GIF" };
+  it("matches the image types the tools name, including HEIC", () => {
+    const named = { ".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WebP", ".heic": "HEIC", ".heif": "HEIC", ".avif": "AVIF", ".tif": "TIFF", ".tiff": "TIFF", ".gif": "GIF" };
     for (const name of ["cutout", "upscale"]) {
       const { accepts } = compositionFor(name);
       assert.deepEqual([...accepts].sort(), Object.keys(named).sort());
       for (const suffix of accepts) assert.ok(IMAGE_TYPES.includes(named[suffix]), suffix);
-      assert.ok(!accepts.includes(".heic"));
     }
   });
 

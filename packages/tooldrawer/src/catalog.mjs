@@ -242,7 +242,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "OR-MBG (quantized ONNX)",
     approxSize: "~30 MB gzip (~44 MB decoded)",
     summary: "Remove the background from a photo locally and save the subject as a PNG.",
-    inputSummary: `Local image file (${formatList(IMAGES)}) plus optional background fill, --trim, and --square.`,
+    inputSummary: `Local image file (${formatList(IMAGES)}) plus optional background fill, --trim, and --square. HEIC needs ffmpeg.`,
     outputSummary: "Cutout PNG file and image metadata (path, width, height, background, bytes, sha256).",
     exampleCli: "tooldrawer cutout product.jpg --bg transparent --trim --square 1024 -o cutout.png --json",
     jsonSchema: Object.freeze({
@@ -406,7 +406,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Super Resolution 10 (ONNX)",
     approxSize: "240 KB",
     summary: "Enlarge a small image up to 3× locally and save it as a PNG that keeps any transparency.",
-    inputSummary: `Still image (${formatList(IMAGES)}) up to ${MAX_UPSCALE_MB} MB, ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total.`,
+    inputSummary: `Still image (${formatList(IMAGES)}) up to ${MAX_UPSCALE_MB} MB, ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total. HEIC needs ffmpeg.`,
     outputSummary: "PNG file, dimensions, detail, bytes and SHA-256.",
     exampleCli: "tooldrawer upscale photo.jpg -o enlarged.png --json",
     jsonSchema: Object.freeze({

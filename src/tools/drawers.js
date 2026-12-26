@@ -86,7 +86,7 @@ export const DRAWERS = [
       examplePrompt: "Remove the background from a photo",
       accept: "image/*",
       pick: "Choose a photo",
-      formats: "JPG, PNG or WebP",
+      formats: "JPG, PNG, WebP or HEIC",
     }),
   },
   {
@@ -187,9 +187,9 @@ export const DRAWERS = [
       tagline: typeof __SITE_BUILD__ !== "undefined" ? "Enlarge a small photo to four times its size." : "Enlarge a small photo to three times its size.",
       keywords: "upscale enlarge bigger sharper sharpen enhance photo image picture thumbnail resolution pixels 3x small",
       examplePrompt: "Make this small photo bigger and sharper",
-      accept: "image/jpeg,image/png,image/webp",
+      accept: "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif",
       pick: "Choose a small photo",
-      formats: `JPG, PNG or WebP · up to ${MAX_UPSCALE_PIXELS / 1e6} MP and ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side`,
+      formats: `JPG, PNG, WebP or HEIC · up to ${MAX_UPSCALE_PIXELS / 1e6} MP and ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side`,
     }),
   },
 ];

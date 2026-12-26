@@ -5,6 +5,7 @@ import { lumaDiff } from "../src/tools/photo-detail.js";
 import { imageSize } from "../src/tools/local-vision.js";
 import { upscale } from "../src/tools/photos.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "../src/tools/limits.js";
+import { heifHeader } from "./heif-build.mjs";
 
 function pngHeader(width, height) {
   const b = new Uint8Array(33);
@@ -102,6 +103,23 @@ test("upscale rejects huge HEIC photos before full decode", async () => {
   const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal };
   await assert.rejects(upscale(ctx, bigHeic), (err) => {
     assert.match(err.message, /Try a smaller crop/);
+    assert.equal(err.code, "too_large");
+    return true;
+  });
+});
+
+test("upscale rejects an oversized HEIC from ispe even when the file is small", async () => {
+  const bytes = heifHeader({ width: 4032, height: 3024 });
+  assert.deepEqual(imageSize(bytes), { width: 4032, height: 3024 });
+  const file = {
+    size: bytes.length,
+    type: "image/heic",
+    name: "phone.heic",
+    slice: (start, end) => new Blob([bytes.subarray(start, end ?? bytes.length)]),
+  };
+  const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal };
+  await assert.rejects(upscale(ctx, file), (err) => {
+    assert.match(err.message, /4032 × 3024 px/);
     assert.equal(err.code, "too_large");
     return true;
   });

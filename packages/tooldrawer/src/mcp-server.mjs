@@ -572,7 +572,7 @@ export function createMcpServer({
           .trim()
           .min(1)
           .optional()
-          .describe(`Absolute path to a local image file (${formatList(IMAGES)}).`),
+          .describe(`Absolute path to a local image file (${formatList(IMAGES)}). HEIC needs ffmpeg.`),
         outputPath: z
           .string()
           .trim()

@@ -113,7 +113,7 @@ const AFTER_CALL = "nothing runs before that, and the result stays on the device
 const MARK = "\u0001";
 const panelStep = (step) => `${MARK}${CALL_OPENS}: call with {}. The user ${step} there; ${AFTER_CALL}${MARK}`;
 const panelCall = (inputs) => panelStep(`picks ${inputs}`);
-const WEB_IMAGE = "JPG, PNG or WebP";
+const WEB_IMAGE = "JPG, PNG, WebP or HEIC";
 const WEB_VIDEO = "MP4, MOV or WebM";
 function callFirst(text) {
   const start = text.indexOf(MARK);

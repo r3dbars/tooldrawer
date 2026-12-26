@@ -14,8 +14,8 @@ const FORMAT_LABEL = Object.freeze({
 export const RECORDINGS = Object.freeze([
   ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".mp4", ".m4v", ".mov", ".webm", ".mkv",
 ]);
-// Still images. HEIC is missing on purpose: its codec is not bundled.
-export const IMAGES = Object.freeze([".png", ".jpg", ".jpeg", ".webp", ".avif", ".tif", ".tiff", ".gif"]);
+// Still images. HEIC and HEIF require ffmpeg with HEVC.
+export const IMAGES = Object.freeze([".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".gif"]);
 export const EDIT_VIDEO = Object.freeze([".mp4", ".mov", ".webm"]);
 export const FIND_MOMENTS_VIDEO = Object.freeze([".mp4", ".mov", ".mkv", ".webm", ".m4v"]);
 

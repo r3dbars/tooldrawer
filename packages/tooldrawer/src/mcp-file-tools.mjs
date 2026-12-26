@@ -16,7 +16,7 @@ export function registerFileTools(server, { FULL_RESULT, WRITE_LOCAL_ANNOTATIONS
         "The first call downloads a small (240 KB) model once, then runs offline; the image is never uploaded. " +
         "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height.",
       inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).optional().describe(`Absolute path to a local still image (${formatList(IMAGES)}), up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side.`),
+        inputPath: z.string().trim().min(1).optional().describe(`Absolute path to a local still image (${formatList(IMAGES)}), up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side. HEIC needs ffmpeg.`),
         outputPath: z.string().trim().min(1).optional().describe("Optional absolute destination PNG path. Default: <name>-upscaled.png beside the input. Refuses an existing file unless overwrite is true."),
         overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         width: z.number().int().min(1).max(3072).optional().describe("Target output width in pixels, up to 3x the original width (default 3x)."),
