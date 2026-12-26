@@ -40,7 +40,16 @@ export async function urlTools(url) {
 
 export async function fileTools(file) {
   const json = JSON.parse(await readFile(file, "utf8"));
-  return json.result?.tools ?? json.tools ?? json;
+  const tools = json.result?.tools ?? json.tools ?? json;
+  if (!Array.isArray(tools)) throw new Error(`${file} has no tools array`);
+  return tools;
+}
+
+// Every hosted call, listed or not. tools/list stops at the direct-list cap;
+// a tool past it still answers by name, so its description is graded from this.
+export async function allHostedTools() {
+  const { ALL_TOOLS } = await import("../../src/worker/mcp.js");
+  return ALL_TOOLS;
 }
 
 // Start `tooldrawer mcp` the way a registry inspects it and read tools/list over stdio.
@@ -88,5 +97,6 @@ export async function localTools() {
 export const SERVERS = {
   "/mcp": () => hostedTools("/mcp"),
   "/mcp/claude": () => hostedTools("/mcp/claude"),
+  all: () => allHostedTools(),
   local: () => localTools(),
 };

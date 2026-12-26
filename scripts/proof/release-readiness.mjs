@@ -20,11 +20,13 @@
 // checks stored release score records (including parity totals) and end-to-end proof receipts.
 //
 // Exit status: 0 ready (all checks passed, none failed/missing/stale/skipped), 1 not ready, 2 bad input.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { isMain, readArgs, usageText } from "../args.mjs";
-import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
+import { PENDING, TOOL_METRICS } from "../bench/tool-metrics.mjs";
+import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { BUDGETS, budgetFor } from "../loop/budgets.mjs";
 import { scoreKey } from "../loop/contracts.mjs";
 import { scoresDir } from "../loop/gate-scores.mjs";
@@ -33,8 +35,10 @@ import { coveredByFull } from "../loop/package-coverage.mjs";
 import { loadNoise } from "../loop/noise.mjs";
 import { gated, requiredChecks, scoreGate } from "../loop/release-scores.mjs";
 import { compareScores, FAILING, groupScores, headFailures } from "../loop/score-cli.mjs";
-import { hostOf, loadReports } from "./page.mjs";
+import { hostOf } from "./page.mjs";
 import { loadProofs } from "./run.mjs";
+
+const PROOF_JSON = /^\d{4}-\d{2}-\d{2}T\d{6}Z(-[a-z0-9-]+)?\.json$/;
 
 const DAY_MS = 86_400_000;
 const SHA40 = /^[0-9a-f]{40}$/;
@@ -346,6 +350,76 @@ function evaluateScoreCheck(req, {
   return { item, subcheckSkip };
 }
 
+export function readProofStore(dir) {
+  if (!dir || !existsSync(dir)) return { reports: [], unreadable: [], missing_dir: true };
+  const unreadable = [];
+  const reports = [];
+  for (const f of readdirSync(dir).filter(f => PROOF_JSON.test(f)).sort()) {
+    try {
+      const r = JSON.parse(readFileSync(join(dir, f), "utf8"));
+      if (r?.v !== 1 || !Array.isArray(r.proofs)) {
+        unreadable.push({ file: f, reason: "not a v1 proof report" });
+        continue;
+      }
+      reports.push(r);
+    } catch (e) {
+      unreadable.push({ file: f, reason: e.message });
+    }
+  }
+  return { reports, unreadable, missing_dir: false };
+}
+
+export function liveCatalogStatus({
+  liveTools,
+  metrics,
+  pending = [],
+  root = ROOT,
+  fileExists = existsSync,
+} = {}) {
+  const liveIds = (liveTools ?? []).map(t => (typeof t === "string" ? t : t.id));
+  const metricIds = Object.keys(metrics ?? {});
+  const pendingSet = new Set(pending);
+  const missing_metrics = liveIds.filter(id => !Object.hasOwn(metrics, id) && !pendingSet.has(id)).sort();
+  const retired_metrics = metricIds.filter(id => !liveIds.includes(id)).sort();
+  const pending_live = liveIds.filter(id => pendingSet.has(id)).sort();
+  const missing_references = [];
+  for (const id of liveIds) {
+    const entry = metrics?.[id];
+    if (!entry) continue;
+    const ref = entry.reference;
+    if (!ref) {
+      missing_references.push({ tool: id, path: null });
+      continue;
+    }
+    if (!fileExists(ref) && !fileExists(join(root, ref))) missing_references.push({ tool: id, path: ref });
+  }
+  const ok = missing_metrics.length === 0
+    && retired_metrics.length === 0
+    && pending_live.length === 0
+    && missing_references.length === 0;
+  return { live: liveIds, missing_metrics, retired_metrics, pending_live, missing_references, ok };
+}
+
+export function toolReadiness(liveIds, checks, metrics = TOOL_METRICS) {
+  const byId = new Map(checks.map(c => [c.id, c]));
+  return liveIds.map(id => {
+    const entry = metrics[id];
+    const bench = (entry?.tasks ?? []).map(task => byId.get("score:bench." + task)).filter(Boolean);
+    const statuses = bench.map(c => c.status);
+    const worst = STATUS_ORDER.find(s => statuses.includes(s)) ?? "missing";
+    const blocking = [
+      ...(!entry ? [`no TOOL_METRICS entry for ${id}`] : []),
+      ...bench.filter(c => c.status !== "passed").map(c => `${c.id}: ${c.detail}`),
+    ];
+    return {
+      id,
+      status: worst,
+      bench: bench.map(c => ({ id: c.id, status: c.status, detail: c.detail })),
+      blocking,
+    };
+  });
+}
+
 function proofChecksValid(row) {
   return row.verdict === "pass"
     && !row.error
@@ -536,6 +610,10 @@ export async function assessReleaseReadiness({
   reports,
   proofs,
   metrics = TOOL_METRICS,
+  pending = PENDING,
+  liveTools,
+  fileExists = existsSync,
+  root = ROOT,
   budgets = BUDGETS,
   noise = loadNoise(),
 } = {}) {
@@ -663,7 +741,13 @@ export async function assessReleaseReadiness({
 
   // 3. Stored proof records for exact commit
   const knownProofs = proofs ?? (await loadProofs());
-  const allReports = reports ?? loadReports(proofsDir);
+  let unreadableProofs = [];
+  let allReports = reports;
+  if (!allReports) {
+    const storeReports = readProofStore(proofsDir);
+    allReports = storeReports.reports;
+    unreadableProofs = storeReports.unreadable;
+  }
   const exactCleanReports = allReports.filter(r => r.commit === head && r.dirty === false);
   const exactDirtyReports = allReports.filter(r => r.commit === head && r.dirty === true);
   const otherCommitReports = allReports.filter(r => r.commit !== head);
@@ -706,12 +790,27 @@ export async function assessReleaseReadiness({
     skipped: checks.filter(c => c.status === "skipped").length,
   };
 
+  const liveIds = (liveTools ?? TOOL_REGISTRY.map(t => t.id));
+  const catalog = liveCatalogStatus({
+    liveTools: liveIds,
+    metrics,
+    pending,
+    root,
+    fileExists,
+  });
+  catalog.unreadable_proofs = unreadableProofs;
+  if (unreadableProofs.length) catalog.ok = false;
+
+  const tools = toolReadiness(liveIds, checks, metrics);
+  const catalogBlocksReady = catalog.ok !== true;
+
   const ready = counts.total > 0
     && counts.failed === 0
     && counts.missing === 0
     && counts.stale === 0
     && counts.skipped === 0
-    && gate.ok === true;
+    && gate.ok === true
+    && !catalogBlocksReady;
 
   return {
     v: 1,
@@ -720,6 +819,8 @@ export async function assessReleaseReadiness({
     max_age_days: maxAgeDays,
     ready,
     verdict: ready ? "ready" : "not_ready",
+    catalog,
+    tools,
     baseline: gate.baseline ? {
       ref: gate.baseline.ref,
       commit: gate.baseline.commit,
@@ -740,6 +841,7 @@ export async function assessReleaseReadiness({
       dirty_scores: dirtyHead.length + dirtyBase,
       dirty_proof_reports: exactDirtyReports.length,
       other_commit_proof_reports: otherCommitReports.length,
+      unreadable_proof_reports: unreadableProofs.length,
     },
     scope: {
       read_only: true,
@@ -761,8 +863,36 @@ export function formatHuman(report) {
     `Score gate: ${report.score_gate.ok ? `ok (compared ${report.score_gate.compared} keys)` : `refused (${report.score_gate.refused ?? "failed"})`}`,
   ];
 
+  const catalog = report.catalog;
+  if (catalog) {
+    const catBits = [];
+    if (catalog.missing_metrics?.length) catBits.push(`metrics missing for ${catalog.missing_metrics.join(", ")}`);
+    if (catalog.retired_metrics?.length) catBits.push(`stale TOOL_METRICS: ${catalog.retired_metrics.join(", ")}`);
+    if (catalog.pending_live?.length) catBits.push(`PENDING (no bench gate): ${catalog.pending_live.join(", ")}`);
+    if (catalog.missing_references?.length) {
+      catBits.push(`missing benchmark files: ${catalog.missing_references.map(r => `${r.tool} (${r.path ?? "no reference"})`).join(", ")}`);
+    }
+    if (catalog.unreadable_proofs?.length) {
+      catBits.push(`unreadable proof receipts: ${catalog.unreadable_proofs.map(u => `${u.file} (${u.reason})`).join(", ")}`);
+    }
+    if (catBits.length) {
+      lines.push("Catalog blockers:");
+      for (const bit of catBits) lines.push(`  ${bit}`);
+    } else if (catalog.live?.length) {
+      lines.push(`Catalog: ${catalog.live.length} live tools, metrics and references present.`);
+    }
+  }
+
+  if (report.tools?.length) {
+    lines.push("", "| Tool | Bench | Blocking |", "| --- | --- | --- |");
+    for (const t of report.tools) {
+      lines.push(`| ${t.id} | ${t.status} | ${t.blocking.length ? t.blocking.join("; ") : ""} |`);
+    }
+    lines.push("");
+  }
+
   const attention = report.checks.filter(c => c.status !== "passed");
-  if (!attention.length) {
+  if (!attention.length && catalog?.ok !== false) {
     lines.push(`All ${report.counts.passed} checks passed cleanly within ${report.max_age_days}d at ${shortSha(report.commit)}.`);
   } else {
     for (const kind of ["score", "proof"]) {

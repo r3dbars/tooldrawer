@@ -48,11 +48,13 @@ export function tier(score) {
 export const NEAR_SIBLINGS = [
   // Sound, and the video tools that change it or write it out
   ["edit_video", "clean_audio"], ["add_captions", "transcribe_audio"], ["transcribe", "clean_audio"],
+  ["transcribe_audio", "clean_audio"],
   ["add_captions", "edit_video"], ["reframe_video", "edit_video"], ["reframe_video", "add_captions"],
   ["find_moments", "edit_video"], ["find_moments", "reframe_video"], ["find_moments", "transcribe_audio"],
   ["identify_speakers", "transcribe_audio"], ["identify_speakers", "find_moments"],
   ["remove_music", "clean_audio"], ["remove_music", "edit_video"],
   ["transcribe", "identify_speakers"],
+  ["cutout", "upscale"],
   // Library calls
   ["find_tool", "open_tool"], ["read_aloud", "open_tool"],
 ];
@@ -396,21 +398,39 @@ export function coherence(tools, pairs, completeness = 3) {
 
 // Grade a whole server the way the directory rolls it up.
 export function gradeServer(tools, { nearPairs = NEAR_SIBLINGS, completeness } = {}) {
+  if (!Array.isArray(tools)) throw new Error("tool list must be an array");
+  if (!tools.length) {
+    return {
+      tools: [],
+      pairs: [],
+      summary: {
+        toolCount: 0,
+        meanTdqs: 0,
+        minTdqs: 0,
+        descriptionQuality: 0,
+        descriptionTier: "F",
+        coherence: { disambiguation: 1, naming_consistency: 1, tool_count: 2, completeness: completeness ?? 3, flagged: 0, verb_led_share: 0, score: 0, tier: "F" },
+        overall: 0,
+        overallTier: "F",
+        overlaps: 0,
+      },
+    };
+  }
   const served = new Set(tools.map((t) => t.name));
   const pairs = overlapReport(tools, nearPairs);
   const near = nearMap(pairs);
   const graded = tools.map((tool) => gradeTool(tool, { served, near: near.get(tool.name) ?? new Set() }));
   const tenths = graded.map((g) => Math.round(g.tdqs * 10));
   const sum = tenths.reduce((a, b) => a + b, 0);
-  const min = Math.min(...tenths);
-  const descriptionQuality = round1(6 * sum + 4 * tenths.length * min, 100 * tenths.length);
+  const lowest = Math.min(...tenths);
+  const descriptionQuality = round1(6 * sum + 4 * tenths.length * lowest, 100 * tenths.length);
   const coh = coherence(tools, pairs, completeness);
   const overall = round1(7 * Math.round(descriptionQuality * 10) + 3 * Math.round(coh.score * 10), 100);
   return {
     tools: graded, pairs,
     summary: {
       toolCount: tools.length,
-      meanTdqs: round1(sum, 10 * tenths.length), minTdqs: min / 10,
+      meanTdqs: round1(sum, 10 * tenths.length), minTdqs: lowest / 10,
       descriptionQuality, descriptionTier: tier(descriptionQuality),
       coherence: coh, overall, overallTier: tier(overall),
       overlaps: pairs.filter((p) => !p.toldApart).length,

@@ -13,7 +13,10 @@ import {
   assessReleaseReadiness,
   COMPANION_OUTPUT_AUDIT,
   formatHuman,
+  liveCatalogStatus,
   main,
+  readProofStore,
+  toolReadiness,
 } from "../scripts/proof/release-readiness.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -28,8 +31,8 @@ const STALE_AT = "2026-12-15T12:00:00.000Z"; // 9 days old (> 7d)
 const MID_AT = "2026-12-21T06:00:00.000Z"; // 3.25 days old (> 2d, < 7d)
 
 const METRICS = {
-  voice: { tasks: ["voice"] },
-  transcribe: { tasks: ["transcribe"] },
+  voice: { tasks: ["voice"], reference: "scripts/bench/voice.json" },
+  transcribe: { tasks: ["transcribe"], reference: "scripts/bench/transcribe.json" },
 };
 const PROOFS = [
   { id: "field-regression", title: "Planted field regression", needs: [] },
@@ -126,7 +129,22 @@ function fakeGit({ head = HEAD, tags = { "live-20261218-bbbbbbb": BASE }, refs =
   };
 }
 
-function assess({ byCommit = {}, reports = [], head = HEAD, git, now = NOW, maxAgeDays = 7, requireMutations = false, proofs = PROOFS } = {}) {
+function assess({
+  byCommit = {},
+  reports = [],
+  head = HEAD,
+  git,
+  now = NOW,
+  maxAgeDays = 7,
+  requireMutations = false,
+  proofs = PROOFS,
+  liveTools = Object.keys(METRICS),
+  metrics = METRICS,
+  pending = [],
+  fileExists = () => true,
+  proofsDir,
+  fromDisk = false,
+} = {}) {
   return assessReleaseReadiness({
     commit: head,
     now,
@@ -134,10 +152,14 @@ function assess({ byCommit = {}, reports = [], head = HEAD, git, now = NOW, maxA
     requireMutations,
     git: git ?? fakeGit({ head }),
     load: c => byCommit[c] ?? [],
-    reports,
+    ...(fromDisk ? {} : { reports }),
     proofs,
-    metrics: METRICS,
+    metrics,
+    pending,
+    liveTools,
+    fileExists,
     noise: null,
+    ...(proofsDir && { proofsDir }),
   });
 }
 
@@ -154,28 +176,36 @@ test("all-green exact commit passes and formats concise human, JSON and combined
   assert.equal(report.scope.read_only, true);
   assert.equal(report.scope.writes_scores, false);
   assert.equal(report.scope.companion_parity_content_audit, COMPANION_OUTPUT_AUDIT);
+  assert.equal(report.catalog.ok, true);
+  assert.deepEqual(report.catalog.live, ["voice", "transcribe"]);
+  assert.equal(report.tools.length, 2);
+  assert.ok(report.tools.every(t => t.status === "passed" && t.blocking.length === 0));
 
   const human = formatHuman(report);
   assert.match(human, /Release readiness: READY/);
   assert.match(human, /11 passed, 0 failed, 0 missing, 0 stale, 0 skipped/);
+  assert.match(human, /Catalog: 2 live tools/);
+  assert.match(human, /\| voice \| passed \|/);
   assert.match(human, /scripts\/proof\/output-audit\.mjs/);
 
   const lines = [];
   const codeJson = await main(["--json"], {
     out: s => lines.push(s),
     err: s => { throw Error("unexpected stderr: " + s); },
-    options: { git: fakeGit(), load: c => byCommit[c] ?? [], reports, proofs: PROOFS, metrics: METRICS, noise: null, now: NOW },
+    options: { git: fakeGit(), load: c => byCommit[c] ?? [], reports, proofs: PROOFS, metrics: METRICS, liveTools: Object.keys(METRICS), fileExists: () => true, noise: null, now: NOW },
   });
   assert.equal(codeJson, 0);
   const parsed = JSON.parse(lines.join("\n"));
   assert.equal(parsed.ready, true);
   assert.equal(parsed.counts.passed, 11);
+  assert.equal(parsed.catalog.ok, true);
+  assert.equal(parsed.tools.length, 2);
 
   const bothOut = [];
   const codeBoth = await main(["--both"], {
     out: s => bothOut.push(s),
     err: s => { throw Error("unexpected stderr: " + s); },
-    options: { git: fakeGit(), load: c => byCommit[c] ?? [], reports, proofs: PROOFS, metrics: METRICS, noise: null, now: NOW },
+    options: { git: fakeGit(), load: c => byCommit[c] ?? [], reports, proofs: PROOFS, metrics: METRICS, liveTools: Object.keys(METRICS), fileExists: () => true, noise: null, now: NOW },
   });
   assert.equal(codeBoth, 0);
   const joined = bothOut.join("\n");
@@ -530,4 +560,89 @@ test("saved package receipts cover only the exact deliberate omissions in one fr
   assert.notEqual((await evaluate(undefined, (q, f) => f.push({ ...f[0], at: FRESH_AT }))).status, "passed");
   assert.equal((await evaluate(undefined, (q, f) => f.push({ ...f[0], at: "2026-12-22T12:00:00Z" }))).status, "skipped");
   assert.throws(() => fromLocalPackage(receipt(false), { git: { commit: OTHER, dirty: false } }), /commit mismatch/);
+});
+
+test("live catalog status flags missing metrics, retired ids, pending live tools and missing files", () => {
+  const cat = liveCatalogStatus({
+    liveTools: ["voice", "cutout", "find-moments"],
+    metrics: {
+      voice: { tasks: ["voice"], reference: "voice.json" },
+      erase: { tasks: ["erase"], reference: "erase.json" },
+    },
+    pending: ["find-moments"],
+    fileExists: p => String(p).endsWith("voice.json"),
+  });
+  assert.equal(cat.ok, false);
+  assert.deepEqual(cat.missing_metrics, ["cutout"]);
+  assert.deepEqual(cat.retired_metrics, ["erase"]);
+  assert.deepEqual(cat.pending_live, ["find-moments"]);
+  assert.deepEqual(cat.missing_references, []);
+});
+
+test("missing benchmark reference files fail catalog even when scores are green", async () => {
+  const report = await assess({
+    byCommit: { [BASE]: fullScores(BASE), [HEAD]: fullScores(HEAD) },
+    reports: [proofReport(HEAD, [okProof("field-regression"), okProof("panel-outcome")])],
+    fileExists: () => false,
+  });
+  assert.equal(report.ready, false);
+  assert.equal(report.catalog.ok, false);
+  assert.equal(report.counts.passed, 11, "score and proof rows stay green; catalog is a sidecar");
+  assert.ok(report.catalog.missing_references.some(r => r.tool === "voice"));
+  assert.match(formatHuman(report), /missing benchmark files/);
+});
+
+test("a live tool without TOOL_METRICS, or a retired metrics id, blocks ready", async () => {
+  const missing = await assess({
+    byCommit: { [BASE]: fullScores(BASE), [HEAD]: fullScores(HEAD) },
+    reports: [proofReport(HEAD, [okProof("field-regression"), okProof("panel-outcome")])],
+    liveTools: ["voice", "transcribe", "cutout"],
+  });
+  assert.equal(missing.ready, false);
+  assert.deepEqual(missing.catalog.missing_metrics, ["cutout"]);
+  assert.ok(missing.tools.find(t => t.id === "cutout").blocking.some(b => /TOOL_METRICS/.test(b)));
+  assert.match(formatHuman(missing), /metrics missing for cutout/);
+
+  const retired = await assess({
+    byCommit: { [BASE]: fullScores(BASE), [HEAD]: fullScores(HEAD) },
+    reports: [proofReport(HEAD, [okProof("field-regression"), okProof("panel-outcome")])],
+    metrics: { ...METRICS, erase: { tasks: ["erase"], reference: "erase.json" } },
+  });
+  assert.equal(retired.ready, false);
+  assert.deepEqual(retired.catalog.retired_metrics, ["erase"]);
+  assert.match(formatHuman(retired), /stale TOOL_METRICS: erase/);
+});
+
+test("unreadable proof receipts fail ready instead of being skipped", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "td-proofs-"));
+  try {
+    writeFileSync(join(dir, "2026-12-23T120000Z.json"), "{");
+    writeFileSync(join(dir, "2026-12-23T120001Z.json"), JSON.stringify(proofReport(HEAD, [okProof("field-regression"), okProof("panel-outcome")])));
+    writeFileSync(join(dir, "notes.txt"), "not a receipt");
+    const store = readProofStore(dir);
+    assert.equal(store.reports.length, 1);
+    assert.equal(store.unreadable.length, 1);
+    assert.equal(store.unreadable[0].file, "2026-12-23T120000Z.json");
+
+    const report = await assess({
+      byCommit: { [BASE]: fullScores(BASE), [HEAD]: fullScores(HEAD) },
+      fromDisk: true,
+      proofsDir: dir,
+    });
+    assert.equal(report.ready, false);
+    assert.equal(report.catalog.ok, false);
+    assert.equal(report.rejected.unreadable_proof_reports, 1);
+    assert.match(formatHuman(report), /unreadable proof receipts/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("toolReadiness reports the worst bench status per live tool", () => {
+  const rows = toolReadiness(["voice", "cutout"], [
+    { id: "score:bench.voice", status: "stale", detail: "age 9d" },
+  ], { voice: { tasks: ["voice"] } });
+  assert.equal(rows.find(t => t.id === "voice").status, "stale");
+  assert.equal(rows.find(t => t.id === "cutout").status, "missing");
+  assert.ok(rows.find(t => t.id === "cutout").blocking.some(b => /TOOL_METRICS/.test(b)));
 });

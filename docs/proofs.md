@@ -1,10 +1,18 @@
 # End-to-end proofs
 
-Run `npm run release:status` to see which checks passed, failed, or still need evidence for the current commit. Use `npm run release:status -- --json` for automation. The command only reads saved results. It never publishes a release. For a second check on the actual files, [audit saved outputs](output-audit.md) from a parity run made with `--keep`.
+Run `npm run release:status` to see which checks passed, failed, or still need evidence for the current commit. Use `npm run release:status -- --json` for automation. The human summary includes a per-tool bench table and names catalog blockers (a live tool missing from `TOOL_METRICS`, a retired metrics id, a missing benchmark reference file, or an unreadable proof receipt). The command only reads saved results. It never publishes a release. For a second check on the actual files, [audit saved outputs](output-audit.md) from a parity run made with `--keep`.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Ready: every required score and proof passed within the freshness window, and the live catalog matches `TOOL_METRICS` |
+| 1 | Not ready: a check failed, is missing, stale or skipped, or the catalog is incomplete |
+| 2 | Bad arguments, an unknown commit, or a store it cannot read |
+
+Corrupt proof JSON is a catalog failure, never a silent skip. [tests/release-readiness.test.mjs](../tests/release-readiness.test.mjs) covers the report, the per-tool table and those exit codes.
 
 ### What a release status covers
 
-- **Before release**, the candidate can supply check, discovery, package, required browser QA, parity and benchmark scores. `npm run release` requires stored candidate scores for the checks it does not run, reruns check (including discovery) and the quick package verifier, then calls the [score gate](../scripts/loop/release-scores.mjs). The broader `release:status` report also checks freshness, skips and proof receipts. Its exit code does not control the release script.
+- **Before release**, the candidate can supply check, discovery, package, required browser QA, parity and benchmark scores. `npm run release` requires stored candidate scores for the checks it does not run, reruns check (including discovery) and the quick package verifier, then calls the [score gate](../scripts/loop/release-scores.mjs). The broader `release:status` report also checks freshness, skips, proof receipts and that every live tool has metrics and a benchmark reference file. Its exit code does not control the release script.
 - **Package coverage** requires a fresh full run and quick run on the same clean commit, tarball and environment. Every deliberate omission must match passing checks, including all downloads and cache checks. Older totals alone cannot prove this. Run `npm run verify:local-package -- --release --perf warn` and the quick variant with `--skip-models` on the candidate. Keep both sets of scores. Quick timings still face the performance gate.
 - **Production** proof `production` compares the released site with its live tag. `live-detection` checks production data and requires Keychain access. `iphone-six` and `iphone-files` exercise the live site on a physical phone. Before deployment these runs describe the previous release. Recording signed-in host evidence with `npm run verify:connectors` separately requires the live SHA to match the checkout.
 - **Hybrid** proof `ios-retry-device` loads candidate code into the production page on a physical phone. It can run before release but depends on production assets and services. The local `ios-download-retry` proof cannot replace it.
