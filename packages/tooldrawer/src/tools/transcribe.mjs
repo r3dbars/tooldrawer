@@ -53,14 +53,14 @@ function enqueueInference(fn) {
 }
 
 function normalizeChunkSec(chunkSec = DEFAULT_CHUNK_SEC) {
-  if (typeof chunkSec !== "number" || !Number.isFinite(chunkSec) || chunkSec <= 0) {
+  if (typeof chunkSec !== "number" || !Number.isFinite(chunkSec) || chunkSec < MIN_CHUNK_SEC || chunkSec > MAX_CHUNK_SEC) {
     throw inputError(
       `Invalid chunkSec: ${String(chunkSec)}`,
-      `Provide a finite positive chunk duration (clamped to ${MIN_CHUNK_SEC}–${MAX_CHUNK_SEC} seconds).`,
+      `Provide a finite chunk duration of ${MIN_CHUNK_SEC}–${MAX_CHUNK_SEC} seconds.`,
       { chunkSec },
     );
   }
-  return Math.min(MAX_CHUNK_SEC, Math.max(MIN_CHUNK_SEC, chunkSec));
+  return chunkSec;
 }
 
 function computeRms(samples, start = 0, end = samples.length) {

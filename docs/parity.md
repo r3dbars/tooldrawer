@@ -62,13 +62,17 @@ The same input should produce the same result where the runtime and model are th
 | Text to Speech speed | Playback-only in the panel | Baked into the saved WAV |
 | Speech to Text | 500 MB file, 60 minute microphone take, TXT | 12 hours, ffmpeg formats, `text` / `json` / `srt` / `vtt` (`txt` is an alias for `text`) |
 | Clean Up Audio | 2 hours, 200 MB | 12 hours via ffmpeg |
-| Remove Background Music | 15 min on a computer, 5 min on a phone, WAV export | Multi-hour, ffmpeg formats, video remux including M4V |
+| Remove Background Music | 15 min on a computer, 5 min on a phone, WAV export | Multi-hour, ffmpeg formats, video remux including M4V. Default video dest keeps WebM/MKV and remuxes MOV/M4V to MP4 |
 | Find Video Moments formats | MP4, MOV or WebM in the page (HTML video) | MP4, M4V, MOV, MKV or WebM via ffmpeg |
-| Identify Speakers | 500 MB, WAV-first in the page | 12 hours, ffmpeg formats |
+| Find Video Moments duration | 30 minutes in the page | No extra duration cap beyond ffmpeg |
+| Find Video Moments pad | Page buttons 2 / 5 / 10 seconds | `--pad` 0–60 seconds |
+| Find Video Moments stills | PNG frames on the page | JPEG thumbnails via `--thumbnails` |
+| Identify Speakers | 500 MB, WAV-first in the page; TXT export | 12 hours, ffmpeg formats; canonical `txt` (`text` is an alias) |
 | Add Captions defaults | Solo / Sky in the panel | `highlight` / `gold` in the catalog |
 | Image Upscaler Detail | 100 on the website slider | 50 in the CLI/MCP catalog |
+| Remove Fillers FFmpeg fallback | 30 minutes in Chrome | FFmpeg path: 5 minutes and 4,096 px per side |
 
-Limits that *are* shared live in `src/tools/limits.js` (website and panels) and `packages/tooldrawer/src/core/composition.mjs` (file types the package can open). Hosted `/mcp` descriptions interpolate the website numbers so they cannot drift from the page. Package catalog and MCP `inputPath` descriptions are built from `recordingFormats()` / `formatList()` so they cannot omit a type `compositionFor` accepts.
+Limits that *are* shared live in `src/tools/limits.js` (website and panels) and `packages/tooldrawer/src/core/composition.mjs` (file types the package can open, plus the package numbers for duration, speech length, speaker count and upscale copy). Hosted `/mcp` descriptions interpolate the website numbers so they cannot drift from the page. Package catalog and MCP `inputPath` descriptions are built from `recordingFormats()` / `formatList()` so they cannot omit a type `compositionFor` accepts. `defaultRemoveMusicOutputExt` is the one default destination for batch, CLI and local MCP. Schema bounds for `chunkSec`, `fps` and `minTurnSec` are enforced in the tool functions, not only by Zod.
 
 ## What is compared
 

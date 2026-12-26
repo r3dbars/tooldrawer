@@ -28,7 +28,6 @@ import {
   DEFAULT_TOP,
   adaptiveFps,
   averageEmbeddings,
-  clampFps,
   createClipTokenizer,
   defaultHighlightMinGap,
   formatChapters,
@@ -333,6 +332,12 @@ export async function findMoments({
   origins,
 } = {}) {
   signal?.throwIfAborted();
+  if (fps !== undefined && fps !== null) {
+    const parsedFps = Number(fps);
+    if (!Number.isFinite(parsedFps) || parsedFps < 0.1 || parsedFps > 2) {
+      throw inputError(`Invalid fps: ${String(fps)}.`, "Use a number between 0.1 and 2.0 frames per second.", { fps });
+    }
+  }
   const input = await ensureReadableFile(inputPath);
 
   const topN = Number(top);
@@ -430,7 +435,7 @@ export async function findMoments({
   }
   const effectiveEnd = rangeEnd !== null ? Math.min(durationSec, rangeEnd) : durationSec;
   const windowDur = Math.max(0.1, effectiveEnd - rangeStart);
-  const resolvedFps = fps !== undefined && fps !== null ? clampFps(fps) : adaptiveFps(windowDur);
+  const resolvedFps = fps !== undefined && fps !== null ? Number(fps) : adaptiveFps(windowDur);
   const stepSec = 1 / resolvedFps;
 
   const cacheKey = {

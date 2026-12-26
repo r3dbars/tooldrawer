@@ -21,7 +21,7 @@ export function loadVideoMetadata(video, url, signal) {
     };
     const timer = setTimeout(() => {
       cleanup();
-      reject(Object.assign(new Error("Could not open this video. Try an MP4 or WebM file."), { code: "unsupported_format" }));
+      reject(Object.assign(new Error("Could not open this video. Try an MP4, MOV or WebM file."), { code: "unsupported_format" }));
     }, 15000);
     video.onloadedmetadata = () => {
       cleanup();
@@ -39,7 +39,7 @@ export function loadVideoMetadata(video, url, signal) {
       }
       if (!(video.videoWidth > 0 && video.videoHeight > 0)) {
         reject(Object.assign(
-          new Error("This file has no video track. Choose a video file such as MP4 or WebM."),
+          new Error("This file has no video track. Choose a video file such as MP4, MOV or WebM."),
           { code: "unsupported_format" },
         ));
         return;
@@ -52,7 +52,7 @@ export function loadVideoMetadata(video, url, signal) {
     };
     video.onerror = () => {
       cleanup();
-      reject(Object.assign(new Error("This browser cannot play this video. Try an MP4 or WebM file."), { code: "unsupported_format" }));
+      reject(Object.assign(new Error("This browser cannot play this video. Try an MP4, MOV or WebM file."), { code: "unsupported_format" }));
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     video.src = url;

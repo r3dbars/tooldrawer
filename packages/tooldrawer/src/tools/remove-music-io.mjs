@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, open, rm } from "node:fs/promises";
 import { basename, dirname, extname, join, parse } from "node:path";
 import { inputError, ToolError, unsupportedError } from "../core/errors.mjs";
+import { defaultRemoveMusicOutputExt, FIND_MOMENTS_VIDEO } from "../core/composition.mjs";
 import { assertOutputPathAllowed, hashFile, localPath, withOutputGroup } from "../core/io.mjs";
 import { missingWavFrames } from "../shared/encode-wav.js";
 import {
@@ -20,7 +21,8 @@ import {
 const WAV_READ_FRAMES = 65536;
 const WAV_MAX_DATA_BYTES = 0xffffffff - 36;
 const STANDALONE_WAV_MODE = 0o644;
-export const VIDEO_EXTS = new Set([".mp4", ".mov", ".mkv", ".webm", ".m4v"]);
+export const VIDEO_EXTS = new Set(FIND_MOMENTS_VIDEO);
+const VIDEO_EXT_HINT = FIND_MOMENTS_VIDEO.join(", ");
 const OPUS_SAMPLE_RATES = new Set([8000, 12000, 16000, 24000, 48000]);
 
 const PCM_READERS = {
@@ -689,8 +691,9 @@ export function planOutputPaths({
   const parsedInput = parse(absInput);
   const inputExt = parsedInput.ext.toLowerCase();
   const inputIsVideo = hasVideoStream !== undefined ? hasVideoStream : VIDEO_EXTS.has(inputExt);
-  // Preserve .webm and .mkv container extensions when stream-copying video.
-  const defaultVideoExt = inputExt === ".webm" || inputExt === ".mkv" ? inputExt : ".mp4";
+  // Preserve .webm and .mkv; other video containers become MP4 (including MOV and M4V).
+  const planned = defaultRemoveMusicOutputExt(inputExt);
+  const defaultVideoExt = planned === ".wav" ? ".mp4" : planned;
 
   let copyVideo;
   let primaryTarget;
@@ -703,7 +706,7 @@ export function planOutputPaths({
       if (keepVideo === true) {
         throw inputError(
           "Cannot keep video when outputPath ends with .wav.",
-          "Use a video output path (.mp4, .mov, .mkv, .webm) or omit keepVideo.",
+          `Use a video output path (${VIDEO_EXT_HINT}) or omit keepVideo.`,
           { path: resolved },
         );
       }
@@ -732,7 +735,7 @@ export function planOutputPaths({
     } else {
       throw inputError(
         `This tool saves WAV or video files, not ${outExt.slice(1).toUpperCase()}.`,
-        "Save as .wav (audio) or .mp4, .mov, .mkv, .webm (for video inputs).",
+        `Save as .wav (audio) or ${VIDEO_EXT_HINT} (for video inputs).`,
         { path: resolved },
       );
     }
@@ -740,7 +743,7 @@ export function planOutputPaths({
     if (keepVideo === true && !inputIsVideo) {
       throw inputError(
         "keepVideo requires a video input file.",
-        "Pass a video input (.mp4, .mov, .mkv, .webm) or omit keepVideo.",
+        `Pass a video input (${VIDEO_EXT_HINT}) or omit keepVideo.`,
       );
     }
     copyVideo = inputIsVideo && keepVideo !== false;

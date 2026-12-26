@@ -18,7 +18,11 @@ import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch 
 import { serverCard } from "./server-card.js";
 import { VERSION } from "../version.js";
 import { CATALOG_LIST, LIVE_TOOLS, PROTOCOLS, DEFAULT_PROTOCOL, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_202_INIT, CORS_204_INIT, CORS_404_INIT, JSON_CORS_INIT } from "./shared.js";
-import { MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_VIDEO_MINUTES } from "../tools/limits.js";
+import { DOWNLOAD_SIZE } from "../tools/drawers.js";
+import {
+  MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_SPEAKERS,
+  MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES,
+} from "../tools/limits.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -107,6 +111,8 @@ const AFTER_CALL = "nothing runs before that, and the result stays on the device
 const MARK = "\u0001";
 const panelStep = (step) => `${MARK}${CALL_OPENS}: call with {}. The user ${step} there; ${AFTER_CALL}${MARK}`;
 const panelCall = (inputs) => panelStep(`picks ${inputs}`);
+const WEB_IMAGE = "JPG, PNG or WebP";
+const WEB_VIDEO = "MP4, MOV or WebM";
 function callFirst(text) {
   const start = text.indexOf(MARK);
   if (start < 0) return text;
@@ -130,31 +136,31 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "cutout",
-    "Remove the background behind a photo's main subject and save a transparent PNG. Use it to isolate a subject, not to enlarge a photo. To enlarge a small image 3× use upscale. " + panelCall("a photo") + " Check fine edges and hair; share webUrl if no panel shows."
+    "Remove the background behind a photo's main subject and save a transparent PNG. Use it to isolate a subject, not to enlarge a photo. To enlarge a small image 3× use upscale. " + panelCall("a photo") + ` Accepts ${WEB_IMAGE}. Check fine edges and hair; share webUrl if no panel shows.`
   ),
   drawerTool(
     "upscale",
-    "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + " Accepts JPG, PNG or WebP up to 0.6 megapixels and 1,024 px per side; detail can alter small lettering."
+    "Enlarge a small photo, drawing or icon up to 3× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + ` Accepts ${WEB_IMAGE} up to ${MAX_UPSCALE_PIXELS / 1e6} megapixels and ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side; detail can alter small lettering.`
   ),
   drawerTool(
     "edit_video",
-    "Cut words, fillers and pauses from an English video by its transcript and save a shorter copy. For text use transcribe_audio. For noise use clean_audio. For music use remove_music. For captions use add_captions. For vertical use reframe_video. For scenes use find_moments. " + panelCall("a video") + ` Up to ${MAX_VIDEO_MINUTES} min.`
+    "Cut words, fillers and pauses from an English video by its transcript and save a short file. For text use transcribe_audio. For noise use clean_audio. For music use remove_music. For captions use add_captions. For vertical use reframe_video. For scenes use find_moments. " + panelCall("a video") + ` ${WEB_VIDEO} up to ${MAX_VIDEO_MINUTES} min.`
   ),
   drawerTool(
     "add_captions",
-    "Add word-by-word captions to an English video and save a captioned copy. For text use transcribe_audio. To cut words or pauses use edit_video. For vertical use reframe_video. " + panelCall("a video") + ` Up to ${MAX_VIDEO_MINUTES} minutes; check words before saving, and share webUrl for desktop Chrome if chat blocks video.`
+    "Add word-by-word captions to an English video and save a captioned copy. For text use transcribe_audio. To cut words or pauses use edit_video. For vertical use reframe_video. " + panelCall("a video") + ` ${WEB_VIDEO} up to ${MAX_VIDEO_MINUTES} minutes; check words before saving, and share webUrl for desktop Chrome if chat blocks video.`
   ),
   drawerTool(
     "reframe_video",
-    "Crop a wide video into a vertical 9:16 MP4 following the speaker. Use for shape, not edits. To cut words use edit_video. For captions use add_captions. For scene search use find_moments. For text use transcribe_audio. " + panelCall("a video") + ` Up to ${MAX_VIDEO_MINUTES} min; share webUrl if chat blocks video.`
+    "Crop a wide video into a vertical 9:16 MP4 following the speaker. Use for shape, not edits. To cut words use edit_video. For captions use add_captions. For scene search use find_moments. For text use transcribe_audio. " + panelCall("a video") + ` ${WEB_VIDEO} up to ${MAX_VIDEO_MINUTES} min; share webUrl if chat blocks video.`
   ),
   drawerTool(
     "find_moments",
-    "Find matching scenes or highlight clips in footage by query or photo and save clips or JSON. Use for visual search, not editing. To cut words use edit_video. For vertical 9:16 use reframe_video. For text use transcribe_audio. For speakers use identify_speakers. " + panelCall("a video") + ` Takes videos up to ${MAX_VIDEO_MINUTES} min.`
+    "Find matching scenes or highlight clips in footage by query or photo and save clips or JSON. Use for visual search, not editing. To cut words use edit_video. For vertical 9:16 use reframe_video. For text use transcribe_audio. For speakers use identify_speakers. " + panelCall("a video") + ` ${WEB_VIDEO} up to ${MAX_VIDEO_MINUTES} min.`
   ),
   drawerTool(
     "identify_speakers",
-    "Identify who spoke when across multi-speaker recordings and save labeled turns as JSON, SRT, VTT or TXT. Use for speaker turns, not raw words. For transcripts use transcribe_audio. For video scenes use find_moments. " + panelCall("audio or video") + " Up to 8 speakers; check names before sharing."
+    "Identify who spoke when across multi-speaker recordings and save labeled turns as JSON, SRT, VTT or TXT. Use for speaker turns, not raw words. For transcripts use transcribe_audio. For video scenes use find_moments. " + panelCall("audio or video") + ` Up to ${MAX_FILE_MB} MB and ${MAX_SPEAKERS} speakers; check names before sharing.`
   ),
   drawerTool(
     "remove_music",
@@ -390,7 +396,7 @@ const cliLimits = tool => CLI_LIMITS[tool.id] ? " " + CLI_LIMITS[tool.id] : "";
 const TOOL_HOW_TO_OPEN = new Map();
 const TOOL_HOW_TO_OPEN_DIR = new Map();
 const TOOL_PATH_BY_ID = new Map();
-const TOOL_STATIC_NOTE = new Map();
+export const TOOL_STATIC_NOTE = new Map();
 
 for (const tool of LIVE_TOOLS) {
   const path = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id || ""}`;
@@ -404,17 +410,17 @@ for (const tool of LIVE_TOOLS) {
       tool.id === "cutout"
         ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
         : tool.id === "add-captions"
-        ? "Choose a video in the panel or try the sample. English speech up to 30 minutes. First use downloads about 547 MB. Choose a style, check the words and select Save video. Captions are permanent in the copy. If chat blocks video, share webUrl for desktop Chrome."
+        ? `Choose a video in the panel or try the sample. English speech up to ${MAX_VIDEO_MINUTES} minutes. First use downloads about ${DOWNLOAD_SIZE["add-captions"]}. Choose a style, check the words and select Save video. Captions are permanent in the copy. If chat blocks video, share webUrl for desktop Chrome.`
         : tool.id === "edit-video"
-        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to 30 minutes. The first use downloads about 580 MB. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser."
+        ? `Choose a video in the panel, even if it is attached to chat, or try the sample. It takes English speech up to ${MAX_VIDEO_MINUTES} minutes. The first use downloads about ${DOWNLOAD_SIZE["edit-video"]}. Delete words in the transcript, check the preview, then select Save video. The original file does not change. Some chat apps can't edit video in a panel; share webUrl to open the tool in a desktop browser.`
         : tool.id === "reframe-video"
-        ? "Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to 30 minutes. The first use downloads about 23 MB. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome."
+        ? `Choose a video in the panel, even if it is attached to chat, or try the sample. It takes wide videos up to ${MAX_VIDEO_MINUTES} minutes. The first use downloads about ${DOWNLOAD_SIZE["reframe-video"]}. Check each cut in the preview, change any scene, then select Save video. The original file does not change. If chat blocks video, share webUrl for desktop Chrome.`
         : tool.id === "find-moments"
-        ? "Choose a video in the panel or try the sample. First use downloads about 89 MB. Search by visual description, drop a reference photo or browse Best moments, then jump to timestamps or save a clip. If chat blocks video, share webUrl."
+        ? `Choose a video in the panel or try the sample. First use downloads about ${DOWNLOAD_SIZE["find-moments"]}. Search by visual description, drop a reference photo or browse Best moments, then jump to timestamps or save a clip. If chat blocks video, share webUrl.`
         : tool.id === "identify-speakers"
-        ? "Choose an audio or video recording in the panel or try the sample. First use downloads about 83 MB. Review the speaker timeline, rename or merge speakers, optionally attach a transcript, and save JSON, SRT, VTT or TXT."
+        ? `Choose an audio or video recording in the panel or try the sample. Up to ${MAX_FILE_MB} MB and ${MAX_SPEAKERS} speakers. First use downloads about ${DOWNLOAD_SIZE["identify-speakers"]}. Review the speaker timeline, rename or merge speakers, optionally attach a transcript, and save JSON, SRT, VTT or TXT.`
         : tool.id === "remove-music"
-        ? "Choose audio or video in the panel or try the sample. First use downloads about 43 MB. Switch between Voice only, Original and Music only while playing, then save Voice only or Music only WAV."
+        ? `Choose audio or video in the panel or try the sample. First use downloads about ${DOWNLOAD_SIZE["remove-music"]}. Switch between Voice only, Original and Music only while playing, then save Voice only or Music only WAV.`
         : "Select “" + tool.pick + "” inside the panel or try a sample.";
     TOOL_STATIC_NOTE.set(
       tool.id,

@@ -8,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { LOAD } from "../src/core/batch-execute.mjs";
 import { planBatch } from "../src/core/batch-plan.mjs";
-import { compositionFor, formatLabels } from "../src/core/composition.mjs";
+import { compositionFor, defaultRemoveMusicOutputExt, formatLabels } from "../src/core/composition.mjs";
 import { IMAGE_TYPES } from "../src/core/image-error.mjs";
 import { prepareCache } from "../src/core/prepare.mjs";
 import { receiptFor } from "../src/core/receipt.mjs";
@@ -125,6 +125,15 @@ describe("tool composition", () => {
     assert.equal(plan.primaryTarget, outputPath);
     assert.ok(accepts.includes(".m4v"));
     assert.ok(compositionFor("transcribe").accepts.includes(".m4v"));
+    assert.equal(defaultRemoveMusicOutputExt(".mov"), ".mp4");
+    assert.equal(defaultRemoveMusicOutputExt(".m4v"), ".mp4");
+    assert.equal(defaultRemoveMusicOutputExt(".mkv"), ".mkv");
+    assert.equal(defaultRemoveMusicOutputExt(".webm"), ".webm");
+    assert.equal(defaultRemoveMusicOutputExt(".wav"), ".wav");
+    assert.throws(
+      () => planOutputPaths({ absInput: join(tmpdir(), "clip.mp4"), outputPath: join(tmpdir(), "voice.xyz") }),
+      (err) => /m4v/i.test(err.hint),
+    );
   });
 
   it("keeps reframe analysis JSON beside the video and hands MP4 to captions", async (t) => {

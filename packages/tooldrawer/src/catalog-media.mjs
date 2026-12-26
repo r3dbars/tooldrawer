@@ -1,7 +1,7 @@
 // Media tool catalog entries (find-moments, identify-speakers, remove-music),
 // imported and spread into LOCAL_TOOLS in ./catalog.mjs.
 
-import { formatList, recordingFormats, FIND_MOMENTS_VIDEO } from "./core/composition.mjs";
+import { formatList, recordingFormats, FIND_MOMENTS_VIDEO, MAX_AUDIO_HOURS, MAX_SPEAKERS } from "./core/composition.mjs";
 
 const FULL = Object.freeze({
   type: "boolean",
@@ -223,8 +223,8 @@ export const MEDIA_TOOLS = Object.freeze([
     title: "Identify Speakers",
     model: "Nemotron-3-Diarization (Q4 ONNX)",
     approxSize: "~83 MB",
-    summary: "Detect who speaks and when (up to 8 speakers) in a local recording and optionally align a transcript.",
-    input: `Local audio or video file (${recordingFormats()}), optional transcript file (JSON, SRT or VTT), speaker names and max speakers (1–8).`,
+    summary: `Detect who speaks and when (up to ${MAX_SPEAKERS} speakers) in a local recording and optionally align a transcript.`,
+    input: `Local audio or video file (${recordingFormats()}), optional transcript file (JSON, SRT or VTT), speaker names and max speakers (1–${MAX_SPEAKERS}).`,
     output: "Saved speaker timeline (JSON, SRT, VTT or TXT) with speaker breakdown, turn and overlap counts, bytes and SHA-256.",
     exampleCli: 'tooldrawer identify-speakers interview.wav --transcript interview.srt --speakers "Host,Guest" -o speakers.json --json',
     jsonSchema: Object.freeze({
@@ -236,7 +236,7 @@ export const MEDIA_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: `Path to a local audio or video file (${recordingFormats()}).`,
+            description: `Path to a local audio or video file up to ${MAX_AUDIO_HOURS} hours (${recordingFormats()}).`,
           },
           outputPath: {
             type: "string",
@@ -255,16 +255,16 @@ export const MEDIA_TOOLS = Object.freeze([
           },
           speakerNames: {
             type: "array",
-            maxItems: 8,
+            maxItems: MAX_SPEAKERS,
             items: { type: "string", minLength: 1 },
-            description: 'Optional custom names for detected speakers in order of first appearance, e.g. ["Host", "Guest"] (CLI: --speakers "A,B" or repeatable --speaker <name>).',
+            description: `Optional custom names for detected speakers in order of first appearance, e.g. ["Host", "Guest"] (up to ${MAX_SPEAKERS}) (CLI: --speakers "A,B" or repeatable --speaker <name>).`,
           },
           maxSpeakers: {
             type: "integer",
             minimum: 1,
-            maximum: 8,
-            default: 8,
-            description: "Maximum number of speakers to keep (integer 1 to 8, default 8; CLI: --max-speakers).",
+            maximum: MAX_SPEAKERS,
+            default: MAX_SPEAKERS,
+            description: `Maximum number of speakers to keep (integer 1 to ${MAX_SPEAKERS}, default ${MAX_SPEAKERS}; CLI: --max-speakers).`,
           },
           minTurnSec: {
             type: "number",

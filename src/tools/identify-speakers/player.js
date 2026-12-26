@@ -332,7 +332,7 @@ export async function decodeMediaTo16k(file, signal) {
       const adts = retry ? audioFallback(retry) : null;
       if (!adts) {
         throw Object.assign(
-          new Error("Could not decode audio from this file. Try WAV, MP3, M4A, MP4, or WebM."),
+          new Error("Could not decode audio from this file. Try WAV, MP3, M4A, MP4, MOV or WebM."),
           { name: "EncodingError", cause: firstErr },
         );
       }

@@ -27,3 +27,6 @@ export const MAX_CLEAN_AUDIO_HOURS = 2;
 // Remove Background Music on the website. Phones get a shorter window.
 export const MAX_REMOVE_MUSIC_MINUTES = 15;
 export const MAX_REMOVE_MUSIC_PHONE_MINUTES = 5;
+
+// Identify Speakers. Same cap on the page, panels, CLI and local MCP.
+export const MAX_SPEAKERS = 8;

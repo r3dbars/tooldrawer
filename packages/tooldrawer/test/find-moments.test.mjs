@@ -25,6 +25,17 @@ function hasFfmpeg() {
   }
 }
 
+test("findMoments rejects fps outside 0.1–2.0 instead of clamping", async () => {
+  await assert.rejects(
+    () => findMoments({ inputPath: "/tmp/unused.mp4", fps: 0 }),
+    (err) => err?.code === "invalid_input" && /Invalid fps/i.test(err.message),
+  );
+  await assert.rejects(
+    () => findMoments({ inputPath: "/tmp/unused.mp4", fps: 3 }),
+    (err) => err?.code === "invalid_input" && /Invalid fps/i.test(err.message),
+  );
+});
+
 test("findMomentsModels exposes pinned TinyCLIP model and tokenizer", async () => {
   const models = await findMomentsModels();
   assert.equal(models.length, 2);

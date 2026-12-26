@@ -2,19 +2,15 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, parse } from "node:path";
 import { LOCAL_TOOLS } from "../catalog.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
-import { compositionFor } from "./composition.mjs";
+import { compositionFor, defaultRemoveMusicOutputExt } from "./composition.mjs";
 import { inputError } from "./errors.mjs";
 import { assertOutputFolder, localPath, sha256 } from "./io.mjs";
 
 const ANY_TOOL = `Use any of: ${LOCAL_TOOLS.map((tool) => tool.cliName).join(", ")}.`;
 const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["txt", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
 const SPEAKER_TYPES = new Map([["json", ".json"], ["srt", ".srt"], ["vtt", ".vtt"], ["txt", ".txt"], ["text", ".txt"]]);
-const VIDEO_EXTS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv"]);
-
 function removeMusicExt(inputExt) {
-  if (!VIDEO_EXTS.has(inputExt)) return ".wav";
-  if (inputExt === ".webm" || inputExt === ".mov") return inputExt;
-  return ".mp4";
+  return defaultRemoveMusicOutputExt(inputExt);
 }
 
 function stepOutputExt(step, inputExt) {

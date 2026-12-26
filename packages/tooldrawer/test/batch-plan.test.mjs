@@ -184,7 +184,10 @@ describe("batch plan", () => {
       ["remove-music", ".mp4"], ["reframe-video", ".mp4"], ["add-captions", ".mp4"],
     ]);
     const [movOnly] = await plan({ inputs: [mov], steps: ["remove-music"] });
-    assert.equal(path.extname(movOnly.steps[0].outputPath), ".mov");
+    assert.equal(path.extname(movOnly.steps[0].outputPath), ".mp4");
+    const mkv = await add("clip.mkv");
+    const [mkvOnly] = await plan({ inputs: [mkv], steps: ["remove-music"] });
+    assert.equal(path.extname(mkvOnly.steps[0].outputPath), ".mkv");
     const [audioOnly] = await plan({ inputs: [wav], steps: ["remove-music"] });
     assert.equal(path.extname(audioOnly.steps[0].outputPath), ".wav");
     await refuses({ inputs: [wav], steps: ["remove-music", "reframe-video"] }, /first step cannot open/);

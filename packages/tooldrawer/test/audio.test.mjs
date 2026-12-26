@@ -434,3 +434,14 @@ test("the transcript format is the one asked for, then the file name's, then tex
   }
   assert.throws(() => transcriptFormat("docx", "a.srt"), /Unsupported output format/);
 });
+
+test("transcribe rejects chunkSec outside 5–30 instead of clamping", async () => {
+  await assert.rejects(
+    () => transcribe({ inputPath: "unused.wav", chunkSec: 4 }),
+    (error) => error.code === "invalid_input" && /chunkSec/i.test(error.message),
+  );
+  await assert.rejects(
+    () => transcribe({ inputPath: "unused.wav", chunkSec: 31 }),
+    (error) => error.code === "invalid_input" && /chunkSec/i.test(error.message),
+  );
+});

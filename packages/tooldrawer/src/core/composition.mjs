@@ -34,30 +34,51 @@ export function recordingFormats() {
   return `WAV natively; ${formatList(RECORDINGS.filter((ext) => ext !== ".wav"))} via ffmpeg`;
 }
 
+// Copy and catalog numbers. Enforcement lives beside each tool; tests/surface-parity.test.mjs
+// holds these to src/tools/limits.js and packages/tooldrawer/src/core/audio.mjs.
+export const MAX_SPEECH_CHARS = 30_000;
+export const MAX_AUDIO_HOURS = 12;
+export const MAX_VIDEO_MINUTES = 30;
+export const MAX_UPSCALE_MB = 12;
+export const MAX_UPSCALE_SIDE = 1024;
+export const MAX_UPSCALE_PIXELS = 600_000;
+export const MAX_SPEAKERS = 8;
+
+/**
+ * Default destination extension for remove-music when the caller does not pick one.
+ * Stream-copy keeps WebM and MKV; other video containers become MP4 (including MOV and M4V).
+ */
+export function defaultRemoveMusicOutputExt(inputExt) {
+  const ext = String(inputExt || "").toLowerCase();
+  if (!FIND_MOMENTS_VIDEO.includes(ext)) return ".wav";
+  if (ext === ".webm" || ext === ".mkv") return ext;
+  return ".mp4";
+}
+
 const COMPOSITIONS = {
   speak: {
     // A text file goes in through --text-file. Subtitles would have their times read aloud.
     accepts: [".txt"],
     produces: [".wav"],
-    purpose: "Read an English script of up to 30,000 characters aloud and save the voiceover as a WAV.",
+    purpose: `Read an English script of up to ${MAX_SPEECH_CHARS.toLocaleString("en-US")} characters aloud and save the voiceover as a WAV.`,
     next: [{ tool: "transcribe", goal: "Make timed subtitles that match the voiceover." }],
   },
   transcribe: {
     accepts: [...RECORDINGS],
     produces: [".txt", ".srt", ".vtt", ".json", ".md"],
-    purpose: "Turn up to 12 hours of English speech into a plain text transcript (TXT or MD), JSON or timed subtitles.",
-    next: [{ tool: "speak", goal: "Read a TXT transcript of up to 30,000 characters aloud in a clear preset voice." }],
+    purpose: `Turn up to ${MAX_AUDIO_HOURS} hours of English speech into a plain text transcript (TXT or MD), JSON or timed subtitles.`,
+    next: [{ tool: "speak", goal: `Read a TXT transcript of up to ${MAX_SPEECH_CHARS.toLocaleString("en-US")} characters aloud in a clear preset voice.` }],
   },
   cutout: {
     accepts: [...IMAGES],
     produces: [".png"],
     purpose: "Remove the background from a photo and save the main subject as a PNG.",
-    next: [{ tool: "upscale", goal: "Enlarge a small cutout, up to 1,024 pixels per side and 600,000 pixels in total." }],
+    next: [{ tool: "upscale", goal: `Enlarge a small cutout, up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels in total.` }],
   },
   "clean-audio": {
     accepts: [...RECORDINGS],
     produces: [".wav"],
-    purpose: "Reduce background noise in a voice recording of up to 12 hours and save the sound as a WAV.",
+    purpose: `Reduce background noise in a voice recording of up to ${MAX_AUDIO_HOURS} hours and save the sound as a WAV.`,
     next: [
       { tool: "transcribe", goal: "Make a transcript or subtitles that match the cleaned recording." },
       { tool: "identify-speakers", goal: "Detect who speaks and when in the cleaned recording." },
@@ -66,13 +87,13 @@ const COMPOSITIONS = {
   upscale: {
     accepts: [...IMAGES],
     produces: [".png"],
-    purpose: "Enlarge a still image of up to 12 MB, 1,024 pixels per side and 600,000 pixels in total, and save it as a PNG.",
+    purpose: `Enlarge a still image of up to ${MAX_UPSCALE_MB} MB, ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels in total, and save it as a PNG.`,
     next: [{ tool: "cutout", goal: "Remove the background from the enlarged image." }],
   },
   "edit-video": {
     accepts: [...EDIT_VIDEO],
     produces: [".mp4"],
-    purpose: "Cut filler words and long pauses from an English talking-head video of up to 30 minutes and save an edited MP4.",
+    purpose: `Cut filler words and long pauses from an English talking-head video of up to ${MAX_VIDEO_MINUTES} minutes and save an edited MP4.`,
     next: [
       { tool: "transcribe", goal: "Make subtitles that match the edited video." },
       { tool: "identify-speakers", goal: "Label who speaks and when in the edited video." },
@@ -87,7 +108,7 @@ const COMPOSITIONS = {
   "reframe-video": {
     accepts: [...EDIT_VIDEO],
     produces: [".mp4", ".json"],
-    purpose: "Crop a wide video of up to 30 minutes into a vertical 9:16 MP4 that follows the speaker, with optional scene analysis JSON via CLI --analysis-out.",
+    purpose: `Crop a wide video of up to ${MAX_VIDEO_MINUTES} minutes into a vertical 9:16 MP4 that follows the speaker, with optional scene analysis JSON via CLI --analysis-out.`,
     next: [{ tool: "add-captions", goal: "Burn word highlights into the vertical video." },
       { tool: "transcribe", goal: "Make subtitles that match the vertical video." }],
   },
@@ -104,7 +125,7 @@ const COMPOSITIONS = {
   "identify-speakers": {
     accepts: [...RECORDINGS],
     produces: [".json", ".srt", ".vtt", ".txt"],
-    purpose: "Detect up to 8 speakers and their speaking turns in a local audio or video recording.",
+    purpose: `Detect up to ${MAX_SPEAKERS} speakers and their speaking turns in a local audio or video recording.`,
     next: [{ tool: "speak", goal: "Read a plain TXT speaker transcript aloud in a clear preset voice." }],
   },
   "remove-music": {

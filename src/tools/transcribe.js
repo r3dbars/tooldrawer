@@ -779,7 +779,7 @@ export function createTranscribeTool({
       if (job !== current) return;
       stats.read_ms = Math.round(performance.now() - mark);
       mark = performance.now();
-      failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
+      failure = "Could not read that file as audio. Try MP3, WAV, M4A, MP4, MOV or WebM.";
       processing();
       stats.stage = "decode";
       if (incompleteWav(buffer)) {

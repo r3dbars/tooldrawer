@@ -4,6 +4,7 @@ import { parseArgs } from "node:util";
 import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
 import { aboutTool } from "./cli-list.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { MAX_AUDIO_HOURS, MAX_SPEAKERS, MAX_VIDEO_MINUTES } from "./core/composition.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
@@ -232,15 +233,15 @@ const COMMAND_HELP = {
   transcribe: [
     "Usage: tooldrawer transcribe <file> [options]",
     "",
-    "Transcribe English audio or video locally with Moonshine Tiny (up to 12 hours).",
+    `Transcribe English audio or video locally with Moonshine Tiny (up to ${MAX_AUDIO_HOURS} hours).`,
     "",
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
     "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       Output format: text | json | srt | vtt (default: from the",
-    "                       --out file name, otherwise text). text is one paragraph",
-    "                       without times; the others have them",
-    "  --word-timestamps    Time words for add-captions with Cohere (up to 30 minutes, ~547 MB).",
+    "  --format <fmt>       Output format: text | json | srt | vtt (txt is an alias for",
+    "                       text; default: from the --out file name, otherwise text).",
+    "                       text is one paragraph without times; the others have them",
+    `  --word-timestamps    Time words for add-captions with Cohere (up to ${MAX_VIDEO_MINUTES} minutes, ~547 MB).`,
     "                       Save as .json to keep individual word times.",
     "  --no-cache           Skip reading and saving recognized words with --word-timestamps",
     "  --chunk-sec <num>    Moonshine chunk window in seconds (5–30, default: 25)",
@@ -459,7 +460,7 @@ const COMMAND_HELP = {
   "identify-speakers": [
     "Usage: tooldrawer identify-speakers <file> [options]",
     "",
-    "Identify who speaks and when (up to 8 speakers) in a local audio or video recording",
+    `Identify who speaks and when (up to ${MAX_SPEAKERS} speakers) in a local audio or video recording`,
     "using Nemotron-3-Diarization (Q4 ONNX). WAV works natively; other formats need ffmpeg.",
     "The first run downloads ~83 MB once. Optionally align an existing JSON, SRT or VTT transcript.",
     "",
@@ -470,7 +471,7 @@ const COMMAND_HELP = {
     "  --transcript <path>    Align detected speakers with a ToolDrawer JSON, SRT or VTT transcript",
     "  --speakers <a,b,...>   Comma-separated custom speaker names in order of appearance",
     "  --speaker <name>       Custom speaker name (repeatable; combines with --speakers)",
-    "  --max-speakers <1-8>   Maximum number of speakers to keep (default: 8)",
+    `  --max-speakers <1-${MAX_SPEAKERS}>   Maximum number of speakers to keep (default: ${MAX_SPEAKERS})`,
     "  --min-turn <sec>       Minimum speaking turn length in seconds (0.05-30, default: 0.25)",
     "  --overwrite            Replace the output file if it already exists",
     "  --offline              Fail instead of downloading missing model files",
@@ -518,6 +519,7 @@ const COMMAND_HELP = {
     "  --keep-pauses        Edit videos for fillers only",
     "  --solid-background   Cut out only the flat background touching the border",
     "  --format <fmt>       Output format for transcribe or identify-speakers: text | json | srt | vtt",
+    "                       (txt is an alias for text; identify-speakers also accepts txt as canonical)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit counts and the manifest path as JSON only to stdout",
     "  -q, --quiet          Suppress progress and print only the output folder",

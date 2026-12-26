@@ -1,5 +1,7 @@
 // The website is curated independently of the full MCP registry and direct URLs.
 // Insertion order is shared by the homepage and the standalone tool switcher.
+import { MAX_SPEAKERS } from "./tools/limits.js";
+
 export const websiteApps = Object.freeze({
   voice: "Text to Speech",
   transcribe: "Speech to Text",
@@ -26,7 +28,7 @@ export const websiteIntros = Object.freeze({
   "edit-video": "Cut words, ums and long pauses from an English video.",
   "reframe-video": "Turn a wide video into a vertical one that follows the speaker.",
   "find-moments": "Search a video by description, photo or highlights to jump straight to key moments.",
-  "identify-speakers": "Detect up to 8 speakers, see who spoke when and rename each voice.",
+  "identify-speakers": `Detect up to ${MAX_SPEAKERS} speakers, see who spoke when and rename each voice.`,
   "remove-music": "Separate voice from background music and save a clean voice track.",
 });
 
