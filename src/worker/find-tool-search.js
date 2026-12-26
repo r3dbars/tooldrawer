@@ -177,7 +177,7 @@ const rankRequest = searchWith(rankByModel);
 export function searchTools(input, scope) {
   const raw = typeof input === "string" ? input : "";
   const query = raw.slice(0, 512);
-  if (isBareFilename(query)) return { ...searchCatalog("", scope), query, liveMatches: [], boundary: NO_TOOL };
+  if (isBareFilename(query, TOOLS_CATALOG)) return { ...searchCatalog("", scope), query, liveMatches: [], boundary: NO_TOOL };
   const request = searchFilenames(query, raw.length > query.length);
   const result = rankRequest(request, scope);
   return request === query ? result : { ...result, query };

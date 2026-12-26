@@ -36,6 +36,20 @@ test("a filename guard preserves quoted instructions, aliases and conversion dir
   ]) assert.deepEqual(searchTools(query).liveMatches.map(t => t.id), ids, query);
 });
 
+test("quoted display names with extensions are files while quoted instructions still run", () => {
+  for (const tool of TOOLS_CATALOG.filter(t => t.status === "live")) {
+    for (const query of [`「${tool.id}.wav」`, `${tool.mcpToolName}.wav；`, `"${tool.name}.mp4"`, `『${tool.name}.MP4』;`]) {
+      const r = searchTools(query);
+      assert.deepEqual(r.liveMatches, [], query);
+      assert.equal(r.boundary?.id, "no-tool", query);
+    }
+    assert.equal(searchTools(`「${tool.name}」;`).liveMatches[0]?.id, tool.id);
+  }
+  for (const query of ['"Transcribe audio.wav"', '「Transcribe voice.wav」', '“Transcribe this recording.wav”']) {
+    assert.equal(searchTools(query).liveMatches[0]?.id, "transcribe", query);
+  }
+});
+
 test("local names do not add jobs to a request", () => {
   for (const file of [
     "d301.mp4", "add-captions.mp4", "./voice-over/add_captions.v2.mp4",

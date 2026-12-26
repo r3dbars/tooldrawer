@@ -2,16 +2,28 @@
 // Keep the final extension in place so "from" and "to" still have meaning.
 const extension = /\.(mp[34]|m4[av]|wav|ogg|flac|aac|opus|aiff?|mov|webm|mkv|avi|wmv|jpe?g|png|webp|gif|heic|heif|avif|tiff?|bmp|svg|pdf|docx?|pptx?|xlsx?|csv|txt|md|srt|vtt|json)$/i;
 
-// Decide before masking: a lone recording would otherwise become a search for
+const wrappers = new Map([
+  ['"', '"'], ["'", "'"], ["`", "`"], ["“", "”"], ["‘", "’"], ["«", "»"],
+  ["「", "」"], ["『", "』"], ["(", ")"], ["[", "]"],
+]);
+
+// Decide before masking. A lone recording would otherwise become a search for
 // "wav". A whole quoted sentence may still be an instruction ending in a file.
-export function isBareFilename(query) {
+export function isBareFilename(query, catalog) {
   if (!query.includes(".")) return false;
-  const text = query.trim().replace(/[.,;:!?]+$/, "");
-  const name = text.replace(/^(["'`])(.+)\1$|^“(.+)”$|^\((.+)\)$|^\[(.+)\]$/, "$2$3$4$5");
-  if (!extension.test(name)) return false;
+  const text = query.trim().replace(/[.,;:!?…。、；：！？]+$/, "");
+  const quoted = text.length > 1 && wrappers.get(text[0]) === text.at(-1);
+  const name = quoted ? text.slice(1, -1).trim() : text;
+  const suffix = name.match(extension);
+  if (!suffix) return false;
   if (/^(?:[a-z]:)?[\p{L}\p{M}\p{N}_.~+()\[\]\\/-]+$/iu.test(name)) return true;
+  if (!quoted) return false;
+  // Match display names only. "Transcribe audio.wav" is a request even though
+  // transcribe_audio is also a call name.
+  const stem = name.slice(0, suffix.index).toLowerCase();
+  if (catalog.some(tool => tool.name.toLowerCase() === stem)) return true;
   // A quoted path can have spaces. Keep both files in "./in.wav to out.txt".
-  return name !== text && /^(?:[a-z]:|\.{1,2}|~)?[\\/]/i.test(name) &&
+  return /^(?:[a-z]:|\.{1,2}|~)?[\\/]/i.test(name) &&
     !name.split(/\s+/).slice(0, -1).some(part => extension.test(part));
 }
 
