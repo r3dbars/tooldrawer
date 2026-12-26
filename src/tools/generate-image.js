@@ -422,6 +422,13 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       emit("generate_started");
     }
     let phase;
+    // Silence can mean slow work. Keep measured bytes and Cancel, and say so.
+    function watch(text) {
+      clearTimeout(quietTimer);
+      if (action === "generate") quietTimer = setTimeout(() => {
+        if (worker === w) note.textContent = text + " No update for 30 seconds. You can wait or cancel.";
+      }, 30000);
+    }
     function progress(data) {
       if (action !== "generate" || downloading && !generating) return;
       if (activity.element.hidden) {
@@ -474,6 +481,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
           ? "Checking the download…" : data.transfer.edit
             ? "Downloading editing files. Cancel to resume later." : "Downloading model. Cancel to resume later.";
         if (note.textContent !== stage) note.textContent = stage;
+        watch(stage);
         const { packed, wireBytes } = data.transfer;
         showTransfer(transfer, packed ? { ...data.transfer, unpacking: true } : data.transfer);
         clearTimeout(stale);
@@ -498,6 +506,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         clearTransfer();
         eta = downloadEstimate();
         note.textContent = data.status;
+        watch(data.status);
         if (generating || /^(Reading your|Preparing image|Drawing|Finishing image)/.test(data.status)) progress(data);
         return;
       }
@@ -616,6 +625,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
           retain,
         }),
       });
+      watch(note.textContent);
     } catch {
       fail("Couldn’t start the image engine. Try again.");
     }

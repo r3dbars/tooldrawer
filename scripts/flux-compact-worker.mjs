@@ -64,7 +64,11 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
   let encoder;
   async function checkEncoder() {
     encoder = compactEncoder && await readEncoder(dir, compactEncoder.file, digest);
+    keepEncoder();
+  }
+  function keepEncoder() {
     compactEdit = encoder?.edit;
+    compactSaved = encoder?.file && { handle: encoder.handle, size: encoder.file.size, stamp: encoder.file.lastModified };
   }
   if (action === "inspect") {
     await checkEncoder();
@@ -78,6 +82,9 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
   await checkEncoder();
   if (picture && !encoder.file && request.allowEditDownload !== true)
     throw Object.assign(Error("Edit download needed"), { code: "needs_edit_download" });
+  // The space check above counts only the model. Refuse before either copy starts.
+  if (picture && !encoder.file && quota - usage < total - stored + compactEdit.total - compactEdit.stored)
+    throw Error("Free more disk space for this browser, then try again.");
 `);
   patch('  postMessage({\n    status: received ? "Download complete.', `
   if (received) postMessage({ transfer: { received, total: transferTotal } });
@@ -85,7 +92,7 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
     status("Copying the picture encoder…");
     encoder = await saveEncoder(dir, compactEncoder.file, digest,
       self.location.origin + "/flux/${pack.id}/encoder/encoder.bin", transfer => postMessage({ transfer }));
-    compactEdit = encoder.edit;
+    keepEncoder();
   }
   postMessage({
     status: received ? "Download complete.`);
@@ -165,6 +172,11 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
   patch("    let code =\n", "    if (compactPacked.has(inputs[1]?.w)) body = packedBody(body, compactReader);\n    let code =\n");
   patch("    const blob = await main();\n", `    const blob = await main();
     if (!reused && session.loaded.size !== files.expected.size) throw Error("Incomplete model");
+    // Another tab may have removed the editing files since they were checked.
+    if (compactSaved && !await stillSaved([compactSaved])) {
+      compactSaved = null;
+      compactEdit = { ...compactEdit, stored: 0, ready: false };
+    }
 `);
   patch("      blob,\n      width,", '      blob,\n      model: "' + pack.id + '",\n      pressure: ranOut,\n      ...(compactEdit && { edit: compactEdit }),\n      width,');
   return `const compactRaw = ${JSON.stringify(raw.toString())};
@@ -172,7 +184,7 @@ const compactPin = ${JSON.stringify(pin)}, compactReader = ${JSON.stringify(pack
 const compactShapes = ${source("public/flux/shapes.json")};
 const compactOriginal = ${source("public/flux/manifest.json")};
 const compactEncoder = ${encoder ? JSON.stringify({ raw: encoder.raw.toString(), pin: sha256(encoder.raw), file: encoder.pin }) : "null"};
-let compactSeed = null, compactEdit, ranOut = false;
+let compactSeed = null, compactEdit, compactSaved, ranOut = false;
 // Keep every weight on the GPU only while the busiest moment, decoding, stays
 // under what the original engine needs for a 1024 picture. Decoding holds 4,608
 // bytes a pixel beside the weights. An edit adds its encoder, and reading the

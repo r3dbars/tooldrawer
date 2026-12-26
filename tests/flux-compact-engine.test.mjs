@@ -689,3 +689,36 @@ test("the preview starts without edits when the encoder is missing or wrong", {
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /^Reference edits are off\. /);
 });
+
+// Problems the storage tests above exposed: a full disk, and files removed elsewhere.
+for (const pack of Object.values(fluxCompact)) {
+  test(pack.id + " encoder-only download respects a full disk", async () => {
+    const p = preview(pack);
+    assert.ok((await p.job({ allowDownload: true })).blob);
+    p.ctx.navigator.storage.estimate = async () => ({ quota: 100, usage: 100 });
+    // Mirror a real full disk at the first write too. Only count requests before failure.
+    const dir = await p.root.getDirectoryHandle(pack.directory);
+    const encoder = await dir.getDirectoryHandle("encoder", {create: true});
+    await encoder.getFileHandle(p.encoderFile, {create: true});
+    encoder.items.get(p.encoderFile).beforeWrite = () => { throw new DOMException("full", "QuotaExceededError"); };
+    const result = await p.job({reference: picture(64,64), allowEditDownload: true});
+    assert.match(result.error, /disk space/);
+    assert.deepEqual(p.requests, []);
+  });
+
+  test(pack.id + " warm text reflects another tab deleting editing files", async () => {
+    const p = preview(pack), other = preview(pack, {root: p.root, locks: p.locks});
+    const reference = picture(64,64);
+    assert.ok((await other.job({reference, allowEditDownload: true, allowDownload: true, retain: false})).blob);
+    const text = await p.job();
+    assert.ok(text.resident && text.edit.ready);
+    const removed = await other.send({action: "remove", part: "encoder"});
+    assert.ok(removed.ready && !removed.edit.ready && !p.saved().has("encoder"));
+    const next = await p.job();
+    const edit = await p.job({reference});
+    assert.ok(next.blob);
+    assert.equal(edit.code, "needs_edit_download");
+    assert.deepEqual(p.requests, []);
+    assert.equal(next.edit?.ready ?? false, false);
+  });
+}

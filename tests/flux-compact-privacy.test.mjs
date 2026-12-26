@@ -350,3 +350,30 @@ test("discarding a pending reference closes the late bitmap and leaves no draft 
     fresh.dispose();
   }
 });
+
+test("a silent start or download says so, keeps its measured bytes and recovers", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const p = await panel(t);
+  const note = p.container.all().find(n => n.role === "status");
+  const quiet = /No update for 30 seconds\. You can wait or cancel\.$/;
+  p.current().reply(partial);
+  p.submit.click();
+  const worker = p.current();
+  t.mock.timers.tick(30000);
+  assert.match(note.textContent, quiet);
+  worker.reply({ status: "Checking saved model · 40%" });
+  assert.equal(note.textContent, "Checking saved model · 40%");
+  t.mock.timers.tick(29999);
+  assert.doesNotMatch(note.textContent, quiet);
+  worker.reply({ transfer: { received: 1e9, total: 4e9 } });
+  t.mock.timers.tick(30000);
+  assert.match(note.textContent, /^Downloading model\. .*No update/);
+  assert.equal(p.container.querySelector(".td-meter").children[2].getAttribute("aria-valuenow"), "25");
+  assert.ok(!worker.stopped && !p.button("Cancel").hidden);
+  worker.reply({ transfer: { received: 2e9, total: 4e9 } });
+  assert.equal(note.textContent, "Downloading model. Cancel to resume later.");
+  p.button("Cancel").click();
+  const after = note.textContent;
+  t.mock.timers.tick(60000);
+  assert.equal(note.textContent, after);
+});
