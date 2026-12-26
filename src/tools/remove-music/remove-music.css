@@ -124,20 +124,10 @@
   padding-top: 8px;
 }
 
-.rm-more-body .rail {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
+/* Share spare space after sizing each label. The rail wraps when both can't fit. */
 .rm-more-body .studio-btn {
-  min-width: 0;
-  min-height: 44px;
-  width: 100%;
+  flex: 1 1 auto;
   padding-inline: 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .rm-stats {

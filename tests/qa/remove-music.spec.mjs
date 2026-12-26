@@ -97,8 +97,22 @@ test("Remove Background Music runs the sample, switches A/B/C tracks and fits mo
   await expect(voiceTab).toHaveAttribute("aria-pressed", "true");
   await expect(musicTab).toHaveAttribute("aria-pressed", "false");
 
-  // Verify 320px mobile viewport fits with zero horizontal overflow.
+  // An ellipsis inside a button can still pass the page overflow check.
   await page.setViewportSize({ width: 320, height: 700 });
+  await panel.getByText("More options", { exact: true }).click();
+  await page.evaluate(() => document.fonts.ready);
+  for (const name of ["Transcribe", "Identify speakers"]) {
+    const action = panel.getByRole("button", { name, exact: true });
+    await expect(action).toBeVisible();
+    const spare = await action.evaluate(button => {
+      const label = document.createRange();
+      label.selectNodeContents(button);
+      const style = getComputedStyle(button);
+      return button.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        - label.getBoundingClientRect().width;
+    });
+    expect(spare, name).toBeGreaterThanOrEqual(-1);
+  }
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(2);
 });
