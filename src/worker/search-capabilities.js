@@ -5,10 +5,11 @@ import { matchingBoundaries, normalizeBoundaryText } from "../tools/search-bound
 const synonyms = new Map();
 for (const group of [
   "remove erase delete strip", "extract pull rip grab", "combine merge join stitch concatenate",
+  "wire wires",
   "separate split", "shrink compress smaller", "add put insert place", "detect identify recognize",
   "image photo photograph picture pic", "video footage movie film", "audio sound",
   "person people stranger tourist bystander photobomber passerby", "hide redact mask",
-  "word writing", "subtitle caption sub", "timestamp timing timecode", "change convert transform",
+  "word writing", "subtitle caption sub", "timestamp timestamps stamp stamps timing timecode", "change convert transform",
   "retime delay shift offset nudge", "jpg jpeg", "blur pixelate censor", "summarize summary condense", "text txt",
 ]) {
   const words = group.split(" ");
@@ -53,15 +54,28 @@ function listing(tool) {
 }
 
 // A rule can describe many unrelated jobs. Check it on just the words this
-// listing explains. For paraphrases, also accept an independent model vote
-// if removing the matching job terms makes the rule cease to fire.
+// listing explains. Keep the user's wording so a synonym in the listing still
+// lets "photobomber" satisfy a person-removal rule. Do not retire from a
+// model vote after stripping a shared verb: "identify the song" must not
+// count as covered by a language-id listing that only knows "identify".
 const connective = /^(?:a|an|the|from|to|into|as|in|of|on|out|my|this|it|by|seconds?|minutes?|ms|later|earlier|forward|back|\d+)$/;
-function covers(item, tokens, rules, modelAgrees) {
+const GRAB_BAG_RULES = new Set([
+  "code", "writing", "question", "make-audio", "make-image", "make-video",
+  "analysis", "shopping", "external-action", "file-management", "document-statistics",
+]);
+
+function covers(item, tokens, rules, _modelAgrees) {
   if (!rules.length) return true;
   const known = tokens.filter(w => item.vocabulary.has(root(w)) || item.media.has(medium.get(root(w))) || connective.test(w));
   const projection = " " + known.join(" ") + " ";
-  const remainder = " " + tokens.map(w => item.vocabulary.has(root(w)) && !common.has(root(w)) ? "other" : w).join(" ") + " ";
-  return rules.every(({ rule }) => rule.test(projection) || modelAgrees && !rule.test(remainder));
+  const generalized = " " + tokens.map(w => (
+    item.vocabulary.has(root(w)) || item.media.has(medium.get(root(w))) || connective.test(w) ? w : "object"
+  )).join(" ") + " ";
+  return rules.every(({ rule, id }) => {
+    if (rule.test(projection)) return true;
+    if (GRAB_BAG_RULES.has(id)) return false;
+    return item.vocabulary.has("object") && rule.test(generalized);
+  });
 }
 
 // A shared noun is not evidence for the opposite operation. Check the

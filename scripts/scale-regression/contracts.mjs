@@ -289,6 +289,32 @@ export function evaluateScaleMetrics(measured, { domains = DOMAINS } = {}) {
         `${s.newToolsHeldOut.staleBoundaryBlocked}/${s.newToolsHeldOut.findTool.total} queries blocked by named boundaries`,
       ));
     }
+    if (s.sealedFindTool?.unsupported?.total) {
+      checks.push(check(
+        "search",
+        "sealed_unsupported_rejection",
+        s.sealedFindTool.unsupported.rejectionRate >= T.search.negativesRejectionRateMin,
+        s.sealedFindTool.unsupported.rejectionRate,
+        `>= ${T.search.negativesRejectionRateMin}`,
+      ));
+    }
+    if (isScaled && s.sealedFindTool?.newTools?.total) {
+      checks.push(check(
+        "search",
+        "sealed_new_tools_top1",
+        s.sealedFindTool.newTools.top1Rate >= T.search.newToolsFindToolTop1Min,
+        s.sealedFindTool.newTools.top1Rate,
+        `>= ${T.search.newToolsFindToolTop1Min}`,
+      ));
+      checks.push(check(
+        "search",
+        "sealed_new_tools_stale_boundary",
+        s.sealedFindTool.newTools.staleBoundaryBlockRate <= T.search.newToolsStaleBoundaryBlockMax,
+        s.sealedFindTool.newTools.staleBoundaryBlockRate,
+        `<= ${T.search.newToolsStaleBoundaryBlockMax}`,
+        `${s.sealedFindTool.newTools.staleBoundaryBlocked}/${s.sealedFindTool.newTools.total} sealed queries blocked by named boundaries`,
+      ));
+    }
   }
 
   if (active.has("mcp") && measured.mcp) {

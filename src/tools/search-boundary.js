@@ -25,7 +25,7 @@ const boundaryClip = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|films?|movies?|r
 const photoOrPost = "(?:photos?|pictures?|pics?|images?|selfies?|screenshots?|png|jpe?g|memes?|(?<!(?:i|we|to|can) )posts?)";
 
 const imagePairRe = new RegExp(String.raw`\b(${boundaryImage})(?: (?:files?|images?|photos?|pictures?|pics?))? (?:in)?to (?:an? )?(${boundaryImage})\b`);
-const mediaPairRe = new RegExp(String.raw`\b(${boundaryMedia}|videos?|audio|recordings?)(?: files?)? (?:in)?to (?:an? )?(${boundaryMedia}|gif)\b`);
+const mediaPairRe = new RegExp(String.raw`\b(${boundaryMedia}|videos?|audio|recordings?)(?: (?:files?|voice memos?|memos?|notes?|clips?|recordings?))? (?:in)?to (?:an? )?(${boundaryMedia}|gif)\b`);
 const mediaSourceRe = new RegExp(`^(?:${boundaryMedia})$`);
 const photoCaptionRe = new RegExp(String.raw`\bcaptions? (?:\w+ ){0,3}${photoOrPost}\b|\b${photoOrPost} caption`);
 
@@ -71,7 +71,7 @@ const boundaryRules = [
       const pair = q.match(mediaPairRe);
       // A named media file ("a.m4a to mp3") is the source even when a folder is called "notes".
       if (pair && pair[1] !== pair[2] && (mediaSourceRe.test(pair[1]) || !boundaryTextSource.test(q))) return true;
-      return /\bconvert\w* (?:\w+ ){0,4}(?:to|into|as) (?:an? )?(?:mp3|mp4|m4a|mov|avi|mkv|ogg|flac|aac|webm)\b/.test(q) && !boundaryTextSource.test(q);
+      return /\bconvert\w* (?:\w+ ){0,4}(?:to|into|as) (?:an? )?(?:mp3|mp4|m4a|wav|mov|avi|mkv|ogg|flac|aac|webm)\b/.test(q) && !boundaryTextSource.test(q);
     },
   },
   {
@@ -109,7 +109,8 @@ const boundaryRules = [
       /\b(?:audio|podcasts?|voice ?(?:memos?|notes?|mails?|recordings?)|recordings?|mp3|m4a|wav)\b/.test(q) &&
       !/\b(?:videos?|mp4|mov|webm|mkv|m4v|footage|vlogs?|film\w*|(?<!audio |voice |sound )clips?|camera|webcam|screen recordings?)\b/.test(q) &&
       (/\b(?:cut|delete|remove|strip|drop|snip|edit out|take out|get rid of|take(?= (?:\w+ ){1,4}out\b)) (?:\w+ ){0,3}(?:ums?|uhs?|fillers?|words?|sentences?|phrases?|stutters?)\b/.test(q) &&
-        !/\b(?:transcri\w*|text|written|writing|captions?|subtitles?)\b/.test(q) ||
+        !/\b(?:transcri\w*|text|written|writing|captions?|subtitles?)\b/.test(q) &&
+        !/\b(?:dead air|pauses?|silences?|silent (?:parts?|bits?|gaps?)|quiet gaps?)\b/.test(q) ||
         /\bfiller word remov\w*\b|\bedit (?:\w+ ){0,2}(?:audio|recordings?|podcasts?) by\b/.test(q)),
   },
   {

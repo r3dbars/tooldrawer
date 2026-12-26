@@ -100,6 +100,9 @@ const PHRASES = [
   [/\bvoice[\s-]*notes?\b/g, " memo "],
   [/\bbackground[\s-]+(?:noise|chatter|hiss)\b/g, " denoise "],
   [/\bno[\s-]*background\b/g, " cutout "],
+  [/\bpower lines?\b/g, " wire "],
+  [/\b(?:date[- ]?)?timestamps? (?:numbers? )?(?:in|on|from|off)\b/g, " date stamp $& "],
+  [/\btranscod(?:e|ing|es|ed)\b/g, " convert "],
 ];
 
 function expandPhrases(text) {
@@ -454,6 +457,30 @@ function idsCoveringRule(rule, corpus) {
   return covered;
 }
 
+// Keep only the glue words a job pattern actually uses. Conjunctions like
+// "or" and "and" would sit between format names and break `avi to mov`.
+const PROJECTION_CONNECTIVE = new Set(["a", "an", "the", "from", "to", "into", "as", "in", "of", "on", "out", "my", "this", "it", "by"]);
+
+// Isolated listing copy can mention a job class this request never asked for
+// ("API" in a JSON example covering every `code` query). Project using the
+// job fields (name, tags, tagline), not examples or long descriptions.
+function queryProjectsOntoRule(item, rawTokens, rule) {
+  const known = [];
+  for (const token of rawTokens) {
+    const root = stem(token);
+    if (PROJECTION_CONNECTIVE.has(token) || item.roots.has(root)) known.push(token);
+  }
+  return known.length > 0 && rule.test(` ${known.join(" ")} `);
+}
+
+// Rules that OR many unrelated jobs. A listing may mention one of them in an
+// example ("API" on a JSON formatter) without covering a different clause
+// (regex, a song title, a cover letter). Those need the query's own words.
+const GRAB_BAG_RULES = new Set([
+  "code", "writing", "question", "make-audio", "make-image", "make-video",
+  "analysis", "shopping", "external-action", "file-management", "document-statistics",
+]);
+
 function hasSpecificCatalogEvidence(match, corpus) {
   if (!match.domainMatch) return false;
   const relIdf = corpus.maxIdf > 0 ? match.maxSpecificIdf / corpus.maxIdf : 0;
@@ -531,6 +558,7 @@ export function searchCatalog(query, scope, jobTerms) {
   const hasCurated = (id) => Boolean(jobTerms?.hasCuratedTerms ? jobTerms.hasCuratedTerms(id) : Object.hasOwn(outcomes, id) || id === "add-captions" || id === "reframe-video");
   const uncuratedItems = index.filter((item) => !hasCurated(item.entry.id));
   const hasUncurated = uncuratedItems.length > 0;
+  const queryWords = normalize(expanded).split(/[^a-z0-9+.#]+/).map((t) => t.replace(/^[.#]+|[.#]+$/g, "")).filter(Boolean);
   const rawTokens = tokenize(expanded);
   const tokens = [...new Set(rawTokens)].map((token) => ({ token, root: stem(token) }));
   const neg = hasUncurated ? negatedTokens(expanded) : null;
@@ -546,8 +574,10 @@ export function searchCatalog(query, scope, jobTerms) {
   for (const { rule, id, message, instead } of boundaries) {
     if (hasUncurated) {
       const covering = idsCoveringRule(rule, full);
-      // Only tools in the requested scope can retire a boundary.
+      // Only tools in the requested scope can retire a boundary, and only when
+      // this query still reads as that job on the listing's own words.
       if (covering.size && uncuratedItems.some(item => covering.has(item.entry.id) &&
+          (!GRAB_BAG_RULES.has(id) || queryProjectsOntoRule(item, queryWords, rule)) &&
           hasSpecificCatalogEvidence(scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, true), corpus))) continue;
     }
     const boundary = { id, message, instead: instead.filter(key => available.some(t => t.id === key)) };
@@ -627,10 +657,19 @@ export function searchCatalog(query, scope, jobTerms) {
     const speakers = scored.find(r => r.entry.id === "identify-speakers");
     file.score = Math.max(file.score, speakers && transcriptionFirst(phrase) ? speakers.score + 1 : floor);
   }
-  const ranked = scored
+  let ranked = scored
     .filter((r) => r.score > 0 && r.score >= floor)
     // Requests often lead with the action and describe the input later.
     .sort((a, b) => b.score - a.score || b.specificIdfScore - a.specificIdfScore || a.firstHit - b.firstHit || a.index - b.index);
+  // An uncurated listing that only brushed a shared container word is not a
+  // job match. Keep curated tools and dedicated catalog evidence; otherwise
+  // refuse rather than offering a coincidental neighbor.
+  if (jobTerms && hasUncurated && ranked[0] && !ranked[0].curated &&
+      !ranked[0].strongCatalog && !ranked[0].catalogEvidence &&
+      ranked[0].idNameHits === 0 && ranked[0].specificHits < 2) {
+    ranked = ranked.filter((r) => r.curated || r.strongCatalog || r.catalogEvidence || r.idNameHits >= 1 || r.specificHits >= 2);
+    if (!ranked.length) return { ...base, liveMatches: [], boundary: NO_TOOL };
+  }
   const liveMatches = ranked.map((r) => r.entry);
 
   // `clear` is false when the words only brush a listing, like "photo" in "make

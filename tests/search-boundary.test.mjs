@@ -143,6 +143,8 @@ const unsupportedFindTool = {
   "design an infographic about recycling": ["make-chart", []],
   "buy new toner cartridges for the office printer": ["shopping", []],
   "explain how vaccines work for a 10 year old": ["question", []],
+  "a gluten free banana bread recipe for a bake sale": ["question", []],
+  "check the yen to dollar exchange rate this morning": ["question", []],
   "turn my outline into a 12 slide presentation": ["slides", []],
   "repair a corrupted mp4 that won't play": ["file-repair", []],
   "shift the subtitles in my srt 2 seconds later": ["subtitle-timing", []],
