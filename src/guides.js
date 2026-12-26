@@ -1,7 +1,7 @@
 import { websiteApps, websiteFacts } from "./website.js";
 import { examples } from "./examples.js";
 import { DOWNLOAD_SIZE, DRAWERS } from "./tools/drawers.js";
-import { MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_SPEAKERS, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./tools/limits.js";
+import { MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES, MAX_SPEAKERS, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
 import { searchPagesFor } from "./search-paths.js";
@@ -95,7 +95,7 @@ export const guides = {
     summary: "Separate spoken voice from background music and soundtracks on your device. Flip instantly between Voice only, Original and Music only at the exact same second at matched loudness, then save a clean voice WAV or music WAV.",
     input: "One WAV, MP3, M4A or video recording with voice and background music",
     output: "A 44.1 kHz stereo Voice WAV and an optional Music-only WAV (the CLI can also copy the original video stream without re-encoding)",
-    limit: "Best for separating speech or singing from music beds and soundtracks. For fan hum, mic hiss or room noise without music, use Clean Up Audio instead.",
+    limit: `Up to ${MAX_BROWSER_AUDIO_MB} MB and ${MAX_REMOVE_MUSIC_MINUTES} minutes on a computer or ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on smaller devices. If the music covers a word completely, you may still miss it.`,
     modelNote: ". SCNet (MIT) separates vocals from accompaniment on your device. Full notices are at /licenses/remove-music.txt",
     downloadNote: ". Runs faster than real time on most laptops",
     linkText: "Remove background music from a recording",
@@ -105,7 +105,7 @@ export const guides = {
     steps: [
       "Choose an audio or video file with background music, or try the sample.",
       "Press Play and switch between Voice only, Original and Music only at the same timestamp to verify the speech survived cleanly.",
-      "Save the voice WAV, or open More options to save the music-only track.",
+      "Choose Save voice WAV or Save music WAV. If you still hear hiss behind the voice, open More options and choose Clean up voice.",
     ],
     question: "How is this different from Clean Up Audio?",
     answer: "Clean Up Audio reduces steady mic noise like fan hum, static and room hiss. Remove Background Music separates songs and music beds from dialogue.",
@@ -250,7 +250,7 @@ export const guides = {
     steps: [
       `Choose a voice memo, interview or video up to ${MAX_CLEAN_AUDIO_HOURS} hours long. For long recordings, keep this tab open and allow several GB of free space.`,
       "Press Play. Switch between Original and Cleaned to check that softer words still come through.",
-      "Select Cleaned and choose Save clean WAV. For recordings up to 10 minutes and 200 MB, More options also lets you shorten pauses or transcribe.",
+      `Select Cleaned and choose Save clean WAV. For English speech, open More options and choose Transcribe if the WAV fits the ${MAX_FILE_MB} MB limit. Leave Shorten pauses off to keep the original timing.`,
     ],
     question: "Will my recording stay in stereo?",
     answer: "Clean Up Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",

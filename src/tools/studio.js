@@ -564,8 +564,16 @@ export function mountDrawer(tool, options) {
       if (!job) retry.onclick = null;
       return warn("Empty file. Choose another copy.");
     }
-    if (clean && face.hidden && !job)
-      return warn("Choose Start over before opening another file.");
+    if (clean && face.hidden && !job && !confirmed) {
+      if (via !== "other") return warn("Choose Start over before opening another file.");
+      // A deliberate handoff can use the staged replacement path. Keep the
+      // current recording available if the person declines or cleanup fails.
+      const epoch = resultEpoch, opened = activation;
+      return ask("Replace this recording? Save the current WAV first to keep it.", () => {
+        if (resultEpoch === epoch && activation === opened && !job)
+          openFiles(files, { via, confirmed: true });
+      }, "Replace recording");
+    }
     const supersedingReplacement = !!job && job === replacingJob;
     if (!confirmed && !supersedingReplacement && unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
       openFiles(files, { sample, again, via, confirmed: true });

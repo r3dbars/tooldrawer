@@ -1,7 +1,7 @@
 import { VOICE_COUNT } from "./guides.js";
 import { SEARCH_PATHS } from "./search-paths.js";
 import { DOWNLOAD_SIZE } from "./tools/drawers.js";
-import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
+import { MAX_BROWSER_AUDIO_MB, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 
 // Task pages answer one search with the working tool on the page. Every claim
@@ -254,7 +254,7 @@ export const SEARCH_PAGES = [
       {
         h: "Limits",
         list: [
-          "Over 10 minutes or 200 MB, use a browser that supports streaming audio decoding. Keep several GB free for playback and export. Shorten pauses and Transcribe are available for shorter files.",
+          `Over 10 minutes or 200 MB, use a browser that supports streaming audio decoding. Keep several GB free for playback and export. You can transcribe a cleaned WAV up to ${MAX_FILE_MB} MB. You can only shorten pauses on the shorter files.`,
           "Designed for speech. It works best on steady noise such as hum, fans and room tone.",
           "The export combines stereo channels into one. Keep the original if you need separate left and right channels.",
         ],
@@ -697,7 +697,7 @@ export const SEARCH_PAGES = [
     path: "/remove-background-music",
     tool: "remove-music",
     title: "Remove Background Music from Audio or Video | ToolDrawer",
-    description: "Separate voice from background music, songs or soundtracks on your device. Preview Voice only, Music only or Original and export WAV or video.",
+    description: "Separate voice from music for free on your device. Compare both tracks with the original and save either as a stereo WAV.",
     h1: "Remove background music and keep the voice",
     lede: "Choose a recording with music behind the voice. You get the voice and the music as two separate files. Your original stays as it was.",
     sections: [
@@ -712,7 +712,7 @@ export const SEARCH_PAGES = [
       {
         h: "Before you start",
         list: [
-          "You get stereo WAV files, also when you choose a video.",
+          `Choose a file up to ${MAX_BROWSER_AUDIO_MB} MB. The time limit is ${MAX_REMOVE_MUSIC_MINUTES} minutes on a computer or ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on a smaller device. A video gives you two stereo WAV files.`,
           "For a fan, hum or traffic instead of music, use [Clean Up Audio](/clean-audio).",
         ],
       },
@@ -720,6 +720,7 @@ export const SEARCH_PAGES = [
     faq: [
       { q: "How is this different from Clean Up Audio?", a: "Clean Up Audio reduces steady background noise like fans and traffic. Remove Background Music separates musical instruments and soundtracks from spoken dialogue." },
       { q: "Can I keep the music track instead?", a: "Yes. Both Voice only and Music only tracks are ready to preview and download after one pass." },
+      { q: "How can I transcribe a recording with music and fan noise for free?", a: "Check Voice only, then choose Clean up voice under More options. Compare Cleaned with Original. Leave Shorten pauses off to keep the timing. With Cleaned selected, open More options and choose Transcribe. Check the English words against the recording before you download the TXT file. No account is needed." },
     ],
     related: ["/remove-music-from-video", "/remove-background-noise"],
   },
@@ -744,7 +745,7 @@ export const SEARCH_PAGES = [
         h: "What the browser keeps, and what it does not",
         p: [
           "This tab always saves 44.1 kHz stereo WAV. It does not rewrite the picture. Mute the original audio so you do not hear both.",
-          "On a computer the clip can be 15 min. On a phone it can be 5 min. Files larger than 200 MB are refused. A source checkout of the CLI can copy the video stream and replace only the sound.",
+          `On a computer the clip can be ${MAX_REMOVE_MUSIC_MINUTES} min. On a phone it can be ${MAX_REMOVE_MUSIC_PHONE_MINUTES} min. Files larger than ${MAX_BROWSER_AUDIO_MB} MB are refused. A source checkout of the CLI can copy the video stream and replace only the sound.`,
         ],
       },
       {
@@ -925,7 +926,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "Why did a short clip work but the interview failed?", a: "Above 10 minutes or 200 MB the browser has to decode the sound in pieces, and some browsers cannot. Update the browser, or split the file at a natural break and clean each part." },
-        { q: "What is missing for long recordings?", a: `Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For a longer one, save the WAV and open it in [Speech to Text](/transcribe). Its ${MAX_FILE_MB} MB limit fits about 90 minutes of this WAV.` },
+        { q: "What is missing for long recordings?", a: `You can shorten pauses in recordings up to 10 minutes and 200 MB. Transcribe can open a WAV up to ${MAX_FILE_MB} MB, about 90 minutes of cleaned audio. For a larger file, save the WAV and split it before using [Speech to Text](/transcribe).` },
       ],
     },
     "/clean-voice-memo": {

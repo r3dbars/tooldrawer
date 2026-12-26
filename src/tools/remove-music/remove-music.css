@@ -124,10 +124,15 @@
   padding-top: 8px;
 }
 
-.rm-more-body .rail {
+.rm-more-body .tx-next {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+  margin: 0;
+}
+
+.rm-more-body .tx-next > :first-child {
+  grid-column: 1 / -1;
 }
 
 .rm-more-body .studio-btn {

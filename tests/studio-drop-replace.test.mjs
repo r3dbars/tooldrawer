@@ -558,6 +558,32 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
   assert.equal(cleanStudio.body.children[0], kept);
 });
 
+test("Clean Up Audio keeps the last recording until a confirmed voice handoff succeeds", async t => {
+  stubNeed(t, "clean-audio", async (ctx, [file]) => {
+    if (file.name === "broken.wav") throw new Error("Could not clean recording");
+    ctx.show(Object.assign(document.createElement("div"), { textContent: file.name }));
+  });
+  const { drawer, body, fileName } = setupStudio(t, { id: "clean-audio", name: "Clean Up Audio" });
+  t.after(() => drawer.dispose());
+  const send = name => drawer.acceptFiles([new File(["wav"], name)], { via: "other" });
+  const confirm = () => document.querySelector("dialog[open]").querySelectorAll("button")
+    .find(b => b.textContent === "Replace recording").click();
+  send("first.wav");
+  await until(() => body.children[0]?.textContent === "first.wav" && !body.inert);
+  send("second.wav");
+  document.querySelector("dialog[open]").close();
+  assert.equal(fileName.textContent, "first.wav");
+  send("broken.wav");
+  confirm();
+  await until(() => !body.inert);
+  assert.equal(body.children[0].textContent, "first.wav");
+  assert.equal(fileName.textContent, "first.wav");
+  send("second.wav");
+  confirm();
+  await until(() => body.children[0]?.textContent === "second.wav" && !body.inert);
+  assert.equal(fileName.textContent, "second.wav");
+});
+
 test("website meter mode defers replacement commit until meter finishes and cleans up post-show disposers on failure", async (t) => {
   const prevSite = globalThis.__SITE_BUILD__;
   globalThis.__SITE_BUILD__ = true;

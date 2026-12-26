@@ -6,6 +6,7 @@
 import { assetBase } from "./asset-base.js";
 import { button, el, line, nextTask, outputName, save } from "./controls.js";
 import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
+import { nextSteps, resultFile } from "./next-steps.js";
 import {
   encodeStereoWav,
   MAX_RESAMPLE_FILTER_FLOATS,
@@ -726,6 +727,11 @@ export async function runRemoveMusic(ctx, files) {
       sampleRate,
       small,
     });
+    // Never offer a shortened stem as a transcript source for the original.
+    if ([separated.voiceL, separated.voiceR, separated.musicL, separated.musicR]
+      .some(channel => channel?.length !== decoded.mixL.length)) {
+      throw new Error("The separated tracks are incomplete. Try again.");
+    }
   } catch (error) {
     if (!ctx.signal.aborted && !load.fail(error)) {
       reportError(error?.stage || "model_infer", error, { tool: TOOL_ID, model_id: "scnet", backend: "wasm" });
@@ -856,32 +862,34 @@ export async function runRemoveMusic(ctx, files) {
   const keys = el("div", "transport td-keys");
   keys.append(voiceSaveKey, musicSaveKey);
 
-  // 5. More options: next-step handoff (Transcribe / Identify speakers) + stats.
-  const openNextTool = (targetTool) => {
-    if (gone || typeof ctx.openLocal !== "function") return;
-    const stem = activeTab === "music" ? stems.music : stems.voice;
+  // Comparison changes playback only. Speech tools always receive the same
+  // full-length voice WAV as Save voice WAV, even while auditioning Music only.
+  const next = metrics.voicePeak > 0 && nextSteps(ctx, [
+    { id: "clean-audio", label: "Clean up voice" },
+    { id: "transcribe", label: "Transcribe" },
+    { id: "identify-speakers", label: "Identify speakers" },
+  ], async () => {
+    if (gone || ctx.signal.aborted) return null;
+    const activation = ctx.activation;
     try {
-      const blob = stem.blob();
-      const wavFile = new File([blob], stem.filename, { type: "audio/wav" });
-      report(targetTool.replaceAll("-", "_") + "_" + stem.id);
-      ctx.openLocal(targetTool, wavFile);
+      const file = resultFile(stems.voice.blob(), stems.voice.filename);
+      // A browser can exhaust its Blob quota without throwing on creation.
+      await file.slice(-2).arrayBuffer();
+      if (gone || ctx.signal.aborted || activation !== ctx.activation) return null;
+      notice.textContent = warningText;
+      return file;
     } catch (error) {
+      if (gone || ctx.signal.aborted || activation !== ctx.activation) return null;
       reportError("output", error, { tool: TOOL_ID });
-      throw markReported(error);
+      notice.textContent = "Couldn’t prepare the voice WAV. Try again or save the voice track.";
+      return null;
     }
-  };
+  });
 
   const statsLine = el("p", "rm-stats", "Both files are 44.1 kHz stereo WAV.");
 
   const moreBody = el("div", "rm-more-body");
-  if (typeof ctx.openLocal === "function") {
-    moreBody.append(
-      line(
-        button("Transcribe", () => openNextTool("transcribe")),
-        button("Identify speakers", () => openNextTool("identify-speakers")),
-      ),
-    );
-  }
+  if (next) moreBody.append(el("p", "rm-stats", "Continue with Voice only"), next);
   moreBody.append(statsLine);
 
   const more = el("details", "more");
