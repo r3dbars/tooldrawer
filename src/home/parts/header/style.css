@@ -41,7 +41,6 @@
   height:var(--catalog-height);min-height:44px;width:100%;border-radius:0;translate:none;box-shadow:none;flex-direction:row;align-items:center;justify-content:center;gap:8px;
   padding:0;background:var(--panel2);z-index:2;outline-offset:-4px;
 }
-#drawer a.catalog svg{width:18px;height:18px}
 #drawer a.catalog:hover{text-decoration:underline}
 #drawer span{max-width:7.600em;text-wrap:balance}
 #drawer b{font-weight:inherit}

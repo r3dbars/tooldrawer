@@ -28,7 +28,7 @@ const hear = `<button class="btn hi hear" type="button">${icon.play}${icon.stop}
 
 const step = (text, action = '') => `<li><p>${text}</p>${action}</li>`;
 // The form opens next to this page, because the other steps and the address are here.
-const link = (href, text) => `<a class="btn" href="${href}" target="_blank" rel="noopener">${text}<span class="sr"> in a new tab</span>${icon.arrow}</a>`;
+const link = (href, text) => `<a class="btn" href="${href}" target="_blank" rel="noopener">${text}<span class="sr"> in a new tab</span></a>`;
 // What a phone does differently has to be read before the first step, not after the last.
 const phone = text => `<p class="small on-phone">${text}</p>`, later = text => `<span class="on-computer">${text}</span>`;
 const GPT = 'On a phone, do this in the browser, not in the app.', CLAUDE = 'On a phone, do this on claude.ai first.';
@@ -51,7 +51,7 @@ const INSIDE = [
 ].map(inside => `<div class="how">${inside}</div><i class="stand" aria-hidden="true"></i>`); // stand: the place for what stands in the drawer
 
 // What the box can answer a visitor with: a link to each tool, and one to the whole drawer.
-const links = TOOLS.map(t => openTool(t.id).replace('<a ', `<a data-tool="${t.id}" data-name="${t.name.replace('&', '&amp;')}" `)).join('') + `<a class="go" data-tool="none" href="#tools">See what’s in it${icon.arrow}</a>`;
+const links = TOOLS.map(t => openTool(t.id).replace('<a ', `<a data-tool="${t.id}" data-name="${t.name.replace('&', '&amp;')}" `)).join('') + `<a class="go" data-tool="none" href="#tools">See what’s in it</a>`;
 
 export default `<section class="ch ask" id="ask" style="--hold:3"><div class="pin">
 <h2 data-in>Or just ask for it.</h2>

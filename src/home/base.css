@@ -42,7 +42,7 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 .pick:is([aria-pressed=true],[aria-checked=true]){translate:0 -7px;box-shadow:0 7px 0 0 var(--hot);background:var(--ink);color:#0a0a0c}
 @media(hover:hover){.pick:not([aria-pressed=true],[aria-checked=true]):hover{translate:0 -3px;box-shadow:0 3px 0 0 var(--hot);color:var(--ink)}}
 .pick:active{translate:0 0;box-shadow:0 0 0 0 var(--hot);transition-duration:.06s}
-.go{display:inline-flex;align-items:center;gap:8px;font-weight:560;color:var(--ink);padding:10px 0;position:relative}.go svg{width:19px;height:19px;transition:translate .25s var(--ease)}.go:hover svg{translate:5px 0}.go::after{content:"";position:absolute;left:0;right:27px;bottom:9px;height:1px;background:currentColor;opacity:.28;transition:opacity .2s}.go:hover::after{opacity:1}
+.go{display:inline-flex;align-items:center;gap:8px;font-weight:560;color:var(--ink);padding:10px 0;position:relative}.go::after{content:"";position:absolute;left:0;right:0;bottom:9px;height:1px;background:currentColor;opacity:.28;transition:opacity .2s}.go:hover::after{opacity:1}
 /* A wide drawer: a front you press, and a tray that slides out from under it. Markup from slot() in parts/bits.mjs, movement by parts/slots.js.
    It shuts the way a good kitchen drawer does: quickly, then softly over the last bit. */
 .slot{position:relative}

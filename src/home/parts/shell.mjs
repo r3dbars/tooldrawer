@@ -36,7 +36,7 @@ export const header = `
     <canvas id="walls" aria-hidden="true"></canvas>
     <ul>${featured.map(slot).join('')}
     </ul>
-    <a class="btn catalog" href="${SITE}/tools">${viewAll} ${icon.arrow}</a>
+    <a class="btn catalog" href="${SITE}/tools">${viewAll}</a>
     <canvas id="lip" aria-hidden="true"></canvas>
   </nav>
   <i id="grab" aria-hidden="true"><canvas></canvas></i>
