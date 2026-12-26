@@ -50,7 +50,14 @@ test("new events accept each vocabulary action and nothing else", () => {
   const cases = { error: ERROR_STAGES, model_load: MODEL_STAGES, panel: PANEL_ACTIONS, control: CONTROLS };
   for (const [event, actions] of Object.entries(cases)) {
     assert.deepEqual(eventSchema.actions[event], actions);
-    for (const action of actions) assert.ok(validEvent({ ...base(), event, action }), event + " " + action);
+    for (const action of actions) {
+      const row = { ...base(), event, action };
+      if (event === "control" && action.startsWith("image.")) {
+        assert.equal(validEvent(row), false);
+        row.tool = "generate-image";
+      }
+      assert.ok(validEvent(row), event + " " + action);
+    }
     assert.equal(validEvent({ ...base(), event, action: "unexpected" }), false);
     assert.equal(validEvent({ ...base(), event, action: "voice.not_a_listed_control" }), false);
   }

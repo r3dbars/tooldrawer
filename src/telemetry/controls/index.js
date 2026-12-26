@@ -16,10 +16,11 @@ import host from "./host.js";
 import library from "./library.js";
 import atelier from "./atelier.js";
 import extras from "./extras.js";
+import image from "./image.js";
 import diagnostics from "./diagnostics.js";
 
 const areas = { voice, transcribe, clean_audio, edit_video, reframe_video, player, studio, vision, photos, documents,
-  delivery, app, host, library, atelier, extras, diagnostics };
+  delivery, app, host, library, atelier, extras, diagnostics, image };
 
 // A malformed label is left out rather than thrown, because this module loads
 // in the Worker and in every page. tests/telemetry-schema.test.mjs fails on
