@@ -632,8 +632,9 @@ export async function runFindMoments(ctx, files) {
       const body = el("div", "fm-card-body");
       const top = el("div", "fm-card-top");
       const timeRange = el("span", "fm-time", `${formatTimestamp(m.start)} – ${formatTimestamp(m.end)}`);
-      const badge = el("span", m.confidence === "high" ? "fm-badge is-high" : "fm-badge", m.reason);
-      top.append(timeRange, badge);
+      top.append(timeRange);
+      // The order already ranks the moments. Only a doubtful match needs a word.
+      if (state.mode !== "highlights" && m.confidence === "low") top.append(el("span", "fm-badge", m.reason));
       body.append(top);
 
       mainBtn.append(thumbWrap, body);
