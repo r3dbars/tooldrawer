@@ -23,6 +23,8 @@ const additions = [
   ["Identify Language", "Audio", "Detect which language is spoken in an audio clip.", "language spoken detect identify audio clip"],
   ["Trace Image to SVG", "Images", "Trace a raster logo into SVG paths.", "vectorize svg trace logo png icon"],
   ["Remove Unwanted Object", "Images", "Paint over a stray person, wire or blemish in a photo.", "erase object remove inpaint person photo"],
+  ["Denoise Low-Light Photo", "Images", "Reduce grain in high-ISO night photos.", "denoise grain iso night noisy low-light"],
+  ["Replace Video Sound", "Video", "Swap the audio track on a video.", "replace audio mux sync dub soundtrack video mp4"],
 ].map(([name, category, tagline, tags, accept, extra]) => ({
   id: name.toLowerCase().replaceAll(" ", "-"), mcpToolName: name.toLowerCase().replaceAll(" ", "_"),
   name, category, tagline, accept, tags: tags.split(" "), status: "live",
@@ -32,7 +34,7 @@ DRAWERS.push(...additions);
 const { searchTools, searchWith } = await import("../src/worker/find-tool-search.js");
 DRAWERS.splice(-additions.length);
 const [steady, reduce, scenery, detail, filter, toMP4, toAVI, toMOV, rotate, prune, shift,
-  formatJson, trimDeadAir, detectTempo, identifyLanguage, vectorize, eraseObject] = additions;
+  formatJson, trimDeadAir, detectTempo, identifyLanguage, vectorize, eraseObject, nightPhoto, replaceSound] = additions;
 
 test("an operation in the listing's tags can retire a stale rule only in scope", () => {
   const query = "Stabilize my shaky video";
@@ -258,4 +260,17 @@ test("general questions stay refused when no file is in the request", () => {
 test("a proofreading listing does not cover composing a letter", () => {
   assert.equal(searchTools("write a cover letter for a museum internship").boundary?.id, "writing");
   assert.equal(searchTools("draft a thank-you letter after an interview").boundary?.id, "writing");
+});
+
+test("a rare tag word is not a job match for an unrelated request", () => {
+  assert.equal(nightPhoto.tags.includes("night"), true);
+  const hotel = searchTools("find a hotel near the convention center under $150/night");
+  assert.deepEqual(hotel.liveMatches, []);
+  assert.ok(hotel.boundary);
+  assert.ok(!hotel.liveMatches.some((t) => t.id === nightPhoto.id));
+});
+
+test("dubbing into another language stays translation, while replacing a track does not", () => {
+  assert.equal(searchTools("dub an English training video into German with lip sync").boundary?.id, "translate");
+  assert.equal(searchTools("dub a new voiceover wav onto an mp4 video").liveMatches[0]?.id, replaceSound.id);
 });

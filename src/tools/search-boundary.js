@@ -154,7 +154,8 @@ const boundaryRules = [
     id: "translate",
     message: "ToolDrawer can't translate documents, text or subtitles.",
     test: (q) => /(?<!\bwithout )\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||
-      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && (translateTo.test(q) || foreignCaptions.test(q))),
+      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && (translateTo.test(q) || foreignCaptions.test(q))) ||
+      (/\b(?:dub\w*|lip ?sync)\b/.test(q) && (translateTo.test(q) || foreignCaptions.test(q))),
   },
   {
     id: "english-only",

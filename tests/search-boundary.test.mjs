@@ -87,6 +87,7 @@ const unsupported = {
   "translate english srt subtitles to german": ["translate", []],
   // Next to Add Captions, so the search box names these limits too.
   "add spanish captions to my english video": ["translate", []],
+  "dub an English training video into German with lip sync": ["translate", []],
   "remove the existing captions from this video": ["remove-captions", []],
   "remove hardcoded subtitles from this clip": ["remove-captions", []],
   "remove the logo and captions from my video": ["remove-captions", []],
