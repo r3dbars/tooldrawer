@@ -300,12 +300,16 @@ test("an unknown tool ID gets the IDs to open instead, the same on both servers"
   assert.deepEqual(unknown.suggestions, TOOLS_CATALOG.map(({ id, mcpToolName }) => ({ id, mcpToolName })));
   assert.deepEqual((await open("canary", "/mcp/claude")).suggestions.map((s) => s.id).sort(), [...directoryIds].sort());
   assert.deepEqual((await open("photo")).suggestions.map((s) => s.id), ["cutout", "upscale"], "near matches come alone");
-  for (const id of ["canary", "photo", "redact"])
-{
+  for (const id of ["canary", "photo"]) {
     const all = await open(id);
     assert.deepEqual(await open(id, "/mcp/claude"), { ...all, suggestions: all.suggestions.filter((s) => directoryIds.includes(s.id)),
       drawerUrl: "https://tooldrawer.app/claude/home" }, id);
   }
+  const redact = await open("redact", "/mcp/claude");
+  assert.equal(redact.status, "not_found");
+  assert.equal(redact.message, "This tool is unavailable here. Call find_tool to search this directory.");
+  assert.deepEqual(redact.suggestions, []);
+  assert.ok(!JSON.stringify(redact).includes("Redact"));
 });
 
 test("a call by its name on the local server says which call works here", async () => {
