@@ -38,6 +38,19 @@ needs both private packages on this computer. Point `--q4-package <dir>` or
 `--q8-package <dir>` at another copy. It stops before building if a manifest,
 a file size or the image engine has changed.
 
+To check local sources without building or starting a server, run
+`npm run dev:flux:compact -- --check-sources`. This checks both compact
+manifests and file sizes. For Original it checks each file's size and first
+block. The relay still verifies every block it serves.
+
+If either compact package is missing, the preview stops. To allow **Original**
+alone in that case, run `npm run dev:flux:compact -- --fallback-original`.
+This keeps the same ports and requires the local Original cache to pass
+the check. A wrong pin or file size still stops startup. The flag never
+enables remote downloads. Copying up to 16 GB into the browser requires a
+separate click. If a compact transfer fails while the page is open, retry
+or choose **Original** yourself. The page never switches models for you.
+
 | Image model | Browser copy | What it does |
 | --- | --- | --- |
 | **Standard** (default) | 4,042,551,812 bytes | Four-bit weights. Editing files optional. |
@@ -57,7 +70,7 @@ a file size or the image engine has changed.
    clears the selected model and its editing files from this browser, leaving
    other models and saved PNGs alone.
 
-Every visit starts on **Standard**. Choose your model again after a reload to use
+With both packages available, every visit starts on **Standard**. Choose your model again after a reload to use
 its saved copy. Fine details can differ from the original. Use a desktop
 browser with WebGPU. A larger output needs more memory and can still fail
 after the graphics check. If that happens, try **Quick square**.
