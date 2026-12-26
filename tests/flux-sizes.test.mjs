@@ -4,12 +4,14 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 const read = (name) => readFileSync(new URL("../public/flux/" + name, import.meta.url), "utf8");
-const engine = read("kernels.js") + "\n" + read("engine.js");
+const engine = read("kernels.js") + "\n" + read("edit.js") + "\n" + read("engine.js");
 const shapes = JSON.parse(read("shapes.json"));
 
 // Run the worker through PNG handoff with shape-only weights and GPU buffers.
 // Only readbacks and the synthetic canvas need real pixel storage. No WGSL runs.
-async function run(options, limit) {
+async function run(options, limit, variant) {
+  let live = 0, peak = 0, largestBinding = 0;
+  const check = (b) => assert.ok(b && !b.destroyed);
   const shaders = [], readbacks = [];
   let result, requested, canvas, fetched = 0;
   const noop = () => {};
@@ -25,21 +27,36 @@ async function run(options, limit) {
     destroy: noop,
     createShaderModule({ code }) { shaders.push(code); },
     createComputePipeline: () => ({ getBindGroupLayout: noop }),
-    createBindGroup: noop,
+    createBindGroup({ entries }) {
+      for (const { resource: { buffer } } of entries) {
+        check(buffer);
+        assert.ok(buffer.size <= requested.maxStorageBufferBindingSize);
+        largestBinding = Math.max(largestBinding, buffer.size);
+      }
+    },
     createCommandEncoder: () => ({
       beginComputePass: () => pass, finish: noop,
       copyBufferToBuffer(src, from, dst, to, bytes) {
+        check(src); check(dst);
         assert.ok(from + bytes <= src.size && to + bytes <= dst.size);
       },
     }),
     createBuffer({ size }) {
       assert.ok(size > 0 && size % 4 === 0 && size <= requested.maxBufferSize);
+      live += size;
+      peak = Math.max(peak, live);
       return {
-        size, destroy: noop, mapAsync: noop, unmap: noop,
+        size,
+        destroy() {
+          check(this);
+          this.destroyed = true;
+          live -= size;
+        },
+        mapAsync() { check(this); }, unmap: noop,
         getMappedRange() {
           readbacks.push(size);
           const data = new Float32Array(size / 4);
-          data.set([-1, 0, 1], data.length - 3);
+          if (size !== 128 * 4) data.set([-1, 0, 1], data.length - 3);
           return data.buffer;
         },
       };
@@ -68,7 +85,7 @@ async function run(options, limit) {
       createSyncAccessHandle: () => ({ getSize: () => 1, read: () => 1, flush: noop, close: noop }),
     }),
   };
-  const self = { location: { origin: "" } };
+  const self = { FLUX_ATTENTION: variant, location: { origin: "" } };
   runInNewContext(engine, {
     self, clearTimeout, setTimeout, TextEncoder, crypto, btoa, performance,
     postMessage(message) { result = message; },
@@ -93,21 +110,30 @@ async function run(options, limit) {
       convertToBlob({ type }) { return { type }; }
     },
   });
+  if (options.reference) {
+    self.importScripts = (path) => assert.equal(path, "/flux/edit.js");
+    self.fluxEdit.prepare = ({ width, height }) => ({
+      width, height, rgb: { byteLength: width * height * 12 },
+    });
+  }
   await self.onmessage({ data: { action: "generate", prompt: "fox", ...options } });
-  return { result, requested, canvas, fetched, shaders, readbacks };
+  assert.equal(live, 0);
+  return { result, requested, canvas, fetched, shaders, readbacks, peak, largestBinding };
 }
 
 for (const [width, height, limit] of [
-  [512, 512, 805306368], [1024, 1024, 2038431744],
-  [768, 1024, 1233125376], [1024, 768, 1233125376],
+  [512, 512, 805306368], [1024, 1024, 1073741824],
+  [768, 1024, 805306368], [1024, 768, 805306368],
   [576, 1024, 805306368], [1024, 576, 805306368],
 ]) {
   test(`FLUX worker plans native ${width} × ${height} through RGB readback`, async () => {
     const options = width === height ? { size: width } : { width, height, size: 512 };
-    const { result, requested, canvas, shaders, readbacks } = await run(options, limit);
+    const { result, requested, canvas, shaders, readbacks, largestBinding, peak } = await run(options, limit);
     assert.equal(result.error, undefined);
     assert.equal(requested.maxBufferSize, limit);
     assert.equal(requested.maxStorageBufferBindingSize, limit);
+    assert.equal(largestBinding, Math.max(777912320, width * height * 256 * 4));
+    if (width === 1024 && height === 1024) assert.ok(peak < 9_300_000_000);
     assert.deepEqual(canvas, [width, height]);
     assert.equal(result.width, width);
     assert.equal(result.height, height);
@@ -153,7 +179,38 @@ test("FLUX rejects partial or unsupported pairs before model access", async () =
 });
 
 test("FLUX rejects insufficient storage binding before requesting a device", async () => {
-  const { result, requested } = await run({ width: 768, height: 1024 }, 1233125376 - 4);
+  const { result, requested } = await run({ size: 1024 }, 2 ** 30 - 4);
   assert.match(result.error, /512 × 512/);
   assert.equal(requested, undefined);
+});
+
+test("the fused projection can exceed the decoder binding with a reference", async () => {
+  const reference = { width: 1024, height: 1024 };
+  const options = { width: 768, height: 1024, reference };
+  const bytes = (512 + 3072 + 4096) * 9 * 3072 * 4;
+  const rejected = await run(options, bytes - 4);
+  assert.match(rejected.result.error, /512 × 512/);
+  assert.equal(rejected.requested, undefined);
+  const edit = await run(options, bytes);
+  assert.equal(edit.result.blob.type, "image/png");
+  assert.equal(edit.largestBinding, bytes);
+  assert.equal(edit.requested.maxBufferSize, bytes);
+  assert.equal(edit.requested.maxStorageBufferBindingSize, bytes);
+  const square = await run({ size: 1024, reference }, 2 ** 30);
+  assert.equal(square.result.blob.type, "image/png");
+  assert.equal(square.largestBinding, 2 ** 30);
+  // Staged simulation previously peaked at 11,514,776,576 live bytes.
+  assert.ok(square.peak < 10_600_000_000);
+});
+
+test("dense benchmark still reserves its full score matrix", async () => {
+  const bytes = 24 * 4608 ** 2 * 4;
+  const dense = await run({ size: 1024 }, bytes, "original");
+  assert.equal(dense.result.blob.type, "image/png");
+  assert.equal(dense.largestBinding, bytes);
+  assert.equal(dense.requested.maxBufferSize, bytes);
+  assert.equal(dense.requested.maxStorageBufferBindingSize, bytes);
+  const rejected = await run({ width: 768, height: 1024 }, 1233125376 - 4, "original");
+  assert.match(rejected.result.error, /512 × 512/);
+  assert.equal(rejected.requested, undefined);
 });

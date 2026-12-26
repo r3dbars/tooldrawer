@@ -59,8 +59,8 @@ test("verified browser bytes are reused, damaged bytes repaired, bad downloads r
       gpu: {
         requestAdapter: () => ({
           limits: {
-            maxBufferSize: 2 ** 30,
-            maxStorageBufferBindingSize: 2 ** 30,
+            maxBufferSize: 2 ** 30 - 4,
+            maxStorageBufferBindingSize: 2 ** 30 - 4,
           },
         }),
       },
@@ -96,7 +96,7 @@ test("verified browser bytes are reused, damaged bytes repaired, bad downloads r
     limits: {maxBufferSize: 2**31, maxStorageBufferBindingSize: 2**31},
   });
   await context.prepare({ action: "generate", size: 1024 });
-  assert.deepEqual(requested, [1024, 1024, 24 * 4608 * 4608 * 4]);
+  assert.deepEqual(requested, [1024, 1024, 2 ** 30]);
   assert.equal(requests, 0);
   stored[0] = 0;
   await context.prepare({ action: "generate", allowDownload: true });
