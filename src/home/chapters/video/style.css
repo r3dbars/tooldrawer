@@ -76,6 +76,8 @@
   .video .which{display:block;font-weight:600;color:var(--ink)}
 }
 @media(max-height:519px) and (min-aspect-ratio:1/1) and (hover:none){.video:where(.js:not(.flat) *) .go{display:none}.video .send{display:inline-flex}.video .side{flex-flow:row;gap:10px}}
+/* Nor can it work on a tablet. */
+@media(min-width:700px) and (min-height:520px) and (hover:none) and (pointer:coarse){.video:where(.js:not(.flat) *) .go{display:none}.video .send{display:inline-flex}.video .which{display:block;font-weight:600;color:var(--ink)}}
 /* Without 3D the picture of the clip has a fixed size, so that its dots stay whole. */
 .video:where(html:not(.js) *,.flat *) .clip{--dot:3px;aspect-ratio:auto;width:calc(112*var(--dot));height:calc(199*var(--dot))}
 @media(max-width:379px){.video:where(html:not(.js) *,.flat *) .clip{--dot:2px}}
@@ -210,6 +212,8 @@
     @media(hover:none){.foot{gap:0}.side{flex-flow:row;gap:10px}}
     .send{flex:none}
   }
+  /* On a tablet the button that sends the link has the corner, so the big one stands above it. */
+  @media(min-width:700px) and (min-height:520px) and (hover:none) and (pointer:coarse){.listen{bottom:calc(var(--low) + 64px)}.side{gap:12px}}
   /* The clip meets the pattern, and the words change lines. So both stand on whole cells of it, and nothing is ever half a pixel off. */
   @supports(width:round(1px,1px)){
     .clip{width:round(var(--w),var(--cell));height:round(var(--h),var(--cell));left:round(var(--l),var(--cell));top:round(var(--t),var(--cell))}
