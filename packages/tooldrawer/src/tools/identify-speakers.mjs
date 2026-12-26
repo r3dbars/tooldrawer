@@ -93,7 +93,7 @@ function normalizeFormat(format, outputPath) {
   if (normalizedFmt && !VALID_FORMATS.has(normalizedFmt)) {
     throw inputError(
       `Unsupported output format: ${format}`,
-      "Use one of: json, srt, vtt, txt.",
+      "Use one of: json, srt, vtt, txt (text is an alias for txt).",
       { format },
     );
   }

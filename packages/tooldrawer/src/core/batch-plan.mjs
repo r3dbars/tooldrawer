@@ -7,7 +7,7 @@ import { inputError } from "./errors.mjs";
 import { assertOutputFolder, localPath, sha256 } from "./io.mjs";
 
 const ANY_TOOL = `Use any of: ${LOCAL_TOOLS.map((tool) => tool.cliName).join(", ")}.`;
-const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
+const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["txt", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
 const SPEAKER_TYPES = new Map([["json", ".json"], ["srt", ".srt"], ["vtt", ".vtt"], ["txt", ".txt"], ["text", ".txt"]]);
 const VIDEO_EXTS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv"]);
 
@@ -47,6 +47,9 @@ function planChain(steps, format, settings) {
   }
   if (format !== undefined) {
     const lastTool = steps.at(-1);
+    if (lastTool === "transcribe" && typeof format === "string" && format.trim().toLowerCase() === "txt") {
+      format = "text";
+    }
     if (lastTool === "transcribe") {
       if (!TRANSCRIPT_TYPES.has(format)) {
         throw inputError(`Unknown transcript format: ${String(format)}`, "Use text, srt, vtt or json.");

@@ -15,7 +15,8 @@ export function transcriptFormat(format, outputPath) {
       { path: file },
     );
   }
-  const normalized = typeof format === "string" ? format.trim().toLowerCase() : format ?? named;
+  const raw = typeof format === "string" ? format.trim().toLowerCase() : format;
+  const normalized = raw === "txt" ? "text" : raw ?? named;
   if (!VALID_FORMATS.has(normalized)) {
     throw inputError(
       `Unsupported output format: ${String(format)}`,

@@ -138,6 +138,18 @@ test("findMoments validates inputs before loading models", async () => {
       (err) => err?.code === "invalid_input",
     );
     await assert.rejects(
+      () => findMoments({ inputPath: fakeVideo, padSec: 61 }),
+      (err) => err?.code === "invalid_input",
+    );
+    await assert.rejects(
+      () => findMoments({ inputPath: fakeVideo, query: "x".repeat(501) }),
+      (err) => err?.code === "invalid_input",
+    );
+    await assert.rejects(
+      () => findMoments({ inputPath: fakeVideo, queries: Array.from({ length: 26 }, (_, i) => `q${i}`) }),
+      (err) => err?.code === "invalid_input",
+    );
+    await assert.rejects(
       () => findMoments({ inputPath: fakeVideo, query: "red", highlights: true }),
       (err) => err?.code === "invalid_input",
     );

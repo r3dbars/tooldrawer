@@ -2,9 +2,10 @@ import { Input, BlobSource, ALL_FORMATS, AudioBufferSink, EncodedPacketSink } fr
 import { mixMono, resampleMono } from "./mono.js";
 import { encodeWav } from "./encode-wav.js";
 import { keepVoice } from "./voice-mix.js";
+import { MAX_CLEAN_AUDIO_HOURS } from "./limits.js";
 
 const RATE = 48000, SECONDS = 20;
-const tooLong = () => Object.assign(new Error("Choose a recording up to 2 hours long to clean."), { code: "too_large" });
+const tooLong = () => Object.assign(new Error(`Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`), { code: "too_large" });
 
 // Chrome may smooth over small timestamp gaps in AAC. Each AAC access
 // unit decodes to one buffer. Use the container clock so gaps don't add

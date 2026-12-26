@@ -8,7 +8,7 @@ import { after, before, describe, it } from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { LOAD } from "../src/core/batch-execute.mjs";
 import { planBatch } from "../src/core/batch-plan.mjs";
-import { compositionFor } from "../src/core/composition.mjs";
+import { compositionFor, formatLabels } from "../src/core/composition.mjs";
 import { IMAGE_TYPES } from "../src/core/image-error.mjs";
 import { prepareCache } from "../src/core/prepare.mjs";
 import { receiptFor } from "../src/core/receipt.mjs";
@@ -155,10 +155,32 @@ describe("tool composition", () => {
   });
 
   it("covers every media type the catalog promises", () => {
-    for (const name of ["transcribe", "edit-video"]) {
-      const promised = summaryOf(name).inputSummary.match(/\b(WAV|MP3|M4A|OGG|WebM|FLAC|MP4|MOV)\b/g);
-      assert.ok(promised.length);
-      for (const type of promised) assert.ok(compositionFor(name).accepts.includes(`.${type.toLowerCase()}`), `${name} ${type}`);
+    const token = /\b(WAV|MP3|M4A|AAC|OGG|OPUS|FLAC|MP4|M4V|MOV|WebM|MKV|PNG|JPEG|JPG|WebP|AVIF|TIFF|GIF)\b/gi;
+    const toExts = (label) => ({
+      WAV: [".wav"], MP3: [".mp3"], M4A: [".m4a"], AAC: [".aac"], OGG: [".ogg"], OPUS: [".opus"],
+      FLAC: [".flac"], MP4: [".mp4"], M4V: [".m4v"], MOV: [".mov"], WEBM: [".webm"], MKV: [".mkv"],
+      PNG: [".png"], JPEG: [".jpg", ".jpeg"], JPG: [".jpg", ".jpeg"], WEBP: [".webp"], AVIF: [".avif"],
+      TIFF: [".tif", ".tiff"], GIF: [".gif"],
+    }[label.toUpperCase()] ?? []);
+    for (const name of NAMES) {
+      const tool = summaryOf(name);
+      const advertised = [
+        tool.inputSummary, tool.input, tool.jsonSchema.input.properties.inputPath?.description,
+      ].filter(Boolean).join("\n");
+      const promised = advertised.match(token) ?? [];
+      const accepts = compositionFor(name).accepts;
+      for (const type of promised) {
+        const exts = toExts(type);
+        const accepted = exts.some((ext) => accepts.includes(ext));
+        // H.264/AAC in encoder copy is a codec, not a .aac input.
+        if (!accepted && type.toUpperCase() === "AAC" && !accepts.includes(".aac")) continue;
+        assert.ok(accepted, `${name} advertises ${type} but compositionFor rejects it`);
+      }
+      if (promised.length) {
+        for (const label of formatLabels(accepts)) {
+          assert.match(advertised, new RegExp(`\\b${label}\\b`, "i"), `${name} composition accepts ${label} but catalog copy omits it`);
+        }
+      }
     }
     // Edit Video takes only the three containers it documents.
     assert.deepEqual(compositionFor("edit-video").accepts, [".mp4", ".mov", ".webm"]);

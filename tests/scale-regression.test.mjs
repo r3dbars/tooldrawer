@@ -262,7 +262,9 @@ test("live isolated-clone fault injection catches broken featured eight and blow
     const mcpPath = join(workDir, "src/worker/mcp.js");
     const mcpSrc = readFileSync(mcpPath, "utf8");
     const padding = " Extra verbose context bloat".repeat(220);
-    writeFileSync(mcpPath, mcpSrc.replace("Up to 15 min; check voice clarity first.", "Up to 15 min; check voice clarity first." + padding));
+    const durationCopy = "check voice clarity first.";
+    assert.ok(mcpSrc.includes(durationCopy), "mcp.js still names the remove-music duration copy this test pads");
+    writeFileSync(mcpPath, mcpSrc.replace(durationCopy, durationCopy + padding));
 
     const measured = measureScaleSubprocess(workDir, { scale: "current", runBrowser: false });
     const evalRes = evaluateScaleMetrics(measured, { domains: ["navigation", "mcp"] });

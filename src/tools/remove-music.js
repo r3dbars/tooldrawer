@@ -25,11 +25,12 @@ import { videoWorker } from "./video-worker.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { actionKey } from "../ui/components/controls.js";
 import { firstValue, outcome, reportError } from "../ui/metrics.js";
+import { MAX_BROWSER_AUDIO_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES } from "./limits.js";
 
 const TOOL_ID = "remove-music";
-const MAX_AUDIO_FILE_BYTES = 200 * 1024 * 1024;
-const MAX_SECONDS_DESKTOP = 900;
-const MAX_SECONDS_SMALL = 300;
+const MAX_AUDIO_FILE_BYTES = MAX_BROWSER_AUDIO_MB * 1024 * 1024;
+const MAX_SECONDS_DESKTOP = MAX_REMOVE_MUSIC_MINUTES * 60;
+const MAX_SECONDS_SMALL = MAX_REMOVE_MUSIC_PHONE_MINUTES * 60;
 const REPORTED = Symbol.for("td.reported");
 const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
 
@@ -229,7 +230,7 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal, optio
   } = options;
   signal?.throwIfAborted();
   if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
-    throw Object.assign(new Error("Choose a file under 200 MB to open on this device."), { code: "too_large" });
+    throw Object.assign(new Error(`Choose a file under ${MAX_BROWSER_AUDIO_MB} MB to open on this device.`), { code: "too_large" });
   }
   let buffer;
   let data;

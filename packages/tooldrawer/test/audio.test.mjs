@@ -427,6 +427,8 @@ test("the transcript format is the one asked for, then the file name's, then tex
     assert.equal(transcriptFormat(undefined, name), format, String(name));
   }
   assert.equal(transcriptFormat("json", "a.srt"), "json");
+  assert.equal(transcriptFormat("txt", "a.json"), "text");
+  assert.equal(transcriptFormat("TXT", "a.vtt"), "text");
   for (const format of [undefined, "text"]) {
     assert.throws(() => transcriptFormat(format, "notes.docx"), { code: "invalid_input", message: /TXT, SRT, VTT and JSON files, not DOCX/, hint: /^Use notes\.txt / });
   }

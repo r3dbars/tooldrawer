@@ -1,6 +1,8 @@
 // Media tool catalog entries (find-moments, identify-speakers, remove-music),
 // imported and spread into LOCAL_TOOLS in ./catalog.mjs.
 
+import { formatList, recordingFormats, FIND_MOMENTS_VIDEO } from "./core/composition.mjs";
+
 const FULL = Object.freeze({
   type: "boolean",
   default: false,
@@ -20,7 +22,7 @@ export const MEDIA_TOOLS = Object.freeze([
     model: "TinyCLIP-ViT-40M-32 (quantized ONNX)",
     approxSize: "~89 MB",
     summary: "Search a local video by plain-English query, reference photo or highlights and return ranked timestamps or exported clips.",
-    input: "Local video file (MP4, MOV, MKV, WebM via ffmpeg) plus query text, multiple queries, reference photo or --highlights.",
+    input: `Local video file (${formatList(FIND_MOMENTS_VIDEO)} via ffmpeg) plus query text, multiple queries, reference photo or --highlights.`,
     output: "Ranked moments with start, end, peakSec, score, confidence and reason, plus optional exported MP4 clips, JPEG thumbnails and JSON file.",
     exampleCli: 'tooldrawer find-moments demo.mp4 -q "person holding up a red shoe" --top 5 --json',
     jsonSchema: Object.freeze({
@@ -32,7 +34,7 @@ export const MEDIA_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local video file (MP4, M4V, MOV, MKV or WebM; requires ffmpeg on PATH).",
+            description: `Path to a local video file (${formatList(FIND_MOMENTS_VIDEO)}; requires ffmpeg on PATH).`,
           },
           query: {
             type: "string",
@@ -222,7 +224,7 @@ export const MEDIA_TOOLS = Object.freeze([
     model: "Nemotron-3-Diarization (Q4 ONNX)",
     approxSize: "~83 MB",
     summary: "Detect who speaks and when (up to 8 speakers) in a local recording and optionally align a transcript.",
-    input: "Local audio or video file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg), optional transcript file (JSON, SRT or VTT), speaker names and max speakers (1–8).",
+    input: `Local audio or video file (${recordingFormats()}), optional transcript file (JSON, SRT or VTT), speaker names and max speakers (1–8).`,
     output: "Saved speaker timeline (JSON, SRT, VTT or TXT) with speaker breakdown, turn and overlap counts, bytes and SHA-256.",
     exampleCli: 'tooldrawer identify-speakers interview.wav --transcript interview.srt --speakers "Host,Guest" -o speakers.json --json',
     jsonSchema: Object.freeze({
@@ -234,7 +236,7 @@ export const MEDIA_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio or video file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg).",
+            description: `Path to a local audio or video file (${recordingFormats()}).`,
           },
           outputPath: {
             type: "string",
@@ -348,7 +350,7 @@ export const MEDIA_TOOLS = Object.freeze([
     model: "SCNet (ONNX)",
     approxSize: "~43 MB",
     summary: "Separate speech from background music locally and save a clean voice WAV or stream-copied video.",
-    input: "Local audio or video file (WAV natively; MP3, M4A, FLAC, OGG, MP4, M4V, MOV, MKV, WebM via ffmpeg) plus optional stem choice.",
+    input: `Local audio or video file (${recordingFormats()}) plus optional stem choice.`,
     output: "44.1 kHz stereo WAV or stream-copied video with separated audio, optional music stem WAV, separation metrics, bytes and SHA-256.",
     exampleCli: "tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4 --json",
     jsonSchema: Object.freeze({
@@ -360,7 +362,7 @@ export const MEDIA_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio or video file (WAV natively; MP3, M4A, FLAC, OGG, MP4, M4V, MOV, MKV, WebM via ffmpeg).",
+            description: `Path to a local audio or video file (${recordingFormats()}).`,
           },
           outputPath: {
             type: "string",

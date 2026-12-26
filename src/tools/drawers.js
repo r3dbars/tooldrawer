@@ -1,4 +1,4 @@
-import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./limits.js";
+import { MAX_REMOVE_MUSIC_MINUTES, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./limits.js";
 
 // Names a tool used before it took its current one. Saved prompts, host
 // payloads and searches can still use them, so they keep resolving.
@@ -174,7 +174,7 @@ export const DRAWERS = [
       examplePrompt: "Remove the background music from my podcast recording and keep the voice",
       accept: media,
       pick: "Choose file",
-      formats: "WAV, MP3, M4A or video, up to 15 min · exports WAV in browser",
+      formats: `WAV, MP3, M4A or video, up to ${MAX_REMOVE_MUSIC_MINUTES} min · exports WAV in browser`,
     }),
     size: DOWNLOAD_SIZE["remove-music"],
   },

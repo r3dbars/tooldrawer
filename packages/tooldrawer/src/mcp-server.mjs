@@ -14,7 +14,7 @@ import { EXIT_CODES, batchError, inputError, serializeError } from "./core/error
 import { MANIFEST_NAME } from "./core/batch.mjs";
 import { localPath, resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
-import { compositionFor } from "./core/composition.mjs";
+import { compositionFor, formatList, recordingFormats, IMAGES, EDIT_VIDEO } from "./core/composition.mjs";
 import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
@@ -28,6 +28,11 @@ const MAX_TAKES = 32;
 const BATCH_STEPS = BATCH.jsonSchema.input.properties.steps.items.enum;
 // Trimming a path can select a different file or folder.
 const INPUT_PATH = z.string().min(1).refine(value => /\S/.test(value), "Provide a nonblank input path.");
+// CLI `--format txt` is an alias for `text`. Map it before the catalog enum so MCP matches.
+const aliasTxtAsText = (schema) => z.preprocess(
+  (value) => (typeof value === "string" && value.trim().toLowerCase() === "txt" ? "text" : value),
+  schema,
+);
 
 // Process-wide queue so concurrent heavy ONNX/WASM calls never OOM or corrupt shared sessions.
 // A failed or cancelled job can never poison the queue.
@@ -492,7 +497,7 @@ export function createMcpServer({
           .trim()
           .min(1)
           .optional()
-          .describe("Absolute path to a local audio file up to 12 hours long (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg)."),
+          .describe(`Absolute path to a local audio file up to 12 hours long (${recordingFormats()}).`),
         outputPath: z
           .string()
           .trim()
@@ -503,10 +508,11 @@ export function createMcpServer({
           .boolean()
           .optional()
           .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
-        format: z
-          .enum(["json", "text", "srt", "vtt"])
-          .optional()
-          .describe("Format of the saved transcript: text, json, srt or vtt. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text."),
+        format: aliasTxtAsText(
+          z.enum(["json", "text", "srt", "vtt"])
+            .optional()
+            .describe("Format of the saved transcript: text, json, srt or vtt. text is one paragraph without times. txt is accepted as an alias for text. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text."),
+        ),
         wordTimestamps: z.boolean().optional().describe("Save word timings in JSON for add_captions. English, up to 30 minutes, ~547 MB first use."),
         cache: z.boolean().optional().describe("Reuse recognized words locally when wordTimestamps is enabled."),
         chunkSec: z
@@ -553,7 +559,7 @@ export function createMcpServer({
           .trim()
           .min(1)
           .optional()
-          .describe("Absolute path to a local image file (PNG, JPEG, WebP, TIFF, AVIF)."),
+          .describe(`Absolute path to a local image file (${formatList(IMAGES)}).`),
         outputPath: z
           .string()
           .trim()
@@ -614,7 +620,7 @@ export function createMcpServer({
         "Writes a 48 kHz mono WAV to <name>-clean.wav or outputPath (only replaces if overwrite is true) and returns path, durations and pause cuts.",
       inputSchema: z.strictObject({
         inputPath: INPUT_PATH.optional()
-          .describe("Absolute path to a local voice recording to clean, up to 12 hours long, e.g. memo.wav (other formats need ffmpeg)."),
+          .describe(`Absolute path to a local voice recording to clean, up to 12 hours long, e.g. memo.wav (${recordingFormats()}).`),
         outputPath: z
           .string()
           .trim()
@@ -678,7 +684,7 @@ export function createMcpServer({
           .trim()
           .min(1)
           .optional()
-          .describe("Absolute path to a local English video up to 30 minutes long, e.g. update.mp4 (MP4, MOV or WebM)."),
+          .describe(`Absolute path to a local English video up to 30 minutes long, e.g. update.mp4 (${formatList(EDIT_VIDEO)}).`),
         outputPath: z
           .string()
           .trim()
@@ -726,7 +732,7 @@ export function createMcpServer({
         "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. " +
         "Writes <name>-captioned.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, duration and word count. Full results include the spoken words.",
       inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).optional().describe("Local MP4, MOV or WebM path."),
+        inputPath: z.string().trim().min(1).optional().describe(`Local ${formatList(EDIT_VIDEO)} path.`),
         outputPath: z.string().trim().min(1).optional().describe("Default path is <name>-captioned.mp4."),
         layoutPath: z.string().trim().min(1).optional().describe("Optional path to full Reframe Video JSON to center captions between stacked speakers."),
         previewStart: z.number().min(0).max(1800).optional().describe("Preview start in seconds, with previewDuration."),
@@ -788,7 +794,7 @@ export function createMcpServer({
         "Writes <name>-vertical.mp4 or outputPath (only replaces if overwrite is true) and returns path, size, counts, bytes and sha256. Use full=true for scenes with an export or analyzeOnly=true for scenes alone.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional()
-          .describe("Absolute path to a local wide video up to 30 minutes long, e.g. interview.mp4 (MP4, MOV or WebM)."),
+          .describe(`Absolute path to a local wide video up to 30 minutes long, e.g. interview.mp4 (${formatList(EDIT_VIDEO)}).`),
         outputPath: z.string().trim().min(1).optional()
           .describe("Optional absolute destination MP4 path. Default: <name>-vertical.mp4 beside the input. Omit with analyzeOnly=true."),
         mode: z.enum(["auto", "split", "fit"]).optional()
@@ -867,10 +873,11 @@ export function createMcpServer({
         width: z.number().int().min(1).max(3072).optional().describe("Width for upscale in pixels, up to 3× input."),
         keepPauses: z.boolean().optional().describe("Set true to remove only fillers in edit-video. By default it also shortens long pauses."),
         solidBackground: z.boolean().optional().describe("Set true for graphics on a uniform background to keep enclosed details. Default false uses the cutout model."),
-        format: z
-          .enum(["text", "srt", "vtt", "json"])
-          .optional()
-          .describe("Output format: text, srt, vtt or json (default text for transcribe, json for identify-speakers). Only when transcribe or identify-speakers is the last step."),
+        format: aliasTxtAsText(
+          z.enum(["text", "srt", "vtt", "json"])
+            .optional()
+            .describe("Output format: text, srt, vtt or json (default text for transcribe, json for identify-speakers). txt is accepted as an alias for text. Only when transcribe or identify-speakers is the last step."),
+        ),
         offline: z
           .boolean()
           .optional()

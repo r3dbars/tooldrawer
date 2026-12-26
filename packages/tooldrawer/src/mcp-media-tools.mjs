@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { basename, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { compositionFor } from "./core/composition.mjs";
+import { compositionFor, formatList, recordingFormats, FIND_MOMENTS_VIDEO } from "./core/composition.mjs";
 
 function mimeForSpeakerFormat(format, outputPath, mimeForTranscriptFormat) {
   const ext = typeof outputPath === "string" ? extname(outputPath).toLowerCase() : "";
@@ -46,7 +46,7 @@ export function createMediaTools({
           "Returns ranked moments, scores and any clip paths. Pass outputPath to save JSON with chapters (only replaces if overwrite is true) and full=true for per-query lists.",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
-            .describe("Absolute path to a local video file, e.g. demo.mp4 (MP4, MOV, MKV or WebM; requires ffmpeg)."),
+            .describe(`Absolute path to a local video file, e.g. demo.mp4 (${formatList(FIND_MOMENTS_VIDEO)}; requires ffmpeg).`),
           query: z.string().trim().min(1).max(500).optional()
             .describe('Plain-English visual description to search for, e.g. "whiteboard diagram" (up to 500 chars). Omit for highlights.'),
           queries: z.array(z.string().trim().min(1).max(500)).min(1).max(25).optional()
@@ -120,7 +120,7 @@ export function createMediaTools({
           "Replaces a file only when overwrite is true and returns path, speakers, speakerCount and turnCount (set full=true for all turns).",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
-            .describe("Absolute path to a local audio or video file, e.g. interview.wav (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg)."),
+            .describe(`Absolute path to a local audio or video file, e.g. interview.wav (${recordingFormats()}).`),
           outputPath: z.string().trim().min(1).optional()
             .describe("Optional absolute destination path. Default: <name>-speakers.<format> beside the input. Refuses an existing file unless overwrite is true."),
           format: z.enum(["json", "srt", "vtt", "txt", "text"]).optional()
@@ -170,9 +170,9 @@ export function createMediaTools({
           "Replaces a file only when overwrite is true. Returns path, durationSec, musicRemovedDb and voiceRatio. Returns musicPath only for a separate music WAV.",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
-            .describe("Absolute path to a local audio or video file, e.g. vlog.mp4 (WAV natively; MP3, M4A, FLAC, OGG, MP4, MOV, MKV, WebM via ffmpeg)."),
+            .describe(`Absolute path to a local audio or video file, e.g. vlog.mp4 (${recordingFormats()}).`),
           outputPath: z.string().trim().min(1).optional()
-            .describe("Optional absolute destination path (.wav, .mp4, .mov, .mkv or .webm). Default saves beside the input."),
+            .describe("Optional absolute destination path (.wav, .mp4, .m4v, .mov, .mkv or .webm). Default saves beside the input."),
           stem: z.enum(["voice", "music", "both"]).optional()
             .describe('Which separated stem to export: "voice" (default), "music" or "both". Melodic lead instruments without vocals can partially appear in the voice stem.'),
           musicOutputPath: z.string().trim().min(1).optional()

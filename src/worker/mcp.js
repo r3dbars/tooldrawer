@@ -18,6 +18,7 @@ import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch 
 import { serverCard } from "./server-card.js";
 import { VERSION } from "../version.js";
 import { CATALOG_LIST, LIVE_TOOLS, PROTOCOLS, DEFAULT_PROTOCOL, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_202_INIT, CORS_204_INIT, CORS_404_INIT, JSON_CORS_INIT } from "./shared.js";
+import { MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_VIDEO_MINUTES } from "../tools/limits.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -125,7 +126,7 @@ const OPEN_TOOL_TEXT_DESCRIPTION =
 const DRAWER_TOOLS = [
   drawerTool(
     "clean_audio",
-    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For music use remove_music. For text use transcribe_audio. To speak text use read_aloud. To cut words use edit_video. " + panelCall("audio or video") + " Up to 2 hours; share webUrl if chat blocks downloads."
+    "Reduce fan noise, hiss and room sound behind speech, shorten pauses and save WAV. Use for noisy voice, not music. For music use remove_music. For text use transcribe_audio. To speak text use read_aloud. To cut words use edit_video. " + panelCall("audio or video") + ` Up to ${MAX_CLEAN_AUDIO_HOURS} hours; share webUrl if chat blocks downloads.`
   ),
   drawerTool(
     "cutout",
@@ -137,19 +138,19 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "edit_video",
-    "Cut words, fillers and pauses from an English video by its transcript and save a shorter copy. For text use transcribe_audio. For noise use clean_audio. For music use remove_music. For captions use add_captions. For vertical use reframe_video. For scenes use find_moments. " + panelCall("a video") + " Up to 30 min."
+    "Cut words, fillers and pauses from an English video by its transcript and save a shorter copy. For text use transcribe_audio. For noise use clean_audio. For music use remove_music. For captions use add_captions. For vertical use reframe_video. For scenes use find_moments. " + panelCall("a video") + ` Up to ${MAX_VIDEO_MINUTES} min.`
   ),
   drawerTool(
     "add_captions",
-    "Add word-by-word captions to an English video and save a captioned copy. For text use transcribe_audio. To cut words or pauses use edit_video. For vertical use reframe_video. " + panelCall("a video") + " Up to 30 minutes; check words before saving, and share webUrl for desktop Chrome if chat blocks video."
+    "Add word-by-word captions to an English video and save a captioned copy. For text use transcribe_audio. To cut words or pauses use edit_video. For vertical use reframe_video. " + panelCall("a video") + ` Up to ${MAX_VIDEO_MINUTES} minutes; check words before saving, and share webUrl for desktop Chrome if chat blocks video.`
   ),
   drawerTool(
     "reframe_video",
-    "Crop a wide video into a vertical 9:16 MP4 following the speaker. Use for shape, not edits. To cut words use edit_video. For captions use add_captions. For scene search use find_moments. For text use transcribe_audio. " + panelCall("a video") + " Up to 30 min; share webUrl if chat blocks video."
+    "Crop a wide video into a vertical 9:16 MP4 following the speaker. Use for shape, not edits. To cut words use edit_video. For captions use add_captions. For scene search use find_moments. For text use transcribe_audio. " + panelCall("a video") + ` Up to ${MAX_VIDEO_MINUTES} min; share webUrl if chat blocks video.`
   ),
   drawerTool(
     "find_moments",
-    "Find matching scenes or highlight clips in footage by query or photo and save clips or JSON. Use for visual search, not editing. To cut words use edit_video. For vertical 9:16 use reframe_video. For text use transcribe_audio. For speakers use identify_speakers. " + panelCall("a video") + " Takes videos up to 30 min."
+    "Find matching scenes or highlight clips in footage by query or photo and save clips or JSON. Use for visual search, not editing. To cut words use edit_video. For vertical 9:16 use reframe_video. For text use transcribe_audio. For speakers use identify_speakers. " + panelCall("a video") + ` Takes videos up to ${MAX_VIDEO_MINUTES} min.`
   ),
   drawerTool(
     "identify_speakers",
@@ -157,7 +158,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "remove_music",
-    "Remove background music behind dialogue and save a voice-only or music-only WAV without changing the original. Use for songs or score, not fan hum. For room noise use clean_audio. To cut words in footage use edit_video. " + panelCall("audio or video") + " Up to 15 min; check voice clarity first."
+    "Remove background music behind dialogue and save a voice-only or music-only WAV without changing the original. Use for songs or score, not fan hum. For room noise use clean_audio. To cut words in footage use edit_video. " + panelCall("audio or video") + ` Up to ${MAX_REMOVE_MUSIC_MINUTES} min; check voice clarity first.`
   ),
 ];
 
@@ -191,7 +192,7 @@ const CALLABLE_TOOLS = [
     name: "transcribe_audio",
     title: getToolById("transcribe_audio").name,
     description:
-      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. For noise use clean_audio. For speaker labels use identify_speakers. For video scenes use find_moments. For captions on video use add_captions. " + panelCall("a recording or microphone") + " Up to 500 MB; share webUrl if no panel shows."),
+      callFirst("Transcribe English recordings, voice memos or a microphone and save TXT. For noise use clean_audio. For speaker labels use identify_speakers. For video scenes use find_moments. For captions on video use add_captions. " + panelCall("a recording or microphone") + ` Up to ${MAX_FILE_MB} MB; share webUrl if no panel shows.`),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",

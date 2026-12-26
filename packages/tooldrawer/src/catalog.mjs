@@ -3,6 +3,7 @@
 
 import { VOICE_LIST } from "./tools/voices.mjs";
 import { MEDIA_TOOLS } from "./catalog-media.mjs";
+import { formatList, recordingFormats, IMAGES, EDIT_VIDEO } from "./core/composition.mjs";
 
 // The longest script speak reads. The guides repeat it in words, and tests/tool-facts.test.mjs checks them.
 export const MAX_SPEECH_CHARS = 30_000;
@@ -116,7 +117,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Moonshine-Tiny (quantized ONNX)",
     approxSize: "~21 MB gzip (~32 MB decoded) by default, or ~547 MB for Cohere word timing up to 30 minutes",
     summary: "Turn an English recording into text or timed subtitles locally.",
-    inputSummary: "Local audio file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg).",
+    inputSummary: `Local audio file (${recordingFormats()}).`,
     outputSummary: "With outputPath, a saved transcript file and a short receipt without its contents. Without outputPath, or with full: true, the transcript text, timed segments and subtitles.",
     exampleCli: "tooldrawer transcribe memo.wav --format srt -o memo.srt --json",
     jsonSchema: Object.freeze({
@@ -128,7 +129,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Local recording up to 12 hours. WAV works directly. Other audio and video need FFmpeg.",
+            description: `Local recording up to 12 hours (${recordingFormats()}).`,
           },
           outputPath: {
             type: "string",
@@ -143,7 +144,7 @@ export const LOCAL_TOOLS = Object.freeze([
           format: {
             type: "string",
             enum: ["json", "text", "srt", "vtt"],
-            description: "Transcript output format. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
+            description: "Transcript output format. text is one paragraph without times. txt is accepted as an alias for text. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
           },
           wordTimestamps: { type: "boolean", default: false, description: "Time English words for add-captions with Cohere Transcribe 2 Nano (up to 30 minutes, ~547 MB on first use). Save as JSON to keep word timings." },
           cache: { type: "boolean", default: true, description: "Reuse timed words locally. Disable with the CLI flag (CLI: --no-cache)." },
@@ -232,7 +233,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "OR-MBG (quantized ONNX)",
     approxSize: "~30 MB gzip (~44 MB decoded)",
     summary: "Remove the background from a photo locally and save the subject as a PNG.",
-    inputSummary: "Local image file (PNG, JPEG, WebP, TIFF, AVIF) plus optional background fill, --trim, and --square.",
+    inputSummary: `Local image file (${formatList(IMAGES)}) plus optional background fill, --trim, and --square.`,
     outputSummary: "Cutout PNG file and image metadata (path, width, height, background, bytes, sha256).",
     exampleCli: "tooldrawer cutout product.jpg --bg transparent --trim --square 1024 -o cutout.png --json",
     jsonSchema: Object.freeze({
@@ -244,7 +245,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local image file.",
+            description: `Path to a local image file (${formatList(IMAGES)}).`,
           },
           outputPath: {
             type: "string",
@@ -314,7 +315,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "RNNoise (WASM, bundled)",
     approxSize: "0 MB download (bundled)",
     summary: "Reduce background noise in a voice recording locally, shorten long pauses if asked, and save a cleaned WAV.",
-    inputSummary: "Local audio file (WAV natively; other formats via ffmpeg) plus optional pause shortening controls.",
+    inputSummary: `Local audio file (${recordingFormats()}) plus optional pause shortening controls.`,
     outputSummary: "Cleaned 48 kHz mono PCM WAV file and before/after level & pause-cut statistics.",
     exampleCli: "tooldrawer clean-audio noisy.wav --shorten-pauses --keep-ms 450 --min-ms 900 -o clean.wav --json",
     jsonSchema: Object.freeze({
@@ -326,7 +327,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Local audio or video up to 12 hours. WAV works directly. Other formats need FFmpeg.",
+            description: `Local audio or video up to 12 hours (${recordingFormats()}).`,
           },
           outputPath: {
             type: "string",
@@ -396,7 +397,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Super Resolution 10 (ONNX)",
     approxSize: "240 KB",
     summary: "Enlarge a small image up to 3× locally and save it as a PNG that keeps any transparency.",
-    inputSummary: "Still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+    inputSummary: `Still image (${formatList(IMAGES)}) up to 12 MB, 1,024 pixels per side and 600,000 pixels total.`,
     outputSummary: "PNG file, dimensions, detail, bytes and SHA-256.",
     exampleCli: "tooldrawer upscale photo.jpg -o enlarged.png --json",
     jsonSchema: Object.freeze({
@@ -405,7 +406,7 @@ export const LOCAL_TOOLS = Object.freeze([
         additionalProperties: false,
         required: ["inputPath"],
         properties: {
-          inputPath: { type: "string", minLength: 1, description: "Local image path." },
+          inputPath: { type: "string", minLength: 1, description: `Local image path (${formatList(IMAGES)}).` },
           outputPath: { type: "string", minLength: 1, description: "Destination PNG (CLI: --out). Defaults to <name>-upscaled.png." },
           overwrite: { type: "boolean", default: false, description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file." },
           width: { type: "integer", minimum: 1, maximum: 3072, description: "Export width, up to 3× the original (default)." },
@@ -440,7 +441,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector, run in installed Chrome",
     approxSize: "~580 MB, one time",
     summary: "Cut filler words and shorten long pauses in an English talking-head video locally, then save an edited MP4.",
-    inputSummary: "Local English talking-head video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
+    inputSummary: `Local English talking-head video up to 30 minutes (${formatList(EDIT_VIDEO)}). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.`,
     outputSummary: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256.",
     exampleCli: "tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
     jsonSchema: Object.freeze({
@@ -511,22 +512,22 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) locally",
     approxSize: "~547 MB once, shared with edit-video",
     summary: "Burn word-timed English captions into a new local MP4.",
-    inputSummary: "English MP4, MOV or WebM up to 30 minutes. Uses FFmpeg with libx264, AAC and ffprobe or desktop Chrome.",
+    inputSummary: `English ${formatList(EDIT_VIDEO)} up to 30 minutes. Uses FFmpeg with libx264, AAC and ffprobe or desktop Chrome.`,
     outputSummary: "Captioned MP4, duration, word count, bytes and SHA-256. Full results include timed words.",
     exampleCli: "tooldrawer add-captions vertical.mp4 -o captioned.mp4 --json",
     jsonSchema: Object.freeze({
       input: {
         type: "object", additionalProperties: false, required: ["inputPath"],
         properties: {
-          inputPath: { type: "string", minLength: 1, description: "Local MP4, MOV or WebM up to 30 minutes. Chrome by default, with FFmpeg fallback. Previews require FFmpeg and ffprobe." },
+          inputPath: { type: "string", minLength: 1, description: `Local ${formatList(EDIT_VIDEO)} up to 30 minutes. Chrome by default, with FFmpeg fallback. Previews require FFmpeg and ffprobe.` },
           outputPath: { type: "string", minLength: 1, description: "Default path is <name>-captioned.mp4 (CLI: --out)." },
           layoutPath: { type: "string", minLength: 1, description: "Full Reframe Video JSON or array of timed layouts (CLI: --layout-file)." },
           previewStart: { type: "number", minimum: 0, maximum: 1800, description: "Preview start in seconds, with previewDuration." },
           previewDuration: { type: "number", minimum: 0.01, maximum: 1800, description: "Render this many seconds with FFmpeg." },
           font: { type: "string", maxLength: 64, description: "Installed font family, for example Arial. Defaults to the preset font." },
           fontSize: { type: "integer", minimum: 8, maximum: 256, description: "Font size in pixels, 8 to 256. Default scales with video size." },
-          maxWords: { type: "integer", minimum: 1, maximum: 12, description: "Maximum words per phrase, 1 to 12 (default 5)." },
-          maxLines: { type: "integer", minimum: 1, maximum: 2, description: "Maximum lines per phrase, 1 or 2 (default 2)." },
+          maxWords: { type: "integer", minimum: 1, maximum: 12, default: 5, description: "Maximum words per phrase, 1 to 12 (default 5)." },
+          maxLines: { type: "integer", minimum: 1, maximum: 2, default: 2, description: "Maximum lines per phrase, 1 or 2 (default 2)." },
           safeMargin: { type: "number", minimum: 0, maximum: 0.4, description: "Horizontal inset on each side as a fraction of width." },
           textColor: { type: "string", pattern: "^#[a-fA-F0-9]{6}$", description: "Plain word color as hex, for example #FFFFFF." },
           highlightColor: { type: "string", pattern: "^#[a-fA-F0-9]{6}$", description: "Accent hex color such as #FFD700. Overrides color." },
@@ -567,7 +568,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX), run locally in Node or Chrome",
     approxSize: "~23 MB, one time",
     summary: "Crop a wide video locally to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking.",
-    inputSummary: "Local wide video up to 30 minutes (MP4, MOV or WebM). Use FFmpeg with libx264 and AAC plus ffprobe, or Chrome with H.264 encoding.",
+    inputSummary: `Local wide video up to 30 minutes (${formatList(EDIT_VIDEO)}). Use FFmpeg with libx264 and AAC plus ffprobe, or Chrome with H.264 encoding.`,
     outputSummary: "Vertical 9:16 H.264/AAC MP4 file (720x1280 or 1080x1920), its size, length, detected scenes, counts, bytes and SHA-256 (or scenes only with --analyze-only).",
     exampleCli: "tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
     jsonSchema: Object.freeze({

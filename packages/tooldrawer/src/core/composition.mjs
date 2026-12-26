@@ -2,10 +2,37 @@
 // and agents use it to chain tools through files, so list only file types a
 // tool can really open. Kept free of imports so it loads instantly.
 
+const FORMAT_LABEL = Object.freeze({
+  ".wav": "WAV", ".mp3": "MP3", ".m4a": "M4A", ".aac": "AAC", ".ogg": "OGG", ".opus": "OPUS",
+  ".flac": "FLAC", ".mp4": "MP4", ".m4v": "M4V", ".mov": "MOV", ".webm": "WebM", ".mkv": "MKV",
+  ".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WebP", ".avif": "AVIF",
+  ".tif": "TIFF", ".tiff": "TIFF", ".gif": "GIF",
+  ".txt": "TXT", ".md": "MD", ".srt": "SRT", ".vtt": "VTT", ".json": "JSON",
+});
+
 // WAV is read directly. ffmpeg reads the rest, using only the sound of a video.
-const RECORDINGS = [".wav", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".mp4", ".m4v", ".mov", ".webm", ".mkv"];
+export const RECORDINGS = Object.freeze([
+  ".wav", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".mp4", ".m4v", ".mov", ".webm", ".mkv",
+]);
 // Still images. HEIC is missing on purpose: its codec is not bundled.
-const IMAGES = [".png", ".jpg", ".jpeg", ".webp", ".avif", ".tif", ".tiff", ".gif"];
+export const IMAGES = Object.freeze([".png", ".jpg", ".jpeg", ".webp", ".avif", ".tif", ".tiff", ".gif"]);
+export const EDIT_VIDEO = Object.freeze([".mp4", ".mov", ".webm"]);
+export const FIND_MOMENTS_VIDEO = Object.freeze([".mp4", ".mov", ".mkv", ".webm", ".m4v"]);
+
+export function formatLabels(exts) {
+  return [...new Set(exts.map((ext) => FORMAT_LABEL[ext] ?? ext.replace(/^\./, "").toUpperCase()))];
+}
+
+export function formatList(exts) {
+  const labels = formatLabels(exts);
+  if (labels.length <= 1) return labels[0] ?? "";
+  if (labels.length === 2) return `${labels[0]} or ${labels[1]}`;
+  return `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
+}
+
+export function recordingFormats() {
+  return `WAV natively; ${formatList(RECORDINGS.filter((ext) => ext !== ".wav"))} via ffmpeg`;
+}
 
 const COMPOSITIONS = {
   speak: {
@@ -16,19 +43,19 @@ const COMPOSITIONS = {
     next: [{ tool: "transcribe", goal: "Make timed subtitles that match the voiceover." }],
   },
   transcribe: {
-    accepts: RECORDINGS,
+    accepts: [...RECORDINGS],
     produces: [".txt", ".srt", ".vtt", ".json", ".md"],
     purpose: "Turn up to 12 hours of English speech into a plain text transcript (TXT or MD), JSON or timed subtitles.",
     next: [{ tool: "speak", goal: "Read a TXT transcript of up to 30,000 characters aloud in a clear preset voice." }],
   },
   cutout: {
-    accepts: IMAGES,
+    accepts: [...IMAGES],
     produces: [".png"],
     purpose: "Remove the background from a photo and save the main subject as a PNG.",
     next: [{ tool: "upscale", goal: "Enlarge a small cutout, up to 1,024 pixels per side and 600,000 pixels in total." }],
   },
   "clean-audio": {
-    accepts: RECORDINGS,
+    accepts: [...RECORDINGS],
     produces: [".wav"],
     purpose: "Reduce background noise in a voice recording of up to 12 hours and save the sound as a WAV.",
     next: [
@@ -37,13 +64,13 @@ const COMPOSITIONS = {
     ],
   },
   upscale: {
-    accepts: IMAGES,
+    accepts: [...IMAGES],
     produces: [".png"],
     purpose: "Enlarge a still image of up to 12 MB, 1,024 pixels per side and 600,000 pixels in total, and save it as a PNG.",
     next: [{ tool: "cutout", goal: "Remove the background from the enlarged image." }],
   },
   "edit-video": {
-    accepts: [".mp4", ".mov", ".webm"],
+    accepts: [...EDIT_VIDEO],
     produces: [".mp4"],
     purpose: "Cut filler words and long pauses from an English talking-head video of up to 30 minutes and save an edited MP4.",
     next: [
@@ -52,20 +79,20 @@ const COMPOSITIONS = {
     ],
   },
   "add-captions": {
-    accepts: [".mp4", ".mov", ".webm"],
+    accepts: [...EDIT_VIDEO],
     produces: [".mp4"],
     purpose: "Burn styled English captions into an MP4 without changing the timeline.",
     next: [{ tool: "transcribe", goal: "Save a separate transcript of the captioned video." }],
   },
   "reframe-video": {
-    accepts: [".mp4", ".mov", ".webm"],
+    accepts: [...EDIT_VIDEO],
     produces: [".mp4", ".json"],
     purpose: "Crop a wide video of up to 30 minutes into a vertical 9:16 MP4 that follows the speaker, with optional scene analysis JSON via CLI --analysis-out.",
     next: [{ tool: "add-captions", goal: "Burn word highlights into the vertical video." },
       { tool: "transcribe", goal: "Make subtitles that match the vertical video." }],
   },
   "find-moments": {
-    accepts: [".mp4", ".mov", ".mkv", ".webm", ".m4v"],
+    accepts: [...FIND_MOMENTS_VIDEO],
     produces: [".json", ".mp4", ".jpg"],
     purpose: "Search a local video by text query, reference photo or highlights and return ranked timestamps or exported clips.",
     next: [
@@ -75,13 +102,13 @@ const COMPOSITIONS = {
     ],
   },
   "identify-speakers": {
-    accepts: RECORDINGS,
+    accepts: [...RECORDINGS],
     produces: [".json", ".srt", ".vtt", ".txt"],
     purpose: "Detect up to 8 speakers and their speaking turns in a local audio or video recording.",
     next: [{ tool: "speak", goal: "Read a plain TXT speaker transcript aloud in a clear preset voice." }],
   },
   "remove-music": {
-    accepts: RECORDINGS,
+    accepts: [...RECORDINGS],
     produces: [".wav", ".mp4", ".mov", ".mkv", ".webm", ".m4v"],
     purpose: "Separate speech from background music locally and save a clean stereo WAV or stream-copied video.",
     next: [
