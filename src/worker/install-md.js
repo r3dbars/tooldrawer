@@ -1,12 +1,12 @@
 // /install.md: the setup on /install for agents, written from the same client data.
 // Order and wording follow public/install.html. tests/install-page.test.mjs compares the two.
-import { HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, SETUP } from "../connectors.js";
+import { FILE_PRIVACY, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, SETUP, firstRun } from "../connectors.js";
 import { CLIENT_SETUP } from "../client-setup.js";
 import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../setup-prompt.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import { localRecipes } from "./discovery.js";
 
-export const INSTALL_LEDE = "Give your AI text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing, video reframing, scene search, speaker labels and music removal. Free, with no account or API key.";
+export const INSTALL_LEDE = "Give your AI text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing, video reframing, scene search, speaker labels and music removal. Free on your device. No ToolDrawer account or API key required.";
 const RESULTS = {
   voice: "WAV voiceover",
   transcribe: "English transcript",
@@ -53,6 +53,21 @@ ${VIDEO_NOTE}
 
 ${BATCH_NOTE}
 
+## Make a voiceover with subtitles
+
+With Node.js 20.12 or newer, run these in an empty folder. The first run downloads the package and both models.
+
+${block("sh", `npx -y --ignore-scripts tooldrawer@latest speak "The red kite sailed over the dunes." -o kite.wav
+npx -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt`)}
+
+With local MCP, start a new conversation after setup. Try this request in an empty project folder.
+
+${block("text", "Use ToolDrawer locally to read “The red kite sailed over the dunes.” Save kite.wav and make kite.srt from that recording. Check the subtitle timing and all seven words. Show me both file paths.")}
+
+Pass the returned \`path\` from \`speak\` to \`transcribe\` as \`inputPath\`. Play the WAV and compare the words with the SRT. Check the last word and punctuation.
+
+For a folder, see the agent skills for [narrating scripts](${site}/.well-known/agent-skills/free-text-to-speech/SKILL.md) and [making subtitles](${site}/.well-known/agent-skills/subtitle-generator/SKILL.md).
+
 ## Coding agents: local server
 
 Works on files on this computer. Paste this into the agent:
@@ -73,13 +88,23 @@ Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). The tools open in a pan
 
 ### ChatGPT
 
-Open ${SETUP.chatgpt.href}
+Open [Plugins](${SETUP.chatgpt.href}). Use \`${HOSTED_MCP_URL}\` for the MCP server URL.
 
 ${steps(SETUP.chatgpt.steps)}
 
+${SETUP.chatgpt.limits}
+
 ### Claude
 
-Open ${SETUP.claude.href}
+Open [the Claude connector form](${SETUP.claude.href}). The server URL should be \`${HOSTED_MCP_URL}\`.
 
 ${steps(SETUP.claude.steps)}
+
+${SETUP.claude.limits}
+
+### Check either connection
+
+${firstRun("claude")} Replay the last line, compare it with the transcript and save the TXT file. If the panel or connector is unavailable, [open Speech to Text in the browser](${site}/transcribe).
+
+${FILE_PRIVACY} Files attached to chat go to your chat provider.
 `;
