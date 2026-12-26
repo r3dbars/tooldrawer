@@ -20,6 +20,7 @@ import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
 import { npmTestInvocation, testConcurrencyArgs } from "./loop/test-concurrency.mjs";
+import { pinFiles } from "./pin-files.mjs";
 import { inRepo } from "./test-results.mjs";
 
 const USAGE = `npm run check:fast                     the tests and checks that cover what changed since origin/dev
@@ -84,7 +85,7 @@ const DISCOVERY_SET_NAMES = Object.keys(DISCOVERY_SETS);
 // under a second, so --direct runs them too.
 export const CHECKS = [
   { id: "add-model", quick: true, run: [["node", "scripts/add-model.mjs", "--check"]],
-    roots: ["scripts/add-model.mjs"], paths: ["src/tools/model-files.json"] },
+    roots: ["scripts/add-model.mjs"], paths: pinFiles() },
   { id: "sync-cli-shared", quick: true, run: [["node", "scripts/sync-cli-shared.mjs", "--check"]],
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
   { id: "package-tests", run: [["npm", "test", "--prefix", "packages/tooldrawer"]],

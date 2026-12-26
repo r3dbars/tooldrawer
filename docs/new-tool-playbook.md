@@ -33,15 +33,15 @@ The [browser benchmark](../scripts/bench/run.mjs) has a group for each kind of j
 
 - [ ] Pin exact files by revision and SHA-256.
 
-Start with [model delivery](model-delivery.md). Use the manifest and shared loader for new weights. Some models are pinned beside the code that loads them instead, and the [tools folder guide](../src/tools/AGENTS.md) lists those.
+Start with [which path a new tool takes](model-delivery.md#which-path-a-new-tool-takes). A new tool pins its files in its own `src/tools/<id>/origins.json` and loads them in a bundled worker. The shared manifest is for the tools already on it. The [tools folder guide](../src/tools/AGENTS.md) lists where each model is pinned.
 
 The [model check](../scripts/models.mjs) confirms every mirrored object. `npm run models -- --verify` checks sizes and headers. `npm run models` downloads and checks every hash. Add `--cache` to keep copies in `dist/qa-models` for QA.
 
-**Files to touch.** `src/tools/model-files.json`. Add the model family to `MODEL_IDS` in [src/telemetry/vocab.js](../src/telemetry/vocab.js) if none fits. Run `node scripts/sync-cli-shared.mjs` so the CLI copy matches.
+**Files to touch.** `src/tools/<id>/origins.json`, or `src/tools/model-files.json` for a tool already on the shared manifest. Add the model family to `MODEL_IDS` in [src/telemetry/vocab.js](../src/telemetry/vocab.js) if none fits. Run `node scripts/sync-cli-shared.mjs` so the CLI copy matches.
 
 **How to check it.** `npm run models -- --verify` passes. `node scripts/sync-cli-shared.mjs --check` passes. [tests/delivery.test.mjs](../tests/delivery.test.mjs) and [tests/cached-model.test.mjs](../tests/cached-model.test.mjs) pass.
 
-**Command.** `npm run add-model -- <owner/repo> --revision <commit> --files <a,b>` downloads, hashes, decides gzip, writes the lock entry, syncs the CLI copy and prints the upload list. `npm run add-model -- --check` validates every entry offline. Details in [docs/model-delivery.md](model-delivery.md#adding-a-model).
+**Command.** `npm run add-model -- <owner/repo> --revision <commit> --files <a,b>` downloads, hashes, decides gzip, writes the lock entry, syncs the CLI copy and prints the upload list. For a tool's own pins add `--manifest src/tools/<id>/origins.json`. That skips the CLI copy and the model labels, so then run `node scripts/sync-cli-shared.mjs` and `node scripts/model-labels.mjs` (the new-tool skill adds the file to both). `npm run add-model -- --check` validates every entry offline. Details in [docs/model-delivery.md](model-delivery.md#adding-a-model).
 
 **Missing.** Nothing uploads to the mirror. The command prints the upload commands; the upload is a manual owner step.
 
@@ -59,7 +59,7 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 ### 5. Run on GPU and CPU
 
-Start with CPU. Keep work off the main thread. Follow the [inference path](../src/tools/inference.js) and [engine runtime](../src/tools/engine-runtime.js). Functions serialized into a worker must carry their dependencies with them.
+Start with CPU. Keep work off the main thread. Put the session in a bundled `worker.js`, as [Find Video Moments](../src/tools/find-moments/worker.js) does. Do not send new code to a worker as text: such a function must carry everything it uses with it ([why](model-delivery.md#which-path-a-new-tool-takes)).
 
 Measure first run, repeat run, memory and output quality on the same input. Add a GPU path only after a benchmark, and only for computers until a [physical phone test](device-qa.md) passes. Some drivers return wrong numbers without an error, so check the GPU on a known input before the person's own ([how Background Remover does it](local-runtime-plan.md#how-background-remover-picks-gpu-or-cpu-exists)). Exercise CPU fallback and open the exported file. Record which device, browser and backend produced it.
 

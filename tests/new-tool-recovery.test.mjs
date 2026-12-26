@@ -19,7 +19,7 @@ const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 const COPY_FILES = [
   "AGENTS.md", "package.json", "LICENSE",
   "scripts/args.mjs", "scripts/new-tool.mjs", "scripts/new-tool/art.mjs", "scripts/new-tool/plan.mjs", "scripts/new-tool/preflight.mjs", "scripts/new-tool/templates.mjs",
-  "scripts/add-model.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs",
+  "scripts/add-model.mjs", "scripts/pin-files.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs",
   "scripts/check-fast.mjs", "scripts/bench/tool-metrics.mjs",
   "src/tools/drawers.js", "src/tools/limits.js", "src/tools/registry.js", "src/tools/studio.js",
   "src/tools/examples.js", "src/tools/model-files.json", "src/tools/delivery-policy.js", "src/tools/kokoro-voices.js", "src/tools/phonon-voice-ids.js",
