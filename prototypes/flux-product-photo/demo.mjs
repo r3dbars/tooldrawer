@@ -1,6 +1,6 @@
 import { isMain } from "../../scripts/args.mjs";
 import { crc32, deflateSync } from "node:zlib";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compose, size, overlay, supportsUpscale } from "./compose.mjs";
 
@@ -17,17 +17,31 @@ export function fixture() {
     const d = Math.abs(x - 256);
     const edge = Math.hypot(d, Math.max(0, 130 - y, y - 380) * 5);
     const alpha = 255 * (89 - edge);
-    const light = 1 - ((x - 236) / 180) ** 2;
-    const rgb = y < 139 || y > 376 ? [212, 209, 203]
-      : y < 190 || y > 313 ? [232, 69, 45]
-      : d < 48 && y > 220 && y < 283 && x % 24 < 14 ? [27, 61, 88] : [255, 244, 217];
-    return [...rgb.map(c => c * light), alpha];
+    // Curve the printed band around the can. Leave its four marks fully opaque.
+    const curve = Math.sqrt(Math.max(0, 1 - (d / 89) ** 2));
+    const row = y - 17 * curve;
+    const lid = Math.hypot(d / 89, (y - 130) / 17);
+    const gloss = Math.exp(-(((x - 210) / 14) ** 2));
+    const light = .55 + .45 * curve - (x - 256) / 450;
+    const metal = lid <= 1 || row < 126 || row > 370;
+    const rgb = metal ? [212, 209, 203]
+      : row < 174 || row > 297 ? [232, 69, 45]
+      : d < 48 && row > 204 && row < 267 && (x - 208) % 24 < 14 ? [27, 61, 88] : [255, 244, 217];
+    const shine = lid <= 1 ? (lid > .91 ? 48 : lid > .82 ? -45 : 0)
+      : metal ? 52 * gloss + 40 * Math.cos(row * 1.4) : 18 * gloss;
+    return [...rgb.map(c => c * light + shine), alpha];
   });
-  const photo = overlay(subject, frame(() => [188, 196, 207, 255]));
+  const photo = overlay(subject, frame((x, y) => {
+    const shade = (x + y - 512) / 18;
+    return [188 - shade, 196 - shade, 207 - shade, 255];
+  }));
   const scene = frame((x, y) => {
     const shadow = 85 * Math.exp(-(((x - 280) / 123) ** 2 + ((y - 397) / 16) ** 2));
-    return y < 343 ? [95 + y / 5, 163 + y / 6, 168 + y / 6, 255]
-      : [242 - shadow, 215 - shadow, 177 - shadow, 255];
+    const contact = 65 * Math.exp(-(((x - 256) / 79) ** 2 + ((y - 394) / 6) ** 2));
+    const shade = shadow + contact + x / 20;
+    const glow = y / 6 - x / 15;
+    return y < 343 ? [95 + glow, 163 + glow, 168 + glow, 255]
+      : [242 - shade, 215 - shade, 177 - shade, 255];
   });
   return { photo, subject, scene };
 }
@@ -70,7 +84,15 @@ if (isMain(import.meta)) {
   for (const [name, blob] of Object.entries({
     photo: encode(photo), subject: encode(subject), reference, scene: encode(scene), product: png,
   })) await writeFile(join(dir, name + ".png"), new Uint8Array(await blob.arrayBuffer()), { flag: "wx" });
-  console.log(JSON.stringify({ fixture: true, output: join(dir, "product.png"),
+  // Embed the files read back from disk so the review travels as one offline file.
+  const review = join(dir, "index.html");
+  let html = await readFile(new URL("./review.html", import.meta.url), "utf8");
+  for (const name of ["photo.png", "product.png"]) {
+    const data = await readFile(join(dir, name), "base64");
+    html = html.replaceAll(`="${name}"`, `="data:image/png;base64,${data}"`);
+  }
+  await writeFile(review, html, { flag: "wx" });
+  console.log(JSON.stringify({ fixture: true, review, output: join(dir, "product.png"),
     width: size, height: size, upscaleEligible: supportsUpscale({
       width: size, height: size, size: png.size, type: png.type,
     }) }));

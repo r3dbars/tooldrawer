@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'">
+<title>Product photo · Offline sample</title>
+<style>
+  body { max-width: 1056px; margin: 4vh auto; padding: 0 16px; background: #faf8f3; color: #192f37; font: 1rem/1.5 system-ui, sans-serif }
+  h1 { margin: 0; font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.045em }
+  p { margin: .4rem 0 1rem }
+  section { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2rem }
+  figure { margin: 0 }
+  img { display: block; width: 100%; height: auto; border-radius: .6rem }
+  figcaption { font-weight: 600; margin-bottom: .4rem }
+  a { display: inline-block; padding: .8rem 1.3rem; margin: 1rem 0; border-radius: .5rem; color: white; background: #17535b; font-weight: 600 }
+  a:hover { background: #113b40 }
+  a:focus-visible { outline: 3px solid #a13819; outline-offset: 4px }
+  small { display: block }
+  @media (max-width: 640px) { section { grid-template-columns: 1fr; gap: 1rem } }
+</style>
+<main>
+  <small>Offline sample · Synthetic photo and preset background · No AI</small>
+  <h1>Product photo</h1>
+  <p>Compare the four blue bars, the silver rim and the edges of the tin.</p>
+  <section aria-label="Before and after">
+    <figure>
+      <figcaption>Original</figcaption>
+      <img src="photo.png" width="512" height="512" alt="Red tin with four blue bars against gray">
+    </figure>
+    <figure>
+      <figcaption>Teal wall and sand-colored tabletop</figcaption>
+      <img src="product.png" width="512" height="512" alt="The same tin on a softly lit tabletop">
+      <a href="product.png" download="product-photo.png">Save PNG</a>
+      <small>512 × 512 pixels</small>
+    </figure>
+  </section>
+</main>
+</html>
