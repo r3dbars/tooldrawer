@@ -845,6 +845,13 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
           content.append(el("p", "is-turn-text", turn.text));
         }
 
+        // The whole row plays the turn. Its speaker menu keeps its own click, and a
+        // drag that selects transcript text plays nothing.
+        row.onclick = e => {
+          if (e.target.closest("select, button") || !getSelection().isCollapsed) return;
+          seekAndPlay(turn.start);
+        };
+
         row.append(badge, content);
         turnsContainer.append(row);
       }

@@ -351,6 +351,7 @@ body:not(.standalone) .studio .is-turns {
   border: 1px solid var(--is-border);
   transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
   min-width: 0;
+  cursor: pointer;
 }
 
 .studio .is-turn:hover {
