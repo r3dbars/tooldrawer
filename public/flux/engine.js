@@ -23,14 +23,15 @@ function imageGrid({ width, height, size }) {
   return { width, height, gridWidth, gridHeight, N: gridWidth * gridHeight };
 }
 async function prepare(request) {
-  const { action, prompt } = request;
+  const { action, prompt, allowDownload, revision } = request;
   const grid =
     action === "inspect" || action === "remove" ? null : imageGrid(request);
-  const manifest = await (
-    await fetch(self.location.origin + "/flux/manifest.json")
-  ).json();
-  const key = "klein-" + manifest.revision;
   const root = await navigator.storage.getDirectory();
+  function directory(version) {
+    if (typeof version !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(version))
+      throw Error("Invalid model revision. Reload and try again.");
+    return "klein-" + version;
+  }
   async function remove(dir, name, recursive = false) {
     try {
       await dir.removeEntry(name, { recursive });
@@ -39,15 +40,40 @@ async function prepare(request) {
     }
   }
   if (action === "remove") {
-    await remove(root, key, true);
+    // Use the revision the person inspected. Older callers have only this
+    // private preview's fixed pin. Neither path needs a network request.
+    const version = revision ?? "e7b7dc27f91deacad38e78976d1f2b499d76a294";
+    await remove(root, directory(version), true);
     return postMessage({ stored: 0, ready: false });
   }
+  const response = await fetch(self.location.origin + "/flux/manifest.json");
+  if (response.ok === false) throw Error("Could not load the model manifest.");
+  const manifest = await response.json();
+  const key = directory(manifest.revision);
+  const pins = Object.entries(manifest.files ?? {});
+  if (!pins.length) throw Error("Incomplete model manifest. Reload and try again.");
+  for (const [, pin] of pins) {
+    // Exactly one base64-encoded SHA-256 per block, including a short tail.
+    if (
+      !Number.isSafeInteger(pin?.bytes) ||
+      pin.bytes <= 0 ||
+      !Array.isArray(pin.parts) ||
+      pin.parts.length !== Math.ceil(pin.bytes / block) ||
+      pin.parts.some(
+        (part) => typeof part !== "string" ||
+          !/^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/.test(part),
+      )
+    )
+      throw Error("Incomplete model manifest. Reload and try again.");
+  }
   const dir = await root.getDirectoryHandle(key, { create: true });
+  const canRemember = typeof dir.removeEntry === "function";
   // One receipt per fully verified file, under the same Web Lock and in
   // the same removable OPFS directory as the bytes. Bind the block pins
   // too, even if a manifest changes without a new revision or filename.
   async function receipt(name, pin, file) {
     if (
+      !canRemember ||
       file.size !== pin.bytes ||
       !Number.isSafeInteger(file.lastModified) ||
       file.lastModified <= 0 ||
@@ -95,26 +121,25 @@ async function prepare(request) {
   }
   const entries = [];
   let stored = 0,
+    transferTotal = 0,
     total = 0;
-  for (const [name, pin] of Object.entries(manifest.files)) {
-    if (
-      !Number.isSafeInteger(pin.bytes) ||
-      pin.bytes <= 0 ||
-      !Array.isArray(pin.parts) ||
-      pin.parts.length !== Math.ceil(pin.bytes / block)
-    )
-      throw Error("Incomplete model manifest. Reload and try again.");
+  for (const [name, pin] of pins) {
     const handle = await dir.getFileHandle(pin.sha256, { create: true });
     const file = await handle.getFile();
     const marker = "verified-" + pin.sha256;
     const verified = await matches(marker, await receipt(name, pin, file));
     stored += Math.min(file.size, pin.bytes);
+    // Resume fetches the entire incomplete block, including its saved prefix.
+    if (file.size < pin.bytes)
+      transferTotal += pin.bytes - Math.floor(file.size / block) * block;
     total += pin.bytes;
     entries.push({ handle, name, pin, file, marker, verified });
   }
-  if (!entries.length) throw Error("Incomplete model manifest. Reload and try again.");
   if (action === "inspect")
-    return postMessage({ stored, ready: entries.every((entry) => entry.verified) });
+    return postMessage({
+      stored, total, revision: manifest.revision,
+      ready: entries.every((entry) => entry.verified),
+    });
   const a = await navigator.gpu?.requestAdapter({
     powerPreference: "high-performance",
   });
@@ -134,19 +159,29 @@ async function prepare(request) {
   const { quota, usage } = await navigator.storage.estimate();
   if (quota - usage < total - stored)
     throw Error("Free more disk space for this browser, then try again.");
+  // A different tab may have removed the model since inspect. Permission
+  // applies only to this request, including repair of same-size damage.
+  function requireDownload() {
+    if (allowDownload !== true)
+      throw Object.assign(Error("Download or repair the model to continue."), {
+        code: "needs_download",
+      });
+  }
+  if (stored < total) requireDownload();
   const files = {};
-  let received = 0,
+  let checked = 0,
+    received = 0,
     last = 0;
   status(stored ? "Verifying saved model…" : "Downloading to this browser…");
   for (const { handle, name, pin, file, marker, verified } of entries) {
     if (verified && (await spotCheck(file, pin))) {
       files[name] = file;
-      received += pin.bytes;
+      checked += pin.bytes;
       continue;
     }
     // Invalidate before any truncation or repair, even if the worker is
     // terminated between writes and the timestamp does not advance.
-    if (pin.sha256) await remove(dir, marker);
+    if (canRemember && pin.sha256) await remove(dir, marker);
     const stream = await handle.createSyncAccessHandle();
     try {
       if (stream.getSize() > pin.bytes) stream.truncate(pin.bytes);
@@ -158,7 +193,13 @@ async function prepare(request) {
         const present = stream.getSize() >= at + size;
         if (present && stream.read(view, { at }) !== size)
           throw Error("Could not read the saved model. Retry to resume.");
-        if (!present || (await digest(view)) !== pin.parts[i]) {
+        const download = !present || (await digest(view)) !== pin.parts[i];
+        if (download) {
+          requireDownload();
+          if (present) {
+            transferTotal += size;
+            status("Repairing the saved model…");
+          }
           const response = await fetch(
             self.location.origin + "/flux/files/" + name + "?part=" + i,
             {
@@ -174,17 +215,19 @@ async function prepare(request) {
             );
           if (stream.write(bytes, { at }) !== size)
             throw Error("Could not save the model. Check free disk space.");
+          received += size;
         }
-        received += size;
-        if (performance.now() - last > 180) {
+        checked += size;
+        if (performance.now() - last > 180 || (download && received === transferTotal)) {
           last = performance.now();
-          if (stored === total)
+          if (download)
+            postMessage({ transfer: { received, total: transferTotal } });
+          else
             status(
               "Checking saved model · " +
-                Math.floor((received / total) * 100) +
+                Math.floor((checked / total) * 100) +
                 "%",
             );
-          else postMessage({ transfer: { received, total } });
         }
       }
       stream.flush();

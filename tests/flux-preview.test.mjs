@@ -99,12 +99,12 @@ test("verified browser bytes are reused, damaged bytes repaired, bad downloads r
   assert.deepEqual(requested, [1024, 1024, 24 * 4608 * 4608 * 4]);
   assert.equal(requests, 0);
   stored[0] = 0;
-  await context.prepare({ action: "generate" });
+  await context.prepare({ action: "generate", allowDownload: true });
   assert.equal(requests, 1);
   assert.deepEqual(stored, input);
   stored[0] = 0;
   bad = true;
-  await assert.rejects(context.prepare({ action: "generate" }), /verification/);
+  await assert.rejects(context.prepare({ action: "generate", allowDownload: true }), /verification/);
   assert.equal(stored[0], 0);
   assert.equal(closed, 4);
 });
