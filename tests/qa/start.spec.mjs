@@ -224,7 +224,7 @@ test("@site image, audio and video demos lead to their tools", async ({ page }) 
   for (const [id, anchor] of [["edit-video","fillers"], ["reframe-video","reframe"], ["add-captions","captions"]]) {
     await expect(page.locator('#drawer a[href="#' + anchor + '"]')).toHaveCount(1);
     await expect(page.locator('#video a[href="/' + id + '"]')).toHaveCount(1);
-    await expect(page.locator('#video [data-send="https://tooldrawer.app/' + id + '"]')).toHaveCount(1);
+    await expect(page.locator('#video .foot', { has: page.locator('a[href="/' + id + '"]') }).locator(".where")).toHaveText("Needs a computer.");
   }
 });
 

@@ -425,7 +425,7 @@ const TOOLS = {
       await expect(upscale).toBeVisible();
       await ready(upscale);
       const big = await pixels(page, await save(btn(upscale, "Save PNG"), /subject-cutout-upscaled\.png$/));
-      expect([big.width, big.height]).toEqual(surface === "web" ? [1440, 1080] : [1080, 810]);
+      expect([big.width, big.height]).toEqual([1440, 1080]);
       expect(big.at(6, 6)[3], "alpha survives the handoff").toBe(0);
       expect(big.at(big.width / 2, big.height / 2)[3]).toBeGreaterThan(240);
       // A card keeps the upscaler's result. A later handoff into it asks for
@@ -465,7 +465,7 @@ const TOOLS = {
       }
       await btn(root, "Fit image").click();
       const full = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
-      expect(pngSize(full)).toEqual(surface === "web" ? { width: 640, height: 480 } : { width: 480, height: 360 });
+      expect(pngSize(full)).toEqual({ width: 640, height: 480 });
       const width = root.getByRole("spinbutton", { name: /Export width/ });
       await width.fill("0");
       await expect(btn(root, "Save PNG")).toBeDisabled();
