@@ -8,7 +8,24 @@ async function digest(bytes) {
     ),
   );
 }
-async function prepare({ action, prompt, size }) {
+// Generate accepts a pixel pair or the original square-only size field.
+function imageGrid({ width, height, size }) {
+  if (width === undefined && height === undefined)
+    width = height = size === 1024 ? 1024 : 512;
+  if (
+    !(width === 512 && height === 512) &&
+    !(width === 1024 && [576, 768, 1024].includes(height)) &&
+    !(height === 1024 && [576, 768].includes(width))
+  )
+    throw Error("Choose a supported image size.");
+  const gridWidth = width / 16,
+    gridHeight = height / 16;
+  return { width, height, gridWidth, gridHeight, N: gridWidth * gridHeight };
+}
+async function prepare(request) {
+  const { action, prompt } = request;
+  const grid =
+    action === "inspect" || action === "remove" ? null : imageGrid(request);
   const manifest = await (
     await fetch(self.location.origin + "/flux/manifest.json")
   ).json();
@@ -43,11 +60,10 @@ async function prepare({ action, prompt, size }) {
     throw Error(
       "This preview needs a WebGPU device with 768 MiB storage buffers. No model was downloaded.",
     );
-  // Largest FP32 attention tensor is 24 heads × (512 text + 4096 image tokens)².
-  const side = size === 1024 ? 1024 : 512;
-  const limit = Math.max(805306368, 4 * 24 * (512 + (side / 16) ** 2) ** 2);
+  // FP32 transformer attention also covers the smaller VAE attention (4N)².
+  const limit = Math.max(805306368, 4 * 24 * (512 + grid.N) ** 2);
   if (Math.min(a.limits.maxStorageBufferBindingSize, a.limits.maxBufferSize) < limit)
-    throw Error("This GPU cannot allocate a 1024 image. Choose 512 × 512.");
+    throw Error("This image is too large for this GPU. Choose 512 × 512.");
   const { quota, usage } = await navigator.storage.estimate();
   if (quota - usage < total - stored)
     throw Error("Free more disk space for this browser, then try again.");
@@ -104,7 +120,7 @@ async function prepare({ action, prompt, size }) {
     files[name] = await handle.getFile();
   }
   status("Reading your description…");
-  await generate(prompt, files, a, side, limit);
+  await generate(prompt, files, a, grid, limit);
 }
 self.onmessage = ({ data }) =>
   navigator.locks
@@ -122,10 +138,9 @@ self.onmessage = ({ data }) =>
       }),
     );
 
-async function generate(input, files, a, S, limit) {
-  const G = S / 16,
-    N = G * G,
-    T = 512,
+async function generate(input, files, a, grid, limit) {
+  const { width, height, gridWidth, gridHeight, N } = grid;
+  const T = 512,
     L = T + N,
     D = 3072;
   const meta = await (
@@ -323,7 +338,7 @@ ${body}`;
     }
     return o;
   }
-  function mm(A, name, M, conv = 0) {
+  function mm(A, name, M, convWidth = 0) {
     const [O, C, K = 1] = meta[name + ".weight"][0],
       R = C * K * K,
       Y = buf(M * O * 4);
@@ -332,7 +347,7 @@ ${body}`;
       [A, W(name + ".weight"), Y],
       `
 const M=${M}u;const R=${R}u;const O=${O}u;
-${K == 1 ? "" : `fn readA(row:u32,k:u32)->f32{let x=row%${conv}u+k%3u-1u;let y=row/${conv}u+(k/3u)%3u-1u;if(x>=${conv}u||y>=${conv}u){return 0.;}return a[(y*${conv}u+x)*${C}u+k/9u];}`}
+${K == 1 ? "" : `fn readA(row:u32,k:u32)->f32{let x=row%${convWidth}u+k%3u-1u;let y=row/${convWidth}u+(k/3u)%3u-1u;if(x>=${convWidth}u||y>=${M / convWidth}u){return 0.;}return a[(y*${convWidth}u+x)*${C}u+k/9u];}`}
 var<workgroup> ta:array<f32,512>; var<workgroup> tb:array<f32,512>;
 @compute @workgroup_size(8,8) fn main(@builtin(local_invocation_id) l:vec3u,@builtin(workgroup_id) g:vec3u){
 let id=l.y*8u+l.x;let m=g.y*32u;let n=g.x*32u;
@@ -418,7 +433,7 @@ for(var j=il;j<${K}u;j+=128u){let ix=${src};let v=(a[ix]-mean)*r;let res=${formu
       `let h=i%128u;let t=i/${heads * 128}u;${
         qwen
           ? `let theta=f32(t)*pow(1000000.,-f32(h%64u)/64.);let other=i^64u;let signum=select(-1.,1.,h>=64u);`
-          : `let axis=h/32u;let p=t-512u;var coord=0u;if(t<512u && axis==3u){coord=t;}if(t>=512u){if(axis==1u){coord=p/${G}u;}if(axis==2u){coord=p%${G}u;}}
+          : `let axis=h/32u;let p=t-512u;var coord=0u;if(t<512u && axis==3u){coord=t;}if(t>=512u){if(axis==1u){coord=p/${gridWidth}u;}if(axis==2u){coord=p%${gridWidth}u;}}
 let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=select(-1.,1.,(h&1u)==1u);`
       }`,
     );
@@ -586,15 +601,16 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
   }
   async function decode(z) {
     await load(["decoder.", "post_quant_conv.", "bn."]);
-    let size = G * 2,
+    let cols = gridWidth * 2,
+      rows = gridHeight * 2,
       c = 512;
     let x = op(
       N * 128,
       [z, W("bn.running_mean"), W("bn.running_var")],
       `a[r*128u+j]*sqrt(${bf("c", "j")}+0.0001)+${bf("b", "j")}`,
-      `let px=i/32u;let y=px/${size}u;let col=px%${size}u;let j=i%32u*4u+y%2u*2u+col%2u;let r=y/2u*${G}u+col/2u;`,
+      `let px=i/32u;let y=px/${cols}u;let col=px%${cols}u;let j=i%32u*4u+y%2u*2u+col%2u;let r=y/2u*${gridWidth}u+col/2u;`,
     );
-    const conv = (x, name) => mm(x, name, size * size, size);
+    const conv = (x, name) => mm(x, name, cols * rows, cols);
     x = conv(conv(x, "post_quant_conv"), "decoder.conv_in");
     async function block(name) {
       let y = conv(
@@ -620,7 +636,7 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
           conv(y, p + "to_q"),
           conv(y, p + "to_k"),
           conv(y, p + "to_v"),
-          size * size,
+          cols * rows,
           1,
           512,
         ),
@@ -632,12 +648,13 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
       let u = "decoder.up_blocks." + i + ".";
       for (let j = 0; j < 3; j++) await block(u + "resnets." + j);
       if (i < 3) {
-        size *= 2;
+        cols *= 2;
+        rows *= 2;
         x = conv(
           op(
-            size * size * c,
+            cols * rows * c,
             [x],
-            `a[((i/${c * size * 2}u)*${size / 2}u+(i/${c * 2}u)%${size / 2}u)*${c}u+i%${c}u]`,
+            `a[((i/${c * cols * 2}u)*${cols / 2}u+(i/${c * 2}u)%${cols / 2}u)*${c}u+i%${c}u]`,
           ),
           u + "upsamplers.0.conv",
         );
@@ -651,18 +668,23 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
   }
   async function draw(z) {
     let x = await read(await decode(z));
+    if (x.length !== width * height * 3) throw Error("Unexpected image dimensions.");
     if (!x.every(Number.isFinite)) throw Error("non-finite RGB");
-    let cn = new OffscreenCanvas(S, S);
+    let cn = new OffscreenCanvas(width, height);
     let ctx = cn.getContext("2d"),
-      im = ctx.createImageData(S, S);
-    for (let i = 0; i < S * S; i++) {
+      im = ctx.createImageData(width, height);
+    for (let i = 0; i < width * height; i++) {
       for (let j = 0; j < 3; j++)
         im.data[i * 4 + j] = (1 + x[i * 3 + j]) * 127.5;
       im.data[i * 4 + 3] = 255;
     }
     ctx.putImageData(im, 0, 0);
     const blob = await cn.convertToBlob({ type: "image/png" });
-    postMessage({ blob, size:S, stored: true, ready: true });
+    postMessage({
+      blob, width, height,
+      ...(width === height ? { size: width } : {}),
+      stored: true, ready: true,
+    });
   }
   async function main() {
     let prompt = await textEncoder();
