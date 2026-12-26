@@ -250,7 +250,7 @@ describe("Group A: Real HTTP wire transfer size, gzip decode & honest transfer a
     globalThis.fetch = loopbackFetch;
     globalThis.caches = createMockCacheStorage();
     try {
-      const b1 = await fetchOriginAsset(unmirrored, "synth-origin", "model.onnx", "td-synth-a4-v1");
+      const b1 = await fetchOriginAsset(unmirrored, "synth-origin", "model.onnx", "td-synth-a4-v1", { allowDownload: true });
       assert.deepEqual(Buffer.from(b1), SMALL_RAW);
       assert.equal(srv.logs.at(-1).path, originPath);
       assert.equal(srv.logs.some(l => l.path.startsWith("/mirror/")), false);
@@ -272,7 +272,7 @@ describe("Group A: Real HTTP wire transfer size, gzip decode & honest transfer a
         [originPath]: { body: SMALL_RAW },
       });
       globalThis.caches = createMockCacheStorage();
-      const b2 = await fetchOriginAsset(mirrored, "synth-origin", "model.onnx", "td-synth-a4-v2");
+      const b2 = await fetchOriginAsset(mirrored, "synth-origin", "model.onnx", "td-synth-a4-v2", { allowDownload: true });
       assert.deepEqual(Buffer.from(b2), SMALL_RAW);
       assert.equal(srv.logs.at(-1).path, mirrorGz);
       assert.equal(srv.logs.at(-1).wireBodyBytes, SMALL_GZ.length);

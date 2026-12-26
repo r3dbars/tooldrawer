@@ -17,5 +17,5 @@ export const FIND_MOMENTS_ASSETS = listOriginAssets(origins);
 export const FIND_MOMENTS_TOTAL_BYTES = FIND_MOMENTS_ASSETS.reduce((sum, asset) => sum + asset.bytes, 0);
 
 export async function fetchFindMomentsAsset(file, signal, progress, note) {
-  return fetchOriginAsset(origins, FIND_MOMENTS_MODEL_KEY, file, FIND_MOMENTS_CACHE, signal, progress, note);
+  return fetchOriginAsset(origins, FIND_MOMENTS_MODEL_KEY, file, FIND_MOMENTS_CACHE, { signal, progress, note, allowDownload: true });
 }
