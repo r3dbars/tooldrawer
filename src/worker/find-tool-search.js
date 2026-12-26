@@ -55,7 +55,11 @@ function search(query, scope, rank, terms) {
   if (current === "add-captions" || current === "reframe-video") return result;
   const normalized = jobTerms.normalizeRequest(query);
   if (current === "transcribe" && transcriptionFirst(normalized)) return result;
-  const candidates = rank(query)
+  const rankedClasses = rank(query);
+  // An older model cannot compare its winner to a tool it never learned.
+  // Check coverage before filtering out ineligible jobs for this request.
+  if (live.has(current) && !rankedClasses.some(r => r.id === current)) return result;
+  const candidates = rankedClasses
     .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
     .filter((r) => !(result.strongCatalog && r.id === "unsupported"))
     .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(normalized))
