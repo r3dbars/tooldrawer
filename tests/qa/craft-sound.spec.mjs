@@ -65,10 +65,14 @@ test("@craft effects stay quiet while recording and return after cancel", async 
     window.__starts = 0;
   });
   await page.keyboard.press("Control+Shift+K");
-  await page.locator("#td-commands summary").click();
-  await page.keyboard.press("Escape");
+  // A phone has no shortcut list to open, so press the button every screen has.
+  await page.locator("#td-commands").getByRole("button", { name: "Close" }).click();
+  await expect(page.locator("#td-commands")).toBeHidden();
   expect(await page.evaluate(() => window.__starts)).toBe(0);
   await page.locator("#tx-cancel").click();
   await expect(page.locator(".app")).not.toHaveClass(/recording/);
-  expect(await startsAfterDrawer(page)).toBeGreaterThan(0);
+  // Record is silent, so this is the page's first sound. The output opens
+  // beside the click and the tick follows once it is ready.
+  await page.locator("#toolSwitch").click();
+  await expect.poll(() => page.evaluate(() => window.__starts)).toBeGreaterThan(0);
 });
