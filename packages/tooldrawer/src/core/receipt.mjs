@@ -21,6 +21,7 @@ const FIELDS = {
   cutout: {
     width: "number", height: "number", originalWidth: "number", originalHeight: "number", background: "string",
     transparentRatio: "number", trimmed: "boolean", square: "number", cachedModel: "boolean",
+    holesFound: "number", holesFilled: "number",
   },
   "clean-audio": {
     sampleRate: "number", originalDurationSec: "number", durationSec: "number", shortenedPauses: "boolean",

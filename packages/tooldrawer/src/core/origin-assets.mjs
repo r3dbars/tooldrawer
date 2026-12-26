@@ -91,6 +91,12 @@ async function findSaved(folder, model, { repair = false } = {}) {
   return null;
 }
 
+// QA inventory must leave damaged files in the original cache untouched.
+export async function findCachedOrigin(folder, model) {
+  const saved = await findSaved(folder, model);
+  return saved && { path: saved.path, sha256: model.sha256 };
+}
+
 function askedWait(headers) {
   const text = headers.get("retry-after")?.trim();
   if (!text) return 0;

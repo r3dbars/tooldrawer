@@ -17,7 +17,7 @@ const RESULTS = {
   },
   cutout: {
     tool: "cutout", inputPath: "/in/a.jpg", path: "/out/a.png", width: 512, height: 512, originalWidth: 800, originalHeight: 600,
-    background: "transparent", transparentRatio: 0.4, trimmed: false, square: 512, ...saved, cachedModel: false,
+    background: "transparent", transparentRatio: 0.4, holesFound: 2, holesFilled: 1, trimmed: false, square: 512, ...saved, cachedModel: false,
   },
   "clean-audio": {
     tool: "clean-audio", inputPath: "/in/a.wav", path: "/out/a.wav", sampleRate: 48000, originalDurationSec: 9, durationSec: 8,

@@ -58,7 +58,7 @@ test("Kokoro voices have unique ids, names and seeds, with a region from the id"
 
 test("the Worker and the CLI offer the same Kokoro voices, with the same default", async () => {
   const ids = KOKORO_VOICES.map((v) => v.id);
-  const rpc = async (method, params) => (await (await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST",
+  const rpc = async (method, params) => (await (await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), {}, {})).json()).result;
   const readAloud = (await rpc("tools/list")).tools.find((tool) => tool.name === "read_aloud");
   assert.deepEqual(readAloud.inputSchema.properties.voice.enum, ids);

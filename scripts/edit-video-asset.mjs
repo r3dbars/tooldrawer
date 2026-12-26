@@ -141,7 +141,7 @@ ${exported.map(([file, ways]) => `export { ${ways.join(", ")} } from ${JSON.stri
   // Shorten local identifiers consistently across the three editors and their
   // shared reader. Leave property names, exports and Bun's optimizations alone.
   // Both the URL and the digest checked in chat must describe the final bytes.
-  const { code } = await minify(await result.outputs[0].text(), { module: true, ecma: 2022, compress: false });
+  const { code } = await minify(await result.outputs[0].text(), { module: true, ecma: 2022, compress: { passes: 1 } });
   const sha256 = crypto.createHash("sha256").update(code).digest("hex");
   const file = `/edit-video-local-${sha256.slice(0, 12)}.js`;
   return { path: file, code, plugin: pagePlugin({ root, file, sha256, exported, lent }) };

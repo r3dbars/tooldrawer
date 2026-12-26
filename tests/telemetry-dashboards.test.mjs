@@ -76,7 +76,7 @@ test("fallback, handshake and control insights use only known actions and modes"
 test("MCP error insight bands every declared argument and latency reports p95 by tool", async () => {
   // Drift check: the argument names the server declares.
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
-  const { result } = await (await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST", body }), {}, {})).json();
+  const { result } = await (await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST", headers: { "content-type": "application/json" }, body }), {}, {})).json();
   const declared = new Set(result.tools.flatMap(tool => Object.keys(tool.inputSchema.properties)));
   // YouTube Transcript is gone, but cached tool lists still send youtube_url and
   // get an error, so the error insight keeps its band.

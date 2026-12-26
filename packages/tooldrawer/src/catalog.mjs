@@ -304,6 +304,8 @@ export const LOCAL_TOOLS = Object.freeze([
           originalWidth: { type: "integer" },
           originalHeight: { type: "integer" },
           background: { type: "string" },
+          holesFound: { type: "integer", description: "Enclosed gaps detected inside the subject." },
+          holesFilled: { type: "integer", description: "Gaps restored after a second model checked them." },
           transparentRatio: { type: "number", description: "Share of the picture removed, from 0 to 1." },
           trimmed: { type: "boolean" },
           square: { type: ["integer", "null"], description: "Square canvas size in pixels, or null." },

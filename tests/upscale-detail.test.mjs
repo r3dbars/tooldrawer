@@ -1,10 +1,9 @@
 // Image Upscaler panel: the website has Export width and no Detail slider. Chat
-// still mixes the 2016 model, so its slider skips passed positions and Save
+// adjusts the 4× RGB image, so its slider skips passed positions and Save
 // waits for the one it shows.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setHostSave } from "../src/tools/controls.js";
-import { applyDetail, lumaDiff } from "../src/tools/photo-detail.js";
 import { upscale } from "../src/tools/photos.js";
 
 const W = 8, H = 6;
@@ -82,7 +81,6 @@ async function mount(t, { site, result }) {
 }
 
 const rgb = Uint8ClampedArray.from({ length: W * H * 48 }, (_, i) => (i * 13) % 256);
-const luma = Uint8ClampedArray.from({ length: W * H * 9 }, (_, i) => (i * 11) % 256);
 
 function blendExpected(base, amount) {
   const out = new Uint8ClampedArray(base.length);
@@ -134,16 +132,16 @@ test("the website upscaler has Export width and no Detail slider, and Save write
 });
 
 test("the chat Detail slider skips passed positions and Save waits for the one it shows", async (t) => {
-  const { shown, file, steps, fields } = await mount(t, { site: false, result: luma });
+  const { shown, file, steps, fields } = await mount(t, { site: false, result: rgb });
   const [, viewport, detail, note, , saves] = shown;
   const photo = viewport.children[0];
   const slider = detail.children[0], save = saves.children[1];
-  const { data: base } = photo.getContext().getImageData(0, 0, W * 3, H * 3);
-  const expected = (amount) => applyDetail(base, lumaDiff(base, luma), amount, new Uint8ClampedArray(base.length));
+  const { data: base } = photo.getContext().getImageData(0, 0, W * 4, H * 4);
+  const expected = (amount) => blendExpected(base, amount);
 
   assert.deepEqual(fields.map((n) => n.type), ["range", "number"]);
   assert.match(note.textContent, /Check fine edges and lettering at full size\. Lower Detail if letters change/);
-  assert.deepEqual(photo.pixels, expected(0.5), "opens at the chat default");
+  assert.deepEqual(photo.pixels, expected(1), "opens at the chat default");
 
   const puts = photo.puts;
   for (const value of ["80", "55", "20", "35"]) {

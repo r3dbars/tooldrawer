@@ -20,7 +20,7 @@ import { isMain, readArgs, refuse } from "../args.mjs";
 import { currentQaRun } from "../loop/qa-run.mjs";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 import { findCachedAsset, getCacheDir, PREPARE_TARGETS } from "../../packages/tooldrawer/src/core/assets.mjs";
-import { expandOriginModels, fetchOriginModel } from "../../packages/tooldrawer/src/core/origin-assets.mjs";
+import { expandOriginModels, findCachedOrigin } from "../../packages/tooldrawer/src/core/origin-assets.mjs";
 import { CAPTION_FILES, VIDEO_FILES } from "../../packages/tooldrawer/src/core/video-assets.mjs";
 import { DEFAULT_VOICE } from "../../packages/tooldrawer/src/tools/voices.mjs";
 import reframe from "../../packages/tooldrawer/src/shared/reframe-origins.json" with { type: "json" };
@@ -56,13 +56,9 @@ export async function coverageCache(command, cache, pins = origins[command]) {
   const hits = [], missing = [];
   if (pins) {
     for (const model of expandOriginModels(pins)) {
-      try {
-        const { path, sha256 } = await fetchOriginModel(command, command, model, { offline: true });
-        hits.push({ path, sha256 });
-      } catch (error) {
-        if (error.errCode !== "offline") throw error;
-        missing.push(model.name);
-      }
+      const hit = await findCachedOrigin(command, model);
+      if (hit) hits.push(hit);
+      else missing.push(model.name);
     }
   } else if (required) {
     for (const [key, name] of flatFiles(command)) {

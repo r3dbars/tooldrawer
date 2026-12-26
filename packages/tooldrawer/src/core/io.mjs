@@ -36,6 +36,11 @@ async function beforePublish(signal) {
   signal.throwIfAborted();
 }
 
+// Internal integrity failure. The cache layer translates it to a public error.
+class IntegrityError extends Error {
+  code = "hash_mismatch";
+}
+
 export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit, publish = rename, digest, sync = false } = {}) {
   const target = resolve(filePath);
   const dir = dirname(target);
@@ -55,7 +60,7 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
     if (digest) {
       const got = await hashFile(tmp, signal);
       if (got.sha256 !== digest) {
-        throw Object.assign(new Error("Temporary file failed its integrity check."), { code: "hash_mismatch" });
+        throw new IntegrityError("Temporary file failed its integrity check.");
       }
     }
     if (signal) await beforePublish(signal);
