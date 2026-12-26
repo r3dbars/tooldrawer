@@ -406,7 +406,8 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
       copyBtn.textContent = "Copy failed";
     }
     copyTimer = setTimeout(resetCopy, 1800);
-  });
+  }, true);
+  copyBtn.setAttribute("data-focus-result", "");
 
   let nextSaveSeq = 0;
   let completedSaveSeq = 0;
@@ -473,13 +474,12 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     return finishSave(result, saveSeq, saveRevision, saveMutation, saveActivation);
   };
 
-  const saveJsonBtn = button("Save JSON", () => doSave("json", "application/json", formatSpeakersJson), true);
-  saveJsonBtn.setAttribute("data-focus-result", "");
+  const saveJsonBtn = button("Save JSON", () => doSave("json", "application/json", formatSpeakersJson));
   const saveSrtBtn = button("Save SRT", () => doSave("srt", "application/x-subrip", formatSpeakersSrt));
   const saveVttBtn = button("Save VTT", () => doSave("vtt", "text/vtt", formatSpeakersVtt));
   const saveTxtBtn = button("Save TXT", () => doSave("txt", "text/plain", formatSpeakersTxt));
 
-  exportBar.append(saveJsonBtn, copyBtn, saveSrtBtn, saveVttBtn, saveTxtBtn);
+  exportBar.append(copyBtn, saveTxtBtn, saveSrtBtn, saveVttBtn, saveJsonBtn);
 
   let sendTimer;
   function resetSend() {
