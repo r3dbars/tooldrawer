@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { guardArgs, isMain, refuse } from "./args.mjs";
 import { DEFAULT_SCALES } from "../tests/fixtures/scale-catalog.mjs";
-import { DOMAINS, evaluateGeneratorProbe, evaluateScaleMetrics } from "./scale-regression/contracts.mjs";
+import { DOMAINS, evaluateCatalogGrowth, evaluateGeneratorProbe, evaluateScaleMetrics } from "./scale-regression/contracts.mjs";
 import { materializeScale, readLiveCatalogIds } from "./scale-regression/materialize.mjs";
 import { measureScaleSubprocess, runGeneratorSweep } from "./scale-regression/measure.mjs";
 import { checkoutStatus, createIsolatedRoot, removeIsolatedRoot, REPO_ROOT } from "./scale-regression/workspace.mjs";
@@ -21,6 +21,8 @@ Options:
   --scales <list>    Comma-separated scales: current,25,50,100 (default: current,25,50,100)
   --mode <name>      fast (no Chrome, default) or full (headless Chrome with ?td_probe=audit)
   --only <list>      Comma-separated domains: navigation,generator,search,mcp,bundles
+  --catalog-aware <file>  Also check the frozen private review at all four default scales.
+                     Requires search. Either verdict can fail. Omits query samples.
   --qa-port <port>   Local port for --mode full browser checks (default: QA_PORT or 9135)
   --out <path>       Write full JSON report to this file
   --json             Print full JSON report to stdout
@@ -45,7 +47,10 @@ export function parseScaleArgs(argv) {
     const a = argv[i];
     if (a === "--json") opts.json = true;
     else if (a === "--report-only") opts.reportOnly = true;
-    else if (a === "--scales" || a.startsWith("--scales=")) {
+    else if (a === "--catalog-aware" || a.startsWith("--catalog-aware=")) {
+      if (opts.catalogAware) refuse("Supply --catalog-aware only once.", USAGE);
+      opts.catalogAware = take("--catalog-aware", a.includes("=") ? a.slice("--catalog-aware=".length) : argv[++i]);
+    } else if (a === "--scales" || a.startsWith("--scales=")) {
       const raw = a.includes("=") ? a.slice(9) : take("--scales", argv[++i]);
       opts.scales = raw.split(",").map((s) => s.trim()).filter(Boolean).map((s) => {
         if (s === "current") return "current";
@@ -96,6 +101,16 @@ export async function runScaleRegression(opts = {}, { repoRoot = REPO_ROOT, log 
   const runBrowser = mode === "full";
   const wantGenerator = domains.includes("generator");
   const scaleDomains = domains.filter((d) => d !== "generator");
+  const catalogAware = opts.catalogAware !== undefined;
+  if (catalogAware) {
+    if (!scaleDomains.includes("search") || JSON.stringify(scales) !== JSON.stringify(DEFAULT_SCALES)) {
+      throw new Error("--catalog-aware requires search and all default scales in order.");
+    }
+    if (typeof opts.catalogAware !== "string" || !existsSync(opts.catalogAware)) {
+      throw new Error("Missing private catalog review.");
+    }
+  }
+  const measurements = [];
   const baseIds = readLiveCatalogIds(repoRoot);
   const statusBefore = checkoutStatus(repoRoot);
 
@@ -118,11 +133,16 @@ export async function runScaleRegression(opts = {}, { repoRoot = REPO_ROOT, log 
           const mat = materializeScale(workDir, scale, { repoRoot, buildSearchModel: true, buildUi: true });
           const measured = measureScaleSubprocess(workDir, {
             scale,
-            baseIds: mat.liveIds,
+            baseIds: catalogAware ? baseIds : mat.liveIds,
+            catalogAware,
             timings: mat.timings,
             runBrowser,
             qaPort,
           });
+          if (catalogAware) {
+            measurements.push(measured.growth);
+            delete measured.growth;
+          }
           const evaluation = evaluateScaleMetrics(measured, { domains: scaleDomains });
           scaleResults.push({ scale, catalogTotal: measured.catalogTotal, measured, evaluation });
         }
@@ -163,6 +183,7 @@ export async function runScaleRegression(opts = {}, { repoRoot = REPO_ROOT, log 
     domains,
     scales,
     checkoutUnchanged,
+    ...(catalogAware && { catalogAware: evaluateCatalogGrowth(opts.catalogAware, measurements, scaleResults, generator) }),
     summary: {
       ok: failed.length === 0,
       totalChecks: allChecks.length,
@@ -204,6 +225,15 @@ function formatSummary(report) {
   const s = report.summary;
   lines.push(`Summary: ${s.passedChecks}/${s.totalChecks} passed, ${s.failedChecks} failed `
     + `(${s.knownFailures} known baseline gaps, ${s.unexpectedFailures} unexpected regressions). Checkout unchanged: ${report.checkoutUnchanged}.`);
+  if (report.catalogAware) {
+    const counts = r => `${r.rejected}/${r.unsupported} refused, ${r.supported ? r.correct + "/" + r.supported : "n/a"} first`;
+    lines.push(`Strict: ${s.ok ? "PASS" : "FAIL"}. Catalog-aware: ${report.catalogAware.ok ? "PASS" : "FAIL"}.`);
+    for (const row of report.catalogAware.sizes) {
+      const { size, originalScope, definite, ambiguous, asUnsupported, asSupported } = row;
+      lines.push(`  [${row.ok ? "PASS" : "FAIL"}] N=${size} original scope ${originalScope.rejected}/${originalScope.total} refused. Definite: ${counts(definite)}.`);
+      lines.push(`    ${ambiguous.total} ambiguous. As unsupported: ${counts(asUnsupported)}. As supported: ${counts(asSupported)}.`);
+    }
+  }
   return lines.join("\n");
 }
 
@@ -218,7 +248,7 @@ if (isMain(import.meta)) {
     }
     if (opts.json) console.log(JSON.stringify(report, null, 2));
     else console.log(formatSummary(report));
-    if (!report.summary.ok && !opts.reportOnly) process.exitCode = 1;
+    if ((!report.summary.ok || report.catalogAware?.ok === false) && !opts.reportOnly) process.exitCode = 1;
   } catch (error) {
     console.error(error?.stack || String(error));
     process.exitCode = 2;

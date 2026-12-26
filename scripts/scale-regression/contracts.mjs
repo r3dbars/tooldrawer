@@ -4,6 +4,7 @@
 // Never relax a threshold here; known pre-existing failures are documented explicitly in
 // KNOWN_BASELINE_GAPS for reporting only and still fail strict evaluation.
 import { FEATURED_EIGHT } from "../../tests/fixtures/scale-catalog.mjs";
+import { checkSearchGrowth } from "../check-search-growth.mjs";
 
 export const STRICT_THRESHOLDS = Object.freeze({
   navigation: Object.freeze({
@@ -86,6 +87,35 @@ function check(domain, id, pass, actual, expected, detail = "") {
     knownGap: !pass && id in KNOWN_BASELINE_GAPS ? KNOWN_BASELINE_GAPS[id] : null,
     ...(detail ? { detail } : {}),
   };
+}
+
+// The independent checker enforces 98% refusal and 100% first choice for
+// definite cases. Keep every other strict check in this second verdict.
+export function catalogGrowthVerdict(scopedRejected, review, strictChecks) {
+  const { total, historicalNegatives, definite } = review;
+  const legacy = strictChecks.find(c => c.id === "negatives_rejection_rate");
+  if (total !== 61 || !Number.isInteger(scopedRejected) || scopedRejected < 0 || scopedRejected > total ||
+      legacy?.actual !== Number((historicalNegatives.rejected / total).toFixed(4))) {
+    throw new Error("Catalog growth measurements do not match the strict run.");
+  }
+  const originalScope = {
+    rejected: scopedRejected, total,
+    pass: scopedRejected / total >= STRICT_THRESHOLDS.search.negativesRejectionRateMin,
+  };
+  const ok = originalScope.pass && definite.pass && strictChecks.every(c => c === legacy || c.pass);
+  return { ...review, originalScope, ok };
+}
+
+export function evaluateCatalogGrowth(evidencePath, measurements, scaleResults, generator) {
+  const predictions = measurements.map(m => m.prediction);
+  const review = checkSearchGrowth({ evidencePath, predictions });
+  const sizes = review.sizes.map((row, i) => {
+    const result = scaleResults[i];
+    if (row.size !== result.catalogTotal) throw new Error("Catalog size mismatch.");
+    return catalogGrowthVerdict(measurements[i].scopedRejected, row, result.evaluation.checks);
+  });
+  const ok = sizes.every(s => s.ok) && (!generator || generator.evaluation.ok);
+  return { evidenceSha256: review.evidenceSha256, sizes, ok };
 }
 
 export function evaluateScaleMetrics(measured, { domains = DOMAINS } = {}) {
