@@ -3,7 +3,7 @@
 // when the local catalog grows past MAX_DIRECT_LOCAL_TOOLS).
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { LOCAL_TOOLS } from "./catalog.mjs";
 import { inputError } from "./core/errors.mjs";
 import { fold, OTHER_NAMES } from "./shared/tool-names.js";
 import { suggestCommand, websiteOnly, retiredCommand } from "./suggest.mjs";
@@ -350,20 +350,46 @@ function findTypoTarget(exactFold, typed, corpus) {
   return winner && !tie ? winner : null;
 }
 
+function browseResult(query, tools, explicitLimit) {
+  if (explicitLimit !== undefined) {
+    const cap = Math.max(0, explicitLimit);
+    const matches = tools.slice(0, cap);
+    return { query, total: tools.length, truncated: matches.length < tools.length, matches };
+  }
+  const truncated = tools.length > MAX_BROWSE_LOCAL;
+  return {
+    query,
+    total: tools.length,
+    truncated,
+    matches: truncated ? tools.slice(0, MAX_DIRECT_LOCAL_TOOLS) : [...tools],
+  };
+}
+
+function findToolIn(tools, query) {
+  if (typeof query !== "string") return null;
+  const raw = query.trim().toLowerCase();
+  if (!raw) return null;
+  const hyphenated = raw.replaceAll("_", "-");
+  return (
+    tools.find(
+      (tool) =>
+        tool.id === raw ||
+        tool.cliName === raw ||
+        tool.mcpName === raw ||
+        tool.id === hyphenated ||
+        tool.cliName === hyphenated,
+    ) ?? null
+  );
+}
+
 /**
  * Rank local CLI/MCP tools for a plain-English task query.
  * Exact live ID/CLI/MCP names always win over aliases.
  */
-export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit = MAX_SEARCH_LOCAL } = {}) {
+export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
   const typed = typeof query === "string" ? query.trim() : "";
   if (!typed) {
-    const truncated = tools.length > MAX_BROWSE_LOCAL;
-    return {
-      query: "",
-      total: tools.length,
-      truncated,
-      matches: truncated ? tools.slice(0, MAX_DIRECT_LOCAL_TOOLS) : [...tools],
-    };
+    return browseResult("", tools, limit);
   }
 
   // Pass 1: exact live tool id, cliName, mcpName or title takes precedence over synonyms.
@@ -405,13 +431,7 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit = MAX_SEARC
   const rawTokens = tokenize(expanded).map((t) => correctToken(t, corpus));
   const tokens = [...new Set(rawTokens)].map((token) => ({ token, root: stem(token) }));
   if (!tokens.length) {
-    const truncated = tools.length > MAX_BROWSE_LOCAL;
-    return {
-      query: typed,
-      total: tools.length,
-      truncated,
-      matches: truncated ? tools.slice(0, MAX_DIRECT_LOCAL_TOOLS) : [...tools],
-    };
+    return browseResult(typed, tools, limit);
   }
 
   const queryBigrams = [...new Set(bigramsOf(rawTokens.join(" ")))];
@@ -459,7 +479,7 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit = MAX_SEARC
   const matches = eligible
     .filter((r) => r.score >= floor)
     .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, limit)
+    .slice(0, limit ?? MAX_SEARCH_LOCAL)
     .map((r) => r.tool);
 
   return { query: typed, total: tools.length, truncated: false, matches };
@@ -510,8 +530,8 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
       }),
       annotations: READ_ONLY_LOCAL,
     },
-    async ({ query = "", limit = MAX_SEARCH_LOCAL, includeSchema = true } = {}) => {
-      const { matches, total, truncated } = searchLocalTools(query, tools, { limit });
+    async ({ query = "", limit, includeSchema = true } = {}) => {
+      const { matches, total, truncated } = searchLocalTools(query, tools, limit !== undefined ? { limit } : {});
       const results = matches.map((t) => ({
         tool_id: t.cliName,
         mcpName: t.mcpName,
@@ -555,12 +575,13 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
     },
     async ({ tool_id, arguments: toolArgs = {} }, extra) => {
       try {
-        const entry = findTool(tool_id);
+        const entry = findToolIn(tools, tool_id);
         if (!entry) {
           const page = websiteOnly(tool_id);
           if (page) throw inputError(`"${tool_id}" runs in the browser, not on this server.`, `Give the person this link: ${page}.`);
           const retired = retiredCommand(tool_id);
-          const suggestion = !retired && suggestCommand(tool_id, { toolsOnly: true });
+          const rawSuggestion = !retired && suggestCommand(tool_id, { toolsOnly: true });
+          const suggestion = rawSuggestion && tools.some((t) => t.cliName === rawSuggestion) ? rawSuggestion : null;
           throw inputError(
             retired ?? `Unknown local tool "${tool_id}".`,
             suggestion ? `Call run_tool with tool_id "${suggestion}", or call find_tool.` : "Call find_tool to search available local tools.",

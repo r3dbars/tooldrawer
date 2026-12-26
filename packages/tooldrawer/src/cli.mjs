@@ -748,6 +748,8 @@ async function executeCli(args, io, runtime = {}) {
           // Discovery also loads the MCP SDK and Zod. Only a filtered list needs it.
           const { searchLocalTools } = await import("./mcp-discovery.mjs");
           listed = searchLocalTools(queryText, LOCAL_TOOLS, limitVal ? { limit: limitVal } : {}).matches;
+        } else if (limitVal) {
+          listed = LOCAL_TOOLS.slice(0, limitVal);
         }
         if (jsonMode) {
           // Keep the job descriptions from help without building the full list entries.
@@ -757,7 +759,7 @@ async function executeCli(args, io, runtime = {}) {
               ok: true,
               name: "tooldrawer",
               version: VERSION,
-              ...(queryText ? { query: queryText, total: LOCAL_TOOLS.length } : {}),
+              ...(queryText ? { query: queryText, total: LOCAL_TOOLS.length } : limitVal ? { total: LOCAL_TOOLS.length } : {}),
               count: listed.length,
               ...(values.index ? { schema: "tooldrawer schema <cliName>" } : {}),
               batch: describe(BATCH),
@@ -765,7 +767,7 @@ async function executeCli(args, io, runtime = {}) {
             }),
           );
         } else {
-          writeOut(queryText
+          writeOut(queryText || limitVal
             ? (listed.length
               ? listed.map((t) => `  ${t.cliName.padEnd(18)} ${t.summary}`).join("\n")
               : `No local tools matched "${queryText}".`)

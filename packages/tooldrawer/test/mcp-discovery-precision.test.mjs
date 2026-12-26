@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { runCli } from "../src/cli.mjs";
 import { createMcpServer } from "../src/mcp-server.mjs";
-import { searchLocalTools } from "../src/mcp-discovery.mjs";
+import { enableTwoStageDiscovery, searchLocalTools } from "../src/mcp-discovery.mjs";
 
 async function cliJson(...args) {
   let stdout = "";
@@ -289,6 +289,210 @@ describe("local discovery precision and recall", () => {
       }
     } finally {
       await server.close();
+    }
+  });
+});
+
+describe("empty-query limit and custom two-stage tool subset", () => {
+  it("honors explicit limit on empty queries in CLI and two-stage MCP while preserving default browse", async () => {
+    // Direct searchLocalTools API
+    const defaultBrowse = searchLocalTools("", LOCAL_TOOLS);
+    assert.equal(defaultBrowse.matches.length, LOCAL_TOOLS.length);
+    assert.equal(defaultBrowse.truncated, false);
+
+    const limitedEmpty = searchLocalTools("", LOCAL_TOOLS, { limit: 1 });
+    assert.equal(limitedEmpty.matches.length, 1);
+    assert.equal(limitedEmpty.total, LOCAL_TOOLS.length);
+    assert.equal(limitedEmpty.truncated, true);
+
+    const limitedStopwords = searchLocalTools("list all tools", LOCAL_TOOLS, { limit: 1 });
+    assert.equal(limitedStopwords.matches.length, 1);
+    assert.equal(limitedStopwords.truncated, true);
+
+    // Default browse on larger catalog still caps at MAX_DIRECT_LOCAL_TOOLS (13),
+    // while explicit limit caps to the requested number.
+    const large = [
+      ...LOCAL_TOOLS,
+      ...Array.from({ length: 10 }, (_, i) => ({
+        ...LOCAL_TOOLS[0],
+        id: `extra-${i + 1}`,
+        cliName: `extra-${i + 1}`,
+        mcpName: `extra_${i + 1}`,
+        title: `Extra Tool ${i + 1}`,
+      })),
+    ];
+    const largeDefault = searchLocalTools("", large);
+    assert.equal(largeDefault.truncated, true);
+    assert.equal(largeDefault.matches.length, 13);
+    const largeLimited = searchLocalTools("", large, { limit: 2 });
+    assert.equal(largeLimited.truncated, true);
+    assert.equal(largeLimited.matches.length, 2);
+
+    // CLI parity: default browse returns all tools; explicit --limit 1 returns 1 tool
+    const cliDefault = await cliJson("list", "--json");
+    assert.equal(cliDefault.count, LOCAL_TOOLS.length);
+    assert.equal(cliDefault.tools.length, LOCAL_TOOLS.length);
+
+    const cliEmptyDefault = await cliJson("list", "--query", "", "--json");
+    assert.equal(cliEmptyDefault.count, LOCAL_TOOLS.length);
+    assert.equal(cliEmptyDefault.tools.length, LOCAL_TOOLS.length);
+
+    const cliEmptyLimited = await cliJson("list", "--query", "", "--limit", "1", "--json");
+    assert.equal(cliEmptyLimited.count, 1);
+    assert.equal(cliEmptyLimited.total, LOCAL_TOOLS.length);
+    assert.equal(cliEmptyLimited.tools.length, 1);
+
+    const cliBareLimited = await cliJson("list", "--limit", "1", "--json");
+    assert.equal(cliBareLimited.count, 1);
+    assert.equal(cliBareLimited.total, LOCAL_TOOLS.length);
+    assert.equal(cliBareLimited.tools.length, 1);
+
+    const cliIndexLimited = await cliJson("list", "--query", "", "--limit", "1", "--json", "--index");
+    assert.equal(cliIndexLimited.count, 1);
+    assert.equal(cliIndexLimited.total, LOCAL_TOOLS.length);
+    assert.equal(cliIndexLimited.tools.length, 1);
+
+    let humanOut = "";
+    assert.equal(await runCli(["list", "--query", "", "--limit", "1"], {
+      stdout: { write: (text) => { humanOut += text; } },
+      stderr: { write: () => {} },
+    }), 0);
+    assert.equal(humanOut.trim().split("\n").length, 1);
+
+    // Two-stage MCP parity: omitted limit keeps default browse; explicit limit:1 returns 1 match
+    const server = createMcpServer({ discoveryMode: "two-stage" });
+    try {
+      const callHandler = server.server._requestHandlers.get("tools/call");
+      const mcpDefault = await callHandler({
+        method: "tools/call",
+        params: { name: "find_tool", arguments: { includeSchema: false } },
+      }, {});
+      assert.ok(!mcpDefault.isError);
+      assert.equal(mcpDefault.structuredContent.matches.length, LOCAL_TOOLS.length);
+
+      const mcpEmptyLimit1 = await callHandler({
+        method: "tools/call",
+        params: { name: "find_tool", arguments: { query: "", limit: 1, includeSchema: false } },
+      }, {});
+      assert.ok(!mcpEmptyLimit1.isError);
+      assert.equal(mcpEmptyLimit1.structuredContent.matches.length, 1);
+      assert.equal(mcpEmptyLimit1.structuredContent.total, LOCAL_TOOLS.length);
+      assert.match(mcpEmptyLimit1.structuredContent.note, /^Showing 1 of 11 local tools\./);
+
+      const mcpOmittedQueryLimit1 = await callHandler({
+        method: "tools/call",
+        params: { name: "find_tool", arguments: { limit: 1, includeSchema: false } },
+      }, {});
+      assert.ok(!mcpOmittedQueryLimit1.isError);
+      assert.equal(mcpOmittedQueryLimit1.structuredContent.matches.length, 1);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("scopes enableTwoStageDiscovery({ tools: subset }) run_tool strictly to the subset with zero dispatch for excluded tools and aliases", async () => {
+    const subset = LOCAL_TOOLS.filter((t) => t.cliName === "speak" || t.cliName === "cutout");
+    assert.equal(subset.length, 2);
+
+    const dispatched = [];
+    const handlers = new Map();
+    const registered = new Map();
+    const nativeCall = async (req) => {
+      dispatched.push(req.params.name);
+      return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, dispatched: req.params.name } };
+    };
+    const nativeList = async () => ({
+      tools: [
+        ...LOCAL_TOOLS.map((t) => ({ name: t.mcpName })),
+        { name: "run_batch" },
+        ...[...registered.keys()].map((name) => ({ name })),
+      ],
+    });
+    handlers.set("tools/call", nativeCall);
+    handlers.set("tools/list", nativeList);
+
+    const fakeServer = {
+      registerTool(name, _meta, fn) {
+        registered.set(name, fn);
+      },
+      server: {
+        _requestHandlers: handlers,
+        setRequestHandler(_schema, fn) {
+          handlers.set("override", fn);
+        },
+      },
+    };
+    const failedCall = (err) => ({
+      isError: true,
+      structuredContent: { ok: false, error: { code: err.code ?? "error", message: err.message, hint: err.hint ?? "" } },
+      content: [{ type: "text", text: err.message }],
+    });
+
+    enableTwoStageDiscovery(fakeServer, { tools: subset, failedCall });
+    const findToolHandler = registered.get("find_tool");
+    const runToolHandler = registered.get("run_tool");
+
+    // find_tool only discovers tools inside the subset
+    const browse = await findToolHandler({ includeSchema: false });
+    assert.deepEqual(browse.structuredContent.matches.map((m) => m.tool_id), ["speak", "cutout"]);
+    assert.equal(browse.structuredContent.total, 2);
+    assert.deepEqual((await findToolHandler({ query: "transcribe", includeSchema: false })).structuredContent.matches, []);
+    assert.deepEqual((await findToolHandler({ query: "stt", includeSchema: false })).structuredContent.matches, []);
+    assert.deepEqual((await findToolHandler({ query: "clean_audio", includeSchema: false })).structuredContent.matches, []);
+
+    // Excluded tools (by id, cliName, mcpName) and their aliases/typos must fail with zero dispatch
+    // and must never suggest an excluded tool in hint.
+    const excludedInputs = [
+      "transcribe",
+      "clean-audio",
+      "clean_audio",
+      "remove-music",
+      "remove_music",
+      "edit_video",
+      "reframe-video",
+      "stt",
+      "speech-to-text",
+      "denoise",
+      "transcibe",
+      "strip music",
+      "diarize",
+    ];
+    for (const toolId of excludedInputs) {
+      const res = await runToolHandler({ tool_id: toolId, arguments: {} }, {});
+      assert.equal(res.isError, true, `expected error for excluded tool_id ${JSON.stringify(toolId)}`);
+      assert.equal(res.structuredContent.error.code, "invalid_input");
+      assert.equal(res.structuredContent.error.hint, "Call find_tool to search available local tools.");
+    }
+    assert.deepEqual(dispatched, [], "excluded tools and aliases must never dispatch");
+
+    // Aliases of INCLUDED tools still fail with invalid_input + zero dispatch, but may suggest the allowed tool
+    for (const [alias, expected] of [["voice", "speak"], ["remove_bg", "cutout"]]) {
+      const res = await runToolHandler({ tool_id: alias, arguments: {} }, {});
+      assert.equal(res.isError, true);
+      assert.equal(res.structuredContent.error.code, "invalid_input");
+      assert.match(res.structuredContent.error.hint, new RegExp(`tool_id "${expected}"`));
+    }
+    assert.deepEqual(dispatched, [], "aliases must never dispatch directly");
+
+    // Included tools dispatch cleanly
+    const okSpeak = await runToolHandler({ tool_id: "speak", arguments: {} }, {});
+    const okCutout = await runToolHandler({ tool_id: "cutout", arguments: {} }, {});
+    assert.ok(!okSpeak.isError);
+    assert.ok(!okCutout.isError);
+    assert.deepEqual(dispatched, ["speak", "cutout"]);
+
+    // Stock server still passes all tools and dispatches any local tool cleanly
+    const stockServer = createMcpServer({ discoveryMode: "two-stage" });
+    try {
+      const callHandler = stockServer.server._requestHandlers.get("tools/call");
+      const res = await callHandler({
+        method: "tools/call",
+        params: { name: "run_tool", arguments: { tool_id: "clean_audio", arguments: {} } },
+      }, {});
+      assert.ok(!res.isError);
+      assert.equal(res.structuredContent.webUrl, "https://tooldrawer.app/clean-audio");
+    } finally {
+      await stockServer.close();
     }
   });
 });
