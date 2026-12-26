@@ -1,4 +1,6 @@
-// Run the GitHub checks this Mac can run, before a push spends hosted minutes on them.
+// Run the GitHub checks this Mac can run, and write a receipt. Everyday private-repo
+// jobs target the tooldrawer-mac runner; while Actions cannot start, this receipt is
+// the verification record. The full OS matrix is still hosted, started by hand.
 //
 //   npm run ci:local                       list each hosted job, what this Mac can say about it and what this change would start
 //   npm run ci:local -- --run all          try every local job, flag missing Nodes
@@ -13,8 +15,9 @@
 //   --json             Print the list or the receipt as JSON on stdout
 //
 // The jobs and their flags are read from .github/workflows. After an edit there this command stops until
-// somebody has compared the two again. Nothing here reports to GitHub, registers a runner or counts as a required check. Windows,
-// Linux and the clean container stay hosted. It runs the checkout with your user's rights: it is no sandbox.
+// somebody has compared the two again. This command never reports to GitHub, registers a runner or
+// counts as a required check. Windows, Linux and the clean container stay hosted. It runs the
+// checkout with your user's rights: it is no sandbox.
 // Exit codes: 0 every chosen job passed without skips, 1 failed, stopped or incomplete, 2 refused before starting.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -27,7 +30,7 @@ import { isMain, readArgs, refuse } from "./args.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const WORKFLOWS = [".github/workflows/check.yml", ".github/workflows/local-package.yml"];
 // What each workflow does, as last compared with this file. Comments and action versions may change freely.
-const REVIEWED = { ".github/workflows/check.yml": "565b933815910174", ".github/workflows/local-package.yml": "5bbbefd920e4a159" };
+const REVIEWED = { ".github/workflows/check.yml": "fd8386751b6c69b4", ".github/workflows/local-package.yml": "ceaf8a445c0f6c9b" };
 const STOP_GRACE_MS = 5000; // A heavy-job slot kills this command 10 seconds after a stop, so its job must be gone before.
 const MIN_FREE_GIB = 6; // verify-local-package leaves about 2.5 GiB of models behind when it fails.
 
@@ -53,7 +56,11 @@ export function sameWorkflow(file, yml) {
 // Every hosted job of the two workflows.
 export function hostedJobs(checkYml, packageYml, floor) {
   const jobs = [];
-  for (const [name, body] of jobBlocks(checkYml)) {
+  const check = jobBlocks(checkYml);
+  const macJobs = [...check].filter(([, body]) => body.includes("tooldrawer-mac"));
+  must(macJobs.length === 1 && macJobs[0][0] === "mac", "Check Mac job");
+  for (const [name, body] of check) {
+    if (name === "mac") continue;
     const runsOn = must(body.match(/^ {4}runs-on: ([\w.-]+)$/m)?.[1], `Check job ${name} has no plain runs-on`);
     const node = must(body.match(/node-version: "(\d+)"/)?.[1], `Check job ${name} has no Node version`);
     const runs = [...body.matchAll(/run: (npm run check\b.*)$/gm)].map(m => m[1]);
@@ -66,7 +73,8 @@ export function hostedJobs(checkYml, packageYml, floor) {
   }
   must(jobs.length && new Set(jobs.map(job => job.id)).size === jobs.length, "two Check jobs run the same part");
   const blocks = jobBlocks(packageYml);
-  must([...blocks.keys()].join() === "engines,verify,container", "Local package has other jobs than engines, verify and container");
+  must(blocks.get("quick")?.includes("tooldrawer-mac"), "Local package has no Mac job");
+  must([...blocks.keys()].join() === "quick,engines,verify,container", "Local package has other jobs than quick, engines, verify and container");
   const verify = blocks.get("verify");
   for (const line of ['args=(--report "$REPORT" --npm-cache "$verify_npm_cache")', 'node scripts/verify-local-package.mjs "${args[@]}"',
     "node --test tests/local-package.test.mjs"]) must(verify.includes(line), "Local package no longer runs " + line);
@@ -203,8 +211,9 @@ function showPlan({ base, changedFiles, starts, jobs, runnable, missingNodes }) 
   console.log(`${triggered.filter(job => !job.needs).length} initial jobs, ${triggered.filter(job => job.needs).length} after the Node floor check.\n`);
   if (missingNodes.length) console.log("For --run all, pass --node for the missing versions " + missingNodes.join(", ") + ".\n");
   for (const job of jobs) console.log(`${job.workflow.padEnd(14)} ${job.name.padEnd(34)} ${job.level.padEnd(12)} ${job.id && job.nodePath ? job.id : "hosted only"}\n${" ".repeat(15)}${job.why}`);
-  console.log(`\nLocal package lists at about $${usd[1].toFixed(2)} a private run (estimate from six public runs). Check has no timing since it was split.
-A local pass saves money only when it stops a push that would have failed. Hosted jobs are unchanged.
+  console.log(`\nLocal package lists at about $${usd[1].toFixed(2)} a private run of the full set (estimate from six public runs). Check has no timing since it was split.
+On r3dbars/tooldrawer-dev, everyday GitHub jobs run on this Mac. The full OS matrix is hosted only when started by hand.
+While Actions cannot start, a receipt from this command is the verification record.
 Run here: npm run ci:local -- --run ${runnable.join(",")}`);
 }
 
@@ -335,7 +344,7 @@ async function main() {
       return { workflow, name, id, starts, needs, local: !result ? "not run" : result.passed ? "passed" : "failed",
         evidence: result ? level : "none", skipped: result?.skipped ?? null, why };
     }),
-    note: "Local evidence only. It is not a required check, and it saved no hosted minutes by itself." };
+    note: "Local evidence only. It is not a required check. While GitHub Actions cannot start, this receipt is the verification record." };
   const file = join(dir, "receipt.json");
   writeFileSync(file, JSON.stringify(receipt, null, 2) + "\n");
   if (options.json) console.log(JSON.stringify(receipt, null, 2));

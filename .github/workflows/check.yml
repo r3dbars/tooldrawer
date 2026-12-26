@@ -3,6 +3,11 @@
 # after building the UI) and one package-test runner with cached pinned models.
 # Preserves full coverage across all 16 steps in scripts/check.mjs, needs no
 # secrets and deploys nothing.
+#
+# In the private repository this runs on Justin's Mac, which GitHub does not bill
+# (docs/ci-local.md). Pull requests get `npm run check:fast` and pushes to dev get
+# the full check. The public repository has free runners and always runs the
+# sharded full check. Dependabot stays on GitHub's machines.
 name: Check
 
 on:
@@ -16,11 +21,14 @@ permissions:
 
 concurrency:
   group: check-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   unit:
     name: ${{ matrix.shard == 1 && 'Unit tests (1/2) & Worker gates' || 'Unit tests (2/2)' }}
+    # Private everyday checks use the Mac job. Dependabot stays on GitHub: its
+    # pull requests install packages nobody has reviewed.
+    if: github.repository != 'r3dbars/tooldrawer-dev' || github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -81,6 +89,7 @@ jobs:
 
   package:
     name: Package tests
+    if: github.repository != 'r3dbars/tooldrawer-dev' || github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -155,3 +164,51 @@ jobs:
         with:
           path: ~/.cache/tooldrawer
           key: ${{ steps.model_cache.outputs.cache-primary-key }}
+
+  mac:
+    name: npm run check on the Mac
+    # A private push to main is a release; scripts/release.mjs already checked that commit.
+    # Dependabot stays on the hosted shards: its pull requests install unreviewed packages.
+    if: github.repository == 'r3dbars/tooldrawer-dev' && github.event.pull_request.user.login != 'dependabot[bot]' && github.ref != 'refs/heads/main'
+    runs-on: tooldrawer-mac
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # check:fast compares with the base branch.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          # The Mac keeps its own npm cache between runs.
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        env:
+          # The action installs into $HOME/.bun. Keep it away from the Mac's own Bun.
+          HOME: ${{ runner.tool_cache }}
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install app dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Install package dependencies
+        run: npm ci --prefix packages/tooldrawer --no-audit --no-fund
+
+      # Take one of the machine's heavy-job slots and keep these scores out of
+      # its score history (docs/agent-loop.md).
+      - name: Quick check
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: >-
+          npm run loop:slot -- run --owner "GitHub Actions" --timeout-min 30 --
+          env TOOLDRAWER_LOOP_HOME="$RUNNER_TEMP/loop" npm run check:fast -- --base "$BASE"
+
+      - name: Full check
+        if: github.event_name != 'pull_request'
+        run: >-
+          npm run loop:slot -- run --owner "GitHub Actions" --timeout-min 30 --
+          env TOOLDRAWER_LOOP_HOME="$RUNNER_TEMP/loop" npm run check

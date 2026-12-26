@@ -6,6 +6,11 @@
 # tarball through `npx -y` in a clean Debian container as a non-root user with
 # an empty HOME (scripts/container-npx-check.sh).
 # Needs no secrets and publishes nothing.
+#
+# In the private repository, pull requests and pushes to dev run only the `quick`
+# job, on Justin's Mac. The full set of systems costs GitHub credit there, so
+# start it by hand before a package release (docs/ci-local.md). The public
+# repository has free runners and always runs the full set.
 name: Local package
 
 on:
@@ -134,11 +139,46 @@ permissions:
 
 concurrency:
   group: local-package-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
+  quick:
+    name: Quick package check
+    if: github.repository == 'r3dbars/tooldrawer-dev' && github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main'
+    # Dependabot stays on GitHub's machines: its pull requests install packages nobody has reviewed.
+    runs-on: ${{ github.event.pull_request.user.login != 'dependabot[bot]' && 'tooldrawer-mac' || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      # prepack runs build:video-cli, which needs root esbuild and the package's own modules.
+      - name: Install build and package dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix packages/tooldrawer --ignore-scripts --no-audit --no-fund
+
+      - name: Verifier unit tests
+        run: node --test tests/local-package.test.mjs
+
+      # Other work shares the Mac, so slow timings warn instead of failing.
+      - name: Verify the packed package
+        run: |
+          set -euo pipefail
+          command -v ffmpeg
+          verify_npm_cache="$RUNNER_TEMP/verify-npm-cache"
+          rm -rf "$verify_npm_cache"
+          mkdir -p "$verify_npm_cache"
+          node scripts/verify-local-package.mjs --perf warn --npm-cache "$verify_npm_cache"
+
   engines:
     name: Read the Node floor
+    if: github.repository != 'r3dbars/tooldrawer-dev' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -161,6 +201,7 @@ jobs:
   verify:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     needs: engines
+    if: github.repository != 'r3dbars/tooldrawer-dev' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -290,6 +331,7 @@ jobs:
 
   container:
     name: Clean container / node:22-bookworm-slim / npx -y
+    if: github.repository != 'r3dbars/tooldrawer-dev' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:

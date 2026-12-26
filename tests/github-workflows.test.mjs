@@ -108,17 +108,18 @@ test("local package workflow preserves full OS matrix, container check, cache sa
   assert.match(yml, /^ {2}workflow_dispatch:/m);
   assert.match(yml, /^ {2}pull_request:/m);
   assert.match(yml, /^ {2}push:\n {4}branches: \[dev, main\]/m);
-  assert.match(yml, /^concurrency:\n {2}group: local-package-\$\{\{ github\.event_name \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
+  assert.match(yml, /^concurrency:\n {2}group: local-package-\$\{\{ github\.event_name \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: true$/m);
   assert.match(yml, /^ {8}os: \[ubuntu-latest, ubuntu-24\.04-arm, macos-latest, windows-latest\]$/m);
   assert.match(yml, /^ {8}node: \["22", "24"\]$/m);
   assert.match(yml, /node: \$\{\{ needs\.engines\.outputs\.floor \}\}/);
 
   const jobsSection = yml.split(/^jobs:\n/m)[1] ?? "";
-  for (const jobName of ["verify", "container"]) {
+  const hostedIf = /^ {4}if: github\.repository != 'r3dbars\/tooldrawer-dev' \|\| github\.event_name == 'workflow_dispatch'$/m;
+  for (const jobName of ["engines", "verify", "container"]) {
     const match = jobsSection.match(new RegExp(`^ {2}${jobName}:\\n([\\s\\S]*?)(?=^ {2}[\\w-]+:\\n|(?![\\s\\S]))`, "m"));
     assert.ok(match, `missing ${jobName} job`);
     const body = match[1];
-    assert.doesNotMatch(body, /^ {4}if:/m, `${jobName} job must not be conditionally skipped`);
+    assert.match(body, hostedIf, `${jobName} runs in the public repository and on a hand start`);
     assert.doesNotMatch(body, /^\s+exclude:/m, `${jobName} matrix must not exclude platforms`);
     assert.doesNotMatch(body, /^\s+continue-on-error:/m, `${jobName} must not swallow failures`);
   }
@@ -188,4 +189,27 @@ test("MCP publication requires the private live main, npm and a matching registr
   }
   assert.ok(yml.indexOf("/versions/latest") > publish);
   assert.ok(yml.lastIndexOf(".version == $expected[0].version") > publish);
+});
+
+test("only the private repository uses Justin's Mac, and never for Dependabot", async () => {
+  for (const name of ["check.yml", "local-package.yml"]) {
+    const yml = await read(`workflows/${name}`);
+    const lines = yml.split("\n").filter(line => line.includes("tooldrawer-mac"));
+    assert.equal(lines.length, 1, `${name} has one Mac job`);
+    const job = yml.slice(0, yml.indexOf(lines[0]) + lines[0].length).split(/^ {2}[\w-]+:$/m).at(-1);
+    assert.match(job, /github\.repository == 'r3dbars\/tooldrawer-dev' &&/, name);
+    assert.match(job, /pull_request\.user\.login != 'dependabot\[bot\]'/, name);
+  }
+  const check = await read("workflows/check.yml");
+  assert.match(check, /^ {4}runs-on: tooldrawer-mac$/m);
+  const pack = await read("workflows/local-package.yml");
+  assert.match(pack, /pull_request\.user\.login != 'dependabot\[bot\]' && 'tooldrawer-mac' \|\| 'ubuntu-latest'/);
+});
+
+test("the full set of systems runs in the private repository only by hand", async () => {
+  const jobs = (await read("workflows/local-package.yml")).split(/^jobs:$/m)[1].split(/^ {2}(?=[\w-]+:$)/m).slice(1);
+  for (const id of ["engines", "verify", "container"]) {
+    const job = jobs.find(j => j.startsWith(id + ":"));
+    assert.match(job, /^ {4}if: github\.repository != 'r3dbars\/tooldrawer-dev' \|\| github\.event_name == 'workflow_dispatch'$/m, id);
+  }
 });
