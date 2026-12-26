@@ -90,20 +90,22 @@ For MCP search, the Worker derives a fixed task category from the query. Web and
 
 ## Funnel by host
 
-`npm run report:funnel` shows discovery, activation, result, export and return within seven days, by host and by tool. It is offline like the other readers: it prints one aggregate HogQL query and reads the saved response. The query returns only fixed labels and distinct counts. No visit, session or run ID leaves PostHog, and any label that is not a short fixed label becomes `other` in the query. The reader drops a row with an unknown stage, source or host, or a label that is not a fixed label, and reports how many it dropped.
+`npm run report:funnel` shows discovery, opened, started, finished, export and return within seven days, by host and by tool. It is offline like the other readers: it prints one aggregate HogQL query and reads the saved response. The query returns only fixed labels and distinct counts. No visit, session or run ID leaves PostHog, and any label that is not a short fixed label becomes `other` in the query. The reader drops a row with an unknown stage, source or host, or a label that is not a fixed label, and reports how many it dropped.
+
+Web and card conversion is **opened → started → finished**. `started_pct` is open-to-start (`td_run_started` over `td_tool_opened`). `finished_pct` is start-to-finish. Opening a panel is not a run. Live catalog tools are counted on a `live` row; retired and other legacy IDs are on a `retired` row so they do not inflate live conversion. `--by tool` still lists those IDs. Saved responses that used the older `activation` / `result` stage names still parse.
 
 1. `npm run --silent report:funnel -- --demo` prints a synthetic example.
 2. `npm run --silent report:funnel -- --query [--days 7]` prints the query. The window is whole UTC days, excluding today, local builds, audit probes and debug browsers. Run it read-only through the PostHog connector on project 817129.
 3. Save the full response in ignored `dist/funnel.json`. Run `npm run --silent report:funnel -- dist/funnel.json [--by host|tool|client] [--source mcp|card|web|cli] [--json]`. A paged response or more than 50,000 rows stops the reader. Delete the export after review.
 
-Each source counts its own unit. Never add sources together, and never add distinct counts across tools or clients. The query returns an `all` row for each level.
+Each source counts its own unit. Never add sources together, and never add distinct counts across tools or clients. The query returns an `all` row for each level, plus `live` and `retired` totals for tool-scoped stages.
 
-| Source | Unit | Discovery | Activation | Result | Export | Repeat |
-| --- | --- | --- | --- | --- | --- | --- |
-| `mcp` | MCP session (`$mcp_session_id`) | `$mcp_initialize` or `$mcp_tools_list` with `outcome = ok`, or a `find_tool` search | `$mcp_tool_call` that offered a panel, or returned a direct result | Direct result (`outcome_category = ok`) | None | Not measured |
-| `card` | Card visit | None. A card exists only after an offer. | `td_tool_opened` | `td_run_finished` `ready` or `step_complete`, `td_ttfv`, or a successful `td_export` | `td_export` `browser_started` or `host_confirmed` | Not measured |
-| `web` | Website visit | `td_page_viewed` | `td_tool_opened` | As cards | As cards | Detailed visits only: `return_band` `same_day` or `week` over all banded visits |
-| `cli` | One local run | None | Every `tooldrawer_local_run` | `ok = true` | None | `return_band` on opted-in local runs |
+| Source | Unit | Discovery | Opened | Started | Finished | Export | Repeat |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `mcp` | MCP session (`$mcp_session_id`) | `$mcp_initialize` or `$mcp_tools_list` with `outcome = ok`, or a `find_tool` search | `$mcp_tool_call` that offered a panel, or returned a direct result | Direct result (`outcome_category = ok`) | Direct result (`outcome_category = ok`) | None | Not measured |
+| `card` | Card visit | None. A card exists only after an offer. | `td_tool_opened` | `td_run_started` | `td_run_finished` `ready` or `step_complete`, `td_ttfv`, or a successful `td_export` | `td_export` `browser_started` or `host_confirmed` | Not measured |
+| `web` | Website visit | `td_page_viewed` | `td_tool_opened` | `td_run_started` | As cards | As cards | Detailed visits only: `return_band` `same_day` or `week` over all banded visits |
+| `cli` | One local run | None | Every `tooldrawer_local_run` | Every `tooldrawer_local_run` | `ok = true` | None | `return_band` on opted-in local runs |
 
 Hosts are fixed buckets. Every input is self-reported, so treat them as hints:
 
@@ -120,9 +122,10 @@ Hosts are fixed buckets. Every input is self-reported, so treat them as hints:
 
 Read the gaps before the rates:
 
-* MCP discovery and activation join only within a session. A client that does not echo the signed session header gets a new session per request, so its activation rate reads low. Check `session_evidence` on `$mcp_*` events first.
-* Server activation and card activation are separate evidence. A host can offer a panel and never render it. Cards report only with a ticket, an accepted origin and basic diagnostics left on.
-* Result means a finished run, a first value or a started save. It does not prove that someone kept or read the result.
+* MCP discovery and opened join only within a session. A client that does not echo the signed session header gets a new session per request, so its opened rate reads low. Check `session_evidence` on `$mcp_*` events first.
+* Server opened (a panel offer) and card opened are separate evidence. A host can offer a panel and never render it. Cards report only with a ticket, an accepted origin and basic diagnostics left on.
+* `opened_any` includes retired and legacy tool IDs (old bookmarks, removed tools). Live conversion uses the `live` row. `--by tool` lists the retired IDs so they are not hidden.
+* Finished means a finished run, a first value or a started save. It does not prove that someone kept or read the result.
 * Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. For `speak`, `session_failed` there means the float version of the voice model could not start and the run used the verified Q8 file. A run that loaded a model names it with `model_rev`, `model_variant` and `runtime` ([model-identity.mjs](../packages/tooldrawer/src/core/model-identity.mjs)): the same labels as the website for files in the shared manifest, `super-resolution-10-395472c` for Upscale, `rnnoise-weights-<version>` with variant `bundled` for Clean Audio's weights inside the RNNoise package, `cohere-transcribe-2-0-nano-onnx-772ddbc` with variant `q4` and runtime `transformers-4-4-0-next-1` for Remove Fillers & Pauses, and `ort-node-<version>` or `rnnoise-<version>` for the library. The label of the command's largest model file wins, so a tokenizer or voice file never names the run. Every row also carries cohort labels ([diagnostics.mjs](../packages/tooldrawer/src/core/diagnostics.mjs)): `arch` (`x64`, `arm64` or `other`), `node_major`, `os_major` (the kernel major from `os.release()`, so 24 on macOS 15, 6 on a current Linux and 10 on Windows) and `process`, a random UUID made once per package process, so one CLI run or one stdio MCP server's rows group together and one looping process reads as one. It is never stored or reused. A failed run also names its `stage` ([stage.mjs](../packages/tooldrawer/src/core/stage.mjs)), the step under way when it failed: `model_fetch` (model lookup and download), `model_session` (onnxruntime session), `model_infer`, `input_read`, `output` or `run` (anything else). Older packages also send `network`. An error keeps the step it came out of, even when steps ran side by side. All of these are optional, so older packages keep working, and the collector stores a well-formed label it does not list yet as `other`. The collector accepts a row of up to 768 bytes; the largest row a current package can send is under 600.
 
 ### Return within seven days
