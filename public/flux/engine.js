@@ -8,7 +8,7 @@ async function digest(bytes) {
     ),
   );
 }
-async function prepare({ action, prompt, size }) {
+async function prepare({ action, prompt, size, reference }) {
   const manifest = await (
     await fetch(self.location.origin + "/flux/manifest.json")
   ).json();
@@ -48,6 +48,11 @@ async function prepare({ action, prompt, size }) {
   const limit = Math.max(805306368, 4 * 24 * (512 + (side / 16) ** 2) ** 2);
   if (Math.min(a.limits.maxStorageBufferBindingSize, a.limits.maxBufferSize) < limit)
     throw Error("This GPU cannot allocate a 1024 image. Choose 512 × 512.");
+  let picture;
+  if (reference != null) {
+    importScripts(self.location.origin + "/flux/edit.js");
+    picture = await self.fluxEdit.prepare(reference);
+  }
   const { quota, usage } = await navigator.storage.estimate();
   if (quota - usage < total - stored)
     throw Error("Free more disk space for this browser, then try again.");
@@ -104,7 +109,7 @@ async function prepare({ action, prompt, size }) {
     files[name] = await handle.getFile();
   }
   status("Reading your description…");
-  await generate(prompt, files, a, side, limit);
+  await generate(prompt, files, a, side, limit, picture);
 }
 self.onmessage = ({ data }) =>
   navigator.locks
@@ -122,11 +127,12 @@ self.onmessage = ({ data }) =>
       }),
     );
 
-async function generate(input, files, a, S, limit) {
+async function generate(input, files, a, S, limit, picture) {
   const G = S / 16,
     N = G * G,
     T = 512,
-    L = T + N,
+    imageTokens = N + (picture ? picture.width * picture.height / 256 : 0),
+    L = T + imageTokens,
     D = 3072;
   const meta = await (
     await fetch(self.location.origin + "/flux/shapes.json")
@@ -299,8 +305,7 @@ ${body}`;
   }
   const W = (n) => ({ w: w(n) }),
     bf = (b, i) => `bf(${b}[(${i})/2u],${i})`;
-  function op(n, ins, expr, pre = "") {
-    let o = buf(n * 4);
+  function op(n, ins, expr, pre = "", o = buf(n * 4)) {
     dispatch(
       [...ins, o],
       `@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) gID:vec3u){let i=gID.x+gID.y*4194304u;if(i>=${n}u){return;}${pre} ${"abcdefghij"[ins.length]}[i]=${expr};}`,
@@ -323,23 +328,33 @@ ${body}`;
     }
     return o;
   }
-  function mm(A, name, M, conv = 0) {
+  function mm(A, name, M, convWidth = 0, stride = 1) {
     const [O, C, K = 1] = meta[name + ".weight"][0],
       R = C * K * K,
       Y = buf(M * O * 4);
+    // The encoder downsamples with padding only on the bottom and right.
+    const width = convWidth * stride;
+    const height = convWidth && M / convWidth * stride;
+    const pad = stride === 2 ? 0 : 1;
     const read = K == 1 ? "a[row*R+k]" : `readA(row,k)`;
     dispatch(
       [A, W(name + ".weight"), Y],
       `
 const M=${M}u;const R=${R}u;const O=${O}u;
-${K == 1 ? "" : `fn readA(row:u32,k:u32)->f32{let x=row%${conv}u+k%3u-1u;let y=row/${conv}u+(k/3u)%3u-1u;if(x>=${conv}u||y>=${conv}u){return 0.;}return a[(y*${conv}u+x)*${C}u+k/9u];}`}
+${K == 1 ? "" : `fn readA(row:u32,k:u32)->f32{
+let x=row%${convWidth}u*${stride}u+k%3u-${pad}u;
+let y=row/${convWidth}u*${stride}u+(k/3u)%3u-${pad}u;
+if(x>=${width}u||y>=${height}u){return 0.;}
+return a[(y*${width}u+x)*${C}u+k/9u];}`}
 var<workgroup> ta:array<f32,512>; var<workgroup> tb:array<f32,512>;
 @compute @workgroup_size(8,8) fn main(@builtin(local_invocation_id) l:vec3u,@builtin(workgroup_id) g:vec3u){
 let id=l.y*8u+l.x;let m=g.y*32u;let n=g.x*32u;
 var r0=vec4f(0.);var r1=r0;var r2=r0;var r3=r0;
 for(var t=0u;t<R;t+=16u){
 for(var j=id;j<512u;j+=64u){let row=m+j/16u;let col=n+j/16u;let k=t+j%16u;
-ta[j]=select(0.,${read},row<M);let ix=col*R+k;tb[j]=select(0.,bf(b[ix/2u],ix),col<O);}
+// Reference grids can end mid-tile. The RGB input also has just 27 kernel elements.
+if(row<M && k<R){ta[j]=${read};}else{ta[j]=0.;}
+if(col<O && k<R){let ix=col*R+k;tb[j]=bf(b[ix/2u],ix);}else{tb[j]=0.;}}
 workgroupBarrier();
 for(var j=0u;j<16u;j++){let q=l.x*16u+j;let v=vec4f(tb[q],tb[q+128u],tb[q+256u],tb[q+384u]);let u=l.y*16u+j;
 r0+=ta[u]*v;r1+=ta[u+128u]*v;r2+=ta[u+256u]*v;r3+=ta[u+384u]*v;}
@@ -410,34 +425,42 @@ for(var j=il;j<${K}u;j+=128u){let ix=${src};let v=(a[ix]-mean)*r;let res=${formu
     );
     return o;
   }
+  let positions, referenceTokens;
   function rope(x, heads, qwen = false) {
+    const coords = positions
+      ? "let coord=b[t*4u+h/32u];"
+      : `let axis=h/32u;let p=t-512u;var coord=0u;if(t<512u && axis==3u){coord=t;}if(t>=512u){if(axis==1u){coord=p/${G}u;}if(axis==2u){coord=p%${G}u;}}`;
     return op(
       x.size / 4,
-      [x],
+      !qwen && positions ? [x, positions] : [x],
       `a[i]*cos(theta)+signum*a[other]*sin(theta)`,
       `let h=i%128u;let t=i/${heads * 128}u;${
         qwen
           ? `let theta=f32(t)*pow(1000000.,-f32(h%64u)/64.);let other=i^64u;let signum=select(-1.,1.,h>=64u);`
-          : `let axis=h/32u;let p=t-512u;var coord=0u;if(t<512u && axis==3u){coord=t;}if(t>=512u){if(axis==1u){coord=p/${G}u;}if(axis==2u){coord=p%${G}u;}}
+          : `${coords}
 let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=select(-1.,1.,(h&1u)==1u);`
       }`,
     );
   }
-  function att(q, k, v, n, h, dim = 128, causal = false) {
+  function att(q, k, v, n, h, dim = 128, causal = false, work) {
+    if (picture && !causal && !work)
+      return self.fluxEdit.attention(q, k, v, n, h, dim, { buf, cut, cat, att });
+    const rows = q.size / (4 * dim);
     const hk = causal ? 8 : h,
       sz = causal ? valid : n;
     let sc = op(
-      h * n * sz,
+      rows * sz,
       [q, k],
       `dotSum*${1 / Math.sqrt(dim)}`,
       `let j=i%${sz}u;let r=i/${sz}u;let idx=r%${h}u;let key=(j*${hk}u+idx/${h / hk}u)*${dim}u;var dotSum=0.;for(var o=0u;o<${dim}u;o+=1u){dotSum+=a[r*${dim}u+o]*b[key+o];}${causal ? `if(j>r/32u){dotSum=-1e20;}` : ""}`,
+      work?.[0],
     );
-    let prob = buf(sc.size);
+    let prob = work?.[1] ?? buf(sc.size);
     dispatch(
       [sc, prob],
       `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u){
-let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j]);}var sum=0.;for(var j=0u;j<${sz}u;j++){sum+=exp(a[off+j]-mx);}for(var j=0u;j<${sz}u;j++){b[off+j]=exp(a[off+j]-mx)/sum;}}`,
-      Math.ceil((n * h) / 64),
+if(gid.x>=${rows}u){return;}let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j]);}var sum=0.;for(var j=0u;j<${sz}u;j++){sum+=exp(a[off+j]-mx);}for(var j=0u;j<${sz}u;j++){b[off+j]=exp(a[off+j]-mx)/sum;}}`,
+      Math.ceil(rows / 64),
     );
     return op(
       q.size / 4,
@@ -538,7 +561,7 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
       mt = mm(emb, "double_stream_modulation_txt.linear", 1),
       ms = mm(emb, "single_stream_modulation.linear", 1),
       fin = mm(emb, "norm_out.linear", 1);
-    let img = mm(z, "x_embedder", N),
+    let img = mm(referenceTokens ? cat(z, referenceTokens) : z, "x_embedder", imageTokens),
       txt = mm(prompt, "context_embedder", T);
     for (let i = 0; i < 5; i++) {
       let p = "transformer_blocks." + i + ".",
@@ -547,7 +570,7 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
         b = norm(img, D, null, mi);
       function both(k) {
         let u = mm(a, r + "add_" + k + "_proj", T),
-          v = mm(b, r + "to_" + k, N);
+          v = mm(b, r + "to_" + k, imageTokens);
         return k == "v"
           ? cat(u, v)
           : rope(
@@ -568,8 +591,8 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
         return gated(x, mm(z, p + f + ".linear_out", n), m, D * 5);
       }
       txt = FF(txt, mt, 0, T, "to_add_out", "ff_context");
-      img = FF(img, mi, T * D, N, "to_out.0", "ff");
-      await flush(z, prompt, mi, mt, ms, fin, img, txt);
+      img = FF(img, mi, T * D, imageTokens, "to_out.0", "ff");
+      await flush(z, prompt, mi, mt, ms, fin, img, txt, positions, referenceTokens);
     }
     let x = cat(txt, img);
     for (let i = 0; i < 20; i++) {
@@ -580,7 +603,7 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
       let y = att(Q(0, "q"), Q(1, "k"), columns(v, D * 9, D * 2, D), L, 24);
       let ff = swiglu(columns(v, D * 9, 3 * D, 6 * D), 3 * D);
       x = gated(x, mm(join(y, ff, L), p + "to_out", L), ms, D * 2);
-      await flush(z, prompt, ms, fin, x);
+      await flush(z, prompt, ms, fin, x, positions, referenceTokens);
     }
     return mm(norm(cut(x, T * D, N * D), D, null, fin, 0, true), "proj_out", N);
   }
@@ -668,6 +691,15 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
     let prompt = await textEncoder();
     await flush(prompt);
     clear();
+    if (picture) {
+      status("Reading your picture…");
+      referenceTokens = await self.fluxEdit.encode(picture, {
+        load, put, mm, norm, add, att, flush: (...keep) => flush(prompt, ...keep),
+        read, op, bf, W, meta,
+      });
+      positions = put(self.fluxEdit.positions(T, G, G, picture));
+      clear();
+    }
     let seed = crypto.getRandomValues(new Uint32Array(1))[0],
       rand = () =>
         ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) + 1) /
@@ -699,7 +731,7 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
       status("Drawing · Step " + (i + 1) + " of 4");
       let v = await flux(z, prompt, sigmas[i]);
       z = op(N * 128, [z, v], `a[i]+b[i]*(${sigmas[i + 1] - sigmas[i]})`);
-      await flush(z, prompt);
+      await flush(z, prompt, positions, referenceTokens);
       let ar = await read(z);
       if (!ar.every(Number.isFinite)) throw Error("non-finite");
     }
