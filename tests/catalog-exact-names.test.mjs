@@ -93,8 +93,13 @@ test("harmless trailing punctuation and dash variants recover exact live tools a
     ["find\u2013moments!", "find-moments"],
     ["Remove Fillers & Pauses!", "edit-video"],
     ["Remove Fillers & Pauses:", "edit-video"],
+    ["Remove Fillers & Pauses;", "edit-video"],
     ["\u00abRemove Fillers & Pauses\u00bb", "edit-video"],
     ["\u00abRemove Fillers & Pauses\u00bb:", "edit-video"],
+    ["\u300cRemove Fillers & Pauses\u300d", "edit-video"],
+    ["\u300cRemove Fillers & Pauses\u300d;", "edit-video"],
+    ["\u300cRemove Fillers & Pauses;\u300d", "edit-video"],
+    ["\u300eRemove Fillers & Pauses\u300f", "edit-video"],
     ["Remove Fillers&Pauses", "edit-video"],
     ["Remove Fillers& Pauses", "edit-video"],
     ["Remove Fillers &Pauses", "edit-video"],
@@ -116,6 +121,11 @@ test("harmless trailing punctuation and dash variants recover exact live tools a
     ["Remove background music\u3002", "remove-music"],
     ["Remove Background Music:", "remove-music"],
     ["Remove Background Music\uff1a", "remove-music"],
+    ["Remove Background Music;", "remove-music"],
+    ["Remove Background Music\uff1b", "remove-music"],
+    ["\u300cRemove Background Music\u300d", "remove-music"],
+    ["\u300cRemove Background Music\u300d;", "remove-music"],
+    ["\u300eRemove Background Music\u300f", "remove-music"],
     ["clean-audio\uff01", "clean-audio"],
     ["find-moments\uff1f", "find-moments"],
     ["edit-video\uff0e", "edit-video"],
@@ -171,7 +181,17 @@ test("plainCaptions ambiguity and scoped exclusions are preserved", () => {
   assert.equal(getToolById("captions")?.id, "add-captions");
 
   const withoutRemoveMusic = Object.fromEntries(TOOLS_CATALOG.filter((t) => t.id !== "remove-music").map((t) => [t.id, t]));
-  assert.ok(!searchCatalog("remove-music!", withoutRemoveMusic).liveMatches.some((t) => t.id === "remove-music"));
+  for (const query of [
+    "remove-music!",
+    "Remove Background Music;",
+    "Remove Background Music\uff1b",
+    "\u300cRemove Background Music\u300d",
+    "\u300cRemove Background Music\u300d;",
+    "\u300eRemove Background Music\u300f",
+  ]) {
+    assert.equal(getToolById(query)?.id, "remove-music", `full-catalog exact key for ${JSON.stringify(query)}`);
+    assert.ok(!searchCatalog(query, withoutRemoveMusic).liveMatches.some((t) => t.id === "remove-music"), query);
+  }
 
   const withoutCleanAudio = Object.fromEntries(TOOLS_CATALOG.filter((t) => t.id !== "clean-audio").map((t) => [t.id, t]));
   assert.ok(!searchCatalog("clean-audio!", withoutCleanAudio).liveMatches.some((t) => t.id === "clean-audio"));
@@ -210,18 +230,36 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
     "speak()",
     '"speak()"',
     "\u00abspeak()\u00bb",
+    "\u300cspeak()\u300d",
+    "speak();",
     "cutout()",
+    "cutout();",
     "read_aloud()",
     "clean()",
-    "speak;",
-    "cutout;",
+    "speak;;",
+    "cutout;;",
+    "voice; ls",
+    "\u300cRemove Fillers & Pauses;;\u300d",
+    "\u300cRemove Fillers & Pauses\u300d;;",
+    "\u300cRemove Background Music\u300d;;",
+    "Remove Fillers & Pauses.;",
+    "Remove Fillers & Pauses;.",
     "https://example.com/speak:",
+    "https://example.com/speak;",
     "/speak:",
+    "/speak;",
     "cutout.png:",
+    "cutout.png;",
     "\u00ab/speak\u00bb",
+    "\u300c/speak\u300d",
     "\u00abcutout.png\u00bb",
+    "\u300ccutout.png\u300d",
     "\u00ab\u00abvoice\u00bb\u00bb",
+    "\u300c\u300cvoice\u300d\u300d",
     '\u00abvoice"',
+    '\u300cvoice"',
+    ";",
+    ";;",
     "91:6 video",
     "91 : 6 video",
     "91 \u00d7 6 video",
@@ -288,7 +326,9 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
     "read_aloud()",
     "--speak",
     "--clean",
-    "speak;",
+    "speak();",
+    "speak;;",
+    "voice; ls",
     "cutout.png",
     "voice.wav",
     "read/aloud",
@@ -314,7 +354,8 @@ test("URLs, filenames, paths, flags, code and unrelated punctuation never resolv
   assert.ok(searchCatalog("/speak").liveMatches.length > 1);
   assert.ok(searchCatalog("speak()").liveMatches.length > 1);
   assert.ok(searchCatalog("--speak").liveMatches.length > 1);
-  assert.ok(searchCatalog("speak;").liveMatches.length > 1);
+  assert.ok(searchCatalog("speak();").liveMatches.length > 1);
+  assert.ok(searchCatalog("speak;;").liveMatches.length > 1);
 });
 
 test("live IDs and display names beat former aliases and legacy synonyms while preserving strict IDs and intentional collisions", async () => {
