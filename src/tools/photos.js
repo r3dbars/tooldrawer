@@ -234,8 +234,9 @@ async function enlarge(ctx, file, step) {
     ctx.signal.throwIfAborted();
     show(false);
     ctx.show(...(web ? [comparison] : [line(before, after), viewport, detail.wrap]),
-      el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
-        (web ? " px. Drag the line to compare. Zoom in to check small text." : " px. Check fine edges and lettering at full size. Lower Detail if letters change.")),
+      // The website shows the labelled divider and the export size right here.
+      el("div", "note", web ? "Zoom in to check small text." :
+        width + " × " + height + " → " + photo.width + " × " + photo.height + " px. Check fine edges and lettering at full size. Lower Detail if letters change."),
       dimensions, web ? line(saveButton) : line(zoom, saveButton));
     ctx.cleanup(() => {
       disposed = true;
