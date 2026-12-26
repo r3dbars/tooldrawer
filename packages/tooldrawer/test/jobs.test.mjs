@@ -62,6 +62,9 @@ describe("a repeated call continues", () => {
     assert.equal(pieces.modelSteps.length, SCRIPT.length);
     assert.equal(pieces.kept, 3);
     assertKept(pieces);
+    assert.equal(result.warmSession, true);
+    assert.equal(result.reusedGroups, 3);
+    assert.equal(result.generatedGroups, 5);
     assert.ok(result.durationSec > 12);
   });
 
@@ -75,6 +78,16 @@ describe("a repeated call continues", () => {
   it("the oldest pieces go first when the limit is reached", () => {
     const pieces = finishedPieces(100);
     for (const key of ["a", "b", "c"]) pieces.add(key, key.toUpperCase(), 40);
+    assert.deepEqual(["a", "b", "c"].map(pieces.get), [undefined, "B", "C"]);
+  });
+
+  it("replacing a piece does not count its bytes twice", () => {
+    const pieces = finishedPieces(100);
+    pieces.add("a", "A", 40);
+    pieces.add("a", "AA", 40);
+    pieces.add("b", "B", 40);
+    assert.deepEqual(["a", "b"].map(pieces.get), ["AA", "B"]);
+    pieces.add("c", "C", 40);
     assert.deepEqual(["a", "b", "c"].map(pieces.get), [undefined, "B", "C"]);
   });
 });
@@ -121,8 +134,26 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
     assert.notEqual(children(pid)[0][0], worker);
     // The same request is answered from the finished file, without a new job.
     assert.ok(await until(() => children(pid).length === 0));
-    assert.equal((await call({ text: SCRIPT[0] })).takeId, first.takeId);
+    const replayed = await call({ text: SCRIPT[0] });
+    assert.equal(replayed.takeId, first.takeId);
+    assert.equal(replayed.replay, true);
+    assert.equal(replayed.generatedGroups, 0);
     assert.equal(children(pid).length, 0);
+  });
+
+  it("reuses the loaded speech model for a different script in the same child", async () => {
+    const { call, pid } = await start({ idleMs: 60_000 });
+    const first = await call({ text: SCRIPT[0] });
+    const [[worker]] = children(pid);
+    assert.equal(first.warmSession, false);
+    assert.equal(first.replay, false);
+    assert.ok(first.generatedGroups > 0);
+    const second = await call({ text: SCRIPT[1] });
+    assert.equal(children(pid)[0][0], worker);
+    assert.equal(second.warmSession, true);
+    assert.equal(second.replay, false);
+    assert.ok(second.generatedGroups > 0);
+    assert.ok(second.firstAudioMs <= first.wavMs, `warm first audio ${second.firstAudioMs} ms, cold wav ${first.wavMs} ms`);
   });
 
   it("hears progress, stops on cancel and keeps working after its child is killed", async () => {

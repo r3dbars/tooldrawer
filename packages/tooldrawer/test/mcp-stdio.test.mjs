@@ -301,7 +301,17 @@ describe("tooldrawer stdio MCP server", () => {
       text: "The red kite sailed over the dunes.", voice: "af_heart", outputPath: wavPath, full: true,
     });
     assert.equal(whole.takeId, data.takeId);
-    assertReceipt(data, whole);
+    assert.equal(whole.replay, true);
+    assert.equal(whole.generatedGroups, 0);
+    const {
+      replay: _firstReplay, warmSession: _firstWarm, generatedGroups: _firstGenerated,
+      reusedGroups: _firstReused, firstAudioMs: _firstAudio, wavMs: _firstWav, ...stable
+    } = data;
+    const {
+      replay: _wholeReplay, warmSession: _wholeWarm, generatedGroups: _wholeGenerated,
+      reusedGroups: _wholeReused, firstAudioMs: _wholeAudio, wavMs: _wholeWav, ...fullStable
+    } = whole;
+    assertReceipt(stable, fullStable);
 
     // Revise the take via takeId at faster speed without resending text/voice.
     const { data: revised } = await callToolOk(client, "speak", {

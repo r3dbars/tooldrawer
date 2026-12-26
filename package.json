@@ -47,6 +47,7 @@
     "package:plugin": "node scripts/package-plugin.mjs",
     "package:claude-review": "node scripts/package-claude-review.mjs",
     "bench:models": "node scripts/bench/run.mjs",
+    "bench:local-speech": "node scripts/bench/local-speech.mjs",
     "bench:discovery": "node tests/discovery-bench.mjs",
     "parity": "node scripts/parity/run.mjs",
     "score:collect": "node scripts/loop/collect.mjs",

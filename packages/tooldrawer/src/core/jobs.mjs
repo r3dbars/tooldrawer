@@ -10,7 +10,8 @@ import { ToolError } from "./errors.mjs";
 import { coded } from "./reasons.mjs";
 
 const WORKER = fileURLToPath(new URL("../job-worker.mjs", import.meta.url));
-// Loading a model again takes about half a second.
+// Loading a model again takes about half a second. A warm child reuses the
+// Kokoro session for a new script; only an idle timeout or a crash drops it.
 export const IDLE_MS = 2 * 60_000;
 // A call that was cut short is often repeated. Keep its finished pieces longer.
 export const REPEAT_MS = 10 * 60_000;

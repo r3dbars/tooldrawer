@@ -47,6 +47,10 @@ for (const failed of [1, 2]) {
     const again = await speakToBuffer({ text, onProgress });
     assert.deepEqual(messages, expected);
     assert.equal(first.sha256, again.sha256);
+    assert.equal(first.replay, false);
+    assert.equal(again.replay, true);
+    assert.equal(again.warmSession, true);
+    assert.equal(again.generatedGroups, 0);
     assert.deepEqual(sessions.map(s => s.calls), [failed, 3]);
   });
 }
@@ -93,15 +97,17 @@ test("a call queued before recovery sees the new session after the old one close
   assert.deepEqual(sessions.map(s => [s.calls, s.released]), [[1, true], [2, false]]);
 });
 
-test("cancelling the retry keeps the original session available and closes the alternate", async (t) => {
+test("cancelling the retry keeps the working alternate so the next script does not rebuild the graph", async (t) => {
   const controller = new AbortController();
   const { speakToBuffer, sessions } = await withWaveforms(t, "retry-abort", (id, call) => {
     if (id) controller.abort();
     return Float32Array.of(id || call > 1 ? 0.75 : NaN);
   });
   await assert.rejects(speakToBuffer({ text: phrase, signal: controller.signal }), { name: "AbortError" });
-  await speakToBuffer({ text: phrase });
-  assert.deepEqual(sessions.map(s => [s.calls, s.disposed, s.released]), [[2, 2, false], [1, 1, true]]);
+  const recovered = await speakToBuffer({ text: phrase });
+  assert.equal(recovered.warmSession, true);
+  assert.equal(recovered.replay, true);
+  assert.deepEqual(sessions.map(s => [s.calls, s.disposed, s.released]), [[1, 1, true], [1, 1, false]]);
 });
 
 test("cancellation before recovery disposes the invalid tensor and prevents another model run", async (t) => {
