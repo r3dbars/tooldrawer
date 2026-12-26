@@ -36,7 +36,7 @@ async function beforePublish(signal) {
   signal.throwIfAborted();
 }
 
-export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit, publish = rename } = {}) {
+export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit, publish = rename, digest, sync = false } = {}) {
   const target = resolve(filePath);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
@@ -48,8 +48,15 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
       await file.writeFile(data);
       // Creation applies the umask. Restore existing permissions before publishing the replacement.
       if (preserveMode) await file.chmod(mode);
+      if (sync) await file.sync().catch(() => {});
     } finally {
       await file.close();
+    }
+    if (digest) {
+      const got = await hashFile(tmp, signal);
+      if (got.sha256 !== digest) {
+        throw Object.assign(new Error("Temporary file failed its integrity check."), { code: "hash_mismatch" });
+      }
     }
     if (signal) await beforePublish(signal);
     if (beforeCommit) await beforeCommit();

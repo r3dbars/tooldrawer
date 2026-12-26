@@ -47,9 +47,11 @@ test("verified public bytes survive a new loader, corrupt or cleared entries ref
   assert.deepEqual([...saved.keys()], [key]);
   saved.set(key, new Response(Uint8Array.of(9, 9, 9)));
   assert.deepEqual(await get(), bytes);
+  saved.set(key, new Response(bytes.slice(0, 1)));
+  assert.deepEqual(await get(), bytes);
   saved.clear();
   assert.deepEqual(await get(), bytes);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, 4);
 });
 
 test("cards serialize concurrent misses without retrying a failed load", async t => {
