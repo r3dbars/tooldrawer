@@ -133,7 +133,7 @@ for (const [width, height, limit] of [
     assert.equal(requested.maxBufferSize, limit);
     assert.equal(requested.maxStorageBufferBindingSize, limit);
     assert.equal(largestBinding, Math.max(777912320, width * height * 256 * 4));
-    if (width === 1024 && height === 1024) assert.ok(peak < 9_300_000_000);
+    if (width === 1024 && height === 1024) assert.ok(peak < 9_000_000_000);
     assert.deepEqual(canvas, [width, height]);
     assert.equal(result.width, width);
     assert.equal(result.height, height);
@@ -199,8 +199,8 @@ test("the fused projection can exceed the decoder binding with a reference", asy
   const square = await run({ size: 1024, reference }, 2 ** 30);
   assert.equal(square.result.blob.type, "image/png");
   assert.equal(square.largestBinding, 2 ** 30);
-  // Staged simulation previously peaked at 11,514,776,576 live bytes.
-  assert.ok(square.peak < 10_600_000_000);
+  // Staged simulation previously peaked at 10,552,036,352 live bytes.
+  assert.ok(square.peak < 10_000_000_000);
 });
 
 test("dense benchmark still reserves its full score matrix", async () => {
@@ -213,4 +213,34 @@ test("dense benchmark still reserves its full score matrix", async () => {
   const rejected = await run({ width: 768, height: 1024 }, 1233125376 - 4, "original");
   assert.match(rejected.result.error, /512 × 512/);
   assert.equal(rejected.requested, undefined);
+});
+
+test("SwiGLU reads the same gate and value pairs as packed rows without packing the MLP", async t => {
+  const k = 3 * 3072;
+  for (const reference of [undefined, { width: 512, height: 512 }]) {
+    const { result, shaders, peak } = await run({ size: 512, reference }, 805306368);
+    assert.equal(result.error, undefined);
+    t.diagnostic(`512 square, reference=${!!reference}, modeled peak ${peak} bytes`);
+    assert.ok(peak < (reference ? 8_450_000_000 : 8_200_000_000));
+    const rows = 512 + 1024 + (reference ? 1024 : 0);
+    const layouts = new Set();
+    for (const code of shaders.filter(s => s.includes("silu(a[j])*a[j+"))) {
+      // Evaluate the emitted unsigned index math at both ends of every row.
+      const match = code.match(/if\(i>=(\d+)u\)\{return;\}let j=i\/(\d+)u\*(\d+)u\+(\d+)u\+i%(\d+)u; b\[i\]=silu\(a\[j\]\)\*a\[j\+(\d+)u\]/);
+      assert.ok(match);
+      const [count, divisor, stride, prefix, modulus, gap] = match.slice(1).map(Number);
+      layouts.add(prefix);
+      if (prefix) assert.equal(count, rows * k);
+      for (let row = 0; row < count / k; row++) {
+        for (const col of [0, 1, k - 1]) {
+          const i = row * k + col;
+          const j = Math.floor(i / divisor) * stride + prefix + i % modulus;
+          const gate = row * (prefix ? 3 * k : 2 * k) + (prefix ? k : 0) + col;
+          assert.equal(j, gate);
+          assert.equal(j + gap, gate + k);
+        }
+      }
+    }
+    assert.deepEqual(layouts, new Set([0, k]));
+  }
 });
