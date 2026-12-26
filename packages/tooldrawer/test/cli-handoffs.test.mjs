@@ -22,7 +22,7 @@ const hash = async path => createHash("sha256").update(await readFile(path)).dig
 async function scratch(t, tool) {
   const [model, ...files] = PREPARE_TARGETS[tool];
   for (const name of files) {
-    if (!await findCachedAsset(model, name, { sizeOnly: true })) return t.skip(`Needs cached ${tool} models`);
+    if (!await findCachedAsset(model, name, { sizeOnly: true })) return t.skip(`needs cached ${tool} models; run npm run models -- --cache first`);
   }
   const keep = process.env.TOOLDRAWER_HANDOFF_DIR;
   const dir = await mkdtemp(join(keep || tmpdir(), `handoff-${tool}-`));
@@ -112,7 +112,7 @@ test("CLI cutout to upscale keeps the white inside an outlined tile and clears o
 });
 
 test("CLI transcribe to add-captions burns the saved SRT on its own timeline", async t => {
-  if (!(await nativeSupport()).captions) return t.skip("Needs FFmpeg, ffprobe, libx264, AAC and canvas");
+  if (!(await nativeSupport()).captions) return t.skip("needs FFmpeg with libx264, AAC, ffprobe, and canvas");
   const dir = await scratch(t, "transcribe");
   if (!dir) return;
   const input = join(dir, "story with margins.mp4");

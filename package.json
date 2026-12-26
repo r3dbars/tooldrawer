@@ -2,7 +2,7 @@
   "name": "tooldrawer",
   "private": true,
   "version": "0.12.0",
-  "description": "Create voiceovers, transcribe and clean up audio, remove backgrounds, upscale photos, caption videos and reframe them for vertical screens. Processing runs on your device.",
+  "description": "Create voiceovers, transcribe and clean up audio, remove backgrounds, upscale photos, caption videos, reframe them, find scenes, label speakers and strip music. Processing runs on your device.",
   "license": "MIT",
   "type": "module",
   "scripts": {

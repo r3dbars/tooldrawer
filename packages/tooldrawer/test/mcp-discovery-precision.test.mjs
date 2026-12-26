@@ -96,7 +96,29 @@ describe("local discovery precision and recall", () => {
       "edit mp3 metadata",
       "日本語の音声",
     ];
-    for (const query of unsupportedQueries) {
+    const installedCannotDo = [
+      "Convert my PDF resume into an editable Word document.",
+      "Translate a three page English rental contract into German for my landlord.",
+      "My phone video is 2 GB. Compress it so it's small enough to email.",
+      "Write a 300 word essay on why small teams should try remote work.",
+      "Fix the bug in this JavaScript: function total(items) { let sum; for (const i of items) sum += i.price; return sum; }",
+      "Design a brand new logo image for my bakery from scratch, with a croissant in it.",
+      "Trim my video so it only keeps the first 30 seconds.",
+      "Summarize the main idea of draft.txt in one sentence.",
+      "Write a SQL query that lists customers who placed more than three orders last month.",
+      "Plan a three day trip to Lisbon for two people who love food and museums.",
+      "Turn my Word document into a PDF.",
+      "Make an animated GIF from a 5 second clip of my video.",
+      "Compose a short piano melody for my wedding video.",
+      "Rotate the second page of my PDF by 90 degrees.",
+      "Merge two Excel workbooks into one sheet, matching rows by customer ID.",
+      "Shift my recording down three semitones so my voice sounds deeper.",
+      "Clone my own voice from a recording so it can read my emails in my voice.",
+      "Draft a polite email declining a meeting next Tuesday.",
+      "Change my video from 60 frames per second to 24.",
+      "Write an Excel formula that adds up column B only where column A says paid.",
+    ];
+    for (const query of [...unsupportedQueries, ...installedCannotDo]) {
       const { matches } = searchLocalTools(query);
       assert.deepEqual(
         matches.map((m) => m.cliName),
@@ -193,6 +215,11 @@ describe("local discovery precision and recall", () => {
       ["identify who spoke when in meeting recording", "identify-speakers"],
       ["remove background music from vlog video", "remove-music"],
       ["remove music from video", "remove-music"],
+      ["turn this paragraph into a recording I can play back", "speak"],
+      ["get the words into my notes from a voice memo", "transcribe"],
+      ["desk fan is louder than I thought in my podcast intro", "clean-audio"],
+      ["give a product photo a transparent background", "cutout"],
+      ["bigger version of a tiny PNG logo that keeps the transparent parts", "upscale"],
     ];
     for (const [query, expected] of singleTool) {
       const got = searchLocalTools(query).matches.map((m) => m.cliName);

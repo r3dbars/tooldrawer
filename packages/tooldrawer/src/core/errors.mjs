@@ -4,6 +4,7 @@ export const EXIT_CODES = Object.freeze({
   INPUT: 2,
   NETWORK: 3,
   UNSUPPORTED: 4,
+  PARTIAL: 5,
 });
 
 // Every error code and its exit code. The table in docs/agent-cli.md says what to do
@@ -12,7 +13,8 @@ export const CODES = Object.freeze({
   invalid_input: EXIT_CODES.INPUT,
   network_error: EXIT_CODES.NETWORK,
   unsupported: EXIT_CODES.UNSUPPORTED,
-  batch_incomplete: EXIT_CODES.ERROR,
+  batch_incomplete: EXIT_CODES.PARTIAL,
+  batch_failed: EXIT_CODES.ERROR,
   aborted: EXIT_CODES.ERROR,
   cache_error: EXIT_CODES.ERROR,
   runtime_missing: EXIT_CODES.ERROR,
@@ -52,11 +54,19 @@ export const unsupportedError = (message, hint, details) =>
   new ToolError(message, { code: "unsupported", hint, details });
 
 // Some files of a batch are left. The CLI and MCP replies carry it beside the counts.
-export const batchError = ({ total, failed, manifestPath }) =>
-  new ToolError(failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.", {
-    code: "batch_incomplete",
+// Partial success (at least one file done) exits 5. Nothing done exits 1.
+export const batchError = ({ total, failed, succeeded = 0, manifestPath }) => {
+  const noneDone = failed > 0 && succeeded === 0;
+  return new ToolError(failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.", {
+    code: noneDone ? "batch_failed" : "batch_incomplete",
     hint: `Check ${manifestPath} for details. Fix the failed inputs or output conflicts, then run the same batch again.`,
   });
+};
+
+export function batchExitCode({ failed = 0, succeeded = 0, pending = 0 } = {}) {
+  if (failed === 0 && pending === 0) return EXIT_CODES.OK;
+  return batchError({ total: succeeded + failed + pending, failed, succeeded }).exitCode;
+}
 
 // The video tools run built files inside Chrome. npm ships them, and a checkout builds its own.
 export const IN_CHECKOUT = !import.meta.url.includes("/node_modules/");

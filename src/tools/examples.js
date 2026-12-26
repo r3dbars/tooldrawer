@@ -1,6 +1,7 @@
 // Samples use the same file-processing path as user selections.
 import { pngAndRelease } from "./local-vision.js";
 import { assetBase } from "./asset-base.js";
+import { exampleLanding } from "../search-paths.js";
 export { assetBase };
 
 // Keep the HTTP status on the error so a failed sample is classified (http_404, http_5xx).
@@ -13,9 +14,10 @@ export async function examples(id, ctx) {
   if (id === "find-moments") return [await (await import("./find-moments/sample.js")).findMomentsSample(ctx)];
   if (id === "identify-speakers") return [await (await import("./identify-speakers/sample.js")).identifySpeakersSample(ctx)];
   if (id === "remove-music") return [await (await import("./remove-music/sample.js")).removeMusicSample(ctx)];
-  // Keep dedicated homepage demos tied to the image the visitor saw there.
+  // Keep dedicated homepage demos tied to the image the visitor saw there,
+  // including on task pages that already mount the tool.
   const site = typeof __SITE_BUILD__ !== "undefined" && ctx.tool?.id === id && !assetBase;
-  const showcase = site && (globalThis.location?.hash === "#example"
+  const showcase = site && (exampleLanding()
     ? { "clean-audio": "original.mp3", cutout: "daisy.png", upscale: "butterfly.png" }[id]
     : id === "upscale" && "macaw.webp");
   if (showcase) {

@@ -141,7 +141,8 @@ describe("tool composition", () => {
     const options = { steps: ["reframe-video", "add-captions"], outputDir: join(dir, "out") };
     const [item] = await planBatch({ ...options, inputs: [video] });
     assert.deepEqual(item.steps.map(step => extname(step.outputPath)), [".mp4", ".mp4"]);
-    await assert.rejects(planBatch({ ...options, inputs: [sidecar] }), /first step cannot open/);
+    const [blocked] = await planBatch({ ...options, inputs: [sidecar] });
+    assert.equal(blocked.issue, "unsupported_type");
   });
 
   it("matches the image types the tools name, without HEIC", () => {

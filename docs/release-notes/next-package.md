@@ -1,9 +1,13 @@
+# ToolDrawer (next)
+
+- **Installed skill prefers MCP.** `tooldrawer install` writes a compact personal skill whose description names all 11 local jobs and the jobs this catalog does not do. When the local server is connected, agents should call the matching MCP tool on the file they already have instead of writing ffmpeg scripts. Codex, Gemini CLI and Cursor also get a copy in each host's own skills folder, plus the shared `~/.agents` guide.
+
 # ToolDrawer 0.9.0
 
 ## Moving from 0.8.1
 
 - **Make a wide video vertical.** `reframe-video` and the local MCP call `reframe_video` follow the speaker, stack two people or keep the whole frame in a vertical MP4. Use `--analyze-only` to review the sections before exporting. The two video commands need Google Chrome on the computer.
-- **Run a folder through several steps.** `batch` and `run_batch` can clean recordings and produce subtitles in one pass. Run the same job again to retry failed files. The manifest lists each result, and the first failure includes its input path so you can tell identical filenames apart.
+- **Run a folder through several steps.** `batch` and `run_batch` can clean recordings and produce subtitles in one pass. Run the same job again to retry failed files. The manifest lists each result, and the first failure includes its input path so you can tell identical filenames apart. When some files succeed, the command exits `5` (`batch_incomplete`); when none do, it exits `1` (`batch_failed`). Pass `--fail-fast` to stop after the first failure.
 - **Update scripts that read saved results.** A command with `--json` and an output file now gives a short receipt. Read the saved file or request the full response with `--full`. Local MCP callers can set `full` to `true`. Look at `composition` in the JSON tool list or schema to see which formats can pass between tools.
 - **Update scripts that read the tool list or errors.** `list --json` is now a short index, with `inputSummary` and `outputSummary`. In Node.js, `LOCAL_TOOLS` uses the same two names. `schema` lists each option once under `input` and `output`, and its `tools` is a list. `jsonSchema` is gone from both. A failed local MCP call carries the same `error` as the command: code, message, next step and exit code.
 - **Options that did nothing now stop with exit code `2`.** `clean-audio --keep-ms` and `--min-ms` need `--shorten-pauses`. `reframe-video --mode fit` makes no analysis, so it refuses `--analysis-out`.

@@ -209,10 +209,15 @@ describe("batch", () => {
   it("passes one plan for many inputs and returns only the summary", async () => {
     const { code, body, calls } = await batch(
       ["one.mp4", "videos", "--steps", "edit_video, transcribe", "-o", "/out", "--format", "srt", "--offline"],
-      { ...summary, items: Array(100).fill({ text: LONG }) },
+      { ...summary, items: Array(100).fill({ text: LONG, inputPath: "/in/a.wav", status: "succeeded", reason: "ok" }) },
     );
     assert.equal(code, 0);
-    assert.deepEqual(body, summary);
+    assert.doesNotMatch(JSON.stringify(body), /harbor opens/);
+    assert.equal(body.items.length, 100);
+    assert.equal(body.items[0].status, "succeeded");
+    assert.ok(!("text" in body.items[0]));
+    const { items, ...counts } = body;
+    assert.deepEqual(counts, summary);
     assert.equal(calls.length, 1);
     const { signal, onProgress, ...options } = calls[0];
     assert.equal(typeof onProgress, "function");
@@ -220,20 +225,60 @@ describe("batch", () => {
     assert.deepEqual(options, { inputs: ["one.mp4", "videos"], steps: ["edit-video", "transcribe"], outputDir: "/out", format: "srt", offline: true });
   });
 
-  it("exits nonzero when a file failed, and keeps the counts", async () => {
+  it("exits 5 when some files failed and 1 when none succeeded", async () => {
     const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out"], { ...summary, ok: false, succeeded: 99, failed: 1 });
-    assert.equal(code, 1);
+    assert.equal(code, 5);
     assert.equal(body.ok, false);
     assert.equal(body.succeeded, 99);
     assert.equal(body.failed, 1);
+    assert.equal(body.error.code, "batch_incomplete");
+    assert.equal(body.error.exitCode, 5);
     assert.match(body.error.message, /1 of 100 files failed/);
     assert.match(body.error.hint, /manifest\.json/);
+    const none = await batch(["videos", "--steps", "transcribe", "-o", "/out"], { ...summary, ok: false, succeeded: 0, failed: 100 });
+    assert.equal(none.code, 1);
+    assert.equal(none.body.error.code, "batch_failed");
+    assert.equal(none.body.error.exitCode, 1);
   });
 
   it("never reports success for a failed file, whatever ok says", async () => {
     const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out"], { ...summary, succeeded: 99, failed: 1 });
-    assert.equal(code, 1);
+    assert.equal(code, 5);
     assert.equal(body.ok, false);
+  });
+
+  it("passes --fail-fast through to the runner", async () => {
+    const { code, calls } = await batch(["videos", "--steps", "transcribe", "-o", "/out", "--fail-fast"]);
+    assert.equal(code, 0);
+    assert.equal(calls[0].failFast, true);
+  });
+
+  it("names pending files after a fail-fast stop and still exits 5 when some succeeded", async () => {
+    const stopped = {
+      ...summary, ok: false, succeeded: 1, failed: 1, skipped: 0, pending: 98,
+      items: [
+        { inputPath: "/in/a.wav", status: "succeeded", reason: "ok", elapsedMs: 12 },
+        { inputPath: "/in/b.wav", status: "failed", reason: "corrupt_input", error: { step: "transcribe", code: "invalid_input", reason: "corrupt_input", message: "Could not read this recording." } },
+        { inputPath: "/in/c.wav", status: "pending", reason: "fail_fast" },
+      ],
+    };
+    const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out", "--fail-fast"], stopped);
+    assert.equal(code, 5);
+    assert.equal(body.pending, 98);
+    assert.equal(body.error.code, "batch_incomplete");
+    assert.equal(body.items[2].status, "pending");
+    assert.equal(body.items[2].reason, "fail_fast");
+    const { stdout } = await run(["batch", "videos", "--steps", "transcribe", "-o", "/out"], { runBatch: async () => stopped });
+    assert.match(stdout, /1 of 100 done · 1 failed · 98 not started/);
+  });
+
+  it("exits 1 when fail-fast stops before any file succeeds", async () => {
+    const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out", "--fail-fast"], {
+      ...summary, ok: false, succeeded: 0, failed: 1, skipped: 0, pending: 99,
+    });
+    assert.equal(code, 1);
+    assert.equal(body.error.code, "batch_failed");
+    assert.equal(body.error.exitCode, 1);
   });
 
   it("counts files an earlier run finished once in the summary for people", async () => {
@@ -276,7 +321,7 @@ describe("batch", () => {
       (error, stdout, stderr) => done({ code: error?.code ?? 0, body: JSON.parse(stdout), stderr })));
 
     const first = await go();
-    assert.equal(first.code, 1);
+    assert.equal(first.code, 5);
     assert.deepEqual([first.body.ok, first.body.total, first.body.succeeded, first.body.failed, first.body.skipped], [false, 2, 1, 1, 0]);
     assert.match(first.stderr, /good\.wav/);
     const manifest = JSON.parse(await readFile(first.body.manifestPath, "utf8"));
@@ -309,7 +354,7 @@ describe("batch", () => {
     for (const args of [["batch", "--help"], ["help", "batch"]]) {
       const { code, stdout } = await run(args);
       assert.equal(code, 0);
-      for (const flag of ["--steps", "--out", "--format", "--offline", "--json"]) assert.ok(stdout.includes(flag), flag);
+      for (const flag of ["--steps", "--out", "--format", "--fail-fast", "--offline", "--json"]) assert.ok(stdout.includes(flag), flag);
     }
     assert.match((await run(["--help"])).stdout, /^ {2}batch /m);
   });

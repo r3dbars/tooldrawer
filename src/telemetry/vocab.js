@@ -130,8 +130,8 @@ export const REF_CATS = ["direct", "internal", "search", "ai_chat", "github", "n
 // by the collector. Add a label here before a listing uses it.
 export const VIA_LABELS = [
   "glama", "mcp_registry", "awesome_remote", "awesome_mcp", "docker", "cline", "mcpservers", "mcp_so",
-  "pulsemcp", "lobehub", "mcp_market", "cursor_dir", "npm", "github", "producthunt", "hn", "reddit",
-  "newsletter", "demo",
+  "pulsemcp", "lobehub", "mcp_market", "cursor_dir", "mcp_directory", "npm", "github", "producthunt", "hn",
+  "reddit", "newsletter", "demo",
 ];
 
 // Voice labels the speech tools ship. Device voices are always "device": a

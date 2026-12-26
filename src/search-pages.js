@@ -282,7 +282,7 @@ export const SEARCH_PAGES = [
         h: "Enlarge a 240 × 160 photo for a slide",
         steps: [
           "Open [Image Upscaler with a small photo](/upscale#example) and choose Upscale the butterfly sample.",
-          "Zoom in and drag the divider across the wing edges. Lower Detail if a second outline appears along the wing.",
+          "Zoom in and drag the divider across the wing edges. Check that the outline is a single edge.",
           "Choose Save PNG at the full 4× size. Check the saved image properties for 960 × 640 pixels. For a smaller slide image, enter 480 in Export width to get 480 × 320.",
         ],
       },
@@ -297,7 +297,6 @@ export const SEARCH_PAGES = [
         steps: [
           "Choose a small image. Your browser downloads the model and enlarges the image on your device.",
           "Zoom in and drag the divider to compare curves, thin lines and lettering.",
-          "Lower Detail if you see a bright outline around an edge.",
           "Keep the full 4× size or enter a smaller Export width. Check the height beside it and choose Save PNG.",
         ],
       },
@@ -1066,7 +1065,7 @@ function workflowPages() {
         { h: "Set the size", steps: [
           "Choose the thumbnail and wait for the comparison to appear.",
           "Enter the width in Export width. The height beside it follows the shape of the image.",
-          "Look at diagonal edges at 100%. If you see a bright line beside them, lower Detail. Then choose Save PNG.",
+          "Look at diagonal edges at 100%. Compare them with the original, then choose Save PNG.",
         ] },
         { h: "Compared with ordinary resizing", p: [
           "We shrank a drawn 640 × 360 picture to 320 × 180, enlarged it again and compared it with the original. The 3× CLI model scored 35.9 dB. Ordinary bicubic resizing scored 33.2. Higher is closer to the original.",
@@ -1094,7 +1093,7 @@ function workflowPages() {
         { h: "Check it on the slide", steps: [
           "Save the PNG and place it over the slide's real background, not a white page.",
           "Look at the corners first, then at any holes in the shape.",
-          "If the outline looks hard or doubled, go back, lower Detail and save again.",
+          "If the outline looks hard or doubled, compare it with the original at 100% before you save.",
         ] },
       ],
       faq: [

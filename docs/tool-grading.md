@@ -1,17 +1,24 @@
 # Grading MCP tool descriptions
 
-An agent picks a ToolDrawer call from `tools/list` alone. MCP directories grade those definitions, and the grade decides where a server ranks. `npm run tools:grade` grades ours the same way, on all three servers, and flags tools an agent could confuse.
+An agent picks a ToolDrawer call from `tools/list` alone. MCP directories grade those definitions, and the grade decides where a server ranks. `npm run tools:grade` grades ours the same way, on every live server, and flags tools an agent could confuse.
 
 ```sh
-npm run tools:grade                          # /mcp, /mcp/claude and the local stdio server
+npm run tools:grade                          # /mcp, /mcp/claude, every hosted call (`all`), and the local stdio server
 npm run tools:grade -- --server local -v     # one server, with the reason for every lost point
 npm run tools:grade -- --url https://tooldrawer.app/mcp   # a live endpoint
 npm run tools:grade -- --check               # exit 1 below 4.5 or on any overlap
+npm run tools:grade -- --json                # machine-readable grades, coverage gaps and blockers
 npm run tools:grade -- --judge               # also ask claude -p, median of 3 runs, or 5 when they straddle 4.5 (heavy job: take a slot first)
 npm run tools:grade -- --judge --offline     # report the cached judge runs only, with no new calls
 ```
 
-The bar: **every tool scores at least 4.5 of 5, and every near-sibling pair is told apart on both sides.** [tests/tool-grade.test.mjs](../tests/tool-grade.test.mjs) holds both hosted endpoints to it in `npm run check`. `packages/tooldrawer/test/mcp-quality.test.mjs` holds the local server to it.
+The bar: **every live tool scores at least 4.5 of 5, and every near-sibling pair is told apart on both sides.** Live call names come from the registry and the local catalog ([scripts/tool-grade/expected.mjs](../scripts/tool-grade/expected.mjs)), not a second hardcoded list. `tools/list` on `/mcp` and `/mcp/claude` stops at the direct-list cap; `all` still grades every hosted call, and a missing live call or a retired name on a live server fails even without `--check`. [tests/tool-grade.test.mjs](../tests/tool-grade.test.mjs) holds both hosted endpoints and `all` to the 4.5 bar in `npm run check`. [tests/grade-tools.test.mjs](../tests/grade-tools.test.mjs) holds the CLI, empty lists, coverage gaps and exit codes. `packages/tooldrawer/test/mcp-quality.test.mjs` holds the local server to it.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every graded live call meets the bar when `--check` is set; the live catalog is complete |
+| 1 | A live call is missing, a retired name is still listed, `--check` saw a score below `--min` or an overlapping near pair |
+| 2 | Bad arguments, an unknown server, or a file/URL that did not load |
 
 ## Where the rubric comes from
 

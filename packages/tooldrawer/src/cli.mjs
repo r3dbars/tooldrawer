@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
+import { EXIT_CODES, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
 import { aboutTool } from "./cli-list.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { VERSION } from "./version.mjs";
@@ -168,7 +168,7 @@ function mainHelpText() {
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
     "  cache         Prepare verified models for offline use, inspect or clear the cache",
-    "  doctor        Check Node, the cache, model files and the model host",
+    "  doctor        Check Node, FFmpeg, Chrome, the cache and which tools can run",
     "  help [cmd]    Show general help or help for a specific command",
     "",
     "Global Options:",
@@ -512,9 +512,10 @@ const COMMAND_HELP = {
     "Usage: tooldrawer batch <file-or-folder>... --steps <tool,tool> -o <folder> [options]",
     "",
     "Run the same steps over many files on this computer. Each step opens the file the",
-    "step before it saved. A file that fails does not stop the others. Run the same",
-    "command again to continue: finished files are skipped and failed ones are retried.",
-    "A folder adds the files directly inside it that the first step can open.",
+    "step before it saved. A file that fails does not stop the others, unless you pass",
+    "--fail-fast. Run the same command again to continue: finished files are skipped",
+    "and failed ones are retried. A folder adds the files directly inside it that the",
+    "first step can open.",
     "",
     "Options:",
     "  --steps <a,b>        Tools to run in order, by command name, separated by commas",
@@ -524,8 +525,9 @@ const COMMAND_HELP = {
     "  --keep-pauses        Edit videos for fillers only",
     "  --solid-background   Cut out only the flat background touching the border",
     "  --format <fmt>       Output format for transcribe or identify-speakers: text | json | srt | vtt",
+    "  --fail-fast          Stop after the first file that fails; the rest stay pending",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit counts and the manifest path as JSON only to stdout",
+    "  --json               Emit counts, per-file receipts and the manifest path as JSON only to stdout",
     "  -q, --quiet          Suppress progress and print only the output folder",
     "  -h, --help           Show this help",
     "",
@@ -545,8 +547,9 @@ const COMMAND_HELP = {
     "Usage: tooldrawer install [client] [options]",
     "",
     "Add the local MCP server to your AI apps, then start it once to check it.",
-    "Also install a personal ToolDrawer skill for supported agents. The shared",
-    "~/.agents skill can be discovered by other compatible agents on this computer.",
+    "Also install a personal ToolDrawer skill: Claude Code in ~/.claude, Codex in",
+    "$CODEX_HOME (default ~/.codex), Gemini CLI in ~/.gemini, Cursor in ~/.cursor,",
+    "plus a shared ~/.agents copy other compatible agents can discover.",
     "Without a client it sets up every supported app it finds. It shows each change",
     "and asks first, saves a backup of a file it edits, and keeps your other servers.",
     "",
@@ -602,9 +605,11 @@ const COMMAND_HELP = {
     "Usage: tooldrawer doctor [--json] [--offline] [--site <url>]",
     "",
     "Check that this machine can run the local tools: Node version, OS and CPU,",
-    "a writable model cache, free disk, verified model files per tool, the model",
-    "host, and whether the site's /api/status pins the same models as this CLI.",
-    "Checks local FFmpeg encoders, ffprobe and canvas support, then tests the Chrome fallback.",
+    "a writable model cache, free disk, FFmpeg (encoders, ffprobe, canvas), Chrome",
+    "H.264/AAC MP4 encoding, verified model files, and a ready / needs-model-download",
+    "/ degraded / unavailable status for each of the 11 tools with a next step.",
+    "With --json, read `tools[]` (and `summary`) for agents; `labels` is counts and",
+    "fixed enums only, never a cache path or file name.",
     "Read-only: it never downloads models or reads your files.",
     "",
     "Options:",
@@ -612,8 +617,8 @@ const COMMAND_HELP = {
     "  --site <url>  Site to compare with (default: TOOLDRAWER_SITE or https://tooldrawer.app)",
     "  --json        Emit the report as JSON only to stdout",
     "",
-    "Exit codes: 0 ready (warnings allowed), 1 cache not writable, 3 model host",
-    "unreachable with models missing, 4 Node too old.",
+    "Exit codes: 0 ready (warnings and unavailable tools allowed), 1 cache not writable,",
+    "3 model host unreachable with models missing, 4 Node too old.",
   ].join("\n"),
 
   help: [
@@ -674,7 +679,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 }
 
 async function executeCli(args, io, runtime = {}) {
-  const { createProgressLogger, deliveryFields, formatBytes, localPath, noteFailure, receiptFor, withoutBytes } = runtime;
+  const { createProgressLogger, deliveryFields, formatBytes, localPath, noteFailure, receiptFor, batchItemReceipt, withoutBytes } = runtime;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -1038,6 +1043,7 @@ async function executeCli(args, io, runtime = {}) {
             "solid-background": { type: "boolean" },
             out: { type: "string", short: "o" },
             format: { type: "string" },
+            "fail-fast": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
@@ -1071,29 +1077,36 @@ async function executeCli(args, io, runtime = {}) {
             ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", schema.width) }),
             ...(values["keep-pauses"] && { keepPauses: true }),
             ...(values["solid-background"] && { solidBackground: true }),
+            ...(values["fail-fast"] && { failFast: true }),
             inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
             signal: cancelled, onProgress,
           });
         };
-        const { ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure } =
+        const { ok, total, succeeded, failed, skipped, pending, manifestPath, outputDir, omitted, warning, firstFailure, items } =
           await (signal ? work(signal) : cancelOnSignal(work));
-        const done = ok && failed === 0;
-        const { error } = done ? {} : serializeError(batchError({ total, failed, manifestPath }));
+        const done = Boolean(ok) && failed === 0 && !pending;
+        const { error } = done ? {} : serializeError(batchError({ total, failed, succeeded, manifestPath }));
+        const compactItems = Array.isArray(items) && batchItemReceipt ? items.map(batchItemReceipt) : undefined;
 
         if (jsonMode) {
           writeOut(JSON.stringify({
-            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error,
+            ok: done, total, succeeded, failed, skipped, ...(pending ? { pending } : {}),
+            manifestPath, outputDir, omitted, warning, firstFailure, error,
+            ...(compactItems && { items: compactItems }),
           }));
         } else {
           // `succeeded` already includes the files an earlier run finished.
-          const meta = [`${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`, failed > 0 && `${failed} failed`];
+          const meta = [
+            `${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`,
+            failed > 0 && `${failed} failed`, pending > 0 && `${pending} not started`,
+          ];
           if (omitted) meta.push(`${omitted.files} unsupported files and ${omitted.folders} subfolders left out`);
           if (warning && !quiet) meta.push(warning);
           writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
           if (warning && quiet) writeErr(warning);
           if (error) writeErr(`Error: ${error.message}\nHint: ${error.hint}`);
         }
-        return done ? EXIT_CODES.OK : EXIT_CODES.ERROR;
+        return batchExitCode({ failed, succeeded, pending: pending || 0 });
       }
 
       case "speak": {

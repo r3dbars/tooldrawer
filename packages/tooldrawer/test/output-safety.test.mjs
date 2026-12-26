@@ -288,7 +288,7 @@ describe("output path safety", () => {
   for (const portable of [false, true]) {
     const drive = portable ? "exclusive copies" : "hard links";
     it(`keeps concurrent changes before publication and during rollback with ${drive}`, async t => {
-      if (portable && !fs.constants.O_NOFOLLOW) return t.skip("No safe backup copy without O_NOFOLLOW");
+      if (portable && !fs.constants.O_NOFOLLOW) return t.skip("needs fs.constants.O_NOFOLLOW for a portable backup copy");
       for (const [index, action] of [[0, "edit"], [1, "edit"], [1, "replace"], [1, "create"],
         [2, "edit"], [2, "replace"], [2, "create"]]) {
         const folder = await mkdtemp(path.join(dir, "race-"));
@@ -657,7 +657,7 @@ describe("stdio MCP process lifecycle", () => {
   const ping = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`;
 
   it("exits cleanly on SIGTERM", async (t) => {
-    if (process.platform === "win32") return t.skip("POSIX signals only");
+    if (process.platform === "win32") return t.skip("needs POSIX SIGTERM");
     const { child, exited } = startServer();
     // Wait until the server answers so its handlers are installed.
     child.stdin.write(ping);

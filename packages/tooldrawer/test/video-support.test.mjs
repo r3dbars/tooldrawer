@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { runCli } from "../src/cli.mjs";
 import { EXIT_CODES, unsupportedError } from "../src/core/errors.mjs";
 import { VIDEO_FILES } from "../src/core/video-assets.mjs";
+import { supportsNativeVideo } from "../src/core/native-support.mjs";
 import { checkVideoSupport } from "../src/core/video-support.mjs";
 import origins from "../src/shared/edit-video-origins.json" with { type: "json" };
 
@@ -30,6 +31,20 @@ test("asks installed Chrome, with an empty profile and no network, then closes i
   assert.ok(seen.options.args.includes("--host-resolver-rules=MAP * ~NOTFOUND"));
   assert.equal(seen.route, "**/*", "every request is answered here");
   assert.equal(seen.closed, 1);
+});
+
+test("supportsNativeVideo maps each tool to the matching probe bits", () => {
+  const none = {};
+  const edit = { ffprobe: true, h264: true, aac: true };
+  const captions = { ...edit, captions: true };
+  const speakers = { ...captions, speakerTracking: true };
+  assert.equal(supportsNativeVideo("edit-video", none), false);
+  assert.equal(supportsNativeVideo("edit-video", edit), true);
+  assert.equal(supportsNativeVideo("add-captions", edit), false);
+  assert.equal(supportsNativeVideo("add-captions", captions), true);
+  assert.equal(supportsNativeVideo("reframe-video", captions), false);
+  assert.equal(supportsNativeVideo("reframe-video", speakers), true);
+  assert.equal(supportsNativeVideo("clean-audio", speakers), false);
 });
 
 test("cache preparation can use FFmpeg without a caption canvas for editing", async () => {

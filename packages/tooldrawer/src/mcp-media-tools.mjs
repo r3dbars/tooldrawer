@@ -41,7 +41,7 @@ export function createMediaTools({
           "Pass {} for a free browser tool. " +
           "Use it to locate scenes or highlights and export MP4 clips or JPEG thumbnails via exportClipsDir or thumbnailsDir. " +
           "Pass query, queries or imagePath to search, or omit them for highlights. Automatic highlights ignore minScore. " +
-          "Not for speech transcripts (use transcribe), speaker diarization (use identify_speakers), cutting fillers or pauses (use edit_video), or vertical 9:16 cropping (use reframe_video). " +
+          "Not for speech transcripts (use transcribe), speaker diarization (use identify_speakers), cutting fillers or pauses (use edit_video), vertical 9:16 cropping (use reframe_video), or trimming to a set duration. " +
           "Requires FFmpeg and an ~89 MB model download. Video is never uploaded. " +
           "Returns ranked moments, scores and any clip paths. Pass outputPath to save JSON with chapters (only replaces if overwrite is true) and full=true for per-query lists.",
         inputSchema: z.strictObject({
@@ -165,7 +165,7 @@ export function createMediaTools({
           "Pass {} for a free browser tool. " +
           "Use it when speech sits over songs or music beds. " +
           "Pass stem to save voice (default), music or both. Video outputs support MP4, M4V, MOV, MKV and WebM. For audio only use a .wav path or keepVideo=false. " +
-          "Not for room noise or pauses (use clean_audio), cutting video fillers (use edit_video), or speaker labels (use identify_speakers). " +
+          "Not for composing or generating music, room noise or pauses (use clean_audio), cutting video fillers (use edit_video), or speaker labels (use identify_speakers). " +
           "Use FFmpeg for non-WAV formats. The model downloads ~43 MB once. Files are never uploaded. " +
           "Replaces a file only when overwrite is true. Returns path, durationSec, musicRemovedDb and voiceRatio. Returns musicPath only for a separate music WAV.",
         inputSchema: z.strictObject({

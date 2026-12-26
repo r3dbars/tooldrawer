@@ -13,14 +13,19 @@ body {
 }
 main { margin-left: 78px; position: relative; z-index: 1 }
 h1 { margin: 0; font-size: 96px; font-weight: 850; letter-spacing: -.058em }
-p { margin: 25px 0 48px; font-size: 50px; line-height: 1.11; letter-spacing: -.05em; font-weight: 530 }
-section { display: flex; gap: 25px }
-section img { width: 86px }
+p { margin: 25px 0 36px; font-size: 50px; line-height: 1.11; letter-spacing: -.05em; font-weight: 530 }
+section {
+  display: flex; flex-wrap: wrap; gap: 14px;
+  max-width: 560px;
+}
+section img { width: 64px }
 .drawer { position: absolute; width: 500px; left: 702px; top: 157px }
 @media (max-height: 500px) {
   body { height: 440px }
   .drawer { top: 67px; width: 466px; left: 726px }
-  p { margin: 20px 0 32px; font-size: 44px }
+  p { margin: 16px 0 24px; font-size: 44px }
+  section { max-width: 520px; gap: 10px }
+  section img { width: 52px }
 }
 </style>
 <main>
@@ -32,6 +37,12 @@ section img { width: 86px }
     <img src="../../public/art/tools/cutout.svg" alt="Background Remover">
     <img src="../../public/art/tools/clean-audio.svg" alt="Clean Up Audio">
     <img src="../../public/art/tools/upscale.svg" alt="Image Upscaler">
+    <img src="../../public/art/tools/edit-video.svg" alt="Remove Fillers & Pauses">
+    <img src="../../public/art/tools/add-captions.svg" alt="Add Captions">
+    <img src="../../public/art/tools/reframe-video.svg" alt="Reframe Video">
+    <img src="../../public/art/tools/find-moments.svg" alt="Find Video Moments">
+    <img src="../../public/art/tools/identify-speakers.svg" alt="Identify Speakers">
+    <img src="../../public/art/tools/remove-music.svg" alt="Remove Background Music">
   </section>
 </main>
 <img class="drawer" src="../../public/art/how/drawer.svg" alt="One drawer, three ways in. Browser, AI chat and coding agent.">

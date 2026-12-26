@@ -26,6 +26,15 @@ test("a passing run prints counts and skips, not the names of passing tests", ()
   assert.equal(text.replace(/in [\d.]+s/, "in 0s"), "\nSkipped, which is not a pass:\n  1 in ok.test.mjs: weights are not here\n\n✔ 1 passed, 0 failed, 1 skipped in 0s\n");
 });
 
+test("a skip with no string reason prints no reason given", () => {
+  const { status, text } = report({
+    "silent.test.mjs": `test("boolean skip", { skip: true }, () => {}); test("t.skip()", t => { t.skip(); });`,
+  });
+  assert.equal(status, 0);
+  assert.match(text, /Skipped, which is not a pass:\n {2}2 in silent\.test\.mjs: no reason given/);
+  assert.match(text, /✔ 0 passed, 0 failed, 2 skipped/);
+});
+
 test("a failing test says where and why, once, without node's own frames", () => {
   const { status, text } = report({ "bad.test.mjs": `describe("group", () => { test("one -> two", () => assert.equal(1, 2)); });` });
   assert.equal(status, 1);

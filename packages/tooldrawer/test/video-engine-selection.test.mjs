@@ -169,7 +169,7 @@ test("default add-captions and reframe-video try Chrome first and honor explicit
 });
 
 test("add-captions falls back to FFmpeg on Chrome launch or MP4-encode failure and routes native options", async t => {
-  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  if (!(await nativeSupport()).captions) return t.skip("needs FFmpeg with libx264, AAC, ffprobe, and canvas");
   const { dir, inputPath, wordsPath } = await makeClip(t);
   withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: undefined, TOOLDRAWER_CHROME_PATH: undefined });
 
@@ -225,7 +225,7 @@ test("add-captions falls back to FFmpeg on Chrome launch or MP4-encode failure a
 
 test("reframe-video falls back to FFmpeg on Chrome launch or MP4-encode failure and respects explicit engine", async t => {
   const support = await nativeSupport();
-  if (!support.ffprobe || !support.h264 || !support.aac) return t.skip("Requires FFmpeg (libx264/AAC) and ffprobe");
+  if (!support.ffprobe || !support.h264 || !support.aac) return t.skip("needs FFmpeg with libx264/AAC and ffprobe");
   const { dir, inputPath, analysisPath } = await makeClip(t);
   withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: undefined, TOOLDRAWER_CHROME_PATH: undefined });
 
@@ -287,11 +287,11 @@ test("reframe-video falls back to FFmpeg on Chrome launch or MP4-encode failure 
 });
 
 test("default Chrome burns supplied captions into video-only MP4 without adding sound", async t => {
-  if (!(await nativeSupport()).captions) return t.skip("Requires native caption preflight");
+  if (!(await nativeSupport()).captions) return t.skip("needs FFmpeg with libx264, AAC, ffprobe, and canvas");
   const dir = await scratch(t);
   withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "chrome", TOOLDRAWER_CHROME_PATH: undefined, TOOLDRAWER_CACHE_DIR: dir });
   const browser = await checkVideoSupport({ tool: "edit-video" });
-  if (browser.chrome !== "ready") return t.skip(`Requires Chrome MP4 encoding (got ${browser.chrome})`);
+  if (browser.chrome !== "ready") return t.skip(`needs Chrome with H.264/AAC encoding (got ${browser.chrome})`);
   delete process.env.TOOLDRAWER_VIDEO_ENGINE;
 
   const inputPath = join(dir, "video-only.mp4"), wordsPath = join(dir, "words.json");
@@ -326,10 +326,10 @@ test("default Chrome burns supplied captions into video-only MP4 without adding 
 
 test("default Chrome add-captions keeps receipt fields, split auto-placement, word cache and pre-launch validation", async t => {
   const support = await nativeSupport();
-  if (!support.ffprobe || !support.h264 || !support.aac) return t.skip("Requires FFmpeg and ffprobe to build/inspect clip");
+  if (!support.ffprobe || !support.h264 || !support.aac) return t.skip("needs FFmpeg with libx264/AAC and ffprobe to build the clip");
   withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "chrome", TOOLDRAWER_CHROME_PATH: undefined });
   const browser = await checkVideoSupport({ tool: "edit-video" });
-  if (browser.chrome !== "ready") return t.skip(`Requires Chrome with H.264/AAC encoding (got ${browser.chrome})`);
+  if (browser.chrome !== "ready") return t.skip(`needs Chrome with H.264/AAC encoding (got ${browser.chrome})`);
 
   const { dir, inputPath, wordsPath } = await makeClip(t);
   const splitPath = await makeSplitPortraitClip(dir);
@@ -390,10 +390,10 @@ test("default Chrome add-captions keeps receipt fields, split auto-placement, wo
 
 test("default Chrome reframe-video succeeds end-to-end", async t => {
   const support = await nativeSupport();
-  if (!support.ffprobe || !support.h264 || !support.aac) return t.skip("Requires FFmpeg and ffprobe to build clip");
+  if (!support.ffprobe || !support.h264 || !support.aac) return t.skip("needs FFmpeg with libx264/AAC and ffprobe to build the clip");
   withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "chrome", TOOLDRAWER_CHROME_PATH: undefined });
   const browser = await checkVideoSupport({ tool: "reframe-video" });
-  if (browser.chrome !== "ready") return t.skip(`Requires Chrome with H.264/AAC encoding (got ${browser.chrome})`);
+  if (browser.chrome !== "ready") return t.skip(`needs Chrome with H.264/AAC encoding (got ${browser.chrome})`);
 
   const { dir, inputPath, analysisPath } = await makeClip(t);
   withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: undefined, TOOLDRAWER_CHROME_PATH: undefined });

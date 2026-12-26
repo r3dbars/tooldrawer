@@ -147,7 +147,7 @@ The reply stays small for any number of files:
 }
 ```
 
-`skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false` and the command exits with `1`.
+`skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false`. The command exits `5` when some files succeeded and `1` when none did.
 
 In an MCP client, call `run_batch`. `steps` takes CLI or MCP names, such as `clean-audio` or `clean_audio`. `format` and `offline` are optional. If the call times out, retry once with the same arguments. If no new files finish, raise the client timeout or run the equivalent CLI batch with the same destination.
 
@@ -177,7 +177,7 @@ Since version 0.10.0, `tooldrawer install` also adds a short personal skill. Res
 
 Some agents use an image generator for edits unless you explicitly choose another tool. Attach a photo the agent can read locally, then ask “Use ToolDrawer locally to remove the background from this photo. Keep the original subject and save a transparent PNG.” Check the edges and any faces against the original. Installing the skill leaves the agent’s image editing defaults alone.
 
-Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex, Gemini CLI, Cursor and VS Code share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
+Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex also writes `$CODEX_HOME/skills` (default `~/.codex`). Gemini CLI also writes `~/.gemini/skills`. Cursor also writes `~/.cursor/skills`, which can sync to Cloud Agents. Codex, Gemini CLI, Cursor and VS Code still share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. The installed guide and local MCP instructions tell agents to call local MCP tools on files they already have, and not to use ToolDrawer for PDFs, Office, translation, writing, GIFs, trim-to-time, compress, pitch-shift or generating images or music. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
 You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `run_batch` appears there too in 0.9.0 or later. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 
@@ -277,7 +277,10 @@ npx -y tooldrawer cache prepare speak --voice af_heart
 npx -y tooldrawer cache prepare transcribe
 npx -y tooldrawer cache status --json
 npx -y tooldrawer doctor --offline
+npx -y tooldrawer doctor --offline --json
 ```
+
+`doctor --json` lists each of the 11 tools as `ready`, `needs-model-download`, `degraded` or `unavailable`, with a `fix`. `labels` is counts and fixed enums for diagnostics: it never includes a cache path or file name.
 
 An MCP client may stop waiting while the first call downloads a model. Call again and the download continues where it stopped, or run `cache prepare` for each tool before the first call. The server sends progress about once a second to clients that ask for it.
 

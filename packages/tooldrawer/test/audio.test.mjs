@@ -12,7 +12,7 @@ import { transcriptFormat } from "../src/core/transcript-format.mjs";
 import { encodeWav, wavHeader } from "../src/shared/encode-wav.js";
 import { joinPiece, pauseMeter, shortenPauses } from "../src/shared/pauses.js";
 
-const noFfmpeg = spawnSync("ffmpeg", ["-version"]).status !== 0 && "ffmpeg is not installed";
+const noFfmpeg = spawnSync("ffmpeg", ["-version"]).status !== 0 && "needs ffmpeg on PATH";
 const ffmpeg = (...args) => {
   const made = spawnSync("ffmpeg", ["-v", "error", "-y", ...args]);
   assert.equal(made.status, 0, String(made.stderr));
@@ -320,7 +320,7 @@ test("a phone recording's WAV encodings are read through ffmpeg", { skip: noFfmp
   }
 });
 
-test("a WAV encoding nothing here reads is named", { skip: process.platform === "win32" && "PATH lookup differs" }, async (t) => {
+test("a WAV encoding nothing here reads is named", { skip: process.platform === "win32" && "needs POSIX PATH lookup for a missing ffmpeg binary" }, async (t) => {
   const path = join(await folder(t), "odd.wav"), wav = await wavOf(sine(440, 8000, 1), 8000);
   wav.writeUInt16LE(7, 20);
   wav.writeUInt16LE(8, 34);

@@ -45,6 +45,16 @@ const skipUnless = (present, reason) =>
   present || REQUIRE ? false : "SKIPPED, not tested: " + reason + " (REQUIRE_COMPACT=1 fails instead)";
 const need = (present, reason) => assert.ok(present, "REQUIRE_COMPACT=1 but " + reason);
 
+test("skipUnless names the missing compact files and stays off when they are here", () => {
+  assert.equal(skipUnless(new Uint8Array(1), SKIP), false);
+  const why = skipUnless(undefined, SKIP);
+  if (REQUIRE) assert.equal(why, false);
+  else {
+    assert.match(why, /^SKIPPED, not tested: compact Kokoro files not found/);
+    assert.match(why, /REQUIRE_COMPACT=1 fails instead/);
+  }
+});
+
 test("manifest pins both compact Kokoro objects and their decoded hashes", () => {
   for (const file of [fp, q8]) {
     const { compact } = file;
@@ -310,7 +320,7 @@ test("early checkpoints match the current compact model", () => {
 });
 
 test("workerless Q8 waits only for verified weights and rejects late failures before reuse",
-  {skip: !localCompact(q8, "q8small_v2.tdk") && SKIP}, async t => {
+  {skip: skipUnless(localCompact(q8, "q8small_v2.tdk"), SKIP)}, async t => {
     const { progressiveGraph } = await import("../src/tools/kokoro-js/progressive.js");
     const bytes = localCompact(q8, "q8small_v2.tdk");
     let sent, cancelled, verified, mode, progress, resume, fetched;
@@ -380,7 +390,7 @@ test("workerless Q8 waits only for verified weights and rejects late failures be
 
 
 test("aborting the last compact checksum does not wait for a trailing read",
-  {skip: !localCompact(q8, "q8small_v2.tdk") && SKIP, timeout: 20000}, async t => {
+  {skip: skipUnless(localCompact(q8, "q8small_v2.tdk"), SKIP), timeout: 20000}, async t => {
     const { progressiveGraph } = await import("../src/tools/kokoro-js/progressive.js");
     const bytes = localCompact(q8, "q8small_v2.tdk");
     const ctl = new AbortController();

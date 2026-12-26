@@ -7,7 +7,7 @@ import { FACTS, HIGHLIGHTS, buildHighlightsFixture } from "../scripts/agent-tria
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync, execFileSync } from "node:child_process";
-import { writeWav } from "../scripts/agent-trials/wav.mjs";
+import { readWav, writeWav } from "../scripts/agent-trials/wav.mjs";
 import { runCheck, videoCheck, mono } from "../scripts/agent-trials/checks.mjs";
 import { momentsCheck, speakersCheck, stemsCheck, qualifyExport } from "../scripts/agent-trials/media-checks.mjs";
 
@@ -119,8 +119,31 @@ test("music exports cannot prove separation without a reference track", () => {
   }
 });
 
+function writeDualMonoWav(samples, sampleRate) {
+  const frames = samples.length, buf = Buffer.alloc(44 + frames * 4);
+  buf.write("RIFF", 0); buf.writeUInt32LE(36 + frames * 4, 4); buf.write("WAVE", 8);
+  buf.write("fmt ", 12); buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(2, 22);
+  buf.writeUInt32LE(sampleRate, 24); buf.writeUInt32LE(sampleRate * 4, 28); buf.writeUInt16LE(4, 32); buf.writeUInt16LE(16, 34);
+  buf.write("data", 36); buf.writeUInt32LE(frames * 4, 40);
+  for (let i = 0; i < frames; i++) {
+    const s = Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
+    buf.writeInt16LE(s, 44 + i * 4);
+    buf.writeInt16LE(s, 46 + i * 4);
+  }
+  return buf;
+}
+
+test("dual mono stems mix down to the same samples as the original mono WAV", () => {
+  const samples = new Float32Array(1600).fill(0.25);
+  const original = readWav(writeWav(samples, 16000));
+  const mixed = readWav(writeDualMonoWav(samples, 16000));
+  assert.equal(original.channels, 1);
+  assert.equal(mixed.channels, 2);
+  assert.deepEqual([...mixed.samples], [...original.samples]);
+});
+
 test("dual mono stems have the same level as the original mono samples", t => {
-  if (spawnSync("ffmpeg", ["-version"]).status !== 0) return t.skip("needs ffmpeg");
+  if (spawnSync("ffmpeg", ["-version"]).status !== 0) return t.skip("needs ffmpeg on PATH to pan a mono WAV to dual-mono");
   const dir = mkdtempSync(join(tmpdir(), "trial-level-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const input = join(dir, "mono.wav"), output = join(dir, "stereo.wav");
@@ -133,7 +156,8 @@ test("the three-highlight oracle has enough distinct scenes and time for separat
   const c = spec("find-moments-top3");
   assert.equal(c.fixture, HIGHLIGHTS);
   assert.equal(c.count, 3);
-  if (spawnSync("ffmpeg", ["-version"]).status !== 0) return t.skip("needs ffmpeg");
+  assert.equal(FACTS[HIGHLIGHTS].durationSec, 40);
+  if (spawnSync("ffmpeg", ["-version"]).status !== 0) return t.skip("needs ffmpeg on PATH to encode the four-scene highlight fixture");
   const dir = mkdtempSync(join(tmpdir(), "trial-scenes-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const input = buildHighlightsFixture(dir);

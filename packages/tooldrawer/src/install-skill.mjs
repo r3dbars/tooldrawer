@@ -10,10 +10,9 @@ import { atomicWriteFile, writeOutputFile } from "./core/io.mjs";
 
 const intro = `---
 name: tooldrawer
-description: Local offline media CLI. Use tooldrawer edit-video for filler words and pauses in video. Vertical video, captions, transcription, voiceovers, speakers, denoising, music removal, video moments, photo background removal to transparent PNG and upscaling.
+description: Voiceover, transcripts or subtitles, speakers, hiss or fan noise, music-bed, ums fillers and pauses, captions, 9:16 reframe, highlights, transparent PNG cutouts, 3x upscale. Do not use for writing, code, PDFs, translation, trim-to-time, voice cloning or generating images or music.
 ---
---offline uses cached models. --json returns receipts. Verify output.
-See \`tooldrawer schema <command>\`.
+Prefer MCP. Do not write ffmpeg scripts. --offline --json. \`tooldrawer schema <command>\`.
 
     tooldrawer speak "Hello" -o a.wav
     tooldrawer reframe-video a.mp4 -o tall.mp4
@@ -63,13 +62,21 @@ Use the matching cliName with \`tooldrawer schema <cliName>\`.
 }
 const content = renderSkill();
 
-function skillRoot(id) {
+// Claude Code reads ~/.claude. Codex, Gemini CLI and Cursor also read a native
+// folder (legacy Codex $CODEX_HOME/skills, Gemini ~/.gemini, Cursor ~/.cursor
+// which syncs to Cloud Agents). Everyone except Claude Desktop shares ~/.agents.
+export function skillRoots(id) {
   const env = process.env;
-  if (id === "claude-desktop") return null;
-  if (id === "claude-code") return resolve(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
-  if (id === "gemini" && env.GEMINI_CLI_HOME) return resolve(env.GEMINI_CLI_HOME, ".gemini");
-  if (id === "vscode" && env.COPILOT_HOME) return resolve(env.COPILOT_HOME);
-  return join(homedir(), ".agents");
+  const home = homedir();
+  if (id === "claude-desktop") return [];
+  if (id === "claude-code") return [resolve(env.CLAUDE_CONFIG_DIR || join(home, ".claude"))];
+  const agents = resolve(join(home, ".agents"));
+  const native = [];
+  if (id === "codex") native.push(resolve(env.CODEX_HOME || join(home, ".codex")));
+  else if (id === "gemini") native.push(resolve(env.GEMINI_CLI_HOME || home, ".gemini"));
+  else if (id === "cursor") native.push(join(home, ".cursor"));
+  else if (id === "vscode" && env.COPILOT_HOME) native.push(resolve(env.COPILOT_HOME));
+  return [...native, agents].filter((root, i, all) => all.indexOf(root) === i);
 }
 
 const inspect = path => lstat(path).catch(err => {
@@ -95,11 +102,12 @@ async function inspectSkill(file) {
 export async function planSkills(clients) {
   const files = new Map();
   for (const { id, status } of clients) {
-    const root = skillRoot(id);
-    if (!root || status === "failed") continue;
-    const file = join(root, "skills", "tooldrawer", "SKILL.md");
-    if (!files.has(file)) files.set(file, []);
-    files.get(file).push(id);
+    if (status === "failed") continue;
+    for (const root of skillRoots(id)) {
+      const file = join(root, "skills", "tooldrawer", "SKILL.md");
+      if (!files.has(file)) files.set(file, []);
+      files.get(file).push(id);
+    }
   }
   return Promise.all(Array.from(files, async ([file, ids]) => {
     try {
