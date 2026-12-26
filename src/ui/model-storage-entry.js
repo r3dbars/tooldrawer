@@ -1,6 +1,6 @@
 // Website only. The guide moves the entire cache row between the footer and
 // How it works. Keep the disclosure with that row, including its listeners.
-export function installModelStorage({ listLocalModels, removeModel, load } = {}) {
+export function installModelStorage({ listLocalModels, removeModel, repairModel, load } = {}) {
   const clear = document.getElementById("clearCacheBtn");
   if (!clear || (!load && typeof listLocalModels !== "function")) return;
 
@@ -33,7 +33,7 @@ export function installModelStorage({ listLocalModels, removeModel, load } = {})
     try {
       const { mountModelStorage } = await import("./model-storage.js");
       if (!active()) return;
-      const adapter = load ? await load() : { listLocalModels, removeModel };
+      const adapter = load ? await load() : { listLocalModels, removeModel, repairModel };
       if (!active()) return;
       dispose = mountModelStorage(content, adapter, active);
     } catch {

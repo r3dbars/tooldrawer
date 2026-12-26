@@ -118,7 +118,7 @@ export const guides = {
       "Choose Save voice WAV. To keep the backing track too, check Music only and choose Save music WAV.",
     ],
     question: "Can I remove fan noise from the voice track too?",
-    answer: "Open the saved voice WAV in Clean Up Audio to reduce steady hum or hiss. Compare a quiet phrase with the original before saving the cleaned copy.",
+    answer: "Open More options and choose Clean up voice. It opens the voice track in Clean Up Audio to reduce steady hum or hiss. Compare a quiet phrase with the original before saving the cleaned copy.",
     related: ["clean-audio", "transcribe", "identify-speakers", "voice"],
   },
   "reframe-video": {
@@ -260,7 +260,7 @@ export const guides = {
     steps: [
       "Choose a voice memo, interview or video. For a long recording, keep this tab open and allow several GB of free space.",
       "Press Play and switch between Original and Cleaned. Listen for soft words that might have dropped out.",
-      `Select Cleaned and choose Save clean WAV. For recordings up to 10 minutes and ${MAX_BROWSER_AUDIO_MB} MB, More options also lets you shorten pauses or transcribe.`,
+      `Select Cleaned and choose Save clean WAV. For English speech, open More options and choose Transcribe if the WAV is ${MAX_FILE_MB} MB or less. Leave Shorten pauses off to keep the original timing.`,
     ],
     question: "If I start with a video, will I get a video back?",
     answer: "You get a WAV. To keep it in sync, leave the pauses intact and line up the WAV with the start of the video in your editor.",

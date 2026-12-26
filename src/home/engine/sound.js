@@ -1,7 +1,7 @@
 // Every sound the page itself makes is built here, in the browser: wood, soft mallets, air. No files.
 // Voice clips and recordings are real files, and play through clip() and pair().
 // Rules: quiet, short, wooden. Nothing plays before the visitor has clicked something.
-import { readSound, saveSound } from '../../sound-preference.js';
+import { soundPreference } from '../../sound-preference.js';
 import { clamp, mix } from './ease.js';
 
 // One scale for the whole site, so any two things that ring at once sound right together. D major pentatonic.
@@ -68,8 +68,8 @@ export const createSound = () => {
   const awake = async () => { try { ctx ??= new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }); } catch { return false; } if (ctx.state !== 'running') await Promise.race([ctx.resume(), new Promise(r => setTimeout(r, 400))]); return ctx.state === 'running'; };
   const stop = (fade = .15) => { if (!bus) return; const b = bus; bus = null; b.out.gain.cancelScheduledValues(ctx.currentTime); b.out.gain.setTargetAtTime(0, ctx.currentTime, fade / 3); setTimeout(() => b.out.disconnect(), fade * 1000 + 250); };
 
-  let choice = readSound();
-  on = choice ?? false;
+  const preference = soundPreference();
+  on = preference.value ?? false;
   const apply = value => {
     on = value;
     for (const output of [bus, ui]) {
@@ -79,11 +79,10 @@ export const createSound = () => {
   };
   const api = {
     get on() { return on; }, get ctx() { return ctx; }, add, stop,
-    get hasChoice() { return choice !== undefined; },
+    get hasChoice() { return preference.value !== undefined; },
     set(v) {
-      choice = !!v;
-      saveSound(choice);
-      apply(choice);
+      preference.set(!!v);
+      apply(preference.value);
       if (on && navigator.userActivation?.hasBeenActive !== false) awake();
     },
     onchange(f) { listeners.add(f); f(on); },
@@ -141,12 +140,7 @@ export const createSound = () => {
   };
   // In another tab the film and its music wait together. A recording somebody asked for plays on.
   document.addEventListener('visibilitychange', () => { if (!ctx) return; if (!document.hidden) ctx.resume(); else if (!playing) ctx.suspend(); });
-  const sync = () => {
-    choice = readSound();
-    if ((choice ?? false) !== on) apply(choice ?? false);
-  };
-  addEventListener('storage', e => { if (e.key === 'td-sound' || e.key === null) sync(); });
-  addEventListener('pageshow', e => { if (e.persisted) sync(); });
+  preference.follow(choice => apply(choice ?? false));
   // A returning visitor who had sound on gets it back with their first click or key.
   const wake = () => { if (on) awake(); }; addEventListener('pointerdown', wake, { once: true }); addEventListener('keydown', wake, { once: true });
   return api;

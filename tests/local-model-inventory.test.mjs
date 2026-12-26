@@ -1,14 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { listLocalModels } from "../src/tools/local-model-inventory.js";
-import { compactBucket, downloadMB, videoBucket } from "../src/tools/model-storage.js";
+import { listLocalModels, readModelInventory } from "../src/tools/local-model-inventory.js";
+import { compactBucket, downloadMB, videoBucket, reframeBucket } from "../src/tools/model-storage.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
+import { REFRAME_ASSETS } from "../src/tools/reframe-video/assets.js";
+import { websiteApps } from "../src/website.js";
 import { webUpscaler } from "../src/tools/real-upscale.js";
 import { models } from "../src/tools/model-manifest.js";
 
 const origin = "https://example.com";
 const list = match => listLocalModels({ origin, storage: { match } });
 const row = (rows, id) => rows.find(item => item.id === id);
+const counted = rows => rows.reduce((sum, item) => sum + item.countedBytes, 0);
 const response = bytes => ({
   status: 200,
   headers: new Headers(bytes === undefined ? {} : { "Content-Length": String(bytes) }),
@@ -18,8 +21,14 @@ const response = bytes => ({
 test("missing caches return the website catalog, with only public fields", async () => {
   const rows = await list(() => undefined);
   assert.deepEqual(rows.map(item => item.id).sort(), Object.keys(downloadMB).sort());
+  assert.deepEqual(new Set(rows.flatMap(item => item.usedBy)), new Set(Object.values(websiteApps)));
   for (const item of rows) {
-    assert.deepEqual(Object.keys(item).sort(), ["id", "label", "state", "stored", "total"]);
+    assert.deepEqual(Object.keys(item).sort(), [
+      "countedBytes", "id", "label", "model", "sharedBytes", "sizeUnknown", "state", "stored", "total", "usedBy",
+    ]);
+    assert.equal(item.usedBy.length, 1);
+    assert.equal(item.sharedBytes, 0);
+    assert.equal(item.countedBytes, 0);
     assert.equal(item.state, "missing");
     assert.equal(item.stored, 0);
     assert.ok(Number.isSafeInteger(item.total) && item.total >= 0);
@@ -40,7 +49,8 @@ test("an offline lookup uses only scoped matches, without creating caches or rea
   assert.ok(calls.every(call => call === "match" || (Array.isArray(call) && call[1])));
   assert.deepEqual(row(rows, "upscale"), {
     id: "upscale", label: "Real-ESRGAN General x4v3", stored: webUpscaler.bytes,
-    total: webUpscaler.bytes, state: "ready",
+    total: webUpscaler.bytes, state: "ready", model: "Real-ESRGAN General x4v3",
+    usedBy: ["Image Upscaler"], countedBytes: webUpscaler.bytes, sharedBytes: 0, sizeUnknown: false,
   });
 });
 
@@ -51,6 +61,7 @@ test("stale revisions are ignored, and stale sizes or absent lengths cannot esta
   for (const size of [webUpscaler.bytes - 1, undefined, "bad"]) {
     const result = await list(url => url === webUpscaler.url ? response(size) : undefined);
     assert.equal(row(result, "upscale").state, "unchecked");
+    assert.equal(row(result, "upscale").sizeUnknown, typeof size !== "number");
   }
 });
 
@@ -69,10 +80,32 @@ test("captions can be complete while editing is partial, with one read per share
   assert.equal(captions.state, "ready");
   assert.equal(edit.state, "partial");
   assert.equal(edit.stored, captions.total);
+  assert.equal(captions.model, "Cohere Transcribe 2 Nano");
+  assert.deepEqual(captions.usedBy, ["Add Captions", "Remove Fillers & Pauses"]);
+  assert.deepEqual(edit.usedBy, ["Remove Fillers & Pauses", "Add Captions"]);
+  assert.equal(edit.sharedBytes, captions.total);
+  assert.equal(captions.sharedBytes, captions.total);
+  assert.equal(counted(rows), captions.total);
   for (const url of files.keys()) saved.add(url);
-  const complete = row(await list(match), "edit-video");
+  const all = await list(match);
+  const complete = row(all, "edit-video");
   assert.equal(complete.state, "ready");
   assert.equal(complete.stored, [...files.values()].reduce((sum, file) => sum + file.bytes, 0));
+  assert.equal(counted(all), complete.stored);
+  assert.equal(complete.sharedBytes, captions.total);
+});
+
+test("the same speech detector stored in two buckets counts twice, without claiming sharing", async () => {
+  const detector = REFRAME_ASSETS.find(file => file.path === "silero.onnx");
+  assert.ok(VIDEO_ASSETS.some(file => file.url === detector.url));
+  const rows = await list((url, { cacheName }) =>
+    [videoBucket, reframeBucket].includes(cacheName) && url === detector.url && response(detector.bytes));
+  assert.equal(counted(rows), detector.bytes * 2);
+  for (const id of ["edit-video", "reframe-video"]) {
+    const item = row(rows, id);
+    assert.deepEqual(item.usedBy, [websiteApps[id]]);
+    assert.equal(item.sharedBytes, 0);
+  }
 });
 
 test("either Kokoro precision works independently", async () => {
@@ -82,7 +115,25 @@ test("either Kokoro precision works independently", async () => {
     const item = row(await list(key => key === url ? response(pin.files[path].bytes) : undefined), "kokoro");
     assert.equal(item.state, "ready");
     assert.equal(item.total, pin.files[path].bytes);
+    assert.deepEqual(item.usedBy, ["Text to Speech"]);
   }
+});
+
+test("two saved Kokoro precisions count separately without extending removal to the other copy", async () => {
+  const pin = models["Kokoro-82M-v1.0-ONNX"];
+  const q8 = pin.files["onnx/model_quantized.onnx"].bytes, fp32 = pin.files["onnx/model.onnx"].bytes;
+  const { rows, snapshots } = await readModelInventory({ origin, storage: {
+    match(url) {
+      if (!url.includes("/Kokoro-82M-v1.0-ONNX/")) return;
+      return response(url.endsWith("model.onnx") ? fp32 : q8);
+    },
+  } });
+  const voice = row(rows, "kokoro");
+  assert.equal(voice.stored, q8);
+  assert.deepEqual(voice.otherCopy, { stored: fp32, sizeUnknown: false, state: "ready" });
+  assert.equal(counted(rows), q8 + fp32);
+  assert.equal(snapshots.get("kokoro").hits.size, 1);
+  assert.equal([...snapshots.get("kokoro").hits.values()][0].bytes, q8);
 });
 
 test("unavailable storage is unknown, and one blocked bucket does not hide other results", async () => {

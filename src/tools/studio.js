@@ -8,6 +8,7 @@ import { VIDEO_FOLDER, canEditVideo } from "./edit-video/support.js";
 import { REFRAME_FOLDER, canReframeVideo } from "./reframe-video/support.js";
 import { el, button, line, editGuard, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
+import { drawerDiagnostic } from "../telemetry/vocab.js";
 import { wasReported } from "../telemetry/reported.js";
 import { exampleLanding } from "../search-paths.js";
 
@@ -123,7 +124,7 @@ export function mountDrawer(tool, options) {
         }, 1000);
       }
     } catch (err) {
-      reportError("ui", err, { tool: tool.id });
+      reportError("ui", drawerDiagnostic(err), { tool: tool.id });
       unavailable();
     }
   }
@@ -206,7 +207,7 @@ export function mountDrawer(tool, options) {
   pick.hidden = true;
   // Retry's onclick changes with each failure; count the press here. Clean
   // Audio already records its file choice as audio_control pick_file, and a
-  // programmatic hero.click() (Retry after a decoding error) is not a press.
+  // Retry after a decoding error opens the picker directly.
   retry.addEventListener("click", () => ctl("studio.retry"));
   if (!clean) hero.addEventListener("click", (event) => event.isTrusted && ctl("studio.pick"));
   // Tests and the command palette find every drawer's file control by .pick.
@@ -253,6 +254,7 @@ export function mountDrawer(tool, options) {
     brief;
   const view = () => {
     const busy = !!job;
+    options.onModelUse?.(busy);
     if (!busy) brief = clearTimeout(brief);
     retry.hidden = busy || !retry.onclick;
     clear.disabled = busy;
@@ -490,24 +492,19 @@ export function mountDrawer(tool, options) {
         clearTimeout(warmTimer);
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
         const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), (err) => {
-          reportError("network", err, { tool: tool.id, err_site: "studio_runner" });
+          reportError("network", drawerDiagnostic(err), { tool: tool.id, err_site: "studio_runner" });
           return false;
         });
+        const advise = blocked ? null : await import("./studio-recovery.js").then(m => m.drawerRecovery, () => () =>
+          ({ message: "Could not load this tool. Check your connection, then choose Retry.", stage: "network" }));
         if (signal.aborted || job !== local) return;
-        const lost = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(e?.message);
-        const failedImport = /dynamically imported module|Importing a module script failed/i.test(e?.message) ||
-          (videoTool && lost);
         const beforeResult = opening && !committed;
+        const recovery = advise?.(e, {
+          id: tool.id, noun: inputNoun(tool), source, replacing, videoTool: !!videoTool,
+        });
         try {
           // The tool may have reported it already, at a more specific stage.
-          if (!wasReported(e)) {
-            const stage = blocked ? "run"
-              : e?.name === "EncodingError" ? "input_decode"
-              : beforeResult && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name) ? "input_read"
-              : failedImport ? "network"
-              : "run";
-            reportError(stage, e, { tool: tool.id });
-          }
+          if (!wasReported(e)) reportError(recovery?.stage || "run", drawerDiagnostic(e), { tool: tool.id });
         } catch {}
         // The stage the run reached (model load, inference, output) when the
         // page knows one; else whether a result had been shown.
@@ -517,19 +514,13 @@ export function mountDrawer(tool, options) {
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
-        else if (videoTool && e?.code === "worker_failed" && !options.isStandalone())
-          unavailable("Couldn’t process the video here. Retry or open ");
-        else if (e?.name === "EncodingError") {
-          notice.textContent = e.message;
-          retry.onclick = () => hero.click();
-        } else if (beforeResult && (e?.code === "too_large" || e?.code === "unsupported_format")) {
-          notice.textContent = e.message;
-          retry.onclick = null;
-        } else if (beforeResult && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
-          unavailable("Reselect your file or open ");
-        else if (failedImport || lost)
-          notice.textContent = (e.sample && !failedImport ? "Could not open the example." : "Could not load this tool.") + " Check your connection, then choose Retry.";
-        else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
+        else {
+          if (recovery.action === "replace") retry.onclick = null;
+          if (recovery.action === "pick") retry.onclick = choose;
+          const message = (replacing ? "Your previous result is still here. " : "") + recovery.message;
+          if (recovery.browser && !options.isStandalone()) unavailable(message + " Or open ");
+          else notice.textContent = message;
+        }
       }
     } finally {
       // A job context can outlive its result. Drop the closure over the preview nodes.
@@ -564,8 +555,25 @@ export function mountDrawer(tool, options) {
       if (!job) retry.onclick = null;
       return warn("Empty file. Choose another copy.");
     }
-    if (clean && face.hidden && !job)
-      return warn("Choose Start over before opening another file.");
+    if (clean && face.hidden && !job && !confirmed && !again) {
+      if (via !== "other") return warn("Choose Start over before opening another file.");
+      // A deliberate handoff can use the staged replacement path. Keep the
+      // current recording available if the person declines or cleanup fails.
+      const epoch = resultEpoch, opened = activation;
+      return ask("Replace this recording? Save the current WAV first to keep it.", () => {
+        if (resultEpoch === epoch && activation === opened && !job)
+          openFiles(files, { via, confirmed: true });
+      }, "Replace recording");
+    }
+    // A round trip between photo tools can land on a PNG the person still needs.
+    // Let them keep it, and stage a confirmed replacement until it succeeds.
+    if (typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__ && via === "other" &&
+        (tool.id === "cutout" || tool.id === "upscale") && face.hidden && !confirmed && !again) {
+      const epoch = resultEpoch, opened = activation;
+      return ask("Replace this result? Save the PNG first if you want to keep it.", () => {
+        if (epoch === resultEpoch && opened === activation) openFiles(files, { via, confirmed: true });
+      }, "Replace result");
+    }
     const supersedingReplacement = !!job && job === replacingJob;
     if (!confirmed && !supersedingReplacement && unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
       openFiles(files, { sample, again, via, confirmed: true });
@@ -704,7 +712,7 @@ export function mountDrawer(tool, options) {
         if (opened !== activation || document.hidden || slowConnection() || !canCompile()) return;
         // A job is already loading the model. Keep its worker, not a second one.
         if (job) return hold(key);
-        const failed = (err) => reportError("network", err, { tool: tool.id, err_site: "studio_warm" });
+        const failed = (err) => reportError("network", drawerDiagnostic(err), { tool: tool.id, err_site: "studio_warm" });
         import("./inference.js").then((m) => opened === activation && m.prepareModel(key, tool.id), failed);
       }, 250);
     },

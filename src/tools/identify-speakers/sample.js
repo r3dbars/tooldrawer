@@ -14,13 +14,13 @@ const VOICE_FILES = {
   b: "am_michael-draft.mp3",
 };
 
-// Alternating turn slices in seconds from af_heart-draft.mp3 (12.85s) and
-// am_michael-draft.mp3 (14.97s), matching sentence boundaries in timing.json.
+// Both voices read the same draft. Alternate sentences in script order,
+// trimming only the quiet margins around each line in timing.json (seconds).
 const CONVERSATION_TURNS = [
-  { voice: "a", at: 0.2, from: 2.15, to: 5.65 },
-  { voice: "b", at: 4.0, from: 2.65, to: 6.05 },
-  { voice: "a", at: 7.7, from: 6.35, to: 8.55 },
-  { voice: "b", at: 10.2, from: 10.35, to: 13.35 },
+  { voice: "a", at: 0, from: 0, to: 1.95 },
+  { voice: "b", at: 2, from: 2.75, to: 7.2 },
+  { voice: "a", at: 6.7, from: 6.4, to: 8.4 },
+  { voice: "b", at: 9.1, from: 10.45, to: 14.7 },
 ];
 const SAMPLE_DURATION_SEC = 13.5;
 

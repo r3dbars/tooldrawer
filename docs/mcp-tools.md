@@ -186,7 +186,7 @@ Real signed-in hosts have not been checked.
 
 ### Long recordings in Clean Up Audio
 
-The website and both chat resources accept recordings up to two hours. Over 10 minutes or 200 MiB, Clean Up Audio decodes and cleans in 20-second blocks. Keep the tab open and allow several GB of temporary space. Shorten pauses and Transcribe require the short-file path.
+The website and both chat resources accept recordings up to two hours. Over 10 minutes or 200 MiB, Clean Up Audio decodes and cleans in 20-second blocks. Keep the tab open and allow several GB of temporary space. Shorten pauses requires the short-file path. Transcribe takes the selected WAV up to the Speech to Text limit of 500 MiB, including streamed results.
 
 Chat loads the decoder from a content-addressed ToolDrawer asset with a pinned SHA-256. If the host blocks blob media, Web Audio reads five-second windows from the two local WAVs. Above 200 MiB the save dialog offers a direct browser download because the host requires one base64 string. Some sandbox policies block direct downloads too. The dialog offers the website for a separate run and keeps the panel result available.
 

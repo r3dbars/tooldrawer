@@ -9,7 +9,7 @@ import { reportError, diagnosticLog } from "../src/ui/metrics.js";
 // The shell (src/ui/app.js, boot.js and drawer.js) reads the page at import
 // time, so these checks read its source: every app.* label it emits is
 // registered, and every registered label is used.
-const source = (await Promise.all(["app.js", "boot.js", "drawer.js"].map(f =>
+const source = (await Promise.all(["app.js", "boot.js", "drawer.js", "model-storage.js"].map(f =>
   readFile(new URL("../src/ui/" + f, import.meta.url), "utf8")))).join("\n");
 
 test("app control IDs are valid, sorted and registered", () => {

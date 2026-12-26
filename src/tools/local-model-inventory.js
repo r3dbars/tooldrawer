@@ -12,6 +12,8 @@ import { REFRAME_ASSETS } from "./reframe-video/assets.js";
 import { FIND_MOMENTS_ASSETS } from "./find-moments/assets.js";
 import { IDENTIFY_SPEAKERS_ASSETS } from "./identify-speakers/assets.js";
 import { REMOVE_MUSIC_ASSETS } from "./remove-music/assets.js";
+import { websiteApps } from "../website.js";
+import { DRAWERS } from "./drawers.js";
 
 // Match the website's startup files. Optional voices, samples and runtime code
 // are outside this inventory. The library uses main even for pinned downloads.
@@ -65,10 +67,40 @@ export async function inspectModelEntry(storage, bucket, url) {
   }
 }
 
-// Per-tool bytes, not additive across tools. Count a shared package only once
-// within a row. Zero total means no pinned size (Kitten). Stored counts only
-// reported sizes. Ready means all expected lengths match, not a checksum or
-// a guarantee that the runtime is available offline. Loaders still verify.
+// Each scoped match resolves to the same hit object for every consumer of
+// that file. The same URL in two different buckets is two saved copies.
+// Attribute bytes to the first row in catalog order, never completion order.
+function describeStorage(rows, snapshots) {
+  const users = new Map();
+  for (const row of rows) {
+    row.model = DRAWERS.find(tool => tool.id === row.id)?.model ?? row.label;
+    const voice = ["kokoro", "kitten08", "kitten", "phonon"].includes(row.id);
+    row.usedBy = [websiteApps[voice ? "voice" : row.id]];
+    row.countedBytes = row.otherCopy?.stored ?? 0;
+    row.sharedBytes = 0;
+    for (const hit of snapshots.get(row.id).hits.values()) {
+      if (hit.state === "missing" || hit.state === "unknown") continue;
+      if (!users.has(hit)) users.set(hit, []);
+      users.get(hit).push(row);
+    }
+  }
+  for (const [hit, owners] of users) {
+    owners[0].countedBytes += hit.bytes ?? 0;
+    if (owners.length < 2) continue;
+    for (const row of owners) {
+      row.sharedBytes += hit.bytes ?? 0;
+      for (const other of owners) {
+        const tool = other.usedBy[0];
+        if (!row.usedBy.includes(tool)) row.usedBy.push(tool);
+      }
+    }
+  }
+}
+
+// Sum countedBytes across the full inventory. stored includes shared files
+// in each tool that uses them. Zero total means no pinned size (Kitten).
+// Ready means all expected lengths match, not a checksum or a guarantee
+// that the runtime is available offline. Loaders still verify.
 export async function listLocalModels(options) {
   return (await readModelInventory(options)).rows;
 }
@@ -96,19 +128,32 @@ export async function readModelInventory({
     else if (hits.every(hit => hit.state === "missing")) state = "missing";
     else if (hits.some(hit => hit.state === "missing")) state = "partial";
     else if (hits.some((hit, i) => hit.state !== "present" || hit.bytes !== unique[i].bytes)) state = "unchecked";
-    return { stored, total, state, hits: new Map(unique.map(({ url }, i) => [url, hits[i]])) };
+    const sizeUnknown = hits.some(hit => hit.state !== "missing" && hit.bytes === undefined);
+    return { stored, total, state, sizeUnknown, hits: new Map(unique.map(({ url }, i) => [url, hits[i]])) };
   }
   const snapshots = new Map();
   const rows = await Promise.all(catalog(origin).map(async ([id, label, bucket, files, alternative]) => {
     let result = await summarize(bucket, files);
-    if (alternative && result.state !== "ready") {
-      const other = await summarize(bucket, alternative);
-      if (other.state === "ready" || (result.state === "missing" && other.state !== "missing")) result = other;
+    if (alternative) {
+      // Count both Kokoro precisions when saved. Keep the second copy out
+      // of the removal snapshot, which covers only the selected version.
+      let other = await summarize(bucket, alternative);
+      if (result.state !== "ready" && (other.state === "ready" ||
+          (result.state === "missing" && other.state !== "missing"))) {
+        [result, other] = [other, result];
+      }
+      if (other.state !== "missing" && !(other.state === "unknown" && result.state === "unknown")) {
+        result.otherCopy = { stored: other.stored, sizeUnknown: other.sizeUnknown, state: other.state };
+      }
     }
     const { hits, ...summary } = result;
     snapshots.set(id, { bucket, hits });
     return { id, label, ...summary };
   }));
-  if (fluxBeta === true && typeof inspectFlux === "function") rows.push(await inspectFlux());
+  describeStorage(rows, snapshots);
+  if (fluxBeta === true && typeof inspectFlux === "function") {
+    const row = await inspectFlux();
+    rows.push({ ...row, model: row.label, countedBytes: row.stored, sharedBytes: 0, sizeUnknown: row.state === "unknown" });
+  }
   return { rows, storage, snapshots };
 }

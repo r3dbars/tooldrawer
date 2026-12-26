@@ -307,6 +307,16 @@ This section needs 0.9.0 or later. Use `npx -y tooldrawer` in place of `tooldraw
 
 Two tools can be joined when the first one `produces` a type the second one `accepts`. `next` is one useful pairing, not the full list. A matching type doesn't check length or image size, so read `purpose` for the limits. The [table in the design guide](app-design.md#the-local-tools-against-these-rules) has them side by side.
 
+### Get timed English subtitles from a recording with music and hiss
+
+Check that `tooldrawer list` includes `remove-music`. With the models cached, run this on a local WAV.
+
+```sh
+tooldrawer batch interview.wav --steps remove-music,clean-audio,transcribe --format srt -o checked --offline --json
+```
+
+For local MCP, use `run_batch` with the same three steps, `format: "srt"` and `offline: true`. The voice WAV and the cleaned WAV keep the pauses. Check that all three durations agree in the manifest and that cleanup reports zero pause cuts. Compare a quiet phrase in both WAVs and replay the first and last subtitle against the source. Cue times are estimates. If cleaning obscures speech, transcribe the voice WAV directly. This workflow does not translate.
+
 ### Short replies for saved files
 
 When a tool saves a file, `--json` and local MCP return a short receipt: `path`, size, SHA-256 and a few facts such as duration or word count. Pass `path` to the next tool. The receipt never holds the transcript, and a longer recording doesn't make it longer.

@@ -6,6 +6,9 @@ import { buildTargetPlan, originUrlOf } from "../delivery-policy.js";
 import { CLARITY_BYTES, CLARITY_URL, loadClarity } from "./clarity.js";
 import { download, fault } from "./download.js";
 import origins from "./origins.json" with { type: "json" };
+export { default as clarityOrigin } from "./clarity-origin.json" with { type: "json" };
+// The website repairs saved files from the same pins.
+export { origins as videoOrigins };
 
 export const VIDEO_CACHE = "td-edit-video-v1";
 

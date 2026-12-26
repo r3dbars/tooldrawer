@@ -247,7 +247,7 @@ export const SEARCH_PAGES = [
       { q: "Do I need a separate noise sample?", a: "No. You can start with a recording where someone talks the whole time." },
       { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 2 hours long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
       { q: "Will my recording stay in stereo?", a: "No. Clean Up Audio exports one channel. Keep the original stereo file if you need separate channels for editing." },
-      { q: "Can I get a transcript of the cleaned audio?", a: "For English clips up to 10 minutes and 200 MB, select Cleaned, open More options and choose Transcribe. For longer clips, [check the WAV size](/long-interview-audio) before opening it in Speech to Text." },
+      { q: "Can I get a transcript of the cleaned audio?", a: `For English speech, select Cleaned, open More options and choose Transcribe. It takes a WAV up to ${MAX_FILE_MB} MB. For more than an hour of sound, [check the WAV size](/long-interview-audio) first.` },
     ],
     related: ["/free-transcription", "/free-text-to-speech"],
   },
@@ -638,7 +638,7 @@ export const SEARCH_PAGES = [
     faq: [
       { q: "How do I remove background music from audio for free?", a: "Open the clip in Remove Background Music and choose Voice only to hear the speech. Choose Save voice WAV to keep that track. No upload or account is required." },
       { q: "How much audio can I separate at once?", a: `Choose one file up to ${MAX_BROWSER_AUDIO_MB} MB. The time limit is ${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop and ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones, tablets and narrow browser windows.` },
-      { q: "Can I transcribe just the voice?", a: "Yes. Select Voice only, open More options and choose Transcribe for English speech. Check the words where the music was loudest." },
+      { q: "Can I transcribe just the voice?", a: "Yes. For English speech, open More options and choose Transcribe. If a fan or hiss is still behind the voice, choose Clean up voice first and transcribe from there. Check the words where the music was loudest." },
     ],
     related: ["/remove-music-from-video", "/remove-background-noise"],
   },
@@ -849,7 +849,7 @@ function workflowPages() {
       faq: [
         { q: "Can I clean a two-hour interview for free in my browser?", a: "Yes, if your browser can decode the recording in pieces and has enough storage. Clean Up Audio saves about 691 MB for two hours of speech. You can keep the WAV without an account." },
         { q: "Why did a short clip work but the interview failed?", a: "Above 10 minutes or 200 MB, some browsers cannot stream the audio from your file. Split the interview at a natural break and clean each part." },
-        { q: "Can I transcribe the full interview?", a: `Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For longer recordings, open the WAV in [Speech to Text](/transcribe). Its ${MAX_FILE_MB} MB limit fits about 90 minutes of this WAV. Split a two-hour interview into two one-hour files first.` },
+        { q: "Can I transcribe the full interview?", a: `Transcribe is under More options for a cleaned WAV up to ${MAX_FILE_MB} MB, about 90 minutes. For a two-hour interview, save the WAV, split it into two one-hour files and open each in [Speech to Text](/transcribe). Shorten pauses is offered up to 10 minutes and 200 MB.` },
       ],
     },
     "/clean-voice-memo": {

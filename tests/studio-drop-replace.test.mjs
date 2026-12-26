@@ -1,185 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mountDrawer, needs, registerNeed } from "../src/tools/studio.js";
+import { needs, registerNeed } from "../src/tools/studio.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
-import { checkReports } from "./reports.mjs";
-
-class MockClassList {
-  constructor() { this.set = new Set(); }
-  add(...names) { for (const n of names) this.set.add(n); }
-  remove(...names) { for (const n of names) this.set.delete(n); }
-  contains(name) { return this.set.has(name); }
-  toggle(name, force) {
-    const on = force === undefined ? !this.set.has(name) : !!force;
-    if (on) this.set.add(name);
-    else this.set.delete(name);
-    return on;
-  }
-}
-
-class MockNode extends EventTarget {
-  constructor(tag) {
-    super();
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.classList = new MockClassList();
-    this.className = "";
-    this._text = "";
-    this.hidden = false;
-    this.disabled = false;
-    this.inert = false;
-    this.value = "";
-    this.style = { removeProperty(k) { delete this[k]; } };
-    this.dataset = {};
-    this.open = false;
-    this.returnValue = "";
-  }
-  get textContent() { return this._text; }
-  set textContent(v) {
-    this._text = v == null ? "" : String(v);
-    this.children = [];
-  }
-  get firstChild() { return this.children[0] ?? null; }
-  append(...nodes) {
-    for (const n of nodes) {
-      if (typeof n === "string") this.children.push({ textContent: n });
-      else if (n) { n.parentNode = this; this.children.push(n); }
-    }
-  }
-  prepend(...nodes) { this.children.unshift(...nodes); }
-  replaceChildren(...nodes) {
-    this.children = [];
-    this._text = "";
-    for (const n of nodes) {
-      if (typeof n === "string") this._text += n;
-      else if (n) {
-        n.parentNode = this;
-        this.children.push(n);
-        if (n.textContent) this._text += n.textContent;
-      }
-    }
-  }
-  setAttribute(k, v) { this.attributes.set(k, String(v)); }
-  removeAttribute(k) { this.attributes.delete(k); }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-  querySelectorAll(sel) {
-    const out = [];
-    const match = (el) => {
-      if (!el?.tagName) return false;
-      if (sel === "dialog[open]") return el.tagName === "DIALOG" && el.open;
-      if (sel.startsWith(".")) return (el.className || "").split(/\s+/).includes(sel.slice(1));
-      if (sel.startsWith("[") && sel.endsWith("]")) return el.attributes?.has(sel.slice(1, -1));
-      return el.tagName.toLowerCase() === sel.toLowerCase();
-    };
-    const walk = (el) => {
-      for (const c of el.children || []) {
-        if (match(c)) out.push(c);
-        walk(c);
-      }
-    };
-    walk(this);
-    return out;
-  }
-  contains(node) { return node === this || (this.children || []).some((c) => c === node || c.contains?.(node)); }
-  focus() { if (globalThis.document) globalThis.document.activeElement = this; }
-  click() {
-    if (this.disabled) return;
-    const event = new Event("click");
-    this.onclick?.(event);
-    this.dispatchEvent(event);
-  }
-  remove() {
-    if (!this.parentNode) return;
-    const i = this.parentNode.children.indexOf(this);
-    if (i >= 0) this.parentNode.children.splice(i, 1);
-    this.parentNode = null;
-  }
-  showModal() { this.open = true; }
-  close(value) {
-    if (!this.open) return;
-    this.open = false;
-    this.returnValue = value ?? "";
-    this.dispatchEvent(new Event("close"));
-  }
-  cloneNode() {
-    const copy = new MockNode(this.tagName);
-    Object.assign(copy, { type: this.type, accept: this.accept, multiple: this.multiple, hidden: this.hidden, className: this.className });
-    return copy;
-  }
-  replaceWith(next) {
-    if (!this.parentNode) return;
-    const i = this.parentNode.children.indexOf(this);
-    if (i >= 0) { this.parentNode.children[i] = next; next.parentNode = this.parentNode; this.parentNode = null; }
-  }
-}
-
-function stubNeed(t, id, open) {
-  const prev = needs[id];
-  t.after(() => registerNeed(id, prev));
-  registerNeed(id, { open });
-}
-function withSiteBuild(t) {
-  const prev = globalThis.__SITE_BUILD__;
-  globalThis.__SITE_BUILD__ = true;
-  t.after(() => {
-    if (prev === undefined) delete globalThis.__SITE_BUILD__;
-    else globalThis.__SITE_BUILD__ = prev;
-  });
-}
-
-function setupStudio(t, toolOverrides = {}) {
-  checkReports(t, toolOverrides.id ?? "upscale");
-  const prevDoc = globalThis.document;
-  const prevCreateUrl = URL.createObjectURL;
-  const prevRevokeUrl = URL.revokeObjectURL;
-  const revoked = [];
-  let urlSeq = 0;
-
-  const docBody = new MockNode("body");
-  globalThis.document = {
-    hidden: false,
-    activeElement: null,
-    body: docBody,
-    hasFocus: () => false,
-    querySelector: (sel) => docBody.querySelector(sel),
-    createElement: (tag) => new MockNode(tag),
-  };
-  URL.createObjectURL = () => `blob:mock-${++urlSeq}`;
-  URL.revokeObjectURL = (u) => revoked.push(u);
-
-  t.after(() => {
-    globalThis.document = prevDoc;
-    URL.createObjectURL = prevCreateUrl;
-    URL.revokeObjectURL = prevRevokeUrl;
-  });
-
-  const container = new MockNode("main");
-  const statuses = [];
-  const tool = {
-    id: "upscale",
-    name: "Image Upscaler",
-    pick: "Choose a photo",
-    accept: "image/*",
-    formats: "JPG, PNG or WebP · up to 0.6 MP and 1,024 px per side",
-    ...toolOverrides,
-  };
-  const drawer = mountDrawer(tool, {
-    container,
-    onStatus: (s) => statuses.push(s),
-    isStandalone: () => false,
-    isConnected: () => false,
-    browserLink: () => new MockNode("a"),
-  });
-  const studio = container.children[0];
-  const face = studio.querySelector(".intake");
-  const body = studio.querySelector(".output");
-  const notice = studio.querySelector(".note");
-  const fileName = studio.querySelector(".filename");
-  const retry = studio.querySelectorAll("button").find((b) => b.textContent === "Retry");
-  return { drawer, studio, face, body, notice, fileName, retry, revoked, statuses };
-}
+import { MockNode, privateError, stubNeed, withSiteBuild, setupStudio, flush, until } from "./studio-page.mjs";
 
 test("studio drop handler accepts files directly in chat panels and calls preventDefault", (t) => {
   const originalCutout = needs.cutout;
@@ -253,14 +76,6 @@ test("studio keeps an existing result intact when an invalid drop arrives", (t) 
   assert.equal(face.hidden, true);
   assert.equal(body.children[0], resultNode);
 });
-
-const flush = async () => {
-  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 2));
-};
-const until = async (check) => {
-  for (let i = 0; i < 120 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
-  assert.ok(check(), String(check));
-};
 
 test("a failed replacement restores lost focus without taking it from another control or frame", async t => {
   stubNeed(t, "upscale", async (ctx, [file]) => {
@@ -355,12 +170,12 @@ test("failed replacement preserves completed result, filename, resources and exp
     dataTransfer: { types: ["Files"], files: [new File(["bad"], "bad-drop.png", { type: "image/png" })] },
   });
   studio.dispatchEvent(dropEvent);
-  await until(() => !body.inert && notice.textContent === "Could not decode replacement.");
+  await until(() => !body.inert);
   assert.equal(face.hidden, true);
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
   assert.equal(body.inert, false);
-  assert.equal(notice.textContent, "Could not decode replacement.");
+  assert.match(notice.textContent, /previous result.*JPG.*Retry.*choose/);
   assert.deepEqual(disposals, ["run-2"]);
   assert.deepEqual(revoked, ["blob:mock-2"]);
   assert.equal(retry.hidden, false);
@@ -373,7 +188,7 @@ test("failed replacement preserves completed result, filename, resources and exp
   await flush();
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
-  assert.equal(notice.textContent, "Unsupported replacement format.");
+  assert.match(notice.textContent, /previous result.*JPG.*PNG/);
   assert.equal(retry.hidden, true);
   assert.deepEqual(disposals, ["run-2", "run-3"]);
   assert.deepEqual(revoked, ["blob:mock-2", "blob:mock-3"]);
@@ -395,6 +210,8 @@ test("failed replacement preserves completed result, filename, resources and exp
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
   assert.match(notice.textContent, /Reselect your file/);
+  retry.click();
+  assert.equal(pickerClicks, 2, "Retry asks for a new file handle when the earlier one is unreadable");
   assert.deepEqual(disposals, ["run-2", "run-3", "run-4", "run-5"]);
 
   // Preserved Run 1 is still exportable via ctx.run()!
@@ -504,7 +321,7 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
       const n = ++attempt;
       ctx.url(file);
       ctx.cleanup(() => disposals.push(`run-${n}`));
-      if (file.name === "flaky.png" && n < 4) throw new Error("Temporary worker error");
+      if (file.name === "flaky.png" && n < 4) throw privateError({ code: "worker_crashed" });
       const node = document.createElement("div");
       node.textContent = `ok-${n}:${file.name}`;
       ctx.show(node);
@@ -524,7 +341,7 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
   await flush();
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "ok-1:one.png");
-  assert.equal(notice.textContent, "Temporary worker error");
+  assert.match(notice.textContent, /previous result.*stopped.*Retry.*new file/);
   assert.equal(retry.hidden, false);
 
   // Attempt 3 (first Retry) also fails -> Run 1 STILL preserved (retry must not pre-reset).
@@ -556,6 +373,38 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
   cleanStudio.drawer.acceptFiles([new File(["wav"], "two.wav")], { via: "drop" });
   assert.equal(cleanStudio.notice.textContent, "Choose Start over before opening another file.");
   assert.equal(cleanStudio.body.children[0], kept);
+});
+
+test("Clean Up Audio keeps the last recording until a confirmed voice handoff succeeds", async t => {
+  stubNeed(t, "clean-audio", async (ctx, [file]) => {
+    if (file.name === "broken.wav") throw new Error("Could not clean recording");
+    ctx.show(Object.assign(document.createElement("div"), { textContent: file.name }));
+  });
+  const { drawer, body, fileName, retry } = setupStudio(t, { id: "clean-audio", name: "Clean Up Audio" });
+  t.after(() => drawer.dispose());
+  const send = name => drawer.acceptFiles([new File(["wav"], name)], { via: "other" });
+  const confirm = () => document.querySelector("dialog[open]").querySelectorAll("button")
+    .find(b => b.textContent === "Replace recording").click();
+  send("first.wav");
+  await until(() => body.children[0]?.textContent === "first.wav" && !body.inert);
+  send("second.wav");
+  document.querySelector("dialog[open]").close();
+  assert.equal(fileName.textContent, "first.wav");
+  send("broken.wav");
+  confirm();
+  await until(() => !body.inert);
+  assert.equal(body.children[0].textContent, "first.wav");
+  assert.equal(fileName.textContent, "first.wav");
+  // The person already agreed to this replacement, so Retry starts it.
+  retry.click();
+  assert.equal(document.querySelector("dialog[open]"), null);
+  assert.ok(body.inert);
+  await until(() => !body.inert);
+  assert.equal(body.children[0].textContent, "first.wav");
+  send("second.wav");
+  confirm();
+  await until(() => body.children[0]?.textContent === "second.wav" && !body.inert);
+  assert.equal(fileName.textContent, "second.wav");
 });
 
 test("website meter mode defers replacement commit until meter finishes and cleans up post-show disposers on failure", async (t) => {
@@ -596,7 +445,8 @@ test("website meter mode defers replacement commit until meter finishes and clea
   // Run 2 fails after calling ctx.show() while meter had deferred presentResult ->
   // BOTH pre-2 and post-2 staged disposers run, blob:mock-2 is revoked, Run 1 survives!
   drawer.acceptFiles([new File(["2"], "fail-after-show.png")], { via: "drop" });
-  for (let i = 0; i < 60 && notice.textContent !== "Late validation error"; i++) await new Promise((r) => setTimeout(r, 15));
+  await until(() => !body.inert);
+  assert.match(notice.textContent, /previous result.*Retry.*new file/);
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "site-1:one.png");
   assert.equal(body.inert, false);
@@ -690,7 +540,7 @@ test("step export after a failed replacement clears stale Retry, keeps Cancel fo
   await flush();
   assert.equal(retry.hidden, true, "stale replacement Retry must not reappear after failing export");
   assert.equal(document.activeElement, focusTarget, "the original result remains reachable");
-  assert.equal(notice.textContent, "Export encoder failed");
+  assert.equal(notice.textContent, "Could not finish this step. Your result is still here. Try again.");
   assert.equal(fileName.textContent, "one.png");
 
   // A succeeding Save PNG step after a failed replacement must not emit a bogus first_result TTFV.
@@ -757,7 +607,7 @@ test("chat panel post-show failure and mid-export invalid replacement both prese
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "chat-1:one.png");
   assert.equal(body.inert, false);
-  assert.equal(notice.textContent, "Late chat validation error");
+  assert.match(notice.textContent, /previous result.*Retry.*new file/);
   assert.deepEqual(disposals, ["pre-2", "post-2"]);
   assert.deepEqual(revoked, ["blob:mock-2"]);
 
@@ -771,7 +621,7 @@ test("chat panel post-show failure and mid-export invalid replacement both prese
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "chat-1:one.png");
   assert.equal(body.inert, false);
-  assert.equal(notice.textContent, "Unsupported replacement.");
+  assert.match(notice.textContent, /previous result.*JPG.*PNG/);
   assert.deepEqual(disposals, ["pre-2", "post-2", "pre-3"]);
   assert.deepEqual(revoked, ["blob:mock-2", "blob:mock-3"]);
 
@@ -949,7 +799,8 @@ test("late async Run 1 cleanup/url/guard never leaks into Run 2, step abort spar
   const cancelBtn = studio.querySelectorAll("button").find((b) => b.textContent === "Cancel");
 
   drawer.acceptFiles([new File(["0"], "first-crash.png")], { via: "drop" });
-  await until(() => !body.inert && notice.textContent === "First run post-show crash");
+  await until(() => !body.inert);
+  assert.match(notice.textContent, /Retry.*same file/);
   assert.equal(face.hidden, false);
   assert.equal(body.children.length, 0);
   assert.deepEqual(disposals, ["pre:first-crash.png", "post:first-crash.png"]);
