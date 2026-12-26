@@ -243,7 +243,30 @@ function recordRelease(sha) {
   saveCommit(sha);
 }
 
-export const rollbackCommand = sha => "wrangler rollback --message \"Roll back ToolDrawer " + sha.slice(0, 7) + "\"";
+// Cloudflare's own default is the version before the latest one. After a retried
+// beta that is the first beta, so always name a version, and only one whose
+// image beta was off. A retry must not return to its own failed first attempt.
+// These two calls read Cloudflare and change nothing.
+export function rollbackTarget(read, sha) {
+  const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  try {
+    const deployments = JSON.parse(read("deployments", "list", "--json"));
+    deployments.sort((a, b) => b.created_on.localeCompare(a.created_on));
+    for (const version of new Set(deployments.filter(d => d.versions.length === 1).map(d => d.versions[0].version_id))) {
+      if (!id.test(version)) continue;
+      const { resources, annotations } = JSON.parse(read("versions", "view", version, "--json"));
+      if (annotations?.["workers/message"] === "ToolDrawer " + sha) continue;
+      // A version from before the beta existed has no such setting.
+      const beta = resources.bindings.find(binding => binding.name === "FLUX_BETA");
+      if (!beta || (beta.type === "plain_text" && beta.text === "0")) return version;
+    }
+  } catch { /* An unreadable answer is not a safe target. */ }
+  return null;
+}
+export const rollbackCommand = (sha, version, bin = "node_modules/.bin/wrangler") => version
+  ? bin + " rollback " + version + " --message \"Roll back ToolDrawer " + sha.slice(0, 7) + "\""
+  : bin + " versions view <id> --json\nand choose a version whose FLUX_BETA is 0 or missing. No such version could be confirmed. " +
+    "Never roll back without a version ID, because that can bring the Image Generator beta back.";
 
 // Deploy and prove the site before main moves, so a failed deploy or smoke
 // check leaves main and the tags untouched and the same command can retry.
@@ -251,6 +274,7 @@ export async function publishRelease(sha, tag, {
   secrets, fluxBeta = false, site = "https://tooldrawer.app", run: exec = run, git: gitOut = git,
   fetch: get = fetch, delay: wait = delay, log = console.log, published = requirePublishedPackage,
   wrangler: wranglerBin = wrangler, gate = null, allow = null, allowDrift = null, recordPublished = recordRelease,
+  read = (...args) => execFileSync(wranglerBin, args, { encoding: "utf8", timeout: 30000, stdio: ["ignore", "pipe", "inherit"] }),
 } = {}) {
   // Check again just before the site goes live: the check above may be minutes old.
   const healthHeaders = qaRunHeaders();
@@ -260,12 +284,17 @@ export async function publishRelease(sha, tag, {
     "Remote main has moved. Integrate it into dev and review again. Nothing was deployed.");
   requireState(gitOut("rev-parse", "HEAD") === sha && !gitOut("status", "--porcelain"),
     "Working tree changed. Stopping before deployment.");
+  // Look before the deploy, while the live version is still the one to return to.
+  const previous = rollbackTarget(read, sha);
+  requireState(previous || !fluxBeta, "No version with the Image Generator beta off could be confirmed on Cloudflare, so a beta could not be undone. Nothing was deployed.");
   // A failed deploy may not have replaced the live version. Rolling back then
   // would drop the version before it, so check what is live first.
   const stopped = (why, deployed = true) => Error(why + "\nMain and tags were not changed. " + (deployed
-    ? "Production now serves " + sha.slice(0, 7) + ". To restore the previous Worker version run:\n  "
-    : "Run wrangler deployments list. Only if it shows ToolDrawer " + sha + " as current, restore the previous version with:\n  ") +
-    rollbackCommand(sha));
+    ? "Production now serves " + sha.slice(0, 7) + ". " + (previous
+      ? "To restore the last version with the image beta off run:\n  " : "Before any rollback, look at each version with:\n  ")
+    : "Run node_modules/.bin/wrangler deployments list. Only if it shows ToolDrawer " + sha + " as current, " + (previous
+      ? "restore the last version with the image beta off with:\n  " : "look at each version before any rollback with:\n  ")) +
+    rollbackCommand(sha, previous));
   const mode = releaseMode(fluxBeta);
   Object.assign(process.env, mode.env);
   process.env.TOOLDRAWER_DEPLOY = "release"; // scripts/guard-deploy.mjs refuses a deploy without it

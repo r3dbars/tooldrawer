@@ -11,6 +11,32 @@ function load(globals = {}) {
 }
 const edit = load();
 
+test("reference preparation preserves every sRGB code in each channel", async () => {
+  // A contrast curve can preserve black, middle gray and white. Use a full
+  // ramp with distinct channel orders so swaps and midtone shifts show up.
+  const data = new Uint8ClampedArray(16 * 16 * 4);
+  for (let i = 0; i < 256; i++) data.set([i, 255 - i, i ^ 85, 255], i * 4);
+  const mock = load({
+    createImageBitmap: async () => ({ width: 16, height: 16, close() {} }),
+    OffscreenCanvas: class {
+      getContext() { return this; }
+      fillRect() {}
+      drawImage() {}
+      getImageData() { return { data: data.slice() }; }
+    },
+  });
+  const { rgb } = await mock.prepare(new Blob(["synthetic ramp"]));
+  assert.equal(rgb.length, 256 * 3);
+  for (let i = 0; i < 256; i++) {
+    for (let c = 0; c < 3; c++) {
+      const code = data[i * 4 + c];
+      // Float32 division before normalization can differ by up to 2^-24.
+      const expected = 2 * Math.fround(code / 255) - 1;
+      assert.ok(Math.abs(rgb[i * 3 + c] - expected) <= 2 ** -24, `pixel ${i}, channel ${c}`);
+    }
+  }
+});
+
 test("reference keeps its own aspect ratio and center crops to the 16px grid", async () => {
   const { width, height, scaledWidth, scaledHeight, left, top } = edit.geometry(1600, 1200);
   assert.deepEqual([width, height, scaledWidth, scaledHeight, left, top], [1168, 880, 1182, 887, 7, 3]);

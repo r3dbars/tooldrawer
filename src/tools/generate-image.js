@@ -154,6 +154,10 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       note.textContent = "Couldn’t open Image Upscaler. Try again or save the PNG.";
     }
   });
+  // A failed replacement changes the job status but leaves the last PNG here.
+  const upscaleNote = el("div", "note");
+  upscaleNote.role = "status";
+  upscaleNote.hidden = true;
   const remove = button("Remove model", () => {
     if (disposed || remove.hidden || remove.disabled || loading || worker) return;
     if (
@@ -211,6 +215,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     picture,
     line(download, ...(choices.q4 ? [fullSize] : []), upscale, remove),
     pro,
+    upscaleNote,
   );
   container.append(panel);
   // Only park an engine after it returned a finished PNG. Detach the job
@@ -417,6 +422,13 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       emit("generate_started");
     }
     let phase;
+    // Silence can mean slow work. Keep measured bytes and Cancel, and say so.
+    function watch(text) {
+      clearTimeout(quietTimer);
+      if (action === "generate") quietTimer = setTimeout(() => {
+        if (worker === w) note.textContent = text + " No update for 30 seconds. You can wait or cancel.";
+      }, 30000);
+    }
     function progress(data) {
       if (action !== "generate" || downloading && !generating) return;
       if (activity.element.hidden) {
@@ -469,6 +481,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
           ? "Checking the download…" : data.transfer.edit
             ? "Downloading editing files. Cancel to resume later." : "Downloading model. Cancel to resume later.";
         if (note.textContent !== stage) note.textContent = stage;
+        watch(stage);
         const { packed, wireBytes } = data.transfer;
         showTransfer(transfer, packed ? { ...data.transfer, unpacking: true } : data.transfer);
         clearTimeout(stale);
@@ -493,6 +506,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         clearTransfer();
         eta = downloadEstimate();
         note.textContent = data.status;
+        watch(data.status);
         if (generating || /^(Reading your|Preparing image|Drawing|Finishing image)/.test(data.status)) progress(data);
         return;
       }
@@ -515,12 +529,12 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         picture.hidden = download.hidden = false;
         // Hand off the original or keep it here. Never shrink it to fit.
         const { width = data.size, height = data.size } = data;
-        upscale.hidden =
-          !openLocal ||
-          !(width > 0 && height > 0) ||
-          Math.max(width, height) > MAX_UPSCALE_SIDE ||
-          width * height > MAX_UPSCALE_PIXELS ||
-          result.size > MAX_UPSCALE_MB * 1e6;
+        const tooLarge = Math.max(width, height) > MAX_UPSCALE_SIDE ||
+          width * height > MAX_UPSCALE_PIXELS || result.size > MAX_UPSCALE_MB * 1e6;
+        upscale.hidden = !openLocal || !(width > 0 && height > 0) || tooLarge;
+        upscaleNote.hidden = !openLocal || !tooLarge;
+        upscaleNote.textContent = upscaleNote.hidden ? "" :
+          "Too large for Image Upscaler. For your next image, choose Quick square, Wide or Tall.";
         // Compact workers also stage large images by design. Only an actual
         // memory failure should prevent later, smaller jobs from staying warm.
         if (model.compact ? data.pressure === true :
@@ -596,9 +610,6 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
                 " free including extra room. Downloads can use up to " + model.size + " with repairs."
               : model.storage) +
               (delivery === "direct" ? " Files come from Hugging Face." : "");
-
-      if (data.blob && openLocal && upscale.hidden)
-        note.textContent += " · Too large for Image Upscaler";
     }
     try {
       w.postMessage({
@@ -614,6 +625,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
           retain,
         }),
       });
+      watch(note.textContent);
     } catch {
       fail("Couldn’t start the image engine. Try again.");
     }
@@ -629,6 +641,11 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       result = null;
       for (const { url } of Object.values(choices)) if (url) URL.revokeObjectURL(url);
       if (url) URL.revokeObjectURL(url);
+    },
+    modelRemoved() {
+      release();
+      if (edit) edit = { ...edit, stored: 0, ready: false };
+      removed();
     },
     applyInput({ text }) {
       if (text) field.value = text;

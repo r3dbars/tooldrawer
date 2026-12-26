@@ -140,6 +140,29 @@ test("reports, files, models and other methods are never touched", async () => {
     assert.equal(sw.ask(path, init), undefined, path);
 });
 
+test("a previous preview cannot reopen the generator or its icons from an offline cache", async () => {
+  const preview = "/generate-image", icons = ["/art/tools/generate-image.svg", "/art/flat/generate-image.svg"];
+  const d = device(path => path === preview
+    ? new Response(`<script src="/tools.js?v=${gen.JS_VERSION}"></script>`)
+    : icons.includes(path) ? new Response("<svg/>") : get(path));
+  const sw = d.start();
+  await sw.install();
+  d.asked.length = 0;
+  await sw.send({ page: preview, keep: icons.map(path => SITE + path) });
+  assert.deepEqual(d.asked, []);
+  // Simulate entries left by an earlier build, including a valid page hash.
+  const shell = d.stores.get(d.shells()[0]);
+  const old = text => new Response(text, { headers: { "x-td-sha256": sha(text) } });
+  await shell.put(preview, old("old preview"));
+  for (const path of icons) await (await d.open("td-offline-code-v1")).put(path, old("old icon"));
+  const next = d.start(other());
+  await next.install();
+  assert.ok(!d.asked.includes(SITE + preview));
+  d.online = false;
+  assert.equal(next.ask(preview + "?td_probe=audit", page), undefined);
+  for (const path of [...icons, "/flux/engine.js", "/flux/q4/engine.js"]) assert.equal(next.ask(path), undefined, path);
+});
+
 test("online, the network answers and the saved copy waits", async () => {
   const d = device(), sw = d.start();
   await sw.install();

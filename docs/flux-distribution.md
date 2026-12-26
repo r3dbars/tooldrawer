@@ -55,6 +55,44 @@ a separate Qwen download, the base variant or a 9B checkpoint.
   path. Do not assume API filtering or signed provenance exists locally.
   Review [Hub terms][hub] separately for downloads and traffic limits.
 
+## Prepare a private copy for offline checks
+
+Use Node 24 or 26 with the existing [private preview packages](flux-dev.md#try-the-smaller-models).
+This stages the existing quantized weights unchanged. It does not build weights,
+switch the preview, edit production pins, upload files or grant release clearance.
+
+```sh
+script=scripts/flux-compact-distribution.mjs
+node "$script" --q4-package "$Q4" --q8-package "$Q8" --encoder "$ENCODER" --plan
+node "$script" --q4-package "$Q4" --q8-package "$Q8" --encoder "$ENCODER" --out "$NEW"
+```
+
+Set each input to the folder containing its pinned `manifest.json`. Omit
+`--encoder "$ENCODER"` from both commands for text only. An encoder requested
+explicitly must pass verification. The plan checks pins, shapes, layout, file
+sizes and tokenizer. It reports `verified: false` because it skips the weights.
+Allow about 12 GB free for each full copy. Use a new directory under an
+existing parent outside Git.
+
+The script saves package manifests and 4 MiB parts under `v1/<sha256>.bin`,
+sharing identical objects. Each file starts at offset zero and ends with its
+exact remaining bytes. The script reopens the objects, checks tensor parts,
+tensors and whole files, then renames the pending index to `distribution.json`.
+Keep the successful run's `pin` (SHA-256 of that index) separately. A folder
+without the completed index is unusable.
+
+```sh
+node "$script" --verify "$NEW" --pin "$NEW_PIN"
+node "$script" --verify "$NEW" --pin "$NEW_PIN" --rollback "$OLD" --rollback-pin "$OLD_PIN"
+```
+
+Use the second command when a previous copy exists. Supply its independently
+recorded digest. The two indexes must differ. The old package pins may differ
+from today's pins but must target the same source revision and shapes.
+The command checks both copies in place and fails if either is damaged.
+Retain the prior code and files together. This checks rollback data only.
+The [preview](flux-dev.md) still reads the original package directories.
+
 ## Release checklist
 
 Keep evidence with the candidate SHA outside Git. Leave untested items open.

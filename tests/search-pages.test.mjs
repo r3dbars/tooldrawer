@@ -563,7 +563,10 @@ test("the loopback preview advertises no nonexistent guide or public entry", asy
   const preview = await worker.fetch(new Request(local + "?td_probe=audit", { headers: { "x-tooldrawer-flux": "local" } }), { FLUX_DEV: "1" });
   assert.equal(preview.status, 200);
   assert.equal(preview.headers.get("x-robots-tag"), "noindex");
-  assert.equal(preview.headers.get("link"), '<' + local + '>; rel="canonical"');
+  const links = preview.headers.get("link");
+  assert.ok(links.startsWith('<' + local + '>; rel="canonical"'));
+  // The shared links name the public catalog, which leaves this page out (checked below).
+  assert.doesNotMatch(links, /generate-image\.md|text\/markdown/);
   assert.doesNotMatch(await preview.text(), /generate-image\.md/);
   assert.equal((await get(path)).status, 404);
   assert.equal((await get(path + ".md")).status, 404);

@@ -1,16 +1,18 @@
 // Check desktop browser support for local image generation without downloading a model.
 // Run node scripts/qa/flux-device.mjs and open the printed loopback URL. Ctrl+C stops it.
+// Add --standard for the private Standard (Q4) model instead of Original.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { isMain, readArgs } from "../args.mjs";
 import { handheld } from "../../src/tools/device.js";
+import { fluxCompact } from "../../src/tools/flux-compact.js";
 
-const page = `<!doctype html>
+const page = model => `<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Image Generator · Browser check</title>
 <main>
 <h1>Can this browser try Image Generator?</h1>
-<p>Check space for a fresh 16 GB download, write and remove a tiny test file in browser storage
+<p>Check space for a fresh ${model} download, write and remove a tiny test file in browser storage
 and run a small graphics calculation. No model download or image generation.</p>
 <button type="button" disabled>Check this browser</button>
 <p role="status"></p>
@@ -18,7 +20,7 @@ and run a small graphics calculation. No model download or image generation.</p>
 <pre></pre>
 </main><script src="/check.js"></script></html>`;
 
-function checkPage() {
+function checkPage(standard) {
   const button = document.querySelector("button");
   const status = document.querySelector("[role=status]");
   const report = document.querySelector("pre");
@@ -44,7 +46,7 @@ function checkPage() {
         "webgpu", "gpu_limit", "gpu_size", "gpu_test", "gpu_memory", "timeout", "unavailable"];
       const code = codes.includes(result?.code) ? result.code : "worker";
       status.textContent = code === "worker" ? "The check couldn't finish. Try another desktop browser." : result.message;
-      report.textContent = JSON.stringify({ os, browser, size: 512, code }, null, 2);
+      report.textContent = JSON.stringify({ os, browser, size: 512, code, model: standard ? "q4" : undefined }, null, 2);
       button.disabled = false;
     }
     try {
@@ -58,14 +60,20 @@ function checkPage() {
   };
 }
 
-export function diagnostics() {
+export function candidate(standard) {
   const read = file => readFileSync(new URL("../../public/flux/" + file, import.meta.url), "utf8");
-  const total = Object.values(JSON.parse(read("manifest.json")).files).reduce((sum, file) => sum + file.bytes, 0);
+  const total = standard ? fluxCompact.q4.bytes :
+    Object.values(JSON.parse(read("manifest.json")).files).reduce((sum, file) => sum + file.bytes, 0);
   if (!Number.isSafeInteger(total) || total <= 0) throw Error("Invalid model inventory");
+  return { total, source: read("device.js"), label: standard ? "Standard " + fluxCompact.q4.size : "Original 16 GB" };
+}
+
+export function diagnostics(standard = false) {
+  const { total, source, label } = candidate(standard);
   const routes = new Map([
-    ["/", page],
-    ["/check.js", `const handheld = ${handheld};\n(${checkPage})();`],
-    ["/probe.js", `${read("device.js")}
+    ["/", page(label)],
+    ["/check.js", `const handheld = ${handheld};\n(${checkPage})(${standard});`],
+    ["/probe.js", `${source}
 self.onmessage = async event => {
   const result = await self.probeFluxDevice({ handheld: event.data, size: 512, total: ${total}, stored: 0 });
   self.postMessage({ code: result.code, message: result.message });
@@ -86,7 +94,7 @@ self.onmessage = async event => {
 }
 
 if (isMain(import.meta)) {
-  readArgs(null, import.meta);
-  const server = createServer(diagnostics());
+  const args = readArgs(null, import.meta, { standard: { type: "boolean" } });
+  const server = createServer(diagnostics(args.standard));
   server.listen(0, "127.0.0.1", () => console.log("Open http://127.0.0.1:" + server.address().port + "/"));
 }

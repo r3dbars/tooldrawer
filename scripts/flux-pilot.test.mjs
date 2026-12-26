@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import { spawnSync } from "node:child_process";
 import { kit, sheet, summarize } from "./flux-pilot.mjs";
 
-function page(userAgent) {
+function page(userAgent, standard = false) {
   const element = () => ({
     children: [],
     add(child) { this.children.push(child); },
@@ -12,7 +12,7 @@ function page(userAgent) {
     replaceChildren() { this.children = []; },
   });
   const ids = { target: element(), prepare: element(), fields: element(), report: element() };
-  const html = sheet();
+  const html = sheet(standard);
   assert.match(html, /default-src 'none'/);
   runInNewContext(html.match(/<script>([\s\S]+)<\/script>/)[1], {
     document: { getElementById: id => ids[id], createElement: element },
@@ -84,8 +84,8 @@ test("reject unknown fields, wrong targets, raw errors and incomplete reports wi
   assert.doesNotMatch(result.stderr, /private/);
 });
 
-function desktop(userAgent, blocked = false) {
-  const html = kit();
+function desktop(userAgent, blocked = false, standard = false) {
+  const html = kit(standard);
   assert.match(html, /default-src 'none'; worker-src blob:/);
   assert.doesNotMatch(html, /https?:|fetch\(|\.safetensors|XMLHttpRequest|sendBeacon/);
   const ids = Object.fromEntries(["check", "status", "report", "worker", "ram", "graphics"]
@@ -144,7 +144,7 @@ test("portable kit runs the embedded worker against synthetic low memory and quo
 
 test("simulated success counts only as portable preflight and cannot include private details", () => {
   const lines = [];
-  for (const [os, ram, graphics] of [["Macintosh", "24", "unified"], ["Windows NT", "32", "dedicated"],
+  for (const [os, ram, graphics] of [["Macintosh", "16", "unified"], ["Macintosh", "24", "unified"], ["Windows NT", "32", "dedicated"],
     ["Windows NT", "under_24", "integrated"]]) {
     const ui = desktop(os + " Chrome/123 private");
     ui.check.onclick();
@@ -158,6 +158,7 @@ test("simulated success counts only as portable preflight and cannot include pri
   const counts = summarize(lines.join("\r\n"));
   assert.deepEqual(counts.mac_chrome, {});
   assert.deepEqual(counts.windows_chrome, {});
+  assert.equal(counts.portable.mac_chromium["16.unified.ok"], 1);
   assert.equal(counts.portable.mac_chromium["24.unified.ok"], 1);
   assert.equal(counts.portable.windows_chromium["probe.ok"], 2);
   assert.equal(counts.portable.windows_chromium["under_24.integrated.ok"], 1);
@@ -184,4 +185,102 @@ test("portable kit fails closed on blocked, stale and unexpected worker results"
   assert.equal(ui.report.textContent, "");
   ui.workers[1].onmessage({ data: { code: "ok", ok: false } });
   assert.equal(JSON.parse(ui.report.textContent).probe, "worker");
+});
+
+test("first-image worksheet to CLI keeps Mac tiers, Windows graphics and blockers separate", async () => {
+  const lines = [];
+  for (const [ram, graphics, probe, png] of [
+    ["16", "unified", "ok", "pass"], ["24", "unified", "gpu_limit", "not_run"],
+    ["32", "unified", "ok", "fail"], ["16", "integrated", "ok", "blocked"],
+    ["32", "dedicated", "ok", "pass"], ["24", "dedicated_nvidia", "ok", "pass"],
+    ["32", "dedicated_amd", "ok", "fail"], ["under_24", "unified", "ok", "pass"],
+  ]) {
+    const ui = page("Chrome");
+    ui.target.value = graphics === "unified" ? "mac_chrome" : "windows_chrome";
+    await ui.target.onchange();
+    const answers = [ram, graphics, probe];
+    if (probe === "ok") answers.push("30_to_119s", "pass", "not_run", "pass", "pass", png);
+    answers.forEach((value, i) => {
+      const select = ui.fields.children[i].children[0];
+      assert.ok(select.children.some(option => option.value === value));
+      select.value = value;
+      select.onchange();
+    });
+    ui.prepare.onclick();
+    lines.push(ui.report.textContent);
+  }
+  const result = spawnSync(process.execPath, ["scripts/flux-pilot.mjs", "--summary"], {
+    input: lines.join("\r\n"), encoding: "utf8",
+  });
+  assert.equal(result.status, 0);
+  const { mac_chrome: mac, windows_chrome: pc, desktop: matrix } = JSON.parse(result.stdout);
+  assert.equal(matrix.mac_16.firstPng, 1);
+  assert.equal(matrix.mac_24.probeOk, 0);
+  assert.equal(matrix.mac_32.firstPng, 0);
+  assert.equal(matrix.windows_integrated.firstPng, 0);
+  assert.equal(matrix.windows_dedicated_nvidia.firstPng, 1);
+  assert.equal(matrix.windows_dedicated_amd.firstPng, 0);
+  assert.equal(matrix.other.firstPng, 2);
+  for (const [key, cell] of Object.entries(matrix)) {
+    assert.equal(cell.worksheets, key === "other" ? 2 : 1);
+    assert.equal(cell.corePassed, 0);
+    assert.equal(cell.portableReports, 0);
+  }
+  assert.equal(mac["first.16.unified.passed"], 1);
+  assert.equal(mac["first.24.unified.probe.gpu_limit"], 1);
+  assert.equal(mac["first.32.unified.png.fail"], 1);
+  assert.equal(pc["first.16.integrated.png.blocked"], 1);
+  assert.equal(pc["first.32.dedicated.time.30_to_119s"], 1);
+  assert.equal(pc["first.32.dedicated.passed"], 1);
+  assert.equal(mac.corePassed, undefined);
+  assert.equal(pc.corePassed, undefined);
+  for (const key of ["consent", "quality", "render", "png", "probe"]) {
+    const row = { ...JSON.parse(lines[0]), [key]: key === "probe" ? "quota" : "fail" };
+    assert.equal(summarize(JSON.stringify(row)).mac_chrome["first.16.unified.passed"], undefined);
+  }
+});
+
+test("Standard desktop kit, worksheet and CLI separate portable probes from same-run PNG evidence", async () => {
+  const lines = [];
+  for (const graphics of ["integrated", "dedicated_nvidia", "dedicated_amd"]) {
+    const ui = desktop("Windows NT Chrome/123", false, true);
+    ui.check.onclick();
+    ui.workers[0].onmessage({ data: { ok: true, code: "ok" } });
+    ui.graphics.value = graphics;
+    ui.graphics.onchange();
+    lines.push(ui.report.textContent);
+  }
+  const form = page("Chrome", true);
+  assert.deepEqual(form.target.children.map(option => option.value), ["mac_chrome", "windows_chrome"]);
+  form.target.value = "windows_chrome";
+  await form.target.onchange();
+  const answers = ["32", "dedicated_amd", "ok", "under_30s"];
+  form.fields.children.forEach(({ children: [select] }, i) => {
+    select.value = answers[i] ?? "pass";
+    select.onchange();
+  });
+  form.prepare.onclick();
+  lines.push(form.report.textContent);
+  for (const line of lines) {
+    assert.equal(JSON.parse(line).model, "q4");
+    assert.throws(() => summarize(line), /Invalid report/);
+    const original = JSON.parse(line);
+    delete original.model;
+    assert.throws(() => summarize(line + "\n" + JSON.stringify(original), true), /Invalid report/);
+  }
+  const result = spawnSync(process.execPath, ["scripts/flux-pilot.mjs", "--standard", "--summary"], {
+    input: lines.join("\n"), encoding: "utf8",
+  });
+  assert.equal(result.status, 0);
+  const { model, desktop: matrix } = JSON.parse(result.stdout);
+  assert.equal(model, "q4");
+  assert.deepEqual(matrix.windows_dedicated_amd, {
+    portableReports: 1, portableOk: 1, worksheets: 1, probeOk: 1, firstPng: 1, corePassed: 1, allChecksPassed: 1,
+  });
+  assert.equal(matrix.windows_integrated.portableOk, 1);
+  assert.equal(matrix.windows_dedicated_nvidia.firstPng, 0);
+  assert.equal(matrix.mac_32.worksheets, 0);
+  const row = JSON.parse(lines.at(-1));
+  for (const patch of [{ model: "q8" }, { graphics: "private adapter" }, { extra: "private" }])
+    assert.throws(() => summarize(JSON.stringify({ ...row, ...patch }), true), /Invalid report/);
 });

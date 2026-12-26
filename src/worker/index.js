@@ -275,10 +275,9 @@ for (const path of [imageGenerator.path, ...LIVE_TOOLS.map(tool => tool.path), .
     status: 200,
     headers: new Headers({
       "content-type": "text/html; charset=utf-8",
-      "cache-control": BUILD_HTML_CACHE,
+      "cache-control": path === imageGenerator.path ? "no-store" : BUILD_HTML_CACHE,
       vary: "Accept",
-      // The browser-only preview has no Markdown guide or agent catalog entry.
-      link: path === imageGenerator.path ? `<https://tooldrawer.app${path}>; rel="canonical"` : agentLinks(path),
+      link: agentLinks(path),
       ...(!sitemapPaths.includes(path) && { "x-robots-tag": "noindex" }),
       "cross-origin-opener-policy": "same-origin",
       "cross-origin-embedder-policy": "require-corp",

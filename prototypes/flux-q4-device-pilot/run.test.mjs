@@ -19,10 +19,10 @@ test("physical mode requires explicit opt-in, audit and an independent port", ()
   }
 });
 
-test("only exact physical 16 and 24 GiB Apple Silicon inventory matches", () => {
+test("only exact physical 16, 24 and 32 GiB Apple Silicon inventory matches", () => {
   const host = { platform: "darwin", virtual: "0", model: "Mac14,2", cpu: "Apple M2", ramBytes: 16 * 2 ** 30 };
-  for (const gib of [8, 15.99, 16, 18, 24, 32, 128])
-    assert.equal(target({ ...host, ramBytes: gib * 2 ** 30 }), gib === 16 || gib === 24);
+  for (const gib of [8, 15.99, 16, 18, 24, 31.99, 32, 36, 128])
+    assert.equal(target({ ...host, ramBytes: gib * 2 ** 30 }), gib === 16 || gib === 24 || gib === 32);
   for (const change of [{ virtual: "1" }, { virtual: undefined }, { model: "VirtualMac2,1" },
     { platform: "linux" }, { cpu: "Intel" }, { ramBytes: undefined, deviceMemory: 16 }])
     assert.equal(target({ ...host, ...change }), false);

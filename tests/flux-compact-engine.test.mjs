@@ -232,7 +232,7 @@ const picture = (width, height) => Object.assign(new Blob(["picture"]), { width,
 function preview(pack, options = {}) {
   const missing = () => Object.assign(Error(), { name: "NotFoundError" });
   let clock = 1;
-  function folder() {
+  function folder(attached = () => true) {
     const items = new Map();
     const get = (name, create, make) => {
       if (!items.has(name)) { if (!create) throw missing(); items.set(name, make()); }
@@ -240,17 +240,27 @@ function preview(pack, options = {}) {
     };
     return {
       items, async *keys() { yield* [...items.keys()]; },
-      getDirectoryHandle: async (name, { create } = {}) => get(name, create, folder),
+      getDirectoryHandle: async (name, { create } = {}) => get(name, create, () => {
+        const child = folder(() => attached() && items.get(name) === child);
+        return child;
+      }),
       async getFileHandle(name, { create } = {}) {
         const entry = get(name, create, () => ({ bytes: Buffer.alloc(0), at: clock++ }));
         const write = (view, at) => {
+          entry.beforeWrite?.(at);
           const next = Buffer.alloc(Math.max(entry.bytes.length, at + view.length));
           entry.bytes.copy(next); next.set(view, at);
           Object.assign(entry, { bytes: next, at: clock++ });
           return view.length;
         };
         return {
-          getFile: async () => new SavedFile([entry.bytes], name, { lastModified: entry.at }),
+          async getFile() {
+            // A warm worker reopens its handles after another tab may have
+            // deleted the file, its encoder folder or the entire model.
+            if (!attached() || items.get(name) !== entry) throw missing();
+            options.checkAccess?.();
+            return new SavedFile([entry.bytes], name, { lastModified: entry.at });
+          },
           createSyncAccessHandle: async () => ({
             getSize: () => entry.bytes.length, flush() {}, close() {},
             truncate(n) { entry.bytes = entry.bytes.subarray(0, n); },
@@ -273,6 +283,15 @@ function preview(pack, options = {}) {
     slice(...range) { reads.push(this.name); return super.slice(...range); }
   }
   const root = options.root ?? folder(), requests = [];
+  const held = new Set();
+  const locks = options.locks ?? {
+    async request(name, { ifAvailable }, task) {
+      assert.equal(ifAvailable, true);
+      if (held.has(name)) return task(null);
+      held.add(name);
+      try { return await task({ name }); } finally { held.delete(name); }
+    },
+  };
   const data = {
     "text.bin": Buffer.alloc(block + 5, 1), "transformer.bin": Buffer.alloc(9, 2), "vae.bin": Buffer.alloc(7, 3),
     "tokenizer.json": Buffer.from(JSON.stringify({
@@ -285,11 +304,14 @@ function preview(pack, options = {}) {
     files: Object.fromEntries(Object.entries(data).map(([name, bytes]) => [name, describe(bytes)])) }));
   let failAt = Infinity;
   const e = engine(pack, { raw, limit: options.limit, encoder: { raw: Buffer.from("{}"), pin: describe(extra) }, globals: {
-    Blob, File, TextDecoder, btoa, performance, URL,
+    AbortSignal, Blob, File, TextDecoder, btoa, performance, URL,
     crypto: { subtle: webcrypto.subtle, getRandomValues: a => a.fill(7) },
     navigator: {
-      locks: { request: (_name, _options, task) => task({}) },
-      storage: { getDirectory: async () => root, estimate: async () => ({ quota: 1e12, usage: 0 }) },
+      locks,
+      storage: {
+        getDirectory: async () => { options.checkAccess?.(); return root; },
+        estimate: async () => ({ quota: 1e12, usage: 0 }),
+      },
       gpu: { requestAdapter: async () => e.ctx.adapter },
     },
     createImageBitmap: async ({ width, height }) => {
@@ -326,7 +348,8 @@ function preview(pack, options = {}) {
     return structuredClone({ ...e.messages.slice(at).findLast(m => !m.status && !m.transfer) });
   };
   return {
-    ...e, root, requests, reads, encoded, extraSize: extra.length, encoderFile: digest(extra), send,
+    ...e, root, locks, requests, reads, encoded, extraSize: extra.length, encoderFile: digest(extra), send,
+    modelFile: digest(data["text.bin"]),
     saved: () => root.items.get(pack.directory)?.items,
     failAfter(n) { failAt = n; },
     job: options => send({ action: "generate", prompt: "fox", retain: true, width: 512, height: 512, ...options }),
@@ -424,6 +447,130 @@ test("each model removes its own files, or just its encoder", async () => {
   assert.ok(q8.saved().has("encoder"));
   assert.deepEqual((await q4.send({ action: "remove", part: "encoder" })).edit.ready, false);
 });
+
+function failWriteAt(offset) {
+  return at => {
+    if (at === offset) throw new DOMException("quota", "QuotaExceededError");
+  };
+}
+
+for (const pack of Object.values(fluxCompact)) {
+  test(pack.id + " blocks removal during a warm render and drops the weights after another tab deletes the model", async () => {
+    const p = preview(pack), other = preview(pack, { root: p.root, locks: p.locks });
+    assert.ok((await p.job({ allowDownload: true })).resident);
+    const [device] = p.devices;
+    // Try deleting just before the first tab finishes its second picture.
+    let removal;
+    const canvas = p.ctx.OffscreenCanvas.prototype, encode = canvas.convertToBlob;
+    canvas.convertToBlob = async function () {
+      removal = await other.send({ action: "remove" });
+      return encode.call(this);
+    };
+    assert.equal((await p.job()).reused, true);
+    assert.match(removal.error, /Another tab/);
+    assert.deepEqual([p.requests, p.reads], [[], []]);
+    assert.equal((await other.send({ action: "remove" })).stored, 0);
+    assert.equal(p.saved(), undefined);
+
+    const start = p.messages.length;
+    assert.equal((await p.job()).code, "needs_download");
+    assert.ok(device.destroyed && !p.timers.size && !p.counts().live);
+    assert.ok(!p.messages.slice(start).some(m => m.ready || m.blob));
+    assert.deepEqual([p.requests, other.requests], [[], []]);
+  });
+
+  test(pack.id + " needs new edit permission after another tab removes just the encoder", async () => {
+    const p = preview(pack), other = preview(pack, { root: p.root, locks: p.locks });
+    const reference = picture(64, 64);
+    const first = await p.job({ reference, allowDownload: true, allowEditDownload: true });
+    assert.ok(first.blob);
+    assert.equal(first.resident, pack.id === "q4");
+    const removed = await other.send({ action: "remove", part: "encoder" });
+    assert.deepEqual([removed.ready, removed.edit.stored], [true, 0]);
+    const denied = await p.job({ reference, allowDownload: true, allowEditDownload: "true" });
+    assert.deepEqual([denied.code, denied.edit.stored, p.requests], ["needs_edit_download", 0, []]);
+    assert.ok(p.devices[0].destroyed && !p.counts().live);
+    const text = await p.job();
+    assert.ok(text.blob && !text.reused && !text.edit.ready);
+    assert.deepEqual(p.requests, []);
+  });
+
+  test(pack.id + " releases a warm session on storage revocation and rechecks the saved bytes after access returns", async () => {
+    let denied = false;
+    const p = preview(pack, { checkAccess() {
+      if (denied) throw new DOMException("private-path", "NotAllowedError");
+    } });
+    assert.ok((await p.job({ allowDownload: true })).resident);
+    denied = true;
+    const start = p.messages.length;
+    const result = await p.job();
+    assert.ok(result.error && p.devices[0].destroyed && !p.timers.size);
+    assert.doesNotMatch(JSON.stringify(p.messages.slice(start)), /private-path/);
+    assert.ok(!p.messages.slice(start).some(m => m.ready || m.blob));
+    assert.deepEqual(p.requests, []);
+    denied = false;
+    const next = await p.job();
+    assert.ok(next.blob && !next.reused && p.reads.includes(p.modelFile));
+    assert.deepEqual(p.requests, []);
+  });
+
+  test(pack.id + " keeps a repaired block through quota failure and asks again for the truncated tail", async () => {
+    const p = preview(pack), approved = { allowDownload: true };
+    assert.ok((await p.job(approved)).blob);
+    const file = p.saved().get(p.modelFile), receipt = "verified-" + p.modelFile;
+    file.bytes = file.bytes.subarray(0, block + 2);
+    file.bytes[0] ^= 1;
+    const partial = await p.send({ action: "inspect" });
+    assert.deepEqual([partial.ready, partial.total - partial.stored], [false, 3]);
+    // Two bytes free for three missing bytes. A repair also needs to
+    // replace the first block, but that does not grow the file.
+    const storage = p.ctx.navigator.storage, estimate = storage.estimate;
+    storage.estimate = async () => ({ quota: 102, usage: 100 });
+    assert.match((await p.job(approved)).error, /disk space/);
+    assert.deepEqual([p.requests, file.bytes[0], file.bytes.length], [[], 0, block + 2]);
+    storage.estimate = estimate;
+    file.beforeWrite = failWriteAt(block);
+    const start = p.messages.length;
+    assert.match((await p.job(approved)).error, /disk space/);
+    assert.deepEqual(p.requests, ["text.bin0", "text.bin1"]);
+    assert.equal(p.saved().has(receipt), false);
+    assert.ok(!p.messages.slice(start).some(m => m.ready || m.blob));
+    assert.equal(file.bytes.length, block + 2);
+    assert.equal(file.bytes[0], 1);
+
+    delete file.beforeWrite;
+    const retry = preview(pack, { root: p.root, locks: p.locks });
+    assert.equal((await retry.job({ allowEditDownload: true })).code, "needs_download");
+    assert.deepEqual(retry.requests, []);
+    assert.ok((await retry.job(approved)).blob);
+    assert.deepEqual(retry.requests, ["text.bin1"]);
+    assert.equal(digest(file.bytes), p.modelFile);
+    assert.equal((await retry.send({ action: "inspect" })).ready, true);
+  });
+
+  test(pack.id + " resumes only the missing encoder tail after a repair runs out of space", async () => {
+    const p = preview(pack), reference = picture(64, 64), edit = { reference, allowEditDownload: true };
+    assert.ok((await p.job({ ...edit, allowDownload: true })).blob);
+    const file = p.saved().get("encoder").items.get(p.encoderFile);
+    file.bytes = file.bytes.subarray(0, 2 * block + 1);
+    file.bytes[block] ^= 1;
+    file.beforeWrite = failWriteAt(2 * block);
+    const start = p.messages.length;
+    assert.match((await p.job(edit)).error, /disk space/);
+    assert.deepEqual(p.requests, encoderBlocks.slice(1));
+    assert.ok(!p.messages.slice(start).some(m => m.ready || m.blob));
+    delete file.beforeWrite;
+    const text = await p.job();
+    assert.ok(text.blob && !text.edit.ready);
+    assert.equal(text.edit.stored, 2 * block + 1);
+    assert.deepEqual(p.requests, []);
+    assert.equal((await p.job({ reference })).code, "needs_edit_download");
+    assert.deepEqual(p.requests, []);
+    assert.ok((await p.job(edit)).blob);
+    assert.deepEqual(p.requests, ["encoder.bin2"]);
+    assert.equal(digest(file.bytes), p.encoderFile);
+  });
+}
 
 test("Q4 keeps its weights between edits and text, at any size and reference", async t => {
   const p = preview(fluxCompact.q4), all = p.expected.size + p.encoded.size;
@@ -542,3 +689,36 @@ test("the preview starts without edits when the encoder is missing or wrong", {
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /^Reference edits are off\. /);
 });
+
+// Problems the storage tests above exposed: a full disk, and files removed elsewhere.
+for (const pack of Object.values(fluxCompact)) {
+  test(pack.id + " encoder-only download respects a full disk", async () => {
+    const p = preview(pack);
+    assert.ok((await p.job({ allowDownload: true })).blob);
+    p.ctx.navigator.storage.estimate = async () => ({ quota: 100, usage: 100 });
+    // Mirror a real full disk at the first write too. Only count requests before failure.
+    const dir = await p.root.getDirectoryHandle(pack.directory);
+    const encoder = await dir.getDirectoryHandle("encoder", {create: true});
+    await encoder.getFileHandle(p.encoderFile, {create: true});
+    encoder.items.get(p.encoderFile).beforeWrite = () => { throw new DOMException("full", "QuotaExceededError"); };
+    const result = await p.job({reference: picture(64,64), allowEditDownload: true});
+    assert.match(result.error, /disk space/);
+    assert.deepEqual(p.requests, []);
+  });
+
+  test(pack.id + " warm text reflects another tab deleting editing files", async () => {
+    const p = preview(pack), other = preview(pack, {root: p.root, locks: p.locks});
+    const reference = picture(64,64);
+    assert.ok((await other.job({reference, allowEditDownload: true, allowDownload: true, retain: false})).blob);
+    const text = await p.job();
+    assert.ok(text.resident && text.edit.ready);
+    const removed = await other.send({action: "remove", part: "encoder"});
+    assert.ok(removed.ready && !removed.edit.ready && !p.saved().has("encoder"));
+    const next = await p.job();
+    const edit = await p.job({reference});
+    assert.ok(next.blob);
+    assert.equal(edit.code, "needs_edit_download");
+    assert.deepEqual(p.requests, []);
+    assert.equal(next.edit?.ready ?? false, false);
+  });
+}

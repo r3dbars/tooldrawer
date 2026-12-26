@@ -1,6 +1,6 @@
 // Private preview only. Turn the unmodified image engine into one that loads
 // a pinned four-bit or eight-bit package. Storage, resume, repair, locking and rendering
-// stay the engine's own code. Only the inventory and the weight reads change.
+// use the engine's code with the compact inventory and local block reader.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
@@ -36,6 +36,12 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
   patch('return "klein-" + version;', "return " + JSON.stringify(pack.directory) + ";");
   patch(section("  let manifest;\n", "  if ((direct || revision"), "  const manifest = JSON.parse(compactRaw);\n");
   patch('"/flux/files/"', JSON.stringify("/flux/" + pack.id + "/files/"));
+  patch(`      const response = await fetch(url, { cache: "no-store", redirect: "error" });
+      if (!response.ok) throw Error();
+      return new Uint8Array(await response.arrayBuffer());`, "      return await compactBlock(url);");
+  // Repair totals grow as later files are checked. Hold the last progress
+  // update until every file has passed readback, even on a one-block repair.
+  patch("postMessage({ transfer });", "if (received < transferTotal) postMessage({ transfer });");
   patch("await generate(prompt, files, a, grid, limit, picture);", `
   const model = await verifyPackage({ manifest: new Blob([compactRaw]), files }, compactPin, compactShapes, compactOriginal, ${pack.bits});
   if (picture) {
@@ -58,7 +64,11 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
   let encoder;
   async function checkEncoder() {
     encoder = compactEncoder && await readEncoder(dir, compactEncoder.file, digest);
+    keepEncoder();
+  }
+  function keepEncoder() {
     compactEdit = encoder?.edit;
+    compactSaved = encoder?.file && { handle: encoder.handle, size: encoder.file.size, stamp: encoder.file.lastModified };
   }
   if (action === "inspect") {
     await checkEncoder();
@@ -72,13 +82,17 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
   await checkEncoder();
   if (picture && !encoder.file && request.allowEditDownload !== true)
     throw Object.assign(Error("Edit download needed"), { code: "needs_edit_download" });
+  // The space check above counts only the model. Refuse before either copy starts.
+  if (picture && !encoder.file && quota - usage < total - stored + compactEdit.total - compactEdit.stored)
+    throw Error("Free more disk space for this browser, then try again.");
 `);
   patch('  postMessage({\n    status: received ? "Download complete.', `
+  if (received) postMessage({ transfer: { received, total: transferTotal } });
   if (picture && !encoder.file) {
     status("Copying the picture encoder…");
     encoder = await saveEncoder(dir, compactEncoder.file, digest,
       self.location.origin + "/flux/${pack.id}/encoder/encoder.bin", transfer => postMessage({ transfer }));
-    compactEdit = encoder.edit;
+    keepEncoder();
   }
   postMessage({
     status: received ? "Download complete.`);
@@ -158,6 +172,11 @@ export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
   patch("    let code =\n", "    if (compactPacked.has(inputs[1]?.w)) body = packedBody(body, compactReader);\n    let code =\n");
   patch("    const blob = await main();\n", `    const blob = await main();
     if (!reused && session.loaded.size !== files.expected.size) throw Error("Incomplete model");
+    // Another tab may have removed the editing files since they were checked.
+    if (compactSaved && !await stillSaved([compactSaved])) {
+      compactSaved = null;
+      compactEdit = { ...compactEdit, stored: 0, ready: false };
+    }
 `);
   patch("      blob,\n      width,", '      blob,\n      model: "' + pack.id + '",\n      pressure: ranOut,\n      ...(compactEdit && { edit: compactEdit }),\n      width,');
   return `const compactRaw = ${JSON.stringify(raw.toString())};
@@ -165,7 +184,7 @@ const compactPin = ${JSON.stringify(pin)}, compactReader = ${JSON.stringify(pack
 const compactShapes = ${source("public/flux/shapes.json")};
 const compactOriginal = ${source("public/flux/manifest.json")};
 const compactEncoder = ${encoder ? JSON.stringify({ raw: encoder.raw.toString(), pin: sha256(encoder.raw), file: encoder.pin }) : "null"};
-let compactSeed = null, compactEdit, ranOut = false;
+let compactSeed = null, compactEdit, compactSaved, ranOut = false;
 // Keep every weight on the GPU only while the busiest moment, decoding, stays
 // under what the original engine needs for a 1024 picture. Decoding holds 4,608
 // bytes a pixel beside the weights. An edit adds its encoder, and reading the
@@ -199,10 +218,22 @@ ${encoder ? source("public/flux/edit.js") : ""}
 ${code}`;
 }
 
+// Only a missing package file can qualify for an explicit fallback. Missing
+// engine code, failed pins and unreadable files must still stop the launch.
+async function packageFile(path) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 // Check each pin and all file sizes before the site starts. Blocks are
 // checked again on every read, and by the browser before it stores them.
 export async function openCompact(directories = {}) {
   const engines = new Map(), pins = {}, paths = {};
+  const missing = new Set();
   // Text pictures never need the encoder, so a missing or bad one only hides edits.
   const encoder = await openEncoder(directories.encoder).catch(error => {
     if (error.code !== "ENOENT") console.warn("Reference edits are off. " + error.message);
@@ -210,12 +241,19 @@ export async function openCompact(directories = {}) {
   });
   for (const pack of Object.values(fluxCompact)) {
     const directory = directories[pack.id] ?? folders[pack.id];
-    const raw = await readFile(join(directory, "manifest.json"));
+    const manifest = join(directory, "manifest.json"), info = await packageFile(manifest);
+    if (!info) {
+      missing.add(pack.id);
+      continue;
+    }
+    if (!info.isFile() || info.size > 2 * 1024 ** 2) throw Error("Invalid " + pack.id + " manifest.");
+    const raw = await readFile(manifest);
     engines.set(pack.engine, compactWorker(pack, raw, pack.pin, encoder));
     let total = 0;
     for (const [name, pin] of Object.entries(JSON.parse(raw).files)) {
-      const path = join(directory, name), info = await lstat(path);
-      if (!info.isFile() || info.size !== pin.bytes) throw Error("The " + pack.id + " package has an incomplete file: " + name);
+      const path = join(directory, name), file = await packageFile(path);
+      if (!file) missing.add(pack.id);
+      else if (!file.isFile() || file.size !== pin.bytes) throw Error("The " + pack.id + " package has an incomplete file: " + name);
       total += pin.bytes;
       pins[pack.id + "/" + name] = pin;
       paths[pack.id + "/" + name] = path;
@@ -226,6 +264,9 @@ export async function openCompact(directories = {}) {
     }
     if (total !== pack.bytes) throw Error("The " + pack.id + " package size does not match the page.");
   }
+  if (missing.size) throw Object.assign(Error("Missing local package files for " + [...missing].join(" and ") + "."), {
+    code: "MISSING_COMPACT",
+  });
   return {
     engines,
     // /flux/q4/files/text.bin?part=0 becomes the name q4/text.bin, block 0.

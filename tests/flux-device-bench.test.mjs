@@ -4,12 +4,12 @@ import vm from "node:vm";
 import { diagnostics } from "../scripts/qa/flux-device.mjs";
 
 const serve = diagnostics();
-function request(url, method = "GET", host = "127.0.0.1:1234") {
+function request(url, method = "GET", host = "127.0.0.1:1234", handler = serve) {
   const res = {
     writeHead(status, headers) { this.status = status; this.headers = headers; return this; },
     end(body) { this.body = body; },
   };
-  serve({ url, method, headers: { host }, socket: { localPort: 1234 } }, res);
+  handler({ url, method, headers: { host }, socket: { localPort: 1234 } }, res);
   return res;
 }
 
@@ -82,4 +82,32 @@ test("explicit start, family-only reports, timeout cleanup and safe retry", () =
     active.onmessage({ data: { code: "sensitive value" } });
     assert.equal(JSON.parse(report.textContent).code, "worker");
   }
+});
+
+test("Standard desktop preflight uses its own pinned inventory and labels the local report", async () => {
+  const serveStandard = diagnostics(true);
+  const read = url => request(url, "GET", "127.0.0.1:1234", serveStandard).body;
+  assert.match(read("/"), /Standard 4\.04 GB/);
+  let result, quota = 4e9;
+  const storage = { estimate: () => ({ usage: 0, quota }), getDirectory() { throw Error(); } };
+  const context = { navigator: { storage, locks: { request() {} } }, crypto: globalThis.crypto,
+    OffscreenCanvas: class { getContext() {} convertToBlob() {} }, AbortController, setTimeout, clearTimeout,
+    postMessage(data) { result = data; } };
+  context.self = context;
+  vm.runInNewContext(read("/probe.js"), context);
+  await context.onmessage({ data: false });
+  assert.equal(result.code, "quota");
+  quota = 4.5e9;
+  await context.onmessage({ data: false });
+  assert.equal(result.code, "opfs");
+  const button = {}, report = {}, status = {};
+  vm.runInNewContext(read("/check.js"), {
+    Worker: class { postMessage() { this.onmessage({ data: result }); } terminate() {} },
+    navigator: { userAgent: "Windows NT Chrome/123" },
+    document: { querySelector: key => ({ button, pre: report, "[role=status]": status })[key] },
+    setTimeout, clearTimeout,
+  });
+  button.onclick();
+  assert.deepEqual(JSON.parse(report.textContent),
+    { os: "Windows", browser: "Chromium", size: 512, code: "opfs", model: "q4" });
 });

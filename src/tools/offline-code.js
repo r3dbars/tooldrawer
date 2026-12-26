@@ -26,6 +26,8 @@ export function isOfflineCode(address, origin) {
   if (/^\/voice\/[0-9a-f]+\.bin$/.test(url.pathname)) return !url.search && (url.origin === origin || url.origin === "https://tooldrawer.app");
   if (url.origin !== origin) return false;
   if (RUNTIME.test(url.pathname)) return /^\?v=[0-9a-f]+$/.test(url.search);
+  // A cached preview icon would otherwise replace the 404 when the beta ends.
+  if (/^\/art\/(?:tools|flat)\/generate-image\.svg$/.test(url.pathname)) return false;
   return /^(?:\?v=\d+)?$/.test(url.search) && /^\/(?:art\/[\w./-]+\.(?:svg|png|webp)|favicon\.(?:png|svg|ico))$/.test(url.pathname);
 }
 

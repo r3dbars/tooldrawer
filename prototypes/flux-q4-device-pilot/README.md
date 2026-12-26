@@ -1,4 +1,4 @@
-# Private direct Q4 pilot on a 16 or 24 GiB Mac
+# Private direct Q4 pilot on a 16, 24 or 32 GiB Mac
 
 Can this Mac generate a square PNG, then use the same worker and weights
 for a different prompt? Keep one private receipt per attempt, including
@@ -28,7 +28,7 @@ Neither that estimate nor the package size measures peak memory.
 
 Use a clean candidate, its installed development dependencies, normal desktop
 Chrome and a free QA port. Keep the window visible. The pilot requires Apple
-Silicon, a negative VM check, exactly 16 or 24 GiB of physical RAM and 31 GiB
+Silicon, a negative VM check, exactly 16, 24 or 32 GiB of physical RAM and 31 GiB
 free disk space. It takes the shared `~/tooldrawer-lab/flux/gpu-dec26.lock`.
 Leave an existing lock alone.
 
