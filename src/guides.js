@@ -39,12 +39,12 @@ export const VOICE_COUNT = KOKORO_VOICES.length + QUICK_VOICES.length;
 // The direct local preview has no published agent guide.
 const previewGuide = {
     title: "Image Generator", heading: "Generate an image on this computer", linkText: "Image Generator",
-    description: "Turn a description into a square PNG in your browser.",
+    description: "Turn a description into a PNG in your browser.",
     summary: "This desktop preview uses WebGPU. Your description and picture stay in your browser.",
     steps: ["Describe a subject, a setting and a style.", "Download the model on first use.", "Check the picture and save the PNG."],
     question: "Will I need to download it again?",
     answer: "This browser can reuse the model on this site until site data is cleared or evicted.",
-    input: "Text", output: "512 × 512 or 1024 × 1024 PNG", limit: "Requires WebGPU, substantial GPU memory and about 16 GB of free storage.",
+    input: "Text", output: "Square, landscape or portrait PNG up to 1024 × 1024", limit: "Requires WebGPU, substantial GPU memory and about 16 GB of free storage.",
     related: ["upscale", "cutout"],
 };
 const guideFor = id => id === "generate-image" ? previewGuide : guides[id];

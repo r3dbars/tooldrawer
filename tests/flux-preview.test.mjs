@@ -86,17 +86,17 @@ test("verified browser bytes are reused, damaged bytes repaired, bad downloads r
   });
   vm.runInContext(read("engine.js"), context);
   let requested;
-  context.generate = (_input, _files, _adapter, side, limit) => { requested = [side, limit]; };
+  context.generate = (_input, _files, _adapter, side, limit) => { requested = [side.width, side.height, limit]; };
   await assert.rejects(context.prepare({ action: "generate", size: 1024 }), /Choose 512/);
   assert.equal(requests, 0);
   await context.prepare({ action: "generate" });
   assert.equal(requests, 0);
-  assert.deepEqual(requested, [512, 805306368]);
+  assert.deepEqual(requested, [512, 512, 805306368]);
   context.navigator.gpu.requestAdapter = () => ({
     limits: {maxBufferSize: 2**31, maxStorageBufferBindingSize: 2**31},
   });
   await context.prepare({ action: "generate", size: 1024 });
-  assert.deepEqual(requested, [1024, 24 * 4608 * 4608 * 4]);
+  assert.deepEqual(requested, [1024, 1024, 24 * 4608 * 4608 * 4]);
   assert.equal(requests, 0);
   stored[0] = 0;
   await context.prepare({ action: "generate" });

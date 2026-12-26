@@ -1,3 +1,4 @@
+import { imageComposition } from "./image-composition.js";
 import { el, editor, button, line, save } from "./controls.js";
 import { showTransfer } from "../ui/components/model-progress.js";
 
@@ -10,13 +11,7 @@ export function createImageTool({ container, onBusyChange }) {
     "width:100%;min-height:7rem;max-height:14rem;padding:16px;resize:vertical";
   const note = el("div", "note", "Checking this browser…");
   note.role = "status";
-  const size = el("select", "studio-btn");
-  size.setAttribute("aria-label", "Image dimensions");
-  for (const side of [512, 1024]) {
-    const option = el("option", "", side + " × " + side + (side === 1024 ? " · Slower" : ""));
-    option.value = String(side);
-    size.append(option);
-  }
+  const composition = imageComposition(field, note);
   const transfer = el("div");
   const picture = el("img");
   picture.style.cssText =
@@ -51,7 +46,8 @@ export function createImageTool({ container, onBusyChange }) {
   picture.hidden = download.hidden = remove.hidden = cancel.hidden = true;
   panel.append(
     field,
-    line(size, submit, example, cancel),
+    composition.controls,
+    line(submit, example, cancel),
     note,
     transfer,
     picture,
@@ -61,12 +57,13 @@ export function createImageTool({ container, onBusyChange }) {
   function stop() {
     worker?.terminate();
     worker = null;
+    composition.setBusy(false);
     onBusyChange(false);
     transfer.replaceChildren();
     cancel.hidden = true;
     example.disabled =
       submit.disabled =
-      field.disabled = size.disabled =
+      field.disabled =
       remove.disabled =
         false;
   }
@@ -95,9 +92,10 @@ export function createImageTool({ container, onBusyChange }) {
     const w = (worker = new Worker(engineURL));
     example.disabled =
       submit.disabled =
-      field.disabled = size.disabled =
+      field.disabled =
       remove.disabled =
         true;
+    composition.setBusy(true);
     cancel.hidden = action !== "generate";
     if (!cancel.hidden) onBusyChange(true);
     const fail = (message) => {
@@ -135,17 +133,18 @@ export function createImageTool({ container, onBusyChange }) {
           ? "Resume download & generate"
           : "Download 16 GB & generate";
       note.textContent = data.blob
-        ? data.size + " × " + data.size + " PNG · Created on this device"
+        ? data.width + " × " + data.height + " PNG · Created on this device"
         : data.ready
           ? "FLUX.2 [klein] 4B is saved in this browser. Your prompt stays here."
           : "FLUX.2 [klein] 4B · 16 GB in this browser. Use a high-memory desktop with WebGPU. Your prompt stays here.";
     };
-    w.postMessage({ action, prompt, size: Number(size.value) });
+    w.postMessage({ action, prompt, ...composition.options() });
   }
   run("inspect");
   return {
     dispose() {
       disposed = true;
+      composition.dispose();
       stop();
       if (engineURL) URL.revokeObjectURL(engineURL);
       if (url) URL.revokeObjectURL(url);
