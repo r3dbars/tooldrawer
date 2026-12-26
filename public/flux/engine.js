@@ -343,6 +343,7 @@ async function prepare(request) {
 // source can depend on the prompt length, so the pipeline map is per job.
 let resident, retain = false;
 const idleMs = 60_000;
+let nextActivity = 0;
 function release() {
   if (!resident) return;
   const { timer, weights, d } = resident;
@@ -539,16 +540,10 @@ async function generate(input, files, a, grid, limit, picture) {
       return ans;
     }
     let ids = [
-      151644,
-      ...part("user\n" + s),
-      151645,
-      ...part("\n"),
-      151644,
-      ...part("assistant\n"),
-      special["<think>"],
-      ...part("\n\n"),
-      special["</think>"],
-      ...part("\n\n"),
+      151644, ...part("user\n" + s), 151645, ...part("\n"),
+      151644, ...part("assistant\n"),
+      special["<think>"], ...part("\n\n"),
+      special["</think>"], ...part("\n\n"),
     ];
     let valid = ids.length;
     if (valid > 512 || !ids.every(Number.isInteger)) throw Error("Try a shorter description.");
@@ -578,6 +573,11 @@ async function generate(input, files, a, grid, limit, picture) {
         temps.delete(b);
       }
     if (session.error) throw session.error;
+    const now = globalThis.performance?.now() ?? Date.now();
+    if (now >= nextActivity) {
+      nextActivity = now + 1000;
+      postMessage({ activity: true });
+    }
   }
   function clear() {
     if (retain) return;
