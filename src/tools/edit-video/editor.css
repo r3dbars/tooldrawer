@@ -60,13 +60,6 @@
 }
 /* The drawer stretches every button beside a primary one. These keep their own width. */
 .studio .ev .rail.ev-helpers > .studio-btn { flex: none; margin: 0 }
-.studio .ev-helpers .ev-size {
-  margin-left: auto;
-  font: 500 13px var(--sans);
-  font-variant-numeric: tabular-nums;
-  color: var(--mute);
-  white-space: nowrap;
-}
 .ev-note { font: 500 14px/1.4 var(--sans); min-height: 1.4em; color: var(--soft); overflow-wrap: anywhere }
 /* The words scroll on their own, so the video and the keys stay in reach. */
 .studio .ev-text {
@@ -132,8 +125,6 @@
   .studio .ev .rail.ev-helpers { gap: 8px }
   .studio .ev .rail.ev-helpers > .studio-btn { flex: 1 1 0; padding-inline: 6px }
   .studio .ev .rail.ev-helpers > .primary { flex-basis: 100% }
-  /* The line below says the new length. */
-  .studio .ev-helpers .ev-size { display: none }
   .studio .ev-tools { flex-wrap: wrap; gap: 8px 4px }
   .studio .ev-tools > .studio-btn { min-width: 44px }
   .studio .ev-tools > .ev-delete { min-width: 84px }

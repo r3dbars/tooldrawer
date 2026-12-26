@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createEdits } from "../src/tools/edit-video/edits.js";
 import { precisePieces } from "../src/tools/edit-video/cuts.js";
 import { paragraphs, pieceAt } from "../src/tools/edit-video/transcript.js";
-import { changeLine, foundLine, lengthLine, readSound, sizeLine } from "../src/tools/edit-video.js";
+import { changeLine, foundLine, lengthLine, readSound } from "../src/tools/edit-video.js";
 
 // "Um, the picnic is on Sunday." with a long pause, a pause to review and a second "um".
 const sample = () => [
@@ -173,13 +173,10 @@ test("status lines count in plain words", () => {
 
 test("a cut under a second still shows as a change", () => {
   // Two ums, 0.7 s together. Both lengths are 0:18 in whole seconds.
-  assert.equal(sizeLine(18.925708, 18.238688), "0:18.9 → 0:18.2");
   assert.equal(changeLine("Removed", { words: 2, pauses: 0 }, 18.925708, 18.238688, "filler"), "Removed 2 fillers. Now 0:18.2 (was 0:18.9).");
   assert.equal(lengthLine(18.238688, 18.925708), "Now 0:18.9 (was 0:18.2).", "undo reads the other way");
   // Never two equal lengths side by side.
-  assert.equal(sizeLine(18.96, 18.91), "0:18.9");
   assert.equal(lengthLine(18.96, 18.91), "Now 0:18.9.");
-  assert.equal(sizeLine(11, 11), "0:11.0");
 });
 
 function source(blocks, length) {

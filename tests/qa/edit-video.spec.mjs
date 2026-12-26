@@ -137,9 +137,8 @@ test("@edit-video cuts the filler and the still pause, and the saved file holds 
   await expect(cut).toHaveText(["um,", "1.7s"]);
   await expect(button("Remove fillers")).toBeDisabled();
   await expect(button("Shorten pauses")).toBeDisabled();
-  await expect(panel.locator(".ev-size")).toHaveText("0:11.0 → 0:08.7");
 
-  // At narrow widths the note alone carries the previous length.
+  // The note carries the previous length at every width.
   for (const width of [320, 390, 481, 1280]) {
     await page.setViewportSize({ width, height: 760 });
     await expect(note).toHaveText("Shortened 1 pause. Now 0:08.7 (was 0:10.4).");

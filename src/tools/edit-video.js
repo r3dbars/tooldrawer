@@ -114,7 +114,6 @@ export function foundLine(fillers, pauses) {
   return parts.length ? "Found " + parts.join(" and ") + "." : "No fillers or long pauses found.";
 }
 // One um is often under a second, so whole seconds can read as no change.
-// Phones have no room for the size beside the buttons, so this says both lengths.
 export function lengthLine(before, after) {
   const was = formatTenths(before), now = formatTenths(after);
   return was === now ? `Now ${now}.` : `Now ${now} (was ${was}).`;
@@ -122,10 +121,6 @@ export function lengthLine(before, after) {
 export function changeLine(verb, { words, pauses }, before, after, noun = "word") {
   const what = [words && count(words, noun), pauses && count(pauses, "pause")].filter(Boolean).join(" and ");
   return `${verb} ${what}. ${lengthLine(before, after)}`;
-}
-export function sizeLine(length, now) {
-  const from = formatTenths(length), to = formatTenths(now);
-  return from === to ? from : from + " → " + to;
 }
 function hintLine(review, held) {
   const touch = matchMedia("(pointer: coarse)").matches;
@@ -141,7 +136,7 @@ const oneVideo = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator
 
 export function videoEditor(ctx, { file, media, pieces, length, held }) {
   const edits = createEdits(pieces, length), life = new AbortController();
-  const root = el("div", "ev"), stage = el("div", "ev-stage"), note = el("p", "ev-note"), size = el("span", "ev-size"),
+  const root = el("div", "ev"), stage = el("div", "ev-stage"), note = el("p", "ev-note"),
     words = el("div", "ev-text"), hint = el("p", "note ev-hint");
   // Two copies take turns, so a cut plays without a stall.
   const videos = [0, 1].map(i => {
@@ -155,7 +150,6 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   });
   stage.append(...videos);
   note.setAttribute("role", "status");
-  size.setAttribute("aria-hidden", "true");
   hint.id = "ev-hint";
   words.setAttribute("aria-label", "Transcript");
   words.setAttribute("aria-describedby", hint.id);
@@ -302,7 +296,6 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
     }
     keep.disabled = edits.empty;
     if (next) for (const node of next.children) node.disabled = edits.empty;
-    size.textContent = sizeLine(length, edits.now);
   }
   root.addEventListener("keydown", event => {
     if ((event.metaKey || event.ctrlKey) && !event.altKey && /^[zy]$/i.test(event.key)) {
@@ -402,7 +395,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   }, { signal: life.signal });
 
   // ---- Putting it together ----
-  const deck = el("div", "playback ev-player"), helpers = line(clean, fillers, pauses, size), tools = el("div", "ev-tools");
+  const deck = el("div", "playback ev-player"), helpers = line(clean, fillers, pauses), tools = el("div", "ev-tools");
   deck.append(line(play, seek, clock, speed));
   helpers.classList.add("ev-helpers");
   tools.setAttribute("role", "toolbar");
