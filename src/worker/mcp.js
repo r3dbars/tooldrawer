@@ -11,6 +11,7 @@ import { LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH } from "./html.generated.js";
 import { TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
+import { searchFilenames } from "../tools/search-filenames.js";
 import { retiredTool } from "../tools/tool-names.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { BATCH_SINCE, CLI_SINCE, REFRAME_CLI_NEEDS, VIDEO_CLI_SCOPE, localBatch } from "./discovery.js";
@@ -711,11 +712,11 @@ function requestedSteps(query) {
   });
 }
 
-function findInEdition(query, focused) {
-  if (!focused || !DIRECTORY_SCOPE) return searchTools(query);
-  const scoped = searchTools(query, DIRECTORY_SCOPE);
+function findInEdition(input, query, focused) {
+  if (!focused || !DIRECTORY_SCOPE) return searchTools(input);
+  const scoped = searchTools(input, DIRECTORY_SCOPE);
   if (scoped.boundary || !scoped.liveMatches.length) return scoped;
-  const full = searchTools(query);
+  const full = searchTools(input);
   const first = full.liveMatches[0];
   // A browse request has no winner, even when the first listing is absent.
   if (full.liveMatches.length === full.totalLive || (first && DIRECTORY_ID_SET.has(first.id))) return scoped;
@@ -727,8 +728,10 @@ function findInEdition(query, focused) {
   return { ...scoped, liveMatches, partial: true };
 }
 
-function buildFindToolPayload(query, origin, focused) {
-  const result = findInEdition(query, focused);
+function buildFindToolPayload(input, origin, focused) {
+  // Interpret steps and hints inside the same masked window used by the ranker.
+  const query = searchFilenames(input.slice(0, 512), input.length > 512);
+  const result = findInEdition(input, query, focused);
   const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
   const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : LIVE_TOOLS.length;
   const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : CATALOG_LIST.length;
@@ -780,7 +783,7 @@ function buildFindToolPayload(query, origin, focused) {
       shownMatches.some(tool => LOCAL_CLI_EXAMPLES[tool.id])) note += LOCAL_BATCH_NOTE;
 
   const payload = {
-    query,
+    query: result.query,
     readyNow: shownMatches.map((tool) => {
       const summary = summarizeLiveTool(tool, origin, focused);
       return tool === subtitles ? { ...summary, localCli: SUBTITLE_CLI } : summary;

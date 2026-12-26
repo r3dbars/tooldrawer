@@ -5,6 +5,7 @@
 // the browser bundles, which also import the catalog, carry neither.
 // tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
 import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
+import { searchFilenames } from "../tools/search-filenames.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 import { capabilityMatcher } from "./search-capabilities.js";
@@ -135,8 +136,16 @@ function termsWith(rank, scope) {
   return { boundaryRules, correctWord: jobTerms.correctWord, hasCuratedTerms: jobTerms.hasCuratedTerms, scoreTerms: jobTerms.scoreTerms };
 }
 
-/** find_tool search: same result shape as searchCatalog. */
-export const searchTools = searchWith(rankByModel);
+const rankRequest = searchWith(rankByModel);
+
+/** Rank only the original search window. Keep its wording in the reply. */
+export function searchTools(input, scope) {
+  const raw = typeof input === "string" ? input : "";
+  const query = raw.slice(0, 512);
+  const request = searchFilenames(query, raw.length > query.length);
+  const result = rankRequest(request, scope);
+  return request === query ? result : { ...result, query };
+}
 
 function search(query, scope, rank, terms) {
   const result = searchCatalog(query, scope, terms);
