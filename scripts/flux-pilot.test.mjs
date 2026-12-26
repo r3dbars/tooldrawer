@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { spawnSync } from "node:child_process";
-import { sheet, summarize } from "./flux-pilot.mjs";
+import { kit, sheet, summarize } from "./flux-pilot.mjs";
 
 function page(userAgent) {
   const element = () => ({
@@ -82,4 +82,106 @@ test("reject unknown fields, wrong targets, raw errors and incomplete reports wi
   assert.equal(result.status, 2);
   assert.equal(result.stdout, "");
   assert.doesNotMatch(result.stderr, /private/);
+});
+
+function desktop(userAgent, blocked = false) {
+  const html = kit();
+  assert.match(html, /default-src 'none'; worker-src blob:/);
+  assert.doesNotMatch(html, /https?:|fetch\(|\.safetensors|XMLHttpRequest|sendBeacon/);
+  const ids = Object.fromEntries(["check", "status", "report", "worker", "ram", "graphics"]
+    .map(id => [id, { id, disabled: true, add() {} }]));
+  ids.worker.textContent = html.match(/<script id="worker" type="text\/plain">([\s\S]+?)<\/script>/)[1];
+  const workers = [];
+  runInNewContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], {
+    document: { getElementById: id => ids[id] },
+    navigator: { userAgent }, Option: class {}, Blob,
+    URL: {
+      createObjectURL(blob) { ids.blob = blob; return "blob:test"; },
+      revokeObjectURL(url) { assert.equal(url, "blob:test"); ids.revoked = true; },
+    },
+    Worker: class {
+      constructor() {
+        if (blocked) throw Error("private path");
+        workers.push(this);
+      }
+      postMessage() {}
+      terminate() { this.stopped = true; }
+    },
+    setTimeout(callback) { ids.timeout = callback; }, clearTimeout() {},
+  });
+  return { ...ids, ids, workers };
+}
+
+test("portable kit runs the embedded worker against synthetic low memory and quota profiles", async () => {
+  for (const [os, target, memory, probe] of [
+    ["Macintosh", "mac_chromium", 4, "low_memory"],
+    ["Windows NT", "windows_chromium", 8, "quota"],
+  ]) {
+    const ui = desktop(os + " Chrome/123 private");
+    assert.equal(ui.workers.length, 0);
+    ui.check.onclick();
+    const worker = ui.workers[0];
+    const context = {
+      navigator: {
+        deviceMemory: memory, locks: { request() {} },
+        storage: { getDirectory() { assert.fail(); }, estimate: () => ({ quota: 1024, usage: 0 }) },
+      },
+      crypto: { subtle: { digest() {} }, randomUUID() {}, getRandomValues() {} },
+      OffscreenCanvas: class { getContext() {} convertToBlob() {} },
+      AbortController, setTimeout, clearTimeout,
+      postMessage(data) { worker.onmessage({ data }); },
+    };
+    context.self = context;
+    runInNewContext(await ui.ids.blob.text(), context);
+    await context.onmessage();
+    assert.ok(worker.stopped && ui.ids.revoked);
+    assert.deepEqual(JSON.parse(ui.report.textContent), {
+      version: 2, target, ram: "unknown", graphics: "unknown", probe,
+      size: 512, assumedStoredBytes: 0, download: "not_run", generation: "not_run", savedPng: "not_run",
+    });
+  }
+});
+
+test("simulated success counts only as portable preflight and cannot include private details", () => {
+  const lines = [];
+  for (const [os, ram, graphics] of [["Macintosh", "24", "unified"], ["Windows NT", "32", "dedicated"],
+    ["Windows NT", "under_24", "integrated"]]) {
+    const ui = desktop(os + " Chrome/123 private");
+    ui.check.onclick();
+    ui.workers[0].onmessage({ data: { ok: true, code: "ok", message: "private", adapter: "private" } });
+    ui.ram.value = ram;
+    ui.graphics.value = graphics;
+    ui.graphics.onchange();
+    assert.doesNotMatch(ui.report.textContent + ui.status.textContent, /private/);
+    lines.push(ui.report.textContent);
+  }
+  const counts = summarize(lines.join("\r\n"));
+  assert.deepEqual(counts.mac_chrome, {});
+  assert.deepEqual(counts.windows_chrome, {});
+  assert.equal(counts.portable.mac_chromium["24.unified.ok"], 1);
+  assert.equal(counts.portable.windows_chromium["probe.ok"], 2);
+  assert.equal(counts.portable.windows_chromium["under_24.integrated.ok"], 1);
+  for (const patch of [{ savedPng: "pass" }, { generation: "pass" }, { probe: "private" },
+    { target: "__proto__" }, { adapter: "private" }, { size: 1024 }, { ram: 24 }])
+    assert.throws(() => summarize(JSON.stringify({ ...JSON.parse(lines[0]), ...patch })), /Invalid report/);
+});
+
+test("portable kit fails closed on blocked, stale and unexpected worker results", () => {
+  for (const ua of ["Android Chrome/123", "Macintosh Safari/123", "Linux Chrome/123"])
+    assert.equal(desktop(ua).check.disabled, true);
+  const blocked = desktop("Windows NT Chrome/123", true);
+  blocked.check.onclick();
+  assert.equal(JSON.parse(blocked.report.textContent).probe, "worker");
+  assert.ok(blocked.ids.revoked);
+  const ui = desktop("Macintosh Chrome/123");
+  ui.check.onclick();
+  ui.check.onclick();
+  assert.equal(ui.workers.length, 1);
+  ui.ids.timeout();
+  assert.equal(JSON.parse(ui.report.textContent).probe, "timeout");
+  ui.check.onclick();
+  ui.workers[0].onmessage({ data: { code: "ok", ok: true } });
+  assert.equal(ui.report.textContent, "");
+  ui.workers[1].onmessage({ data: { code: "ok", ok: false } });
+  assert.equal(JSON.parse(ui.report.textContent).probe, "worker");
 });
