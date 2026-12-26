@@ -2,6 +2,22 @@ import { fixturePNG } from "./fixture.mjs";
 
 const shapes = new Set(["512x512", "1024x1024", "1024x768", "768x1024", "1024x576", "576x1024"]);
 
+// Copy only the reviewed fields. Strip File names and local model/cache flags.
+function snapshot(input) {
+  const { action, prompt, width, height, reference } = input ?? {};
+  if (action !== "generate" || typeof prompt !== "string" || !prompt.trim() ||
+      prompt.length > 1200 || !Number.isInteger(width) || !Number.isInteger(height) ||
+      !shapes.has(width + "x" + height)) return;
+
+  if (reference === undefined) return { prompt, width, height };
+  if (!(reference instanceof Blob)) return;
+  const type = reference.type;
+  if (!["image/png", "image/jpeg", "image/webp"].includes(type)) return;
+  const copy = Blob.prototype.slice.call(reference, 0, undefined, type);
+  if (!copy.size || copy.size > 32 * 1024 ** 2) return;
+  return { prompt, width, height, reference: copy };
+}
+
 // The only simulated dispatch boundary. No transport, queue history or cache.
 function simulateHosted({ prompt, reference, width, height }, complete) {
   if (!prompt || (reference && !(reference instanceof Blob))) throw new Error("invalid_job");
@@ -18,13 +34,17 @@ export function imageWorker({ route = "local", local, requestConsent, simulateFa
   let job;
   let timer;
   let dispatched = false;
+  let cancelled = false;
   const life = new AbortController();
   const worker = {
     onmessage: null,
     postMessage,
-    terminate: () => close(),
+    terminate() {
+      cancelled = true;
+      close();
+    },
     get dispatched() { return dispatched; },
-    get active() { return job !== undefined; },
+    get active() { return state === "waiting" || state === "running"; },
   };
 
   function close(data) {
@@ -34,8 +54,9 @@ export function imageWorker({ route = "local", local, requestConsent, simulateFa
     job = timer = requestConsent = undefined;
     const receive = worker.onmessage;
     worker.onmessage = null;
+    // An abort listener can synchronously replace this attempt.
     life.abort();
-    if (data) receive?.({ data });
+    if (data && !cancelled) receive?.({ data });
   }
 
   function fail(code, error) {
@@ -59,30 +80,35 @@ export function imageWorker({ route = "local", local, requestConsent, simulateFa
     if (answer !== true) return fail("declined", "Nothing was sent.");
     state = "running";
     timer = simulateHosted(job, finish);
+    job = undefined;
     dispatched = true;
     worker.onmessage?.({ data: { status: "Simulating generation on ToolDrawer Pro…" } });
   }
 
   function postMessage(input) {
     if (state !== "new") throw new Error("worker_used");
-    const { action, prompt, width, height, reference } = input ?? {};
-    if (action !== "generate" || typeof prompt !== "string" || !prompt.trim() ||
-        prompt.length > 1200 || !Number.isInteger(width) || !Number.isInteger(height) ||
-        !shapes.has(width + "x" + height) ||
-        (reference !== undefined && (!(reference instanceof Blob) || !reference.size ||
-          reference.size > 32 * 1024 ** 2 || !["image/png", "image/jpeg", "image/webp"].includes(reference.type))))
-      return fail("invalid_input", "Check the description, size and reference image.");
+    state = "reading";
+    let draft;
+    try {
+      draft = snapshot(input);
+    } catch {
+      // An unreadable property or Blob must not expose the caller's error.
+    }
+    if (state !== "reading") return;
+    if (!draft) return fail("invalid_input", "Check the description, size and reference image.");
 
-    // Snapshot the reviewed values. Strip File name and local model/cache flags.
-    job = { prompt, width, height, reference: reference?.slice(0, reference.size, reference.type) };
+    job = draft;
+    const { width, height, reference } = draft;
     state = "waiting";
     const fields = reference ? "description, dimensions and reference image" : "description and dimensions";
     const notice = "Offline simulation. Nothing leaves this device and there is no charge. " +
       "ToolDrawer Pro would send your " + fields + " to ToolDrawer’s server for this image only. " +
       "The server would discard the input and result when the job ends. Simulate this job?";
     try {
-      if (typeof requestConsent !== "function") return decide(false);
-      const pending = requestConsent({ notice, width, height, signal: life.signal, decide });
+      const ask = requestConsent;
+      requestConsent = undefined;
+      if (typeof ask !== "function") return decide(false);
+      const pending = ask({ notice, width, height, signal: life.signal, decide });
       Promise.resolve(pending).catch(() => decide(false));
     } catch {
       if (state === "waiting") decide(false);
