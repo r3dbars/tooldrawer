@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { packageVersion, packedFiles, publishRelease, requirePublishedPackage, requireSamePackage } from "../scripts/release.mjs";
 import { qaRunHeaders } from "../scripts/loop/qa-run.mjs";
+import { cloudflare } from "./helpers.mjs";
 
 const files = (pkg, server, listed = server) => path => JSON.stringify(path === "server.json"
   ? { version: server, packages: [{ registryType: "npm", identifier: "tooldrawer", version: listed }] }
@@ -63,6 +64,7 @@ test("the comparison hashes what npm would pack", () => {
   assert.ok(![...files.keys()].some(file => file.startsWith("test/")));
 });
 
+const previous = "11111111-1111-4111-8111-111111111111";
 const sha = "a".repeat(40), tag = "live-20260101-aaaaaaa";
 function fakeRelease({ fail, release = sha, remoteMain = "b".repeat(40) } = {}) {
   const steps = [];
@@ -73,6 +75,7 @@ function fakeRelease({ fail, release = sha, remoteMain = "b".repeat(40) } = {}) 
     fetch: async () => ({ ok: true, json: async () => ({ release }) }),
     git: (...args) => args[0] === "ls-remote" ? main + "\trefs/heads/main"
       : args[0] === "rev-parse" ? (args[1] === "HEAD" ? sha : remoteMain) : "",
+    read: cloudflare([{ id: previous }]),
     run: (...args) => {
       const step = args.slice(0, 2).join(" ");
       steps.push(step);
@@ -100,7 +103,7 @@ for (const [name, options] of [
 ]) test("a failed " + name + " leaves main and tags alone and names the rollback", async () => {
   const { steps, io } = fakeRelease(options);
   await assert.rejects(publishRelease(sha, tag, io),
-    /Main and tags were not changed\..*\n  wrangler rollback --message "Roll back ToolDrawer aaaaaaa"/s);
+    /Main and tags were not changed\..*\n  node_modules\/\.bin\/wrangler rollback 11111111-1111-4111-8111-111111111111 --message "Roll back ToolDrawer aaaaaaa"/s);
   if (name === "deploy") await assert.rejects(publishRelease(sha, tag, io), /Only if it shows ToolDrawer a{40} as current/);
   assert.ok(!steps.some(step => step.startsWith("git")), steps.join());
 });
@@ -119,7 +122,7 @@ test("a release stopped while it waits for the site names the rollback", async t
   t.mock.method(process, "exit", code => { throw Error("exit " + code); });
   io.delay = async () => { process.emit("SIGINT", "SIGINT"); };
   await assert.rejects(publishRelease(sha, tag, io), /exit 1/);
-  assert.match(said.join(), /Stopped by SIGINT\..*wrangler rollback/s);
+  assert.match(said.join(), /Stopped by SIGINT\..*wrangler rollback 11111111-/s);
   assert.deepEqual(steps, ["npm view", "wrangler deploy"]);
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.removeAllListeners(signal);
 });

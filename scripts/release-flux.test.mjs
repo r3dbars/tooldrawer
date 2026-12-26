@@ -2,9 +2,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fluxBetaAssets, fluxBetaEnabled, fluxCompactEnabled } from "./build-cache.mjs";
-import { checkFluxBeta, parseReleaseArgs, publishRelease, releaseMode } from "./release.mjs";
+import { checkFluxBeta, parseReleaseArgs, publishRelease, releaseMode, rollbackCommand, rollbackTarget } from "./release.mjs";
+import { cloudflare } from "../tests/helpers.mjs";
 
 const sha = "a".repeat(40);
+const ids = ["1", "2", "3"].map(n => n.repeat(8) + "-1111-4111-8111-111111111111");
 
 test("only an explicit flag enables the desktop beta, including on the printed publish command", () => {
   const defaults = releaseMode(parseReleaseArgs([], sha).fluxBeta);
@@ -53,7 +55,7 @@ for (const fail of [false, true]) test("beta smoke " + (fail ? "fails before mai
   let main = "b".repeat(40);
   const steps = [];
   const io = {
-    fluxBeta: true, wrangler: "wrangler", site: "https://example.com", published() {}, log() {}, recordPublished() {},
+    fluxBeta: true, wrangler: "wrangler", read: cloudflare([{ id: ids[0], beta: "1" }, { id: ids[1], beta: "0" }]), site: "https://example.com", published() {}, log() {}, recordPublished() {},
     git: (cmd, ref) => cmd === "ls-remote" ? main : cmd === "rev-parse" ? (ref === "HEAD" ? sha : main) : "",
     run(...args) {
       steps.push(args[1]);
@@ -74,10 +76,41 @@ for (const fail of [false, true]) test("beta smoke " + (fail ? "fails before mai
   };
   const result = publishRelease(sha, "live-test", io);
   if (fail) {
-    await assert.rejects(result, /Missing desktop beta on \/tools[\s\S]*wrangler rollback/);
+    await assert.rejects(result, new RegExp("Missing desktop beta on /tools[^]*wrangler rollback " + ids[1]));
     assert.ok(!steps.includes("push"));
   } else {
     await result;
     assert.deepEqual(steps.slice(0, 8), ["deploy", "/health", "/", "/tools", "/generate-image", "/flux/delivery.js", "tests/mcp-smoke.mjs", "push"]);
+  }
+});
+
+test("a rollback names a version with the beta off, never a beta or the failed attempt itself", () => {
+  const [now, first, older] = ids;
+  // Two beta uploads in a row: Cloudflare's own default would pick the first.
+  assert.equal(rollbackTarget(cloudflare([{ id: now, beta: "1" }, { id: first, beta: "1" }, { id: older, beta: "0" }]), sha), older);
+  assert.equal(rollbackTarget(cloudflare([{ id: now, beta: "0", sha }, { id: older, beta: "0" }]), sha), older);
+  assert.equal(rollbackTarget(cloudflare([{ id: older }]), sha), older, "older than the beta setting");
+  assert.equal(rollbackTarget(cloudflare([{ id: now, beta: "true" }]), sha), null);
+  assert.equal(rollbackTarget(cloudflare([{ id: "--name=other", beta: "0" }]), sha), null);
+  assert.equal(rollbackTarget(cloudflare([{ id: older, beta: "0", split: true }]), sha), null);
+  assert.equal(rollbackTarget(() => { throw Error("offline"); }, sha), null);
+  assert.equal(rollbackTarget(() => "Not JSON", sha), null);
+  const advice = rollbackCommand(sha, null);
+  assert.doesNotMatch(advice, /wrangler rollback/);
+  assert.match(advice, /Never roll back without a version ID/);
+});
+
+test("a beta with nothing safe to return to is not deployed, and an ordinary release still is", async () => {
+  for (const fluxBeta of [true, false]) {
+    const steps = [];
+    const result = publishRelease(sha, "live-test", {
+      fluxBeta, wrangler: "wrangler", site: "https://example.com", published() {}, log() {}, recordPublished() {},
+      read: cloudflare([{ id: ids[0], beta: "1" }]),
+      git: (cmd, ref) => cmd === "rev-parse" && ref === "HEAD" ? sha : cmd === "status" ? "" : "b".repeat(40),
+      run: (...args) => { steps.push(args[1]); throw Error("stop here"); },
+    });
+    if (fluxBeta) await assert.rejects(result, /Nothing was deployed/);
+    else await assert.rejects(result, error => /Never roll back without a version ID/.test(error.message) && !/wrangler rollback/.test(error.message));
+    assert.deepEqual(steps, fluxBeta ? [] : ["deploy"]);
   }
 });
