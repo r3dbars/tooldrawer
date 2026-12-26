@@ -349,7 +349,6 @@ body:not(.standalone) .studio .is-turns {
   border-radius: 12px;
   background: var(--is-surface);
   border: 1px solid var(--is-border);
-  border-left: 3px solid var(--spk-color, var(--is-border-strong));
   transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
   min-width: 0;
 }
@@ -361,7 +360,6 @@ body:not(.standalone) .studio .is-turns {
 .studio .is-turn.is-active {
   background: var(--is-gold-tint);
   border-color: var(--is-gold);
-  border-left-color: var(--is-gold);
 }
 
 .studio .is-turn-badge {
