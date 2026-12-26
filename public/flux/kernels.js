@@ -14,13 +14,16 @@ self.fluxKernels = function ({meta, weights, buf, dispatch, W, bf, op, valid}) {
       R % 16 === 0 &&
       self.name !== "mm-baseline"
     ) {
-      // One 64x64 output tile per workgroup. Transpose both inputs into
-      // K-major vec4s, padding each shared row by one vector. Each lane
-      // accumulates eight rows by four columns in the original K order.
-      const rows = [0, 1, 2, 3, 32, 33, 34, 35];
-      dispatch(
-        inputs,
-        `
+      // Only R and O enter the tiled shader. Reuse the source per job,
+      // leaving the grid, buffers and optional bias specific to each call.
+      const key = R + ":" + O;
+      let body = tiledBodies.get(key);
+      if (!body) {
+        // One 64x64 output tile per workgroup. Transpose both inputs into
+        // K-major vec4s, padding each shared row by one vector. Each lane
+        // accumulates eight rows by four columns in the original K order.
+        const rows = [0, 1, 2, 3, 32, 33, 34, 35];
+        body = `
 const R=${R}u; const O=${O}u;
 var<workgroup> ta:array<vec4f,272>;
 var<workgroup> tb:array<vec4f,272>;
@@ -58,10 +61,10 @@ fn loadRows(i:u32)->vec4f {
     c[outIndex]=r${i}.x; c[outIndex+1u]=r${i}.y;
     c[outIndex+2u]=r${i}.z; c[outIndex+3u]=r${i}.w;
   }`).join("\n  ")}
-}`,
-        O / 64,
-        M / 64,
-      );
+}`;
+        tiledBodies.set(key, body);
+      }
+      dispatch(inputs, body, O / 64, M / 64);
     } else {
       // Convolutions use output dimensions. Stride two samples from the
       // top left of a 2x input with a single padded row and column at the end.
@@ -110,6 +113,7 @@ ${[0, 1, 2, 3].map((i) => `{let row=m+l.y+${i * 8}u;if(row<M){for(var j=0u;j<4u;
       );
     return Y;
   }
+  const tiledBodies = new Map();
   function att(q, k, v, n, h, dim = 128, causal = false) {
     const hk = causal ? 8 : h,
       sz = causal ? valid : n;
