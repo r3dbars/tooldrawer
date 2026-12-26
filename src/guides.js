@@ -1,7 +1,7 @@
 import { websiteApps, websiteFacts } from "./website.js";
 import { examples } from "./examples.js";
 import { DOWNLOAD_SIZE, DRAWERS } from "./tools/drawers.js";
-import { MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_SPEAKERS, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./tools/limits.js";
+import { MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES, MAX_SPEAKERS, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
 import { searchPagesFor } from "./search-paths.js";
@@ -88,14 +88,14 @@ export const guides = {
       "Check any overlapping turns on the timeline and save as JSON, SRT, VTT or TXT.",
     ],
     question: "Can I attach a transcript to the speaker labels?",
-    answer: "Yes. Transcribe the recording first in Speech to Text, then attach the JSON, SRT or VTT file here to label each line by speaker.",
+    answer: "Yes. Attach a JSON, SRT or VTT file with timings to label each line by speaker. Speech to Text on this site saves TXT, which cannot be attached. The ToolDrawer command can make an SRT.",
     related: ["transcribe", "remove-music", "clean-audio", "voice"],
   },
   "remove-music": {
     summary: "Separate spoken voice from background music and soundtracks on your device. Flip instantly between Voice only, Original and Music only at the exact same second at matched loudness, then save a clean voice WAV or music WAV.",
     input: "One WAV, MP3, M4A or video recording with voice and background music",
     output: "A 44.1 kHz stereo Voice WAV and an optional Music-only WAV (the CLI can also copy the original video stream without re-encoding)",
-    limit: "Best for separating speech or singing from music beds and soundtracks. For fan hum, mic hiss or room noise without music, use Clean Up Audio instead.",
+    limit: `Recordings up to ${MAX_REMOVE_MUSIC_MINUTES} minutes and ${MAX_BROWSER_AUDIO_MB} MB in the browser, or ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on a phone. For fan hum, mic hiss or room noise without music, use Clean Up Audio instead.`,
     modelNote: ". SCNet (MIT) separates vocals from accompaniment on your device. Full notices are at /licenses/remove-music.txt",
     downloadNote: ". Runs faster than real time on most laptops",
     linkText: "Remove background music from a recording",

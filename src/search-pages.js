@@ -1,7 +1,7 @@
 import { VOICE_COUNT } from "./guides.js";
 import { SEARCH_PATHS } from "./search-paths.js";
 import { DOWNLOAD_SIZE } from "./tools/drawers.js";
-import { MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
+import { MAX_BROWSER_AUDIO_MB, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 
 // Task pages answer one search with the working tool on the page. Every claim
@@ -443,6 +443,10 @@ export const SEARCH_PAGES = [
           "The first second after each cut. Step through them with the cut keys.",
         ],
       },
+      {
+        h: "What you need",
+        p: [`Use Chrome on a computer and a video of up to ${MAX_VIDEO_MINUTES} minutes. The first run downloads about ${DOWNLOAD_SIZE["reframe-video"]}. We have not tested phones.`],
+      },
     ],
     faq: [
       { q: "Does it shorten the video or pick the best part?", a: "No. The vertical copy runs as long as the original. Trim it before or after in another app, or cut words first in [Remove Fillers & Pauses](/edit-video)." },
@@ -508,6 +512,7 @@ export const SEARCH_PAGES = [
         "Open the saved MP4 or WebM in another player. Look at the last line and check that the words still match the voice.",
         "For subtitles viewers can switch off, make a [separate SRT file](/local-subtitles) instead.",
       ] },
+      { h: "Before the first download", p: [`The speech model is about ${DOWNLOAD_SIZE["add-captions"]}, so use Wi-Fi. Your browser keeps it for the next video. Each video can be up to ${MAX_VIDEO_MINUTES} minutes.`] },
     ],
     faq: [
       { q: "Do I have to transcribe again to change the color?", a: "No. Pick another color while the preview is open and save a second copy." },
@@ -558,7 +563,7 @@ export const SEARCH_PAGES = [
     path: "/find-video-moments",
     tool: "find-moments",
     title: "Find Moments in a Video by Text or Photo | ToolDrawer",
-    description: "Search a long video by describing a scene, dropping a reference photo or finding highlights. Jump to timestamps and export clips on your device.",
+    description: `Search a video of up to ${MAX_VIDEO_MINUTES} minutes by describing a scene or adding a photo. Jump to each match and save clips. The video stays on your device.`,
     h1: "Find moments in a video",
     lede: "Choose a video and type what you want to see, such as “a red shoe”. You get the times where it appears, and you can save each one as a clip or a picture.",
     sections: [
@@ -574,7 +579,8 @@ export const SEARCH_PAGES = [
         h: "When visual search works best",
         list: [
           "Objects, clothing, slides, whiteboards and changes of camera are the easiest to find.",
-          "Not sure what to look for? Best moments picks the places where the picture changes most.",
+          "Not sure what to look for? Best moments picks places where the picture changes or the sound gets louder.",
+          `One video at a time, up to ${MAX_VIDEO_MINUTES} minutes. The first run downloads a model of about ${DOWNLOAD_SIZE["find-moments"]}.`,
         ],
       },
     ],
@@ -589,36 +595,36 @@ export const SEARCH_PAGES = [
     tool: "find-moments",
     title: "Find Video Highlights Free, No Upload | ToolDrawer",
     description:
-      "Scan a video on your device and jump to the standout moments. Best moments ranks visual shifts without a query. Save a clip or a JSON list of times.",
+      "Scan a video on your device and jump to standout moments. Best moments ranks scene changes and louder parts. Save a clip or a list of times.",
     h1: "Find highlight moments in a video",
-    lede: `Index a clip of at most ${MAX_VIDEO_MINUTES} minutes once in this tab. Best moments then lists the energetic cuts. Click a card to jump there, then Save clip or Save JSON.`,
+    lede: `Index a clip of at most ${MAX_VIDEO_MINUTES} minutes once in this tab. Best moments then lists where the picture changes most or the sound gets louder. Click a card to jump there, then Save clip or Save JSON.`,
     sections: [
       {
         h: "Let Best moments pick the cuts",
         steps: [
           "Open [Find Video Moments with the sample](/find-moments#example) and pick the sample clip. Your browser scans the frames locally.",
           "Leave Best moments pressed. You should see gold markers and a count such as “best moments found”.",
-          "Click a card or a gold pin to jump there. Widen or shrink the window, then Save clip for an MP4 or Save JSON for the times.",
+          "Click a card or a gold pin to jump there. Widen or shrink the window, then Save clip for the video or Save JSON for the times.",
         ],
       },
       {
         h: "What “best” actually ranks",
         list: [
           "Visual shifts: a new slide, a cut, a prop entering the frame, a camera move.",
-          "Energetic stretches of picture and sound, not a judgment of which joke landed.",
-          "Spoken lines are not searched. To hunt a phrase, type it after the index is ready, or transcribe first with [Speech to Text](/transcribe).",
+          "Louder stretches of sound, too. It cannot judge which joke landed.",
+          "Spoken lines are not searched. To find something a person said, transcribe the file with [Speech to Text](/transcribe) and search the text.",
         ],
       },
       {
         h: "Reuse the index",
         p: [
           `The model downloads once, about ${DOWNLOAD_SIZE["find-moments"]}. After the first scan, a new query or a [reference photo](/examples/studio.webp) re-ranks in this tab without scanning again.`,
-          "Save JSON keeps the timestamps. You can search the same footage later without waiting through it.",
+          "Save JSON keeps the times you found. To run a new search after you close the tab, choose the video again and let it scan.",
         ],
       },
     ],
     faq: [
-      { q: "Does Best moments read the dialogue?", a: "No. It ranks what the picture does. Type a visual phrase, or transcribe the file, if you need the words." },
+      { q: "Does Best moments read the dialogue?", a: "No. It uses changes in the picture and how loud the sound is. To find spoken words, transcribe the file and search the text." },
       { q: "Can I post a highlight as a 9:16 short?", a: "Save clip, then open that MP4 in [Reframe Video](/reframe-video). Caption it after the crop so the words match the upright picture." },
     ],
     related: ["/find-video-moments", "/vertical-video-9-16"],
@@ -644,7 +650,8 @@ export const SEARCH_PAGES = [
         list: [
           "Handles up to eight speakers and detects overlapping speech where two people talk at the same time.",
           "If loud background music covers the conversation, run [Remove Background Music](/remove-music) first.",
-          "Combine with [Speech to Text](/transcribe) to align speaker labels with a written transcript.",
+          "To put names on the words, attach a timed JSON, SRT or VTT transcript. [This command](/local-subtitles) makes an SRT. A TXT file from Speech to Text cannot be attached.",
+          `Files can be up to ${MAX_FILE_MB} MB. The first run downloads a model of about ${DOWNLOAD_SIZE["identify-speakers"]}.`,
         ],
       },
     ],
@@ -675,7 +682,7 @@ export const SEARCH_PAGES = [
         h: "Audio files it opens",
         p: [
           "WAV, MP3 and M4A open directly. A video file works too if the browser can play its sound. One recording at a time, up to eight voices, including two people talking over each other.",
-          "Drop a matching JSON, SRT or VTT from [Speech to Text](/transcribe) beside the recording if you want each line labelled. Attach transcript loads that file after the voices are split.",
+          "Drop a matching JSON, SRT or VTT beside the recording if you want each line labelled. Speech to Text saves TXT here, so [make a timed SRT](/local-subtitles) with one command. Attach transcript loads that file after the voices are split.",
         ],
       },
       {
@@ -697,7 +704,7 @@ export const SEARCH_PAGES = [
     path: "/remove-background-music",
     tool: "remove-music",
     title: "Remove Background Music from Audio or Video | ToolDrawer",
-    description: "Separate voice from background music, songs or soundtracks on your device. Preview Voice only, Music only or Original and export WAV or video.",
+    description: "Separate voice from background music, songs or soundtracks on your device. Compare Voice only, Music only and Original, then save a WAV.",
     h1: "Remove background music and keep the voice",
     lede: "Choose a recording with music behind the voice. You get the voice and the music as two separate files. Your original stays as it was.",
     sections: [
@@ -713,6 +720,8 @@ export const SEARCH_PAGES = [
         h: "Before you start",
         list: [
           "You get stereo WAV files, also when you choose a video.",
+          `A recording can be up to ${MAX_REMOVE_MUSIC_MINUTES} minutes and ${MAX_BROWSER_AUDIO_MB} MB. On a phone the limit is ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes.`,
+          `The first run downloads a model of about ${DOWNLOAD_SIZE["remove-music"]}. Your browser keeps it.`,
           "For a fan, hum or traffic instead of music, use [Clean Up Audio](/clean-audio).",
         ],
       },
@@ -818,6 +827,7 @@ function workflowPages() {
       ],
     },
     "/video-dialogue": {
+      title: "Clean Up the Audio in a Video and Keep It in Sync | ToolDrawer",
       description: "Clean the voice in a video and keep it in sync. The WAV is as long as the video, and one ffmpeg command swaps the sound without touching the picture.",
       lede: "Choose the video and save the cleaned voice as a WAV. A 12.000 second test video gave a 12.000 second WAV with no offset, so it lines up at the start.",
       sections: [
@@ -885,6 +895,7 @@ function workflowPages() {
       ],
     },
     "/clean-before-transcribing": {
+      title: "Does Noise Reduction Improve Transcription? | ToolDrawer",
       description: "Does noise removal improve transcription? In our 12-clip test it barely changed the total and sometimes added errors. See the counts, then try your clip.",
       lede: "Not reliably. In our 12-clip test, cleaning first took the total from 157 word errors to 151. It helped with a loud fan and added errors with a quieter one. Transcribe the original first.",
       sections: [
@@ -973,11 +984,12 @@ function workflowPages() {
           code: "grep -oiE '[^.?!]*(I will|I.ll|we will|we.ll)[^.?!]*[.?!]' meeting.txt" },
       ],
       faq: [
-        { q: "Does it say who made the promise?", a: "No. Replay the line and add the name yourself. If two voices sound alike, ask before you assign the task." },
+        { q: "Does it say who made the promise?", a: "No. Replay the line and add the name yourself, or open the same recording in [Identify Speakers](/identify-speakers) to see who spoke at that time." },
         { q: "Can I record the meeting here?", a: `Yes, up to ${MAX_RECORDING_MINUTES} minutes. Tell everyone first. Longer meetings can be recorded elsewhere and opened as a file of up to ${MAX_FILE_MB} MB.` },
       ],
     },
     "/verify-voice-memo": {
+      title: "Check a House Number in a Voice Memo Transcript | ToolDrawer",
       description: "Transcribe a voice memo and check the house number. In our test 108 of 112 spoken numbers were right, and every mistake was 18 or 80.",
       lede: "Transcribe the memo, then replay the number before you use it. In our test 108 of 112 house numbers came out right. All four mistakes were eighteen or eighty.",
       sections: [
@@ -1103,6 +1115,7 @@ function workflowPages() {
       ],
     },
     "/pronounce-names": {
+      title: "Fix How Text to Speech Pronounces a Name | ToolDrawer",
       description: "Get a text to speech voice to say a name right. Respellings that worked and failed in our tests, plus prices, dates and units to write out.",
       lede: "Type the name in a short sentence and listen. If it is wrong, respell it with short real words. “Mira” sounded like MEER-uh, and “Mee-rah” fixed it.",
       sections: [
@@ -1249,6 +1262,7 @@ function workflowPages() {
       ],
     },
     "/portrait-cutout": {
+      title: "What Happens to Hair When You Cut Out a Portrait | ToolDrawer",
       description: "Cut out a portrait for a slide and keep the hair. How thin a strand can be before it fades, why cropping first helps, and how to match several speakers.",
       lede: "Crop to head and shoulders, cut out the portrait and check the hair on the slide's own color. Thick strands stay. Single hairs come out faint.",
       sections: [
@@ -1300,8 +1314,8 @@ function workflowPages() {
           "Look at diagonal edges at 100%. Compare them with the original, then choose Save PNG.",
         ] },
         { h: "Compared with ordinary resizing", p: [
-          "We shrank a drawn 640 × 360 picture to 320 × 180, enlarged it again and compared it with the original. The Image Upscaler scored 35.9 dB. Ordinary bicubic resizing scored 33.2. Higher is closer to the original.",
-          "The PNG is larger too. It went from 5 KB to 57 KB. To judge by eye, compare [a 224 pixel macaw](/examples/macaw.webp) with [the 672 pixel version](/examples/macaw-3x.webp).",
+          "We shrank three drawn 640 × 360 pictures to 320 × 180, enlarged them again and compared them with the originals. Image Upscaler scored 32.8 to 36.9 dB. Ordinary bicubic resizing scored 26.1 to 31.3. Higher is closer to the original.",
+          "The PNG is larger too. Our 7 to 15 KB thumbnails became 70 to 178 KB. To judge a photo by eye, compare [a 224 pixel macaw](/examples/macaw.webp) with [the 672 pixel version](/examples/macaw-3x.webp).",
         ] },
         { h: "Do it in a terminal", code: "npx -y tooldrawer upscale thumb.png --width 640 -o thumb-640.png",
           after: "The CLI, chat panel and website all enlarge up to 4×. Asking for 1280 here stops with “Width must be an integer from 1 to 1280.”" },
@@ -1317,9 +1331,9 @@ function workflowPages() {
       sections: [
         { h: "What we measured on the badge", list: [
           "Corners stayed 100% clear and the middle 100% solid.",
-          "Across the whole image, opacity was off by a quarter of one percent on average.",
-          "The soft edge was 1 to 2 pixels wide, so the outline does not look cut with scissors.",
-          "The file grew from 6 KB to 132 KB.",
+          "Across the whole image, opacity was off by about 0.3% on average.",
+          "The soft edge was about 4 pixels wide at the new size, so the outline does not look cut with scissors.",
+          "The file grew from 12 KB to 531 KB.",
         ] },
         { h: "How big it will look", p: ["On a 1,920 pixel wide slide, a 256 pixel badge covers 13% of the width before it starts to blur. At 1,024 pixels it covers 53%."] },
         { h: "Check it on the slide", steps: [
@@ -1334,20 +1348,21 @@ function workflowPages() {
       ],
     },
     "/upscale-lettering": {
-      description: "Can you enlarge an image and trust the text? In our test 10 pixel type stayed right and 8 pixel type was misread after enlarging.",
-      lede: "Enlarging makes readable text smoother. It cannot recover text you cannot read. In our test 10 pixel type stayed right, and 8 pixel type changed.",
+      title: "Can You Upscale an Image and Keep Text Readable? | ToolDrawer",
+      description: "Can you enlarge an image and trust the text? In our test 8 pixel type stayed readable. At 6 pixels, B6 looked like B5 and a date changed.",
+      lede: "Enlarging makes readable text smoother. It cannot recover text you cannot read. In our test 8 pixel type stayed right. At 6 pixels a letter and a date changed.",
       sections: [
-        { h: "One label at six sizes", p: ["We drew “LOT 4078 B6 EXP 09/27”, enlarged it and read the result with text recognition."], list: [
-          "10 to 20 pixel type: every version read correctly.",
-          "8 pixel type: the original read correctly. After enlarging, “B6” read as “B8”.",
-          "6 pixel type: the enlarged label read “LOY 4D78 B5 EXP 02127”.",
+        { h: "One label at six sizes", p: ["We drew “LOT 4078 B6 EXP 09/27”, enlarged it 4× and read the result with text recognition."], list: [
+          "10 to 20 pixel type: read correctly before and after.",
+          "8 pixel type: the enlarged label read correctly.",
+          "6 pixel type: “09/27” read as “0227”, and by eye “B6” looked like “B5”.",
         ], after: "Sizes are font sizes. A capital letter is about 0.7 of that, so 10 pixel type has capitals about 7 pixels tall." },
         { h: "Check a label", steps: [
           "Read the original at 100% and write the text down before you look at the enlarged copy.",
           "Compare the pairs that swap most easily: B and 8, 5 and 6, 0 and D, 1 and slash.",
           "If the two disagree, trust the original.",
         ] },
-        { h: "Where it does help", p: ["Large type gains most. At 20 pixels the enlarged label was 2.1 dB closer to a true high-resolution drawing than ordinary resizing. At 6 pixels the gain was only 0.5 dB."] },
+        { h: "Where it does help", p: ["Large type gains most. At 20 pixels the enlarged label was 5.3 dB closer to a true high-resolution drawing than ordinary resizing. At 6 pixels the gain was only 0.4 dB."] },
       ],
       faq: [
         { q: "Can I recover an unreadable serial number?", a: "No. The model fills in likely shapes, and a likely digit is not evidence. Take a sharper photo or find another record." },

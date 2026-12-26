@@ -51,8 +51,8 @@ td,th{padding:10px 0;border-bottom:1px solid #dbd6c9;text-align:right}th:first-c
 <tbody><tr><td>OR-MBG</td><td>7,531 ms</td><td>0.999</td></tr><tr><td>MODNet</td><td>881 ms</td><td>0.101</td></tr></tbody></table>
 <p><a href="/cutout">Try a cutout</a> on a more difficult object.</p>
 <h2>Enlarge a small image</h2>
-<p>ESPCN took 342 ms on the repeat test. Compared with the baseline resize, the enlarged image gained 1.16 dB on text and 1.18 dB on shapes in peak signal-to-noise ratio. These synthetic tests measure pixel fidelity. They cannot verify that a letter is correct.</p>
-<p><a href="/upscale">Try Image Upscaler</a> and compare lettering at full size.</p>
+<p>This test used ESPCN, the model Image Upscaler ran before it moved to Real-ESRGAN General x4v3. We have not added the new model’s times here yet. ESPCN took 342 ms on the repeat test. Compared with the baseline resize, the enlarged image gained 1.16 dB on text and 1.18 dB on shapes in peak signal-to-noise ratio. These synthetic tests measure pixel fidelity. They cannot verify that a letter is correct.</p>
+<p><a href="/upscale">Try the current Image Upscaler</a> and compare lettering at full size.</p>
 <h2>Repeat the test</h2>
 <p>These are small screening tests on a shared computer. Each time is the median of three warm trials for that task. Compare within a table. The browser emulated a phone-sized screen with GPU access disabled. Physical phone speed, battery use and application download sizes remain unmeasured here.</p>
 <p>From the <a href="https://github.com/r3dbars/tooldrawer">source repository</a> with Node 24 and Chrome installed, run the following commands. Model files download on first use.</p>
