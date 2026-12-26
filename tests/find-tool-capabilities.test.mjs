@@ -16,14 +16,23 @@ const additions = [
   ["Turn Pages", "PDF", "Rotate PDF pages clockwise.", "rotate orientation"],
   ["Prune Pages", "PDF", "Delete pages from a PDF.", "delete pages remove"],
   ["Shift Cues", "Text", "Shift SRT subtitle timings forward or back.", "shift cues srt subtitle", ".vtt,.srt"],
-].map(([name, category, tagline, tags, accept]) => ({
+  ["Format JSON", "Text", "Pretty-print and validate JSON locally.", "json validate pretty lint", undefined,
+    { examplePrompt: "Validate and pretty-print this messy API payload locally" }],
+  ["Trim Dead Air", "Audio", "Cut silent gaps from an audio clip.", "silence dead air gaps trim pause audio"],
+  ["Detect Tempo", "Audio", "Measure the beats per minute and musical key of an audio track.", "bpm tempo key beat music detect"],
+  ["Identify Language", "Audio", "Detect which language is spoken in an audio clip.", "language spoken detect identify audio clip"],
+  ["Trace Image to SVG", "Images", "Trace a raster logo into SVG paths.", "vectorize svg trace logo png icon"],
+  ["Remove Unwanted Object", "Images", "Paint over a stray person, wire or blemish in a photo.", "erase object remove inpaint person photo"],
+].map(([name, category, tagline, tags, accept, extra]) => ({
   id: name.toLowerCase().replaceAll(" ", "-"), mcpToolName: name.toLowerCase().replaceAll(" ", "_"),
   name, category, tagline, accept, tags: tags.split(" "), status: "live",
+  ...extra,
 }));
 DRAWERS.push(...additions);
 const { searchTools, searchWith } = await import("../src/worker/find-tool-search.js");
 DRAWERS.splice(-additions.length);
-const [steady, reduce, scenery, detail, filter, toMP4, toAVI, toMOV, rotate, prune, shift] = additions;
+const [steady, reduce, scenery, detail, filter, toMP4, toAVI, toMOV, rotate, prune, shift,
+  formatJson, trimDeadAir, detectTempo, identifyLanguage, vectorize, eraseObject] = additions;
 
 test("an operation in the listing's tags can retire a stale rule only in scope", () => {
   const query = "Stabilize my shaky video";
@@ -216,4 +225,37 @@ test("inferring the source of an edit must not hide a request to discard that so
     const content = prefix + "delete the music from my original video";
     assert.deepEqual(searchTools(content).liveMatches.map(t => t.id), ["transcribe", "remove-music"]);
   }
+});
+
+test("a listing that shares a job-class word does not retire a different job", () => {
+  assert.equal(formatJson.examplePrompt.includes("API"), true);
+  assert.equal(searchTools("regex to validate an email address").boundary?.id, "code");
+  assert.equal(searchTools("identify the name of the song playing in this audio clip").boundary?.id, "make-audio");
+  assert.equal(searchTools("change my recorded voice to sound like a deep robot voice changer").boundary?.id, "make-audio");
+  assert.ok(!searchTools("regex to validate an email address").liveMatches.some((t) => t.id === formatJson.id));
+  assert.ok(!searchTools("identify the name of the song playing in this audio clip").liveMatches.some((t) => t.id === identifyLanguage.id));
+});
+
+test("the words of this request must still describe the job a listing retires", () => {
+  assert.equal(searchTools("detect the BPM and musical key of a track").liveMatches[0]?.id, detectTempo.id);
+  assert.equal(searchTools("remove dead air between sentences in a wav").liveMatches[0]?.id, trimDeadAir.id);
+  assert.equal(searchTools("remove a photobomber from my vacation picture").liveMatches[0]?.id, eraseObject.id);
+  assert.equal(searchTools("erase power lines from a sunset photo").liveMatches[0]?.id, eraseObject.id);
+  assert.equal(searchTools("take a sentence out of my voice note").boundary?.id, "audio-words");
+});
+
+test("a conversion through a labeled file still needs the requested direction", () => {
+  assert.deepEqual(searchTools("convert svg logo to png at 512x512").liveMatches, []);
+  assert.equal(searchTools("convert a png logo into vector svg").liveMatches[0]?.id, vectorize.id);
+});
+
+test("general questions stay refused when no file is in the request", () => {
+  assert.equal(searchTools("give me a vegetarian lasagna recipe for 6 people").boundary?.id, "question");
+  assert.equal(searchTools("usd to eur exchange rate today").boundary?.id, "question");
+  assert.equal(searchTools("what's the pound to yen fx quote this afternoon").boundary?.id, "question");
+});
+
+test("a proofreading listing does not cover composing a letter", () => {
+  assert.equal(searchTools("write a cover letter for a museum internship").boundary?.id, "writing");
+  assert.equal(searchTools("draft a thank-you letter after an interview").boundary?.id, "writing");
 });

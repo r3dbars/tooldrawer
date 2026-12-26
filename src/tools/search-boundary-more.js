@@ -176,7 +176,7 @@ export const moreBoundaryRules = [
     id: "make-audio",
     message: "ToolDrawer can't make or analyze music, clone or change voices or name a song.",
     test: (q) =>
-      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model|ai version|imitation) of (?:\w+ ){1,3}voice|(?:imitate|impersonate|mimic|recreate|deepfake) (?:\w+ ){0,5}(?:voice|actor|singer|president|celebrity|sounds?|speech)|voice sound like an? (?!studio|pro |professional|clean|real)|(?:sounds?|talk|speak|say|read|narrate) (?:\w+ ){0,5}(?:like|as|in the voice of) (?:\w+ ){0,3}(?:famous|celebrity|celebrities|singer|politician|president|chipmunk)|sounds? (?:\w+ ){0,3}like (?:\w+ ){0,3}(?:actors?|actress|robot|cartoon|character)|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
+      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model|ai version|imitation) of (?:\w+ ){1,3}voice|(?:imitate|impersonate|mimic|recreate|deepfake) (?:\w+ ){0,5}(?:voice|actor|singer|president|celebrity|sounds?|speech)|voice sound like an? (?!studio|pro |professional|clean|real)|(?:sounds?|talk|speak|say|read|narrate) (?:\w+ ){0,5}(?:like|as|in the voice of) (?:\w+ ){0,3}(?:famous|celebrity|celebrities|singer|politician|president|chipmunk)|sounds? (?:\w+ ){0,3}like (?:\w+ ){0,3}(?:actors?|actress|robot|cartoon|character)|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?(?:name of (?:the |this |a )?)?song|name of (?:the |this |a )?song|title of (?:the |this |a )?(?:song|tune|track)|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
   },
   {
     id: "make-image",
@@ -196,7 +196,7 @@ export const moreBoundaryRules = [
     sideJob: true,
     message: "ToolDrawer can't write, summarize or proofread text.",
     test: (q) =>
-      /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ ){0,2}summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
+      /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ ){0,2}summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:\w+ ){0,2}(?:email|letter|reply|post))\b/.test(q) &&
       !/\b(?:themes?|counts?|survey|feedback|reviews|responses|what customers (?:are saying|say)|aloud|out loud|by ear|listen|hear|read (?:it|this|my) (?:\w+ )?(?:to me|back)|so (?:i|we|they) can (?:\w+ ){0,4}(?:summari[sz]e|fix|edit|proofread|rewrite)|restore)\b/.test(q),
   },
   {
@@ -277,7 +277,8 @@ export const moreBoundaryRules = [
     test: (q) =>
       /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how (?:does|do) (?:\w+ ){1,4}work|how (?:do|can|should) i (?:clean|wash|boil|cook|repair|unclog|get (?:\w+ ){0,3}stains? out)|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:\w+ ){0,2}(?:trip|weekend|day|itinerary|meal|vacation|party|holiday)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
       !boundaryHasInput.test(q) ||
-      /\b(?:what can i (?:cook|make for (?:dinner|lunch|breakfast)|eat)|meal plan)\b/.test(q),
+      /\b(?:what can i (?:cook|make for (?:dinner|lunch|breakfast)|eat)|meal plan)\b/.test(q) ||
+      /\b(?:recipes? for|exchange rates?|currency conversion|fx (?:quotes?|rates?))\b/.test(q) && !boundaryHasInput.test(q),
   },
   {
     id: "code",

@@ -11,6 +11,7 @@ import { gzipSync } from "node:zlib";
 import { FEATURED_EIGHT, SYNTHETIC_TOOLS, sliceSynthetic } from "../../tests/fixtures/scale-catalog.mjs";
 import { measureBrowser } from "./browser.mjs";
 import { readLiveCatalogIds } from "./materialize.mjs";
+import { scoreSealedSearch } from "./sealed-search.mjs";
 import { REPO_ROOT, withIsolatedClone } from "./workspace.mjs";
 
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -342,6 +343,7 @@ export async function measureWorkspace(workDir, {
       sampleFalsePositives: negFpSamples,
     },
     exactLookupCollisions,
+    sealedFindTool: scoreSealedSearch(searchTools, liveCatalog.map((t) => t.id)),
   };
 
   // 5. MCP context & grading
@@ -388,6 +390,8 @@ export async function measureWorkspace(workDir, {
       delete group.rankTools.sampleMisses;
     }
     delete search.negativesFindTool.sampleFalsePositives;
+    delete search.sealedFindTool?.unsupported?.sampleFalsePositives;
+    delete search.sealedFindTool?.newTools?.sampleMisses;
   }
   return {
     scale,

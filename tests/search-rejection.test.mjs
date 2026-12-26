@@ -13,7 +13,9 @@ const offer = (...liveMatches) => ({ liveMatches, strongCatalog: true });
 
 test("format names and a strong match do not imply support for the reverse operation", () => {
   const result = offer(gif);
-  for (const q of ["Convert a GIF into a video", "Make a movie from my GIF", "video to MKV"]) {
+  assert.deepEqual(conversionRequest("convert svg logo to png"), ["svg", "png"]);
+  for (const q of ["Convert a GIF into a video", "Make a movie from my GIF", "video to MKV",
+    "convert svg logo to png"]) {
     assert.equal(rejectUnsupported(q, result, []), true, q);
   }
   for (const q of ["video to gif", "Make a looping GIF from my movie", "Turn my MP4 into a GIF"]) {
