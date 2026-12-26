@@ -210,10 +210,10 @@ export const SEARCH_PAGES = [
     description:
       "Reduce fan noise, hum and hiss in recorded speech for free in your browser. Compare the same words before and after cleanup, then save a WAV. No upload needed.",
     h1: "Remove background noise from a voice recording",
-    lede: "Choose a recording up to 2 hours long. Compare Original and Cleaned to make sure you can still hear the quiet words. Save the clean WAV.",
+    lede: "Reduce hum or hiss for free in your browser. Choose a recording up to 2 hours long, compare Original and Cleaned on a quiet word, then save a mono WAV.",
     sections: [
       {
-        h: "How to check a voice recording for fan noise",
+        h: "Check that the voice still sounds clear",
         steps: [
           "Open [Clean Up Audio with a noisy recording](/clean-audio#example) and choose Clean the noisy clip sample. For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
           "Press Play. Switch between Original and Cleaned as the speaker talks. Listen for the fan between words and for the first syllable after a pause.",
@@ -221,9 +221,9 @@ export const SEARCH_PAGES = [
         ],
       },
       {
-        h: "Why nothing is uploaded",
+        h: "What stays on your device",
         p: [
-          "Noise reduction runs in your browser with RNNoise, a small open model built for speech. Your recording is processed on your device and never sent to a server. There is no account to create.",
+          `Your browser downloads about ${DOWNLOAD_SIZE["clean-audio"]} on first use. Your recording stays on your device. You can listen and save without an account.`,
         ],
       },
       {
@@ -233,18 +233,18 @@ export const SEARCH_PAGES = [
       {
         h: "Limits",
         list: [
-          "Over 10 minutes or 200 MB, use a browser that supports streaming audio decoding. Keep several GB free for playback and export. Shorten pauses and Transcribe are available for shorter files.",
-          "Designed for speech. It works best on steady noise such as hum, fans and room tone.",
-          "The export combines stereo channels into one. Keep the original if you need separate left and right channels.",
+          "Over 10 minutes or 200 MB, the browser needs to decode the sound in pieces. Leave several GB free for [long recordings](/long-interview-audio).",
+          "Cleanup works best on steady noise. It cannot separate two people talking or remove room echo.",
+          "For a song behind the speech, try [Remove Background Music](/remove-background-music).",
         ],
       },
     ],
     faq: [
-      { q: "Do I need a separate noise sample?", a: "No. Clean Up Audio works directly from your recording. You can reduce steady noise even if there is no stretch of background sound alone." },
+      { q: "How can I remove background noise from audio for free?", a: "Choose your file in Clean Up Audio. Listen for less hiss between sentences and check that the first word after each pause is clear. Select Cleaned and choose Save clean WAV." },
+      { q: "Do I need a separate noise sample?", a: "No. You can start with a recording where someone talks the whole time." },
       { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 2 hours long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
-      { q: "Is my recording uploaded?", a: "No. Noise reduction runs in your browser, and the recording stays on your device." },
       { q: "Will my recording stay in stereo?", a: "No. Clean Up Audio exports one channel. Keep the original stereo file if you need separate channels for editing." },
-      { q: "Can I get a transcript of the cleaned audio?", a: "Yes. Open More options and choose to transcribe it. The English speech is transcribed on your device." },
+      { q: "Can I get a transcript of the cleaned audio?", a: "For English clips up to 10 minutes and 200 MB, select Cleaned, open More options and choose Transcribe. For longer clips, [check the WAV size](/long-interview-audio) before opening it in Speech to Text." },
     ],
     related: ["/free-transcription", "/free-text-to-speech"],
   },
@@ -544,28 +544,28 @@ export const SEARCH_PAGES = [
     title: "Identify Speakers in Audio or Video Free | ToolDrawer",
     description: "Find who spoke when in a meeting, interview or podcast. Label up to eight speakers, review overlapping turns and save JSON, SRT, VTT or TXT locally.",
     h1: "See who spoke when in a recording",
-    lede: "Choose a recording with up to eight people. You get a timeline of who spoke when. Type each person’s name once, then save it as text or subtitles.",
+    lede: "See who spoke when in a meeting for free. Choose a recording with up to eight voices, replay a turn to check the speaker and save the timeline as text.",
     sections: [
       {
-        h: "Try it on a two-speaker sample",
+        h: "Check who answered a question",
         steps: [
-          "Open [Identify Speakers with the sample](/identify-speakers#example) to hear [speaker one](/examples/speech/v1/af_heart-draft.mp3) and [speaker two](/examples/speech/v1/am_michael-draft.mp3) trade turns.",
-          "Click any colored bar on the timeline to jump to that turn and verify who is talking.",
-          "Rename Speaker 1 and Speaker 2 inline, then save the labeled timeline as JSON, SRT, VTT or plain text.",
+          "Choose your recording or open [Identify Speakers](/identify-speakers#example) and select Try a sample. In the sample, [one voice](/examples/speech/v1/af_heart-draft.mp3) alternates with [another](/examples/speech/v1/am_michael-draft.mp3).",
+          "Select a colored bar to hear that turn. In a meeting, play the question and the reply, especially if the answer starts before the question ends.",
+          "Name the voices you recognize. If just one reply has the wrong label, change the speaker on that row. Choose Save TXT for a list of times and speakers.",
         ],
       },
       {
-        h: "Tips for multi-speaker recordings",
+        h: "What the times tell you",
         list: [
-          "Handles up to eight speakers and detects overlapping speech where two people talk at the same time.",
-          "If loud background music covers the conversation, run [Remove Background Music](/remove-music) first.",
-          "Combine with [Speech to Text](/transcribe) to align speaker labels with a written transcript.",
+          "A line like “00:12 - 00:17 Guest” marks five seconds of speech. Save JSON if you also want each speaker’s total speaking time.",
+          "Two bars can overlap. Brief interruptions and similar voices can lead to a wrong label. Replay the exchange before quoting anyone.",
+          `Choose one audio or video file up to ${MAX_FILE_MB} MB. Your browser needs to be able to decode the sound.`,
         ],
       },
     ],
     faq: [
-      { q: "Does it recognize real names automatically?", a: "No. It separates voices into Speaker 1, Speaker 2 and so on. You type each person’s name once to relabel every turn." },
-      { q: "Does the audio leave my computer?", a: "No. Your browser separates the voices on your computer or phone." },
+      { q: "How can I see who spoke when in a meeting for free?", a: "Open the recording in Identify Speakers. It groups turns by voice on your device without an account. You can keep labels like Speaker 1 or type a name once for all that speaker’s turns." },
+      { q: "Will the timeline include what people said?", a: "On its own it shows speakers and times. To include the words, [attach a timed transcript](/identify-speakers-in-audio) from the same recording." },
     ],
     related: ["/identify-speakers-in-audio", "/free-transcription"],
   },
@@ -576,65 +576,65 @@ export const SEARCH_PAGES = [
     description:
       "Label who spoke when in a WAV, MP3 or M4A on your device. Hear a short sample per voice, type names, and save JSON, SRT, VTT or TXT. Up to eight people.",
     h1: "Identify speakers in an audio recording",
-    lede: "Choose a meeting, interview or podcast file. The timeline colours each voice. Play a short sample from a chip, type the name, and every turn with that voice updates.",
+    lede: "Label interview speakers for free on your device. Play a sample of each voice, type a name and attach a timed transcript if you want the words too.",
     sections: [
       {
-        h: "Name each voice in a two-person clip",
+        h: "Label the host and guest in an interview",
         steps: [
-          "Open [Identify Speakers with the sample](/identify-speakers#example) to hear [speaker one](/examples/speech/v1/af_heart-draft.mp3) and [speaker two](/examples/speech/v1/am_michael-draft.mp3) take turns.",
-          "Press play on a speaker chip to hear a three-second sample, then type the person’s name. Every bar for that voice updates.",
-          "Choose Save JSON for the timeline, Save SRT or Save VTT for captions, or Save TXT for a plain list of turns.",
+          "Choose a WAV, MP3 or M4A. Press Play beside each speaker to hear up to three seconds. Type Host for the interviewer and Guest for the other voice.",
+          "Check a second answer from the guest. If two labels sound alike, replay both. Use Merge into… only if they belong to the same person.",
+          "Choose Save TXT for a list of turns or Save JSON for the full timeline. To include dialogue, attach the transcript before saving.",
         ],
       },
       {
-        h: "Audio files it opens",
+        h: "Add names to subtitles",
         p: [
-          "WAV, MP3 and M4A open directly. A video file works too if the browser can play its sound. One recording at a time, up to eight voices, including two people talking over each other.",
-          "Drop a matching JSON, SRT or VTT from [Speech to Text](/transcribe) beside the recording if you want each line labelled. Attach transcript loads that file after the voices are split.",
+          "Choose Attach transcript and select a timed SRT, VTT or JSON file from the same edit. Plain TXT has no timing. For English speech, you can [make an SRT on your computer](/local-subtitles).",
+          "Attaching a transcript resets individual turn corrections. Check the speaker changes afterward, then choose Save SRT or Save VTT. An SRT line might read “Guest: We open at noon.”",
         ],
       },
       {
-        h: "Where labels go wrong",
+        h: "Recording limits",
         list: [
-          `The model downloads once, about ${DOWNLOAD_SIZE["identify-speakers"]}. It works in any language. You still type the names.`,
-          "Very similar voices, or a song behind the talk, blur the boundaries. If music covers the conversation, run [Remove Background Music](/remove-music) first.",
-          "A file over 500 MB will not open. Check overlapping turns on the timeline before you export.",
+          `The first use downloads about ${DOWNLOAD_SIZE["identify-speakers"]}. Choose one recording up to ${MAX_FILE_MB} MB with up to eight speakers.`,
+          "Similar voices can be mixed up. If a song drowns out the guest, try the voice WAV from [Remove Background Music](/remove-music).",
         ],
       },
     ],
     faq: [
-      { q: "Will it guess people’s names?", a: "No. Voices start as Speaker 1, Speaker 2 and so on. You type each name once." },
-      { q: "Can I label a video’s soundtrack the same way?", a: "Yes. Choose the video. The picture is for checking; the labels still come from the sound. Save SRT if you want captions with names." },
+      { q: "Can I identify speakers in an audio file for free?", a: "Yes. Identify Speakers groups turns by voice in your browser without an account. It cannot identify someone by name. You supply the names or roles." },
+      { q: "Why do my subtitles show only speaker names?", a: "The recording supplies the voices and times. Attach a transcript with matching timestamps, then save the subtitles again to include the dialogue." },
     ],
     related: ["/who-is-speaking", "/free-transcription"],
   },
   {
     path: "/remove-background-music",
     tool: "remove-music",
-    title: "Remove Background Music from Audio or Video | ToolDrawer",
-    description: "Separate a voice from background music in audio or video for free on your device. Compare both tracks with the original and save either as a stereo WAV.",
+    title: "Remove Background Music from Audio Free | ToolDrawer",
+    description: "Separate speech from background music for free in your browser. Compare the voice and backing track with the original, then save either as a stereo WAV.",
     h1: "Remove background music and keep the voice",
-    lede: "Choose a recording with music behind the voice. You get the voice and the music as two separate files. Your original stays as it was.",
+    lede: "Separate speech from music for free in your browser. Choose a file up to 200 MB, listen to each track and save either one as a stereo WAV.",
     sections: [
       {
-        h: "Compare original, voice and music on the sample",
+        h: "Check a podcast intro over music",
         steps: [
-          "Open [Remove Background Music with the sample](/remove-music#example) to hear narration layered over music, or compare with [this voice clip](/examples/podcast.mp3).",
-          "Press Play and toggle between Original, Voice only and Music only without losing your place.",
-          "Save Voice only for clean dialogue, or keep Music only if you want the backing track.",
+          "Choose a WAV, MP3 or M4A, or select Try a sample in [Remove Background Music](/remove-music#example). The sample mixes [this voice](/examples/speech/v1/af_heart-draft.mp3) with music.",
+          "Play Original where the host starts talking. Switch to Voice only to check the first words, then listen for any missing syllables on Music only.",
+          "Choose Save voice WAV for the narration or Save music WAV for the backing track. Each button saves a separate 44.1 kHz stereo file.",
         ],
       },
       {
-        h: "Before you start",
+        h: "What may still come through",
         list: [
-          "You get stereo WAV files, also when you choose a video.",
-          "For a fan, hum or traffic instead of music, use [Clean Up Audio](/clean-audio).",
+          "Singing can stay with the spoken voice. If the host talks over a chorus, listen to that section before using the result.",
+          "For a fan, hum or hiss behind speech, use [Clean Up Audio](/clean-audio).",
         ],
       },
     ],
     faq: [
-      { q: "How is this different from Clean Up Audio?", a: "Clean Up Audio reduces steady background noise like fans and traffic. Remove Background Music separates musical instruments and soundtracks from spoken dialogue." },
-      { q: "Can I keep the music track instead?", a: "Yes. Both Voice only and Music only tracks are ready to preview and download after one pass." },
+      { q: "How do I remove background music from audio for free?", a: "Open the clip in Remove Background Music and choose Voice only to hear the speech. Choose Save voice WAV to keep that track. No upload or account is required." },
+      { q: "How much audio can I separate at once?", a: "Choose one file up to 200 MB. The time limit is 15 minutes on desktop and 5 minutes on phones, tablets and narrow browser windows." },
+      { q: "Can I transcribe just the voice?", a: "Yes. Select Voice only, open More options and choose Transcribe for English speech. Check the words where the music was loudest." },
     ],
     related: ["/remove-music-from-video", "/remove-background-noise"],
   },
@@ -645,35 +645,34 @@ export const SEARCH_PAGES = [
     description:
       "Strip a soundtrack from a video in your browser and keep the spoken track as a stereo WAV. Compare Voice only with Original at the same second. No upload.",
     h1: "Remove music from a video and keep the voice",
-    lede: "Choose an MP4, MOV or WebM with talk over a song. Switch Voice only, Original and Music only without losing your place. Save voice WAV, then mute the camera track in your editor.",
+    lede: "Extract dialogue from a video for free. Save the voice as a stereo WAV, then replace the original sound in your video editor. This page saves audio only.",
     sections: [
       {
-        h: "Split the soundtrack from the talk",
+        h: "Replace the sound in a narrated video",
         steps: [
-          "Open [Remove Background Music with the sample](/remove-music#example) to hear narration over a bed of music, or compare with [this voice clip](/examples/podcast.mp3).",
-          "Press Play and flip between Voice only and Original at a quiet word. The playhead stays put.",
-          "Choose Save voice WAV. In your editor, mute the camera sound and line the WAV up with the first frame.",
+          "Choose an MP4, MOV or WebM with audio your browser can decode. Try the section where the music swells under the narration.",
+          "Press Play and switch between Original and Voice only. If a quiet word drops out, keep the original sound for that line.",
+          "Choose Save voice WAV. In your editor, line up the WAV with the start of the clip and mute the original track. Check lip sync near both ends before exporting the video.",
         ],
       },
       {
-        h: "What the browser keeps, and what it does not",
+        h: "File and time limits",
         p: [
-          "This tab always saves 44.1 kHz stereo WAV. It does not rewrite the picture. Mute the original audio so you do not hear both.",
-          "On a computer the clip can be 15 min. On a phone it can be 5 min. Files larger than 200 MB are refused. A source checkout of the CLI can copy the video stream and replace only the sound.",
+          "Choose a file up to 200 MB. Clips can run for 15 minutes on a desktop or 5 minutes on a phone, tablet or narrow screen.",
+          "If the picture makes a short clip too large, export just its audio from the editor. Keep the silence at the start so the new track lines up.",
         ],
       },
       {
-        h: "When this is the wrong tool",
+        h: "What happens to the voice",
         list: [
-          `The model downloads once, about ${DOWNLOAD_SIZE["remove-music"]}. It separates songs and music beds from speech.`,
-          "Fan hum, hiss and traffic without a song belong in [Clean Up Audio](/clean-audio).",
-          "If you also need to know who talked, label the voice WAV in [Identify Speakers](/identify-speakers).",
+          `The first download is about ${DOWNLOAD_SIZE["remove-music"]}. Your browser separates vocals from instruments, so a singer can still be audible alongside the narrator.`,
+          "For a clip with several people talking, open the voice WAV in [Identify Speakers](/identify-speakers) to label their turns.",
         ],
       },
     ],
     faq: [
-      { q: "Why is the saved file not a video?", a: "The browser export is a WAV of the voice, or of the music if you pick Save music WAV. Place it under the picture yourself. The terminal can keep the original video stream." },
-      { q: "Will stereo panning survive?", a: "Yes. Unlike Clean Up Audio, this export stays stereo at 44.1 kHz." },
+      { q: "Can I remove music from a video for free and keep the dialogue?", a: "Yes. Remove Background Music runs on your device without an account. Choose Save voice WAV to get 44.1 kHz stereo audio, then add it to the video in your editor." },
+      { q: "Why can I still hear the song in my edit?", a: "Play the saved WAV by itself. If it sounds clear, mute the video’s original audio. If the WAV still has music in it, the separation was incomplete." },
     ],
     related: ["/remove-background-music", "/who-is-speaking"],
   },
@@ -714,46 +713,48 @@ function workflowPages() {
   };
   const guides = {
     "/podcast-intro": {
-      description: "Clean an interview, make a spoken intro and join them. The cleaned WAV is 48 kHz and the intro is 24 kHz, so here is the command that matches them.",
-      lede: "Clean the interview here and save it. Make the intro in Text to Speech. The two files have different sample rates, so join them in an editor or with the command below.",
+      description: "Clean a podcast interview and make a spoken intro for free. Save both WAV files, then join them with a short pause using an editor or ffmpeg.",
+      lede: "Clean the interview here. Make a separate intro in Text to Speech. Both tools are free and run on your device. Join the two WAV files in an editor or with ffmpeg.",
       sections: [
         { h: "Prepare the two clips", steps: [
-          "Choose the interview. Switch between Original and Cleaned during a pause, then during the quietest answer. Save clean WAV.",
-          "Open [Text to Speech](/voice) and paste one or two sentences. The voices read about 150 to 180 words a minute, so 30 words take 10 to 12 seconds.",
-          "Save the intro as its own WAV. You can change it later without touching the interview.",
+          "Choose an interview up to 2 hours long. Compare Original and Cleaned during the quietest answer. Select Cleaned and choose Save clean WAV.",
+          "In [Text to Speech](/voice), try a short English introduction like “Today we meet the baker who starts work at midnight.” Press Play and listen for the last word.",
+          "Save the intro as a WAV. For the command below, name the files intro.wav and interview-clean.wav.",
         ] },
         { h: "Join them with ffmpeg", p: [
-          "The interview is 48 kHz mono and the intro is 24 kHz mono. An audio editor converts for you. In a terminal, this command resamples the intro, adds 0.6 seconds of silence and joins the two.",
+          "The cleaned interview is 48 kHz mono. This command matches the intro to that sample rate, adds 0.6 seconds of silence and joins the two.",
         ], code: 'ffmpeg -i intro.wav -i interview-clean.wav -filter_complex "[0]aresample=48000,apad=pad_dur=0.6[a];[a][1]concat=n=2:v=0:a=1[m]" -map "[m]" episode.wav',
-          after: "With a 2.25 second intro and a 12 second interview it wrote one 48 kHz file, 14.85 seconds long." },
+          after: "A 2.25-second intro, the pause and a 12-second interview gave us one 48 kHz file lasting 14.85 seconds." },
       ],
       faq: [
-        { q: "How loud should the intro be?", a: "Set it against the first answer by ear. The preset voices are not equally loud. In our test Adam was the loudest at about -18 LUFS and Nova the quietest at about -26." },
-        { q: "When do I add music?", a: "After cleaning. The cleaner is built for speech, not music." },
+        { q: "How can I add a spoken intro to my podcast for free?", a: "Save the narration from Text to Speech and the interview from Clean Up Audio. Join the two WAV files with ffmpeg. Play the transition in episode.wav to check the pause and volume." },
+        { q: "How loud should the intro be?", a: "Play the last sentence of the intro and the first answer at one volume. If you reach for the volume control, adjust the intro in your editor before joining them." },
+        { q: "When do I add music?", a: "After cleaning the interview. Noise reduction can distort the music." },
       ],
     },
     "/video-dialogue": {
-      description: "Clean the voice in a video and keep it in sync. The WAV is as long as the video, and one ffmpeg command swaps the sound without touching the picture.",
-      lede: "Choose the video and save the cleaned voice as a WAV. A 12.000 second test video gave a 12.000 second WAV with no offset, so it lines up at the start.",
+      description: "Reduce noise in video dialogue for free. Keep the original timing, save a mono WAV and replace the camera sound in an editor or with ffmpeg.",
+      lede: "Choose a video up to 2 hours long. Leave Shorten pauses off to keep speech in sync. Cleanup is free and gives you a WAV to put back under the picture.",
       sections: [
         { h: "Replace the camera sound in an editor", steps: [
-          "Leave Shorten pauses off and save the clean WAV.",
-          "Put the WAV on a new audio track that starts at zero. Mute the camera track.",
-          "Watch the lips on a hard consonant near the start and again near the end. Both should match.",
+          "Compare Original and Cleaned on a quiet line. Select Cleaned and choose Save clean WAV.",
+          "Line the WAV up with the start of the original audio in your editor. Mute the camera track.",
+          "Watch for the lips closing on a word like “map” near the start and again near the end. If both match, export the video.",
         ] },
-        { h: "Swap the sound without an editor", p: ["This ffmpeg command copies the picture as it is and encodes only the new sound."],
+        { h: "Swap the sound without an editor", p: ["For a video called clip.mp4 and a cleaned track called clip-clean.wav, run this ffmpeg command in their folder. It copies the picture and encodes only the new sound."],
           code: "ffmpeg -i clip.mp4 -i clip-clean.wav -map 0:v -map 1:a -c:v copy -c:a aac final.mp4",
           after: "The first map takes the picture from the video. The second takes the sound from the WAV. In our test both came out 12.0 seconds long." },
         { h: "What changes in the sound", p: ["The WAV is mono. If a car passes from left to right, that movement is gone. Keep the camera track for shots where the direction of a sound matters."] },
       ],
       faq: [
-        { q: "Why do I hear the voice twice?", a: "The camera track is still playing under the new one. Mute it. If the voice still echoes, the echo is in the room, and cleaning does not remove it." },
+        { q: "How can I clean up video dialogue for free without losing sync?", a: "Use Clean Up Audio to reduce steady noise on your device. Keep every pause, including the silence before the first word. Replace the sound with the cleaned WAV and check the last line for drift." },
+        { q: "Why do I hear the voice twice?", a: "Mute the camera track and play the WAV alone. If you still hear a room echo, noise reduction cannot reliably remove it." },
         { q: "What if my video will not open here?", a: "The browser has to decode its sound. Export the audio from your editor as WAV, MP3 or M4A and choose that file." },
       ],
     },
     "/fan-noise": {
       description: "Reduce fan noise behind a voice in your browser. See how much noise was left between words at four loudness levels, and which sounds stay.",
-      lede: "Choose a recording with a steady fan. In our test the fan disappeared between words, even when it was only 10 dB quieter than the voice. The voice itself changed by about 1 dB.",
+      lede: "Reduce steady fan noise for free in your browser. Listen during a pause, then check the end of a word like “six” before you save. Cleanup can soften the final sound.",
       sections: [
         { h: "What was left in the pauses", p: ["We mixed fan noise into 23 seconds of synthetic speech and measured the sound between words. 0 dBFS is as loud as a file can go. Lower numbers are quieter."], list: [
           "Fan 20 dB quieter than the voice: -41 dBFS before, -109 after.",
@@ -764,44 +765,45 @@ function workflowPages() {
         { h: "Other sounds in the same test", list: [
           "Mains hum went to silence.",
           "Hiss fell from -31 to -81 dBFS, traffic from -33 to -76 and keyboard clicks from -32 to -102.",
-          "A second person talking did not change. The cleaner keeps speech, whoever is speaking.",
+          "A second person talking was still audible. Cleanup cannot isolate one voice from another.",
         ] },
         { h: "Check a soft word", steps: [
           "Find a word that ends in s, f or x, such as “six”, right before a pause.",
           "Play it on Original and on Cleaned. The fan can hide that last sound, and cleaning can take it away.",
-          "If the end of the word is missing on Cleaned, keep the original for that sentence.",
+          "If the word is intact, select Cleaned and choose Save clean WAV. If the ending is missing, keep the original for that sentence.",
         ], after: "To hear the difference first, play [a noisy clip](/examples/original.mp3) and [the same clip cleaned](/examples/clean.mp3)." },
       ],
       faq: [
-        { q: "Do I need a recording of the fan alone?", a: "No. The cleaner looks for speech and does not need a sample of the noise." },
-        { q: "Can I record again instead?", a: "If you can, move the microphone closer. Half the distance makes your voice about 6 dB louder against the fan, which also gives the cleaner less to do." },
+        { q: "Can I reduce fan noise in a recording for free without a noise sample?", a: "Yes. Choose the recording in Clean Up Audio, even if the fan runs under every word. Compare the same pause on Original and Cleaned to hear how much hum remains." },
+        { q: "What if the fan still masks the voice?", a: "If you can record again, move the microphone closer to the speaker and away from the airflow. Test one sentence before recording the whole interview." },
       ],
     },
     "/shorten-podcast-pauses": {
-      description: "Cut long gaps in a recording. Pauses of 0.9 seconds or more become 0.45 seconds and shorter ones stay. Set your own lengths with one command.",
-      lede: "Under More options, choose Shorten pauses. A gap of 0.9 seconds or more becomes 0.45 seconds. Shorter gaps are left alone.",
+      description: "Shorten quiet gaps between sentences in a podcast for free. Preview the cuts, undo them or save a shorter WAV. Use the terminal to set your own pause length.",
+      lede: "Trim pauses for free in clips up to 10 minutes and 200 MB. A quiet gap of 0.9 seconds or more becomes 0.45 seconds. Shorter gaps stay.",
       sections: [
-        { h: "What gets cut", p: ["We put one gap between two sentences and shortened the clip."], list: [
-          "0.5 and 0.8 second gaps did not change.",
-          "With a 2 second gap the clip went from 5.9 to 4.5 seconds.",
-          "With a 4 second gap it went from 7.9 to 4.5 seconds. Every long gap ends up the same length.",
+        { h: "What gets cut", p: ["We tested five lengths of silence between two sounds. The quiet at the start and end of each clip stayed in place."], list: [
+          "Gaps of 0.5 and 0.8 seconds stayed the same.",
+          "A 0.9-second pause shrank to 0.45 seconds.",
+          "Both the 2-second and 4-second gaps also shrank to 0.45 seconds. The longer gap saved 3.55 seconds.",
         ] },
         { h: "Shorten and check", steps: [
-          "Use a recording of up to 10 minutes and 200 MB. Wait for the cleaned version, then open More options.",
+          "Choose a podcast clip. Wait for the cleaned version, then open More options.",
           "Choose Shorten pauses. The page shows how many seconds it saved.",
-          "Play across the longest join. Choose Undo if the silence meant something. Otherwise save the shortened WAV.",
+          "Play across the longest pause. Choose Undo if the answer now sounds rushed. Otherwise select Shortened and choose Save shortened WAV.",
         ] },
         { h: "Choose your own lengths", p: ["The terminal version takes both numbers in milliseconds. This one cuts gaps of 0.6 seconds or more down to 0.25."],
           code: "npx -y tooldrawer clean-audio episode.wav --shorten-pauses --min-ms 600 --keep-ms 250 -o episode-tight.wav" },
       ],
       faq: [
-        { q: "Why was nothing cut?", a: "A gap counts only if it is quiet after cleaning. Music, laughter or a second voice keeps it. So does a gap under 0.9 seconds." },
+        { q: "How can I shorten long pauses in a podcast for free?", a: "Use Shorten pauses in Clean Up Audio to trim quiet gaps between voices on your device. For example, a two-second pause becomes 0.45 seconds, saving 1.55 seconds." },
+        { q: "Why was nothing cut?", a: "A gap counts only if it is quiet after cleaning. Music, laughter or a second voice can keep it above that threshold." },
         { q: "When should I leave pauses in?", a: "When the sound has to match something else, such as a video, finished captions or music. Everything after a shortened gap moves earlier." },
       ],
     },
     "/clean-before-transcribing": {
       description: "Does noise removal improve transcription? In our 12-clip test it barely changed the total and sometimes added errors. See the counts, then try your clip.",
-      lede: "Not reliably. In our 12-clip test, cleaning first took the total from 157 word errors to 151. It helped with a loud fan and added errors with a quieter one. Transcribe the original first.",
+      lede: "Transcribe the original first. You can try cleanup for free if words are missing. In our 12-clip test, errors fell from 157 to 151 overall but rose on some clips.",
       sections: [
         { h: "Word errors before and after cleaning", p: ["We added noise to 12 synthetic clips, 196 words in total, and counted wrong, missing and extra words."], list: [
           "Fan 10 dB quieter than the voice: 9 errors, then 12 after cleaning.",
@@ -812,19 +814,19 @@ function workflowPages() {
           "Hiss as loud as the voice: 34 both times.",
         ], after: "Differences of a few words can come from the clips themselves. The one clear gain came when the fan was as loud as the voice." },
         { h: "Compare both on your own clip", steps: [
-          "Transcribe a short excerpt in [Speech to Text](/transcribe) and save the TXT file.",
-          "Clean the same excerpt here. Under More options, choose Transcribe and save that text too.",
-          "Mark every place the two disagree and listen to the original at those points.",
+          "Choose an English excerpt up to 10 minutes and 200 MB. Run it through [Speech to Text](/transcribe) and choose Download TXT.",
+          "Clean the same excerpt here. Select Cleaned, open More options and choose Transcribe. Save the second TXT with a different name.",
+          "Replay disagreements against the original. If one version says “fifteen” and the other says “fifty”, check the number before keeping either one.",
         ] },
       ],
       faq: [
-        { q: "When is cleaning worth trying?", a: "When the first transcript is empty or missing whole sentences, or when the noise is as loud as the person." },
-        { q: "Why can clearer audio read worse?", a: "Soft sounds such as s, f and t look a lot like hiss. Cleaning can remove some of them along with the noise. A listener fills the gap from context, and the transcript shows a different word." },
+        { q: "Can I clean up noisy audio and transcribe it for free?", a: "Yes. Clean Up Audio can send the cleaned clip directly to Speech to Text on your device. Try it when a loud fan masks whole sentences. The browser transcribes English and saves plain text." },
+        { q: "Why can clearer audio give a worse transcript?", a: "Soft sounds such as s, f and t can resemble hiss. Cleaning can remove some of them along with the noise. Listen for the missing sound in the original." },
       ],
     },
     "/long-interview-audio": {
       description: "Clean a recording of up to 2 hours in your browser. Plan for about 346 MB of WAV per hour and see what to check when the file is done.",
-      lede: "One recording can be up to 2 hours long. The saved WAV takes about 346 MB an hour, so leave several GB free before you start.",
+      lede: "Clean up to 2 hours of interview audio for free without uploading it. The saved WAV takes about 346 MB per hour. Leave several GB of space for playback and export.",
       sections: [
         { h: "How big the files get", p: ["The export is 48 kHz mono at 16 bits, which is 5.76 MB a minute however large the source was."], list: [
           "10 minutes: 58 MB",
@@ -833,19 +835,20 @@ function workflowPages() {
           "2 hours: 691 MB",
         ], after: "While you compare, the browser also keeps an original and a cleaned copy. For 2 hours those two take about 1.4 GB." },
         { h: "Check the result without hearing all of it", steps: [
-          "Clean a 5 minute section first. If a soft voice disappears there, the full file will have the same problem.",
-          "Run the whole interview and leave the tab open until Save appears.",
+          "Try a five-minute excerpt with the quietest guest first. Compare a soft answer on Original and Cleaned.",
+          "Choose the whole interview and keep the tab open. When it finishes, select Cleaned and choose Save clean WAV.",
           "In the saved file, play the first question, an answer near the middle and the last ten seconds. The length should match the source.",
         ] },
       ],
       faq: [
-        { q: "Why did a short clip work but the interview failed?", a: "Above 10 minutes or 200 MB the browser has to decode the sound in pieces, and some browsers cannot. Update the browser, or split the file at a natural break and clean each part." },
-        { q: "What is missing for long recordings?", a: `Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For a longer one, save the WAV and open it in [Speech to Text](/transcribe). Its ${MAX_FILE_MB} MB limit fits about 90 minutes of this WAV.` },
+        { q: "Can I clean a two-hour interview for free in my browser?", a: "Yes, if your browser can decode the recording in pieces and has enough storage. Clean Up Audio saves about 691 MB for two hours of speech. You can keep the WAV without an account." },
+        { q: "Why did a short clip work but the interview failed?", a: "Above 10 minutes or 200 MB, some browsers cannot stream the audio from your file. Split the interview at a natural break and clean each part." },
+        { q: "Can I transcribe the full interview?", a: `Shorten pauses and Transcribe are offered up to 10 minutes and 200 MB. For longer recordings, open the WAV in [Speech to Text](/transcribe). Its ${MAX_FILE_MB} MB limit fits about 90 minutes of this WAV. Split a two-hour interview into two one-hour files first.` },
       ],
     },
     "/clean-voice-memo": {
       description: "Clean a noisy voice memo and listen again to the word you missed. What cleanup can bring out, what it cannot, and how big the saved WAV will be.",
-      lede: "Choose the memo and switch between Original and Cleaned at the word you could not hear. The saved WAV has the same length, so times you wrote down still match.",
+      lede: "Clean a voice memo for free on your device. Switch between Original and Cleaned at the word you missed. Leave Shorten pauses off so your timestamps still match.",
       sections: [
         { h: "What cleaning can bring out", list: [
           "A voice over steady sound. With traffic behind it, the noise between words fell from -33 to -76 dBFS in our test.",
@@ -857,14 +860,14 @@ function workflowPages() {
           "Room echo, or the dull sound of a phone in a pocket.",
         ] },
         { h: "Find the hard word", steps: [
-          "Start two seconds before it. Knowing the words around it makes it easier to hear.",
-          "Play the same moment on both versions, then again with headphones.",
-          "Still unsure? Write down what you think it is, mark it as a guess and ask the person who left the memo.",
+          "Choose the memo and start two seconds before the unclear word. For an address at 0:18, start at 0:16.",
+          "Play both versions with headphones. Listen for the last digit of the house number.",
+          "If the number is clearer, select Cleaned and choose Save clean WAV. If you still cannot tell, confirm the address with the speaker.",
         ] },
       ],
       faq: [
-        { q: "Can I send the cleaned memo back?", a: "Yes, but it is much larger. The WAV is about 5.8 MB a minute. Convert it to M4A or MP3 in another app before you send it." },
-        { q: "Which files do phones make?", a: "Most record M4A, which opens here directly." },
+        { q: "How can I make a noisy voice memo clearer for free?", a: "Choose the memo in Clean Up Audio to reduce steady hiss or traffic. Play the unclear phrase on both versions. Cleanup cannot bring back a word the microphone missed." },
+        { q: "Can I keep the memo as an M4A?", a: "You can open an M4A your browser can decode. The cleaned copy is a mono WAV, about 5.8 MB a minute. Keep the original M4A or convert the WAV in an audio editor." },
       ],
     },
     "/meeting-action-items": {
