@@ -1,3 +1,7 @@
+# ToolDrawer (next)
+
+- **Installed skill prefers MCP.** `tooldrawer install` writes a compact personal skill whose description names all 11 local jobs and the jobs this catalog does not do. When the local server is connected, agents should call the matching MCP tool on the file they already have instead of writing ffmpeg scripts. Codex, Gemini CLI and Cursor also get a copy in each host's own skills folder, plus the shared `~/.agents` guide.
+
 # ToolDrawer 0.9.0
 
 ## Moving from 0.8.1

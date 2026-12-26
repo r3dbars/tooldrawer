@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { score, observations, remaining, suffix } from "../scripts/agent-trials/installed-100.mjs";
 import { parse } from "../scripts/agent-trials/adapters/codex.mjs";
+import { renderSkill } from "../packages/tooldrawer/src/install-skill.mjs";
+import { searchLocalTools, TWO_STAGE_LOCAL_INSTRUCTIONS } from "../packages/tooldrawer/src/mcp-discovery.mjs";
 
 test("the installed benchmark includes distinct controls and gives no answer in the suffix", () => {
   const controls = JSON.parse(readFileSync(new URL("./agent-trials/tasks-cannot.json", import.meta.url))).tasks;
@@ -12,6 +14,49 @@ test("the installed benchmark includes distinct controls and gives no answer in 
   assert.equal(new Set(rows.map(r => r.id)).size, 120);
   assert.equal(new Set(rows.map(r => r.prompt)).size, 120);
   assert.doesNotMatch(suffix, /tool[ -]?drawer|speak|transcribe|clean_audio|cutout|upscale/i);
+});
+
+const FAMILY = {
+  speak: /voiceover/i,
+  transcribe: /transcripts? or subtitles/i,
+  clean_audio: /hiss or fan noise/i,
+  cutout: /transparent PNG cutouts/i,
+  upscale: /3x upscale/i,
+};
+
+test("the installed skill covers organic-100 families, prefers MCP, and refuses the 20 controls", () => {
+  const controls = JSON.parse(readFileSync(new URL("./agent-trials/tasks-cannot.json", import.meta.url))).tasks;
+  const jobs = JSON.parse(readFileSync(new URL("./organic-100.json", import.meta.url)));
+  const guide = renderSkill();
+  const description = guide.match(/^description: (.+)$/m)?.[1] ?? "";
+  assert.ok(Buffer.byteLength(guide) < 1000);
+  assert.match(guide, /Prefer MCP/);
+  assert.match(guide, /Do not write ffmpeg scripts/);
+  assert.match(description, /Do not use for/);
+  for (const row of jobs) {
+    assert.match(description, FAMILY[row.tool], row.id);
+  }
+  for (const family of [/voice cloning/i, /translation/i, /writing/i, /code/i, /PDFs/i, /trim-to-time/i, /generating images or music/i]) {
+    assert.match(description, family);
+  }
+  for (const family of [/summaries/i, /Office/i, /GIFs/i, /compress/i, /pitch-shift/i, /frame rate/i]) {
+    assert.match(TWO_STAGE_LOCAL_INSTRUCTIONS, family);
+  }
+  assert.equal(controls.length, 20);
+});
+
+test("local search ranks each organic-100 prompt and stays empty on cannot-do controls", () => {
+  const controls = JSON.parse(readFileSync(new URL("./agent-trials/tasks-cannot.json", import.meta.url))).tasks;
+  const jobs = JSON.parse(readFileSync(new URL("./organic-100.json", import.meta.url)));
+  for (const row of jobs) {
+    const expected = row.tool.replaceAll("_", "-");
+    const got = searchLocalTools(row.prompt).matches.map((m) => m.cliName);
+    assert.equal(got[0], expected, `${row.id}: ${JSON.stringify(row.prompt)} returned ${JSON.stringify(got)}`);
+  }
+  for (const row of controls) {
+    const got = searchLocalTools(row.prompt).matches.map((m) => m.cliName);
+    assert.deepEqual(got, [], `${row.id}: ${JSON.stringify(row.prompt)} returned ${JSON.stringify(got)}`);
+  }
 });
 
 function answer(finalText, ...toolCalls) {

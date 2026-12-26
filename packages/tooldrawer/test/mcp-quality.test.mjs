@@ -247,6 +247,10 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(instructions, /ums.*pauses.*edit_video/);
     assert.match(instructions, /no voice cloning/i);
     assert.match(instructions, /absolute paths.*relative paths.*server.*folder/i);
+    assert.match(instructions, /Do not write ffmpeg scripts/);
+    assert.match(instructions, /Not for PDFs, Office/);
+    assert.match(instructions, /summaries/);
+    assert.match(instructions, /frame rate/);
     assert.match(description("speak"), /replacing a file requires overwrite=true/i);
     assert.match(description("transcribe"), /set outputPath, e\.g\. talk\.srt/i);
     assert.match(description("clean_audio"), /always denoises/i);
@@ -274,6 +278,18 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(description("identify_speakers"), /JSON.*SRT.*VTT.*TXT/);
     assert.match(description("remove_music"), /musicPath only.*separate.*WAV/i);
     assert.match(description("remove_music"), /M4V/);
+  });
+
+  it("states cannot-do jobs in per-tool Not-for clauses", () => {
+    assert.match(description("speak"), /pitch-shift/);
+    assert.match(description("transcribe"), /translation, summaries/);
+    assert.match(description("cutout"), /generating a new image/);
+    assert.match(description("clean_audio"), /pitch-shift, voice cloning/);
+    assert.match(description("edit_video"), /trim-to-time, compressing or GIFs/);
+    assert.match(description("reframe_video"), /compressing, GIFs or changing frame rate/);
+    assert.match(description("upscale"), /generating images/);
+    assert.match(description("find_moments"), /trimming to a set duration/);
+    assert.match(description("remove_music"), /composing or generating music/);
   });
 
   it("lists every catalog tool without touching the network or the model cache", () => {

@@ -52,10 +52,11 @@ const NOT_TYPOS = new Set((
 ).split(" "));
 
 const EXTRA_TERMS_BY_CLI = Object.freeze({
-  transcribe: "srt vtt webvtt",
-  cutout: "backdrop foreground silhouette",
-  "clean-audio": "noisy hiss static hum buzz rumble chatter",
-  upscale: "pixelated sharpen",
+  speak: "narrate voiceover flashcard reader",
+  transcribe: "srt vtt webvtt dictate verbatim wording",
+  cutout: "backdrop foreground silhouette sticker isolate collage",
+  "clean-audio": "noisy hiss static hum buzz rumble chatter fan fridge heater projector traffic ventilation scratchy",
+  upscale: "pixelated sharpen enlarge thumbnail",
   "edit-video": "uh uhs",
   "add-captions": "karaoke hardcoded",
   "reframe-video": "shorts reels tiktok",
@@ -112,13 +113,88 @@ const QUERY_PHRASES = [
   [/\b(?:no|remove(?:\s+the)?|erase(?:\s+the)?)\s+background\b(?!\s+(?:noise|music|soundtrack|song|hiss|hum|chatter|static)\b)/g, " cutout background "],
   [/(?<!(?:keep|keeps|keeping|preserve|preserves|preserving|retain|retains|retaining)\s+(?:its\s+|the\s+|any\s+)?)\b(?:make|turn|save|export)\s+(?:\w+\s+){0,3}(?:transparent\s+(?:png|background)|background\s+transparent)\b/g, " cutout "],
   [/\bcut[\s-]+out\b/g, " cutout "],
-  [/\bout[\s-]+loud\b/g, " aloud "],
+  [/(?<!playing it )\bout[\s-]+loud\b/g, " aloud "],
   [/\b9\s*x\s*16\b/g, " 9:16 "],
   [/\b16\s*x\s*9\b/g, " 16:9 "],
   [/\b(?:clean[\s-]+up|enhance)\s+(?:my\s+|this\s+|the\s+|our\s+|a\s+)?(?:(?:noisy|podcast|interview|meeting|voice|audio)\s+){0,2}(?:audio|voice|speech|recording|podcast|interview|sound|wav|mp3|m4a)\b/g, " denoise clean audio "],
   [/\b(?:burn(?:ed|ing)?(?:[\s-]+in)?|hard[\s-]?cod(?:e|ed|ing)|hard[\s-]?sub(?:s|bed|bing)?|embed(?:ded|ding)?)\s+(?:\w+\s+){0,3}(?:srt|vtt|webvtt|subtitles?)(?:\s+files?)?(?:\s+(?:in|into|on|onto|to)\s+(?:\w+\s+){0,3}(?:videos?|mp4|mov|webm|mkv|clips?|footage))?\b/g, " add-captions burn captions "],
   [/\b(?:find|locate|pull|spot|discover|extract)\s+(?:\w+\s+){0,3}(?:best|top|standout|key|viral)\s+(?:\w+\s+){0,2}(?:clips?|moments?|parts?|segments?|scenes?)\b|\b(?:best|standout|key|viral)\s+(?:clips?|moments?|scenes?)\b/g, " find moments highlights "],
   [/\bsearch\s+(?:a\s+|my\s+|this\s+|the\s+|local\s+)?(?:videos?|mp4|mov|mkv|webm|footage|clips?)\b/g, " find moments search video "],
+  // How-to phrasing from the installed-100 / organic-100 set.
+  [/\b(?:into|as)\s+(?:a\s+)?recording\b/g, " tts "],
+  [/\bspoken version\b/g, " tts "],
+  [/\b(?:wav|sound file)\s+that says\b/g, " tts "],
+  [/\bfile of someone saying\b/g, " tts "],
+  [/\b(?:blog posts?|notes?|essay|flashcard|script|wording)\s+(?:into|as)\s+(?:audio|speech|a voice)\b/g, " tts "],
+  [/\b(?:phone tree|audio cue|talking instruction)\b/g, " tts "],
+  [/\bread it to me\b/g, " tts "],
+  [/\blisten to (?:my |an |this )?(?:study notes|essay|draft)\b/g, " tts "],
+  [/\bpaste a paragraph\b/g, " tts "],
+  [/\bin a friendly voice\b/g, " tts "],
+  [/\bcalm english voice\b/g, " tts "],
+  [/\bhear how my\b/g, " tts "],
+  [/\breader i can use\b/g, " tts "],
+  [/\bdifferent voices\b/g, " tts "],
+  [/\bwords into (?:my )?notes\b/g, " transcribe "],
+  [/\bwritten (?:copy|draft)\b/g, " transcribe "],
+  [/\btype it up\b/g, " transcribe "],
+  [/\bverbatim\b/g, " transcribe "],
+  [/\beditable notes\b/g, " transcribe "],
+  [/\bprint out what\b/g, " transcribe "],
+  [/\breadable version\b/g, " transcribe "],
+  [/\bexact wording\b/g, " transcribe "],
+  [/\bspeak directly into a browser\b/g, " transcribe "],
+  [/\bsearch it for a phrase\b/g, " transcribe "],
+  [/\bread what they said\b/g, " transcribe "],
+  [/\bpull the spoken\b/g, " transcribe "],
+  [/\b(?:desk fan|computer fan|fan noise)\b/g, " denoise "],
+  [/\btone it down\b/g, " denoise "],
+  [/\beasier to hear\b/g, " denoise "],
+  [/\b(?:fridge|heater|projector|traffic|ventilation)\b/g, " denoise "],
+  [/\bscratchy mic\b/g, " denoise "],
+  [/\bfuzzy sound\b/g, " denoise "],
+  [/\bnoisy (?:spoken |voice )?(?:recording|clip|interview)\b/g, " denoise "],
+  [/\bperson out of (?:a |the )?photo\b/g, " cutout "],
+  [/\btransparent background\b/g, " cutout "],
+  [/\b(?:couch|kitchen|wall|field|tablecloth) (?:gone|from|behind)\b/g, " cutout "],
+  [/\b(?:digital sticker|for a sticker)\b/g, " cutout "],
+  [/\bisolate a headshot\b/g, " cutout "],
+  [/\bnothing around it\b/g, " cutout "],
+  [/\bwithout a white box\b/g, " cutout "],
+  [/\bsee-through\b/g, " cutout "],
+  [/\balpha channel\b/g, " cutout "],
+  [/\bfloating portrait\b/g, " cutout "],
+  [/\bdrop the field\b/g, " cutout "],
+  [/\bfrom the scenery\b/g, " cutout "],
+  [/\b\d{2,4} by \d{2,4}\b/g, " upscale "],
+  [/\bbigger version\b/g, " upscale "],
+  [/\bdouble the pixel\b/g, " upscale "],
+  [/\bblow up\b/g, " upscale "],
+  [/\btoo few pixels\b/g, " upscale "],
+  [/\bscale it up\b/g, " upscale "],
+  [/\bblocky edges\b/g, " upscale "],
+  [/\bfuzzy on a large screen\b/g, " upscale "],
+  [/\bspoken welcome\b/g, " tts "],
+  [/\bwelcome message\b/g, " tts "],
+  [/\b(?:audio|voice|speech)\s+\w+\s+into\s+text\b/g, " stt transcribe "],
+  [/\binto a document\b/g, " transcribe "],
+  [/\bget text and replay\b/g, " transcribe "],
+  [/\bspeaker said\b/g, " transcribe "],
+  [/\bimprove the sound\b/g, " denoise "],
+  [/\bcleaned version\b/g, " denoise "],
+  [/\bbring that down\b/g, " denoise "],
+  [/\b(?:take|get) (?:the )?background off\b/g, " cutout "],
+  [/\bby itself\b/g, " cutout "],
+  [/\boutline of\b/g, " cutout "],
+  [/\bon its own\b/g, " cutout "],
+  [/\bkeep only the \w+ so\b/g, " cutout "],
+  [/\blarger frame\b/g, " upscale "],
+  [/\blarger copy\b/g, " upscale "],
+  [/\btiny picture\b/g, " upscale "],
+  [/\bsticker art\b/g, " upscale "],
+  [/\blarge enough\b/g, " upscale "],
+  [/\b\d{3,4} pixels? wide\b/g, " upscale "],
+  [/\b\d{3,4} pixel(?: square| version)?\b/g, " upscale "],
 ];
 
 function expandQuery(value) {
@@ -128,11 +204,11 @@ function expandQuery(value) {
 }
 
 const QUERY_DOMAIN_RE = [
-  ["audio", /\b(?:audio|wav|mp3|m4a|ogg|flac|aac|podcast|voice ?(?:memos?|notes?|recordings?)|voicemail|sound|recordings?|songs?|tracks?|vocals?|dialogue|narration|speech|music|soundtrack)\b/],
+  ["audio", /\b(?:audio|wav|mp3|m4a|ogg|flac|aac|podcast|voice ?(?:memos?|notes?|recordings?)|voicemail|sound|recordings?|songs?|tracks?|vocals?|dialogue|narration|speech|music|soundtrack|denoise|tts)\b/],
   ["video", /\b(?:videos?|vids?|mp4|mov|webm|mkv|m4v|footage|vlogs?|reels?|tiktoks?|shorts|films?|movies?|clips?|webcam|screen recordings?)\b/],
-  ["image", /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|heic|heif|avif|tiff?|svg|gif|selfies?|headshots?|portraits?|screenshots?|icons?|logos?|stickers?|scans?|scanned)\b/],
+  ["image", /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|heic|heif|avif|tiff?|svg|gif|selfies?|headshots?|portraits?|screenshots?|icons?|logos?|stickers?|scans?|scanned|cutout|upscale)\b/],
   ["pdf", /\b(?:pdfs?)\b/],
-  ["text", /\b(?:text|txt|markdown|md|json|csv|xml|yaml|html|srt|vtt|subtitles?|transcripts?|scripts?|drafts?|essays?|articles?|emails?|paragraphs?|sentences?|notes?|words|docx?)\b/],
+  ["text", /\b(?:text|txt|markdown|md|json|csv|xml|yaml|html|srt|vtt|subtitles?|transcripts?|scripts?|drafts?|essays?|articles?|emails?|paragraphs?|sentences?|notes?|words|docx?|transcribe|stt|tts)\b/],
 ];
 
 const TOOL_DOMAIN_RE = [
@@ -235,7 +311,7 @@ const LOCAL_BOUNDARIES = [
   {
     test: (q) =>
       !/\b(?:upscal\w*|enlarge|cut ?out|remove background)\b/.test(q) &&
-      /\b(?:generate|create|make|draw|paint|render)\s+(?:me\s+)?(?:(?:a|an|some)\s+)?(?:\w+\s+){0,4}(?:painting|illustration|artwork|drawing|sketch|watercolor|digital art|photo of|image of|picture of|logo|poster|banner|wallpaper)\b/.test(q),
+      /\b(?:generate|create|make|draw|paint|render|design)\s+(?:me\s+)?(?:(?:a|an|some)\s+)?(?:\w+\s+){0,4}(?:painting|illustration|artwork|drawing|sketch|watercolor|digital art|photo of|image of|picture of|logo|poster|banner|wallpaper)\b/.test(q),
   },
   {
     test: (q) =>
@@ -244,6 +320,28 @@ const LOCAL_BOUNDARIES = [
   {
     test: (q) =>
       /\b(?:overlay|stamp|superimpose)\b.*\b(?:watermark|logo)\b|\b(?:add|put|place|overlay)\s+(?:\w+\s+){0,4}(?:watermark|logo)\s+(?:on|onto|over|in|into)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:pitch[\s-]?shift|semitones?|change (?:the )?pitch)\b/.test(q) ||
+      /\bshift (?:\w+ ){0,6}(?:recording|voice|audio|track) (?:up|down|higher|lower|deeper)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      /\b(?:compose|composing)\s+(?:\w+\s+){0,6}(?:piano|melody|song|jingle|beat|soundtrack|music)\b/.test(q) &&
+      !/\b(?:remove|strip|from|out of)\b/.test(q),
+  },
+  {
+    test: (q) =>
+      (/\b(?:frame[\s-]?rate|\bfps\b|frames per second)\b/.test(q) &&
+        /\b(?:videos?|mp4|mov|clips?|footage)\b/.test(q) &&
+        !SUPPORTED_JOB_WORD.test(q)),
+  },
+  {
+    test: (q) =>
+      /\b(?:write|draft|summar(?:y|ize|ise)|plan)\s+(?:\w+\s+){0,6}(?:essay|email|reply|itinerary|formula|sql|query|trip)\b/.test(q) ||
+      /\b(?:javascript bug|excel formula|sql query)\b/.test(q) ||
+      /\bsummar(?:y|ize|ise)\s+(?:\w+\s+){0,4}(?:draft|document|txt|article)\b/.test(q),
   },
 ];
 
@@ -463,7 +561,8 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
   }
 
   const queryBigrams = [...new Set(bigramsOf(rawTokens.join(" ")))];
-  const qDomains = domainsOfQuery(` ${preprocess(typed)} `);
+  // Phrase expansion can replace a filename/type; keep domains from the original query too.
+  const qDomains = new Set([...domainsOfQuery(` ${preprocess(typed)} `), ...domainsOfQuery(` ${expanded} `)]);
   const scored = corpus.items.map(({ tool, index, wordsByInitial, bigrams, domains }) => {
     let score = 0;
     let specificHits = 0;
@@ -516,6 +615,7 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
 export const TWO_STAGE_LOCAL_INSTRUCTIONS = [
   "ToolDrawer runs locally with two-stage discovery. Call find_tool with a short task description to locate a local tool and its input schema, then call run_tool with tool_id and arguments (or call a known direct tool name). Use run_batch for multiple files.",
   "Use only supplied inputs and absolute paths. Relative paths start in the server launch folder. Models download once and files are never uploaded. Saves return a short receipt with path.",
+  "Call run_tool directly for a known job. Do not write ffmpeg scripts. Not for PDFs, Office, translation, writing, summaries, GIFs, trim-to-time, compress, pitch-shift, frame rate or generating images or music.",
 ].join("\n");
 
 const TWO_STAGE_LISTED = new Set(["find_tool", "run_tool", "run_batch"]);
@@ -547,6 +647,7 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
         "Use it to discover which local tool fits a file job before calling run_tool, not to execute a job itself. " +
         "To run a matched tool use run_tool. For many files in one sequence use run_batch. " +
         "Pass query as a short English phrase such as remove background noise, or omit query to browse featured tools; set includeSchema=false for a shorter list. " +
+        "Not for jobs this catalog cannot do, such as translation, PDFs, trim-to-time or generating images or music. " +
         "Runs locally with no network or downloads, changes no file, and returns matches with tool_id and inputSchema.",
       inputSchema: z.strictObject({
         query: z.string().trim().max(512).optional()
