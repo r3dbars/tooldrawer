@@ -660,6 +660,14 @@ function featuredBrowseSlice(liveMatches, focused) {
   return (preferred.length ? preferred : liveMatches).slice(0, MAX_DIRECT_LIST_TOOLS);
 }
 
+function openGuidance(tools, focused) {
+  const listed = focused ? LISTED_DIR_NAMES : LISTED_FULL_NAMES;
+  const directCount = tools.filter(t => listed.has(t.mcpToolName)).length;
+  if (directCount === tools.length) return "Open one directly by name or with open_tool, or share the webUrl.";
+  if (directCount === 0) return "Open one with open_tool, or share the webUrl.";
+  return "Open a listed tool directly by name or any match with open_tool (see each tool's howToOpen), or share the webUrl.";
+}
+
 function getFindAllCached(origin, focused) {
   const key = focused ? origin + "\0f" : origin;
   const cached = findAllCache.get(key);
@@ -674,7 +682,7 @@ function getFindAllCached(origin, focused) {
   const shown = truncated ? featuredBrowseSlice(liveMatches, focused) : liveMatches;
   const note = truncated
     ? `ToolDrawer has ${totalLive} ready tools (${categoryBreakdown(liveMatches)}). Showing ${shown.length} featured tools. Pass a short task query to find_tool to search all ${totalLive} tools, then open any result with open_tool. Choose files in the panel for local processing.`
-    : `ToolDrawer has ${liveMatches.length} ready tools. Pick the one that makes the result the user wants. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+    : `ToolDrawer has ${liveMatches.length} ready tools. Pick the one that makes the result the user wants. ${openGuidance(shown, focused)} Choose files in the panel for local processing.`;
 
   const readyNow = shown.map((tool) => summarizeLiveTool(tool, origin, focused));
   const payload = {
@@ -755,6 +763,9 @@ function buildFindToolPayload(input, origin, focused) {
       : liveMatches;
   // Speech to Text covers subtitles, but its panel saves plain text.
   const subtitles = ["transcribe", "add-captions"].includes(shownMatches[0]?.id) && wantsSubtitles(query) && shownMatches.find(t => t.id === "transcribe");
+  const truncatedNote = shownMatches.length < liveMatches.length
+    ? ` Showing the top ${shownMatches.length} of ${liveMatches.length} matches.`
+    : "";
 
   let note;
   if (unclear) {
@@ -765,14 +776,24 @@ function buildFindToolPayload(input, origin, focused) {
         : " The tools in instead are everything ToolDrawer makes.";
     note = `${boundary.message}${/[^\x00-\x7f]/.test(query) ? " Search reads English, so try the request in English." : ""}${scopeNote} Open one only if its makes field is the result the user wants. If none is, say ToolDrawer can't do it. Browse tools at ${drawerLink}.`;
   } else if (subtitles) {
-    note = `${shownMatches.some(t => t.id === "add-captions") ? "For words shown on the video open add_captions. " : ""}The Speech to Text panel saves plain text. For an SRT file run localCli in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles shows the steps. Open the panel only if plain text is enough.`;
+    const listed = focused ? LISTED_DIR_NAMES : LISTED_FULL_NAMES;
+    const addCaptionsOpen = listed.has("add_captions")
+      ? "open add_captions"
+      : 'call open_tool with {"tool_id":"add-captions"}';
+    const captionLead = shownMatches.some(t => t.id === "add-captions")
+      ? `For words shown on the video ${addCaptionsOpen}. `
+      : "";
+    const multiMatch = shownMatches.length > 1;
+    const cliTarget = multiMatch ? "localCli on Speech to Text (transcribe)" : "localCli";
+    const panelTarget = multiMatch ? "the Speech to Text panel" : "the panel";
+    note = `${captionLead}The Speech to Text panel saves plain text. For an SRT file run ${cliTarget} in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles shows the steps. Open ${panelTarget} only if plain text is enough.${truncatedNote}`;
   } else if (boundary) {
     // Only the first sentence: a second one about a related tool reads as a way to do the job.
     note = `${boundary.message.split(". ")[0].replace(/\.?$/, ".")} No ToolDrawer tool makes this result, so readyNow is empty. Tell the user ToolDrawer can't do it, and don't open a ToolDrawer tool for this request.${instead.length ? " Each tool in instead makes something else, said in its makes field; mention it only if the user wants that result." : ""} Browse tools at ${drawerLink}.`;
   } else if (browseAll) {
     note = `ToolDrawer has ${totalLive} ready tools (${categoryBreakdown(liveMatches)}). Showing ${shownMatches.length} featured tools. Pass a short task query to find_tool to search all ${totalLive} tools, then open any result with open_tool. Choose files in the panel for local processing.`;
   } else {
-    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`}${liveMatches.length === totalLive ? ". Pick the one that makes the result the user wants" : " for this"}. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`}${liveMatches.length === totalLive ? ". Pick the one that makes the result the user wants" : " for this"}.${truncatedNote} ${openGuidance(shownMatches, focused)} Choose files in the panel for local processing.`;
   }
 
   if (result.partial) note = "These matches may cover only part of the request. " + note;
