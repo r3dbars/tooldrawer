@@ -196,3 +196,24 @@ test("an explicit subtitle edit needs a tool that can operate on that file alone
   assert.deepEqual(searchTools(edit).liveMatches.map(t => t.id), ["transcribe", shift.id]);
   assert.deepEqual(searchTools(edit, { transcribe: true, "identify-speakers": true }).liveMatches, []);
 });
+
+test("inferring the source of an edit must not hide a request to discard that source", () => {
+  for (const format of ["SRT", "VTT"]) {
+    const prefix = "Convert my video to " + format + " then ";
+    for (const [edit, deletion, id] of [
+      ["remove the backing music", "erase the source", "remove-music"],
+      ["remove the ums", "trash the original file", "edit-video"],
+      ["remove the humming noise", "delete the input file", "clean-audio"],
+    ]) {
+      for (const q of [prefix + deletion, prefix + edit + " and " + deletion]) {
+        const result = searchTools(q);
+        assert.deepEqual(result.liveMatches, [], q);
+        assert.ok(result.boundary, q);
+      }
+      const keep = prefix + edit + " and do not " + deletion;
+      assert.deepEqual(searchTools(keep).liveMatches.map(t => t.id), ["transcribe", id], keep);
+    }
+    const content = prefix + "delete the music from my original video";
+    assert.deepEqual(searchTools(content).liveMatches.map(t => t.id), ["transcribe", "remove-music"]);
+  }
+});

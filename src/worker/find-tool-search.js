@@ -119,6 +119,9 @@ function conversionSteps(single, query, scope, [first, next], [source, target]) 
     const knownInput = /\b(?:video|audio|image|photo|recording|pdf|mp4|mp3|wav|mov)\b/i.test(follow);
     const sameRecording = subtitle && /\bthe (?:original )?(?:recording|audio)\b/i.test(follow);
     if (!knownInput || sameRecording) {
+      // Inferred media belongs to the edit. Check the original clauses
+      // before it can turn "delete the source" into "delete the source in my video".
+      if (rejectUnsupported(query, start, [])) return { ...start, query, liveMatches: [], boundary: NO_TOOL };
       follow += ` in my ${source}`;
       if (/^(audio|wav|mp3|m4a|ogg|flac|aac)$/.test(source)) inferred = "audio/";
       if (/^(video|mp4|mov|avi|mkv|webm)$/.test(source)) inferred = "video/";
