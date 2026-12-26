@@ -217,14 +217,15 @@ export async function planBatch({ inputs, steps, outputDir, format, ...settings 
       steps: chain.map(({ ext: defaultExt, label, ...step }, i) => {
         const ext = step.tool === "remove-music" ? removeMusicExt(prevExt) : defaultExt;
         prevExt = ext;
-        // Players pair subtitles with media by basename. A standalone transcript
-        // still needs its own label as the source lives in a different folder.
-        const sidecar = i > 0 && (ext === ".srt" || ext === ".vtt");
-        const name = outputName(real, labels.slice(0, i + 1), ext);
-        // Keep an earlier batch's .transcribe.srt path so its verified results
-        // can resume. Never take paths directly from a manifest.
-        const filename = sidecar && !Object.hasOwn(previous, name)
-          ? outputName(real, labels.slice(0, i), ext) : name;
+        let filename = outputName(real, labels.slice(0, i + 1), ext);
+        // Players pair plain subtitles with the media basename. Speaker captions
+        // keep their tool label unless an older batch already owns the paired
+        // name. Resume either spelling without accepting paths from a manifest.
+        if (i > 0 && (ext === ".srt" || ext === ".vtt") && !Object.hasOwn(previous, filename)) {
+          const paired = outputName(real, labels.slice(0, i), ext);
+          const owner = Object.hasOwn(previous, paired) ? previous[paired]?.tool : "transcribe";
+          if (owner === step.tool) filename = paired;
+        }
         return { ...step, outputPath: join(folder, filename) };
       }),
     };
