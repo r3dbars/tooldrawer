@@ -8,16 +8,37 @@ const utf8 = new TextEncoder();
 // Allow brief clock skew across edge isolates/PoPs (e.g. tools/call issued on
 // one PoP and panel-events verified milliseconds later on another or after deploy).
 const clockSkew = 60 * 1000;
-let cachedSecret = "";
-let cachedKey = null;
+const HMAC_BYTES = 32;
+const KEY_CACHE_MAX = 8;
+const importedKeys = new Map();
+
 async function keyFor(secret) {
-  if (secret === cachedSecret && cachedKey !== null) return cachedKey;
+  const hit = importedKeys.get(secret);
+  if (hit) return hit;
   const key = await crypto.subtle.importKey("raw", utf8.encode(secret),
     { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-  cachedSecret = secret;
-  cachedKey = key;
+  if (importedKeys.size >= KEY_CACHE_MAX && !importedKeys.has(secret)) {
+    importedKeys.delete(importedKeys.keys().next().value);
+  }
+  importedKeys.set(secret, key);
   return key;
 }
+
+function bytesToB64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function decodeSignature(signature) {
+  try {
+    const bytes = Uint8Array.from(atob(signature), c => c.charCodeAt(0));
+    return bytes.byteLength === HMAC_BYTES ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
 const message = value => utf8.encode("tooldrawer:panel-events:v1:" + value);
 
 // The optional family describes the MCP caller. It can differ from the app
@@ -30,20 +51,28 @@ export async function issueTicket(secret, now = Date.now(), family, {audit = fal
   const probe = audit ? (early ? ".audit.early" : parts ? ".audit.parts" : ".audit") + (validQaRun(run) ? ".qa-" + run : "") : "";
   const value = now + "." + crypto.randomUUID() + (caller ? "." + caller : "") + probe;
   const sig = await crypto.subtle.sign("HMAC", await keyFor(secret), message(value));
-  return value + "." + btoa(String.fromCharCode(...new Uint8Array(sig)));
+  return value + "." + bytesToB64(new Uint8Array(sig));
 }
 
 export async function verifyTicket(secret, ticket, now = Date.now()) {
   if (!secret || typeof ticket !== "string" || !TICKET_RE.test(ticket)) return false;
   const fields = ticket.split(".");
   const signature = fields.pop();
+  const payload = fields.join(".");
   const [time, , family] = fields;
   const issued = Number(time);
-  if (family && !CLIENTS.includes(family)) return false;
+  if (!Number.isSafeInteger(issued)) return false;
   if (issued > now + clockSkew || now - issued >= TICKET_LIFETIME_MS) return false;
-  const verified = await crypto.subtle.verify("HMAC", await keyFor(secret),
-    Uint8Array.from(atob(signature), c => c.charCodeAt(0)), message(fields.join(".")));
+  const sigBytes = decodeSignature(signature);
+  if (!sigBytes) return false;
+  let verified = false;
+  try {
+    verified = await crypto.subtle.verify("HMAC", await keyFor(secret), sigBytes, message(payload));
+  } catch {
+    return false;
+  }
   if (!verified) return false;
+  if (family && !CLIENTS.includes(family)) return false;
   if (fields[3] !== "audit") return {family};
   const run = fields.at(-1).startsWith("qa-") ? fields.at(-1).slice(3) : undefined;
   return validQaRun(run) ? {family, audit:true, qa_run:run} : {family, audit:true};

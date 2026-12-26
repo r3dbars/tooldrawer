@@ -1,7 +1,8 @@
 import { auditRun, deliverPostHogRaw } from "./observability.js";
 import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
-import { limited } from "./rate-limit.js";
+import { contentLengthExceeds, readCapped } from "./accept.js";
+import { connectingIp, limited, limitHeaders } from "./rate-limit.js";
 
 // Fixed labels a local run row may carry. The diagnostics aggregate reads them too.
 export const LOCAL_EVENT_LABELS = Object.freeze({
@@ -70,16 +71,19 @@ export function validLocalEvent(row) {
 }
 
 export async function localEvents(request, env, ctx) {
-  const reply = status => new Response(null, {status, headers:{"Cache-Control":"no-store"}});
+  const reply = status => new Response(null, {status, headers: limitHeaders(status, {"Cache-Control":"no-store"})});
   if (env.APP_METRICS !== "on" || !env.POSTHOG_PROJECT_TOKEN) return reply(404);
   if (request.method !== "POST" || request.headers.has("origin") ||
       request.headers.get("content-type") !== "application/json") return reply(403);
-  const length = Number(request.headers.get("content-length"));
+  const declared = request.headers.get("content-length");
   // Packages up to 0.6 send at most 512 bytes; cohort labels add about 120.
-  if (!length || length > LOCAL_EVENT_MAX_BYTES || !request.body) return reply(413);
-  const refused = await limited(env.EVENT_LIMIT || env.EVENT_IP_LIMIT, "cli:" + (request.headers.get("CF-Connecting-IP") || "local"));
+  if (declared === null || declared === "0" || contentLengthExceeds(declared, LOCAL_EVENT_MAX_BYTES) || !request.body) return reply(413);
+  const refused = await limited(env.EVENT_LIMIT || env.EVENT_IP_LIMIT, "cli:" + connectingIp(request));
   if (refused) return reply(refused);
-  const row = await request.json().catch(() => null);
+  const raw = await readCapped(request, LOCAL_EVENT_MAX_BYTES);
+  if (raw === null) return reply(413);
+  let row;
+  try { row = JSON.parse(new TextDecoder().decode(raw)); } catch { row = null; }
   if (!validLocalEvent(row)) return reply(400);
   for (const [k, known] of Object.entries(identity)) if (Object.hasOwn(row, k) && !known.includes(row[k])) row[k] = "other";
   // A QA run id belongs only on probe traffic and only in the strict format.

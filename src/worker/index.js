@@ -26,7 +26,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { BRAND } from "./catalog.js";
 import { CLI_SINCE, localBatch, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { installMarkdown } from "./install-md.js";
-import { limited } from "./rate-limit.js";
+import { connectingIp, limited, limitHeaders } from "./rate-limit.js";
 import { acceptsBrotli, prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
@@ -121,12 +121,14 @@ function getDirectoryHtmlBytes() {
 const CHALLENGE_HEADERS = new Headers({
   "content-type": "text/plain; charset=utf-8",
   "cache-control": "no-store",
+  ...BASE_SECURITY_HEADERS,
 });
 const CHALLENGE_200_INIT = Object.freeze({ status: 200, headers: CHALLENGE_HEADERS });
 const CHALLENGE_404_INIT = Object.freeze({ status: 404, headers: CHALLENGE_HEADERS });
 const GLAMA_CLAIM_HEADERS = new Headers({
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
+  ...BASE_SECURITY_HEADERS,
 });
 
 // Glama shows the exact claim JSON for a remote connector. Serve it only when it parses.
@@ -178,7 +180,7 @@ const DISCOVERY_TEXT_INIT = Object.freeze({
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "public, max-age=300",
     "access-control-allow-origin": "*",
-    "x-content-type-options": "nosniff",
+    ...BASE_SECURITY_HEADERS,
   }),
 });
 const DISCOVERY_XML_INIT = Object.freeze({
@@ -186,7 +188,7 @@ const DISCOVERY_XML_INIT = Object.freeze({
     "content-type": "application/xml; charset=utf-8",
     "cache-control": "public, max-age=300",
     "access-control-allow-origin": "*",
-    "x-content-type-options": "nosniff",
+    ...BASE_SECURITY_HEADERS,
   }),
 });
 const DISCOVERY_JSON_INIT = Object.freeze({
@@ -194,7 +196,7 @@ const DISCOVERY_JSON_INIT = Object.freeze({
     "content-type": "application/json; charset=utf-8",
     "cache-control": "public, max-age=300",
     "access-control-allow-origin": "*",
-    "x-content-type-options": "nosniff",
+    ...BASE_SECURITY_HEADERS,
   }),
 });
 // /health carries the live release and build ids: clients must revalidate on
@@ -300,6 +302,7 @@ const VOICE_ENGINE_INIT = Object.freeze({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
     "referrer-policy": "no-referrer",
+    "permissions-policy": "camera=(), display-capture=(), geolocation=(), microphone=(), payment=(), usb=(), browsing-topics=()",
     ...BASE_SECURITY_HEADERS,
     "content-security-policy":
       "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
@@ -323,6 +326,8 @@ const staticInit = (type, cacheControl, etag) => {
     "content-type": staticTypes[type] + "; charset=utf-8",
     "cache-control": cacheControl,
     vary: "Accept-Encoding",
+    ...BASE_SECURITY_HEADERS,
+    "referrer-policy": "strict-origin-when-cross-origin",
     ...(etag ? { etag } : {}),
   };
   const packed = { ...plain, "cache-control": cacheControl + ", no-transform" };
@@ -553,7 +558,7 @@ function getMdInit(site, path, isDotMd) {
           "content-type": "text/markdown; charset=utf-8",
           "cache-control": "public, max-age=300",
           "access-control-allow-origin": "*",
-          "x-content-type-options": "nosniff",
+          ...BASE_SECURITY_HEADERS,
           link: canonical,
           "x-robots-tag": "noindex",
         }),
@@ -563,7 +568,7 @@ function getMdInit(site, path, isDotMd) {
           "content-type": "text/markdown; charset=utf-8",
           "cache-control": "no-store",
           "access-control-allow-origin": "*",
-          "x-content-type-options": "nosniff",
+          ...BASE_SECURITY_HEADERS,
           link: canonical,
           vary: "Accept",
         }),
@@ -617,11 +622,11 @@ const statusMirror = createMirrorCheck({ fetch: (...args) => fetch(...args), pat
 async function statusResponse(request, url, env, isHead) {
   let mirror;
   if (url.searchParams.get("check") === "mirror") {
-    const ip = request.headers.get("CF-Connecting-IP") || "local";
+    const ip = connectingIp(request);
     const refused = await limited(env?.EVENT_IP_LIMIT || env?.EVENT_LIMIT, "status|" + ip);
     if (refused) {
       return new Response(isHead ? null : JSON.stringify({ ok: false, error: { code: refused === 429 ? "rate_limited" : "unavailable" } }),
-        { status: refused, headers: STATUS_HEADERS });
+        { status: refused, headers: limitHeaders(refused, STATUS_HEADERS) });
     }
     mirror = await statusMirror();
   }
@@ -846,14 +851,14 @@ async function route(request, env, ctx, asked) {
               : null;
             if (page?.status !== 200) {
               discardBody(page);
-              return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
+              return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store", ...BASE_SECURITY_HEADERS } });
             }
             let text;
             try {
               text = await page.text();
             } catch {
               discardBody(page);
-              return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
+              return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store", ...BASE_SECURITY_HEADERS } });
             }
             bytes = UTF8_ENCODER.encode(text.replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
             const target = getAssetCacheBucket(env, assets, installHtmlProdCache, installHtmlTestCache, { create: true, unhashed: true });

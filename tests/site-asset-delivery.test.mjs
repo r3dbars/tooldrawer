@@ -61,10 +61,17 @@ test("public/_headers gives static bundles and chunks immutable caching and base
     assert.equal(h.get("x-content-type-options"), "nosniff", samplePath);
     assert.equal(h.get("referrer-policy"), "strict-origin-when-cross-origin", samplePath);
     assert.equal(h.get("strict-transport-security"), "max-age=31536000; includeSubDomains", samplePath);
+    assert.equal(h.get("x-frame-options"), "SAMEORIGIN", samplePath);
+    assert.match(h.get("permissions-policy") || "", /microphone=\(self\)/, samplePath);
+    assert.equal(h.get("cross-origin-opener-policy"), "same-origin", samplePath);
   }
   // Cloudflare _headers appends across matching blocks unless unset with `! Header`.
   const speech = headersForStaticPath(rules, "/examples/speech/v1/af_heart-radio.mp3");
   assert.equal(speech.get("cache-control"), "public, max-age=31536000, immutable");
+  const engine = headersForStaticPath(rules, "/voice-engine.html");
+  assert.equal(engine.get("x-frame-options"), null);
+  assert.equal(engine.get("cross-origin-opener-policy"), null);
+  assert.equal(engine.get("x-content-type-options"), "nosniff");
 });
 
 test(
@@ -148,6 +155,7 @@ test(
       const cold = await fetchWorker(`${route}?v=${version}`, { "accept-encoding": "gzip, deflate, br" });
       assert.equal(cold.status, 200, route);
       assert.equal(cold.headers.get("content-encoding"), "br", route);
+      assert.equal(cold.headers.get("x-content-type-options"), "nosniff", route);
       assert.equal(cold.headers.get("cache-control"), "public, max-age=31536000, immutable, no-transform", route);
       assert.equal(cold.headers.get("etag"), `"${version}"`, route);
       const br11 = Buffer.from(await cold.arrayBuffer());

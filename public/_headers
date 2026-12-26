@@ -97,10 +97,21 @@
   Access-Control-Allow-Origin: *
 
 # Every static file. Site HTML from the Worker sets the same headers in src/worker/security-headers.js.
+# CSP and framing stay on Worker HTML so /voice-engine.html can still be
+# embedded by ChatGPT and Claude. X-Frame-Options on non-HTML is ignored.
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000; includeSubDomains
+  X-Frame-Options: SAMEORIGIN
+  Permissions-Policy: camera=(), display-capture=(), geolocation=(), microphone=(self), payment=(), usb=(), browsing-topics=()
+  Cross-Origin-Opener-Policy: same-origin
+
+# The speech frame is Worker-generated. If it is ever served as a static file,
+# drop the /* framing headers that would block ChatGPT and Claude.
+/voice-engine.html
+  ! X-Frame-Options
+  ! Cross-Origin-Opener-Policy
 
 /clean-local-*
   Cache-Control: public, max-age=31536000, immutable
