@@ -171,6 +171,17 @@ test("saveModel refuses to publish bytes that do not match the digest", async t 
   assert.equal((await readdir(dir)).filter(name => name.endsWith(".bin") || name.endsWith(".tmp")).length, 0);
 });
 
+test("a new partial download survives a sweep started just before its write", async t => {
+  const dir = await sandbox(t);
+  const part = join(dir, ".download-" + "a".repeat(64) + ".part");
+  await writeFile(part, "resume");
+  const now = (await stat(part)).mtimeMs - 0.5;
+  await sweepCacheDebris(dir, { now });
+  assert.equal(await readFile(part, "utf8"), "resume");
+  await sweepCacheDebris(dir, { now, abandonedMs: 0 });
+  await assert.rejects(stat(part), { code: "ENOENT" });
+});
+
 test("abandoned temp files are swept and in-flight temps for this process are kept", async t => {
   const dir = await sandbox(t);
   const leftover = join(dir, `.weights.bin.1.${randomUUID()}.tmp`);

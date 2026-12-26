@@ -57,6 +57,8 @@ export async function sweepCacheDebris(dir, { now = Date.now(), abandonedMs = CA
     const info = await stat(path).catch(() => null);
     if (!info?.isFile()) continue;
     const age = now - info.mtimeMs;
-    if (age >= abandonedMs || age < 0) await unlink(path).catch(() => {});
+    // A write can finish after the sweep began. Fractional mtimes can
+    // also be newer than Date.now(). Only explicit clearing ignores age.
+    if (abandonedMs === 0 || age >= abandonedMs) await unlink(path).catch(() => {});
   }
 }
