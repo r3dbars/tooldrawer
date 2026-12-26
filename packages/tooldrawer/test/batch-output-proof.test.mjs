@@ -31,7 +31,7 @@ import { findCachedAsset, PREPARE_TARGETS } from "../src/core/assets.mjs";
 async function offlineModels(...tools) {
   for (const tool of tools) {
     if (!await findCachedAsset(...PREPARE_TARGETS[tool])) {
-      return { skip: `Offline batch proof requires cached ${tool} weights` };
+      return { skip: `needs cached ${tool} weights; run npm run models -- --cache first` };
     }
   }
   return {};

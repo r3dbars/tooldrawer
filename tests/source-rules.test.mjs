@@ -246,3 +246,82 @@ test("no real email addresses", () => {
   none(text.flatMap(f => [...read(f).matchAll(/[\w.%+-]+@((?:[a-z0-9-]+\.)+[a-z]{2,})\b/gi)].filter(m => !ours.test(m[1])).map(m => `${f} has an address at ${m[1]}`)),
     "Use a fictional name at example.com (AGENTS.md, Privacy and repo hygiene).");
 });
+
+// Boolean `{ skip: !ready }` prints "no reason given" and hides a regression. Other agents own jobs.test.mjs.
+const SKIP_ALLOW = new Set(["packages/tooldrawer/test/jobs.test.mjs"]);
+const isSkipTestFile = f => /^(tests\/(?!fixtures\/|qa\/).*\.test\.mjs|packages\/tooldrawer\/test\/.*\.test\.mjs)$/.test(f);
+
+test("every skipped test names a reason", () => {
+  none([...SKIP_ALLOW].filter(f => !exists.has(f)), "Skip-reason allowlist names a file that is not in the repo.");
+  const skipProp = obj => {
+    for (const p of obj.properties) {
+      if (p.type === "Property" && !p.computed && (p.key.name === "skip" || p.key.value === "skip")) return p.value;
+    }
+  };
+  const skipExprOk = (node, bindings, seen = new Set()) => {
+    if (!node) return false;
+    if (node.type === "Literal") return typeof node.value === "string" ? node.value.length > 0 : node.value === false;
+    if (node.type === "TemplateLiteral" || node.type === "MemberExpression" || node.type === "ChainExpression") return true;
+    if (node.type === "Identifier") {
+      if (seen.has(node.name)) return true;
+      seen.add(node.name);
+      const init = bindings.get(node.name);
+      if (!init) return true;
+      if (init.type === "ObjectExpression") {
+        const skip = skipProp(init);
+        return !skip || skipExprOk(skip, bindings, seen);
+      }
+      if (init.type === "AwaitExpression" || init.type === "CallExpression") return true;
+      return skipExprOk(init, bindings, seen);
+    }
+    if (node.type === "LogicalExpression" && node.operator === "&&") {
+      return skipExprOk(node.left, bindings, seen) || skipExprOk(node.right, bindings, seen);
+    }
+    if (node.type === "LogicalExpression" && node.operator === "||") {
+      return skipExprOk(node.left, bindings, seen) && skipExprOk(node.right, bindings, seen);
+    }
+    if (node.type === "ConditionalExpression") {
+      return skipExprOk(node.consequent, bindings, seen) && skipExprOk(node.alternate, bindings, seen);
+    }
+    if (node.type === "BinaryExpression" && node.operator === "+") {
+      return skipExprOk(node.left, bindings, seen) || skipExprOk(node.right, bindings, seen);
+    }
+    if (node.type === "CallExpression") {
+      const name = node.callee.type === "Identifier" ? node.callee.name
+        : node.callee.type === "MemberExpression" && !node.callee.computed ? node.callee.property.name : "";
+      return name === "skipUnless" && node.arguments[1] ? skipExprOk(node.arguments[1], bindings, seen) : false;
+    }
+    return false;
+  };
+  const hits = [];
+  for (const [f, m] of js) {
+    if (!isSkipTestFile(f) || SKIP_ALLOW.has(f)) continue;
+    const bindings = new Map();
+    walk(m.ast, n => {
+      if (n.type === "VariableDeclarator" && n.id.type === "Identifier" && n.init) bindings.set(n.id.name, n.init);
+    });
+    const line = n => m.source.slice(0, n.range[0]).split("\n").length;
+    walk(m.ast, n => {
+      if (n.type !== "CallExpression") return;
+      const { callee } = n;
+      const testCall = callee.type === "Identifier" && /^(test|it|describe)$/.test(callee.name)
+        || callee.type === "MemberExpression" && !callee.computed && callee.property.name === "test";
+      if (testCall && n.arguments[1]) {
+        let options = n.arguments[1];
+        if (options.type === "Identifier") {
+          const init = bindings.get(options.name);
+          if (init?.type === "ObjectExpression") options = init;
+          else return;
+        }
+        if (options.type !== "ObjectExpression") return;
+        const skip = skipProp(options);
+        if (skip && !skipExprOk(skip, bindings)) hits.push(`${f}:${line(skip)} skip has no reason`);
+      }
+      if (callee.type === "MemberExpression" && !callee.computed && callee.property.name === "skip"
+        && callee.object.type === "Identifier" && /^(t|test|it)$/.test(callee.object.name)) {
+        if (!n.arguments.length || !skipExprOk(n.arguments[0], bindings)) hits.push(`${f}:${line(n)} t.skip() has no reason`);
+      }
+    });
+  }
+  none(hits, 'A skipped test with no reason prints "no reason given" and hides a regression. Use { skip: !ready && "needs X; how to get X" } or t.skip("needs X").');
+});

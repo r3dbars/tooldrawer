@@ -473,9 +473,9 @@ describe("tooldrawer stdio MCP server", () => {
     const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
-    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
     const { spawnSync } = await import("node:child_process");
-    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Caption sample.mp4");
     makeEditVideo(inputPath);
@@ -503,9 +503,9 @@ describe("tooldrawer stdio MCP server", () => {
     const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
-    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
     const { spawnSync } = await import("node:child_process");
-    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Team update.mp4");
     makeEditVideo(inputPath);
@@ -531,9 +531,9 @@ describe("tooldrawer stdio MCP server", () => {
     const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
-    if (!existsSync(new URL("../src/video-runtime/reframe-agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    if (!existsSync(new URL("../src/video-runtime/reframe-agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
     const { spawnSync } = await import("node:child_process");
-    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Wide talk.mp4");
     makeEditVideo(inputPath);

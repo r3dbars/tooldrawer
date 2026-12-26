@@ -7,6 +7,7 @@ import { source, videoPcm } from "./local-video.mjs";
 import { inputError, ToolError, unsupportedError } from "./errors.mjs";
 import { reframeModels, reframeModel } from "./reframe-assets.mjs";
 import { cameraAt } from "../shared/reframe-video/planner.js";
+import { pictureLead, scoringWindow } from "./reframe-clock.mjs";
 import { createAnalysis, loadLrAsd, SOURCES, boxReader, putScores, paintFrame, createScratch, drawRegion, TALKSET_CROP, settle, pictureSpan } from "../video-runtime/reframe-native.js";
 
 const failure = () => new ToolError("FFmpeg could not read or save the video.", { hint: "Check the input and available disk space." });
@@ -22,8 +23,7 @@ export async function inspectVideo(path, signal) {
   const video = streams.find(s => s.codec_type === "video"), audio = streams.find(s => s.codec_type === "audio");
   let { width, height } = video ?? {};
   // FFmpeg measures time from the start of the file.
-  const pictureStart = Number(video?.start_time) > Number(audio?.start_time)
-    ? Math.max(0, Number(video.start_time) - Number(format.start_time ?? audio.start_time)) : 0;
+  const pictureStart = pictureLead(video?.start_time, audio?.start_time, format.start_time);
   let span = Number(video?.duration);
   if (pictureStart && span && video.avg_frame_rate !== video.r_frame_rate) {
     // Only remove overlap with the lead. Keep the stream clock when
@@ -130,10 +130,9 @@ export function scoringFrames(path, width, height, first, count, signal) {
   // Seeking straight to a tick discards the picture already on screen.
   // Decode up to a second earlier on the same 25 Hz grid, then trim the
   // sampled frames. One extra tick lets fps choose the last picture.
-  const lead = Math.min(first, 25), end = lead + count;
-  const filter = `fps=25:start_time=0,trim=start_frame=${lead}:end_frame=${end},setpts=PTS-STARTPTS`;
+  const { filter, seekSeconds, durationSeconds } = scoringWindow(first, count);
   return frames(path, filter, width * height * 4, signal,
-    ["-ss", String((first - lead) / 25), "-t", String((end + 1) / 25)]);
+    ["-ss", String(seekSeconds), "-t", String(durationSeconds)]);
 }
 
 async function scoreRange(path, { width, height, pictureStart }, range, boxes, analysis, run, signal) {

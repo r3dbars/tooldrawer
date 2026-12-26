@@ -104,7 +104,7 @@ test("Remove Background Music runs the sample, switches A/B/C tracks and fits mo
 });
 
 test("Remove Background Music decodes non-44.1 kHz WAV responsively and cancels cleanly", { tag: ["@remove-music"] }, async ({ page }) => {
-  if (process.env.QA_MODEL_CACHE === "1") test.skip();
+  if (process.env.QA_MODEL_CACHE === "1") test.skip(true, "uses a stand-in worker; skip when QA_MODEL_CACHE=1 runs the real model");
   let holdSeparation = true;
   await page.context().route(/\/edit-video-runtime\/music-worker\.js(?:\?|$)/, route =>
     route.fulfill({

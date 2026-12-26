@@ -191,7 +191,7 @@ describe("edit-video command", () => {
     }
   });
 
-  it("lets the edit clean up when it is stopped", { skip: process.platform === "win32" }, async () => {
+  it("lets the edit clean up when it is stopped", { skip: process.platform === "win32" && "needs POSIX SIGTERM/SIGINT" }, async () => {
     const input = await video("slow.mp4");
     for (const signal of ["SIGTERM", "SIGINT"]) {
       await Promise.all([".started", ".cleaned"].map((end) => rm(input + end, { force: true })));
@@ -205,7 +205,7 @@ describe("edit-video command", () => {
     }
   });
 
-  it("ends at once on a second signal, even if the edit will not stop", { skip: process.platform === "win32" }, async () => {
+  it("ends at once on a second signal, even if the edit will not stop", { skip: process.platform === "win32" && "needs POSIX SIGTERM/SIGINT" }, async () => {
     const input = await video("stuck.mp4");
     const { child, done } = start(["edit-video", input]);
     assert.ok(await until(() => existsSync(input + ".started")));
@@ -273,7 +273,7 @@ describe("edit_video over MCP", () => {
     assert.ok(!(await call({ inputPath: input })).isError);
   });
 
-  it("cancels, and cleans up when the server closes during an edit", { skip: process.platform === "win32" }, async () => {
+  it("cancels, and cleans up when the server closes during an edit", { skip: process.platform === "win32" && "needs POSIX abort of a child MCP session" }, async () => {
     const input = await video("slow.mp4");
     const reset = () => Promise.all([".started", ".cleaned"].map((end) => rm(input + end, { force: true })));
     await reset();

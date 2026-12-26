@@ -142,7 +142,7 @@ test("a cache that cannot be written is named once and the tool still gets its m
 });
 
 test("a killed download frees its lock within seconds, and says it is waiting", {
-  skip: process.platform === "win32" && "no SIGKILL",
+  skip: process.platform === "win32" && "needs POSIX SIGKILL",
 }, async (t) => {
   const dir = await sandbox(t);
   const child = spawn(process.execPath, ["--input-type=module", "-e", `

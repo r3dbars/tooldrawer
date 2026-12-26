@@ -163,7 +163,7 @@ test("compactChat handles string literal at offset 0 without undefined boundary 
 });
 
 const generatedPath = path.join(root, "src/worker/html.generated.js");
-test("generated bundle exports preserve all invariants, budgets, hashes and syntax", { skip: !fs.existsSync(generatedPath) }, async () => {
+test("generated bundle exports preserve all invariants, budgets, hashes and syntax", { skip: !fs.existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
   const module = await import("../src/worker/html.generated.js");
   const sha = (s, len) => crypto.createHash("sha256").update(s).digest("hex").slice(0, len);
   const required = [
@@ -283,7 +283,7 @@ test("chat data key interning preserves literal semantics and standalone workers
   assert.equal(runInNewContext(packed), runInNewContext(source));
 });
 
-test("split guides, deduplicated chat HTML, and per-tool website chunks prevent catalog inflation", { skip: !fs.existsSync(generatedPath) }, async () => {
+test("split guides, deduplicated chat HTML, and per-tool website chunks prevent catalog inflation", { skip: !fs.existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
   const mod = await import("../src/worker/html.generated.js");
   const gen = withBuildFiles(mod);
 

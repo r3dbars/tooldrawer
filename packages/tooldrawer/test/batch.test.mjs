@@ -189,7 +189,7 @@ describe("an interrupted run", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("continues after the process is killed between the steps of a file", { skip: process.platform === "win32" }, async (t) => {
+  it("continues after the process is killed between the steps of a file", { skip: process.platform === "win32" && "needs POSIX SIGKILL between batch steps" }, async (t) => {
     const box = await sandbox(t);
     const plan = { inputs: await makeClips(box, 12), steps: ["clean-audio", "transcribe"], outputDir: box.outputDir, format: "text" };
     // Dies on the eighth transcript, with half of it written: no cleanup runs.

@@ -236,7 +236,7 @@ test("a dropped download survives a short outage and keeps its checked part", as
 //   npm run add-model -- <repo> --revision <commit> --files <path> --dry-run
 const real = process.env.CLARITY_WEIGHTS
   || fileURLToPath(new URL(`../dist/model-onboard/${name}/files/${path}`, import.meta.url));
-test("the published weights rebuild the exact ONNX file", { skip: !existsSync(real) && "weights not downloaded" }, async t => {
+test("the published weights rebuild the exact ONNX file", { skip: !existsSync(real) && "needs published Clarity weights; set CLARITY_WEIGHTS or run npm run models -- --cache" }, async t => {
   storage(t);
   const weights = await readFile(real);
   t.mock.method(globalThis, "fetch", async () => new Response(weights));

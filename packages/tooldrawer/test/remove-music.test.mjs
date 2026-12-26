@@ -81,6 +81,11 @@ function make51CenterOnlyWav(samples) {
   return buf;
 }
 
+test("uncompressed WAV parser leaves 5.1 files to ffmpeg rather than dropping Center", () => {
+  const wav = make51CenterOnlyWav(new Float32Array(32).fill(0.5));
+  assert.equal(parsePcmWavBuffer(wav), null);
+});
+
 test("removeMusicModels lists pinned scnet.onnx metadata", async () => {
   const models = await removeMusicModels();
   assert.equal(models.length, 1);
@@ -239,7 +244,7 @@ test("music separation uses one thread when worker threads cannot start", async 
 test("streamed SCNet stems match browser WASM samples across chunk boundaries", async (t) => {
   const [model] = await removeMusicModels();
   const cached = join(getCacheDir(), "remove-music", model.sha256 + ".bin");
-  if (!(await fileExists(cached))) return t.skip("Requires cached SCNet");
+  if (!(await fileExists(cached))) return t.skip("needs cached SCNet weights; run npm run models -- --cache first");
 
   const dir = await mkdtemp(join(tmpdir(), "td-scnet-parity-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -290,7 +295,7 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
   const modelPath = await fileExists(cached) ? cached : join(bench, "models", model.file);
   const hasModel = await fileExists(modelPath);
   if (!hasModel) {
-    t.skip("Local SCNet benchmark model not found at " + modelPath);
+    t.skip("needs cached SCNet weights at " + modelPath + "; run npm run models -- --cache first");
     return;
   }
 
@@ -516,7 +521,7 @@ test("removeMusic separates WAV stems and remuxes video losslessly with cached S
 });
 
 test("removeMusic rolls back both stems on cancellation or full disk and reports a retained backup", async t => {
-  if (!(await removeMusicCacheStatus()).ready) return t.skip("Requires cached SCNet");
+  if (!(await removeMusicCacheStatus()).ready) return t.skip("needs cached SCNet weights; run npm run models -- --cache first");
   const dir = await mkdtemp(join(tmpdir(), "td-stems-save-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const inputPath = join(dir, "clip.wav");

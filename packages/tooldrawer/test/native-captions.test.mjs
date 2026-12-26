@@ -68,7 +68,7 @@ test("word cache uses audio content, permits opt-out and recovers from damaged e
 });
 
 test("CLI and stdio MCP render reviewed words offline without Chrome or speech models", async t => {
-  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  if (!(await nativeSupport()).captions) return t.skip("needs FFmpeg with libx264, AAC, ffprobe, and canvas");
   const dir = await scratch(t);
   const inputPath = join(dir, "short clip.mp4"), wordsPath = join(dir, "words.json"), layoutPath = join(dir, "layout.json");
   await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=black:s=180x320:r=24:d=1",
@@ -126,7 +126,7 @@ test("the divider must persist with picture above and below it", () => {
 });
 
 test("video subtitles, cached words and vertical exports keep late sound on the picture clock", async t => {
-  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  if (!(await nativeSupport()).captions) return t.skip("needs FFmpeg with libx264, AAC, ffprobe, and canvas");
   const { decodeAudioToMono } = await import("../src/core/audio.mjs");
   const { videoPcm } = await import("../src/core/local-video.mjs");
   const { transcribe } = await import("../src/tools/transcribe.mjs");
@@ -190,7 +190,7 @@ test("video subtitles, cached words and vertical exports keep late sound on the 
 });
 
 test("native captions show speech that starts before the first picture", async t => {
-  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  if (!(await nativeSupport()).captions) return t.skip("needs FFmpeg with libx264, AAC, ffprobe, and canvas");
   const dir = await scratch(t);
   const source = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
   const input = join(dir, "speech-first.mp4"), transcript = join(dir, "words.json");
@@ -261,7 +261,7 @@ async function pictureTimes(path) {
 }
 
 test("native captions retain slow pictures through the end of the last frame", async t => {
-  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  if (!(await nativeSupport()).captions) return t.skip("needs FFmpeg with libx264, AAC, ffprobe, and canvas");
   const dir = await scratch(t);
   const source = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
   const transcript = join(dir, "words.json");
@@ -292,7 +292,7 @@ test("native captions retain slow pictures through the end of the last frame", a
 });
 
 test("native caption previews keep the picture and subtitles after sound ends", async t => {
-  if (!(await nativeSupport()).captions) return t.skip("Requires FFmpeg, ffprobe, libx264, AAC and canvas");
+  if (!(await nativeSupport()).captions) return t.skip("needs FFmpeg with libx264, AAC, ffprobe, and canvas");
   const dir = await scratch(t);
   const input = join(dir, "tail.mp4"), transcript = join(dir, "tail.srt");
   // Sound ends at 1 s. The picture changes from black to gray at 2 s.

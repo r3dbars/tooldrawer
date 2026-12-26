@@ -160,12 +160,12 @@ test("findMoments validates inputs before loading models", async () => {
 
 test("findMoments preserves configurable top, fps, padSec and start/end while aligning short-video highlights", async (t) => {
   if (!hasFfmpeg()) {
-    t.skip("ffmpeg not available on PATH");
+    t.skip("needs ffmpeg on PATH");
     return;
   }
   const cacheStatus = await findMomentsCacheStatus();
   if (!cacheStatus.ready) {
-    t.skip("TinyCLIP model not cached locally");
+    t.skip("needs cached TinyCLIP; run npm run models -- --cache first");
     return;
   }
 
@@ -173,7 +173,7 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
   const pics = ["daisy.png", "macaw.webp", "podcast.webp"].map((name) => new URL(name, examplesDir).pathname);
   const speech = new URL("speech/v1/af_heart-draft.mp3", examplesDir).pathname;
   if (!pics.every((p) => existsSync(p)) || !existsSync(speech)) {
-    t.skip("Repo example media not present in checkout");
+    t.skip("needs public/examples media in this checkout");
     return;
   }
 
@@ -239,7 +239,7 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
 });
 
 test("the local index page is isolated and works after its saved models are removed", async (t) => {
-  if (!(await findMomentsCacheStatus()).ready) return t.skip("Requires the cached TinyCLIP model");
+  if (!(await findMomentsCacheStatus()).ready) return t.skip("needs cached TinyCLIP; run npm run models -- --cache first");
   const { chromium } = await import("playwright-core");
   const launch = chromium.launchPersistentContext;
   const isolated = [];
@@ -260,19 +260,19 @@ test("the local index page is isolated and works after its saved models are remo
   }
   const input = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
   const frames = await browserIndex(input, { timestamps: [0.5, 1.5, 2.5], stepSec: 1, assets: models, onProgress() {} });
-  if (!launched) return t.skip("Google Chrome is not available");
+  if (!launched) return t.skip("needs Google Chrome to launch the isolated index page");
   assert.equal(frames.length, 3);
   assert.deepEqual(await Promise.all(isolated), [true]);
 });
 
 test("findMoments integration: query, index cache reuse, highlights, clip & thumbnail export", async (t) => {
   if (!hasFfmpeg()) {
-    t.skip("ffmpeg not available on PATH");
+    t.skip("needs ffmpeg on PATH");
     return;
   }
   const cacheStatus = await findMomentsCacheStatus();
   if (!cacheStatus.ready) {
-    t.skip("TinyCLIP model not cached locally (set TOOLDRAWER_CACHE_DIR to run offline integration test)");
+    t.skip("needs cached TinyCLIP; run npm run models -- --cache first (or set TOOLDRAWER_CACHE_DIR)");
     return;
   }
 

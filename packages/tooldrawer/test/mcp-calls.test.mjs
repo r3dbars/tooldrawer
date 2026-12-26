@@ -202,6 +202,15 @@ describe("MCP calls", () => {
     assert.match(await errorText("clean_audio", { inputPath: path.join(dir, "gone.wav"), offline: true }), /File not found/);
   });
 
+  it("refuses reframe_video analyzeOnly with an output path before any encoder runs", async () => {
+    const inputPath = path.join(dir, "plan.mp4");
+    await writeFile(inputPath, "not-a-video");
+    assert.match(
+      await errorText("reframe_video", { inputPath, analyzeOnly: true, outputPath: path.join(dir, "conflict.mp4") }),
+      /Cannot combine outputPath with analyzeOnly/,
+    );
+  });
+
   it("every tool accepts full as a boolean and nothing else", async () => {
     for (const name of ["transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music"]) {
       const inputPath = path.join(dir, "gone.file");

@@ -27,7 +27,7 @@ const BUILT = {
 // The published weights never go in Git. Point REFRAME_WEIGHTS at a copy to
 // check the real rebuild; without one, those tests say they were skipped.
 const WEIGHTS = process.env.REFRAME_WEIGHTS || "/tmp/reframe-work/proto-asd/dl/hf-talkset/finetuning_TalkSet.model";
-const noWeights = !existsSync(WEIGHTS) && "the published weight file is not on this computer";
+const noWeights = !existsSync(WEIGHTS) && "needs published TalkSet weights; set REFRAME_WEIGHTS to the finetuning file";
 const published = () => new Uint8Array(readFileSync(WEIGHTS));
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
