@@ -1017,7 +1017,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "How do I note where the quote is?", a: "Paragraphs in longer recordings start with a timestamp. Copy it beside the quote so an editor can find the moment again." },
-        { q: "Does it show who is speaking?", a: "No. In a group interview, write the name down while you listen." },
+        { q: "Does it show who is speaking?", a: "Not here. [Identify Speakers](/identify-speakers) shows who spoke when in the same recording." },
       ],
     },
     "/local-subtitles": {
