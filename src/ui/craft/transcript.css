@@ -237,7 +237,10 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
 #tx-help :focus-visible { outline: 2px solid var(--td-ring); outline-offset: 2px }
 
 .standalone [data-panel="transcribe"] .tx-deck-bar {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
   padding: 0;
   margin-bottom: 6px;
   border: none;
