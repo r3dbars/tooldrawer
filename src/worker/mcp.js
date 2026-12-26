@@ -842,6 +842,9 @@ function buildFindToolPayload(input, origin, focused) {
     const cliTarget = multiMatch ? "localCli on Speech to Text (transcribe)" : "localCli";
     const panelTarget = multiMatch ? "the Speech to Text panel" : "the panel";
     note = `${captionLead}The Speech to Text panel saves plain text. For an SRT file run ${cliTarget} in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles shows the steps. Open ${panelTarget} only if plain text is enough.${truncatedNote}`;
+  } else if (boundary?.id === "import-subtitles") {
+    note = "The hosted panels can't burn an existing SRT or VTT file into a video. Don't open a panel for this request.";
+    if (!focused) note += " If a local add_captions tool is available, check its wordsPath input for SRT or VTT support. The subtitles must match the video's timeline.";
   } else if (boundary) {
     // Only the first sentence: a second one about a related tool reads as a way to do the job.
     note = `${boundary.message.split(". ")[0].replace(/\.?$/, ".")} No ToolDrawer tool makes this result, so readyNow is empty. Tell the user ToolDrawer can't do it, and don't open a ToolDrawer tool for this request.${instead.length ? " Each tool in instead makes something else, said in its makes field; mention it only if the user wants that result." : ""} Browse tools at ${drawerLink}.`;

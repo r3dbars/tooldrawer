@@ -245,6 +245,24 @@ describe("local discovery precision and recall", () => {
     }
   });
 
+  it("finds the requested result in free how-to questions without guessing from the input alone", () => {
+    for (const [query, expected] of [
+      ["How can I listen to my English notes for free?", "speak"],
+      ["Can I make the background of my product photo transparent for free?", "cutout"],
+      ["How can I make a tiny logo twice as big for free?", "upscale"],
+      ["Can I find the scene with a bicycle in my video for free?", "find-moments"],
+      ["How can I put subtitles directly on my video for free?", "add-captions"],
+      ["Can I get a separate subtitle file from my video for free?", "transcribe"],
+      ["Add subtitles to my video as a separate SRT file", "transcribe"],
+      ["Can I get subtitles for my audio clip?", "transcribe"],
+      ["Enlarge the logo and keep the background of the logo transparent", "upscale"],
+      ["How can I make a new logo for free?", undefined],
+      ["Generate a logo twice as big as this one", undefined],
+      ["How can I listen to my voice notes for free?", undefined],
+      ["How can I put subtitles on a photo for free?", undefined],
+    ]) assert.equal(searchLocalTools(query).matches[0]?.cliName, expected, query);
+  });
+
   it("sends a request to cut chosen words from a video to edit-video, and nothing near it", () => {
     for (const query of [
       "remove my false starts from this video", "remove a flubbed line from video.mp4", "cut chosen words from a video",
@@ -367,6 +385,9 @@ describe("local discovery precision and recall", () => {
         ["add background music to video", []],
         ["transcibe my audio recording", ["transcribe"]],
         ["reframe wide video to vertical and burn captions", ["reframe-video", "add-captions"]],
+        ["Can I cut the ums from my video and then put captions on it for free?", ["edit-video", "add-captions"]],
+        ["How do I cut ums out of my video then put subtitles on it?", ["edit-video", "add-captions"]],
+        ["Can I burn an SRT file into a video for free?", ["add-captions"]],
       ];
       for (const [query, required] of checkCases) {
         const cli = await cliJson("list", "--query", query, "--json");

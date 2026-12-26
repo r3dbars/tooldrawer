@@ -498,7 +498,7 @@ export function createMcpServer({
       title: "Speech to Text",
       _meta: { "tooldrawer.app/composition": compositionFor("transcribe") },
       description:
-        "Transcribe English audio or video into text, timed segments or subtitles. " +
+        "Transcribe English audio or video into text, timed segments or separate subtitles. For words on the video use add_captions. " +
         "Pass {} for a free browser tool and instructions. " +
         "Use it for interviews or memos. To save a file, set outputPath, e.g. talk.srt. The receipt omits the words unless full is true. " +
         "Not for YouTube links, non-English audio, translation, summaries or voice cloning. For speaker labels use identify_speakers. For a denoised recording use clean_audio. For many files use run_batch. " +
@@ -754,7 +754,7 @@ export function createMcpServer({
       title: "Add Captions",
       _meta: { "tooldrawer.app/composition": compositionFor("add-captions") },
       description: "Burn word-timed English captions into a new local MP4. Use it after reframe_video to highlight each spoken word. " +
-        "Exports use Chrome by default for videos up to 30 minutes. FFmpeg can take over. Previews require FFmpeg and ffprobe. Both engines can cache word timings and detect split screens. Recognition downloads ~547 MB unless timings are cached or supplied via wordsPath. " +
+        "Exports use Chrome by default for videos up to 30 minutes. FFmpeg can take over. Previews require FFmpeg and ffprobe. Both engines can cache word timings and detect split screens. Recognition downloads ~547 MB unless timings are cached or supplied via wordsPath (timed JSON, SRT or VTT from the same timeline). " +
         "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. " +
         "Writes <name>-captioned.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, duration and word count. Full results include the spoken words.",
       inputSchema: z.strictObject({
