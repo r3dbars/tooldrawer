@@ -4,7 +4,7 @@ import { raster, png, release, UPSCALE_LIMIT } from "./local-vision.js";
 import { nextSteps, resultFile } from "./next-steps.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { enlargePhoto } from "./inference.js";
-import { blend } from "./photo-detail.js";
+import { blend, UPSCALE_DETAIL } from "./photo-detail.js";
 import { control, reportError } from "../ui/metrics.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
 
@@ -133,7 +133,7 @@ async function enlarge(ctx, file, step) {
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
     viewport.setAttribute("data-focus-result", "");
-    const detail = web ? null : range("Detail", 0, 100, 100, draw, ctx, "photos.upscale_detail");
+    const detail = web ? null : range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));

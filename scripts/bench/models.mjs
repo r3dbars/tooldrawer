@@ -1,7 +1,7 @@
 import { kittenRuntime } from "/kitten.js";
 import { installDelivery } from "/delivery.js";
 import files from "/model-files.json" with { type: "json" };
-import { blend } from "/photo-detail.js";
+import { blend, UPSCALE_DETAIL } from "/photo-detail.js";
 import { keepVoice } from "/voice-mix.js";
 
 const cdn = "https://cdn.jsdelivr.net/npm/";
@@ -69,14 +69,14 @@ export function appWorker(type) {
 }
 const rgbaOf = c => c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
 
-// Image Upscaler: the app's tiled Real-ESRGAN run, then its RGB blend at full
+// Image Upscaler: the app's tiled Real-ESRGAN run, then its RGB blend at default
 // Detail over the browser's smooth 4x enlargement, as the panel shows it.
 function upscaler() {
   const run = appWorker("upscale");
   return async small => {
     const rgb = await run({ width: small.width, height: small.height, rgb: rgbaOf(small) });
     const base = smooth4x(small);
-    return blend(base, rgb, 1, new Uint8ClampedArray(base.length));
+    return blend(base, rgb, UPSCALE_DETAIL / 100, new Uint8ClampedArray(base.length));
   };
 }
 // The panel's starting point: the photo drawn at 4x with high-quality smoothing.

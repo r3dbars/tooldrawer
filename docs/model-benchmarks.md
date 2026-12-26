@@ -155,7 +155,7 @@ The shipped models already do so well on the fixtures above (WER 0 on clean spee
 | `cutout-hard` | Background Remover | A subject with 160–220 hair-like strokes 1–3 px wide, on plain and busy ground, and a flat cartoon dog with dark eyes and nose | IoU, alpha MAE, boundary F-score (2 px tolerance) and false holes: holes cut through the subject, gated at 0 on the dog |
 | `upscale` | Image Upscaler in chat panels and the command line | Shapes and lines of text drawn at 960 × 720, then shrunk to 240 × 180 by averaging each 4 × 4 block; text-heavy and shape-heavy | PSNR on luminance against the drawing, and its gain in dB over the smooth 4× enlargement the panel starts from (3 px border left out) |
 
-`upscale` runs the app's own worker program (`compactScript`) and the panel's RGB Detail blend in [photos.js](../src/tools/photos.js).
+`upscale` runs the app's own worker program (`compactScript`) and the panel's default RGB blend at Detail 50 in [photos.js](../src/tools/photos.js).
 
 Every run appends [score records](agent-loop.md#score-records) to `dist/scores/<commit>.jsonl`: check `bench.<task>` for the shipped adapter, with the thresholds in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs), and `bench.<task>.<adapter>` for a candidate, without them. A failed row records `completed` as fail and each gate as skip. A row that finished but left a gated metric without a value (a case it did not produce, or not a number) records that gate as fail.
 

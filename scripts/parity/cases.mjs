@@ -59,7 +59,7 @@ export const PARITY_CASES = named("first", {
   transcribe: transcribe("transcribe.wav"),
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
-  // Web and panel export full detail. Ask both package surfaces for the same blend.
+  // Match the website at full detail in chat and both package surfaces.
   upscale: {
     ...image("upscale", "upscale.png"),
     cli: ({ input, out }) => ["upscale", input, "--detail", "100", "-o", out],

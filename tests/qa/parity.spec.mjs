@@ -171,6 +171,10 @@ const RUN = {
         await expect(root.getByRole("spinbutton", { name: /Export width/ })).toBeVisible();
       } else {
         await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
+        const detail = root.getByRole("slider", { name: "Detail" });
+        await expect(detail).toHaveValue("50");
+        await detail.press("End");
+        await expect(detail).toHaveValue("100");
       }
       return save(btn(root, "Save PNG"));
     },
