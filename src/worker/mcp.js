@@ -705,12 +705,16 @@ function getFindAllCached(origin, focused) {
   return boundedSet(findAllCache, key, entry, MAX_ORIGINS * 2);
 }
 
-// When the full winner is unavailable, a runner-up can just describe the
-// input ("transcribe this narration"). Require it to win a requested step
-// independently. Bound the extra searches to two steps in the ranker's window.
+// A runner-up can just describe the input ("transcribe this narration").
+// Check at most two steps independently, keeping each step's input context.
 function requestedSteps(query) {
   const steps = query.slice(0, 512).split(/\b(?:and(?: then)?|then|also|plus)\b|[;&+]/i, 2);
   return steps.map(step => {
+    if (steps.length > 1) {
+      // "I have a transcript and want it read aloud" asks for one job.
+      const clause = step.trim();
+      return /^(?:(?:i|we) have|(?:my|our|the) .+? has)\b/i.test(clause) ? "" : clause;
+    }
     // Keep the output in "turn X into Y", or the action before an input
     // description. In "make X with Y larger" the last word is the result.
     const output = step.split(/\binto\b/i).at(-1).trim();
@@ -727,11 +731,29 @@ function findInEdition(input, query, focused) {
   const full = searchTools(input);
   const first = full.liveMatches[0];
   // A browse request has no winner, even when the first listing is absent.
-  if (full.liveMatches.length === full.totalLive || (first && DIRECTORY_ID_SET.has(first.id))) return scoped;
+  if (full.liveMatches.length === full.totalLive) return scoped;
 
   const steps = first && !getToolById(query) ? requestedSteps(query) : [];
-  const winners = steps.filter(step => step && step !== query).map(step => searchTools(step).liveMatches[0]?.id);
-  const liveMatches = scoped.liveMatches.filter(t => winners.includes(t.id));
+  const firstAvailable = first && DIRECTORY_ID_SET.has(first.id);
+  if (firstAvailable && steps.length < 2) return scoped;
+  // "And" can join two objects of one action. Unless the user names a
+  // sequence, check that the whole request supports both readings.
+  const requireBoth = firstAvailable && !/\bthen\b/i.test(query);
+  if (requireBoth && full.liveMatches.every(t => DIRECTORY_ID_SET.has(t.id))) return scoped;
+
+  const winners = new Set();
+  for (const step of steps) {
+    if (!step || step === query) continue;
+    const match = searchTools(step);
+    const winner = match.liveMatches[0];
+    if (!winner || match.liveMatches.length === match.totalLive) continue;
+    if (requireBoth && !full.liveMatches.some(t => t.id === winner.id)) continue;
+    winners.add(winner.id);
+  }
+  // A complete first step can hide a missing second one. Do not promote
+  // incidental matches just because the other requested tool is missing.
+  if (firstAvailable && (winners.size < 2 || [...winners].every(id => DIRECTORY_ID_SET.has(id)))) return scoped;
+  const liveMatches = scoped.liveMatches.filter(t => winners.has(t.id));
   if (!liveMatches.length) return { ...scoped, liveMatches, boundary: full.boundary ?? NO_TOOL };
   return { ...scoped, liveMatches, partial: true };
 }
