@@ -53,6 +53,10 @@ Run `npm run qa -- tests/qa/start.spec.mjs tests/qa/field/onboarding.spec.mjs te
 
 Run `npm run qa -- tests/qa/e2e-images.spec.mjs` after changing Cutout or Upscale, or their reports. Each tool runs on the website and in a simulated ChatGPT card with synthetic pictures. The spec presses every control in its catalog, checks the saved file, and replays the reports through the Worker in memory. It covers basic, detailed and off on both surfaces, Global Privacy Control and Do Not Track, and one blocked model download per tool. With `E2E_PROD=1` the website and card flows run against production as `X-ToolDrawer-Probe: audit`, and `E2E_OUT=<file>` lists the event IDs to look up in PostHog.
 
+## Image Generator
+
+Run `npm run qa -- tests/qa/image-generator.spec.mjs` after changing the private generator's panel or its progress. It mounts the real panel with the site's styles in desktop Chrome and scripts the engine, so it needs no GPU or model files. It checks the action and Cancel through a download and a drawing, a cancelled download, editing consent, **View full size** and the saved PNG. It doesn't cover inference or the preview server.
+
 ## Chat panel size
 
 Run `npm run qa -- --grep 'auto-sized chat|vertical swipes'`.

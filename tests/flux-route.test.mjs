@@ -14,6 +14,7 @@ test("image preview requires the development binding, loopback and local relay",
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /Image Generator/);
+  assert.match(html, /optional PNG, JPEG or WebP picture to edit/);
   assert.doesNotMatch(html, /generate-image\.(md|webp)/);
   assert.match(html, /name="robots" content="noindex"/);
 });

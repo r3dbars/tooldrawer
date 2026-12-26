@@ -261,6 +261,8 @@ test("the smallest model is the default and each choice discloses and removes on
   assert.deepEqual([job.sent.width, job.sent.height, job.sent.allowDownload, job.sent.reference], [1024, 1024, true, undefined]);
   assert.ok(!("seed" in job.sent));
   assert.equal(p.model.disabled, true);
+  assert.ok(!p.button("Download 4.04 GB & generate"), "an accepted download is no longer offered");
+  assert.ok(p.button("Generate image").disabled);
   job.reply({ blob: new Blob(["png"]), width: 1024, height: 1024, stored: true, ready: true, resident: true, model: "q4" });
   assert.match(p.text(), /1024 × 1024 PNG · Created on this device with the 4\.04 GB model/);
   assert.equal(p.model.disabled, false);

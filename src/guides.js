@@ -44,7 +44,7 @@ const previewGuide = {
     steps: ["Describe a subject, a setting and a style.", "Download the model on first use.", "Check the picture and save the PNG."],
     question: "Will I need to download it again?",
     answer: "This browser can reuse the model on this site until site data is cleared or evicted.",
-    input: "Text", output: "Square, landscape or portrait PNG up to 1024 × 1024", limit: "Requires WebGPU, substantial GPU memory and about " +
+    input: "A description, plus an optional PNG, JPEG or WebP picture to edit", output: "Square, landscape or portrait PNG up to 1024 × 1024", limit: "Requires WebGPU, substantial GPU memory and about " +
       (typeof __FLUX_COMPACT__ !== "undefined" && __FLUX_COMPACT__ ? "4.5 GB of free storage for the standard model." : "16 GB of free storage."),
     related: ["upscale", "cutout"],
 };

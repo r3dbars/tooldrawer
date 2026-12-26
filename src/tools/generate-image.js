@@ -209,7 +209,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     activity.element,
     transfer,
     picture,
-    line(download, upscale, remove, ...(choices.q4 ? [fullSize] : [])),
+    line(download, ...(choices.q4 ? [fullSize] : []), upscale, remove),
     pro,
   );
   container.append(panel);
@@ -336,6 +336,8 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     }
     refreshOffer = undefined;
     clearTransfer();
+    // The status names the current step. An accepted offer must not linger.
+    if (action === "generate") submit.textContent = "Generate image";
     if (action !== "generate") release();
     pro.hidden = true;
     note.textContent = action === "inspect" ? checking :
