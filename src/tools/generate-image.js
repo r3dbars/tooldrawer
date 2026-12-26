@@ -1,3 +1,4 @@
+import { imageEvent } from "./image-events.js";
 import { imageComposition } from "./image-composition.js";
 import { el, editor, button, line, save } from "./controls.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
@@ -26,6 +27,7 @@ function checkDevice() {
 
 export function createImageTool({ container, onBusyChange, openLocal, onImageEvent }) {
   const delivery = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__ ? "direct" : "local";
+  if (delivery === "direct") onImageEvent ??= imageEvent;
   function emit(label) {
     try { onImageEvent?.(label); } catch { /* Reporting must never interrupt a job. */ }
   }

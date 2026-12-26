@@ -12,7 +12,7 @@ const total = prefix.length + tail.length;
 const first = `bytes=0-${prefix.length - 1}`;
 const last = `bytes=${prefix.length}-${total - 1}`;
 const name = "fixture/tiny.bin";
-const revision = "surrogate";
+const revision = JSON.parse(readFileSync(new URL("../public/flux/manifest.json", import.meta.url))).revision;
 const sha256 = createHash("sha256").update(prefix).update(tail).digest("hex");
 const parts = [prefix, tail].map(bytes => createHash("sha256").update(bytes).digest("base64"));
 const manifest = { revision, files: { [name]: { bytes: total, sha256, parts } } };

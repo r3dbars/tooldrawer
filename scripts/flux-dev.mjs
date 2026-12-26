@@ -13,14 +13,17 @@ import { startFluxPreview } from "./flux-preview.mjs";
 async function start() {
   const flags = readArgs("dev:flux", import.meta, {
     port: { type: "string", default: "60948" },
-    "site-port": { type: "string", default: "60949" },
+    "site-port": { type: "string", default: process.argv.includes("--beta") ? "61548" : "60949" },
+    beta: { type: "boolean" },
     "hugging-face": { type: "boolean" },
   });
+  const beta = Boolean(flags.beta);
+  if (beta && flags["hugging-face"]) refuse("Beta already uses direct downloads.", import.meta);
   const port = Number(flags.port), sitePort = Number(flags["site-port"]);
   if (![flags.port, flags["site-port"]].every(value => /^[1-9]\d{0,4}$/.test(value) && Number(value) <= 65535) ||
       port === sitePort) refuse("Choose two distinct ports from 1 to 65535.", import.meta);
   const direct = Boolean(flags["hugging-face"]);
-  if (!direct) {
+  if (!direct && !beta) {
     const { files } = JSON.parse(readFileSync(new URL("../public/flux/manifest.json", import.meta.url)));
     try {
       for (const pin of Object.values(files))
@@ -29,7 +32,8 @@ async function start() {
       console.warn("Local model incomplete. A saved browser copy can still run. For a new download restart with npm run dev:flux -- --hugging-face.");
     }
   }
-  const env = { ...process.env, TOOLDRAWER_FLUX_DEV: "1", WRANGLER_SEND_METRICS: "false" };
+  const env = { ...process.env, TOOLDRAWER_FLUX_DEV: beta ? "0" : "1",
+    TOOLDRAWER_FLUX_BETA: beta ? "1" : "0", WRANGLER_SEND_METRICS: "false" };
   const build = spawn("npm", ["run", "build:ui"], { env, stdio: "inherit", shell: process.platform === "win32" });
   const [code] = await once(build, "exit");
   if (code !== 0) return process.exitCode = code ?? 1;
@@ -39,7 +43,8 @@ async function start() {
   const site = spawn(process.execPath, ["node_modules/wrangler/bin/wrangler.js", "dev", "--infer-origin-from-routes=false",
     "--local", "--inspector-port", "0", "--ip", host, "--port", String(sitePort),
     "--persist-to", ".wrangler/flux-" + sitePort, "--show-interactive-dev-session=false",
-    "--var", "FLUX_DEV:1"], { env, stdio: "inherit" });
+    "--var", beta ? "FLUX_BETA:1" : "FLUX_DEV:1",
+    "--define", "__FLUX_BETA__:" + beta], { env, stdio: "inherit" });
   const done = once(site, "exit");
   let proxy;
   const stop = () => site.kill("SIGTERM");
@@ -58,9 +63,9 @@ async function start() {
       await delay(250);
     }
     if (site.exitCode !== null || site.signalCode) return process.exitCode = site.exitCode ?? 1;
-    proxy = await startFluxPreview({ port, sitePort, direct });
-    console.log(direct ? "Hugging Face downloads enabled (up to 16 GB)." : "Local model cache only.");
-    console.log("http://" + host + ":" + port + page);
+    if (!beta) proxy = await startFluxPreview({ port, sitePort, direct });
+    console.log(beta || direct ? "Hugging Face downloads enabled (up to 16 GB)." : "Local model cache only.");
+    console.log("http://" + host + ":" + (beta ? sitePort : port) + page);
     const [status] = await done;
     process.exitCode = status ?? 0;
   } finally {

@@ -127,11 +127,8 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
       crypto: webcrypto, btoa, performance, TextEncoder, Uint8Array,
       self: { location: { origin: "https://example.com" } },
       postMessage(data) {
-<<<<<<< HEAD
         if (data.status) (trace.statuses ??= []).push(data.status);
-=======
         if (data.ready && data.status) trace.ready.push(structuredClone(data));
->>>>>>> coord/flux-beta-engine
         if (data.transfer) trace.transfers.push(structuredClone(data.transfer));
         messages.push(structuredClone(data));
       },
@@ -426,7 +423,6 @@ test("invalid block counts and digests fail before any model file access", async
   assert.equal(trace.downloads.length, 0);
 });
 
-<<<<<<< HEAD
 test("masked storage allows an approved large download to start and reports uncertainty", async () => {
   const free = 10 * 1024 ** 3, usage = 12345;
   for (const delta of [-1, 0, 1]) {
@@ -453,7 +449,6 @@ test("masked storage allows an approved large download to start and reports unce
   assert.match((await download()).error, /disk space/);
   assert.deepEqual(trace.generated, []);
 });
-=======
 const directJob = { delivery: "direct", allowDownload: true, prompt: "A paper boat" };
 
 test("direct delivery requires the fixed revision and fresh boolean consent before import", async () => {
@@ -548,4 +543,3 @@ test("only an exact 10 GiB quota pad permits an oversized attempt, real write er
   assert.deepEqual(trace.downloads, [["item", 0]]);
   assert.deepEqual(trace.ready, []);
 });
->>>>>>> coord/flux-beta-engine

@@ -29,14 +29,15 @@ test("real worker checks the fresh inventory, stops before graphics and strips n
     estimate: () => ({ usage: 1, quota: 15975635268 }),
     getDirectory() { throw Error("private detail"); },
   };
-  const context = { navigator: { storage }, AbortController, setTimeout, clearTimeout, postMessage(value) { result = value; } };
+  const context = { navigator: { storage, locks: { request() {} } }, crypto: globalThis.crypto,
+    OffscreenCanvas: class { getContext() {} convertToBlob() {} }, AbortController, setTimeout, clearTimeout, postMessage(value) { result = value; } };
   context.self = context;
   vm.runInNewContext(request("/probe.js").body, context);
   await context.onmessage({ data: true });
   assert.equal(result.code, "desktop");
   await context.onmessage({ data: false });
   assert.equal(result.code, "quota");
-  storage.estimate = () => ({ usage: 0, quota: 15975635268 });
+  storage.estimate = () => ({ usage: 0, quota: 20000000000 });
   await context.onmessage({ data: false });
   assert.equal(result.code, "opfs");
   assert.doesNotMatch(result.message, /private/);
