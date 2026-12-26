@@ -4,7 +4,7 @@
 // never adds fake tools to product code. Exits 1 on any strict threshold failure unless --report-only
 // is explicitly passed.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { guardArgs, isMain, refuse } from "./args.mjs";
@@ -84,6 +84,30 @@ export function parseScaleArgs(argv) {
   return opts;
 }
 
+function checkOutput(evidencePath, output) {
+  if (!output) return;
+  const evidence = statSync(evidencePath, { bigint: true });
+  if (output.dev === evidence.dev && output.ino === evidence.ino) {
+    throw new Error("--out must not refer to the private catalog review.");
+  }
+}
+
+export function writeScaleReport({ out, catalogAware }, report) {
+  const text = JSON.stringify(report, null, 2) + "\n";
+  mkdirSync(dirname(out), { recursive: true });
+  if (!catalogAware) return writeFileSync(out, text);
+  // Recheck the opened file before truncating it. A link can change during
+  // a long measurement, even after a successful preflight.
+  const fd = openSync(out, constants.O_WRONLY | constants.O_CREAT);
+  try {
+    checkOutput(catalogAware, fstatSync(fd, { bigint: true }));
+    ftruncateSync(fd);
+    writeFileSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function readGitCommit(repoRoot) {
   try {
     return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -109,6 +133,7 @@ export async function runScaleRegression(opts = {}, { repoRoot = REPO_ROOT, log 
     if (typeof opts.catalogAware !== "string" || !existsSync(opts.catalogAware)) {
       throw new Error("Missing private catalog review.");
     }
+    if (opts.out) checkOutput(opts.catalogAware, statSync(opts.out, { bigint: true, throwIfNoEntry: false }));
   }
   const measurements = [];
   const baseIds = readLiveCatalogIds(repoRoot);
@@ -242,10 +267,7 @@ if (isMain(import.meta)) {
   const opts = parseScaleArgs(process.argv.slice(2));
   try {
     const report = await runScaleRegression(opts, { log: opts.json ? console.error : console.log });
-    if (opts.out) {
-      mkdirSync(dirname(opts.out), { recursive: true });
-      writeFileSync(opts.out, JSON.stringify(report, null, 2) + "\n");
-    }
+    if (opts.out) writeScaleReport(opts, report);
     if (opts.json) console.log(JSON.stringify(report, null, 2));
     else console.log(formatSummary(report));
     if ((!report.summary.ok || report.catalogAware?.ok === false) && !opts.reportOnly) process.exitCode = 1;

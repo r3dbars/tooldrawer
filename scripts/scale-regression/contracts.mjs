@@ -91,7 +91,12 @@ function check(domain, id, pass, actual, expected, detail = "") {
 
 // The independent checker enforces 98% refusal and 100% first choice for
 // definite cases. Keep every other strict check in this second verdict.
-export function catalogGrowthVerdict(scopedRejected, review, strictChecks) {
+export function catalogGrowthVerdict({ scopedIds, scopedRejected }, review, strictChecks, currentIds) {
+  // currentIds comes from the unscaled prediction validated by the checker.
+  if (!Array.isArray(scopedIds) || scopedIds.length !== currentIds.length ||
+      !currentIds.every(id => scopedIds.includes(id))) {
+    throw new Error("Original scope differs from the unscaled catalog.");
+  }
   const { total, historicalNegatives, definite } = review;
   const legacy = strictChecks.find(c => c.id === "negatives_rejection_rate");
   if (total !== 61 || !Number.isInteger(scopedRejected) || scopedRejected < 0 || scopedRejected > total ||
@@ -112,7 +117,7 @@ export function evaluateCatalogGrowth(evidencePath, measurements, scaleResults, 
   const sizes = review.sizes.map((row, i) => {
     const result = scaleResults[i];
     if (row.size !== result.catalogTotal) throw new Error("Catalog size mismatch.");
-    return catalogGrowthVerdict(measurements[i].scopedRejected, row, result.evaluation.checks);
+    return catalogGrowthVerdict(measurements[i], row, result.evaluation.checks, predictions[0].ids);
   });
   const ok = sizes.every(s => s.ok) && (!generator || generator.evaluation.ok);
   return { evidenceSha256: review.evidenceSha256, sizes, ok };

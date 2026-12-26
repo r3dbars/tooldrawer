@@ -1,35 +1,41 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { linkSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { scoreGrowth } from "../scripts/check-search-growth.mjs";
-import { parseScaleArgs, runScaleRegression } from "../scripts/scale-regression.mjs";
+import { parseScaleArgs, runScaleRegression, writeScaleReport } from "../scripts/scale-regression.mjs";
 import { catalogGrowthVerdict, evaluateCatalogGrowth, evaluateScaleMetrics } from "../scripts/scale-regression/contracts.mjs";
 import { measureCatalogGrowth } from "../scripts/scale-regression/measure.mjs";
 import { searchTools } from "../src/worker/find-tool-search.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
-const negQueries = Array.from({ length: 61 }, (_, i) => ({ query: `Invented job number ${i}` }));
+const negQueries = Array.from({ length: 61 }, (_, i) => ({
+  query: `Invented job number ${i}`,
+  full: { totalLive: 2, refused: true, ids: ["cutout"] },
+}));
 const baseIds = ["voice"];
 const liveCatalog = [{ id: "voice" }, { id: "cutout" }];
 
-test("the scaled search gets every query with the original scope and with the full catalog", () => {
+test("only scoped search runs again, preserving the first answer even with a contradictory boundary", () => {
   const calls = [];
   const result = measureCatalogGrowth({
     baseIds, liveCatalog, negQueries,
     searchTools(query, scope) {
-      calls.push({ query, scope });
-      if (scope) {
-        assert.deepEqual(scope, { voice: true });
-        return { totalLive: 1, boundary: query === negQueries[1].query ? null : {}, liveMatches: query === negQueries[0].query ? [liveCatalog[0]] : [] };
-      }
-      return { totalLive: 2, boundary: {}, liveMatches: [liveCatalog[1]] };
+      calls.push(query);
+      assert.deepEqual(scope, { voice: true });
+      return {
+        totalLive: 1,
+        boundary: query === negQueries[1].query ? null : {},
+        liveMatches: query === negQueries[0].query ? [liveCatalog[0]] : [],
+      };
     },
   });
   assert.equal(result.scopedRejected, 59);
-  for (const scoped of [true, false]) {
-    assert.deepEqual(calls.filter(c => Boolean(c.scope) === scoped).map(c => c.query), negQueries.map(q => q.query));
-  }
+  assert.deepEqual(result.scopedIds, baseIds);
+  assert.deepEqual(calls, negQueries.map(q => q.query));
   assert.deepEqual(result.prediction.rows[0], {
     row: 1, digest: createHash("sha256").update(negQueries[0].query).digest("hex"), refused: true, first: "cutout",
   });
@@ -38,7 +44,10 @@ test("the scaled search gets every query with the original scope and with the fu
 
 test("real search can refuse a job in the original scope and offer the correct tool in the full catalog", () => {
   const liveCatalog = TOOLS_CATALOG.filter(t => t.status === "live");
-  const queries = negQueries.map(() => ({ query: "remove the background from my dog photo" }));
+  const query = "remove the background from my dog photo";
+  const r = searchTools(query);
+  const full = { totalLive: r.totalLive, refused: Boolean(r.boundary), ids: r.liveMatches.map(t => t.id) };
+  const queries = negQueries.map(() => ({ query, full }));
   const result = measureCatalogGrowth({ baseIds, liveCatalog, negQueries: queries, searchTools });
   assert.equal(result.scopedRejected, 61);
   assert.ok(result.prediction.rows.every(r => r.first === "cutout" && !r.refused));
@@ -49,6 +58,9 @@ test("lost capabilities, truncated controls and unscoped answers fail closed", (
   for (const change of [
     { baseIds: [] }, { baseIds: ["transcribe"] }, { baseIds: ["voice", "voice"] },
     { negQueries: negQueries.slice(1) }, { liveCatalog: [liveCatalog[0], liveCatalog[0]] },
+    ...[undefined, { totalLive: 2, refused: true, ids: ["unknown"] }, { totalLive: 2, ids: [] }].map(full => ({
+      negQueries: [{ ...negQueries[0], full }, ...negQueries.slice(1)],
+    })),
     { searchTools: () => ({ totalLive: 2, liveMatches: [] }) },
     { searchTools: () => ({ totalLive: 1, liveMatches: [liveCatalog[1]] }) },
     { searchTools: () => ({ totalLive: 1, liveMatches: Array(1) }) },
@@ -90,26 +102,54 @@ test("the supplemental gate preserves the strict verdict, both ambiguous counts 
   const row = scoreGrowth(review, predictions).sizes[1];
   const legacy = strict(58);
   const before = structuredClone(legacy);
-  const report = catalogGrowthVerdict(60, row, legacy.checks);
+  const current = predictions[0].ids;
+  const verdict = (scopedRejected, checks, scopedIds = current) =>
+    catalogGrowthVerdict({ scopedRejected, scopedIds }, row, checks, current);
+  const report = verdict(60, legacy.checks, current.toReversed());
+  for (const ids of [current.with(0, "job-12"), predictions[1].ids, current.with(1, current[0]), []]) {
+    assert.throws(() => verdict(61, legacy.checks, ids), /Original scope/);
+  }
   assert.deepEqual(legacy, before);
   assert.equal(legacy.ok, false);
   assert.equal(report.ok, true);
   assert.equal(report.asUnsupported.rejected, 58);
   assert.equal(report.asUnsupported.unsupported, 59);
   assert.equal(report.asSupported.correct, 3);
-  assert.equal(catalogGrowthVerdict(59, row, legacy.checks).ok, false);
-  assert.equal(catalogGrowthVerdict(61, row, strict(58, 0).checks).ok, false);
-  assert.throws(() => catalogGrowthVerdict(61, row, strict(61).checks), /strict run/);
+  assert.equal(verdict(59, legacy.checks).ok, false);
+  assert.equal(verdict(61, strict(58, 0).checks).ok, false);
+  assert.throws(() => verdict(61, strict(61).checks), /strict run/);
   for (const count of [62, -1, undefined, 60.5]) {
-    assert.throws(() => catalogGrowthVerdict(count, row, legacy.checks), /strict run/);
+    assert.throws(() => verdict(count, legacy.checks), /strict run/);
   }
+});
+
+test("the checker sees strict wrong offers even if a replay would improve first choice at the same refusal count", () => {
+  const { review, predictions } = sample();
+  const { ids, rows } = predictions[1];
+  const measured = measureCatalogGrowth({
+    baseIds: predictions[0].ids,
+    liveCatalog: ids.map(id => ({ id })),
+    negQueries: negQueries.map(({ query }, i) => ({
+      query, full: { totalLive: ids.length, refused: rows[i].refused, ids: rows[i].refused ? [] : ["job-1"] },
+    })),
+    searchTools(query, scope) {
+      if (scope) return { totalLive: predictions[0].size, boundary: {}, liveMatches: [] };
+      const row = rows[negQueries.findIndex(q => q.query === query)];
+      return { totalLive: ids.length, boundary: row.refused, liveMatches: row.first ? [{ id: row.first }] : [] };
+    },
+  });
+  predictions[1] = measured.prediction;
+  const row = scoreGrowth(review, predictions).sizes[1];
+  assert.equal(row.definite.correct, 0);
+  assert.equal(catalogGrowthVerdict(measured, row, strict(58).checks, predictions[0].ids).ok, false);
 });
 
 test("wrong first or too many unsupported offers fail even with perfect original scope", () => {
   const { review, predictions } = sample();
   const verdict = () => {
     const row = scoreGrowth(review, predictions).sizes[1];
-    return catalogGrowthVerdict(61, row, strict(row.historicalNegatives.rejected).checks);
+    const scopedIds = predictions[0].ids;
+    return catalogGrowthVerdict({ scopedRejected: 61, scopedIds }, row, strict(row.historicalNegatives.rejected).checks, scopedIds);
   };
   const rows = predictions[1].rows;
   rows[0].first = "job-1";
@@ -136,4 +176,23 @@ test("only an explicit complete run with a pinned review can request a second ve
     assert.equal(run.stdout, "");
     assert.doesNotMatch(run.stderr, /absent-review/);
   }
+});
+
+test("preflight and the opened report file both reject aliases of the private review", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "scale-output-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const catalogAware = join(dir, "review");
+  writeFileSync(catalogAware, "private");
+  linkSync(catalogAware, join(dir, "hard"));
+  symlinkSync(catalogAware, join(dir, "soft"));
+  for (const path of ["review", "./review", "hard", "soft"]) {
+    const opts = { catalogAware, out: dir + "/" + path };
+    await assert.rejects(runScaleRegression(opts), /--out must not refer/);
+    assert.throws(() => writeScaleReport(opts, {}), /--out must not refer/);
+    assert.equal(readFileSync(catalogAware, "utf8"), "private");
+  }
+  const out = join(dir, "report");
+  writeFileSync(out, "long previous report");
+  writeScaleReport({ catalogAware, out }, {});
+  assert.equal(readFileSync(out, "utf8"), "{}\n");
 });

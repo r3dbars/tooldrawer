@@ -89,8 +89,8 @@ function extractMainHtml(html) {
   return m ? m[1] : html;
 }
 
-// Both calls use the same scaled model. A filtered full-catalog answer would
-// miss the effect of scope on the search boundary and the runner-up.
+// Reuse the exact full answers from the strict pass. Only the original
+// scope needs a separate search on the same scaled model.
 export function measureCatalogGrowth({ baseIds, liveCatalog, negQueries, searchTools }) {
   const ids = liveCatalog.map(t => t.id);
   const live = new Set(ids);
@@ -101,27 +101,26 @@ export function measureCatalogGrowth({ baseIds, liveCatalog, negQueries, searchT
   }
   if (negQueries.length !== 61) throw new Error("Expected all 61 historical negatives.");
   const scope = Object.freeze(Object.fromEntries(baseIds.map(id => [id, true])));
-  function verify(result, allowed) {
-    if (result?.totalLive !== allowed.size || !Array.isArray(result.liveMatches) ||
-        !Array.from(result.liveMatches).every(tool => allowed.has(tool?.id))) {
+  let scopedRejected = 0;
+  const rows = Array.from(negQueries, ({ query, full }, i) => {
+    if (full?.totalLive !== live.size || typeof full.refused !== "boolean" ||
+        !Array.isArray(full.ids) || !Array.from(full.ids).every(id => live.has(id))) {
+      throw new Error("Invalid full-catalog prediction from the strict run.");
+    }
+    const scoped = searchTools(query, scope);
+    if (scoped?.totalLive !== original.size || !Array.isArray(scoped.liveMatches) ||
+        !Array.from(scoped.liveMatches).every(tool => original.has(tool?.id))) {
       throw new Error("Invalid search result or out-of-scope match.");
     }
-  }
-  let scopedRejected = 0;
-  const rows = Array.from(negQueries, ({ query }, i) => {
-    const scoped = searchTools(query, scope);
-    verify(scoped, original);
     if (scoped.boundary && !scoped.liveMatches.length) scopedRejected++;
-    const full = searchTools(query);
-    verify(full, live);
     return {
       row: i + 1,
       digest: createHash("sha256").update(query).digest("hex"),
-      refused: Boolean(full.boundary),
-      first: full.liveMatches[0]?.id ?? null,
+      refused: full.refused,
+      first: full.ids[0] ?? null,
     };
   });
-  return { scopedRejected, prediction: { size: ids.length, ids, rows } };
+  return { scopedIds: Object.keys(scope), scopedRejected, prediction: { size: ids.length, ids, rows } };
 }
 
 export async function measureWorkspace(workDir, {
@@ -304,8 +303,11 @@ export async function measureWorkspace(workDir, {
 
   let negCorrect = 0;
   const negFpSamples = [];
-  for (const { query } of negQueries) {
+  for (const negative of negQueries) {
+    const { query } = negative;
     const r = searchTools(query);
+    // Snapshot the first choice and refusal together before any other search.
+    negative.full = { totalLive: r.totalLive, refused: Boolean(r.boundary), ids: r.liveMatches.map(t => t.id) };
     if (r.boundary && r.liveMatches.length === 0) negCorrect++;
     else if (negFpSamples.length < 10) negFpSamples.push({ query, got: r.liveMatches.slice(0, 3).map((t) => t.id) });
   }
