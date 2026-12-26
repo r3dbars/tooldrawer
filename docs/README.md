@@ -89,6 +89,6 @@ These are for maintainers.
 | [Directory submission](connector-submission.md) | Claude and ChatGPT directory submissions |
 | [Listing drafts](listings/README.md) | Copy and install links for MCP directories |
 | [Demos and onboarding](demos/README.md) | How people add ToolDrawer today, and switching to directory links |
-| [ToolDrawer 0.9.0](release-notes/next-package.md) | Package changes and guidance for upgrading |
+| [ToolDrawer 0.11.2](release-notes/next-package.md) | Package changes and guidance for upgrading |
 
 `scripts/listing-media.mjs` makes the tool pictures in `public/listing/`. `scripts/render-brand.mjs` makes the app icons and the share card.
