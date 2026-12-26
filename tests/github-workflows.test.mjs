@@ -10,12 +10,15 @@ test("npm publication requires a manual request for the exact public main commit
   assert.match(yml, /^  workflow_dispatch:/m);
   assert.doesNotMatch(yml, /^  (push|pull_request|workflow_run|schedule):/m);
   assert.match(yml, /publish:\n +description: [^\n]+\n +type: boolean\n +default: false/);
+  assert.match(yml, /override_check:\n +description: [^\n]+\n +type: boolean\n +default: false/);
+  assert.match(yml, /override_reason:\n +description: [^\n]+\n +type: string/);
   const guard = "github.repository == 'r3dbars/tooldrawer' && github.ref == 'refs/heads/main'";
   assert.ok(yml.includes("if: " + guard));
   assert.ok(yml.includes("if: inputs.publish && " + guard));
   assert.ok(yml.includes('test "$COMMIT" = "$GITHUB_SHA"'));
   assert.ok(yml.includes('repos/$GITHUB_REPOSITORY/commits/main'));
   assert.match(yml, /^ {4}environment: npm-publish$/m);
+  assert.match(yml, /^permissions:\n {2}contents: read\n {2}actions: read$/m);
 });
 
 test("only the isolated publish job gets an identity, and it must use the checked tarball", async () => {
@@ -28,12 +31,18 @@ test("only the isolated publish job gets an identity, and it must use the checke
   assert.match(verify, /actions\/upload-artifact@/);
   assert.match(publish, /needs: verify/);
   assert.match(publish, /id-token: write/);
+  assert.match(publish, /actions: read/);
   assert.doesNotMatch(publish, /actions\/checkout|npm (ci|install)|secrets\./);
   assert.match(publish, /actions\/download-artifact@/);
   const send = publish.indexOf("npm publish ./tooldrawer.tgz --ignore-scripts");
-  for (const check of ["openssl dgst -sha512", '"$EXPECTED"', "commits/main", "has($v)", "($v | parts) >"]) {
+  for (const check of ["openssl dgst -sha512", '"$EXPECTED"', "commits/main", "has($v)", "($v | parts) >",
+    "actions/workflows/check.yml/runs?head_sha=", '"$status" == completed && "$conclusion" == success',
+    "override_check requires a written reason"]) {
     assert.ok(publish.includes(check) && publish.indexOf(check) < send, check);
   }
+  // Verify refuses a red or missing Check run before packing; publish rechecks before npm.
+  assert.match(verify, /actions\/workflows\/check\.yml\/runs\?head_sha=/);
+  assert.match(verify, /override_check requires a written reason/);
   const confirm = publish.split("\n  confirm:\n")[1];
   assert.match(confirm, /needs: publish/);
   assert.match(confirm, /permissions: \{\}/);

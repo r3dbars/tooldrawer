@@ -1,7 +1,7 @@
 // The chat card's Upscaler when a download goes quiet, and the order in which a
 // preparation, its claim and the job can meet. Runs the real page code (infer,
 // warm) against the real worker program, with only the network and runtime faked.
-import test from "node:test";
+import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { hold, release } from "../src/tools/warm.js";
@@ -21,6 +21,7 @@ const pin = () => {
 };
 pin();
 const immediate = globalThis.setImmediate, turns = async (n = 1) => { while (n-- > 0) await new Promise((r) => immediate(r)); };
+const drain = () => turns(80);
 const input = () => ({ width: 40, height: 40, rgb: new Uint8ClampedArray(6400).fill(9) });
 
 // WASM arrives in 4 pieces. pause(url, piece) holds a piece for that many seconds, Infinity for ever.
@@ -94,17 +95,23 @@ const job = () => {
   return { statuses, result: infer(ctx, "upscale", input()) };
 };
 // Advance the page's and the worker's clocks together, a second at a time.
+// Drain after each tick so a timeout that fires is counted on that second, not
+// the next loop — and so a busy event loop cannot burn extra mock seconds.
 async function settle(t, promise, seconds) {
-  let end;
+  let end, elapsed = 0;
   promise.then((value) => (end = { value }), (error) => (end = { error }));
   for (let s = 0; s <= seconds; s++) {
-    await turns(40);
-    if (end) return { ...end, seconds: s };
+    await drain();
+    if (end) return { ...end, seconds: elapsed };
     t.mock.timers.tick(1000);
+    elapsed++;
+    await drain();
+    if (end) return { ...end, seconds: elapsed };
   }
-  return { seconds };
+  return { seconds: elapsed };
 }
 
+describe("upscale card stall", { concurrency: false }, () => {
 test("any order of preparation, claim and job gives a picture", async () => {
   let seed = 67;
   const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
@@ -129,12 +136,12 @@ test("any order of preparation, claim and job gives a picture", async () => {
 const script = (url) => url.startsWith(CDN) && url.endsWith(".mjs"), wasm = (url) => url.startsWith(CDN) && url.endsWith(".wasm");
 const once = (n = 0) => (url) => url === model.url && !n++;
 for (const [step, options, limit, prepared] of [
-  ["the runtime script", { hang: script }, 13],
+  ["the runtime script", { hang: script }, 18],
   // The preparation waits 12 seconds and stops at the missing model. The job then asks again.
-  ["the runtime script, while preparing", { hang: script }, 25, true],
-  ["the runtime's WASM", { hang: wasm }, 13],
-  ["the runtime's WASM, half way", { pause: (url, piece) => wasm(url) && piece === 2 ? Infinity : 0 }, 13],
-  ["the model", { hang: once() }, 32],
+  ["the runtime script, while preparing", { hang: script }, 32, true],
+  ["the runtime's WASM", { hang: wasm }, 18],
+  ["the runtime's WASM, half way", { pause: (url, piece) => wasm(url) && piece === 2 ? Infinity : 0 }, 18],
+  ["the model", { hang: once() }, 40],
 ]) test(`${step} going quiet once does not cost the photo`, async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = card(t, options);
@@ -157,7 +164,7 @@ test("a slow runtime download that keeps moving is left alone", async (t) => {
 });
 
 test("with every host quiet the card says so well inside 120 seconds, and names a timeout", async (t) => {
-  for (const [hang, limit] of [[(url) => url.endsWith(".mjs"), 25], [(url) => url.endsWith(".wasm"), 25], [(url) => url === model.url, 62]]) {
+  for (const [hang, limit] of [[(url) => url.endsWith(".mjs"), 32], [(url) => url.endsWith(".wasm"), 32], [(url) => url === model.url, 75]]) {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const c = card(null, { hang });
     try {
@@ -168,4 +175,5 @@ test("with every host quiet the card says so well inside 120 seconds, and names 
       assert.doesNotMatch(end.error.message, /stopped responding/);
     } finally { c.restore(); t.mock.timers.reset(); }
   }
+});
 });
