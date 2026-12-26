@@ -448,6 +448,12 @@ async function decodeChunk(runtime, chunkSamples, { signal } = {}) {
   return tokenizer.decode(generatedIds);
 }
 
+// Round on the sample clock. Decimal seconds can put a half-millisecond tie
+// just below the boundary. A nonempty clip needs at least one millisecond.
+function transcriptTime(samples) {
+  return samples === 0 ? 0 : Math.max(1, Math.round(samples / (SAMPLE_RATE / 1000))) / 1000;
+}
+
 function renderTranscript(format, { text, segments, durationSec, srt, vtt, words }) {
   switch (format) {
     case "text":
@@ -510,7 +516,7 @@ export async function transcribe({
   signal?.throwIfAborted();
 
   onProgress({ stage: "decode", message: "Decoding audio to 16 kHz mono", progress: 0 });
-  const videoClock = /\.(mp4|mov|webm|mkv)$/i.test(absInput);
+  const videoClock = /\.(mp4|m4v|mov|webm|mkv)$/i.test(absInput);
   const videoTiming = wordTimestamps && videoClock;
   const audio = videoTiming ? null : await openAudio(absInput, SAMPLE_RATE, { signal, videoClock });
   let samples = 0;
@@ -572,8 +578,9 @@ export async function transcribe({
         }
         if (!text) continue;
         texts.push(text);
+        const cueTime = (seconds) => transcriptTime(chunk.at + Math.round(seconds * SAMPLE_RATE));
         for (const cue of subtitleCues(text, chunk.samples, SAMPLE_RATE)) {
-          segments.push({ start: Number((done + cue.start).toFixed(3)), end: Number((done + cue.end).toFixed(3)), text: cue.text });
+          segments.push({ start: cueTime(cue.start), end: cueTime(cue.end), text: cue.text });
         }
       }
     } finally {
@@ -585,7 +592,7 @@ export async function transcribe({
   const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
   const result = {
-    durationSec: Number((samples / SAMPLE_RATE).toFixed(3)),
+    durationSec: transcriptTime(samples),
     text: texts.join(" "),
     ...(words && { version: 1, language: "en", words, analysisCached }),
     segments,

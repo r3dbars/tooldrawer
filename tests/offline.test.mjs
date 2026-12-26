@@ -9,7 +9,7 @@ import * as gen from "../src/worker/html.generated.js";
 import worker from "../src/worker/index.js";
 import { videoRuntime } from "../src/worker/video-runtime.js";
 import { CODE_PACKAGES, codeReport, isOfflineCode } from "../src/tools/offline-code.js";
-import { compactBucket } from "../src/tools/model-storage.js";
+import { compactBucket, sampleBucket } from "../src/tools/model-storage.js";
 import { webUpscaler } from "../src/tools/real-upscale.js";
 import { websiteCatalog } from "../src/worker/site-tools.js";
 import { publicAssets, withBuildFiles } from "./build-output.mjs";
@@ -77,13 +77,13 @@ function device(network = path => get(path)) {
     if (!d.online || d.limit-- <= 0) throw new TypeError("Failed to fetch");
     return url.origin === SITE ? d.network(url.pathname + url.search) : new Response("library " + url.pathname);
   }
-  d.start = (source = code) => {
+  d.start = (source = code, search = "") => {
     const on = {}, waits = [];
-    const self = { location: { origin: SITE }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: {} };
-    vm.runInNewContext(source, { self, caches, fetch, crypto, Response, Headers, Request, URL, TextDecoder, Uint8Array, Error, Object, Array, Promise, JSON, Date, Set, RegExp });
+    const self = { location: { origin: SITE, search }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: { active: d.active } };
+    vm.runInNewContext(source, { self, caches, fetch, crypto, Response, Headers, Request, URL, TextDecoder, Uint8Array, Error, Object, Array, Promise, JSON, Date, Set, RegExp, setTimeout, clearTimeout });
     const fire = async (name, event) => { on[name]({ waitUntil: p => waits.push(p), ...event }); return Promise.all(waits.splice(0)); };
     return {
-      install: async () => { await fire("install", {}); await fire("activate", {}); },
+      install: async () => { await fire("install", {}); await fire("activate", {}); d.active = self; },
       send: (data, ports = []) => fire("message", { data, ports }),
       // undefined when the worker leaves the request to the browser.
       ask: (path, init = {}) => {
@@ -242,6 +242,142 @@ const runtimeSite = build => path => path.startsWith("/edit-video-runtime/")
   : get(path);
 const moments = build => SITE + "/edit-video-runtime/moments-worker.js?v=" + build;
 
+test("two open tabs keep their own script and video worker through upgrade and rollback", async () => {
+  const old = gen.APP_BUILD, next = "aaaaaaaaaaaa", js = withBuildFiles(gen).TOOLS_JS;
+  const script = "/tools.js?v=" + gen.JS_VERSION, updated = js + "\n// second build";
+  const newScript = "/tools.js?v=" + sha(updated).slice(0, 12);
+  const upgrade = other().replace(`build:"${old}"`, `build:"${next}"`).replaceAll(script, newScript).replace(sha(js), sha(updated));
+  const d = device(runtimeSite(old)), first = d.start();
+  await first.install();
+  await first.send({ keep: [moments(old)] });
+  d.network = async path => {
+    if (path === newScript) return new Response(updated);
+    if (path === script) return new Response(updated, { headers: { "cache-control": "no-store" } });
+    const response = await runtimeSite(next)(path);
+    return response.headers.get("content-type")?.includes("text/html")
+      ? new Response((await response.text()).replaceAll(script, newScript)) : response;
+  };
+  for (const [source, active] of [[upgrade, newScript], [code, script]]) {
+    if (source === code) d.network = runtimeSite(old);
+    const controller = d.start(source);
+    await controller.install();
+    for (const online of [true, false]) {
+      d.online = online;
+      for (const [entry, body, build] of [[script, js, old], [newScript, updated, next]]) {
+        assert.equal(sha(await (await controller.ask(entry)).text()), sha(body));
+        assert.equal(await (await controller.ask(moments(build))).text(), "worker " + build);
+      }
+      assert.ok((await (await controller.ask("/find-moments", page)).text()).includes(`src="${active}"`));
+    }
+    d.online = true;
+  }
+});
+
+test("a tab missing its exact script, worker or library cannot run another release's bytes", async () => {
+  const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start();
+  await sw.install();
+  const paths = ["/tools.js?v=aaaaaaaaaaaa", moments("aaaaaaaaaaaa"), "/edit-video-runtime/ort.wasm.min.mjs?v=bbbbbbbbbbbb"];
+  const replies = await Promise.all(paths.map(path => sw.ask(path)));
+  assert.deepEqual(replies.map(r => r.ok), [false, false, false]);
+  for (const reply of replies) assert.equal(await reply.text(), "");
+});
+
+test("Clear cache wins over a second tab's queued save and a restarted controller", async () => {
+  const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start();
+  await sw.install();
+  const request = { keep: [moments(gen.APP_BUILD)], page: "/find-moments" };
+  d.asked.length = 0;
+  await Promise.all([sw.send({ forget: true }), sw.send(request)]);
+  await d.start().send(request);
+  assert.deepEqual([...d.stores.keys()], []);
+  assert.equal(d.asked.length, 0);
+  // A fresh installation can save again.
+  d.active = null;
+  const fresh = d.start();
+  await fresh.install();
+  await fresh.send(request);
+  d.online = false;
+  assert.equal(await (await fresh.ask(request.keep[0])).text(), "worker " + gen.APP_BUILD);
+});
+
+test("an automatic first install checks the model again after the worker script arrives", async () => {
+  const d = device(), model = { bucket: compactBucket, urls: [webUpscaler.url] };
+  for (const installModel of [null, model]) {
+    // With and without a broadcast, the page may still have its old keys.
+    const sw = d.start(code, "?auto");
+    const installing = sw.install();
+    await sw.send({ installModel });
+    await assert.rejects(installing, /Offline save cancelled/);
+    assert.equal(d.asked.length, 0);
+    assert.deepEqual([...d.stores.keys()], []);
+  }
+  await (await d.open(compactBucket)).put(webUpscaler.url, new Response("saved again"));
+  const fresh = d.start(code, "?auto");
+  await fresh.send({ installModel: model });
+  await fresh.install();
+  assert.equal(d.shells().length, 1);
+});
+
+test("a legacy tab reviving a cleared registration cannot start an offline copy on update", async () => {
+  const d = device(), old = d.start();
+  await old.install();
+  await old.send({ forget: true });
+  // A legacy worker tried to save old chunks and failed midway.
+  await (await d.open("td-offline-shell-partial")).put("/tools.js", new Response("partial"));
+  const next = d.start(other());
+  d.asked.length = 0;
+  await next.install();
+  await next.send({ keep: [], page: "/find-moments" });
+  assert.deepEqual([...d.stores.keys()], []);
+  assert.equal(d.asked.length, 0);
+  d.online = false;
+  await assert.rejects(next.ask("/find-moments", page), /Failed to fetch/);
+});
+
+test("a reused registration needs every saved model key, even after an empty cache reappears", async () => {
+  const d = device(runtimeSite(gen.APP_BUILD)), sw = d.start(), url = moments(gen.APP_BUILD);
+  await sw.install();
+  await sw.send({ forget: true });
+  const model = { bucket: compactBucket, urls: [webUpscaler.url, SITE + "/second-file"] };
+  const request = { keep: [url], model };
+  await (await d.open(sampleBucket)).put("/example", new Response("sample"));
+  const empty = await d.open(compactBucket);
+  d.asked.length = 0;
+  await sw.send(request);
+  await sw.send({ keep: [url] }); // Stale message from an older tab.
+  await empty.put("/unrelated", new Response("runtime"));
+  await sw.send(request);
+  await empty.put(webUpscaler.url, new Response("synthetic"));
+  await sw.send(request);
+  assert.deepEqual([...d.stores.keys()], [sampleBucket, compactBucket]);
+  assert.equal(d.asked.length, 0);
+  await empty.put(model.urls[1], new Response("synthetic"));
+  await sw.send(request);
+  d.online = false;
+  assert.equal((await sw.ask("/find-moments", page)).status, 200);
+  assert.equal(await (await sw.ask(url)).text(), "worker " + gen.APP_BUILD);
+});
+
+test("an older controller finishing a save after Clear cache cannot reopen the code bucket", async () => {
+  const d = device(), first = d.start(), second = d.start(other());
+  await first.install();
+  await second.install();
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  d.network = async path => {
+    if (path === "/lecture-notes") {
+      started.resolve();
+      await resume.promise;
+    }
+    return get(path);
+  };
+  const saving = first.send({ keep: [SITE + "/favicon.png?v=6"], page: "/lecture-notes" });
+  await started.promise;
+  await second.send({ forget: true });
+  resume.resolve();
+  await saving;
+  assert.deepEqual([...d.stores.keys()], []);
+});
+
 test("a full cache during an upgrade leaves the working build offline until retry succeeds", async () => {
   const next = "aaaaaaaaaaaa", update = other().replace(`build:"${gen.APP_BUILD}"`, `build:"${next}"`);
   const path = "/find-moments", script = "/tools.js?v=" + gen.JS_VERSION;
@@ -344,13 +480,16 @@ test("Clear cache removes everything it saved", async () => {
 // The page's side, in a stand-in browser. `ready` never settles, as after an install that failed.
 test("Clear cache does not wait for a worker that cannot install, and waits for one that can still save", async t => {
   const { keepOffline, forgetOffline } = await import("../src/ui/offline.js?clear"), log = [];
-  const buckets = new Set(["td-offline-shell-half", "somebody-else"]);
+  const buckets = new Set([compactBucket, "td-offline-shell-half", "somebody-else"]);
   let registration;
   const window = new EventTarget();
   window.self = window.top = window;
   const stand = {
     window, isSecureContext: true, location: { pathname: "/voice", origin: SITE },
-    caches: { keys: async () => [...buckets], delete: async name => { log.push("delete"); return buckets.delete(name); } },
+    caches: {
+      keys: async () => [...buckets], delete: async name => { log.push("delete"); return buckets.delete(name); },
+      match: async (url, { cacheName }) => buckets.has(cacheName) && url === webUpscaler.url && new Response("saved"),
+    },
     navigator: { onLine: true, serviceWorker: Object.assign(new EventTarget(), {
       ready: new Promise(() => {}), register: async () => { log.push("register"); return registration; }, getRegistration: async () => registration,
     }) },
@@ -359,8 +498,10 @@ test("Clear cache does not wait for a worker that cannot install, and waits for 
   for (const name in stand) Object.defineProperty(globalThis, name, { configurable: true, value: stand[name] });
   t.after(() => { for (const [name, own] of before) own ? Object.defineProperty(globalThis, name, own) : delete globalThis[name]; });
 
-  keepOffline(true);
-  while (!log.includes("register")) await new Promise(resolve => setTimeout(resolve, 50));
+  keepOffline({ bucket: compactBucket, urls: [webUpscaler.url] });
+  for (let i = 0; i < 60 && !log.includes("register"); i++) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(log.includes("register"));
+  buckets.delete(compactBucket); // The app clears models before asking the worker to forget.
   const began = performance.now();
   await forgetOffline();
   assert.ok(performance.now() - began < 1000, "it finished at once");

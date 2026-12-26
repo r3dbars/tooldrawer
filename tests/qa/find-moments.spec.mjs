@@ -96,3 +96,46 @@ test("Find Video Moments opens inside the hosted MCP chat panel", { tag: ["@find
   await page.setContent(contents[0].text, { waitUntil: "domcontentloaded" });
   await expect(page.locator("#toolSwitch")).toBeVisible({ timeout: 15_000 });
 });
+
+test("Cancelling during video search setup discards the prepared frames", { tag: ["@find-moments", "@site"] }, async ({ page }) => {
+  // Hold init after the weights arrive. A real video can seek and draw, but
+  // neither the full audio read nor inference should start before ready.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "deviceMemory", { value: 8 });
+    Object.defineProperty(navigator, "maxTouchPoints", { value: 0 });
+    window.scanLog = [];
+    const draw = CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+      if (this.canvas.width === 224) window.scanLog.push("frame");
+      return draw.apply(this, args);
+    };
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      window.scanLog.push("audio");
+      return read.call(this);
+    };
+    window.Worker = class extends Worker {
+      postMessage(message, ...args) {
+        if (message?.type === "init") {
+          this.dispatchEvent(new MessageEvent("message", { data: { type: "progress", stage: "model_session" } }));
+          return;
+        }
+        window.scanLog.push(message.type);
+        super.postMessage(message, ...args);
+      }
+      terminate() {
+        window.scanLog.push("stop");
+        super.terminate();
+      }
+    };
+  });
+  await page.goto("/find-moments");
+  const panel = page.locator('main[data-panel="find-moments"]');
+  await panel.locator('input[type=file]').first().setInputFiles("public/examples/story.mp4");
+  const frames = Array(5).fill("frame");
+  await expect.poll(() => page.evaluate(() => window.scanLog)).toEqual(frames);
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => window.scanLog)).toEqual([...frames, "stop"]);
+  await expect(panel.locator(".fm")).toHaveCount(0);
+});

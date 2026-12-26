@@ -298,8 +298,7 @@ function buildSentryBody(dsn, e, environment, release) {
 const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "err_site", "backend", "model_id", "host_app", "platform", "browser",
   "device_class", "os_major", "major", "app_build", "status", "qa_run"];
 
-// A `td_error` event grouped by tool, stage and reason. The scrubbed message
-// goes in `extra`, never in a tag, the message or the fingerprint.
+// A `td_error` event grouped by tool, stage and reason.
 function buildSentryErrorBody(dsn, e, environment, release) {
   const event_id = e.id.replaceAll("-", "");
   const stage = typeof e.action === "string" ? e.action : "none";
@@ -321,7 +320,6 @@ function buildSentryErrorBody(dsn, e, environment, release) {
     fingerprint: [typeof e.tool === "string" ? e.tool : "none", stage, code],
     tags,
   };
-  if (typeof e.err_msg === "string" && e.basic !== true) item.extra = { err_msg: e.err_msg };
   return sentryEnvelope(dsn, item);
 }
 
@@ -417,7 +415,7 @@ export async function forward(env, events, send = fetch) {
   const region = env.POSTHOG_REGION;
   if (env.POSTHOG_PROJECT_TOKEN && (region === "us" || region === "eu")) {
     try {
-      const batch = events.map(({ event, id, visit, ...fields }) => postHogRecord(env, "td_" + event, id, visit, fields));
+      const batch = events.map(({ event, id, visit, err_msg: _dropped, ...fields }) => postHogRecord(env, "td_" + event, id, visit, fields));
       jobs.push(deliverPostHogRaw(env, postHogBody(env, batch), send));
     } catch {
       deliveryFailed("posthog", "build");

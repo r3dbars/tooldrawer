@@ -78,25 +78,30 @@ test("Clear keeps only newer entries, also after the marker leaves the ring", ()
   assert.equal(sinceClear(log, undefined), log);
 });
 
-test("the copied report has every section and no unscrubbed content", () => {
+test("the copied report keeps every section and omits even legacy error messages", () => {
   const canary = "zz-canary-7f3a";
   const dirty = [...log, {
     t: 6000, event: "error", action: "input_read", sent: false, fields: {
-      err_name: "NotReadableError", err_code: "unknown",
+      err_name: "NotReadableError", err_code: "unknown", message: "Quindle Meadow rehearsal.wav",
       // A message that slipped past the first scrub: quoted text, a path, a link and an email.
       err_msg: `Could not read "${canary} secret.wav" at /Users/someone/${canary}.wav from https://example.test/${canary} for ${canary}@example.test`,
       tool: "transcribe",
     },
-  }, { t: 6100, event: "action_taken", action: "copied", fields: { target: `"${canary}"`, note: `https://example.test/${canary}` }, sent: false }];
+  }, {
+    t: 6100, event: "action_taken", action: "copied", sent: false, fields: {
+      target: `"${canary}"`, note: `https://example.test/${canary}`, err_msg: "Quindle Meadow <file>",
+      msg: "Quindle", stack: "Meadow", err_name: "Quindle Meadow", err_code: "quindle", err_site: "meadow",
+    },
+  }];
   const text = buildReport(dirty, summary, { now: 6200, wall: Date.UTC(2026, 11, 17, 12, 0, 0) });
   assert.ok(!text.includes(canary), text);
-  assert.ok(!text.includes("someone"), text);
+  assert.doesNotMatch(text, /someone|Quindle|Meadow/i);
   assert.ok(!text.includes(RUN), "full run IDs stay out");
   assert.match(text, /^ToolDrawer diagnostics report\nBuild 0f1e2d3 · claude_ios/);
   assert.match(text, /Page opened 2026-12-17T11:59:53Z · now \+6\.2s/);
   assert.match(text, /\nErrors \(2\)\n/);
   assert.match(text, /input_read · NotReadableError · unknown/);
-  assert.match(text, /message: Could not read <q> at <path>/);
+  assert.doesNotMatch(text, /message:|err_msg|Could not read|Failed to fetch/);
   assert.match(text, /\nModel loading \(2\)\n/);
   assert.match(text, /\nRecent events, newest first \(13\)\n/);
   const lines = text.split("\n");

@@ -38,12 +38,12 @@ export function createMediaTools({
         _meta: { "tooldrawer.app/composition": compositionFor("find-moments") },
         description:
           "Find matching moments in a local video using plain-English queries, a reference photo or automatic highlights with TinyCLIP. " +
-          "For how-to questions or missing input, call with {} for a free browser tool. " +
+          "Pass {} for a free browser tool. " +
           "Use it to locate scenes or highlights and export MP4 clips or JPEG thumbnails via exportClipsDir or thumbnailsDir. " +
-          "Pass query, queries or imagePath to search, or omit them for highlights. " +
+          "Pass query, queries or imagePath to search, or omit them for highlights. Automatic highlights ignore minScore. " +
           "Not for speech transcripts (use transcribe), speaker diarization (use identify_speakers), cutting fillers or pauses (use edit_video), or vertical 9:16 cropping (use reframe_video). " +
-          "Requires ffmpeg on PATH; the first call downloads ~89 MB once and runs offline after. The video is never uploaded. " +
-          "Writes JSON when outputPath is set (only replaces if overwrite is true) and returns ranked moments, scores and clip paths.",
+          "Requires FFmpeg and an ~89 MB model download. Video is never uploaded. " +
+          "Returns ranked moments, scores and any clip paths. Pass outputPath to save JSON with chapters (only replaces if overwrite is true) and full=true for per-query lists.",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
             .describe("Absolute path to a local video file, e.g. demo.mp4 (MP4, MOV, MKV or WebM; requires ffmpeg)."),
@@ -112,11 +112,11 @@ export function createMediaTools({
         _meta: { "tooldrawer.app/composition": compositionFor("identify-speakers") },
         description:
           "Identify who speaks and when (up to 8 speakers) in a local audio or video file with Nemotron-3-Diarization. " +
-          "For how-to questions or missing input, call with {} for a free browser tool. " +
+          "Pass {} for a free browser tool. " +
           "Use it on interviews or podcasts to separate speaker turns and align a transcript via transcriptPath. " +
-          "Pass speakerNames to label voices, or omit outputPath to save <name>-speakers.json beside the input. " +
+          "Pass speakerNames to label voices. Without outputPath the tool saves <name>-speakers.<format> beside the input as JSON (default), SRT, VTT or TXT. " +
           "Not for transcribing speech (use transcribe), finding video moments (use find_moments), or separating music (use remove_music). " +
-          "WAV works directly; other formats need ffmpeg. The first call downloads ~83 MB once, then runs offline; audio is never uploaded. " +
+          "Use FFmpeg for non-WAV formats. The first run downloads ~83 MB. Audio is never uploaded. " +
           "Replaces a file only when overwrite is true and returns path, speakers, speakerCount and turnCount (set full=true for all turns).",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
@@ -162,12 +162,12 @@ export function createMediaTools({
         _meta: { "tooldrawer.app/composition": compositionFor("remove-music") },
         description:
           "Remove background music from a local audio or video file with SCNet and save a clean stereo voice WAV or stream-copied video. " +
-          "For how-to questions or missing input, call with {} for a free browser tool. " +
+          "Pass {} for a free browser tool. " +
           "Use it when speech sits over songs or music beds. " +
-          "Pass stem to save voice (default), music or both, or set keepVideo=false for audio only. " +
+          "Pass stem to save voice (default), music or both. Video outputs support MP4, M4V, MOV, MKV and WebM. For audio only use a .wav path or keepVideo=false. " +
           "Not for room noise or pauses (use clean_audio), cutting video fillers (use edit_video), or speaker labels (use identify_speakers). " +
-          "WAV works directly; other formats need ffmpeg. The first call downloads ~43 MB once, then runs offline; files are never uploaded. " +
-          "Replaces a file only when overwrite is true and returns path, musicPath, durationSec, musicRemovedDb and voiceRatio.",
+          "Use FFmpeg for non-WAV formats. The model downloads ~43 MB once. Files are never uploaded. " +
+          "Replaces a file only when overwrite is true. Returns path, durationSec, musicRemovedDb and voiceRatio. Returns musicPath only for a separate music WAV.",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
             .describe("Absolute path to a local audio or video file, e.g. vlog.mp4 (WAV natively; MP3, M4A, FLAC, OGG, MP4, MOV, MKV, WebM via ffmpeg)."),

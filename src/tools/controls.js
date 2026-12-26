@@ -208,6 +208,8 @@ export function save(blob, name) {
 // A native chooser can return after host cancellation or a panel switch.
 // Detach that chooser and keep a fresh input for the next selection.
 export function resetPicker(input) {
+  // Chrome clones the selection too, so choosing the same file again would fire cancel.
+  input.value = "";
   const next = input.cloneNode();
   next.onchange = input.onchange;
   next.oncancel = input.oncancel;

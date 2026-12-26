@@ -55,7 +55,13 @@ export async function serveWorker(worker) {
 
 // Offline browser QA only. Keep the six origin-only downloads separate from the
 // ordinary video cache, where an absent file deliberately exercises the network.
-const offlineWeights = env => env.QA_MODEL_CACHE === "1" && env.QA_OFFLINE_WEIGHTS === "1";
+function offlineWeights(env) {
+  if (env.QA_MODEL_CACHE !== "1" || env.QA_OFFLINE_WEIGHTS !== "1") return false;
+  if (env.E2E_PROD || env.QA_DIRECTORY_ORIGIN)
+    throw Error("Offline weights require local QA. Unset E2E_PROD and QA_DIRECTORY_ORIGIN.");
+  return true;
+}
+
 const ORIGIN_PINS = new Map([...FIND_MOMENTS_ASSETS, ...IDENTIFY_SPEAKERS_ASSETS, ...REMOVE_MUSIC_ASSETS]
   .map(({ url, pin }) => [url, pin]));
 ORIGIN_PINS.set(UPSCALE_MODEL.url, {

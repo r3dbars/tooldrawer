@@ -24,7 +24,8 @@ import { step } from "./stage.mjs";
 // is part of the key, so older entries are never read again and age out.
 // v4: native speaker matching keeps silence before a delayed audio stream.
 // v5: native frame times and duration include speech before the first picture.
-export const ANALYZER_VERSION = "reframe-analysis-v5";
+// v6: a delayed variable-rate MP4 or offset WebM could cache an inflated duration before export failed.
+export const ANALYZER_VERSION = "reframe-analysis-v6";
 export const DEFAULT_MAX_ENTRY_BYTES = 16 * 2 ** 20;
 export const DEFAULT_MAX_ENTRIES = 20;
 export const DEFAULT_MAX_TOTAL_BYTES = 64 * 2 ** 20;

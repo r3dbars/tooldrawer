@@ -402,6 +402,26 @@ test("pauses measured block by block are cut the same as in the whole take", () 
   assert.ok(same(Float32Array.from(pieces.flatMap((p) => [...p])), whole.audio));
 });
 
+test("saved subtitles round the last sample to milliseconds and keep the final line", async (t) => {
+  const dir = await folder(t);
+  const captionScript = "The lights are on across the harbor and the last ferry is here.";
+  // At 16 kHz a millisecond is 16 samples. Even 2.0035 * 1000 falls just below 2003.5.
+  for (const [samples, ms] of [[16007, 1000], [16008, 1001], [16009, 1001], [32056, 2004], [7, 1]]) {
+    const inputPath = join(dir, `${samples}.wav`);
+    await writeFile(inputPath, await wavOf(new Float32Array(samples).fill(0.25), 16000));
+    for (const [ext, sep] of [["srt", ","], ["vtt", "."]]) {
+      const outputPath = join(dir, `${samples}.${ext}`);
+      const result = await transcribe({ inputPath, outputPath, captionScript, offline: true });
+      const saved = await readFile(outputPath, "utf8");
+      const end = (ms / 1000).toFixed(3).padStart(6, "0").replace(".", sep);
+      assert.ok(saved.includes(` --> 00:00:${end}\n`), saved);
+      assert.equal(result.durationSec, ms / 1000);
+      assert.equal(result.segments.at(-1).end, result.durationSec);
+      assert.equal(saved.trimEnd().split("\n").slice(-2).join(" "), captionScript);
+    }
+  }
+});
+
 test("the transcript format is the one asked for, then the file name's, then text", () => {
   for (const [name, format] of [["a.srt", "srt"], ["a.VTT ", "vtt"], ["a.json", "json"], ["a.txt", "text"], ["a.md", "text"], ["a", "text"], ["take v1.2", "text"], ["srt", "text"], [undefined, "text"]]) {
     assert.equal(transcriptFormat(undefined, name), format, String(name));

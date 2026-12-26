@@ -133,6 +133,27 @@ async function json(...args) {
   return body;
 }
 
+test("recording summaries include video inputs and the FFmpeg requirement", async () => {
+  const { tools } = await json("list", "--json");
+  for (const name of ["transcribe", "clean-audio"]) {
+    const tool = tools.find(t => t.cliName === name);
+    assert.match(tool.inputSummary, /WAV.*audio.*video.*FFmpeg/i);
+    assert.equal((await json("schema", name)).inputSummary, tool.inputSummary);
+  }
+});
+
+test("remove-music lists M4V input and output without replacing the schemas", async () => {
+  const { tools } = await json("list", "--json");
+  const tool = tools.find(t => t.cliName === "remove-music");
+  const schema = await json("schema", tool.cliName);
+  for (const field of ["input", "output"]) {
+    assert.match(tool[field], /\bM4V\b/);
+    assert.equal(tool[field + "Summary"], tool[field]);
+    assert.equal(schema[field + "Summary"], tool[field]);
+    assert.ok(schema[field].properties);
+  }
+});
+
 test("the opt-in index points every command, including batch, at its full schema", async () => {
   const index = await json("list", "--json", "--index");
   const full = await json("list", "--json");

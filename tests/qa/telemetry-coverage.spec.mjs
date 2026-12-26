@@ -25,6 +25,7 @@ import { judgeCard, judgeWeb, pickTools, report, settledWeb, writeMatrix, writeS
 // reports a model load only because an earlier tool left the weights behind shows up as a gap.
 const CARD = process.env.TD_COVERAGE_CARD === "1";
 const surface = CARD ? "card" : "web";
+const scope = { surface: CARD ? "panel" : "web", qaRun: process.env.QA_RUN };
 const PORT = Number(process.env.QA_PORT || 8937);
 const TOOLS = pickTools(process.env.TD_COVERAGE_TOOLS);
 if (!TOOLS.length) throw Error("No tools selected for this surface");
@@ -112,7 +113,7 @@ async function drawer(page, id, timeout) {
 // it began has ended (settledWeb), then a moment longer for late marks. Bounded: a tool that
 // never finishes shows up as a gap.
 async function settled(events, id, timeout) {
-  await expect.poll(() => settledWeb(events, id), { timeout }).toBe(true).catch(() => {});
+  await expect.poll(() => settledWeb(events, id, scope), { timeout }).toBe(true).catch(() => {});
 }
 
 test(`@coverage every live tool sends the full basic event set on ${surface}`, async ({ context, browser, request }) => {
@@ -164,7 +165,7 @@ test(`@coverage every live tool sends the full basic event set on ${surface}`, a
       await page.waitForTimeout(800);
       await page.close();
       if (ctx !== context) await ctx.close();
-      const row = (CARD ? judgeCard : judgeWeb)(tool, events);
+      const row = (CARD ? judgeCard : judgeWeb)(tool, events, scope);
       if (flow !== "ok") row.gaps.push("flow");
       rows[tool.id] = { ...row, flow, events: events.length, ms: Date.now() - t0 };
       writeMatrix(PORT, surface, { [tool.id]: rows[tool.id] }, { qa_run: process.env.QA_RUN });

@@ -5,8 +5,8 @@ import { directoryBuild } from "../edition.js";
 import { heapPct, watchPressure } from "./pressure.js";
 import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
-import { errorFields, isScrubbedMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, ERROR_CODES, FALLBACK_REASONS,
+import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
   RUN_MARK_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
 import { CALL_LINKS, MODEL_REV_LABELS, MODEL_VARIANTS, REF_CATS, RUNTIMES, VIA_LABELS } from "../telemetry/vocab.js";
 import { wasReported } from "../telemetry/reported.js";
@@ -503,8 +503,6 @@ function enable(on) {
 }
 
 export function metric(event, action, data = {}) {
-  // Only reportError, for an error we threw ourselves, may send a message. A
-  // caller's own err_msg never leaves, even when it looks scrubbed.
   if (data && typeof data === "object" && Object.hasOwn(data, "err_msg")) {
     const { err_msg: _dropped, ...rest } = data;
     data = rest;
@@ -517,10 +515,7 @@ export function metric(event, action, data = {}) {
 }
 
 // Queue one event. Returns whether it was queued for this consent period.
-// `message` is the scrubbed message of an error we threw ourselves: only
-// reportError passes one, and only detailed error reports send it. An err_msg
-// inside `data` is never sent, whatever event carries it.
-function send(event, action, data, message) {
+function send(event, action, data) {
   data = withToolContext(event, action, data);
   if (!visit || !canSend()) return false;
   try {
@@ -561,7 +556,7 @@ function send(event, action, data, message) {
     } else {
       // Detailed reports keep the same shape rule for whatever a caller
       // passes: a lowercase field name, and a value that is a number, a flag,
-      // a fixed label, an error constructor name or the scrubbed message. A
+      // a fixed label or an error constructor name. A
       // stray sentence, filename, link or object never leaves the page.
       const fields = {};
       for (const [k, v] of Object.entries({ ...device, ...data })) {
@@ -570,7 +565,6 @@ function send(event, action, data, message) {
             (k === "err_name" ? ERROR_NAME_SET.has(v) : label.test(v))))
           fields[k] = v;
       }
-      if (event === "error" && typeof message === "string" && isScrubbedMessage(message)) fields.err_msg = message;
       data = { ...fields, elapsed_ms };
     }
     // The envelope follows the same rule: a mistaken event, action or tool
@@ -801,14 +795,9 @@ export function reportError(stage, err, data = {}) {
     const online = globalThis.navigator?.onLine;
     if (typeof online === "boolean") fields.online = online;
     const { err_msg, ...bounded } = local;
-    // Only a message we threw ourselves, marked with a fixed code, may leave the
-    // device. Browser, library and host messages can carry a filename or text.
-    // A worker ErrorEvent keeps the browser's message even when the caller adds
-    // a fixed code, so it never counts.
-    const authored = typeof err?.code === "string" && ERROR_CODES.includes(err.code) && err?.name !== "ErrorEvent";
     const out = withToolContext("error", stage, { ...fields, ...bounded });
-    const message = reporting() && authored && err_msg && stage !== "host" ? err_msg : undefined;
-    const sent = !!visit && spend("error", 25) && send("error", stage, out, message);
+    // Even a fixed code can accompany a filename or free text. Keep the message local.
+    const sent = !!visit && spend("error", 25) && send("error", stage, out);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
   } catch {}
 }
@@ -1208,7 +1197,7 @@ function diagnosticsDisclosure(parent) {
   } catch {}
 }
 
-const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts, feedback and error messages with links, paths, filenames, emails, numbers and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text or chat content.";
+const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts and feedback with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text, error messages or chat content.";
 
 function syncPanelControls() {
   for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();

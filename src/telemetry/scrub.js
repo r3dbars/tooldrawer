@@ -4,13 +4,13 @@
 
 export const MAX_MSG = 160;
 
-// Remove anything a person could have supplied: links, hosts, paths, file
+// Remove common patterns from local Diagnostics: links, hosts, paths, file
 // names, emails, quoted text, long numbers and identifiers. Keep the shape of
 // the developer message.
 // The result is stable (scrubbing it again returns it unchanged), at most 160
 // printable ASCII characters, and never contains a quote, backslash, "@",
-// "://" or a run of 8 or more hex digits. The collector re-runs this function
-// and drops any err_msg that changes.
+// "://" or a run of 8 or more hex digits. Free text can survive, so a scrubbed
+// message must still stay on the device.
 function scrubOnce(m) {
   return m
     .replace(/\b(?:blob|data|file|chrome-extension|moz-extension|safari-web-extension|webkit-masked-url):[^\s'"`)>\]]*/gi, "<url>")
@@ -54,8 +54,7 @@ export function scrubMessage(message) {
   return m ? m : undefined;
 }
 
-// True when a string is exactly what scrubMessage produces for itself. The
-// collector uses this to accept err_msg; anything else is dropped.
+// True when a string is exactly what scrubMessage produces for itself.
 export function isScrubbedMessage(value) {
   return (
     typeof value === "string" &&

@@ -17,7 +17,8 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readArgs } from "../args.mjs";
+import { readArgs, refuse } from "../args.mjs";
+import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 import { newQaRun } from "../../src/telemetry/qa-run.js";
 import { matrixDir, pickTools } from "./telemetry-coverage.mjs";
 import { ROOT } from "./flows.mjs";
@@ -26,12 +27,15 @@ const values = readArgs("qa:coverage", import.meta, {
   tools: { type: "string" }, "cli-tools": { type: "string" }, "web-only": { type: "boolean" }, "cli-only": { type: "boolean" },
   alone: { type: "boolean" }, card: { type: "boolean" },
 });
-pickTools(values.tools);
+if (values["web-only"] && values["cli-only"]) refuse("Choose either --web-only or --cli-only.", import.meta);
 const port = Number(process.env.QA_PORT || 8937);
 const env = { ...process.env, QA_RUN: process.env.QA_RUN || newQaRun(), QA_PORT: String(port) };
 if (values.tools) env.TD_COVERAGE_TOOLS = values.tools;
 if (values.card) env.TD_COVERAGE_CARD = "1";
 if (values.alone) env.TD_COVERAGE_ALONE = "1";
+const browserTools = pickTools(values["cli-only"] ? values.tools : env.TD_COVERAGE_TOOLS).map(t => t.id);
+const cliTools = values["cli-tools"] ? values["cli-tools"].split(",").map(s => s.trim()).filter(Boolean)
+  : LOCAL_TOOLS.map(t => t.cliName);
 const started = Date.now();
 let failed = false;
 const step = (args) => {
@@ -43,10 +47,30 @@ if (!values["web-only"]) step([join(ROOT, "scripts/qa/telemetry-coverage-cli.mjs
   ...(values["cli-tools"] ? ["--tools", values["cli-tools"]] : [])]);
 const file = join(matrixDir(port), "matrix.json");
 try {
-  const { runs, summary } = JSON.parse(readFileSync(join(ROOT, file), "utf8"));
+  const matrix = JSON.parse(readFileSync(join(ROOT, file), "utf8"));
+  const { runs, summary } = matrix;
   // The file also keeps what an earlier run wrote for the other half.
-  const half = name => name + " " + (runs[name]?.qa_run === env.QA_RUN ? JSON.stringify(summary[name]) : "not run");
-  console.log("\nTelemetry coverage (" + env.QA_RUN + "): " + half(env.TD_COVERAGE_CARD === "1" ? "card" : "web") + ", " + half("cli"));
+  const half = (name, skipped) => {
+    if (skipped) return name + " not run";
+    const run = runs?.[name], result = summary?.[name];
+    // Only the final write names the number of tools. A partial matrix on a
+    // reused port may still contain passing rows from a previous invocation.
+    if (run?.qa_run !== env.QA_RUN || !(Date.parse(run.at) >= started) ||
+        !Number.isInteger(run.tools) || run.tools < 1 || run.tools !== result?.tools) {
+      failed = true;
+      return name + " missing current results";
+    }
+    const expected = new Set(name === "cli" ? cliTools : browserTools);
+    const ids = Object.keys(matrix[name] ?? {});
+    if (ids.length !== run.tools || ids.length !== expected.size || ids.some(id => !expected.has(id))) {
+      failed = true;
+      return name + " results do not match requested tools";
+    }
+    if (result.complete !== result.tools || result.missing || result.invalid) failed = true;
+    return name + " " + JSON.stringify(result);
+  };
+  const browser = half(env.TD_COVERAGE_CARD === "1" ? "card" : "web", values["cli-only"]);
+  console.log("\nTelemetry coverage (" + env.QA_RUN + "): " + browser + ", " + half("cli", values["web-only"]));
 } catch {
   console.log("\nNo matrix at " + file);
   failed = true;

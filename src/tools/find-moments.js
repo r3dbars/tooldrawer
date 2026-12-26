@@ -13,6 +13,7 @@ import {
   resetPicker,
   nextTask,
 } from "./controls.js";
+import { limitedDevice } from "./device.js";
 import { workerLoad } from "./worker-load.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -73,6 +74,10 @@ export async function runFindMoments(ctx, files) {
   const wsSignal = workspaceController.signal;
   signal.addEventListener("abort", () => workspaceController.abort(signal.reason), { once: true });
 
+  // After the weights arrive, prepare at most one batch during session setup.
+  // A worker without a session progress event simply waits for init as before.
+  let sessionStarting;
+  const starting = new Promise(resolve => { sessionStarting = resolve; });
   let modelInitProgress = 0;
   const workerClient = createWorkerClient(wsSignal, (msg) => {
     if (signal.aborted) return;
@@ -83,6 +88,7 @@ export async function runFindMoments(ctx, files) {
     } else if (msg.stage === "model_session") {
       load.fetched();
       ctx.status("Starting video search model…", 0.32);
+      if (!limitedDevice()) sessionStarting();
     }
   });
   ctx.cleanup(() => {
@@ -108,23 +114,30 @@ export async function runFindMoments(ctx, files) {
   const load = workerLoad("find-moments", signal);
   try {
     // Only init failures belong to the model. Metadata can fail independently.
-    const [, meta] = await Promise.all([
-      workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }).then(load.ready, error => {
-        load.fail(error);
-        throw error;
-      }),
-      loadVideoMetadata(scanVideo, scanUrl, signal),
+    let initialized = false;
+    const ready = workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }).then(() => {
+      load.ready();
+      initialized = true;
+      if (!wsSignal.aborted) ctx.status("Scanning video…", 0.35);
+    }, error => {
+      load.fail(error);
+      workspaceController.abort(error);
+      throw error;
+    });
+    const [meta] = await Promise.all([
+      loadVideoMetadata(scanVideo, scanUrl, wsSignal),
+      Promise.race([starting, ready]),
     ]);
-    signal.throwIfAborted();
+    wsSignal.throwIfAborted();
 
     duration = meta.duration;
     sampledFps = adaptiveFps(duration);
     const step = 1 / sampledFps;
     const timestamps = sampleTimestamps(duration, sampledFps);
 
-    ctx.status("Scanning video…", 0.35);
     frames = await scanFrames(file, scanVideo, timestamps, step, {
-      signal,
+      signal: wsSignal,
+      ready: initialized ? undefined : ready,
       encode: (frames, count) => workerClient.call("encodeFrames", { frames, count }, [frames.buffer]),
       onBatch: () => load.firstInfer(),
       thumbnail() {
@@ -132,7 +145,7 @@ export async function runFindMoments(ctx, files) {
         return thumbCanvas.toDataURL("image/jpeg", 0.72);
       },
       onFrame(fraction) {
-        ctx.status("Scanning video…", 0.35 + 0.63 * fraction);
+        if (initialized) ctx.status("Scanning video…", 0.35 + 0.63 * fraction);
         return nextTask();
       },
     });

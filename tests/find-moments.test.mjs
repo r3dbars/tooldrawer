@@ -560,3 +560,48 @@ test("shared scan keeps frame centers, full-frame high-quality pixels and the pa
     assert.equal(frame.audioRms, null);
   }
 });
+
+test("only the first batch of pixels can be prepared before the model is ready", async t => {
+  const { scanFrames } = await import("../src/tools/find-moments/scan.js");
+  const before = { document: globalThis.document, OfflineAudioContext: globalThis.OfflineAudioContext };
+  t.after(() => Object.assign(globalThis, before));
+  const log = [];
+  const context = {
+    drawImage() { log.push("draw"); },
+    getImageData() { return { data: new Uint8ClampedArray(224 * 224 * 4) }; },
+  };
+  globalThis.document = { createElement: () => ({ getContext: () => context }) };
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData() { throw Error("silent"); }
+  };
+  const file = { async arrayBuffer() { log.push("audio"); return new ArrayBuffer(0); } };
+  const video = {
+    duration: 9,
+    get currentTime() { return this.time ?? 0; },
+    set currentTime(time) { this.time = time; queueMicrotask(() => this.onseeked()); },
+  };
+  for (const outcome of ["cancel", "failure", "success"]) {
+    log.length = 0;
+    const gate = Promise.withResolvers();
+    const job = new AbortController();
+    const scan = scanFrames(file, video, sampleTimestamps(9, 1), 1, {
+      signal: job.signal, ready: gate.promise,
+      encode(pixels, count) {
+        log.push(count);
+        return { dim: 1, embeddings: new Float32Array(count) };
+      },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(log, Array(8).fill("draw"));
+    if (outcome === "cancel") job.abort();
+    if (outcome === "failure") gate.reject(Error("session failed"));
+    else gate.resolve();
+    if (outcome === "success") {
+      assert.equal((await scan).length, 9);
+      assert.deepEqual(log.slice(8), ["audio", 8, "draw", 1]);
+    } else {
+      await assert.rejects(scan, outcome === "cancel" ? { name: "AbortError" } : /session failed/);
+      assert.equal(log.length, 8);
+    }
+  }
+});
