@@ -132,9 +132,9 @@ function checkSchema({ path, id, task }, doc, md) {
     assert.deepEqual(how.step.map(step => compact(step.text)), doc.steps, path + " HowTo steps");
   }
   const faqs = ofType("FAQPage");
+  assert.deepEqual(doc.labels, facts.map(([label]) => label), path);
+  assert.deepEqual(doc.facts, facts.map(([, value]) => compact(value)), path);
   if (!task) {
-    assert.deepEqual(doc.labels, facts.map(([label]) => label), path);
-    assert.deepEqual(doc.facts, facts.map(([, value]) => compact(value)), path);
     assert.ok(doc.questions.includes(guides[id].question) && doc.paragraphs.includes(compact(guides[id].answer)), path);
     for (const faq of faqs) for (const q of faq.mainEntity) {
       assert.ok(doc.questions.includes(q.name) && doc.paragraphs.includes(compact(q.acceptedAnswer.text)), path);
@@ -145,13 +145,16 @@ function checkSchema({ path, id, task }, doc, md) {
   const [faq] = faqs;
   assert.equal(faq.url, origin + path, path);
   assert.equal(faq.name, doc.headings[0], path);
-  assert.equal(faq.description, doc.descriptions[0], path);
+  // The markup repeats the answer people see, not the search snippet.
+  assert.equal(faq.description, doc.intro[0], path);
   assert.equal(faq.about["@id"], app["@id"], path);
   assert.deepEqual(faq.mainEntity, task.faq.map(({ q, a }) => ({
     "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: plainText(a) },
   })), path);
   assert.deepEqual(doc.questions, faq.mainEntity.map(q => q.name), path);
-  assert.deepEqual(doc.paragraphs.slice(-doc.questions.length), faq.mainEntity.map(q => compact(q.acceptedAnswer.text)), path + " hidden or changed FAQ");
+  // The answers end the article, apart from the line that opens Tool details.
+  assert.match(doc.paragraphs.at(-1), /runs for free on your device/, path);
+  assert.deepEqual(doc.paragraphs.slice(-doc.questions.length - 1, -1), faq.mainEntity.map(q => compact(q.acceptedAnswer.text)), path + " hidden or changed FAQ");
 }
 
 function checkOutcome({ path, id, task }, doc, md) {

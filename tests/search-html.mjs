@@ -1,5 +1,9 @@
 // Parse a batch of offline Worker responses in one Bun process. Use the HTML
 // parser already required by build:ui. No browser, scripts, network or CSS layout.
+// After npm run build:ui, tests/search-page-audit.test.mjs starts this with bun and
+// pipes in a JSON list of pages. It prints what a reader can see on each.
+import { readArgs } from "../scripts/args.mjs";
+
 const entities = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " };
 const decode = text => text.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, key) => entities[key]);
 
@@ -38,8 +42,8 @@ function readPage(html) {
   collect("sections", "#search-page h2, #tool-guide h2");
   collect("questions", "#search-page h3, #tool-guide h3");
   collect("paragraphs", "#search-page p, #tool-guide p");
-  collect("labels", "#tool-guide dt");
-  collect("facts", "#tool-guide dd");
+  collect("labels", "#search-page dt, #tool-guide dt");
+  collect("facts", "#search-page dd, #tool-guide dd");
   reader.transform(visible);
   for (const key of Object.keys(fields)) fields[key] = fields[key].map(value => decode(value).replace(/\s+/g, " ").trim());
 
@@ -61,4 +65,5 @@ function readPage(html) {
   return fields;
 }
 
+readArgs(null, import.meta);
 console.log(JSON.stringify((await Bun.stdin.json()).map(readPage)));

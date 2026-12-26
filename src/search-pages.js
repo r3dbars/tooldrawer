@@ -300,7 +300,7 @@ export const SEARCH_PAGES = [
       {
         h: "Listen for the first word after an um",
         steps: [
-          "Choose Try a sample in [Remove Fillers & Pauses](/edit-video#example). The speaker says “The launch is still on track,” then hesitates before “but I need two more days.”",
+          "Choose Try a sample in [Remove Fillers & Pauses](/edit-video#example). It adds two ums to [this spoken update](/examples/speech/v1/af_heart-draft.mp3). The speaker says “The launch is still on track,” then hesitates before “but I need two more days.”",
           "Press Remove fillers. Look for the crossed-out um in the transcript. Play from “the launch” and listen for the start of “but.”",
           "If the cut sounds rushed, click the crossed-out word to put it back. Choose Save video and check the same sentence in the saved copy.",
         ],
@@ -331,7 +331,7 @@ export const SEARCH_PAGES = [
       {
         h: "Try it on a two-second silence",
         steps: [
-          "In [Remove Fillers & Pauses](/edit-video#example), choose Try a sample. Press Play and listen to the gap after “two more days for testing.”",
+          "In [Remove Fillers & Pauses](/edit-video#example), choose Try a sample. It adds a two-second gap to [this spoken update](/examples/speech/v1/af_heart-draft.mp3). Press Play and listen after “two more days for testing.”",
           "Select Shorten pauses. Replay that sentence and the question about Tuesday. You should hear a shorter wait and still hear the hesitation before the question.",
           "Watch each join in your own recording. Click a crossed-out pause to restore it if a gesture ends too soon. Press Save video to keep the shorter MP4 or WebM.",
         ],
@@ -365,7 +365,7 @@ export const SEARCH_PAGES = [
       {
         h: "Follow a conversation across the screen",
         steps: [
-          "Open [Reframe Video](/reframe-video#example) in Chrome on a computer and choose Try a sample. Press Play. The person on the left starts the update and the person on the right asks for more time.",
+          "Open [Reframe Video](/reframe-video#example) in Chrome on a computer and choose Try a sample. Press Play. The person on the left speaks with [this voice](/examples/speech/v1/af_heart-draft.mp3) and the person on the right with [this one](/examples/speech/v1/am_michael-draft.mp3).",
           "Pause where the voice changes. Select that section on the timeline and click a face in the wide picture to choose who appears in the vertical preview. In a narrow window, open Framing to see the wide shot.",
           "For a quick exchange, try Split screen where both faces are visible. Watch the cut to the close-up, then choose Save video.",
         ],
@@ -497,7 +497,7 @@ export const SEARCH_PAGES = [
       {
         h: "Find an object in your own footage",
         p: [
-          "Try a short English description such as “a green kettle on a table.” If the results look alike, add a color or use a still from another angle. Very brief appearances can fall between the frames the browser checks.",
+          "Try a short English description such as “a green kettle on a table.” If the results look alike, add a color or match a still from another angle. To look for a similar room, try [this studio photo](/examples/studio.webp). Very brief appearances can fall between the frames the browser checks.",
           `The model download is about ${DOWNLOAD_SIZE["find-moments"]}. The scan and photo comparison run locally without an account. Change your search while the video is open to reuse the scan.`,
         ],
       },

@@ -630,7 +630,7 @@ const TERMS_MODEL_LIST = [...new Set([...LIVE_TOOLS, ...siteTools].map((tool) =>
 
 export const renderSupportPage = makeOriginPageRenderer({
   title: "Help, Privacy and Terms | ToolDrawer",
-  description: "Help with ToolDrawer, private files, downloads and chat connectors.",
+  description: "Fix a stalled download, a tool that won’t open in chat or a result you can’t save. See what stays on your device and how to email ToolDrawer for help.",
   pathname: "/support",
   bodyParts: [
     `<h1 id="help">Help</h1>
@@ -654,6 +654,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <details class="topic"><summary id="iphone">On iPhone or iPad</summary>
     <p>Add ToolDrawer on claude.ai or chatgpt.com first. In the Claude app, look under + → Connectors.</p>
     <p>Phones have less memory than computers. If a tool reloads or stops partway, close other tabs and apps and try again, or use a computer for long recordings and large files.</p>
+    <p>For Remove Fillers &amp; Pauses, Add Captions and Reframe Video, use Chrome on a computer. We have not tested them on phones yet.</p>
     </details>
     <details class="topic"><summary id="coding-agents">Coding agents and the terminal</summary>
     <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.12 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
@@ -744,6 +745,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <details class="topic"><summary id="downloads">4. Model and library downloads</summary>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Remove Fillers &amp; Pauses, Add Captions and Reframe Video get their code from <code>tooldrawer.app</code> and their models from Hugging Face. Remove Fillers &amp; Pauses also gets two small files that prepare the sound from the Python Package Index (<code>files.pythonhosted.org</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text, audio or video is sent to them.</p>
 
+    <p>See <a href="/local-model-benchmarks.html">how the models did in our tests</a> or <a href="/local-models.html">search other local models</a>.</p>
     <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/gradium/phonon-31m-en">Phonon 31M</a> and <a href="https://huggingface.co/gradium/phonon-voices">Phonon Voices</a> (<a href="/licenses/phonon.txt">Apache 2.0</a>), <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
 
     <p>Remove Fillers &amp; Pauses uses Cohere Transcribe 2 Nano to read the words, Clarity to find hesitations and smaller models to check pauses, laughter and overlapping voices. See its <a href="/licenses/edit-video.txt">model and library notices</a> and the <a href="/licenses/clarity.txt">Clarity license (MIT)</a>. Your browser converts the Clarity weights to another file format on your device.</p>
