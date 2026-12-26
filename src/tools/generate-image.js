@@ -488,8 +488,10 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
           Math.max(width, height) > MAX_UPSCALE_SIDE ||
           width * height > MAX_UPSCALE_PIXELS ||
           result.size > MAX_UPSCALE_MB * 1e6;
-        // A staged retry succeeded. Avoid repeating the memory failure.
-        if (!composition.options().reference && retain && data.resident === false) pressure = true;
+        // Compact workers also stage large images by design. Only an actual
+        // memory failure should prevent later, smaller jobs from staying warm.
+        if (model.compact ? data.pressure === true :
+          !composition.options().reference && retain && data.resident === false) pressure = true;
         if (data.resident && !document.hidden && !pressure) park(w);
       }
       if (action === "remove" && (delivery === "direct" || offline || model.compact)) return removed();
