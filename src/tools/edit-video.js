@@ -309,19 +309,21 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   const keep = actionKey("Save video", { primary: true }), keys = el("div", "transport td-keys");
   keys.append(keep);
   // The last finished file, so saving or handing off the same cut again is instant.
-  let made = null, saved = "", exportJob = null;
+  let made = null, saved = "", exportJob = null, exportSignal = null;
   const files = finishedFiles(media.clearSaved);
   const version = () => JSON.stringify(edits.kept);
   async function finishExport() {
     const wanted = version();
     if (made?.version === wanted) return made;
-    if (exportJob) return exportJob;
+    // A cancelled save can take a while to stop. A new press starts a new one instead of waiting for it.
+    if (exportJob && !exportSignal?.aborted) return exportJob;
+    exportSignal = null;
     const pending = exportJob = (async () => {
       files.drop(made);
       made = null;
       let result, work;
       await ctx.run(async job => {
-        work = job.signal;
+        work = exportSignal = job.signal;
         job.status("Making your video…", 0);
         result = await media.exportVideo(file, edits.kept, {
           signal: job.signal,
