@@ -19,7 +19,9 @@ registerHooks({
       return {
         shortCircuit: true,
         format: "module",
-        source: "export const deliveredImport = (model) => import(model.npm); export function forgetImport() {}",
+        source: `export const deliveredImport = (model) => import(model.npm);
+          export const verifiedImport = () => ({ longClean: () => globalThis.__streamedClean });
+          export function forgetImport() {}`,
       };
     }
     if (url === "mock:rnnoise-clean-audio") {
@@ -333,14 +335,59 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
   const silentNote = silentDeck.children.find((c) => c.tagName === "SPAN");
   const [silentEditBtn] = silentMore.children[1].children;
 
+  assert.equal(silentMore.children[1].children[1].disabled, true);
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
   silentOrigBtn.onclick();
+  assert.equal(silentMore.children[1].children[1].disabled, false);
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
   silentCleanBtn.onclick();
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
   await silentEditBtn.onclick();
   assert.match(silentNote.textContent, /cleaned track sounds silent/, "silent warning is preserved when no long pauses found");
   assert.match(silentNote.textContent, /No long pauses found/);
+});
+
+test("streamed cleanup passes the stored WAV, never the display peaks or an oversized file", async t => {
+  const { checkReports } = await import("./reports.mjs");
+  const { MAX_FILE_MB } = await import("../src/tools/limits.js");
+  const { encodeWav } = await import("../src/tools/encode-wav.js");
+  checkReports(t, "clean-audio");
+  globalThis.HTMLMediaElement = class {};
+  t.after(() => {
+    delete globalThis.HTMLMediaElement;
+    delete globalThis.__streamedClean;
+  });
+  const track = value => ({
+    file: new File([encodeWav([new Int16Array(4800).fill(value)], 48000)], "track.wav", { type: "audio/wav" }),
+    peaks: [0.1],
+  });
+  const clean = track(4231), original = track(8000);
+  globalThis.__streamedClean = { clean, original, gain: 1, silent: false };
+  const input = new File([], "fictional-long-voice.wav");
+  Object.defineProperty(input, "size", { value: MAX_AUDIO_FILE_BYTES + 1 });
+  const opened = [];
+  let shown;
+  const ctx = {
+    tool: { id: "clean-audio" }, signal: new AbortController().signal,
+    status() {}, url: () => "blob:preview", cleanup() {},
+    show: (...nodes) => { shown = nodes; }, openLocal: (id, file) => opened.push({ id, file }),
+  };
+  await soundTool(ctx, input);
+  const [compare, , , more] = shown;
+  const [transcribe] = more.children[1].children;
+  assert.deepEqual(more.children[1].children.map(node => node.textContent), ["Transcribe"]);
+  await transcribe.onclick();
+  await compare.children[0].onclick();
+  await transcribe.onclick();
+  for (const [index, name, track] of [[0, "clean", clean], [1, "original", original]]) {
+    assert.equal(opened[index].id, "transcribe");
+    assert.equal(opened[index].file.name, `fictional-long-voice-${name}.wav`);
+    assert.deepEqual(await opened[index].file.arrayBuffer(), await track.file.arrayBuffer());
+  }
+  Object.defineProperty(clean.file, "size", { value: MAX_FILE_MB * 2 ** 20 + 1 });
+  await soundTool(ctx, input);
+  assert.equal(shown.length, 3, "playback and save remain without More options");
+  assert.match(shown[1].children.find(node => node.className === "note").textContent, /split it/);
 });
 
 // Hum under speech with a pause, ending part way through a frame.
@@ -465,4 +512,97 @@ test("infinite and missing samples in a float file count as silence, not the end
   for (let i = 44; i < wanted.length; i += 2) most = Math.max(most, Math.abs(got.readInt16LE(i) - wanted.readInt16LE(i)));
   assert.ok(most <= 1, `samples differ by up to ${most}`);
   assert.ok(wanted.subarray(-96000).some(v => v), "speech must follow the damage");
+});
+
+// Drive both panels on the stand-in page with distinct tracks and a marked
+// pause. Mock inference and decoding, then reopen both actual WAV exports.
+test("Music only playback still hands the full voice to cleanup and the clean WAV to Transcribe", async t => {
+  const { checkReports } = await import("./reports.mjs");
+  const { runRemoveMusic } = await import("../src/tools/remove-music.js");
+  const { encodeStereoWav, parsePcmWavBuffer, decodePcmWavToStereo44k } = await import("../src/tools/remove-music/core.js");
+  checkReports(t, "remove-music");
+  const oldWorker = globalThis.Worker, oldDecoder = globalThis.OfflineAudioContext;
+  t.after(() => {
+    globalThis.Worker = oldWorker;
+    globalThis.OfflineAudioContext = oldDecoder;
+    delete globalThis.__cleanAudioMock;
+  });
+  const voice = Float32Array.from({ length: 44100 }, (_, i) =>
+    i < 4410 || i >= 35280 ? 0.4 * Math.sin(i / 15) : 0);
+  const music = voice.map((_, i) => 0.1 * Math.cos(i / 4));
+  const mix = voice.map((v, i) => v + music[i]);
+  const input = new File([encodeStereoWav(mix, mix)], "fictional-mix.wav", { type: "audio/wav" });
+  const result = { voiceL: voice, voiceR: voice, musicL: music, musicR: music,
+    metrics: { voicePeak: 0.4, lowVoiceWarning: false } };
+  globalThis.Worker = class {
+    postMessage({ id }) { this.onmessage({ data: { type: "done", id, result } }); }
+    terminate() {}
+  };
+  const opened = [], dispose = [];
+  let shown;
+  const ctx = {
+    signal: new AbortController().signal, tool: { id: "remove-music" },
+    status() {}, url: () => "blob:preview", cleanup: fn => dispose.push(fn),
+    show: (...nodes) => { shown = nodes; }, openLocal: (id, file) => opened.push({ id, file }),
+  };
+  await runRemoveMusic(ctx, [input]);
+  const [tabs, deck, , more] = shown;
+  tabs.children[2].onclick();
+  const row = more.children[1].children.find(node => node.className === "tx-next");
+  assert.deepEqual(row.children.map(node => node.textContent), ["Clean up voice", "Transcribe", "Identify speakers"]);
+  const notice = deck.children.find(node => node.className === "rm-notice");
+  const unavailable = t.mock.method(File.prototype, "slice", () => { throw new DOMException("Unavailable", "NotReadableError"); });
+  await row.children[0].onclick();
+  unavailable.mock.restore();
+  assert.equal(opened.length, 0);
+  assert.match(notice.textContent, /Try again/);
+  for (const button of row.children) await button.onclick();
+  assert.equal(notice.textContent, "");
+  assert.deepEqual(opened.map(item => item.id), ["clean-audio", "transcribe", "identify-speakers"]);
+  for (const { file } of opened) {
+    assert.equal(file.name, "fictional-mix-voice.wav");
+    assert.equal(file.type, "audio/wav");
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), encodeStereoWav(voice, voice));
+  }
+  const late = row.children[0].onclick();
+  dispose.splice(0).forEach(fn => fn());
+  await late;
+  await row.children[0].onclick();
+  assert.equal(opened.length, 3, "retired mix cannot reopen a tool");
+
+  globalThis.__cleanAudioMock = { scale: 0.5, voice: 0 };
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData(bytes) {
+      const { mixL, mixR } = decodePcmWavToStereo44k(bytes, parsePcmWavBuffer(bytes), { targetRate: 48000 });
+      return { numberOfChannels: 2, length: mixL.length, getChannelData: i => i ? mixR : mixL };
+    }
+  };
+  ctx.tool = { id: "clean-audio" };
+  await soundTool(ctx, opened[0].file);
+  const transcribe = shown[3].children[1].children[1];
+  const stale = transcribe.onclick();
+  ctx.activation = 1;
+  await stale;
+  assert.equal(opened.length, 3, "switching away cancels a pending handoff");
+  await Promise.all([transcribe.onclick(), transcribe.onclick()]);
+  assert.equal(opened.length, 4);
+  const { id, file } = opened[3];
+  assert.equal(id, "transcribe");
+  assert.equal(file.name, "fictional-mix-voice-clean.wav");
+  const bytes = await file.arrayBuffer(), wav = parsePcmWavBuffer(bytes);
+  assert.deepEqual([wav.sampleRate, wav.channels, wav.frames], [48000, 1, 48000]);
+  const samples = new Int16Array(bytes, 44);
+  assert.ok(samples.slice(0, 4800).some(s => Math.abs(s) > 4000));
+  assert.ok(samples.slice(5000, 38000).every(s => !s), "the silence keeps its place");
+  assert.ok(samples.slice(38400).some(s => Math.abs(s) > 4000), "the last phrase survives");
+  dispose.splice(0).forEach(fn => fn());
+
+  ctx.tool = { id: "remove-music" };
+  result.voiceL = result.voiceR = new Float32Array(44100);
+  result.metrics = { voicePeak: 0, lowVoiceWarning: true };
+  await runRemoveMusic(ctx, [input]);
+  assert.ok(!shown[3].children[1].children.some(node => node.className === "tx-next"));
+  dispose.splice(0).forEach(fn => fn());
+  result.voiceR = voice.subarray(1);
+  await assert.rejects(runRemoveMusic(ctx, [input]), /incomplete/);
 });

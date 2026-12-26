@@ -553,8 +553,16 @@ export function mountDrawer(tool, options) {
       if (!job) retry.onclick = null;
       return warn("Empty file. Choose another copy.");
     }
-    if (clean && face.hidden && !job)
-      return warn("Choose Start over before opening another file.");
+    if (clean && face.hidden && !job && !confirmed && !again) {
+      if (via !== "other") return warn("Choose Start over before opening another file.");
+      // A deliberate handoff can use the staged replacement path. Keep the
+      // current recording available if the person declines or cleanup fails.
+      const epoch = resultEpoch, opened = activation;
+      return ask("Replace this recording? Save the current WAV first to keep it.", () => {
+        if (resultEpoch === epoch && activation === opened && !job)
+          openFiles(files, { via, confirmed: true });
+      }, "Replace recording");
+    }
     // A round trip between photo tools can land on a PNG the person still needs.
     // Let them keep it, and stage a confirmed replacement until it succeeds.
     if (typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__ && via === "other" &&

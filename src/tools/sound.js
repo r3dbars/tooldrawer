@@ -3,6 +3,7 @@ import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
+import { resultFile } from "./next-steps.js";
 import { el, line, button, nextTask, outputName, save } from "./controls.js";
 import { fallbackFields, wordLoadFailure } from "./inference.js";
 import { joinPiece, pauseMeter } from "./pauses.js";
@@ -13,7 +14,7 @@ import { markReported } from "../telemetry/reported.js";
 import { actionKey } from "../ui/components/controls.js";
 import { deliveredImport, forgetImport } from "./verified-import.js";
 import { loadDenoiser } from "./denoise-simd.js";
-import { MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS } from "./limits.js";
+import { MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB } from "./limits.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -689,10 +690,13 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   compare.setAttribute("role", "group");
   compare.setAttribute("aria-label", "Compare recordings");
   arrows(compare, "ArrowLeft", "ArrowRight");
-  const hint = silent ? "The cleaned track sounds silent. Check Original before saving." : "";
+  const tooLarge = stored && stored.clean.file.size > MAX_FILE_MB * 2 ** 20;
+  const hint = silent ? "The cleaned track sounds silent. Check Original before saving."
+    : tooLarge ? `This WAV is over ${MAX_FILE_MB} MB. Save it and split it into shorter parts to transcribe.` : "";
   const result = el("span", "note", hint);
   result.setAttribute("aria-live", "polite");
   function syncResult(next) {
+    transcribe.disabled = transferring || (silent && next !== original);
     if (next === shortened && shortened?.summary) {
       result.textContent = hint ? `${shortened.summary}. ${hint}` : shortened.summary;
     } else {
@@ -783,7 +787,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
         return;
       }
       shortened = version(audio, "shortened");
-      shortened.summary = removedSeconds.toFixed(1) + " s saved";
+      shortened.summary = removedSeconds.toFixed(1) + " s saved. Transcript times follow this edit";
     } else report("shorten");
     compare.append(shorter);
     choose(shortened);
@@ -804,18 +808,33 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   deck.append(result);
   const more = el("details", "more");
   more.ontoggle = () => { if (more.open) report("more_opened"); };
-  more.append(
-    el("summary", "", "More options"),
-    line(edit, button("Transcribe", async () => {
-      const chosen = selected, file = await chosen.file();
-      if (gone) return;
+  // Streamed results already have a complete WAV. Never re-encode the
+  // waveform peaks or send a shortened edit in place of the selected track.
+  let transferring = false;
+  const transcribe = button("Transcribe", async () => {
+    if (gone || ctx.signal.aborted || transcribe.disabled) return;
+    const chosen = selected, activation = ctx.activation;
+    transferring = transcribe.disabled = true;
+    try {
+      const file = resultFile(await chosen.file(), chosen.filename);
+      if (gone || ctx.signal.aborted || activation !== ctx.activation || selected !== chosen) return;
+      if (!file) throw new Error("Missing recording");
       report("transcribe_" + chosen.name, chosen.timing());
       ctx.openLocal("transcribe", file);
-    })),
-  );
+    } catch {
+      if (!gone && selected === chosen) result.textContent = "Couldn’t open the recording. Try again or save the WAV.";
+    } finally {
+      transferring = false;
+      transcribe.disabled = silent && selected !== original;
+    }
+  });
+  transcribe.disabled = silent;
+  const actions = stored ? [] : [edit];
+  if (typeof ctx.openLocal === "function" && !tooLarge) actions.push(transcribe);
+  if (actions.length) more.append(el("summary", "", "More options"), line(...actions));
   // Time to first value: the cleaned preview is ready to play.
   firstValue(ctx.tool.id, "first_preview", { model_id: "denoise", backend: "wasm" });
-  ctx.show(compare, deck, keys, ...(stored ? [] : [more]));
+  ctx.show(compare, deck, keys, ...(actions.length ? [more] : []));
 }
 export const CLEAN_MAX_SECONDS = 600;
 export const LONG_CLEAN_SECONDS = MAX_CLEAN_AUDIO_HOURS * 3600;

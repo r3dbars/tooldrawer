@@ -1,4 +1,4 @@
-import { test, expect, rpc } from "./fixture.mjs";
+import { test, expect, rpc, download, wav } from "./fixture.mjs";
 
 const STUB_WORKER = `
 self.onmessage = (event) => {
@@ -115,6 +115,33 @@ test("Remove Background Music runs the sample, switches A/B/C tracks and fits mo
   }
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(2);
+});
+
+test("Voice goes through cleanup to a checked transcript without cutting pauses", {
+  tag: ["@remove-music", "@clean-audio", "@transcribe"],
+}, async ({ page }) => {
+  await routeMusicWorker(page);
+  await page.goto("/remove-music");
+  const music = page.locator('main[data-panel="remove-music"]');
+  const clean = page.locator('main[data-panel="clean-audio"]');
+  const button = (panel, name) => panel.getByRole("button", { name, exact: true });
+  await music.locator('input[type="file"]').setInputFiles("public/examples/story.mp4");
+  await expect(button(music, "Save voice WAV")).toBeVisible({ timeout: 120_000 });
+  const voice = await download(page, button(music, "Save voice WAV"), /story-voice\.wav$/);
+  await button(music, "Music only").click();
+  await music.getByText("More options", { exact: true }).click();
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(322);
+  await button(music, "Clean up voice").click();
+  await expect(button(clean, "Cleaned")).toHaveAttribute("aria-pressed", "true", { timeout: 120_000 });
+  const cleaned = await download(page, button(clean, "Save clean WAV"), /story-voice-clean\.wav$/);
+  expect(wav(cleaned)).toBeCloseTo(wav(voice), 3);
+  await clean.getByText("More options", { exact: true }).click();
+  await button(clean, "Transcribe").click();
+  const output = page.locator("#tx-output");
+  await expect(output).toContainText(/red kite/i, { timeout: 120_000 });
+  const txt = await download(page, page.locator("#tx-txtBtn"), /story-voice-clean-transcript\.txt$/);
+  expect(txt.toString().trim()).toBe(await output.innerText());
 });
 
 test("Remove Background Music decodes non-44.1 kHz WAV responsively and cancels cleanly", { tag: ["@remove-music"] }, async ({ page }) => {

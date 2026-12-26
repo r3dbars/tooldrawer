@@ -124,10 +124,22 @@
   padding-top: 8px;
 }
 
-/* Share spare space after sizing each label. The rail wraps when both can't fit. */
-.rm-more-body .studio-btn {
+/* Cleanup leads on its own line. The other two share spare space after sizing
+   each label, and stack when both can't fit. */
+.rm-more-body .tx-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+[data-panel="remove-music"] .rm-more-body .tx-next > .studio-btn {
   flex: 1 1 auto;
   padding-inline: 8px;
+}
+
+[data-panel="remove-music"] .rm-more-body .tx-next > .studio-btn:first-child {
+  flex-basis: 100%;
 }
 
 .rm-stats {
