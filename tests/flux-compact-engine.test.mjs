@@ -117,6 +117,21 @@ for (const pack of Object.values(fluxCompact)) for (const [width, height] of siz
     t.diagnostic(`modeled peak ${e.counts().peak}, idle ${e.counts().live} bytes`);
   });
 
+test("progress reports keep the wording and counts the activity picture reads", async () => {
+  const e = engine(fluxCompact.q4), steps = [
+    "Reading your description · 9/27", "Reading your description · 18/27", "Reading your description · 27/27",
+    "Preparing image…", ...[1, 2, 3, 4].map(i => `Drawing · Step ${i} of 4`), "Finishing image…",
+  ];
+  const run = async options => {
+    e.messages.length = 0;
+    await e.job(options);
+    const said = e.messages.map(m => m.status).filter(Boolean);
+    assert.deepEqual(said.filter(s => s !== "Reading your description…"), steps);
+  };
+  await run({ width: 512, height: 512 });
+  await run({ width: 576, height: 1024 });
+});
+
 test("a new size or prompt keeps the weights and draws the new shape", async () => {
   const e = engine(fluxCompact.q4);
   for (const [width, height] of [...sizes, ...sizes.toReversed()]) {
