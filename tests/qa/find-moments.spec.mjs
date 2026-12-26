@@ -70,14 +70,16 @@ test("Find Video Moments runs the sample, ranks scenes, searches by query, suppo
   await expect(panel.locator("article.fm-card").first()).toBeVisible();
   await expect(panel.getByRole("button", { name: "Save JSON", exact: true })).toBeVisible();
 
-  // Keyboard access: focus card main button, Tab to sibling Save frame button.
+  // Keyboard access: choose a moment. The save buttons above the list act on it and hold still.
   const firstMain = panel.locator("article.fm-card .fm-card-main").first();
   await firstMain.focus();
   await expect(firstMain).toBeFocused();
-  await page.keyboard.press("Tab");
-  const saveFrameBtn = panel.locator("article.fm-card.is-selected").getByRole("button", { name: "Save frame", exact: true });
-  await expect(saveFrameBtn).toBeVisible();
-  await expect(saveFrameBtn).toBeFocused();
+  const saveFrameBtn = panel.getByRole("button", { name: "Save frame", exact: true });
+  const before = await saveFrameBtn.boundingBox();
+  await page.keyboard.press("Enter");
+  await expect(firstMain).toHaveAttribute("aria-pressed", "true");
+  await expect(saveFrameBtn).toBeEnabled();
+  expect((await saveFrameBtn.boundingBox()).y).toBe(before.y);
 
   // Clip window selector switches cleanly.
   await panel.getByRole("button", { name: "Clip window plus or minus 5 seconds" }).click();

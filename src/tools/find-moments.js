@@ -339,6 +339,61 @@ export async function runFindMoments(ctx, files) {
   summaryRight.append(padBar, summaryMeta);
   summaryRow.append(summaryText, summaryRight);
 
+  // One pair of save buttons for the highlighted moment, beside the clip length.
+  // Inside the cards they opened and closed with each choice and moved the list.
+  const chosen = () => state.moments[state.selectedIndex];
+  const clipNote = el("p", "fm-clip-note");
+  clipNote.setAttribute("role", "status");
+  const say = message => { clipNote.textContent = message; };
+  const saveFrameBtn = button("Save frame", async () => {
+    const m = chosen();
+    if (!m) return;
+    say("");
+    saveFrameBtn.disabled = true;
+    saveFrameBtn.textContent = "Saving…";
+    try {
+      const pngBlob = await captureFramePng(player, m.peakSec, wsSignal);
+      if (!wsSignal.aborted && pngBlob) {
+        const stamp = formatTimestamp(m.peakSec).replaceAll(":", "m") + "s";
+        save(pngBlob, outputName(file.name, `frame-${stamp}.png`, `frame-${stamp}.png`));
+      }
+    } catch (err) {
+      if (!isAbortError(err, wsSignal)) say("Could not save this frame. Try playing the video first.");
+    } finally {
+      if (!wsSignal.aborted) {
+        saveFrameBtn.disabled = !chosen();
+        saveFrameBtn.textContent = "Save frame";
+      }
+    }
+  });
+  const saveClipBtn = button("Save clip", async () => {
+    const m = chosen();
+    if (!m) return;
+    say("");
+    saveClipBtn.disabled = true;
+    saveClipBtn.textContent = "Saving clip…";
+    try {
+      const trimmed = await trimMomentClip(file, m.start, m.end, wsSignal);
+      if (wsSignal.aborted) return;
+      if (trimmed) {
+        const stamp = formatTimestamp(m.start).replaceAll(":", "m") + "s";
+        save(
+          trimmed.blob,
+          outputName(file.name, `moment-${m.rank}-${stamp}.${trimmed.ext}`, `moment-${m.rank}.${trimmed.ext}`),
+        );
+      } else say("Clip trim isn't supported in this browser. Use Save frame or Copy timestamps.");
+    } catch (err) {
+      if (!isAbortError(err, wsSignal)) say("Could not trim this clip here. Try Save frame or Copy timestamps.");
+    } finally {
+      if (!wsSignal.aborted) {
+        saveClipBtn.disabled = !chosen();
+        saveClipBtn.textContent = "Save clip";
+      }
+    }
+  });
+  const saveRow = el("div", "fm-saves");
+  saveRow.append(padBar, saveClipBtn, saveFrameBtn, clipNote);
+
   const listEl = el("div", "fm-list");
   const exportBar = el("div", "fm-exports");
 
@@ -416,7 +471,7 @@ export async function runFindMoments(ctx, files) {
     exportBar.append(sendBtn);
   }
 
-  root.append(searchForm, refChipRow, stage, summaryRow, listEl, exportBar);
+  root.append(searchForm, refChipRow, stage, summaryRow, saveRow, listEl, exportBar);
 
   // ---- Playback wiring ----
   let rafId = 0;
@@ -494,10 +549,9 @@ export async function runFindMoments(ctx, files) {
   function syncSelection() {
     for (let i = 0; i < cardRefs.length; i++) {
       const selected = i === state.selectedIndex;
-      const { card, mainBtn, footer } = cardRefs[i];
+      const { card, mainBtn } = cardRefs[i];
       card.classList.toggle("is-selected", selected);
       mainBtn.setAttribute("aria-pressed", selected ? "true" : "false");
-      footer.hidden = !selected;
     }
     for (let i = 0; i < markerRefs.length; i++) {
       const selected = i === state.selectedIndex;
@@ -512,6 +566,7 @@ export async function runFindMoments(ctx, files) {
     const moment = state.moments[index];
     if (!moment) return;
     state.selectedIndex = index;
+    say("");
     syncSelection();
     try {
       player.currentTime = moment.start;
@@ -596,6 +651,8 @@ export async function runFindMoments(ctx, files) {
     summaryMeta.textContent = `${frames.length} ${frames.length === 1 ? "scene" : "scenes"} checked`;
 
     copyBtn.disabled = count === 0;
+    saveClipBtn.disabled = saveFrameBtn.disabled = count === 0;
+    say("");
     saveJsonBtn.disabled = count === 0;
     resetSend();
 
@@ -639,73 +696,9 @@ export async function runFindMoments(ctx, files) {
 
       mainBtn.append(thumbWrap, body);
 
-      const footer = el("div", "fm-card-footer");
-      footer.hidden = !selected;
-
-      const actionsRow = el("div", "fm-card-actions");
-      const clipNote = el("div", "fm-clip-note");
-      clipNote.hidden = true;
-
-      const saveFrameBtn = button("Save frame", async () => {
-        saveFrameBtn.disabled = true;
-        const prev = saveFrameBtn.textContent;
-        saveFrameBtn.textContent = "Saving…";
-        try {
-          const pngBlob = await captureFramePng(player, m.peakSec, wsSignal);
-          if (!wsSignal.aborted && pngBlob) {
-            const stamp = formatTimestamp(m.peakSec).replaceAll(":", "m") + "s";
-            save(pngBlob, outputName(file.name, `frame-${stamp}.png`, `frame-${stamp}.png`));
-          }
-        } catch (err) {
-          if (!isAbortError(err, wsSignal)) {
-            clipNote.textContent = "Could not save this frame. Try playing the video first.";
-            clipNote.hidden = false;
-          }
-        } finally {
-          if (!wsSignal.aborted) {
-            saveFrameBtn.disabled = false;
-            saveFrameBtn.textContent = prev;
-          }
-        }
-      });
-
-      const saveClipBtn = button("Save clip", async () => {
-        saveClipBtn.disabled = true;
-        clipNote.hidden = true;
-        const prev = saveClipBtn.textContent;
-        saveClipBtn.textContent = "Saving clip…";
-        try {
-          const trimmed = await trimMomentClip(file, m.start, m.end, wsSignal);
-          if (wsSignal.aborted) return;
-          if (trimmed) {
-            const stamp = formatTimestamp(m.start).replaceAll(":", "m") + "s";
-            save(
-              trimmed.blob,
-              outputName(file.name, `moment-${m.rank}-${stamp}.${trimmed.ext}`, `moment-${m.rank}.${trimmed.ext}`),
-            );
-          } else {
-            clipNote.textContent = "Clip trim isn't supported in this browser. Use Save frame or Copy timestamps.";
-            clipNote.hidden = false;
-          }
-        } catch (err) {
-          if (!isAbortError(err, wsSignal)) {
-            clipNote.textContent = "Could not trim this clip here. Try Save frame or Copy timestamps.";
-            clipNote.hidden = false;
-          }
-        } finally {
-          if (!wsSignal.aborted) {
-            saveClipBtn.disabled = false;
-            saveClipBtn.textContent = prev;
-          }
-        }
-      });
-
-      actionsRow.append(saveFrameBtn, saveClipBtn);
-      footer.append(actionsRow, clipNote);
-
-      card.append(mainBtn, footer);
+      card.append(mainBtn);
       listEl.append(card);
-      cardRefs.push({ card, mainBtn, footer });
+      cardRefs.push({ card, mainBtn });
     });
   }
 
