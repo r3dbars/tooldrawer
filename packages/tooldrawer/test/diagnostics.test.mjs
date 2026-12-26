@@ -354,6 +354,37 @@ test("each ONNX tool marks its session and inference steps", async () => {
   }
 });
 
+test("doctor telemetry is counts and enums, never a path or file name", async () => {
+  const { doctorTelemetry } = await import("../src/core/diagnostics.mjs");
+  const labels = doctorTelemetry({
+    ok: true,
+    checks: {
+      node: { status: "ok" },
+      platform: { status: "warn" },
+      cache: { status: "fail", dir: "/Users/priya/Quarterly lanterns" },
+      disk: { free_band: "under_1gb" },
+      video: { chrome: "no_mp4" },
+      ffmpeg: { status: "warn" },
+      models: { status: "warn" },
+    },
+    tools: [
+      { tool: "speak", status: "ready", fix: "Run tooldrawer cache prepare speak" },
+      { tool: "transcribe", status: "needs-model-download" },
+      { tool: "edit-video", status: "degraded" },
+      { tool: "find-moments", status: "unavailable" },
+    ],
+  });
+  assert.equal(labels.tool, "doctor");
+  assert.equal(labels.ok, true);
+  assert.deepEqual([labels.node, labels.platform, labels.cache, labels.disk, labels.chrome, labels.ffmpeg, labels.models],
+    ["ok", "warn", "fail", "under_1gb", "no_mp4", "warn", "warn"]);
+  assert.deepEqual([labels.tools_ready, labels.tools_download, labels.tools_degraded, labels.tools_unavailable], [1, 1, 1, 1]);
+  assert.doesNotMatch(JSON.stringify(labels), /priya|lanterns|Users|speak|transcribe|edit-video|find-moments|prepare|Quarterly|\.bin|\.wav|\//);
+  for (const [k, v] of Object.entries(labels)) {
+    if (typeof v === "string") assert.ok(k === "process" || LABEL.test(v), k);
+  }
+});
+
 test("a second process gets a different random ID", async () => {
   const { execFileSync } = await import("node:child_process");
   const script = 'import("./src/core/diagnostics.mjs").then(m => process.stdout.write(m.cohort().process))';

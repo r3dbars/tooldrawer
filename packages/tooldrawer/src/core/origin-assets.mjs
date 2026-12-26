@@ -359,8 +359,19 @@ export async function prepareOriginModels(folder, toolTitle, pins, options = {})
 
 export async function originCacheStatus(folder, pins) {
   const files = await Promise.all(expandOriginModels(pins).map(async model => {
-    const found = await Promise.all(places(folder, model).map(path => stat(path).then(info => info.isFile() && info.size === model.bytes, () => false)));
-    return { name: model.name, bytes: model.bytes, cached: found.includes(true) };
+    let cached = false, wrongSize = false;
+    for (const path of places(folder, model)) {
+      const info = await stat(path).catch(() => null);
+      if (!info?.isFile()) continue;
+      if (info.size === model.bytes) cached = true;
+      else wrongSize = true;
+    }
+    return {
+      name: model.name,
+      bytes: model.bytes,
+      cached,
+      ...(!cached && wrongSize ? { corrupt: true } : {}),
+    };
   }));
   const missingBytes = files.reduce((sum, file) => sum + (file.cached ? 0 : file.bytes), 0);
   return { cacheDir: originCacheDir(folder), ready: !missingBytes, missingBytes, files };

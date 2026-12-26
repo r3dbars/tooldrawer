@@ -469,6 +469,46 @@ export async function findCachedAsset(modelKey, fileName, { preferCompact = fals
   return found ? { path: found.path, sha256: found.sha256, source: found.source } : null;
 }
 
+// Read-only integrity verdict for `tooldrawer doctor`. Never returns a path or
+// file name: those are local and must stay out of diagnostics. `verified` is a
+// matching SHA-256, `found` is a matching size (hash skipped for large files),
+// `corrupt` is a file at the pinned digest with the wrong size or hash, and
+// `missing` is no such file.
+export async function inspectCachedAsset(modelKey, fileName, { preferCompact = false, sizeOnly = false } = {}) {
+  const file = modelFor(modelKey)?.files?.[fileName];
+  if (!file) {
+    throw inputError(
+      `Unknown model asset: ${modelKey}/${fileName}`,
+      "Verify the model key and file path in the asset manifest.",
+      { modelKey, fileName },
+    );
+  }
+  let reason = null;
+  for (const dir of getSearchDirs()) {
+    const standard = join(dir, `${file.sha256}.bin`);
+    const info = await stat(standard).catch(() => null);
+    if (info?.isFile()) {
+      if (info.size === file.bytes) {
+        if (sizeOnly) return { status: "found" };
+        const bytes = await readFile(standard).catch(() => null);
+        if (bytes && sha256(bytes) === file.sha256) return { status: "verified" };
+        reason = "hash_mismatch";
+      } else {
+        reason = "size_mismatch";
+      }
+    }
+    if (!preferCompact || !file.compact?.decoded) continue;
+    const compact = join(dir, `${file.compact.decoded}.bin`);
+    const compactInfo = await stat(compact).catch(() => null);
+    if (!compactInfo?.isFile()) continue;
+    if (sizeOnly) return { status: "found" };
+    const compactBytes = await readFile(compact).catch(() => null);
+    if (compactBytes && sha256(compactBytes) === file.compact.decoded) return { status: "verified" };
+    reason = "hash_mismatch";
+  }
+  return reason ? { status: "corrupt", reason } : { status: "missing" };
+}
+
 export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, { key: args[0], file: args[1] }); }
 async function fetchAssetImpl(
   modelKey,
