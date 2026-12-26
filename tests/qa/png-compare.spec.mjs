@@ -29,4 +29,12 @@ test("@upscale PNG export preserves enhanced comparison pixels", async ({ page }
       [...image.getContext("2d").getImageData(220, 75, 1, 1).data]);
   });
   expect(pixels).toEqual([[64, 160, 32, 255], [64, 160, 32, 255]]);
+  const divider = page.getByRole("group", { name: "Image comparison" }).getByRole("slider");
+  await page.getByRole("button", { name: "Zoom in" }).focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Enter");
+  await expect(divider).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(divider).toHaveAttribute("aria-valuenow", "52");
+  await page.getByRole("button", { name: "Fit image" }).press("Space");
+  await expect(divider).toBeFocused();
 });
