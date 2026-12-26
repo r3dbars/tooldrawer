@@ -57,6 +57,9 @@ export function funnelQuery({ days: n = 7 } = {}) {
   // Each event maps to zero or more stages, with one grouping unit: the MCP
   // session for server events, the random visit for cards and the website,
   // and the event itself for a local run (each run has a fresh ID).
+  // Website activation is td_tool_opened (panel open). Cards and the CLI
+  // already have input, so theirs is closer to a start; web result_pct is
+  // open→finish. td_run_started is not a funnel stage.
   return `SELECT stage, source, host, arrayJoin([client, 'all']) AS client_key,
        arrayJoin([tool, 'all']) AS tool_key, count(DISTINCT unit) AS units
 FROM (

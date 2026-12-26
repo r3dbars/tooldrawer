@@ -12,6 +12,7 @@ import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from ".
 import { mixInSteps } from "./mono.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { assetBase } from "./asset-base.js";
+import { exampleLanding } from "../search-paths.js";
 import { DOWNLOAD_SIZE } from "./drawers.js";
 import { MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./limits.js";
 import { outputName, resetPicker, save } from "./controls.js";
@@ -22,10 +23,10 @@ import { createEngine, modelError, helperCount } from "./engine.js";
 
 // JFK inaugural address, 11 s. Same public sample as Xenova/transformers.js-docs
 // (resolve/main/jfk.wav), downmixed to the model's 16 kHz mono input rate.
-// Standalone /transcribe#example offers the homepage podcast clip instead.
+// Standalone /transcribe#example and task pages offer the homepage podcast clip instead.
 const SAMPLES = {
   "jfk-sample.wav": { url: assetBase + "/examples/jfk.wav", label: typeof __SITE_BUILD__ !== "undefined" ? "Try a sample" : "Try an 11-second sample", meta: "Sample" },
-  ...typeof __SITE_BUILD__ !== "undefined" && { "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" } },
+  "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" },
 };
 const TARGET_SR = 16000;
 // Moonshine cannot read less than about 0.06 s, and 0.1 s holds no word. The CLI has the same floor.
@@ -1210,7 +1211,7 @@ export function createTranscribeTool({
     if (file) handleFile(file, "drop");
   });
 
-  const sampleName = () => typeof __SITE_BUILD__ !== "undefined" && location.hash === "#example" ? "podcast-sample.mp3" : "jfk-sample.wav";
+  const sampleName = () => exampleLanding() ? "podcast-sample.mp3" : "jfk-sample.wav";
   const syncSample = () => { sampleBtn.textContent = SAMPLES[sampleName()].label; };
   syncSample();
   sampleBtn.addEventListener("click", () => {

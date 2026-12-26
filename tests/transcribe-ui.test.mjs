@@ -63,6 +63,22 @@ test("a camera clip the browser cannot decode is read a second time for its soun
   assert.ok(given.at(-1) === read[0], "the decoder got a copy of the bytes");
 });
 
+test("a task page and #example offer the podcast sample; a bare /transcribe does not", t => {
+  const { $, tool } = openPanel(t, { site: true });
+  for (const [href, podcast] of [
+    ["https://tooldrawer.app/transcribe", false],
+    ["https://tooldrawer.app/transcribe#example", true],
+    ["https://tooldrawer.app/free-transcription", true],
+    ["https://tooldrawer.app/meeting-action-items", true],
+  ]) {
+    Object.defineProperty(globalThis, "location", { configurable: true, value: new URL(href) });
+    tool.onHashChange();
+    const label = $("#tx-sampleBtn").textContent;
+    if (podcast) assert.equal(label, "Try a podcast sample", href);
+    else assert.notEqual(label, "Try a podcast sample", href);
+  }
+});
+
 test("a chat says how much the model downloads, and quietly offers a browser when no file picker opens", t => {
   let blur;
   stub(t, { addEventListener: (type, run) => { if (type === "blur") blur = run; } });

@@ -47,6 +47,12 @@ export function searchPageTool(pathname) {
   return Object.hasOwn(SEARCH_PATHS, clean) ? SEARCH_PATHS[clean][0] : undefined;
 }
 
+/** True when this page should offer the homepage demo sample: #example or a task page. */
+export function exampleLanding(location = globalThis.location) {
+  if (typeof __SITE_BUILD__ === "undefined" || !location) return false;
+  return location.hash === "#example" || !!searchPageTool(location.pathname);
+}
+
 /** Task pages for one tool, as [path, link text] pairs. */
 export function searchPagesFor(toolId) {
   return Object.entries(SEARCH_PATHS).filter(([, [id]]) => id === toolId).map(([path, [, text]]) => [path, text]);

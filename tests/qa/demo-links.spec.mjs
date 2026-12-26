@@ -55,6 +55,17 @@ test("@example @clean-audio the homepage clip produces a playable cleaned WAV", 
   expect(seconds).toBeCloseTo(4.735, 1);
 });
 
+for (const [path, id] of [["/fan-noise", "clean-audio"], ["/free-transcription", "transcribe"], ["/remove-background", "cutout"]]) {
+  test(`@example @search-pages ${path} offers the promised sample without starting it`, async ({ page }) => {
+    const requests = [];
+    page.on("request", (r) => { if (r.resourceType() !== "media") requests.push(new URL(r.url()).pathname); });
+    await page.goto(path);
+    await expect(page).toHaveURL(new RegExp(`${path.replace("/", "\\/")}$`));
+    await page.waitForTimeout(800);
+    await idle(page, id)(requests);
+  });
+}
+
 test("@example the sample follows history and switching between tools", async ({ page }) => {
   await page.goto("/transcribe#example");
   const sample = page.locator("#tx-sampleBtn");
