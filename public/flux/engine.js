@@ -791,8 +791,16 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
   function gated(x, y, m, offset) {
     return op(x.size / 4, [x, y, m], `a[i]+b[i]*c[${offset}u+i%3072u]`);
   }
-  function swiglu(x, k) {
-    return op(x.size / 8, [x], `silu(a[j])*a[j+${k}u]`, `let j=i/${k}u*${k * 2}u+i%${k}u;`);
+  function swiglu(x, k, prefix = 0) {
+    // Single-stream rows start with Q/K/V. Skip them in place instead of
+    // copying both MLP halves into another buffer for every block.
+    const stride = prefix + 2 * k;
+    return op(
+      (x.size / 4 / stride) * k,
+      [x],
+      `silu(a[j])*a[j+${k}u]`,
+      `let j=i/${k}u*${stride}u+${prefix}u+i%${k}u;`,
+    );
   }
   async function flux(z, prompt, sigma) {
     let t = put(
@@ -840,7 +848,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
       let y = att(Q(0, "q"), Q(1, "k"), columns(v, D * 9, D * 2, D), L, 24);
       // The MLP still reads the fused projection, but no longer needs Q/K/V.
       await flush(z, prompt, ms, fin, x, positions, referenceTokens, v, y);
-      let ff = swiglu(columns(v, D * 9, 3 * D, 6 * D), 3 * D);
+      let ff = swiglu(v, 3 * D, 3 * D);
       x = gated(x, mm(join(y, ff, L), p + "to_out", L), ms, D * 2);
       await flush(z, prompt, ms, fin, x, positions, referenceTokens);
     }
