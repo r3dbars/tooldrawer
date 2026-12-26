@@ -9,6 +9,7 @@ import { modelIdentity } from "../core/model-identity.mjs";
 import { speechWarning } from "../core/speech-warning.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { floatConvolutions } from "../core/kokoro-float.mjs";
+import { SPEECH_CPU } from "../core/speech-cpu.mjs";
 import { faster } from "../core/tempo.mjs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -109,13 +110,13 @@ function toFloat32Style(bytes) {
 // The float version is about three times as fast on Apple silicon. Linux and
 // Windows start with the quantized graph.
 const FLOAT_IS_FASTER = process.platform === "darwin";
-const SESSION_OPTIONS = { intraOpNumThreads: 4, logSeverityLevel: 3 };
+const SESSION_OPTIONS = { intraOpNumThreads: 4, logSeverityLevel: 3, extra: SPEECH_CPU };
 const FLOAT_OPTIONS = {
   ...SESSION_OPTIONS,
   // Half the cores, so the rest of the computer stays responsive.
   intraOpNumThreads: Math.min(8, Math.max(4, os.availableParallelism() >> 1)),
   // Without this, onnxruntime dequantizes the weights again on every run.
-  extra: { session: { disable_quant_qdq: "1" } },
+  extra: { ...SPEECH_CPU, session: { disable_quant_qdq: "1" } },
 };
 
 // The float version of a verified file, or nothing if the rewrite is not
@@ -134,7 +135,7 @@ async function openGraph(asset, float, retry = false) {
   // Some operations are quantized even with float convolutions. Let ORT
   // protect those multiplies on x64 CPUs susceptible to 16-bit saturation.
   if (retry && process.arch === "x64") {
-    options = { ...options, extra: { session: { ...options.extra?.session, x64quantprecision: "1" } } };
+    options = { ...options, extra: { ...options.extra, session: { ...options.extra.session, x64quantprecision: "1" } } };
   }
   const session = await stageStep("model_session", () => ort.InferenceSession.create(model, options));
   return { session, float };

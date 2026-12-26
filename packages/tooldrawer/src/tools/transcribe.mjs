@@ -6,6 +6,7 @@ import { clock, openAudio, SampleQueue } from "../core/audio.mjs";
 import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { finishedPieces } from "../core/finished.mjs";
+import { SPEECH_CPU } from "../core/speech-cpu.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
 import { phrases, subtitles } from "../shared/formats.js";
 import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
@@ -315,6 +316,7 @@ async function loadMoonshine({ offline = false, signal, onProgress } = {}) {
       executionProviders: ["cpu"],
       intraOpNumThreads: threads,
       logSeverityLevel: 3,
+      extra: SPEECH_CPU,
     };
 
     const [encoder, decoder] = await stageStep("model_session", () => Promise.all([
