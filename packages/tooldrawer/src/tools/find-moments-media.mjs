@@ -231,6 +231,12 @@ function parseStreamingWavHeader(buf) {
   return null;
 }
 
+function finiteRms(sumSq, count) {
+  if (!(count > 0) || !Number.isFinite(sumSq)) return 0;
+  const rms = Math.sqrt(sumSq / count);
+  return Number.isFinite(rms) ? rms : 0;
+}
+
 export function extractAudioRmsStreaming(inputPath, stepSec, { timestamps, startSec = 0, endSec, signal } = {}) {
   return new Promise((resolve) => {
     const args = ["-v", "error", "-nostdin"];
@@ -302,11 +308,23 @@ export function extractAudioRmsStreaming(inputPath, stepSec, { timestamps, start
 
       for (let off = 0; off < usableBytes; off += frameBytes) {
         let sample = 0;
+        let ok = 0;
         for (let c = 0; c < channels; c++) {
-          sample += buf.readFloatLE(off + c * 4);
+          const v = buf.readFloatLE(off + c * 4);
+          if (!Number.isFinite(v)) continue;
+          sample += v;
+          ok++;
         }
-        sample /= channels;
+        if (!ok) {
+          sampleIdx++;
+          continue;
+        }
+        sample /= ok;
         const sq = sample * sample;
+        if (!Number.isFinite(sq)) {
+          sampleIdx++;
+          continue;
+        }
 
         if (useWindows) {
           while (activeStart < windows.length && windows[activeStart][1] <= sampleIdx) {
@@ -321,7 +339,7 @@ export function extractAudioRmsStreaming(inputPath, stepSec, { timestamps, start
         } else {
           const bin = Math.floor(sampleIdx / samplesPerBin);
           while (curBin < bin) {
-            rmsBins.push(binCount > 0 ? Math.sqrt(sumSq / binCount) : 0);
+            rmsBins.push(binCount > 0 ? finiteRms(sumSq, binCount) : 0);
             sumSq = 0;
             binCount = 0;
             curBin++;
@@ -343,11 +361,11 @@ export function extractAudioRmsStreaming(inputPath, stepSec, { timestamps, start
         return;
       }
       if (useWindows) {
-        resolve(Array.from(windowSums, (sum, i) => (windowCounts[i] > 0 ? Math.sqrt(sum / windowCounts[i]) : 0)));
+        resolve(Array.from(windowSums, (sum, i) => finiteRms(sum, windowCounts[i])));
         return;
       }
       if (binCount > 0) {
-        rmsBins.push(Math.sqrt(sumSq / binCount));
+        rmsBins.push(finiteRms(sumSq, binCount));
       }
       resolve(rmsBins);
     });

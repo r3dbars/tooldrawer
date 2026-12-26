@@ -10,6 +10,33 @@ export const CLIP_BOS_ID = 49406;
 export const CLIP_EOS_ID = 49407;
 export const DEFAULT_TOP = 5;
 export const AUDIO_RMS_RATE = 16000;
+/** Shortest moment window, unless the file itself is shorter. */
+export const MIN_MOMENT_SEC = 0.5;
+/** Merge padded clips whose gap is this small or less (near-adjacent). */
+const TOUCH_GAP_SEC = 0.05;
+/** Ignore audio RMS variation below this SD; matches quantized mic noise. */
+const AUDIO_FLAT_FLOOR = 0.01;
+
+function isUsableEmbedding(vec) {
+  if (!vec?.length) return false;
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    const v = vec[i];
+    if (!Number.isFinite(v)) return false;
+    sumSq += v * v;
+  }
+  return sumSq > 0;
+}
+
+function finiteNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function clamp(n, lo, hi) {
+  if (!(hi >= lo)) return finiteNumber(n, lo);
+  return Math.min(hi, Math.max(lo, n));
+}
 
 function buildByteEncoder() {
   const bs = [];
@@ -165,11 +192,15 @@ export function rgbToClipTensor(rgbBytes, width = CLIP_SIZE, height = CLIP_SIZE)
 
 /** L2-normalizes a vector into a new Float32Array. */
 export function l2Normalize(vec) {
-  let sumSq = 0;
-  for (let i = 0; i < vec.length; i++) sumSq += vec[i] * vec[i];
-  const norm = Math.sqrt(sumSq);
   const out = new Float32Array(vec.length);
-  if (!(norm > 0)) return out;
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    const v = vec[i];
+    if (!Number.isFinite(v)) return out;
+    sumSq += v * v;
+  }
+  const norm = Math.sqrt(sumSq);
+  if (!(norm > 0) || !Number.isFinite(norm)) return out;
   const inv = 1 / norm;
   for (let i = 0; i < vec.length; i++) out[i] = vec[i] * inv;
   return out;
@@ -185,12 +216,16 @@ export function cosineSim(a, b) {
   for (let i = 0; i < len; i++) {
     const va = a[i];
     const vb = b[i];
+    if (!Number.isFinite(va) || !Number.isFinite(vb)) return 0;
     dot += va * vb;
     na += va * va;
     nb += vb * vb;
   }
+  if (!Number.isFinite(dot) || !Number.isFinite(na) || !Number.isFinite(nb)) return 0;
   const denom = Math.sqrt(na * nb);
-  return denom > 0 ? dot / denom : 0;
+  if (!(denom > 0) || !Number.isFinite(denom)) return 0;
+  const sim = dot / denom;
+  return Number.isFinite(sim) ? sim : 0;
 }
 
 /** Averages a list of vectors and returns an L2-normalized Float32Array. */
@@ -198,9 +233,13 @@ export function averageEmbeddings(vectors) {
   if (!vectors.length) return new Float32Array(0);
   const dim = vectors[0].length;
   const acc = new Float32Array(dim);
+  let count = 0;
   for (const vec of vectors) {
+    if (!isUsableEmbedding(vec) || vec.length !== dim) continue;
     for (let i = 0; i < dim; i++) acc[i] += vec[i];
+    count++;
   }
+  if (!count) return new Float32Array(dim);
   return l2Normalize(acc);
 }
 
@@ -285,11 +324,107 @@ export function defaultHighlightMinGap(durationSec) {
 }
 
 function round2(n) {
-  return Math.round(n * 100) / 100;
+  const v = Number(n);
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(v * 100) / 100;
 }
 
 function round4(n) {
-  return Math.round(n * 10000) / 10000;
+  const v = Number(n);
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(v * 10000) / 10000;
+}
+
+/**
+ * Deterministic rank order: higher score, then earlier peak, then earlier
+ * start, then lower frame index, then query string. NaN scores sort last.
+ */
+export function compareMomentRank(a, b) {
+  const scoreA = finiteNumber(a?.score, Number.NEGATIVE_INFINITY);
+  const scoreB = finiteNumber(b?.score, Number.NEGATIVE_INFINITY);
+  if (scoreA !== scoreB) return scoreB - scoreA;
+  const peakA = finiteNumber(a?.peakSec ?? a?.t, 0);
+  const peakB = finiteNumber(b?.peakSec ?? b?.t, 0);
+  if (peakA !== peakB) return peakA - peakB;
+  const startA = finiteNumber(a?.start, peakA);
+  const startB = finiteNumber(b?.start, peakB);
+  if (startA !== startB) return startA - startB;
+  const idxA = finiteNumber(a?.frameIndex, 0);
+  const idxB = finiteNumber(b?.frameIndex, 0);
+  if (idxA !== idxB) return idxA - idxB;
+  const qA = String(a?.query ?? "");
+  const qB = String(b?.query ?? "");
+  if (qA !== qB) return qA < qB ? -1 : 1;
+  return 0;
+}
+
+/**
+ * Pads `[startT, endT]` by `padSec` and clamps to `[0, durationSec]`.
+ * A minimum length is met by extending `end` (not pulling `start` earlier),
+ * matching export seeks that treat `start` as the first picture. Rounding
+ * never pushes `end` past the real duration.
+ */
+export function padMomentWindow(startT, endT, padSec, durationSec, { minSec = MIN_MOMENT_SEC } = {}) {
+  const dur = finiteNumber(durationSec, 0);
+  if (!(dur > 0)) return { start: 0, end: 0 };
+  const pad = clamp(finiteNumber(padSec, 2), 0, dur);
+  let a = finiteNumber(startT, 0);
+  let b = finiteNumber(endT, a);
+  if (b < a) {
+    const swap = a;
+    a = b;
+    b = swap;
+  }
+  a = clamp(a, 0, dur);
+  b = clamp(b, 0, dur);
+  const minDur = Math.min(dur, Math.max(0, finiteNumber(minSec, MIN_MOMENT_SEC)));
+  let start = clamp(a - pad, 0, dur);
+  let end = Math.max(b + pad, start + minDur);
+  end = clamp(end, 0, dur);
+
+  start = clamp(round2(start), 0, dur);
+  end = round2(end);
+  if (end > dur) end = dur;
+  if (end < start) end = start;
+  return { start, end };
+}
+
+function mergeTouchingMoments(items) {
+  if (!items.length) return [];
+  const ordered = items.slice().sort((a, b) => (
+    a.start - b.start || a.peakSec - b.peakSec || a.frameIndex - b.frameIndex
+  ));
+  const merged = [];
+  for (const item of ordered) {
+    const prev = merged[merged.length - 1];
+    if (prev && item.start <= prev.end + TOUCH_GAP_SEC + 1e-6) {
+      prev.end = Math.max(prev.end, item.end);
+      prev.endT = Math.max(prev.endT ?? prev.end, item.endT ?? item.end);
+      prev.hitCount = (prev.hitCount ?? 0) + (item.hitCount ?? 0);
+      if (compareMomentRank(item, prev) < 0) {
+        prev.score = item.score;
+        prev.peakSec = item.peakSec;
+        prev.frameIndex = item.frameIndex;
+      }
+    } else {
+      merged.push({ ...item });
+    }
+  }
+  return merged;
+}
+
+function pickDiversePeaks(pool, { limit, gapSec }) {
+  const picked = [];
+  const gap = Math.max(0, finiteNumber(gapSec, 0));
+  const cap = Math.max(1, Math.floor(finiteNumber(limit, DEFAULT_TOP)));
+  for (const c of pool) {
+    if (!Number.isFinite(c.score) || !Number.isFinite(c.t)) continue;
+    if (picked.every((p) => Math.abs(p.t - c.t) >= gap - 1e-6)) {
+      picked.push(c);
+      if (picked.length >= cap) break;
+    }
+  }
+  return picked;
 }
 
 function getEmbedding(frame) {
@@ -333,9 +468,9 @@ export function rankQueryMoments(
     query,
   } = {},
 ) {
-  if (!Array.isArray(frames) || !frames.length || !queryEmbed?.length) return [];
-  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || DEFAULT_TOP)));
-  const pad = Math.max(0, Number.isFinite(padSec) ? padSec : 2);
+  if (!Array.isArray(frames) || !frames.length || !queryEmbed?.length || !isUsableEmbedding(queryEmbed)) return [];
+  const rawTop = Number(top);
+  const limit = Math.max(1, Math.min(25, Math.floor(Number.isFinite(rawTop) && rawTop ? rawTop : DEFAULT_TOP)));
   const threshold = Number.isFinite(minScore) ? minScore : 0.16;
   const resolvedStep = Number.isFinite(stepSec) && stepSec > 0
     ? stepSec
@@ -349,18 +484,21 @@ export function rankQueryMoments(
       : 3;
   const trimmedQuery = typeof query === "string" ? query.trim() : "";
 
-  const lastT = frames.reduce((max, f) => Math.max(max, Number(f.t) || 0), 0);
-  const maxDur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : lastT + 1;
-
   const scored = [];
   let maxScore = -Infinity;
+  let lastT = 0;
   for (let i = 0; i < frames.length; i++) {
     const emb = getEmbedding(frames[i]);
-    if (!emb?.length) continue;
+    if (!isUsableEmbedding(emb)) continue;
     const score = cosineSim(emb, queryEmbed);
+    if (!Number.isFinite(score)) continue;
+    const t = Math.max(0, finiteNumber(frames[i].t, 0));
+    if (t > lastT) lastT = t;
     if (score > maxScore) maxScore = score;
-    scored.push({ index: i, t: Number(frames[i].t) || 0, score });
+    scored.push({ index: i, t, score });
   }
+  const maxDur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : lastT + 1;
+  for (const s of scored) s.t = clamp(s.t, 0, maxDur);
   if (!scored.length || maxScore < threshold) return [];
 
   // When a strong peak exists (>= 0.25), apply a gentle relative drop floor so
@@ -423,40 +561,24 @@ export function rankQueryMoments(
   }
   groups.push(cur);
 
-  // Pad each group and merge overlapping or touching post-pad intervals so one
-  // continuous scene never splits into two adjacent clips.
+  // Pad each group and merge overlapping or near-adjacent post-pad intervals
+  // so one continuous scene never splits into two clips. The higher-ranked
+  // peak (score, then earlier time, then frame index) is kept.
   const padded = groups.map((g) => {
-    const start = Math.max(0, round2(g.startT - pad));
-    const end = Math.min(round2(maxDur), Math.max(round2(start + 0.5), round2(g.endT + pad)));
+    const { start, end } = padMomentWindow(g.startT, g.endT, padSec, maxDur);
     return { ...g, start, end };
   });
-
-  const merged = [];
-  for (const item of padded) {
-    const prev = merged[merged.length - 1];
-    if (prev && item.start <= prev.end + 1e-6) {
-      prev.end = Math.max(prev.end, item.end);
-      prev.endT = Math.max(prev.endT, item.endT);
-      prev.hitCount += item.hitCount;
-      if (item.score > prev.score) {
-        prev.score = item.score;
-        prev.peakSec = item.peakSec;
-        prev.frameIndex = item.frameIndex;
-      }
-    } else {
-      merged.push(item);
-    }
-  }
-
-  merged.sort((a, b) => b.score - a.score || a.peakSec - b.peakSec);
+  const merged = mergeTouchingMoments(padded);
+  merged.sort(compareMomentRank);
 
   return merged.slice(0, limit).map((g, idx) => {
     const confidence = queryConfidence(g.score);
+    const peakSec = clamp(round2(g.peakSec), g.start, g.end);
     return {
       rank: idx + 1,
       start: g.start,
       end: g.end,
-      peakSec: round2(g.peakSec),
+      peakSec,
       score: round4(g.score),
       confidence,
       reason: queryReason(confidence, matchMode),
@@ -471,23 +593,31 @@ const VIS_FLAT_FLOOR = 0.04;
 function zScoreStats(values, minSd = 0) {
   const n = values.length;
   if (!n) return { sd: 0, z: [] };
+  const clean = values.map((v) => (Number.isFinite(v) ? v : 0));
   let mean = 0;
-  for (let i = 0; i < n; i++) mean += values[i];
+  for (let i = 0; i < n; i++) mean += clean[i];
   mean /= n;
+  if (!Number.isFinite(mean)) mean = 0;
   let variance = 0;
   for (let i = 0; i < n; i++) {
-    const d = values[i] - mean;
+    const d = clean[i] - mean;
     variance += d * d;
   }
   const sd = Math.sqrt(variance / n);
-  const denom = Math.max(sd, minSd);
-  if (!(denom > 1e-9)) return { sd, z: new Array(n).fill(0) };
-  return { sd, z: values.map((v) => (v - mean) / denom) };
+  const denom = Math.max(Number.isFinite(sd) ? sd : 0, minSd);
+  if (!(denom > 1e-9)) return { sd: Number.isFinite(sd) ? sd : 0, z: new Array(n).fill(0) };
+  return {
+    sd: Number.isFinite(sd) ? sd : 0,
+    z: clean.map((v) => {
+      const z = (v - mean) / denom;
+      return Number.isFinite(z) ? z : 0;
+    }),
+  };
 }
 
 function median(values) {
-  if (!values.length) return 0;
-  const sorted = values.slice().sort((a, b) => a - b);
+  const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (!sorted.length) return 0;
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
@@ -510,26 +640,28 @@ export function rankHighlightMoments(
   } = {},
 ) {
   if (!Array.isArray(frames) || !frames.length) return [];
-  const limit = Math.max(1, Math.min(25, Math.floor(Number(top) || DEFAULT_TOP)));
-  const pad = Math.max(0, Number.isFinite(padSec) ? padSec : 2);
+  const rawTop = Number(top);
+  const limit = Math.max(1, Math.min(25, Math.floor(Number.isFinite(rawTop) && rawTop ? rawTop : DEFAULT_TOP)));
 
   const valid = [];
   for (let i = 0; i < frames.length; i++) {
     const emb = getEmbedding(frames[i]);
-    if (!emb?.length) continue;
+    if (!isUsableEmbedding(emb)) continue;
     valid.push({
       index: i,
-      t: Number(frames[i].t) || 0,
+      t: Math.max(0, finiteNumber(frames[i].t, 0)),
       emb,
       audioRms: Number.isFinite(frames[i].audioRms) ? Math.max(0, frames[i].audioRms) : null,
     });
   }
   if (!valid.length) return [];
+  valid.sort((a, b) => a.t - b.t || a.index - b.index);
 
   const n = valid.length;
   const dim = valid[0].emb.length;
   const lastT = valid[n - 1].t;
   const dur = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : Math.max(1, lastT + 1);
+  for (const v of valid) v.t = clamp(v.t, 0, dur);
 
   // Prefix sums of embeddings for O(n * dim) rolling-window visual novelty.
   const prefix = new Float32Array((n + 1) * dim);
@@ -580,14 +712,17 @@ export function rankHighlightMoments(
   // Regularize visual cosine-distance z-scores by VIS_FLAT_FLOOR so near-static
   // clips (e.g. single-frame Zoom interviews where visual SD is below the
   // quantized embedding noise floor) cannot inflate sub-noise jitter into
-  // high-confidence visual reveals.
+  // high-confidence visual reveals. Audio uses AUDIO_FLAT_FLOOR the same way
+  // so constant-volume hiss cannot become a "High energy" peak.
   const novStats = zScoreStats(visNov, VIS_FLAT_FLOOR);
   const jumpStats = zScoreStats(visJump, VIS_FLAT_FLOOR);
   const zNov = novStats.z;
   const zJump = jumpStats.z;
-  const zAudio = hasAudioSignal ? zScoreStats(audioVals).z : new Array(n).fill(0);
+  const audioStats = hasAudioSignal ? zScoreStats(audioVals, AUDIO_FLAT_FLOOR) : { sd: 0, z: new Array(n).fill(0) };
+  const zAudio = audioStats.z;
 
-  // Determine whether audio has meaningful variance.
+  // Floored z-scores stay near 0 for constant-volume hiss, so this check
+  // ignores that noise while still seeing real speech-energy peaks.
   const useAudio = hasAudioSignal && zAudio.some((z) => Math.abs(z) > 1e-4);
   const visReliability = Math.min(1, Math.max(novStats.sd, jumpStats.sd) / VIS_FLAT_FLOOR);
 
@@ -633,6 +768,7 @@ export function rankHighlightMoments(
     } else {
       score = 0.6 * posNov + 0.4 * posJump;
     }
+    if (!Number.isFinite(score)) score = 0;
 
     let reason = "Visual reveal";
     if (useAudio && posAudio >= posNov && posAudio >= posJump && posAudio >= 0.6) {
@@ -653,37 +789,34 @@ export function rankHighlightMoments(
   }
 
   // Fallback if every frame was gated on a tiny synthetic clip.
-  const pool = candidates.length ? candidates : valid.map((v, i) => ({
-    frameIndex: v.index,
-    t: v.t,
-    score: Math.max(0, zNov[i]) * 0.6 + Math.max(0, zJump[i]) * 0.4,
-    zNov: zNov[i],
-    zJump: zJump[i],
-    zAudio: zAudio[i],
-    reason: "Visual reveal",
-  }));
+  const pool = candidates.length ? candidates : valid.map((v, i) => {
+    const score = Math.max(0, zNov[i]) * 0.6 + Math.max(0, zJump[i]) * 0.4;
+    return {
+      frameIndex: v.index,
+      t: v.t,
+      score: Number.isFinite(score) ? score : 0,
+      zNov: zNov[i],
+      zJump: zJump[i],
+      zAudio: zAudio[i],
+      reason: "Visual reveal",
+    };
+  });
 
-  pool.sort((a, b) => b.score - a.score || a.t - b.t);
+  pool.sort(compareMomentRank);
 
   const gap = Number.isFinite(minGapSec) && minGapSec >= 0 ? minGapSec : defaultHighlightMinGap(dur);
-  const picked = [];
-  for (const c of pool) {
-    if (picked.every((p) => Math.abs(p.t - c.t) >= gap - 1e-6)) {
-      picked.push(c);
-      if (picked.length >= limit) break;
-    }
-  }
+  const picked = pickDiversePeaks(pool, { limit, gapSec: gap });
 
   return picked.map((p, idx) => {
-    const start = Math.max(0, round2(p.t - pad));
-    const end = Math.min(round2(dur), Math.max(round2(start + 0.5), round2(p.t + pad)));
-    const confidence = p.score >= 1.4 ? "high" : p.score >= 0.7 ? "medium" : "low";
+    const { start, end } = padMomentWindow(p.t, p.t, padSec, dur);
+    const score = round4(p.score);
+    const confidence = score >= 1.4 ? "high" : score >= 0.7 ? "medium" : "low";
     return {
       rank: idx + 1,
       start,
       end,
-      peakSec: round2(p.t),
-      score: round4(p.score),
+      peakSec: clamp(round2(p.t), start, end),
+      score,
       confidence,
       reason: p.reason,
       frameIndex: p.frameIndex,

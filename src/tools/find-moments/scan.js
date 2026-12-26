@@ -119,15 +119,26 @@ export async function tryDecodeAudioRms(file, timestamps, stepSec, signal) {
     const windows = audioRmsSampleWindows(timestamps, stepSec, rate, { maxSamples: len });
 
     return windows.map(([s0, s1]) => {
-      if (s1 <= s0) return 0;
+      if (!(s1 > s0) || !(chCount > 0)) return 0;
       let sumSq = 0;
+      let counted = 0;
       for (let i = s0; i < s1; i++) {
         let mono = 0;
-        for (let c = 0; c < chCount; c++) mono += channels[c][i];
-        mono /= chCount;
+        let ok = 0;
+        for (let c = 0; c < chCount; c++) {
+          const sample = channels[c][i];
+          if (!Number.isFinite(sample)) continue;
+          mono += sample;
+          ok++;
+        }
+        if (!ok) continue;
+        mono /= ok;
         sumSq += mono * mono;
+        counted++;
       }
-      return Math.sqrt(sumSq / (s1 - s0));
+      if (!counted || !Number.isFinite(sumSq)) return 0;
+      const rms = Math.sqrt(sumSq / counted);
+      return Number.isFinite(rms) ? rms : 0;
     });
   } catch {
     // Gracefully degrade to visual-only highlights when audio decode fails or track is absent.

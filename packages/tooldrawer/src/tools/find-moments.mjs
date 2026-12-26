@@ -34,6 +34,7 @@ import {
   formatChapters,
   l2Normalize,
   queryPrompts,
+  compareMomentRank,
   rankHighlightMoments,
   rankQueryMoments,
   rgbToClipTensor,
@@ -558,7 +559,7 @@ export async function findMoments({
         if (round < hits.length) roundCandidates.push(hits[round]);
       }
       if (!roundCandidates.length) break;
-      roundCandidates.sort((a, b) => b.score - a.score || a.peakSec - b.peakSec);
+      roundCandidates.sort(compareMomentRank);
       for (const item of roundCandidates) {
         interleaved.push(item);
         if (interleaved.length >= topN) break;
