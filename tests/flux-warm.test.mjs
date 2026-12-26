@@ -99,7 +99,7 @@ function engine() {
       convertToBlob() { return { synthetic: seeds }; }
     },
   });
-  vm.runInContext(read("engine.js"), ctx);
+  vm.runInContext(read("kernels.js") + "\n" + read("engine.js"), ctx);
   ctx.prepare = async ({ prompt, size }) => {
     prepares++;
     await ctx.generate(prompt, files, adapter, ctx.imageGrid({size}), 2 ** 31);
@@ -307,7 +307,7 @@ test("inspect retries briefly after cancellation, then reports contention withou
       return callback(blocked-- > 0 ? null : {});
     } } },
   });
-  vm.runInContext(read("engine.js"), ctx);
+  vm.runInContext(read("kernels.js") + "\n" + read("engine.js"), ctx);
   const inspect = () => ctx.self.onmessage({ data: { action: "inspect" } });
   ctx.prepare = () => ctx.postMessage({ ready: true, stored: 10, total: 10, revision: "test" });
   await inspect();

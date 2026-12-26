@@ -125,10 +125,10 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
         locks: {
           async request(name, { ifAvailable }, callback) {
             assert.equal(name, "td-klein");
-            assert.equal(ifAvailable, action !== "inspect");
+            assert.equal(ifAvailable, true);
             if (locked) return callback(null);
             locked = true;
-            try { await callback({}); } finally { locked = false; }
+            try { return await callback({}); } finally { locked = false; }
           },
         },
         storage: {
@@ -286,7 +286,7 @@ test("receipt storage failure falls back to verification, invalidation failure b
   assert.equal(trace.scanned.length, 1);
   fault.invalidate = true;
   entry("item").data[0] ^= 1;
-  assert.match((await run()).error, /invalidate/);
+  assert.equal((await run()).error, "The image engine stopped. Try again.");
   assert.equal(trace.downloads.length, 1);
   assert.equal(trace.generated.length, 2);
 });

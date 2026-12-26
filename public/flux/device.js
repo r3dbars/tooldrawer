@@ -42,10 +42,10 @@ async function fluxStorageTest(storage, signal) {
 async function fluxDispatchTest(device, signal) {
   // One FP32 value, no large allocations. mapAsync waits for the copy.
   const output = device.createBuffer({
-    size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    size: 4, usage: globalThis.GPUBufferUsage.STORAGE | globalThis.GPUBufferUsage.COPY_SRC,
   });
   const readback = device.createBuffer({
-    size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    size: 4, usage: globalThis.GPUBufferUsage.COPY_DST | globalThis.GPUBufferUsage.MAP_READ,
   });
   const module = device.createShaderModule({ code: `
     @group(0) @binding(0) var<storage, read_write> result: array<f32>;
@@ -66,7 +66,7 @@ async function fluxDispatchTest(device, signal) {
   pass.end();
   encoder.copyBufferToBuffer(output, 0, readback, 0, 4);
   device.queue.submit([encoder.finish()]);
-  await readback.mapAsync(GPUMapMode.READ);
+  await readback.mapAsync(globalThis.GPUMapMode.READ);
   try {
     return new Float32Array(readback.getMappedRange())[0] === 42;
   } finally {
@@ -76,7 +76,7 @@ async function fluxDispatchTest(device, signal) {
 
 // A pass means the chosen size can be attempted. Reacquire the adapter for
 // generation. This probe owns and destroys its own device and all its buffers.
-async function probeFluxDevice(options = {}) {
+globalThis.probeFluxDevice = async function (options = {}) {
   const controller = new AbortController();
   let timer;
   const timeout = new Promise(resolve => {
@@ -92,7 +92,7 @@ async function probeFluxDevice(options = {}) {
   } finally {
     clearTimeout(timer);
   }
-}
+};
 
 async function fluxCheckDevice(options, signal) {
   const { total, stored = 0, handheld } = options;

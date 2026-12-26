@@ -3,12 +3,13 @@
 import { readFileSync } from "node:fs";
 import { isMain } from "../scripts/args.mjs";
 
-const engine = readFileSync(new URL("../public/flux/engine.js", import.meta.url), "utf8");
+const source = name => readFileSync(new URL("../public/flux/" + name, import.meta.url), "utf8");
+const engine = source("engine.js") + "\n" + source("kernels.js");
 
 // Use the actual nested functions without starting the worker or touching OPFS.
 export function functions(...names) {
   return names.map(name => {
-    const match = engine.match(new RegExp(`^  (?:async )?function ${name}\\([\\s\\S]*?^  }(?=\\n(?:\\n|  (?:async |function |const |let )))`, "m"));
+    const match = engine.match(new RegExp(`^  (?:async )?function ${name}\\([\\s\\S]*?^  }(?=\\n(?:\\n|  (?:async |function |const |return |let )))`, "m"));
     if (!match) throw Error(`Missing worker function ${name}`);
     return match[0];
   }).join("\n");

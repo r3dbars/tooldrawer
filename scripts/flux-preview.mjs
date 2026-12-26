@@ -47,6 +47,9 @@ export async function startFluxPreview({ port = 60948, sitePort = 60949, direct 
   const engine = asset("engine.js");
   const assets = new Map([
     ["/flux/engine.js", direct ? directWorker(engine, manifest) : engine],
+    ["/flux/kernels.js", asset("kernels.js")],
+    ["/flux/edit.js", asset("edit.js")],
+    ["/flux/device.js", asset("device.js")],
     ["/flux/manifest.json", JSON.stringify(manifest)],
     ["/flux/shapes.json", asset("shapes.json")],
   ]);

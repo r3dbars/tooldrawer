@@ -7,11 +7,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const engine = readFileSync(new URL("../public/flux/engine.js", import.meta.url), "utf8");
+const source = name => readFileSync(new URL("../public/flux/" + name, import.meta.url), "utf8");
+const engine = source("engine.js") + "\n" + source("kernels.js");
 const kernels = engine.slice(
   engine.indexOf("  function dispatch("),
-  engine.indexOf("  const add =", engine.indexOf("  function mm(")),
-);
+  engine.indexOf("  if (!self.fluxKernels)"),
+) + engine.slice(engine.indexOf("  function mm("), engine.indexOf("  function att("));
 
 // Record the worker's real bindings, dispatch grid and complete WGSL without
 // initializing the tokenizer, storage or GPU.

@@ -4,7 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 const read = (name) => readFileSync(new URL("../public/flux/" + name, import.meta.url), "utf8");
-const engine = read("engine.js");
+const engine = read("kernels.js") + "\n" + read("engine.js");
 const shapes = JSON.parse(read("shapes.json"));
 
 // Run the worker through PNG handoff with shape-only weights and GPU buffers.
@@ -70,7 +70,7 @@ async function run(options, limit) {
   };
   const self = { location: { origin: "" } };
   runInNewContext(engine, {
-    self, TextEncoder, crypto, btoa, performance,
+    self, clearTimeout, setTimeout, TextEncoder, crypto, btoa, performance,
     postMessage(message) { result = message; },
     fetch(path) {
       fetched++;

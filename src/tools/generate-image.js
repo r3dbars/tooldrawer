@@ -31,8 +31,8 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
     stop();
     run("inspect");
   });
-  const download = button("Save PNG", () => {
-    try { save(result, filename); }
+  const download = button("Save PNG", async () => {
+    try { return await save(result, filename); }
     catch { note.textContent = "Couldn’t save the PNG. Allow downloads and try again."; }
   });
   const upscale = button("Upscale PNG", () => {

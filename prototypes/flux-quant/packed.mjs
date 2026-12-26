@@ -55,7 +55,7 @@ export async function loadPacked(device, info, expected, read) {
   ) throw Error("Invalid packed tensor");
   const buffer = device.createBuffer({
     size: info.bytes,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    usage: globalThis.GPUBufferUsage.STORAGE | globalThis.GPUBufferUsage.COPY_DST,
   });
   try {
     let offset = 0;
