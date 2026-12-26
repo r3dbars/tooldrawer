@@ -700,7 +700,7 @@ export const SEARCH_PAGES = [
     title: "Remove Background Music from Audio or Video | ToolDrawer",
     description: "Separate voice from background music, songs or soundtracks on your device. Preview Voice only, Music only or Original and export WAV or video.",
     h1: "Remove background music and keep the voice",
-    lede: "Noise reducers handle hum and fan noise, not a full song playing behind speech. Split speech from background music locally so dialogue stays clear without re-recording.",
+    lede: "Choose a recording with music behind the voice. You get the voice and the music as two separate files. Your original stays as it was.",
     sections: [
       {
         h: "Compare original, voice and music on the sample",
@@ -711,11 +711,10 @@ export const SEARCH_PAGES = [
         ],
       },
       {
-        h: "Keep video crisp when stripping a soundtrack",
+        h: "Before you start",
         list: [
-          "Audio inputs export as lossless stereo WAV.",
-          "In the terminal, video inputs keep the original video stream without re-encoding while replacing only the audio track.",
-          "For steady room hum or traffic noise instead of music, use [Clean Up Audio](/clean-audio).",
+          "You get stereo WAV files, also when you choose a video.",
+          "For a fan, hum or traffic instead of music, use [Clean Up Audio](/clean-audio).",
         ],
       },
     ],
