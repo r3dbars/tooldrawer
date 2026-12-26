@@ -11,6 +11,7 @@
     "build:video-cli": "node scripts/build-video-cli.mjs",
     "components": "bun scripts/components.mjs && npm run dev -- --assets dist/component-preview",
     "dev:flux": "node scripts/flux-dev.mjs",
+    "dev:flux:q4": "node scripts/flux-dev.mjs --q4",
     "dev:flux:beta": "node scripts/flux-dev.mjs --beta",
     "dev": "npm run build:ui && wrangler dev --infer-origin-from-routes=false",
     "deploy": "node scripts/release.mjs",

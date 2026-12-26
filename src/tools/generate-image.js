@@ -5,10 +5,23 @@ import { el, editor, button, line, save } from "./controls.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { handheld, limitedDevice } from "./device.js";
 import { showTransfer } from "../ui/components/model-progress.js";
+import { fluxQ4 } from "./flux-q4.js";
 
 // Keep removal available even on a fresh visit without the manifest.
 const offlineRevision = "e7b7dc27f91deacad38e78976d1f2b499d76a294";
-const storageHint = "Allow 16 GB of free space for the full model, plus 10% extra room for your browser.";
+const original = {
+  engine: "/flux/engine.js", directory: "klein-" + offlineRevision, size: "16 GB",
+  download: "Download up to 16 GB & generate",
+  storage: "Allow 16 GB of free space for the full model, plus 10% extra room for your browser.",
+  created: "Created on this device",
+};
+// Offered by the private preview server only. Never selected for the person.
+const smaller = {
+  engine: fluxQ4.engine, directory: fluxQ4.directory, size: fluxQ4.size, textOnly: true,
+  download: "Download " + fluxQ4.size + " & generate",
+  storage: "Allow 4.5 GB of free space for the smaller model and extra room for your browser.",
+  created: "Created on this device with the smaller test model",
+};
 function amount(bytes) {
   return bytes >= 1e9 ? Math.ceil(bytes / 1e8) / 10 + " GB" : Math.ceil(bytes / 1e6) + " MB";
 }
@@ -53,6 +66,9 @@ function checkDevice() {
 export function createImageTool({ container, onBusyChange, openLocal, onImageEvent }) {
   const delivery = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__ ? "direct" : "local";
   if (delivery === "direct") onImageEvent ??= imageEvent;
+  const choices = delivery === "local" && typeof __FLUX_Q4__ !== "undefined" && __FLUX_Q4__
+    ? { original: { ...original }, q4: { ...smaller } } : { original: { ...original } };
+  let model = choices.original;
   function emit(label) {
     try { onImageEvent?.(label); } catch { /* Reporting must never interrupt a job. */ }
   }
@@ -134,23 +150,43 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     if (disposed || remove.hidden || remove.disabled || loading || worker) return;
     if (
       window.confirm(
-        "Remove image model " + revision + " from this browser? Your saved pictures will stay.",
+        model.textOnly
+          ? "Remove the smaller test model from this browser? The original model and your saved pictures will stay."
+          : "Remove image model " + revision + " from this browser? Your saved pictures will stay.",
       )
     )
       return run("remove");
   });
+  const chooser = el("select", "studio-btn");
+  chooser.setAttribute("aria-label", "Image model");
+  for (const [value, name] of [["original", "Original · 16 GB"], ["q4", "Smaller test model · " + fluxQ4.size]]) {
+    const option = el("option", "", name);
+    option.value = value;
+    chooser.append(option);
+  }
+  chooser.onchange = () => {
+    if (disposed || chooser.disabled || !Object.hasOwn(choices, chooser.value)) return;
+    release();
+    stop();
+    model = choices[chooser.value];
+    composition.setTextOnly(model.textOnly === true);
+    revision = offlineRevision;
+    offline = false;
+    remove.hidden = true;
+    run("inspect");
+  };
   let worker,
     idle,
     pressure = false,
     revision = offlineRevision,
     result,
     url,
-    engineURL,
     offline = false,
     loading = false,
     disposed = false;
   picture.hidden = download.hidden = upscale.hidden = remove.hidden = cancel.hidden = true;
   panel.append(
+    ...(choices.q4 ? [line(chooser)] : []),
     field,
     composition.controls,
     composition.reference,
@@ -211,6 +247,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       submit.disabled =
       field.disabled =
       remove.disabled =
+      chooser.disabled =
         false;
   }
   function offer(label, allowDownload = false, deviceMessage) {
@@ -222,7 +259,11 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         (delivery === "direct"
           ? "Even after checks pass, generation can run out of memory. On a 24 GB or 32 GB computer, start at 512 × 512. "
           : "") +
-        "Your prompt and reference stay on this device."));
+        (model.textOnly
+          ? "This copies the " + model.size + " test model from this computer into this browser. " +
+            "Fine details can differ from the original model, and generation can still run out of memory. " +
+            "It draws 512 × 512 pictures from text. Your prompt stays on this device."
+          : "Your prompt and reference stay on this device.")));
     }
     // A queued click must not authorize a different offer after reinspection.
     const start = () => {
@@ -264,17 +305,17 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       action === "remove" ? "Removing model…" : "Checking the model…";
     if (action === "inspect" && delivery === "direct" && handheld())
       return blocked("Use a desktop or laptop with WebGPU for this beta.");
-    if (!engineURL && action === "remove") {
+    if (!model.url && action === "remove") {
       // The engine script itself may be offline. Respect its cross-tab lock
       // and target only the bundled pin, never a directory supplied by input.
       loading = true;
-      submit.disabled = remove.disabled = true;
+      submit.disabled = remove.disabled = chooser.disabled = true;
       try {
         await navigator.locks.request("td-klein", { ifAvailable: true }, async lock => {
           if (!lock) throw Error();
           const root = await navigator.storage.getDirectory();
           try {
-            await root.removeEntry("klein-" + offlineRevision, { recursive: true });
+            await root.removeEntry(model.directory, { recursive: true });
           } catch (error) {
             if (error.name !== "NotFoundError") throw error;
           }
@@ -284,19 +325,19 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         note.textContent = "Couldn’t remove the model. Close other image tabs and try again.";
       } finally {
         loading = false;
-        submit.disabled = remove.disabled = false;
+        submit.disabled = remove.disabled = chooser.disabled = false;
       }
       return;
     }
-    if (!engineURL) {
+    if (!model.url) {
       loading = true;
-      example.disabled = submit.disabled = true;
+      example.disabled = submit.disabled = chooser.disabled = true;
       try {
-        const response = await fetch("/flux/engine.js", { signal: life.signal });
+        const response = await fetch(model.engine, { signal: life.signal });
         if (!response.ok) throw Error();
         const code = await response.blob();
         if (disposed) return;
-        engineURL = URL.createObjectURL(code);
+        model.url = URL.createObjectURL(code);
       } catch {
         if (disposed) return;
         stop();
@@ -312,7 +353,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
     const retain = !pressure && !document.hidden && !limitedDevice();
     let w;
     try {
-      w = worker = idle ?? new Worker(engineURL);
+      w = worker = idle ?? new Worker(model.url);
     } catch {
       return blocked("Allow workers in this browser or try another desktop browser.");
     }
@@ -322,6 +363,8 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       field.disabled =
       remove.disabled =
         true;
+    // A check can be abandoned for the other model. A job has to be cancelled.
+    chooser.disabled = action !== "inspect";
     composition.setBusy(true);
     cancel.hidden = action !== "generate";
     if (!cancel.hidden) onBusyChange(true);
@@ -363,7 +406,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         note.textContent = "Free up disk space, then choose Check model to resume. We’ll check how much space you still need.";
       if (recovery === "needs_download") {
         offer("Download or repair & generate", true);
-        note.textContent += (delivery === "direct" ? " Files come from Hugging Face." : "") + " " + storageHint;
+        note.textContent += (delivery === "direct" ? " Files come from Hugging Face." : "") + " " + model.storage;
       } else {
         retry();
       }
@@ -434,7 +477,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         if (!composition.options().reference && retain && data.resident === false) pressure = true;
         if (data.resident && !document.hidden && !pressure) park(w);
       }
-      if (action === "remove" && (delivery === "direct" || offline)) return removed();
+      if (action === "remove" && (delivery === "direct" || offline || model.textOnly)) return removed();
       if (data.revision) revision = data.revision;
       remove.hidden = !data.stored;
       offline = !!data.offline;
@@ -486,18 +529,18 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       if (data.ready) offer("Generate image");
       else if (complete) offer("Check model & generate");
       else if (data.stored) offer("Resume download & generate", true, deviceMessage);
-      else offer("Download up to 16 GB & generate", true, deviceMessage);
+      else offer(model.download, true, deviceMessage);
       const missing = data.total - data.stored;
       note.textContent = data.blob
-        ? (data.width ?? data.size) + " × " + (data.height ?? data.size) + " PNG · Created on this device"
+        ? (data.width ?? data.size) + " × " + (data.height ?? data.size) + " PNG · " + model.created
         : data.ready
-          ? "Ready to generate for free. Your prompt and reference stay on this device."
+          ? "Ready to generate for free. Your prompt " + (model.textOnly ? "stays" : "and reference stay") + " on this device."
           : complete
             ? "Model files found. We’ll check them locally and ask before downloading repairs."
             : (data.stored >= 1e6 && missing > 0
               ? "About " + amount(missing) + " left to store. Allow " + amount(missing + missing / 10) +
-                " free including extra room. Downloads can use up to 16 GB with repairs."
-              : storageHint) +
+                " free including extra room. Downloads can use up to " + model.size + " with repairs."
+              : model.storage) +
               (delivery === "direct" ? " Files come from Hugging Face." : "");
 
       if (data.blob && openLocal && upscale.hidden)
@@ -529,7 +572,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       release();
       stop();
       result = null;
-      if (engineURL) URL.revokeObjectURL(engineURL);
+      for (const { url } of Object.values(choices)) if (url) URL.revokeObjectURL(url);
       if (url) URL.revokeObjectURL(url);
     },
     applyInput({ text }) {

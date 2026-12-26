@@ -1,0 +1,102 @@
+import { loadPacked } from "../flux-quant/packed.mjs";
+
+export async function hex(bytes) {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(hash, n => n.toString(16).padStart(2, "0")).join("");
+}
+
+// Derive membership and format from the local engine's known text-to-image schedule.
+export function expectedTensors(shapes, original) {
+  const expected = new Map();
+  for (const [name, [shape, type, sourceFile, sourceOffset, sourceBytes]] of Object.entries(shapes)) {
+    if (type !== "BF16") continue;
+    const file = sourceFile.startsWith("transformer/") ? "transformer.bin"
+      : /^(decoder|bn|post_quant_conv)\./.test(name) ? "vae.bin"
+      : /^model\.(embed_tokens|layers\.([0-9]|1\d|2[0-6]))\./.test(name) ? "text.bin" : null;
+    if (!file) continue;
+    const packed = shape.length === 2 && file !== "vae.bin";
+    expected.set(name, {
+      name, file, sourceFile, sourceOffset, sourceBytes, revision: original.revision,
+      source: original.files[sourceFile].sha256, format: packed ? "flux-g32-v1" : "BF16",
+      bytes: packed ? sourceBytes / 128 * 36 : sourceBytes,
+      ...(packed && { start: 0, rows: shape[0], width: shape[1], bits: 4 }),
+    });
+  }
+  return expected;
+}
+
+export async function verifyPackage({ manifest, files }, pin, shapes, original) {
+  if (!(manifest instanceof Blob) || manifest.size > 16 * 1024 ** 2) throw Error("Invalid manifest");
+  const raw = await manifest.arrayBuffer();
+  if (await hex(raw) !== pin) throw Error("Manifest mismatch");
+  const index = JSON.parse(new TextDecoder().decode(raw));
+  const blobs = files instanceof Map ? Object.fromEntries(files) : files;
+  const keys = "text.bin,tokenizer.json,transformer.bin,vae.bin";
+  const expected = expectedTensors(shapes, original);
+  if (index.format !== "flux-q4-package-v1" || index.revision !== original.revision ||
+      Object.keys(index.tensors).length !== expected.size ||
+      Object.keys(index.files).sort().join() !== keys || Object.keys(blobs).sort().join() !== keys)
+    throw Error("Wrong package");
+  for (const [file, info] of Object.entries(index.files)) {
+    if (!(blobs[file] instanceof Blob) || blobs[file].size !== info.bytes) throw Error("Wrong file");
+    if (file === "tokenizer.json") continue;
+    let cursor = 0;
+    for (const t of Object.values(index.tensors).filter(t => t.file === file).sort((a,b) => a.offset-b.offset)) {
+      const spec = expected.get(t.name);
+      if (!spec || (!spec.bits && t.bits !== undefined) || index.tensors[t.name] !== t || cursor !== t.offset ||
+          JSON.stringify(t.shape) !== JSON.stringify(shapes[t.name][0]) ||
+          Object.entries(spec).some(([key, value]) => t[key] !== value)) throw Error("Wrong tensor");
+      let total = 0;
+      for (const part of t.parts) {
+        if (!Number.isInteger(part.bytes) || part.bytes <= 0 || part.bytes > 1048576 ||
+            part.bytes % (spec.bits ? 36 : 2) || !/^[a-f0-9]{64}$/.test(part.sha256))
+          throw Error("Invalid part");
+        total += part.bytes;
+      }
+      if (total !== t.bytes) throw Error("Incomplete tensor");
+      cursor += total;
+    }
+    if (cursor !== info.bytes) throw Error("Incomplete file");
+  }
+  const tokenizer = blobs["tokenizer.json"];
+  if (await hex(await tokenizer.arrayBuffer()) !== original.files["tokenizer/tokenizer.json"].sha256)
+    throw Error("Wrong tokenizer");
+  return { blobs, expected, tensors: index.tensors, "tokenizer/tokenizer.json": tokenizer };
+}
+
+export async function uploadTensor(device, files, name) {
+  const t = files.tensors[name], spec = files.expected.get(name);
+  const read = async (offset, bytes) => {
+    const start = t.offset + offset;
+    return new Uint8Array(await files.blobs[t.file].slice(start, start + bytes).arrayBuffer());
+  };
+  if (spec.bits) return loadPacked(device, t, spec, read);
+  const buffer = device.createBuffer({
+    size: Math.ceil(t.bytes / 4) * 4,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+  try {
+    let offset = 0, carry;
+    for (const part of t.parts) {
+      const bytes = await read(offset, part.bytes);
+      if (bytes.length !== part.bytes || await hex(bytes) !== part.sha256) throw Error("Bad raw part");
+      // Source block boundaries can split a GPU word between two BF16 values.
+      const start = offset - (carry ? 2 : 0);
+      let chunk = bytes;
+      if (carry) {
+        chunk = new Uint8Array(bytes.length + 2);
+        chunk.set(carry);
+        chunk.set(bytes, 2);
+      }
+      const aligned = chunk.length - chunk.length % 4;
+      if (aligned) device.queue.writeBuffer(buffer, start, chunk.subarray(0, aligned));
+      carry = aligned < chunk.length ? chunk.slice(aligned) : null;
+      offset += bytes.length;
+    }
+    if (carry) device.queue.writeBuffer(buffer, offset - 2, new Uint8Array([...carry, 0, 0]));
+    return buffer;
+  } catch (error) {
+    buffer.destroy();
+    throw error;
+  }
+}

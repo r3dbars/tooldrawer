@@ -1,8 +1,10 @@
-// Usage: npm run dev:flux -- [--hugging-face | --packed] [--port 60948] [--site-port 60949]
+// Usage: npm run dev:flux -- [--hugging-face | --packed | --q4 [--q4-package <dir>]] [--port 60948] [--site-port 60949]
 // Build the private image generator and start its loopback website and model relay.
 // The default source is the local Hugging Face cache. --hugging-face lets the
 // browser request missing blocks from Hugging Face after explicit consent (16 GB).
 // --packed serves losslessly packed blocks from the local cache only.
+// --q4 (npm run dev:flux:q4, ports 61748 and 61749) also offers a pinned 4.04 GB
+// four-bit test model on the page. The original stays the default choice.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
@@ -12,12 +14,15 @@ import { cachedPart } from "./flux-delivery.mjs";
 import { startFluxPreview } from "./flux-preview.mjs";
 
 async function start() {
+  const small = process.argv.includes("--q4");
   const flags = readArgs("dev:flux", import.meta, {
-    port: { type: "string", default: "60948" },
-    "site-port": { type: "string", default: process.argv.includes("--beta") ? "61548" : "60949" },
+    port: { type: "string", default: small ? "61748" : "60948" },
+    "site-port": { type: "string", default: process.argv.includes("--beta") ? "61548" : small ? "61749" : "60949" },
     beta: { type: "boolean" },
     "hugging-face": { type: "boolean" },
     packed: { type: "boolean" },
+    q4: { type: "boolean" },
+    "q4-package": { type: "string" },
   });
   const beta = Boolean(flags.beta);
   if (beta && flags["hugging-face"]) refuse("Beta already uses direct downloads.", import.meta);
@@ -26,6 +31,9 @@ async function start() {
       port === sitePort) refuse("Choose two distinct ports from 1 to 65535.", import.meta);
   const direct = Boolean(flags["hugging-face"]), packed = Boolean(flags.packed);
   if (packed && (direct || beta)) refuse("--packed requires the local cache without --beta or --hugging-face.", import.meta);
+  if (flags.q4 && (direct || beta || packed)) refuse("--q4 runs without --beta, --hugging-face or --packed.", import.meta);
+  if (flags["q4-package"] && !flags.q4) refuse("--q4-package needs --q4.", import.meta);
+  const q4 = flags.q4 ? await (await import("./flux-q4-worker.mjs")).openQ4(flags["q4-package"]) : null;
   if (!direct && !beta) {
     const { files } = JSON.parse(readFileSync(new URL("../public/flux/manifest.json", import.meta.url)));
     try {
@@ -36,7 +44,8 @@ async function start() {
     }
   }
   const env = { ...process.env, TOOLDRAWER_FLUX_DEV: beta ? "0" : "1",
-    TOOLDRAWER_FLUX_BETA: beta ? "1" : "0", WRANGLER_SEND_METRICS: "false" };
+    TOOLDRAWER_FLUX_BETA: beta ? "1" : "0", TOOLDRAWER_FLUX_Q4: q4 ? "1" : "0",
+    WRANGLER_SEND_METRICS: "false" };
   const build = spawn("npm", ["run", "build:ui"], { env, stdio: "inherit", shell: process.platform === "win32" });
   const [code] = await once(build, "exit");
   if (code !== 0) return process.exitCode = code ?? 1;
@@ -66,8 +75,9 @@ async function start() {
       await delay(250);
     }
     if (site.exitCode !== null || site.signalCode) return process.exitCode = site.exitCode ?? 1;
-    if (!beta) proxy = await startFluxPreview({ port, sitePort, direct, packed });
+    if (!beta) proxy = await startFluxPreview({ port, sitePort, direct, packed, q4 });
     console.log(beta || direct ? "Hugging Face downloads enabled (up to 16 GB)." : "Local model cache only.");
+    if (q4) console.log("Four-bit test model available under Image model (4.04 GB).");
     console.log("http://" + host + ":" + (beta ? sitePort : port) + page);
     const [status] = await done;
     process.exitCode = status ?? 0;

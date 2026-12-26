@@ -32,6 +32,7 @@ export const FINGERPRINT_ENV_VARS = Object.freeze([
   "BUN_DEBUG",
   "TOOLDRAWER_FLUX_DEV",
   "TOOLDRAWER_FLUX_BETA",
+  "TOOLDRAWER_FLUX_Q4",
 ]);
 
 // Raw sources stay in .assetsignore. Only these files may enter a beta build.
@@ -44,6 +45,11 @@ const FLUX_FILES = [
 
 export function fluxBetaEnabled(env) {
   return env.TOOLDRAWER_FLUX_BETA === "1" && env.TOOLDRAWER_FLUX_DEV !== "1";
+}
+
+// The four-bit test model exists only behind the loopback relay.
+export function fluxQ4Enabled(env) {
+  return env.TOOLDRAWER_FLUX_Q4 === "1" && env.TOOLDRAWER_FLUX_DEV === "1";
 }
 
 export function fluxBetaAssets(root, env) {

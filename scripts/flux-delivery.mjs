@@ -26,7 +26,12 @@ export async function cachedPart(pin, part, directory = blobs) {
   // Resolve the snapshot's content-addressed target directly. No request text
   // is ever joined to a filesystem path, and no lock or model file is created.
   if (!/^[0-9a-f]{64}$/.test(pin.sha256)) throw Error("Invalid model pin");
-  const file = await open(join(directory, pin.sha256), constants.O_RDONLY | constants.O_NOFOLLOW);
+  return readPart(join(directory, pin.sha256), pin, part);
+}
+
+// Read and verify one pinned block from a path the server chose.
+export async function readPart(path, pin, part) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = await file.stat();
     if (!info.isFile() || info.size !== pin.bytes) throw Error("Invalid cached model size");

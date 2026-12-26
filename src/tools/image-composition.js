@@ -59,7 +59,7 @@ export function imageComposition(field, note, { editing = false, shapes = format
   preview.width = preview.height = 60;
   preview.style.cssText = "border-radius:8px;object-fit:contain";
   let file, url, version = 0, disposed = false, pending = false;
-  let message, previous;
+  let message, previous, textOnly = false;
   let input = el("input");
   input.type = "file";
   input.accept = types.join(",");
@@ -93,11 +93,15 @@ export function imageComposition(field, note, { editing = false, shapes = format
     if (url) URL.revokeObjectURL(url);
     url = nextURL;
     file = next;
-    reference.hidden = preview.hidden = remove.hidden = !file;
+    preview.hidden = remove.hidden = !file;
     if (file) preview.src = url;
     else preview.removeAttribute("src");
     checking(false);
-    field.placeholder = file ? "Describe what to change" : "Describe your image";
+    show();
+  }
+  function show() {
+    reference.hidden = !file || textOnly;
+    field.placeholder = file && !textOnly ? "Describe what to change" : "Describe your image";
     field.setAttribute("aria-label", field.placeholder);
   }
   input.oncancel = cancel;
@@ -134,7 +138,15 @@ export function imageComposition(field, note, { editing = false, shapes = format
   return {
     controls, reference, size, setBusy,
     get pending() { return pending; },
+    // Some engines only draw a 512 square from text. Keep the person's
+    // reference and size for when they switch back.
+    setTextOnly(active) {
+      cancel();
+      textOnly = controls.hidden = active;
+      show();
+    },
     options() {
+      if (textOnly) return { width: 512, height: 512 };
       const [width, height] = size.value.split("x").map(Number);
       return { width, height, ...(file ? { reference: file } : {}) };
     },
