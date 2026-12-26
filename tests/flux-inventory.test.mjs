@@ -61,6 +61,7 @@ test("FLUX counts only pinned bytes, clamps oversize files and leaves verificati
   for (const pin of pins) sizes.set(pin.sha256, pin.bytes);
   assert.deepEqual(await read(), {
     id: "generate-image", label: "FLUX.2 [klein] 4B", state: "unchecked", stored: total, total,
+    usedBy: ["Image Generator"], model: "FLUX.2 [klein] 4B", countedBytes: total, sharedBytes: 0, sizeUnknown: false,
   });
 });
 

@@ -5,7 +5,8 @@ import { Element } from "./helpers.mjs";
 import { installModelStorage } from "../src/ui/model-storage-entry.js";
 import { createModelStorage } from "../src/tools/local-model-removal.js";
 import { inspectFlux } from "../src/tools/flux-inventory.js";
-import { compactBucket } from "../src/tools/model-storage.js";
+import { compactBucket, videoBucket } from "../src/tools/model-storage.js";
+import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { webUpscaler } from "../src/tools/real-upscale.js";
 
 class Node extends Element {
@@ -34,6 +35,41 @@ test("closing before the view import resolves skips even the adapter load", asyn
   details.open = false;
   await opening;
   assert.equal(loads, 0);
+});
+
+test("opening Saved models counts shared files once without downloads, body reads or cache changes", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", () => { throw Error("Offline"); });
+  const files = new Map(VIDEO_ASSETS.filter(file => !file.optional && file.path.startsWith("nano/"))
+    .map(file => [file.url, file.bytes]));
+  const saved = [...files.values()].reduce((sum, bytes) => sum + bytes, 0);
+  const size = +(saved / 1e6).toFixed(1) + " MB";
+  const calls = [];
+  let bodies = 0;
+  const storage = new Proxy({
+    match(url, { cacheName }) {
+      const bytes = cacheName === videoBucket && files.get(url);
+      if (!bytes && !(cacheName === compactBucket && url === webUpscaler.url)) return;
+      return {
+        status: 200, headers: new Headers(bytes ? { "content-length": String(bytes) } : {}),
+        get body() { bodies++; throw Error("Unexpected read"); },
+        arrayBuffer() { bodies++; throw Error("Unexpected read"); },
+      };
+    },
+  }, { get(target, key) { calls.push(key); return target[key]; } });
+  const details = website(t, () => createModelStorage({ storage, origin: "https://example.com" }));
+  assert.deepEqual(calls, []);
+  await details.ontoggle();
+  await nextTurn();
+  const text = details.textContent;
+  assert.ok(text.includes(size + " measured. Some sizes are unavailable. Shared files count once."));
+  assert.ok(text.includes(size + " shared with Remove Fillers & Pauses."));
+  assert.ok(text.includes(size + " shared with Add Captions."));
+  assert.match(text, /Real-ESRGAN.*Used by Image Upscaler.*Size unavailable/);
+  assert.match(text, /Add Captions.*Cohere Transcribe 2 Nano.*Remove Fillers & Pauses.*Partly downloaded/);
+  assert.doesNotMatch(text, /0 B|https:|FLUX|Moonshine/);
+  assert.deepEqual([...new Set(calls)], ["match"]);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(bodies, 0);
 });
 
 test("a closed disclosure cannot confirm removal while its toggle event is queued", async t => {

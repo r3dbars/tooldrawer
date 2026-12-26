@@ -1,7 +1,7 @@
 import { button, el, line } from "../tools/controls.js";
 
 const states = {
-  ready: "Ready",
+  ready: "File sizes match",
   partial: "Partly downloaded",
   unchecked: "Not yet verified",
   unknown: "Storage unavailable",
@@ -12,6 +12,16 @@ function size(bytes) {
     bytes < 1e9 ? +(bytes / 1e6).toFixed(1) + " MB" : +(bytes / 1e9).toFixed(2) + " GB";
 }
 
+function storageSummary(saved) {
+  if (!saved.length) return "";
+  const bytes = saved.reduce((sum, row) => sum + (row.countedBytes ?? row.stored), 0);
+  const incomplete = saved.some(row => row.sizeUnknown || row.otherCopy?.sizeUnknown || row.state === "unknown");
+  if (incomplete && !bytes) return "Total size unavailable.";
+  const shared = saved.some(row => row.usedBy?.length > 1);
+  return size(bytes) + (incomplete ? " measured. Some sizes are unavailable." : " saved for the models shown.") +
+    (shared ? " Shared files count once." : "");
+}
+
 // The host owns cache keys, active jobs and any shared files. Only hand it
 // the confirmed inventory ID. No model identifiers belong in control labels.
 export function mountModelStorage(container, { listLocalModels, removeModel }, active = () => true) {
@@ -20,31 +30,47 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
   status.setAttribute("role", "status");
   status.tabIndex = -1;
   const list = el("ul");
+  const summary = el("p", "note");
+  summary.hidden = true;
   const retry = button("Check again", () => refresh());
   retry.dataset.tdControl = "studio.retry";
   retry.hidden = true;
   const writable = typeof removeModel === "function";
   view.append(el("h2", "", "Models in this browser"),
     el("p", "note", writable
-      ? "Removing a model keeps your saved files. Tools that use it will need to download it again."
+      ? "You can check sizes without downloading models. Removing a model keeps your saved files. A tool may need to download it again."
       : "You can check saved models here. Individual removal is unavailable."),
-    status, list, retry);
+    status, summary, list, retry);
   container.replaceChildren(view);
 
   let busy = false;
   const current = () => active() && container.firstChild === view;
 
-  function row({ id, label, stored, total, state, canRemove = true }) {
+  function row(entry) {
+    const { id, label, stored, total, state, canRemove = true } = entry;
     const item = el("li");
     item.append(el("strong", "", label));
+    const [tool, ...others] = entry.usedBy ?? [];
+    if (tool) item.append(el("p", "note", label === tool ? entry.model : "Used by " + tool));
     const known = state !== "unknown";
     let amount = size(stored);
-    if (total > stored) {
+    if (entry.sizeUnknown) {
+      amount = stored ? amount + " measured" : "Size unavailable";
+    } else if (total > stored) {
       // Rounding both numbers to the same GB value would suggest completion.
       amount = amount === size(total) ? stored + " of " + total + " bytes" : amount + " of " + size(total);
     }
     item.append(el("p", "note", states[state] + (known ? " · " + amount : "")));
-    if (state === "partial" && total > stored) {
+    if (entry.otherCopy) {
+      const copy = entry.otherCopy;
+      const extra = copy.sizeUnknown ? "" : " · " + size(copy.stored);
+      item.append(el("p", "note", "Other version · " + states[copy.state] + extra));
+    }
+    if (others.length) {
+      const share = entry.sharedBytes && !entry.sizeUnknown ? size(entry.sharedBytes) + " shared" : "Files shared";
+      item.append(el("p", "note", share + " with " + others.join(", ") + "."));
+    }
+    if (state === "partial" && !entry.sizeUnknown && total > stored) {
       const progress = el("progress");
       progress.max = total;
       progress.value = stored;
@@ -81,6 +107,8 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
     busy = true;
     if (target || !retry.hidden) status.focus();
     retry.hidden = true;
+    summary.hidden = true;
+    summary.textContent = "";
     list.replaceChildren();
     list.setAttribute("aria-busy", "true");
     let failed = false;
@@ -98,6 +126,8 @@ export function mountModelStorage(container, { listLocalModels, removeModel }, a
       const models = await listLocalModels();
       if (!current()) return;
       const saved = models.filter(model => model.state !== "missing");
+      summary.textContent = storageSummary(saved);
+      summary.hidden = !saved.length;
       list.replaceChildren(...saved.map(row));
       retry.hidden = !saved.some(model => model.state === "unknown");
       let message = "";
