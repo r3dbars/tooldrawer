@@ -4,7 +4,7 @@ import { DOWNLOAD_SIZE, DRAWERS } from "./tools/drawers.js";
 import { MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_RECORDING_MINUTES, MAX_SPEAKERS, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./tools/limits.js";
 import { KOKORO_VOICES } from "./tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "./tools/quick-voices.js";
-import { searchPagesFor } from "./search-paths.js";
+import { SEARCH_PATHS, searchPagesFor } from "./search-paths.js";
 
 // The model behind each tool and its license. The entry screen speaks plainly
 // about privacy and download size; the technical name lives here, in How it works.
@@ -335,6 +335,8 @@ export function pageData(id, origin) {
   const meta = getPageMeta(id);
   const url = origin + meta.path;
   const image = origin + meta.imagePath;
+  const facts = guideFacts(id);
+  const browser = facts.find(([label]) => label === "Browser")?.[1];
   const result = {
     title: meta.title,
     description: meta.description,
@@ -349,11 +351,11 @@ export function pageData(id, origin) {
       url,
       image,
       applicationCategory: "UtilitiesApplication",
-      operatingSystem: "Any modern web browser",
+      ...(browser && { browserRequirements: browser }),
       isAccessibleForFree: true,
       offers: FREE_OFFER,
       inLanguage: "en",
-      featureList: guideFacts(id).map(([label, value]) => label + ": " + value),
+      featureList: facts.map(([label, value]) => label + ": " + value),
       isPartOf: { "@id": origin + "/#website" },
       publisher: { "@type": "Organization", "@id": origin + "/#organization", name: "ToolDrawer", url: origin + "/" },
     },
@@ -373,6 +375,11 @@ export function pageData(id, origin) {
 
 const guideHtmlCache = Object.create(null);
 
+// A related link can point to another task or directly to a tool.
+export function guideLinkText(path) {
+  return SEARCH_PATHS[path]?.[1] ?? guides[path.slice(1)].linkText;
+}
+
 /** The facts about a tool as [label, value] rows, for the page, its Markdown and its schema. */
 export function guideFacts(id) {
   const { input, output, extra = [], limit, modelNote = "", downloadNote = "" } = guideFor(id);
@@ -387,12 +394,16 @@ export function guideFacts(id) {
   ];
 }
 
+export function renderGuideFacts(id) {
+  const rows = guideFacts(id).map(([label, value]) =>
+    `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("\n      ");
+  return `<dl>${rows}</dl>`;
+}
+
 export function renderGuide(id) {
   const cached = guideHtmlCache[id];
   if (cached !== undefined) return cached;
   const { heading, summary, steps, question, answer, related } = guideFor(id);
-  const factsHtml = guideFacts(id).map(([label, value]) =>
-    `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("\n      ");
   // These open beside the tool, so unsaved work stays where it is.
   const guideLinks = [...searchPagesFor(id), ["/local-model-benchmarks.html", "How the models did in our tests"]]
     .map(([path, text]) => `<li><a href="${path}" target="_blank" rel="noopener">${escapeHtml(text)}</a></li>`).join("");
@@ -408,7 +419,7 @@ export function renderGuide(id) {
     <ol>${stepsHtml}</ol>
     <h3>${escapeHtml(question)}</h3>
     <p>${escapeHtml(answer)}</p>
-    <dl>${factsHtml}</dl>
+    ${renderGuideFacts(id)}
     <details><summary>Example</summary><p>${escapeHtml(examples[id])}</p></details>
     <details class="guide-links"><summary>Guides</summary><ul>${guideLinks}</ul></details>
     <nav aria-label="Related tools">${relatedHtml}</nav>`;
