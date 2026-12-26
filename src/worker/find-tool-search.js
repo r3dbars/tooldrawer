@@ -7,6 +7,7 @@
 import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
+import { capabilityMatcher } from "./search-capabilities.js";
 export { toolResults } from "../tools/search-boundary-more.js";
 export { wantsSubtitles } from "../tools/search-terms.js";
 
@@ -19,6 +20,8 @@ const SHORT_MARGIN = 5;
 const LEAD_WEIGHT = 0.2;
 const COMPETING_BONUS_LIMIT = 2;
 const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => [t.id, t]));
+
+const capability = capabilityMatcher([...live.values()], jobTerms.hasCuratedTerms);
 
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
 export function searchWith(rank) {
@@ -45,9 +48,19 @@ export const searchTools = searchWith(rankByModel);
 
 function search(query, scope, rank, terms) {
   const result = searchCatalog(query, scope, terms);
-  // A named rule for a job no tool can do stands. So do blank, one-word and exact-name requests.
-  if (result.boundary && result.boundary.id !== NO_TOOL.id) return result;
   if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;
+  // Exact aliases and browse requests have no ranked catalog scores.
+  if (!result.boundary && result.lead == null) return result;
+  const named = result.boundary?.id === NO_TOOL.id ? null : result.boundary;
+  if (named && !capability) return result;
+  const rankedClasses = rank(query);
+  const model = rankedClasses.find(r => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))?.id;
+  const match = capability?.(query, scope, result.liveMatches[0]?.id, named, terms, model);
+  if (match) {
+    const { boundary, ...found } = result;
+    return { ...found, liveMatches: [match, ...result.liveMatches.filter(t => t !== match)], clear: true, strongCatalog: true };
+  }
+  if (named) return result;
   if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
 
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
@@ -55,7 +68,6 @@ function search(query, scope, rank, terms) {
   if (current === "add-captions" || current === "reframe-video") return result;
   const normalized = jobTerms.normalizeRequest(query);
   if (current === "transcribe" && transcriptionFirst(normalized)) return result;
-  const rankedClasses = rank(query);
   // An older model cannot compare its winner to a tool it never learned.
   // Check coverage before filtering out ineligible jobs for this request.
   const eligible = id =>
