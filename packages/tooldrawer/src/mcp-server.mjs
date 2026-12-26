@@ -406,6 +406,7 @@ export function createMcpServer({
 
       return await enqueueInference(async () => {
         signal?.throwIfAborted();
+        const begun = performance.now();
 
         // Reuse an intact take from this session when the request matches exactly.
         for (const take of takes.values()) {
@@ -423,8 +424,16 @@ export function createMcpServer({
           const existingBytes = await verifyTakeOnDisk(take);
           if (!existingBytes) continue;
           signal?.throwIfAborted();
+          const replayMs = Math.max(0, Math.round(performance.now() - begun));
           const { text: _script, compact: _compact, ...publicTake } = take;
-          return await toolReply("speak", publicTake, "audio/wav", { full, size: existingBytes.length });
+          return await toolReply("speak", {
+            ...publicTake,
+            replay: true,
+            warmSession: false,
+            generatedGroups: 0,
+            firstAudioMs: replayMs,
+            wavMs: replayMs,
+          }, "audio/wav", { full, size: existingBytes.length });
         }
 
         const takeId = randomUUID();

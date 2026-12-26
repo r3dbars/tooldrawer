@@ -12,6 +12,8 @@ const FIELDS = {
   speak: {
     takeId: "string", voice: "string", voiceName: "string", speed: "number", durationSec: "number",
     sampleRate: "number", characters: "number", cachedModel: "boolean",
+    warmSession: "boolean", replay: "boolean", firstAudioMs: "number", wavMs: "number",
+    generatedGroups: "number", reusedGroups: "number",
   },
   transcribe: {
     analysisCached: "boolean", model: "string", durationSec: "number", segmentCount: "number", wordCount: "number",

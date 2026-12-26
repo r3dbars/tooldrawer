@@ -70,6 +70,18 @@ So **for candidates, cold bytes cannot show savings from compact or gzip deliver
 
 A lossy model (quantized, pruned or re-encoded) also needs more than this small fixture set. Judge it on held-out inputs that were not used to tune it, compared pair by pair with the shipped file. See [model compression](model-compression.md).
 
+### Local CLI and stdio speech reuse
+
+[`local-speech.mjs`](../scripts/bench/local-speech.mjs) times Kokoro on this computer in four buckets: a cold cache, a new process with files already on disk, a different script in a warm process, and a replay of the same script. It records time to the first playable sentence and to the complete WAV. Replay is not fresh generation.
+
+```sh
+npm run bench:local-speech
+npm run bench:local-speech -- --repeats 5 --json
+npm run bench:local-speech -- --cold
+```
+
+`--cold` downloads into a throwaway cache once. Default repeats are 3, which is exploratory. Targets in [the runtime plan](local-runtime-plan.md#decision-rules): five seconds for cold speech, one second for a different script on a warm model.
+
 ### What a person waits for on the website
 
 [`web-latency.mjs`](../scripts/bench/web-latency.mjs) times the real app in installed desktop Chrome with its real GPU. It covers every tool except the three for video. It records when the page is ready, the first result on a later visit, repeats in the same tab, how long the page was blocked and a hash of the transcript or picture. It does not hash audio.

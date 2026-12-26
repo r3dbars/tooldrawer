@@ -7,6 +7,11 @@ export function finishedPieces(maxBytes) {
   return {
     get: (key) => pieces.get(key)?.value,
     add(key, value, bytes) {
+      const previous = pieces.get(key);
+      if (previous) {
+        total -= previous.bytes;
+        pieces.delete(key);
+      }
       pieces.set(key, { value, bytes });
       total += bytes;
       for (const [old, piece] of pieces) {

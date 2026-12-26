@@ -14,6 +14,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertOutputFolder, assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError, ToolError } from "../core/errors.mjs";
+import { coded } from "../core/reasons.mjs";
 import { phonemes, groups } from "../shared/english.js";
 import { ENGLISH_ONLY, canRead, readable, splitSentences } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
@@ -172,31 +173,115 @@ async function loadSession({ compact, offline, onProgress, signal, voiceId }) {
   };
 }
 
+function elapsedMs(started) {
+  return Math.max(0, Math.round(performance.now() - started));
+}
+
+function abortError(signal) {
+  signal?.throwIfAborted();
+  throw signal?.reason ?? new DOMException("This operation was aborted", "AbortError");
+}
+
+function aborted(signal) {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("This operation was aborted", "AbortError"));
+  return new Promise((_, reject) => {
+    signal.addEventListener("abort", () => {
+      reject(signal.reason ?? new DOMException("This operation was aborted", "AbortError"));
+    }, { once: true });
+  });
+}
+
+// Offline misses name a prepare command. Shared loads keep one fetch, then each
+// waiter gets the voice and weight flags it asked for.
+function retargetOfflineHint(error, { compact, voiceId }) {
+  if (error?.errCode !== "offline") return error;
+  const voice = voiceId ? ` --voice ${voiceId}` : "";
+  const full = compact === false ? " --no-compact" : "";
+  const copy = new ToolError(error.message, {
+    code: error.code ?? "network_error",
+    hint: `While online, run \`tooldrawer cache prepare speak${voice}${full}\`, then try again offline.`,
+    details: error.details,
+    cause: error,
+  });
+  return coded(copy, error.errCode);
+}
+
 export function voiceSessionCache(load) {
-  let activeSession;
-  return async function getSession(opts) {
-    // Retain a single model. A strict request must never use compact weights.
-    // Only share a pending load with callers using the same cancellation policy.
+  // Compact and standard graphs stay loaded together so switching weights does
+  // not drop a live session. onnxruntime still does not return that RAM.
+  const slots = new Map();
+
+  function startSlot(opts) {
     const compact = Boolean(opts.compact);
-    const current = activeSession;
-    if (current && current.compact === compact) {
-      if (current.loaded) return { ...current.loaded, cachedModel: true };
-      // A missing model's offline instructions depend on the requested voice.
-      if (current.signal === opts.signal && current.offline === opts.offline &&
-          (!opts.offline || current.voiceId === opts.voiceId)) return current.pending;
-    }
-    const entry = { compact, signal: opts.signal, offline: opts.offline, voiceId: opts.voiceId };
-    activeSession = entry;
-    entry.pending = load(opts).then(loaded => {
+    const entry = { compact, offline: Boolean(opts.offline), joins: 0 };
+    entry.pending = Promise.resolve().then(() => load({
+      compact,
+      offline: entry.offline,
+      onProgress: opts.onProgress,
+      voiceId: opts.voiceId,
+    })).then(loaded => {
       entry.loaded = loaded;
-      entry.signal = undefined;
-      return { ...loaded, cachedModel: loaded.initialCached };
+      return loaded;
     }, error => {
-      if (activeSession === entry) activeSession = undefined;
+      if (slots.get(compact) === entry) slots.delete(compact);
       throw error;
     });
-    return entry.pending;
-  };
+    slots.set(compact, entry);
+    return entry;
+  }
+
+  async function waitFor(entry, opts) {
+    opts.signal?.throwIfAborted();
+    entry.joins++;
+    let held = true;
+    const drop = () => {
+      if (!held) return;
+      held = false;
+      entry.joins--;
+      // Leave an in-flight load running. The next call can still join it.
+      // Catch so a failure after every waiter left is not unhandled.
+      if (entry.joins === 0 && !entry.loaded) entry.pending.catch(() => {});
+    };
+    try {
+      const loaded = opts.signal
+        ? await Promise.race([entry.pending, aborted(opts.signal)])
+        : await entry.pending;
+      opts.signal?.throwIfAborted();
+      return { ...loaded, cachedModel: Boolean(loaded.initialCached), warmSession: false };
+    } catch (error) {
+      if (opts.signal?.aborted) {
+        drop();
+        abortError(opts.signal);
+      }
+      throw retargetOfflineHint(error, opts);
+    } finally {
+      drop();
+    }
+  }
+
+  async function getSession(opts = {}) {
+    opts.signal?.throwIfAborted();
+    const compact = Boolean(opts.compact);
+    const offline = Boolean(opts.offline);
+    let entry = slots.get(compact);
+    if (entry?.loaded) {
+      return { ...entry.loaded, cachedModel: true, warmSession: true };
+    }
+    if (entry?.pending && entry.offline !== offline) {
+      await entry.pending.then(() => {}, () => {});
+      return getSession(opts);
+    }
+    if (!entry?.pending) entry = startSlot(opts);
+    return waitFor(entry, opts);
+  }
+
+  getSession.inspect = () => [...slots].map(([compact, entry]) => ({
+    compact,
+    loaded: Boolean(entry.loaded),
+    pending: Boolean(entry.pending && !entry.loaded),
+    waiters: entry.joins ?? 0,
+  }));
+  return getSession;
 }
 
 // The token groups one script is voiced in. Each sentence is voiced on its own,
@@ -242,7 +327,9 @@ function invalidSpeech() {
 
 // A CPU can produce a silent or non-finite waveform for just one sentence.
 // Retry the entire take once, from the same verified weights and without a
-// download. Keep the alternate only after every sentence has worked.
+// download. Keep the alternate after every sentence has worked, and also after
+// a cancel: the original graph already failed, and dropping the retry would
+// rebuild it on the next script.
 async function voiceScript(engine, modelHash, signal, render) {
   const chunks = await render(engine.active);
   if (chunks) return chunks;
@@ -262,11 +349,19 @@ async function voiceScript(engine, modelHash, signal, render) {
     signal?.throwIfAborted();
     noteFallbacks([{ from: "other", to: "cpu", reason: "other" }]);
     const retry = await render(alternate);
+    if (retry) {
+      discard = engine.active;
+      engine.active = alternate;
+    }
     signal?.throwIfAborted();
     if (!retry) throw invalidSpeech();
-    discard = engine.active;
-    engine.active = alternate;
     return retry;
+  } catch (error) {
+    if (signal?.aborted && discard === alternate) {
+      discard = engine.active;
+      engine.active = alternate;
+    }
+    throw error;
   } finally {
     await discard.session.release().catch(() => {});
   }
@@ -288,10 +383,11 @@ export async function speakToBuffer(opts = {}) {
   } = opts;
 
   signal?.throwIfAborted();
+  const started = performance.now();
   const validated = validateSpeakOptions({ text, voice, speed });
 
   const voiceId = validated.voiceId;
-  const [{ engine, vocab, modelHash, identity, cachedModel }, voiceAsset] = await Promise.all([
+  const [{ engine, vocab, modelHash, identity, cachedModel, warmSession }, voiceAsset] = await Promise.all([
     getSession({ compact, offline, onProgress, signal, voiceId }),
     fetchAsset(MODEL_KEY, `voices/${voiceId}.bin`, {
       offline: Boolean(offline), preferCompact: Boolean(compact), onProgress, signal, voiceId,
@@ -317,8 +413,14 @@ export async function speakToBuffer(opts = {}) {
   // Recovery voices the whole script again. Report each sentence only on
   // its first attempt so a retry cannot move progress backwards.
   let nextToReport = 0;
+  let generatedGroups = 0;
+  let reusedGroups = 0;
+  let firstAudioMs;
   const chunks = await enqueueInference(() => voiceScript(engine, modelHash, signal, async ({ session, float }) => {
     const encodedChunks = [];
+    let generated = 0;
+    let reused = 0;
+    let firstMs;
     for (const [i, ids] of lines.entries()) {
       signal?.throwIfAborted();
       if (i === nextToReport) {
@@ -328,13 +430,28 @@ export async function speakToBuffer(opts = {}) {
       }
       const key = [modelHash, float, validated.voiceId, validated.speed, ...ids].join();
       let audio = voiced.get(key);
-      if (!audio) {
+      if (audio) {
+        reused++;
+      } else {
         audio = await voiceGroup(session, ids, style, validated.speed);
         if (!audio) return null;
         voiced.add(key, audio, audio.byteLength);
+        generated++;
       }
       encodedChunks.push(audio);
+      if (firstMs === undefined) {
+        firstMs = elapsedMs(started);
+        onProgress?.({
+          stage: "first_audio",
+          message: "First sentence ready",
+          progress: (i + 1) / lines.length,
+          ms: firstMs,
+        });
+      }
     }
+    generatedGroups = generated;
+    reusedGroups = reused;
+    firstAudioMs = firstMs;
     return encodedChunks;
   }));
 
@@ -342,6 +459,8 @@ export async function speakToBuffer(opts = {}) {
   const wavBuf = Buffer.from(await encodeWav(chunks, SAMPLE_RATE).arrayBuffer());
   const wavHash = sha256(wavBuf);
   const durationSec = Number(((wavBuf.length - WAV_HEADER_BYTES) / BYTES_PER_SECOND).toFixed(3));
+  const wavMs = elapsedMs(started);
+  const replay = generatedGroups === 0;
 
   return {
     buffer: wavBuf,
@@ -354,6 +473,12 @@ export async function speakToBuffer(opts = {}) {
     bytes: wavBuf.length,
     sha256: wavHash,
     cachedModel,
+    warmSession: Boolean(warmSession),
+    replay,
+    firstAudioMs: firstAudioMs ?? wavMs,
+    wavMs,
+    generatedGroups,
+    reusedGroups,
     characters: validated.text.length,
     // Words to check before using the audio.
     ...(warning && { warning }),
@@ -393,6 +518,12 @@ export async function speak(opts = {}) {
     bytes: result.bytes,
     sha256: result.sha256,
     cachedModel: result.cachedModel,
+    warmSession: result.warmSession,
+    replay: result.replay,
+    firstAudioMs: result.firstAudioMs,
+    wavMs: result.wavMs,
+    generatedGroups: result.generatedGroups,
+    reusedGroups: result.reusedGroups,
     characters: result.characters,
     ...(result.warning && { warning: result.warning }),
   };

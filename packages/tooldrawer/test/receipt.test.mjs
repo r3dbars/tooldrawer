@@ -9,7 +9,8 @@ const saved = { bytes: 1234, sha256: "a".repeat(64) };
 const RESULTS = {
   speak: {
     tool: "speak", path: "/out/a.wav", voice: "af_heart", voiceName: "Heart", speed: 1, durationSec: 2.5,
-    sampleRate: 24000, ...saved, cachedModel: true, characters: 40,
+    sampleRate: 24000, ...saved, cachedModel: true, warmSession: true, replay: false,
+    firstAudioMs: 120, wavMs: 400, generatedGroups: 2, reusedGroups: 0, characters: 40,
   },
   transcribe: {
     tool: "transcribe", inputPath: "/in/a.wav", outputPath: "/out/a.srt", model: "moonshine-tiny", durationSec: 9.1, ...saved,

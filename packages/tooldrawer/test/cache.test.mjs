@@ -129,13 +129,26 @@ test("strict speech cannot reuse a compact session and another caller's abort is
   const compact = { compact: true };
   assert.equal((await session(compact)).session, "small");
   assert.equal((await session(compact)).cachedModel, true);
+  assert.equal((await session(compact)).warmSession, true);
   assert.equal(count, 1);
   assert.equal((await session({ compact: false })).session, "standard");
+  assert.equal(count, 2);
+  assert.equal((await session(compact)).session, "small");
+  assert.equal(count, 2);
+  assert.deepEqual(session.inspect().map((slot) => slot.compact).sort(), [false, true]);
+
+  let loads = 0;
+  const loading = voiceSessionCache(async ({ compact, signal }) => {
+    loads++;
+    await delay(40, undefined, { signal });
+    return { session: compact ? "small" : "standard", initialCached: false };
+  });
   const controller = new AbortController();
-  const first = session({ ...compact, signal: controller.signal });
-  const second = session(compact);
+  const first = loading({ ...compact, signal: controller.signal });
+  const second = loading(compact);
   controller.abort();
   await assert.rejects(first, { name: "AbortError" });
   assert.equal((await second).session, "small");
-  assert.equal((await session(compact)).cachedModel, true);
+  assert.equal(loads, 1);
+  assert.equal((await loading(compact)).warmSession, true);
 });
