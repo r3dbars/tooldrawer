@@ -287,6 +287,8 @@ test("detailed telemetry: post-ready worker failure never forwards raw worker er
   h.drawer.acceptFiles([audioClip("CanarySecretPath-9912.wav")]);
   await until(() => h.entries.some((e) => e.event === "run_finished" && e.action === "failed"), "worker failure");
 
+  assert.match(h.notice().textContent, /stopped.*Retry.*same file/);
+  assert.doesNotMatch(JSON.stringify([h.notice().textContent, h.entries]), /CanarySecretPath/);
   const sent = flushEvents();
   const errors = sent.filter((e) => e.event === "error");
   assert.equal(errors.length, 1);
@@ -463,6 +465,9 @@ test("telemetry: initial-drop transcript read and parse failures report input_re
     () => h.entries.filter((e) => e.event === "run_finished" && e.action === "failed").length === 2,
     "initial parse failure",
   );
+  assert.match(h.notice().textContent, /JSON.*SRT.*VTT.*recording alone/);
+  assert.equal(h.findBtn("Retry").hidden, true);
+  assert.doesNotMatch(JSON.stringify([h.notice().textContent, h.entries]), /Canary/);
 
   const sent = flushEvents();
   const readErrors = sent.filter((e) => e.event === "error" && e.action === "input_read");
@@ -495,6 +500,8 @@ test("telemetry: post-load attachTranscriptFile read and parse failures report i
   txInput.files = [new File(['{"segments": [CanaryAttachSecret5522'], "CanaryAttachFile.json", { type: "application/json" })];
   await txInput.onchange();
   assert.equal(h.inlineNote().hidden, false);
+  assert.match(h.inlineNote().textContent, /JSON.*SRT.*VTT.*timestamps/);
+  assert.doesNotMatch(h.inlineNote().textContent, /Canary|SyntaxError|Invalid transcript JSON/);
 
   // 2. Attach unreadable transcript -> reports input_read once.
   const unreadableTx = {
@@ -505,6 +512,7 @@ test("telemetry: post-load attachTranscriptFile read and parse failures report i
   txInput2.files = [unreadableTx];
   await txInput2.onchange();
   assert.equal(h.inlineNote().hidden, false);
+  assert.doesNotMatch(JSON.stringify([h.inlineNote().textContent, h.entries]), /Canary/);
 
   const sent = flushEvents();
   const decodeErrors = sent.filter((e) => e.event === "error" && e.action === "input_decode");

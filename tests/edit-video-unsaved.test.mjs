@@ -168,7 +168,7 @@ test("a failed replacement after Discard edits keeps the previous video, unsaved
 
   assert.equal(name(), "one.mp4", "filename restores to the surviving video");
   assert.equal(container.querySelector(".ev"), originalEditor, "previous editor DOM stays mounted");
-  assert.equal(container.querySelector(".readout").querySelector(".note").textContent, "This file could not be opened.");
+  assert.match(container.querySelector(".readout").querySelector(".note").textContent, /previous result.*MP4.*WebM/);
   assert.equal(button("Undo").disabled, false, "unsaved edit history survives");
   assert.equal(leaving(), true, "beforeunload guard still protects surviving edits");
 
@@ -456,7 +456,7 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
   t.after(onDiagnostic(({ event, action, fields }) => { if (event === "error") reports.push([fields.tool, action, fields.err_code, fields.err_site]); }));
   const { openVideo } = fake, broken = "This file could not be opened.";
   const refusals = [
-    ["unsupported_format", broken, async () => { throw Object.assign(new Error(broken), { plain: true, code: "unsupported_format" }); }],
+    ["unsupported_format", "Could not open this video. Choose an MP4, MOV or WebM file.", async () => { throw Object.assign(new Error(broken), { plain: true, code: "unsupported_format" }); }],
     ["too_large", `Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, async () => ({ ...await openVideo(), length: MAX_VIDEO_MINUTES * 60 + 1 })],
   ];
   // Add Captions also takes a video together with its timed words.

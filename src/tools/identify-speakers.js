@@ -10,10 +10,10 @@ import {
   resetPicker,
   save,
 } from "./controls.js";
+import { drawerDiagnostic, transcriptAdvice } from "./studio-recovery.js";
 import { playFailed, transport, waveform } from "./transport.js";
 import { control, reportError } from "../ui/metrics.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
-import { classifyError, errorStatus } from "../telemetry/vocab.js";
 import {
   SAMPLE_RATE,
   applySpeakerEdits,
@@ -309,7 +309,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
       text = await picked.text();
     } catch (err) {
       if (disposed || myGen !== transcriptLoadGen) return;
-      reportError("input_read", err, { tool: ctx.tool?.id });
+      reportError("input_read", drawerDiagnostic(err), { tool: ctx.tool?.id });
       showInlineNote("Could not read that transcript file. Use JSON, SRT, or VTT.");
       return;
     }
@@ -332,7 +332,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
         Object.assign(new Error("Could not parse transcript"), { name: err?.name || "Error", code: "bad_format" }),
         { tool: ctx.tool?.id },
       );
-      showInlineNote(err?.message || "Could not read that transcript file. Use JSON, SRT, or VTT.");
+      showInlineNote(transcriptAdvice);
     }
   };
 
@@ -899,7 +899,7 @@ export async function runIdentifySpeakers(ctx, files) {
       text = await transcriptFile.text();
     } catch (err) {
       signal.throwIfAborted();
-      reportError("input_read", err, { tool: ctx.tool?.id });
+      reportError("input_read", drawerDiagnostic(err), { tool: ctx.tool?.id });
       throw markReported(err);
     }
     signal.throwIfAborted();
@@ -912,7 +912,8 @@ export async function runIdentifySpeakers(ctx, files) {
         Object.assign(new Error("Could not parse transcript"), { name: err?.name || "Error", code: "bad_format" }),
         { tool: ctx.tool?.id },
       );
-      throw markReported(err);
+      // JSON parser messages can quote the person's transcript.
+      throw markReported(Object.assign(new Error(transcriptAdvice), { code: "bad_format" }));
     }
   }
 
@@ -927,7 +928,7 @@ export async function runIdentifySpeakers(ctx, files) {
   } catch (err) {
     if (!signal.aborted && !wasReported(err)) {
       const stage = WORKER_ERROR_STAGES.has(err?.stage) ? err.stage : "run";
-      const safeErr = { name: err?.name, code: classifyError(err), status: errorStatus(err) };
+      const safeErr = drawerDiagnostic(err);
       reportError(stage, safeErr, { tool: ctx.tool?.id, model_id: "nemotron_diarize", backend: "wasm" });
       markReported(err);
     }

@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mountDrawer, needs, registerNeed } from "../src/tools/studio.js";
+import { drawerRecovery } from "../src/tools/studio-recovery.js";
+import { wordLoadFailure } from "../src/tools/inference.js";
+import { checkWhole } from "../src/tools/edit-video/cut-short.js";
+import { DRAWERS } from "../src/tools/drawers.js";
+import { latestOutcome } from "../src/ui/run-outcome.js";
 import { onDiagnostic } from "../src/ui/metrics.js";
 import { checkReports } from "./reports.mjs";
 
@@ -168,7 +173,7 @@ function setupStudio(t, toolOverrides = {}) {
   const drawer = mountDrawer(tool, {
     container,
     onStatus: (s) => statuses.push(s),
-    isStandalone: () => false,
+    isStandalone: () => !!globalThis.__SITE_BUILD__,
     isConnected: () => false,
     browserLink: () => new MockNode("a"),
   });
@@ -261,6 +266,109 @@ const until = async (check) => {
   for (let i = 0; i < 120 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
   assert.ok(check(), String(check));
 };
+
+const privateText = "orchid-canary transcript https://example.com/secret.wav";
+const privateError = fields => Object.assign(new Error(privateText), { plain: true, ...fields });
+
+test("only reviewed copy survives an error, including a truncated video and model failure", async () => {
+  const file = { id: "edit-video", noun: "video", source: "file", videoTool: true };
+  // An MP4 mdat box declares more bytes than this copy contains.
+  const clip = new File([Uint8Array.of(0, 0, 0, 255), "mdat", privateText], "orchid-canary.mp4");
+  await assert.rejects(checkWhole(clip), error => {
+    const advice = drawerRecovery(error, file);
+    assert.match(advice.message, /end of this video is missing.*download it again/);
+    assert.equal(advice.action, "replace");
+    error.message += " " + privateText;
+    assert.match(drawerRecovery(error, file).message, /Choose an MP4/);
+    return true;
+  });
+  const model = privateError({ message: "stalled " + privateText, stage: "model_fetch", code: "fetch_failed" });
+  await wordLoadFailure(model);
+  const download = drawerRecovery(model, file);
+  assert.match(download.message, /Check your connection.*fetch_failed/);
+  const sample = drawerRecovery(privateError({ code: "worker_failed" }), { ...file, source: "sample" });
+  assert.match(sample.message, /Retry.*sample/);
+  assert.equal(sample.browser, true);
+  const save = drawerRecovery(privateError({ code: "worker_crashed" }), { ...file, source: "step" });
+  assert.match(save.message, /result is still here/);
+  assert.doesNotMatch(save.message, /Retry/);
+  const damaged = drawerRecovery(privateError({ stage: "model_decode", code: "unsupported_format" }), file);
+  assert.match(damaged.message, /model.*Retry.*same file/);
+  assert.equal(damaged.action, undefined);
+  const unknown = drawerRecovery(privateError({ code: privateText, name: privateText }), file);
+  assert.match(unknown.message, /Retry.*same file/);
+  assert.doesNotMatch(JSON.stringify([download, sample, save, damaged, unknown]), /orchid-canary|secret.wav|example.com/);
+});
+
+for (const [id, reason, formats] of [
+  ["cutout", { code: "unsupported_format" }, /JPG.*PNG/],
+  ["remove-music", { name: "EncodingError" }, /WAV.*MP3/],
+  ["edit-video", { code: "unsupported_format" }, /MP4.*WebM/],
+  ["upscale", { code: "too_large" }, /smaller crop.*1,024.*600,000/],
+]) {
+  test(id + " shows safe file guidance and never reprocesses unreadable bytes", async t => {
+    let calls = 0, picks = 0;
+    stubNeed(t, id, async () => { calls++; throw privateError(reason); });
+    const { drawer, studio, notice, retry, body, face } = setupStudio(t, DRAWERS.find(tool => tool.id === id));
+    t.after(() => drawer.dispose());
+    const events = [];
+    t.after(onDiagnostic(row => events.push(row)));
+    studio.querySelector("input").click = () => { picks++; };
+    drawer.acceptFiles([new File([privateText], "orchid-canary.bin")]);
+    await until(() => !body.inert);
+    assert.match(notice.textContent, formats);
+    assert.equal(body.children.length, 0);
+    assert.equal(face.hidden, false);
+    assert.ok(events.some(row => row.event === "error"));
+    assert.doesNotMatch(JSON.stringify([notice.textContent, events, latestOutcome()]), /orchid-canary|secret.wav|example.com|err_msg/);
+    if (reason.name === "EncodingError") {
+      assert.equal(retry.hidden, false);
+      assert.match(notice.textContent, /Retry.*choose/i);
+      retry.click();
+      assert.equal(picks, 1);
+    } else {
+      assert.equal(retry.hidden, true);
+      assert.equal(retry.onclick, null);
+    }
+    assert.equal(calls, 1);
+  });
+}
+
+for (const [id, code] of [["identify-speakers", "worker_failed"], ["upscale", "worker_crashed"]]) {
+  test(id + " retries an interrupted worker with the original file and no private error text", async t => {
+    if (id === "upscale") withSiteBuild(t);
+    const input = new File([privateText], id === "upscale" ? "orchid-canary.png" : "orchid-canary.wav");
+    const attempts = [];
+    stubNeed(t, id, async (ctx, [file]) => {
+      attempts.push(file);
+      if (attempts.length === 1) throw privateError({ stage: "worker", code });
+      const result = document.createElement("p");
+      result.textContent = "Review ready";
+      ctx.show(result);
+    });
+    const { drawer, body, retry, notice } = setupStudio(t, DRAWERS.find(tool => tool.id === id));
+    t.after(() => drawer.dispose());
+    const events = [];
+    t.after(onDiagnostic(row => events.push(row)));
+    drawer.acceptFiles([input]);
+    await until(() => !body.inert);
+    assert.match(notice.textContent, /stopped.*Retry.*same file/);
+    assert.equal(retry.hidden, false);
+    assert.equal(latestOutcome().err_code, code);
+    assert.equal(events.find(row => row.event === "error").fields.err_code, code);
+    assert.doesNotMatch(JSON.stringify([notice.textContent, events, latestOutcome()]), /orchid-canary|secret.wav|example.com|err_msg/);
+    retry.click();
+    await until(() => !body.inert);
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1], input);
+    assert.equal(body.firstChild.textContent, "Review ready");
+    assert.equal(retry.hidden, true);
+    assert.equal(notice.textContent, "");
+    const starts = events.filter(row => row.event === "run_started");
+    assert.equal(starts[1].fields.retry_of, starts[0].fields.run);
+    assert.doesNotMatch(JSON.stringify(events), /orchid-canary|secret.wav|example.com|err_msg/);
+  });
+}
 
 test("a failed replacement restores lost focus without taking it from another control or frame", async t => {
   stubNeed(t, "upscale", async (ctx, [file]) => {
@@ -355,12 +463,12 @@ test("failed replacement preserves completed result, filename, resources and exp
     dataTransfer: { types: ["Files"], files: [new File(["bad"], "bad-drop.png", { type: "image/png" })] },
   });
   studio.dispatchEvent(dropEvent);
-  await until(() => !body.inert && notice.textContent === "Could not decode replacement.");
+  await until(() => !body.inert);
   assert.equal(face.hidden, true);
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
   assert.equal(body.inert, false);
-  assert.equal(notice.textContent, "Could not decode replacement.");
+  assert.match(notice.textContent, /previous result.*JPG.*Retry.*choose/);
   assert.deepEqual(disposals, ["run-2"]);
   assert.deepEqual(revoked, ["blob:mock-2"]);
   assert.equal(retry.hidden, false);
@@ -373,7 +481,7 @@ test("failed replacement preserves completed result, filename, resources and exp
   await flush();
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
-  assert.equal(notice.textContent, "Unsupported replacement format.");
+  assert.match(notice.textContent, /previous result.*JPG.*PNG/);
   assert.equal(retry.hidden, true);
   assert.deepEqual(disposals, ["run-2", "run-3"]);
   assert.deepEqual(revoked, ["blob:mock-2", "blob:mock-3"]);
@@ -395,6 +503,8 @@ test("failed replacement preserves completed result, filename, resources and exp
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
   assert.match(notice.textContent, /Reselect your file/);
+  retry.click();
+  assert.equal(pickerClicks, 2, "Retry asks for a new file handle when the earlier one is unreadable");
   assert.deepEqual(disposals, ["run-2", "run-3", "run-4", "run-5"]);
 
   // Preserved Run 1 is still exportable via ctx.run()!
@@ -504,7 +614,7 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
       const n = ++attempt;
       ctx.url(file);
       ctx.cleanup(() => disposals.push(`run-${n}`));
-      if (file.name === "flaky.png" && n < 4) throw new Error("Temporary worker error");
+      if (file.name === "flaky.png" && n < 4) throw privateError({ code: "worker_crashed" });
       const node = document.createElement("div");
       node.textContent = `ok-${n}:${file.name}`;
       ctx.show(node);
@@ -524,7 +634,7 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
   await flush();
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "ok-1:one.png");
-  assert.equal(notice.textContent, "Temporary worker error");
+  assert.match(notice.textContent, /previous result.*stopped.*Retry.*new file/);
   assert.equal(retry.hidden, false);
 
   // Attempt 3 (first Retry) also fails -> Run 1 STILL preserved (retry must not pre-reset).
@@ -596,7 +706,8 @@ test("website meter mode defers replacement commit until meter finishes and clea
   // Run 2 fails after calling ctx.show() while meter had deferred presentResult ->
   // BOTH pre-2 and post-2 staged disposers run, blob:mock-2 is revoked, Run 1 survives!
   drawer.acceptFiles([new File(["2"], "fail-after-show.png")], { via: "drop" });
-  for (let i = 0; i < 60 && notice.textContent !== "Late validation error"; i++) await new Promise((r) => setTimeout(r, 15));
+  await until(() => !body.inert);
+  assert.match(notice.textContent, /previous result.*Retry.*new file/);
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "site-1:one.png");
   assert.equal(body.inert, false);
@@ -690,7 +801,7 @@ test("step export after a failed replacement clears stale Retry, keeps Cancel fo
   await flush();
   assert.equal(retry.hidden, true, "stale replacement Retry must not reappear after failing export");
   assert.equal(document.activeElement, focusTarget, "the original result remains reachable");
-  assert.equal(notice.textContent, "Export encoder failed");
+  assert.equal(notice.textContent, "Could not finish this step. Your result is still here. Try again.");
   assert.equal(fileName.textContent, "one.png");
 
   // A succeeding Save PNG step after a failed replacement must not emit a bogus first_result TTFV.
@@ -757,7 +868,7 @@ test("chat panel post-show failure and mid-export invalid replacement both prese
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "chat-1:one.png");
   assert.equal(body.inert, false);
-  assert.equal(notice.textContent, "Late chat validation error");
+  assert.match(notice.textContent, /previous result.*Retry.*new file/);
   assert.deepEqual(disposals, ["pre-2", "post-2"]);
   assert.deepEqual(revoked, ["blob:mock-2"]);
 
@@ -771,7 +882,7 @@ test("chat panel post-show failure and mid-export invalid replacement both prese
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "chat-1:one.png");
   assert.equal(body.inert, false);
-  assert.equal(notice.textContent, "Unsupported replacement.");
+  assert.match(notice.textContent, /previous result.*JPG.*PNG/);
   assert.deepEqual(disposals, ["pre-2", "post-2", "pre-3"]);
   assert.deepEqual(revoked, ["blob:mock-2", "blob:mock-3"]);
 
@@ -949,7 +1060,8 @@ test("late async Run 1 cleanup/url/guard never leaks into Run 2, step abort spar
   const cancelBtn = studio.querySelectorAll("button").find((b) => b.textContent === "Cancel");
 
   drawer.acceptFiles([new File(["0"], "first-crash.png")], { via: "drop" });
-  await until(() => !body.inert && notice.textContent === "First run post-show crash");
+  await until(() => !body.inert);
+  assert.match(notice.textContent, /Retry.*same file/);
   assert.equal(face.hidden, false);
   assert.equal(body.children.length, 0);
   assert.deepEqual(disposals, ["pre:first-crash.png", "post:first-crash.png"]);

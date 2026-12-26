@@ -9,6 +9,7 @@ import { decodeKokoroCompact } from "./kokoro-compact.js";
 import { cutoutHoles, fillHoles, secondInput, secondMask } from "./cutout-holes.js";
 import { hostChoice } from "./host-choice.js";
 import { handheld } from "./device.js";
+import { modelNotice } from "./studio-recovery.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS, classifyError, gpuReason, modelLabels } from "../telemetry/vocab.js";
@@ -494,7 +495,11 @@ export async function wordLoadFailure(error) {
     const { failureCode, modelError } = await import("./engine.js");
     const code = failureCode(error), site = typeof __SITE_BUILD__ !== "undefined";
     if (executionBlocked(error) || (site && code === "module_load_failed")) return;
-    error.message = modelError(error, site);
+    // modelError also handles speech's own stall messages verbatim. Only
+    // pass the classified fields here, never a media worker's message.
+    const message = modelError({ name: error.name, code, cacheRemoved: error.cacheRemoved }, site);
+    Object.defineProperty(error, modelNotice, { value: message });
+    error.message = message;
     error.code ??= code;
   } catch {}
 }
