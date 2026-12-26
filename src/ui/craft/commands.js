@@ -8,6 +8,8 @@ export { layoutGuide } from "./guide.js";
 
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const shortcut = mod + " ⇧ K";
+// A phone or tablet has no key to hint at.
+const touch = matchMedia("(hover: none) and (pointer: coarse)").matches;
 const panel = () => document.querySelector("#tool-panels > main[data-panel]:not([hidden])");
 // An IME can still send 229 on the key that confirms a candidate after compositionend.
 const composing = (e) => e.isComposing || e.keyCode === 229;
@@ -32,7 +34,7 @@ export function install() {
   dialog.innerHTML = `<div class="td-filter"><span></span>
     <input autofocus type="search" placeholder="Find an action…" autocomplete="off" spellcheck="false"
       role="combobox" aria-label="Find an action" aria-autocomplete="list" aria-expanded="true" aria-controls="td-list">
-    <button aria-label="Close actions" data-close>Esc</button></div>
+    <button aria-label="Close actions" data-close>${touch ? "Close" : "Esc"}</button></div>
     <div id="td-list" role="listbox" aria-label="Available actions"></div>
     <p role="status" hidden>No matching actions</p>
     <details><summary>Keyboard shortcuts</summary><div></div></details>`;
@@ -40,6 +42,7 @@ export function install() {
   const input = dialog.querySelector("input");
   const list = dialog.querySelector("#td-list");
   const tips = dialog.querySelector("details");
+  tips.hidden = touch;
   const switcher = document.getElementById("toolSwitch");
   let items, filtered, current, source;
   // Which tool's menu, by its fixed panel id. Never the action names or the filter text.
@@ -84,9 +87,11 @@ export function install() {
         // The label hides the key hint, so name the shortcut for screen readers.
         if (keys) option.setAttribute("aria-keyshortcuts", ariaKeys(keys));
         option.textContent = name;
-        const hint = document.createElement("kbd");
-        hint.textContent = keys || "↵";
-        option.append(hint);
+        if (keys && !touch) {
+          const hint = document.createElement("kbd");
+          hint.textContent = keys;
+          option.append(hint);
+        }
         option.onclick = () => choose(i);
         return option;
       }),
