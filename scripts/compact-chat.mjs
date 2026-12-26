@@ -206,7 +206,7 @@ const WORD_CHAR = /[\w$]/;
 
 // JSON already escapes controls, lone surrogates and backslashes. Consume each
 // escape as a pair so a backslash before a quote keeps its original meaning.
-function jsLiteral(value, singleQuote) {
+export function jsLiteral(value, singleQuote) {
   const json = JSON.stringify(value).replace(/<(?=\/|!--)/g, "\\u003c");
   if (!singleQuote) return json;
   return "'" + json.slice(1, -1).replace(/\\.|'/g, m => m === "'" ? "\\'" : m === '\\"' ? '"' : m) + "'";

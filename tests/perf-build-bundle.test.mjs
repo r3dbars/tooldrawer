@@ -207,6 +207,11 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     // be visible there, so the panel would report its unstyled 0 px height first.
     assert.match(scripts[0], /^globalThis\.toolDrawerStyles=/, `${name} style loader must publish its promise`);
     for (const s of scripts) new Script(s);
+    // resources/read sends the document as a JSON string, where each `"` costs
+    // an escape. The app script prefers single quotes (about 12,900 of them,
+    // 750 double quotes left in HTML attributes).
+    const quotes = ch => scripts[1].split(ch).length - 1;
+    assert.ok(quotes('"') * 5 < quotes("'"), `${name} inline script should prefer single-quoted strings`);
   }
 
   // Focused directory build excludes non-directory Kokoro voice manifest while keeping all directoryIds.
