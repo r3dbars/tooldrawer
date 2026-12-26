@@ -65,7 +65,8 @@ test("a closed disclosure cannot confirm removal while its toggle event is queue
   await nextTurn();
   assert.match(details.textContent, /FLUX.*Storage unavailable/);
   const actions = () => details.querySelectorAll("button").filter(node => node.getAttribute("aria-label"));
-  assert.equal(actions().length, 1);
+  assert.equal(actions().length, 2);
+  assert.match(actions()[1].getAttribute("aria-label"), /^Repair Real-ESRGAN/);
   actions()[0].click();
   const confirm = actions()[0];
   assert.match(confirm.getAttribute("aria-label"), /^Remove model Real-ESRGAN/);

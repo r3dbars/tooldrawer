@@ -1,3 +1,4 @@
+import { markModelUse } from "./model-use.js";
 import { loadModel, showModelNote, refreshModelNote, stopModelDownloads, forgetOffline } from "./model-note.js";
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
@@ -391,7 +392,11 @@ export function ensureTool(id) {
       onStatus: (status) => {
         if (state.activeTab === def.id) setStatus(status);
       },
-      onBusyChange: setBusy,
+      onBusyChange(on) {
+        if (typeof __SITE_BUILD__ !== "undefined") markModelUse(id, on);
+        setBusy(on);
+      },
+      onModelUse: typeof __SITE_BUILD__ !== "undefined" ? on => markModelUse(id, on) : undefined,
       onCacheChanged: () => refreshCacheInfo(id),
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id),
