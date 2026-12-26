@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src blob:; base-uri 'none'; form-action 'none'">
+<title>Image history · Local prototype</title>
+<style>
+  :root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif }
+  body { max-width: 32rem; padding: 1rem; margin: auto }
+  h1 { font-size: 1.4rem; margin-bottom: 0 }
+  p { margin: .5rem 0 1rem }
+  section { border-block-start: 1px solid GrayText; padding-top: 1rem; margin-top: 1rem }
+  .rail { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center }
+  label, button, a { display: inline-flex; gap: .5rem; align-items: center; min-height: 44px; font: inherit; cursor: pointer }
+  button, a { border: 1px solid GrayText; border-radius: .6rem; padding: .4rem .7rem; box-sizing: border-box; margin-block: .25rem }
+  .primary { background: CanvasText; color: Canvas }
+  :focus-visible { outline: 3px solid Highlight; outline-offset: 2px }
+  input { width: 1.2rem; height: 1.2rem; flex-shrink: 0 }
+  #preview { display: block; width: 100%; margin-block: .75rem; border-radius: .75rem }
+  .note { font-size: .9rem }
+  [hidden] { display: none !important }
+</style>
+<main>
+  <h1>How can I keep images in this browser for free?</h1>
+  <p>Turn on <b>Keep new images</b>, then make a sample. Reload and choose <b>Show saved images</b> to reopen it. No account or upload. Use <b>Save PNG</b> for a copy you can keep if your browser clears site data.</p>
+  <div class="rail">
+    <button type="button" class="primary" id="make">Make a sample</button>
+    <a id="save" download="tooldrawer-image.png" hidden>Save PNG</a>
+  </div>
+  <img id="preview" alt="Current sample" hidden>
+  <div id="history"></div>
+  <p class="note">Private prototype. This page draws samples locally. Deleting history leaves the current preview and downloaded files alone.</p>
+</main>
+<script type="module" src="./demo.mjs"></script>
+</html>
