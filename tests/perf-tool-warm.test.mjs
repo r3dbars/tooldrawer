@@ -4,7 +4,7 @@ import { prepare, hold, claim, keep, release } from "../src/tools/warm.js";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { cachedModel } from "../src/tools/cached-model.js";
-import { compactWorker, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
+import { compactScript, compactWorker, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 import { upscaleTiles } from "../src/tools/upscale-tiles.js";
 import { cutoutThreads, inference } from "../src/tools/inference.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
@@ -242,11 +242,13 @@ test("the website's Upscaler starts its runtime on one thread and on four, from 
 test("the Upscaler pins the same file as the package", () => {
   const { "super-resolution-10": pin } = JSON.parse(readFileSync(new URL("../packages/tooldrawer/src/core/origin-models.json", import.meta.url)));
   const [[name, file]] = Object.entries(pin.files);
-  assert.deepEqual(UPSCALE_MODEL, {
-    url: `https://huggingface.co/${pin.repo}/resolve/${pin.revision}/${name}`,
-    bytes: file.bytes,
-    integrity: "sha256-" + Buffer.from(file.sha256, "hex").toString("base64"),
-  });
+  assert.equal(UPSCALE_MODEL.url, `https://huggingface.co/${pin.repo}/resolve/${pin.revision}/${name}`);
+  assert.equal(UPSCALE_MODEL.bytes, file.bytes);
+  assert.equal(UPSCALE_MODEL.integrity, "sha256-" + Buffer.from(file.sha256, "hex").toString("base64"));
+  assert.match(UPSCALE_MODEL.backup, /^https:\/\/media\.githubusercontent\.com\/media\/onnx\/models\/[a-f0-9]{40}\//);
+  assert.doesNotMatch(UPSCALE_MODEL.backup, /\/main(?:\/|$)/);
+  assert.equal(new Set(Object.keys(UPSCALE_MODEL)).size, 4);
+  assert.ok(compactScript().includes(UPSCALE_MODEL.backup), "the chat worker program asks the backup host");
 });
 
 test("a damaged saved Upscaler model is replaced by a good one, before or during a job", async () => {

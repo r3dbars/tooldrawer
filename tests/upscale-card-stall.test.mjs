@@ -8,12 +8,21 @@ import { hold, release } from "../src/tools/warm.js";
 import { infer, prepareModel } from "../src/tools/inference.js";
 import { cachedModel } from "../src/tools/cached-model.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
+import { downloadPinned } from "../src/tools/pinned-download.js";
 import { upscaleTiles } from "../src/tools/upscale-tiles.js";
 
 const CDN = "https://cdn.jsdelivr.net/", BACKUP = "https://fastly.jsdelivr.net/";
 // Each card gets a model of its own. The download lock is named after the hash, and a
 // worker ended here keeps its lock, which a real one gives back.
-const model = { url: "https://example.test/model.onnx", bytes: 3 };
+const model = {
+  url: "https://example.test/model.onnx",
+  backup: "https://backup.test/model.onnx",
+  object: "https://ours.test/model.bin",
+  bytes: 3,
+};
+const GZIP = model.object + ".gz";
+const modelHost = url => url === model.url || url === model.backup
+  || url === model.object || url === GZIP;
 let FAKE, made = 0;
 const pin = () => {
   FAKE = new Uint8Array([1, ++made & 255, made >> 8]);
@@ -25,7 +34,9 @@ const input = () => ({ width: 40, height: 40, rgb: new Uint8ClampedArray(6400).f
 
 // WASM arrives in 4 pieces. pause(url, piece) holds a piece for that many seconds, Infinity for ever.
 // lag(kind) is how many turns a step takes. hang(url) is true for a request that never answers.
-function card(t, { lag = () => 1, hang = () => false, pause = () => 0, saved = new Map() } = {}) {
+// body(url) is the model bytes for that host. pinned uses the website's gzip → original → source order.
+function card(t, { lag = () => 1, hang = () => false, pause = () => 0, saved = new Map(),
+  body = () => FAKE, pinned = false } = {}) {
   const asked = [], workers = [], pendingDigests = new Set();
   const subtle = globalThis.crypto?.subtle, origDigest = subtle?.digest;
   const hadOwnDigest = subtle ? Object.hasOwn(subtle, "digest") : false;
@@ -82,10 +93,12 @@ function card(t, { lag = () => 1, hang = () => false, pause = () => 0, saved = n
         this.dispatchEvent(new MessageEvent("message", { data }));
       }); } };
       // The module itself takes time to start. Messages wait for it.
+      const modelFetch = async (url, { signal } = {}) => { await network(url, signal); return new Response(body(url)); };
+      const downloadCopy = pinned ? new Function("fetch", "return " + downloadPinned.toString())(modelFetch) : undefined;
       this.started = turns(lag("start")).then(() => new Function("self", "__imports", "fetch", "...args", "return (" + source + ")(...args)")(this.self,
         async (url) => { await network(url); return runtime(url); },
-        async (url, { signal } = {}) => { await network(url, signal); return new Response(FAKE); },
-        { ...model }, cachedModel, upscaleTiles, 1, (graph) => graph));
+        modelFetch,
+        { ...model }, cachedModel, upscaleTiles, 1, (graph) => graph, downloadCopy));
     }
     postMessage(data) { this.started = this.started.then(() => { if (!this.dead) this.self.onmessage({ data }); }); }
     terminate() { this.dead = true; }
@@ -165,6 +178,7 @@ for (const [step, options, limit, prepared] of [
   assert.equal(end.value?.length, 40 * 40 * 9);
   assert.ok(end.seconds <= limit, `took ${end.seconds} s`);
   assert.equal(c.asked.some((url) => url.startsWith(BACKUP)), step !== "the model");
+  if (step === "the model") assert.ok(c.asked.includes(model.backup), "the backup host served the file");
 });
 
 test("a slow runtime download that keeps moving is left alone", async (t) => {
@@ -178,7 +192,12 @@ test("a slow runtime download that keeps moving is left alone", async (t) => {
 });
 
 test("with every host quiet the card says so well inside 120 seconds, and names a timeout", async (t) => {
-  for (const [hang, limit] of [[(url) => url.endsWith(".mjs"), 25], [(url) => url.endsWith(".wasm"), 25], [(url) => url === model.url, 62]]) {
+  for (const [hang, limit] of [
+    [(url) => url.endsWith(".mjs"), 25],
+    [(url) => url.endsWith(".wasm"), 25],
+    // Both model hosts, then one more try at the last after a timeout.
+    [url => url === model.url || url === model.backup, 95],
+  ]) {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const c = card(null, { hang });
     try {
@@ -189,4 +208,89 @@ test("with every host quiet the card says so well inside 120 seconds, and names 
       assert.doesNotMatch(end.error.message, /stopped responding/);
     } finally { c.restore(); t.mock.timers.reset(); }
   }
+});
+
+test("a quiet first host does not cost the photo: the backup copy is checked and used", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = card(t, { hang: url => url === model.url });
+  hold("upscale");
+  const end = await settle(t, job().result, 80, c.pendingDigests);
+  assert.equal(end.error?.message, undefined);
+  assert.equal(end.value?.length, 40 * 40 * 9);
+  assert.ok(end.seconds <= 32, `took ${end.seconds} s`);
+  assert.deepEqual(c.asked.filter(modelHost), [model.url, model.backup]);
+});
+
+test("wrong bytes on the first host still enlarge the photo from the backup copy", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = card(t, { body: url => url === model.url ? new Uint8Array([9, 9, 9]) : FAKE });
+  hold("upscale");
+  const end = await settle(t, job().result, 40, c.pendingDigests);
+  assert.equal(end.error?.message, undefined);
+  assert.equal(end.value?.length, 40 * 40 * 9);
+  assert.ok(end.seconds <= 5, `took ${end.seconds} s`);
+  assert.deepEqual(c.asked.filter(modelHost), [model.url, model.backup]);
+});
+
+test("wrong bytes on every model host fail the load as a hash mismatch, never a picture", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = card(t, { body: () => new Uint8Array([9, 9, 9]) });
+  hold("upscale");
+  const end = await settle(t, job().result, 40, c.pendingDigests);
+  assert.deepEqual([end.error?.code, end.error?.stage], ["hash_mismatch", "model_fetch"]);
+  assert.ok(end.seconds <= 5, `took ${end.seconds} s`);
+  assert.deepEqual(c.asked.filter(modelHost), [model.url, model.backup]);
+});
+
+test("the website gzip copy going quiet uses our original copy, then the pinned source", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = card(t, { pinned: true, hang: url => url === GZIP });
+  hold("upscale");
+  const end = await settle(t, job().result, 40, c.pendingDigests);
+  assert.equal(end.error?.message, undefined);
+  assert.equal(end.value?.length, 40 * 40 * 9);
+  assert.ok(end.seconds <= 14, `took ${end.seconds} s`);
+  assert.deepEqual(c.asked.filter(modelHost), [GZIP, model.object]);
+});
+
+test("the website's gzip copy with a wrong byte is replaced by a verified original copy", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = card(t, { pinned: true, body: url => url === GZIP ? new Uint8Array([9, 9, 9]) : FAKE });
+  hold("upscale");
+  const end = await settle(t, job().result, 40, c.pendingDigests);
+  assert.equal(end.error?.message, undefined);
+  assert.equal(end.value?.length, 40 * 40 * 9);
+  assert.deepEqual(c.asked.filter(modelHost), [GZIP, model.object]);
+});
+
+test("with every website copy quiet the card names a timeout well inside 120 seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = card(t, { pinned: true, hang: modelHost });
+  hold("upscale");
+  const end = await settle(t, job().result, 80, c.pendingDigests);
+  assert.deepEqual([end.error?.code, end.error?.stage], ["timeout", "model_fetch"]);
+  assert.ok(end.seconds <= 55, `took ${end.seconds} s`);
+  assert.doesNotMatch(end.error.message, /stopped responding/);
+  assert.ok(c.asked.includes(GZIP) && c.asked.includes(model.object) && c.asked.includes(model.url));
+});
+
+test("the chat worker names why it left the first host", async () => {
+  const posted = [], asked = [];
+  const fetch = async (url) => {
+    asked.push(url);
+    if (url === model.url) return new Response("", { status: 503 });
+    return new Response(FAKE);
+  };
+  const caches = { open: async () => ({
+    match: async () => undefined, put: async () => {}, delete: async () => true,
+  }) };
+  const self = { postMessage: m => posted.push(m) };
+  const ort = { env: { wasm: {} }, InferenceSession: { create: async () => ({}) } };
+  const source = compactWorker.toString().replace(/await import\(/g, "await __import(");
+  const load = new Function("caches", "globalThis", "return " + cachedModel.toString())(caches, { crypto, caches });
+  new Function("self", "__import", "fetch", "return (" + source + ")")(self, async () => ort, fetch)(
+    { ...model }, load, null, 1);
+  await self.onmessage({ data: { type: "upscale", preload: true } });
+  assert.deepEqual(asked.filter(modelHost), [model.url, model.backup]);
+  assert.deepEqual(posted.at(-1), { prepare: undefined, loaded: true, cache: false, fallback_reason: "mirror_http_5xx" });
 });

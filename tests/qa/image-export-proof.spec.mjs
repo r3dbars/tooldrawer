@@ -425,7 +425,7 @@ async function setupLocalAuditRouting(page, { allowExamples = false } = {}) {
       }
     }
     const mirror = /^https:\/\/models\.tooldrawer\.app\/v1\/([a-f0-9]{64})\.bin(?:\.gz)?$/.exec(url.href);
-    const panel = url.href === UPSCALE_MODEL.url;
+    const panel = url.href === UPSCALE_MODEL.url || url.href === UPSCALE_MODEL.backup;
     const sha = panel ? PANEL_UPSCALE_SHA : url.href === webUpscaler.url ? WEB_UPSCALE_SHA : mirror?.[1];
     if (sha) {
       const path = findCachedFile(sha, panel ? UPSCALE_MODEL.bytes : sha === WEB_UPSCALE_SHA ? webUpscaler.bytes : undefined);

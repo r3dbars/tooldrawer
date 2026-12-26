@@ -12,7 +12,9 @@ export async function imageTool(page, request, tool, panel) {
   await page.route("https://tooldrawer.app/art/**", route => localMedia(route) ?? route.abort());
   // The panel upscaler requests its pinned file directly, bypassing the mirror.
   const sha = Buffer.from(UPSCALE_MODEL.integrity.slice(7), "base64").toString("hex");
-  await page.route(UPSCALE_MODEL.url, route => route.fulfill({ headers, path: "dist/qa-models/" + sha + ".bin" }));
+  for (const url of [UPSCALE_MODEL.url, UPSCALE_MODEL.backup].filter(Boolean)) {
+    await page.route(url, route => route.fulfill({ headers, path: "dist/qa-models/" + sha + ".bin" }));
+  }
 
   const scope = panel ? await openPanel(page, request, tool) : page;
   if (!panel) await page.goto("/" + tool + "?td_probe=audit");

@@ -5,8 +5,12 @@ import { upscaleTiles } from "./upscale-tiles.js";
 
 // The Upscaler model. The package pins the same file in
 // packages/tooldrawer/src/core/origin-models.json; a test compares the two.
+// `backup` is a second public copy of those bytes (same SHA-256), pinned at a
+// commit, not a moving branch. Chat panels try it when the Hugging Face host
+// stalls, errors or fails the check. The CLI still uses the origin pin alone.
 export const UPSCALE_MODEL = {
   url: "https://huggingface.co/onnxmodelzoo/super-resolution-10/resolve/395472c4b6b92f788357237983d83fd913cfe7e3/super-resolution-10.onnx",
+  backup: "https://media.githubusercontent.com/media/onnx/models/4c46cd00fbdb7cd30b6c1c17ab54f2e1f4f7b177/validated/vision/super_resolution/sub_pixel_cnn_2016/model/super-resolution-10.onnx",
   bytes: 240078,
   integrity: "sha256-hfNv+IzFBKJK9eBgIUi8VqiqCaWOyowNonVvPoGGA14=",
 };
@@ -98,32 +102,53 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
         fetched = true;
         if (downloadCopy)
           return downloadCopy(model, (received, unpacking) => transfer(received, model.bytes, { unpacking }), reason => { switched = reason; });
-        for (let again = false; ; again = true) {
+        const fault = (message, code, status) => Object.assign(Error(message), { code, status });
+        const damage = e => ({ hash_mismatch: 4, size_mismatch: 3, truncated: 1 })[e?.code] || 0;
+        const reasonOf = e => e.status >= 500 ? "mirror_http_5xx" : e.status >= 400 ? "mirror_http_4xx"
+          : damage(e) ? e.code
+          : e.code === "timeout" || e.name === "AbortError" || e.name === "TimeoutError" ? "mirror_timeout"
+          : e.name === "TypeError" || e.name === "NetworkError" ? "mirror_network" : "other";
+        async function from(host, again) {
           // With `integrity` the answer comes only once all 240 KB are here, so wait longer.
-          const response = await limited((_, signal) => fetch(model.url, {
+          const response = await limited((_, signal) => fetch(host, {
             credentials: "omit", cache: again ? "no-store" : "default", integrity: model.integrity, signal,
           }), 30000).catch(e => e);
           if (response.ok) {
             const bytes = new Uint8Array(await response.arrayBuffer());
             if (bytes.length !== model.bytes) {
-              throw Object.assign(Error("Model download size mismatch"), { code: bytes.length < model.bytes ? "truncated" : "size_mismatch" });
+              throw fault("Model download size mismatch", bytes.length < model.bytes ? "truncated" : "size_mismatch");
             }
             if (globalThis.crypto?.subtle) {
               const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
               if ("sha256-" + btoa(String.fromCharCode(...hash)) !== model.integrity) {
-                throw Object.assign(Error("Model download failed verification."), { code: "hash_mismatch" });
+                throw fault("Model download failed verification.", "hash_mismatch");
               }
             }
             return bytes;
           }
           if (/integrity/i.test(String(response?.message ?? "") + " " + String(response?.cause?.message ?? ""))) {
-            throw Object.assign(Error("Model download failed verification."), { code: "hash_mismatch" });
+            throw fault("Model download failed verification.", "hash_mismatch");
           }
-          // This file has one host. Try it once more after a brief failure.
-          if (again || response.status < 500)
-            throw response.status ? Object.assign(Error("Model download failed with HTTP " + response.status), { status: response.status }) : response;
-          await new Promise(resolve => setTimeout(resolve, 500));
+          throw response.status ? fault("Model download failed with HTTP " + response.status, undefined, response.status) : response;
         }
+        const hosts = [model.url, model.backup].filter(Boolean);
+        const total = hosts.length;
+        let worst;
+        for (let i = 0; i <= total; i++) {
+          const retryLast = i === total;
+          if (retryLast) {
+            // The last host may have failed briefly. Bad bytes or a 404 will not change.
+            if (!worst || damage(worst.last) || worst.last.status < 500) break;
+            await new Promise(resolve => setTimeout(resolve, 500));
+          }
+          try {
+            return await from(hosts[retryLast ? total - 1 : i], retryLast);
+          } catch (e) {
+            if (!switched && total > 1 && i === 0) switched = reasonOf(e);
+            worst = { error: worst && damage(e) < damage(worst.error) ? worst.error : e, last: e };
+          }
+        }
+        throw worst.error;
       }
       async function load() {
         const file = "onnxruntime-web@1.23.2/dist/";

@@ -15,7 +15,9 @@ const offline = { QA_MODEL_CACHE: "1", QA_OFFLINE_WEIGHTS: "1" };
 const origin = "http://127.0.0.1:1234";
 const pins = [...FIND_MOMENTS_ASSETS, ...IDENTIFY_SPEAKERS_ASSETS, ...REMOVE_MUSIC_ASSETS]
   .map(({ url, pin }) => [url, pin.sha256]);
-pins.push([UPSCALE_MODEL.url, Buffer.from(UPSCALE_MODEL.integrity.slice(7), "base64").toString("hex")]);
+const upscaleSha = Buffer.from(UPSCALE_MODEL.integrity.slice(7), "base64").toString("hex");
+pins.push([UPSCALE_MODEL.url, upscaleSha]);
+if (UPSCALE_MODEL.backup) pins.push([UPSCALE_MODEL.backup, upscaleSha]);
 
 async function router(env, destination = origin) {
   const routes = [];
@@ -58,17 +60,18 @@ test("target overrides leave ordinary cache runs alone without the two replay fl
   }
 });
 
-test("only the six exact GETs redirect to their own local objects", async () => {
+test("only the exact origin GETs redirect to their own local objects", async () => {
   const ask = await router({ ...offline, E2E_PROD: "", QA_DIRECTORY_ORIGIN: "" });
-  assert.equal(new Set(pins.map(([url]) => url)).size, 6);
+  assert.equal(new Set(pins.map(([url]) => url)).size, pins.length);
   for (const [url, sha] of pins) {
     assert.deepEqual(await ask(url), { status: 302, headers: {
       "access-control-allow-origin": "*", location: origin + "/" + sha + ".bin",
     } });
     for (const method of ["HEAD", "POST", "PUT"]) assert.equal(await ask(url, method), "blocked");
-    for (const other of [url + "?download=true", url + ".bak", url.replace(/resolve\/[a-f0-9]+/, "resolve/main")])
-      assert.equal(await ask(other), "blocked");
-    assert.equal(await ask(url.replace("huggingface.co", "example.com")), "unmatched");
+    const others = [url + "?download=true", url + ".bak"];
+    if (url.includes("/resolve/")) others.push(url.replace(/resolve\/[a-f0-9]+/, "resolve/main"));
+    for (const other of others) assert.equal(await ask(other), "blocked");
+    assert.equal(await ask(url.replace(/https:\/\/[^/]+/, "https://example.com")), "unmatched");
   }
 });
 
