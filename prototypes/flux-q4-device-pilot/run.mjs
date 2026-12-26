@@ -92,7 +92,7 @@ export function hardware() {
 export function target(host) {
   return host.platform === "darwin" && /^Mac\w*\d+,\d+$/.test(host.model) &&
     /^Apple M\d/.test(host.cpu) && host.virtual === "0" &&
-    [16 * 2 ** 30, 24 * 2 ** 30].includes(host.ramBytes);
+    [16, 24, 32].some(gib => host.ramBytes === gib * 2 ** 30);
 }
 
 // System-wide counters. Stop on pressure, swap growth or a gap in coverage.
@@ -166,7 +166,7 @@ export function checkExport(result, bytes, size, previous) {
 }
 
 async function run(host, port, size) {
-  if (!target(host)) throw Error("Requires a physical 16 or 24 GiB Apple Silicon Mac");
+  if (!target(host)) throw Error("Requires a physical 16, 24 or 32 GiB Apple Silicon Mac");
   const { inventory, source, paths } = await snapshot();
   const { chromium } = await import("@playwright/test");
   const lock = join(lab, "gpu-dec26.lock");
@@ -258,8 +258,8 @@ if (isMain(import.meta)) {
   if (args.inspect === args.physical) refuse("Choose --inspect or --physical.", import.meta);
   if (!["512", "1024"].includes(args.size)) refuse("Choose --size 512 or --size 1024.", import.meta);
   const size = Number(args.size);
-  const host = hardware();
   if (args.inspect) {
+    const host = hardware();
     const report = { host, target: target(host), size, generation: "not_run",
       counters: host.platform === "darwin" ? sample() : null };
     try {
@@ -274,6 +274,6 @@ if (isMain(import.meta)) {
     if (process.env.TOOLDRAWER_DIAGNOSTICS !== "audit" || !Number.isInteger(port) ||
         port < 1024 || port > 65535 || [60948, 60949, 61758, 61759].includes(port))
       refuse("Use audit diagnostics and a separate QA_PORT.", import.meta);
-    await run(host, port, size);
+    await run(hardware(), port, size);
   }
 }
