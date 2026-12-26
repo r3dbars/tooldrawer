@@ -1,4 +1,5 @@
 import { el, editor, button, line, save } from "./controls.js";
+import { limitedDevice } from "./device.js";
 import { showTransfer } from "../ui/components/model-progress.js";
 
 export function createImageTool({ container, onBusyChange }) {
@@ -44,6 +45,9 @@ export function createImageTool({ container, onBusyChange }) {
       run("remove");
   });
   let worker,
+    idle,
+    pressure = false,
+    revision,
     result,
     url,
     engineURL,
@@ -58,6 +62,37 @@ export function createImageTool({ container, onBusyChange }) {
     line(download, remove),
   );
   container.append(panel);
+  // Only park an engine after it returned a finished PNG. Detach the job
+  // handlers so the idle worker cannot retain a previous input or result.
+  function release() {
+    idle?.terminate();
+    idle = null;
+  }
+  function park(w) {
+    worker = null;
+    idle = w;
+    w.onerror = w.onmessageerror = w.onmessage = () => {
+      if (idle === w) release();
+    };
+  }
+  function hide() {
+    if (document.hidden) release();
+  }
+  function interrupt(event) {
+    if (event.type === "memorypressure") pressure = true;
+    release();
+    if (worker && !cancel.hidden) {
+      stop();
+      note.textContent = "Generation stopped. Try again.";
+    }
+  }
+  const life = new AbortController();
+  const options = { signal: life.signal };
+  document.addEventListener?.("visibilitychange", hide, options);
+  window.addEventListener?.("pagehide", interrupt, options);
+  window.addEventListener?.("memorypressure", interrupt, options);
+  size.addEventListener?.("change", release, options);
+
   function stop() {
     worker?.terminate();
     worker = null;
@@ -70,14 +105,18 @@ export function createImageTool({ container, onBusyChange }) {
       remove.disabled =
         false;
   }
-  async function run(action) {
-    const prompt = field.value.trim();
-    if (action === "generate" && !prompt) {
+  function offer(label, allowDownload = false) {
+    submit.textContent = label;
+    submit.onclick = () => run("generate", allowDownload);
+  }
+  async function run(action, allowDownload = false) {
+    if (disposed || worker) return;
+    if (action === "generate" && !field.value.trim()) {
       note.textContent = "Describe your picture first, or try an example.";
       field.focus();
       return;
     }
-    if (worker) return;
+    if (action !== "generate") release();
     if (!engineURL) {
       example.disabled = submit.disabled = true;
       try {
@@ -92,7 +131,9 @@ export function createImageTool({ container, onBusyChange }) {
         return;
       }
     }
-    const w = (worker = new Worker(engineURL));
+    const retain = !pressure && !document.hidden && !limitedDevice();
+    const w = (worker = idle ?? new Worker(engineURL));
+    idle = null;
     example.disabled =
       submit.disabled =
       field.disabled = size.disabled =
@@ -100,21 +141,25 @@ export function createImageTool({ container, onBusyChange }) {
         true;
     cancel.hidden = action !== "generate";
     if (!cancel.hidden) onBusyChange(true);
-    const fail = (message) => {
+    const fail = (message, code) => {
       if (worker !== w) return;
       stop();
       note.textContent = message;
-      submit.textContent = "Check model";
-      submit.onclick = () => {
-        submit.onclick = () => run("generate");
-        run("inspect");
-      };
+      // Even a worker crash before its first progress report may leave parts.
+      if (allowDownload) remove.hidden = false;
+      if (code === "needs_download") {
+        offer("Download or repair & generate", true);
+      } else {
+        submit.textContent = "Check model";
+        submit.onclick = () => run("inspect");
+      }
     };
-    w.onerror = () =>
+    w.onerror = w.onmessageerror = () =>
       fail("The image engine stopped. Close other GPU apps and try again.");
     w.onmessage = ({ data }) => {
-      if (worker !== w) return;
-      if (data.error) return fail(data.error);
+      // Expiry may already have been queued when this job claimed the worker.
+      if (worker !== w || data.released) return;
+      if (data.error) return fail(data.error, data.code);
       if (data.transfer) return showTransfer(transfer, data.transfer);
       if (data.status) {
         transfer.replaceChildren();
@@ -126,27 +171,43 @@ export function createImageTool({ container, onBusyChange }) {
         result = data.blob;
         picture.src = url = URL.createObjectURL(result);
         picture.hidden = download.hidden = false;
+        // A staged retry succeeded. Avoid repeating the memory failure.
+        if (retain && data.resident === false) pressure = true;
+        if (data.resident && !document.hidden && !pressure) park(w);
       }
       stop();
+      if (data.revision) revision = data.revision;
       remove.hidden = !data.stored;
-      submit.textContent = data.ready
-        ? "Generate image"
-        : data.stored
-          ? "Resume download & generate"
-          : "Download 16 GB & generate";
+      const complete = data.total > 0 && data.stored === data.total;
+      if (data.ready) offer("Generate image");
+      else if (complete) offer("Check model & generate");
+      else if (data.stored) offer("Resume download & generate", true);
+      else offer("Download 16 GB & generate", true);
       note.textContent = data.blob
         ? data.size + " × " + data.size + " PNG · Created on this device"
         : data.ready
           ? "FLUX.2 [klein] 4B is saved in this browser. Your prompt stays here."
           : "FLUX.2 [klein] 4B · 16 GB in this browser. Use a high-memory desktop with WebGPU. Your prompt stays here.";
     };
-    w.postMessage({ action, prompt, size: Number(size.value) });
+    w.postMessage({
+      action,
+      size: Number(size.value),
+      allowDownload,
+      ...(action === "remove" && { revision }),
+      ...(action === "generate" && {
+        prompt: field.value.trim(),
+        retain,
+      }),
+    });
   }
   run("inspect");
   return {
     dispose() {
       disposed = true;
+      life.abort();
+      release();
       stop();
+      result = null;
       if (engineURL) URL.revokeObjectURL(engineURL);
       if (url) URL.revokeObjectURL(url);
     },

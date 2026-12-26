@@ -1,4 +1,4 @@
-// A single dedicated worker owns the device and file handles for this run.
+// A dedicated worker owns at most one device. File handles stay local to prepare().
 const block = 4 * 1024 ** 2;
 const status = (message) => postMessage({ status: message });
 async function digest(bytes) {
@@ -106,28 +106,129 @@ async function prepare({ action, prompt, size }) {
   status("Reading your description…");
   await generate(prompt, files, a, side, limit);
 }
-self.onmessage = ({ data }) =>
-  navigator.locks
-    .request("td-klein", { ifAvailable: data.action !== "inspect" }, async (lock) => {
-      if (!lock)
-        throw Error("Another tab is using the model. Wait for it to finish.");
-      await prepare(data);
-    })
-    .catch((e) =>
-      postMessage({
-        error:
-          e.name === "QuotaExceededError"
-            ? "Free disk space and retry to resume."
-            : e.message || "Generation failed. Try again.",
-      }),
-    );
+// Keep only model state between jobs, never a generate() closure. Even shader
+// source can depend on the prompt length, so the pipeline map is per job.
+let resident, retain = false;
+const idleMs = 60_000;
+function release() {
+  if (!resident) return;
+  const { timer, weights, d } = resident;
+  resident = null;
+  clearTimeout(timer);
+  for (const b of weights.values()) b.destroy();
+  weights.clear();
+  d.destroy();
+}
+function expire() {
+  release();
+  postMessage({ released: true });
+}
+function watchDevice(session) {
+  function fail(error) {
+    if (resident !== session) return;
+    session.error ??= error;
+    if (session.timer != null) expire();
+  }
+  session.d.onuncapturederror = (e) => fail(e.error);
+  session.d.lost.then(() => fail(Error("GPU disconnected")));
+}
 
-async function generate(input, files, a, S, limit) {
-  const G = S / 16,
-    N = G * G,
-    T = 512,
-    L = T + N,
-    D = 3072;
+async function run(data) {
+  const { action, width = data.size, height = data.size } = data;
+
+  retain = action === "generate" && data.retain === true;
+  if (!retain || resident?.width !== width || resident?.height !== height) release();
+  if (resident) {
+    clearTimeout(resident.timer);
+    resident.timer = null;
+  }
+  try {
+    if (resident) {
+      status("Reading your description…");
+      await generate(data.prompt, null, null, resident.side);
+    } else {
+      await prepare(data);
+    }
+  } catch (error) {
+    // Full residency raises peak memory. Retry once with the original
+    // stage-by-stage loader, still under the same exclusive model lock.
+    const cause = resident?.error ?? error;
+    release();
+    if (
+      !retain ||
+      typeof GPUOutOfMemoryError === "undefined" ||
+      !(cause instanceof GPUOutOfMemoryError)
+    ) throw cause;
+    retain = false;
+    await prepare({ ...data, allowDownload: false });
+  }
+  if (resident) {
+    resident.width = width;
+    resident.height = height;
+    resident.timer = setTimeout(expire, idleMs);
+  }
+}
+// Only fixed, actionable messages cross the worker boundary. Browser and GPU
+// errors can contain a path, a URL, or shader text.
+function failure(error) {
+  if (error?.message === "GPU disconnected")
+    return { error: "GPU disconnected. Close other apps and retry." };
+  if (error?.code === "needs_download")
+    return {
+      code: error.code,
+      error: "The saved model needs a download or repair. This can use up to 16 GB.",
+    };
+  if (error?.name === "QuotaExceededError")
+    return { error: "Free disk space and retry to resume." };
+  const known = [
+    "Try a shorter description.",
+    "This preview needs a WebGPU device with 768 MiB storage buffers. No model was downloaded.",
+    "This GPU cannot allocate a 1024 image. Choose 512 × 512.",
+    "Free more disk space for this browser, then try again.",
+    "Invalid model revision. Reload and try again.",
+    "Could not load the model manifest.",
+    "Incomplete model manifest. Reload and try again.",
+    "Choose a supported image size.",
+    "This image is too large for this GPU. Choose 512 × 512.",
+    "Could not read the saved model. Retry to resume.",
+    "Download interrupted. Retry to resume.",
+    "The model download failed verification. Retry to resume.",
+    "Could not save the model. Check free disk space.",
+  ];
+  return {
+    error: known.includes(error?.message)
+      ? error.message
+      : "The image engine stopped. Try again.",
+  };
+}
+
+self.onmessage = async ({ data }) => {
+  try {
+    // An inspect immediately after Cancel can race the previous worker's
+    // teardown. Give it half a second, never queue behind another generation.
+    const attempts = data.action === "inspect" ? 6 : 1;
+    for (let i = 0; i < attempts; i++) {
+      if (i) await new Promise(resolve => setTimeout(resolve, 100));
+      const done = await navigator.locks.request("td-klein", { ifAvailable: true }, async lock => {
+        if (!lock) return false;
+        try {
+          await run(data);
+          return true;
+        } catch (error) {
+          release();
+          throw error;
+        }
+      });
+      if (done) return;
+      if (!i && attempts > 1) status("Another tab is using the model. Checking again…");
+    }
+    postMessage({ error: "Another tab is using the model. Wait for it to finish." });
+  } catch (error) {
+    postMessage(failure(error));
+  }
+};
+
+async function openSession(files, a, side, limit) {
   const meta = await (
     await fetch(self.location.origin + "/flux/shapes.json")
   ).json();
@@ -138,6 +239,26 @@ async function generate(input, files, a, S, limit) {
     added_tokens.map((x) => [x.content, x.id]),
   );
 
+  const d = await a.requestDevice({
+    requiredLimits: {
+      maxStorageBufferBindingSize: limit,
+      maxBufferSize: limit,
+    },
+  });
+  const session = { d, side, meta, model, special, weights: new Map() };
+  watchDevice(session);
+  return session;
+}
+
+async function generate(input, files, a, S, limit) {
+  const G = S / 16,
+    N = G * G,
+    T = 512,
+    L = T + N,
+    D = 3072;
+  const reused = !!resident;
+  const session = (resident ??= await openSession(files, a, S, limit));
+  const { d, meta, model, special, weights } = session;
   function encode(s) {
     let lookup = new Map(model.merges.map(([l, r], i) => [l + " " + r, i])),
       e = new TextEncoder(),
@@ -191,22 +312,7 @@ async function generate(input, files, a, S, limit) {
     return [ids, valid];
   }
   const [tokens, valid] = encode(input);
-  const d = await a.requestDevice({
-    requiredLimits: {
-      maxStorageBufferBindingSize: limit,
-      maxBufferSize: limit,
-    },
-  });
-  let fail = null;
-  d.onuncapturederror = (e) => {
-    fail = e.error;
-  };
-  d.lost.then(() => {
-    fail = Error("GPU disconnected. Close other apps and retry.");
-  });
-  const cache = new Map(),
-    weights = new Map(),
-    temps = new Set();
+  const cache = new Map(), temps = new Set();
   let enc = d.createCommandEncoder();
   function buf(n, arr) {
     const b = d.createBuffer({ size: Math.ceil(n / 4) * 4, usage: 140 });
@@ -226,13 +332,15 @@ async function generate(input, files, a, S, limit) {
         b.destroy();
         temps.delete(b);
       }
-    if (fail) throw fail;
+    if (session.error) throw session.error;
   }
   function clear() {
+    if (retain) return;
     for (let b of weights.values()) b.destroy();
     weights.clear();
   }
   async function load(prefix) {
+    if (reused) return;
     let names = Object.keys(meta).filter(
       (n) =>
         prefix.some((q) => n.startsWith(q)) &&
@@ -245,6 +353,7 @@ async function generate(input, files, a, S, limit) {
           let n = names.shift();
           const [, , name, off, size] = meta[n];
           let data = await files[name].slice(off, off + size).arrayBuffer();
+          if (resident !== session || session.error) throw session.error || Error("Stopped");
           if (data.byteLength != meta[n][4]) throw Error(n);
           if (data.byteLength % 4) {
             let pad = new Uint8Array(data.byteLength + 2);
@@ -364,11 +473,14 @@ ${[0, 1, 2, 3].map((i) => `{let row=m+l.y+${i * 8}u;if(row<M){for(var j=0u;j<4u;
     enc.copyBufferToBuffer(b, 0, o, 0, b.size);
     d.queue.submit([enc.finish()]);
     enc = d.createCommandEncoder();
-    await o.mapAsync(1);
-    let x = new Float32Array(o.getMappedRange()).slice();
-    o.unmap();
-    o.destroy();
-    return x;
+    try {
+      await o.mapAsync(1);
+      if (session.error) throw session.error;
+      return new Float32Array(o.getMappedRange()).slice();
+    } finally {
+      o.unmap();
+      o.destroy();
+    }
   }
 
   function norm(
@@ -661,8 +773,7 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
       im.data[i * 4 + 3] = 255;
     }
     ctx.putImageData(im, 0, 0);
-    const blob = await cn.convertToBlob({ type: "image/png" });
-    postMessage({ blob, size:S, stored: true, ready: true });
+    return cn.convertToBlob({ type: "image/png" });
   }
   async function main() {
     let prompt = await textEncoder();
@@ -705,12 +816,14 @@ let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${sz}u;j++){mx=max(mx,a[off+j])
     }
     clear();
     status("Finishing image…");
-    await draw(z);
+    return draw(z);
   }
   try {
-    await main();
+    const blob = await main();
+    if (session.error) throw session.error;
+    postMessage({ blob, size: S, stored: true, ready: true, resident: retain, reused });
   } finally {
-    clear();
-    d.destroy();
+    for (const b of temps) b.destroy();
+    if (!retain) release();
   }
 }
