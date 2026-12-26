@@ -65,7 +65,7 @@ test("only the runner-up can provide the requested conversion direction", () => 
   });
   assert.equal(search("Convert MP4 to AVI").liveMatches[0]?.id, toAVI.id);
   assert.equal(calls, 1);
-  assert.equal(search("Convert AVI to MP4").liveMatches[0]?.id, toMP4.id);
+  assert.deepEqual(search("Convert AVI to MP4").liveMatches.map(t => t.id), [toMP4.id]);
   assert.deepEqual(search("Convert MP4 to AVI", { [toMP4.id]: true }).liveMatches, []);
   assert.deepEqual(search("Convert AVI to MP4 and translate it").liveMatches, []);
   assert.equal(calls, 4);
@@ -89,4 +89,29 @@ test("a shared target cannot reverse the requested edit", () => {
   const scope = { [scenery.id]: true };
   assert.equal(searchTools("remove the background from my video", scope).liveMatches[0]?.id, scenery.id);
   assert.deepEqual(searchTools("add a background to my video", scope).liveMatches, []);
+});
+
+test("a conversion and an independent edit of the source retain both tools in order", () => {
+  for (const [query, follow] of [
+    ["Convert video to SRT then remove the humming noise", "clean-audio"],
+    ["Make VTT from my MP4 then remove the ums", "edit-video"],
+    ["Make SRT from my audio then remove the backing music", "remove-music"],
+  ]) {
+    const result = searchTools(query);
+    assert.equal(result.query, query);
+    assert.deepEqual(result.liveMatches.map(t => t.id), ["transcribe", follow], query);
+    assert.deepEqual(searchTools(query, { transcribe: true, cutout: true }).liveMatches, []);
+    assert.deepEqual(searchTools(query, { [follow]: true }).liveMatches, []);
+  }
+  for (const query of [
+    "Convert a PNG to SRT then clean up the audio",
+    "Make VTT from my video then translate it",
+    "Convert an AVI to MP4 then to MOV",
+    "Convert audio to SRT then find visual moments",
+  ]) assert.deepEqual(searchTools(query).liveMatches, [], query);
+});
+
+test("a subsequent format change uses the result as its input", () => {
+  const result = searchTools("Convert AVI to MP4 then back to AVI");
+  assert.deepEqual(result.liveMatches.map(t => t.id), [toMP4.id, toAVI.id]);
 });

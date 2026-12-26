@@ -8,7 +8,7 @@ import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, w
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 import { capabilityMatcher } from "./search-capabilities.js";
-import { rejectUnsupported } from "./search-rejection.js";
+import { conversionRequest, rejectUnsupported } from "./search-rejection.js";
 export { toolResults } from "../tools/search-boundary-more.js";
 export { wantsSubtitles } from "../tools/search-terms.js";
 
@@ -26,11 +26,17 @@ const capability = capabilityMatcher([...live.values()], jobTerms.hasCuratedTerm
 
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
 export function searchWith(rank) {
-  return (query, scope) => {
+  const single = (query, scope, step = false) => {
     let ranked;
     const opinion = () => ranked ??= rank(query);
     const result = search(query, scope, opinion, termsWith(opinion));
     if (!ranked || result.boundary || !result.liveMatches.length) return result;
+
+    // If a chain needs a specific hidden job, the next available class is
+    // not a substitute just because it also accepts the file.
+    const winner = ranked[0]?.id;
+    if (step && scope && live.has(winner) && !scope[winner] && !result.strongCatalog &&
+        jobTerms.scoreTerms(query).strong.has(winner)) return { ...result, liveMatches: [], boundary: NO_TOOL };
 
     // A runner-up may be the only listing that declares the requested
     // conversion direction. Don't let it vouch for an incompatible winner.
@@ -41,12 +47,48 @@ export function searchWith(rank) {
     if (result.liveMatches.length === 1) {
       if (!capability?.incompatible(query, first) && !rejectUnsupported(query, result, ranked)) return result;
     } else {
-      if (fits(first)) return result;
+      const firstFits = fits(first);
+      if (firstFits && !conversionRequest(query)) return result;
       const rest = result.liveMatches.slice(1).filter(fits);
+      if (firstFits) return { ...result, liveMatches: [first, ...rest] };
       if (rest.length) return { ...result, liveMatches: rest };
     }
     return { ...result, liveMatches: [], boundary: NO_TOOL };
   };
+  return (query, scope) => {
+    if (typeof query === "string" && /\bthen\b/i.test(query) && !getToolById(query)) {
+      const steps = query.slice(0, 512).split(/,?\s+(?:and\s+)?then\s+/i);
+      const pair = steps.length === 2 && conversionRequest(steps[0]);
+      if (pair) return conversionSteps(single, query, scope, steps, pair);
+    }
+    return single(query, scope);
+  };
+}
+
+// A later edit can dominate a combined search and even push the converter
+// off the shortlist. Search each explicit step in the same scope. A second
+// format change consumes the output, while a separate edit can use the source.
+function conversionSteps(single, query, scope, [first, next], [source, target]) {
+  const start = single(first, scope, true);
+  if (!start.liveMatches.length) return { ...start, query, boundary: start.boundary ?? NO_TOOL };
+  const implied = next.match(/^(?:(?:convert|turn|change|save|export) (?:it |that |the result )?)?(?:back )?(?:(?:in)?to |as )?(?:an? )?(\w+)[.?!]?$/i);
+  const hop = implied && `convert ${target} to ${implied[1]}`;
+  let follow = next, inferred;
+  if (hop && conversionRequest(hop)) follow = hop;
+  else if (/^(?:back )?(?:to|into|as) /i.test(next)) return { ...start, query, liveMatches: [], boundary: NO_TOOL };
+  else if (!conversionRequest(next) && !/\b(?:video|audio|image|photo|recording|pdf|mp4|mp3|wav|mov)\b/i.test(next)) {
+    follow = `${next} in my ${source}`;
+    if (/^(audio|wav|mp3|m4a|ogg|flac|aac)$/.test(source)) inferred = "audio/";
+    if (/^(video|mp4|mov|avi|mkv|webm)$/.test(source)) inferred = "video/";
+  }
+  const end = single(follow, scope, true);
+  const accept = end.liveMatches[0]?.accept;
+  if (!end.liveMatches.length || (end.liveMatches.length === end.totalLive && !end.clear) ||
+      (inferred && accept && !accept.includes(inferred) && !accept.includes("." + target))) {
+    return { ...start, query, liveMatches: [], boundary: end.boundary ?? NO_TOOL };
+  }
+  const liveMatches = [...new Set([start.liveMatches[0], end.liveMatches[0]])];
+  return { ...start, query, liveMatches };
 }
 
 // A rule marked sideJob in search-boundary-more.js often names only a side
@@ -80,6 +122,8 @@ function search(query, scope, rank, terms) {
   const model = capability && rankedClasses.find(available)?.id;
   const match = capability?.match(query, scope, result.liveMatches[0]?.id, named, terms, model);
   if (match) {
+    // Keep a specific format refusal when a listing only shares media terms.
+    if (named?.id.endsWith("-format") && rejectUnsupported(query, { liveMatches: [match] }, rankedClasses)) return result;
     const { boundary, ...found } = result;
     return { ...found, liveMatches: [match, ...result.liveMatches.filter(t => t !== match)], clear: true, strongCatalog: true };
   }
