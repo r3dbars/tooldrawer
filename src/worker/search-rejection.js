@@ -37,8 +37,12 @@ function request(query) {
   return normalize(query).trim().replace(prefix, "");
 }
 
+// In "image to video search" the image is the search key. The file being
+// searched is still a video. Keep explicit creation and conversion verbs.
+const referenceSearch = /^(?:image|png|jpg|webp) to (?:video|mp4|mov|webm) (?:(?:visual|scene|frame|similarity) )?(?:search|match|matching|lookup|retrieval|find|locate)\b/;
+
 function leadingConversion(first) {
-  return convert.test(first) ? conversion(first) : null;
+  return convert.test(first) && !referenceSearch.test(first) ? conversion(first) : null;
 }
 
 /** Return the first requested format pair, without interpreting later steps. */
@@ -149,6 +153,10 @@ export function rejectUnsupported(query, result, ranked, scoped = result.liveMat
   const q = request(query);
   const steps = q.split(separator);
   const first = steps[0];
+  if (referenceSearch.test(first)) {
+    return !supportsEdit("video", matches, job =>
+      /\b(?:find|match|search|locate)\b/.test(job) && /\b(?:example|reference|image|visual)\b/.test(job));
+  }
   const pair = leadingConversion(first);
   if (pair) return !supportsConversion(steps, pair, matches, scoped);
   const verb = first.match(metadataRequest)?.[1];

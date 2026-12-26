@@ -128,3 +128,26 @@ test("making an existing image transparent or larger is different from creating 
     assert.equal(rejectUnsupported(q, offer(getToolById("upscale")), []), true);
   }
 });
+
+test("visual search uses an image as a reference for matching video scenes", () => {
+  const moments = offer(getToolById("find-moments"));
+  for (const q of [
+    "Photo to video visual search",
+    "Image-to-video matching with timestamps",
+    "Image to MP4 search for frames matching this example",
+    "Image to video: locate scenes like my reference picture",
+  ]) {
+    assert.equal(conversionRequest(q), null, q);
+    assert.equal(rejectUnsupported(q, moments, unsupported), false, q);
+    assert.equal(rejectUnsupported(q, offer(getToolById("upscale"), getToolById("edit-video")), []), true, q);
+  }
+  for (const q of [
+    "Make a video from this photo",
+    "Image to video generation for an advertisement",
+    "Convert an image to video then search it for highlights",
+    "Image to SRT",
+  ]) {
+    assert.ok(conversionRequest(q), q);
+    assert.equal(rejectUnsupported(q, moments, unsupported), true, q);
+  }
+});
