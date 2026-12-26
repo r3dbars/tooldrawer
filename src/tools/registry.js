@@ -59,8 +59,13 @@ export const TOOL_REGISTRY = [
 ].filter(t => inEdition(t.id));
 
 if (typeof __SITE_BUILD__ !== "undefined") {
-  if (typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__) TOOL_REGISTRY.push({ ...imageGenerator, label: imageGenerator.name, title: imageGenerator.name,
-    category: "images", blurb: imageGenerator.tagline, shortDesc: imageGenerator.tagline, tags: ["text to image", "flux"] });
+  if ((typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__) ||
+      (typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__)) {
+    TOOL_REGISTRY.push({
+      ...imageGenerator, label: imageGenerator.name, title: imageGenerator.name, category: "images",
+      blurb: imageGenerator.tagline, shortDesc: imageGenerator.tagline, tags: ["text to image", "flux"],
+    });
+  }
   for (const tool of TOOL_REGISTRY) {
     if (websiteApps[tool.id]) tool.label = websiteApps[tool.id];
   }

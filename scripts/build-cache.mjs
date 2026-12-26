@@ -31,7 +31,28 @@ export const FINGERPRINT_ENV_VARS = Object.freeze([
   "BUN_ENV",
   "BUN_DEBUG",
   "TOOLDRAWER_FLUX_DEV",
+  "TOOLDRAWER_FLUX_BETA",
 ]);
+
+// Raw sources stay in .assetsignore. Only these files may enter a beta build.
+// Keep dev:flux on the loopback relay even if a shell inherited the beta flag.
+const FLUX_FILES = [
+  "flux/engine.js", "flux/delivery.js", "flux/device.js", "flux/edit.js", "flux/kernels.js",
+  "flux/manifest.json", "flux/shapes.json",
+  "art/flat/generate-image.svg", "art/tools/generate-image.svg",
+];
+
+export function fluxBetaEnabled(env) {
+  return env.TOOLDRAWER_FLUX_BETA === "1" && env.TOOLDRAWER_FLUX_DEV !== "1";
+}
+
+export function fluxBetaAssets(root, env) {
+  if (!fluxBetaEnabled(env)) return {};
+  return Object.fromEntries(FLUX_FILES.map(name => {
+    const data = fs.readFileSync(path.join(root, "public", name));
+    return ["/" + name, { version: sha256Hex(data).slice(0, 12), data, type: path.extname(name).slice(1) }];
+  }));
+}
 
 const EXTRA_INPUT_FILES = Object.freeze([
   "scripts/build-cache.mjs",
@@ -249,6 +270,9 @@ function computeFingerprintAndStats(appBuild, root, {
     if (has) hash.update(String(env[name])).update("\x00");
   }
 
+  if (fluxBetaEnabled(env)) {
+    for (const name of FLUX_FILES) hashFileEntry(hash, "public/" + name, path.join(root, "public", name), statHash);
+  }
   for (const rel of EXTRA_INPUT_FILES) hashFileEntry(hash, rel, path.join(root, rel), statHash);
   hashFileEntry(hash, "cwd:node_modules/three/LICENSE", path.resolve(cwd, "node_modules/three/LICENSE"), statHash);
 
