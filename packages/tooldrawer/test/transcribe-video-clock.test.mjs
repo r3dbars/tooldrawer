@@ -7,7 +7,7 @@ import test from "node:test";
 import { captionWords } from "../src/core/caption-cache.mjs";
 import { transcribe } from "../src/tools/transcribe.mjs";
 
-const noFfmpeg = spawnSync("ffmpeg", ["-version"]).status !== 0 && "ffmpeg is not installed";
+const noFfmpeg = spawnSync("ffmpeg", ["-version"]).status !== 0 && "needs ffmpeg on PATH";
 
 test("MP4 and M4V transcripts keep the half second before the audio track starts", { skip: noFfmpeg }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "td-transcribe-clock-"));

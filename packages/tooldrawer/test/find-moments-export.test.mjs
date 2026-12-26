@@ -17,7 +17,7 @@ function pixel(path) {
 }
 
 test("cached highlights export the ranked frames, including the last displayed frame", async t => {
-  if (spawnSync("ffmpeg", ["-version"]).error) return t.skip("requires ffmpeg");
+  if (spawnSync("ffmpeg", ["-version"]).error) return t.skip("needs ffmpeg on PATH");
   const dir = await mkdtemp(join(tmpdir(), "td-moments-export-"));
   const previous = process.env.TOOLDRAWER_CACHE_DIR;
   process.env.TOOLDRAWER_CACHE_DIR = dir;
@@ -71,7 +71,7 @@ test("cached highlights export the ranked frames, including the last displayed f
   });
 
   await t.test("a hit between frame boundaries exports the displayed frame and the exact padded duration", async t => {
-    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("requires ffprobe for timestamps");
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("needs ffprobe on PATH for timestamps");
     // Red at 0, green at 0.25 and blue at 2.10. The last frame lasts one second.
     const inputPath = join(dir, "held.mp4");
     execFileSync("ffmpeg", [
@@ -102,7 +102,7 @@ test("cached highlights export the ranked frames, including the last displayed f
   });
 
   await t.test("a fractional first frame never pulls the excluded end frame into the clip", async t => {
-    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("requires ffprobe for timestamps");
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("needs ffprobe on PATH for timestamps");
     const inputPath = join(dir, "film.mp4");
     execFileSync("ffmpeg", [
       "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=24:d=1.25",
@@ -120,7 +120,7 @@ test("cached highlights export the ranked frames, including the last displayed f
   });
 
   await t.test("padding can precede the first picture and a clip can outlast its audio", async t => {
-    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("requires ffprobe for streams");
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("needs ffprobe on PATH for streams");
     const inputPath = join(dir, "offset.mp4");
     execFileSync("ffmpeg", [
       "-v", "error", "-itsoffset", "0.75", "-f", "lavfi", "-i", "color=blue:s=64x64:r=4:d=2",

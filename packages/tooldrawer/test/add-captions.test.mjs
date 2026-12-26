@@ -51,6 +51,12 @@ test("caption errors preserve the video and all supplied review files", async t 
   assert.equal(await readFile(layoutPath, "utf8"), layout);
   await assert.rejects(addCaptions({ ...args, style: "unknown" }), /style/);
   await assert.rejects(addCaptions({ ...args, color: "unknown" }), /color/);
+  await assert.rejects(addCaptions({ ...args, previewStart: 0.1 }), /preview/);
+  await assert.rejects(addCaptions({ ...args, previewDuration: 0 }), /preview/);
+  await assert.rejects(addCaptions({ ...args, maxWords: 0 }), /maxWords/);
+  await assert.rejects(addCaptions({ ...args, font: ";;;" }), /font family/);
+  await assert.rejects(addCaptions({ ...args, textColor: "gold" }), /hex color/);
+  await assert.rejects(addCaptions({ ...args, position: "left" }), /position/);
   await writeFile(layoutPath, '[{"start":1,"end":0,"layout":"split"}]');
   await assert.rejects(addCaptions(args), /ordered/);
   await writeFile(wordsPath, "invalid JSON");

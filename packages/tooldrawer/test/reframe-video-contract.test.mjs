@@ -102,6 +102,17 @@ describe("reframe-video command", () => {
     }
   });
 
+  it("refuses analyzeOnly with an output path and invalid mode without Chrome", async () => {
+    const input = await video("plan.mp4");
+    await assert.rejects(
+      reframeVideo({ inputPath: input, analyzeOnly: true, outputPath: path.join(dir, "out.mp4") }),
+      /Cannot combine outputPath with analyzeOnly/,
+    );
+    await assert.rejects(reframeVideo({ inputPath: input, mode: "wide" }), /mode must be auto, split or fit/);
+    await assert.rejects(reframeVideo({ inputPath: input, size: 480 }), /size must be 720 or 1080/);
+    await assert.rejects(reframeVideo({ inputPath: input, analyzeOnly: "yes" }), /analyzeOnly must be true or false/);
+  });
+
   it("refuses bad arguments before it opens a browser", async () => {
     const input = await video("refused.mp4");
     for (const [args, message] of [

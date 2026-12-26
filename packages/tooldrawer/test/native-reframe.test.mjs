@@ -8,14 +8,41 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { nativeSupport } from "../src/core/native-support.mjs";
+import { pictureLead, scoringWindow } from "../src/core/reframe-clock.mjs";
 import { computeAnalysisKey, encodeCacheEnvelope, videoSource, writeExternalAnalysis } from "../src/core/reframe-analysis-cache.mjs";
 
 const run = promisify(execFile);
 const bin = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 
+test("pictureLead is the delay of pictures after sound, never negative", () => {
+  assert.equal(pictureLead(0, 0, 0), 0);
+  assert.equal(pictureLead(0.917, 0, 0), 0.917);
+  assert.equal(pictureLead(0.12, 0, 0), 0.12);
+  assert.equal(pictureLead(0.009, 0, 0), 0.009);
+  assert.equal(pictureLead(0, 0.5, 0), 0);
+  assert.equal(pictureLead(1.25, 0.25, 0.25), 1);
+  assert.equal(pictureLead(-1, 0, 0), 0);
+  assert.equal(pictureLead(undefined, undefined, 0), 0);
+});
+
+test("scoringWindow decodes a 1s preroll on the 25 Hz grid", () => {
+  const start = scoringWindow(0, 10);
+  assert.equal(start.lead, 0);
+  assert.equal(start.end, 10);
+  assert.equal(start.filter, "fps=25:start_time=0,trim=start_frame=0:end_frame=10,setpts=PTS-STARTPTS");
+  assert.deepEqual(["-ss", String(start.seekSeconds), "-t", String(start.durationSeconds)], ["-ss", "0", "-t", "0.44"]);
+  const delayed = scoringWindow(21, 10);
+  assert.equal(delayed.lead, 21);
+  assert.equal(delayed.seekSeconds, 0);
+  const later = scoringWindow(51, 10);
+  assert.equal(later.lead, 25);
+  assert.equal(later.seekSeconds, (51 - 25) / 25);
+  assert.equal(later.filter, "fps=25:start_time=0,trim=start_frame=25:end_frame=35,setpts=PTS-STARTPTS");
+});
+
 test("native reframe switches from left to right in the saved video with Chrome disabled", async t => {
-  if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and canvas");
-  if (!existsSync(new URL("../src/video-runtime/reframe-native.js", import.meta.url))) return t.skip("Build the CLI video runtime first");
+  if (!(await nativeSupport()).speakerTracking) return t.skip("needs FFmpeg with libx264, ffprobe, canvas, and npm run build:video-cli");
+  if (!existsSync(new URL("../src/video-runtime/reframe-native.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
   const dir = await mkdtemp(join(tmpdir(), "native-reframe-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const input = join(dir, "two speakers.mp4"), data = join(dir, "analysis.json"), output = join(dir, "follow.mp4");
@@ -85,7 +112,7 @@ test("native reframe switches from left to right in the saved video with Chrome 
 });
 
 test("saved framing must include speech before the first picture, even without ffprobe", async t => {
-  if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and the CLI video runtime");
+  if (!(await nativeSupport()).speakerTracking) return t.skip("needs FFmpeg with libx264, ffprobe, canvas, and npm run build:video-cli");
   const dir = await mkdtemp(join(tmpdir(), "reframe-reuse-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const clip = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
@@ -129,7 +156,7 @@ test("saved framing must include speech before the first picture, even without f
 });
 
 test("native framing measures delayed pictures from the start of playback", async t => {
-  if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and the CLI video runtime");
+  if (!(await nativeSupport()).speakerTracking) return t.skip("needs FFmpeg with libx264, ffprobe, canvas, and npm run build:video-cli");
   const { inspectVideo } = await import("../src/core/native-reframe.mjs");
   const dir = await mkdtemp(join(tmpdir(), "reframe-clock-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -186,7 +213,7 @@ test("native framing measures delayed pictures from the start of playback", asyn
   });
   await t.test("a nonzero WebM origin is outside the playback span", async t => {
     const { stdout } = await run("ffmpeg", ["-hide_banner", "-encoders"]);
-    if (!/\blibvpx\b/.test(stdout) || !/\blibopus\b/.test(stdout)) return t.skip("Requires libvpx and libopus");
+    if (!/\blibvpx\b/.test(stdout) || !/\blibopus\b/.test(stdout)) return t.skip("needs libvpx and libopus in this FFmpeg build");
     await check(await fixture("origin.webm", "fps=25", 0.089, 0.33, 1000, true), 1.289, 0.089, 1.619);
   });
   await t.test("a fractional movie tick may be absent on the native clock", async () => {
@@ -200,7 +227,7 @@ test("native framing measures delayed pictures from the start of playback", asyn
 });
 
 test("speaker scoring windows start on the same frames as uninterrupted 25 Hz decoding", async t => {
-  if (!(await nativeSupport()).speakerTracking) return t.skip("Requires FFmpeg, ffprobe and the CLI video runtime");
+  if (!(await nativeSupport()).speakerTracking) return t.skip("needs FFmpeg with libx264, ffprobe, canvas, and npm run build:video-cli");
   const { scoringFrames } = await import("../src/core/native-reframe.mjs");
   const dir = await mkdtemp(join(tmpdir(), "reframe-score-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -228,7 +255,7 @@ test("speaker scoring windows start on the same frames as uninterrupted 25 Hz de
 test("fresh native analysis works offline on silent footage and can be reused", async t => {
   const { reframeCacheStatus } = await import("../src/core/reframe-assets.mjs");
   if (!(await nativeSupport()).speakerTracking || !(await reframeCacheStatus()).ready)
-    return t.skip("Build the CLI and prepare reframe-video models before the offline test");
+    return t.skip("needs npm run build:video-cli and cached reframe-video models; run npm run models -- --cache first");
   const dir = await mkdtemp(join(tmpdir(), "silent-reframe-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const input = join(dir, "silent.mp4"), data = join(dir, "saved.json");
