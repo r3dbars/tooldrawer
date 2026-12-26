@@ -23,7 +23,7 @@ function imageGrid({ width, height, size }) {
   return { width, height, gridWidth, gridHeight, N: gridWidth * gridHeight };
 }
 async function prepare(request) {
-  const { action, prompt, allowDownload, revision } = request;
+  const { action, prompt, reference, allowDownload, revision } = request;
   const grid =
     action === "inspect" || action === "remove" ? null : imageGrid(request);
   const root = await navigator.storage.getDirectory();
@@ -156,6 +156,11 @@ async function prepare(request) {
   const limit = Math.max(805306368, 4 * 24 * (512 + grid.N) ** 2);
   if (Math.min(a.limits.maxStorageBufferBindingSize, a.limits.maxBufferSize) < limit)
     throw Error("This image is too large for this GPU. Choose 512 × 512.");
+  let picture;
+  if (reference != null) {
+    importScripts(self.location.origin + "/flux/edit.js");
+    picture = await self.fluxEdit.prepare(reference);
+  }
   const { quota, usage } = await navigator.storage.estimate();
   if (quota - usage < total - stored)
     throw Error("Free more disk space for this browser, then try again.");
@@ -240,7 +245,7 @@ async function prepare(request) {
     await remember(marker, await receipt(name, pin, files[name]));
   }
   status("Reading your description…");
-  await generate(prompt, files, a, grid, limit);
+  await generate(prompt, files, a, grid, limit, picture);
 }
 self.onmessage = ({ data }) =>
   navigator.locks
@@ -258,10 +263,11 @@ self.onmessage = ({ data }) =>
       }),
     );
 
-async function generate(input, files, a, grid, limit) {
+async function generate(input, files, a, grid, limit, picture) {
   const { width, height, gridWidth, gridHeight, N } = grid;
   const T = 512,
-    L = T + N,
+    imageTokens = N + (picture ? picture.width * picture.height / 256 : 0),
+    L = T + imageTokens,
     D = 3072;
   const meta = await (
     await fetch(self.location.origin + "/flux/shapes.json")
@@ -434,8 +440,7 @@ ${body}`;
   }
   const W = (n) => ({ w: w(n) }),
     bf = (b, i) => `bf(${b}[(${i})/2u],${i})`;
-  function op(n, ins, expr, pre = "") {
-    let o = buf(n * 4);
+  function op(n, ins, expr, pre = "", o = buf(n * 4)) {
     dispatch(
       [...ins, o],
       `@compute @workgroup_size(128) fn main(@builtin(global_invocation_id) gID:vec3u){let i=gID.x+gID.y*4194304u;if(i>=${n}u){return;}${pre} ${"abcdefghij"[ins.length]}[i]=${expr};}`,
@@ -621,15 +626,19 @@ for(var j=il;j<${K}u;j+=128u){let ix=${src};let v=(a[ix]-mean)*r;let res=${formu
     );
     return o;
   }
+  let positions, referenceTokens;
   function rope(x, heads, qwen = false) {
+    const coords = positions
+      ? "let coord=b[t*4u+h/32u];"
+      : `let axis=h/32u;let p=t-512u;var coord=0u;if(t<512u && axis==3u){coord=t;}if(t>=512u){if(axis==1u){coord=p/${gridWidth}u;}if(axis==2u){coord=p%${gridWidth}u;}}`;
     return op(
       x.size / 4,
-      [x],
+      !qwen && positions ? [x, positions] : [x],
       `a[i]*cos(theta)+signum*a[other]*sin(theta)`,
       `let h=i%128u;let t=i/${heads * 128}u;${
         qwen
           ? `let theta=f32(t)*pow(1000000.,-f32(h%64u)/64.);let other=i^64u;let signum=select(-1.,1.,h>=64u);`
-          : `let axis=h/32u;let p=t-512u;var coord=0u;if(t<512u && axis==3u){coord=t;}if(t>=512u){if(axis==1u){coord=p/${gridWidth}u;}if(axis==2u){coord=p%${gridWidth}u;}}
+          : `${coords}
 let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=select(-1.,1.,(h&1u)==1u);`
       }`,
     );
@@ -638,8 +647,8 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
     const hk = causal ? 8 : h,
       sz = causal ? valid : n;
     // The preview uses a blob worker. For A/B runs, prepend
-    // self.FLUX_ATTENTION = "tiled"; to the worker source.
-    const variant = self.FLUX_ATTENTION ?? "original";
+    // self.FLUX_ATTENTION = "original"; to the worker source.
+    const variant = self.FLUX_ATTENTION ?? "tiled";
     if (
       ![n, h, dim, sz].every(Number.isSafeInteger) ||
       n < 1 || h < 1 || dim < 1 || sz < 1 || sz > n ||
@@ -857,7 +866,7 @@ if(gid.x>=${n * h}u){return;}let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${
       mt = mm(emb, "double_stream_modulation_txt.linear", 1),
       ms = mm(emb, "single_stream_modulation.linear", 1),
       fin = mm(emb, "norm_out.linear", 1);
-    let img = mm(z, "x_embedder", N),
+    let img = mm(referenceTokens ? cat(z, referenceTokens) : z, "x_embedder", imageTokens),
       txt = mm(prompt, "context_embedder", T);
     for (let i = 0; i < 5; i++) {
       let p = "transformer_blocks." + i + ".",
@@ -866,7 +875,7 @@ if(gid.x>=${n * h}u){return;}let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${
         b = norm(img, D, null, mi);
       function both(k) {
         let u = mm(a, r + "add_" + k + "_proj", T),
-          v = mm(b, r + "to_" + k, N);
+          v = mm(b, r + "to_" + k, imageTokens);
         return k == "v"
           ? cat(u, v)
           : rope(
@@ -887,8 +896,8 @@ if(gid.x>=${n * h}u){return;}let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${
         return gated(x, mm(z, p + f + ".linear_out", n), m, D * 5);
       }
       txt = FF(txt, mt, 0, T, "to_add_out", "ff_context");
-      img = FF(img, mi, T * D, N, "to_out.0", "ff");
-      await flush(z, prompt, mi, mt, ms, fin, img, txt);
+      img = FF(img, mi, T * D, imageTokens, "to_out.0", "ff");
+      await flush(z, prompt, mi, mt, ms, fin, img, txt, positions, referenceTokens);
     }
     let x = cat(txt, img);
     for (let i = 0; i < 20; i++) {
@@ -899,7 +908,7 @@ if(gid.x>=${n * h}u){return;}let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${
       let y = att(Q(0, "q"), Q(1, "k"), columns(v, D * 9, D * 2, D), L, 24);
       let ff = swiglu(columns(v, D * 9, 3 * D, 6 * D), 3 * D);
       x = gated(x, mm(join(y, ff, L), p + "to_out", L), ms, D * 2);
-      await flush(z, prompt, ms, fin, x);
+      await flush(z, prompt, ms, fin, x, positions, referenceTokens);
     }
     return mm(norm(cut(x, T * D, N * D), D, null, fin, 0, true), "proj_out", N);
   }
@@ -994,6 +1003,15 @@ if(gid.x>=${n * h}u){return;}let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${
     let prompt = await textEncoder();
     await flush(prompt);
     clear();
+    if (picture) {
+      status("Reading your picture…");
+      referenceTokens = await self.fluxEdit.encode(picture, {
+        load, put, mm, norm, add, att, flush: (...keep) => flush(prompt, ...keep),
+        read, op, bf, W, meta,
+      });
+      positions = put(self.fluxEdit.positions(T, gridWidth, gridHeight, picture));
+      clear();
+    }
     let seed = crypto.getRandomValues(new Uint32Array(1))[0],
       rand = () =>
         ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) + 1) /
@@ -1025,7 +1043,7 @@ if(gid.x>=${n * h}u){return;}let off=gid.x*${sz}u;var mx=-1e30;for(var j=0u;j<${
       status("Drawing · Step " + (i + 1) + " of 4");
       let v = await flux(z, prompt, sigmas[i]);
       z = op(N * 128, [z, v], `a[i]+b[i]*(${sigmas[i + 1] - sigmas[i]})`);
-      await flush(z, prompt);
+      await flush(z, prompt, positions, referenceTokens);
       let ar = await read(z);
       if (!ar.every(Number.isFinite)) throw Error("non-finite");
     }
