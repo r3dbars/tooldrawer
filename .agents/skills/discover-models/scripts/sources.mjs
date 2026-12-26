@@ -1,7 +1,8 @@
 // Read-only public metadata harvesters for Hugging Face, GitHub and papers (HF Daily Papers + arXiv).
 // Never downloads model weights, executes remote code, deserializes pickle or writes to external services.
 
-const USER_AGENT = "tooldrawer-discover-models/1.0 (+https://tooldrawer.app)";
+// Generic on purpose: outside services never need to know which project is looking.
+const USER_AGENT = "model-metadata-reader/1.0";
 const DEFAULT_TIMEOUT_MS = 18000;
 
 export const QUERY_PACKS = {
