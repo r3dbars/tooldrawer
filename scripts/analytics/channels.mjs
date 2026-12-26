@@ -17,7 +17,11 @@ import { readFile } from "node:fs/promises";
 import { guardArgs, isMain } from "../args.mjs";
 import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { savedRows } from "./export.mjs";
-import { REF_CATS, VIA_LABELS } from "../../src/telemetry/vocab.js";
+import { HOST_APPS, REF_CATS, VIA_LABELS } from "../../src/telemetry/vocab.js";
+import { MCP_CLIENT_NAMES } from "../../src/worker/observability.js";
+import { LOCAL_EVENT_LABELS } from "../../src/worker/local-events.js";
+import { ids } from "../../src/worker/event-schema.js";
+import { imageGenerator } from "../../src/tools/image-generator-meta.js";
 import { websiteApps } from "../../src/website.js";
 
 export const PROJECT_ID = 817129;
@@ -34,6 +38,12 @@ export const WEBSITE_TOOLS = Object.freeze(Object.keys(websiteApps));
 const NO_VIA = "none", NO_REF = "unknown";
 const VIA_KEYS = new Set([...VIA_LABELS, NO_VIA]);
 const REF_KEYS = new Set([...REF_CATS, NO_REF, "none"]);
+const CLIENT_KEYS = {
+  web: ["all"], card: HOST_APPS, mcp: [...MCP_CLIENT_NAMES, "other"], cli: LOCAL_EVENT_LABELS.agent,
+};
+// Keep the historical YouTube rows in saved channel reports. Unknown values in
+// new queries collapse to "other" before aggregation, even if they look like IDs.
+const TOOL_KEYS = [...new Set([...ids, ...LOCAL_EVENT_LABELS.tool, imageGenerator.id, "youtube", "none", "other"])];
 
 const USAGE = `Usage: npm run --silent report:channels [-- --query]
        npm run --silent report:channels -- <saved-response.json> [--by channel|via|ref_cat] [--source web|card|mcp|cli] [--tools] [--json]
@@ -41,8 +51,8 @@ const USAGE = `Usage: npm run --silent report:channels [-- --query]
 
 // ---- Query ----
 
-const label = expr => `if(match(toString(${expr}), '^[a-z0-9][a-z0-9_-]{0,39}$'), toString(${expr}), 'other')`;
 const list = values => "(" + values.map(v => `'${v}'`).join(", ") + ")";
+const label = (expr, keys) => `if(toString(${expr}) IN ${list(keys)}, toString(${expr}), 'other')`;
 const WINDOW = "timestamp >= toStartOfDay(now()) - INTERVAL 14 DAY AND timestamp < toStartOfDay(now())";
 
 export function channelsQuery() {
@@ -62,10 +72,10 @@ FROM (
       multiIf(event LIKE '$mcp_%', 'mcp', event = 'tooldrawer_local_run', 'cli',
               properties.surface = 'panel', 'card', 'web') AS source,
       multiIf(source = 'web', 'all',
-              source = 'card', ${label("properties.host_app")},
-              source = 'mcp', ${label("properties.$mcp_client_name")},
-              ${label("properties.agent")}) AS client,
-      ${label("properties.tool")} AS tool,
+              source = 'card', ${label("properties.host_app", CLIENT_KEYS.card)},
+              source = 'mcp', ${label("properties.$mcp_client_name", CLIENT_KEYS.mcp)},
+              ${label("properties.agent", CLIENT_KEYS.cli)}) AS client,
+      ${label("properties.tool", TOOL_KEYS)} AS tool,
       multiIf(source = 'mcp', toString(properties.$mcp_session_id),
               source = 'cli', toString(uuid),
               toString(distinct_id)) AS unit,
@@ -107,7 +117,13 @@ LIMIT ${MAX_ROWS}`;
 
 // Keep a row only when every label is fixed and the count is a whole number.
 export function channelRows(input) {
-  const raw = savedRows(input, COLUMNS);
+  let raw;
+  try { raw = savedRows(input, COLUMNS); }
+  catch (err) {
+    // JSON.parse can include a fragment of the input in its error message.
+    if (err instanceof SyntaxError) throw Error("Invalid channel report JSON.");
+    throw err;
+  }
   if (raw.length >= MAX_ROWS) throw Error(`${raw.length} rows reached the ${MAX_ROWS} limit. Narrow the window.`);
   const rows = [];
   let rejected = 0;
@@ -115,7 +131,8 @@ export function channelRows(input) {
     const row = { win: r.win, source: r.source, via: r.via, ref_cat: r.ref_cat, client: r.client, tool: r.tool,
       stage: r.stage, units: Number(r.units) };
     const ok = WINDOWS.includes(row.win) && SOURCES.includes(row.source) && STAGES.includes(row.stage) &&
-      VIA_KEYS.has(row.via) && REF_KEYS.has(row.ref_cat) && LABEL.test(String(row.client)) && LABEL.test(String(row.tool)) &&
+      VIA_KEYS.has(row.via) && REF_KEYS.has(row.ref_cat) && CLIENT_KEYS[row.source].includes(row.client) &&
+      (row.tool === "all" || TOOL_KEYS.includes(row.tool)) &&
       Number.isSafeInteger(row.units) && row.units >= 0;
     if (ok) rows.push(row);
     else rejected++;
@@ -289,7 +306,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   if (opts.query) { log(QUERY_NOTE); log(channelsQuery()); return 0; }
   let input;
   if (opts.demo) input = { rows: demoRows(), rejected: 0 };
-  else if (opts.files.length) input = channelRows(await readFile(opts.files[0], "utf8"));
+  else if (opts.files.length) {
+    const file = await readFile(opts.files[0], "utf8").catch(() => { throw Error("Could not read the saved channel report."); });
+    input = channelRows(file);
+  }
   else {
     const res = await live(deps);
     if (!res) {
