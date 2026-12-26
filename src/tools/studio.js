@@ -1,5 +1,5 @@
 import { allowDownload, downloadMB } from "./model-storage.js";
-import { slowConnection } from "./device.js";
+import { desktopChrome, slowConnection } from "./device.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
@@ -220,6 +220,8 @@ export function mountDrawer(tool, options) {
   } else {
     const label = el("span");
     label.append(el("small", "", tool.formats));
+    // Only the tools that save a video need it, and only elsewhere.
+    if (videoTool && verb !== "search" && !desktopChrome()) label.append(el("small", "", "Use Chrome on a computer."));
     // The website's shared model line covers the tools it lists. For any other
     // tool, say the size here, before someone commits to the download.
     const modelSize = !blocked && (typeof __SITE_BUILD__ === "undefined" || !(tool.id in downloadMB)) && downloadHint(tool);

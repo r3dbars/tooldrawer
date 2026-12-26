@@ -100,7 +100,7 @@ export const DRAWERS = [
       examplePrompt: "Remove the ums and long pauses from my interview video",
       accept: "video/*",
       pick: "Choose a video",
-      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
+      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes`,
     }),
   },
   {
@@ -114,7 +114,7 @@ export const DRAWERS = [
       examplePrompt: "Add word-by-word captions to my video",
       accept: "video/*,.json",
       pick: "Choose a video",
-      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer.`,
+      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes`,
     }),
     multiple: true,
   },
@@ -129,7 +129,7 @@ export const DRAWERS = [
       examplePrompt: "Make my wide interview video vertical and follow the speaker",
       accept: "video/*",
       pick: "Choose a video",
-      formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
+      formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes`,
     }),
   },
   {
