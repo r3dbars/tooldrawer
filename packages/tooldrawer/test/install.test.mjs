@@ -151,11 +151,13 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     }
     assert.deepEqual(names.sort(), LOCAL_TOOLS.map(t => t.cliName).sort());
     assert.equal(skillAt((await json("cursor", "--yes")).skills, ".agents").status, "current");
-    await writeFile(file, guide.replace("Hello", "Personal wording"));
+    const edited = guide.replace("Prefer MCP", "Personal wording");
+    assert.notEqual(edited, guide, "the edit must change the guide");
+    await writeFile(file, edited);
     const afterEdit = await json("cursor", "--yes");
     assert.equal(skillAt(afterEdit.skills, ".agents").status, "preserved");
     assert.equal(skillAt(afterEdit.skills, ".cursor").status, "current");
-    assert.match(await read(file), /Personal wording/);
+    assert.equal(await read(file), edited);
   });
 
   it("refreshes an unchanged installer guide with a backup and never replaces a link", async () => {
