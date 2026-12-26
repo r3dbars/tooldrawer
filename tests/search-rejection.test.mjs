@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getToolById, NO_TOOL } from "../src/worker/catalog.js";
-import { rejectUnsupported } from "../src/worker/search-rejection.js";
+import { conversionRequest, rejectUnsupported } from "../src/worker/search-rejection.js";
 
 // Stand-ins describe the available operations, with no tool IDs or training.
 const gif = { name: "Convert video to GIF", tagline: "Export a looping GIF.", accept: "video/*" };
@@ -52,4 +52,79 @@ test("preserve browse, existing boundaries, exclusions and requests about spoken
     ["Make a QR code bigger", "upscale"], ["Transcribe the part where I say add echo", "transcribe"],
     ["Enlarge this picture without a face swap", "upscale"],
   ]) assert.equal(rejectUnsupported(q, offer(getToolById(id)), unsupported), false, q);
+});
+
+test("conversions need the right input and a scoped tool for each subsequent target", () => {
+  const toAvi = { name: "Video converter", tagline: "Convert MP4 to AVI." };
+  const toMov = { name: "AVI to MOV", tagline: "Export a movie." };
+  assert.deepEqual(conversionRequest("Please convert MP4 to AVI then to MOV"), ["mp4", "avi"]);
+  assert.equal(conversionRequest("Remove noise then convert WAV to MP3"), null);
+  const first = offer(toAvi);
+  const both = [toMov, toAvi];
+  for (const q of ["MP4 to AVI then MOV", "MP4 to AVI then to MOV for editing", "Turn an MP4 into AVI then to MOV",
+    "Convert MP4 to AVI and then convert it to MOV", "MP4 to AVI then AVI to MOV"]) {
+    assert.equal(rejectUnsupported(q, first, []), true, q);
+    assert.equal(rejectUnsupported(q, first, [], both), false, q);
+    assert.equal(rejectUnsupported(q, offer(toMov), [], both), true, q);
+  }
+  for (const q of ["MP4 to AVI", "MP4 to AVI or MOV", "MP4 to MOV or AVI",
+    "Convert MP4 to AVI then send it to the editor", "MP4 to AVI and optionally to MOV"]) {
+    assert.equal(rejectUnsupported(q, first, []), false, q);
+  }
+  assert.equal(rejectUnsupported("Convert MKV to AVI", first, []), true);
+  const audio = { name: "Convert WAV to FLAC", tagline: "Save an audio file." };
+  assert.equal(rejectUnsupported("MP4 to AVI then convert WAV to FLAC", first, [], [toAvi, audio]), false);
+  assert.equal(rejectUnsupported("MP4 to AVI then MOV then WEBM", first, [], both), true);
+});
+
+test("an audio and video transcriber cannot convert images to timed subtitles", () => {
+  const transcription = offer(getToolById("transcribe"));
+  for (const source of ["PNG", "image", "JPG", "PDF", "photo"]) {
+    assert.equal(rejectUnsupported(`Convert ${source} to SRT`, transcription, []), true, source);
+  }
+  for (const source of ["MP4", "audio", "WAV", "video"]) {
+    assert.equal(rejectUnsupported(`Convert ${source} to VTT`, transcription, []), false, source);
+  }
+});
+
+test("viewing metadata and stripping metadata require separate capabilities", () => {
+  const strip = { name: "Photo privacy", tagline: "Strip GPS metadata from a photo." };
+  const view = { name: "Show EXIF", tagline: "Read GPS coordinates from an image." };
+  for (const [q, expected, wrong] of [
+    ["Show me the GPS metadata in this picture", view, strip],
+    ["Read the EXIF data from my photo", view, strip],
+    ["Remove GPS metadata from this photo", strip, view],
+  ]) {
+    assert.equal(rejectUnsupported(q, offer(wrong), []), true, q);
+    assert.equal(rejectUnsupported(q, offer(expected), unsupported), false, q);
+  }
+  assert.equal(rejectUnsupported("Strip GPS metadata from my PDF", offer(strip), []), true);
+});
+
+test("a PDF editor must cover the requested actions in order, alone or together", () => {
+  const rotate = { name: "Page turner", tagline: "Rotate PDF pages clockwise." };
+  const remove = { name: "Page remover", tagline: "Delete pages from a PDF." };
+  const both = [rotate, remove];
+  for (const q of ["Rotate the PDF and delete pages", "Rotate this PDF then remove the last page"]) {
+    assert.equal(rejectUnsupported(q, offer(rotate), []), true, q);
+    assert.equal(rejectUnsupported(q, offer(rotate), [], both), false, q);
+    assert.equal(rejectUnsupported(q, offer(remove), [], both), true, q);
+  }
+  assert.equal(rejectUnsupported("Delete pages and rotate the PDF", offer(remove), [], both), false);
+  assert.equal(rejectUnsupported("Rotate the PDF and archive my source file", offer(rotate), []), false);
+  assert.equal(rejectUnsupported("Compress my PDF and sign it", offer(pdf), []), true);
+  assert.equal(rejectUnsupported("Rotate my PDF and compress my audio", offer(rotate, pdf), []), true);
+  assert.equal(rejectUnsupported("Shrink my PDF and crop an image", offer(pdf), []), true);
+  const crop = { name: "Crop a photo", tagline: "Crop an image into a square." };
+  assert.equal(rejectUnsupported("Shrink my PDF and crop an image", offer(pdf), [], [pdf, crop]), false);
+});
+
+test("making an existing image transparent or larger is different from creating its subject", () => {
+  for (const q of ["Make my signature transparent", "Make the barcode sticker transparent from this picture"]) {
+    assert.equal(rejectUnsupported(q, offer(getToolById("cutout")), []), false, q);
+  }
+  assert.equal(rejectUnsupported("Make the QR code twice as big in this image", offer(getToolById("upscale")), []), false);
+  for (const q of ["Make a QR code for a menu", "Make a barcode from numbers with a transparent background"]) {
+    assert.equal(rejectUnsupported(q, offer(getToolById("upscale")), []), true);
+  }
 });
