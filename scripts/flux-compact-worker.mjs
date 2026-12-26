@@ -206,10 +206,22 @@ ${encoder ? source("public/flux/edit.js") : ""}
 ${code}`;
 }
 
+// Only a missing package file can qualify for an explicit fallback. Missing
+// engine code, failed pins and unreadable files must still stop the launch.
+async function packageFile(path) {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 // Check each pin and all file sizes before the site starts. Blocks are
 // checked again on every read, and by the browser before it stores them.
 export async function openCompact(directories = {}) {
   const engines = new Map(), pins = {}, paths = {};
+  const missing = new Set();
   // Text pictures never need the encoder, so a missing or bad one only hides edits.
   const encoder = await openEncoder(directories.encoder).catch(error => {
     if (error.code !== "ENOENT") console.warn("Reference edits are off. " + error.message);
@@ -217,12 +229,19 @@ export async function openCompact(directories = {}) {
   });
   for (const pack of Object.values(fluxCompact)) {
     const directory = directories[pack.id] ?? folders[pack.id];
-    const raw = await readFile(join(directory, "manifest.json"));
+    const manifest = join(directory, "manifest.json"), info = await packageFile(manifest);
+    if (!info) {
+      missing.add(pack.id);
+      continue;
+    }
+    if (!info.isFile() || info.size > 2 * 1024 ** 2) throw Error("Invalid " + pack.id + " manifest.");
+    const raw = await readFile(manifest);
     engines.set(pack.engine, compactWorker(pack, raw, pack.pin, encoder));
     let total = 0;
     for (const [name, pin] of Object.entries(JSON.parse(raw).files)) {
-      const path = join(directory, name), info = await lstat(path);
-      if (!info.isFile() || info.size !== pin.bytes) throw Error("The " + pack.id + " package has an incomplete file: " + name);
+      const path = join(directory, name), file = await packageFile(path);
+      if (!file) missing.add(pack.id);
+      else if (!file.isFile() || file.size !== pin.bytes) throw Error("The " + pack.id + " package has an incomplete file: " + name);
       total += pin.bytes;
       pins[pack.id + "/" + name] = pin;
       paths[pack.id + "/" + name] = path;
@@ -233,6 +252,9 @@ export async function openCompact(directories = {}) {
     }
     if (total !== pack.bytes) throw Error("The " + pack.id + " package size does not match the page.");
   }
+  if (missing.size) throw Object.assign(Error("Missing local package files for " + [...missing].join(" and ") + "."), {
+    code: "MISSING_COMPACT",
+  });
   return {
     engines,
     // /flux/q4/files/text.bin?part=0 becomes the name q4/text.bin, block 0.

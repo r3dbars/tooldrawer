@@ -332,6 +332,33 @@ test("the original stays the default and normal previews show no model choice", 
   const p = await panel(t, false);
   assert.equal(p.model, undefined);
   assert.deepEqual(p.fetched, ["/flux/engine.js"]);
+  assert.deepEqual([p.workers[0].sent.action, p.workers[0].sent.allowDownload], ["inspect", false]);
+});
+
+test("losing a compact source never authorizes Original, even after switching to it", async t => {
+  const p = await panel(t, true);
+  p.size.value = "512x512";
+  p.field.value = "A green kite over the dunes";
+  p.workers[0].reply({ stored: 0, total: fluxCompact.q4.bytes, ready: false, revision });
+  const approveCompact = p.button("Download 4.04 GB & generate").onclick;
+  approveCompact();
+  const job = p.workers.at(-1);
+  assert.equal(job.sent.allowDownload, true);
+  job.reply({ transfer: { received: block, total: fluxCompact.q4.bytes } });
+  job.reply({ error: "Download interrupted. Retry to resume." });
+  await p.settle();
+  assert.deepEqual(p.fetched, ["/flux/q4/engine.js"]);
+  assert.ok(p.button("Check model"));
+  const original = await p.choose("original");
+  assert.deepEqual([original.sent.action, original.sent.allowDownload], ["inspect", false]);
+  original.reply({ stored: 0, total: 15975635268, ready: false, revision });
+  approveCompact();
+  assert.equal(p.workers.length, 3);
+  assert.equal(p.field.value, "A green kite over the dunes");
+  p.button("Download up to 16 GB & generate").onclick();
+  const { sent } = p.workers.at(-1);
+  assert.deepEqual([sent.action, sent.delivery, sent.allowDownload], ["generate", "local", true]);
+  assert.deepEqual(p.fetched, ["/flux/q4/engine.js", "/flux/engine.js"]);
 });
 
 test("the smallest model is the default and each choice discloses and removes only itself", async t => {
