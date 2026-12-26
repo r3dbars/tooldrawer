@@ -630,7 +630,7 @@ export const SEARCH_PAGES = [
     title: "Identify Speakers in Audio or Video Free | ToolDrawer",
     description: "Find who spoke when in a meeting, interview or podcast. Label up to eight speakers, review overlapping turns and save JSON, SRT, VTT or TXT locally.",
     h1: "See who spoke when in a recording",
-    lede: "Long meetings and multi-guest podcasts are hard to review when every line runs together. Run speaker diarization on your device, rename each person once and export clean speaker turns.",
+    lede: "Choose a recording with up to eight people. You get a timeline of who spoke when. Type each person’s name once, then save it as text or subtitles.",
     sections: [
       {
         h: "Try it on a two-speaker sample",
@@ -651,7 +651,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Does it recognize real names automatically?", a: "No. It separates voices into Speaker 1, Speaker 2 and so on. You type each person’s name once to relabel every turn." },
-      { q: "Does the audio leave my computer?", a: "No. Diarization runs locally on your device in the browser or terminal." },
+      { q: "Does the audio leave my computer?", a: "No. Your browser separates the voices on your computer or phone." },
     ],
     related: ["/identify-speakers-in-audio", "/free-transcription"],
   },
