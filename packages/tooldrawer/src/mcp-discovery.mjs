@@ -105,8 +105,12 @@ function withinOneEdit(a, b) {
 const SAID = String.raw`(?:false starts?|restarts?|retakes?|(?:bad|repeated|extra) takes?|first (?:attempt|take|try)|flubs?|flubbed \w+|(?:chosen|selected|specific|spoken|repeated)(?: spoken)? (?:words?|lines?|phrases?|sentences?)|(?:sentence|line|phrase|part|bit|words?) where (?:i|he|she|they|we)\b)`;
 const CHOSEN_CUT = new RegExp(String.raw`\b(?:cut|remove|delete|strike|drop|take|edit|get rid of)(?: out)? (?:\w+ ){0,4}${SAID}`, "g");
 const SPOKEN_VIDEO = /\b(?:videos?|mp4|mov|webm|m4v|footage|vlogs?|talking head)\b/;
+const ON_VIDEO = /\b(?:put|show|display|overlay|add) (?:the )?subtitles? (?:directly )?(?:on|onto|over|to) (?=(?:\w+ ){0,3}(?:videos?|it|mp4|mov|webm|footage)\b(?! as (?:a |an )?(?:separate|srt|vtt|file)))/g;
+// "Make a logo" asks for generation. "Make a logo bigger" needs an existing image.
+const ENLARGE_IMAGE = /\bmake (?:my |this |the |a |an |our )?(?:small |tiny )?(?:logos?|icons?|images?|photos?|pictures?|pngs?) (?:bigger|larger|twice as (?:big|large|wide))\b/;
 
 const QUERY_PHRASES = [
+  [/\b(?:find|locate|spot) (?:the |a |all )?scenes? (?:with|showing|of)\b/g, " find moments "],
   [/\b(?:speech|audio|video|recording|mp3|m4a|wav|mp4|webm|mov|ogg|flac|voice[\s-]+memo)\s+(?:files?\s+)?(?:in)?to\s+(?:(?!(?:speech|audio|wav|mp3|mp4|video)\b)\w+\s+){0,3}(?:text|txt|writing)\b/g, " stt transcribe "],
   [/\b(?:write\s+(?:out|down)|type\s+(?:out|up)|extract|pull)\s+(?:\w+\s+){0,3}(?:spoken\s+)?words\s+(?:from|in|of)\s+(?:\w+\s+){0,4}(?:audio|speech|voice|recording|memo|interview|meeting|podcast|video|wav|mp3|m4a|mp4)\b/g, " stt transcribe "],
   [/\btext[\s-]*(?:in)?to[\s-]*(?:speech|audio|wav|spoken(?:\s+(?:wav|audio))?)\b/g, " tts "],
@@ -133,7 +137,7 @@ const QUERY_PHRASES = [
   [/\b(?:blog posts?|notes?|essay|flashcard|script|wording)\s+(?:into|as)\s+(?:audio|speech|a voice)\b/g, " tts "],
   [/\b(?:phone tree|audio cue|talking instruction)\b/g, " tts "],
   [/\bread it to me\b/g, " tts "],
-  [/\blisten to (?:my |an |this )?(?:study notes|essay|draft)\b/g, " tts "],
+  [/\blisten to (?:my |an |this |these )?(?:(?:study |english |written )?notes|essay|draft)\b/g, " tts "],
   [/\bpaste a paragraph\b/g, " tts "],
   [/\bin a friendly voice\b/g, " tts "],
   [/\bcalm english voice\b/g, " tts "],
@@ -161,6 +165,7 @@ const QUERY_PHRASES = [
   [/\bnoisy (?:spoken |voice )?(?:recording|clip|interview)\b/g, " denoise "],
   [/\bperson out of (?:a |the )?photo\b/g, " cutout "],
   [/\btransparent background\b/g, " cutout "],
+  [/\bmake (?:the )?background of (?:\w+ ){0,3}(?:photo|image|picture|logo|portrait) transparent\b/g, " cutout "],
   [/\b(?:couch|kitchen|wall|field|tablecloth) (?:gone|from|behind)\b/g, " cutout "],
   [/\b(?:digital sticker|for a sticker)\b/g, " cutout "],
   [/\bisolate a headshot\b/g, " cutout "],
@@ -204,7 +209,10 @@ const QUERY_PHRASES = [
 
 function expandQuery(value) {
   let out = ` ${preprocess(value)} `;
-  if (SPOKEN_VIDEO.test(out)) out = out.replace(CHOSEN_CUT, " edit-video filler ");
+  out = out.replace(ENLARGE_IMAGE, " upscale ");
+  if (SPOKEN_VIDEO.test(out)) {
+    out = out.replace(CHOSEN_CUT, " edit-video filler ").replace(ON_VIDEO, " burn captions ");
+  }
   for (const [pattern, replacement] of QUERY_PHRASES) out = out.replace(pattern, replacement);
   return out.trim();
 }
@@ -316,7 +324,7 @@ const LOCAL_BOUNDARIES = [
   },
   {
     test: (q) =>
-      !/\b(?:upscal\w*|enlarge|cut ?out|remove background)\b/.test(q) &&
+      !ENLARGE_IMAGE.test(q) && !/\b(?:upscal\w*|enlarge|cut ?out|remove background)\b/.test(q) &&
       /\b(?:generate|create|make|draw|paint|render|design)\s+(?:me\s+)?(?:(?:a|an|some)\s+)?(?:\w+\s+){0,4}(?:painting|illustration|artwork|drawing|sketch|watercolor|digital art|photo of|image of|picture of|logo|poster|banner|wallpaper)\b/.test(q),
   },
   {
