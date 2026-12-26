@@ -1,0 +1,129 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mountModelStorage } from "../src/ui/model-storage.js";
+
+class Element {
+  constructor(tag) {
+    this.tag = tag;
+    this.dataset = {};
+    this.children = [];
+    this.attributes = {};
+  }
+  get firstChild() { return this.children[0]; }
+  get textContent() { return this.children.map(child => child.textContent ?? child).join(" "); }
+  set textContent(text) { this.replaceChildren(text); }
+  append(...children) {
+    for (const child of children) if (child instanceof Element) child.parent = this;
+    this.children.push(...children);
+  }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
+  remove() { this.parent.children = this.parent.children.filter(child => child !== this); }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  focus() { document.activeElement = this; }
+  nodes() { return [this, ...this.children.flatMap(child => child.nodes?.() ?? [])]; }
+  contains(node) { return this.nodes().includes(node); }
+  find(tag, name) {
+    return this.nodes().find(node => node.tag === tag && !node.hidden &&
+      (!name || (node.attributes["aria-label"] || node.textContent) === name));
+  }
+}
+
+const ready = { id: "a", label: "Sketch", state: "ready", stored: 2e9, total: 2e9 };
+const part = { id: "b", label: "Ink", state: "partial", stored: 250e6, total: 1e9 };
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function setup(t, listLocalModels, removeModel) {
+  globalThis.document = { createElement: tag => new Element(tag) };
+  t.after(() => { delete globalThis.document; });
+  const root = new Element("main");
+  const dispose = mountModelStorage(root, { listLocalModels, removeModel });
+  return { root, dispose, action: name => root.find("button", name) };
+}
+
+test("browser scope, measured bytes and unknown storage stay distinct from missing", async t => {
+  const { root, action } = setup(t, async () => [ready, part,
+    { ...ready, id: "c", label: "Cloud", state: "unknown" },
+    { ...ready, id: "d", label: "Moon", state: "unchecked" },
+    { ...ready, id: "e", label: "Sun", state: "missing" }]);
+  assert.match(root.textContent, /Checking storage/);
+  await tick();
+  assert.match(root.textContent, /this browser.*download it again.*Ready · 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
+  assert.doesNotMatch(root.textContent, /Sun/);
+  assert.equal(action("Remove Cloud"), undefined);
+  assert.ok(action("Remove Moon"));
+  assert.equal(root.find("progress").value, part.stored);
+  assert.equal(root.find("progress").max, part.total);
+  assert.equal(root.find("ul").attributes["aria-busy"], "false");
+});
+
+test("only the explicitly confirmed ID is removed once and checked again", async t => {
+  const gate = Promise.withResolvers();
+  const calls = [];
+  const { root, action } = setup(t, async () => calls.length ? [ready] : [ready, part],
+    async id => { calls.push(id); await gate.promise; });
+  await tick();
+  const remove = action("Remove Ink");
+  remove.onclick();
+  assert.equal(document.activeElement, action("Keep"));
+  const stale = action("Remove model Ink");
+  action("Keep").onclick();
+  assert.equal(document.activeElement, remove);
+  stale.onclick();
+  assert.deepEqual(calls, []);
+  remove.onclick();
+  const confirm = action("Remove model Ink");
+  assert.equal(confirm.dataset.tdControl, "app.clear_cache");
+  const pending = confirm.onclick();
+  confirm.onclick();
+  assert.deepEqual(calls, ["b"]);
+  assert.match(root.textContent, /Removing Ink/);
+  assert.equal(document.activeElement.attributes.role, "status");
+  gate.resolve();
+  await pending;
+  assert.match(root.textContent, /Removed Ink/);
+  assert.ok(action("Remove Sketch"));
+  assert.equal(action("Remove Ink"), undefined);
+});
+
+test("failed, incomplete and unverifiable removal never claim success or leak errors", async t => {
+  let attempts = 0;
+  const { root, action } = setup(t, async () => {
+    if (attempts === 3) throw Error("private detail");
+    return [ready];
+  }, async () => { if (++attempts === 1) throw Error("private detail"); });
+  await tick();
+  for (const message of [/confirm removal/, /remain/, /confirm removal/]) {
+    action("Remove Sketch").onclick();
+    await action("Remove model Sketch").onclick();
+    assert.match(root.textContent, message);
+    assert.doesNotMatch(root.textContent, /Removed Sketch|private detail/);
+  }
+  assert.ok(action("Check again"));
+});
+
+test("retry recovers from unavailable inventory and unmount ignores late results", async t => {
+  let count = 0;
+  const { root, action, dispose } = setup(t, async () => {
+    if (!count++) throw Error();
+    return [];
+  });
+  await tick();
+  assert.match(root.textContent, /Couldn’t check/);
+  const retry = action("Check again");
+  await retry.onclick();
+  assert.match(root.textContent, /No models saved/);
+  dispose();
+  const gate = Promise.withResolvers();
+  const close = mountModelStorage(root, { listLocalModels: () => gate.promise });
+  close();
+  root.textContent = "Another view";
+  gate.resolve([ready]);
+  await tick();
+  assert.equal(root.textContent, "Another view");
+});
+
+test("near-complete downloads still show the missing bytes", async t => {
+  const { root } = setup(t, async () => [{ ...part, total: 2e9, stored: 2e9 - 1 }]);
+  await tick();
+  assert.match(root.textContent, /1999999999 of 2000000000 bytes/);
+});
