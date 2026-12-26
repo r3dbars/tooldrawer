@@ -1,4 +1,5 @@
 import { boot } from "./boot.js";
+import { installModelStorage } from "./model-storage-entry.js";
 import { watchCode } from "./offline.js";
 // Help and keyboard actions share a deferred bundle, separate from model code.
 const enhancements = import("./craft/commands.js").catch(() => null);
@@ -80,5 +81,8 @@ function installAddDialog(options) {
 watchCode();
 boot(null, { syncPage, installAddDialog,
 });
+
+// Supply the website inventory here. Omit removal for read-only storage.
+installModelStorage({});
 
 enhancements.then(module => module?.install()).catch(() => {});

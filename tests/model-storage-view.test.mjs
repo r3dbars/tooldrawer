@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mountModelStorage } from "../src/ui/model-storage.js";
+import { installModelStorage } from "../src/ui/model-storage-entry.js";
 
 class Element {
   constructor(tag) {
@@ -17,6 +18,10 @@ class Element {
     this.children.push(...children);
   }
   replaceChildren(...children) { this.children = []; this.append(...children); }
+  after(node) {
+    node.parent = this.parent;
+    this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, node);
+  }
   remove() { this.parent.children = this.parent.children.filter(child => child !== this); }
   setAttribute(key, value) { this.attributes[key] = value; }
   focus() { document.activeElement = this; }
@@ -44,7 +49,7 @@ test("browser scope, measured bytes and unknown storage stay distinct from missi
   const { root, action } = setup(t, async () => [ready, part,
     { ...ready, id: "c", label: "Cloud", state: "unknown" },
     { ...ready, id: "d", label: "Moon", state: "unchecked" },
-    { ...ready, id: "e", label: "Sun", state: "missing" }]);
+    { ...ready, id: "e", label: "Sun", state: "missing" }], () => assert.fail("unexpected removal"));
   assert.match(root.textContent, /Checking storage/);
   await tick();
   assert.match(root.textContent, /this browser.*download it again.*Ready · 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
@@ -126,4 +131,100 @@ test("near-complete downloads still show the missing bytes", async t => {
   const { root } = setup(t, async () => [{ ...part, total: 2e9, stored: 2e9 - 1 }]);
   await tick();
   assert.match(root.textContent, /1999999999 of 2000000000 bytes/);
+});
+
+function website(t) {
+  const root = new Element("footer");
+  const clear = new Element("button");
+  clear.textContent = "Clear cache";
+  root.append(clear);
+  const events = new EventTarget();
+  clear.addEventListener = events.addEventListener.bind(events);
+  clear.removeEventListener = events.removeEventListener.bind(events);
+  globalThis.document = Object.assign(new EventTarget(), {
+    createElement: tag => new Element(tag),
+    getElementById: id => id === "clearCacheBtn" ? clear : null,
+  });
+  t.after(() => { delete globalThis.document; });
+  return { root, events };
+}
+
+test("website disclosure waits for inventory and opens read-only without removal", async t => {
+  const { root } = website(t);
+  installModelStorage({});
+  assert.equal(root.find("details"), undefined);
+  let reads = 0;
+  const dispose = installModelStorage({ listLocalModels: async () => { reads++; return [ready]; } });
+  const details = root.find("details");
+  assert.equal(reads, 0);
+  assert.equal(details.find("summary").textContent, "Saved models");
+  details.open = true;
+  await details.ontoggle();
+  assert.equal(reads, 1);
+  assert.match(details.textContent, /Individual removal is unavailable.*Sketch/);
+  assert.equal(details.find("button"), undefined);
+  details.open = false;
+  await details.ontoggle();
+  assert.doesNotMatch(details.textContent, /Sketch/);
+  details.open = true;
+  await details.ontoggle();
+  assert.equal(reads, 2);
+  dispose();
+  assert.equal(root.textContent, "Clear cache");
+});
+
+test("mixed inventory respects per-entry restrictions and leaves Clear cache intact", async t => {
+  const { root, events } = website(t);
+  let clears = 0, removals = 0;
+  events.addEventListener("click", () => clears++);
+  const dispose = installModelStorage({
+    listLocalModels: async () => [ready, { ...part, canRemove: false }],
+    removeModel: async () => { removals++; },
+  });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  assert.equal(details.find("button", "Remove Ink"), undefined);
+  assert.match(details.textContent, /Ink.*Individual removal unavailable/);
+  details.find("button", "Remove Sketch").onclick();
+  const stale = details.find("button", "Remove model Sketch");
+  events.dispatchEvent(new Event("click"));
+  assert.equal(clears, 1);
+  assert.equal(details.open, false);
+  await stale.onclick();
+  assert.equal(removals, 0);
+  dispose();
+  events.dispatchEvent(new Event("click"));
+  assert.equal(clears, 2);
+});
+
+test("disposing while the website chunk loads skips inventory entirely", async t => {
+  const { root } = website(t);
+  let reads = 0;
+  const dispose = installModelStorage({ listLocalModels: async () => { reads++; return []; } });
+  const details = root.find("details");
+  details.open = true;
+  const opening = details.ontoggle();
+  dispose();
+  await opening;
+  assert.equal(reads, 0);
+  assert.equal(root.textContent, "Clear cache");
+});
+
+test("website passes only the confirmed ID to the synthetic adapter", async t => {
+  const { root } = website(t);
+  const removed = [];
+  const dispose = installModelStorage({
+    listLocalModels: async () => removed.length ? [] : [ready],
+    removeModel: async id => { removed.push(id); },
+  });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  details.find("button", "Remove Sketch").onclick();
+  assert.deepEqual(removed, []);
+  await details.find("button", "Remove model Sketch").onclick();
+  assert.deepEqual(removed, ["a"]);
+  assert.match(details.textContent, /Removed Sketch from this browser/);
+  dispose();
 });
