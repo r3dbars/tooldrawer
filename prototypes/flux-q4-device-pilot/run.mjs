@@ -50,6 +50,7 @@ export function directWorker(source) {
   // Text pictures never save the picture encoder. Drop that download too, so
   // the pilot's worker holds no code that can reach a server.
   for (const [name, next] of [["prepare\\(request", prepare],
+    ["compactBlock\\(", 'function compactBlock() { throw Error("The pilot is offline"); }'],
     ["saveEncoder\\(", 'function saveEncoder() { throw Error("The pilot is offline"); }']]) {
     const before = source.match(new RegExp("^async function " + name + "[^]*?^\\}$", "gm"));
     if (before?.length !== 1) throw Error("Unexpected worker layout");
