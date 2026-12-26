@@ -162,6 +162,7 @@ async function fluxCheckDevice(options, signal) {
   }
 
   const disk = fail("quota", "Free more disk space for this browser, then try again.");
+  let maskedSpace = false;
   if (stored < total) {
     try {
       const { quota, usage } = await storage.estimate();
@@ -171,7 +172,10 @@ async function fluxCheckDevice(options, signal) {
       // MiB for other writes, without charging again for saved bytes.
       const missing = total - stored;
       const reserve = Math.floor(missing / (10 * 1024 ** 2)) * 1024 ** 2;
-      if (quota - usage - missing < reserve)
+      // Chrome can report usage + exactly 10 GiB regardless of free space.
+      // Keep the write probe and real quota errors authoritative.
+      maskedSpace = quota - usage === 10 * 1024 ** 3;
+      if (!maskedSpace && quota - usage - missing < reserve)
         return fail("quota", "Free enough disk space for the remaining download plus 10%, then try again.");
     } catch {
       return fail("quota_unknown", "This browser couldn't check space for the download. Try another browser.");
@@ -237,7 +241,9 @@ async function fluxCheckDevice(options, signal) {
       if (invalid || !correct) return failed;
       return {
         ok: true, code: "ok", limit,
-        message: "Browser checks passed. Generating an image may still run out of GPU memory.",
+        message: maskedSpace
+          ? "Free space is unknown. Check disk space before downloading. Generation may still run out of GPU memory."
+          : "Browser checks passed. Generating an image may still run out of GPU memory.",
       };
     };
     return await Promise.race([lost, checked()]);

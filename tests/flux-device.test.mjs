@@ -343,3 +343,25 @@ test("a refused device request returns only retry advice and leaves no persisten
   w.adapter.requestDevice = request;
   assert.equal((await w.probe()).ok, true);
 });
+
+test("only the exact 10 GiB free-space mask is advisory, including on resume", async () => {
+  for (const usage of [0, 123456789]) {
+    for (const delta of [-1, 0, 1]) {
+      const w = worker({ quota: usage + 10 * 1024 ** 3 + delta, usage });
+      const result = await w.probe({ stored: usage });
+      if (delta) {
+        assert.equal(result.code, "quota");
+        assert.deepEqual(w.events, ["estimate"]);
+      } else {
+        assert.equal(result.code, "ok");
+        assert.match(result.message, /space.*unknown/i);
+        assert.ok(w.events.includes("flush") && w.events.includes("dispatch"));
+      }
+    }
+  }
+  const w = worker({ quota: 10 * 1024 ** 3 });
+  w.handle.flush = () => { throw new DOMException(hidden, "QuotaExceededError"); };
+  assert.equal((await w.probe()).code, "quota");
+  assert.deepEqual(w.events.slice(-2), ["close", "remove"]);
+  assert.equal(w.requests.length, 0);
+});
