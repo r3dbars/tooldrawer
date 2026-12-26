@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { drawerRecovery } from "../src/tools/studio-recovery.js";
 import { wordLoadFailure } from "../src/tools/inference.js";
 import { checkWhole } from "../src/tools/edit-video/cut-short.js";
@@ -37,6 +38,28 @@ test("only reviewed copy survives an error, including a truncated video and mode
   assert.match(unknown.message, /Retry.*same file/);
   assert.doesNotMatch(JSON.stringify([download, sample, save, damaged, unknown]), /orchid-canary|secret.wav|example.com/);
 });
+
+// Trying the same file again fails the same way, so the panel must say what else to do.
+// The sentence is read from the tool too: rewording one there would drop it here.
+for (const [id, source, instruction] of [
+  ["clean-audio", "long-clean.js", "Not enough temporary space. Try a shorter recording or a regular browser window."],
+  ["clean-audio", "long-clean.js", "The sample rate changed. Try a WAV copy."],
+  ["clean-audio", "long-clean.js", "No readable audio. Try a WAV copy."],
+  ["cutout", "local-vision.js", "Could not allocate image memory. Try a smaller image."],
+  ["cutout", "local-vision.js", "Could not create the cutout image. Try a smaller photo or retry."],
+  ["remove-music", "remove-music.js", "This browser cannot decode audio files."],
+  ["identify-speakers", "identify-speakers/player.js", "This browser cannot decode audio locally."],
+]) {
+  test(id + " keeps its own instruction: " + instruction, async t => {
+    assert.ok(readFileSync(new URL("../src/tools/" + source, import.meta.url), "utf8").includes(JSON.stringify(instruction)));
+    stubNeed(t, id, async () => { throw new Error(instruction); });
+    const { drawer, notice, body } = setupStudio(t, DRAWERS.find(tool => tool.id === id));
+    t.after(() => drawer.dispose());
+    drawer.acceptFiles([new File(["synthetic"], "sample.bin")]);
+    await until(() => !body.inert);
+    assert.equal(notice.textContent, instruction);
+  });
+}
 
 for (const [id, reason, formats] of [
   ["cutout", { code: "unsupported_format" }, /JPG.*PNG/],

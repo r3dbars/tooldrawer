@@ -29,6 +29,13 @@ const instructions = /* @__PURE__ */ new Set([
   "This browser cannot save video. Use Chrome on a computer.",
   "Nothing is left to save. Put some words back.",
   "This browser has no room to save a video this long. Try a shorter one, or a normal window instead of a private one.",
+  "Not enough temporary space. Try a shorter recording or a regular browser window.",
+  "The sample rate changed. Try a WAV copy.",
+  "No readable audio. Try a WAV copy.",
+  "Could not allocate image memory. Try a smaller image.",
+  "Could not create the cutout image. Try a smaller photo or retry.",
+  "This browser cannot decode audio files.",
+  "This browser cannot decode audio locally.",
   `Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`,
   ...[MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES].map(n => `Choose a recording under ${n} minutes to separate on this device.`),
 ]);
