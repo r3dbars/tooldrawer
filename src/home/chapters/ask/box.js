@@ -98,8 +98,8 @@ export const makeBox = (S, c, { send, reply }) => {
       set('article', voice.on && !f.still, on => article.classList.toggle('on', on));
       set('talking', voice.on, on => { el.classList.toggle('talking', on); button.setAttribute('aria-label', on ? 'Stop' : 'Send'); });
 
-      // The lower line: which assistant this is, or that nothing leaves the page.
-      set('who', own.state || q.over ? 'here' : turn.app, who => whos.forEach(w => w.classList.toggle('on', w.dataset.app === who)));
+      // The lower line: which assistant this is, while the film runs.
+      set('who', own.state || q.over ? '' : turn.app, who => whos.forEach(w => w.classList.toggle('on', w.dataset.app === who)));
       set('press', Math.round((q.answer < .02 ? q.press : 0) * 20), press => button.style.setProperty('--in', 1 - press * .008)); // The button goes in.
     },
   };

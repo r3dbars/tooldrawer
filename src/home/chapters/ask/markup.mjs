@@ -62,7 +62,7 @@ export default `<section class="ch ask" id="ask" style="--hold:3"><div class="pi
 <button class="btn hi play" type="button" aria-label="Play. George reads the article.">${icon.play}Play</button>
 <textarea class="field" rows="2" maxlength="120" aria-label="Ask for something" placeholder="What do you need done?" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
 <div class="said mine"><p class="sent"></p><p class="they"></p>${links}</div>
-<p class="who"><span data-app="claude">${app.claude}Claude</span><span data-app="openai">${app.openai}ChatGPT</span><span data-app="here">Type a request. It stays on this page.</span></p>
+<p class="who"><span data-app="claude">${app.claude}Claude</span><span data-app="openai">${app.openai}ChatGPT</span></p>
 <button class="send" aria-label="Send">${icon.up}${icon.stop}</button>
 </form>
 <nav class="fronts" aria-label="Add ToolDrawer to your assistant" data-live>${FRONTS.map(([id, label]) => `<a class="front" href="#${id}">${label}</a>`).join('')}</nav>
