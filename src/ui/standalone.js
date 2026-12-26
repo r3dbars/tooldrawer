@@ -82,7 +82,25 @@ watchCode();
 boot(null, { syncPage, installAddDialog,
 });
 
-// Supply the website inventory here. Omit removal for read-only storage.
-installModelStorage({});
+// Each open gets its own confirmation snapshot. The image engine owns OPFS
+// removal, and caption files are shared with the video editor.
+installModelStorage({
+  async load() {
+    const { createModelStorage } = await import("../tools/local-model-removal.js");
+    const options = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__
+      ? { fluxBeta: true, inspectFlux: (await import("../tools/flux-inventory.js")).inspectFlux }
+      : {};
+    const storage = createModelStorage(options);
+    return {
+      async listLocalModels() {
+        const rows = await storage.listLocalModels();
+        return rows.map(row => ({
+          ...row, canRemove: row.id !== "generate-image" && row.id !== "add-captions",
+        }));
+      },
+      removeModel: storage.removeModel,
+    };
+  },
+});
 
 enhancements.then(module => module?.install()).catch(() => {});

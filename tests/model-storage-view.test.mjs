@@ -228,3 +228,29 @@ test("website passes only the confirmed ID to the synthetic adapter", async t =>
   assert.match(details.textContent, /Removed Sketch from this browser/);
   dispose();
 });
+
+test("each opening loads a fresh adapter and ignores a late inventory from a closed view", async t => {
+  const { root } = website(t);
+  let loads = 0, reads = 0, release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const dispose = installModelStorage({ async load() {
+    if (++loads === 1) await pending;
+    return { async listLocalModels() { reads++; return [ready]; } };
+  } });
+  const details = root.find("details");
+  assert.equal(loads, 0);
+  details.open = true;
+  const first = details.ontoggle();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(loads, 1);
+  details.open = false;
+  await details.ontoggle();
+  details.open = true;
+  await details.ontoggle();
+  release();
+  await first;
+  assert.equal(loads, 2);
+  assert.equal(reads, 1);
+  assert.match(details.textContent, /Sketch/);
+  dispose();
+});
