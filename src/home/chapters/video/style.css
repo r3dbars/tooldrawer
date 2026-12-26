@@ -75,6 +75,7 @@
   .video .send{display:inline-flex}
   .video .which{display:block;font-weight:600;color:var(--ink)}
 }
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (hover:none){.video:where(.js:not(.flat) *) .go{display:none}.video .send{display:inline-flex}.video .side{flex-flow:row;gap:10px}}
 /* Without 3D the picture of the clip has a fixed size, so that its dots stay whole. */
 .video:where(html:not(.js) *,.flat *) .clip{--dot:3px;aspect-ratio:auto;width:calc(112*var(--dot));height:calc(199*var(--dot))}
 @media(max-width:379px){.video:where(html:not(.js) *,.flat *) .clip{--dot:2px}}
@@ -206,6 +207,7 @@
     .near{width:calc(38*var(--v));left:calc(100% - var(--edge) - 35*var(--v));top:66px}
     .foot .small{display:none}
     .side{align-self:flex-start}
+    @media(hover:none){.foot{gap:0}.side{flex-flow:row;gap:10px}}
     .send{flex:none}
   }
   /* The clip meets the pattern, and the words change lines. So both stand on whole cells of it, and nothing is ever half a pixel off. */

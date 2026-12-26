@@ -15,7 +15,7 @@
 .transcribe i svg{width:100%;height:100%;transform:scale(1.350)}
 .transcribe li button:focus-visible i{scale:1.450}@media(hover:hover){.transcribe li:hover i{translate:2px 0;scale:1.450}}
 .transcribe .foot>:first-child .small{max-width:25em;text-wrap:balance}
-.transcribe .or{white-space:nowrap}.transcribe .play{display:flex;align-items:center;gap:14px}@media(max-width:699px){.transcribe .play{flex-direction:row-reverse;gap:12px}}
+.transcribe .or{white-space:nowrap}.transcribe .play{display:flex;align-items:center;gap:14px}@media(max-width:699px),(max-height:519px) and (min-aspect-ratio:1/1) and (hover:none){.transcribe .play{flex-direction:row-reverse;gap:12px}}
 /* The link is as tall as a finger needs, without moving. */
 .transcribe .go{padding-top:20px;margin-top:-10px}
 /* As wide while it says "Stop". */
