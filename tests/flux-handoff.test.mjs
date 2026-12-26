@@ -18,12 +18,14 @@ test("the site hands the last finished PNG to Image Upscaler only on request", a
   t.after(() => {
     for (const tool of shell?.mountedTools.values() ?? []) tool.dispose();
     delete globalThis.__SITE_BUILD__;
+    delete globalThis.__FLUX_DEV__;
     delete globalThis.createImageBitmap;
   });
   createVoiceHarness(t);
   await flush();
   fetch.mock.resetCalls(); // Ignore the voice harness's own example preload.
   globalThis.__SITE_BUILD__ = true;
+  globalThis.__FLUX_DEV__ = true;
   const ids = new Map();
   const create = document.createElement;
   document.createElement = tag => {
