@@ -335,8 +335,7 @@ export async function runFindMoments(ctx, files) {
     padBar.append(btn);
     return btn;
   });
-  const summaryMeta = el("span");
-  summaryRight.append(padBar, summaryMeta);
+  summaryRight.append(padBar);
   summaryRow.append(summaryText, summaryRight);
 
   // One pair of save buttons for the highlighted moment, beside the clip length.
@@ -648,7 +647,6 @@ export async function runFindMoments(ctx, files) {
         ? `${count} ${count === 1 ? "moment" : "moments"} matching “${state.query}”`
         : `No close matches for “${state.query}”`;
     }
-    summaryMeta.textContent = `${frames.length} ${frames.length === 1 ? "scene" : "scenes"} checked`;
 
     copyBtn.disabled = count === 0;
     saveClipBtn.disabled = saveFrameBtn.disabled = count === 0;
