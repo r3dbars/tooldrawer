@@ -35,3 +35,5 @@ python3 -B -m unittest -v
 Preparation shuffles cases and independently flips each pair. It checks PNG integrity, dimensions, opacity and nonuniform pixels, strips metadata, then reopens and compares every review copy pixel for pixel. Keep private.json, including source and copy SHA-256 hashes, away from the reviewer. Folder separation assumes a trusted coordinator. Never distribute a partial packet after an error. Retry in a fresh folder.
 
 Reveal verifies the review copies against the key and requires all grades, preferences and reasons. Keep report.json with the key and completed ballot for audit. Inspect every regression and tied failure. Six subjective pairs cannot establish equivalence. Repeat the baseline separately to assess run variation and record export failures, timings and memory alongside the review. No release threshold is implied.
+
+For a 50-pair SQLite review, use the [regression screen](REGRESSION.md).
