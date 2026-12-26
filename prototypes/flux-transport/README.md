@@ -31,3 +31,7 @@ Split projects 4.61 GB saved (28.9%) against raw, about 1.10 GB beyond plain Zst
 Use the original block length and SHA-256 from a trusted manifest. Mode byte 0 precedes literal bytes. Mode 1 precedes one byte per little-endian word containing the sign and seven fraction bits, then gzip-compressed eight-bit exponents. No floating-point conversion occurs. Odd lengths and unprofitable splits use literal mode.
 
 Before considering delivery, measure every block and verify whole-file pins. Pin packed lengths, offsets and digests separately, bound incoming frames before buffering, and preserve verified raw fallback and resume by block. Test early and late corruption, interrupted downloads, cold and offline reuse, and desktop memory through generation and reopened PNG export. No browser, inference, hosting or Pro changes here.
+
+## Complete cached snapshot
+
+Run `node prototypes/flux-transport/verify-full.mjs` to check all five files without saving a second copy. A per-file parallel run on the snapshot above measured 11,360,279,716 encoded bytes out of 15,975,635,268 (28.9% saved). All 3,812 blocks matched their pins and all five decoded file hashes matched. The tokenizer stayed raw. This measures frame payload only. Browser delivery, transfer overhead and fallback still need testing.
