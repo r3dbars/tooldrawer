@@ -22,6 +22,7 @@ watch_dir = ["src", "packages/tooldrawer/src", "server.json", "package.json"]
 
 # The release script enables these switches only for production.
 [vars]
+FLUX_BETA = "0"
 MCP_METRICS = "off"
 MCP_POSTHOG = "off"
 APP_METRICS = "off"
