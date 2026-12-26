@@ -127,7 +127,29 @@ const compress = /\b(?:compress|shrink|reduce|downsample|re encode)\b/;
 
 // Edits produce a copy. Match a direct instruction to discard the source,
 // leaving "don't delete the original" and "delete the original pages" alone.
-const deleteSource = /^(?:please )?(?:delete|erase|remove|discard|trash) (?:the |my |this |these )?(?:originals?|source|input)(?: (?:images?|videos?|recordings?|pdfs?|documents?))?(?: (?:audio )?files?)?(?:$| (?:after|afterwards?|once|when|please|from disk)\b)/;
+const deletion = /^(?:please )?(?:permanently )?(?:delete|erase|remove|discard|trash) (?:the |my |this |these )?(.+)$/;
+const storage = / from (?:my |the |this )?(?:disk|drive|computer|device|phone|storage)\b/;
+const fileType = "mp[34]|m4[av]|wav|ogg|opus|flac|aac|wma|aiff?|mov|webm|mkv|avi|wmv|flv|3gp|jpg|png|webp|gif|heic|heif|avif|tiff?|bmp|svg";
+const sourceFile = new RegExp(`^(?:originals?|source|input)(?: (?:images?|videos?|recordings?|pdfs?|documents?|${fileType}))?(?: (?:audio )?files?)?$`);
+
+function deletesSource(step) {
+  const object = step.match(deletion)?.[1];
+  if (!object) return false;
+  const target = object.split(storage, 1)[0];
+  if (target === "it") return storage.test(object);
+  const file = target.split(/ (?:after|afterwards?|once|when|please)\b/, 1)[0];
+  return /^recordings?$/.test(file) || sourceFile.test(file);
+}
+
+// A comma can start a deletion instruction, but needn't end one:
+// "remove the original, distracting background" is still a content edit.
+const clauseBoundary = /[;\n]|[.!?](?=\s)|,(?=\s*(?:and|then|please|permanently|delete|erase|remove|discard|trash)\b)/i;
+
+function requestsDeletion(query, steps) {
+  const clauses = query.slice(0, 512).split(clauseBoundary);
+  if (clauses.length === 1) return steps.some(deletesSource);
+  return clauses.some(part => request(part).replace(/^(?:and then|then|and) /, "").split(separator).some(deletesSource));
+}
 
 function documentAction(step) {
   if (/^rotate\b/.test(step)) return /\brotat(?:e|ion)\b/;
@@ -156,7 +178,7 @@ export function rejectUnsupported(query, result, ranked, scoped = result.liveMat
   if (result.boundary || !matches.length || typeof query !== "string") return false;
   const q = request(query);
   const steps = q.split(separator);
-  if (steps.some(step => deleteSource.test(step))) return true;
+  if (requestsDeletion(query, steps)) return true;
   const first = steps[0];
   if (referenceSearch.test(first)) {
     return !supportsEdit("video", matches, job =>
