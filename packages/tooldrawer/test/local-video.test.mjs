@@ -21,6 +21,28 @@ test("FFmpeg cuts the same ranges in picture and sound", () => {
   assert.throws(() => editPlan({ pieces: [{ start: 0, end: 4, pause: true }] }, 4, false, true));
 });
 
+test("FFmpeg merges overlapping, unsorted and out-of-bounds cuts", () => {
+  const messy = { held: 0, pieces: [
+    { start: 3, end: 2, pause: true },
+    { start: 1, end: 1.5, filler: true },
+    { start: 12, end: 15, pause: true },
+    { start: -2, end: -0.5, filler: true },
+    { start: 6, end: 6, pause: true },
+  ] };
+  const ordered = { held: 0, pieces: [
+    { start: 1, end: 1.5, filler: true },
+    { start: 2, end: 3, pause: true },
+  ] };
+  assert.equal(editPlan(messy, 4, true, true).graph, editPlan(ordered, 4, true, true).graph);
+  const { graph } = editPlan(messy, 4, true, true);
+  for (const range of ["0:end=1", "1.5:end=2", "3:end=4"]) {
+    assert.equal(graph.split("trim=start=" + range + ",").length, 3);
+  }
+  assert.equal(editPlan({ pieces: [{ start: -1, end: 0.5, filler: true }] }, 4, true, false).graph,
+    editPlan({ pieces: [{ start: 0, end: 0.5, filler: true }] }, 4, true, false).graph);
+});
+
+
 test("a whole-picture fallback never claims to have followed a face", () => {
   const notice = resultNotice({ localFit: true, speakerChecked: false, layout: "fit" });
   assert.equal(notice.speakerChecked, false);

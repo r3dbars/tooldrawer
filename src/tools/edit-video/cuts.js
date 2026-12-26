@@ -1,6 +1,9 @@
 // The edit itself, with no page or model in it. A recording becomes a row of
 // pieces (words and long pauses) that together cover every moment exactly once.
 // Deleting text removes those pieces' time; everything else follows from that.
+import { lasts } from "./cut-ranges.js";
+export { keptFromCuts, keptLength, remapWords, tidyRanges, toEdited, toSource } from "./cut-ranges.js";
+
 // Loudness every 10 ms of 16 kHz sound, in dB, with treble lifted so a soft "s"
 // still counts.
 const HOP = 160;
@@ -76,10 +79,6 @@ export function precisePieces(events, length, pcm) {
   }).filter(piece => piece.end > piece.start);
 }
 
-// Subtracting two timestamps can round a gap just below its exact length.
-// Allow one rounding error at the scale of the later timestamp.
-const lasts = (from, to, seconds) => to - from + Number.EPSILON * to >= seconds;
-
 // Only subtract explicit deletions. In particular, removing an opening "uh"
 // must not remove the introduction, or a quiet beat between two adjacent cuts.
 // A leftover shorter than a frame is no beat. It would only flash and click.
@@ -93,9 +92,9 @@ export function keptRanges(pieces, length) {
       spared = true;
       continue;
     }
-    const from = Math.min(length, piece.cutStart ?? piece.start);
-    const to = Math.min(length, piece.cutEnd ?? piece.end);
-    if (to <= from) continue;
+    const from = Math.max(0, Math.min(length, piece.cutStart ?? piece.start));
+    const to = Math.max(0, Math.min(length, piece.cutEnd ?? piece.end));
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) continue;
     // The pause detector can reserve 550 ms on one side of a 400 ms
     // cut in a 1.05 s gap. Remove that margin only inside a selection
     // that deletes the pause and its neighbour together. Separate cleanup
@@ -109,42 +108,4 @@ export function keptRanges(pieces, length) {
   }
   if (lasts(at, length, SLIVER) || spared && at < length) kept.push([at, length]);
   return kept;
-}
-
-// Ranges that are safe to hand to an export: in order, inside the recording,
-// never overlapping and never empty.
-export function tidyRanges(kept, length) {
-  const tidy = [];
-  const real = kept.map(([from, to]) => [Math.max(0, from), Math.min(length, to)]).filter(([from, to]) => lasts(from, to, 0.001));
-  for (const [from, to] of real.sort((a, b) => a[0] - b[0])) {
-    const last = tidy.at(-1);
-    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
-    else tidy.push([from, to]);
-  }
-  return tidy;
-}
-
-// Add durations in the same order in all three functions so a join maps
-// exactly to the beginning of the next range in both directions.
-export const keptLength = kept => kept.reduce((sum, [a, b]) => sum + (b - a), 0);
-
-// Source seconds to seconds in the finished video, and back.
-export function toEdited(kept, time) {
-  let before = 0;
-  for (const [a, b] of kept) {
-    if (time < a) break;
-    if (time < b) return before + (time - a);
-    before += b - a;
-  }
-  return before;
-}
-export function toSource(kept, time) {
-  let before = 0;
-  for (const [a, b] of kept) {
-    const end = before + (b - a);
-    // Scaling the slider by the total can round a join just below its time.
-    if (end - time > Number.EPSILON * end) return a + Math.max(0, time - before);
-    before = end;
-  }
-  return kept.at(-1)?.[1] ?? 0;
 }

@@ -53,3 +53,17 @@ test("whitespace-only lines separate cues without changing either reader's overl
   assert.throws(() => subtitleWords(overlap), /non-overlapping/);
   assert.deepEqual(parseTranscript(overlap), [expected[0], { ...expected[1], start: 0.75 }]);
 });
+
+test("BOM, CRLF, missing trailing newline, and comma or dot milliseconds still parse", () => {
+  const expected = [{ text: "Hello", start: 1, end: 1.5 }, { text: "there.", start: 1.5, end: 2 }];
+  const bom = "\uFEFF1\r\n00:00:01,000 --> 00:00:02,000\r\nHello there.";
+  assert.deepEqual(subtitleWords(bom), expected);
+  assert.deepEqual(subtitleWords("WEBVTT\n\n00:01.000 --> 00:02.000\nHello there."), expected);
+  assert.deepEqual(subtitleWords("1\n00:00:01.000 --> 00:00:02.000\nHello there."), expected);
+  assert.deepEqual(subtitleWords("WEBVTT\n\n00:01,000 --> 00:02,000\nHello there."), expected);
+  const short = subtitleWords("1\n00:00:01,5 --> 00:00:02,25\nHi");
+  assert.equal(short[0].start, 1.5);
+  assert.equal(short[0].end, 2.25);
+  const blank = "1\n00:00:00,000 --> 00:00:01,000\nOne.\n\n2\n00:00:01,000 --> 00:00:02,000\n\n\n3\n00:00:02,000 --> 00:00:03,000\nThree.";
+  assert.deepEqual(subtitleWords(blank).map(word => word.text), ["One.", "Three."]);
+});

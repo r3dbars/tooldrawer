@@ -10,6 +10,7 @@ import { captionPosition, cueAt, paint, phrases, readWordTimes } from "./caption
 import { precisePieces } from "./cuts.js";
 import { createEdits } from "./edits.js";
 import { detectSplitScenes, exportVideo, openVideo, protectScenes, speech } from "./media.js";
+import { clampScenes } from "./split-scenes.js";
 import { MAX_VIDEO_MINUTES } from "../limits.js";
 
 const RATE = 16000, LIMIT = MAX_VIDEO_MINUTES * 60;
@@ -131,13 +132,13 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
     // Match the font the panel loads before painting captions.
     const face = new FontFace("InterLocal", await (await fetch("./inter.woff2")).arrayBuffer(), { weight: "100 900" });
     document.fonts.add(await face.load());
-    const cues = phrases(words, captions);
     let scenes = captions.scenes;
     if (scenes?.at(-1)?.end > length + 0.1) throw plain("The layout extends past this video.", "invalid_input");
     if (!scenes && (captions.position ?? "auto") === "auto") {
       scenes = await detectSplitScenes(file);
     }
-    scenes ??= [];
+    scenes = clampScenes(scenes, length);
+    const cues = phrases(words, { ...captions, length });
     step(ANALYZED, LOOKED)(1);
     let index = 0;
     const overlay = (context, time) => {

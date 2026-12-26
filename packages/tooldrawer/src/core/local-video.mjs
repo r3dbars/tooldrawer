@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 import { ToolError, inputError, unsupportedError } from "./errors.mjs";
 import { readWordTimes } from "../shared/caption-paint.js";
+import { keptFromCuts } from "../shared/cut-ranges.js";
 import { splitScenes } from "./split-scenes.mjs";
 import { VIDEO_AUDIO_FILTER } from "./audio.mjs";
 import { captionWords } from "./caption-cache.mjs";
@@ -83,20 +84,17 @@ export function timedSpeech(pcm, duration, { offline, signal = new AbortControll
 
 export function editPlan({ pieces, held }, duration, fillers, pauses) {
   const cuts = pieces.filter(p => (fillers && p.filler) || (pauses && p.pause));
+  const kept = keptFromCuts(cuts, duration);
+  if (!kept.length) throw failed();
   const filters = [], streams = [];
-  let start = 0;
-  for (const cut of [...cuts, { start: duration }]) {
-    if (cut.start > start) {
-      const n = streams.length, span = 'start=' + start + ':end=' + cut.start;
-      filters.push('[0:v]trim=' + span + ',setpts=PTS-STARTPTS[v' + n + ']',
-        '[0:a]atrim=' + span + ',asetpts=PTS-STARTPTS[a' + n + ']');
-      streams.push('[v' + n + '][a' + n + ']');
-    }
-    start = cut.end;
+  for (const [start, end] of kept) {
+    const n = streams.length, span = "start=" + start + ":end=" + end;
+    filters.push("[0:v]trim=" + span + ",setpts=PTS-STARTPTS[v" + n + "]",
+      "[0:a]atrim=" + span + ",asetpts=PTS-STARTPTS[a" + n + "]");
+    streams.push("[v" + n + "][a" + n + "]");
   }
-  if (!streams.length) throw failed();
-  filters.push(streams.join('') + 'concat=n=' + streams.length + ':v=1:a=1[v][a]');
-  return { graph: filters.join(';'), facts: { held, originalDurationSec: duration,
+  filters.push(streams.join("") + "concat=n=" + streams.length + ":v=1:a=1[v][a]");
+  return { graph: filters.join(";"), facts: { held, originalDurationSec: duration,
     fillerCuts: cuts.filter(c => c.filler).length, pauseCuts: cuts.filter(c => c.pause).length } };
 }
 
