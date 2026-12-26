@@ -7,6 +7,8 @@ import { encodeStereoWav, SCNET_SAMPLE_RATE } from "./core.js";
 
 const SAMPLE_DURATION_SEC = 8;
 const SPEECH_SAMPLE_PATH = "/examples/speech/v1/af_heart-draft.mp3";
+// Stop after "two more days for testing", before the next question.
+const SPEECH_END_SEC = (50400 + 100800) / 24000; // First two sentences in v1/timing.json.
 const SPEECH_OFFSET_SEC = 0.6;
 const SPEECH_FADE_SEC = 0.05;
 
@@ -120,8 +122,8 @@ export function synthesizeMusicBedStereo(sampleRate = SCNET_SAMPLE_RATE, duratio
   return { mixL, mixR, sampleRate };
 }
 
-export function synthesizeSampleStereo(sampleRate = SCNET_SAMPLE_RATE, durationSec = SAMPLE_DURATION_SEC) {
-  const { mixL, mixR } = synthesizeMusicBedStereo(sampleRate, durationSec);
+export function synthesizeSampleStereo(sampleRate = SCNET_SAMPLE_RATE, durationSec = SAMPLE_DURATION_SEC, musicBed = synthesizeMusicBedStereo) {
+  const { mixL, mixR } = musicBed(sampleRate, durationSec);
   const n = mixL.length;
   const rng = makeRng(0x27d4eb2d);
 
@@ -141,7 +143,7 @@ export function synthesizeSampleStereo(sampleRate = SCNET_SAMPLE_RATE, durationS
       phase = (phase + f0 / sampleRate) % 1;
       // Rich glottal-like sawtooth/pulse excitation + light breathiness.
       const glottal = (2 * phase - 1) - 0.5 * Math.sin(2 * Math.PI * phase) + 0.08 * rng();
-      const env = Math.sin(Math.PI * Math.min(1, u / 0.14)) * (u > 0.8 ? Math.sin(Math.PI * ((1 - u) / 0.2) * 0.5) : 1);
+      const env = Math.sin(Math.PI * 0.5 * Math.min(1, u / 0.14, (1 - u) / 0.2));
       const shaped = (0.55 * r1(glottal) + 0.35 * r2(glottal) + 0.18 * r3(glottal)) * env * 0.65;
       const idx = start + i;
       mixL[idx] = Math.max(-0.98, Math.min(0.98, mixL[idx] + shaped));
@@ -186,8 +188,7 @@ export async function removeMusicSample(ctx, {
   fallback = synthesizeSampleStereo,
 } = {}) {
   ctx?.signal?.throwIfAborted();
-  const maxSpeechSec = SAMPLE_DURATION_SEC - SPEECH_OFFSET_SEC - 0.3;
-  const speech = await tryLoadSpeechMono(SCNET_SAMPLE_RATE, maxSpeechSec, ctx?.signal);
+  const speech = await tryLoadSpeechMono(SCNET_SAMPLE_RATE, SPEECH_END_SEC, ctx?.signal);
   ctx?.signal?.throwIfAborted();
 
   let mixL;
@@ -212,8 +213,10 @@ export async function removeMusicSample(ctx, {
       else if (fade > 0 && i >= len - fade) env = (len - 1 - i) / fade;
       const v = (Number.isFinite(speech[i]) ? speech[i] : 0) * voiceGain * env;
       const idx = start + i;
-      mixL[idx] = Math.max(-0.94, Math.min(0.94, mixL[idx] * 0.85 + v));
-      mixR[idx] = Math.max(-0.94, Math.min(0.94, mixR[idx] * 0.85 + v));
+      // Ease the background level down and back up with the voice.
+      const bedGain = 1 - 0.15 * env;
+      mixL[idx] = Math.max(-0.94, Math.min(0.94, mixL[idx] * bedGain + v));
+      mixR[idx] = Math.max(-0.94, Math.min(0.94, mixR[idx] * bedGain + v));
     }
   } else {
     ({ mixL, mixR } = fallback(SCNET_SAMPLE_RATE, SAMPLE_DURATION_SEC));
