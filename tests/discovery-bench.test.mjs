@@ -216,21 +216,24 @@ test("--verbose isolates misses per set without bleeding into later sets", () =>
   const hookDir = makeTmp();
   const hook = join(hookDir, "force-miss.mjs");
   const searchUrl = new URL("../src/worker/find-tool-search.js", import.meta.url).href;
+  const benchUrl = new URL("./discovery-bench.mjs", import.meta.url).href;
   const firstQuery = JSON.parse(readFileSync(join(ROOT, "tests/queries/voice.json"), "utf8"))[0];
   writeFileSync(hook, `
 import { registerHooks } from "node:module";
+import { searchTools as realSearch } from ${JSON.stringify(searchUrl)};
 const target = ${JSON.stringify(searchUrl)};
 const missQuery = ${JSON.stringify(firstQuery)};
+export function searchTools(query, ...args) {
+  if (query !== missQuery) return realSearch(query, ...args);
+  console.error("Injected discovery miss");
+  return { liveMatches: [], totalLive: 11, boundary: { id: "forced" } };
+}
 registerHooks({
-  load(url, context, nextLoad) {
-    if (url === target) {
-      const res = nextLoad(url, context);
-      const src = typeof res.source === "string" ? res.source : Buffer.from(res.source).toString("utf8");
-      const wrapped = src.replace("export const searchTools = searchWith(rankByModel);",
-        "const _searchTools = searchWith(rankByModel); export const searchTools = (q, s) => q === " + JSON.stringify(missQuery) + " ? { liveMatches: [], totalLive: 11, boundary: { id: 'forced' } } : _searchTools(q, s);");
-      return { ...res, source: wrapped };
-    }
-    return nextLoad(url, context);
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context);
+    if (context.parentURL === ${JSON.stringify(benchUrl)} && resolved.url === target)
+      return { url: import.meta.url, shortCircuit: true };
+    return resolved;
   },
 });
 `);
@@ -239,6 +242,7 @@ registerHooks({
     encoding: "utf8",
   });
   assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^Injected discovery miss$/m);
   const [queriesPart, holdoutPart] = r.stdout.split("Discovery benchmark (tests/holdout)");
   assert.ok(queriesPart && holdoutPart, r.stdout);
   assert.match(queriesPart, /top-1 and top-3 miss: expected voice, got \[unsupported:forced\]/);
