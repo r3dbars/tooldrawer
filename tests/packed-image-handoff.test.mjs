@@ -42,7 +42,7 @@ test("packed image discovery never sends an agent to a developer's machine", (t)
         TOOLDRAWER_QA_RUN: randomUUID(), TD_VERIFY_NET_MODE: "block" },
     });
     assert.ifError(result.error);
-    assert.ok([0, 2].includes(result.status), result.stderr);
+    assert.equal(result.status, 2, result.stderr);
     if (flags.length) assert.equal(JSON.parse(result.stdout).ok, result.status === 0);
     assert.doesNotMatch(result.stdout + result.stderr, /https?:\/\/(?:localhost|127\.[\d.]+|\[::1\]|0\.0\.0\.0)/i);
   }

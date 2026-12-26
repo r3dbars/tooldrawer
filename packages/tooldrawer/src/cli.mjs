@@ -206,7 +206,10 @@ const IMAGE_BETA_HELP = [
 ].join("\n");
 
 function isImageHandoff(name) {
-  return name === "generate-image" && process.env.TOOLDRAWER_FLUX_BETA === "1";
+  // The private preview launcher is available only in the source checkout.
+  return name === "generate-image" && process.env.TOOLDRAWER_FLUX_BETA === "1" &&
+    new URL("../", import.meta.url).pathname.endsWith("/packages/tooldrawer/") &&
+    existsSync(new URL("../../../scripts/flux-dev.mjs", import.meta.url));
 }
 
 const COMMAND_HELP = {
