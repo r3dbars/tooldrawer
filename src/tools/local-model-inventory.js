@@ -51,7 +51,7 @@ function catalog(origin) {
 
 // CacheStorage.match with an explicit bucket never creates a cache. Don't
 // enumerate unrelated keys, read bodies, repair stale copies or forward errors.
-async function inspect(storage, bucket, url) {
+export async function inspectModelEntry(storage, bucket, url) {
   if (!url || !storage) return { state: "unknown" };
   try {
     const hit = await storage.match(url, { cacheName: bucket });
@@ -69,7 +69,13 @@ async function inspect(storage, bucket, url) {
 // within a row. Zero total means no pinned size (Kitten). Stored counts only
 // reported sizes. Ready means all expected lengths match, not a checksum or
 // a guarantee that the runtime is available offline. Loaders still verify.
-export async function listLocalModels({
+export async function listLocalModels(options) {
+  return (await readModelInventory(options)).rows;
+}
+
+// The adapter needs exact keys. Two different partial downloads can have
+// identical aggregate sizes. Keep this detail out of the displayed rows.
+export async function readModelInventory({
   storage, origin = globalThis.location?.origin, fluxBeta = false, inspectFlux,
 } = {}) {
   if (storage === undefined) {
@@ -80,7 +86,7 @@ export async function listLocalModels({
     const unique = [...new Map(files.map(file => [file.url, file])).values()];
     const hits = await Promise.all(unique.map(({ url }) => {
       const key = bucket + "\n" + url;
-      if (!reads.has(key)) reads.set(key, inspect(storage, bucket, url));
+      if (!reads.has(key)) reads.set(key, inspectModelEntry(storage, bucket, url));
       return reads.get(key);
     }));
     const total = unique.every(file => file.bytes) ? unique.reduce((sum, file) => sum + file.bytes, 0) : 0;
@@ -90,16 +96,19 @@ export async function listLocalModels({
     else if (hits.every(hit => hit.state === "missing")) state = "missing";
     else if (hits.some(hit => hit.state === "missing")) state = "partial";
     else if (hits.some((hit, i) => hit.state !== "present" || hit.bytes !== unique[i].bytes)) state = "unchecked";
-    return { stored, total, state };
+    return { stored, total, state, hits: new Map(unique.map(({ url }, i) => [url, hits[i]])) };
   }
+  const snapshots = new Map();
   const rows = await Promise.all(catalog(origin).map(async ([id, label, bucket, files, alternative]) => {
     let result = await summarize(bucket, files);
     if (alternative && result.state !== "ready") {
       const other = await summarize(bucket, alternative);
       if (other.state === "ready" || (result.state === "missing" && other.state !== "missing")) result = other;
     }
-    return { id, label, ...result };
+    const { hits, ...summary } = result;
+    snapshots.set(id, { bucket, hits });
+    return { id, label, ...summary };
   }));
   if (fluxBeta === true && typeof inspectFlux === "function") rows.push(await inspectFlux());
-  return rows;
+  return { rows, storage, snapshots };
 }
