@@ -566,6 +566,15 @@ export function mountDrawer(tool, options) {
     }
     if (clean && face.hidden && !job)
       return warn("Choose Start over before opening another file.");
+    // A round trip between photo tools can land on a PNG the person still needs.
+    // Let them keep it, and stage a confirmed replacement until it succeeds.
+    if (typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__ && via === "other" &&
+        (tool.id === "cutout" || tool.id === "upscale") && face.hidden && !confirmed && !again) {
+      const epoch = resultEpoch, opened = activation;
+      return ask("Replace this result? Save the PNG first if you want to keep it.", () => {
+        if (epoch === resultEpoch && opened === activation) openFiles(files, { via, confirmed: true });
+      }, "Replace result");
+    }
     const supersedingReplacement = !!job && job === replacingJob;
     if (!confirmed && !supersedingReplacement && unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
       openFiles(files, { sample, again, via, confirmed: true });

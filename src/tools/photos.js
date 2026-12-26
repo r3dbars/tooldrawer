@@ -1,6 +1,7 @@
 import { imageCompare } from "../ui/components/image-compare.js";
 import { el, button, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
 import { raster, png, release, UPSCALE_LIMIT } from "./local-vision.js";
+import { nextSteps, resultFile } from "./next-steps.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { enlargePhoto } from "./inference.js";
 import { blend } from "./photo-detail.js";
@@ -155,13 +156,14 @@ async function enlarge(ctx, file, step) {
     const heightLabel = el("span");
     dimensions.append(widthField, heightLabel);
     const outputHeight = () => Math.max(1, Math.round(widthField.valueAsNumber * photo.height / photo.width));
-    const saveButton = button("Save PNG", () => ctx.run(async (job) => {
+    // Hand off exactly what Save PNG would produce, including the chosen width.
+    async function exportPng(job, handoff = false) {
       let resized;
       try {
         if (disposed || !photo || !(photo.width > 0 && photo.height > 0)) {
           throw Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
         }
-        job.status?.("Saving PNG...");
+        job.status?.(handoff ? "Preparing PNG…" : "Saving PNG...");
         // Save the pixels on screen, including a Detail move that is still drawing.
         await redrawing;
         job.signal.throwIfAborted();
@@ -178,15 +180,29 @@ async function enlarge(ctx, file, step) {
           resized = null;
         }
         job.signal.throwIfAborted();
+        const name = outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png");
+        if (handoff) return resultFile(result, name, "image/png");
         job.exportReady();
-        await save(result, outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png"));
+        await save(result, name);
       } catch (err) {
         if (resized) release(resized);
         failed(job, "export", err);
         throw err;
       }
-    }), true);
+    }
+    const saveButton = button("Save PNG", () => ctx.run(exportPng), true);
     tag(saveButton, "photos.upscale_save_png");
+    const next = typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__ &&
+      nextSteps(ctx, [{ id: "cutout", label: "Remove background" }], async () => {
+        // Finish the export step before switching panels (deactivation cancels it).
+        const activation = ctx.activation;
+        let output, signal;
+        await ctx.run(async job => {
+          signal = job.signal;
+          output = await exportPng(job, true);
+        });
+        if (!disposed && !signal?.aborted && ctx.activation === activation) return output;
+      });
     // One event per committed width, with full size or not as on.
     widthField.addEventListener("change", () => {
       if (widthField.validity.valid)
@@ -194,6 +210,7 @@ async function enlarge(ctx, file, step) {
     });
     widthField.oninput = () => {
       saveButton.disabled = widthField.disabled || !widthField.validity.valid;
+      if (next) next.firstElementChild.disabled = saveButton.disabled;
       heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";
     };
     let original = false, drawn, redrawing;
@@ -237,7 +254,7 @@ async function enlarge(ctx, file, step) {
       // The website shows the labelled divider and the export size right here.
       el("div", "note", web ? "Zoom in to check small text." :
         width + " × " + height + " → " + photo.width + " × " + photo.height + " px. Check fine edges and lettering at full size. Lower Detail if letters change."),
-      dimensions, web ? line(saveButton) : line(zoom, saveButton));
+      dimensions, web ? line(saveButton) : line(zoom, saveButton), ...(next ? [next] : []));
     ctx.cleanup(() => {
       disposed = true;
       if (web) release(source);

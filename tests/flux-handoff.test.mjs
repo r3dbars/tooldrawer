@@ -10,7 +10,7 @@ function image(size) {
   return { size, blob: new Blob([encodePng(size, size, pixels)], { type: "image/png" }) };
 }
 
-test("the site hands the last finished PNG to Image Upscaler only on request", async t => {
+test("the private site hands the last finished PNG to compatible photo tools only on request", async t => {
   // Use the shell's real openLocal and the upscaler's file and PNG checks.
   // Decode in Node, then simulate a canvas failure before model inference.
   const fetch = t.mock.method(globalThis, "fetch", async () => new Response(""));
@@ -21,7 +21,7 @@ test("the site hands the last finished PNG to Image Upscaler only on request", a
     delete globalThis.__FLUX_DEV__;
     delete globalThis.createImageBitmap;
   });
-  createVoiceHarness(t);
+  createVoiceHarness(t, { search: "?td_probe=audit" });
   await flush();
   fetch.mock.resetCalls(); // Ignore the voice harness's own example preload.
   globalThis.__SITE_BUILD__ = true;
@@ -41,6 +41,11 @@ test("the site hands the last finished PNG to Image Upscaler only on request", a
     if (!ids.has(id)) ids.set(id, document.createElement("div"));
     return ids.get(id);
   };
+  // The stand-in DOM only understands tag selectors. Let the shell toggle
+  // the real panel visibility that guards asynchronous handoffs.
+  const panels = document.getElementById("tool-panels");
+  const query = panels.querySelectorAll.bind(panels);
+  panels.querySelectorAll = s => query(s === "main[data-panel]" ? "main" : s);
   const decoded = [];
   globalThis.createImageBitmap = async file => {
     decoded.push(file);
@@ -63,6 +68,9 @@ test("the site hands the last finished PNG to Image Upscaler only on request", a
   const panel = document.getElementById("tool-panels").querySelector("main");
   const button = label => panel.querySelectorAll("button").find(b => b.textContent === label);
   const upscale = button("Upscale PNG"), save = button("Save PNG");
+  const cutout = button("Remove background");
+  assert.ok(cutout.hidden);
+  assert.equal(await cutout.onclick(), false);
   assert.ok(upscale.hidden);
   upscale.click(); // A hidden action must be inert even when invoked directly.
   panel.querySelector("textarea").value = "A blue sailboat";
@@ -76,6 +84,8 @@ test("the site hands the last finished PNG to Image Upscaler only on request", a
 
   button("Generate image").click();
   assert.ok(upscale.disabled);
+  assert.ok(cutout.disabled);
+  assert.equal(await cutout.onclick(), false);
   upscale.click();
   assert.equal(state.activeTab, "generate-image");
   worker.reply({ error: "Generation interrupted" });
@@ -116,9 +126,21 @@ test("the site hands the last finished PNG to Image Upscaler only on request", a
   worker.reply(large);
   assert.ok(upscale.hidden);
   assert.equal(save.hidden, false);
+  assert.equal(cutout.hidden, false);
+  // A late header read must not pull someone back from another tool.
+  const pending = cutout.onclick();
+  setActiveTab("upscale");
+  assert.equal(await pending, false);
+  setActiveTab("generate-image");
+  assert.equal(await cutout.onclick(), true);
+  assert.equal(state.activeTab, "cutout");
+  await t.waitFor(() => assert.match(panels.querySelectorAll("main").at(-1).textContent, /Simulated canvas failure/));
+  assert.equal(decoded.length, 3);
+  assert.deepEqual(await decoded.at(-1).bytes(), await large.blob.bytes());
+  setActiveTab("generate-image");
   await save.onclick();
   assert.equal(saved.at(-1).blob, large.blob);
   assert.deepEqual(fetch.mock.calls.map(c => c.arguments[0]), ["/flux/engine.js"]);
   const handoffs = diagnosticLog().filter(entry => entry.action === "host.handoff_tool");
-  assert.deepEqual(handoffs.map(entry => entry.fields), [{ tool: "upscale" }]);
+  assert.deepEqual(handoffs.map(entry => entry.fields), [{ tool: "upscale" }, { tool: "cutout" }]);
 });
