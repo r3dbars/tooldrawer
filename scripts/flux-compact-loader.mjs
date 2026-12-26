@@ -125,6 +125,18 @@ export async function readEncoder(dir, pin, digest) {
   }
 }
 
+// A stalled local block holds both the model lock and a writable OPFS handle.
+// Keep the deadline active through body consumption, including the last block.
+export async function compactBlock(url) {
+  try {
+    const response = await fetch(url, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(60000) });
+    if (!response.ok) throw Error();
+    return new Uint8Array(await response.arrayBuffer());
+  } catch {
+    throw Error("Download interrupted. Retry to resume.");
+  }
+}
+
 // Fetch only blocks that are missing or damaged. The caller has consent.
 export async function saveEncoder(dir, pin, digest, url, report) {
   const folder = await dir.getDirectoryHandle("encoder", { create: true });
@@ -143,14 +155,7 @@ export async function saveEncoder(dir, pin, digest, url, report) {
       total += view.length;
     }
     for (const [i, at, size] of missing) {
-      let bytes;
-      try {
-        const response = await fetch(url + "?part=" + i, { cache: "no-store", redirect: "error" });
-        if (!response.ok) throw Error();
-        bytes = new Uint8Array(await response.arrayBuffer());
-      } catch {
-        throw Error("Download interrupted. Retry to resume.");
-      }
+      const bytes = await compactBlock(url + "?part=" + i);
       if (bytes.length !== size || await digest(bytes) !== pin.parts[i])
         throw Error("The model download failed verification. Retry to resume.");
       if (stream.write(bytes, { at }) !== size) throw Error("Could not save the model. Check free disk space.");

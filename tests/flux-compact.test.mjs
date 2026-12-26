@@ -33,9 +33,11 @@ function fixture(pack) {
 }
 
 // Run the served worker against memory-only browser storage. No model, no GPU.
-function browser(pack, { data, raw }) {
-  const dirs = new Map([["klein-" + revision, new Map([["original", { bytes: Buffer.from("keep"), at: 1 }]])]]);
-  for (const other of Object.values(fluxCompact)) if (other !== pack) dirs.set(other.directory, new Map());
+function browser(pack, { data, raw }, dirs = new Map(), fault = {}) {
+  if (!dirs.size) {
+    dirs.set("klein-" + revision, new Map([["original", { bytes: Buffer.from("keep"), at: 1 }]]));
+    for (const other of Object.values(fluxCompact)) if (other !== pack) dirs.set(other.directory, new Map());
+  }
   const messages = [], requests = [], jobs = [];
   let clock = 1, failAt = Infinity;
   const missing = () => Object.assign(Error(), { name: "NotFoundError" });
@@ -57,7 +59,7 @@ function browser(pack, { data, raw }) {
         createSyncAccessHandle: async () => ({
           getSize: () => entry.bytes.length, truncate() {}, flush() {}, close() {},
           read: (view, { at }) => entry.bytes.copy(view, 0, at, at + view.length),
-          write: (view, { at }) => write(view, at),
+          write: (view, { at }) => write(at === fault.shortAt ? view.subarray(0, 6) : view, at),
         }),
         createWritable: async () => ({ write: async text => write(Buffer.from(text)), close: async () => {}, abort: async () => {} }),
       };
@@ -67,6 +69,7 @@ function browser(pack, { data, raw }) {
   const ctx = vm.createContext({
     self: { location: { origin: "http://127.0.0.1:1" } }, Blob, File, TextEncoder, TextDecoder, btoa, performance,
     crypto: webcrypto, setTimeout, clearTimeout, postMessage: m => messages.push(m),
+    AbortSignal: fault.signals ?? AbortSignal,
     navigator: {
       gpu: { requestAdapter: async () => ({ limits: { maxBufferSize: 2 ** 31, maxStorageBufferBindingSize: 2 ** 31 } }) },
       locks: { request: (_name, _options, task) => task({}) },
@@ -81,17 +84,20 @@ function browser(pack, { data, raw }) {
         }),
       },
     },
-    fetch: async url => {
+    fetch: async (url, options) => {
       const [, id, name, part] = /^http:\/\/127\.0\.0\.1:1\/flux\/(q\d)\/files\/([\w.]+)\?part=(\d+)$/.exec(url);
       assert.equal(id, pack.id);
       requests.push(name + part);
       if (requests.length > failAt) throw Error("offline");
+      if (name + part === fault.part) return fault.response(options);
       return new Response(data[name].subarray(part * block, (Number(part) + 1) * block));
     },
   });
   vm.runInContext(compactWorker(pack, raw, digest(raw)), ctx);
   ctx.verifyPackage = async ({ files }, pin, _shapes, _original, bits) => {
     assert.deepEqual([pin, bits], [digest(raw), pack.bits]);
+    for (const [name, bytes] of Object.entries(data))
+      assert.ok(bytes.equals(await files[name].bytes()), name);
     return files;
   };
   ctx.generate = async (prompt, files) => {
@@ -140,6 +146,90 @@ for (const pack of Object.values(fluxCompact)) test(pack.id + " asks first, resu
   const other = Object.values(fluxCompact).find(p => p !== pack);
   assert.deepEqual([...b.dirs.keys()], ["klein-" + revision, other.directory], "the other models stay");
 });
+
+for (const pack of Object.values(fluxCompact)) {
+  const job = { action: "generate", prompt: "Three pears", revision, allowDownload: true };
+  const completed = b => b.messages.filter(m => m.transfer && m.transfer.received === m.transfer.total)
+    .map(m => m.transfer.received);
+
+  test(pack.id + " resumes a torn final block past 90% across fresh workers", async () => {
+    const f = fixture(pack), dirs = new Map();
+    const first = browser(pack, f, dirs, { shortAt: 2 * block });
+    assert.match((await first.send(job)).error, /Could not save/);
+    assert.deepEqual(first.jobs, []);
+    const disk = dirs.get(pack.directory), key = f.files["text.bin"].sha256;
+    assert.ok(!disk.has("verified-" + key));
+    const retry = browser(pack, f, dirs);
+    const partial = await retry.send({ action: "inspect" });
+    assert.equal(partial.stored, 2 * block + 6);
+    assert.ok(partial.stored > 0.9 * f.total && !partial.ready);
+    assert.equal((await retry.send({ ...job, allowDownload: false })).code, "needs_download");
+    assert.deepEqual(retry.requests, []);
+    // Recheck earlier blocks even when a damaged prefix still has the same size and timestamp.
+    disk.get(key).bytes[block] ^= 1;
+    assert.equal((await retry.send(job)).blob, "png");
+    assert.deepEqual(retry.requests, ["text.bin1", "text.bin2", "transformer.bin0", "vae.bin0", "tokenizer.json0"]);
+    assert.deepEqual(completed(retry), [f.total - block], "refetch all 13 bytes of the torn block");
+    const offline = browser(pack, f, dirs);
+    assert.ok((await offline.send({ action: "inspect" })).ready);
+    assert.equal((await offline.send({ ...job, allowDownload: false })).blob, "png");
+    assert.deepEqual(offline.requests, []);
+  });
+
+  test(pack.id + " waits for the last damaged file before reporting a completed repair", async () => {
+    const f = fixture(pack), dirs = new Map();
+    assert.equal((await browser(pack, f, dirs).send(job)).blob, "png");
+    const disk = dirs.get(pack.directory);
+    for (const name of ["text.bin", "vae.bin", "tokenizer.json"])
+      disk.get(f.files[name].sha256).bytes[f.files[name].bytes - 1] ^= 1;
+    const repair = browser(pack, f, dirs);
+    assert.equal((await repair.send({ ...job, allowDownload: false })).code, "needs_download");
+    assert.deepEqual(repair.requests, []);
+    repair.failAfter(1);
+    assert.match((await repair.send(job)).error, /interrupted/);
+    assert.deepEqual(repair.requests, ["text.bin2", "vae.bin0"]);
+    assert.deepEqual(repair.jobs, []);
+    assert.deepEqual(completed(repair), []);
+    const retry = browser(pack, f, dirs);
+    assert.equal((await retry.send(job)).blob, "png");
+    assert.deepEqual(retry.requests, ["vae.bin0", "tokenizer.json0"]);
+    assert.deepEqual(completed(retry), [32]);
+  });
+
+  test(pack.id + " retries only the final block after a stall, truncation or hash mismatch", async () => {
+    const f = fixture(pack), dirs = new Map(), part = "tokenizer.json0";
+    const stop = new AbortController(), deadlines = [];
+    const stalled = browser(pack, f, dirs, {
+      part,
+      signals: { timeout(ms) { deadlines.push(ms); return stop.signal; } },
+      response: ({ signal }) => ({
+        ok: true,
+        async arrayBuffer() {
+          // Expire the deadline after headers. Without a signal the body would keep waiting.
+          stop.abort();
+          signal?.throwIfAborted();
+          return f.data["tokenizer.json"];
+        },
+      }),
+    });
+    assert.match((await stalled.send(job)).error, /interrupted/);
+    assert.equal(deadlines.length, stalled.requests.length);
+    assert.ok(deadlines.every(ms => ms > 0 && ms <= 60000));
+    assert.deepEqual(stalled.jobs, []);
+    for (const body of ["{", "[]"]) {
+      const bad = browser(pack, f, dirs, { part, response: () => new Response(body) });
+      const partial = await bad.send({ action: "inspect" });
+      assert.deepEqual([partial.ready, partial.stored], [false, f.total - 2]);
+      assert.match((await bad.send(job)).error, /failed verification/);
+      assert.deepEqual(bad.requests, [part]);
+      assert.deepEqual(bad.jobs, []);
+    }
+    const retry = browser(pack, f, dirs);
+    assert.equal((await retry.send(job)).blob, "png");
+    assert.deepEqual(retry.requests, [part]);
+    assert.deepEqual(completed(retry), [2]);
+  });
+}
 
 test("a text-only worker refuses references, invalid sizes and an unpinned package", async () => {
   const pack = fluxCompact.q8, f = fixture(pack), b = browser(pack, f);

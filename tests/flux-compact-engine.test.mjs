@@ -285,7 +285,7 @@ function preview(pack, options = {}) {
     files: Object.fromEntries(Object.entries(data).map(([name, bytes]) => [name, describe(bytes)])) }));
   let failAt = Infinity;
   const e = engine(pack, { raw, limit: options.limit, encoder: { raw: Buffer.from("{}"), pin: describe(extra) }, globals: {
-    Blob, File, TextDecoder, btoa, performance, URL,
+    AbortSignal, Blob, File, TextDecoder, btoa, performance, URL,
     crypto: { subtle: webcrypto.subtle, getRandomValues: a => a.fill(7) },
     navigator: {
       locks: { request: (_name, _options, task) => task({}) },
