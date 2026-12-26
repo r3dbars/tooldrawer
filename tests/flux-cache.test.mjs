@@ -7,9 +7,10 @@ import vm from "node:vm";
 const engine = new vm.Script(
   readFileSync(new URL("../public/flux/engine.js", import.meta.url), "utf8"),
 );
-const pinnedRevision = JSON.parse(
+const pinnedManifest = JSON.parse(
   readFileSync(new URL("../public/flux/manifest.json", import.meta.url), "utf8"),
-).revision;
+);
+const pinnedRevision = pinnedManifest.revision;
 const block = 4194304;
 const hash = (data, format = "base64") =>
   createHash("sha256").update(data).digest(format);
@@ -152,11 +153,12 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
           }),
         },
       },
-      async fetch(url) {
+      async fetch(url, options) {
         if (url === "https://example.com/flux/manifest.json") {
           if (fault.offline) throw Error("Offline");
           return { ok: true, json: () => structuredClone(manifest) };
         }
+        if (fault.network) return fault.network(url, options);
         const [, name, i] = /^https:\/\/example\.com\/flux\/files\/(\w+)\?part=(\d+)$/.exec(url);
         trace.downloads.push([name, +i]);
         if (fault.interrupt === +i) return { ok: false };
@@ -169,6 +171,10 @@ function browser(source = { item: Buffer.from("synthetic weights") }) {
       if (url === "https://example.com/flux/device.js") return;
       trace.imports.push(url);
       assert.equal(url, "https://example.com/flux/delivery.js");
+      if (fault.network) {
+        Object.assign(context, { Response, URL, AbortController, setTimeout, clearTimeout });
+        return delivery.runInContext(context);
+      }
       context.self.fetchFluxPart = async (...args) => {
         const [name, index] = args;
         assert.deepEqual(args, [name, index, manifest]);
@@ -450,6 +456,98 @@ test("masked storage allows an approved large download to start and reports unce
   assert.deepEqual(trace.generated, []);
 });
 const directJob = { delivery: "direct", allowDownload: true, prompt: "A paper boat" };
+
+// Exercise the actual range downloader and OPFS engine together. The shortest
+// allowed file spans three blocks. Only its path and size come from the pin.
+const delivery = new vm.Script(
+  readFileSync(new URL("../public/flux/delivery.js", import.meta.url), "utf8"),
+);
+test("direct HTTPS resumes verified ranges, reuses local bytes and removes them offline", async () => {
+  const name = "tokenizer/tokenizer.json";
+  const total = pinnedManifest.files[name].bytes;
+  const data = Buffer.alloc(total, 1);
+  data.fill(2, block).fill(3, 2 * block);
+  const { run, trace, disk, fault, entry, marker } = browser({ [name]: data });
+  const local = { ...directJob, allowDownload: false, revision: pinnedRevision };
+  const requests = [];
+  const range = (start, limit = total) => "bytes=" + start + "-" + (limit - 1);
+  const replies = [];
+  fault.network = async (url, options) => {
+    const { Range } = options.headers;
+    requests.push({ url, Range, credentials: options.credentials, mode: options.mode });
+    const reply = replies.shift();
+    if (!reply || reply === "denied") throw new TypeError("Failed to fetch");
+    if (reply === "missing") return { type: "cors", url, status: 404, headers: new Headers() };
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(Range).map(Number);
+    const bytes = data.subarray(start, end + 1);
+    const payload = reply === "corrupt" ? Buffer.from(bytes) : bytes;
+    if (reply === "corrupt") payload[payload.length - 1] ^= 1;
+    const body = new Response(reply === "short" ? bytes.subarray(0, 17) : payload).body;
+    return {
+      type: "cors", status: 206, url: "https://cdn-lfs.hf.co/synthetic",
+      headers: new Headers({ "Content-Range": "bytes " + start + "-" + end + "/" + total }),
+      body,
+    };
+  };
+  const ranges = () => requests.map(request => request.Range);
+  assert.equal((await run("inspect", local)).stored, 0);
+  assert.equal((await run("generate", local)).code, "needs_download");
+  fault.full = true;
+  assert.match((await run("generate", directJob)).error, /disk space/);
+  fault.full = false;
+  assert.deepEqual(requests, []);
+
+  // A short window falls back to one block before the network goes away.
+  replies.push("short", "ok", "denied");
+  assert.match((await run("generate", directJob)).error, /interrupted/);
+  assert.deepEqual(ranges(), [range(0), range(0, block), range(block)]);
+  assert.equal(entry(name).data.length, block);
+  assert.equal(marker(name), undefined);
+  assert.equal((await run("generate", local)).code, "needs_download");
+  assert.equal(requests.length, 3);
+
+  replies.push("missing");
+  assert.match((await run("generate", directJob)).error, /interrupted/);
+  assert.equal(entry(name).data.length, block);
+  assert.equal(marker(name), undefined);
+  assert.deepEqual(ranges().slice(3), [range(block)]);
+
+  replies.push("corrupt");
+  assert.match((await run("generate", directJob)).error, /verification/);
+  assert.equal(entry(name).data.length, 2 * block);
+  assert.equal(marker(name), undefined);
+  replies.push("ok");
+  fault.writeFull = true;
+  assert.match((await run("generate", directJob)).error, /disk space/);
+  assert.equal(marker(name), undefined);
+  assert.deepEqual(trace.ready, []);
+  assert.deepEqual(trace.generated, []);
+  fault.writeFull = false;
+  replies.push("ok");
+  assert.equal(await run("generate", directJob), "generated");
+  assert.deepEqual(ranges().slice(4), [range(block), range(2 * block), range(2 * block)]);
+  for (const request of requests) {
+    assert.equal(request.url, "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/" + pinnedRevision + "/" + name);
+    assert.equal(request.credentials, "omit");
+    assert.equal(request.mode, "cors");
+  }
+  assert.deepEqual(entry(name).data, data);
+  assert.ok(marker(name));
+
+  // The app manifest is still local, but no model requests can succeed.
+  assert.equal((await run("inspect", local)).ready, true);
+  assert.equal(await run("generate", local), "generated");
+  fault.offline = true;
+  const inventory = await run("inspect", local);
+  assert.equal(inventory.offline, true);
+  assert.equal(inventory.stored, total);
+  assert.equal(inventory.ready, false);
+  assert.deepEqual(await run("remove", { revision: inventory.revision }), { stored: 0, ready: false });
+  assert.equal(disk.size, 0);
+  fault.offline = false;
+  assert.equal((await run("generate", local)).code, "needs_download");
+  assert.equal(requests.length, 7);
+});
 
 test("direct delivery requires the fixed revision and fresh boolean consent before import", async () => {
   const { run, manifest, trace, disk } = browser();
