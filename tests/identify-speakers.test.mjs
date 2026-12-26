@@ -63,6 +63,9 @@ test("no default exports in src/tools/identify-speakers/* or src/tools/identify-
   const files = [
     "../src/tools/identify-speakers.js",
     "../src/tools/identify-speakers/core.js",
+    "../src/tools/identify-speakers/align.js",
+    "../src/tools/identify-speakers/format.js",
+    "../src/tools/identify-speakers/export.js",
     "../src/tools/identify-speakers/assets.js",
     "../src/tools/identify-speakers/player.js",
     "../src/tools/identify-speakers/worker.js",
@@ -919,3 +922,4 @@ test("installPcmFallbackPlayer drives play, pause, seek, and cleanup over Web Au
     else globalThis.AudioContext = prevAudioCtx;
   }
 });
+
