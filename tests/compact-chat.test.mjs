@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
+import { Worker } from "node:worker_threads";
 import { minify } from "terser";
 import {
   chatIdentifiers,
@@ -316,4 +317,98 @@ test("createChatPrunePlugin resolves chat swaps and keeps focused edition filter
   const fullEd = fullSplit.resolve("../edition.js", path.join(root, "src/tools/registry.js"));
   assert.equal(fullEd?.path, "chat-edition");
   assert.ok(fullSplit.load(fullEd)?.contents.includes("directoryBuild = false"));
+});
+
+test("production Terser inlined expression/arrow .toString receivers keep short keys standalone in serial and worker paths", async () => {
+  const source = `(() => {
+    function singleUseFn() { return { tool: 1, name: "a" }; }
+    const singleUseArrow = () => ({ tool: 2, name: "b" });
+    function markedWorker() { const bucket = "tooldrawer-compact-v1"; return { tool: 15, bucket }; }
+    const flag = globalThis.__FLAG__;
+    let assigned;
+    assigned = function () { return { tool: 9 }; };
+    const m = new Map([["x", 7]]);
+    const rows = [${Array(30).fill('{ tool: 1, name: "z", v: m.get("x") }').join(",")}];
+    globalThis.__OUT__ = JSON.stringify([
+      rows,
+      singleUseFn.toString(),
+      singleUseArrow.toString(),
+      (function () { return { tool: 3, v: new Map([["x", 3]]).get("x") }; }).toString(),
+      (() => ({ tool: 4 })).toString(),
+      (() => ({ tool: 5 }))?.toString(),
+      (function () { return { tool: 6 }; })["toString"](),
+      (flag ? function () { return { tool: 7 }; } : () => ({ tool: 8 })).toString(),
+      assigned.toString(),
+      String(() => ({ tool: 10 })),
+      \`\${() => ({ tool: 11 })}\`,
+      Function.prototype.toString.call(() => ({ tool: 12 })),
+      "" + (() => ({ tool: 13 })),
+      (function () { return { tool: 14 }; }) + "",
+      String(markedWorker),
+    ]);
+  })();`;
+  const terserOpts = {
+    ecma: 2022,
+    toplevel: true,
+    compress: { passes: 2 },
+    format: { quote_style: 1 },
+    mangle: { nth_identifier: chatIdentifiers },
+  };
+
+  // 1. Serial path (mirrors uiChatCode / single-core dirChat in scripts/build-html.mjs)
+  const serialMin = (await minify(source, terserOpts)).code;
+  // Confirm Terser actually inlined singleUseFn / singleUseArrow into direct .toString() receivers.
+  assert.match(serialMin, /function\(\)\{return\{tool:1,name:'a'\}\}\.toString\(\)/);
+  assert.match(serialMin, /\(\(\)=>\(\{tool:2,name:'b'\}\)\)\.toString\(\)/);
+  const serialPacked = compactChat(serialMin, CHAT_COMPACT_OPTIONS);
+
+  // 2. Worker-thread path (mirrors workerScript in scripts/build-html.mjs)
+  const compactChatUrl = pathToFileURL(path.join(root, "scripts/compact-chat.mjs")).href;
+  const workerPacked = await new Promise((resolve, reject) => {
+    const worker = new Worker(`
+      import { parentPort } from "node:worker_threads";
+      import { minify } from "terser";
+      import { compactChat, chatIdentifiers, CHAT_COMPACT_OPTIONS } from ${JSON.stringify(compactChatUrl)};
+      parentPort.on("message", async ({ code }) => {
+        try {
+          const min = (await minify(code, {
+            ecma: 2022, toplevel: true, compress: { passes: 2 }, format: { quote_style: 1 },
+            mangle: { nth_identifier: chatIdentifiers },
+          })).code;
+          parentPort.postMessage({ ok: true, code: compactChat(min, CHAT_COMPACT_OPTIONS) });
+        } catch (err) {
+          parentPort.postMessage({ ok: false, message: err?.stack || String(err) });
+        }
+      });
+    `, { eval: true });
+    worker.once("message", msg => {
+      worker.terminate();
+      if (!msg?.ok) reject(new Error(msg?.message || "worker failed"));
+      else resolve(msg.code);
+    });
+    worker.once("error", err => { worker.terminate(); reject(err); });
+    worker.postMessage({ code: source });
+  });
+
+  assert.equal(workerPacked, serialPacked, "worker and serial chat minification produce identical output");
+
+  // Outer pool still pools short keys in the 30 rows, while every serialized function runs in a fresh VM.
+  assert.match(serialPacked, /\b[I-Z]='tool'/);
+  assert.match(serialPacked, /\{\[[I-Z]\]:1,/);
+  for (const flag of [true, false]) {
+    const expCtx = { globalThis: { __FLAG__: flag } };
+    const actCtx = { globalThis: { __FLAG__: flag } };
+    runInNewContext(source, expCtx);
+    runInNewContext(serialPacked, actCtx);
+    const expected = JSON.parse(expCtx.globalThis.__OUT__);
+    const actual = JSON.parse(actCtx.globalThis.__OUT__);
+    assert.deepEqual(actual[0], expected[0]);
+    for (let i = 1; i < actual.length; i++) {
+      assert.deepEqual(
+        structuredClone(runInNewContext("(" + actual[i] + ")()")),
+        structuredClone(runInNewContext("(" + expected[i] + ")()")),
+        `fresh VM execution mismatch at serialized worker #${i} (flag=${flag}): ${actual[i]}`,
+      );
+    }
+  }
 });

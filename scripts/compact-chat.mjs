@@ -232,8 +232,64 @@ export function compactChat(source, options = {}) {
       (pt === "ConditionalExpression" && (parent.consequent === node || parent.alternate === node));
   };
   // These functions are serialized as standalone worker programs. They must
-  // remain independent of the document's constant pool.
-  const serialized = new Set(Array.from(source.matchAll(/([\w$]+)\??\.toString\(\)/g), m => m[1]));
+  // remain independent of the document's constant pool, even when Terser
+  // inlines a single-use worker directly into `.toString()` or string coercion.
+  const serialized = new Set();
+  const serializedNodes = new Set();
+  const isFnExpr = n => n && (n.type === "FunctionExpression" || n.type === "ArrowFunctionExpression");
+  const isToStringMember = n =>
+    n && n.type === "MemberExpression" &&
+    ((!n.computed && n.property?.type === "Identifier" && n.property.name === "toString") ||
+     (n.computed && n.property?.type === "Literal" && n.property.value === "toString"));
+  function markSerializedExpr(expr, allowIdent) {
+    if (!expr) return;
+    if (isFnExpr(expr)) serializedNodes.add(expr);
+    else if (allowIdent && expr.type === "Identifier") serialized.add(expr.name);
+    else if (expr.type === "ConditionalExpression") {
+      markSerializedExpr(expr.consequent, allowIdent);
+      markSerializedExpr(expr.alternate, allowIdent);
+    } else if (expr.type === "LogicalExpression") {
+      markSerializedExpr(expr.left, allowIdent);
+      markSerializedExpr(expr.right, allowIdent);
+    } else if (expr.type === "AssignmentExpression") {
+      markSerializedExpr(expr.right, allowIdent);
+    } else if (expr.type === "SequenceExpression" && expr.expressions.length) {
+      markSerializedExpr(expr.expressions[expr.expressions.length - 1], allowIdent);
+    }
+  }
+  function collectSerialized(node) {
+    if (!node || typeof node.type !== "string") return;
+    if (isToStringMember(node)) {
+      markSerializedExpr(node.object, true);
+    } else if (node.type === "TemplateLiteral") {
+      for (let i = 0; i < node.expressions.length; i++) markSerializedExpr(node.expressions[i], false);
+    } else if (node.type === "BinaryExpression" && node.operator === "+") {
+      markSerializedExpr(node.left, false);
+      markSerializedExpr(node.right, false);
+    } else if (node.type === "CallExpression" && node.arguments.length) {
+      if (node.callee.type === "Identifier" && node.callee.name === "String") {
+        markSerializedExpr(node.arguments[0], false);
+      } else if (node.callee.type === "MemberExpression" && !node.callee.computed &&
+          (node.callee.property?.name === "call" || node.callee.property?.name === "apply") &&
+          isToStringMember(node.callee.object)) {
+        markSerializedExpr(node.arguments[0], true);
+      }
+    }
+    for (const key in node) {
+      const v = node[key];
+      if (!v || typeof v !== "object") continue;
+      if (Array.isArray(v)) {
+        for (let i = 0; i < v.length; i++) {
+          const child = v[i];
+          if (child && typeof child.type === "string") collectSerialized(child);
+        }
+      } else if (typeof v.type === "string") {
+        collectSerialized(v);
+      }
+    }
+  }
+  collectSerialized(ast);
+
   const markers = [];
   for (let idx = source.indexOf("tooldrawer-compact-v1"); idx !== -1; idx = source.indexOf("tooldrawer-compact-v1", idx + 1)) {
     markers.push(idx);
@@ -258,11 +314,19 @@ export function compactChat(source, options = {}) {
     if (type === "FunctionDeclaration") {
       if (node.id) names.add(node.id.name);
       if (serialized.has(node.id?.name) || hasMarker(node.start, node.end)) return;
+    } else if (type === "FunctionExpression" || type === "ArrowFunctionExpression") {
+      if (node.id) names.add(node.id.name);
+      if (serializedNodes.has(node)) return;
     } else if (type === "VariableDeclarator" && node.id?.type === "Identifier" &&
-        serialized.has(node.id.name) &&
-        (node.init?.type === "FunctionExpression" || node.init?.type === "ArrowFunctionExpression")) {
+        serialized.has(node.id.name)) {
       names.add(node.id.name);
-      return;
+      markSerializedExpr(node.init, false);
+      if (isFnExpr(node.init)) return;
+    } else if (type === "AssignmentExpression" && node.left?.type === "Identifier" &&
+        serialized.has(node.left.name)) {
+      names.add(node.left.name);
+      markSerializedExpr(node.right, false);
+      if (isFnExpr(node.right)) return;
     } else if (type === "Property" &&
         ((options.dataKeys && parent.type === "ObjectExpression") ||
          (options.patternKeys && parent.type === "ObjectPattern")) &&
