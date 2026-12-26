@@ -237,9 +237,9 @@ test("@site animated slots stay ordered and the complete catalog stays reachable
   for (const selector of ["#drawer li a", "#tools li a", "#end-tools a"]) {
     expect(await page.locator(selector).evaluateAll(nodes => nodes.map(n => n.pathname))).toEqual(slots);
   }
-  await expect(page.locator("#tools a.catalog")).toHaveText("View all tools");
+  await expect(page.locator("#tools a.catalog")).toHaveText(/^All \d+ tools$/);
   await expect(page.locator("#tools a.catalog")).toHaveAttribute("href", "/tools");
-  await expect(page.locator("#drawer .catalog")).toHaveText("View all tools");
+  await expect(page.locator("#drawer .catalog")).toHaveText(/^All \d+ tools$/);
   await expect(page.locator("#end .do .catalog")).toHaveAttribute("href", "/tools");
   await page.locator("#pull").click();
   await page.locator("#drawer .catalog").click();
@@ -339,7 +339,7 @@ for (const width of [320, 390, 1280]) {
     const link = page.locator("#drawer .catalog");
     await expect(link).toBeFocused();
     await expect(link).toBeInViewport();
-    await expect(link).toHaveText("View all tools");
+    await expect(link).toHaveText(/^All \d+ tools$/);
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/tools$/);
     await expect(page.locator("#tools a.tool")).toHaveCount(Object.keys(websiteApps).length);

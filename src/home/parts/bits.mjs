@@ -39,6 +39,8 @@ export const TOOLS = [
 // New website tools appear in the static catalog without needing animation assets.
 export const featured = ['voice', 'transcribe', 'clean', 'cutout', 'upscale', 'fillers', 'captions', 'reframe']
   .map(id => TOOLS.find(tool => tool.id === id));
+// The rows and the drawer show eight tools, so every link to the rest says how many there are.
+export const viewAll = `All ${TOOLS.length} tools`;
 // A wide drawer: a front with a label, and a tray with whatever is inside. `id` makes it reachable as #id. See .slot in base.css.
 export const slot = ({ id, label, inside, open = false }) => `<div class="slot${open ? ' open' : ''}" id="${id}"><button class="front" aria-expanded="${open}" aria-controls="${id}-in">${label}</button><div class="tray" id="${id}-in"><div><div class="body">${inside}</div></div></div></div>`;
 // One line to copy: a command or an address. `say` names it for people who can't see it.

@@ -19,7 +19,7 @@ test("the physics, opening and end share eight ordered objects", () => {
   const routes = [...opening.matchAll(/href="\/([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(routes, [...slots, "tools"]);
   for (const id of slots) assert.ok(Object.hasOwn(websiteApps, id));
-  for (const html of [header, opening, end]) assert.match(html, /class="btn[^"]*catalog" href="\/tools">View all tools/);
+  for (const html of [header, opening, end]) assert.match(html, /class="btn[^"]*catalog" href="\/tools">All \d+ tools/);
 });
 
 test("both sound encodings distinguish mute from an absent preference", () => {

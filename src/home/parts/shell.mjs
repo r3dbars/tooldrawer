@@ -1,5 +1,5 @@
 // What sits around the chapters: the header with its drawer, the first-visit gate and the footer.
-import { app, icon, wordmark, SITE, REPO, featured } from './bits.mjs';
+import { app, icon, wordmark, SITE, REPO, featured, viewAll } from './bits.mjs';
 
 // The last word is in <b>, because in narrow slots that is where the second line begins. "&" and "Pauses" stay together.
 const label = name => name.replace(/ (&? ?\S+)$/, ' <b>$1</b>').replace('& ', '&amp;&nbsp;');
@@ -36,7 +36,7 @@ export const header = `
     <canvas id="walls" aria-hidden="true"></canvas>
     <ul>${featured.map(slot).join('')}
     </ul>
-    <a class="btn catalog" href="${SITE}/tools">View all tools ${icon.arrow}</a>
+    <a class="btn catalog" href="${SITE}/tools">${viewAll} ${icon.arrow}</a>
     <canvas id="lip" aria-hidden="true"></canvas>
   </nav>
   <i id="grab" aria-hidden="true"><canvas></canvas></i>
