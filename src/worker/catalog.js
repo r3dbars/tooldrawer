@@ -3,7 +3,7 @@ import { matchingBoundaries, normalizeBoundaryText } from "../tools/search-bound
 import { tagline } from "../tagline.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
 import { withinOneEdit } from "../tools/one-edit.js";
-import { toolIdForName } from "../tools/tool-names.js";
+import { OTHER_NAMES, fold } from "../tools/tool-names.js";
 export { cutsVideoSpeech, wantsCaptionedVideo, wantsVerticalVideo };
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
@@ -484,23 +484,8 @@ const TERM_WEIGHT = 3;
 const NAMED_JOB = 20;
 
 function findDirectMatch(available, typed, phrase) {
-  const exact = normalize(typed);
-  const exactKey = toolKey(typed);
-  // Pass 1: exact canonical id or MCP call name always wins over any alias.
-  const byId = available.find((entry) =>
-    entry.id === exact || entry.mcpToolName === exact ||
-    toolKey(entry.id) === exactKey || toolKey(entry.mcpToolName) === exactKey);
-  if (byId) return byId;
-  // Pass 2: exact display name.
-  const byName = available.find((entry) =>
-    entry.name.toLowerCase() === exact || entry.name.toLowerCase().replace(" & ", " and ") === exact);
-  if (byName) return byName;
-  // Pass 3: former catalog aliases.
-  const byAlias = available.find((entry) => entry.aliases.some((alias) => alias.toLowerCase() === exact));
-  if (byAlias) return byAlias;
-  // Pass 4: legacy synonym map (tool-names.js), never shadowing a live tool above.
-  const alternate = plainCaptions(phrase) ? null : toolIdForName(typed);
-  return alternate ? available.find((entry) => entry.id === alternate) : null;
+  const maps = available.length === live.length ? liveKeyIndex() : buildKeyMaps(available);
+  return lookupDirect(maps, typed, !plainCaptions(phrase) || wantsCaptionedVideo(phrase));
 }
 
 /**
@@ -661,27 +646,91 @@ export function searchCatalog(query, scope, jobTerms) {
   return result;
 }
 
-// The frozen catalog is indexed once. Canonical IDs and MCP call names are
-// indexed before display names and aliases so an alias can never shadow a live tool.
-let toolsByKey;
-// "Clean Up Audio", "clean_up_audio" and "clean-up-audio" are one name.
-const toolKey = (name) => normalize(name).replace(/[\s_]+/g, "-");
+// The frozen catalog is indexed once. Strict canonical IDs and MCP call names are
+// indexed before normalized keys, display names, aliases and legacy synonyms.
+let toolsByKey, liveByKey, synonymsByKey;
+// "Clean Up Audio", "clean_up_audio", "clean–audio", "clean-audio!" and quoted names share one key.
+// Bounded outer quotes and trailing sentence punctuation are normalized without touching paths, filenames or code.
+const DASH_SEP = /[\s_\u2010-\u2015\u2212-]+/g;
+const TRAIL_PUNCT = /(?:[.,!?\u2026:\u3001\u3002\uff01\uff0c\uff0e\uff1a\uff1f]+|[;\uff1b])$/;
+const OUTER_QUOTES = /^(?:"([^"]*)"|'([^']*)'|\u201c([^\u201c\u201d]*)\u201d|\u2018([^\u2018\u2019]*)\u2019|\u00ab([^\u00ab\u00bb]*)\u00bb|\u300c([^\u300c\u300d]*)\u300d|\u300e([^\u300e\u300f]*)\u300f)$/;
+const CLEAN_KEY = /^[a-z0-9]+(?:(?:-|(?<=\d):(?=\d))[a-z0-9]+)*$/;
+const stripTrail = (s) => s.replace(TRAIL_PUNCT, "").trim();
+const toolKey = (name) =>
+  stripTrail(normalize(name))
+    .replace(OUTER_QUOTES, (_, a, b, c, d, e, f, g) => stripTrail(a ?? b ?? c ?? d ?? e ?? f ?? g))
+    .replace(/(?<=\d)\s*[:\u2236\uff1a\u00d7x]\s*(?=\d)/g, ":")
+    .replace(DASH_SEP, "-")
+    .replace(/(?<=[a-z0-9])-?[&\uff06+\uff0b]-?(?=[a-z0-9])/g, "-&-");
+const andName = (name) => (name.includes(" & ") ? name.replaceAll(" & ", " and ") : "");
+
+function synonymIndex() {
+  if (synonymsByKey) return synonymsByKey;
+  const byKey = new Map();
+  const byFold = new Map();
+  for (const [id, names] of Object.entries(OTHER_NAMES)) {
+    for (const name of names) {
+      const key = toolKey(name);
+      if (key) byKey.set(key, id);
+      if (!name.includes(":") && !name.includes("&")) {
+        const folded = fold(name);
+        if (folded) byFold.set(folded, id);
+      }
+    }
+  }
+  return (synonymsByKey = { byKey, byFold });
+}
+
+function buildKeyMaps(list) {
+  const exact = new Map();
+  const byKey = new Map();
+  const byFold = new Map();
+  const add = (map, key, t) => { if (key && !map.has(key)) map.set(key, t); };
+  const fill = (map, fn) => {
+    for (const t of list) add(map, fn(t.id), t);
+    for (const t of list) add(map, fn(t.mcpToolName), t);
+    if (map === exact) return;
+    for (const t of list) add(map, fn(t.name), t);
+    for (const t of list) if (t.name?.includes(" & ")) add(map, fn(andName(t.name)), t);
+    for (const t of list) for (const a of t.aliases) add(map, fn(a), t);
+    for (const t of list) for (const a of t.aliases) if (a.includes(" & ")) add(map, fn(andName(a)), t);
+  };
+  fill(exact, normalize);
+  fill(byKey, toolKey);
+  fill(byFold, fold);
+  return { exact, byKey, byFold };
+}
+
+function liveKeyIndex() {
+  return (liveByKey ??= buildKeyMaps(live));
+}
+
 function toolKeyIndex() {
   if (toolsByKey) return toolsByKey;
-  toolsByKey = new Map();
-  const add = (key, t) => { if (key && !toolsByKey.has(key)) toolsByKey.set(key, t); };
-  for (const t of TOOLS_CATALOG) {
-    add(toolKey(t.id), t);
-    add(toolKey(t.mcpToolName), t);
-  }
-  for (const t of TOOLS_CATALOG) add(toolKey(t.name), t);
-  for (const t of TOOLS_CATALOG) for (const alias of t.aliases) add(toolKey(alias), t);
-  return toolsByKey;
+  if (live.length === TOOLS_CATALOG.length) return (toolsByKey = liveKeyIndex());
+  return (toolsByKey = buildKeyMaps([...live, ...TOOLS_CATALOG.filter((t) => t.status !== "live")]));
+}
+
+function lookupDirect(maps, typed, allowSynonym) {
+  const exact = normalize(typed);
+  if (!exact) return null;
+  const hit = maps.exact.get(exact);
+  if (hit) return hit;
+  const key = toolKey(exact);
+  if (!key) return null;
+  const byKey = maps.byKey.get(key);
+  if (byKey) return byKey;
+  if (!CLEAN_KEY.test(key)) return null;
+  const hasRatio = key.includes(":");
+  const byFold = hasRatio ? null : maps.byFold.get(fold(key));
+  if (byFold) return byFold;
+  if (!allowSynonym) return null;
+  const syn = synonymIndex();
+  const alt = syn.byKey.get(key) ?? (hasRatio ? null : syn.byFold.get(fold(key)));
+  return alt ? maps.exact.get(alt) ?? null : null;
 }
 
 /** Find a tool by catalog id ("voice"), MCP tool name ("read_aloud") or another name people use ("tts"). */
 export function getToolById(id) {
-  const key = toolKey(id);
-  if (!key) return null;
-  return toolKeyIndex().get(key) ?? toolKeyIndex().get(toolIdForName(key)) ?? null;
+  return lookupDirect(toolKeyIndex(), id, true);
 }
