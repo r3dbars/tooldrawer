@@ -58,14 +58,16 @@ function search(query, scope, rank, terms) {
   const rankedClasses = rank(query);
   // An older model cannot compare its winner to a tool it never learned.
   // Check coverage before filtering out ineligible jobs for this request.
-  if (live.has(current) && !rankedClasses.some(r => r.id === current)) return result;
+  const eligible = id =>
+    (id !== "add-captions" || wantsCaptionedVideo(normalized)) &&
+    (id !== "find-moments" || !speechSearch(normalized)) &&
+    (id !== "edit-video" || id === current || jobTerms.namesVideo(query)) &&
+    (id !== "reframe-video" || wantsVerticalVideo(normalized));
+  if (live.has(current) && eligible(current) && !rankedClasses.some(r => r.id === current)) return result;
   const candidates = rankedClasses
     .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
     .filter((r) => !(result.strongCatalog && r.id === "unsupported"))
-    .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(normalized))
-    .filter((r) => r.id !== "find-moments" || !speechSearch(normalized))
-    .filter((r) => r.id !== "edit-video" || r.id === current || jobTerms.namesVideo(query))
-    .filter((r) => r.id !== "reframe-video" || wantsVerticalVideo(normalized));
+    .filter((r) => eligible(r.id));
   // When a dedicated catalog tool matched rare, specific terms in its own listing,
   // only allow the word model to reorder among the shortlisted catalog matches so
   // training-set volume imbalances cannot hijack new tools back to older ones.

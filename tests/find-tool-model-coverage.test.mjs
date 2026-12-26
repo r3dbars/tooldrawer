@@ -29,3 +29,13 @@ test("exact and browse requests do not consult the word model", () => {
   assert.equal(search("Identify Speakers").liveMatches[0]?.id, "identify-speakers");
   assert.equal(search("what tools are available").liveMatches.length, search("").totalLive);
 });
+
+test("a missing visual class cannot reclaim a lookup in spoken words", () => {
+  const query = "Locate moments where: the presenter says orange";
+  for (const rows of [older, [{ id: "find-moments", score: 10 }, ...older]]) {
+    const search = searchWith(() => rows);
+    assert.equal(search(query).liveMatches[0]?.id, "transcribe");
+    assert.equal(search(query, { transcribe: true, "find-moments": true }).liveMatches[0]?.id, "transcribe");
+  }
+  assert.equal(searchWith(() => older)("Locate moments showing a red bicycle").liveMatches[0]?.id, "find-moments");
+});
