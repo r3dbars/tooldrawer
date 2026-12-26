@@ -45,14 +45,13 @@ test("both sound encodings distinguish mute from an absent preference", () => {
   }
 });
 
-test("home follows storage and back navigation without rewriting mute", async t => {
+async function homeSound(t, storage) {
   const { createSound } = await import("../src/home/engine/sound.js");
   const handlers = new Map();
-  let saved = "0";
   for (const [key, value] of Object.entries({
     document: { addEventListener() {} },
     addEventListener: (name, fn) => handlers.set(name, fn),
-    localStorage: { getItem: () => saved, setItem: (_, v) => { saved = v; } },
+    localStorage: storage,
   })) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { value, configurable: true });
@@ -61,7 +60,14 @@ test("home follows storage and back navigation without rewriting mute", async t 
       else delete globalThis[key];
     });
   }
-  const sound = createSound();
+  return { sound: createSound(), handlers };
+}
+
+test("home follows storage and back navigation without rewriting mute", async t => {
+  let saved = "0";
+  const { sound, handlers } = await homeSound(t, {
+    getItem: () => saved, setItem: (_, v) => { saved = v; },
+  });
   const seen = [];
   sound.onchange(value => seen.push(value));
   assert.equal(sound.hasChoice, true);
@@ -75,4 +81,19 @@ test("home follows storage and back navigation without rewriting mute", async t 
   sound.set(false);
   assert.equal(saved, "off");
   assert.deepEqual(seen, [false, true, false, true, false]);
+});
+
+test("home keeps a session mute and distinguishes clearing it from an explicit mute", async t => {
+  let saved = "on";
+  const { sound, handlers } = await homeSound(t, {
+    getItem: () => saved, setItem() { throw Error("Blocked"); },
+  });
+  const seen = [];
+  sound.onchange(on => seen.push([on, sound.hasChoice]));
+  sound.set(false);
+  handlers.get("pageshow")({ persisted: true });
+  assert.equal(sound.on, false);
+  saved = null;
+  handlers.get("storage")({ key: null });
+  assert.deepEqual(seen, [[true, true], [false, true], [false, false]]);
 });
