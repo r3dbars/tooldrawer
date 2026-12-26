@@ -106,6 +106,10 @@ function engine() {
   };
   return {
     devices, messages, tokens, timers,
+    replaceCache(handle) {
+      ctx.handle = handle;
+      vm.runInContext("resident.inventory = [{ handle, size: 10, stamp: 7 }]", ctx);
+    },
     counts: () => ({ locks, prepares, loads, seeds }),
     async job(prompt, options) {
       await ctx.self.onmessage({ data: { action: "generate", prompt, size: 512, retain: true, ...options } });
@@ -323,4 +327,16 @@ test("inspect retries briefly after cancellation, then reports contention withou
   await inspect();
   assert.equal(messages.at(-1).code, "needs_download");
   assert.doesNotMatch(messages.at(-1).error, /private/);
+});
+
+test("a warm worker notices deletion in another tab before using its weights", async () => {
+  const e = engine();
+  await e.job("a tiny fox");
+  const entry = {size: 10, lastModified: 7};
+  e.replaceCache({getFile: async () => entry});
+  assert.equal((await e.job("a red fox")).reused, true);
+  entry.size = 0;
+  assert.equal((await e.job("a sleeping fox")).reused, false);
+  assert.equal(e.counts().prepares, 2);
+  assert.equal(e.devices[0].destroyed, true);
 });

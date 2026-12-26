@@ -252,6 +252,9 @@ async function prepare(request) {
   }
   status("Reading your description…");
   await generate(prompt, files, a, grid, limit, picture);
+  if (resident) resident.inventory = entries.map(({name, handle}) => ({
+    handle, size: files[name].size, stamp: files[name].lastModified,
+  }));
 }
 // Keep only model state between jobs, never a generate() closure. Even shader
 // source can depend on the prompt length, so the pipeline map is per job.
@@ -280,6 +283,19 @@ function watchDevice(session) {
   session.d.lost.then(() => fail(Error("GPU disconnected")));
 }
 
+// Another window may have removed the files since a successful render.
+async function stillSaved(inventory) {
+  try {
+    for (const {handle, size, stamp} of inventory) {
+      const file = await handle.getFile();
+      if (file.size !== size || file.lastModified !== stamp) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function run(data) {
   const { action, width = data.size, height = data.size } = data;
 
@@ -288,6 +304,7 @@ async function run(data) {
   if (resident) {
     clearTimeout(resident.timer);
     resident.timer = null;
+    if (resident.inventory && !await stillSaved(resident.inventory)) release();
   }
   try {
     if (resident) {

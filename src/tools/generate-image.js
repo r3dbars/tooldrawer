@@ -154,13 +154,13 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
     composition.setBusy(true);
     cancel.hidden = action !== "generate";
     if (!cancel.hidden) onBusyChange(true);
-    const fail = (message, code) => {
+    const fail = (message, recovery) => {
       if (worker !== w) return;
       stop();
       note.textContent = message;
       // Even a worker crash before its first progress report may leave parts.
       if (allowDownload) remove.hidden = false;
-      if (code === "needs_download") {
+      if (recovery === "needs_download") {
         offer("Download or repair & generate", true);
       } else {
         submit.textContent = "Check model";

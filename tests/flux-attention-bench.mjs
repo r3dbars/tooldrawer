@@ -1,7 +1,7 @@
 // node tests/flux-attention-bench.mjs > attention.html
 // Open that self-contained file in a WebGPU browser. No weights, server or UI build.
 import { readFileSync } from "node:fs";
-import { isMain } from "../scripts/args.mjs";
+import { isMain, readArgs } from "../scripts/args.mjs";
 
 const source = name => readFileSync(new URL("../public/flux/" + name, import.meta.url), "utf8");
 const engine = source("engine.js") + "\n" + source("kernels.js");
@@ -161,4 +161,7 @@ window.attentionResults = (${benchmark})(setup, ${samples}, ${reference}, ${erro
 </script>`;
 }
 
-if (isMain(import.meta)) console.log(html());
+if (isMain(import.meta)) {
+  readArgs(null, import.meta);
+  console.log(html());
+}
