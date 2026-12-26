@@ -4,11 +4,21 @@
 // RFC 9110 weak comparison matches W/"x" and "x" interchangeably.
 export function etagMatches(header, etag) {
   if (!header || !etag) return false;
+  const value = header.trim();
+  if (value === "*" || value === etag) return true;
   const strong = etag.startsWith("W/") ? etag.slice(2) : etag;
   const weak = "W/" + strong;
-  for (const raw of header.split(",")) {
-    const tag = raw.trim();
-    if (tag === "*" || tag === strong || tag === weak) return true;
+  if (!value.includes(",")) return value === strong || value === weak;
+
+  // Commas inside opaque tags are data. Only a whole field can be a wildcard.
+  let quoted = false;
+  let start = 0;
+  for (let i = 0; i <= value.length; i++) {
+    if (value[i] === '"') quoted = !quoted;
+    if (quoted || (i < value.length && value[i] !== ",")) continue;
+    const tag = value.slice(start, i).trim();
+    if (tag === strong || tag === weak) return true;
+    start = i + 1;
   }
   return false;
 }

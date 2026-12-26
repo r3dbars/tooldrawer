@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { pcm16, scaledSamples, syntheticRecording } from "./clean-audio-fixtures.mjs";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -68,8 +69,9 @@ function model(log) {
     },
   };
 }
-const recording = seconds => Float32Array.from({ length: Math.round(48000 * seconds) }, (_, i) =>
+const signal = syntheticRecording(i =>
   0.3 * Math.sin(i / 19) * Math.sin(i / 5000) + 0.1 * Math.sin(2 * Math.PI * 60 * i / 48000));
+const recording = seconds => signal(Math.round(48000 * seconds));
 const nextTask = () => new Promise(resolve => setImmediate(resolve));
 
 function start(pcm, extra = {}) {
@@ -80,7 +82,6 @@ function start(pcm, extra = {}) {
   return { log, controller, source, denoiser, progress, done };
 }
 const samples = async file => Buffer.from(await file.slice(44).arrayBuffer());
-const pcm16 = list => Buffer.from(Int16Array.from(list, v => Math.round(Math.max(-1, Math.min(1, v)) * 32767)).buffer);
 
 test("blocks join into the whole recording, sample for sample", async () => {
   // Three full 20-second blocks and a short last one.
@@ -91,7 +92,7 @@ test("blocks join into the whole recording, sample for sample", async () => {
   assert.equal(silent, false);
 
   // Each block is held back by the model's delay, and the mix carries over.
-  const wanted = Float32Array.from(pcm, v => Math.fround(Math.fround(Math.fround(v * 32768) * 0.5) / 32768));
+  const wanted = scaledSamples(pcm, 0.5);
   const ends = [20, 40, 60, 67.3].map(s => Math.round(48000 * s) - (s === 67.3 ? 0 : 960));
   const state = {};
   ends.forEach((end, i) => {

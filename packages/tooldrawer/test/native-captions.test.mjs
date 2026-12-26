@@ -335,4 +335,19 @@ test("native caption previews keep the picture and subtitles after sound ends", 
   assert.equal(await audio(path), "");
   assert.equal(await audio(await preview(0.5, 1, mkv)), "aac");
   assert.equal(await audio(await preview(1.5, 0.5, mkv)), "");
+
+  // Start between pictures while the last quarter-second of speech is
+  // still playing. The subtitle arrives a full second after sound stops.
+  const crossing = await preview(0.75, 1.4);
+  assert.deepEqual(await pictureTimes(crossing), { times: [0, 0.25, 0.75, 1.25], end: 1.4 });
+  const pictures = await decode(crossing);
+  assert.equal(pictures.length, 4 * size);
+  assert.ok(pictures.subarray(0, 3 * size).every(v => v < 40));
+  assert.ok(pictures.subarray(3 * size).some(v => v > 200));
+  const { videoPcm } = await import("../src/core/local-video.mjs");
+  const original = (await videoPcm(input)).subarray(12000);
+  const sound = await videoPcm(crossing);
+  assert.ok(Math.abs(sound.length - 4000) < 16);
+  const error = sound.reduce((sum, v, i) => sum + (v - original[i]) ** 2, 0);
+  assert.ok(error < original.reduce((sum, v) => sum + v * v, 0) * 0.1, "speech matches the source at 0.75 s");
 });

@@ -19,7 +19,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTED_SERVER, LOCAL_SERVER, addShell, authError, baseEnv, headlessCheck, jsonLines, mcpFailed, negativeOutcome, runAgent } from "./common.mjs";
+import { HOSTED_SERVER, LOCAL_SERVER, addShell, authError, baseEnv, contradictsReceipt, headlessCheck, jsonLines, mcpFailed, negativeOutcome, runAgent } from "./common.mjs";
 import { sandboxed, scratchTmp, writeSkillInstructions } from "./isolate.mjs";
 
 export const cli = "cursor";
@@ -66,8 +66,9 @@ function mcpCall(tc) {
   const receipt = result.success ?? result;
   const failed = negativeOutcome(result) || negativeOutcome(m) || Boolean(receipt.isError);
   const envelopeOnly = result.success && Object.keys(receipt).length === 0;
+  const verify = envelopeOnly ? contradictsReceipt : mcpFailed;
   return {
-    call: { ...call, error: failed || (!envelopeOnly && mcpFailed(call, receipt, result)) },
+    call: { ...call, error: failed || verify(call, receipt, result) },
     unconfirmed: server === HOSTED_SERVER && envelopeOnly,
   };
 }
