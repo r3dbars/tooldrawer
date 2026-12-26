@@ -28,7 +28,8 @@ test("submission check accepts only a matching plaintext domain challenge", () =
 import { AUDIT_MCP_URL, METHOD, live, tasks, toolOutcome, inspectExport, clients, surfaces, interview, latest, outcome, target } from "../scripts/connector-acceptance.mjs";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
 import { startingTools } from "../src/tools/registry.js";
-import { attachTranscript, formatSpeakersJson } from "../src/tools/identify-speakers/format.js";
+import { formatSpeakersJson } from "../src/tools/identify-speakers/export.js";
+import { attachTranscript } from "../src/tools/identify-speakers/format.js";
 
 const answers = (...items) => async () => {
   assert.ok(items.length, "Unexpected question");

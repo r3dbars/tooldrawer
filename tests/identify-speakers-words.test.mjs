@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { phrases } from "../src/tools/formats.js";
-import { attachTranscript, formatSpeakers, parseTranscript } from "../src/tools/identify-speakers/format.js";
+import { formatSpeakers } from "../src/tools/identify-speakers/export.js";
+import { attachTranscript, parseTranscript } from "../src/tools/identify-speakers/format.js";
 
 const words = [
   { start: 0.1, end: 0.55, text: "Set" },

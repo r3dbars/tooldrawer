@@ -8,6 +8,45 @@ function round3Local(n) {
 }
 
 /**
+ * Coerce a timestamp while keeping 0, ±Infinity, and finite negatives.
+ * `Number(0) || fallback` would treat a real 0 as missing.
+ */
+export function coerceTimestamp(value, fallback) {
+  const n = Number(value);
+  if (n === 0) return 0;
+  if (Number.isFinite(n) || n === Infinity || n === -Infinity) return n;
+  return fallback;
+}
+
+/**
+ * Inclusive [start, end] for a transcript segment. Zero is a valid end time.
+ * Inverted or missing ends collapse to a zero-length cue at start.
+ */
+export function segmentTimes(seg) {
+  const start = coerceTimestamp(seg?.start, 0);
+  const end = Math.max(start, coerceTimestamp(seg?.end, start));
+  return { start, end };
+}
+
+/**
+ * Label for an assigned speaker id. Numeric 0 is a real id; null/"" are Unknown.
+ */
+export function assignedSpeakerLabel(chosenId, labelById) {
+  if (chosenId == null || chosenId === "") return "Unknown";
+  return labelById.get(chosenId) || chosenId;
+}
+
+function assignedRecord(seg, chosenId, labelById, segStart, segEnd) {
+  return {
+    speakerId: chosenId,
+    speaker: assignedSpeakerLabel(chosenId, labelById),
+    start: round3Local(segStart),
+    end: round3Local(segEnd),
+    text: String(seg?.text || "").trim(),
+  };
+}
+
+/**
  * Verify that `intervals` is finite, non-inverted, sorted, and strictly disjoint
  * (`intervals[k - 1][1] < intervals[k][0] <= intervals[k][1]`).
  */
@@ -216,15 +255,8 @@ export function assignSegmentsToSpeakers(sortedTurns, turnIndex, transcriptSegme
   if (numTurns === 0) {
     for (let i = 0; i < numSegs; i++) {
       const seg = transcriptSegments[i];
-      const segStart = Number(seg.start) || 0;
-      const segEnd = Math.max(segStart, Number(seg.end) || segStart);
-      assigned[i] = {
-        speakerId: null,
-        speaker: "Unknown",
-        start: round3Local(segStart),
-        end: round3Local(segEnd),
-        text: String(seg.text || "").trim(),
-      };
+      const { start: segStart, end: segEnd } = segmentTimes(seg);
+      assigned[i] = assignedRecord(seg, null, labelById, segStart, segEnd);
     }
     return assigned;
   }
@@ -232,8 +264,7 @@ export function assignSegmentsToSpeakers(sortedTurns, turnIndex, transcriptSegme
   if (!cleanTurns) {
     for (let i = 0; i < numSegs; i++) {
       const seg = transcriptSegments[i];
-      const segStart = Number(seg.start) || 0;
-      const segEnd = Math.max(segStart, Number(seg.end) || segStart);
+      const { start: segStart, end: segEnd } = segmentTimes(seg);
       const chosenId = assignSegmentLinear(
         sortedTurns,
         segStart,
@@ -242,13 +273,7 @@ export function assignSegmentsToSpeakers(sortedTurns, turnIndex, transcriptSegme
         overlapBySpeaker,
         firstTurnBySpeaker,
       );
-      assigned[i] = {
-        speakerId: chosenId,
-        speaker: chosenId ? (labelById.get(chosenId) || chosenId) : "Unknown",
-        start: round3Local(segStart),
-        end: round3Local(segEnd),
-        text: String(seg.text || "").trim(),
-      };
+      assigned[i] = assignedRecord(seg, chosenId, labelById, segStart, segEnd);
     }
     return assigned;
   }
@@ -259,9 +284,7 @@ export function assignSegmentsToSpeakers(sortedTurns, turnIndex, transcriptSegme
   let prevFiniteS = -Infinity;
   let finiteCount = 0;
   for (let i = 0; i < numSegs; i++) {
-    const seg = transcriptSegments[i];
-    const s = Number(seg.start) || 0;
-    const e = Math.max(s, Number(seg.end) || s);
+    const { start: s, end: e } = segmentTimes(transcriptSegments[i]);
     segStarts[i] = s;
     segEnds[i] = e;
     if (Number.isFinite(s) && Number.isFinite(e)) {
@@ -356,13 +379,7 @@ export function assignSegmentsToSpeakers(sortedTurns, turnIndex, transcriptSegme
         overlapBySpeaker,
         firstTurnBySpeaker,
       );
-      assigned[idx] = {
-        speakerId: chosenId,
-        speaker: chosenId ? (labelById.get(chosenId) || chosenId) : "Unknown",
-        start: round3Local(segStart),
-        end: round3Local(segEnd),
-        text: String(transcriptSegments[idx].text || "").trim(),
-      };
+      assigned[idx] = assignedRecord(transcriptSegments[idx], chosenId, labelById, segStart, segEnd);
       continue;
     }
 
@@ -433,13 +450,7 @@ export function assignSegmentsToSpeakers(sortedTurns, turnIndex, transcriptSegme
       );
     }
 
-    assigned[idx] = {
-      speakerId: chosenId,
-      speaker: chosenId ? (labelById.get(chosenId) || chosenId) : "Unknown",
-      start: round3Local(segStart),
-      end: round3Local(segEnd),
-      text: String(transcriptSegments[idx].text || "").trim(),
-    };
+    assigned[idx] = assignedRecord(transcriptSegments[idx], chosenId, labelById, segStart, segEnd);
   }
 
   // Handle any non-finite segments omitted from the sorted order array.
@@ -456,13 +467,7 @@ export function assignSegmentsToSpeakers(sortedTurns, turnIndex, transcriptSegme
         overlapBySpeaker,
         firstTurnBySpeaker,
       );
-      assigned[i] = {
-        speakerId: chosenId,
-        speaker: chosenId ? (labelById.get(chosenId) || chosenId) : "Unknown",
-        start: round3Local(segStart),
-        end: round3Local(segEnd),
-        text: String(transcriptSegments[i].text || "").trim(),
-      };
+      assigned[i] = assignedRecord(transcriptSegments[i], chosenId, labelById, segStart, segEnd);
     }
   }
 

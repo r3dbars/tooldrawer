@@ -2,18 +2,32 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  assignedSpeakerLabel,
+  coerceTimestamp,
+  segmentTimes,
+} from "../src/tools/identify-speakers/align.js";
+import {
   CAPTION_MAX_CHARS,
+  CAPTION_MAX_LINE,
   CAPTION_MAX_SEC,
   OVERLAP_MIN_SEC,
   alignTranscript,
+  applySpeakerEdits,
   attachTranscript,
+  formatSpeakersJson,
+  formatSpeakersSrt,
+  formatSpeakersTxt,
+  formatSpeakersVtt,
+  splitTranscriptAtTurns,
   summarizeSpeakers,
+  wrapSubtitleLines,
 } from "../src/tools/identify-speakers/core.js";
 
 test("identify-speakers align.js and format.js stay synced with CLI copies and have no default exports", async () => {
   const pairs = [
     ["../src/tools/identify-speakers/align.js", "../packages/tooldrawer/src/shared/identify-speakers/align.js"],
     ["../src/tools/identify-speakers/format.js", "../packages/tooldrawer/src/shared/identify-speakers/format.js"],
+    ["../src/tools/identify-speakers/export.js", "../packages/tooldrawer/src/shared/identify-speakers/export.js"],
   ];
   for (const [webRel, pkgRel] of pairs) {
     const [webSrc, pkgSrc] = await Promise.all([
@@ -125,10 +139,13 @@ test("alignTranscript preserves edge semantics across boundary ties, zero-length
   assert.deepEqual(
     unsorted.map((t) => [t.speakerId, t.text]),
     [
+      ["speaker_1", "earlier third early second"],
       ["speaker_2", "late first"],
-      ["speaker_1", "early second earlier third"],
     ],
   );
+  assert.ok(unsorted[0].start <= unsorted[1].start, "aligned turns must be chronological");
+  assert.equal(unsorted[0].start, 1);
+  assert.equal(unsorted[0].end, 4);
 
   const nonFinite = alignTranscript(
     [
@@ -142,12 +159,12 @@ test("alignTranscript preserves edge semantics across boundary ties, zero-length
     ],
     { maxNearestGapSec: 5 },
   );
-  assert.equal(nonFinite.length, 3);
+  assert.equal(nonFinite.length, 2);
   assert.equal(nonFinite[0].speakerId, "speaker_2");
-  assert.equal(nonFinite[0].start, -5);
-  assert.equal(nonFinite[0].end, -5);
+  assert.equal(nonFinite[0].text, "neg zero nan start");
+  assert.equal(nonFinite[0].start, 0);
+  assert.equal(nonFinite[0].end, 2);
   assert.equal(nonFinite[1].speakerId, "speaker_1");
-  assert.equal(nonFinite[2].speakerId, "speaker_2");
 });
 
 test("attachTranscript recomputes solo samples cleanly without existing samples and preserves speaker meta ordering", () => {
@@ -197,11 +214,12 @@ test("alignTranscript matches exact quadratic reference across seeded randomized
     const sortedTurns = (turns || []).slice().sort((a, b) => a.start - b.start || a.end - b.end);
     const labelById = new Map();
     for (const t of sortedTurns) {
-      if (t.speakerId && !labelById.has(t.speakerId)) labelById.set(t.speakerId, t.speaker);
+      if (t.speakerId != null && t.speakerId !== "" && !labelById.has(t.speakerId)) {
+        labelById.set(t.speakerId, t.speaker);
+      }
     }
-    const assigned = transcriptSegments.map((seg) => {
-      const segStart = Number(seg.start) || 0;
-      const segEnd = Math.max(segStart, Number(seg.end) || segStart);
+    const assigned = splitTranscriptAtTurns(transcriptSegments, sortedTurns).map((seg) => {
+      const { start: segStart, end: segEnd } = segmentTimes(seg);
       const overlapBySpeaker = new Map();
       const firstTurnBySpeaker = new Map();
       for (const turn of sortedTurns) {
@@ -239,19 +257,21 @@ test("alignTranscript matches exact quadratic reference across seeded randomized
       }
       return {
         speakerId: chosenId,
-        speaker: chosenId ? (labelById.get(chosenId) || chosenId) : "Unknown",
+        speaker: assignedSpeakerLabel(chosenId, labelById),
         start: round3Local(segStart),
         end: round3Local(segEnd),
         text: String(seg.text || "").trim(),
       };
     });
+    assigned.sort((a, b) => a.start - b.start || a.end - b.end);
     const merged = [];
     for (const item of assigned) {
       const prev = merged[merged.length - 1];
       const gap = prev ? item.start - prev.end : Infinity;
       const otherIntervened =
         prev &&
-        prev.speakerId &&
+        prev.speakerId != null &&
+        prev.speakerId !== "" &&
         item.speakerId === prev.speakerId &&
         gap > 0 &&
         sortedTurns.some(
@@ -259,27 +279,44 @@ test("alignTranscript matches exact quadratic reference across seeded randomized
             t.speakerId !== prev.speakerId &&
             Math.min(t.end, item.start) - Math.max(t.start, prev.end) >= 0.25,
         );
-      if (prev && prev.speakerId === item.speakerId && gap <= maxMergeGapSec && !otherIntervened) {
+      const finiteBounds =
+        Number.isFinite(item.start) &&
+        Number.isFinite(item.end) &&
+        (!prev || (Number.isFinite(prev.start) && Number.isFinite(prev.end)));
+      if (prev && prev.speakerId === item.speakerId && gap <= maxMergeGapSec && !otherIntervened && finiteBounds) {
+        prev.start = Math.min(prev.start, item.start);
         prev.end = Math.max(prev.end, item.end);
         prev.text = prev.text ? `${prev.text} ${item.text}` : item.text;
       } else {
         merged.push({ ...item });
       }
     }
-    const out = merged.map((b, idx) => ({
-      id: `turn_${idx + 1}`,
-      speakerId: b.speakerId,
-      speaker: b.speaker,
-      start: round3Local(b.start),
-      end: round3Local(b.end),
-      durationSec: round3Local(Math.max(0, b.end - b.start)),
-      overlap: false,
-      text: b.text,
-    }));
+    const out = merged.map((b, idx) => {
+      const start = round3Local(Number.isFinite(b.start) ? Math.max(0, b.start) : b.start);
+      const end = round3Local(Math.max(start, Number.isFinite(b.end) ? Math.max(0, b.end) : b.end));
+      return {
+        id: `turn_${idx + 1}`,
+        speakerId: b.speakerId,
+        speaker: b.speaker,
+        start,
+        end,
+        durationSec: round3Local(Math.max(0, end - start)),
+        overlap: false,
+        text: b.text,
+      };
+    });
     for (let i = 0; i < out.length; i++) {
       for (let j = i + 1; j < out.length; j++) {
         if (out[j].start >= out[i].end) break;
-        if (out[i].speakerId === out[j].speakerId || !out[i].speakerId || !out[j].speakerId) continue;
+        if (
+          out[i].speakerId === out[j].speakerId ||
+          out[i].speakerId == null ||
+          out[i].speakerId === "" ||
+          out[j].speakerId == null ||
+          out[j].speakerId === ""
+        ) {
+          continue;
+        }
         if (Math.min(out[i].end, out[j].end) - Math.max(out[i].start, out[j].start) >= OVERLAP_MIN_SEC) {
           out[i].overlap = true;
           out[j].overlap = true;
@@ -368,10 +405,10 @@ test("alignTranscript handles non-finite segments on clean turns (sorted and uns
   assert.deepEqual(
     sortedInf.map((t) => [t.speakerId, t.text]),
     [
-      ["speaker_1", "early"],
-      [null, "pos inf"],
       ["speaker_1", "neg inf"],
+      ["speaker_1", "early"],
       ["speaker_2", "late"],
+      [null, "pos inf"],
     ],
   );
 
@@ -385,10 +422,10 @@ test("alignTranscript handles non-finite segments on clean turns (sorted and uns
   assert.deepEqual(
     unsortedInf.map((t) => [t.speakerId, t.text]),
     [
-      ["speaker_2", "late"],
-      [null, "pos inf"],
       ["speaker_1", "early"],
       ["speaker_2", "inf end"],
+      ["speaker_2", "late"],
+      [null, "pos inf"],
     ],
   );
 
@@ -531,3 +568,194 @@ test("summarizeSpeakers preserves probInfo scoring, non-probInfo early exit, zer
   assert.equal(nanStats[0].speakingSec, 0);
   assert.equal(Number.isNaN(nanStats[1].speakingSec), true);
 });
+
+test("coerceTimestamp and segmentTimes keep 0, invert collapsed ends, and skip NaN", () => {
+  assert.equal(coerceTimestamp(0, 9), 0);
+  assert.equal(coerceTimestamp(-0, 9), 0);
+  assert.equal(coerceTimestamp("0", 9), 0);
+  assert.equal(coerceTimestamp(undefined, 4), 4);
+  assert.equal(coerceTimestamp(NaN, 4), 4);
+  assert.equal(coerceTimestamp(-2, 4), -2);
+  assert.equal(coerceTimestamp(Infinity, 4), Infinity);
+  assert.deepEqual(segmentTimes({ start: 0, end: 0 }), { start: 0, end: 0 });
+  assert.deepEqual(segmentTimes({ start: 1, end: 0 }), { start: 1, end: 1 });
+  assert.deepEqual(segmentTimes({ start: -5, end: 0 }), { start: -5, end: 0 });
+  assert.equal(assignedSpeakerLabel(0, new Map([[0, "Zero"]])), "Zero");
+  assert.equal(assignedSpeakerLabel(null, new Map()), "Unknown");
+  assert.equal(assignedSpeakerLabel("", new Map()), "Unknown");
+});
+
+test("alignTranscript splits phrases at speaker changes, keeps every word, and stays monotonic", () => {
+  const turns = [
+    { speakerId: "speaker_1", speaker: "Speaker 1", start: 0.0, end: 1.0 },
+    { speakerId: "speaker_2", speaker: "Speaker 2", start: 1.0, end: 2.0 },
+    { speakerId: "speaker_1", speaker: "Speaker 1", start: 2.0, end: 3.0 },
+  ];
+  const split = splitTranscriptAtTurns([{ start: 0.0, end: 3.0, text: "one two three four five six" }], turns);
+  assert.ok(split.length >= 2);
+  assert.equal(split.map((s) => s.text).join(" "), "one two three four five six");
+  const aligned = alignTranscript(turns, [{ start: 0.0, end: 3.0, text: "one two three four five six" }]);
+  assert.equal(aligned.map((t) => t.text).join(" "), "one two three four five six");
+  assert.deepEqual(
+    aligned.map((t) => t.speakerId),
+    ["speaker_1", "speaker_2", "speaker_1"],
+  );
+  for (let i = 1; i < aligned.length; i++) {
+    assert.ok(aligned[i].start >= aligned[i - 1].start, "aligned turns must stay chronological");
+    assert.ok(aligned[i].end >= aligned[i].start);
+  }
+
+  const words = alignTranscript(turns, [
+    { start: 0.0, end: 1.0, text: "one two" },
+    { start: 1.0, end: 2.0, text: "three four" },
+    { start: 2.0, end: 3.0, text: "five six" },
+  ]);
+  assert.deepEqual(
+    words.map((t) => [t.start, t.end, t.speakerId, t.text]),
+    [
+      [0, 1, "speaker_1", "one two"],
+      [1, 2, "speaker_2", "three four"],
+      [2, 3, "speaker_1", "five six"],
+    ],
+  );
+
+  const zeroEnd = alignTranscript(
+    [{ speakerId: "speaker_1", speaker: "Speaker 1", start: 0, end: 2 }],
+    [{ start: 0, end: 0, text: "at zero" }],
+  );
+  assert.equal(zeroEnd[0].start, 0);
+  assert.equal(zeroEnd[0].end, 0);
+  assert.equal(zeroEnd[0].text, "at zero");
+  assert.equal(zeroEnd[0].speakerId, "speaker_1");
+});
+
+test("attachTranscript keeps original speakers and first-appearance labels without skipped numbers", () => {
+  const base = {
+    durationSec: 10,
+    speakerCount: 2,
+    speakers: [
+      { id: "speaker_1", label: "Speaker 1", color: "#0072B2", speakingSec: 2, share: 0.5, turnCount: 1, sampleStartSec: 0, sampleEndSec: 2 },
+      { id: "speaker_2", label: "Speaker 2", color: "#E69F00", speakingSec: 2, share: 0.5, turnCount: 1, sampleStartSec: 5, sampleEndSec: 7 },
+    ],
+    turns: [
+      { id: "turn_1", speakerId: "speaker_1", speaker: "Speaker 1", start: 0, end: 2, durationSec: 2, overlap: false },
+      { id: "turn_2", speakerId: "speaker_2", speaker: "Speaker 2", start: 5, end: 7, durationSec: 2, overlap: false },
+    ],
+  };
+  const attached = attachTranscript(base, [{ start: 0.1, end: 1.9, text: "Only the first speaker talks here." }]);
+  assert.deepEqual(
+    attached.speakers.map((s) => [s.id, s.label, s.turnCount]),
+    [
+      ["speaker_1", "Speaker 1", 1],
+      ["speaker_2", "Speaker 2", 0],
+    ],
+  );
+  assert.equal(attached.speakers.some((s) => s.label === "Speaker 3"), false);
+
+  const numeric = alignTranscript(
+    [
+      { speakerId: 0, speaker: "Zero", start: 0, end: 1.2 },
+      { speakerId: 0, speaker: "Zero", start: 0.8, end: 2.0 },
+    ],
+    [{ start: 0.1, end: 1.9, text: "numeric zero is a real speaker" }],
+  );
+  assert.equal(numeric[0].speakerId, 0);
+  assert.equal(numeric[0].speaker, "Zero");
+  assert.equal(numeric[0].overlap, false);
+
+  const edited = applySpeakerEdits(
+    {
+      speakers: [{ id: 0, label: "Zero", color: "#0072B2", speakingSec: 2, share: 1, turnCount: 1, sampleStartSec: 0, sampleEndSec: 2 }],
+      turns: [{ id: "turn_1", speakerId: 0, speaker: "Zero", start: 0, end: 2, durationSec: 2, overlap: false, text: "Hi" }],
+    },
+    { renames: { 0: "Host" } },
+  );
+  assert.equal(edited.speakers[0].id, 0);
+  assert.equal(edited.speakers[0].label, "Host");
+  assert.equal(edited.turns[0].speaker, "Host");
+});
+
+test("subtitle wrap, escape, cue numbering, and TXT sanitizing stay valid", () => {
+  assert.equal(CAPTION_MAX_LINE, 42);
+  assert.equal(wrapSubtitleLines("short"), "short");
+  const wrapped = wrapSubtitleLines("one two three four five six seven eight nine ten eleven twelve");
+  assert.ok(wrapped.includes("\n"));
+  for (const line of wrapped.split("\n")) assert.ok(line.length <= CAPTION_MAX_LINE);
+  const hard = wrapSubtitleLines("x".repeat(90));
+  assert.deepEqual(hard.split("\n").map((l) => l.length), [42, 42, 6]);
+
+  const result = {
+    durationSec: 12,
+    speakerCount: 2,
+    transcriptAligned: true,
+    speakers: [
+      { id: "speaker_1", label: "Speaker 1", speakingSec: 6, share: 0.5, turnCount: 2, sampleStartSec: 0, sampleEndSec: 3 },
+      { id: "speaker_2", label: "Speaker 2", speakingSec: 6, share: 0.5, turnCount: 1, sampleStartSec: 6, sampleEndSec: 9 },
+    ],
+    turns: [
+      {
+        id: "turn_1",
+        speakerId: "speaker_1",
+        speaker: "Speaker 1",
+        start: 0,
+        end: 0,
+        durationSec: 0,
+        overlap: false,
+        text: "Instant.",
+      },
+      {
+        id: "turn_2",
+        speakerId: "speaker_1",
+        speaker: "Host &\nGuest",
+        start: 1,
+        end: 5,
+        durationSec: 4,
+        overlap: false,
+        text: "Use A < B & C in the notes.",
+      },
+      {
+        id: "turn_3",
+        speakerId: "speaker_2",
+        speaker: "Speaker 2",
+        start: 6,
+        end: 11,
+        durationSec: 5,
+        overlap: false,
+        text: "This caption is long enough that it must wrap onto a second subtitle line for readability.",
+      },
+    ],
+  };
+
+  const srt = formatSpeakersSrt(result);
+  const srtCues = srt.trim().split(/\n\n+/);
+  assert.ok(srtCues.length >= 3);
+  for (let i = 0; i < srtCues.length; i++) {
+    assert.match(srtCues[i], new RegExp(`^${i + 1}\\n`));
+    assert.ok(srtCues[i].split("\n").slice(2).every((line) => line.length <= CAPTION_MAX_LINE));
+  }
+  assert.match(srtCues[0], /^1\n00:00:00,000 --> 00:00:00,001\n/);
+  assert.match(srt, /Host & Guest: Use A B & C in the notes\./);
+  assert.doesNotMatch(srt.replace(/-->/g, ""), /[<>]/);
+
+  const vtt = formatSpeakersVtt(result);
+  assert.ok(vtt.startsWith("WEBVTT\n\n"));
+  assert.match(vtt, /^WEBVTT\n\n1\n00:00:00\.000 --> 00:00:00\.001\n/m);
+  assert.match(vtt, /\n2\n00:00:01\.000 --> 00:00:05\.000\n/);
+  assert.match(vtt, /<v Host &amp; Guest>Use A &lt; B &amp; C in the notes\./);
+  assert.doesNotMatch(vtt, /<v [^>]*[&<][^a]/);
+
+  const txt = formatSpeakersTxt(result);
+  assert.match(txt, /Host & Guest: Use A < B & C in the notes\./);
+  assert.doesNotMatch(txt, /\nGuest/);
+  assert.equal(txt.endsWith("\n"), true);
+
+  const parsed = JSON.parse(formatSpeakersJson(result));
+  assert.equal(parsed.turns.length, 3);
+  assert.equal(parsed.turns[0].speaker, "Speaker 1");
+  assert.equal(parsed.turns[1].text, "Use A < B & C in the notes.");
+  assert.deepEqual(
+    parsed.speakers.map((s) => s.id),
+    ["speaker_1", "speaker_2"],
+  );
+});
+
