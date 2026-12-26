@@ -304,6 +304,8 @@ test("a browser gets a small 404 page and other clients keep the short reply", a
   assert.match(await (await get("/youtube-transcript", { headers: { accept: "text/html" } })).text(), /no longer has YouTube Transcript/);
   const unknown = await (await get("/<b>nope", { headers: { accept: "text/html" } })).text();
   assert.ok(!unknown.includes("nope") && unknown.includes("Nothing lives at this address."));
+  // The whole row opens the tool, not only its name.
+  assert.match(unknown, /<li><a href="\/voice"><strong>Text to Speech<\/strong> [^<]+<\/a><\/li>/);
   for (const accept of [undefined, "*/*", "application/json"]) {
     const plain = await get("/redact", accept ? { headers: { accept } } : undefined);
     assert.equal(plain.status, 404);

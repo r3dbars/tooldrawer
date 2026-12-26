@@ -395,9 +395,10 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
 <main class="content" id="main" tabindex="-1">
   <h1>Page not found</h1>
   <p class="lead">${escapeHtml(retired ? retired.message : "Nothing lives at this address.")} These free tools run in your browser.</p>
-  <ul>${siteTools.map(tool =>
-    `<li><a href="${escapeHtml(tool.path)}">${escapeHtml(tool.name)}</a>. ${escapeHtml(tool.tagline)}</li>`).join("")}</ul>${SHELL_AFTER_BODY}`
-    .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}</style></head>`);
+  <ul class="tool-rows">${siteTools.map(tool =>
+    `<li><a href="${escapeHtml(tool.path)}"><strong>${escapeHtml(tool.name)}</strong> ${escapeHtml(tool.tagline)}</a></li>`).join("")}</ul>${SHELL_AFTER_BODY}`
+    .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}
+.content .tool-rows{list-style:none;margin:24px 0 0;padding:0}.tool-rows li{margin:0;border-top:1px solid var(--line)}.tool-rows a{display:block;padding:12px 0;color:var(--mid);text-decoration:none}.tool-rows strong{display:block}.tool-rows a:hover{background:var(--panel);box-shadow:-12px 0 var(--panel),12px 0 var(--panel)}</style></head>`);
 }
 
 function renderCatalogCard(tool) {
