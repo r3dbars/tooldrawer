@@ -1,6 +1,7 @@
 // Private direct Q4 Mac pilot. From the repository root:
 // node prototypes/flux-q4-device-pilot/run.mjs --inspect   (offline, no GPU)
 // node prototypes/flux-q4-device-pilot/run.mjs --physical (authorized GPU slot only)
+// Add --size 1024 for a separate large square trial. Default is 512.
 // See README.md for required local files, safeguards and interpretation.
 import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
@@ -32,15 +33,17 @@ const prompts = [
 const prepare = `async function prepare(request) {
   const grid = imageGrid(request);
   if (request.action !== "generate" || request.allowDownload !== false || request.reference ||
-      grid.width !== 512 || grid.height !== 512 || navigator.deviceMemory < 8) throw Error();
+      grid.width !== grid.height || navigator.deviceMemory < 8) throw Error();
   const files = await verifyPackage({ manifest: new Blob([compactRaw]), files: request.files },
     compactPin, compactShapes, compactOriginal, 4);
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
   if (adapter?.info?.vendor !== "apple" || adapter.info.isFallbackAdapter !== false ||
       fluxSoftwareGpu(adapter) || !fluxKernelLimits(adapter.limits)) throw Error();
   const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
+  const limit = fluxBufferLimit(grid);
+  if (!limit || Math.min(maxBufferSize, maxStorageBufferBindingSize) < limit) throw Error();
   postMessage({ adapter: { vendor: "apple", maxBufferSize, maxStorageBufferBindingSize } });
-  await generate(request.prompt, files, adapter, grid, fluxBufferLimit(grid));
+  await generate(request.prompt, files, adapter, grid, limit);
 }`;
 
 export function directWorker(source) {
@@ -108,7 +111,7 @@ export function checkSample(samples) {
 
 // Runs in the isolated page. Time from worker creation (or repeat dispatch)
 // through the returned blob. Decode, download and disk checks are separate.
-export async function render({ source, prompt }) {
+export async function render({ source, prompt, size }) {
   const files = Object.fromEntries([...document.querySelector("input").files].map(f => [f.name, f]));
   const start = performance.now();
   if (source) {
@@ -126,12 +129,12 @@ export async function render({ source, prompt }) {
       if (data.status?.includes("Step ")) steps.push(data.status);
       if (data.blob) resolve(data);
     };
-    worker.postMessage({ action: "generate", width: 512, height: 512, seed: 449753799,
+    worker.postMessage({ action: "generate", width: size, height: size, seed: 449753799,
       retain: true, allowDownload: false, prompt, files });
   });
   const ms = performance.now() - start;
   const { blob, width, height, model, reused, resident } = result;
-  if (blob.type !== "image/png" || blob.size > 1100000) throw Error("Unexpected export");
+  if (blob.type !== "image/png" || blob.size > size * size * 4 + 65536) throw Error("Unexpected export");
   const img = document.querySelector("img");
   if (img.src) URL.revokeObjectURL(img.src);
   img.src = document.querySelector("a").href = URL.createObjectURL(blob);
@@ -141,26 +144,27 @@ export async function render({ source, prompt }) {
   return { ms, adapters, steps, previewHash, width, height, model, reused, resident };
 }
 
-export function checkExport(result, bytes, previous) {
+export function checkExport(result, bytes, size, previous) {
   const repeat = !!previous;
   const adapter = result.adapters[0];
+  const limit = Math.max(805306368, size * size * 1024);
   if (!repeat && (adapter?.vendor !== "apple" ||
-      ![adapter.maxBufferSize, adapter.maxStorageBufferBindingSize].every(n => Number.isSafeInteger(n) && n >= 805306368)))
+      ![adapter.maxBufferSize, adapter.maxStorageBufferBindingSize].every(n => Number.isSafeInteger(n) && n >= limit)))
     throw Error("Missing hardware evidence");
-  if (result.model !== "q4" || result.width !== 512 || result.height !== 512 ||
+  if (result.model !== "q4" || result.width !== size || result.height !== size ||
       result.reused !== repeat || result.resident !== true || result.adapters.length !== (repeat ? 0 : 1) ||
       result.steps.length !== 4 || result.steps.some((s, i) => s !== "Drawing · Step " + (i + 1) + " of 4") ||
       !Number.isFinite(result.ms) || !(result.ms > 0 && result.ms <= 360000) || previous?.hash === result.previewHash)
     throw Error("Unexpected Q4 job or stale output");
-  return verifySaved(bytes, result.previewHash);
+  return verifySaved(bytes, result.previewHash, size);
 }
 
-async function run(host, port) {
+async function run(host, port, size) {
   if (!target(host)) throw Error("Requires a physical 16 or 24 GiB Apple Silicon Mac");
   const { inventory, source, paths } = await snapshot();
   const { chromium } = await import("@playwright/test");
   const lock = join(lab, "gpu-dec26.lock");
-  const row = { protocol: "direct-q4-512-v2", started: new Date().toISOString(), qaRun: newQaRun(),
+  const row = { protocol: "direct-q4-v3", size, started: new Date().toISOString(), qaRun: newQaRun(),
     revision: command("git", "rev-parse", "HEAD"), seed: 449753799,
     host, inventory, samples: [], jobs: [], status: "interrupted", quality: "not_run" };
   mkdirSync(output, { recursive: true, mode: 0o700 });
@@ -215,14 +219,14 @@ async function run(host, port) {
         record();
         deadline = setTimeout(() => stop("timeout"), 360000);
         const prompt = prompts[row.jobs.length];
-        const result = await page.evaluate(render, { source: previous ? null : source, prompt });
+        const result = await page.evaluate(render, { source: previous ? null : source, prompt, size });
         clearTimeout(deadline);
         row.jobs.push({ stage, promptHash: sha(prompt), ...result });
         row.stage = stage + "_export";
         const [download] = await Promise.all([page.waitForEvent("download"), page.locator("a").click()]);
         const path = join(dir, stage + ".png");
         await download.saveAs(path);
-        previous = checkExport(result, readFileSync(path), previous);
+        previous = checkExport(result, readFileSync(path), size, previous);
         row.jobs.at(-1).png = previous;
         record();
       }
@@ -243,11 +247,14 @@ async function run(host, port) {
 }
 
 if (isMain(import.meta)) {
-  const args = readArgs(null, import.meta, { inspect: { type: "boolean" }, physical: { type: "boolean" } });
-  if (Object.keys(args).length !== 1) refuse("Choose --inspect or --physical.", import.meta);
+  const args = readArgs(null, import.meta, { inspect: { type: "boolean" }, physical: { type: "boolean" },
+    size: { type: "string", default: "512" } });
+  if (args.inspect === args.physical) refuse("Choose --inspect or --physical.", import.meta);
+  if (!["512", "1024"].includes(args.size)) refuse("Choose --size 512 or --size 1024.", import.meta);
+  const size = Number(args.size);
   const host = hardware();
   if (args.inspect) {
-    const report = { host, target: target(host), generation: "not_run",
+    const report = { host, target: target(host), size, generation: "not_run",
       counters: host.platform === "darwin" ? sample() : null };
     try {
       report.inventory = (await snapshot()).inventory;
@@ -261,6 +268,6 @@ if (isMain(import.meta)) {
     if (process.env.TOOLDRAWER_DIAGNOSTICS !== "audit" || !Number.isInteger(port) ||
         port < 1024 || port > 65535 || [60948, 60949, 61758, 61759].includes(port))
       refuse("Use audit diagnostics and a separate QA_PORT.", import.meta);
-    await run(host, port);
+    await run(host, port, size);
   }
 }

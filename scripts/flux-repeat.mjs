@@ -12,9 +12,9 @@ import { parsePng, sha256Hex } from "./fixtures/encoders.mjs";
 import { localOrigin } from "./qa/flux-browser.mjs";
 import { newQaRun } from "../src/telemetry/qa-run.js";
 
-export function verifySaved(bytes, previewHash) {
+export function verifySaved(bytes, previewHash, size = 512) {
   const { width, height, channels, pixels } = parsePng(bytes);
-  assert.deepEqual([width, height], [512, 512]);
+  assert.deepEqual([width, height], [size, size]);
   assert.ok(channels === 3 || channels === 4);
   let varied = false;
   for (let i = 0; i < pixels.length; i += channels) {

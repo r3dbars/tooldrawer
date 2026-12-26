@@ -10,7 +10,8 @@ import { checkExport, checkSample, directWorker, render, target } from "./run.mj
 
 test("physical mode requires explicit opt-in, audit and an independent port", () => {
   const path = fileURLToPath(new URL("run.mjs", import.meta.url));
-  for (const args of [[], ["--inspect", "--physical"], ["--physical"], ["--unknown"], ["--help"]]) {
+  for (const args of [[], ["--inspect", "--physical"], ["--physical"], ["--unknown"], ["--help"],
+    ["--size", "1024"], ["--inspect", "--size", "768"]]) {
     const run = spawnSync(process.execPath, [path, ...args], { encoding: "utf8",
       env: { ...process.env, QA_PORT: "61758", TOOLDRAWER_DIAGNOSTICS: "audit" } });
     assert.equal(run.status, args[0] === "--help" ? 0 : 2);
@@ -40,83 +41,95 @@ const limits = { maxBufferSize: 805306368, maxStorageBufferBindingSize: 80530636
   maxComputeWorkgroupStorageSize: 16384, maxComputeWorkgroupsPerDimension: 65535, maxStorageBuffersPerShaderStage: 8 };
 const steps = [1, 2, 3, 4].map(i => "Drawing · Step " + i + " of 4");
 
-test("current compact worker checks Q4 files and Apple adapter before dispatch, then reuses one session", async () => {
-  const raw = Buffer.from("{}"), pin = sha256Hex(raw);
-  assert.throws(() => compactWorker(fluxCompact.q4, raw), /pin/);
-  const source = directWorker(compactWorker(fluxCompact.q4, raw, pin));
-  assert.doesNotMatch(source, /\bfetch\(|importScripts\(/);
-  assert.throws(() => directWorker(""), /layout/);
-  for (const mode of ["invalid", "fallback", "unknown", "software", "vendor", "small", "low", "ok"]) {
-    const messages = [];
-    let checks = 0, requests = 0, draws = 0;
-    const context = { self: {}, Blob, setTimeout: () => 1, clearTimeout() {}, postMessage: m => messages.push(m),
-      navigator: { deviceMemory: mode === "low" ? 4 : 8, locks: { request: (_k, _o, fn) => fn({}) },
-        gpu: { requestAdapter() {
-          requests++;
-          return { info: { vendor: mode === "vendor" ? "unknown" : "apple",
-            isFallbackAdapter: mode === "unknown" ? undefined : mode === "fallback",
-            description: mode === "software" ? "SwiftShader" : "" },
-          limits: mode === "small" ? { ...limits, maxBufferSize: 1 } : limits };
-        } } } };
-    runInNewContext(source + `
-      generate = async (prompt, files, adapter, grid, limit) => {
-        fixtureDraw(prompt, !!resident, limit);
-        resident ??= { side: grid };
-      };
-    `, context);
-    context.fixtureDraw = (prompt, reused, limit) => {
-      assert.equal(prompt, draws ? "two" : "one");
-      assert.equal(reused, !!draws);
-      if (!draws) assert.equal(limit, 805306368);
-      draws++;
-    };
-    context.verifyPackage = async ({ files, manifest }, actualPin, _shapes, _original, bits) => {
-      assert.equal(files.token, true);
-      assert.equal(await manifest.text(), "{}");
-      assert.equal(actualPin, pin);
-      assert.equal(bits, 4);
-      checks++;
-      if (mode === "invalid") throw Error();
-      return files;
-    };
-    for (const prompt of mode === "ok" ? ["one", "two"] : ["one"])
-      await context.self.onmessage({ data: { action: "generate", width: 512, height: 512, retain: true,
-        allowDownload: false, prompt, files: { token: true } } });
-    assert.equal(checks, mode === "low" ? 0 : 1);
-    assert.equal(requests, ["low", "invalid"].includes(mode) ? 0 : 1);
-    assert.equal(draws, mode === "ok" ? 2 : 0);
-    assert.equal(!!messages.at(-1).error, mode !== "ok");
-  }
-});
+for (const size of [512, 1024]) {
+  const required = size === 512 ? 805306368 : 1073741824;
+  const capable = { ...limits, maxBufferSize: required, maxStorageBufferBindingSize: required };
 
-test("two synthetic file exports pass only with verified preview, model, steps and actual reuse", async () => {
-  const anchor = {}, img = { decode: async () => {} };
-  const pixels = Buffer.alloc(512 * 512 * 4, 255);
-  const page = { window: {}, document: { querySelector: s => s === "img" ? img : s === "input"
-    ? { files: [{ name: "text.bin" }] } : anchor }, performance, URL, Blob, fetch, crypto };
-  let count = 0, bytes;
-  page.Worker = class {
-    postMessage(job) {
-      assert.equal(job.allowDownload, false);
-      assert.equal(job.files["text.bin"].name, "text.bin");
-      assert.equal(job.prompt, count ? "second" : "first");
-      if (!count) this.onmessage({ data: { adapter: { vendor: "apple", ...limits } } });
-      for (const status of steps) this.onmessage({ data: { status } });
-      pixels[0] = count++;
-      bytes = encodePng(512, 512, pixels);
-      this.onmessage({ data: { blob: new Blob([bytes], { type: "image/png" }), width: 512, height: 512,
-        reused: count === 2, resident: true, model: "q4" } });
+  test(size + " compact worker checks Q4 files and Apple adapter before dispatch, then reuses one session", async () => {
+    const raw = Buffer.from("{}"), pin = sha256Hex(raw);
+    assert.throws(() => compactWorker(fluxCompact.q4, raw), /pin/);
+    const source = directWorker(compactWorker(fluxCompact.q4, raw, pin));
+    assert.doesNotMatch(source, /\bfetch\(|importScripts\(/);
+    assert.throws(() => directWorker(""), /layout/);
+    for (const mode of ["invalid", "fallback", "unknown", "software", "vendor", "small", "low", "ok"]) {
+      const messages = [];
+      let checks = 0, requests = 0, draws = 0;
+      const context = { self: {}, Blob, setTimeout: () => 1, clearTimeout() {}, postMessage: m => messages.push(m),
+        navigator: { deviceMemory: mode === "low" ? 4 : 8, locks: { request: (_k, _o, fn) => fn({}) },
+          gpu: { requestAdapter() {
+            requests++;
+            return { info: { vendor: mode === "vendor" ? "unknown" : "apple",
+              isFallbackAdapter: mode === "unknown" ? undefined : mode === "fallback",
+              description: mode === "software" ? "SwiftShader" : "" },
+            limits: mode === "small" ? { ...capable, maxBufferSize: required - 1 } : capable };
+          } } } };
+      runInNewContext(source + `
+        generate = async (prompt, files, adapter, grid, limit) => {
+          fixtureDraw(prompt, !!resident, limit);
+          resident ??= { limit };
+        };
+      `, context);
+      context.fixtureDraw = (prompt, reused, limit) => {
+        assert.equal(prompt, draws ? "two" : "one");
+        assert.equal(reused, !!draws);
+        if (!draws) assert.equal(limit, required);
+        draws++;
+      };
+      context.verifyPackage = async ({ files, manifest }, actualPin, _shapes, _original, bits) => {
+        assert.equal(files.token, true);
+        assert.equal(await manifest.text(), "{}");
+        assert.equal(actualPin, pin);
+        assert.equal(bits, 4);
+        checks++;
+        if (mode === "invalid") throw Error();
+        return files;
+      };
+      for (const prompt of mode === "ok" ? ["one", "two"] : ["one"])
+        await context.self.onmessage({ data: { action: "generate", width: size, height: size, retain: true,
+          allowDownload: false, prompt, files: { token: true } } });
+      assert.equal(checks, mode === "low" ? 0 : 1);
+      assert.equal(requests, ["low", "invalid"].includes(mode) ? 0 : 1);
+      assert.equal(draws, mode === "ok" ? 2 : 0);
+      assert.equal(!!messages.at(-1).error, mode !== "ok");
     }
-  };
-  const dispatch = runInNewContext("(" + render + ")", page);
-  const first = await dispatch({ source: "fixture", prompt: "first" });
-  const saved = checkExport(first, bytes);
-  assert.equal(img.src, anchor.href);
-  for (const bad of [{ steps: steps.slice(1) }, { adapters: [] }, { model: "q8" }, { resident: false },
-    { previewHash: "wrong" }, { reused: true }, { ms: 0 }]) assert.throws(() => checkExport({ ...first, ...bad }, bytes));
-  assert.throws(() => checkExport({ ...first, reused: true, adapters: [] }, bytes, saved), /stale/);
-  const next = await dispatch({ source: null, prompt: "second" });
-  assert.notEqual(checkExport(next, bytes, saved).hash, saved.hash);
-  assert.throws(() => checkExport(next, bytes.subarray(0, -1), saved));
-  URL.revokeObjectURL(img.src);
-});
+  });
+
+  test(size + " synthetic file exports pass only with verified preview, model, steps and actual reuse", async () => {
+    const anchor = {}, img = { decode: async () => {} };
+    const pixels = Buffer.alloc(size * size * 4, 255);
+    const page = { window: {}, document: { querySelector: s => s === "img" ? img : s === "input"
+      ? { files: [{ name: "text.bin" }] } : anchor }, performance, URL, Blob, fetch, crypto };
+    let count = 0, bytes;
+    page.Worker = class {
+      postMessage(job) {
+        assert.equal(job.allowDownload, false);
+        assert.deepEqual([job.width, job.height], [size, size]);
+        assert.equal(job.files["text.bin"].name, "text.bin");
+        assert.equal(job.prompt, count ? "second" : "first");
+        if (!count) this.onmessage({ data: { adapter: { vendor: "apple", ...capable } } });
+        for (const status of steps) this.onmessage({ data: { status } });
+        pixels[0] = count++;
+        bytes = encodePng(size, size, pixels);
+        this.onmessage({ data: { blob: new Blob([bytes], { type: "image/png" }), width: size, height: size,
+          reused: count === 2, resident: true, model: "q4" } });
+      }
+    };
+    const dispatch = runInNewContext("(" + render + ")", page);
+    const first = await dispatch({ size, source: "fixture", prompt: "first" });
+    const saved = checkExport(first, bytes, size);
+    const other = size === 512 ? 1024 : 512;
+    const otherPixels = Buffer.alloc(other * other * 4, 255);
+    otherPixels[0] = 0;
+    const wrong = encodePng(other, other, otherPixels);
+    assert.throws(() => checkExport({ ...first, previewHash: sha256Hex(wrong) }, wrong, size),
+      { code: "ERR_ASSERTION", operator: "deepStrictEqual" });
+    assert.equal(img.src, anchor.href);
+    for (const bad of [{ steps: steps.slice(1) }, { adapters: [] }, { model: "q8" }, { resident: false },
+      { previewHash: "wrong" }, { reused: true }, { ms: 0 }]) assert.throws(() => checkExport({ ...first, ...bad }, bytes, size));
+    assert.throws(() => checkExport({ ...first, reused: true, adapters: [] }, bytes, size, saved), /stale/);
+    const next = await dispatch({ size, source: null, prompt: "second" });
+    assert.notEqual(checkExport(next, bytes, size, saved).hash, saved.hash);
+    assert.throws(() => checkExport(next, bytes.subarray(0, -1), size, saved));
+    URL.revokeObjectURL(img.src);
+  });
+}
