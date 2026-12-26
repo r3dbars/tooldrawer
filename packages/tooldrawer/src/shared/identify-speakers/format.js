@@ -3,6 +3,7 @@
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
+import { subtitleBlocks, subtitleText } from "../formats.js";
 import {
   assignSegmentsToSpeakers,
   buildInterveneIndex,
@@ -261,26 +262,10 @@ function parseTimestampToken(raw) {
   return NaN;
 }
 
-function stripCueTags(text) {
-  return String(text || "")
-    .replace(/<v\s+[^>]*>/gi, "")
-    .replace(/<\/?[^>]+>/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function parseSrtOrVtt(text) {
-  const normalized = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  const blocks = normalized.split(/\n{2,}/);
   const segments = [];
 
-  for (const rawBlock of blocks) {
-    const lines = rawBlock.split("\n").map((l) => l.trimEnd());
-    if (!lines.length) continue;
-    const first = lines[0].trim();
-    if (!first || /^WEBVTT\b/i.test(first) || /^NOTE\b/i.test(first) || /^STYLE\b/i.test(first) || /^REGION\b/i.test(first)) {
-      continue;
-    }
+  for (const lines of subtitleBlocks(text)) {
     const timeIdx = lines.findIndex((l) => l.includes("-->"));
     if (timeIdx < 0) continue;
     const timeLine = lines[timeIdx];
@@ -289,7 +274,7 @@ function parseSrtOrVtt(text) {
     const start = parseTimestampToken(match[1]);
     const end = parseTimestampToken(match[2]);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    const body = stripCueTags(lines.slice(timeIdx + 1).join(" "));
+    const body = subtitleText(lines.slice(timeIdx + 1));
     if (!body) continue;
     segments.push({
       start: round3(Math.max(0, start)),
@@ -301,35 +286,66 @@ function parseSrtOrVtt(text) {
 }
 
 function extractJsonSegments(obj) {
-  const list = Array.isArray(obj)
-    ? obj
-    : Array.isArray(obj?.segments)
-      ? obj.segments
-      : Array.isArray(obj?.chunks)
-        ? obj.chunks
-        : Array.isArray(obj?.words)
-          ? obj.words
-          : Array.isArray(obj?.turns)
-            ? obj.turns
-            : null;
-  if (!list) return null;
+  if (Array.isArray(obj)) return readJsonRows(obj);
+  const phrases = [obj?.segments, obj?.chunks].find((rows) => Array.isArray(rows) && rows.length);
+  if (!Array.isArray(obj?.words) || !obj.words.length) return readJsonRows(phrases || obj?.turns);
+  const text = typeof obj.text === "string" ? obj.text.trim() : "";
+  if (!phrases && !text) return readJsonRows(obj.words);
 
+  // Transcribe groups words for display. A phrase can span several speakers,
+  // so attribute the words before grouping them into turns and captions.
+  const words = readJsonRows(obj.words, true);
+  const tokens = transcriptTokens(words.map((word) => word.text).join(" "));
+  if (text && transcriptTokens(text).join(" ") !== tokens.join(" ")) {
+    throw conflictingTranscript();
+  }
+
+  // Partial phrases are safe only if their text occurs in order, including repeats.
+  let next = 0;
+  for (const phrase of phrases || []) {
+    for (const token of transcriptTokens(phrase?.text ?? phrase?.word ?? "")) {
+      next = tokens.indexOf(token, next);
+      if (next < 0) throw conflictingTranscript();
+      next++;
+    }
+  }
+  return words;
+}
+
+// Compare "go ." and "go." alike without rewriting the imported words.
+function transcriptTokens(text) {
+  return String(text).match(/[^\s.,!?:;…]+|[.,!?:;…]/gu) || [];
+}
+
+function conflictingTranscript() {
+  return new Error("The transcript text and timed words disagree. Use matching text or supply just one version.");
+}
+
+function readJsonRows(list, requireTimedWords = false) {
+  if (!Array.isArray(list)) return null;
   const out = [];
   for (const item of list) {
-    if (!item || typeof item !== "object") continue;
-    const text = String(item.text ?? item.word ?? "").replace(/\s+/g, " ").trim();
-    if (!text) continue;
-    let start = Number(item.start);
-    let end = Number(item.end);
-    if ((!Number.isFinite(start) || !Number.isFinite(end)) && Array.isArray(item.timestamp)) {
-      start = Number(item.timestamp[0]);
-      end = Number(item.timestamp[1] ?? item.timestamp[0]);
+    const value = item?.text ?? item?.word ?? "";
+    const text = String(value).replace(/\s+/g, " ").trim();
+    let start = item?.start;
+    let end = item?.end;
+    if ((!Number.isFinite(Number(start)) || !Number.isFinite(Number(end))) && Array.isArray(item?.timestamp)) {
+      [start, end] = item.timestamp;
     }
+    if (
+      requireTimedWords &&
+      (typeof value !== "string" || !text || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start)
+    ) {
+      throw new Error("Check the timed words. Each word needs text and a valid start and end time.");
+    }
+    if (!text) continue;
+    start = Number(start);
+    end = Number(end);
     if (!Number.isFinite(start)) continue;
     if (!Number.isFinite(end) || end < start) end = start;
     out.push({ start: round3(Math.max(0, start)), end: round3(Math.max(start, end)), text });
   }
-  return out;
+  return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
 /**
@@ -339,7 +355,7 @@ export function parseTranscript(input, filename = "") {
   if (input && typeof input === "object") {
     const segs = extractJsonSegments(input);
     if (!segs?.length) throw new Error("Transcript JSON does not contain timed segments.");
-    return segs.sort((a, b) => a.start - b.start || a.end - b.end);
+    return segs;
   }
   const raw = String(input ?? "").replace(/^\uFEFF/, "").trim();
   if (!raw) throw new Error("Transcript file is empty.");
@@ -359,7 +375,7 @@ export function parseTranscript(input, filename = "") {
     if (parsed !== null) {
       const segs = extractJsonSegments(parsed);
       if (!segs?.length) throw new Error("Transcript JSON does not contain timed segments.");
-      return segs.sort((a, b) => a.start - b.start || a.end - b.end);
+      return segs;
     }
   }
 

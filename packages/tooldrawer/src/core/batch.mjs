@@ -300,7 +300,7 @@ export async function runBatch({
   if (typeof outputDir !== "string" || !outputDir.trim()) {
     throw inputError("An output folder is required.", "Pass a folder for the results.");
   }
-  const root = resolve(localPath(outputDir.trim()));
+  const root = resolve(localPath(outputDir));
   const manifestPath = join(root, MANIFEST_NAME);
   const omitted = { files: 0, folders: 0 };
   // Only existing subtitle jobs may have legacy filenames. Under the lock
@@ -410,6 +410,11 @@ export async function runBatch({
         for (current of planned) {
           const info = await statOrNull(current.outputPath);
           const record = checkpoints.get(keyOf(current.outputPath));
+          // Planning happens before the lock. Even an unfinished checkpoint
+          // may only be replaced by the tool and format that created it.
+          if (record && (record.tool !== current.tool || record.format !== (current.format ?? null))) {
+            throw inTheWay(current.outputPath);
+          }
           if (!info) { found.push(null); continue; }
           if (!info.isFile() || !record?.output?.sha256) throw inTheWay(current.outputPath);
           const now = await hashFile(current.outputPath, signal);
@@ -437,8 +442,7 @@ export async function runBatch({
           let previous = input.sha256;
           const intact = prefix.every(step => {
             const record = checkpoints.get(keyOf(step.outputPath));
-            if (!record?.itemDone || record.input?.sha256 !== previous || !record.output?.sha256 ||
-                record.tool !== step.tool || record.format !== (step.format ?? null)) return false;
+            if (!record?.itemDone || record.input?.sha256 !== previous || !record.output?.sha256) return false;
             previous = record.output.sha256;
             return true;
           });
@@ -458,8 +462,7 @@ export async function runBatch({
           current = step;
           signal?.throwIfAborted();
           const { record, output: kept } = found[at] ?? {};
-          const matches = kept && !found[at].retry && record.tool === step.tool && record.format === (step.format ?? null) &&
-            record.input?.sha256 === input.sha256;
+          const matches = kept && !found[at].retry && record.input?.sha256 === input.sha256;
           let output = kept;
           if (!matches) {
             // Finished work stays. Only an unfinished item's own leftovers are redone.

@@ -25,7 +25,7 @@ import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
-const BATCH_STEPS = LOCAL_TOOLS.map((tool) => tool.cliName);
+const BATCH_STEPS = BATCH.jsonSchema.input.properties.steps.items.enum;
 // Trimming a path can select a different file or folder.
 const INPUT_PATH = z.string().min(1).refine(value => /\S/.test(value), "Provide a nonblank input path.");
 
@@ -860,8 +860,8 @@ export function createMcpServer({
           .describe('Steps to run on each file in order, such as ["edit-video", "transcribe"]. Each must accept what the step before it saves. speak reads .txt files.'),
         outputDir: z
           .string()
-          .trim()
           .min(1)
+          .refine(value => /\S/.test(value), "Provide a nonblank output folder.")
           .describe("Absolute folder path for the results and manifest, such as /recordings/transcripts. It cannot be an input folder. Use the same one to resume."),
         voice: z.string().trim().min(1).optional().describe("Preset for all speak steps, such as Emma (British). Default af_heart."),
         width: z.number().int().min(1).max(3072).optional().describe("Width for upscale in pixels, up to 3× input."),
