@@ -103,3 +103,65 @@ export async function uploadTensor(device, files, name) {
     throw error;
   }
 }
+
+// The optional picture encoder sits in a folder of its own inside the model's.
+// The file is named by its hash, so an older version counts as missing.
+export async function readEncoder(dir, pin, digest) {
+  const edit = { total: pin.bytes, stored: 0, ready: false };
+  try {
+    const folder = await dir.getDirectoryHandle("encoder");
+    const handle = await folder.getFileHandle(pin.sha256), file = await handle.getFile();
+    edit.stored = Math.min(file.size, pin.bytes);
+    if (file.size !== pin.bytes) return { edit };
+    for (let i = 0; i < pin.parts.length; i++) {
+      const bytes = await file.slice(i * 4194304, (i + 1) * 4194304).arrayBuffer();
+      if (await digest(bytes) !== pin.parts[i]) return { edit };
+    }
+    edit.ready = true;
+    return { edit, handle, file };
+  } catch {
+    // An unreadable copy only matters to an edit, which asks to replace it.
+    return { edit };
+  }
+}
+
+// Fetch only blocks that are missing or damaged. The caller has consent.
+export async function saveEncoder(dir, pin, digest, url, report) {
+  const folder = await dir.getDirectoryHandle("encoder", { create: true });
+  for await (const name of folder.keys())
+    if (name !== pin.sha256) await folder.removeEntry(name, { recursive: true });
+  const handle = await folder.getFileHandle(pin.sha256, { create: true });
+  const stream = await handle.createSyncAccessHandle(), missing = [];
+  try {
+    if (stream.getSize() > pin.bytes) stream.truncate(pin.bytes);
+    let total = 0, received = 0;
+    for (let i = 0; i < pin.parts.length; i++) {
+      const at = i * 4194304, view = new Uint8Array(Math.min(4194304, pin.bytes - at));
+      if (stream.getSize() >= at + view.length && stream.read(view, { at }) === view.length &&
+          await digest(view) === pin.parts[i]) continue;
+      missing.push([i, at, view.length]);
+      total += view.length;
+    }
+    for (const [i, at, size] of missing) {
+      let bytes;
+      try {
+        const response = await fetch(url + "?part=" + i, { cache: "no-store", redirect: "error" });
+        if (!response.ok) throw Error();
+        bytes = new Uint8Array(await response.arrayBuffer());
+      } catch {
+        throw Error("Download interrupted. Retry to resume.");
+      }
+      if (bytes.length !== size || await digest(bytes) !== pin.parts[i])
+        throw Error("The model download failed verification. Retry to resume.");
+      if (stream.write(bytes, { at }) !== size) throw Error("Could not save the model. Check free disk space.");
+      stream.flush();
+      received += size;
+      report({ received, total, edit: true });
+    }
+  } finally {
+    stream.close();
+  }
+  const saved = await readEncoder(dir, pin, digest);
+  if (!saved.file) throw Error("Could not save the model. Check free disk space.");
+  return saved;
+}

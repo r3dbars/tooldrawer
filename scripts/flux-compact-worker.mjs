@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { expectedEncoder, openEncoder, verifyEncoder } from "./flux-compact-encoder.mjs";
 import * as loader from "./flux-compact-loader.mjs";
 import { packedWGSL } from "../prototypes/flux-quant/packed.mjs";
 import { packedBody } from "../prototypes/flux-q8-render/trial.mjs";
@@ -16,8 +17,11 @@ const lab = join(homedir(), "tooldrawer-lab/flux/runs/q8-next");
 const folders = { q4: join(lab, "q4pack/artifacts"), q8: join(lab, "package/artifacts") };
 const source = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
-export function compactWorker(pack, raw, pin = pack.pin) {
-  if (createHash("sha256").update(raw).digest("hex") !== pin) throw Error("The " + pack.id + " manifest does not match its pin.");
+const sha256 = raw => createHash("sha256").update(raw).digest("hex");
+
+// Pass the opened encoder package to offer edits. Without it a reference is refused.
+export function compactWorker(pack, raw, pin = pack.pin, encoder = null) {
+  if (sha256(raw) !== pin) throw Error("The " + pack.id + " manifest does not match its pin.");
   let code = source("public/flux/engine.js");
   // Fail the launch if the engine moved, instead of serving a half-patched one.
   function patch(before, after) {
@@ -32,12 +36,73 @@ export function compactWorker(pack, raw, pin = pack.pin) {
   patch('return "klein-" + version;', "return " + JSON.stringify(pack.directory) + ";");
   patch(section("  let manifest;\n", "  if ((direct || revision"), "  const manifest = JSON.parse(compactRaw);\n");
   patch('"/flux/files/"', JSON.stringify("/flux/" + pack.id + "/files/"));
-  patch("await generate(prompt, files, a, grid, limit, picture);",
-    "await generate(prompt, await verifyPackage({ manifest: new Blob([compactRaw]), files }, compactPin, compactShapes, compactOriginal, " + pack.bits + "), a, grid, limit);");
+  patch("await generate(prompt, files, a, grid, limit, picture);", `
+  const model = await verifyPackage({ manifest: new Blob([compactRaw]), files }, compactPin, compactShapes, compactOriginal, ${pack.bits});
+  if (picture) {
+    const extra = await verifyEncoder({ manifest: new Blob([compactEncoder.raw]), file: encoder.file },
+      compactEncoder.pin, compactShapes, compactOriginal);
+    model.blobs = { ...model.blobs, "encoder.bin": encoder.file };
+    model.expected = new Map([...model.expected, ...extra.expected]);
+    model.tensors = { ...model.tensors, ...extra.tensors };
+  }
+  await generate(prompt, model, a, grid, limit, picture);
+`);
+  patch("    handle, size: files[name].size, stamp: files[name].lastModified,\n  }));\n", `
+    handle, size: files[name].size, stamp: files[name].lastModified,
+  })).concat(picture ? { handle: encoder.handle, size: encoder.file.size, stamp: encoder.file.lastModified } : []);
+  if (resident && picture) resident.edits = true;
+`);
+  // Edits need one extra file with its own consent. Check it whenever the model
+  // is checked, but fetch it only for an edit, after the model itself is whole.
+  patch("  if (action === \"inspect\") {\n    let ready", `
+  let encoder;
+  async function checkEncoder() {
+    encoder = compactEncoder && await readEncoder(dir, compactEncoder.file, digest);
+    compactEdit = encoder?.edit;
+  }
+  if (action === "inspect") {
+    await checkEncoder();
+    let ready`);
+  patch("      stored, total, revision: manifest.revision,\n      ready,\n", `
+      stored, total, revision: manifest.revision,
+      ready, ...(compactEdit && { edit: compactEdit }),
+`);
+  patch("  if (stored < total) requireDownload();\n", `
+  if (stored < total) requireDownload();
+  await checkEncoder();
+  if (picture && !encoder.file && request.allowEditDownload !== true)
+    throw Object.assign(Error("Edit download needed"), { code: "needs_edit_download" });
+`);
+  patch('  postMessage({\n    status: received ? "Download complete.', `
+  if (picture && !encoder.file) {
+    status("Copying the picture encoder…");
+    encoder = await saveEncoder(dir, compactEncoder.file, digest,
+      self.location.origin + "/flux/${pack.id}/encoder/encoder.bin", transfer => postMessage({ transfer }));
+    compactEdit = encoder.edit;
+  }
+  postMessage({
+    status: received ? "Download complete.`);
+  patch('  if (action === "remove") {\n', `
+  if (action === "remove" && request.part === "encoder") {
+    try {
+      await remove(await root.getDirectoryHandle(directory(pinnedRevision)), "encoder", true);
+    } catch (error) {
+      if (error.name !== "NotFoundError") throw error;
+    }
+    return prepare({ ...request, action: "inspect" });
+  }
+  if (action === "remove") {
+`);
+  patch('    self.importScripts(self.location.origin + "/flux/edit.js");\n    picture = await self.fluxEdit.prepare(reference);\n',
+    "    picture = await readPicture(reference);\n");
   patch("This can use up to 16 GB.", "This can use up to " + pack.size + ".");
   patch("  const { action, width = data.size, height = data.size } = data;\n", `
   const { action } = data;
-  if (action === "generate" && data.reference != null)
+  // A warm job never reaches prepare(), which checks this for the others.
+  if (data.revision !== undefined && data.revision !== compactOriginal.revision)
+    throw Error("Invalid model revision. Reload and try again.");
+  const reference = action === "generate" && data.reference != null;
+  if (reference && !compactEncoder)
     throw Object.assign(Error("Choose Original to edit a picture."), { code: "edit_unavailable" });
   const grid = action === "generate" ? imageGrid(data) : null;
   // Test harnesses can repeat a picture. The panel never sends a seed.
@@ -47,12 +112,18 @@ export function compactWorker(pack, raw, pin = pack.pin) {
   // for the largest binding any size needs, or as much as this GPU allows.
   patch("  retain = !data.reference && action === \"generate\" && data.retain === true;\n", `
   ranOut = false;
-  retain = action === "generate" && data.retain === true && fits(grid);
+  retain = action === "generate" && data.retain === true && fits(grid, reference);
 `);
-  patch("    retain = false;\n    await prepare({", "    retain = false;\n    ranOut = true;\n    await prepare({");
+  patch("    retain = false;\n    await prepare({ ...data, allowDownload: false });",
+    "    retain = false;\n    ranOut = true;\n    await prepare({ ...data, allowDownload: false, allowEditDownload: false });");
   patch("  if (!retain || resident?.width !== width || resident?.height !== height) release();",
-    "  if (!retain || resident?.limit < sizeLimit(grid)) release();");
-  patch("await generate(data.prompt, null, null, resident.side);", "await generate(data.prompt, null, null, grid);");
+    "  if (!retain || resident?.limit < sizeLimit(grid) || reference && !resident?.edits) release();");
+  patch("    if (resident) {\n      status(", `
+    const picture = resident && reference ? await readPicture(data.reference) : null;
+    if (picture && resident.limit < editLimit(grid, picture)) release();
+    if (resident) {
+      status(`);
+  patch("await generate(data.prompt, null, null, resident.side);", "await generate(data.prompt, null, null, grid, null, picture);");
   patch("    resident.width = width;\n    resident.height = height;\n", "");
   patch("      maxStorageBufferBindingSize: limit,\n      maxBufferSize: limit,\n    },\n  });\n  const session = { d, side,", `
       maxStorageBufferBindingSize: granted,
@@ -67,6 +138,10 @@ export function compactWorker(pack, raw, pin = pack.pin) {
 `);
   patch('  if (error?.code === "needs_download")', `
   if (error?.code === "edit_unavailable") return { code: error.code, error: error.message };
+  if (error?.code === "needs_edit_download")
+    return { code: error.code, error: "Editing a picture needs one more file, " + Math.ceil(compactEdit.total / 1e6) + " MB.", edit: compactEdit };
+  if (error?.code === "bad_reference")
+    return { code: error.code, error: "Couldn’t read that picture. Try another PNG or JPEG." };
   if (error?.code === "needs_download")`);
   patch("crypto.getRandomValues(new Uint32Array(1))[0]", "compactSeed ?? crypto.getRandomValues(new Uint32Array(1))[0]");
   patch(section("  const meta = await (", "  const { model, added_tokens"), "  const meta = compactShapes;\n");
@@ -84,26 +159,43 @@ export function compactWorker(pack, raw, pin = pack.pin) {
   patch("    const blob = await main();\n", `    const blob = await main();
     if (!reused && session.loaded.size !== files.expected.size) throw Error("Incomplete model");
 `);
-  patch("      blob,\n      width,", '      blob,\n      model: "' + pack.id + '",\n      pressure: ranOut,\n      width,');
+  patch("      blob,\n      width,", '      blob,\n      model: "' + pack.id + '",\n      pressure: ranOut,\n      ...(compactEdit && { edit: compactEdit }),\n      width,');
   return `const compactRaw = ${JSON.stringify(raw.toString())};
 const compactPin = ${JSON.stringify(pin)}, compactReader = ${JSON.stringify(packedWGSL(pack.bits))}, compactPacked = new WeakSet();
 const compactShapes = ${source("public/flux/shapes.json")};
 const compactOriginal = ${source("public/flux/manifest.json")};
-let compactSeed = null, ranOut = false;
+const compactEncoder = ${encoder ? JSON.stringify({ raw: encoder.raw.toString(), pin: sha256(encoder.raw), file: encoder.pin }) : "null"};
+let compactSeed = null, compactEdit, ranOut = false;
 // Keep every weight on the GPU only while the busiest moment, decoding, stays
 // under what the original engine needs for a 1024 picture. Decoding holds 4,608
-// bytes a pixel beside the weights. Otherwise load and drop them in stages.
-function fits({ width, height }) {
-  return ${pack.bytes} + width * height * 4608 <= 9e9;
+// bytes a pixel beside the weights. An edit adds its encoder, and reading the
+// largest reference holds 3.24 GB. Otherwise load and drop weights in stages.
+function fits({ width, height }, reference) {
+  const work = width * height * 4608;
+  return ${pack.bytes} + (reference ? compactEncoder.file.bytes + Math.max(work, 3.24e9) : work) <= 9e9;
 }
 // The largest single GPU buffer a text picture needs at this size.
 function sizeLimit({ width, height }) {
   return Math.max(805306368, width * height * 256 * 4);
 }
+// The fused projection covers the text, the picture and the reference.
+function editLimit(grid, picture) {
+  return Math.max(sizeLimit(grid), (512 + grid.N + picture.width * picture.height / 256) * 9 * 3072 * 4);
+}
+async function readPicture(blob) {
+  try {
+    return await self.fluxEdit.prepare(blob);
+  } catch {
+    throw Object.assign(Error("Bad reference"), { code: "bad_reference" });
+  }
+}
 ${source("prototypes/flux-quant/packed.mjs").replaceAll("export ", "")}
 ${packedBody}
 ${Object.values(loader).join("\n")}
+${expectedEncoder}
+${verifyEncoder}
 ${source("public/flux/kernels.js")}
+${encoder ? source("public/flux/edit.js") : ""}
 ${code}`;
 }
 
@@ -111,10 +203,15 @@ ${code}`;
 // checked again on every read, and by the browser before it stores them.
 export async function openCompact(directories = {}) {
   const engines = new Map(), pins = {}, paths = {};
+  // Text pictures never need the encoder, so a missing or bad one only hides edits.
+  const encoder = await openEncoder(directories.encoder).catch(error => {
+    if (error.code !== "ENOENT") console.warn("Reference edits are off. " + error.message);
+    return null;
+  });
   for (const pack of Object.values(fluxCompact)) {
     const directory = directories[pack.id] ?? folders[pack.id];
     const raw = await readFile(join(directory, "manifest.json"));
-    engines.set(pack.engine, compactWorker(pack, raw));
+    engines.set(pack.engine, compactWorker(pack, raw, pack.pin, encoder));
     let total = 0;
     for (const [name, pin] of Object.entries(JSON.parse(raw).files)) {
       const path = join(directory, name), info = await lstat(path);
@@ -123,14 +220,19 @@ export async function openCompact(directories = {}) {
       pins[pack.id + "/" + name] = pin;
       paths[pack.id + "/" + name] = path;
     }
+    if (encoder) {
+      pins[pack.id + "/encoder.bin"] = encoder.pin;
+      paths[pack.id + "/encoder.bin"] = encoder.path;
+    }
     if (total !== pack.bytes) throw Error("The " + pack.id + " package size does not match the page.");
   }
   return {
     engines,
     // /flux/q4/files/text.bin?part=0 becomes the name q4/text.bin, block 0.
+    // The encoder has its own route, so a model's own files never include it.
     part(url) {
-      const [, id, rest] = /^\/flux\/(q[48])\/files\/([^/]+)$/.exec(url) ?? [];
-      return id ? modelPart("/flux/files/" + id + "/" + rest, pins) : null;
+      const [, id, kind, rest] = /^\/flux\/(q[48])\/(files|encoder)\/([^/]+)$/.exec(url) ?? [];
+      return id && (kind === "encoder") === rest.startsWith("encoder.bin?") ? modelPart("/flux/files/" + id + "/" + rest, pins) : null;
     },
     read: part => readPart(paths[part.name], pins[part.name], part),
   };
