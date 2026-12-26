@@ -116,6 +116,7 @@
   min-height: 48px;
 }
 .ev-tools svg { width: 19px; height: 19px }
+.studio .ev > .tx-next { margin-top: 2px }
 /* Wide enough for both names, so the key never moves under a thumb. */
 .studio .ev-tools > .ev-delete { min-width: 104px }
 .studio .ev-tools > .ev-delete:enabled { border-color: light-dark(#a77a08, #f5cc58) }

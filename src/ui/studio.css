@@ -92,7 +92,8 @@ body:not(.standalone) .studio {
 }
 .pick small + small { margin-top: 3px; font-size: 13px; color: var(--dim) }
 .tx-next {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.tx-next .act {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
+.tx-next .act,
+.studio .tx-next .studio-btn {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
 /* A stable input key and a single timeline for both recordings. */
 [data-panel="clean-audio"] .studio {
   gap: 8px;

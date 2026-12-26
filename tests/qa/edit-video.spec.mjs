@@ -405,6 +405,39 @@ test("@edit-video @error a cancelled save keeps the cuts and can be saved again"
   expect(Math.abs((await inspect(page, bytes, [])).duration - 10.4)).toBeLessThan(0.1);
 });
 
+test("@edit-video @site @mobile a finished edit opens Add captions without a download", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { panel, button, note } = await open(page);
+  await expect(note).toHaveText("Found 1 filler and 1 long pause.");
+  const next = panel.locator(".tx-next");
+  await expect(next.getByRole("button", { name: "Add captions", exact: true })).toBeVisible();
+  await expect(next.getByRole("button", { name: "Reframe", exact: true })).toBeVisible();
+  for (const name of ["Add captions", "Reframe"]) {
+    const box = await next.getByRole("button", { name, exact: true }).boundingBox();
+    expect(box.height, name).toBeGreaterThanOrEqual(44);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(next.getByRole("button", { name: "Add captions", exact: true })).toBeVisible();
+
+  await panel.locator(".ev-text").press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await expect(note).toHaveText("Nothing left to save. Put some words back.");
+  await expect(button("Save video")).toBeDisabled();
+  await expect(next.getByRole("button", { name: "Add captions", exact: true })).toBeDisabled();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(button("Save video")).toBeEnabled();
+  await expect(next.getByRole("button", { name: "Add captions", exact: true })).toBeEnabled();
+
+  await next.getByRole("button", { name: "Add captions", exact: true }).click();
+  await expect(page).toHaveURL(/\/add-captions$/);
+  const captions = page.locator('main[data-panel="add-captions"]');
+  await expect(captions.locator(".filename")).toHaveText(clip.name);
+  const cancel = captions.getByRole("button", { name: "Cancel", exact: true });
+  if (await cancel.isVisible()) await cancel.click();
+});
+
 test("@edit-video @mobile short-screen progress leaves the picker clear and Cancel steady", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   // Hold each real meter state until the page has measured it, even on a slow machine.
