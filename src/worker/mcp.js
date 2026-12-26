@@ -11,6 +11,7 @@ import { LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH } from "./html.generated.js";
 import { TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
+import { imageBetaNote } from "./flux-handoff.js";
 import { searchFilenames } from "../tools/search-filenames.js";
 import { retiredTool } from "../tools/tool-names.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
@@ -1142,7 +1143,7 @@ function replyCachedLaunch(id, origin, focused, tool, callId) {
   return noteToolResult(jsonRpcOkRaw(id, entry.prefixWithCall + launchMeta(callId) + "}}", PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
 }
 
-async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, search = "") {
+async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, search, imageBeta) {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return invalidRequest();
   const { id, method, params } = msg;
   // Only a missing id marks a notification. A null id is a malformed request.
@@ -1233,6 +1234,13 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
         if (!query.slice(0, 512).trim()) {
           const cached = getFindAllCached(origin, focused);
           return noteToolResult(jsonRpcOkTail(id, cached.tailBytes, cached.tagValue), TOOL_RESULT_DATA);
+        }
+        const note = imageBeta && imageBetaNote(query, origin, imageBeta.audit);
+        if (note) {
+          return jsonRpcOkPayload(id, {
+            query: "generate image", readyNow: [], comingSoon: [], unsupported: NO_TOOL.id,
+            totalLive: LIVE_TOOLS.length, totalCatalog: CATALOG_LIST.length, note,
+          }, false, focused, callId);
         }
         return jsonRpcOkPayload(id, buildFindToolPayload(query, origin, focused), false, focused, callId);
       }
@@ -1353,6 +1361,7 @@ export async function mcpResponse(request, env, ctx, url, asked) {
     const analytics = env?.MCP_POSTHOG === "on"
       ? await mcpAnalytics(env, ctx, request, body, focused ? directoryTools : TOOLS, SERVER_INFO, getHostHint())
       : undefined;
+    const imageBeta = !focused && env?.FLUX_BETA === "1" ? { audit: env.PROBE === "audit" || url.searchParams.get("td_probe") === "audit" } : null;
     async function measured(message, batch = false) {
       if (invalid(message)) return jsonRpcError(null, -32600, "Invalid Request");
       const start = metricsOn || analytics ? Date.now() : 0;
@@ -1371,7 +1380,7 @@ export async function mcpResponse(request, env, ctx, url, asked) {
           catch { /* Reporting must never prevent a launch. */ }
         }
         // A local audit build may plant a fault here (src/worker/dev-fault.js); never set in production.
-        response = env?.[DEV_FAULT]?.(message) ?? await handleRpc(message, origin, asked, focused, getHostHint, ref, url.search);
+        response = env?.[DEV_FAULT]?.(message) ?? await handleRpc(message, origin, asked, focused, getHostHint, ref, url.search, imageBeta);
         return response;
       } catch (err) {
         thrown = err;
