@@ -252,3 +252,101 @@ test("offline removal respects a busy lock and clears only the selected compact 
   assert.equal(p.field.value, prompt);
   assert.equal(p.jobs.length, 0);
 });
+
+const edit = { total: 68_851_712, stored: 4 * 1024 ** 2, ready: false };
+const savedEdit = { ...edit, stored: edit.total, ready: true };
+
+test("a warm text worker cannot reuse edit consent across reference replacements", async t => {
+  const p = await panel(t);
+  p.current().reply({ ...ready, edit });
+  p.submit.click();
+  const text = p.current();
+  assert.ok(!text.sent.allowDownload && !text.sent.allowEditDownload && !text.sent.reference);
+  text.reply({ ...ready, edit, width: 512, height: 512, blob: png("lamp.png", 70, 512, 512), resident: true });
+  await p.attach(png("canary-cup.png", 40));
+  const previousOffer = p.submit.onclick;
+  const file = png("canary-lamp.png", 110);
+  await p.attach(file);
+  previousOffer();
+  assert.equal(p.jobs.length, 2, "the old offer must not start a transfer for the new picture");
+  assert.match(p.submit.textContent, /69 MB/);
+  p.submit.click();
+  assert.equal(p.current().sent.reference, file);
+  assert.equal(p.current().sent.allowEditDownload, true);
+  assert.equal(p.current().sent.allowDownload, false);
+});
+
+test("a cancelled edit cannot carry consent or cached readiness from Q4 to Q8", async t => {
+  const p = await panel(t);
+  p.current().reply({ ...partial, edit });
+  const file = png("ceramic-canary.png", 45);
+  p.size.value = "1024x576";
+  p.size.dispatchEvent(new Event("change"));
+  await p.attach(file);
+  assert.match(p.submit.textContent, /4\.04 GB.*69 MB/);
+  assert.equal(p.jobs.length, 1);
+  p.submit.click();
+  const both = p.current();
+  assert.equal(both.sent.allowDownload, true);
+  assert.equal(both.sent.allowEditDownload, true);
+  both.reply({ transfer: { edit: true, received: edit.stored, total: edit.total } });
+  p.button("Cancel").click();
+  const check = p.current();
+  const larger = await p.choose("q8");
+  larger.reply({ ...partial, total: fluxCompact.q8.bytes, edit: savedEdit });
+  check.reply({ ...ready, edit });
+  both.reply({ error: "Download interrupted. Retry to resume." });
+  assert.equal(p.jobs.length, 4);
+  assert.equal(p.field.value, prompt);
+  assert.match(p.submit.textContent, /download|resume/i);
+  p.submit.click();
+  const { sent } = p.current();
+  assert.deepEqual([sent.width, sent.height], [1024, 576]);
+  assert.equal(sent.reference, file);
+  assert.equal(sent.allowDownload, true);
+  assert.ok(!sent.allowEditDownload);
+});
+
+test("a partial encoder remains removable when the base files are missing", async t => {
+  const p = await panel(t);
+  p.current().reply({ ...partial, stored: 0, edit });
+  const remove = p.button("Remove model");
+  assert.equal(remove.hidden, false);
+  remove.click();
+  assert.equal(p.jobs.length, 2);
+  assert.equal(p.current().sent.action, "remove");
+  assert.equal(p.current().sent.revision, revision);
+  p.current().reply({ stored: 0, ready: false });
+  assert.equal(remove.hidden, true);
+  assert.equal(p.field.value, prompt);
+});
+
+test("discarding a pending reference closes the late bitmap and leaves no draft on a fresh mount", async t => {
+  const decode = Promise.withResolvers(), started = Promise.withResolvers();
+  const p = await panel(t, {
+    createImageBitmap() { started.resolve(); return decode.promise; },
+  });
+  p.current().reply({ ...ready, edit });
+  const pending = p.attach(png("canary-sketch.png", 15));
+  await started.promise;
+  p.button("Cancel reference check").click();
+  const close = t.mock.fn();
+  decode.resolve({ ...frame(), close });
+  await pending;
+  assert.equal(close.mock.callCount(), 1);
+  assert.equal(p.field.value, prompt);
+  assert.equal(p.submit.textContent, "Generate image");
+  p.submit.click();
+  assert.ok(!p.current().sent.reference && !p.current().sent.allowEditDownload);
+  p.dispose();
+  const container = new Element("main");
+  const fresh = createImageTool({ container, onBusyChange() {} });
+  try {
+    await settle();
+    p.current().reply({ ...ready, edit });
+    assert.equal(container.querySelector("textarea").value, "");
+    assert.ok(container.querySelectorAll("img").every(n => !n.src));
+  } finally {
+    fresh.dispose();
+  }
+});
