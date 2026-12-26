@@ -149,7 +149,7 @@ const notesToSpeech = new RegExp([
 
 // A topic or quote is searchable in timed speech, even when the source is a video.
 // Find Video Moments searches pictures, not the words people say.
-const spokenLookup = /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/;
+const spokenLookup = phrase => /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/.test(normalizeBoundaryText(phrase));
 
 export function transcriptionFirst(phrase) {
   return /\btranscribe\b(?: \w+){0,8} (?:and|then|with) (?:\w+ ){0,4}(?:label|labels|tag|identify|diari[sz]e)\b/.test(phrase)
@@ -157,14 +157,14 @@ export function transcriptionFirst(phrase) {
 }
 
 const speakerChange = /\b(?:speaker (?:changes?|switches|handoffs?)|(?:different|new|another|each) (?:person|speaker|voice) (?:starts?|begins?) (?:speaking|talking))\b/;
-export const speechSearch = phrase => spokenLookup.test(phrase) || speakerChange.test(phrase);
+export const speechSearch = phrase => spokenLookup(phrase) || speakerChange.test(phrase);
 
 // “Take the music off” separates an existing mix, even when it mentions narration.
 const takeMusicOut = /\b(?:take (?:\w+ ){0,3}(?:music|song|soundtrack|instrumental|(?:backing|guitar|piano) track)(?: bed)? (?:out|off|away)|(?:remove|strip|delete) (?:\w+ ){0,3}(?:guitar|piano) track)\b/;
 
 function outcomeScore(id, phrase) {
   if (id === "find-moments" && speechSearch(phrase)) return 0;
-  if (id === "transcribe" && spokenLookup.test(phrase)) return 42;
+  if (id === "transcribe" && spokenLookup(phrase)) return 42;
   if (id === "reframe-video") return wantsVerticalVideo(phrase) ? 48 : 0;
   if (id === "remove-music" && (outcomes["remove-music"].test(phrase) || takeMusicOut.test(phrase))) return 46;
   if (id === "identify-speakers" && (outcomes["identify-speakers"].test(phrase) || speakerChange.test(phrase)) && !/\b(?:without|no|don t need) (?:\w+ ){0,3}(?:speaker|diari\w*)/.test(phrase)) return 46;
@@ -276,8 +276,7 @@ const live = TOOLS_CATALOG.filter((entry) => entry.status === "live");
 let searchIndex;
 const ruleCoverageCache = new WeakMap();
 
-function buildSearchIndex() {
-  const items = live.map(indexTool);
+function buildSearchIndex(items) {
   const n = items.length;
   const rootDf = new Map();
   const bigramDf = new Map();
@@ -296,7 +295,7 @@ function buildSearchIndex() {
 }
 
 function getSearchIndex() {
-  return (searchIndex ??= buildSearchIndex());
+  return (searchIndex ??= buildSearchIndex(live.map(indexTool)));
 }
 
 function smoothIdf(df, n) {
@@ -513,7 +512,12 @@ function findDirectMatch(available, typed, phrase) {
  */
 export function searchCatalog(query, scope, jobTerms) {
   const typed = typeof query === "string" ? query : "";
-  const corpus = getSearchIndex();
+  const full = getSearchIndex();
+  const index = scope ? full.items.filter(t => scope[t.entry.id]) : full.items;
+  // Hosted search uses only the available listings for spelling and term rarity.
+  // Reuse each indexed tool, and the full corpus when nothing was excluded.
+  const restricted = jobTerms && index.length < full.n;
+  const corpus = restricted ? buildSearchIndex(index) : full;
   // Read misspelled key terms as meant ("transcibe", "backgroud") before any matching,
   // but never rewrite a real word declared by a live tool in the catalog.
   const fixWord = (word) => (corpus.exactWords.has(word) ? word : (jobTerms?.correctWord ?? nearestWord)(word));
@@ -524,13 +528,14 @@ export function searchCatalog(query, scope, jobTerms) {
     .replace(/\bbackground (?=hiss\w*|chatter\b|buzz\w*|hum(?:ming)?\b|static\b)/g, "");
   const phrase = normalize(raw);
   // Rank against the choices on screen so a hidden tool cannot set the threshold.
-  const available = scope ? live.filter(t => scope[t.id]) : live;
+  const available = scope ? index.map(item => item.entry) : live;
   const base = { query: typed, totalLive: available.length, totalCatalog: scope ? available.length : TOOLS_CATALOG.length };
 
   // An exact name from the picker, MCP or CLI identifies one drawer even
   // when its words alone match other tools.
   const direct = findDirectMatch(available, typed, phrase);
   if (direct) return { ...base, liveMatches: [direct], clear: true };
+  if (restricted && findDirectMatch(live, typed, phrase)) return { ...base, liveMatches: [], boundary: NO_TOOL };
 
   // Search reads English. A request with no Latin letters or digits has no words to match.
   if (/\p{L}/u.test(typed) && !/[a-z0-9]/i.test(typed)) {
@@ -538,7 +543,6 @@ export function searchCatalog(query, scope, jobTerms) {
   }
 
   const expanded = expandPhrases(raw);
-  const index = scope ? corpus.items.filter(t => scope[t.entry.id]) : corpus.items;
   const hasCurated = (id) => Boolean(jobTerms?.hasCuratedTerms ? jobTerms.hasCuratedTerms(id) : Object.hasOwn(outcomes, id) || id === "add-captions" || id === "reframe-video");
   const uncuratedItems = index.filter((item) => !hasCurated(item.entry.id));
   const hasUncurated = uncuratedItems.length > 0;
@@ -556,7 +560,7 @@ export function searchCatalog(query, scope, jobTerms) {
   const boundaries = matchingBoundaries(raw, jobTerms?.boundaryRules, !hasUncurated);
   for (const { rule, id, message, instead } of boundaries) {
     if (hasUncurated) {
-      const covering = idsCoveringRule(rule, corpus);
+      const covering = idsCoveringRule(rule, full);
       // Only tools in the requested scope can retire a boundary.
       if (covering.size && uncuratedItems.some(item => covering.has(item.entry.id) &&
           hasSpecificCatalogEvidence(scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, true), corpus))) continue;
