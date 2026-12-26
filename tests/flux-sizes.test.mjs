@@ -75,7 +75,7 @@ async function run(options, limit) {
     fetch(path) {
       fetched++;
       assert.ok(["/flux/manifest.json", "/flux/shapes.json"].includes(path));
-      return { json: () => path.endsWith("shapes.json") ? shapes : { files } };
+      return { json: () => path.endsWith("shapes.json") ? shapes : { files, revision: "fixture" } };
     },
     navigator: {
       locks: { request: (_, _opts, fn) => fn(true) },
@@ -121,7 +121,7 @@ for (const [width, height, limit] of [
     // Check actual generated shader constants, including both axes at each VAE scale.
     const bounds = new Set();
     for (const code of shaders) {
-      const match = code.match(/x>=(\d+)u\|\|y>=(\d+)u/);
+      const match = code.match(/x>=(\d+)u *\|\| *y>=(\d+)u/);
       if (match) bounds.add([+match[1], +match[2]].join("x"));
     }
     assert.deepEqual(bounds, new Set([8, 4, 2, 1].map((d) => width / d + "x" + height / d)));

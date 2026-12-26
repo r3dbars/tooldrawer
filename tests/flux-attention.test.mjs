@@ -36,7 +36,7 @@ test("tiled runs use only an output allocation even with reference tokens and 10
 });
 
 test("original dispatch remains selectable and covers other head widths", () => {
-  for (const [variant, dim, valid] of [["original", 128, 23], ["", 512], ["tiled", 64]]) {
+  for (const [variant, dim, valid] of [["original", 128, 23], ["original", 512], ["tiled", 64]]) {
     const n = 64, h = valid ? 32 : 1;
     const { sizes, calls } = plan({ n, h, dim, valid, variant });
     const scores = n * h * (valid ?? n) * 4;

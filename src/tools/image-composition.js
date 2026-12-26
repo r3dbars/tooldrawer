@@ -32,7 +32,7 @@ export function imageComposition(field, note, { editing = false, shapes = format
     version++;
     if (file) URL.revokeObjectURL(preview.src);
     file = next;
-    preview.hidden = remove.hidden = !file;
+    reference.hidden = preview.hidden = remove.hidden = !file;
     if (file) preview.src = URL.createObjectURL(file);
     else preview.removeAttribute("src");
     pick.textContent = file ? "Replace image" : "Add reference";
@@ -60,10 +60,10 @@ export function imageComposition(field, note, { editing = false, shapes = format
         note.textContent = e.name === "Error" ? e.message : "Could not read that picture. Try another image.";
     }
   };
+  const reference = line(preview, remove);
   set(null);
   input.hidden = true;
   const controls = editing ? line(size, input, pick) : line(size);
-  const reference = line(preview, remove);
   return {
     controls, reference, size,
     options() {
