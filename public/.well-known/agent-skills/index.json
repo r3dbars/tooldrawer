@@ -6,7 +6,7 @@
       "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:f2cc514d77d3b91603aab4503d1d3198f9754e38f52b853a6b012c52900bf31c"
+      "digest": "sha256:2cffff71238d960efa21dbded7f2442a67c472517bd10b045b310e97614d0f11"
     },
     {
       "name": "audio-cleanup",

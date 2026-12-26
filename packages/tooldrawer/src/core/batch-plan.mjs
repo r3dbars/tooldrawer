@@ -139,6 +139,11 @@ async function listFolder(folder, accepts, omitted) {
   return names.sort(byName).map((name) => join(folder, name));
 }
 
+function rememberInput(found, real, inputPath, issue) {
+  // Keep the first spelling of a path so a later alias does not hide a problem.
+  if (!found.has(real)) found.set(real, { inputPath, ...(issue && { issue }) });
+}
+
 async function collectInputs(inputs, accepts, outputInfo, omitted) {
   if (!Array.isArray(inputs) || !inputs.length || !inputs.every(isText)) {
     throw inputError("inputs must be a list of file or folder paths.", "Pass at least one path.");
@@ -150,10 +155,11 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
     try {
       info = await stat(path);
     } catch (err) {
+      // A missing or unreadable file is this item's failure. The rest still run.
       const missing = err?.code === "ENOENT" || err?.code === "ENOTDIR";
-      throw inputError(`${missing ? "File not found" : "File is not accessible"}: ${input}`, "Check the path and try again.", { path });
+      rememberInput(found, path, path, missing ? "missing_input" : "unreadable_input");
+      continue;
     }
-    let paths = [path];
     if (info.isDirectory()) {
       if (outputInfo && fileId(info) === fileId(outputInfo)) {
         throw inputError(
@@ -162,17 +168,21 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
           { path },
         );
       }
-      paths = await listFolder(path, accepts, omitted);
-    } else if (!info.isFile()) {
-      throw inputError(`Path is not a regular file: ${input}`, "Provide a path to a regular file or folder.", { path });
-    } else if (!acceptsExt(accepts, extname(path).toLowerCase())) {
-      throw inputError(`The first step cannot open this file: ${input}`, `It opens ${formatAccepts(accepts)}.`, { path });
+      for (const item of await listFolder(path, accepts, omitted)) {
+        rememberInput(found, await realpath(item).catch(() => item), item);
+      }
+      continue;
+    }
+    if (!info.isFile()) {
+      rememberInput(found, path, path, "unsupported_type");
+      continue;
+    }
+    if (!acceptsExt(accepts, extname(path).toLowerCase())) {
+      rememberInput(found, path, path, "unsupported_type");
+      continue;
     }
     // A file named twice, or listed beside its folder, runs once.
-    for (const item of paths) {
-      const real = await realpath(item).catch(() => item);
-      if (!found.has(real)) found.set(real, item);
-    }
+    rememberInput(found, await realpath(path).catch(() => path), path);
   }
   return found;
 }
@@ -210,10 +220,11 @@ export async function planBatch({ inputs, steps, outputDir, format, ...settings 
     return true;
   });
   const found = await collectInputs(inputs, firstAccepts, await statOrNull(folder), omitted);
-  const plan = [...found].map(([real, inputPath]) => {
+  const plan = [...found].map(([real, { inputPath, issue }]) => {
     let prevExt = extname(inputPath).toLowerCase();
     return {
       inputPath,
+      ...(issue && { issue }),
       steps: chain.map(({ ext: defaultExt, label, ...step }, i) => {
         const ext = step.tool === "remove-music" ? removeMusicExt(prevExt) : defaultExt;
         prevExt = ext;

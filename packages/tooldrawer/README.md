@@ -147,7 +147,7 @@ The reply stays small for any number of files:
 }
 ```
 
-`skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false` and the command exits with `1`.
+`skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false`. The command exits `5` when some files succeeded and `1` when none did.
 
 In an MCP client, call `run_batch`. `steps` takes CLI or MCP names, such as `clean-audio` or `clean_audio`. `format` and `offline` are optional. If the call times out, retry once with the same arguments. If no new files finish, raise the client timeout or run the equivalent CLI batch with the same destination.
 

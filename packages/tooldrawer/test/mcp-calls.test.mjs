@@ -303,13 +303,26 @@ describe("MCP calls", () => {
         [{ format: "srt" }, /transcribe or identify-speakers as the last step/],
         [{ steps: ["transcribe", "clean-audio"] }, /clean-audio cannot open the \.txt file from transcribe/],
         [{ steps: ["cutout"] }, /No supported files in this folder/],
-        [{ inputs: [inputs, path.join(dir, "gone.wav")] }, /File not found/],
       ]) {
         assert.match(await errorText("run_batch", { ...args, ...change }), message);
       }
       assert.match(await errorText("run_batch", { ...args, outputDir: inputs }), /output folder is also an input folder/);
       assert.equal(existsSync(outputDir), false, "no output folder");
       assert.deepEqual(await readdir(inputs), ["a.wav"], "nothing beside the inputs");
+    });
+
+    it("keeps going when one listed file is missing, and names that file", async () => {
+      const { inputs, outputDir, args } = await job({ "a.wav": noiseWav(0.2) });
+      const gone = path.join(dir, "gone.wav");
+      const reply = await call("run_batch", { ...args, inputs: [inputs, gone] });
+      assert.ok(!reply.isError, "the good file still ran");
+      assert.deepEqual(counts(reply), [2, 1, 1, 0]);
+      assert.equal(reply.structuredContent.ok, false);
+      assert.equal(reply.structuredContent.error.code, "batch_incomplete");
+      assert.deepEqual(reply.structuredContent.firstFailure, {
+        file: "gone.wav", path: gone, step: "clean-audio", code: "invalid_input", reason: "missing_input",
+      });
+      assert.equal((await wavs(outputDir)).length, 1);
     });
 
     it("finishes 99 of 100 files, names the bad one and retries only that", async () => {
@@ -321,7 +334,10 @@ describe("MCP calls", () => {
       assert.ok(!first.isError, "some files worked, so the call did too");
       assert.deepEqual(counts(first), [100, 99, 1, 0]);
       const { tool, ok, manifestPath, firstFailure, error, ...rest } = first.structuredContent;
-      assert.deepEqual(firstFailure, { file: "memo-041.wav", path: path.join(inputs, "memo-041.wav"), step: "clean-audio", code: "invalid_input" });
+      assert.deepEqual(firstFailure, {
+        file: "memo-041.wav", path: path.join(inputs, "memo-041.wav"), step: "clean-audio",
+        code: "invalid_input", reason: "corrupt_input",
+      });
       assert.deepEqual([tool, ok], ["run_batch", false], "ok is false while a file needs attention");
       assert.deepEqual([error.code, error.message], ["batch_incomplete", "1 of 100 files failed."]);
       assert.ok(error.hint.includes(manifestPath), error.hint);
@@ -365,7 +381,7 @@ describe("MCP calls", () => {
       assert.equal(reply.isError, true);
       assert.deepEqual(counts(reply), [2, 0, 2, 0]);
       assert.equal(reply.structuredContent.ok, false);
-      assert.equal(reply.structuredContent.error.code, "batch_incomplete");
+      assert.equal(reply.structuredContent.error.code, "batch_failed");
       assert.match(await readFile(reply.structuredContent.manifestPath, "utf8"), /missing fmt chunk/);
     });
 

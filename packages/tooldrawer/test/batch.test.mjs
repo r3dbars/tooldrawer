@@ -72,11 +72,15 @@ const results = async (dir, tool) =>
 const contents = async (dir, tool) => (await results(dir, tool)).map((file) => file.content).sort();
 
 function assertCounts(summary, expected) {
-  const { total, succeeded, failed, skipped } = summary;
-  assert.deepEqual({ total, succeeded, failed, skipped }, expected);
-  assert.equal(succeeded + failed, total, "every input is accounted for");
-  assert.ok(skipped <= succeeded, "skipped inputs are earlier successes");
-  assert.equal(summary.ok, failed === 0);
+  const pending = summary.pending || 0;
+  const actual = {
+    total: summary.total, succeeded: summary.succeeded, failed: summary.failed, skipped: summary.skipped,
+    ...(expected.pending != null && { pending }),
+  };
+  assert.deepEqual(actual, expected);
+  assert.equal(actual.succeeded + actual.failed + pending, actual.total, "every input is accounted for");
+  assert.ok(actual.skipped <= actual.succeeded, "skipped inputs are earlier successes");
+  assert.equal(summary.ok, expected.failed === 0 && pending === 0);
 }
 
 const cancelled = (run) => assert.rejects(run, { name: "AbortError" });
@@ -112,9 +116,16 @@ describe("one plan over 100 mixed files", () => {
     assert.equal(summary.firstFailure.file, "needs-attention.wav");
     assert.equal(summary.firstFailure.step, "clean-audio");
     assert.equal(summary.firstFailure.path, bad, "the path tells same-named files apart");
-    const reply = JSON.stringify(summary);
+    assert.equal(summary.firstFailure.reason, "corrupt_input");
+    const { items, ...counts } = summary;
+    const reply = JSON.stringify(counts);
     assert.doesNotMatch(reply, /FULL TRANSCRIPT/);
     assert.ok(reply.length < 4000, `summary is ${reply.length} characters`);
+    assert.equal(items.length, 100);
+    assert.doesNotMatch(JSON.stringify(items), /FULL TRANSCRIPT/);
+    const failedItem = items.find((item) => item.status === "failed");
+    assert.equal(failedItem.reason, "corrupt_input");
+    assert.equal(typeof failedItem.elapsedMs, "number");
     const manifest = await readFile(summary.manifestPath, "utf8");
     assert.match(manifest, /needs-attention\.wav/);
     assert.match(manifest, /Could not read this recording/);

@@ -104,9 +104,12 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
 }
 
 // Counts, paths and the next step. The manifest on disk has one entry per file.
-function batchReply({ ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, outputIndex }, indexes) {
-  const { error } = ok ? {} : serializeError(batchError({ total, failed, manifestPath }));
-  const structured = withoutBytes({ tool: "run_batch", ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error });
+function batchReply({ ok, total, succeeded, failed, skipped, pending, manifestPath, outputDir, omitted, warning, firstFailure, outputIndex }, indexes) {
+  const { error } = ok ? {} : serializeError(batchError({ total, failed, succeeded, manifestPath }));
+  const structured = withoutBytes({
+    tool: "run_batch", ok, total, succeeded, failed, skipped, ...(pending ? { pending } : {}),
+    manifestPath, outputDir, omitted, warning, firstFailure, error,
+  });
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   if (manifestPath) {
     const uri = pathToFileURL(resolve(manifestPath)).href;
@@ -872,6 +875,10 @@ export function createMcpServer({
           .enum(["text", "srt", "vtt", "json"])
           .optional()
           .describe("Output format: text, srt, vtt or json (default text for transcribe, json for identify-speakers). Only when transcribe or identify-speakers is the last step."),
+        failFast: z
+          .boolean()
+          .optional()
+          .describe("Set true to stop after the first file that fails. Remaining files stay pending. Default false continues the rest."),
         offline: z
           .boolean()
           .optional()

@@ -416,7 +416,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
 
   it("describes a batch as inputs, CLI or MCP steps and one output folder", () => {
     const { properties, required } = tools.find(({ name }) => name === "run_batch").inputSchema;
-    assert.deepEqual(Object.keys(properties).sort(), ["format", "inputs", "keepPauses", "offline", "outputDir", "solidBackground", "steps", "voice", "width"]);
+    assert.deepEqual(Object.keys(properties).sort(), ["failFast", "format", "inputs", "keepPauses", "offline", "outputDir", "solidBackground", "steps", "voice", "width"]);
     assert.deepEqual([...required].sort(), ["inputs", "outputDir", "steps"]);
     assert.deepEqual([properties.inputs.type, properties.inputs.items.type], ["array", "string"]);
     assert.equal(properties.steps.type, "array");
