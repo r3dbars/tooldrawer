@@ -7,6 +7,8 @@
 import { searchCatalog, speechSearch, transcriptionFirst, wantsCaptionedVideo, wantsVerticalVideo, getToolById, NO_TOOL, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
+import { capabilityMatcher } from "./search-capabilities.js";
+import { conversionRequest, rejectUnsupported } from "./search-rejection.js";
 export { toolResults } from "../tools/search-boundary-more.js";
 export { wantsSubtitles } from "../tools/search-terms.js";
 
@@ -20,10 +22,101 @@ const LEAD_WEIGHT = 0.2;
 const COMPETING_BONUS_LIMIT = 2;
 const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => [t.id, t]));
 
+const capability = capabilityMatcher([...live.values()], jobTerms.hasCuratedTerms);
+
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
 export function searchWith(rank) {
-  const terms = termsWith(rank);
-  return (query, scope) => search(query, scope, rank, terms);
+  const single = (query, scope, step = false) => {
+    let ranked;
+    const opinion = () => ranked ??= rank(query);
+    const result = search(query, scope, opinion, termsWith(opinion));
+    if (!ranked || result.boundary || !result.liveMatches.length) return result;
+
+    // If a chain needs a specific hidden job, the next available class is
+    // not a substitute just because it also accepts the file.
+    const winner = ranked[0]?.id;
+    if (step && scope && live.has(winner) && !scope[winner] && !result.strongCatalog &&
+        jobTerms.scoreTerms(query).strong.has(winner)) return { ...result, liveMatches: [], boundary: NO_TOOL };
+
+    // A runner-up may be the only listing that declares the requested
+    // conversion direction. Don't let it vouch for an incompatible winner.
+    // Keep the scoped list available for any separate follow-up step.
+    const fits = tool => !capability?.incompatible(query, tool) &&
+      !rejectUnsupported(query, { ...result, liveMatches: [tool] }, ranked, result.liveMatches);
+    const [first] = result.liveMatches;
+    if (result.liveMatches.length === 1) {
+      if (!capability?.incompatible(query, first) && !rejectUnsupported(query, result, ranked)) return result;
+    } else {
+      // A multi-action request may need two different listings. Check
+      // whether the selected first tool also supports the later action
+      // before dropping a runner-up that only handles that step.
+      const firstFits = fits(first);
+      if (/\b(?:and|then)\b/i.test(query)) {
+        const start = firstFits ? first : result.liveMatches.slice(1).find(fits);
+        if (start) {
+          const completes = tool => !rejectUnsupported(query, { liveMatches: [start] }, ranked, [tool]);
+          if (!completes(start)) {
+            const follow = result.liveMatches.find(completes);
+            if (follow) return { ...result, liveMatches: [start, follow] };
+            return { ...result, liveMatches: [], boundary: NO_TOOL };
+          }
+        }
+      }
+      if (firstFits && !conversionRequest(query)) return result;
+      const rest = result.liveMatches.slice(1).filter(fits);
+      if (firstFits) return { ...result, liveMatches: [first, ...rest] };
+      if (rest.length) return { ...result, liveMatches: rest };
+    }
+    return { ...result, liveMatches: [], boundary: NO_TOOL };
+  };
+  return (query, scope) => {
+    if (typeof query === "string" && /\bthen\b/i.test(query) && !getToolById(query)) {
+      const steps = query.slice(0, 512).split(/,?\s+(?:and\s+)?then\s+/i);
+      const pair = steps.length === 2 && conversionRequest(steps[0]);
+      if (pair) return conversionSteps(single, query, scope, steps, pair);
+    }
+    return single(query, scope);
+  };
+}
+
+// A later edit can dominate a combined search and even push the converter
+// off the shortlist. Search each explicit step in the same scope. A second
+// format change consumes the output, while a separate edit can use the source.
+function conversionSteps(single, query, scope, [first, next], [source, target]) {
+  const start = single(first, scope, true);
+  if (!start.liveMatches.length) return { ...start, query, boundary: start.boundary ?? NO_TOOL };
+  // Keep the requested alternatives and any trailing purpose. "Then to
+  // MOV or MKV" is one choice. "Then to MOV and MKV" requires both.
+  const implied = next.replace(/^(?:(?:convert|turn|change|save|export) (?:it |that |the result )?)?(?:back )?(?:(?:in)?to |as )?(?:an? )?/i, "");
+  const hop = `convert ${target} to ${implied}`;
+  const explicit = conversionRequest(next);
+  const resultOnly = /\b(?:resulting|generated|output|result|newly created|subtitle file only)\b/i.test(next);
+  let follow = next, inferred;
+  if (!explicit && conversionRequest(hop)) {
+    if (/\b(?:and|then)\b/i.test(implied)) return { ...start, query, liveMatches: [], boundary: NO_TOOL };
+    follow = hop;
+  } else if (/^(?:back )?(?:to|into|as) /i.test(next)) {
+    return { ...start, query, liveMatches: [], boundary: NO_TOOL };
+  } else if (!explicit && !resultOnly && !/\b(?:video|audio|image|photo|recording|pdf|mp4|mp3|wav|mov)\b/i.test(next)) {
+    follow = `${next} in my ${source}`;
+    if (/^(audio|wav|mp3|m4a|ogg|flac|aac)$/.test(source)) inferred = "audio/";
+    if (/^(video|mp4|mov|avi|mkv|webm)$/.test(source)) inferred = "video/";
+  }
+  const end = single(follow, scope, true);
+  const edit = end.liveMatches[0];
+  const accept = edit?.accept;
+  // Subtitle files offered as optional sidecars do not supply a recording.
+  // Look for the extension anywhere in a text tool's accepted formats.
+  const subtitleOnly = resultOnly && /^(?:srt|vtt)$/.test(target);
+  const sidecar = edit?.multiple && /(?:audio|video)\//.test(accept);
+  const primaryText = !sidecar && accept?.split(",").some(type =>
+    type === "." + target || type === "text/*" || type === "text/" + target);
+  if (!edit || (subtitleOnly && !primaryText) || (end.liveMatches.length === end.totalLive && !end.clear) ||
+      (inferred && accept && !accept.includes(inferred) && !accept.includes("." + target))) {
+    return { ...start, query, liveMatches: [], boundary: end.boundary ?? NO_TOOL };
+  }
+  const liveMatches = [...new Set([start.liveMatches[0], end.liveMatches[0]])];
+  return { ...start, query, liveMatches };
 }
 
 // A rule marked sideJob in search-boundary-more.js often names only a side
@@ -37,7 +130,7 @@ function termsWith(rank) {
   };
   const boundaryRules = jobTerms.boundaryRules.map((rule) =>
     rule.sideJob ? { ...rule, test: (q) => rule.test(q) && !mainJob(q) } : rule);
-  return { ...jobTerms, boundaryRules };
+  return { boundaryRules, correctWord: jobTerms.correctWord, hasCuratedTerms: jobTerms.hasCuratedTerms, scoreTerms: jobTerms.scoreTerms };
 }
 
 /** find_tool search: same result shape as searchCatalog. */
@@ -45,17 +138,35 @@ export const searchTools = searchWith(rankByModel);
 
 function search(query, scope, rank, terms) {
   const result = searchCatalog(query, scope, terms);
-  // A named rule for a job no tool can do stands. So do blank, one-word and exact-name requests.
-  if (result.boundary && result.boundary.id !== NO_TOOL.id) return result;
-  if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;
+  if (typeof query !== "string") return result;
+  const wordCount = query.trim().split(/\s+/, SHORT_WORDS + 1).length;
+  if (wordCount < 2 || getToolById(query)) return result;
+  // Exact aliases and browse requests have no ranked catalog scores.
+  if (!result.boundary && result.lead == null) return result;
+  const named = result.boundary?.id === NO_TOOL.id ? null : result.boundary;
+  if (named && !capability) return result;
+  const rankedClasses = rank(query);
+  const available = r => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id]));
+  const model = capability && rankedClasses.find(available)?.id;
+  const match = capability?.match(query, scope, result.liveMatches[0]?.id, named, terms, model);
+  if (match) {
+    // Keep a specific format refusal when a listing only shares media terms.
+    if (named?.id.endsWith("-format") && rejectUnsupported(query, { liveMatches: [match] }, rankedClasses)) return result;
+    const { boundary, ...found } = result;
+    return { ...found, liveMatches: [match, ...result.liveMatches.filter(t => t !== match)], clear: true, strongCatalog: true };
+  }
+  if (named) return result;
   if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
 
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
   // Rules in catalog.js name these jobs outright, and the word model must not overrule them.
   if (current === "add-captions" || current === "reframe-video") return result;
+  // Ranked classes arrive in descending score order. If both rankers agree,
+  // the catalog margin cannot change the winner. Visual search still needs
+  // the spoken-lookup check below, even when it leads both lists.
+  if (current && current !== "find-moments" && rankedClasses[0]?.id === current) return result;
   const normalized = jobTerms.normalizeRequest(query);
   if (current === "transcribe" && transcriptionFirst(normalized)) return result;
-  const rankedClasses = rank(query);
   // An older model cannot compare its winner to a tool it never learned.
   // Check coverage before filtering out ineligible jobs for this request.
   const eligible = id =>
@@ -63,19 +174,12 @@ function search(query, scope, rank, terms) {
     (id !== "find-moments" || !speechSearch(normalized)) &&
     (id !== "edit-video" || id === current || jobTerms.namesVideo(query)) &&
     (id !== "reframe-video" || wantsVerticalVideo(normalized));
-  if (live.has(current) && eligible(current) && !rankedClasses.some(r => r.id === current)) return result;
-  const candidates = rankedClasses
-    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
-    .filter((r) => !(result.strongCatalog && r.id === "unsupported"))
-    .filter((r) => eligible(r.id));
-  // When a dedicated catalog tool matched rare, specific terms in its own listing,
-  // only allow the word model to reorder among the shortlisted catalog matches so
-  // training-set volume imbalances cannot hijack new tools back to older ones.
-  const pool = result.strongCatalog
-    ? candidates.filter((r) => result.liveMatches.some((t) => t.id === r.id))
-    : candidates;
+  if (live.has(current) && !rankedClasses.some(r => r.id === current) && eligible(current)) return result;
+  // Strong catalog evidence limits the word model to the shortlist.
+  const pool = rankedClasses.filter(r => available(r) &&
+    (!result.strongCatalog || result.liveMatches.some(t => t.id === r.id)) && eligible(r.id));
   const challenger = pool[0]?.id;
-  const short = query.trim().split(/\s+/).length <= SHORT_WORDS;
+  const short = wordCount <= SHORT_WORDS;
   // On short requests, an input alone can push several plausible tools
   // above "unsupported". If the catalog found no job, require the model to
   // distinguish its winner from the next tool too (at least 3:1 odds).
