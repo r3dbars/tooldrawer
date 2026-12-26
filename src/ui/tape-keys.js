@@ -4,7 +4,7 @@ import { keySound } from "./sfx.js";
 import { closest } from "./closest.js";
 
 const selector = '[data-key], .tx-actions button, [data-panel="voice"] :is(button,summary), #sound';
-const pitches = { record: 1.12, file: .85, play: .85, speed: 1.14, save: 1.05 };
+const pitches = { file: .85, play: .85, speed: 1.14, save: 1.05 };
 
 export function setupTapeKeys() {
   const held = new Map();
@@ -15,7 +15,9 @@ export function setupTapeKeys() {
   function press(key, input, touch = false) {
     if (!key || key.disabled || held.has(input) || key.hasAttribute("data-down")) return;
     const pitch = pitches[key.dataset.key] ?? 1;
-    const audible = key.hasAttribute("data-key") && !key.closest(".recording") && document.documentElement.dataset.sound === "on";
+    // With permission already granted, the mic can start before a press sound ends.
+    const audible = key.hasAttribute("data-key") && key.dataset.key !== "record" &&
+      !key.closest(".recording") && document.documentElement.dataset.sound === "on";
     const start = performance.now();
     held.set(input, { key, start, pitch, audible, touch });
     key.setAttribute("data-down", "");
