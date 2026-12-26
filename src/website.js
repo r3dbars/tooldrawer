@@ -41,7 +41,7 @@ export const websiteIntros = Object.freeze({
   "edit-video": "Cut words, ums and long pauses from an English video.",
   "reframe-video": "Turn a wide video into a vertical one that follows the speaker.",
   "find-moments": "Search a video by description, photo or highlights to jump straight to key moments.",
-  "identify-speakers": `Detect up to ${MAX_SPEAKERS} speakers, see who spoke when and rename each voice.`,
+  "identify-speakers": `See who spoke when and name each voice. Up to ${MAX_SPEAKERS} speakers.`,
   "remove-music": "Separate voice from background music and save a clean voice track.",
 });
 
