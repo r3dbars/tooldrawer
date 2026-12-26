@@ -47,7 +47,7 @@ const INSIDE = [
   `<ul class="steps">${[
     step('Set up your coding agent. This finds Claude Code, Codex, Cursor and a few others, shows you each change, and asks first.', cmd('npx -y tooldrawer@latest install', 'the install command')),
     step('Or use a tool right in the terminal.', cmd('npx -y tooldrawer speak "Hello." -o hello.wav', 'the example command')),
-  ].join('')}</ul><p class="small">It runs on Node.js 20.12 or newer and includes seven tools. <a href="/install#agents">All the commands</a></p>`,
+  ].join('')}</ul><p class="small">It runs on Node.js 20.12 or newer. <a href="/install#agents">All the commands</a></p>`,
 ].map(inside => `<div class="how">${inside}</div><i class="stand" aria-hidden="true"></i>`); // stand: the place for what stands in the drawer
 
 // What the box can answer a visitor with: a link to each tool, and one to the whole drawer.
