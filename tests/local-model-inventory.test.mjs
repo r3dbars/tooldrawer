@@ -1,0 +1,96 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { listLocalModels } from "../src/tools/local-model-inventory.js";
+import { compactBucket, downloadMB, videoBucket } from "../src/tools/model-storage.js";
+import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
+import { webUpscaler } from "../src/tools/real-upscale.js";
+import { models } from "../src/tools/model-manifest.js";
+
+const origin = "https://example.com";
+const list = match => listLocalModels({ origin, storage: { match } });
+const row = (rows, id) => rows.find(item => item.id === id);
+const response = bytes => ({
+  status: 200,
+  headers: new Headers(bytes === undefined ? {} : { "Content-Length": String(bytes) }),
+  get body() { throw Error("Unexpected body read"); },
+});
+
+test("missing caches return the website catalog, with only public fields", async () => {
+  const rows = await list(() => undefined);
+  assert.deepEqual(rows.map(item => item.id).sort(), Object.keys(downloadMB).sort());
+  for (const item of rows) {
+    assert.deepEqual(Object.keys(item).sort(), ["id", "label", "state", "stored", "total"]);
+    assert.equal(item.state, "missing");
+    assert.equal(item.stored, 0);
+    assert.ok(Number.isSafeInteger(item.total) && item.total >= 0);
+  }
+});
+
+test("an offline lookup uses only scoped matches, without creating caches or reading bodies", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", () => { throw Error("Offline"); });
+  const storage = new Proxy({
+    match(url, { cacheName }) {
+      calls.push([url, cacheName]);
+      if (url === webUpscaler.url && cacheName === compactBucket) return response(webUpscaler.bytes);
+    },
+  }, { get(target, key) { calls.push(key); return target[key]; } });
+  const rows = await listLocalModels({ storage, origin });
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.ok(calls.every(call => call === "match" || (Array.isArray(call) && call[1])));
+  assert.deepEqual(row(rows, "upscale"), {
+    id: "upscale", label: "Real-ESRGAN General x4v3", stored: webUpscaler.bytes,
+    total: webUpscaler.bytes, state: "ready",
+  });
+});
+
+test("stale revisions are ignored, and stale sizes or absent lengths cannot establish readiness", async () => {
+  const old = webUpscaler.url.replace(/resolve\/[^/]+/, "resolve/old");
+  const rows = await list(url => url === old ? response(webUpscaler.bytes) : undefined);
+  assert.equal(row(rows, "upscale").state, "missing");
+  for (const size of [webUpscaler.bytes - 1, undefined, "bad"]) {
+    const result = await list(url => url === webUpscaler.url ? response(size) : undefined);
+    assert.equal(row(result, "upscale").state, "unchecked");
+  }
+});
+
+test("captions can be complete while editing is partial, with one read per shared file", async () => {
+  const files = new Map(VIDEO_ASSETS.filter(file => !file.optional).map(file => [file.url, file]));
+  const saved = new Set([...files.values()].filter(file => file.path.startsWith("nano/")).map(file => file.url));
+  const reads = [];
+  const match = (url, { cacheName }) => {
+    if (cacheName !== videoBucket) return;
+    reads.push(url);
+    if (saved.has(url)) return response(files.get(url).bytes);
+  };
+  const rows = await list(match);
+  assert.deepEqual(reads.sort(), [...files.keys()].sort());
+  const captions = row(rows, "add-captions"), edit = row(rows, "edit-video");
+  assert.equal(captions.state, "ready");
+  assert.equal(edit.state, "partial");
+  assert.equal(edit.stored, captions.total);
+  for (const url of files.keys()) saved.add(url);
+  const complete = row(await list(match), "edit-video");
+  assert.equal(complete.state, "ready");
+  assert.equal(complete.stored, [...files.values()].reduce((sum, file) => sum + file.bytes, 0));
+});
+
+test("either Kokoro precision works independently", async () => {
+  const pin = models["Kokoro-82M-v1.0-ONNX"];
+  for (const path of ["onnx/model.onnx", "onnx/model_quantized.onnx"]) {
+    const url = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + path;
+    const item = row(await list(key => key === url ? response(pin.files[path].bytes) : undefined), "kokoro");
+    assert.equal(item.state, "ready");
+    assert.equal(item.total, pin.files[path].bytes);
+  }
+});
+
+test("unavailable storage is unknown, and one blocked bucket does not hide other results", async () => {
+  assert.ok((await listLocalModels({ storage: null, origin })).every(item => item.state === "unknown"));
+  const rows = await list(async (url, { cacheName }) => {
+    if (cacheName === compactBucket) throw Error("private detail");
+  });
+  assert.equal(row(rows, "upscale").state, "unknown");
+  assert.equal(row(rows, "edit-video").state, "missing");
+  assert.ok(!JSON.stringify(rows).includes("private detail"));
+});
