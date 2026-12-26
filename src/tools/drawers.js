@@ -1,4 +1,4 @@
-import { MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_SPEAKERS, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./limits.js";
+import { MAX_REMOVE_MUSIC_MINUTES, MAX_VIDEO_MINUTES } from "./limits.js";
 
 // Names a tool used before it took its current one. Saved prompts, host
 // payloads and searches can still use them, so they keep resolving.
@@ -189,7 +189,8 @@ export const DRAWERS = [
       examplePrompt: "Make this small photo bigger and sharper",
       accept: "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif",
       pick: "Choose a small photo",
-      formats: `JPG, PNG, WebP or HEIC · up to ${MAX_UPSCALE_PIXELS / 1e6} MP and ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side`,
+      // The limit is 600,000 pixels and 1,024 px a side. A size people can picture says it sooner.
+      formats: "JPG, PNG, WebP or HEIC, up to about 1,000 × 600 px",
     }),
   },
 ];
