@@ -1,7 +1,10 @@
 import { el, editor, button, line, save } from "./controls.js";
+import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { showTransfer } from "../ui/components/model-progress.js";
 
-export function createImageTool({ container, onBusyChange }) {
+const filename = "tooldrawer-image.png";
+
+export function createImageTool({ container, onBusyChange, openLocal }) {
   const panel = el("div", "studio");
   const field = editor("", "Describe your image");
   field.rows = 4;
@@ -32,9 +35,15 @@ export function createImageTool({ container, onBusyChange }) {
     stop();
     run("inspect");
   });
-  const download = button("Save PNG", () =>
-    save(result, "tooldrawer-image.png"),
-  );
+  const download = button("Save PNG", () => save(result, filename));
+  const upscale = button("Upscale PNG", () => {
+    if (disposed || worker || upscale.hidden) return;
+    try {
+      openLocal("upscale", new File([result], filename, { type: "image/png" }));
+    } catch {
+      note.textContent = "Couldn’t open Image Upscaler. Try again or save the PNG.";
+    }
+  });
   const remove = button("Remove model", () => {
     if (
       window.confirm(
@@ -48,14 +57,14 @@ export function createImageTool({ container, onBusyChange }) {
     url,
     engineURL,
     disposed = false;
-  picture.hidden = download.hidden = remove.hidden = cancel.hidden = true;
+  picture.hidden = download.hidden = upscale.hidden = remove.hidden = cancel.hidden = true;
   panel.append(
     field,
     line(size, submit, example, cancel),
     note,
     transfer,
     picture,
-    line(download, remove),
+    line(download, upscale, remove),
   );
   container.append(panel);
   function stop() {
@@ -64,6 +73,7 @@ export function createImageTool({ container, onBusyChange }) {
     onBusyChange(false);
     transfer.replaceChildren();
     cancel.hidden = true;
+    upscale.disabled = false;
     example.disabled =
       submit.disabled =
       field.disabled = size.disabled =
@@ -93,6 +103,7 @@ export function createImageTool({ container, onBusyChange }) {
       }
     }
     const w = (worker = new Worker(engineURL));
+    upscale.disabled = true;
     example.disabled =
       submit.disabled =
       field.disabled = size.disabled =
@@ -126,6 +137,14 @@ export function createImageTool({ container, onBusyChange }) {
         result = data.blob;
         picture.src = url = URL.createObjectURL(result);
         picture.hidden = download.hidden = false;
+        // Hand off the original or keep it here. Never shrink it to fit.
+        const { width = data.size, height = data.size } = data;
+        upscale.hidden =
+          !openLocal ||
+          !(width > 0 && height > 0) ||
+          Math.max(width, height) > MAX_UPSCALE_SIDE ||
+          width * height > MAX_UPSCALE_PIXELS ||
+          result.size > MAX_UPSCALE_MB * 1e6;
       }
       stop();
       remove.hidden = !data.stored;
@@ -139,6 +158,8 @@ export function createImageTool({ container, onBusyChange }) {
         : data.ready
           ? "FLUX.2 [klein] 4B is saved in this browser. Your prompt stays here."
           : "FLUX.2 [klein] 4B · 16 GB in this browser. Use a high-memory desktop with WebGPU. Your prompt stays here.";
+      if (data.blob && openLocal && upscale.hidden)
+        note.textContent += " · Too large for Image Upscaler";
     };
     w.postMessage({ action, prompt, size: Number(size.value) });
   }
