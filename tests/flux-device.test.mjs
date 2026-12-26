@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+
+const read = name => readFileSync(new URL("../public/flux/" + name, import.meta.url), "utf8");
+const script = new vm.Script(read("device.js"));
+const total = Object.values(JSON.parse(read("manifest.json")).files)
+  .reduce((sum, file) => sum + file.bytes, 0);
+const hidden = "private browser detail";
+const denied = () => { throw Error(hidden); };
+
+// Exercise the classic worker protocol offline. The fake queue executes the
+// recorded dispatch and copy on submit. It doesn't compile WGSL or use a GPU.
+function worker({ answer = 42, memory, quota = total, usage = 0 } = {}) {
+  const events = [], scopes = [], buffers = [], requests = [];
+  const handle = {
+    write(bytes) { this.bytes = bytes.slice(); return bytes.length; },
+    flush() { events.push("flush"); },
+    read(bytes) { bytes.set(this.bytes); return bytes.length; },
+    close() { events.push("close"); },
+  };
+  const file = { createSyncAccessHandle: () => handle };
+  const root = {
+    getFileHandle(name, options) {
+      assert.equal(options.create, true);
+      assert.match(name, /^td-flux-probe-/);
+      this.name = name;
+      events.push("create");
+      return file;
+    },
+    removeEntry(name) { assert.equal(name, this.name); events.push("remove"); },
+  };
+  const storage = {
+    getDirectory: () => root,
+    estimate() { events.push("estimate"); return { quota, usage }; },
+  };
+  const commands = [];
+  const pass = {
+    setPipeline(pipeline) { assert.equal(pipeline.compute.entryPoint, "main"); },
+    setBindGroup(index, group) {
+      assert.equal(index, 0);
+      this.output = group.entries[0].resource.buffer;
+    },
+    dispatchWorkgroups(n) {
+      assert.equal(n, 1);
+      commands.push(() => { events.push("dispatch"); this.output.values[0] = answer; });
+    },
+    end() {},
+  };
+  const encoder = {
+    beginComputePass: () => pass,
+    copyBufferToBuffer(src, offset, dst, start, count) {
+      assert.deepEqual([offset, start, count], [0, 0, 4]);
+      commands.push(() => dst.values.set(src.values));
+    },
+    finish: () => commands,
+  };
+  const device = {
+    lost: new Promise(() => {}),
+    pushErrorScope(filter) { scopes.push(filter); },
+    popErrorScope() { return this[scopes.pop()] ?? null; },
+    createBuffer({ size, usage }) {
+      buffers.push({ size, usage });
+      return {
+        values: new Float32Array(size / 4),
+        mapAsync(mode) { assert.equal(mode, 1); events.push("map"); },
+        getMappedRange() { return this.values.buffer; },
+        unmap() { events.push("unmap"); },
+      };
+    },
+    createShaderModule: options => options,
+    createComputePipelineAsync: options => ({ ...options, getBindGroupLayout: () => ({}) }),
+    createBindGroup: options => options,
+    createCommandEncoder: () => encoder,
+    queue: { submit([batch]) { for (const run of batch) run(); } },
+    destroy() { events.push("destroy"); },
+  };
+  const adapter = {
+    limits: { maxBufferSize: 4294967292, maxStorageBufferBindingSize: 4294967292 },
+    info: { get vendor() { return denied(); }, get description() { return denied(); } },
+    requestDevice({ requiredLimits }) { requests.push({ ...requiredLimits }); return device; },
+  };
+  const gpu = { requestAdapter() { events.push("adapter"); return adapter; } };
+  const context = vm.createContext({
+    navigator: { gpu, storage, deviceMemory: memory },
+    GPUBufferUsage: { STORAGE: 128, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 },
+    GPUMapMode: { READ: 1 },
+    crypto, Float32Array, AbortController, setTimeout, clearTimeout,
+    fetch() { events.push("network"); return denied(); },
+    console: { log() { events.push("log"); }, warn() { events.push("log"); } },
+    postMessage() { events.push("message"); },
+  });
+  script.runInContext(context);
+  async function probe(options) {
+    const result = await context.probeFluxDevice({ handheld: false, total, ...options });
+    assert.doesNotMatch(JSON.stringify(result), /private browser detail|4294967292|15975635268/);
+    assert.ok(!events.some(event => ["network", "log", "message"].includes(event)));
+    assert.equal(result.ok, result.code === "ok");
+    return result;
+  }
+  return { probe, events, buffers, requests, storage, handle, file, gpu, adapter, device, context };
+}
+
+test("all supported sizes request the dense attention limit but allocate only two floats", async () => {
+  for (const [width, height, limit] of [
+    [512, 512, 805306368], [576, 1024, 805306368], [1024, 576, 805306368],
+    [768, 1024, 1233125376], [1024, 768, 1233125376], [1024, 1024, 2038431744],
+  ]) {
+    const w = worker();
+    const result = await w.probe({ width, height, size: 512 });
+    assert.equal(result.limit, limit);
+    assert.deepEqual(Object.keys(result).sort(), ["code", "limit", "message", "ok"]);
+    assert.deepEqual(w.requests, [{ maxBufferSize: limit, maxStorageBufferBindingSize: limit }]);
+    assert.deepEqual(w.buffers, [{ size: 4, usage: 132 }, { size: 4, usage: 9 }]);
+    assert.deepEqual(w.events, ["estimate", "create", "flush", "close", "remove",
+      "adapter", "dispatch", "map", "unmap", "destroy"]);
+  }
+  assert.equal((await worker().probe({ size: 1024 })).limit, 2038431744);
+  assert.equal((await worker().probe()).limit, 805306368);
+});
+
+test("bad geometry, bad cache counts and handheld clients stop before probing", async () => {
+  const w = worker();
+  for (const options of [{ width: 512 }, { size: "1024" }, { width: 512, height: 1024 },
+    { width: 576.1, height: 1024 }, { size: 256 }])
+    assert.equal((await w.probe(options)).code, "size");
+  for (const options of [{ total: 0 }, { stored: -1 }, { stored: NaN }, { stored: total + 1 }])
+    assert.equal((await w.probe(options)).code, "inventory");
+  assert.equal((await w.probe({ handheld: true })).code, "desktop");
+  assert.deepEqual(w.events, []);
+});
+
+test("only an explicit low memory signal blocks, no claims about available RAM", async () => {
+  const w = worker({ memory: 4 });
+  assert.equal((await w.probe()).code, "low_memory");
+  assert.deepEqual(w.events, []);
+  for (const memory of [undefined, 8, 16]) {
+    const result = await worker({ memory }).probe();
+    assert.equal(result.ok, true);
+    assert.match(result.message, /may still run out/);
+  }
+});
+
+test("quota uses missing bytes only and never assumes unknown space for a download", async () => {
+  const options = { stored: total - 31 };
+  assert.equal((await worker({ quota: 40, usage: 9 }).probe(options)).ok, true);
+  const short = worker({ quota: 39, usage: 9 });
+  assert.equal((await short.probe(options)).code, "quota");
+  assert.deepEqual(short.events, ["estimate"]);
+  for (const estimate of [denied, () => ({}), () => ({ quota: Infinity, usage: 0 }),
+    () => ({ quota: total, usage: -1 })]) {
+    const w = worker();
+    w.storage.estimate = estimate;
+    assert.equal((await w.probe()).code, "quota_unknown");
+    assert.equal((await w.probe({ stored: total })).ok, true);
+  }
+});
+
+test("OPFS requires working synchronous writes, flush and readback, cleans up on failure", async () => {
+  const blocked = worker();
+  blocked.storage.getDirectory = denied;
+  assert.equal((await blocked.probe()).code, "opfs");
+  const unsupported = worker();
+  delete unsupported.file.createSyncAccessHandle;
+  assert.equal((await unsupported.probe()).code, "opfs");
+  assert.deepEqual(unsupported.events, ["estimate", "create", "remove"]);
+  for (const [patch, code] of [
+    [{ write: () => 3 }, "opfs"],
+    [{ flush: denied }, "opfs"],
+    [{ read: () => 4 }, "opfs"],
+    [{ write() { throw new DOMException(hidden, "QuotaExceededError"); } }, "quota"],
+  ]) {
+    const w = worker();
+    Object.assign(w.handle, patch);
+    const result = await w.probe();
+    assert.equal(result.code, code);
+    assert.deepEqual(w.events.slice(-2), ["close", "remove"]);
+  }
+});
+
+test("rejects missing or fallback adapters and checks both GPU limits at their boundaries", async () => {
+  for (const get of [() => null, denied, () => ({ isFallbackAdapter: true }),
+    () => ({ info: { isFallbackAdapter: true } })]) {
+    const w = worker();
+    w.gpu.requestAdapter = get;
+    assert.equal((await w.probe()).code, "webgpu");
+    assert.equal(w.requests.length, 0);
+  }
+  for (const field of ["maxBufferSize", "maxStorageBufferBindingSize"]) {
+    for (const [max, code] of [[805306367, "gpu_limit"], [2038431743, "gpu_size"], [2038431744, "ok"]]) {
+      const w = worker();
+      w.adapter.limits[field] = max;
+      assert.equal((await w.probe({ size: 1024 })).code, code);
+      assert.equal(w.requests.length, code === "ok" ? 1 : 0);
+    }
+  }
+});
+
+test("wrong GPU output, validation, lost devices and memory errors fail closed and release the device", async () => {
+  for (const [patch, answer, code] of [
+    [{}, 41, "gpu_test"], [{ validation: Error(hidden) }, 42, "gpu_test"],
+    [{ createComputePipelineAsync: denied }, 42, "gpu_test"],
+    [{ lost: Promise.resolve({ message: hidden }) }, 42, "gpu_test"],
+    [{ "out-of-memory": Error(hidden) }, 42, "gpu_memory"],
+  ]) {
+    const w = worker({ answer });
+    Object.assign(w.device, patch);
+    const result = await w.probe();
+    assert.equal(result.code, code);
+    assert.ok(w.events.includes("destroy"));
+  }
+});
+
+test("a stalled browser call times out and late resources are released", async () => {
+  for (const stage of ["estimate", "open", "device", "pipeline"]) {
+    const w = worker();
+    // Fire the deadline on the next turn once the simulated call has stalled.
+    w.context.setTimeout = callback => setImmediate(callback);
+    w.context.clearTimeout = clearImmediate;
+    const { promise, resolve } = Promise.withResolvers();
+    const pending = () => promise;
+    if (stage === "estimate") w.storage.estimate = pending;
+    if (stage === "open") w.file.createSyncAccessHandle = pending;
+    if (stage === "device") w.adapter.requestDevice = pending;
+    if (stage === "pipeline") w.device.createComputePipelineAsync = pending;
+    assert.equal((await w.probe()).code, "timeout");
+    if (stage === "pipeline") assert.ok(w.events.includes("destroy"));
+    resolve({ quota: total, usage: 0, ...w.handle, ...w.device });
+    await new Promise(done => setImmediate(done));
+    if (stage === "estimate") assert.deepEqual(w.events, []);
+    if (stage === "open") assert.deepEqual(w.events, ["estimate", "create", "close", "remove"]);
+    if (stage === "device") assert.equal(w.events.at(-1), "destroy");
+    assert.ok(!w.events.includes("dispatch"));
+  }
+});
