@@ -149,7 +149,7 @@ const notesToSpeech = new RegExp([
 
 // A topic or quote is searchable in timed speech, even when the source is a video.
 // Find Video Moments searches pictures, not the words people say.
-const spokenLookup = /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/;
+const spokenLookup = phrase => /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/.test(normalizeBoundaryText(phrase));
 
 export function transcriptionFirst(phrase) {
   return /\btranscribe\b(?: \w+){0,8} (?:and|then|with) (?:\w+ ){0,4}(?:label|labels|tag|identify|diari[sz]e)\b/.test(phrase)
@@ -157,14 +157,14 @@ export function transcriptionFirst(phrase) {
 }
 
 const speakerChange = /\b(?:speaker (?:changes?|switches|handoffs?)|(?:different|new|another|each) (?:person|speaker|voice) (?:starts?|begins?) (?:speaking|talking))\b/;
-export const speechSearch = phrase => spokenLookup.test(phrase) || speakerChange.test(phrase);
+export const speechSearch = phrase => spokenLookup(phrase) || speakerChange.test(phrase);
 
 // “Take the music off” separates an existing mix, even when it mentions narration.
 const takeMusicOut = /\b(?:take (?:\w+ ){0,3}(?:music|song|soundtrack|instrumental|(?:backing|guitar|piano) track)(?: bed)? (?:out|off|away)|(?:remove|strip|delete) (?:\w+ ){0,3}(?:guitar|piano) track)\b/;
 
 function outcomeScore(id, phrase) {
   if (id === "find-moments" && speechSearch(phrase)) return 0;
-  if (id === "transcribe" && spokenLookup.test(phrase)) return 42;
+  if (id === "transcribe" && spokenLookup(phrase)) return 42;
   if (id === "reframe-video") return wantsVerticalVideo(phrase) ? 48 : 0;
   if (id === "remove-music" && (outcomes["remove-music"].test(phrase) || takeMusicOut.test(phrase))) return 46;
   if (id === "identify-speakers" && (outcomes["identify-speakers"].test(phrase) || speakerChange.test(phrase)) && !/\b(?:without|no|don t need) (?:\w+ ){0,3}(?:speaker|diari\w*)/.test(phrase)) return 46;

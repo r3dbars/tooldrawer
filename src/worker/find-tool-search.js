@@ -57,18 +57,20 @@ function search(query, scope, rank, terms) {
   if (current === "add-captions" || current === "reframe-video") return result;
   const normalized = jobTerms.normalizeRequest(query);
   if (current === "transcribe" && transcriptionFirst(normalized)) return result;
-  const rankedClasses = rank(query);
-  // A model vote for an unavailable job is not a vote for the runner-up.
-  // Keep the scoped catalog's own match or refusal in that case.
-  const winner = rankedClasses[0]?.id;
-  if (scope && live.has(winner) && !scope[winner]) return result;
-  const candidates = rankedClasses
-    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
-    .filter((r) => !(result.strongCatalog && r.id === "unsupported"))
+  // Rule out jobs that cannot answer the request before checking availability.
+  // For example, a spoken lookup cannot use visual search in any scope.
+  const eligible = rank(query)
     .filter((r) => r.id !== "add-captions" || wantsCaptionedVideo(normalized))
     .filter((r) => r.id !== "find-moments" || !speechSearch(normalized))
     .filter((r) => r.id !== "edit-video" || r.id === current || jobTerms.namesVideo(query))
     .filter((r) => r.id !== "reframe-video" || wantsVerticalVideo(normalized));
+  // A model vote for an unavailable job is not a vote for the runner-up.
+  // Keep the scoped catalog's own match or refusal in that case.
+  const winner = eligible[0]?.id;
+  if (scope && live.has(winner) && !scope[winner]) return result;
+  const candidates = eligible
+    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
+    .filter((r) => !(result.strongCatalog && r.id === "unsupported"));
   // When a dedicated catalog tool matched rare, specific terms in its own listing,
   // only allow the word model to reorder among the shortlisted catalog matches so
   // training-set volume imbalances cannot hijack new tools back to older ones.

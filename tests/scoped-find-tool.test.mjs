@@ -32,3 +32,28 @@ test("an unavailable model winner leaves independent catalog evidence intact", (
   const result = search("Label each speaker then transcribe the interview", scope);
   assert.deepEqual(result.liveMatches.map(t => t.id), ["transcribe"]);
 });
+
+test("punctuation cannot turn a spoken lookup into a visual search", () => {
+  const older = searchWith(() => [
+    { id: "find-moments", score: 10 },
+    { id: "transcribe", score: 0 },
+    { id: "unsupported", score: -20 },
+  ]);
+  for (const search of [searchTools, older]) {
+    for (const separator of [":", ",", " —", ""]) {
+      const query = `Locate moments where${separator} the presenter says orange`;
+      for (const scope of [{}, { voice: true }, { "find-moments": true }, { "find-moments": true, voice: true }]) {
+        const result = search(query, { ...scope, transcribe: true });
+        assert.deepEqual(result.liveMatches.map(t => t.id), ["transcribe"], query);
+        assert.equal(search(query, scope).boundary?.id, "no-tool", query);
+      }
+    }
+  }
+});
+
+test("an unavailable visual match cannot become a transcript", () => {
+  const query = "Locate moments showing a red bicycle";
+  const scope = { transcribe: true, voice: true };
+  assert.equal(searchTools(query, scope).boundary?.id, "no-tool");
+  assert.equal(searchTools(query, { ...scope, "find-moments": true }).liveMatches[0]?.id, "find-moments");
+});
