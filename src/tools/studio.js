@@ -9,6 +9,7 @@ import { REFRAME_FOLDER, canReframeVideo } from "./reframe-video/support.js";
 import { el, button, line, editGuard, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
 import { wasReported } from "../telemetry/reported.js";
+import { exampleLanding } from "../search-paths.js";
 
 // Plain words for the entry screen. Model names belong in How it works.
 export function downloadHint({ size }) {
@@ -44,7 +45,7 @@ async function clearLeftovers([name, clear]) {
 //   looks for the first three by their exact text.
 // warm: the worker its jobs use. While the tool is open, it loads the runtime
 //   and, from weights this device already cached, the model itself.
-// promised: the sample that homepage demo links (#example) name.
+// promised: the sample that homepage demo links (#example) and task pages name.
 // A video tool also has supported (can this browser read and write video, asked
 //   before a video is chosen), its verb, and leftovers (the folder and how to clear it).
 export const needs = {
@@ -630,7 +631,7 @@ export function mountDrawer(tool, options) {
     acceptFiles([], { sample: true });
   });
   const syncSample = () => {
-    sample.textContent = typeof __SITE_BUILD__ !== "undefined" && promised && location.hash === "#example" ? promised : "Try a sample";
+    sample.textContent = promised && exampleLanding() ? promised : "Try a sample";
   };
   sample.className = "example";
   face.append(sample);
