@@ -21,9 +21,10 @@ class El {
     return { valid: Number.isFinite(n) && n >= min && n <= max };
   }
   append(...nodes) { this.children.push(...nodes); }
+  focus() { document.activeElement = this; }
   setAttribute(k, v) { this.attributes[k] = String(v); }
   addEventListener(type, fn) { this.listeners[type] = fn; }
-  contains() { return false; }
+  contains(node) { return this.children.includes(node); }
   getContext() {
     // A photo with a see-through column.
     const filled = (w, h) => Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => i % 4 < 3 ? (i * 7) % 256 : (i >> 2) % w === 3 ? 90 : 255);
@@ -129,6 +130,33 @@ test("the website upscaler has Export width and no Detail slider, and Save write
   assert.equal(file()[0], "kite-upscaled.png");
   assert.deepEqual(steps, ["ready", "save", "ready", "save"]);
   widthField.listeners.change();
+});
+
+test("comparison hands keyboard focus to the divider when zoom disables the pressed button", async t => {
+  const { shown: [comparison] } = await mount(t, { site: true, result: rgb });
+  const [frame, toolbar] = comparison.children;
+  const divider = frame.children.at(-1);
+  const [minus, , plus, fit] = toolbar.children;
+  document.hasFocus = () => true;
+  plus.focus();
+  plus.onclick();
+  plus.onclick();
+  assert.equal(document.activeElement, plus);
+  plus.onclick();
+  assert.equal(plus.disabled, true);
+  assert.equal(document.activeElement, divider);
+  document.activeElement.onkeydown({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(divider.attributes["aria-valuenow"], "52");
+  fit.focus();
+  fit.onclick();
+  assert.equal(document.activeElement, divider);
+  plus.onclick();
+  minus.focus();
+  minus.onclick();
+  assert.equal(document.activeElement, divider);
+  assert.equal(frame.attributes.role, "group");
+  assert.equal(frame.attributes["aria-label"], "Image comparison");
+  assert.match(divider.attributes["aria-description"], /Shift/);
 });
 
 test("the chat Detail slider skips passed positions and Save waits for the one it shows", async (t) => {

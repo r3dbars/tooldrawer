@@ -98,6 +98,8 @@ function createDrawerView(state, chatRow) {
       const count = clearHits
         ? clearHits.filter((t) => toolInCategory(t, cat)).length
         : startingTools.filter((t) => toolInCategory(t, cat)).length;
+      const unit = clearHits ? (count === 1 ? "match" : "matches") : (count === 1 ? "tool" : "tools");
+      b.setAttribute("aria-label", `${categoryLabel(cat)}, ${count} ${unit}`);
       b.setAttribute("aria-pressed", String(active));
       b.tabIndex = active ? 0 : -1;
       b.dataset.empty = String(Boolean(clearHits) && count === 0);
@@ -141,6 +143,10 @@ function createDrawerView(state, chatRow) {
   }
 
   function renderDrawerList({ keepScroll = false } = {}) {
+    // Moving cached buttons into the fragment drops focus before replaceChildren.
+    const active = document.activeElement;
+    const focused = drawerList.contains(active) && document.hasFocus() ? active.dataset : null;
+    const previousCount = renderedInView;
     const prevScroll = keepScroll ? drawerList.scrollTop : 0;
     const q = state.drawerQuery.trim();
     const live = found.tools.filter((t) => toolInCategory(t, state.drawerCat));
@@ -152,7 +158,8 @@ function createDrawerView(state, chatRow) {
     state.drawerMatched = found.message ? 0 : matched;
 
     const hasClearSearch = Boolean(q && !found.message && matched > 0);
-    const catMismatch = Boolean(q && state.drawerCat !== "all" && !found.message && matched === 0 && found.matched > 0);
+    const catMismatch = q && state.drawerCat !== "all" && !found.message && matched === 0 && found.matched > 0
+      ? `No matches in ${categoryLabel(state.drawerCat)}.` : "";
     const frag = document.createDocumentFragment();
 
     if (found.message) {
@@ -163,7 +170,7 @@ function createDrawerView(state, chatRow) {
     } else if (catMismatch) {
       const hint = document.createElement("div");
       hint.className = "dr-cat-hint";
-      hint.innerHTML = `<span>No matches in ${escapeHtml(categoryLabel(state.drawerCat))}.</span>` +
+      hint.innerHTML = `<span>${escapeHtml(catMismatch)}</span>` +
         `<button type="button" class="dr-more-inline" data-cat="all">Show ${found.matched} in All</button>`;
       frag.appendChild(hint);
     }
@@ -219,8 +226,17 @@ function createDrawerView(state, chatRow) {
     const countLabel = hasClearSearch
       ? (matched === 1 ? "1 matching tool" : `${matched} matching tools`)
       : (live.length === 1 ? "1 tool" : `${live.length} tools`);
-    drawerCount.textContent = [found.message, countLabel].filter(Boolean).join(" ");
+    drawerCount.textContent = catMismatch || [found.message, countLabel].filter(Boolean).join(" ");
 
+    if (focused) {
+      const row = rowCache.get(focused.tool)?.btn;
+      if (row && drawerList.contains(row))
+        return setDrawerKb(Number(row.dataset.i), { focusItem: true, scroll: !keepScroll });
+      if ((focused.showAll || focused.moreRows) && renderedInView > previousCount)
+        return setDrawerKb(previousCount, { focusItem: true });
+      if (focused.cat && matched) return setDrawerKb(0, { focusItem: true });
+      document.getElementById("drawerSearch").focus({ preventScroll: true });
+    }
     setDrawerKb(state.drawerKb, { scroll: false });
     if (!matched) {
       // Nothing to suggest, so Enter opens nothing until a row is chosen.
@@ -528,7 +544,8 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     });
 
     drawerList.addEventListener("scroll", () => {
-      if (!hasMoreBrowseRows()) return;
+      // Tabbing to Show more scrolls it into view. Let the user activate it.
+      if (!hasMoreBrowseRows() || document.activeElement?.dataset?.moreRows) return;
       if (drawerList.scrollTop + drawerList.clientHeight >= drawerList.scrollHeight - 160) {
         expandWindow();
       }
@@ -582,7 +599,9 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     });
 
     drawerList.addEventListener("focusin", (e) => {
-      if (e.target.matches("button[data-tool]")) setDrawerKb(Number(e.target.dataset.i));
+      // A programmatic move already positioned the row or deliberately kept scroll.
+      if (e.target.matches("button[data-tool]") && !e.target.classList.contains("kb"))
+        setDrawerKb(Number(e.target.dataset.i));
     });
 
     drawerList.addEventListener("pointermove", (e) => {
@@ -612,7 +631,8 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
             e.preventDefault();
             e.stopPropagation();
             const delta = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : e.key === "PageDown" ? PAGE_STEP : -PAGE_STEP;
-            setDrawerKb(state.drawerKb + delta, {
+            const enterList = e.key === "ArrowDown" && drawerCats.contains(e.target);
+            setDrawerKb(enterList ? 0 : state.drawerKb + delta, {
               focusItem: e.target !== drawerSearch, announce: e.target === drawerSearch,
             });
             return;
