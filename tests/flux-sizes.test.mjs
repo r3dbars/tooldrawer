@@ -50,7 +50,7 @@ async function run(options, limit) {
     requestDevice({ requiredLimits }) { requested = requiredLimits; return device; },
   };
   const file = {
-    size: 0,
+    size: 1,
     slice: (start, end) => ({ arrayBuffer: () => ({ byteLength: end - start }) }),
     text: () => JSON.stringify({
       model: { merges: [], vocab: Object.fromEntries(Array.from("userĊfoxaitn", (c, i) => [c, i])) },
@@ -59,18 +59,18 @@ async function run(options, limit) {
   };
   const files = Object.fromEntries(
     [...Object.values(shapes).map((v) => v[2]), "tokenizer/tokenizer.json"]
-      .map((name) => [name, { bytes: 0, parts: [] }]),
+      .map((name) => [name, { bytes: 1, parts: ["bjQLnP+zepicpUTmu3gKLHiQHT+zNzh2hRGjBhevoB0="] }]),
   );
   const directory = {
     getDirectoryHandle: () => directory,
     getFileHandle: () => ({
       getFile: () => file,
-      createSyncAccessHandle: () => ({ getSize: () => 0, flush: noop, close: noop }),
+      createSyncAccessHandle: () => ({ getSize: () => 1, read: () => 1, flush: noop, close: noop }),
     }),
   };
   const self = { location: { origin: "" } };
   runInNewContext(engine, {
-    self, TextEncoder, crypto,
+    self, TextEncoder, crypto, btoa, performance,
     postMessage(message) { result = message; },
     fetch(path) {
       fetched++;

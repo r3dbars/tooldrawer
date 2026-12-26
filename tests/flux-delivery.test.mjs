@@ -206,7 +206,7 @@ test("real worker resumes at the failed block and repairs only corrupt bytes wit
   const navigator = {
     gpu: { requestAdapter: () => ({ limits: { maxBufferSize: 2 ** 31, maxStorageBufferBindingSize: 2 ** 31 } }) },
     storage: {
-      getDirectory: () => ({ getDirectoryHandle: () => ({ getFileHandle: () => handle }) }),
+      getDirectory: () => ({ getDirectoryHandle: () => ({ getFileHandle: () => handle, removeEntry() {} }) }),
       estimate: () => ({ usage: size, quota: total }),
     },
   };
@@ -226,7 +226,7 @@ test("real worker resumes at the failed block and repairs only corrupt bytes wit
     assert.equal(input, prompt);
     generated++;
   };
-  const job = { action: "generate", prompt };
+  const job = { action: "generate", prompt, allowDownload: true };
   await context.prepare({ action: "inspect" });
   assert.deepEqual(parts, []);
   await assert.rejects(context.prepare(job), /verification/);
