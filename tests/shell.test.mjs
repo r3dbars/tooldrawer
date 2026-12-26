@@ -191,4 +191,19 @@ test("Clear cache asks before deleting the saved image model, and says when it c
   opfs.root.removeEntry = async () => { throw new DOMException("", "NoModificationAllowedError"); };
   assert.match(await clearDownloads(button), /Couldn’t delete the image model/);
   assert.equal(button.disabled, false);
+
+  // The browser has private files but will not open them, so a model may remain.
+  const questions = asked.length, line = document.getElementById("cacheInfo");
+  saved.add("kokoro-voices");
+  navigator.storage.getDirectory = async () => { throw new DOMException("", "SecurityError"); };
+  assert.match(await clearDownloads(button), /^Couldn’t check for a saved image model\. Reload/);
+  assert.match(line.textContent, /^Couldn’t check for a saved image model/);
+  assert.equal(saved.size, 0, "the other models are still cleared");
+  assert.equal(asked.length, questions);
+  assert.equal(button.disabled, false);
+
+  // Without private files there is no image model to miss.
+  delete navigator.storage.getDirectory;
+  assert.equal(await clearDownloads(button), "Cleared. Models download again when needed.");
+  assert.equal(line.textContent, "Local cache: empty");
 });

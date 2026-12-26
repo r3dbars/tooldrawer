@@ -504,6 +504,8 @@ export async function clearDownloads(button) {
       images = await import("../tools/image-model-removal.js");
       saved = await images.savedImageModel();
     } catch (err) {
+      // A saved model may still be there. Clear the rest, but never call it done.
+      imageFailure = "Couldn’t check for a saved image model. Reload the page, then clear the cache again.";
       reportError("storage", err, { err_site: "image_model" });
     } finally { button.disabled = false; }
   }
@@ -523,7 +525,7 @@ export async function clearDownloads(button) {
   button.disabled = true;
   button.textContent = "Clearing…";
   try {
-    let denied = false;
+    let denied = !!imageFailure;
     const deletion = (async () => {
       const names = (await caches.keys()).filter(name => ownedBuckets.includes(name));
       await Promise.all(names.map(name => caches.delete(name)));
