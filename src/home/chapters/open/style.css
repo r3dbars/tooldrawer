@@ -28,3 +28,5 @@
 
 .rows a.catalog{display:inline-flex;min-height:50px;margin-top:24px;gap:9px}
 .rows a.catalog svg{width:18px;height:18px}
+/* On a low laptop screen the name moves up, so that the words under it keep their room. */
+@media(min-width:1001px) and (min-height:561px){.name{top:max(96px,min(42.5%,calc(92svh - 204px - 11.6vw)))}}
