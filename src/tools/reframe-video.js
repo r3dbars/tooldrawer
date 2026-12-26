@@ -804,7 +804,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     size = el("span", "rf-size", `${format.width} × ${format.height}`);
   size.title = "Size of the saved video";
   keys.append(play, speed, keep);
-  nav.append(...[timeline.badge, timeline.back, timeline.next].filter(Boolean));
+  nav.append(...[timeline.back, timeline.next].filter(Boolean));
   cuts.append(timeline.clock, size, nav);
   deck.append(timeline.node, cuts, keys, ...(next ? [next] : []));
   // A format some apps refuse is worth knowing before the wait, not after it.

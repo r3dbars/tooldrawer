@@ -627,7 +627,7 @@ for (const [width, height] of [[320, 568], [360, 740], [390, 844], [430, 932]]) 
   test(`@reframe-video @mobile no key moves under a thumb at ${width} x ${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await rememberSample(page);
-    const { panel, button, note } = await openSample(page), badge = panel.locator(".rf-tl-badge");
+    const { panel, button, note } = await openSample(page), badge = panel.locator(".rf-sec-name");
     // Where every key is in the page, whatever has been scrolled.
     const spots = () => panel.evaluate(root => Object.fromEntries(["Previous cut", "Next cut", "Play", "Undo", "Redo", "Reset", "Follow speaker", "Whole picture"].map(name => {
       const { left, top } = root.querySelector(`.rf [aria-label="${name}"]`).getBoundingClientRect();
@@ -641,12 +641,12 @@ for (const [width, height] of [[320, 568], [360, 740], [390, 844], [430, 932]]) 
     expect(await spots(), "after the first action").toEqual(opened);
 
     await chooseLong(page, panel);
-    await expect(badge).toContainText(`1 / ${LONG_SECTIONS}`);
+    await expect(badge).toContainText(`1 of ${LONG_SECTIONS}`);
     await button("Next cut").click();
     const still = await spots();
     for (let section = 3; section <= 12; section++) {
       await button("Next cut").click();
-      await expect(badge).toContainText(`${section} / ${LONG_SECTIONS}`);
+      await expect(badge).toContainText(`${section} of ${LONG_SECTIONS}`);
       expect(await spots(), "in section " + section).toEqual(still);
     }
     await expect(panel.locator(".rf-edited-badge")).toBeHidden();
