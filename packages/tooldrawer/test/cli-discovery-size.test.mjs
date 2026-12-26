@@ -45,7 +45,7 @@ for (const count of [11, 13, 14, 25, 100]) test(`local discovery with ${count} t
   const guide = renderSkill(tools);
   assert.equal(renderSkill([...tools].reverse()), guide);
   if (count === 11 && LOCAL_TOOLS.length === 11) {
-    assert.equal(createHash("sha256").update(guide).digest("hex"), "541d2d879378828ce0275602687e16d57f02a642b289dc72ff4e347ec802115c");
+    assert.equal(createHash("sha256").update(guide).digest("hex"), "657cf62089ec0b427317cfb4d5c3a68df0110ee1143a437357e4c03d82d325e3");
   }
   const body = guide.split("<!-- tooldrawer-install ")[0];
   assert.equal(guide, body + "<!-- tooldrawer-install " + createHash("sha256").update(body).digest("hex") + " -->\n");

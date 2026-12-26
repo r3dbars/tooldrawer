@@ -231,6 +231,7 @@ export const LOCAL_INSTRUCTIONS = [
   "ToolDrawer runs locally. Use supplied inputs and absolute paths (relative paths start in the server folder). Models download once. Call any tool with {} for its free browser link.",
   "Cut ums and pauses in video with edit_video; reframe_video crops vertical; add_captions burns captions; find_moments searches scenes.",
   "Tools: speak (English TTS, no voice cloning), transcribe, identify_speakers, clean_audio, remove_music, cutout, upscale. Use run_batch for many files.",
+  "Call these tools directly. Do not write ffmpeg scripts. Not for PDFs, Office, translation, writing, summaries, GIFs, trim-to-time, compress, pitch-shift, frame rate or generating images or music.",
   "Saves return a short receipt with path. Check output after timeouts; repeat speak, transcribe, find_moments, identify_speakers or remove_music to resume. Use CLI for long video.",
 ].join("\n");
 
@@ -335,7 +336,7 @@ export function createMcpServer({
         "Turn English text into a 24 kHz mono WAV voiceover on this computer with a preset Kokoro voice. " +
         "Pass {} for a free browser tool and instructions. " +
         "Use it for narration or read-aloud audio. To revise a take in this session, pass its takeId and only the fields that change. " +
-        "Not for other languages, voice cloning or imitation, or transcribing audio (use transcribe). " +
+        "Not for other languages, voice cloning or imitation, pitch-shift, or transcribing audio (use transcribe). " +
         "Downloads ~35 MB by default or ~92 MB with compact=false, plus ~0.5 MB per voice. Text is never uploaded. " +
         "Writes to outputPath or the speech directory. Replacing a file requires overwrite=true. Returns path, takeId, durationSec and a warning if words were skipped or spelled out. For subtitles pass path to transcribe. For TXT files use run_batch with a speak step.",
       inputSchema: z.strictObject({
@@ -483,7 +484,7 @@ export function createMcpServer({
         "Transcribe English audio or video into text, timed segments or subtitles. " +
         "Pass {} for a free browser tool and instructions. " +
         "Use it for interviews or memos. To save a file, set outputPath, e.g. talk.srt. The receipt omits the words unless full is true. " +
-        "Not for YouTube links, non-English audio or voice cloning. For speaker labels use identify_speakers. For a denoised recording use clean_audio. For many files use run_batch. " +
+        "Not for YouTube links, non-English audio, translation, summaries or voice cloning. For speaker labels use identify_speakers. For a denoised recording use clean_audio. For many files use run_batch. " +
         "Use FFmpeg for non-WAV formats. Moonshine downloads ~21 MB for up to 12 hours. With wordTimestamps=true, Cohere downloads ~547 MB for up to 30 minutes. Audio is never uploaded. " +
         "Without outputPath it returns text, timed segments, SRT, WebVTT and durationSec. Replaces a file only when overwrite is true.",
       inputSchema: z.strictObject({
@@ -544,7 +545,7 @@ export function createMcpServer({
         "Remove the background from a local photo and save a transparent PNG by default. Pass inputPath to mask the original subject without redrawing faces or products. " +
         "Pass {} for a free browser tool and instructions. " +
         "Use it for product shots, portraits or stickers. " +
-        "Not for erasing objects inside the picture, enlarging small images (use upscale), or other edits. Pass background, trim or square only when a filled, tight or square result is wanted. " +
+        "Not for generating a new image, erasing objects inside the picture, enlarging small images (use upscale), or other edits. Pass background, trim or square only when a filled, tight or square result is wanted. " +
         "The default model downloads ~30 MB. Use solidBackground=true for a uniform border without a model. The image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. To enlarge a small cutout pass path to upscale.",
       inputSchema: z.strictObject({
@@ -607,8 +608,8 @@ export function createMcpServer({
       description:
         "Reduce noise in speech recordings and optionally shorten long pauses. " +
         "Pass {} for a free browser tool and instructions. " +
-        "Use it for podcasts. Pass shortenPauses=true to trim gaps of at least 900 ms to 450 ms by default. " +
-        "Not for music, speaker labels (use identify_speakers) or transcription (use transcribe). For removing background music use remove_music. For video pauses use edit_video. " +
+        "Use it for podcasts or noisy voice memos with hiss, fan or rumble. Pass shortenPauses=true to trim gaps of at least 900 ms to 450 ms by default. " +
+        "Not for music, pitch-shift, voice cloning, speaker labels (use identify_speakers) or transcription (use transcribe). For removing background music use remove_music. For video pauses use edit_video. " +
         "RNNoise always denoises first. Pause cuts crossfade room tone and leave leading and trailing silence in place. " +
         "Audio is never uploaded. Pass offline=true to skip diagnostics. No model download is needed. Use FFmpeg for non-WAV formats. " +
         "Writes a 48 kHz mono WAV to <name>-clean.wav or outputPath (only replaces if overwrite is true) and returns path, durations and pause cuts.",
@@ -668,7 +669,7 @@ export function createMcpServer({
       description:
         "Remove fillers and shorten pauses in English video. Save both tracks together as H.264/AAC MP4. " +
         "Pass {} for a free browser tool and instructions. " +
-        "Use it for interviews and lessons. Not for cutting chosen words, captions or music. For moments use find_moments, music use remove_music, vertical crop use reframe_video, captions use add_captions, audio use clean_audio. " +
+        "Use it for interviews and lessons. Not for cutting chosen words, captions, music, trim-to-time, compressing or GIFs. For moments use find_moments, music use remove_music, vertical crop use reframe_video, captions use add_captions, audio use clean_audio. " +
         "Use Chrome with H.264 and AAC for up to 30 minutes. FFmpeg with libx264, AAC and ffprobe supports up to 5 minutes and 4,096 px per side. The first run downloads ~580 MB. Video is never uploaded. " +
         "For timeouts use `tooldrawer edit-video` in a terminal. Large frames may shrink and HDR becomes SDR. " +
         "Writes <name>-edited.mp4 or outputPath (only replaces if overwrite is true) and returns path and cut counts. Pass path to transcribe.",
@@ -782,7 +783,7 @@ export function createMcpServer({
         "Crop a local wide video to vertical 9:16 so it follows whoever is speaking, and save a new H.264/AAC MP4 (720x1280 or 1080x1920). " +
         "Pass {} for a free browser tool. " +
         "Use it for interviews up to 30 minutes. Pass analyzeOnly=true to inspect scenes before exporting with overrides. " +
-        "Not for trimming the timeline. For moments use find_moments. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
+        "Not for trimming the timeline, compressing, GIFs or changing frame rate. For moments use find_moments. For captions use add_captions. To cut fillers or pauses first use edit_video. " +
         "Chrome runs by default, with FFmpeg and ffprobe as fallback. Speaker tracking downloads ~23 MB. Use mode=fit alone to skip tracking. Video is never uploaded. " +
         "Review the video because the choice of speaker can be wrong. " +
         "Writes <name>-vertical.mp4 or outputPath (only replaces if overwrite is true) and returns path, size, counts, bytes and sha256. Use full=true for scenes with an export or analyzeOnly=true for scenes alone.",

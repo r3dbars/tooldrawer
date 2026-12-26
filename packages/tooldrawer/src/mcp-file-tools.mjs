@@ -12,9 +12,9 @@ export function registerFileTools(server, { FULL_RESULT, WRITE_LOCAL_ANNOTATIONS
         "Enlarge a small local still image to 3x its width and height by default and save a PNG that preserves transparency. " +
         "For how-to questions or missing input, call with {} for a free browser tool and instructions. No account or file upload needed. " +
         "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
-        "Not for large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
+        "Not for generating images, large photos, format conversion or shrinking images, or removing backgrounds (use cutout). For a smaller result, set width in pixels. Check lettering against the original because estimated detail can change edges. " +
         "The first call downloads a small (240 KB) model once, then runs offline; the image is never uploaded. " +
-        "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. The PNG can go to cutout next.",
+        "Writes <name>-upscaled.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).optional().describe("Absolute path to a local still image (PNG, JPEG, WebP, TIFF, AVIF, GIF), up to 1,024 px per side."),
         outputPath: z.string().trim().min(1).optional().describe("Optional absolute destination PNG path. Default: <name>-upscaled.png beside the input. Refuses an existing file unless overwrite is true."),

@@ -2,6 +2,23 @@
 
 Try “Turn my finished interview into SRT and WebVTT, then check the first and last cue.” The subtitle skill explains which files to create and how to verify them. A connected client decides whether to load the skill. The hosted panel lets the person choose the recording. The terminal workflow writes both subtitle formats.
 
+## Personal skill from `tooldrawer install`
+
+`tooldrawer install` writes a compact `SKILL.md` that coding and chat agents load from disk. The YAML `description` is what they read before opening the body, so it names the 11 local jobs (voiceover, transcripts or subtitles, speakers, hiss or fan noise, music-bed, filler and pause cuts, captions, 9:16 reframe, highlights, transparent PNG cutouts, 3x upscale) and the jobs this catalog does not do (writing, code, PDFs, translation, trim-to-time, voice cloning, generating images or music). Local MCP instructions add the remaining refusals (Office, summaries, GIFs, compress, pitch-shift, frame rate).
+
+When the local MCP server is connected, the skill tells the agent to call the matching tool on the file it already has. It must not shell out to ffmpeg or write a one-off script for a job those tools already do. Use `--no-skill` to set up the server alone.
+
+| Host | Skill file |
+| --- | --- |
+| Claude Code | `~/.claude/skills/tooldrawer/SKILL.md` (`CLAUDE_CONFIG_DIR` when set) |
+| Codex | `$CODEX_HOME/skills/tooldrawer/SKILL.md` (default `~/.codex`) and `~/.agents/skills/tooldrawer/SKILL.md` |
+| Gemini CLI | `~/.gemini/skills/tooldrawer/SKILL.md` (`$GEMINI_CLI_HOME/.gemini` when set) and `~/.agents/skills/tooldrawer/SKILL.md` |
+| Cursor | `~/.cursor/skills/tooldrawer/SKILL.md` (the folder that can sync to Cloud Agents) and `~/.agents/skills/tooldrawer/SKILL.md` |
+| VS Code | `~/.agents/skills/tooldrawer/SKILL.md` (`COPILOT_HOME` when set) |
+| Claude Desktop | MCP server only |
+
+The shared `~/.agents` copy is the Agent Skills user folder other compatible agents may also scan. Restart the agent after install. Personal edits are kept. `install --dry-run --json` lists exact paths in `skills[]`. The longer workflow skills below stay available through `npx skills add` and MCP `skills/list`.
+
 ## When to write a skill
 
 Follow the [agent-first product rules](app-design.md#agent-first-product-rules). Keep reusable judgment in the skill, such as when to clean up an interview, which file to caption and how to check the last cue. Let local code handle repetition and retries. An agent should also be able to discover a new combination without installing a recipe for it. In this source checkout, [`list` and `schema`](agent-cli.md#find-the-next-step) say what each tool opens, saves and pairs well with.

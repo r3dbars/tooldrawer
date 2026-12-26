@@ -90,12 +90,18 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.match(result.next, /voiceover/);
   });
 
-  it("plans one shared guide, one Claude guide and no desktop skill", async () => {
+  it("plans native host guides, one shared ~/.agents guide and no desktop skill", async () => {
     await cursor();
     for (const name of ["claude", "codex", "gemini"]) await program(name);
     await mkdir(path.join(home, ".vscode"));
     const dry = await json("--dry-run");
-    assert.deepEqual(dry.skills.map(s => s.ids), [["claude-code"], ["codex", "gemini", "cursor", "vscode"]]);
+    assert.deepEqual(dry.skills.map(s => s.ids), [
+      ["claude-code"],
+      ["codex"],
+      ["codex", "gemini", "cursor", "vscode"],
+      ["gemini"],
+      ["cursor"],
+    ]);
     for (const s of dry.skills) {
       assert.equal(s.status, "planned");
       await assert.rejects(lstat(s.file), { code: "ENOENT" });
@@ -107,22 +113,28 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     await cursor();
     assert.deepEqual((await json("cursor", "--yes", "--no-skill")).skills, []);
     const file = path.join(home, ".agents/skills/tooldrawer/SKILL.md");
+    const native = path.join(home, ".cursor/skills/tooldrawer/SKILL.md");
+    const skillAt = (skills, part) => skills.find((s) => s.file.includes(part));
     await assert.rejects(lstat(file), { code: "ENOENT" });
     const ask = await json("cursor");
     assert.equal(ask.code, 2);
-    assert.equal(ask.error.details.skills[0].action, "create");
+    assert.ok(ask.error.details.skills.every((s) => s.action === "create"));
     const setup = await json("cursor", "--yes");
     assert.equal(setup.clients[0].status, "current");
-    assert.equal(setup.skills[0].status, "added");
-    assert.equal(setup.skills[0].file, file);
+    assert.equal(setup.skills.length, 2);
+    assert.equal(skillAt(setup.skills, ".agents").status, "added");
+    assert.equal(skillAt(setup.skills, ".cursor").status, "added");
+    assert.equal(skillAt(setup.skills, ".agents").file, file);
     const guide = await read(file);
+    assert.equal(await read(native), guide);
     assert.match(guide, /^---\nname: tooldrawer\n/);
     assert.ok(Buffer.byteLength(guide) < 1000, "keep the installed guide under 1 KB");
     // Agents choose skills from the front matter before seeing command examples.
     const description = guide.match(/^description: (.+)$/m)?.[1] ?? "";
-    assert.match(description, /tooldrawer edit-video.*filler words.*pauses.*video/i);
-    assert.match(description, /captions.*transcription.*voiceovers/i);
-    assert.match(description, /photo background removal.*transparent PNG/i);
+    assert.match(description, /ums fillers and pauses/i);
+    assert.match(description, /Do not use for.*voice cloning/i);
+    assert.match(description, /transparent PNG cutouts/i);
+    assert.match(guide, /Prefer MCP/);
     assert.match(guide, /--offline.*--json/);
     assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
     const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map(match => match[1]);
@@ -138,9 +150,11 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
       names = [...examples, ...groups, ...others];
     }
     assert.deepEqual(names.sort(), LOCAL_TOOLS.map(t => t.cliName).sort());
-    assert.equal((await json("cursor", "--yes")).skills[0].status, "current");
+    assert.equal(skillAt((await json("cursor", "--yes")).skills, ".agents").status, "current");
     await writeFile(file, guide.replace("Hello", "Personal wording"));
-    assert.equal((await json("cursor", "--yes")).skills[0].status, "preserved");
+    const afterEdit = await json("cursor", "--yes");
+    assert.equal(skillAt(afterEdit.skills, ".agents").status, "preserved");
+    assert.equal(skillAt(afterEdit.skills, ".cursor").status, "current");
     assert.match(await read(file), /Personal wording/);
   });
 
@@ -152,12 +166,14 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     const before = old + "<!-- tooldrawer-install " + createHash("sha256").update(old).digest("hex") + " -->\n";
     await writeFile(file, before);
     const result = await json("cursor", "--yes");
-    assert.equal(result.skills[0].action, "update");
-    assert.equal(await read(result.skills[0].backup), before);
+    const updated = result.skills.find((s) => s.file === file);
+    assert.equal(updated.action, "update");
+    assert.equal(await read(updated.backup), before);
     assert.ok(!JSON.stringify(result).includes(old.trim()));
     await rm(file);
     await symlink(cursorFile, file);
-    assert.equal((await json("cursor", "--yes")).skills[0].status, "preserved");
+    const linked = await json("cursor", "--yes");
+    assert.equal(linked.skills.find((s) => s.file === file).status, "preserved");
     assert.ok((await lstat(file)).isSymbolicLink());
   });
 
@@ -205,7 +221,9 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.equal(again.code, 0);
     assert.equal(again.clients[0].status, "current");
     assert.equal(await read(cursorFile), after);
-    assert.equal((await readdir(path.dirname(cursorFile))).length, 2, "a repeat run makes no second backup");
+    const cursorFiles = await readdir(path.dirname(cursorFile));
+    assert.ok(cursorFiles.includes("skills"), "native Cursor skill folder");
+    assert.equal(cursorFiles.filter((name) => name === "mcp.json" || name.startsWith("mcp.json.")).length, 2, "a repeat run makes no second backup");
   });
 
   it("updates an older ToolDrawer entry and keeps what the person added to it", async () => {
@@ -406,7 +424,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
       assert.equal(await read(backup), before);
       assert.equal(await added(), first + 1, "gemini mcp add did not run again");
     }
-    assert.deepEqual((await readdir(home)).sort(), ["bin", "calls.log", "project"], "no other folder is touched");
+    assert.deepEqual((await readdir(home)).sort(), [".agents", "bin", "calls.log", "project"], "Gemini settings stay under GEMINI_CLI_HOME");
   });
 
   // Every client's settings file, with some other setting in it.
