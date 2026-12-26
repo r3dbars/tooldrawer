@@ -189,3 +189,36 @@ test("source deletion is distinct from deleting content in an original recording
     assert.equal(rejectUnsupported(edit + " then delete the input file", result, []), true, edit);
   }
 });
+
+test("a separate deletion instruction can name the recording, its extension or its storage", () => {
+  const result = offer(getToolById("transcribe"));
+  for (const q of [
+    "Transcribe the meeting; discard the input .m4a file",
+    "Transcribe the meeting, permanently erase the original WAV",
+    "Transcribe the webinar, then delete the original recording",
+    "Transcribe my recording then delete the recording",
+    "Transcribe this interview. Delete it from disk.",
+    "Transcribe the interview and delete the original from my computer",
+    "Transcribe this recording\nPlease delete the source MOV file",
+    "Convert the video to VTT then remove filler words and delete the original MP4",
+    "Delete my original JPEG; remove the background from the photo",
+  ]) assert.equal(rejectUnsupported(q, result, []), true, q);
+});
+
+test("punctuation and media types do not turn content edits or preservation into deletion", () => {
+  const cutout = offer(getToolById("cutout"));
+  assert.equal(rejectUnsupported("Remove the original, distracting background from my photo", cutout, []), false);
+  const result = offer(getToolById("clean-audio"));
+  for (const q of [
+    "Clean the audio; do not permanently delete the original WAV file",
+    "Clean the WAV, never discard the source recording",
+    "Clean the WAV, then don't delete it from disk",
+    "Clean the WAV; keep the input file",
+    "Delete the original WAV file's background noise",
+    "Clean the audio; remove the original recording noise",
+    "Clean the recording, remove it from the video",
+    "Clean the video; remove the original audio",
+    "Clean the audio, delete silence from the source WAV file",
+    "Clean my recording".padEnd(512) + "; delete the original WAV",
+  ]) assert.equal(rejectUnsupported(q, result, []), false, q);
+});
