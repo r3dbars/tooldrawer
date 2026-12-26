@@ -4,9 +4,35 @@ import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.j
 import { handheld, limitedDevice } from "./device.js";
 import { showTransfer } from "../ui/components/model-progress.js";
 
+// Keep removal available even on a fresh visit without the manifest.
+const offlineRevision = "e7b7dc27f91deacad38e78976d1f2b499d76a294";
+const storageHint = "Allow 16 GB of free space for the model, plus extra room for your browser.";
 const filename = "tooldrawer-image.png";
 
-export function createImageTool({ container, onBusyChange, openLocal }) {
+// Run the same storage and graphics checks as the engine before offering
+// a transfer. This worker receives only dimensions and cache counts.
+function checkDevice() {
+  self.onmessage = async ({ data }) => {
+    if (typeof self.OffscreenCanvas?.prototype?.convertToBlob !== "function")
+      return self.postMessage({ ok: false, message: "Try a desktop browser that can save PNG images." });
+    try {
+      self.importScripts(self.location.origin + "/flux/device.js");
+      self.postMessage(await self.probeFluxDevice(data));
+    } catch {
+      self.postMessage({ ok: false, message: "Couldn’t check this browser. Try again." });
+    }
+  };
+}
+
+export function createImageTool({ container, onBusyChange, openLocal, onImageEvent }) {
+  const delivery = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__ ? "direct" : "local";
+  function emit(label) {
+    try { onImageEvent?.(label); } catch { /* Reporting must never interrupt a job. */ }
+  }
+  const pro = el("a", "note", "About ToolDrawer Pro");
+  pro.href = "/pro";
+  pro.hidden = true;
+  pro.onclick = () => { if (!disposed && !pro.hidden) emit("pro_interest"); };
   const panel = el("div", "studio");
   const field = editor("", "Describe your image");
   field.rows = 4;
@@ -28,12 +54,25 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
     field.focus();
   });
   const cancel = button("Cancel", () => {
+    if (disposed || cancel.hidden) return;
     stop();
-    run("inspect");
+    run("inspect", false, "Cancelled. Checking saved files…");
   });
   const download = button("Save PNG", async () => {
-    try { return await save(result, filename); }
-    catch { note.textContent = "Couldn’t save the PNG. Allow downloads and try again."; }
+    if (disposed || !result || download.disabled) return false;
+    const png = result;
+    download.disabled = true;
+    try {
+      const saved = await save(png, filename);
+      if (saved && !disposed) emit("saved");
+      return saved;
+    } catch {
+      if (!disposed && png === result && !worker)
+        note.textContent = "Couldn’t save the PNG. Allow downloads and try again.";
+      return false;
+    } finally {
+      download.disabled = false;
+    }
   });
   const upscale = button("Upscale PNG", () => {
     if (disposed || worker || upscale.hidden) return;
@@ -44,20 +83,23 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
     }
   });
   const remove = button("Remove model", () => {
+    if (disposed || remove.hidden || remove.disabled || loading || worker) return;
     if (
       window.confirm(
-        "Remove the image model from this browser? Your saved pictures will stay.",
+        "Remove image model " + revision + " from this browser? Your saved pictures will stay.",
       )
     )
-      run("remove");
+      return run("remove");
   });
   let worker,
     idle,
     pressure = false,
-    revision,
+    revision = offlineRevision,
     result,
     url,
     engineURL,
+    offline = false,
+    loading = false,
     disposed = false;
   picture.hidden = download.hidden = upscale.hidden = remove.hidden = cancel.hidden = true;
   panel.append(
@@ -69,6 +111,7 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
     transfer,
     picture,
     line(download, upscale, remove),
+    pro,
   );
   container.append(panel);
   // Only park an engine after it returned a finished PNG. Detach the job
@@ -92,7 +135,8 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
     release();
     if (worker && !cancel.hidden) {
       stop();
-      note.textContent = "Generation stopped. Try again.";
+      note.textContent = "Stopped. Check the model to continue.";
+      retry();
     }
   }
   const life = new AbortController();
@@ -100,7 +144,10 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
   document.addEventListener?.("visibilitychange", hide, options);
   window.addEventListener?.("pagehide", interrupt, options);
   window.addEventListener?.("memorypressure", interrupt, options);
-  composition.size.addEventListener?.("change", release, options);
+  composition.size.addEventListener?.("change", () => {
+    release();
+    if (delivery === "direct") run("inspect");
+  }, options);
 
   function stop() {
     worker?.terminate();
@@ -120,31 +167,88 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
     submit.textContent = label;
     submit.onclick = () => run("generate", allowDownload);
   }
-  async function run(action, allowDownload = false) {
-    if (disposed || worker) return;
+  function removed() {
+    stop();
+    retry();
+    remove.hidden = true;
+    note.textContent = "Model removed from this browser. Your saved pictures are unchanged.";
+  }
+  function retry() {
+    submit.textContent = "Check model";
+    submit.onclick = () => run("inspect");
+  }
+  function blocked(message) {
+    stop();
+    retry();
+    note.textContent = message;
+    pro.hidden = false;
+    emit("unsupported");
+  }
+  async function run(action, allowDownload = false, checking = "Checking this browser…") {
+    if (disposed || worker || loading) return;
     if (action === "generate" && !field.value.trim()) {
       note.textContent = "Describe your picture first, or try an example.";
       field.focus();
       return;
     }
     if (action !== "generate") release();
+    pro.hidden = true;
+    note.textContent = action === "inspect" ? checking :
+      action === "remove" ? "Removing model…" : "Checking the model…";
+    if (action === "inspect" && delivery === "direct" && handheld())
+      return blocked("Use a desktop or laptop with WebGPU for this beta.");
+    if (!engineURL && action === "remove") {
+      // The engine script itself may be offline. Respect its cross-tab lock
+      // and target only the bundled pin, never a directory supplied by input.
+      loading = true;
+      submit.disabled = remove.disabled = true;
+      try {
+        await navigator.locks.request("td-klein", { ifAvailable: true }, async lock => {
+          if (!lock) throw Error();
+          const root = await navigator.storage.getDirectory();
+          try {
+            await root.removeEntry("klein-" + offlineRevision, { recursive: true });
+          } catch (error) {
+            if (error.name !== "NotFoundError") throw error;
+          }
+        });
+        removed();
+      } catch {
+        note.textContent = "Couldn’t remove the model. Close other image tabs and try again.";
+      } finally {
+        loading = false;
+        submit.disabled = remove.disabled = false;
+      }
+      return;
+    }
     if (!engineURL) {
+      loading = true;
       example.disabled = submit.disabled = true;
       try {
-        const response = await fetch("/flux/engine.js");
+        const response = await fetch("/flux/engine.js", { signal: life.signal });
         if (!response.ok) throw Error();
         const code = await response.blob();
         if (disposed) return;
         engineURL = URL.createObjectURL(code);
       } catch {
-        note.textContent =
-          "Reload the page to try loading the image engine again.";
+        if (disposed) return;
+        stop();
+        retry();
+        remove.hidden = false;
+        note.textContent = "Couldn’t load the image engine. Try again.";
         return;
+      } finally {
+        loading = false;
       }
     }
     upscale.disabled = true;
     const retain = !pressure && !document.hidden && !limitedDevice();
-    const w = (worker = idle ?? new Worker(engineURL));
+    let w;
+    try {
+      w = worker = idle ?? new Worker(engineURL);
+    } catch {
+      return blocked("Allow workers in this browser or try another desktop browser.");
+    }
     idle = null;
     example.disabled =
       submit.disabled =
@@ -154,17 +258,29 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
     composition.setBusy(true);
     cancel.hidden = action !== "generate";
     if (!cancel.hidden) onBusyChange(true);
+    let downloading = false, generating = false;
+    function beginGeneration() {
+      if (generating) return;
+      generating = true;
+      if (downloading) emit("download_completed");
+      emit("generate_started");
+    }
     const fail = (message, recovery) => {
       if (worker !== w) return;
+      if (recovery === "unsupported") return blocked(message);
       stop();
+      if (action === "generate" && recovery !== "needs_download") emit("generate_failed");
       note.textContent = message;
       // Even a worker crash before its first progress report may leave parts.
-      if (allowDownload) remove.hidden = false;
+      if (action === "inspect") offline = true;
+      if (allowDownload || action === "inspect") remove.hidden = false;
+      if (recovery === "quota" || /free (more )?disk space|check free disk space/i.test(message))
+        note.textContent = "Free up disk space, then choose Check model to resume. " + storageHint;
       if (recovery === "needs_download") {
         offer("Download or repair & generate", true);
+        if (delivery === "direct") note.textContent += " Files come from Hugging Face. " + storageHint;
       } else {
-        submit.textContent = "Check model";
-        submit.onclick = () => run("inspect");
+        retry();
       }
     };
     w.onerror = w.onmessageerror = () =>
@@ -173,16 +289,36 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
       // Expiry may already have been queued when this job claimed the worker.
       if (worker !== w || data.released) return;
       if (data.error) return fail(data.error, data.code);
-      if (data.transfer) return showTransfer(transfer, data.transfer);
+      if (data.transfer) {
+        if (!downloading) emit("download_started");
+        downloading = true;
+        if (data.transfer.received === data.transfer.total) note.textContent = "Checking the download…";
+        else note.textContent = "Downloading model. Cancel to resume later.";
+        return showTransfer(transfer, data.transfer);
+      }
       if (data.status) {
+        // The engine enters prompt processing only after checking every file.
+        if (action === "generate" && (data.ready || data.status === "Reading your description…")) {
+          if (data.revision) revision = data.revision;
+          remove.hidden = false;
+          beginGeneration();
+        }
         transfer.replaceChildren();
         note.textContent = data.status;
         return;
       }
       if (data.blob) {
-        URL.revokeObjectURL(url);
+        beginGeneration();
+        let next;
+        try {
+          next = URL.createObjectURL(data.blob);
+        } catch {
+          return fail("Couldn’t open the new PNG. Try again.");
+        }
+        if (url) URL.revokeObjectURL(url);
         result = data.blob;
-        picture.src = url = URL.createObjectURL(result);
+        picture.src = url = next;
+        emit("generate_completed");
         picture.hidden = download.hidden = false;
         // Hand off the original or keep it here. Never shrink it to fit.
         const { width = data.size, height = data.size } = data;
@@ -196,33 +332,77 @@ export function createImageTool({ container, onBusyChange, openLocal }) {
         if (!composition.options().reference && retain && data.resident === false) pressure = true;
         if (data.resident && !document.hidden && !pressure) park(w);
       }
-      stop();
+      if (action === "remove" && (delivery === "direct" || offline)) return removed();
       if (data.revision) revision = data.revision;
       remove.hidden = !data.stored;
+      offline = !!data.offline;
+      if (offline) {
+        stop();
+        retry();
+        note.textContent = "Couldn’t check the model. Reconnect and choose Check model." +
+          (data.stored ? " You can still remove the saved files." : "");
+        return;
+      }
+      if (action !== "inspect" || delivery !== "direct") return present(data);
+
+      note.textContent = "Checking graphics and storage…";
+      w.terminate();
+      const source = new Blob([`(${checkDevice.toString()})();`], { type: "text/javascript" });
+      let probeURL;
+      try {
+        probeURL = URL.createObjectURL(source);
+        const probe = worker = new Worker(probeURL);
+        probe.onerror = probe.onmessageerror = () => {
+          if (worker === probe) blocked("Couldn’t check this browser. Try again.");
+        };
+        probe.onmessage = ({ data: check }) => {
+          if (worker !== probe) return;
+          if (check.ok !== true) return blocked(check.message);
+          present(data);
+        };
+        const { width, height } = composition.options();
+        probe.postMessage({ width, height, handheld: handheld(), stored: data.stored, total: data.total });
+      } catch {
+        blocked("Couldn’t check this browser. Try again.");
+      } finally {
+        if (probeURL) URL.revokeObjectURL(probeURL);
+      }
+    };
+    function present(data) {
+      stop();
       const complete = data.total > 0 && data.stored === data.total;
       if (data.ready) offer("Generate image");
       else if (complete) offer("Check model & generate");
       else if (data.stored) offer("Resume download & generate", true);
       else offer("Download 16 GB & generate", true);
       note.textContent = data.blob
-        ? data.width + " × " + data.height + " PNG · Created on this device"
+        ? (data.width ?? data.size) + " × " + (data.height ?? data.size) + " PNG · Created on this device"
         : data.ready
-          ? "FLUX.2 [klein] 4B is saved in this browser. Your prompt stays here."
-          : "FLUX.2 [klein] 4B · 16 GB in this browser. Use a high-memory desktop with WebGPU. Your prompt stays here.";
+          ? "Ready to generate. Your prompt and reference stay on this device."
+          : complete
+            ? "Model files found. Check them before generating."
+            : (data.stored ? "Resume the download. " : "") + storageHint +
+              (delivery === "direct" ? " Files come from Hugging Face." : "") +
+              " Your prompt and reference stay here. Generation needs a high-memory desktop with WebGPU.";
       if (data.blob && openLocal && upscale.hidden)
         note.textContent += " · Too large for Image Upscaler";
-    };
-    w.postMessage({
-      action,
-      allowDownload,
-      ...(action === "remove" && { revision }),
-      ...(action === "generate" && {
-        ...composition.options(),
-        handheld: handheld(),
-        prompt: field.value.trim(),
-        retain,
-      }),
-    });
+    }
+    try {
+      w.postMessage({
+        action,
+        delivery,
+        allowDownload,
+        ...(action !== "inspect" && { revision }),
+        ...(action === "generate" && {
+          ...composition.options(),
+          handheld: handheld(),
+          prompt: field.value.trim(),
+          retain,
+        }),
+      });
+    } catch {
+      fail("Couldn’t start the image engine. Try again.");
+    }
   }
   run("inspect");
   return {
