@@ -25,6 +25,42 @@ from it, and falls back to the unchanged original if that fails.
   ToolDrawer changed the stored weights to 8-bit steps per output row in a
   compact lossy encoding.
 
+Kokoro rebuild recipe (Apache-2.0), /voice/32c7d09e86ad.bin
+(public/voice/32c7d09e86ad.br in the source repository)
+from onnx/model_quantized.onnx in
+https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231
+an ONNX conversion of https://huggingface.co/hexgrad/Kokoro-82M
+Modified by ToolDrawer. This file is not a complete model. It holds
+ToolDrawer's rebuild instructions followed by 1,445,230 bytes copied from the
+quantized model. The browser combines it with a saved copy of onnx/model.onnx
+to rebuild the unchanged quantized model, and checks the result before use.
+Apache License 2.0 text: /licenses/kokoro.txt
+
+Kokoro training data credits
+The Kokoro 82M model card lists this Creative Commons audio among its training
+data. ToolDrawer does not distribute these recordings.
+- Koniwa, tnc subset (CC BY 3.0) https://github.com/koniwa/koniwa
+  https://creativecommons.org/licenses/by/3.0/
+- SIWIS (CC BY 4.0) https://datashare.ed.ac.uk/handle/10283/2353
+  https://creativecommons.org/licenses/by/4.0/
+
+Background Remover — OR-MBG, ONNX conversion (Apache-2.0)
+https://huggingface.co/onnx-community/ormbg-ONNX/tree/034e2d884afbab897e10e78fc5bb566b29533fd6
+https://huggingface.co/schirrmacher/ormbg
+Original model by schirrmacher, based on https://github.com/xuebinqin/DIS
+Apache License 2.0 text: /licenses/kokoro.txt
+
+Text to Speech, quick voices — Kitten TTS Nano 0.8 int8 and Nano 0.2 by
+KittenML (Apache-2.0). Models and voice files load from the publisher.
+https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8/tree/84781d74e29ee25217551556398b42f80593a813
+https://huggingface.co/KittenML/kitten-tts-nano-0.2/tree/9c81564aa56c6fb79f83780e87099357b88d6617
+Apache License 2.0 text: /licenses/kokoro.txt
+
+Text to Speech pronunciations — CMU Pronouncing Dictionary (CMUdict), packaged
+as cmu-pronouncing-dictionary 3.0.0 (package ISC). Both notices are below.
+https://github.com/cmusphinx/cmudict
+https://www.npmjs.com/package/cmu-pronouncing-dictionary/v/3.0.0
+
 Attention Heatmap — UniSal, LiteRT conversion (Apache-2.0)
 https://huggingface.co/litert-community/UniSal-Saliency-LiteRT
 
@@ -81,6 +117,11 @@ https://huggingface.co/pyannote/segmentation-3.0
 Read Handwriting — TrOCR Small
 https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b
 https://huggingface.co/microsoft/trocr-small-handwritten
+https://github.com/microsoft/unilm/tree/master/trocr
+The ONNX conversion's model card states MIT. Microsoft's model card states no
+license. Microsoft's TrOCR code repository is MIT licensed, and its notice is
+below. The model was fine-tuned on the IAM Handwriting Database, which has its
+own terms. ToolDrawer does not distribute that dataset.
 
 Translate Subtitles — OPUS-MT Spanish to English (Apache-2.0)
 https://huggingface.co/Xenova/opus-mt-es-en/tree/eadfd7c658a9d8929ac3b8e996b68a68e2c7d480
@@ -275,3 +316,83 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+TrOCR code repository — Microsoft UniLM
+https://github.com/microsoft/unilm/blob/master/LICENSE
+
+The MIT License (MIT)
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+CMU Pronouncing Dictionary
+https://github.com/cmusphinx/cmudict/blob/master/LICENSE
+
+Copyright (C) 1993-2015 Carnegie Mellon University. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+   The contents of this file are deemed to be source code.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in
+   the documentation and/or other materials provided with the
+   distribution.
+
+This work was supported in part by funding from the Defense Advanced
+Research Projects Agency, the Office of Naval Research and the National
+Science Foundation of the United States of America, and by member
+companies of the Carnegie Mellon Sphinx Speech Consortium. We acknowledge
+the contributions of many volunteers to the expansion and improvement of
+this dictionary.
+
+THIS SOFTWARE IS PROVIDED BY CARNEGIE MELLON UNIVERSITY ``AS IS'' AND
+ANY EXPRESSED OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL CARNEGIE MELLON UNIVERSITY
+NOR ITS EMPLOYEES BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+cmu-pronouncing-dictionary 3.0.0 package
+
+ISC License
+
+Copyright (c) 2015 Zeke Sikelianos <zeke@sikelianos.com>
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
