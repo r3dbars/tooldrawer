@@ -27,6 +27,31 @@ const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) =>
 
 const capability = capabilityMatcher([...live.values()], jobTerms.hasCuratedTerms);
 
+// Only treat a complete, single outcome as a direct lookup. Leave extra
+// clauses (negation, formats, other jobs) intact for the regular ranker.
+function outcomeId(query) {
+  const task = query.trim().toLowerCase().replace(/\s+/g, " ")
+    .replace(/^(?:(?:can|could|would) you |i (?:want|need) (?:you )?to )?(?:please )?/, "")
+    .replace(/[.!?]+$/, "").replace(/,? please$/, "");
+  const desired = task.replace(/^i (?:want|need) /, "");
+  const size = desired.replace(/^make /, "");
+  if (/^(?:my |this |the |these )?(?:photos?|images?|pictures?|screenshots?) (?:twice|(?:three|four|[234]) times) (?:as (?:big|large)|(?:its|their) (?:current )?size)$/.test(size)) {
+    return "upscale";
+  }
+
+  const subject = desired.replace(/^keep /, "").replace(/^i (just|only) (?:want|need) /, "$1 ");
+  if (/^(?:just|only) (?:the )?(?:subject|person|product|foreground) (?:in|from|of) (?:my |this |the )?(?:photo|image|picture)$/.test(subject)) {
+    return "cutout";
+  }
+
+  // On-screen text alone could be a title. Require a link to speech.
+  const caption = desired.replace(/^(?:put|show|display) /, "");
+  if (/^(?:what (?:(?:they|i|we) say|s?he says)|the spoken words) on (?:the )?screen$/.test(caption) ||
+      /^the words on (?:the )?screen (?:as|while) (?:(?:i|we|they) (?:talk|speak)|s?he (?:talks|speaks))$/.test(caption)) {
+    return "add-captions";
+  }
+}
+
 /** find_tool search with a given word model ranker; tests use it for cross-checks. */
 export function searchWith(rank) {
   const select = (query, scope, step = false) => {
@@ -82,6 +107,8 @@ export function searchWith(rank) {
     return result;
   } : select;
   return (query, scope) => {
+    const id = typeof query === "string" && query.length <= 512 && outcomeId(query);
+    if (live.has(id)) return { ...single(id, scope), query };
     if (typeof query === "string" && /\bthen\b/i.test(query) && !getToolById(query)) {
       const steps = query.slice(0, 512).split(/,?\s+(?:and\s+)?then\s+/i);
       const pair = steps.length === 2 && conversionRequest(steps[0]);
