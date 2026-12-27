@@ -1,9 +1,9 @@
 import { captionsOrFile, cutsVideoSpeech, otherVideoJob, plainCaptions, wantsCaptionedVideo, wantsVerticalVideo } from "../tools/video-intent.js";
-import { matchingBoundaries, normalizeBoundaryText, searchBoundary } from "../tools/search-boundary.js";
+import { matchingBoundaries, normalizeBoundaryText } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DOWNLOAD_SIZE, DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
 import { withinOneEdit } from "../tools/one-edit.js";
-import { toolIdForName } from "../tools/tool-names.js";
+import { OTHER_NAMES, fold } from "../tools/tool-names.js";
 export { cutsVideoSpeech, wantsCaptionedVideo, wantsVerticalVideo };
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
@@ -100,6 +100,11 @@ const PHRASES = [
   [/\bvoice[\s-]*notes?\b/g, " memo "],
   [/\bbackground[\s-]+(?:noise|chatter|hiss)\b/g, " denoise "],
   [/\bno[\s-]*background\b/g, " cutout "],
+  [/\bpower lines?\b/g, " wire "],
+  [/\b(?:date[- ]?)?timestamps? (?:numbers? )?(?:in|on|from|off)\b/g, " date stamp $& "],
+  [/\btranscod(?:e|ing|es|ed)\b/g, " convert "],
+  // "$150/night" is a price, not a nighttime photo.
+  [/\$?\d[\d,.]*\s*(?:\/|per|a|an)\s*(?:nights?|days?|weeks?|months?|hours?)\b/g, " "],
 ];
 
 function expandPhrases(text) {
@@ -149,7 +154,7 @@ const notesToSpeech = new RegExp([
 
 // A topic or quote is searchable in timed speech, even when the source is a video.
 // Find Video Moments searches pictures, not the words people say.
-const spokenLookup = /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/;
+const spokenLookup = phrase => /\b(?:moments?|parts?|timestamps?|points?|where|when|times?) (?:\w+ ){0,5}(?:said|(?:he|she|they|we|i|you|speaker|host|guest|presenter) says?|mention(?:s|ed)?|discuss(?:es|ed)?|talk(?:s|ed)? about|spoke about)\b/.test(normalizeBoundaryText(phrase));
 
 export function transcriptionFirst(phrase) {
   return /\btranscribe\b(?: \w+){0,8} (?:and|then|with) (?:\w+ ){0,4}(?:label|labels|tag|identify|diari[sz]e)\b/.test(phrase)
@@ -157,14 +162,14 @@ export function transcriptionFirst(phrase) {
 }
 
 const speakerChange = /\b(?:speaker (?:changes?|switches|handoffs?)|(?:different|new|another|each) (?:person|speaker|voice) (?:starts?|begins?) (?:speaking|talking))\b/;
-export const speechSearch = phrase => spokenLookup.test(phrase) || speakerChange.test(phrase);
+export const speechSearch = phrase => spokenLookup(phrase) || speakerChange.test(phrase);
 
 // “Take the music off” separates an existing mix, even when it mentions narration.
 const takeMusicOut = /\b(?:take (?:\w+ ){0,3}(?:music|song|soundtrack|instrumental|(?:backing|guitar|piano) track)(?: bed)? (?:out|off|away)|(?:remove|strip|delete) (?:\w+ ){0,3}(?:guitar|piano) track)\b/;
 
 function outcomeScore(id, phrase) {
   if (id === "find-moments" && speechSearch(phrase)) return 0;
-  if (id === "transcribe" && spokenLookup.test(phrase)) return 42;
+  if (id === "transcribe" && spokenLookup(phrase)) return 42;
   if (id === "reframe-video") return wantsVerticalVideo(phrase) ? 48 : 0;
   if (id === "remove-music" && (outcomes["remove-music"].test(phrase) || takeMusicOut.test(phrase))) return 46;
   if (id === "identify-speakers" && (outcomes["identify-speakers"].test(phrase) || speakerChange.test(phrase)) && !/\b(?:without|no|don t need) (?:\w+ ){0,3}(?:speaker|diari\w*)/.test(phrase)) return 46;
@@ -276,8 +281,7 @@ const live = TOOLS_CATALOG.filter((entry) => entry.status === "live");
 let searchIndex;
 const ruleCoverageCache = new WeakMap();
 
-function buildSearchIndex() {
-  const items = live.map(indexTool);
+function buildSearchIndex(items) {
   const n = items.length;
   const rootDf = new Map();
   const bigramDf = new Map();
@@ -296,7 +300,7 @@ function buildSearchIndex() {
 }
 
 function getSearchIndex() {
-  return (searchIndex ??= buildSearchIndex());
+  return (searchIndex ??= buildSearchIndex(live.map(indexTool)));
 }
 
 function smoothIdf(df, n) {
@@ -443,7 +447,7 @@ function scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, wa
   };
 }
 
-function toolsCoveringRule(rule, available, corpus) {
+function idsCoveringRule(rule, corpus) {
   let covered = ruleCoverageCache.get(rule);
   if (!covered) {
     covered = new Set();
@@ -452,9 +456,32 @@ function toolsCoveringRule(rule, available, corpus) {
     }
     ruleCoverageCache.set(rule, covered);
   }
-  if (!covered.size) return [];
-  return available.filter((entry) => covered.has(entry.id));
+  return covered;
 }
+
+// Keep only the glue words a job pattern actually uses. Conjunctions like
+// "or" and "and" would sit between format names and break `avi to mov`.
+const PROJECTION_CONNECTIVE = new Set(["a", "an", "the", "from", "to", "into", "as", "in", "of", "on", "out", "my", "this", "it", "by"]);
+
+// Isolated listing copy can mention a job class this request never asked for
+// ("API" in a JSON example covering every `code` query). Project using the
+// job fields (name, tags, tagline), not examples or long descriptions.
+function queryProjectsOntoRule(item, rawTokens, rule) {
+  const known = [];
+  for (const token of rawTokens) {
+    const root = stem(token);
+    if (PROJECTION_CONNECTIVE.has(token) || item.roots.has(root)) known.push(token);
+  }
+  return known.length > 0 && rule.test(` ${known.join(" ")} `);
+}
+
+// Rules that OR many unrelated jobs. A listing may mention one of them in an
+// example ("API" on a JSON formatter) without covering a different clause
+// (regex, a song title, a cover letter). Those need the query's own words.
+const GRAB_BAG_RULES = new Set([
+  "code", "writing", "question", "make-audio", "make-image", "make-video",
+  "analysis", "shopping", "external-action", "file-management", "document-statistics",
+]);
 
 function hasSpecificCatalogEvidence(match, corpus) {
   if (!match.domainMatch) return false;
@@ -486,23 +513,8 @@ const TERM_WEIGHT = 3;
 const NAMED_JOB = 20;
 
 function findDirectMatch(available, typed, phrase) {
-  const exact = normalize(typed);
-  const exactKey = toolKey(typed);
-  // Pass 1: exact canonical id or MCP call name always wins over any alias.
-  const byId = available.find((entry) =>
-    entry.id === exact || entry.mcpToolName === exact ||
-    toolKey(entry.id) === exactKey || toolKey(entry.mcpToolName) === exactKey);
-  if (byId) return byId;
-  // Pass 2: exact display name.
-  const byName = available.find((entry) =>
-    entry.name.toLowerCase() === exact || entry.name.toLowerCase().replace(" & ", " and ") === exact);
-  if (byName) return byName;
-  // Pass 3: former catalog aliases.
-  const byAlias = available.find((entry) => entry.aliases.some((alias) => alias.toLowerCase() === exact));
-  if (byAlias) return byAlias;
-  // Pass 4: legacy synonym map (tool-names.js), never shadowing a live tool above.
-  const alternate = plainCaptions(phrase) ? null : toolIdForName(typed);
-  return alternate ? available.find((entry) => entry.id === alternate) : null;
+  const maps = available.length === live.length ? liveKeyIndex() : buildKeyMaps(available);
+  return lookupDirect(maps, typed, !plainCaptions(phrase) || wantsCaptionedVideo(phrase));
 }
 
 /**
@@ -514,7 +526,12 @@ function findDirectMatch(available, typed, phrase) {
  */
 export function searchCatalog(query, scope, jobTerms) {
   const typed = typeof query === "string" ? query : "";
-  const corpus = getSearchIndex();
+  const full = getSearchIndex();
+  const index = scope ? full.items.filter(t => scope[t.entry.id]) : full.items;
+  // Hosted search uses only the available listings for spelling and term rarity.
+  // Reuse each indexed tool, and the full corpus when nothing was excluded.
+  const restricted = jobTerms && index.length < full.n;
+  const corpus = restricted ? buildSearchIndex(index) : full;
   // Read misspelled key terms as meant ("transcibe", "backgroud") before any matching,
   // but never rewrite a real word declared by a live tool in the catalog.
   const fixWord = (word) => (corpus.exactWords.has(word) ? word : (jobTerms?.correctWord ?? nearestWord)(word));
@@ -525,13 +542,14 @@ export function searchCatalog(query, scope, jobTerms) {
     .replace(/\bbackground (?=hiss\w*|chatter\b|buzz\w*|hum(?:ming)?\b|static\b)/g, "");
   const phrase = normalize(raw);
   // Rank against the choices on screen so a hidden tool cannot set the threshold.
-  const available = scope ? live.filter(t => scope[t.id]) : live;
+  const available = scope ? index.map(item => item.entry) : live;
   const base = { query: typed, totalLive: available.length, totalCatalog: scope ? available.length : TOOLS_CATALOG.length };
 
   // An exact name from the picker, MCP or CLI identifies one drawer even
   // when its words alone match other tools.
   const direct = findDirectMatch(available, typed, phrase);
   if (direct) return { ...base, liveMatches: [direct], clear: true };
+  if (restricted && findDirectMatch(live, typed, phrase)) return { ...base, liveMatches: [], boundary: NO_TOOL };
 
   // Search reads English. A request with no Latin letters or digits has no words to match.
   if (/\p{L}/u.test(typed) && !/[a-z0-9]/i.test(typed)) {
@@ -539,10 +557,10 @@ export function searchCatalog(query, scope, jobTerms) {
   }
 
   const expanded = expandPhrases(raw);
-  const index = scope ? corpus.items.filter(t => scope[t.entry.id]) : corpus.items;
   const hasCurated = (id) => Boolean(jobTerms?.hasCuratedTerms ? jobTerms.hasCuratedTerms(id) : Object.hasOwn(outcomes, id) || id === "add-captions" || id === "reframe-video");
   const uncuratedItems = index.filter((item) => !hasCurated(item.entry.id));
   const hasUncurated = uncuratedItems.length > 0;
+  const queryWords = normalize(expanded).split(/[^a-z0-9+.#]+/).map((t) => t.replace(/^[.#]+|[.#]+$/g, "")).filter(Boolean);
   const rawTokens = tokenize(expanded);
   const tokens = [...new Set(rawTokens)].map((token) => ({ token, root: stem(token) }));
   const neg = hasUncurated ? negatedTokens(expanded) : null;
@@ -554,32 +572,18 @@ export function searchCatalog(query, scope, jobTerms) {
   // in the catalog now covers a boundary rule and has domain-matched catalog
   // evidence for the query, that stale rule yields while every other boundary
   // stays active.
-  if (!hasUncurated) {
-    const boundary = searchBoundary(raw, jobTerms?.boundaryRules);
-    if (boundary) {
-      const allowed = new Set(available.map((entry) => entry.id));
-      boundary.instead = boundary.instead.filter((id) => allowed.has(id));
-      return { ...base, liveMatches: [], boundary };
+  const boundaries = matchingBoundaries(raw, jobTerms?.boundaryRules, !hasUncurated);
+  for (const { rule, id, message, instead } of boundaries) {
+    if (hasUncurated) {
+      const covering = idsCoveringRule(rule, full);
+      // Only tools in the requested scope can retire a boundary, and only when
+      // this query still reads as that job on the listing's own words.
+      if (covering.size && uncuratedItems.some(item => covering.has(item.entry.id) &&
+          (!GRAB_BAG_RULES.has(id) || queryProjectsOntoRule(item, queryWords, rule)) &&
+          hasSpecificCatalogEvidence(scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, true), corpus))) continue;
     }
-  } else {
-    const boundaries = matchingBoundaries(raw, jobTerms?.boundaryRules);
-    if (boundaries.length) {
-      const allowed = new Set(available.map((entry) => entry.id));
-      const uncuratedAvailable = uncuratedItems.map((item) => item.entry);
-      for (const hit of boundaries) {
-        const covering = toolsCoveringRule(hit.rule, uncuratedAvailable, corpus);
-        if (covering.length) {
-          const coveringIds = new Set(covering.map((t) => t.id));
-          const coveredMatch = uncuratedItems
-            .filter((item) => coveringIds.has(item.entry.id))
-            .map((item) => scoreTool(item, tokens, phrase, queryBigrams, qDomains, corpus, neg, true))
-            .some((m) => hasSpecificCatalogEvidence(m, corpus));
-          if (coveredMatch) continue;
-        }
-        const boundary = { id: hit.id, message: hit.message, instead: hit.instead.filter((id) => allowed.has(id)) };
-        return { ...base, liveMatches: [], boundary };
-      }
-    }
+    const boundary = { id, message, instead: instead.filter(key => available.some(t => t.id === key)) };
+    return { ...base, liveMatches: [], boundary };
   }
 
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.
@@ -655,10 +659,19 @@ export function searchCatalog(query, scope, jobTerms) {
     const speakers = scored.find(r => r.entry.id === "identify-speakers");
     file.score = Math.max(file.score, speakers && transcriptionFirst(phrase) ? speakers.score + 1 : floor);
   }
-  const ranked = scored
+  let ranked = scored
     .filter((r) => r.score > 0 && r.score >= floor)
     // Requests often lead with the action and describe the input later.
     .sort((a, b) => b.score - a.score || b.specificIdfScore - a.specificIdfScore || a.firstHit - b.firstHit || a.index - b.index);
+  // An uncurated listing that only brushed a shared container word is not a
+  // job match. Keep curated tools and dedicated catalog evidence; otherwise
+  // refuse rather than offering a coincidental neighbor.
+  if (jobTerms && hasUncurated && ranked[0] && !ranked[0].curated &&
+      !ranked[0].strongCatalog && !ranked[0].catalogEvidence &&
+      ranked[0].idNameHits === 0 && ranked[0].specificHits < 2) {
+    ranked = ranked.filter((r) => r.curated || r.strongCatalog || r.catalogEvidence || r.idNameHits >= 1 || r.specificHits >= 2);
+    if (!ranked.length) return { ...base, liveMatches: [], boundary: NO_TOOL };
+  }
   const liveMatches = ranked.map((r) => r.entry);
 
   // `clear` is false when the words only brush a listing, like "photo" in "make
@@ -674,27 +687,91 @@ export function searchCatalog(query, scope, jobTerms) {
   return result;
 }
 
-// The frozen catalog is indexed once. Canonical IDs and MCP call names are
-// indexed before display names and aliases so an alias can never shadow a live tool.
-let toolsByKey;
-// "Clean Up Audio", "clean_up_audio" and "clean-up-audio" are one name.
-const toolKey = (name) => normalize(name).replace(/[\s_]+/g, "-");
+// The frozen catalog is indexed once. Strict canonical IDs and MCP call names are
+// indexed before normalized keys, display names, aliases and legacy synonyms.
+let toolsByKey, liveByKey, synonymsByKey;
+// "Clean Up Audio", "clean_up_audio", "clean–audio", "clean-audio!" and quoted names share one key.
+// Bounded outer quotes and trailing sentence punctuation are normalized without touching paths, filenames or code.
+const DASH_SEP = /[\s_\u2010-\u2015\u2212-]+/g;
+const TRAIL_PUNCT = /(?:[.,!?\u2026:\u3001\u3002\uff01\uff0c\uff0e\uff1a\uff1f]+|[;\uff1b])$/;
+const OUTER_QUOTES = /^(?:"([^"]*)"|'([^']*)'|\u201c([^\u201c\u201d]*)\u201d|\u2018([^\u2018\u2019]*)\u2019|\u00ab([^\u00ab\u00bb]*)\u00bb|\u300c([^\u300c\u300d]*)\u300d|\u300e([^\u300e\u300f]*)\u300f)$/;
+const CLEAN_KEY = /^[a-z0-9]+(?:(?:-|(?<=\d):(?=\d))[a-z0-9]+)*$/;
+const stripTrail = (s) => s.replace(TRAIL_PUNCT, "").trim();
+const toolKey = (name) =>
+  stripTrail(normalize(name))
+    .replace(OUTER_QUOTES, (_, a, b, c, d, e, f, g) => stripTrail(a ?? b ?? c ?? d ?? e ?? f ?? g))
+    .replace(/(?<=\d)\s*[:\u2236\uff1a\u00d7x]\s*(?=\d)/g, ":")
+    .replace(DASH_SEP, "-")
+    .replace(/(?<=[a-z0-9])-?[&\uff06+\uff0b]-?(?=[a-z0-9])/g, "-&-");
+const andName = (name) => (name.includes(" & ") ? name.replaceAll(" & ", " and ") : "");
+
+function synonymIndex() {
+  if (synonymsByKey) return synonymsByKey;
+  const byKey = new Map();
+  const byFold = new Map();
+  for (const [id, names] of Object.entries(OTHER_NAMES)) {
+    for (const name of names) {
+      const key = toolKey(name);
+      if (key) byKey.set(key, id);
+      if (!name.includes(":") && !name.includes("&")) {
+        const folded = fold(name);
+        if (folded) byFold.set(folded, id);
+      }
+    }
+  }
+  return (synonymsByKey = { byKey, byFold });
+}
+
+function buildKeyMaps(list) {
+  const exact = new Map();
+  const byKey = new Map();
+  const byFold = new Map();
+  const add = (map, key, t) => { if (key && !map.has(key)) map.set(key, t); };
+  const fill = (map, fn) => {
+    for (const t of list) add(map, fn(t.id), t);
+    for (const t of list) add(map, fn(t.mcpToolName), t);
+    if (map === exact) return;
+    for (const t of list) add(map, fn(t.name), t);
+    for (const t of list) if (t.name?.includes(" & ")) add(map, fn(andName(t.name)), t);
+    for (const t of list) for (const a of t.aliases) add(map, fn(a), t);
+    for (const t of list) for (const a of t.aliases) if (a.includes(" & ")) add(map, fn(andName(a)), t);
+  };
+  fill(exact, normalize);
+  fill(byKey, toolKey);
+  fill(byFold, fold);
+  return { exact, byKey, byFold };
+}
+
+function liveKeyIndex() {
+  return (liveByKey ??= buildKeyMaps(live));
+}
+
 function toolKeyIndex() {
   if (toolsByKey) return toolsByKey;
-  toolsByKey = new Map();
-  const add = (key, t) => { if (key && !toolsByKey.has(key)) toolsByKey.set(key, t); };
-  for (const t of TOOLS_CATALOG) {
-    add(toolKey(t.id), t);
-    add(toolKey(t.mcpToolName), t);
-  }
-  for (const t of TOOLS_CATALOG) add(toolKey(t.name), t);
-  for (const t of TOOLS_CATALOG) for (const alias of t.aliases) add(toolKey(alias), t);
-  return toolsByKey;
+  if (live.length === TOOLS_CATALOG.length) return (toolsByKey = liveKeyIndex());
+  return (toolsByKey = buildKeyMaps([...live, ...TOOLS_CATALOG.filter((t) => t.status !== "live")]));
+}
+
+function lookupDirect(maps, typed, allowSynonym) {
+  const exact = normalize(typed);
+  if (!exact) return null;
+  const hit = maps.exact.get(exact);
+  if (hit) return hit;
+  const key = toolKey(exact);
+  if (!key) return null;
+  const byKey = maps.byKey.get(key);
+  if (byKey) return byKey;
+  if (!CLEAN_KEY.test(key)) return null;
+  const hasRatio = key.includes(":");
+  const byFold = hasRatio ? null : maps.byFold.get(fold(key));
+  if (byFold) return byFold;
+  if (!allowSynonym) return null;
+  const syn = synonymIndex();
+  const alt = syn.byKey.get(key) ?? (hasRatio ? null : syn.byFold.get(fold(key)));
+  return alt ? maps.exact.get(alt) ?? null : null;
 }
 
 /** Find a tool by catalog id ("voice"), MCP tool name ("read_aloud") or another name people use ("tts"). */
 export function getToolById(id) {
-  const key = toolKey(id);
-  if (!key) return null;
-  return toolKeyIndex().get(key) ?? toolKeyIndex().get(toolIdForName(key)) ?? null;
+  return lookupDirect(toolKeyIndex(), id, true);
 }

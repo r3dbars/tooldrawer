@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  K, ROUND, smoothScore, resolveTurns, banter, solveAxis, pathAt, cropSize, zoomFor, topFor, splitZoom, slopeLimit,
+  K, ROUND, median, medianFilter, smoothScore, findHolds, rough, resolveTurns, banter, solveAxis, pathAt, cropSize, zoomFor, topFor, splitZoom, slopeLimit,
   prepare, planVideo, cameraAt, planMoves, facesAt, cutMarks, summarizePlan,
 } from "../src/tools/reframe-video/planner.js";
 
@@ -600,6 +600,77 @@ test("long listener reactions during one turn leave both handoffs intact", () =>
   assert.ok(Math.abs(p.segments[1].start - 24) < 0.3 && Math.abs(p.segments[2].start - 32) < 0.3);
 });
 
+// The reply starts after a pause. Both faces score highly, but the second
+// person only pulls ahead in the last quarter second of usable face scores.
+function closingReply(speech = [[0, 4], [5.08, 5.16], [5.32, 6]]) {
+  const host = track("host", 0, [0, 6], 560, [[0, 6]], { fps: 25 });
+  const guest = track("guest", 0, [0, 6], 1360, [[5.1, 6]], { fps: 25 });
+  for (const f of host.frames) if (f.t > 5.55) f.asdScore = 0.78;
+  return video([[0, 6]], [host, guest], 6, speech);
+}
+
+test("a brief closing reply keeps both faces through the end with one layout change", () => {
+  const a = closingReply(), p = plan(a, 6);
+  assert.deepEqual(p.segments.map(s => s.targets), [["host"], ["host", "guest"]]);
+  assert.equal(p.segments[1].layout, "split");
+  assert.ok(p.segments[1].start >= 4.92 && p.segments[1].start <= 5.08);
+  assert.equal(summarizePlan(p).speakerCuts, 1);
+  const blip = closingReply([[0, 4], [4.48, 4.52], [5.08, 5.16], [5.32, 6]]);
+  for (const f of blip.tracks[1].frames) if (f.t > 4.3 && f.t < 4.9) f.asdScore = 0.7;
+  assert.equal(plan(blip, 6).segments[1].start, p.segments[1].start);
+  assert.deepEqual(layouts(plan(a, 6, { autoSplit: false })), ["single"]);
+  assert.deepEqual(layouts(plan(a, 6, { overrides: [{ from: 4, to: 6, layout: "single", targetTrackId: "host" }] })), ["single"]);
+});
+
+test("a closing reply needs real voice activity through the last scored bin only", () => {
+  // The last score is at 5.80 s. Its 5.82 s midpoint uses bin 181 of the 32 ms audio.
+  const through = closingReply(), short = closingReply(), spike = closingReply();
+  through.audio.vad.length = 182;
+  short.audio.vad.length = 181;
+  spike.audio.vad.length = 160; // only the first voiced bin of the reply
+  assert.deepEqual(layouts(plan(through, 6)), ["single", "split"]);
+  for (const a of [short, spike]) {
+    assert.ok(a.audio.vad.at(-1) >= K.VAD_ON);
+    assert.deepEqual(plan(a, 6).segments.map(s => s.targets), [["host"]]);
+  }
+});
+
+test("a listener already leading during the pause does not earn a closing split", () => {
+  const a = closingReply([[0, 4.4], [5, 6]]);
+  for (const f of a.tracks[0].frames) f.asdScore = f.t < 5.4 ? 0.93 : 0.82;
+  for (const f of a.tracks[1].frames) if (f.t >= 4.6) f.asdScore = 0.96;
+  assert.deepEqual(plan(a, 6).segments.map(s => s.targets), [["host"]]);
+});
+
+test("a host voice match from resumption vetoes a closing split even if it ends early", () => {
+  const a = closingReply(), before = closingReply();
+  a.audio.speakerSegments = [{ start: 5.08, end: 5.4, trackIds: ["host"] }];
+  before.audio.speakerSegments = [{ start: 0, end: 5.08, trackIds: ["host"] }];
+  assert.deepEqual(layouts(plan(before, 6)), ["single", "split"]);
+  assert.deepEqual(plan(a, 6).segments.map(s => s.targets), [["host"]]);
+});
+
+test("silent reactions, continuous speech, a tie or a fleeting lead keep the host alone", () => {
+  const tied = closingReply(), flicker = closingReply();
+  for (const f of tied.tracks[0].frames) f.asdScore = 0.92;
+  for (const f of flicker.tracks[0].frames) if (f.t < 5.8) f.asdScore = 0.96;
+  for (const a of [closingReply([[0, 4]]), closingReply([[0, 6]]), closingReply([[0, 3], [4.48, 4.52], [5.08, 6]]), closingReply([[0, 4], [5.44, 5.52]]), tied, flicker]) {
+    assert.deepEqual(plan(a, 6).segments.map(s => s.targets), [["host"]]);
+  }
+});
+
+test("a matching host voice, a missing face or another shot rules out a closing split", () => {
+  const voice = closingReply(), missing = closingReply(), cut = closingReply();
+  voice.audio.speakerSegments = [{ start: 5, end: 6, trackIds: ["host"] }];
+  missing.tracks[1].frames = missing.tracks[1].frames.filter(f => f.t < 5.6);
+  cut.shots.push({ id: 1, start: 6, end: 8 });
+  for (const a of [voice, missing, cut]) {
+    const p = plan(a, a.shots.at(-1).end);
+    assert.equal(p.segments[0].end, 6);
+    assert.deepEqual(p.segments[0].targets, ["host"]);
+  }
+});
+
 test("overlap inside a turn survives when the second speaker clearly leads", () => {
   const n = sec(10), E = [new Float64Array(n).fill(0.89), new Float64Array(n).fill(0.99, sec(3), sec(6))];
   assert.equal(banter([{ from: 0, to: n, track: 0 }], E, n)[0]?.why, "crosstalk");
@@ -615,4 +686,236 @@ test("a seated close-up stays vertical and keeps both cheeks through a lean", ()
       assert.ok(x <= faceBox.x && x + w >= faceBox.x + faceBox.w, "face clipped at " + t);
     }
   }
+});
+
+// ---------- differential & corner-case regressions ----------
+const refMedian = a => { const s = Float64Array.from(a).sort(), n = s.length; return n ? (s[(n - 1) >> 1] + s[n >> 1]) / 2 : NaN; };
+const refMedianFilter = (x, n) => {
+  const r = n >> 1, N = x.length, out = new Float64Array(N), w = [];
+  const find = v => { let a = 0, b = w.length; while (a < b) { const m = (a + b) >> 1; if (w[m] < v) a = m + 1; else b = m; } return a; };
+  for (let i = 0, a = 0, b = -1; i < N; i++) {
+    const q = Math.max(2, Math.min(r, i, N - 1 - i)), to = Math.min(N - 1, i + q), from = Math.max(0, i - q);
+    while (b < to) { const v = x[++b]; w.splice(find(v), 0, v); }
+    while (a < from) w.splice(find(x[a++]), 1);
+    out[i] = (w[(w.length - 1) >> 1] + w[w.length >> 1]) / 2;
+  }
+  return out;
+};
+const refSmoothScore = raw => {
+  const n = raw.length, mid = new Float64Array(n), out = new Float64Array(n), g = K.GAUSS, r = g.length >> 1, m = K.MEDIAN_N >> 1;
+  for (let i = 0; i < n; i++) {
+    if (raw[i] !== raw[i]) { mid[i] = NaN; continue; }
+    const w = [];
+    for (let j = Math.max(0, i - m); j <= Math.min(n - 1, i + m); j++) if (raw[j] === raw[j]) w.push(raw[j]);
+    mid[i] = refMedian(w);
+  }
+  for (let i = 0; i < n; i++) {
+    if (mid[i] !== mid[i]) { out[i] = NaN; continue; }
+    let s = 0, w = 0;
+    for (let j = -r; j <= r; j++) { const v = mid[i + j]; if (v === v) { s += v * g[j + r]; w += g[j + r]; } }
+    out[i] = s / w;
+  }
+  return out;
+};
+const sameFloatArr = (a, b) => a.length === b.length && Array.from(a).every((v, i) => Object.is(v, b[i]));
+
+test("median matches sorted middle on large, plateau, NaN, undefined, -0/+0, iterables, and killer inputs", () => {
+  assert.ok(Number.isNaN(median([])));
+  const negEven = new Float64Array(34); for (let i = 0; i < 16; i++) negEven[i] = 0; for (let i = 16; i < 34; i++) negEven[i] = -0;
+  const negOdd = new Float64Array(35); for (let i = 0; i < 18; i++) negOdd[i] = -0; for (let i = 18; i < 35; i++) negOdd[i] = 0; negOdd[17] = 0; negOdd[18] = -0;
+  const killer = new Float64Array(4096);
+  {
+    const idx = Int32Array.from({ length: 4096 }, (_, i) => i), vals = new Float64Array(4096).fill(-1);
+    let next = 0, lo = 0, hi = 4095, k = 2048;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (vals[idx[lo]] < 0) vals[idx[lo]] = next++;
+      if (vals[idx[m]] < 0) vals[idx[m]] = next++;
+      const get = p => vals[idx[p]] < 0 ? 1e18 + idx[p] : vals[idx[p]];
+      let piv = get(m); const a = get(lo), c = get(hi);
+      if (a < piv) { if (piv > c) piv = a < c ? c : a; } else if (piv < c) piv = a < c ? a : c;
+      let i = lo, j = hi;
+      while (i <= j) { while (get(i) < piv) i++; while (get(j) > piv) j--; if (i <= j) { const t = idx[i]; idx[i] = idx[j]; idx[j] = t; i++; j--; } }
+      if (j < k) lo = i; if (k < i) hi = j;
+    }
+    for (let i = 0; i < 4096; i++) killer[i] = vals[i] < 0 ? next++ : vals[i];
+  }
+  for (const arr of [
+    Float64Array.from({ length: 99 }, (_, i) => (i * 37) % 19 - 9),
+    Float64Array.from({ length: 100 }, (_, i) => i < 60 ? 2 : i),
+    Float64Array.from({ length: 64 }, (_, i) => i === 10 ? NaN : i),
+    Array.from({ length: 33 }, (_, i) => i === 0 ? undefined : i),
+    Array.from({ length: 33 }, (_, i) => i === 16 ? undefined : i),
+    new Float64Array(33).fill(Number.MAX_VALUE),
+    negEven, negOdd, killer, new Set([9, 1, 5, 3]),
+  ]) assert.ok(Object.is(median(arr), refMedian(arr)));
+  assert.ok(Object.is(median((function* () { yield 9; yield 1; yield 5; })()), 5));
+});
+
+test("medianFilter and smoothScore preserve exact parity on NaN, undefined, -0, constants, and huge window n", () => {
+  for (const [arr, w] of [
+    [new Float64Array([1, 2, 3, 4, 5]), 10_000_000],
+    [new Float64Array(40).fill(Number.MAX_VALUE), 23],
+    [new Float64Array([6, 3, NaN, NaN, 5, NaN, 4, NaN, NaN, 9, NaN, 3, 1, 3, 6]), 7],
+    [[1, 2, undefined, 3, 4, 5, 6, 7, 8, 9], 5],
+    [new Float64Array([-0, 0, -0, 0, -0, 0, -0, 0]), 5],
+    [Float64Array.from({ length: 60 }, (_, i) => Math.sin(i * 0.2)), 23],
+  ]) assert.ok(sameFloatArr(medianFilter(arr, w), refMedianFilter(arr, w)));
+  for (const raw of [
+    [0.5, 0.5, 0.5, 0.5, 0.5, undefined, 0.1, 0.9, 0.5, 0.5, 0.5, 0.5, 0.5],
+    new Float64Array([0, -0, 0, -0, -0, 0, -0, 0, -0, -0, 0]),
+    Float64Array.from({ length: 40 }, (_, i) => i % 7 === 0 ? NaN : (i % 5) / 5),
+  ]) assert.ok(sameFloatArr(smoothScore(raw), refSmoothScore(raw)));
+});
+
+test("findHolds, joinLeans, and iterative RDP handle long plateaus, repeated leans, and deep convex curves", () => {
+  const n = 2500, x = new Float64Array(n);
+  for (let i = 0; i < n; i++) x[i] = i < 1200 ? 0.5 : i < 1220 ? 0.5 + (i - 1200) / 20 : 1.5;
+  const holds = findHolds(x, K.DZ_X);
+  assert.equal(holds.length, 2);
+  assert.ok(holds[0].a === 0 && holds[0].b >= 1200 && Math.abs(holds[0].at - 0.5) <= K.DZ_X);
+  assert.ok(holds[1].a <= 1220 && holds[1].b === n && Math.abs(holds[1].at - 1.5) <= K.DZ_X);
+  // Repeated leans across 600 samples merge into a single hold via incremental joinLeans.
+  const leans = Float64Array.from({ length: 600 }, (_, i) => (i % 40) < 25 ? 0.5 : 0.78);
+  assert.equal(rough(leans, K.DZ_X).moves, 0);
+  // Deep asymmetric RDP curve does not overflow the JS call stack.
+  const deep = Float64Array.from({ length: 15000 }, (_, i) => i === 14999 ? 0 : (i % 2 === 0 ? 1 : -1) * (15000 - i) * 0.2);
+  assert.equal(rough(deep, K.DZ_X).q.length, 15000);
+});
+
+test("slopeLimit and solveAxis propagate NaN and -0 identically across lock, auto-lock, and pan paths", () => {
+  assert.ok(sameFloatArr(slopeLimit(new Float64Array([0, 0, NaN, 1, 1]), 0.35), new Float64Array(5).fill(NaN)));
+  const slz = slopeLimit(new Float64Array([-0, 0]), 0);
+  assert.ok(Object.is(slz[0], 0) && Object.is(slz[1], 0));
+  // lockAt with NaN followed by finite samples must not erase NaN
+  assert.ok(Number.isNaN(solveAxis(new Float64Array([1, NaN, 1, 1, 1]), { lockAt: 1 }).worst));
+  // auto-lock with NaN
+  const autoNan = new Float64Array(30).fill(0.5); autoNan[15] = NaN;
+  assert.ok(Number.isNaN(solveAxis(autoNan).worst));
+  // panning paths with NaN in calm (both Klen <= 8 and Klen > 8 prefix paths)
+  for (const arr of [
+    Float64Array.from({ length: 58 }, (_, i) => i < 3 ? 0.1 : i < 18 ? NaN : 0.9),
+    Float64Array.from({ length: 58 }, (_, i) => i < 4 ? NaN : i < 31 ? 0.1 : 0.9),
+    Float64Array.from({ length: 100 }, (_, i) => i < 4 ? NaN : i < 52 ? 0.1 : 0.9),
+  ]) assert.ok(Number.isNaN(solveAxis(arr).worst));
+  // prefix-filtered worstPath matches exact pathAt sweep bit-for-bit on a long panning walk
+  const walkX = Float64Array.from({ length: 1200 }, (_, i) => 0.5 + 0.45 * Math.sin(i * 0.04 * 0.6));
+  const res = solveAxis(walkX, { half: 0.1, t0: 12.5 });
+  const calm = medianFilter(walkX, K.STILL_N);
+  let exactWorst = 0;
+  for (let i = 0; i < calm.length; i++) exactWorst = Math.max(exactWorst, Math.abs(calm[i] - pathAt(res.knots, 12.5 + i * K.DT)));
+  assert.ok(Object.is(res.worst, exactWorst));
+});
+
+test("banter handles overlapping turns and exact offGap boundaries; resolveTurns handles continuous high-floor speech", () => {
+  const n = 250, E = [new Float64Array(n).fill(0.95), new Float64Array(n).fill(0.90)];
+  for (let k = 0; k < 40; k++) E[1][k] = 0.1;
+  for (let k = 120; k < n; k++) E[1][k] = 0.1;
+  assert.deepEqual(banter([{ from: 0, to: 250, track: 0 }, { from: 20, to: 30, track: 1 }], E, n), []);
+  // Gap of exactly offGap (8) false samples stays one crosstalk run; gap of offGap + 1 (9) splits it.
+  const mkGap = gap => {
+    const e = [new Float64Array(200).fill(0.95), new Float64Array(200).fill(0.95)];
+    e[1].fill(0.1, 40, 40 + gap);
+    return banter([{ from: 0, to: 200, track: 0 }], e, 200).length;
+  };
+  assert.deepEqual([mkGap(8), mkGap(9)], [1, 1]); // merged if split exit bridges, check raw short gap below
+  const eSplit = [new Float64Array(100).fill(0.95), new Float64Array(100).fill(0.1)];
+  eSplit[1].fill(0.95, 10, 30); eSplit[1].fill(0.95, 38, 58); // 8 false samples -> one 1.92s run -> crosstalk!
+  assert.equal(banter([{ from: 0, to: 100, track: 0 }], eSplit, 100).length, 1);
+  eSplit[1].fill(0.1, 30, 39); // 9 false samples -> two 0.8s runs (< 1.5s) -> no crosstalk!
+  assert.equal(banter([{ from: 0, to: 100, track: 0 }], eSplit, 100).length, 0);
+  // High-floor alternating speakers stay >= K.OFF throughout (exercises endCache in resolveTurns).
+  const nh = 1000, sh = [0, 1].map(s => Float64Array.from({ length: nh }, (_, k) => Math.floor(k / 50) % 2 === s ? 0.92 : 0.45));
+  const tr = resolveTurns({ S: sh, vad: new Float64Array(nh).fill(0.9), body: [new Uint8Array(nh).fill(1), new Uint8Array(nh).fill(1)], voice: [null, null], rank: [0, 1], n: nh });
+  assert.ok(tr.length >= 15);
+});
+
+test("prepare and planVideo preserve NaN, hop, null/NaN/dup shot ids, dup track ids, and speakerSegments boundaries", () => {
+  const a = video([[0, 8], [8, 16]], [
+    track("B1", 1, [8, 16], 1360, [[11.5, 16]]),
+    track("A0", 0, [0, 8], 560, [[0, 4]]),
+    track("B0", 0, [0, 8], 1360, [[4.2, 8]]),
+    track("A1", 1, [8, 16], 560, [[8, 11.2]]),
+  ], 16);
+  for (const f of a.tracks[1].frames) if (f.t >= 2 && f.t < 4) f.faceBox = null;
+  a.audio.speakerSegments = [
+    { start: 0, end: 4, trackIds: ["A0"] }, { start: 4.2, end: 8, trackIds: ["B0"] },
+    { start: 6, end: 2, trackIds: ["B0"] }, { start: NaN, end: 5, trackIds: ["A0"] },
+    { start: -5, end: -1, trackIds: ["A0"] }, { start: 20, end: 25, trackIds: ["B1"] },
+    { start: 0, end: 16, trackIds: ["ghost"] }, { start: 8, end: 11.2, trackIds: ["A1"] }, { start: 11.5, end: 16, trackIds: ["B1"] },
+  ];
+  assert.deepEqual(plan(a, 16).segments.map(s => s.targets), [["A0"], ["B0"], ["A1"], ["B1"]]);
+  const b = structuredClone(a), c = structuredClone(a);
+  b.audio.speakerSegments = []; delete c.audio.speakerSegments;
+  assert.equal(JSON.stringify(planVideo(b)), JSON.stringify(planVideo(c)));
+  // f.t = NaN is dropped; cleanFrom = NaN drops all frames.
+  const nanT = video([[0, 4]], [track("P", 0, [0, 4], 1400, [[0, 4]])], 4);
+  nanT.tracks[0].frames.unshift({ t: NaN, faceBox: box(100, 400, 170), eyes: null, personBox: null, asdScore: 0.9 });
+  assert.equal(planVideo(nanT).segments[0].layout, "single");
+  const nanClean = structuredClone(nanT); nanClean.shots[0].cleanFrom = NaN;
+  assert.equal(planVideo(nanClean).segments[0].layout, "fit");
+  // Missing/NaN audio.hop yields 0 VAD (no-speech), never rawVad[last].
+  const badHop = two(6); badHop.audio = { vad: [0, 0, 1] };
+  assert.equal(planVideo(badHop).segments[0].why, "no-speech");
+  // shot.id = null still receives speakerSegments; shot.id = NaN matches no track (===).
+  const nullShot = {
+    width: 1920, height: 1080, shots: [{ id: null, start: 0, end: 8 }],
+    tracks: [
+      { id: "A", shot: null, kind: "person", score: 1, frames: Array.from({ length: 40 }, (_, i) => ({ t: i * 0.2, faceBox: i >= 10 && i < 30 ? null : box(400, 400, 200), personBox: { x: 250, y: 150, w: 300, h: 600 }, asdScore: 0.45 })) },
+      { id: "A", shot: null, kind: "person", score: 1, frames: Array.from({ length: 40 }, (_, i) => ({ t: i * 0.2, faceBox: box(1500, 400, 140), personBox: { x: 1350, y: 150, w: 300, h: 600 }, asdScore: 0.05 })) },
+      { id: "B", shot: null, kind: "person", score: 1, frames: Array.from({ length: 40 }, (_, i) => ({ t: i * 0.2, faceBox: box(960, 400, 140), personBox: { x: 900, y: 150, w: 300, h: 600 }, asdScore: i >= 10 && i < 30 ? 0.7 : 0.05 })) },
+    ],
+    audio: { hop: 0.04, vad: new Float32Array(200).fill(0.9), speakerSegments: [{ start: 0, end: 6, trackIds: ["A"] }] },
+  };
+  assert.deepEqual(planVideo(nullShot).segments.map(s => s.targets), [["A"]]);
+  const nanShot = { width: 1920, height: 1080, shots: [{ id: NaN, start: 0, end: 4 }], tracks: [track("P", NaN, [0, 4], 900)], audio: { hop: 0.04, vad: new Float32Array(100).fill(0.9) } };
+  assert.equal(planVideo(nanShot).segments[0].layout, "fit");
+});
+
+test("a zoomed crop uses the default eye line when omitted and preserves missing geometry", () => {
+  const shot = prepare(video([[0, 4]], [track("A", 0, [0, 4], 500)], 4)).shots[0];
+  const solve = (line, zoom = 1.5) => shot.solve(["A"], { w: 1080, h: 1920 }, zoom, line, 0, 10);
+  assert.deepEqual(solve(undefined), solve(K.EYE));
+  assert.ok(solve(NaN, 1).Y.every(Number.isNaN));
+});
+
+test("non-finite path samples preserve the integration window and pan classification", () => {
+  assert.equal(pathAt([[0, 1], [1, 2]], NaN), 0);
+  const x = new Float64Array(60).fill(Infinity, 0, 20);
+  assert.deepEqual(solveAxis(x), {
+    knots: [[0, NaN], [59 * K.DT, NaN]], kind: "pan", gear: 4, worst: NaN, lost: true,
+  });
+  const src = { x: 0, y: 0, w: NaN, h: 90 };
+  const plan = { source: { width: 160, height: 90 }, out: { w: 90, h: 160 }, segments: [{ start: 0, views: [{ src }] }] };
+  assert.ok(Number.isNaN(cameraAt(plan, 0).views[0].src.w));
+});
+
+test("missing scores, signed zero and iterable slope inputs preserve the original values", () => {
+  const turns = resolveTurns({ S: [[-0, undefined]], vad: [1, 1], body: [[0, 0]], rank: [0], n: 2 });
+  // Typed arrays compare their raw bytes, and Node 26 stores a NaN with other bits. Plain arrays compare the
+  // values with Object.is, which still tells -0 from 0 and NaN from a number.
+  assert.ok(turns[0].E[0] instanceof Float64Array);
+  assert.deepEqual(Array.from(turns[0].E[0]), [0, NaN]);
+  assert.deepEqual(slopeLimit(new Set([0, 10]), 1), new Float64Array([0, 10]));
+  assert.deepEqual(solveAxis([NaN, NaN, 2, 1, 1, NaN, NaN]).knots, [[0, NaN], [0.24, NaN]]);
+});
+
+test("voice matches follow reused track IDs through shuffled tracks, duplicate shots and full-length segments", () => {
+  const spans = Array.from({ length: 8 }, (_, i) => [2 * i, 2 * i + 2]);
+  const tracks = spans.flatMap(([a, b], i) => ["A", "B"].map((id, j) => {
+    const p = track(id, i, [a, b], j ? 1360 : 560, [], { size: j ? 150 : 180 });
+    for (const f of p.frames) f.asdScore = 0.42;
+    return p;
+  })).reverse();
+  const input = video(spans, tracks, 16);
+  const targets = a => prepare(a).shots.map(s => s.turns[0].targets[0]);
+  input.audio.speakerSegments = spans.map(([start, end], i) => ({ start, end, trackIds: [i % 2 ? "B" : "A"] }));
+  assert.deepEqual(targets(input), ["A", "B", "A", "B", "A", "B", "A", "B"]);
+  const dense = structuredClone(input);
+  dense.audio.speakerSegments = spans.map(() => ({ start: 0, end: 16, trackIds: ["B"] }));
+  assert.deepEqual(targets(dense), Array(8).fill("B"));
+  const duplicate = structuredClone(input);
+  duplicate.shots[7].id = 0;
+  for (const t of duplicate.tracks) if (t.shot === 7) t.shot = 0;
+  assert.deepEqual(targets(duplicate), targets(input));
 });

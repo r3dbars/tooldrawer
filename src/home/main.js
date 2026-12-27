@@ -53,7 +53,7 @@ const goTo = async (el, focus) => {
 document.addEventListener('click', e => { const a = e.target.closest('a[href^="#"]'); if (!a) return; const id = a.getAttribute('href').slice(1), el = id === 'top' ? document.body : document.getElementById(id); if (!el) return; e.preventDefault(); if (location.hash !== '#' + id) try { history.pushState(null, '', '#' + id); } catch {} goTo(el, e.detail === 0); });
 addEventListener('popstate', () => S?.settle()); // Back returns to where you were, and the browser scrolls there itself
 // The three video tools can't run on a phone. There, their links lead to the demo on this page, where you can send yourself the link.
-const small = matchMedia('(max-width:699px)'), away = { 'edit-video': 'fillers', 'add-captions': 'captions', 'reframe-video': 'reframe' }, lead = () => { for (const a of $$('a[href]')) { const id = away[(a.__far ?? a.href).split('/').pop()]; if (!id || a.closest('#video') || !document.getElementById(id)) continue; a.__far ??= a.href; a.setAttribute('href', small.matches ? '#' + id : a.__far); } }; lead(); small.addEventListener('change', lead);
+const small = matchMedia('(max-width:699px),(max-height:519px) and (min-aspect-ratio:1/1) and (hover:none)'), away = { 'edit-video': 'fillers', 'add-captions': 'captions', 'reframe-video': 'reframe' }, lead = () => { for (const a of $$('a[href]')) { const id = away[(a.__far ?? a.href).split('/').pop()]; if (!id || a.closest('#video') || !document.getElementById(id)) continue; a.__far ??= a.href; a.setAttribute('href', small.matches ? '#' + id : a.__far); } }; lead(); small.addEventListener('change', lead);
 
 /* ---------- header ---------- */
 const hd = $('#hd'), mark = $('.mark svg'), T = $('.mark .initial'), handle = $('.mark .td-handle'), snd = $('#snd'), waves = $$('#snd .w1,#snd .w2');
@@ -74,7 +74,7 @@ if (S) {
   const bar = (tag, d, more) => { const p = document.createElementNS('http://www.w3.org/2000/svg', tag); if (d) p.setAttribute('d', d); for (const [k, v] of Object.entries(more)) p.setAttribute(k, v); return p; };
   const inside = bar('path', 'M-74 1H74Q81 1 81 8V38H-81V8Q-81 1 -74 1Z', { fill: 'var(--hot)', visibility: 'hidden' }), front = bar('g', '', {}); front.append(bar('path', 'M-75 0H75Q82 0 82 7V32Q82 39 75 39H-75Q-82 39 -82 32V7Q-82 0 -75 0Z', {}), handle); T.append(inside, front);
   // The big name slides away under the header, so the shade there comes on in time. Not while the last chapter shows the name again.
-  S.always.push(() => { const n = bigNames[0]?.getBoundingClientRect(); hd.classList.toggle('under', !!n && n.top < (S.phone ? 80 : 120) && n.bottom > 0); });
+  S.always.push(() => { const n = bigNames[0]?.getBoundingClientRect(); hd.classList.toggle('under', !!n && n.top < Math.min(S.phone ? 80 : 120, bigNames[0].offsetTop) && n.bottom > 0); });
   // Somebody who leaves a chapter doesn't want to hear it any more, however they left.
   let from = null; S.always.push(() => { if (!sound.talking) { from = null; return; } from ??= S.chapters.find(c => c.top <= S.scroll + S.vh * .5 && S.scroll + S.vh * .5 < c.top + c.h) ?? null; if (from && !from.group.visible) sound.quiet(); });
   let was = -1; S.always.push(() => { const k = Math.round(Math.min(1, S.homeOpen) * 40) / 40; if (k === was) return; if (k > .5 && was <= .5 && was >= 0) sound.ui('tok', { v: .28, pan: -.8, k: 1.25 }); was = k; inside.setAttribute('visibility', k > .02 ? 'visible' : 'hidden'); front.setAttribute('transform', `translate(0 ${k * 44})`); });

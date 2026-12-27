@@ -92,7 +92,8 @@ body:not(.standalone) .studio {
 }
 .pick small + small { margin-top: 3px; font-size: 13px; color: var(--dim) }
 .tx-next {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.tx-next .act {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
+.tx-next .act,
+.studio .tx-next .studio-btn {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
 /* A stable input key and a single timeline for both recordings. */
 [data-panel="clean-audio"] .studio {
   gap: 8px;
@@ -101,8 +102,7 @@ body:not(.standalone) .studio {
   .clean-line { margin: 0 0 4px; font: 400 16px/1.45 var(--sans); color: var(--soft); text-wrap: pretty }
   .pick[data-key] { min-height: 44px }
   .pick .cap { gap: 8px; font-size: 16px }
-  .example { margin: 0; font-weight: 500; color: var(--soft) }
-  .example::before { display: none }
+  .example { margin: 0 }
   .filename + button { color: var(--soft); background: transparent; padding-inline: 8px }
   .output { gap: 12px }
   .output > [role=group] { flex-wrap: nowrap; padding: 4px; gap: 3px; background: var(--card-2); border-radius: 14px }
@@ -468,7 +468,7 @@ body:not(.standalone) .studio {
 .host-save .studio { padding: 16px }
 .host-save textarea.paper { min-height: 76px }
 .host-save .rail { gap: 8px }
-.host-save .rail a.studio-btn {
+.studio a.studio-btn {
   display: inline-flex;
   justify-content: center;
   align-items: center;

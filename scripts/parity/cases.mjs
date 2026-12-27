@@ -17,31 +17,32 @@ export const VOICE_SCRIPT = "The harbor was quiet when the ticket office opened.
   "The ferry leaves in twenty minutes. If the wind turns, the captain waits at the pier. " +
   "By morning the fog had lifted, and the gulls were back on the rail. Bring a coat, a map and something warm to drink.";
 
-// Every tool runs on all five surfaces.
-const five = ["web", "panel", "directory", "cli", "local-mcp"];
+// Speech to Text is the only tool on the Claude directory edition.
+const everywhere = ["web", "panel", "directory", "cli", "local-mcp"];
+const noDirectory = ["web", "panel", "cli", "local-mcp"];
 
 // Tools whose surfaces each get the same input. `cli` and `mcp` build the package call
 // from the input path or text and the output path; `pick` reads the text result from its JSON.
 const speak = (text, voice) => ({
   // Two Kokoro engines render the same words with slightly different timing, so the words
   // heard in each WAV are compared too (Speech to Text in the package).
-  surfaces: five, output: "wav", input: { text, voice }, heard: true,
+  surfaces: noDirectory, output: "wav", input: { text, voice }, heard: true,
   cli: ({ out }) => ["speak", text, "--voice", voice, "-o", out],
   mcp: ({ out }) => ["speak", { text, voice, outputPath: out }],
 });
 const transcribe = file => ({
-  surfaces: five, output: "text", input: { file },
+  surfaces: everywhere, output: "text", input: { file },
   cli: ({ input }) => ["transcribe", input],
   mcp: ({ input }) => ["transcribe", { inputPath: input }],
   pick: json => json.text,
 });
 const cleanAudio = file => ({
-  surfaces: five, output: "wav", input: { file },
+  surfaces: noDirectory, output: "wav", input: { file },
   cli: ({ input, out }) => ["clean-audio", input, "-o", out],
   mcp: ({ input, out }) => ["clean_audio", { inputPath: input, outputPath: out }],
 });
 const image = (tool, file) => ({
-  surfaces: five, output: "png", input: { file }, photo: true,
+  surfaces: noDirectory, output: "png", input: { file }, photo: true,
   cli: ({ input, out }) => [tool, input, "-o", out],
   mcp: ({ input, out }) => [tool, { inputPath: input, outputPath: out }],
 });
@@ -58,11 +59,16 @@ export const PARITY_CASES = named("first", {
   transcribe: transcribe("transcribe.wav"),
   "clean-audio": cleanAudio("clean-audio.wav"),
   cutout: image("cutout", "cutout.png"),
-  upscale: image("upscale", "upscale.png"),
+  // Match the website at full detail in chat and both package surfaces.
+  upscale: {
+    ...image("upscale", "upscale.png"),
+    cli: ({ input, out }) => ["upscale", input, "--detail", "100", "-o", out],
+    mcp: ({ input, out }) => ["upscale", { inputPath: input, outputPath: out, detail: 100 }],
+  },
   "add-captions": {
     // Also check each normal export against that surface's repeatable software render.
     encoder: true, softwareReference: true,
-    ...VIDEO, surfaces: five,
+    ...VIDEO, surfaces: noDirectory,
     cli: ({ input, out }) => ["add-captions", input, "-o", out, "--style", "solo", "--color", "pink"],
     mcp: ({ input, out }) => ["add_captions", { inputPath: input, outputPath: out, style: "solo", color: "pink" }],
   },
@@ -70,7 +76,7 @@ export const PARITY_CASES = named("first", {
   // `edit` names the parts of the input (edit-video.json) that go and stay, and how many cuts that
   // takes. Every saved video is checked against it (videoProblems), not only against the others.
   "edit-video": {
-    ...VIDEO, surfaces: five,
+    ...VIDEO, surfaces: noDirectory,
     edit: { gone: ["um"], kept: ["opening", "launch", "days", "question"], cuts: { fillers: 2, pauses: 1 } },
     cli: ({ input, out }) => ["edit-video", input, "-o", out],
     mcp: ({ input, out }) => ["edit_video", { inputPath: input, outputPath: out }],
@@ -79,7 +85,7 @@ export const PARITY_CASES = named("first", {
   // `framing` is what a right result shows: the picture's size, and where across the original
   // (0 left, 1 right) the middle of the vertical picture has to be to hold the one person in it.
   "reframe-video": {
-    ...VIDEO, input: { file: "reframe-video.mp4" }, surfaces: five,
+    ...VIDEO, input: { file: "reframe-video.mp4" }, surfaces: noDirectory,
     framing: { width: 720, height: 1280, middle: [0.36, 0.6] },
     // Compares the frames given to the encoder, which has to be exact (scripts/parity/encoder.mjs).
     encoder: true,
@@ -88,23 +94,23 @@ export const PARITY_CASES = named("first", {
     mcp: ({ input, out }) => ["reframe_video", { inputPath: input, outputPath: out }],
   },
   "find-moments": {
-    surfaces: five, output: "json", input: { file: "find-moments.mp4" },
+    surfaces: noDirectory, output: "json", input: { file: "find-moments.mp4" },
     cli: ({ input, out }) => ["find-moments", input, "--highlights", "--no-index-cache", "-o", out],
     mcp: ({ input, out }) => ["find_moments", { inputPath: input, highlights: true, noIndexCache: true, outputPath: out }],
   },
   "identify-speakers": {
-    surfaces: five, output: "json", input: { file: "transcribe.wav" },
+    surfaces: noDirectory, output: "json", input: { file: "transcribe.wav" },
     cli: ({ input, out }) => ["identify-speakers", input, "-o", out],
     mcp: ({ input, out }) => ["identify_speakers", { inputPath: input, outputPath: out }],
   },
   "remove-music": {
-    surfaces: five, output: "wav", input: { file: "remove-music.wav" },
+    surfaces: noDirectory, output: "wav", input: { file: "remove-music.wav" },
     cli: ({ input, out }) => ["remove-music", input, "-o", out],
     mcp: ({ input, out }) => ["remove_music", { inputPath: input, outputPath: out }],
   },
 });
 
-const ONLY_CLEANS = "Only cleans up. Choosing words needs the transcript.";
+const BY_NUMBER = "Cuts chosen words by number. This case clicks them in the transcript.";
 
 // What people bring: a script of several sentences in another voice, and a stereo 44.1 kHz MP3 of
 // over a minute, which every surface has to decode, resample and split into parts. For video, a
@@ -116,7 +122,7 @@ export const SECOND_CASES = named("second", {
   // Everything a person can do: delete a sentence in the transcript, remove the ums, then shorten
   // the pause.
   "edit-video": {
-    ...VIDEO, surfaces: ["web", "panel", "directory"], leftOut: { cli: ONLY_CLEANS, "local-mcp": ONLY_CLEANS },
+    ...VIDEO, surfaces: ["web", "panel"], leftOut: { cli: BY_NUMBER, "local-mcp": BY_NUMBER },
     edit: { from: /^quick$/i, to: /^friday\W?$/i, gone: ["opening", "um"], kept: ["launch", "days", "question"] },
   },
 });

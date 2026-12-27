@@ -44,6 +44,7 @@ const SAMPLES = {
   query: "red basketball shoe", queries: ["red shoe", "cell phone"], imagePath: file, endSec: 60,
   exportClipsDir: dir, thumbnailsDir: dir, transcriptPath: file, speakerNames: ["Host", "Guest"],
   musicOutputPath: outputPath,
+  cuts: [{ from: 12, to: 16 }],
   font: "Inter", textColor: "#FFFFFF", highlightColor: "#FFD700",
 };
 const sample = (key, field) => {
@@ -76,7 +77,7 @@ describe("every option is the same everywhere", () => {
     client = new Client({ name: "options-test", version: "1.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const jobs = { run: async (_tool, options) => globalThis.standIn(options), stop() {} };
-    await Promise.all([createMcpServer({ jobs }).connect(a), client.connect(b)]);
+    await Promise.all([createMcpServer({ jobs, discoveryMode: "direct" }).connect(a), client.connect(b)]);
     listed = (await client.listTools()).tools;
   });
   after(() => client.close());
@@ -87,6 +88,25 @@ describe("every option is the same everywhere", () => {
     const sink = { write: (text) => { out += text; } };
     const code = await runCli(args, { stdout: sink, stderr: sink, runBatch: globalThis.standIn });
     return { code, out };
+  }
+
+  for (const [name, destination] of [
+    ["find-moments", "moments.json"], ["identify-speakers", "turns.txt"], ["remove-music", "voice.wav"],
+  ]) {
+    it(`${name} documents --output and forwards it like --out`, async () => {
+      const path = join(dir, destination);
+      const { out: help } = await cli(name, "--help");
+      const { out: schema } = await cli("schema", name);
+      const flags = name === "identify-speakers" ? ["--format", "text"] : [];
+      await cli(name, file, "--output", path, ...flags);
+      assert.equal(given.outputPath, path);
+      assert.match(help, /--output\b/);
+      assert.match(JSON.parse(schema).input.properties.outputPath.description, /--output\b/);
+      if (flags.length) {
+        assert.equal(given.format, "text");
+        assert.match(help, /--format.*\btext\b/);
+      }
+    });
   }
 
   for (const { cliName, mcpName, jsonSchema: { input } } of [...LOCAL_TOOLS, BATCH]) {
@@ -123,14 +143,24 @@ describe("every option is the same everywhere", () => {
           ? [flag]
           : key === "queries"
             ? value.map((item) => `${flag}=${item}`)
+            : key === "cuts"
+              ? value.map(({ from, to }) => `${flag}=${from}-${to}`)
             : [`${flag}=${key === "steps" || key === "speakerNames" ? value.join() : typeof value === "object" ? JSON.stringify(value) : value}`];
         const { out } = await cli(cliName, ...words, ...flagArgs);
         assert.ok(given, `${flag}: ${out}`);
         if (reachesTool(cliName, key)) assert.deepEqual(given[key], value, `${flag} does not reach the tool as ${key}`);
 
-        const { minimum, maximum } = field;
+        const { minimum, maximum, exclusiveMinimum, exclusiveMaximum } = field;
         for (const wrong of field.enum ? ["nope"] : minimum === undefined ? [] : [minimum - 1, maximum + 1]) {
           assert.equal((await cli(cliName, ...words, `${flag}=${wrong}`)).code, 2, `${flag} takes ${wrong}`);
+          assert.equal(given, undefined);
+        }
+        if (!field.enum && exclusiveMinimum !== undefined) {
+          assert.equal((await cli(cliName, ...words, `${flag}=${exclusiveMinimum}`)).code, 2, `${flag} takes exclusiveMinimum ${exclusiveMinimum}`);
+          assert.equal(given, undefined);
+        }
+        if (!field.enum && exclusiveMaximum !== undefined) {
+          assert.equal((await cli(cliName, ...words, `${flag}=${exclusiveMaximum}`)).code, 2, `${flag} takes exclusiveMaximum ${exclusiveMaximum}`);
           assert.equal(given, undefined);
         }
       }

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { registerHooks } from "node:module";
 import { createHash } from "node:crypto";
-import { compactScript, compactWorker, UPSCALE_MODEL } from "../src/tools/compact-worker.js";
+import { compactScript, compactWorker } from "../src/tools/compact-worker.js";
+import { webUpscaler } from "../src/tools/real-upscale.js";
 import { checkQuote } from "../src/tools/quote.js";
 
 test("compactWorker serializes via toString() with zero external references", () => {
@@ -34,19 +35,13 @@ globalThis.__TD_TEST_WORKER_MOCK__ = {
     InferenceSession: {
       async create() {
         return {
+          inputNames: ["input"],
+          outputNames: ["output"],
           async run(feeds) {
             const { data: tile, dims: [, , high, wide] } = feeds.input;
-            const out = new Float32Array(high * wide * 9);
-            for (let j = 0; j < high; j++) {
-              for (let i = 0; i < wide; i++) {
-                const v = tile[j * wide + i];
-                for (let dj = 0; dj < 3; dj++) {
-                  for (let di = 0; di < 3; di++) {
-                    out[(j * 3 + dj) * wide * 3 + (i * 3 + di)] = v;
-                  }
-                }
-              }
-            }
+            const n = high * wide, out = new Float32Array(48 * n);
+            for (let c = 0; c < 3; c++) for (let y = 0; y < 4 * high; y++) for (let x = 0; x < 4 * wide; x++)
+              out[16 * c * n + y * 4 * wide + x] = tile[c * n + (y >> 2) * wide + (x >> 2)];
             return { output: { data: out } };
           },
           async release() {},
@@ -97,13 +92,16 @@ async function invokeSerializedWorker(type, input) {
       };
     },
   };
-  const bytes = new Uint8Array(UPSCALE_MODEL.bytes);
-  globalThis.fetch = async () => new Response(bytes, { status: 200 });
+  const bytes = new Uint8Array(webUpscaler.bytes);
+  globalThis.fetch = async (url) => {
+    const payload = String(url).includes("ort-wasm") ? new Uint8Array(webUpscaler.runtimeBytes) : bytes;
+    return new Response(payload, { status: 200 });
+  };
 
   try {
     // The real program, pinned to the stand-in model above.
-    (0, eval)(compactScript().replace(UPSCALE_MODEL.integrity, "sha256-" + createHash("sha256").update(bytes).digest("base64"))
-      .replace(`"bytes":${UPSCALE_MODEL.bytes}`, `"bytes":${bytes.length}`));
+    (0, eval)(compactScript().replace(webUpscaler.integrity, "sha256-" + createHash("sha256").update(bytes).digest("base64"))
+      .replace(`"bytes":${webUpscaler.bytes}`, `"bytes":${bytes.length}`));
     await globalThis.self.onmessage({ data: { type, input } });
     if (finalMsg?.error) throw new Error(finalMsg.error);
     return { result: finalMsg?.result, transfer: finalTransfer };
@@ -125,13 +123,13 @@ test("serialized compactWorker preserves pixel math and Transferables for upscal
   }
   const up = await invokeSerializedWorker("upscale", { width: upW, height: upH, rgb: upRgb });
   assert.ok(up.result instanceof Uint8ClampedArray);
-  assert.equal(up.result.length, upW * upH * 9);
+  assert.equal(up.result.length, upW * upH * 48);
   assert.deepEqual(up.transfer, [up.result.buffer]);
   const pIdx = 1 * upW + 2;
-  const expectedLuma = new Uint8ClampedArray([
-    Math.fround((0.299 * upRgb[pIdx * 4] + 0.587 * upRgb[pIdx * 4 + 1] + 0.114 * upRgb[pIdx * 4 + 2]) / 255) * 255,
-  ])[0];
-  assert.equal(up.result[(1 * 3 + 1) * (upW * 3) + (2 * 3 + 1)], expectedLuma);
+  const dst = ((1 * 4 + 2) * (upW * 4) + (2 * 4 + 2)) * 3;
+  assert.equal(up.result[dst], upRgb[pIdx * 4]);
+  assert.equal(up.result[dst + 1], upRgb[pIdx * 4 + 1]);
+  assert.equal(up.result[dst + 2], upRgb[pIdx * 4 + 2]);
 });
 
 test("checkQuote handles repeated warm lookups, source switches and boundary whitespace", () => {

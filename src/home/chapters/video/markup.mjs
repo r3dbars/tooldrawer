@@ -1,6 +1,6 @@
 // One video, three tools. A host talks into a microphone: the ums come out, the picture gets tall, the captions go on.
 // Everything is here from the start. Without motion or without 3D it reads as a normal page with the finished clip on it.
-import { foot, icon, SITE, TOOLS } from '../../parts/bits.mjs';
+import { foot, icon, TOOLS } from '../../parts/bits.mjs';
 import { COUNTS, HOLD, START } from './score.js';
 import take from './assets/take.json' with { type: 'json' };
 
@@ -19,10 +19,9 @@ const caps = take.clean.captions.map(({ lines }, i, all) => (i < all.length - 1 
   .map(hit => `<span class="hit">${hit.map(words).join('<br>')}</span>`).join('')).map(hits => `<span class="cap">${hits}</span>`).join('');
 
 const play = (label, kind = '') => `<button class="btn hi play${kind}" data-live><span class="i">${icon.play}${icon.stop}</span><span class="label">${label}</span></button>`;
-// These three tools are made for a computer. So a phone gets a button that sends the address there, and the small print says which tool it is.
-const tool = id => { const { name, path } = TOOLS.find(t => t.id === id); return { name: name.replace('&', '&amp;'), address: `${SITE}/${path}` }; };
-const send = id => `<button class="btn send" data-live data-name="${tool(id).name}, ToolDrawer" data-send="https://tooldrawer.app${tool(id).address}"><span class="label">Send myself the link</span></button>`;
-const end = (id, does, button = '') => foot(id, `<b class="which on-phone">${tool(id).name}</b><span class="does">${does}</span>`, `<div class="side">${button}${send(id)}</div>`);
+// These three tools are made for a computer. So on a phone the small print says which tool it is and where to use it, and there is no link.
+const name = id => TOOLS.find(t => t.id === id).name.replace('&', '&amp;');
+const end = (id, does, button = '') => foot(id, `<b class="which">${name(id)}</b><span class="does">${does}</span> <span class="where">Needs a computer.</span>`, button && `<div class="side">${button}</div>`);
 const start = (id, i) => `<i class="start"${id && ` id="${id}"`} style="--at:${START[i]}"></i>`;
 
 export default `<section class="ch video" id="video" style="--hold:${HOLD}">

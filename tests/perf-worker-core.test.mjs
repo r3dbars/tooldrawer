@@ -27,6 +27,8 @@ if (!existsSync(generatedUrl)) {
     GUIDE_VERSION: JSON.stringify("guide1234567"),
     JS_VERSION: JSON.stringify("jsversion123"),
     CSS_VERSION: JSON.stringify("cssversion12"),
+    DESIGN: JSON.stringify({ home: { styles: "", header: "", opening: "", footer: "", gate: "" } }),
+    SITE_TOOL_CHUNKS: JSON.stringify({ shared: [], voice: [], transcribe: [], studio: [], later: [] }),
     STATIC_ASSETS: JSON.stringify({
       "/tools.js": { version: "jsversion123", file: "/static/jsversion123/tools.js", type: "js" },
       "/tools.css": { version: "cssversion12", file: "/static/cssversion12/tools.css", type: "css" },
@@ -37,6 +39,8 @@ if (!existsSync(generatedUrl)) {
       '<!doctype html><html><head><title>ToolDrawer</title><meta name="description" content="desc"><link rel="icon" href="/favicon.png"></head><body><header id="topbar" aria-label="ToolDrawer" hidden></header><div class="intro" id="intro" hidden><h1></h1><p></p></div><!--TOOL_GUIDE--></body></html>'
     ),
   };
+  // Namespace imports such as build.DESIGN are absent from the named imports above.
+  for (const key of Object.keys(stubs)) exported.add(key);
   registerHooks({
     resolve(specifier, context, next) {
       if (specifier === "./html.generated.js" && context.parentURL?.startsWith(workerDir.href)) {
@@ -422,6 +426,7 @@ test("install page uses a canonical local URL and never forwards request data to
 });
 
 test("site HTML sets security headers and only voice-engine stays framable by hosts", async () => {
+  const { SITE_HTML_CSP, SITE_PERMISSIONS_POLICY } = await import("../src/worker/security-headers.js");
   const origin = "https://tooldrawer.app";
   const env = { ASSETS: { fetch: async () => new Response("<html></html>", { status: 200 }) } };
   const sitePages = ["/", "/voice", "/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/install", "/claude/home"];
@@ -432,7 +437,10 @@ test("site HTML sets security headers and only voice-engine stays framable by ho
       assert.equal(res.headers.get("x-content-type-options"), "nosniff", path);
       assert.equal(res.headers.get("referrer-policy"), "strict-origin-when-cross-origin", path);
       assert.equal(res.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains", path);
-      assert.equal(res.headers.get("content-security-policy"), "frame-ancestors 'self'; object-src 'none'; base-uri 'self'", path);
+      assert.equal(res.headers.get("x-frame-options"), "SAMEORIGIN", path);
+      assert.equal(res.headers.get("permissions-policy"), SITE_PERMISSIONS_POLICY, path);
+      assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin", path);
+      assert.equal(res.headers.get("content-security-policy"), SITE_HTML_CSP, path);
     }
   }
   // Tool pages keep cross-origin isolation for the in-browser models.
@@ -445,7 +453,11 @@ test("site HTML sets security headers and only voice-engine stays framable by ho
   assert.match(engineCsp, /script-src 'self' 'wasm-unsafe-eval'/);
   assert.equal(engine.headers.get("referrer-policy"), "no-referrer");
   assert.equal(engine.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(engine.headers.get("x-frame-options"), null);
+  assert.equal(engine.headers.get("cross-origin-opener-policy"), null);
+  assert.equal(engine.headers.get("permissions-policy"), "camera=(), display-capture=(), geolocation=(), microphone=(), payment=(), usb=(), browsing-topics=()");
   // Markdown for agents is not a page and keeps its own headers.
   const md = await worker.fetch(new Request(origin + "/", { headers: { accept: "text/markdown" } }), env);
   assert.equal(md.headers.get("content-security-policy"), null);
+  assert.equal(md.headers.get("x-frame-options"), null);
 });

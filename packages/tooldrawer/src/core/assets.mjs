@@ -21,14 +21,17 @@ import reframeOrigins from "../shared/reframe-origins.json" with { type: "json" 
 import findMomentsOrigins from "../shared/find-moments-origins.json" with { type: "json" };
 import identifySpeakersOrigins from "../shared/identify-speakers-origins.json" with { type: "json" };
 import removeMusicOrigins from "../shared/remove-music-origins.json" with { type: "json" };
-import manifest from "../shared/model-files.json" with { type: "json" };
-import { getCacheDir } from "./cache-dir.mjs";
+import manifestFiles from "../shared/model-files.json" with { type: "json" };
+import upscaleModels from "../shared/upscale-model.json" with { type: "json" };
+// Same object tests mutate (loopback synth keys). Keep upscale pins on it.
+const manifest = Object.assign(manifestFiles, upscaleModels);
+import { getCacheDir, isInsideDir, sweepCacheDebris } from "./cache-dir.mjs";
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
 import { withModelLock } from "./model-lock.mjs";
 import { atomicWriteFile, formatBytes, sha256, stderrLog } from "./io.mjs";
 
-export { getCacheDir };
+export { getCacheDir, isInsideDir, sweepCacheDebris };
 
 // Some browser models are pinned upstream and have no ToolDrawer mirror.
 const videoModels = { ...videoOrigins, ...clarityOrigin };
@@ -42,7 +45,7 @@ export const PREPARE_TARGETS = {
   transcribe: ["moonshine-tiny-ONNX", "config.json", "tokenizer.json",
     "onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"],
   cutout: ["ormbg-ONNX", "onnx/model_quantized.onnx"],
-  upscale: ["super-resolution-10", "super-resolution-10.onnx"],
+  upscale: ["realesr-general-x4v3-onnx", "realesr-general-x4v3.onnx"],
 };
 
 // Where a model's publisher keeps one pinned file. Null for a file pinned by npm version.
@@ -78,12 +81,14 @@ function isExistingDir(dirPath) {
 
 // Why the cache could not be used, with what to do about it.
 function cacheError(err, dir, bytes) {
-  const code = nodeErrorCode(err);
+  const code = err?.code === "hash_mismatch" ? "cache_unavailable" : nodeErrorCode(err);
   const [message, hint] = code === "quota_exceeded"
     ? [`There is not enough disk space for this model in ${dir}.`, `Free up at least ${formatBytes(bytes)}, or set TOOLDRAWER_CACHE_DIR to a folder on another disk.`]
     : code === "permission_denied"
       ? [`Cannot write to the model cache: ${dir}`, "Set TOOLDRAWER_CACHE_DIR to a folder you can write to."]
-      : [`The model cache is not a folder: ${dir}`, "Set TOOLDRAWER_CACHE_DIR to a folder you can write to."];
+      : err?.code === "hash_mismatch"
+        ? [`Could not save a verified model copy in ${dir}.`, "Free some space, or set TOOLDRAWER_CACHE_DIR to a folder you can write to."]
+        : [`The model cache is not a folder: ${dir}`, "Set TOOLDRAWER_CACHE_DIR to a folder you can write to."];
   return coded(new ToolError(message, { code: "cache_error", hint, details: { cacheDir: dir }, cause: err }), code);
 }
 
@@ -99,8 +104,12 @@ function warnUnsaved(err, dir, bytes) {
 
 export async function saveModel(dir, digest, bytes) {
   try {
-    return await atomicWriteFile(join(dir, `${digest}.bin`), bytes);
+    return await atomicWriteFile(join(dir, `${digest}.bin`), bytes, { digest, sync: true });
   } catch (err) {
+    if (err?.code === "hash_mismatch") {
+      warnUnsaved(err, dir, bytes.length);
+      return null;
+    }
     throw canRunFromMemory(err) ? cacheError(err, dir, bytes.length) : err;
   }
 }
@@ -147,15 +156,31 @@ function getSearchDirs() {
   return [...new Set(dirs)];
 }
 
-async function readVerifiedFile(filePath, { expectedBytes = null, expectedSha256 }) {
+function canRepairCachePath(filePath) {
+  return isInsideDir(getCacheDir(), filePath);
+}
+
+// Read a cached model only if its size and SHA-256 match the pin. A truncated
+// or altered copy in the writable cache is deleted so the next load fetches a
+// clean file instead of failing forever.
+export async function readVerifiedCacheFile(filePath, { expectedBytes = null, expectedSha256, repair = false }) {
+  const drop = async () => { if (repair) await unlink(filePath).catch(() => {}); };
   try {
-    if (expectedBytes !== null) {
-      const info = await stat(filePath);
-      if (!info.isFile() || info.size !== expectedBytes) return null;
+    const info = await stat(filePath);
+    if (!info.isFile()) return null;
+    if (expectedBytes !== null && info.size !== expectedBytes) {
+      await drop();
+      return null;
     }
     const bytes = await readFile(filePath);
-    if (expectedBytes !== null && bytes.length !== expectedBytes) return null;
-    if (sha256(bytes) !== expectedSha256) return null;
+    if (expectedBytes !== null && bytes.length !== expectedBytes) {
+      await drop();
+      return null;
+    }
+    if (sha256(bytes) !== expectedSha256) {
+      await drop();
+      return null;
+    }
     return bytes;
   } catch (err) {
     if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
@@ -297,6 +322,15 @@ async function downloadBufferImpl(
         const { done, value } = await reader.read();
         if (done) break;
         if (value?.length) {
+          // Fetch may already have expanded gzip. Headerless gzip objects
+          // are also smaller than the original by manifest contract.
+          if (start + loaded + value.length > expectedTotal) {
+            throw coded(networkError(
+              `The download of ${modelKey}/${fileName} is larger than expected.`,
+              "Retry the download.",
+              { modelKey, fileName },
+            ), "size_mismatch");
+          }
           chunks.push(value);
           if (file) {
             try {
@@ -315,6 +349,7 @@ async function downloadBufferImpl(
     } catch (err) {
       await reader.cancel(err).catch(() => {});
       if (signal?.aborted) throw signal.reason ?? err;
+      if (err instanceof ToolError) throw err;
       if (timedOut) {
         throw coded(networkError(
           `Download stalled for ${modelKey}/${fileName}.`,
@@ -379,7 +414,7 @@ async function downloadVerified({ url, digest, size, gzip = false }, cacheDir, {
       if (gzip && isGzipMagic(data) && !matches()) {
         const rawLen = data.length;
         try {
-          data = gunzipSync(data);
+          data = gunzipSync(data, { maxOutputLength: size });
           transfer = { wireBytes: rawLen, decodedBytes: data.length, measured: true, estimated: false, compressed: true };
         } catch (unzipErr) {
           throw coded(networkError(
@@ -406,12 +441,13 @@ async function downloadVerified({ url, digest, size, gzip = false }, cacheDir, {
   }
 }
 
-async function lookupCached(file, preferCompact, searchDirs) {
+async function lookupCached(file, preferCompact, searchDirs, { repair = false } = {}) {
   for (const dir of searchDirs) {
     const standardPath = join(dir, `${file.sha256}.bin`);
-    const standardBytes = await readVerifiedFile(standardPath, {
+    const standardBytes = await readVerifiedCacheFile(standardPath, {
       expectedBytes: file.bytes,
       expectedSha256: file.sha256,
+      repair: repair && canRepairCachePath(standardPath),
     });
     if (standardBytes) {
       return {
@@ -426,8 +462,9 @@ async function lookupCached(file, preferCompact, searchDirs) {
 
     if (preferCompact && file.compact?.decoded) {
       const compactPath = join(dir, `${file.compact.decoded}.bin`);
-      const compactBytes = await readVerifiedFile(compactPath, {
+      const compactBytes = await readVerifiedCacheFile(compactPath, {
         expectedSha256: file.compact.decoded,
+        repair: repair && canRepairCachePath(compactPath),
       });
       if (compactBytes) {
         return {
@@ -469,6 +506,46 @@ export async function findCachedAsset(modelKey, fileName, { preferCompact = fals
   return found ? { path: found.path, sha256: found.sha256, source: found.source } : null;
 }
 
+// Read-only integrity verdict for `tooldrawer doctor`. Never returns a path or
+// file name: those are local and must stay out of diagnostics. `verified` is a
+// matching SHA-256, `found` is a matching size (hash skipped for large files),
+// `corrupt` is a file at the pinned digest with the wrong size or hash, and
+// `missing` is no such file.
+export async function inspectCachedAsset(modelKey, fileName, { preferCompact = false, sizeOnly = false } = {}) {
+  const file = modelFor(modelKey)?.files?.[fileName];
+  if (!file) {
+    throw inputError(
+      `Unknown model asset: ${modelKey}/${fileName}`,
+      "Verify the model key and file path in the asset manifest.",
+      { modelKey, fileName },
+    );
+  }
+  let reason = null;
+  for (const dir of getSearchDirs()) {
+    const standard = join(dir, `${file.sha256}.bin`);
+    const info = await stat(standard).catch(() => null);
+    if (info?.isFile()) {
+      if (info.size === file.bytes) {
+        if (sizeOnly) return { status: "found" };
+        const bytes = await readFile(standard).catch(() => null);
+        if (bytes && sha256(bytes) === file.sha256) return { status: "verified" };
+        reason = "hash_mismatch";
+      } else {
+        reason = "size_mismatch";
+      }
+    }
+    if (!preferCompact || !file.compact?.decoded) continue;
+    const compact = join(dir, `${file.compact.decoded}.bin`);
+    const compactInfo = await stat(compact).catch(() => null);
+    if (!compactInfo?.isFile()) continue;
+    if (sizeOnly) return { status: "found" };
+    const compactBytes = await readFile(compact).catch(() => null);
+    if (compactBytes && sha256(compactBytes) === file.compact.decoded) return { status: "verified" };
+    reason = "hash_mismatch";
+  }
+  return reason ? { status: "corrupt", reason } : { status: "missing" };
+}
+
 export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, { key: args[0], file: args[1] }); }
 async function fetchAssetImpl(
   modelKey,
@@ -486,10 +563,11 @@ async function fetchAssetImpl(
   }
 
   const cacheDir = getCacheDir();
+  await sweepCacheDebris(cacheDir);
   // Fault probes must exercise the configured cache even when browser QA has a verified copy.
   const searchDirs = allowFallbackCache ? getSearchDirs() : [cacheDir];
 
-  const lookup = () => lookupCached(file, preferCompact, searchDirs);
+  const lookup = () => lookupCached(file, preferCompact, searchDirs, { repair: true });
   const cached = await lookup();
   if (cached) return cached;
 
@@ -756,6 +834,10 @@ export async function clearCache() {
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
     }
+  }
+  for (const folder of [cacheDir, join(cacheDir, REFRAME_FOLDER), join(cacheDir, FIND_MOMENTS_FOLDER),
+    join(cacheDir, IDENTIFY_SPEAKERS_FOLDER), join(cacheDir, REMOVE_MUSIC_FOLDER)]) {
+    await sweepCacheDebris(folder, { abandonedMs: 0 });
   }
   return { cacheDir, removedFiles, freedBytes };
 }

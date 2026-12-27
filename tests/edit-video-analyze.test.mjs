@@ -79,17 +79,32 @@ test("extra threads need an isolated page, and phones stay at two", () => {
 
 // Stand-in libraries. Every model hears speech from 0 to 1 s and 2.5 to 4 s.
 function stage({ chunks, asset, laugh = false, two = false } = {}) {
-  const log = { disposed: 0, released: 0, asked: [], sessions: [], env: { backends: { onnx: { wasm: {} } } } };
+  const log = { disposed: 0, released: 0, tensors: 0, asked: [], sessions: [], env: { backends: { onnx: { wasm: {} } } } };
+  const hold = obj => {
+    if (!obj || typeof obj !== "object") return obj;
+    log.tensors++;
+    obj.dispose = () => {
+      if (obj.dropped) return;
+      obj.dropped = true;
+      log.tensors--;
+    };
+    return obj;
+  };
+  const pack = out => {
+    for (const value of Object.values(out)) if (value && typeof value === "object" && value.data) hold(value);
+    return out;
+  };
   const run = { state: 0 };
   const speech = (t) => (t < 1 || t >= 2.5 ? 0.95 : 0.02);
   const models = {
-    silero: () => ({ output: { data: [speech((run.state++) * 512 / RATE)] }, stateN: {} }),
-    nemo80_vad_conv: () => ({}), firered_conv: () => ({}),
-    marble: () => ({ logits: { data: Float32Array.from({ length: 1002 }, (_, i) => (i % 2 ? (speech((i >> 1) / 50) > 0.5 ? 4 : -4) : 0)) } }),
-    fire: () => ({ probabilities: { data: Float32Array.from({ length: 1000 }, (_, i) => speech(i / 100)) } }),
-    clarity: () => ({ probs: { data: new Float32Array(600 * 5) } }),
-    sounds: () => ({ logits: { data: new Float32Array(30).fill(laugh ? 0.5 : 0) } }),
-    speakers: () => ({ logits: { data: new Float32Array(589 * 7).fill(two ? Math.log(0.3) : -9) } }),
+    silero: () => pack({ output: { data: [speech((run.state++) * 512 / RATE)] }, stateN: { data: new Float32Array(256) } }),
+    nemo80_vad_conv: () => pack({ features: { data: new Float32Array(8) }, features_lens: { data: [1] } }),
+    firered_conv: () => pack({ features: { data: new Float32Array(8) }, features_lens: { data: [1] } }),
+    marble: () => pack({ logits: { data: Float32Array.from({ length: 1002 }, (_, i) => (i % 2 ? (speech((i >> 1) / 50) > 0.5 ? 4 : -4) : 0)) } }),
+    fire: () => pack({ probabilities: { data: Float32Array.from({ length: 1000 }, (_, i) => speech(i / 100)) } }),
+    clarity: () => pack({ probs: { data: new Float32Array(600 * 5) } }),
+    sounds: () => pack({ logits: { data: new Float32Array(30).fill(laugh ? 0.5 : 0) } }),
+    speakers: () => pack({ logits: { data: new Float32Array(589 * 7).fill(two ? Math.log(0.3) : -9) } }),
   };
   const pipe = Object.assign(async () => said(...(chunks ?? [chunk("Hello.", 0.1, 1), chunk("Goodbye.", 2.5, 3.9)])), {
     processor: { feature_extractor: { split_audio: (pcm) => [pcm] } },
@@ -102,7 +117,9 @@ function stage({ chunks, asset, laugh = false, two = false } = {}) {
         await (await log.env.fetch(log.env.localModelPath + "nano/" + file)).arrayBuffer();
       return pipe;
     } }),
-    ort: async () => ({ env: { wasm: {} }, Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
+    ort: async () => ({ env: { wasm: {} }, Tensor: class {
+      constructor(type, data, dims) { hold(this); Object.assign(this, { type, data, dims }); }
+    },
       InferenceSession: { create: async (bytes, options) => {
         const name = new TextDecoder().decode(bytes).replace(".onnx", "");
         log.sessions.push([name, options.executionProviders]);
@@ -136,6 +153,7 @@ test("a full run finds the pause on the processor, moves forward and frees its m
   assert.equal(log.env.backends.onnx.wasm.wasmPaths.wasm, "https://example.com/runtime/ort-wasm-simd-threaded.wasm");
   assert.equal(log.disposed, 1);
   assert.equal(log.released, log.sessions.length);
+  assert.equal(log.tensors, 0, "every checker tensor is let go");
   assert.deepEqual(CHECKS.filter((name) => !log.asked.includes(name + ".onnx")), []);
   const labels = [...new Set(posts.map((m) => m.label).filter(Boolean))];
   assert.deepEqual(labels, ["Loading the speech model in your browser", "Reading the words",

@@ -1,9 +1,11 @@
+import { markModelUse } from "./model-use.js";
 import { webUpscaler } from "../tools/real-upscale.js";
 import { control, metric } from "./metrics.js";
 import { glyph } from "./components/controls.js";
 import { showTransfer } from "./components/model-progress.js";
 import { automatic, deferModel, downloadMB, compactBucket, modelBucket, noiseKey, noisePath, reframeBucket, videoBucket, voiceBucket, momentsBucket, speakersBucket, musicBucket } from "../tools/model-storage.js";
 import { slowConnection } from "../tools/device.js";
+import { forgetOffline, keepOffline, savedCache } from "./offline.js";
 
 // What the line under a tool names, and what its Delete button removes: everything
 // saved from `repo` and `voices`. `files` are what the model needs to start.
@@ -32,6 +34,8 @@ export const models = {
   cutout: {
     name: "OR-MBG", repo: "onnx-community/ormbg-ONNX",
     files: ["onnx/model_quantized.onnx"],
+    // The second model it may load for holes inside the subject. Removing the tool's model removes both.
+    also: "BritishWerewolf/IS-Net",
   },
   "clean-audio": {
     name: "RNNoise", compact: true, repo: "models?search=rnnoise",
@@ -73,8 +77,9 @@ export const models = {
 // other tools never fetch it.
 async function storedVideo(bucket, remove, speechOnly = false) {
   if (remove && !speechOnly) await caches.delete(bucket);
-  if (!await caches.has(bucket)) return { ready: false, any: false };
-  const saved = new Set((await (await caches.open(bucket)).keys()).map(r => r.url));
+  const cache = await savedCache(bucket);
+  if (!cache) return { ready: false, any: false };
+  const saved = new Set((await cache.keys()).map(r => r.url));
   if (!saved.size) return { ready: false, any: false };
   // Only the website shows this line. The check keeps the list out of chat documents.
   // Without the list, saved files can still be removed.
@@ -86,11 +91,11 @@ async function storedVideo(bucket, remove, speechOnly = false) {
       : import("../tools/edit-video/assets.js").then(m => m.VIDEO_ASSETS)).catch(() => null);
   const required = speechOnly ? files?.filter(f => f.path.startsWith("nano/")) : files;
   if (remove && required) {
-    const cache = await caches.open(bucket);
     await Promise.all(required.map(f => cache.delete(f.url)));
     return { ready: false, any: false };
   }
-  return { ready: !!required?.length && required.every(f => saved.has(f.url)),
+  const urls = required?.filter(f => !f.optional).map(f => f.url);
+  return { offline: !!urls?.length && urls.every(url => saved.has(url)) && { bucket, urls },
     any: !speechOnly || !!required?.some(f => saved.has(f.url)) };
 }
 
@@ -105,7 +110,7 @@ async function stored(model, remove = false) {
   if (model === models["remove-music"]) return storedVideo(musicBucket, remove);
   const buckets = [model.compact ? compactBucket : modelBucket];
   if (model === models.kokoro) buckets.push(voiceBucket);
-  let prefixes = [model.repo, model.voices].filter(Boolean).map(repo => "https://huggingface.co/" + repo + "/resolve/");
+  let prefixes = [model.repo, model.voices, model.also].filter(Boolean).map(repo => "https://huggingface.co/" + repo + "/resolve/");
   let exact;
   if (model === models.upscale) {
     exact = webUpscaler.url;
@@ -116,15 +121,15 @@ async function stored(model, remove = false) {
   }
   const urls = [];
   for (const name of buckets) {
-    if (!await caches.has(name)) continue;
-    const cache = await caches.open(name);
+    const cache = await savedCache(name);
+    if (!cache) continue;
     const keys = (await cache.keys()).filter(r => prefixes.some(prefix => r.url.startsWith(prefix)));
     if (remove) await Promise.all(keys.map(r => cache.delete(r)));
     urls.push(...keys.map(r => r.url));
   }
-  const has = file => urls.some(url => url.endsWith("/" + file));
-  const ready = exact ? urls.includes(exact) : model.either ? model.files.some(has) : model.files.every(has);
-  return { ready, any: urls.length > 0 };
+  const keys = exact ? [exact] : model.files.map(file => urls.find(url => url.endsWith("/" + file)));
+  const needed = model.either ? [keys.find(Boolean)] : keys;
+  return { offline: needed.every(url => urls.includes(url)) && { bucket: buckets[0], urls: needed }, any: urls.length > 0 };
 }
 
 function modelLink(item, label) {
@@ -139,7 +144,7 @@ function modelLink(item, label) {
   return a;
 }
 
-let stop, refresh, cancelOpen, load, noiseReady = false;
+let stop, refresh, cancelOpen, load, invalidate, noiseReady = false;
 // The open tool's model did not start, so a saved copy is not a ready one.
 let failed = false;
 // Opening a tool loads its model: quietly from a saved copy, or as a download
@@ -148,9 +153,16 @@ let failed = false;
 export function loadModel() {
   load?.(true);
 }
+export { forgetOffline };
+
 export function stopModelDownloads() {
   cancelOpen?.();
   for (const key of Object.keys(downloadMB)) deferModel(key);
+}
+
+export function invalidateModelNote(key) {
+  if (key === "clean-audio") noiseReady = false;
+  invalidate?.(key);
 }
 
 export function refreshModelNote(loadedTool) {
@@ -174,7 +186,6 @@ export function showModelNote(id, bar, instance) {
   remove.className = "remove-model";
   remove.innerHTML = glyph("M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7", "trash");
   remove.hidden = true;
-  bar.prepend(note, remove);
   const panel = document.createElement("div");
   panel.className = "open-download";
   const meter = document.createElement("div");
@@ -184,7 +195,8 @@ export function showModelNote(id, bar, instance) {
   cancel.setAttribute("aria-label", "Cancel model download");
   panel.append(meter, cancel);
   panel.hidden = true;
-  bar.before(panel);
+  // Over the note, in the same row, so a download moves nothing on the page.
+  bar.prepend(note, remove, panel);
   let current, selected, deleting = false, revision = 0, firstLink = title;
   failed = false;
   let timer, running, attempted = false, prepared = false, saved = false;
@@ -226,6 +238,7 @@ export function showModelNote(id, bar, instance) {
       if (latest) showTransfer(meter, latest);
       panel.hidden = false;
     }, 150);
+    markModelUse(controller, true);
     try {
       const ready = await tool.preloadModel(transfer => {
         if (running !== controller) return;
@@ -240,6 +253,7 @@ export function showModelNote(id, bar, instance) {
       // A speculative failure must leave the normal file, recording or Play path usable.
       if (running === controller) failed = true;
     } finally {
+      markModelUse(controller, false);
       clearTimeout(reveal);
       if (running === controller) {
         running = null;
@@ -321,14 +335,22 @@ export function showModelNote(id, bar, instance) {
     }
     const files = await stored(model).catch(() => ({}));
     if (revision !== request) return;
-    saved = !!files.ready;
+    saved = !!files.offline;
     const ready = prepared || instance()?.modelReady || (id === "clean-audio" && noiseReady) || (saved && !failed);
+    if (!deleting) keepOffline(files.offline);
     remove.hidden = (!!running && !saved) || (!ready && !files.any);
     status.classList.toggle("ready", ready);
     const text = ready ? "Ready on this device" : saved ? "Saved on this device" : initial;
     if (status.textContent !== text) status.textContent = text;
     clearTimeout(timer);
     if ((saved || (!ready && !deferred)) && !attempted && !document.hidden) timer = setTimeout(start, 200);
+  };
+  invalidate = key => {
+    if (selected !== key) return;
+    clearTimeout(timer);
+    prepared = saved = false;
+    attempted = true;
+    revision++;
   };
   load = start;
   refresh();
@@ -348,6 +370,6 @@ export function showModelNote(id, bar, instance) {
     window.removeEventListener("focus", refresh);
     note.remove();
     remove.remove();
-    refresh = stop = load = undefined;
+    refresh = stop = load = invalidate = undefined;
   };
 }

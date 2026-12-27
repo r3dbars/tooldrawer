@@ -1,6 +1,6 @@
 # Surface parity
 
-A tool can run in five places: the website, the chat panel (the hosted MCP resource inside a chat app), the directory edition's panel, the `tooldrawer` CLI and the local stdio MCP server. Given the same input and model, each should give the same result. Image Upscaler uses two models. Each must still reproduce the pixels it shipped with. `npm run parity` checks that by running every tool on every surface it has and comparing the saved results. If two surfaces drift apart, a `parity.<tool>` score goes red.
+A tool can run in five places: the website, the chat panel (the hosted MCP resource inside a chat app), the directory edition's panel, the `tooldrawer` CLI and the local stdio MCP server. Given the same input and model, each should give the same result. Image Upscaler must still reproduce the pixels it shipped with. `npm run parity` checks that by running every tool on every surface it has and comparing the saved results. If two surfaces drift apart, a `parity.<tool>` score goes red.
 
 ## Run it
 
@@ -31,7 +31,7 @@ The CLI and local MCP use the package's model cache with `--offline`, so a missi
 
 The hosted editions are the Worker's own list (`mcp_editions` in `/api/status`), and each maps to a surface in `EDITION_SURFACES`. The test fails when the Worker serves an edition that is no surface, so a new hosted edition needs one before `npm run check` passes. Hosts that differ only in metadata share one surface.
 
-Image Upscaler runs on all five surfaces. The website makes a 4× PNG and the other four surfaces make 3× PNGs. Each must match its own [released reference](#checking-the-photo-tools). Remove Fillers & Pauses’ command and stdio tool do the automatic cleanup only, in a headless Chrome on the same computer. Cutting chosen words needs the transcript on the website or in a panel. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
+Image Upscaler runs on web, panel, CLI and local MCP. It is not in the Claude directory edition. Every surface makes a 4× PNG with Real-ESRGAN general v3. Each must match its own [released reference](#checking-the-photo-tools). Remove Fillers & Pauses’ command and stdio tool run in a headless Chrome on the same computer. They cut chosen words by number, so the shared case that clicks a sentence in the transcript runs on the website and in a panel only. A package tool sits on the web tool whose `LOCAL_CLI_EXAMPLES` command runs it (`src/connectors.js`), so `voice` is `tooldrawer speak`.
 
 Every tool on two or more surfaces needs a case in `PARITY_CASES` (`scripts/parity/cases.mjs`) that names each of them: in `surfaces` to compare it, or in `leftOut` with the reason it cannot give the same result. `tests/parity.test.mjs` fails when one is missing, so a tool that gains a surface needs a case before `npm run check` passes.
 
@@ -48,6 +48,30 @@ There are two sets of cases:
 
 - **First cases**, one short input per tool at the model's own sample rate: a sentence in the default voice, two clips and two pictures from the model benchmark's seeded builders (`scripts/bench/fixtures.mjs`), plus an MP4 with a visible clock, two fillers and a long pause. Remove Fillers & Pauses cleans it up: **Clean up video** on a page, `tooldrawer edit-video` and `edit_video` with their defaults. Both fillers and part of the pause go, and all four spoken parts stay. Reframe Video gets a wide picture of one person at a microphone, left of the middle. Each saved file has to be 720 × 1280, as long as the original, and an undistorted cut of it around that person.
 - **Second cases**, for the three audio tools and Remove Fillers & Pauses. The audio tools get a script of six sentences in another voice, and a stereo 44.1 kHz MP3 of over a minute with background noise. Every surface has to decode, mix to mono, resample and split it, which the short WAV files never ask for. ffmpeg makes the MP3 from the website's own voice samples, so a full run needs ffmpeg. Remove Fillers & Pauses gets the same MP4 on the website and in both panels, where the opening sentence is selected and deleted, then **Remove fillers** and **Shorten pauses** are pressed. The package has no such action, so the case leaves it out. Scores sit beside the first case's under `second.<a>:<b>.<field>`.
+
+## Surface contracts
+
+`npm run parity` compares saved results. `tests/surface-parity.test.mjs` compares the contracts agents and people read: tool names, titles, option limits, format lists and duration/size copy. A future PR that changes one surface's schema or advertised formats without the others fails that test.
+
+The same input should produce the same result where the runtime and model are the same. These differences are intentional and must stay documented rather than "fixed" into equality:
+
+| Topic | Website and hosted panels | CLI and local MCP |
+| --- | --- | --- |
+| Text to Speech length | No 30,000 character cap on `read_aloud` | `speak` refuses more than 30,000 characters |
+| Text to Speech speed | Playback-only in the panel | Baked into the saved WAV |
+| Speech to Text | 500 MB file, 60 minute microphone take, TXT | 12 hours, ffmpeg formats, `text` / `json` / `srt` / `vtt` (`txt` is an alias for `text`) |
+| Clean Up Audio | 2 hours, 200 MB | 12 hours via ffmpeg |
+| Remove Background Music | 15 min on a computer, 5 min on a phone, WAV export | Multi-hour, ffmpeg formats, video remux including M4V. Default video dest keeps WebM/MKV and remuxes MOV/M4V to MP4 |
+| Find Video Moments formats | MP4, MOV or WebM in the page (HTML video) | MP4, M4V, MOV, MKV or WebM via ffmpeg |
+| Find Video Moments duration | 30 minutes in the page | No extra duration cap beyond ffmpeg |
+| Find Video Moments pad | Page buttons 2 / 5 / 10 seconds | `--pad` 0–60 seconds |
+| Find Video Moments stills | PNG frames on the page | JPEG thumbnails via `--thumbnails` |
+| Identify Speakers | 500 MB, WAV-first in the page; TXT export | 12 hours, ffmpeg formats; canonical `txt` (`text` is an alias) |
+| Add Captions defaults | Solo / Sky in the panel | `highlight` / `gold` in the catalog |
+| Image Upscaler Detail | 100 on the website, 50 in chat | 50 in the CLI/MCP catalog |
+| Remove Fillers FFmpeg fallback | 30 minutes in Chrome | FFmpeg path: 5 minutes and 4,096 px per side |
+
+Limits that *are* shared live in `src/tools/limits.js` (website and panels) and `packages/tooldrawer/src/core/composition.mjs` (file types the package can open, plus the package numbers for duration, speech length, speaker count and upscale copy). Hosted `/mcp` descriptions interpolate the website numbers so they cannot drift from the page. Package catalog and MCP `inputPath` descriptions are built from `recordingFormats()` / `formatList()` so they cannot omit a type `compositionFor` accepts. `defaultRemoveMusicOutputExt` is the one default destination for batch, CLI and local MCP. Schema bounds for `chunkSec`, `fps` and `minTurnSec` are enforced in the tool functions, not only by Zod.
 
 ## What is compared
 
@@ -75,10 +99,10 @@ For Image Upscaler, `scripts/parity/upscale-text.png` is the 240 × 180 syntheti
 | Surface | Model | Expected picture | Source |
 | --- | --- | --- | --- |
 | Website CPU | Real-ESRGAN 4× | 960 × 720 | Released website at `1f1fc6cf`, Chrome |
-| Both chat panels | ESPCN 3× | 720 × 540 | Both hosted resources at `1f1fc6cf`, Chrome |
-| CLI and local MCP | ESPCN 3× | 720 × 540 | Published npm package 0.8.1 |
+| Hosted chat panel | Real-ESRGAN 4× | 960 × 720 | Chrome CPU save matching the website pixels |
+| CLI and local MCP | Real-ESRGAN 4× | 960 × 720 | Decoded CLI and stdio PNGs with Detail 100 to match the browser |
 
-Each save must match its own dimensions and decoded pixel hash exactly. The six 3× pairs also keep their existing pixel checks. For the four pairs across models, the report records `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes. These pairs have different pixel grids. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
+Chat and the package default to Detail 50. This case requests 100 so it compares the same blend on all four surfaces. Each save must match its own dimensions and decoded pixel hash exactly. Pairs that share a rasterizer still compare pixels. Pairs that mix the website with another surface record `basis: "shipped-models"`, `reference_size_equal`, `reference_pixels_equal` and the actual file hashes, because canvas, GPU and Detail defaults can still differ. No result is resized. Use `--keep` to inspect all the PNGs, including `web-default.png`. For a model change, compare the old and new pictures and review small text before updating a reference. A matching hash proves repeatability. Tiny letters can already change in a released model.
 
 For Reframe Video and Add Captions each surface also records what it gives the encoder ([encoder.mjs](../scripts/parity/encoder.mjs)), including the settings, time, quality and SHA-256 of every full-size frame. `encoder_input_equal` is 1 only when all of it is identical, and a missing or incomplete record fails. This catches a crop that is 0.03 pixels off, which `pixel_mae` on scaled-down frames can hide.
 
@@ -122,7 +146,7 @@ Why four of the tools are not exact between the browser and Node:
 - **Text to Speech.** The website's CPU voice runs Kokoro through the npm library kokoro-js in WebAssembly (not `src/tools/kokoro-js`, the engine for chats that block WebAssembly); the package runs the same Q8 model in onnxruntime-node, on a Mac with its [convolutions in float](model-compression.md#variant-keep-a-quantized-graph-kokoro-cpu-path). The tokens and style vector are the same, but the duration predictor rounds a few phonemes differently, so a take is about 4% longer and the samples after the first shifted word no longer line up. The words heard and the length are compared instead. Both split the script into the same sentences, so the pauses fall in the same places.
 - **Clean Up Audio.** The same RNNoise build (same SHA-256) gets the same samples in Chrome and in Node and still returns slightly different output. Our code around it matches, including the plain average of the channels.
 - **Background Remover.** The website resizes the photo to the model's 1024 square, and the mask back, with canvas; the package uses sharp. Only edge pixels differ.
-- **Image Upscaler.** The panels and package share the 3× model. The smooth base under the detail comes from canvas in the browser and a bicubic sharp affine in Node. The website has its own 4× reference.
+- **Image Upscaler.** Every surface uses Real-ESRGAN 4×. The smooth base under the detail comes from canvas in the browser and a bicubic sharp affine in Node. The website also has a GPU path.
 
 ## Subtitle timing
 

@@ -1,4 +1,5 @@
 // The Text to Speech panel on a stand-in page and worker, for unit tests.
+import { deviceSpeech } from "../src/tools/device-speech.js";
 import { createVoiceTool } from "../src/tools/voice.js";
 import { setHostSave } from "../src/tools/controls.js";
 import { checkReports } from "./reports.mjs";
@@ -205,7 +206,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
   const appEl = new El("div");
   const statuses = [];
   tool = createVoiceTool({
-    container, appEl,
+    container, appEl, deviceSpeech,
     onStatus: s => statuses.push(s),
     isConnected: () => chat,
     isStandalone: () => !chat,

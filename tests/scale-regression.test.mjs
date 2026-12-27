@@ -15,7 +15,9 @@ import { DEFAULT_SCALES, FEATURED_EIGHT, SYNTHETIC_TOOLS, sliceSynthetic } from 
 import { parseScaleArgs, runScaleRegression } from "../scripts/scale-regression.mjs";
 import { evaluateGeneratorProbe, evaluateScaleMetrics, KNOWN_BASELINE_GAPS, STRICT_THRESHOLDS } from "../scripts/scale-regression/contracts.mjs";
 import { measureScaleSubprocess } from "../scripts/scale-regression/measure.mjs";
+import { collectKnownQuerySet, loadSealedQueries, sealedOverlap, scoreSealedSearch } from "../scripts/scale-regression/sealed-search.mjs";
 import { checkoutStatus, makeUniqueToolSvg, makeUniqueWebp, REPO_ROOT, withIsolatedClone } from "../scripts/scale-regression/workspace.mjs";
+import { searchTools } from "../src/worker/find-tool-search.js";
 
 const generatedPath = join(REPO_ROOT, "src/worker/html.generated.js");
 
@@ -113,6 +115,34 @@ test("synthetic scale fixture is disjoint from product catalog and spans all cat
   }
 });
 
+test("sealed scale-search queries stay disjoint from eval, train, and scored discovery sets", () => {
+  const sealed = loadSealedQueries();
+  assert.ok(sealed.unsupported.length >= 12, "need a broad unsupported sealed set");
+  assert.ok(sealed.newTools.length >= 12, "need new-tool paraphrases across categories");
+  const overlap = sealedOverlap(sealed);
+  assert.deepEqual(overlap, [], overlap.map((row) => row.query).join(" | "));
+
+  const ids = new Set(sealed.newTools.map((row) => row.id));
+  const synthetic = new Set(SYNTHETIC_TOOLS.map((t) => t.id));
+  for (const id of ids) assert.ok(synthetic.has(id), `sealed new-tool ${id} is not in the scale fixture`);
+
+  const seen = new Set();
+  for (const query of [...sealed.unsupported, ...sealed.newTools.map((row) => row.query)]) {
+    const key = query.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    assert.ok(!seen.has(key), `duplicate sealed query: ${query}`);
+    seen.add(key);
+  }
+  assert.ok(collectKnownQuerySet().size > 200);
+});
+
+test("current catalog refuses every sealed unsupported paraphrase", () => {
+  const liveIds = TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id);
+  const scored = scoreSealedSearch(searchTools, liveIds);
+  assert.equal(scored.unsupported.falsePositives, 0, JSON.stringify(scored.unsupported.sampleFalsePositives, null, 2));
+  assert.equal(scored.unsupported.rejectionRate, 1);
+  assert.equal(scored.newTools.total, 0, "shipped catalog must not include synthetic sealed targets");
+});
+
 test("strict scaling thresholds stay locked to product contract budgets", () => {
   const sizeTest = readFileSync(join(REPO_ROOT, "tests/size-budget.test.mjs"), "utf8");
   const mcpTest = readFileSync(join(REPO_ROOT, "tests/mcp-tool-quality.test.mjs"), "utf8");
@@ -198,6 +228,18 @@ test("deliberate regression injection is caught across all five domains", () => 
   assert.ok(failIds((m) => { m.search.newToolsHeldOut.findTool.top1Rate = 0.45; }).includes("new_tools_find_tool_top1"));
   assert.ok(failIds((m) => { m.search.newToolsHeldOut.staleBoundaryBlockRate = 0.16; }).includes("new_tools_stale_boundary_block_rate"));
   assert.ok(failIds((m) => { m.search.exactLookupCollisions.push({ expected: "crop-video", query: "crop_video", got: "reframe-video" }); }).includes("exact_mcp_name_lookup"));
+  assert.ok(failIds((m) => {
+    m.search.sealedFindTool = {
+      unsupported: { total: 16, rejectedCorrectly: 10, falsePositives: 6, rejectionRate: 0.625 },
+      newTools: { total: 10, top1: 9, top1Rate: 0.9, staleBoundaryBlocked: 0, staleBoundaryBlockRate: 0 },
+    };
+  }).includes("sealed_unsupported_rejection"));
+  assert.ok(failIds((m) => {
+    m.search.sealedFindTool = {
+      unsupported: { total: 16, rejectedCorrectly: 16, falsePositives: 0, rejectionRate: 1 },
+      newTools: { total: 10, top1: 4, top1Rate: 0.4, staleBoundaryBlocked: 0, staleBoundaryBlockRate: 0 },
+    };
+  }).includes("sealed_new_tools_top1"));
 
   // 3. MCP context & grading regressions
   assert.ok(failIds((m) => { m.mcp.hostedFull.listBytesWithoutOutputSchema = 16_834; }).includes("mcp_full_list_bytes"));
@@ -239,6 +281,12 @@ test("current shipped catalog passes every strict scaling contract", { skip: !ex
   assert.equal(report.checkoutUnchanged, true);
   assert.equal(report.summary.ok, true, JSON.stringify(report.scaleResults[0].evaluation.checks.filter((c) => !c.pass), null, 2));
   assert.equal(report.scaleResults[0].measured.navigation.featuredSlotsPreserved, true);
+  for (const result of Object.values(report.scaleResults[0].measured.search.originalHoldout)) {
+    const groups = Object.values(result.byTrainingStatus);
+    for (const key of ["total", "top1"]) {
+      assert.equal(groups.reduce((sum, group) => sum + group[key], 0), result[key]);
+    }
+  }
 });
 
 test("live isolated-clone fault injection catches broken featured eight and blown MCP context budget", { skip: !existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
@@ -256,7 +304,9 @@ test("live isolated-clone fault injection catches broken featured eight and blow
     const mcpPath = join(workDir, "src/worker/mcp.js");
     const mcpSrc = readFileSync(mcpPath, "utf8");
     const padding = " Extra verbose context bloat".repeat(220);
-    writeFileSync(mcpPath, mcpSrc.replace("Up to 15 min; check voice clarity first.", "Up to 15 min; check voice clarity first." + padding));
+    const durationCopy = "check voice clarity first.";
+    assert.ok(mcpSrc.includes(durationCopy), "mcp.js still names the remove-music duration copy this test pads");
+    writeFileSync(mcpPath, mcpSrc.replace(durationCopy, durationCopy + padding));
 
     const measured = measureScaleSubprocess(workDir, { scale: "current", runBrowser: false });
     const evalRes = evaluateScaleMetrics(measured, { domains: ["navigation", "mcp"] });

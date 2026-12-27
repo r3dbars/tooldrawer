@@ -83,6 +83,18 @@ async function expectFooterModels(page) {
   }
 }
 
+test("@reframe-video @site @mobile Add captions is a next step on the sample", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { panel } = await openSample(page);
+  const next = panel.locator(".tx-next").getByRole("button", { name: "Add captions", exact: true });
+  await expect(next).toBeVisible();
+  const box = await next.boundingBox();
+  expect(box.height, "Add captions").toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(next).toBeVisible();
+});
+
 test("@reframe-video website: the sample is checked, reframed by hand and saved as a real vertical video", { tag: "@required" }, async ({ page }) => {
   test.setTimeout(300_000);
   const { events, bodies } = await catchReports(page);
@@ -100,6 +112,7 @@ test("@reframe-video website: the sample is checked, reframed by hand and saved 
   await expect(note).toHaveAttribute("role", "status");
   await expect(clock).toHaveText("0:00 / 0:10");
   await expect(panel.locator(".rf-size")).toHaveText("720 × 1280");
+  await expect(panel.locator(".tx-next").getByRole("button", { name: "Add captions", exact: true })).toBeVisible();
   await expect(secName).toHaveText("Section 1 of 4");
   await expect(editedBadge).toBeHidden();
   await expect(segs).toHaveCount(4);
@@ -614,7 +627,7 @@ for (const [width, height] of [[320, 568], [360, 740], [390, 844], [430, 932]]) 
   test(`@reframe-video @mobile no key moves under a thumb at ${width} x ${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await rememberSample(page);
-    const { panel, button, note } = await openSample(page), badge = panel.locator(".rf-tl-badge");
+    const { panel, button, note } = await openSample(page), badge = panel.locator(".rf-sec-name");
     // Where every key is in the page, whatever has been scrolled.
     const spots = () => panel.evaluate(root => Object.fromEntries(["Previous cut", "Next cut", "Play", "Undo", "Redo", "Reset", "Follow speaker", "Whole picture"].map(name => {
       const { left, top } = root.querySelector(`.rf [aria-label="${name}"]`).getBoundingClientRect();
@@ -628,12 +641,12 @@ for (const [width, height] of [[320, 568], [360, 740], [390, 844], [430, 932]]) 
     expect(await spots(), "after the first action").toEqual(opened);
 
     await chooseLong(page, panel);
-    await expect(badge).toContainText(`1 / ${LONG_SECTIONS}`);
+    await expect(badge).toContainText(`1 of ${LONG_SECTIONS}`);
     await button("Next cut").click();
     const still = await spots();
     for (let section = 3; section <= 12; section++) {
       await button("Next cut").click();
-      await expect(badge).toContainText(`${section} / ${LONG_SECTIONS}`);
+      await expect(badge).toContainText(`${section} of ${LONG_SECTIONS}`);
       expect(await spots(), "in section " + section).toEqual(still);
     }
     await expect(panel.locator(".rf-edited-badge")).toBeHidden();
@@ -852,17 +865,28 @@ test("@reframe-video Start over and a new video ask before losing an edit", asyn
 
   await choose(WIDE_CLIP);
   await expect(dialog).toContainText("Open another video and lose your edits?");
+  const name = panel.locator(".filename"), output = panel.locator(".output"), sampleName = await name.textContent();
   await dialog.getByRole("button", { name: "Discard edits" }).click();
-  await expect(panel.locator(".rf")).toHaveCount(0);
+  // The edited video waits, out of reach, until the new one is ready.
   await expect(panel.getByRole("progressbar")).toBeVisible();
+  await expect(name).not.toHaveText(sampleName);
+  await expect(output).toHaveJSProperty("inert", true);
+  await expect(button("Start over")).toBeDisabled();
+  // So Cancel gives it back whole: its name, the edit and Undo. It can still be lost, so the tool asks again.
   await button("Cancel").click();
-  await expect(button("Choose a video")).toBeVisible();
+  await expect(panel.getByRole("progressbar")).toBeHidden();
+  await expect(output).toHaveJSProperty("inert", false);
+  await expect(name).toHaveText(sampleName);
+  await expect(button("Undo")).toBeEnabled();
+  await expect.poll(async () => who(await canvasLook(stage)), { message: "the edit survived Cancel" }).toBe("right");
+  await button("Start over").click();
+  await expect(dialog).toContainText("Start over and lose your edits?");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.locator("dialog.host-save")).toHaveCount(0);
 
-  // A saved edit is safe, so Start over asks nothing.
-  await button("Try a sample").click();
-  await reframeReady(panel, 60_000);
-  await chooseRight(panel);
-  await download(page, button("Save video"), VERTICAL_NAME);
+  // It still saves, with the edit in the file. A saved edit is safe, so Start over asks nothing.
+  const bytes = await download(page, button("Save video"), VERTICAL_NAME);
+  checkReframed(await savedVideo(page, bytes, [1]), ["right"]);
   await expect(panel.locator(".rf-note")).toContainText("long.");
   await button("Start over").click();
   await expect(dialog).toHaveCount(0);

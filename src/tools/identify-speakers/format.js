@@ -1,13 +1,24 @@
-// Pure-JS transcript parsing, alignment, speaker-edit application, speaker
-// stats, and JSON/SRT/VTT/TXT formatters for Identify Speakers.
+// Pure-JS transcript parsing, alignment, speaker-edit application, and speaker
+// stats for Identify Speakers. JSON/SRT/VTT/TXT writers live in export.js.
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
+import { subtitleBlocks, subtitleText } from "../formats.js";
+import {
+  assignSegmentsToSpeakers,
+  buildInterveneIndex,
+  hasInterveningTurn,
+  isDisjointCleanIntervals,
+  prepareTurnIndex,
+  segmentTimes,
+  subtractDisjointIntervals,
+} from "./align.js";
 
 export const OVERLAP_MIN_SEC = 0.25;
 export const SAMPLE_TARGET_SEC = 3.0;
 export const CAPTION_MAX_SEC = 6.0;
 export const CAPTION_MAX_CHARS = 84;
+export const CAPTION_MAX_LINE = 42;
 const DEFAULT_FRAME_HOP_SEC = 0.01;
 
 // Okabe-Ito high-separation colorblind-safe 8-speaker palette.
@@ -30,6 +41,10 @@ function round4(n) {
   return Math.round(n * 10000) / 10000;
 }
 
+function speakerIdPresent(id) {
+  return id != null && id !== "";
+}
+
 export function markOverlaps(turns) {
   for (let i = 0; i < turns.length; i++) turns[i].overlap = false;
   for (let i = 0; i < turns.length; i++) {
@@ -37,7 +52,7 @@ export function markOverlaps(turns) {
     for (let j = i + 1; j < turns.length; j++) {
       const b = turns[j];
       if (b.start >= a.end) break;
-      if (a.speakerId === b.speakerId || !a.speakerId || !b.speakerId) continue;
+      if (a.speakerId === b.speakerId || !speakerIdPresent(a.speakerId) || !speakerIdPresent(b.speakerId)) continue;
       const ov = Math.min(a.end, b.end) - Math.max(a.start, b.start);
       if (ov >= OVERLAP_MIN_SEC) {
         a.overlap = true;
@@ -47,10 +62,11 @@ export function markOverlaps(turns) {
   }
 }
 
-/**
- * Subtract a sorted list of [start, end] intervals from [a, b].
- */
-function subtractIntervals(a, b, others) {
+function subtractIntervals(a, b, others, disjointClean = false) {
+  if (disjointClean && others.length && Number.isFinite(a) && Number.isFinite(b)) {
+    return subtractDisjointIntervals(a, b, others);
+  }
+
   let parts = [[a, b]];
   for (const [os, oe] of others) {
     if (oe <= a) continue;
@@ -100,25 +116,34 @@ function scoreWindow(flat, numFrames, numSlots, rawSlot, startSec, endSec, frame
   return sum / (f1 - f0);
 }
 
-function pickVoiceSample(speakerId, turns, rawSlot, probInfo, frameHopSec) {
-  const mine = turns.filter((t) => t.speakerId === speakerId);
+function pickVoiceSample(speakerId, turns, rawSlot, probInfo, frameHopSec, prefilteredMine = null) {
+  const mine = prefilteredMine || turns.filter((t) => t.speakerId === speakerId);
   if (!mine.length) return { sampleStartSec: 0, sampleEndSec: 0 };
 
-  const others = mergeIntervals(
-    turns.filter((t) => t.speakerId && t.speakerId !== speakerId).map((t) => [t.start, t.end]),
-  );
+  const otherIntervals = [];
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i];
+    if (speakerIdPresent(t.speakerId) && t.speakerId !== speakerId) otherIntervals.push([t.start, t.end]);
+  }
+  const others = mergeIntervals(otherIntervals);
+  const othersClean = isDisjointCleanIntervals(others);
 
   const soloSpans = [];
-  for (const t of mine) {
-    for (const [s, e] of subtractIntervals(t.start, t.end, others)) {
-      if (e - s >= 0.1) soloSpans.push([s, e]);
+  for (let i = 0; i < mine.length; i++) {
+    const t = mine[i];
+    const parts = subtractIntervals(t.start, t.end, others, othersClean);
+    for (let j = 0; j < parts.length; j++) {
+      const p = parts[j];
+      if (p[1] - p[0] >= 0.1) soloSpans.push(p);
     }
   }
 
   const pickBestWindow = (spans) => {
     let best = null;
     let bestScore = -Infinity;
-    for (const [s, e] of spans) {
+    for (let i = 0; i < spans.length; i++) {
+      const s = spans[i][0];
+      const e = spans[i][1];
       const len = e - s;
       if (len <= SAMPLE_TARGET_SEC + 0.05) {
         const winLen = Math.min(len, SAMPLE_TARGET_SEC);
@@ -147,8 +172,12 @@ function pickVoiceSample(speakerId, turns, rawSlot, probInfo, frameHopSec) {
             bestScore = score;
             best = [ws, we];
           }
+          // Without frame probabilities, every 3s step scores identically (3), so later steps cannot beat the first.
+          if (!probInfo) break;
         }
       }
+      // Without frame probabilities, score is bounded above by 3, so once 3 is reached no later span can beat it.
+      if (!probInfo && bestScore >= 3) break;
     }
     return best;
   };
@@ -172,10 +201,24 @@ function pickVoiceSample(speakerId, turns, rawSlot, probInfo, frameHopSec) {
 export function summarizeSpeakers(turns, speakerMeta, options = {}) {
   const { probInfo = null, rawSlotById = null, frameHopSec = DEFAULT_FRAME_HOP_SEC, existingSpeakers = null } = options;
   const existingMap = new Map((existingSpeakers || []).map((s) => [s.id, s]));
+  const turnsBySpeaker = new Map();
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i];
+    let list = turnsBySpeaker.get(t.speakerId);
+    if (!list) {
+      list = [];
+      turnsBySpeaker.set(t.speakerId, list);
+    }
+    list.push(t);
+  }
 
   const stats = speakerMeta.map((meta, idx) => {
-    const mine = turns.filter((t) => t.speakerId === meta.id);
-    const speakingSec = round3(mine.reduce((acc, t) => acc + Math.max(0, t.end - t.start), 0));
+    const mine = meta.id === meta.id ? (turnsBySpeaker.get(meta.id) || []) : [];
+    let speakingTotal = 0;
+    for (let i = 0; i < mine.length; i++) {
+      speakingTotal += Math.max(0, mine[i].end - mine[i].start);
+    }
+    const speakingSec = round3(speakingTotal);
     const prev = existingMap.get(meta.id);
     let sample;
     if (
@@ -188,7 +231,7 @@ export function summarizeSpeakers(turns, speakerMeta, options = {}) {
     ) {
       sample = { sampleStartSec: prev.sampleStartSec, sampleEndSec: prev.sampleEndSec };
     } else {
-      sample = pickVoiceSample(meta.id, turns, rawSlotById?.get(meta.id) ?? null, probInfo, frameHopSec);
+      sample = pickVoiceSample(meta.id, turns, rawSlotById?.get(meta.id) ?? null, probInfo, frameHopSec, mine);
     }
     return {
       id: meta.id,
@@ -225,26 +268,10 @@ function parseTimestampToken(raw) {
   return NaN;
 }
 
-function stripCueTags(text) {
-  return String(text || "")
-    .replace(/<v\s+[^>]*>/gi, "")
-    .replace(/<\/?[^>]+>/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function parseSrtOrVtt(text) {
-  const normalized = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  const blocks = normalized.split(/\n{2,}/);
   const segments = [];
 
-  for (const rawBlock of blocks) {
-    const lines = rawBlock.split("\n").map((l) => l.trimEnd());
-    if (!lines.length) continue;
-    const first = lines[0].trim();
-    if (!first || /^WEBVTT\b/i.test(first) || /^NOTE\b/i.test(first) || /^STYLE\b/i.test(first) || /^REGION\b/i.test(first)) {
-      continue;
-    }
+  for (const lines of subtitleBlocks(text)) {
     const timeIdx = lines.findIndex((l) => l.includes("-->"));
     if (timeIdx < 0) continue;
     const timeLine = lines[timeIdx];
@@ -253,7 +280,7 @@ function parseSrtOrVtt(text) {
     const start = parseTimestampToken(match[1]);
     const end = parseTimestampToken(match[2]);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    const body = stripCueTags(lines.slice(timeIdx + 1).join(" "));
+    const body = subtitleText(lines.slice(timeIdx + 1));
     if (!body) continue;
     segments.push({
       start: round3(Math.max(0, start)),
@@ -265,35 +292,66 @@ function parseSrtOrVtt(text) {
 }
 
 function extractJsonSegments(obj) {
-  const list = Array.isArray(obj)
-    ? obj
-    : Array.isArray(obj?.segments)
-      ? obj.segments
-      : Array.isArray(obj?.chunks)
-        ? obj.chunks
-        : Array.isArray(obj?.words)
-          ? obj.words
-          : Array.isArray(obj?.turns)
-            ? obj.turns
-            : null;
-  if (!list) return null;
+  if (Array.isArray(obj)) return readJsonRows(obj);
+  const phrases = [obj?.segments, obj?.chunks].find((rows) => Array.isArray(rows) && rows.length);
+  if (!Array.isArray(obj?.words) || !obj.words.length) return readJsonRows(phrases || obj?.turns);
+  const text = typeof obj.text === "string" ? obj.text.trim() : "";
+  if (!phrases && !text) return readJsonRows(obj.words);
 
+  // Transcribe groups words for display. A phrase can span several speakers,
+  // so attribute the words before grouping them into turns and captions.
+  const words = readJsonRows(obj.words, true);
+  const tokens = transcriptTokens(words.map((word) => word.text).join(" "));
+  if (text && transcriptTokens(text).join(" ") !== tokens.join(" ")) {
+    throw conflictingTranscript();
+  }
+
+  // Partial phrases are safe only if their text occurs in order, including repeats.
+  let next = 0;
+  for (const phrase of phrases || []) {
+    for (const token of transcriptTokens(phrase?.text ?? phrase?.word ?? "")) {
+      next = tokens.indexOf(token, next);
+      if (next < 0) throw conflictingTranscript();
+      next++;
+    }
+  }
+  return words;
+}
+
+// Compare "go ." and "go." alike without rewriting the imported words.
+function transcriptTokens(text) {
+  return String(text).match(/[^\s.,!?:;…]+|[.,!?:;…]/gu) || [];
+}
+
+function conflictingTranscript() {
+  return new Error("The transcript text and timed words disagree. Use matching text or supply just one version.");
+}
+
+function readJsonRows(list, requireTimedWords = false) {
+  if (!Array.isArray(list)) return null;
   const out = [];
   for (const item of list) {
-    if (!item || typeof item !== "object") continue;
-    const text = String(item.text ?? item.word ?? "").replace(/\s+/g, " ").trim();
-    if (!text) continue;
-    let start = Number(item.start);
-    let end = Number(item.end);
-    if ((!Number.isFinite(start) || !Number.isFinite(end)) && Array.isArray(item.timestamp)) {
-      start = Number(item.timestamp[0]);
-      end = Number(item.timestamp[1] ?? item.timestamp[0]);
+    const value = item?.text ?? item?.word ?? "";
+    const text = String(value).replace(/\s+/g, " ").trim();
+    let start = item?.start;
+    let end = item?.end;
+    if ((!Number.isFinite(Number(start)) || !Number.isFinite(Number(end))) && Array.isArray(item?.timestamp)) {
+      [start, end] = item.timestamp;
     }
+    if (
+      requireTimedWords &&
+      (typeof value !== "string" || !text || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start)
+    ) {
+      throw new Error("Check the timed words. Each word needs text and a valid start and end time.");
+    }
+    if (!text) continue;
+    start = Number(start);
+    end = Number(end);
     if (!Number.isFinite(start)) continue;
     if (!Number.isFinite(end) || end < start) end = start;
     out.push({ start: round3(Math.max(0, start)), end: round3(Math.max(start, end)), text });
   }
-  return out;
+  return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
 /**
@@ -303,7 +361,7 @@ export function parseTranscript(input, filename = "") {
   if (input && typeof input === "object") {
     const segs = extractJsonSegments(input);
     if (!segs?.length) throw new Error("Transcript JSON does not contain timed segments.");
-    return segs.sort((a, b) => a.start - b.start || a.end - b.end);
+    return segs;
   }
   const raw = String(input ?? "").replace(/^\uFEFF/, "").trim();
   if (!raw) throw new Error("Transcript file is empty.");
@@ -323,7 +381,7 @@ export function parseTranscript(input, filename = "") {
     if (parsed !== null) {
       const segs = extractJsonSegments(parsed);
       if (!segs?.length) throw new Error("Transcript JSON does not contain timed segments.");
-      return segs.sort((a, b) => a.start - b.start || a.end - b.end);
+      return segs;
     }
   }
 
@@ -334,18 +392,22 @@ export function parseTranscript(input, filename = "") {
   return segs.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
-function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxChars = CAPTION_MAX_CHARS, depth = 0) {
-  const text = String(seg?.text || "").replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+export function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxChars = CAPTION_MAX_CHARS, depth = 0) {
+  const text = String(seg?.text || "").replace(/\s+/g, " ").trim();
   if (!text) return [];
-  const start = round3(Math.max(0, Number(seg.start) || 0));
-  const end = round3(Math.max(start, Number(seg.end) || start));
+  const times = segmentTimes(seg);
+  const start = round3(Math.max(0, Number.isFinite(times.start) ? times.start : 0));
+  const end = round3(Math.max(start, Number.isFinite(times.end) ? times.end : start));
   const dur = end - start;
+  if (depth >= 4 || (text.length <= maxChars && dur <= maxDurationSec)) {
+    return [{ start, end, text }];
+  }
   const words = text.split(" ");
   const minByDur =
     dur > maxDurationSec && words.length >= 4
       ? Math.min(Math.floor(words.length / 2), Math.ceil(dur / maxDurationSec))
       : 1;
-  if (depth >= 4 || (text.length <= maxChars && minByDur <= 1)) {
+  if (text.length <= maxChars && minByDur <= 1) {
     return [{ start, end, text }];
   }
 
@@ -396,36 +458,146 @@ function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxChars = CA
   return out;
 }
 
+function uniqueInteriorCuts(start, end, turns) {
+  const cuts = [];
+  for (let i = 0; i < turns.length; i++) {
+    const ts = turns[i].start;
+    const te = turns[i].end;
+    if (ts > start && ts < end) cuts.push(ts);
+    if (te > start && te < end) cuts.push(te);
+  }
+  if (!cuts.length) return null;
+  cuts.sort((a, b) => a - b);
+  const uniq = [start];
+  for (let i = 0; i < cuts.length; i++) {
+    if (cuts[i] > uniq[uniq.length - 1]) uniq.push(cuts[i]);
+  }
+  if (end > uniq[uniq.length - 1]) uniq.push(end);
+  return uniq.length > 2 ? uniq : null;
+}
+
+function splitTextByWeights(text, weights) {
+  const raw = String(text || "").replace(/\s+/g, " ").trim();
+  const words = raw ? raw.split(" ") : [];
+  const n = weights.length;
+  if (n <= 0) return [];
+  if (n === 1) return [raw];
+  if (!words.length) return Array.from({ length: n }, () => "");
+
+  const safeW = weights.map((w) => Math.max(0, Number(w) || 0));
+  const total = safeW.reduce((acc, w) => acc + w, 0) || 1;
+  const parts = Array.from({ length: n }, () => []);
+  let allocated = 0;
+  let cum = 0;
+  for (let i = 0; i < n; i++) {
+    cum += safeW[i];
+    const target = i === n - 1 ? words.length : Math.round((cum / total) * words.length);
+    const take = Math.max(allocated, Math.min(words.length, target));
+    parts[i] = words.slice(allocated, take);
+    allocated = take;
+  }
+  if (allocated < words.length) {
+    for (let i = allocated; i < words.length; i++) parts[n - 1].push(words[i]);
+  }
+  return parts.map((p) => p.join(" "));
+}
+
+/**
+ * Split a phrase that crosses a speaker change so words are not attributed to
+ * only the speaker with max overlap. Same-speaker fragments merge later.
+ */
+export function splitTranscriptAtTurns(segments, sortedTurns) {
+  if (!Array.isArray(segments) || !segments.length || !sortedTurns?.length) return segments || [];
+  const out = [];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const { start, end } = segmentTimes(seg);
+    const text = String(seg.text || "").replace(/\s+/g, " ").trim();
+    if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      out.push(seg);
+      continue;
+    }
+    const cuts = uniqueInteriorCuts(start, end, sortedTurns);
+    if (!cuts) {
+      out.push(seg);
+      continue;
+    }
+    const slices = [];
+    const weights = [];
+    for (let k = 0; k < cuts.length - 1; k++) {
+      const a = cuts[k];
+      const b = cuts[k + 1];
+      if (b <= a) continue;
+      slices.push({ start: a, end: b });
+      weights.push(b - a);
+    }
+    if (slices.length <= 1) {
+      out.push(seg);
+      continue;
+    }
+    const parts = splitTextByWeights(text, weights);
+    let emitted = 0;
+    for (let k = 0; k < slices.length; k++) {
+      if (!parts[k]) continue;
+      out.push({ start: slices[k].start, end: slices[k].end, text: parts[k] });
+      emitted++;
+    }
+    if (!emitted) out.push(seg);
+  }
+  return out;
+}
+
+function clampTurnBound(n) {
+  if (!Number.isFinite(n)) return n;
+  return Math.max(0, n);
+}
+
 function buildCaptionCues(segments, maxDurationSec = CAPTION_MAX_SEC, maxChars = CAPTION_MAX_CHARS) {
   const split = [];
-  for (const seg of segments || []) {
-    split.push(...splitToCaptionCues(seg, maxDurationSec, maxChars));
+  if (segments) {
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const text = String(seg?.text || "").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      const times = segmentTimes(seg);
+      const start = round3(Math.max(0, Number.isFinite(times.start) ? times.start : 0));
+      const end = round3(Math.max(start, Number.isFinite(times.end) ? times.end : start));
+      if (text.length <= maxChars && end - start <= maxDurationSec) {
+        split.push({ start, end, text });
+      } else {
+        const sub = splitToCaptionCues(seg, maxDurationSec, maxChars);
+        for (let j = 0; j < sub.length; j++) split.push(sub[j]);
+      }
+    }
   }
   if (split.length <= 1) return split;
 
   // Gently pack word-level sub-1s fragments into readable captions while keeping sentence-sized cues intact.
+  const maxCombinedDur = Math.min(4.5, maxDurationSec);
   const packed = [];
-  for (const cue of split) {
+  for (let i = 0; i < split.length; i++) {
+    const cue = split[i];
     const prev = packed[packed.length - 1];
-    const prevDur = prev ? prev.end - prev.start : Infinity;
-    const curDur = cue.end - cue.start;
-    const gap = prev ? cue.start - prev.end : Infinity;
-    const combinedLen = prev ? prev.text.length + 1 + cue.text.length : Infinity;
-    const combinedDur = prev ? Math.max(prev.end, cue.end) - prev.start : Infinity;
-    if (
-      prev &&
-      prevDur < 1.0 &&
-      curDur < 1.0 &&
-      gap >= -0.05 &&
-      gap <= 0.6 &&
-      combinedLen <= maxChars &&
-      combinedDur <= Math.min(4.5, maxDurationSec)
-    ) {
-      prev.end = round3(Math.max(prev.end, cue.end));
-      prev.text = `${prev.text} ${cue.text}`;
-    } else {
-      packed.push({ ...cue });
+    if (prev) {
+      const prevDur = prev.end - prev.start;
+      const curDur = cue.end - cue.start;
+      const gap = cue.start - prev.end;
+      const combinedLen = prev.text.length + 1 + cue.text.length;
+      const combinedDur = Math.max(prev.end, cue.end) - prev.start;
+      if (
+        prevDur < 1.0 &&
+        curDur < 1.0 &&
+        gap >= -0.05 &&
+        gap <= 0.6 &&
+        combinedLen <= maxChars &&
+        combinedDur <= maxCombinedDur
+      ) {
+        prev.end = round3(Math.max(prev.end, cue.end));
+        prev.text = `${prev.text} ${cue.text}`;
+        continue;
+      }
     }
+    packed.push(cue);
   }
   return packed;
 }
@@ -440,104 +612,105 @@ export function alignTranscript(turns, transcriptSegments, options = {}) {
   if (!Array.isArray(transcriptSegments) || !transcriptSegments.length) return [];
 
   const sortedTurns = (turns || []).slice().sort((a, b) => a.start - b.start || a.end - b.end);
+  const numTurns = sortedTurns.length;
   const labelById = new Map();
-  for (const t of sortedTurns) {
-    if (t.speakerId && !labelById.has(t.speakerId)) labelById.set(t.speakerId, t.speaker);
+  for (let i = 0; i < numTurns; i++) {
+    const t = sortedTurns[i];
+    if (speakerIdPresent(t.speakerId) && !labelById.has(t.speakerId)) labelById.set(t.speakerId, t.speaker);
   }
 
-  const assigned = transcriptSegments.map((seg) => {
-    const segStart = Number(seg.start) || 0;
-    const segEnd = Math.max(segStart, Number(seg.end) || segStart);
-    const overlapBySpeaker = new Map();
-    const firstTurnBySpeaker = new Map();
+  const turnIndex = prepareTurnIndex(sortedTurns);
+  const { cleanTurns, tStart, tEnd } = turnIndex;
+  const splitSegments = splitTranscriptAtTurns(transcriptSegments, sortedTurns);
+  const assigned = assignSegmentsToSpeakers(
+    sortedTurns,
+    turnIndex,
+    splitSegments,
+    labelById,
+    maxNearestGapSec,
+  );
 
-    for (const turn of sortedTurns) {
-      if (turn.end <= segStart) continue;
-      if (turn.start >= segEnd) break;
-      const ov = Math.min(segEnd, turn.end) - Math.max(segStart, turn.start);
-      if (ov > 0) {
-        overlapBySpeaker.set(turn.speakerId, (overlapBySpeaker.get(turn.speakerId) || 0) + ov);
-        if (!firstTurnBySpeaker.has(turn.speakerId)) firstTurnBySpeaker.set(turn.speakerId, turn.start);
-      }
-    }
-
-    let chosenId = null;
-    if (overlapBySpeaker.size > 0) {
-      let bestOv = -1;
-      let bestStart = Infinity;
-      for (const [spkId, ov] of overlapBySpeaker.entries()) {
-        const st = firstTurnBySpeaker.get(spkId) ?? Infinity;
-        if (ov > bestOv + 1e-6 || (Math.abs(ov - bestOv) <= 1e-6 && st < bestStart)) {
-          bestOv = ov;
-          bestStart = st;
-          chosenId = spkId;
-        }
-      }
-    } else if (sortedTurns.length) {
-      let bestDist = Infinity;
-      let bestTurn = null;
-      for (const turn of sortedTurns) {
-        const dist = segEnd < turn.start ? turn.start - segEnd : segStart > turn.end ? segStart - turn.end : 0;
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestTurn = turn;
-        }
-      }
-      if (bestTurn && bestDist <= maxNearestGapSec) {
-        chosenId = bestTurn.speakerId;
-      }
-    }
-
-    return {
-      speakerId: chosenId,
-      speaker: chosenId ? (labelById.get(chosenId) || chosenId) : "Unknown",
-      start: round3(segStart),
-      end: round3(segEnd),
-      text: String(seg.text || "").trim(),
-    };
-  });
+  // Chronological order keeps merged turn bounds monotonic and preserves every word.
+  assigned.sort((a, b) => a.start - b.start || a.end - b.end);
 
   // Merge adjacent segments assigned to the same speaker when no other speaker intervenes,
   // preserving individual aligned segments for caption-sized SRT/VTT export.
   const merged = [];
-  for (const item of assigned) {
+  let interveneIndex = null;
+  for (let i = 0; i < assigned.length; i++) {
+    const item = assigned[i];
     const prev = merged[merged.length - 1];
     const gap = prev ? item.start - prev.end : Infinity;
-    const otherIntervened =
+    let otherIntervened = false;
+    if (
       prev &&
-      prev.speakerId &&
+      speakerIdPresent(prev.speakerId) &&
       item.speakerId === prev.speakerId &&
-      gap > 0 &&
-      sortedTurns.some(
-        (t) =>
-          t.speakerId !== prev.speakerId &&
-          Math.min(t.end, item.start) - Math.max(t.start, prev.end) >= 0.25,
-      );
+      gap >= 0.25 &&
+      gap <= maxMergeGapSec &&
+      numTurns > 0
+    ) {
+      if (cleanTurns && Number.isFinite(prev.end) && Number.isFinite(item.start)) {
+        if (!interveneIndex) interveneIndex = buildInterveneIndex(sortedTurns, tStart, tEnd);
+        otherIntervened = hasInterveningTurn(
+          tStart,
+          interveneIndex,
+          prev.end,
+          item.start,
+          prev.speakerId,
+        );
+      } else {
+        otherIntervened = sortedTurns.some(
+          (t) =>
+            t.speakerId !== prev.speakerId &&
+            Math.min(t.end, item.start) - Math.max(t.start, prev.end) >= 0.25,
+        );
+      }
+    }
 
-    if (prev && prev.speakerId === item.speakerId && gap <= maxMergeGapSec && !otherIntervened) {
+    const finiteBounds =
+      Number.isFinite(item.start) &&
+      Number.isFinite(item.end) &&
+      (!prev || (Number.isFinite(prev.start) && Number.isFinite(prev.end)));
+    if (
+      prev &&
+      prev.speakerId === item.speakerId &&
+      gap <= maxMergeGapSec &&
+      !otherIntervened &&
+      finiteBounds
+    ) {
+      prev.start = Math.min(prev.start, item.start);
       prev.end = Math.max(prev.end, item.end);
-      prev.text = prev.text ? `${prev.text} ${item.text}` : item.text;
+      if (prev.textParts.length > 0 || item.text) prev.textParts.push(item.text);
       prev.segments.push({ start: item.start, end: item.end, text: item.text });
     } else {
       merged.push({
-        ...item,
+        speakerId: item.speakerId,
+        speaker: item.speaker,
+        start: item.start,
+        end: item.end,
+        textParts: item.text ? [item.text] : [],
         segments: [{ start: item.start, end: item.end, text: item.text }],
       });
     }
   }
 
   // Finalize ids, durations, caption cues, and overlap flags between the output aligned turns themselves.
-  const alignedTurns = merged.map((block, idx) => ({
-    id: `turn_${idx + 1}`,
-    speakerId: block.speakerId,
-    speaker: block.speaker,
-    start: round3(block.start),
-    end: round3(block.end),
-    durationSec: round3(Math.max(0, block.end - block.start)),
-    overlap: false,
-    text: block.text,
-    cues: buildCaptionCues(block.segments),
-  }));
+  const alignedTurns = merged.map((block, idx) => {
+    const start = round3(clampTurnBound(block.start));
+    const end = round3(Math.max(start, clampTurnBound(block.end)));
+    return {
+      id: `turn_${idx + 1}`,
+      speakerId: block.speakerId,
+      speaker: block.speaker,
+      start,
+      end,
+      durationSec: round3(Math.max(0, end - start)),
+      overlap: false,
+      text: block.textParts.join(" "),
+      cues: buildCaptionCues(block.segments),
+    };
+  });
   markOverlaps(alignedTurns);
   return alignedTurns;
 }
@@ -547,18 +720,34 @@ export function alignTranscript(turns, transcriptSegments, options = {}) {
  */
 export function attachTranscript(result, transcriptSegments, options = {}) {
   const alignedTurns = alignTranscript(result.turns, transcriptSegments, options);
-  const existingById = new Map((result.speakers || []).map((s) => [s.id, s]));
+  const existingSpeakers = result.speakers || [];
+  const existingById = new Map();
+  for (let i = 0; i < existingSpeakers.length; i++) {
+    existingById.set(existingSpeakers[i].id, existingSpeakers[i]);
+  }
+  const presentIds = new Set();
+  for (let i = 0; i < alignedTurns.length; i++) {
+    if (speakerIdPresent(alignedTurns[i].speakerId)) presentIds.add(alignedTurns[i].speakerId);
+  }
+  const originalTurnIds = new Set();
+  const originalTurns = result.turns || [];
+  for (let i = 0; i < originalTurns.length; i++) {
+    if (speakerIdPresent(originalTurns[i].speakerId)) originalTurnIds.add(originalTurns[i].speakerId);
+  }
   const seen = new Set();
   const speakerMeta = [];
 
-  for (const s of result.speakers || []) {
-    if (alignedTurns.some((t) => t.speakerId === s.id)) {
+  for (let i = 0; i < existingSpeakers.length; i++) {
+    const s = existingSpeakers[i];
+    if (s.id !== s.id) continue;
+    if (presentIds.has(s.id) || originalTurnIds.has(s.id)) {
       seen.add(s.id);
       speakerMeta.push({ id: s.id, label: s.label, color: s.color });
     }
   }
-  for (const t of alignedTurns) {
-    if (t.speakerId && !seen.has(t.speakerId)) {
+  for (let i = 0; i < alignedTurns.length; i++) {
+    const t = alignedTurns[i];
+    if (speakerIdPresent(t.speakerId) && !seen.has(t.speakerId)) {
       seen.add(t.speakerId);
       const prev = existingById.get(t.speakerId);
       speakerMeta.push({
@@ -588,12 +777,12 @@ export function applySpeakerEdits(result, edits = {}) {
 
   // Resolve transitive merge chains with cycle guard.
   const resolveMerge = (id) => {
-    if (!id) return id;
+    if (!speakerIdPresent(id)) return id;
     let cur = id;
     const visited = new Set([cur]);
-    while (Object.prototype.hasOwnProperty.call(merges, cur) && merges[cur]) {
+    while (Object.prototype.hasOwnProperty.call(merges, cur) && speakerIdPresent(merges[cur])) {
       const target = merges[cur];
-      if (!target || visited.has(target)) break;
+      if (visited.has(target)) break;
       visited.add(target);
       cur = target;
     }
@@ -607,7 +796,7 @@ export function applySpeakerEdits(result, edits = {}) {
 
   // Determine canonical speaker label after renames.
   const labelFor = (id, fallback) => {
-    if (!id) return fallback || "Unknown";
+    if (!speakerIdPresent(id)) return fallback || "Unknown";
     if (Object.prototype.hasOwnProperty.call(renames, id)) {
       const custom = String(renames[id] ?? "").trim();
       if (custom) return custom;
@@ -617,7 +806,7 @@ export function applySpeakerEdits(result, edits = {}) {
 
   const nextTurns = (result.turns || []).map((turn, idx) => {
     const override = turnOverrides[turn.id] ?? turnOverrides[String(idx)];
-    const rawTarget = override || turn.speakerId;
+    const rawTarget = speakerIdPresent(override) ? override : turn.speakerId;
     const speakerId = resolveMerge(rawTarget);
     return {
       ...turn,
@@ -631,10 +820,10 @@ export function applySpeakerEdits(result, edits = {}) {
   // Keep surviving speakers in their existing order, omitting merged-away speakers.
   const mergedAway = new Set();
   for (const [fromId, toId] of Object.entries(merges)) {
-    if (toId && resolveMerge(fromId) !== fromId) mergedAway.add(fromId);
+    if (speakerIdPresent(toId) && resolveMerge(fromId) !== fromId) mergedAway.add(fromId);
   }
 
-  const activeIds = new Set(nextTurns.map((t) => t.speakerId).filter(Boolean));
+  const activeIds = new Set(nextTurns.map((t) => t.speakerId).filter(speakerIdPresent));
   const survivingMeta = [];
   const seen = new Set();
 
@@ -648,7 +837,7 @@ export function applySpeakerEdits(result, edits = {}) {
     });
   }
   for (const t of nextTurns) {
-    if (t.speakerId && !seen.has(t.speakerId)) {
+    if (speakerIdPresent(t.speakerId) && !seen.has(t.speakerId)) {
       seen.add(t.speakerId);
       const prev = baseSpeakers.get(t.speakerId);
       survivingMeta.push({
@@ -666,193 +855,4 @@ export function applySpeakerEdits(result, edits = {}) {
     speakers,
     turns: nextTurns,
   };
-}
-
-/**
- * Format seconds as MM:SS (or H:MM:SS when >= 1 hour).
- */
-export function formatClock(seconds) {
-  const s = Math.max(0, Math.floor(Number.isFinite(seconds) ? seconds : 0));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  const mm = String(m).padStart(2, "0");
-  const ss = String(sec).padStart(2, "0");
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-function formatSubtitleTime(seconds, sep) {
-  const ms = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 1000));
-  const h = Math.floor(ms / 3600000);
-  const m = Math.floor((ms % 3600000) / 60000);
-  const s = Math.floor((ms % 60000) / 1000);
-  const rem = ms % 1000;
-  return (
-    String(h).padStart(2, "0") +
-    ":" +
-    String(m).padStart(2, "0") +
-    ":" +
-    String(s).padStart(2, "0") +
-    sep +
-    String(rem).padStart(3, "0")
-  );
-}
-
-export function formatSrtTime(seconds) {
-  return formatSubtitleTime(seconds, ",");
-}
-
-export function formatVttTime(seconds) {
-  return formatSubtitleTime(seconds, ".");
-}
-
-export function formatSpeakersJson(result) {
-  const payload = {
-    durationSec: result.durationSec ?? 0,
-    speakerCount: result.speakerCount ?? (result.speakers?.length || 0),
-    transcriptAligned: Boolean(result.transcriptAligned),
-    speakers: (result.speakers || []).map(({ id, label, speakingSec, share, turnCount, sampleStartSec, sampleEndSec }) => ({
-      id,
-      label,
-      speakingSec,
-      share,
-      turnCount,
-      sampleStartSec,
-      sampleEndSec,
-    })),
-    turns: (result.turns || []).map((t) => ({
-      id: t.id,
-      speakerId: t.speakerId,
-      speaker: t.speaker,
-      start: t.start,
-      end: t.end,
-      durationSec: t.durationSec,
-      overlap: Boolean(t.overlap),
-      ...(t.text != null ? { text: t.text } : {}),
-    })),
-  };
-  return `${JSON.stringify(payload, null, 2)}\n`;
-}
-
-export function formatClockTenths(seconds) {
-  const totalTenths = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 10));
-  const tenths = totalTenths % 10;
-  const s = Math.floor(totalTenths / 10);
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const sec = s % 60;
-  const mm = String(m).padStart(2, "0");
-  const ss = String(sec).padStart(2, "0");
-  return h > 0 ? `${h}:${mm}:${ss}.${tenths}` : `${mm}:${ss}.${tenths}`;
-}
-
-function sanitizeSubtitleSpeaker(name) {
-  return String(name ?? "")
-    .replace(/[\r\n<>]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim() || "Unknown";
-}
-
-function sanitizeSubtitleText(text) {
-  return String(text ?? "")
-    .replace(/[\r\n]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function collectSubtitleCues(result) {
-  const cues = [];
-  for (const t of result.turns || []) {
-    const speaker = sanitizeSubtitleSpeaker(t.speaker);
-    if (Array.isArray(t.cues) && t.cues.length) {
-      for (const c of t.cues) {
-        cues.push({
-          start: c.start,
-          end: c.end,
-          speaker,
-          text: sanitizeSubtitleText(c.text),
-        });
-      }
-    } else if (t.text) {
-      for (const c of splitToCaptionCues({ start: t.start, end: t.end, text: t.text })) {
-        cues.push({
-          start: c.start,
-          end: c.end,
-          speaker,
-          text: sanitizeSubtitleText(c.text),
-        });
-      }
-    } else {
-      cues.push({
-        start: t.start,
-        end: t.end,
-        speaker,
-        text: "",
-      });
-    }
-  }
-  return cues;
-}
-
-export function formatSpeakersSrt(result) {
-  const cues = collectSubtitleCues(result);
-  if (!cues.length) return "";
-  return cues
-    .map((c, i) => {
-      const line = c.text ? `${c.speaker}: ${c.text}` : c.speaker;
-      return `${i + 1}\n${formatSrtTime(c.start)} --> ${formatSrtTime(c.end)}\n${line}\n`;
-    })
-    .join("\n");
-}
-
-export function formatSpeakersVtt(result) {
-  const cues = collectSubtitleCues(result);
-  if (!cues.length) return "WEBVTT\n";
-  const body = cues
-    .map((c, i) => {
-      const line = c.text ? `<v ${c.speaker}>${c.text}` : c.speaker;
-      return `${i + 1}\n${formatVttTime(c.start)} --> ${formatVttTime(c.end)}\n${line}\n`;
-    })
-    .join("\n");
-  return `WEBVTT\n\n${body}`;
-}
-
-export function formatSpeakersTxt(result) {
-  const turns = result.turns || [];
-  if (!turns.length) return "";
-  return (
-    turns
-      .map((t) => {
-        if (t.text) return `${formatClock(t.start)} ${t.speaker}: ${t.text}`;
-        const tag = t.overlap ? " [overlap]" : "";
-        let startStr = formatClock(t.start);
-        let endStr = formatClock(t.end);
-        if (startStr === endStr && t.end > t.start) {
-          startStr = formatClockTenths(t.start);
-          endStr = formatClockTenths(t.end);
-          if (startStr === endStr) {
-            startStr = formatClockTenths(Math.floor(t.start * 10) / 10);
-            endStr = formatClockTenths(Math.ceil(t.end * 10) / 10);
-          }
-        }
-        return `${startStr} - ${endStr} ${t.speaker}${tag}`;
-      })
-      .join("\n") + "\n"
-  );
-}
-
-export function formatSpeakers(result, format = "json") {
-  switch (String(format || "json").toLowerCase()) {
-    case "json":
-      return formatSpeakersJson(result);
-    case "srt":
-      return formatSpeakersSrt(result);
-    case "vtt":
-      return formatSpeakersVtt(result);
-    case "txt":
-    case "text":
-      return formatSpeakersTxt(result);
-    default:
-      throw new Error(`Unsupported format: ${format}. Use json, srt, vtt, or txt.`);
-  }
 }

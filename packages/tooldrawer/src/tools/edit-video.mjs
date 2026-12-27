@@ -9,7 +9,9 @@ import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
 import { captionFileKey, readCachedCaptionWords, writeCachedCaptionWords } from "../core/caption-cache.mjs";
 import { subtitleWords } from "../core/subtitle-input.mjs";
 import { checkFacts, saveMp4 } from "../core/video-output.mjs";
+import { describeCuts, listWords, readAnalysis, readCuts, saveAnalysis } from "../core/edit-words.mjs";
 import { readWordTimes } from "../shared/caption-paint.js";
+import { applyEdits, createEdits } from "../shared/edits.js";
 
 const START_MS = 60_000;
 // A half-hour video on a slow computer, after a slow first download, still fits.
@@ -29,6 +31,7 @@ async function editInPage({ agent, edits }) {
       told = fraction;
       globalThis.tooldrawerProgress(fraction).catch(() => {});
     });
+    if (!blob) return { facts };
     globalThis.tooldrawerVideo = blob;
     return { facts, size: blob.size };
   } catch (error) {
@@ -204,24 +207,52 @@ async function runVideo({
   outputPath,
   removeFillers = true,
   shortenPauses = true,
+  analyzeOnly = false,
+  cuts = [],
   offline = false,
   overwrite = false,
   onProgress = () => {},
   signal,
 } = {}, parts = {}, captions, inputs = []) {
   signal?.throwIfAborted();
-  for (const [name, value] of Object.entries({ removeFillers, shortenPauses, offline, overwrite })) {
+  for (const [name, value] of Object.entries({ removeFillers, shortenPauses, analyzeOnly, offline, overwrite })) {
     if (typeof value !== "boolean") throw inputError(`${name} must be true or false.`, "Pass a boolean, not text or a number.");
   }
-  if (!removeFillers && !shortenPauses) {
-    throw inputError("Nothing to edit: removeFillers and shortenPauses are both false.", "Set at least one of them to true.");
+  const asked = readCuts(cuts);
+  if (analyzeOnly && (asked.length || outputPath?.trim?.())) {
+    throw inputError("analyzeOnly lists the words and saves no video.", "Omit cuts and outputPath, then pass them in the next call.");
+  }
+  if (!removeFillers && !shortenPauses && !asked.length && !analyzeOnly) {
+    throw inputError("Nothing to edit: removeFillers and shortenPauses are both false.", "Set at least one of them to true, or pass cuts.");
   }
   const tool = captions ? "add-captions" : "edit-video";
   const absInput = await ensureReadableFile(inputPath);
   const inputPaths = [absInput, ...inputs];
-  const outPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "mp4", captions ? "-captioned" : "-edited"), {
+  const outPath = analyzeOnly ? undefined : await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "mp4", captions ? "-captioned" : "-edited"), {
     overwrite, inputPaths,
   });
+  const analysis = captions ? null : await readAnalysis(absInput, signal);
+  if (analyzeOnly && analysis) return listWords(absInput, analysis, true);
+  if (asked.length && !analysis) {
+    throw inputError("The words in this video have no numbers yet, or the file changed since they were listed.",
+      "Call this again with analyzeOnly: true (CLI: --analyze-only), then choose cuts from the transcript it returns.");
+  }
+  const chosenCuts = asked.length ? describeCuts(asked, analysis.pieces) : [];
+  const edits = {
+    removeFillers, shortenPauses, ...(analyzeOnly && { analyzeOnly }), ...(analysis && { analysis }),
+    ...(asked.length && { cuts: asked.map(({ from, to }) => [from - 1, to - 1]) }),
+  };
+  if (asked.length) {
+    const tried = createEdits(structuredClone(analysis.pieces), analysis.length);
+    applyEdits(tried, edits);
+    if (tried.empty) throw inputError("These cuts leave nothing in the video.", "Leave out some of the cuts.");
+  }
+  const finish = async (made) => {
+    if (!analyzeOnly) return { ...made, ...(asked.length && { chosenCuts }) };
+    await saveAnalysis(absInput, made.analysis, stop.signal);
+    tell({ stage: "done", message: "Words listed", progress: 1 });
+    return listWords(absInput, made.analysis, false);
+  };
 
   // Whatever ends the job early lands in `stop`: the caller, the time limit or
   // Chrome going away. Every wait below races it.
@@ -243,7 +274,7 @@ async function runVideo({
   const needsNative = Boolean(captions?.dryRun || captions?.previewDuration);
   const render = async () => {
     const { localVideo } = await import("../core/local-video.mjs");
-    return localVideo({ tool, captions, inputPaths, removeFillers, shortenPauses, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell });
+    return finish(await localVideo({ tool, captions, inputPaths, ...edits, inputPath: absInput, outPath, signal: stop.signal, overwrite, offline, tell }));
   };
   const closeChrome = async () => {
     chromeActive = false;
@@ -327,12 +358,13 @@ async function runVideo({
       ...(cachedTimings && { cachedTimings }),
       ...(captureWords && { returnWords: true }),
     } : undefined;
-    const edited = await orStop(page.evaluate(editInPage, { agent: `${base}agent.js`, edits: captionsForPage ? { captions: captionsForPage } : { removeFillers, shortenPauses } }));
+    const edited = await orStop(page.evaluate(editInPage, { agent: `${base}agent.js`, edits: captionsForPage ? { captions: captionsForPage } : edits }));
     if (edited.failure) {
       // A model that failed to load is the better explanation, unless the video itself is the problem.
       const cause = INPUT_CODES.has(edited.failure.code) ? null : server.error();
       throw cause instanceof ToolError ? cause : pageError(edited.failure, tool);
     }
+    if (analyzeOnly) return await finish(edited.facts ?? {});
     let facts;
     if (captions) {
       const { wordCount, durationSec, width, height, analysisCached, words } = edited.facts ?? {};
@@ -366,7 +398,7 @@ async function runVideo({
       expectedBytes: edited.size, overwrite, inputPaths, signal: stop.signal,
     });
     tell({ stage: "done", message: captions ? "Captioned video saved" : "Edited video saved", progress: 1 });
-    return { tool, inputPath: absInput, path: saved.path, ...facts, bytes: saved.bytes, sha256: saved.sha256 };
+    return await finish({ tool, inputPath: absInput, path: saved.path, ...facts, bytes: saved.bytes, sha256: saved.sha256 });
   } catch (error) {
     signal?.throwIfAborted();
     if (stop.signal.aborted) throw stop.signal.reason;

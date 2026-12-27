@@ -20,8 +20,8 @@
 .cutout .push{position:absolute;right:0;bottom:calc(100% + 14px)}.cutout .push:not(:focus-visible){opacity:0;pointer-events:none}
 /* On squarish screens there is no room beside the photo for the small print, so the photo stays above it. */
 @media(max-width:1340px) and (max-aspect-ratio:3/2){.cutout{--q:min(1vw,(100svh - 252px)/51.25);--rail:calc(88px + 14.55*var(--q))}}
-/* On a phone on its side the whole photo is on the screen, and the small print waits below it. */
-@media(max-height:519px) and (min-aspect-ratio:3/2){.cutout{--q:min(1vw,(100svh - 72px)/51.25);--rail:calc(72px + 14.75*var(--q))}.cutout .pin{min-height:520px}}
+/* On a phone on its side the whole photo is on the screen, with the link below it. There is no room for the small print. */
+@media(max-height:519px) and (min-aspect-ratio:3/2){.cutout{--q:min(1vw,(100svh - 126px)/51.25);--rail:calc(68px + 14.75*var(--q))}.cutout .pin{min-height:520px}.cutout .foot .small{display:none}}
 /* Upright screens: the words take two lines, and the headphones hang from the tail of the g. --rail is the foot of the second line.
    Words and photo together are 124.4 units tall, 27 of them above the rail. --room is the space for them: under the shade of the header (--head)
    and above the small print (--foot). --q is as wide as the screen, or less if they don't fit. Of what is left over, most goes above them.

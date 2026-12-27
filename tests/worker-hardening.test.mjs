@@ -76,7 +76,7 @@ test("a connector address with a slash at the end reaches the same server", asyn
   // Reporting reads the same address, so the calls count for the right server and stay marked as tests.
   const points = [];
   const env = { MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (point) => points.push(point) }, RELEASE_SHA: "abc" };
-  await worker.fetch(new Request(SITE + "/mcp/claude/?td_probe=audit", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) }), env, ctx);
+  await worker.fetch(new Request(SITE + "/mcp/claude/?td_probe=audit", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) }), env, ctx);
   assert.deepEqual([points[0].indexes[0], points[0].blobs[8]], ["focused", "audit-abc"]);
 });
 

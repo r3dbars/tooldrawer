@@ -1,14 +1,17 @@
 import { unlinkSync } from "node:fs";
-import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
+import { open, readFile, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { ensureCacheDir, sweepCacheDebris } from "./cache-dir.mjs";
 
 const HEARTBEAT_MS = 1000;
 // A lock whose process is gone is free after two missed heartbeats. Host names
 // and pids can repeat across containers that share a cache, so a missing pid
 // alone is not enough. A lock nobody can vouch for is free after 30 seconds.
 const GONE_MS = 2000, STALE_MS = 30_000;
+
+export const MODEL_LOCK = Object.freeze({ HEARTBEAT_MS, GONE_MS, STALE_MS });
 
 const held = new Set();
 
@@ -32,8 +35,16 @@ async function ownerIsGone(path) {
 // One writer per public model per cache, including separate stdio servers.
 // Each reader checks the cache again after acquiring the lock. No job shares
 // another job's AbortSignal, progress handler or mutable inference buffer.
+function lockIsFree(age, gone) {
+  return age > STALE_MS || (age > GONE_MS && gone);
+}
+
 export async function withModelLock(dir, digest, signal, work, onWait) {
-  await mkdir(dir, { recursive: true });
+  if (typeof digest !== "string" || !digest || /[\\/]/.test(digest)) {
+    throw Object.assign(new Error("Invalid model lock id."), { code: "ERR_INVALID_ARG_VALUE" });
+  }
+  await ensureCacheDir(dir);
+  await sweepCacheDebris(dir);
   const path = join(dir, ".download-" + digest + ".lock");
   let handle, waited = false;
   while (!handle) {
@@ -46,7 +57,7 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
       // can only publish verified bytes via atomic rename.
       try {
         const age = Date.now() - (await stat(path)).mtimeMs;
-        if (age > STALE_MS || (age > GONE_MS && await ownerIsGone(path))) {
+        if (lockIsFree(age, await ownerIsGone(path))) {
           await unlink(path);
           continue;
         }

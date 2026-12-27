@@ -21,7 +21,7 @@ export function loadVideoMetadata(video, url, signal) {
     };
     const timer = setTimeout(() => {
       cleanup();
-      reject(Object.assign(new Error("Could not open this video. Try an MP4 or WebM file."), { code: "unsupported_format" }));
+      reject(Object.assign(new Error("Could not open this video. Try an MP4, MOV or WebM file."), { code: "unsupported_format" }));
     }, 15000);
     video.onloadedmetadata = () => {
       cleanup();
@@ -39,7 +39,7 @@ export function loadVideoMetadata(video, url, signal) {
       }
       if (!(video.videoWidth > 0 && video.videoHeight > 0)) {
         reject(Object.assign(
-          new Error("This file has no video track. Choose a video file such as MP4 or WebM."),
+          new Error("This file has no video track. Choose a video file such as MP4, MOV or WebM."),
           { code: "unsupported_format" },
         ));
         return;
@@ -52,7 +52,7 @@ export function loadVideoMetadata(video, url, signal) {
     };
     video.onerror = () => {
       cleanup();
-      reject(Object.assign(new Error("This browser cannot play this video. Try an MP4 or WebM file."), { code: "unsupported_format" }));
+      reject(Object.assign(new Error("This browser cannot play this video. Try an MP4, MOV or WebM file."), { code: "unsupported_format" }));
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     video.src = url;
@@ -119,15 +119,26 @@ export async function tryDecodeAudioRms(file, timestamps, stepSec, signal) {
     const windows = audioRmsSampleWindows(timestamps, stepSec, rate, { maxSamples: len });
 
     return windows.map(([s0, s1]) => {
-      if (s1 <= s0) return 0;
+      if (!(s1 > s0) || !(chCount > 0)) return 0;
       let sumSq = 0;
+      let counted = 0;
       for (let i = s0; i < s1; i++) {
         let mono = 0;
-        for (let c = 0; c < chCount; c++) mono += channels[c][i];
-        mono /= chCount;
+        let ok = 0;
+        for (let c = 0; c < chCount; c++) {
+          const sample = channels[c][i];
+          if (!Number.isFinite(sample)) continue;
+          mono += sample;
+          ok++;
+        }
+        if (!ok) continue;
+        mono /= ok;
         sumSq += mono * mono;
+        counted++;
       }
-      return Math.sqrt(sumSq / (s1 - s0));
+      if (!counted || !Number.isFinite(sumSq)) return 0;
+      const rms = Math.sqrt(sumSq / counted);
+      return Number.isFinite(rms) ? rms : 0;
     });
   } catch {
     // Gracefully degrade to visual-only highlights when audio decode fails or track is absent.
@@ -137,7 +148,7 @@ export async function tryDecodeAudioRms(file, timestamps, stepSec, signal) {
   }
 }
 
-export async function scanFrames(file, video, timestamps, stepSec, { signal, encode, thumbnail, onBatch, onFrame }) {
+export async function scanFrames(file, video, timestamps, stepSec, { signal, ready, encode, thumbnail, onBatch, onFrame }) {
   const clipCanvas = document.createElement("canvas");
   clipCanvas.width = CLIP_SIZE;
   clipCanvas.height = CLIP_SIZE;
@@ -146,7 +157,10 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, enc
   clipCtx.imageSmoothingQuality = "high";
 
   const frames = [];
-  const audio = tryDecodeAudioRms(file, timestamps, stepSec, signal);
+  // Keep the full file read and audio decode out of session startup. Only
+  // the browser panel may supply a pending init. CLI callers are ready.
+  const decode = () => signal?.aborted ? null : tryDecodeAudioRms(file, timestamps, stepSec, signal);
+  const audio = ready ? ready.then(decode, () => null) : decode();
   const stride = 3 * CLIP_SIZE * CLIP_SIZE;
   try {
     for (let start = 0; start < timestamps.length; start += BATCH_SIZE) {
@@ -161,6 +175,10 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, enc
         pixels.set(rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE), i * stride);
         frames.push({ t, thumb: thumbnail?.(), audioRms: null });
         if (i + 1 < count) await onFrame?.(frames.length / timestamps.length);
+      }
+      if (start === 0 && ready) {
+        await ready;
+        signal?.throwIfAborted();
       }
       const { embeddings, dim } = await encode(pixels, count);
       signal?.throwIfAborted();

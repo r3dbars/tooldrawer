@@ -134,7 +134,8 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     control("library.search", {chars:search.value.trim().length, count:matches});
   };
   search.onkeydown = e => {
-    if (e.key === "Enter" && !e.isComposing && found.matched) results.querySelector(".lib-open")?.click();
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    if (!found.message && found.matched) results.querySelector(".lib-open")?.click();
   };
   const settings = el("details");
   const details = el("pre");

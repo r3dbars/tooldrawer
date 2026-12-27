@@ -16,13 +16,13 @@ Never edit these here.
 
 - The package has its own dependencies: `npm ci --prefix packages/tooldrawer`.
 - It supports Node.js 20.12, which is older than the version the rest of the repository uses.
-- A tool's input is written down in three places: `src/catalog.mjs`, the command in `src/cli.mjs` and the MCP tool in `src/mcp-server.mjs`. Change all three.
+- A tool's input is written down in three places: `src/catalog.mjs`, the command in `src/cli.mjs` and the MCP tool in `src/mcp-server.mjs`. Change all three. `defineTool` and `inspectRegisteredTools` in `src/core/tool-contract.mjs` map CLI flags and MCP input from the catalog schema and check every registered tool.
 - With `--json`, stdout holds one JSON object. While the MCP server runs, stdout holds only protocol messages. Send everything else to stderr.
 - Never replace a person's file unless they asked for it. In `src/core/io.mjs`, `assertOutputPathAllowed` checks the path and `writeOutputFile` saves. `atomicWriteFile` replaces any file without asking.
 - `npm publish` is a production release. Only when Justin asks.
 
 ## Tests
 
-- One file: `node --test packages/tooldrawer/test/cli.test.mjs`. That one, `cache.test.mjs` and `mcp-quality.test.mjs` need no model.
+- One file: `node --test packages/tooldrawer/test/cli.test.mjs`. That one, `cache.test.mjs`, `mcp-quality.test.mjs` and `tool-contract.test.mjs` need no model.
 - `npm run check:fast -- --direct` picks the ones your change needs.
 - `npm test --prefix packages/tooldrawer` runs them all. The first run downloads the models. On a computer with ffmpeg and a Chrome that can save MP4, that includes the video models, over half a gigabyte.

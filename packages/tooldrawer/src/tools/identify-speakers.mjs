@@ -93,7 +93,7 @@ function normalizeFormat(format, outputPath) {
   if (normalizedFmt && !VALID_FORMATS.has(normalizedFmt)) {
     throw inputError(
       `Unsupported output format: ${format}`,
-      "Use one of: json, srt, vtt, txt.",
+      "Use one of: json, srt, vtt, txt (text is an alias for txt).",
       { format },
     );
   }
@@ -123,10 +123,10 @@ function normalizeMaxSpeakers(maxSpeakers) {
 
 function normalizeMinTurnSec(minTurnSec) {
   if (minTurnSec === undefined || minTurnSec === null) return 0.25;
-  if (typeof minTurnSec !== "number" || !Number.isFinite(minTurnSec) || minTurnSec <= 0 || minTurnSec > 30) {
+  if (typeof minTurnSec !== "number" || !Number.isFinite(minTurnSec) || minTurnSec < 0.05 || minTurnSec > 30) {
     throw inputError(
       `Invalid minTurnSec: ${String(minTurnSec)}.`,
-      "Provide a finite number > 0 and <= 30 seconds (default 0.25).",
+      "Provide a finite number from 0.05 to 30 seconds (default 0.25).",
       { minTurnSec },
     );
   }

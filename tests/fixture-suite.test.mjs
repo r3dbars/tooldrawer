@@ -86,7 +86,21 @@ test("pure-Node domains (images and documents) generate, validate, reuse increme
   assert.equal(docVal.determinism.identical, true);
 });
 
-test("full suite (images, audio, video, documents) builds, validates, and is bit-for-bit deterministic", { skip: !hasFfmpeg() }, (t) => {
+test("audio and video generation fails closed without ffmpeg", (t) => {
+  const dir = makeTempDir(t, "td-fix-noff-");
+  assert.throws(
+    () => generateFixtures({ outDir: dir, domain: "audio", ffmpegAvailable: false }),
+    /ffmpeg and ffprobe are required on PATH/,
+  );
+  assert.throws(
+    () => generateFixtures({ outDir: dir, domain: "video", ffmpegAvailable: false }),
+    /ffmpeg and ffprobe are required on PATH/,
+  );
+  const img = generateFixtures({ outDir: dir, domain: "images", ffmpegAvailable: false });
+  assert.equal(img.built, listFixtures({ domain: "images" }).length);
+});
+
+test("full suite (images, audio, video, documents) builds, validates, and is bit-for-bit deterministic", { skip: !hasFfmpeg() && "needs ffmpeg and ffprobe on PATH to encode audio and video fixtures" }, (t) => {
   const dir = makeTempDir(t, "td-fix-all-");
   const built = generateFixtures({ outDir: dir });
   assert.equal(built.selected, FIXTURE_CATALOG.length);

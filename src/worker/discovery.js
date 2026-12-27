@@ -1,11 +1,12 @@
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
-import { guides, guideFacts } from "../guides.js";
+import { guides, guideFacts, guideLinkText } from "../guides.js";
 import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { bytesEtag, cachedPage } from "./etag.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
-import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
+import { imageGenerator } from "../tools/image-generator-meta.js";
+import { SEARCH_PAGES } from "../search-pages.js";
 import { websiteApps } from "../website.js";
 
 function callLabel(tool) {
@@ -33,8 +34,8 @@ export const BATCH_SINCE = "0.9.0"; // minimum release
 export const CLI_SINCE = { upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0", "add-captions": "0.10.0" }; // minimum release
 const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
   .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later.`).join(" ") + " Check with `npx -y tooldrawer --version`. If a command is missing, use `npx -y tooldrawer@latest` in place of `npx -y tooldrawer`.";
-// The editor cuts any words a person picks. The local command makes only the automatic cuts.
-export const VIDEO_CLI_SCOPE = "The local command cuts ums and long pauses only. To cut chosen words, use the panel or the browser.";
+// The editor cuts any words a person picks. The local command can too, by number, from 0.12.0.
+export const VIDEO_CLI_SCOPE = "The local command cuts ums and long pauses. In tooldrawer 0.12.0 or later it also cuts chosen words by number. To pick words on screen, use the panel or the browser.";
 const VIDEO_CLI_NEEDS = "It needs Google Chrome, normally on a Mac or Windows computer, and downloads about 580 MB once.";
 export const REFRAME_CLI_NEEDS = `The local command needs tooldrawer ${CLI_SINCE["reframe-video"]} or later and Google Chrome, normally on a Mac or Windows computer. It downloads about 23 MB once.`;
 const CLI_NOTES = { "edit-video": `${VIDEO_CLI_SCOPE} ${VIDEO_CLI_NEEDS}`, "reframe-video": REFRAME_CLI_NEEDS };
@@ -98,7 +99,7 @@ const QUICK_JOBS = [
   ["find-moments", "Find moments or highlights in a video"],
   ["identify-speakers", "Identify who spoke when in a recording"],
   ["remove-music", "Remove background music from speech or video"],
-  ["upscale", "Enlarge a small image (4× on the web, 3× in chat or locally)"],
+  ["upscale", "Enlarge a small image up to 4×"],
 ];
 const DEV_CLI_COMMANDS = {
   "find-moments": "find-moments ./demo.mp4 --highlights -o moments.json --json",
@@ -110,7 +111,7 @@ function quickRow(site, [id, job]) {
   const cli = LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "";
   const devCli = DEV_CLI_COMMANDS[id] || "";
   const local = cli
-    ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; ums and long pauses only" : ""})` : "")
+    ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; chosen words need 0.12.0" : ""})` : "")
     : devCli
       ? "`" + devCli + "` (development build)"
       : "Hosted or browser only";
@@ -239,6 +240,8 @@ const AGENT_LINKS_SUFFIX =
 
 const precomputedAgentLinks = new Map([
   ["/", '<https://tooldrawer.app/>; rel="canonical", </llms.txt>; rel="alternate"; type="text/plain"' + AGENT_LINKS_SUFFIX],
+  // The generator has a website preview but no public Markdown guide.
+  [imageGenerator.path, `<https://tooldrawer.app${imageGenerator.path}>; rel="canonical"` + AGENT_LINKS_SUFFIX],
 ]);
 for (const tool of tools) {
   precomputedAgentLinks.set(
@@ -331,6 +334,7 @@ export function taskMarkdown(page, site) {
     `# ${page.h1}`,
     page.lede,
     `[Open ${name}](${site}${page.path}) · [Tool guide](${site}${tool.path}.md)`,
+    `[${name}](${site}${tool.path}) runs for free on your device. No account needed.`,
     factLines(page.tool),
   ];
   for (const { h, p = [], steps, list, code, after } of page.sections) {
@@ -342,7 +346,7 @@ export function taskMarkdown(page, site) {
   }
   parts.push("## Questions");
   for (const { q, a } of page.faq) parts.push(`### ${q}`, a);
-  const related = page.related.map(path => `- [${SEARCH_PAGE_BY_PATH.get(path).h1}](${site}${path})`);
+  const related = page.related.map(path => `- [${guideLinkText(path)}](${site}${path})`);
   parts.push("## More free tools", [...related, `- [All tools](${site}/tools)`].join("\n"));
   return parts.join("\n\n").replace(/\]\(\//g, () => `](${site}/`) + "\n";
 }

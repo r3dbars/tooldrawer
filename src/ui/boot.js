@@ -7,6 +7,7 @@ import { searchPageTool } from "../search-paths.js";
 import { tryChunkReload, clearChunkReloadGuard } from "./chunk-recovery.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, toolById, toolByPath, loadTool, ensureCatalog, catalogReady } from "../tools/registry.js";
+import { releaseAll } from "../tools/warm.js";
 import { setupTapeKeys } from "./tape-keys.js";
 import { closest } from "./closest.js";
 import { tick, setupSound } from "./sfx.js";
@@ -281,7 +282,13 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
       },
     });
   }
-  window.addEventListener("pagehide", stopActiveTool);
+  window.addEventListener("pagehide", () => {
+    stopActiveTool();
+    releaseAll();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) releaseAll();
+  });
   window.addEventListener("pageshow", event => {
     if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
   });

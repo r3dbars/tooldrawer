@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cpus, platform, release } from "node:os";
+import { delimiter } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
+import { rendererMiB, monitorRenderer } from "./renderer-memory.mjs";
 import { pipelineScript } from "../../src/tools/inference.js";
 import { speechCuts } from "../../src/tools/transcribe-chunks.js";
 import { compactScript } from "../../src/tools/compact-worker.js";
@@ -72,6 +73,7 @@ const OFFLINE = new Set(["reframe-video"]);
 // --candidates runs only the other adapters, for their repeats.
 const USAGE = `Usage: npm run bench:models -- --run all | ${Object.keys(GROUPS).join(" | ")} [--repeat N] [--shipped | --candidates | --guard]
 Voice includes a Moonshine grading pass. Chrome required. No downloads without --run.
+For find-moments and remove-music, set TOOLDRAWER_BENCH_MEDIA_DIR to the pinned fixture directories separated by "${delimiter}".
 ${Object.entries(BY_NAME).map(([task, why]) => `${task} ${why}, so --run all skips it. Use --run ${task}.`).join("\n")}
 --shipped skips candidate adapters and runs only what each tool ships.
 --guard scores the guard set of a hill-climb target's task instead: ${GUARD_TASKS.join(" | ")}`;
@@ -93,9 +95,27 @@ const known = guard ? GUARD_TASKS : Object.keys(GROUPS), unknown = tasks.filter(
 if (unknown.length) refuse(`${unknown.join(", ")}: no such ${guard ? "guard set" : "task"}.`, USAGE);
 if (guard && candidatesOnly) refuse("Pick --guard or --candidates.", USAGE);
 if (!(Number.isInteger(repeats) && repeats >= 1 && repeats <= 20)) refuse("--repeat takes a whole number from 1 to 20.", USAGE);
+const selected = task => (tasks.includes("all") && !Object.hasOwn(BY_NAME, task) && (!guard || GUARD_TASKS.includes(task))) || tasks.includes(task);
+const wanted = (task, id) => (guard || shippedOnly) ? SHIPPED[task] === id : candidatesOnly ? SHIPPED[task] !== id : true;
+// Check the entire selection before touching the previous report or starting any model.
+const mediaByTask = new Map();
+const blockers = [];
+for (const [task, ids] of Object.entries(GROUPS)) {
+  if (!selected(task) || !ids.some(id => wanted(task, id))) continue;
+  const media = resolveLocalBenchMedia(task);
+  mediaByTask.set(task, media);
+  const missing = Object.entries(media.statusByCase)
+    .filter(([, state]) => !state.ready)
+    .map(([name, state]) => ({ name, blocker: state.error }));
+  if (missing.length) blockers.push(formatMissingFixtures(task, missing));
+}
+if (blockers.length) {
+  console.error(blockers.join("\n"));
+  console.error(`Set TOOLDRAWER_BENCH_MEDIA_DIR to the pinned fixture directories separated by "${delimiter}" (see docs/model-benchmarks.md). No scores written.`);
+  process.exit(1);
+}
 for (const [task, workerFile] of Object.entries(RUNTIME_WORKERS)) {
-  const needs = tasks.includes(task) || (tasks.includes("all") && !Object.hasOwn(BY_NAME, task));
-  if (needs && !existsSync(RUNTIME + workerFile)) {
+  if (mediaByTask.has(task) && !existsSync(RUNTIME + workerFile)) {
     console.error(`${task}'s worker (${workerFile}) is not built. Run npm run build:ui first.`);
     process.exit(1);
   }
@@ -115,20 +135,10 @@ const report = {
   dirty: Boolean((await run("git", ["status", "--porcelain"])).stdout),
 };
 
-// Sampling the owned renderer(s) includes native WASM allocations that JS heap metrics omit.
-async function sample(cdp) {
-  try {
-    const { processInfo } = await cdp.send("SystemInfo.getProcessInfo");
-    const pids = processInfo.filter(p => p.type === "renderer").map(p => p.id);
-    if (!pids.length || platform() === "win32") return null;
-    const { stdout } = await run("ps", ["-o", "rss=", "-p", pids.join(",")]);
-    return stdout.trim().split(/\s+/).reduce((sum, v) => sum + Number(v), 0) / 1024;
-  } catch { return null; }
-}
-
 async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();
-  const localMedia = resolveLocalBenchMedia(row.task);
+  // Voice can add a Moonshine grading pass outside the selected tasks.
+  const localMedia = mediaByTask.get(row.task);
   const context = profile ?? await browser.newContext(CONTEXT);
   await context.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
   // The panel's modules carry its reporting. A benchmark never reports to the website.
@@ -151,8 +161,8 @@ async function measure(browser, row, voice, profile) {
     if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
     if (path.startsWith("local-bench-media/")) {
       const fileName = path.slice("local-bench-media/".length);
-      const verified = localMedia.verifiedFiles.get(fileName);
-      if (verified) return route.fulfill({ ...(verified.body ? { body: verified.body } : { path: verified.path }), contentType: verified.contentType });
+      const verified = localMedia?.verifiedFiles.get(fileName);
+      if (verified) return route.fulfill({ body: verified.body, contentType: verified.contentType });
       return route.abort();
     }
     if (/^fixture-cache\/[a-z0-9-]+\.bin$/.test(path)) return fixtureCache(route, dir, path);
@@ -181,21 +191,16 @@ async function measure(browser, row, voice, profile) {
     window.benchLocalMedia = mediaStatus;
     window.bench = await (await import("/browser.mjs")).prepare(task, id, { guard });
     return { hashes: window.bench.hashes, missingFixtures: window.bench.missingFixtures || [] };
-  }, [row.task, row.id, guard, localMedia.statusByCase]);
+  }, [row.task, row.id, guard, localMedia?.statusByCase]);
+  if (missingFixtures.length) {
+    row.missingFixtures = missingFixtures;
+    throw Error(formatMissingFixtures(row.task, missingFixtures));
+  }
   report.fixtureHashes[row.task] ??= hashes;
   assert.deepEqual(hashes, report.fixtureHashes[row.task], "Mismatched input fixtures");
   const cdp = await browser.newBrowserCDPSession();
   const transfers = trackTransfers(context);
-  row.baseMiB = await sample(cdp);
-  row.peakMiB = row.baseMiB;
-  let active = true;
-  const monitor = (async () => {
-    while (active) {
-      const rss = await sample(cdp);
-      if (rss) row.peakMiB = Math.max(row.peakMiB || 0, rss);
-      await delay(125);
-    }
-  })();
+  const stop = await monitorRenderer(() => rendererMiB(cdp));
   try {
     Object.assign(row, await page.evaluate(() => window.bench.first()));
     Object.assign(row, await transfers.read(OFFLINE.has(row.task)));
@@ -203,19 +208,10 @@ async function measure(browser, row, voice, profile) {
     Object.assign(row, await page.evaluate(() => window.bench.repeat()));
   } finally {
     transfers.detach();
-    active = false;
-    await monitor;
-    row.deltaMiB = row.baseMiB && row.peakMiB ? row.peakMiB - row.baseMiB : null;
+    Object.assign(row, await stop());
   }
   const { scores, clips } = await page.evaluate(() => window.bench.score());
   row.scores = scores;
-  if (missingFixtures.length) {
-    row.missingFixtures = missingFixtures;
-    // Preserve measured scores and costs (e.g. find-moments:synthetic) so scores.mjs records them
-    // while failing the missing gated metric(s) closed, and still exit nonzero visibly.
-    console.error(formatMissingFixtures(row.task, missingFixtures));
-    process.exitCode = 1;
-  }
   if (clips.length) voice.push({ row, clips });
   if (row.id === "moonshine") {
     for (const item of voice) {
@@ -228,8 +224,6 @@ async function measure(browser, row, voice, profile) {
 }
 
 const voice = [];
-const selected = task => (tasks.includes("all") && !Object.hasOwn(BY_NAME, task) && (!guard || GUARD_TASKS.includes(task))) || tasks.includes(task);
-const wanted = (task, id) => (guard || shippedOnly) ? SHIPPED[task] === id : candidatesOnly ? SHIPPED[task] !== id : true;
 let total = 0, file = null;
 for (let rep = 1; rep <= repeats; rep++) {
   if (repeats > 1) console.log(`Repeat ${rep} of ${repeats}`);
@@ -250,6 +244,7 @@ for (let rep = 1; rep <= repeats; rep++) {
         ]);
         if (row.coldBytes === null) throw Error("Incomplete transfer accounting");
       } catch (err) {
+        if (row.missingFixtures) throw err;
         row.error = err.message.replace(/\?[^\s]+/g, "?…").slice(0, 600);
         process.exitCode = 1;
       } finally {

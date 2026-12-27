@@ -80,6 +80,10 @@ test("identifySpeakers validates options and fails fast offline when cache is em
       () => identifySpeakers({ inputPath: wavPath, minTurnSec: 0 }),
       /Invalid minTurnSec/i,
     );
+    await assert.rejects(
+      () => identifySpeakers({ inputPath: wavPath, minTurnSec: 0.04 }),
+      /Invalid minTurnSec/i,
+    );
 
     const badTx = join(dir, "bad.json");
     await writeFile(badTx, "{not-valid-json", "utf8");
@@ -110,7 +114,7 @@ test("identifySpeakers validates options and fails fast offline when cache is em
 
 test(
   "integration: identifySpeakers detects 2 speakers on kobe_90s.wav and aligns transcript across JSON/SRT/VTT/TXT",
-  { skip: !HAS_LOCAL_BENCH },
+  { skip: !HAS_LOCAL_BENCH && "needs local Nemotron Q4 bench files at /private/tmp/td-bench-speakers" },
   async () => {
     const cacheDir = await makeTempCacheWithSymlinks();
     const outDir = await mkdtemp(join(tmpdir(), "td-is-int-"));

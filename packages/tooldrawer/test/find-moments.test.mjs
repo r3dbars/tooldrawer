@@ -5,6 +5,9 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getCacheDir } from "../src/core/cache-dir.mjs";
+import { browserIndex } from "../src/tools/find-moments-browser.mjs";
 import {
   findMoments,
   findMomentsCacheStatus,
@@ -21,6 +24,17 @@ function hasFfmpeg() {
     return false;
   }
 }
+
+test("findMoments rejects fps outside 0.1–2.0 instead of clamping", async () => {
+  await assert.rejects(
+    () => findMoments({ inputPath: "/tmp/unused.mp4", fps: 0 }),
+    (err) => err?.code === "invalid_input" && /Invalid fps/i.test(err.message),
+  );
+  await assert.rejects(
+    () => findMoments({ inputPath: "/tmp/unused.mp4", fps: 3 }),
+    (err) => err?.code === "invalid_input" && /Invalid fps/i.test(err.message),
+  );
+});
 
 test("findMomentsModels exposes pinned TinyCLIP model and tokenizer", async () => {
   const models = await findMomentsModels();
@@ -135,6 +149,18 @@ test("findMoments validates inputs before loading models", async () => {
       (err) => err?.code === "invalid_input",
     );
     await assert.rejects(
+      () => findMoments({ inputPath: fakeVideo, padSec: 61 }),
+      (err) => err?.code === "invalid_input",
+    );
+    await assert.rejects(
+      () => findMoments({ inputPath: fakeVideo, query: "x".repeat(501) }),
+      (err) => err?.code === "invalid_input",
+    );
+    await assert.rejects(
+      () => findMoments({ inputPath: fakeVideo, queries: Array.from({ length: 26 }, (_, i) => `q${i}`) }),
+      (err) => err?.code === "invalid_input",
+    );
+    await assert.rejects(
       () => findMoments({ inputPath: fakeVideo, query: "red", highlights: true }),
       (err) => err?.code === "invalid_input",
     );
@@ -157,12 +183,12 @@ test("findMoments validates inputs before loading models", async () => {
 
 test("findMoments preserves configurable top, fps, padSec and start/end while aligning short-video highlights", async (t) => {
   if (!hasFfmpeg()) {
-    t.skip("ffmpeg not available on PATH");
+    t.skip("needs ffmpeg on PATH");
     return;
   }
   const cacheStatus = await findMomentsCacheStatus();
   if (!cacheStatus.ready) {
-    t.skip("TinyCLIP model not cached locally");
+    t.skip("needs cached TinyCLIP; run npm run models -- --cache first");
     return;
   }
 
@@ -170,7 +196,7 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
   const pics = ["daisy.png", "macaw.webp", "podcast.webp"].map((name) => new URL(name, examplesDir).pathname);
   const speech = new URL("speech/v1/af_heart-draft.mp3", examplesDir).pathname;
   if (!pics.every((p) => existsSync(p)) || !existsSync(speech)) {
-    t.skip("Repo example media not present in checkout");
+    t.skip("needs public/examples media in this checkout");
     return;
   }
 
@@ -235,14 +261,41 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
   }
 });
 
+test("the local index page is isolated and works after its saved models are removed", async (t) => {
+  if (!(await findMomentsCacheStatus()).ready) return t.skip("needs cached TinyCLIP; run npm run models -- --cache first");
+  const { chromium } = await import("playwright-core");
+  const launch = chromium.launchPersistentContext;
+  const isolated = [];
+  let launched = false;
+  t.mock.method(chromium, "launchPersistentContext", async function (...args) {
+    const context = await launch.apply(this, args);
+    launched = true;
+    context.on("page", (page) => page.on("domcontentloaded", () => {
+      isolated.push(page.evaluate(() => crossOriginIsolated));
+    }));
+    return context;
+  });
+  // A running server keeps verified models in memory, so their files may already be gone.
+  const models = new Map();
+  for (const pin of await findMomentsModels()) {
+    const bytes = await readFile(join(getCacheDir(), "find-moments", pin.sha256 + ".bin"));
+    models.set(pin.file, { path: "/nonexistent/" + pin.sha256, bytes });
+  }
+  const input = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  const frames = await browserIndex(input, { timestamps: [0.5, 1.5, 2.5], stepSec: 1, assets: models, onProgress() {} });
+  if (!launched) return t.skip("needs Google Chrome to launch the isolated index page");
+  assert.equal(frames.length, 3);
+  assert.deepEqual(await Promise.all(isolated), [true]);
+});
+
 test("findMoments integration: query, index cache reuse, highlights, clip & thumbnail export", async (t) => {
   if (!hasFfmpeg()) {
-    t.skip("ffmpeg not available on PATH");
+    t.skip("needs ffmpeg on PATH");
     return;
   }
   const cacheStatus = await findMomentsCacheStatus();
   if (!cacheStatus.ready) {
-    t.skip("TinyCLIP model not cached locally (set TOOLDRAWER_CACHE_DIR to run offline integration test)");
+    t.skip("needs cached TinyCLIP; run npm run models -- --cache first (or set TOOLDRAWER_CACHE_DIR)");
     return;
   }
 

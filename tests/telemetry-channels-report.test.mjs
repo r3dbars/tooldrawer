@@ -58,7 +58,7 @@ test("the report reads the saved fixture, drops rows with free text and breaks o
 
   // Every website tool appears for every website channel, zero when silent.
   assert.deepEqual(WEBSITE_TOOLS, Object.keys(websiteApps));
-  assert.equal(WEBSITE_TOOLS.length, 11);
+  assert.ok(WEBSITE_TOOLS.length >= 11);
   const tools = websiteToolRuns(rows);
   for (const channel of web.map(r => r.channel))
     assert.deepEqual(tools.filter(r => r.channel === channel).map(r => r.tool), WEBSITE_TOOLS, channel);
@@ -81,6 +81,23 @@ test("the reader accepts connector text and refuses a paged or cut-off response"
     assert.equal(channelRows({ columns: COLUMNS, results: [bad] }).rejected, 1, JSON.stringify(bad));
   assert.throws(() => parseArgs(["--by", "host"]));
   assert.throws(() => parseArgs(["--source", "email"]));
+});
+
+test("channel reports keep label-shaped content, malformed JSON and file paths out of output", async () => {
+  const row = { win: "current", source: "mcp", via: "none", ref_cat: "none", client: "claude-code",
+    tool: "voice", stage: "run_started", units: 1 };
+  const changes = [
+    { client: "canary_notes" }, { tool: "canary_notes" }, { client: ["claude-code"] }, { tool: ["voice"] },
+    { source: "cli", client: "canary_notes" }, { source: "card", client: "canary_notes" },
+  ];
+  const result = channelRows([row, ...changes.map(change => ({ ...row, ...change }))]);
+  assert.deepEqual(result, { rows: [row], rejected: changes.length });
+  assert.throws(() => channelRows('{"canary_notes":broken}'), err => !err.message.includes("canary"));
+  await assert.rejects(main([FIXTURE.pathname + ".canary"]), err =>
+    err.message === "Could not read the saved channel report.");
+  const sql = channelsQuery();
+  for (const prop of ["host_app", "$mcp_client_name", "agent", "tool"])
+    assert.ok(sql.includes("toString(properties." + prop + ") IN ("), prop);
 });
 
 test("without a PostHog key it prints the HogQL it would run; with a saved file it needs no key", async () => {

@@ -28,7 +28,7 @@ const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "co
 const BLOCKED = new Set(["cors_blocked", "csp_blocked", "blocked_by_client", "redirect_blocked", "sandbox_blocked", "security_error"]);
 const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"]);
 // Where a failure happened, from its fixed code. The first match wins. It also
-// decides the second try: retriesDownload() needs a dropped download at model_fetch.
+// decides whether a network failure reached the download stage for a retry.
 const STAGE_BY_CODE = [
   [/^(quota_exceeded|cache_unavailable|opfs_unavailable|idb_failed|storage_blocked)$/, "model_cache"],
   [/^(hash_mismatch|size_mismatch)$/, "model_verify"],
@@ -225,8 +225,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   // second load in the same visit worked every time. Never while offline,
   // never after the model loaded, and never in a page whose frame runs the
   // engine (the frame retries on its own).
-  const retriesDownload = (error, attemptNo, cold) => safe(() => attemptNo === 1 && cold && !frame &&
-    error?.stage === "model_fetch" && RETRY_DOWNLOAD.has(failureCode(error)) && globalThis.navigator?.onLine !== false) || false;
+  // Only a confirmed cache deletion permits a repair. A failed integrity
+  // check on fresh bytes must never restart a download.
+  const repairable = error => kind === "transcribe" && error?.cacheRemoved === true && error.code === "hash_mismatch";
+  const retriesDownload = (error, attemptNo, cold, network = true) => safe(() => attemptNo === 1 && cold && !frame &&
+    (repairable(error) || network && error?.stage === "model_fetch" && RETRY_DOWNLOAD.has(failureCode(error))) &&
+    globalThis.navigator?.onLine !== false) || false;
   function report(stage, error, fields) {
     safe(() => relay
       ? note({ type: "td", kind: "error", stage, fields, err: {
@@ -371,8 +375,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       if (forwarded) return;
       const fields = { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo,
         ...(ASSET_KINDS.includes(original?.asset) && { asset: original.asset }) };
-      // A GPU failure that the CPU retry may still rescue.
-      if (retryable && (gpu && retriesOnCpu(original) || retriesDownload(original, attemptNo, !ready)))
+      // A saved-only warm-up must never start a download.
+      if ((retryable && gpu && retriesOnCpu(original)) || (input !== null && retriesDownload(original, attemptNo, !ready, retryable)))
         report(stage, original, { ...fields, fallback: true });
       else if (load && !loadReady) failLoad(original, stage, fields);
       else report(stage, original, fields);
@@ -500,7 +504,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         const send = () => {
           try {
             // td: 1 asks a worker that can (the JavaScript Kokoro one) for telemetry notes.
-            worker.postMessage({ kind, gpu, input, td: 1, ...(host.backup && { backup: host.backup }) }, kind === "transcribe" && input?.buffer ? [input.buffer] : []);
+            // Keep the first chunk available if a cold load needs a fresh worker.
+            const transfer = kind === "transcribe" && !cold && input?.buffer ? [input.buffer] : [];
+            worker.postMessage({ kind, gpu, input, td: 1, ...(host.backup && { backup: host.backup }) }, transfer);
           } catch (error) {
             workerFallback(error, input, gpu, attemptNo);
             fallback();
@@ -543,6 +549,16 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         fallback();
       });
     });
+  }
+
+  function retryDownload(input, gpu, onProgress, original) {
+    safe(() => {
+      if (!timing) return;
+      if (!load || loadReady) { load = timer(modelOf(input), backendOf(gpu, input), 2, labelsOf(input, gpu)); loadReady = false; }
+      load.mark("fallback", { backend: backendOf(gpu, input), attempt: 2, fallback: true, ...labelsOf(input, gpu),
+        fallback_reason: mirrorReason(failureCode(original)) });
+    });
+    return attempt(input, gpu, onProgress, 2);
   }
 
   let generation = 0;
@@ -634,7 +650,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     // would after a job, until the tool closes. A failed load is the next
     // job's failure unless `again` starts a fresh one. Resolves like warm().
     preload(again = true, report, { background = false } = {}) {
-      // Once a file or recording joins a background load, its failure is terminal.
+      // Once a file or recording joins, report any final failure on that job.
       if (!background) speculative = false;
       if (ready || pending || warming || (preloadError && !again)) return;
       const revision = generation;
@@ -645,7 +661,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (revision !== generation) return;
         useGPU = gpu;
         clear(idleTimer);
-        await attempt({ prepare: true }, gpu, event => {
+        const progress = event => {
           // The file can arrive between chunks. Keep the measured progress
           // when the job takes over the download, even on a stalled link.
           lastTransfer = event.transfer ? event : null;
@@ -655,7 +671,14 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
             listener(event);
             if (event.phase === "ready") loadedEvent = true;
           }
-        });
+        };
+        const input = { prepare: true };
+        try {
+          await attempt(input, gpu, progress);
+        } catch (error) {
+          if (revision !== generation || !retriesDownload(error, 1, failedCold, false)) throw error;
+          await retryDownload(input, gpu, progress, error);
+        }
       })().then(() => ready || undefined, error => {
         if (revision !== generation) return;
         preloadError = error;
@@ -707,16 +730,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         const original = originals.get(e) ?? e;
         if (!useGPU || !retriesOnCpu(original)) {
           if (!retriesDownload(original, 1, cold && failedCold)) throw e;
-          // The same file again, on the same backend.
-          const gpu = useGPU;
-          safe(() => {
-            if (!timing) return;
-            if (!load || loadReady) { load = timer(modelOf(input), backendOf(gpu, input), 2, labelsOf(input, gpu)); loadReady = false; }
-            load.mark("fallback", { backend: backendOf(gpu, input), attempt: 2, fallback: true, ...labelsOf(input, gpu),
-              fallback_reason: mirrorReason(failureCode(original)) });
-          });
           tell("loading");
-          return attempt(input, gpu, onProgress, 2);
+          if (generation !== revision) throw aborted();
+          return retryDownload(input, useGPU, onProgress, original);
         }
         // Retry once in a fresh CPU runtime. Never retry a cancelled job.
         useGPU = false;
@@ -734,7 +750,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     },
     cancel,
     clear() { cancel(); clear(idleTimer); reset(); },
-    deactivate() { cancel(); deferReset(); },
+    deactivate() { cancel(); globalThis.document?.hidden ? reset() : deferReset(); },
   };
 }
 
@@ -746,6 +762,7 @@ function workerError(data) {
     if (Number.isInteger(data.errorStatus)) error.status = data.errorStatus;
     if (ERROR_STAGES.includes(data.errorStage)) error.stage = data.errorStage;
     if (ASSET_KINDS.includes(data.errorAsset)) error.asset = data.errorAsset;
+    if (data.errorCacheRemoved === true) error.cacheRemoved = true;
     if (data.errorDropped) error.dropped = data.errorDropped;
   });
   return error;
@@ -775,6 +792,7 @@ export function modelError(err, inBrowser = false) {
   if (err?.name === QUOTA || code === "quota_exceeded" || /quota|storage full|not enough (disk )?space/i.test(m))
     return "There isn’t enough browser storage for the model. Free up space and try again.";
   const ref = " (Code: " + code + ")";
+  if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved model was damaged. Reconnect and try again." + ref;
   if (CONNECTION.has(code)) return connMsg("Could not download the local model.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;

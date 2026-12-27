@@ -53,12 +53,40 @@ Run `npm run qa -- tests/qa/start.spec.mjs tests/qa/field/onboarding.spec.mjs te
 
 Run `npm run qa -- tests/qa/e2e-images.spec.mjs` after changing Cutout or Upscale, or their reports. Each tool runs on the website and in a simulated ChatGPT card with synthetic pictures. The spec presses every control in its catalog, checks the saved file, and replays the reports through the Worker in memory. It covers basic, detailed and off on both surfaces, Global Privacy Control and Do Not Track, and one blocked model download per tool. With `E2E_PROD=1` the website and card flows run against production as `X-ToolDrawer-Probe: audit`, and `E2E_OUT=<file>` lists the event IDs to look up in PostHog.
 
+## Image Generator
+
+Run `npm run qa -- tests/qa/image-generator.spec.mjs` after changing the private generator's panel or its progress. It mounts the real panel with the site's styles in desktop Chrome and scripts the engine, so it needs no GPU or model files. It checks the action and Cancel through a download and a drawing, a cancelled download, editing consent, **View full size** and the saved PNG. It also checks that Clear cache on the ordinary site deletes a saved image model only after a yes, and never while another tab uses it. It doesn't cover inference or the preview server.
+
 ## Chat panel size
 
 Run `npm run qa -- --grep 'auto-sized chat|vertical swipes'`.
 
 - The chat test resizes a simulated host after a long paste. It counts resize messages to catch a panel that keeps changing its own height.
 - The Text to Speech test plays real speech, pauses and swipes up from the waveform. Only a tap or sideways drag should change the playback position.
+
+## Without a connection
+
+Run `QA_MODEL_CACHE=1 npm run qa -- tests/qa/offline-restart.spec.mjs tests/qa/offline-second-file.spec.mjs` after changing the service worker, a worker's libraries or how a model is saved. The first closes a real browser and opens it again with no connection. It also checks an ordinary online visit with the worker on: the site's own files, the usage reports and a release that has no `/sw.js`. Every other browser test blocks the service worker, because `page.route()` does not see requests made through one. See [what works without a connection](model-delivery.md#without-a-connection).
+
+## Replay cached runtimes in local Chrome
+
+Use this for a development test that needs the real JavaScript and WebAssembly while offline. Start with an isolated Mac, a disposable Playwright profile and a trusted local command that honors `QA_CHROME_PATH`. Keep the run's network restrictions in place. The helper handles Chrome runtime requests only. It does not isolate the command, supply models or samples, or cover browsers launched separately. The stock `scripts/qa/local-only.mjs` guard blocks Chrome's profile socket. Use a browser-capable offline environment, and stop if one is unavailable.
+
+Point `RUNTIME_CACHE` at an existing directory outside Git. Each of the 12 entries in [runtime-pins.json](../scripts/qa/runtime-pins.json) needs one file. Its name is the lowercase hex SHA-256 of the UTF-8 string `https://cdn.jsdelivr.net` followed by the exact path. Its contents must match the listed length and SHA-256. There is no download step or network fallback. When updating a runtime, review its exact paths against [offline-code.js](../src/tools/offline-code.js) and verify the new bytes independently before changing the pins.
+
+For example, with cached weights and two free loopback ports, run a single selected flow in a slot.
+
+```sh
+QA_PORT=59460 QA_MODEL_CACHE=1 QA_OFFLINE_WEIGHTS=1 \
+TOOLDRAWER_DIAGNOSTICS=audit TOOLDRAWER_QA_RUN="$(uuidgen)" QA_RUN="$(node scripts/loop/qa-run.mjs)" \
+npm run loop:slot -- run --owner "local runtime replay" -- \
+  node scripts/qa/runtime-replay.mjs --cache "$RUNTIME_CACHE" --port 59461 -- \
+  npm run qa -- botanical-example.spec.mjs --grep "macaw.webp saves a 4x PNG"
+```
+
+The helper checks every file before starting the command. Both `cdn.jsdelivr.net` and `fastly.jsdelivr.net` use the same checked bytes on loopback. Chrome gets a temporary launcher and trusts only the additional key generated for this run by Node and OpenSSL. Other nonlocal hostnames fail resolution. Neither a system certificate nor a browser preference is installed.
+
+Match the printed `qa_run` to the Playwright report. Check the counts for each host and inspect the saved output. A denied request, zero runtime GETs or a failed command fails the replay. The counts alone cannot prove inference or a successful export. Keep release and real delivery tests on their usual path without replay.
 
 ## Photo Upscaler
 

@@ -118,7 +118,4 @@
   .standalone .tx-status-deck .deck-prog i {
     box-shadow: none;
   }
-  .standalone [data-panel="transcribe"] .err {
-    --signal-ink: light-dark(#a77a08, #f5cc58);
-  }
 }

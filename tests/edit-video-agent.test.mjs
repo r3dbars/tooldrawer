@@ -185,6 +185,26 @@ test("each cleanup can be left out", async () => {
   near(pauses.removedSec, 2.2);
 });
 
+test("words can be listed first, then cut by position without listening again", async () => {
+  const file = await video(), { analysis, blob } = await run(file, { analyzeOnly: true });
+  assert.equal(blob, undefined, "listing saves no video");
+  assert.deepEqual(analysis.pieces.map(piece => piece.text), ["Hello,", "um", "there.", "", "Again,", "", "friends."]);
+  // It crosses from the command to the page as JSON and back.
+  const saved = JSON.stringify(analysis);
+  workers = [];
+  const cut = await run(file, { analysis: JSON.parse(saved), cuts: [[4, 5]] });
+  assert.equal(workers.length, 0);
+  assert.deepEqual([cut.fillerCuts, cut.pauseCuts, cut.chosenWords], [1, 2, 1]);
+  const { frames } = await read(cut.blob);
+  for (const gone of [1.2, 2.9, 3.7, 4.9]) assert.ok(!frames.has(Math.round(gone * FPS)), gone + " s is still there");
+  for (const kept of [0.4, 2, 6.4]) assert.ok(frames.has(Math.round(kept * FPS)), kept + " s is missing");
+
+  const only = await run(file, { analysis: JSON.parse(saved), cuts: [[0, 0]], removeFillers: false, shortenPauses: false });
+  assert.deepEqual([only.fillerCuts, only.pauseCuts, only.chosenWords], [0, 0, 1]);
+  const after = (await read(only.blob)).frames;
+  assert.ok(!after.has(0.5 * FPS | 0) && after.has(1.2 * FPS) && after.has(3.7 * FPS | 0), "a cut left out of the next call is back");
+});
+
 test("a pause that shows something stays in and is counted as held", async () => {
   newShot = true;
   const result = await run(await video(), { removeFillers: false, shortenPauses: true });
@@ -339,7 +359,7 @@ test("the bundle is one browser module without the page, its reports or Node", a
   });
   assert.match(text, /new URL\("\.\/worker\.js",import\.meta\.url\)/);
   const own = Object.keys(metafile.inputs).filter(name => !name.includes("node_modules/")).sort();
-  assert.deepEqual(own, [...["agent", "caption-paint", "caption-text", "cut-short", "cuts", "edits", "media", "scratch", "split-scenes", "support"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
+  assert.deepEqual(own, [...["agent", "caption-paint", "caption-text", "cut-ranges", "cut-short", "cuts", "edits", "media", "scratch", "split-scenes", "support"].map(name => `src/tools/edit-video/${name}.js`), "src/tools/limits.js"]);
   const [bundle] = Object.values(metafile.outputs);
   assert.deepEqual(bundle.exports, ["run"]);
   assert.deepEqual(bundle.imports, []);

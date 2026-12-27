@@ -13,6 +13,7 @@ import {
   resetPicker,
   nextTask,
 } from "./controls.js";
+import { limitedDevice } from "./device.js";
 import { workerLoad } from "./worker-load.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey } from "../ui/components/controls.js";
@@ -73,6 +74,10 @@ export async function runFindMoments(ctx, files) {
   const wsSignal = workspaceController.signal;
   signal.addEventListener("abort", () => workspaceController.abort(signal.reason), { once: true });
 
+  // After the weights arrive, prepare at most one batch during session setup.
+  // A worker without a session progress event simply waits for init as before.
+  let sessionStarting;
+  const starting = new Promise(resolve => { sessionStarting = resolve; });
   let modelInitProgress = 0;
   const workerClient = createWorkerClient(wsSignal, (msg) => {
     if (signal.aborted) return;
@@ -83,6 +88,7 @@ export async function runFindMoments(ctx, files) {
     } else if (msg.stage === "model_session") {
       load.fetched();
       ctx.status("Starting video search model…", 0.32);
+      if (!limitedDevice()) sessionStarting();
     }
   });
   ctx.cleanup(() => {
@@ -108,23 +114,30 @@ export async function runFindMoments(ctx, files) {
   const load = workerLoad("find-moments", signal);
   try {
     // Only init failures belong to the model. Metadata can fail independently.
-    const [, meta] = await Promise.all([
-      workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }).then(load.ready, error => {
-        load.fail(error);
-        throw error;
-      }),
-      loadVideoMetadata(scanVideo, scanUrl, signal),
+    let initialized = false;
+    const ready = workerClient.call("init", { base: resolveOrigin() + "/edit-video-runtime/" }).then(() => {
+      load.ready();
+      initialized = true;
+      if (!wsSignal.aborted) ctx.status("Scanning video…", 0.35);
+    }, error => {
+      load.fail(error);
+      workspaceController.abort(error);
+      throw error;
+    });
+    const [meta] = await Promise.all([
+      loadVideoMetadata(scanVideo, scanUrl, wsSignal),
+      Promise.race([starting, ready]),
     ]);
-    signal.throwIfAborted();
+    wsSignal.throwIfAborted();
 
     duration = meta.duration;
     sampledFps = adaptiveFps(duration);
     const step = 1 / sampledFps;
     const timestamps = sampleTimestamps(duration, sampledFps);
 
-    ctx.status("Scanning video…", 0.35);
     frames = await scanFrames(file, scanVideo, timestamps, step, {
-      signal,
+      signal: wsSignal,
+      ready: initialized ? undefined : ready,
       encode: (frames, count) => workerClient.call("encodeFrames", { frames, count }, [frames.buffer]),
       onBatch: () => load.firstInfer(),
       thumbnail() {
@@ -132,7 +145,7 @@ export async function runFindMoments(ctx, files) {
         return thumbCanvas.toDataURL("image/jpeg", 0.72);
       },
       onFrame(fraction) {
-        ctx.status("Scanning video…", 0.35 + 0.63 * fraction);
+        if (initialized) ctx.status("Scanning video…", 0.35 + 0.63 * fraction);
         return nextTask();
       },
     });
@@ -222,7 +235,7 @@ export async function runFindMoments(ctx, files) {
   const inputWrap = el("div", "fm-input-wrap");
   const queryInput = el("input", "fm-query");
   queryInput.type = "search";
-  queryInput.placeholder = "Describe a moment, e.g. holding up a red shoe";
+  queryInput.placeholder = "Describe a moment";
   queryInput.setAttribute("aria-label", "Describe a moment to find in this video");
   queryInput.setAttribute("data-focus-result", "");
 
@@ -253,6 +266,10 @@ export async function runFindMoments(ctx, files) {
 
   searchActions.append(keyRow, bestChip);
   searchForm.append(inputWrap, searchActions, photoInput);
+
+  // A failed search keeps the last results, so say beside the field that they are not new.
+  const searchNote = el("p", "fm-clip-note");
+  searchNote.setAttribute("role", "status");
 
   const refChipRow = el("div");
   refChipRow.hidden = true;
@@ -322,9 +339,64 @@ export async function runFindMoments(ctx, files) {
     padBar.append(btn);
     return btn;
   });
-  const summaryMeta = el("span");
-  summaryRight.append(padBar, summaryMeta);
+  summaryRight.append(padBar);
   summaryRow.append(summaryText, summaryRight);
+
+  // One pair of save buttons for the highlighted moment, beside the clip length.
+  // Inside the cards they opened and closed with each choice and moved the list.
+  const chosen = () => state.moments[state.selectedIndex];
+  const clipNote = el("p", "fm-clip-note");
+  clipNote.setAttribute("role", "status");
+  const say = message => { clipNote.textContent = message; };
+  const saveFrameBtn = button("Save frame", async () => {
+    const m = chosen();
+    if (!m) return;
+    say("");
+    saveFrameBtn.disabled = true;
+    saveFrameBtn.textContent = "Saving…";
+    try {
+      const pngBlob = await captureFramePng(player, m.peakSec, wsSignal);
+      if (!wsSignal.aborted) {
+        if (!pngBlob) throw new Error("No frame to save");
+        const stamp = formatTimestamp(m.peakSec).replaceAll(":", "m") + "s";
+        save(pngBlob, outputName(file.name, `frame-${stamp}.png`, `frame-${stamp}.png`));
+      }
+    } catch (err) {
+      if (!isAbortError(err, wsSignal)) say("Could not save this frame. Try playing the video first.");
+    } finally {
+      if (!wsSignal.aborted) {
+        saveFrameBtn.disabled = !chosen();
+        saveFrameBtn.textContent = "Save frame";
+      }
+    }
+  });
+  const saveClipBtn = button("Save clip", async () => {
+    const m = chosen();
+    if (!m) return;
+    say("");
+    saveClipBtn.disabled = true;
+    saveClipBtn.textContent = "Saving clip…";
+    try {
+      const trimmed = await trimMomentClip(file, m.start, m.end, wsSignal);
+      if (wsSignal.aborted) return;
+      if (trimmed) {
+        const stamp = formatTimestamp(m.start).replaceAll(":", "m") + "s";
+        save(
+          trimmed.blob,
+          outputName(file.name, `moment-${m.rank}-${stamp}.${trimmed.ext}`, `moment-${m.rank}.${trimmed.ext}`),
+        );
+      } else say("Clip trim isn't supported in this browser. Use Save frame or Copy timestamps.");
+    } catch (err) {
+      if (!isAbortError(err, wsSignal)) say("Could not trim this clip here. Try Save frame or Copy timestamps.");
+    } finally {
+      if (!wsSignal.aborted) {
+        saveClipBtn.disabled = !chosen();
+        saveClipBtn.textContent = "Save clip";
+      }
+    }
+  });
+  const saveRow = el("div", "fm-saves");
+  saveRow.append(padBar, saveClipBtn, saveFrameBtn, clipNote);
 
   const listEl = el("div", "fm-list");
   const exportBar = el("div", "fm-exports");
@@ -335,7 +407,7 @@ export async function runFindMoments(ctx, files) {
     if (!chapters) return;
     clearTimeout(copyTimer);
     try {
-      await copyResult(chapters, "timestamps");
+      await copyResult(chapters, "result");
       copyBtn.textContent = "Copied";
     } catch {
       copyBtn.textContent = "Copy failed";
@@ -362,23 +434,40 @@ export async function runFindMoments(ctx, files) {
 
   exportBar.append(copyBtn, saveJsonBtn);
 
-  const sendBtn = button("Send to chat", async () => {
+  let sendTimer;
+  function resetSend() {
     if (sendBtn.ariaBusy === "true") return;
+    clearTimeout(sendTimer);
+    sendBtn.disabled = !state.moments.length;
+    sendBtn.textContent = "Send to chat";
+  }
+  const sendBtn = button("Send to chat", async () => {
+    if (sendBtn.disabled || sendBtn.hidden || !sendBtn.isConnected || wsSignal.aborted) return;
+    const snapshot = state.moments;
+    const activation = ctx.activation;
+    sendBtn.disabled = true;
     control("host.send_context", { tool: ctx.tool?.id });
     sendBtn.ariaBusy = "true";
     sendBtn.textContent = "Sending…";
-    const chapters = formatChapters(state.moments);
-    const ok = await ctx.onSendToHost({
-      summary: chapters || "No matching moments found.",
-      structured: {
-        mode: state.mode,
-        query: state.query || null,
-        durationSec: Math.round(duration * 100) / 100,
-        moments: state.moments.map(({ frameIndex: _unused, ...rest }) => rest),
-      },
-    });
+    let ok;
+    try {
+      ok = await ctx.onSendToHost?.({
+        summary: formatChapters(snapshot),
+        structured: {
+          mode: state.mode,
+          query: state.query || null,
+          durationSec: Math.round(duration * 100) / 100,
+          moments: snapshot.map(({ frameIndex: _unused, ...rest }) => rest),
+        },
+      });
+    } catch {
+      ok = false;
+    }
+    if (wsSignal.aborted) return;
     sendBtn.ariaBusy = "false";
+    if (!sendBtn.isConnected || snapshot !== state.moments || activation !== ctx.activation) return resetSend();
     sendBtn.textContent = ok ? "Sent" : "Use Copy";
+    sendTimer = setTimeout(resetSend, 1800);
   });
   if (!ctx.isStandalone?.()) {
     sendBtn.dataset.share = "";
@@ -386,7 +475,7 @@ export async function runFindMoments(ctx, files) {
     exportBar.append(sendBtn);
   }
 
-  root.append(searchForm, refChipRow, stage, summaryRow, listEl, exportBar);
+  root.append(searchForm, searchNote, refChipRow, stage, summaryRow, saveRow, listEl, exportBar);
 
   // ---- Playback wiring ----
   let rafId = 0;
@@ -454,6 +543,7 @@ export async function runFindMoments(ctx, files) {
   ctx.cleanup(() => {
     cancelAnimationFrame(rafId);
     clearTimeout(copyTimer);
+    clearTimeout(sendTimer);
     player.pause();
   });
 
@@ -463,10 +553,9 @@ export async function runFindMoments(ctx, files) {
   function syncSelection() {
     for (let i = 0; i < cardRefs.length; i++) {
       const selected = i === state.selectedIndex;
-      const { card, mainBtn, footer } = cardRefs[i];
+      const { card, mainBtn } = cardRefs[i];
       card.classList.toggle("is-selected", selected);
       mainBtn.setAttribute("aria-pressed", selected ? "true" : "false");
-      footer.hidden = !selected;
     }
     for (let i = 0; i < markerRefs.length; i++) {
       const selected = i === state.selectedIndex;
@@ -481,6 +570,7 @@ export async function runFindMoments(ctx, files) {
     const moment = state.moments[index];
     if (!moment) return;
     state.selectedIndex = index;
+    say("");
     syncSelection();
     try {
       player.currentTime = moment.start;
@@ -552,7 +642,7 @@ export async function runFindMoments(ctx, files) {
 
     const count = state.moments.length;
     if (state.mode === "highlights") {
-      summaryText.textContent = count ? `${count} best moments found` : "No standout moments detected";
+      summaryText.textContent = count ? `${count} best ${count === 1 ? "moment" : "moments"} found` : "No standout moments detected";
     } else if (state.mode === "image") {
       summaryText.textContent = count
         ? `${count} matching ${count === 1 ? "moment" : "moments"} for reference photo`
@@ -562,11 +652,13 @@ export async function runFindMoments(ctx, files) {
         ? `${count} ${count === 1 ? "moment" : "moments"} matching “${state.query}”`
         : `No close matches for “${state.query}”`;
     }
-    summaryMeta.textContent = `${frames.length} ${frames.length === 1 ? "scene" : "scenes"} checked`;
 
     copyBtn.disabled = count === 0;
+    saveClipBtn.disabled = saveFrameBtn.disabled = count === 0;
+    say("");
+    searchNote.textContent = "";
     saveJsonBtn.disabled = count === 0;
-    sendBtn.disabled = count === 0;
+    resetSend();
 
     listEl.replaceChildren();
     cardRefs = [];
@@ -601,79 +693,16 @@ export async function runFindMoments(ctx, files) {
       const body = el("div", "fm-card-body");
       const top = el("div", "fm-card-top");
       const timeRange = el("span", "fm-time", `${formatTimestamp(m.start)} – ${formatTimestamp(m.end)}`);
-      const badge = el("span", m.confidence === "high" ? "fm-badge is-high" : "fm-badge", m.reason);
-      top.append(timeRange, badge);
+      top.append(timeRange);
+      // The order already ranks the moments. Only a doubtful match needs a word.
+      if (state.mode !== "highlights" && m.confidence === "low") top.append(el("span", "fm-badge", m.reason));
       body.append(top);
 
       mainBtn.append(thumbWrap, body);
 
-      const footer = el("div", "fm-card-footer");
-      footer.hidden = !selected;
-
-      const actionsRow = el("div", "fm-card-actions");
-      const clipNote = el("div", "fm-clip-note");
-      clipNote.hidden = true;
-
-      const saveFrameBtn = button("Save frame", async () => {
-        saveFrameBtn.disabled = true;
-        const prev = saveFrameBtn.textContent;
-        saveFrameBtn.textContent = "Saving…";
-        try {
-          const pngBlob = await captureFramePng(player, m.peakSec, wsSignal);
-          if (!wsSignal.aborted && pngBlob) {
-            const stamp = formatTimestamp(m.peakSec).replaceAll(":", "m") + "s";
-            save(pngBlob, outputName(file.name, `frame-${stamp}.png`, `frame-${stamp}.png`));
-          }
-        } catch (err) {
-          if (!isAbortError(err, wsSignal)) {
-            clipNote.textContent = "Could not save this frame. Try playing the video first.";
-            clipNote.hidden = false;
-          }
-        } finally {
-          if (!wsSignal.aborted) {
-            saveFrameBtn.disabled = false;
-            saveFrameBtn.textContent = prev;
-          }
-        }
-      });
-
-      const saveClipBtn = button("Save clip", async () => {
-        saveClipBtn.disabled = true;
-        clipNote.hidden = true;
-        const prev = saveClipBtn.textContent;
-        saveClipBtn.textContent = "Saving clip…";
-        try {
-          const trimmed = await trimMomentClip(file, m.start, m.end, wsSignal);
-          if (wsSignal.aborted) return;
-          if (trimmed) {
-            const stamp = formatTimestamp(m.start).replaceAll(":", "m") + "s";
-            save(
-              trimmed.blob,
-              outputName(file.name, `moment-${m.rank}-${stamp}.${trimmed.ext}`, `moment-${m.rank}.${trimmed.ext}`),
-            );
-          } else {
-            clipNote.textContent = "Clip trim isn't supported in this browser. Use Save frame or Copy timestamps.";
-            clipNote.hidden = false;
-          }
-        } catch (err) {
-          if (!isAbortError(err, wsSignal)) {
-            clipNote.textContent = "Could not trim this clip here. Try Save frame or Copy timestamps.";
-            clipNote.hidden = false;
-          }
-        } finally {
-          if (!wsSignal.aborted) {
-            saveClipBtn.disabled = false;
-            saveClipBtn.textContent = prev;
-          }
-        }
-      });
-
-      actionsRow.append(saveFrameBtn, saveClipBtn);
-      footer.append(actionsRow, clipNote);
-
-      card.append(mainBtn, footer);
+      card.append(mainBtn);
       listEl.append(card);
-      cardRefs.push({ card, mainBtn, footer });
+      cardRefs.push({ card, mainBtn });
     });
   }
 
@@ -722,6 +751,7 @@ export async function runFindMoments(ctx, files) {
     } catch (err) {
       if (!isAbortError(err, wsSignal) && gen === searchGen) {
         reportError("model_infer", err, { tool: "find-moments" });
+        searchNote.textContent = "Could not search for that. Press Find to try again.";
       }
     } finally {
       if (gen === searchGen) {
@@ -757,6 +787,7 @@ export async function runFindMoments(ctx, files) {
     } catch (err) {
       if (!isAbortError(err, wsSignal) && gen === searchGen) {
         reportError("input_decode", err, { tool: "find-moments" });
+        searchNote.textContent = "Could not match this photo. Try a JPG, PNG or WebP.";
       }
     } finally {
       if (gen === searchGen) {

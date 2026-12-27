@@ -8,7 +8,7 @@
 // mirror_gzip (.bin.gz with Content-Encoding or gunzipSync fallback + gzip-drop
 // Range resume) -> mirror (.bin) -> pinned origin with zero tool code changes.
 import { createHash } from "node:crypto";
-import { readFile, readdir, stat, unlink } from "node:fs/promises";
+import { readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
@@ -22,7 +22,7 @@ import {
   originUrlOf,
   resolveTransferAccounting,
 } from "../shared/delivery-policy.js";
-import { fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, saveModel } from "./assets.mjs";
+import { fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, isInsideDir, readVerifiedCacheFile, saveModel, sweepCacheDebris } from "./assets.mjs";
 import { assetLookup, download as measureDownload } from "./diagnostics.mjs";
 import { networkError, ToolError } from "./errors.mjs";
 import { atomicWriteFile, sha256, stderrLog } from "./io.mjs";
@@ -34,7 +34,6 @@ const STALLED_MS = 30_000;
 const WAITS_MS = [500, 2000, 5000];
 const BUSY = [408, 425, 429];
 const LONGEST_WAIT_MS = 30_000;
-const ABANDONED_MS = 7 * 86_400_000;
 
 export const IN_CHECKOUT = !import.meta.url.includes("/node_modules/");
 
@@ -80,14 +79,22 @@ const partialPath = (dir, model) => join(dir, `.download-${model.sha256}.part`);
 const places = (folder, model) =>
   [...new Set([originCacheDir(folder), getCacheDir(), ...getFallbackCacheDirs()])].map(dir => join(dir, model.sha256 + ".bin"));
 
-async function findSaved(folder, model) {
+async function findSaved(folder, model, { repair = false } = {}) {
   for (const path of places(folder, model)) {
-    const info = await stat(path).catch(() => null);
-    if (!info?.isFile() || info.size !== model.bytes) continue;
-    const bytes = await readFile(path).catch(() => null);
-    if (bytes && sha256(bytes) === model.sha256) return { path, bytes };
+    const bytes = await readVerifiedCacheFile(path, {
+      expectedBytes: model.bytes,
+      expectedSha256: model.sha256,
+      repair: repair && isInsideDir(getCacheDir(), path),
+    });
+    if (bytes) return { path, bytes };
   }
   return null;
+}
+
+// QA inventory must leave damaged files in the original cache untouched.
+export async function findCachedOrigin(folder, model) {
+  const saved = await findSaved(folder, model);
+  return saved && { path: saved.path, sha256: model.sha256 };
 }
 
 function askedWait(headers) {
@@ -147,6 +154,10 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
       let total = 0;
       for await (const piece of response.body) {
         patient();
+        // A mirror may serve the original instead of a smaller gzip copy.
+        if (total + piece.length > model.bytes) {
+          throw fail(`The download of ${model.name} is larger than expected.`, "size_mismatch");
+        }
         chunks.push(piece);
         total += piece.length;
         onProgress?.({ modelKey, fileName, loaded: Math.min(total, model.bytes), total: model.bytes });
@@ -156,7 +167,7 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
       let compressed = false;
       if (isGzipMagic(raw) && !(raw.length === model.bytes && sha256(raw) === model.sha256)) {
         try {
-          decoded = gunzipSync(raw);
+          decoded = gunzipSync(raw, { maxOutputLength: model.bytes });
           compressed = true;
         } catch {
           throw fail(`Failed to decompress ${model.name}.`, "decompress_failed");
@@ -204,6 +215,9 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
         onProgress?.({ modelKey, fileName, loaded: used, total: model.bytes });
       }
     } catch (streamErr) {
+      // A bad gzip trailer can surface after the final block. There is
+      // no remaining range to request, so retry from the beginning.
+      if (state.checked === model.bytes) state.checked = 0;
       if ((requestedGzip || gzipHeader) && isDecompressError(streamErr)) {
         throw fail(`Failed to decompress ${model.name}.`, "decompress_failed");
       }
@@ -235,14 +249,6 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
 
 const mayPass = error => error?.code === "network_error" && error.errCode && (!(error.status < 500) || BUSY.includes(error.status));
 
-async function dropAbandoned(dir, now = Date.now()) {
-  for (const name of await readdir(dir).catch(() => [])) {
-    if (!/^\.download-[0-9a-f]{64}\.part$/.test(name)) continue;
-    const path = join(dir, name);
-    const info = await stat(path).catch(() => null);
-    if (info && now - info.mtimeMs > ABANDONED_MS) await unlink(path).catch(() => {});
-  }
-}
 
 async function download(model, dir, options) {
   const { signal, waits = WAITS_MS } = options;
@@ -271,7 +277,7 @@ async function download(model, dir, options) {
           state.wait = 0;
           await transferTarget(model, target, state, options);
           if (partial) await unlink(partial).catch(() => {});
-          if (dir) await dropAbandoned(dir);
+          if (dir) await sweepCacheDebris(dir);
           return { bytes: state.bytes, transfer: state.transfer, fallbacks };
         } catch (error) {
           lastError = error;
@@ -291,6 +297,7 @@ async function download(model, dir, options) {
     throw lastError ?? coded(networkError(`Could not download ${model.name}.`, "Check your connection and retry.", { model: model.name }), "fetch_failed");
   } catch (error) {
     if (partial && state.checked) await atomicWriteFile(partial, state.bytes.subarray(0, state.checked)).catch(() => {});
+    else if (partial) await unlink(partial).catch(() => {});
     if (fallbacks.length && error && typeof error === "object") {
       error.fallbacks = fallbacks;
       if (error.details && typeof error.details === "object") error.details = { ...error.details, fallbacks };
@@ -312,19 +319,20 @@ export function fetchOriginModel(folder, toolTitle, model, options = {}) {
   const get = async dir => await measureDownload(async () => await download(model, dir, options), []);
   return assetLookup(async () => {
     signal?.throwIfAborted();
+    const dir = originCacheDir(folder);
+    await sweepCacheDebris(dir);
     const done = (found, cached) => ({ ...found, sha256: model.sha256, cached, source: cached ? "cache" : "network" });
-    const saved = await findSaved(folder, model);
+    const saved = await findSaved(folder, model, { repair: true });
     if (saved) return done(saved, true);
     if (offline) {
       throw coded(networkError(`${toolTitle}'s models are not on this computer yet, and offline mode is on.`,
         offlineHint ?? "Run it once with offline mode off, or run `tooldrawer cache prepare` while online.", { model: model.name }), "offline");
     }
-    const dir = originCacheDir(folder);
     let entered = false;
     try {
       return await withModelLock(dir, model.sha256, signal, async () => {
         entered = true;
-        const meanwhile = await findSaved(folder, model);
+        const meanwhile = await findSaved(folder, model, { repair: true });
         if (meanwhile) return done(meanwhile, true);
         const { bytes, transfer, fallbacks } = await get(dir);
         const path = await saveModel(dir, model.sha256, bytes).catch(error => {
@@ -359,8 +367,17 @@ export async function prepareOriginModels(folder, toolTitle, pins, options = {})
 
 export async function originCacheStatus(folder, pins) {
   const files = await Promise.all(expandOriginModels(pins).map(async model => {
-    const found = await Promise.all(places(folder, model).map(path => stat(path).then(info => info.isFile() && info.size === model.bytes, () => false)));
-    return { name: model.name, bytes: model.bytes, cached: found.includes(true) };
+    const cached = Boolean(await findSaved(folder, model));
+    let corrupt = false;
+    if (!cached) {
+      for (const path of places(folder, model)) {
+        if ((await stat(path).catch(() => null))?.isFile()) {
+          corrupt = true;
+          break;
+        }
+      }
+    }
+    return { name: model.name, bytes: model.bytes, cached, ...(corrupt ? { corrupt } : {}) };
   }));
   const missingBytes = files.reduce((sum, file) => sum + (file.cached ? 0 : file.bytes), 0);
   return { cacheDir: originCacheDir(folder), ready: !missingBytes, missingBytes, files };

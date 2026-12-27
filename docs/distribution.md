@@ -6,7 +6,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 
 ## Release verification
 
-Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. For this build, each hosted endpoint has ten calls. Eight open panels, and the other two are `find_tool` and `open_tool`. The local CLI lists eight media tools. The local MCP server exposes those eight plus `run_batch`, nine calls in all. Directory approval is a separate check.
+Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. For this build, each hosted endpoint has thirteen calls. Eleven open panels, and the other two are `find_tool` and `open_tool`. The local CLI lists eleven media tools. The local MCP server exposes those eleven plus `run_batch`, twelve calls in all. Directory approval is a separate check.
 
 ### Order for a combined release
 
@@ -23,13 +23,15 @@ A mirror-only refresh after a site release can use the already released commit. 
 
 **ToolDrawer** · Free AI tools that run on your device.
 
-> Read a draft aloud, transcribe a voice memo, clean up a recording, remove a background or enlarge a photo. Choose a file in the browser or chat panel, check the result and save it on your device. No ToolDrawer account or API key required.
+> Read a draft aloud, transcribe a voice memo, clean up a recording, remove a background or enlarge a photo. Caption a video, cut fillers and pauses, reframe it for a vertical screen, find video moments, identify speakers or remove background music. Choose a file in the browser or chat panel, check the result and save it on your device. No ToolDrawer account or API key required.
 >
 > Your chat provider receives what you put in chat. The hosted connector receives tool arguments. For a private draft, paste it directly into the website.
 
+The eleven tools are Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Image Upscaler, Remove Fillers & Pauses, Add Captions, Reframe Video, Find Video Moments, Identify Speakers and Remove Background Music.
+
 [Website](https://tooldrawer.app/) · [Install](https://tooldrawer.app/install) · [Support](https://tooldrawer.app/support) · [Privacy](https://tooldrawer.app/support#privacy) · [npm](https://www.npmjs.com/package/tooldrawer)
 
-Use the [registry manifest](../server.json) for the short description and [plugin icon](../plugin/assets/tooldrawer.png) for the 512 px image.
+Use the [registry manifest](../server.json) for the short description and [plugin icon](../plugin/assets/tooldrawer.png) for the 512 px image. The registry one-liner must stay at or under 100 characters.
 
 ## GitHub
 
@@ -100,7 +102,7 @@ A release already waiting under npm Staged Packages still needs its own approval
 Also still open:
 
 - Commit links in older notes point at development commits and do not open in the mirror.
-- Upload the social preview under Settings → General → Social preview in the mirror. It is [docs/listings/social-preview.png](listings/social-preview.png): 1280 × 640, the five tool icons and the homepage drawer illustration. Only the owner can set it. It lives outside `public/`, so it never enters the Worker bundle. To change it, edit [social-preview.html](listings/social-preview.html) and render it with Chrome:
+- Upload the social preview under Settings → General → Social preview in the mirror. It is [docs/listings/social-preview.png](listings/social-preview.png): 1280 × 640, the eleven tool icons and the homepage drawer illustration. Only the owner can set it. It lives outside `public/`, so it never enters the Worker bundle. To change it, edit [social-preview.html](listings/social-preview.html) and render it with Chrome:
 
   ```sh
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
@@ -142,7 +144,7 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y --ignore-scripts 
 | 1 | Install links | Readers of the README and npm page | Remote, local | [Setup by client](listings/install-links.md) | Commands checked against the catalog | Verify in each client |
 | 2 | [Glama](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer) | Developers comparing servers | Remote | Registry listing | Check the latest crawl against the live catalog | [Claim instructions](listings/README.md#glama) |
 | 3 | [awesome-remote-mcp-servers](https://github.com/punkpeye/awesome-remote-mcp-servers) | GitHub readers looking for hosted servers | Remote | Pull request with Glama badge; tooldrawer.app must link to the Glama listing | [Entry ready](listings/README.md#awesome-remote-mcp-servers). Backlink verified on [the live docs](https://tooldrawer.app/docs#listings) on December 20 | The list requires a star from the submitting account. No star or submission made |
-| 4 | [Docker MCP Catalog](https://github.com/docker/mcp-registry) | Docker Desktop MCP Toolkit users | Remote | Pull request with `servers/tooldrawer/` | [Entry ready](listings/docker-mcp-registry/servers/tooldrawer/), passes the catalog validator | Test in Docker Desktop, then open the pull request |
+| 4 | [Docker MCP Catalog](https://github.com/docker/mcp-registry) | Docker Desktop MCP Toolkit users | Remote | Pull request with `servers/tooldrawer/` | [Entry ready](listings/docker-mcp-registry/servers/tooldrawer/) for all eleven tools, passes the catalog checks in `tests/listings.test.mjs` | Test in Docker Desktop, then open the pull request |
 | 5 | Goose and LM Studio links | Desktop agent and local-model users | Remote, local | App deeplinks for web pages and docs | [Links ready](listings/install-links.md) | Use in docs or listings. The site already has the LM Studio remote link |
 | 6 | [mcpservers.org](https://mcpservers.org/submit) | Directory browsers | Remote | Web form, free review in about two weeks | Submitted December 20 | Check for approval on January 3, 2027 |
 | — | [MCP.Directory](https://mcp.directory/submit) | Directory browsers | Remote | Free review | Receipt confirmed December 20 | Check after December 21 before advertising |
@@ -174,6 +176,7 @@ Use these website links. Only the website link carries the label; the remote MCP
 | LobeHub | `https://tooldrawer.app/?via=lobehub` |
 | MCP Market | `https://tooldrawer.app/?via=mcp_market` |
 | cursor.directory | `https://tooldrawer.app/?via=cursor_dir` |
+| MCP.Directory | `https://tooldrawer.app/?via=mcp_directory` |
 | npm README | `https://tooldrawer.app`, with no label. The report counts these visits as `ref npm` |
 | GitHub README and About | `https://tooldrawer.app`, with no label. The report counts these visits as `ref github` |
 | Product Hunt | `https://tooldrawer.app/?via=producthunt` |

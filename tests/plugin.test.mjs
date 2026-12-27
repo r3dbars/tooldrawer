@@ -55,11 +55,20 @@ test("plugin starters and CLI examples match the submission and setup guides", a
   }
 });
 
+test("the directory description and release notes name every hosted tool", async () => {
+  const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
+  const { release_notes } = plugin.extensions["com.openai"].publication;
+  const titles = TOOL_REGISTRY.map(tool => tool.title);
+  for (const [field, copy] of Object.entries({ release_notes, longDescription: ui.longDescription })) {
+    assert.deepEqual(titles.filter(title => !copy.includes(title)), [], `Missing tools in ${field}`);
+  }
+  assert.match(release_notes, new RegExp(`\\b${titles.length} on-device tools\\b`));
+});
+
 test("submission cases match live tool names and the ToolDrawer support route", async () => {
   const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
-  const { review, publication } = plugin.extensions["com.openai"];
+  const { review } = plugin.extensions["com.openai"];
   assert.equal(ui.supportURL, plugin.homepage + "/support");
-  assert.ok(publication.release_notes.trim());
   const { positive, negative } = review.test_cases;
   assert.equal(positive.length, 5);
   assert.equal(negative.length, 3);
@@ -113,9 +122,10 @@ test("Add buttons use the custom setup until a directory listing URL is set", as
 
 test("the Claude screenshot set covers exactly the tools the directory build opens", async () => {
   const { directoryIds } = await import("../src/edition.js");
+  const { shotTool } = await import("../scripts/claude-review-shots.mjs");
   const read = f => readFileSync(new URL("../" + f, import.meta.url), "utf8");
   const prompts = [...read("plugin/claude-review/prompts.md").matchAll(/^- ([a-z-]+)\.png — .+$/gm)].map(m => m[1]);
-  assert.deepEqual(prompts.toSorted(), [...directoryIds].sort());
+  assert.deepEqual([...new Set(prompts.map(id => shotTool(id)))].sort(), [...directoryIds].sort());
   const steps = read("scripts/capture-claude-review.mjs").match(/const STEPS = \{([\s\S]*?)\n\};/)[1];
   for (const id of prompts) assert.match(steps, new RegExp(`^  (?:async )?"?${id}"?[(:]`, "m"), id + " has a capture step");
 });
@@ -146,14 +156,12 @@ test("the Claude review ZIP holds 3 to 5 chosen screenshots and only their promp
   };
 
   pack();
-  check(["voice", "transcribe", "clean-audio", "cutout", "edit-video"]);
-  pack("edit-video", "upscale", "voice");
-  check(["voice", "upscale", "edit-video"]);
+  check(["transcribe-start", "transcribe", "transcribe-edit"]);
 
   const fails = (ids, message) => assert.throws(() => pack(...ids), e => message.test(String(e.stderr)));
-  fails(["voice", "edit-video"], /3 to 5 screenshots/);
-  fails(all, /3 to 5 screenshots/);
-  fails(["voice", "voice", "edit-video"], /Name each tool once/);
-  fails(["voice", "cutout", "missing"], /missing is not in prompts\.md/);
+  fails(["transcribe", "transcribe-edit"], /3 to 5 screenshots/);
+  fails(["voice", "cutout", "upscale"], /not in prompts\.md/);
+  fails(["transcribe", "transcribe", "transcribe-edit"], /Name each tool once/);
+  fails(["transcribe-start", "transcribe", "missing"], /missing is not in prompts\.md/);
   assert.equal(readFileSync(join(cwd, "plugin/claude-review/prompts.md"), "utf8"), source);
 });

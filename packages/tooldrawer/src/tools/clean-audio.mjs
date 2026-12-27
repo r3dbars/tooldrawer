@@ -174,7 +174,9 @@ export async function openTake(long) {
     async read(from, to) {
       const pcm = new Int16Array(to - from);
       await file.read(pcm, 0, pcm.byteLength, from * 2);
-      return Float32Array.from(pcm, (v) => v / 0x7fff);
+      const samples = new Float32Array(pcm.length);
+      for (let i = 0; i < pcm.length; i++) samples[i] = pcm[i] / 0x7fff;
+      return samples;
     },
     async close() {
       await file.close();
@@ -195,11 +197,11 @@ export async function cleanAudio({
 } = {}) {
   signal?.throwIfAborted();
 
-  if (typeof keepPauseMs !== "number" || !Number.isFinite(keepPauseMs) || keepPauseMs < 0) {
-    throw inputError("keepPauseMs must be a finite number >= 0.", "Pass a non-negative duration in milliseconds (default 450).");
+  if (typeof keepPauseMs !== "number" || !Number.isFinite(keepPauseMs) || keepPauseMs < 0 || keepPauseMs > 10000) {
+    throw inputError("keepPauseMs must be between 0 and 10000.", "Pass a duration in milliseconds (default 450).");
   }
-  if (typeof minPauseMs !== "number" || !Number.isFinite(minPauseMs) || minPauseMs <= 0) {
-    throw inputError("minPauseMs must be a finite number > 0.", "Pass a positive duration in milliseconds (default 900).");
+  if (typeof minPauseMs !== "number" || !Number.isFinite(minPauseMs) || minPauseMs < 50 || minPauseMs > 30000) {
+    throw inputError("minPauseMs must be between 50 and 30000.", "Pass a duration in milliseconds (default 900).");
   }
 
   const absInput = await ensureReadableFile(inputPath);

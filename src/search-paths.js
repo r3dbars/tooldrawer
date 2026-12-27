@@ -9,11 +9,17 @@ export const SEARCH_PATHS = Object.freeze({
   "/remove-background-noise": ["clean-audio", "Remove background noise from a recording"],
   "/upscale-small-image": ["upscale", "Enlarge a small image up to 4×"],
   "/word-by-word-captions": ["add-captions", "Show each word as it’s spoken"],
+  "/add-captions-to-video": ["add-captions", "Add captions to a video"],
   "/remove-filler-words": ["edit-video", "Remove ums and pauses from a video"],
-  "/horizontal-to-vertical-video": ["reframe-video", "Turn a horizontal video vertical"],
+  "/remove-pauses-from-video": ["edit-video", "Cut long pauses from a talking-head video"],
+  "/horizontal-to-vertical-video": ["reframe-video", "Turn a horizontal interview vertical"],
+  "/vertical-video-9-16": ["reframe-video", "Fit a wide video into 9:16"],
   "/find-video-moments": ["find-moments", "Search a video for moments by text or photo"],
+  "/find-video-highlights": ["find-moments", "Find highlight moments in a video"],
   "/who-is-speaking": ["identify-speakers", "See who spoke when in a recording"],
-  "/remove-background-music": ["remove-music", "Remove background music and keep the voice"],
+  "/identify-speakers-in-audio": ["identify-speakers", "Add speaker names to a transcript"],
+  "/remove-background-music": ["remove-music", "Remove background music from a voice recording"],
+  "/remove-music-from-video": ["remove-music", "Remove music from a video and keep the voice"],
   "/podcast-intro": ["clean-audio", "Clean a podcast and make a spoken intro"],
   "/video-dialogue": ["clean-audio", "Clean dialogue without losing video sync"],
   "/fan-noise": ["clean-audio", "Reduce fan noise behind a voice"],
@@ -45,6 +51,12 @@ export const SEARCH_PATHS = Object.freeze({
 export function searchPageTool(pathname) {
   const clean = String(pathname || "").replace(/\/+$/, "").toLowerCase();
   return Object.hasOwn(SEARCH_PATHS, clean) ? SEARCH_PATHS[clean][0] : undefined;
+}
+
+/** True when this page should offer the homepage demo sample: #example or a task page. */
+export function exampleLanding(location = globalThis.location) {
+  if (typeof __SITE_BUILD__ === "undefined" || !location) return false;
+  return location.hash === "#example" || !!searchPageTool(location.pathname);
 }
 
 /** Task pages for one tool, as [path, link text] pairs. */

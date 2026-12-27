@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
-import { BUNDLE_SHA256, bundleWorker, FILES, MAX_ASSET_BYTES, ORT_FILES, OUT, TRANSFORMERS_COMMIT, writeRuntime } from "../scripts/edit-video-runtime.mjs";
+import { BUNDLE_SHA256, bundleWorker, FILES, libraryVersion, MAX_ASSET_BYTES, ORT_FILES, OUT, TRANSFORMERS_COMMIT, writeRuntime } from "../scripts/edit-video-runtime.mjs";
 import { uiSources } from "../scripts/ui-sources.mjs";
 import { videoRuntimeType } from "../src/worker/video-runtime.js";
 
@@ -52,6 +52,28 @@ test("the worker bundle is one file that finds its libraries from its own addres
   assert.ok(!code.includes(process.cwd()), "no local paths");
 });
 
+test("every video worker names its libraries by version only when its own address has one", async () => {
+  const version = libraryVersion();
+  assert.match(version, /^[0-9a-f]{12}$/);
+  for (const tool of ["edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"]) {
+    const code = (await bundleWorker(fileURLToPath(new URL(`../src/tools/${tool}/worker.js`, import.meta.url)))).toString();
+    assert.ok(code.includes(version), tool);
+    // No name may be joined to its folder without going through libraryName().
+    const calls = [...code.matchAll(/import\(\w+\+[^;]{0,60}/g)];
+    assert.ok(calls.length, tool);
+    for (const [call] of calls) assert.match(call, /^import\(\w+\+\w+\(/, tool);
+    // The .mjs and .wasm names are often put together before they are used.
+    assert.doesNotMatch(code, /(?<![\w(])\w+\+"[^"]*\.(?:mjs|wasm)"/, tool);
+  }
+  const { libraryName } = await import("../src/tools/video-libraries.js");
+  assert.equal(libraryName("a.mjs", "https://example.com/worker.js?v=1"), "a.mjs");
+  globalThis.__VIDEO_LIBRARIES__ = "abc";
+  try {
+    assert.equal(libraryName("a.mjs", "https://example.com/worker.js?v=1"), "a.mjs?v=abc");
+    assert.equal(libraryName("a.mjs", "https://example.com/worker.js"), "a.mjs");
+  } finally { delete globalThis.__VIDEO_LIBRARIES__; }
+});
+
 test("the built folder holds the pinned library and one shared processor runtime", { skip: !built && "run npm run build:ui first" }, () => {
   assert.deepEqual(readdirSync(OUT).sort(), [...FILES].sort());
   for (const name of FILES) assert.ok(statSync(path.join(OUT, name)).size <= MAX_ASSET_BYTES, name);
@@ -63,7 +85,8 @@ test("the built folder holds the pinned library and one shared processor runtime
   // blob: workers, so the library asks for the one shared runtime with import().
   const statics = parse(code, { ecmaVersion: "latest", sourceType: "module" }).body.filter(node => node.source);
   assert.deepEqual(statics.map(node => node.source.value), []);
-  assert.deepEqual(code.match(/\bimport\([^)]*\)/g), ['import("./ort.wasm.min.mjs")']);
+  // It passes on its own version, so the worker and the library open one copy of the runtime.
+  assert.deepEqual(code.match(/\bimport\([^)]*\)[^)]*\)[^)]*\)/g), ['import(new URL("./ort.wasm.min.mjs"+new URL(import.meta.url).search,import.meta.url).href)']);
   for (const name of ORT_FILES) {
     assert.deepEqual(readFileSync(path.join(OUT, name)), readFileSync(new URL("../node_modules/onnxruntime-web/dist/" + name, import.meta.url)), name);
   }

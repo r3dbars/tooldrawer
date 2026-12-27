@@ -16,7 +16,7 @@ export const app = { claude: svg('art/apps/claude-color.svg'), openai: mono(svg(
 
 const line = (d, w = 2, box = 24) => `<svg aria-hidden="true" viewBox="0 0 ${box} ${box}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 export const icon = {
-  arrow: line('<path d="M5 12h14M13 6l6 6-6 6"/>', 2.2), up: line('<path d="M12 19V5M6 11l6-6 6 6"/>', 2.4), down: line('<path d="M12 5v14M6 13l6 6 6-6"/>', 2.2),
+  up: line('<path d="M12 19V5M6 11l6-6 6 6"/>', 2.4), down: line('<path d="M12 5v14M6 13l6 6 6-6"/>', 2.2),
   play: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.600c0-1.100 1.200-1.800 2.200-1.200l11.300 7.200c.9.600.9 1.900 0 2.500L9.200 20.300c-1 .6-2.200-.1-2.200-1.200z"/></svg>', stop: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><rect x="5.500" y="5.500" width="13" height="13" rx="2.500"/></svg>',
   copy: line('<rect x="8.500" y="8.500" width="11.500" height="11.500" rx="2.500"/><path d="M15.500 8.500V6A2.500 2.500 0 0 0 13 3.500H6A2.500 2.500 0 0 0 3.500 6v7A2.500 2.500 0 0 0 6 15.500h2.500"/>', 1.9), check: line('<path d="M5 12.500l4.500 4.500L19 7.500"/>', 2.4),
   sound: line('<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z" fill="currentColor"/><path class="w1" d="M15.500 9a4.200 4.200 0 0 1 0 6"/><path class="w2" d="M18.200 6.300a8 8 0 0 1 0 11.400"/><path class="off" d="M16 9.500l5 5M21 9.500l-5 5"/>', 1.9),
@@ -39,6 +39,8 @@ export const TOOLS = [
 // New website tools appear in the static catalog without needing animation assets.
 export const featured = ['voice', 'transcribe', 'clean', 'cutout', 'upscale', 'fillers', 'captions', 'reframe']
   .map(id => TOOLS.find(tool => tool.id === id));
+// The rows and the drawer show eight tools, so every link to the rest says how many there are.
+export const viewAll = `All ${TOOLS.length} tools`;
 // A wide drawer: a front with a label, and a tray with whatever is inside. `id` makes it reachable as #id. See .slot in base.css.
 export const slot = ({ id, label, inside, open = false }) => `<div class="slot${open ? ' open' : ''}" id="${id}"><button class="front" aria-expanded="${open}" aria-controls="${id}-in">${label}</button><div class="tray" id="${id}-in"><div><div class="body">${inside}</div></div></div></div>`;
 // One line to copy: a command or an address. `say` names it for people who can't see it.
@@ -46,6 +48,6 @@ export const cmd = (text, say) => `<div class="cmd"><code>${text.replaceAll('&',
 // "computer" on a wide screen, "phone" on a phone. Use it wherever the copy names the thing in your hands.
 export const device = (computer = 'computer', phone = 'phone') => `<span class="on-computer">${computer}</span><span class="on-phone">${phone}</span>`;
 // The one link each tool chapter ends on.
-export const openTool = id => { const t = TOOLS.find(t => t.id === id); return `<a class="go" href="${SITE}/${t.path}">Open ${t.name.replace('&', '&amp;')}${icon.arrow}</a>`; };
+export const openTool = id => { const t = TOOLS.find(t => t.id === id); return `<a class="go" href="${SITE}/${t.path}">Open ${t.name.replace('&', '&amp;')}</a>`; };
 // How every tool chapter ends: one line of small print, the link, and what the toy needs at the right.
 export const foot = (id, small, right = '') => `<div class="foot"><div><p class="small">${small}</p>${openTool(id)}</div>${right}</div>`;

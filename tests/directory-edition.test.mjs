@@ -1,24 +1,14 @@
 // The Claude directory edition (/mcp/claude and DIRECTORY_HTML) serves only the
-// tools listed in src/edition.js. That list holds every tool today, so nothing
-// else would notice if the filter broke. This file loads the Worker with one
-// tool taken off the list.
+// tools listed in src/edition.js. That list is Speech to Text today. This file
+// checks the production filter and fails if another tool is added without a
+// policy decision (docs/connector-submission.md#claude).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { directoryIds } from "../src/edition.js";
 import { withBuildFiles } from "./build-output.mjs";
 
 const LEFT_OUT = { id: "reframe-video", call: "reframe_video", request: "make a horizontal video vertical" };
-registerHooks({
-  load(url, context, next) {
-    const loaded = next(url, context);
-    if (!url.endsWith("/src/edition.js")) return loaded;
-    const source = String(loaded.source), without = source.replace(`, "${LEFT_OUT.id}"`, "");
-    assert.notEqual(without, source, `src/edition.js no longer lists ${LEFT_OUT.id}`);
-    return { ...loaded, source: without };
-  },
-});
-
 const generatedUrl = new URL("../src/worker/html.generated.js", import.meta.url);
 const skip = !existsSync(generatedUrl) && "run npm run build:ui first";
 
@@ -41,6 +31,16 @@ async function client(path) {
   };
 }
 const idsFound = reply => reply.result.structuredContent.readyNow.map(tool => tool.id);
+const editionText = async () => {
+  const claude = await client("/mcp/claude");
+  const tools = await claude.tools();
+  const { resources } = (await claude.send("resources/list")).result;
+  return JSON.stringify({ instructions: claude.instructions, tools, resource: resources[0] });
+};
+
+test("the Claude directory edition is Speech to Text until Anthropic agrees otherwise", () => {
+  assert.deepEqual(directoryIds, ["transcribe"]);
+});
 
 test("a tool left off the edition list cannot be seen, opened or found in the Claude edition", { skip }, async () => {
   const claude = await client("/mcp/claude"), tools = await claude.tools();
@@ -63,6 +63,13 @@ test("the full connector still serves a tool the Claude edition leaves out", { s
   assert.ok((await full.tools()).some(tool => tool.name === LEFT_OUT.call));
   assert.equal((await full.call("open_tool", { tool_id: LEFT_OUT.id })).result.structuredContent.tab, LEFT_OUT.id);
   assert.equal(idsFound(await full.call("find_tool", { query: LEFT_OUT.request }))[0], LEFT_OUT.id);
+});
+
+test("focused wording never names a call the edition does not list", { skip }, async () => {
+  const text = await editionText();
+  assert.doesNotMatch(text, /read_aloud|clean_audio|cutout|upscale|edit_video|add_captions|reframe_video|find_moments|identify_speakers|remove_music|kokoro|photo background/i);
+  assert.match(text, /transcribe_audio/);
+  assert.match(text, /Speech to Text/);
 });
 
 test("both endpoints refuse a removed tool and an old argument that chats may still send", { skip }, async () => {

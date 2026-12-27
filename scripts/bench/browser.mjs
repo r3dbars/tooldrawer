@@ -1,6 +1,6 @@
 import { fixtures } from "./fixtures.mjs";
 import { errors, audioStats, maskScores, cleanupScores } from "./metrics.mjs";
-import { load, smooth3x } from "./models.mjs";
+import { load, smooth4x } from "./models.mjs";
 import { regionScores, binaryMask, psnr, enclosedHoles } from "./quality.mjs";
 import { speakable } from "./references-legacy.mjs";
 
@@ -16,15 +16,16 @@ async function toolScore(task, reference, out, input) {
   if (task === "identify-speakers") return (await import("./tasks/media-tools.mjs")).identifySpeakersScore(reference, out);
   if (task === "remove-music") return (await import("./tasks/media-tools.mjs")).removeMusicScore(reference, out);
   if (task === "cutout-hard") {
-    const scores = maskScores(reference, out), truth = binaryMask(reference), cut = binaryMask(out);
-    const holes = enclosedHoles(truth, cut, 512, 512);
-    return { ...scores, ...regionScores(truth, cut, 512, 512, 2), falseHoles: holes.falseHoles, falseHoleShare: holes.falseHoleShare };
+    // Square fixtures: 512 px, and pet-dark at 1024.
+    const scores = maskScores(reference, out), truth = binaryMask(reference), cut = binaryMask(out), side = Math.sqrt(reference.length);
+    const holes = enclosedHoles(truth, cut, side, side);
+    return { ...scores, ...regionScores(truth, cut, side, side, 2), falseHoles: holes.falseHoles, falseHoleShare: holes.falseHoleShare };
   }
   if (task === "transcribe-hard") return errors(reference, out, "word");
   if (task === "upscale") {
     // Gain over the smooth enlargement the panel starts from. A 3 px border is left out.
     const { width, height, rgba } = reference;
-    const enhanced = psnr(rgba, out, width, height, 3), smooth = psnr(rgba, smooth3x(input), width, height, 3);
+    const enhanced = psnr(rgba, out, width, height, 3), smooth = psnr(rgba, smooth4x(input), width, height, 3);
     return { psnr: enhanced, smoothPsnr: smooth, gainDb: enhanced - smooth };
   }
 }

@@ -6,6 +6,7 @@
 // pcm is mono 16 kHz. All times are in seconds.
 import { detectCuts } from "./precise-cuts.js";
 import { handheld } from "../device.js";
+import { libraryName } from "../video-libraries.js";
 
 const RATE = 16000;
 const LOADING = "Loading the speech model in your browser";
@@ -59,13 +60,19 @@ function windowOf(pcm, start, size) {
 // back, and the job would wait forever.
 async function wasmSettings(base) {
   const numThreads = threadCount();
-  let mjs = base + "ort-wasm-simd-threaded.mjs";
+  let mjs = base + libraryName("ort-wasm-simd-threaded.mjs");
+  let blob;
   if (numThreads > 1) {
     const response = await fetch(mjs);
     if (!response.ok) throw Object.assign(new Error("Runtime download failed"), { status: response.status });
-    mjs = URL.createObjectURL(new Blob([await response.text()], { type: "text/javascript" }));
+    blob = URL.createObjectURL(new Blob([await response.text()], { type: "text/javascript" }));
+    mjs = blob;
   }
-  return { numThreads, wasmPaths: { mjs, wasm: base + "ort-wasm-simd-threaded.wasm" } };
+  return {
+    numThreads,
+    wasmPaths: { mjs, wasm: base + libraryName("ort-wasm-simd-threaded.wasm") },
+    close() { if (blob) { URL.revokeObjectURL(blob); blob = ""; } },
+  };
 }
 
 // Answers the transcriber's file requests from pinned assets. The bytes are
@@ -229,10 +236,17 @@ export async function acoustic(pcm, candidates, { float, run }, progress) {
   }
   let done = 0;
   for (const t of windows) {
-    const { probs } = await run("clarity", { audio: float(windowOf(pcm, t * RATE - 8000, 96000)) });
-    for (let j = 0; j < 500; j++) {
-      const i = t * 100 + j, k = (j + 50) * 5;
-      if (i >= 0 && i < prob.length) prob[i] += (probs.data[k + 2] + probs.data[k + 3]) / 5;
+    const audio = float(windowOf(pcm, t * RATE - 8000, 96000));
+    let probs;
+    try {
+      ({ probs } = await run("clarity", { audio }));
+      for (let j = 0; j < 500; j++) {
+        const i = t * 100 + j, k = (j + 50) * 5;
+        if (i >= 0 && i < prob.length) prob[i] += (probs.data[k + 2] + probs.data[k + 3]) / 5;
+      }
+    } finally {
+      audio.dispose?.();
+      probs?.dispose?.();
     }
     progress(++done / windows.size);
   }
@@ -254,11 +268,24 @@ export async function voice(pcm, { float, int, run }, progress) {
   const size = Math.ceil(pcm.length / 160);
   let state = float(new Float32Array(256), [2, 1, 128]);
   const silero = [], sr = int(RATE, []);
-  for (let i = 0; i < pcm.length; i += 512) {
-    const { output, stateN } = await run("silero", { state, sr, input: float(windowOf(pcm, i - 64, 576)) });
-    state = stateN;
-    silero.push(output.data[0]);
-    if (i % 262144 === 0) progress(0.5 * i / pcm.length);
+  try {
+    for (let i = 0; i < pcm.length; i += 512) {
+      const input = float(windowOf(pcm, i - 64, 576));
+      let output, stateN;
+      try {
+        ({ output, stateN } = await run("silero", { state, sr, input }));
+        silero.push(output.data[0]);
+      } finally {
+        input.dispose?.();
+        output?.dispose?.();
+        state.dispose?.();
+      }
+      state = stateN;
+      if (i % 262144 === 0) progress(0.5 * i / pcm.length);
+    }
+  } finally {
+    sr.dispose?.();
+    state?.dispose?.();
   }
   const tracks = [grid(silero, 512, size)];
   // Neighboring 10 s windows overlap, and the scores near each seam are dropped.
@@ -269,14 +296,25 @@ export async function voice(pcm, { float, int, run }, progress) {
     const frames = 160000 / step, scores = [];
     for (let from = 0; from < pcm.length; from += (frames - 2 * context) * step) {
       const block = pcm.subarray(from, from + 160000 + pad);
-      const { features, features_lens } = await run(prep, { waveforms: float(block), waveforms_lens: int(block.length) });
-      const { logits, probabilities } = await run(name, { features, lengths: features_lens });
-      const last = from + block.length >= pcm.length;
-      const count = last ? Math.floor((block.length - pad + (pad ? 0 : 160)) / step) : frames - context;
-      for (let i = from ? context : 0; i < count; i++) {
-        scores.push(probabilities ? probabilities.data[i] : 1 / (1 + Math.exp(logits.data[2 * i] - logits.data[2 * i + 1])));
+      const waveforms = float(block), waveforms_lens = int(block.length);
+      let features, features_lens, logits, probabilities;
+      try {
+        ({ features, features_lens } = await run(prep, { waveforms, waveforms_lens }));
+        ({ logits, probabilities } = await run(name, { features, lengths: features_lens }));
+        const last = from + block.length >= pcm.length;
+        const count = last ? Math.floor((block.length - pad + (pad ? 0 : 160)) / step) : frames - context;
+        for (let i = from ? context : 0; i < count; i++) {
+          scores.push(probabilities ? probabilities.data[i] : 1 / (1 + Math.exp(logits.data[2 * i] - logits.data[2 * i + 1])));
+        }
+        if (last) break;
+      } finally {
+        waveforms.dispose?.();
+        waveforms_lens.dispose?.();
+        features?.dispose?.();
+        features_lens?.dispose?.();
+        logits?.dispose?.();
+        probabilities?.dispose?.();
       }
-      if (last) break;
     }
     tracks.push(grid(scores, step, size));
     progress(tracks.length === 2 ? 0.75 : 1);
@@ -290,8 +328,15 @@ export function guards(pcm, { float, run }) {
   async function laughter(start, end) {
     for (let tick = Math.floor(4 * start); tick <= Math.floor(4 * end); tick++) {
       if (!laughs.has(tick)) {
-        const { logits } = await run("sounds", { waveform: float(windowOf(pcm, tick * 4000 - RATE, 32000)) });
-        laughs.set(tick, [16, 18, 19, 20, 21].some((k) => logits.data[k] > 0.09));
+        const waveform = float(windowOf(pcm, tick * 4000 - RATE, 32000));
+        let logits;
+        try {
+          ({ logits } = await run("sounds", { waveform }));
+          laughs.set(tick, [16, 18, 19, 20, 21].some((k) => logits.data[k] > 0.09));
+        } finally {
+          waveform.dispose?.();
+          logits?.dispose?.();
+        }
       }
       if (laughs.get(tick)) return true;
     }
@@ -303,9 +348,16 @@ export function guards(pcm, { float, run }) {
       for (const shift of [3, 5, 7]) {
         const from = Math.max(0, Math.min(Math.floor(pcm.length / RATE) - 10, Math.floor(x) - shift));
         if (!windows.has(from)) {
-          const { logits } = await run("speakers", { input_values: float(windowOf(pcm, from * RATE, 160000), [1, 1, 160000]) });
-          windows.set(from, logits.data);
-          if (windows.size > 16) windows.delete(windows.keys().next().value);
+          const input_values = float(windowOf(pcm, from * RATE, 160000), [1, 1, 160000]);
+          let logits;
+          try {
+            ({ logits } = await run("speakers", { input_values }));
+            windows.set(from, Float32Array.from(logits.data));
+            if (windows.size > 16) windows.delete(windows.keys().next().value);
+          } finally {
+            input_values.dispose?.();
+            logits?.dispose?.();
+          }
         }
         const p = windows.get(from);
         for (let i = 0; i < p.length; i += 7) {
@@ -326,8 +378,8 @@ export function guards(pcm, { float, run }) {
 
 // These addresses are only known at run time, so the bundler leaves them alone.
 const libraries = {
-  transformers: (base) => import(base + "transformers.min.js"),
-  ort: (base) => import(base + "ort.wasm.min.mjs"),
+  transformers: (base) => import(base + libraryName("transformers.min.js")),
+  ort: (base) => import(base + libraryName("ort.wasm.min.mjs")),
 };
 
 // base: the folder that holds the libraries, ending in "/".
@@ -337,25 +389,30 @@ const libraries = {
 export async function analyzeSpeech(pcm, post, signal, { base, fetchAsset, runtime = libraries, wordsOnly = false, note = () => {} }) {
   const progress = (fraction, label) => post({ type: "progress", fraction, label });
   progress(0.01, LOADING);
-  const source = { base, fetchAsset, runtime, note, wordsOnly, wasm: await at("model_fetch", wasmSettings(base), "speech") };
-  const { pipe, ...checks } = await prepare(source, post, signal);
-  let words;
+  const wasm = await at("model_fetch", wasmSettings(base), "speech");
   try {
-    words = await at("model_infer", transcript(pipe, pcm, post, signal), "speech");
+    const source = { base, fetchAsset, runtime, note, wordsOnly, wasm };
+    const { pipe, ...checks } = await prepare(source, post, signal);
+    let words;
+    try {
+      words = await at("model_infer", transcript(pipe, pcm, post, signal), "speech");
+    } finally {
+      await pipe.dispose();
+    }
+    if (wordsOnly) return { words };
+    if (!words.length) return { pieces: [], held: 0 };
+    const models = await checkers(source, checks, signal);
+    try {
+      return await at("model_infer", detectCuts(pcm, words, {
+        ...guards(pcm, models),
+        acoustic: (candidates) => acoustic(pcm, candidates, models, (f) => progress(0.68 + 0.12 * f, "Checking hesitations")),
+        voice: () => voice(pcm, models, (f) => progress(0.8 + 0.08 * f, "Checking pauses for speech")),
+        progress: (f) => progress(0.88 + 0.06 * f, "Checking for laughter and overlapping voices"),
+      }));
+    } finally {
+      await models.close();
+    }
   } finally {
-    await pipe.dispose();
-  }
-  if (wordsOnly) return { words };
-  if (!words.length) return { pieces: [], held: 0 };
-  const models = await checkers(source, checks, signal);
-  try {
-    return await at("model_infer", detectCuts(pcm, words, {
-      ...guards(pcm, models),
-      acoustic: (candidates) => acoustic(pcm, candidates, models, (f) => progress(0.68 + 0.12 * f, "Checking hesitations")),
-      voice: () => voice(pcm, models, (f) => progress(0.8 + 0.08 * f, "Checking pauses for speech")),
-      progress: (f) => progress(0.88 + 0.06 * f, "Checking for laughter and overlapping voices"),
-    }));
-  } finally {
-    await models.close();
+    wasm.close?.();
   }
 }

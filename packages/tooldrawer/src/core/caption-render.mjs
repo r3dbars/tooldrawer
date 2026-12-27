@@ -5,23 +5,28 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { captionPosition, phrases, cueAt, paint } from "../shared/caption-paint.js";
+import { clampScenes } from "./split-scenes.mjs";
 
 const font = fileURLToPath(new URL("../video-runtime/inter.woff2", import.meta.url));
 if (!GlobalFonts.has("InterLocal")) GlobalFonts.registerFromPath(font, "InterLocal");
 
 export async function drawCaptions(dir, words, captions, video, duration, signal, tell) {
-  const { style, color, scenes = [], position } = captions;
-  const cues = phrases(words, captions);
+  const { style, color, position } = captions;
+  const scenes = clampScenes(captions.scenes, duration);
+  const cues = phrases(words, { ...captions, length: duration });
   const from = captions.previewStart ?? 0;
   const to = Math.min(duration, from + (captions.previewDuration ?? duration));
   const times = new Set([from, to]);
-  for (const { word } of cues) {
+  for (const [i, { word }] of cues.entries()) {
     times.add(word.start);
-    times.add(Math.min(duration, word.end + 0.16));
+    const end = word.end + 0.16, next = cues[i + 1]?.word.start;
+    // A hold ending at the next word can land a rounding error early.
+    // FFmpeg can show that zero-duration blank for a whole video frame.
+    if (next === undefined || next - end > Number.EPSILON * next) times.add(Math.min(duration, end));
   }
   for (const scene of scenes) {
     times.add(scene.start);
-    times.add(Math.min(duration, scene.end));
+    times.add(scene.end);
   }
   const { width, height } = video;
   const canvas = createCanvas(width, height);
@@ -30,7 +35,7 @@ export async function drawCaptions(dir, words, captions, video, duration, signal
   let index = 0, scene = 0, previous, last, lastTime = from;
   for (const t of [...times].sort((a, b) => a - b)) {
     signal.throwIfAborted();
-    if (t < from) continue;
+    if (!Number.isFinite(t) || t < from) continue;
     if (t >= to) break;
     while (scenes[scene]?.end <= t) scene++;
     const split = scenes[scene]?.start <= t && scenes[scene].layout === "split";
@@ -48,6 +53,14 @@ export async function drawCaptions(dir, words, captions, video, duration, signal
     lines.push("file " + name);
     if (index % 50 === 1) tell({ stage: "render", message: "Drawing captions", progress: 0.6 + 0.2 * (t - from) / (to - from) });
   }
-  lines.push("duration " + (to - lastTime).toFixed(6), "file " + (index - 1) + ".png");
+  if (!index) {
+    g.clearRect(0, 0, width, height);
+    paint(g, cueAt(cues, from, style), from, style, color, false, captionPosition(position, false), captions);
+    await writeFile(join(dir, "0.png"), await canvas.encode("png"), { signal });
+    lines.push("file 0.png");
+    index = 1;
+    lastTime = from;
+  }
+  lines.push("duration " + Math.max(0, to - lastTime).toFixed(6), "file " + (index - 1) + ".png");
   await writeFile(join(dir, "frames.txt"), lines.join("\n") + "\n");
 }

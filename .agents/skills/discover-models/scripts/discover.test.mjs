@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadRepoInventory, detectOverlap } from "./inventory.mjs";
-import { extractLinksFromText, parseArxivAtom } from "./sources.mjs";
-import { screenLicense, inspectBytes, classifyFeasibility, evaluateSample } from "./evaluate.mjs";
+import { extractLinksFromText, harvestSources, parseArxivAtom } from "./sources.mjs";
+import { screenLicense, inspectBytes, classifyFeasibility, evaluateSample, inputDomain, matchObscureJob } from "./evaluate.mjs";
 import { renderNewToolBrief, renderDiscoveryReport } from "./brief.mjs";
 import { runDiscovery } from "./discover.mjs";
 
@@ -115,9 +115,74 @@ test("inspectBytes picks smallest portable ONNX variant without double-counting 
   assert.equal(feas.tier, "blocked-pickle");
 });
 
+const files = (...rows) => ({ hf: { siblings: rows.map(([rfilename, size]) => ({ rfilename, size })) } });
+const card = (extra = {}) => ({ private: false, gated: false, disabled: false, cardData: { license: "apache-2.0" }, siblings: [], ...extra });
+
+test("a job needs a model whose input fits it, not only matching words", async () => {
+  const inv = await loadRepoInventory(REPO_ROOT);
+  const model = (id, pipeline_tag, tags = []) => ({ ...card({ id, pipeline_tag, tags, sha: "7".repeat(40), siblings: [{ rfilename: "model.onnx", size: 2_000_000 }] }) });
+  const run = m => {
+    const r = evaluateSample({ stats: {}, hfModels: [m] }, inv);
+    return { top: r.top[0], why: r.rejected[0]?.rejectReasons.join(" ") };
+  };
+  assert.match(run(model("example/face-anti-spoofing-onnx", "image-classification", ["liveness"])).why, /not sound/);
+  assert.match(run(model("example/driving-vad", "robotics", ["planning"])).why, /not sound/);
+  assert.match(run(model("example/manga-colorization-onnx", null)).why, /drawings/);
+  assert.equal(run(model("example/voice-anti-spoofing-onnx", "audio-classification")).top.jobCategory, "audio-spoof-check");
+  assert.equal(run(model("example/photo-colorization-onnx", "image-to-image")).top.jobCategory, "photo-colorize");
+  // With no pipeline tag the words decide, and unclear words leave the job alone.
+  assert.equal(inputDomain({ id: "example/face-spoofing" }), "not-audio");
+  assert.equal(inputDomain({ id: "example/voice-face-spoofing" }), null);
+  assert.equal(matchObscureJob("example/spoofing"), null);
+  assert.equal(matchObscureJob("example/voice-spoofing")?.id, "audio-spoof-check");
+});
+
+test("a permissive label cannot clear a YOLO family released under AGPL", () => {
+  for (const extra of [
+    { id: "example/barcodes", siblings: [{ rfilename: "ONNX/yolov8_barcode.onnx" }] },
+    { id: "example/checkbox", siblings: [{ rfilename: "checkbox_yolo12n.onnx" }] },
+    { id: "example/detector", library_name: "ultralytics" },
+  ]) {
+    const got = screenLicense({ hf: card(extra) });
+    assert.equal(got.status, "copyleft-review", extra.id);
+    assert.ok(got.review.some(r => r.includes("AGPL-3.0")));
+  }
+  assert.equal(screenLicense({ hf: card({ id: "example/yolox-tiny", siblings: [{ rfilename: "yolox_tiny.onnx" }] }) }).status, "clean");
+});
+
+test("inspectBytes counts every stage of a multi-graph model", () => {
+  const two = inspectBytes(files(["tiny_backbone.onnx", 90], ["tiny_head.onnx", 30], ["tiny_head_no_prev.onnx", 20]));
+  assert.equal(two.modelBytes, 110);
+  const three = inspectBytes(files(["onnx/vision_encoder.onnx", 400], ["onnx/vision_encoder_quantized.onnx", 100], ["onnx/embed_tokens.onnx", 60], ["onnx/decoder_model_merged.onnx", 300], ["onnx/decoder_with_past_model.onnx", 200]));
+  assert.equal(three.modelBytes, 360);
+  const diffusion = inspectBytes(files(["text_encoder/model.onnx", 10], ["unet/model.onnx", 1000], ["vae_encoder/model.onnx", 20], ["vae_decoder/model.onnx", 30]));
+  assert.equal(diffusion.modelBytes, 1060);
+  // One graph with its whole encoder and decoder inside is not two stages.
+  assert.equal(inspectBytes(files(["encoder_decoder.onnx", 50], ["encoder_decoder_fp16.onnx", 25])).modelBytes, 25);
+
+  const unsure = inspectBytes(files(["onnx/model_base.onnx", 80], ["onnx/model_token.onnx", 20]));
+  assert.ok(unsure.notes.some(n => n.includes("real download is larger")));
+  const copies = inspectBytes(files(["onnx/model.onnx", 80], ["onnx/model_q4f16.onnx", 20], ["onnx/model_uint8.onnx", 30], ["onnx/model_bnb4.onnx", 25]));
+  assert.equal(copies.modelBytes, 20);
+  assert.ok(!copies.notes.some(n => n.includes("real download is larger")));
+});
+
+test("live requests never name this project to outside services", async () => {
+  const sent = [];
+  await harvestSources({
+    customQuery: "dewarp",
+    fetchImpl: async (url, { headers }) => {
+      sent.push(`${url} ${JSON.stringify(headers)}`);
+      return new Response("[]", { headers: { "content-type": "application/json" } });
+    },
+  });
+  assert.ok(sent.length >= 4);
+  for (const request of sent) assert.doesNotMatch(request, /tooldrawer/i);
+});
+
 test("end-to-end fixture replay ranks obscure viable jobs, rejects blocked/overlap/LLM/no-weights and writes external artifacts only", async t => {
   const dir = mkdtempSync(join(tmpdir(), "td-discover-test-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
   const fixturePath = join(dir, "fixture.json");
   const outDir = join(dir, "out");
@@ -302,9 +367,14 @@ test("end-to-end fixture replay ranks obscure viable jobs, rejects blocked/overl
   assert.match(brief, /trial\.mjs" start/);
   assert.match(brief, /Unverified Limits/);
 
-  // Refuse writing inside the repository checkout.
+  // Refuse writing inside the repository checkout (both root and nested paths)
+  // without creating stray directories inside the working tree.
   await assert.rejects(
-    () => runDiscovery({ fixture: fixturePath, out: join(REPO_ROOT, "dist/should-fail-discover"), repoRoot: REPO_ROOT }),
+    () => runDiscovery({ fixture: fixturePath, out: REPO_ROOT, repoRoot: REPO_ROOT }),
+    /outside the Git checkout/i,
+  );
+  await assert.rejects(
+    () => runDiscovery({ fixture: fixturePath, out: import.meta.dirname, repoRoot: REPO_ROOT }),
     /outside the Git checkout/i,
   );
 
@@ -312,5 +382,5 @@ test("end-to-end fixture replay ranks obscure viable jobs, rejects blocked/overl
   const inv = await loadRepoInventory(REPO_ROOT);
   const ev = evaluateSample(sample, inv, { topN: 3 });
   assert.match(renderNewToolBrief(ev.top[0], { rank: 1 }), /New-Tool Brief #1/);
-  assert.match(renderDiscoveryReport(ev), /Top Three Candidates/);
+  assert.match(renderDiscoveryReport(ev), /## Top Candidates/);
 });

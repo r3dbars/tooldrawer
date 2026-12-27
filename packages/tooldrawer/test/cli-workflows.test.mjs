@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { BATCH, LOCAL_TOOLS, findTool } from "../src/catalog.mjs";
 import { compositionFor } from "../src/core/composition.mjs";
+import { renderSkill } from "../src/install-skill.mjs";
 import { encodeWav } from "../src/shared/encode-wav.js";
 
 process.env.TOOLDRAWER_DIAGNOSTICS = "0";
@@ -35,7 +36,7 @@ globalThis.standIn = (name, { outputPath }) =>
   name === "transcribe" ? { ...RESULTS[name], outputPath: outputPath ?? null } : { ...RESULTS[name], path: outputPath };
 registerHooks({
   load(url, context, next) {
-    const name = /\/src\/tools\/([a-z-]+)\.mjs$/.exec(url)?.[1];
+    const name = /\/src\/tools\/([a-z0-9-]+)\.mjs$/.exec(url)?.[1];
     if (!Object.hasOwn(RESULTS, name ?? "")) return next(url, context);
     const exported = name.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
     return {
@@ -63,6 +64,36 @@ const json = async (args, io) => {
   const result = await run(args, io);
   return { ...result, body: JSON.parse(result.stdout) };
 };
+
+describe("installed skill handoffs", () => {
+  const guide = renderSkill();
+  const examples = [...guide.matchAll(/^    tooldrawer (.+)$/gm)].map(match => match[1].split(" "));
+  for (const [first, next, suffix] of [
+    ["clean-audio", "transcribe", ".srt"],
+    ["cutout", "upscale", ".png"],
+    ["reframe-video", "add-captions", ".mp4"],
+  ]) it(`${first} hands its saved path to ${next}`, async t => {
+    const index = examples.findIndex(([name]) => name === first);
+    assert.ok(index >= 0);
+    assert.equal(examples[index + 1]?.[0], next);
+    const tool = t.mock.method(globalThis, "standIn");
+    const save = async args => {
+      const { code, body } = await json([...args, "--offline", "--json"]);
+      assert.equal(code, 0);
+      assert.equal(body.ok, true);
+      assert.ok(body.path);
+      assert.equal(body.tool, args[0]);
+      assert.equal(body.text, undefined);
+      return body.path;
+    };
+    const intermediate = await save(examples[index]);
+    const output = await save(examples[index + 1]);
+    assert.equal(tool.mock.calls[1].arguments[1].inputPath, intermediate);
+    assert.notEqual(tool.mock.calls[0].arguments[1].inputPath, intermediate);
+    assert.notEqual(output, intermediate);
+    assert.ok(output.endsWith(suffix));
+  });
+});
 
 describe("saved results", () => {
   const saved = {
@@ -134,15 +165,28 @@ describe("saved results", () => {
 describe("list and schema", () => {
   it("describe a tool the same way and print each schema once", async () => {
     const list = await json(["list", "--json"]);
-    assert.ok(list.stdout.length < 15_000, `list --json is ${list.stdout.length} characters`);
-    assert.equal(list.body.tools.length, 11);
+    assert.ok(Buffer.byteLength(list.stdout) < 15_000, `list --json is ${Buffer.byteLength(list.stdout)} bytes`);
+    assert.ok(LOCAL_TOOLS.length >= 11);
+    assert.equal(list.body.tools.length, LOCAL_TOOLS.length);
     const listed = [...list.body.tools, list.body.batch];
     const all = await json(["schema"]);
     const catalog = [...LOCAL_TOOLS, BATCH];
     assert.deepEqual(listed.map((tool) => tool.mcpName), catalog.map((tool) => tool.mcpName));
-    assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, list.body.tools.map((t) => t.cliName));
+    const stepNames = new Set(list.body.tools.map(t => t.cliName));
+    for (const tool of list.body.tools) stepNames.add(tool.mcpName);
+    assert.deepEqual((await json(["schema", "run_batch"])).body.input.properties.steps.items.enum, [...stepNames]);
 
     for (const [i, tool] of listed.entries()) {
+      // Only the descriptive prose can change. Preserve identifiers, examples,
+      // download information, empty-call hints and legacy media summary keys.
+      for (const [key, value] of Object.entries(catalog[i])) {
+        if (key === "jsonSchema") continue;
+        if (["summary", "inputSummary", "outputSummary", "input", "output"].includes(key)) {
+          assert.match(tool[key], /\S/);
+        } else {
+          assert.deepEqual(tool[key], value, tool.cliName + "." + key);
+        }
+      }
       assert.deepEqual(tool.composition ?? null, compositionFor(tool.cliName));
       for (const name of [tool.cliName, tool.mcpName]) {
         const { stdout, body } = await json(["schema", name]);
@@ -174,13 +218,37 @@ describe("batch", () => {
     assert.deepEqual(await run([...args, "--quiet"], io), { code: 0, stdout: "/out\n", stderr: "Check the manifest.\n" });
   });
 
+  it("accepts CLI and MCP batch steps and passes canonical names to the planner", async () => {
+    const { input } = (await json(["schema", "batch"])).body;
+    const validate = new AjvJsonSchemaValidator().getValidator(input);
+    for (const { cliName, mcpName } of LOCAL_TOOLS) {
+      for (const name of new Set([cliName, mcpName])) {
+        assert.ok(validate({ inputs: ["files"], steps: [name], outputDir: "/out" }).valid, name);
+        const { code, calls } = await batch(["files", "--steps", name, "-o", "/out", "--offline"]);
+        assert.equal(code, 0, name);
+        assert.deepEqual(calls[0].steps, [cliName]);
+      }
+    }
+    for (const name of ["batch", "run_batch", "run_tool", "transcribe_audio", "unknown_step"]) {
+      assert.equal(validate({ inputs: ["files"], steps: [name], outputDir: "/out" }).valid, false, name);
+      const { code, calls } = await batch(["files", "--steps", name, "-o", "/out", "--offline"]);
+      assert.equal(code, 2, name);
+      assert.equal(calls.length, 0);
+    }
+  });
+
   it("passes one plan for many inputs and returns only the summary", async () => {
     const { code, body, calls } = await batch(
       ["one.mp4", "videos", "--steps", "edit_video, transcribe", "-o", "/out", "--format", "srt", "--offline"],
-      { ...summary, items: Array(100).fill({ text: LONG }) },
+      { ...summary, items: Array(100).fill({ text: LONG, inputPath: "/in/a.wav", status: "succeeded", reason: "ok" }) },
     );
     assert.equal(code, 0);
-    assert.deepEqual(body, summary);
+    assert.doesNotMatch(JSON.stringify(body), /harbor opens/);
+    assert.equal(body.items.length, 100);
+    assert.equal(body.items[0].status, "succeeded");
+    assert.ok(!("text" in body.items[0]));
+    const { items, ...counts } = body;
+    assert.deepEqual(counts, summary);
     assert.equal(calls.length, 1);
     const { signal, onProgress, ...options } = calls[0];
     assert.equal(typeof onProgress, "function");
@@ -188,20 +256,60 @@ describe("batch", () => {
     assert.deepEqual(options, { inputs: ["one.mp4", "videos"], steps: ["edit-video", "transcribe"], outputDir: "/out", format: "srt", offline: true });
   });
 
-  it("exits nonzero when a file failed, and keeps the counts", async () => {
+  it("exits 5 when some files failed and 1 when none succeeded", async () => {
     const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out"], { ...summary, ok: false, succeeded: 99, failed: 1 });
-    assert.equal(code, 1);
+    assert.equal(code, 5);
     assert.equal(body.ok, false);
     assert.equal(body.succeeded, 99);
     assert.equal(body.failed, 1);
+    assert.equal(body.error.code, "batch_incomplete");
+    assert.equal(body.error.exitCode, 5);
     assert.match(body.error.message, /1 of 100 files failed/);
     assert.match(body.error.hint, /manifest\.json/);
+    const none = await batch(["videos", "--steps", "transcribe", "-o", "/out"], { ...summary, ok: false, succeeded: 0, failed: 100 });
+    assert.equal(none.code, 1);
+    assert.equal(none.body.error.code, "batch_failed");
+    assert.equal(none.body.error.exitCode, 1);
   });
 
   it("never reports success for a failed file, whatever ok says", async () => {
     const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out"], { ...summary, succeeded: 99, failed: 1 });
-    assert.equal(code, 1);
+    assert.equal(code, 5);
     assert.equal(body.ok, false);
+  });
+
+  it("passes --fail-fast through to the runner", async () => {
+    const { code, calls } = await batch(["videos", "--steps", "transcribe", "-o", "/out", "--fail-fast"]);
+    assert.equal(code, 0);
+    assert.equal(calls[0].failFast, true);
+  });
+
+  it("names pending files after a fail-fast stop and still exits 5 when some succeeded", async () => {
+    const stopped = {
+      ...summary, ok: false, succeeded: 1, failed: 1, skipped: 0, pending: 98,
+      items: [
+        { inputPath: "/in/a.wav", status: "succeeded", reason: "ok", elapsedMs: 12 },
+        { inputPath: "/in/b.wav", status: "failed", reason: "corrupt_input", error: { step: "transcribe", code: "invalid_input", reason: "corrupt_input", message: "Could not read this recording." } },
+        { inputPath: "/in/c.wav", status: "pending", reason: "fail_fast" },
+      ],
+    };
+    const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out", "--fail-fast"], stopped);
+    assert.equal(code, 5);
+    assert.equal(body.pending, 98);
+    assert.equal(body.error.code, "batch_incomplete");
+    assert.equal(body.items[2].status, "pending");
+    assert.equal(body.items[2].reason, "fail_fast");
+    const { stdout } = await run(["batch", "videos", "--steps", "transcribe", "-o", "/out"], { runBatch: async () => stopped });
+    assert.match(stdout, /1 of 100 done · 1 failed · 98 not started/);
+  });
+
+  it("exits 1 when fail-fast stops before any file succeeds", async () => {
+    const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out", "--fail-fast"], {
+      ...summary, ok: false, succeeded: 0, failed: 1, skipped: 0, pending: 99,
+    });
+    assert.equal(code, 1);
+    assert.equal(body.error.code, "batch_failed");
+    assert.equal(body.error.exitCode, 1);
   });
 
   it("counts files an earlier run finished once in the summary for people", async () => {
@@ -244,7 +352,7 @@ describe("batch", () => {
       (error, stdout, stderr) => done({ code: error?.code ?? 0, body: JSON.parse(stdout), stderr })));
 
     const first = await go();
-    assert.equal(first.code, 1);
+    assert.equal(first.code, 5);
     assert.deepEqual([first.body.ok, first.body.total, first.body.succeeded, first.body.failed, first.body.skipped], [false, 2, 1, 1, 0]);
     assert.match(first.stderr, /good\.wav/);
     const manifest = JSON.parse(await readFile(first.body.manifestPath, "utf8"));
@@ -277,7 +385,7 @@ describe("batch", () => {
     for (const args of [["batch", "--help"], ["help", "batch"]]) {
       const { code, stdout } = await run(args);
       assert.equal(code, 0);
-      for (const flag of ["--steps", "--out", "--format", "--offline", "--json"]) assert.ok(stdout.includes(flag), flag);
+      for (const flag of ["--steps", "--out", "--format", "--fail-fast", "--offline", "--json"]) assert.ok(stdout.includes(flag), flag);
     }
     assert.match((await run(["--help"])).stdout, /^ {2}batch /m);
   });

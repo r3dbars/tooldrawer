@@ -145,10 +145,18 @@ test("GET /api/status serves no-store JSON without secrets, and rate limits mirr
     { ...env, EVENT_IP_LIMIT: { limit: async ({ key }) => (keys.push(key), { success: false }) } });
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get("cache-control"), "no-store");
+  assert.equal(limited.headers.get("Retry-After"), "60");
   assert.deepEqual(await limited.json(), { ok: false, error: { code: "rate_limited" } });
   assert.deepEqual(keys, ["status|local"]);
+  const spoofed = await worker.fetch(new Request("https://tooldrawer.app/api/status?check=mirror", {
+    headers: { "CF-Connecting-IP": "198.51.100.7", "X-Forwarded-For": "203.0.113.9" },
+  }), { ...env, EVENT_IP_LIMIT: { limit: async ({ key }) => (keys.push(key), { success: false }) } }, ctx);
+  assert.equal(spoofed.status, 429);
+  assert.ok(keys.includes("status|198.51.100.7"));
+  assert.ok(!keys.includes("status|203.0.113.9"));
   const broken = await get("/api/status?check=mirror", { ...env, EVENT_IP_LIMIT: { limit: async () => { throw new Error("synthetic limiter failure"); } } });
   assert.equal(broken.status, 503);
+  assert.equal(broken.headers.get("Retry-After"), null);
   assert.deepEqual(await broken.json(), { ok: false, error: { code: "unavailable" } });
   assert.equal(fetches.length, 0);
 

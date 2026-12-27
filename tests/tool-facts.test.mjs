@@ -15,7 +15,6 @@ import { PANELS } from "../scripts/check-fast.mjs";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { QUICK_DOWNLOAD_SIZE, QUICK_VOICES } from "../src/tools/quick-voices.js";
 import { firstRun } from "../src/connectors.js";
-import { UPSCALE_MODEL } from "../src/tools/compact-worker.js";
 import { downloadMB } from "../src/tools/model-storage.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { REFRAME_TOTAL_BYTES } from "../src/tools/reframe-video/assets.js";
@@ -36,11 +35,13 @@ const numbered = () => execFileSync("git", ["grep", "-nI", "--no-color", "--untr
 const place = line => line.split(":", 2).join(":");
 const SKILLS = "After changing a skill, run node scripts/build-agent-skills.mjs.";
 
-test("the website says 4× and its own model, and chat and the terminal keep 3× and theirs", async () => {
+test("the website, chat and the terminal all say 4× and Real-ESRGAN", async () => {
   const { model, size, tagline } = TOOLS_CATALOG.find(tool => tool.id === "upscale");
   const web = websiteFacts.upscale;
-  assert.match(tagline, /three times/);
-  assert.match(web.tagline, /four times/);
+  assert.match(tagline, /four times/);
+  assert.equal(model, web.model);
+  assert.equal(tagline, web.tagline);
+  assert.equal(size, web.size);
 
   // The website's page and its app each hold these facts too.
   const page = Object.fromEntries(guideFacts("upscale"));
@@ -52,15 +53,14 @@ test("the website says 4× and its own model, and chat and the terminal keep 3×
 
   for (const path of ["/tools", "/no-such-page"]) {
     const html = await get(path, "text", { accept: "text/html" });
-    assert.ok(html.includes(web.tagline) && !html.includes(tagline), path);
+    assert.ok(html.includes(web.tagline), path);
   }
   const homeText = (await get("/")).replace(/<[^>]+>/g, "");
   assert.match(homeText, /Image Upscaler\s*Enlarge a small picture up to four times\./);
   const terms = await get("/terms");
-  for (const name of [model, web.model]) assert.ok(terms.includes(`<code>${name}</code>`), name);
-  // The card in the docs describes the call, which runs the model for chat.
+  assert.ok(terms.includes(`<code>${model}</code>`), model);
   const docs = await get("/docs");
-  assert.ok(docs.includes(tagline) && docs.includes(model) && docs.includes("On the website, Image Upscaler enlarges up to 4×."));
+  assert.ok(docs.includes(tagline) && docs.includes(model) && docs.includes("Image Upscaler enlarges up to 4×."));
   const entry = (await get("/tools.json", "json")).tools.find(tool => tool.id === "upscale");
   assert.deepEqual([entry.model, entry.size, entry.tagline, entry.web], [model, size, tagline, web]);
   for (const path of ["/tools.json", "/llms.txt", "/llms-full.txt", "/upscale.md"]) assert.ok((await get(path)).includes(guides.upscale.agentNote), path);
@@ -84,15 +84,14 @@ test("published download sizes match the pinned model files", () => {
     assert.equal(DOWNLOAD_SIZE[id], expectedMB + " MB", `${id} DOWNLOAD_SIZE must match actual wire bytes`);
     assert.equal(downloadMB[id], expectedMB, `${id} downloadMB must match actual wire bytes`);
   }
-  // Image Upscaler runs another model on the website than in chat. Each figure adds its runtime,
-  // whose compressed size is not pinned: about 2 MB in chat and 3 MB on the website.
-  assert.equal(DOWNLOAD_SIZE.upscale, (UPSCALE_MODEL.bytes / 1e6 + 2).toFixed(1) + " MB");
+  // Image Upscaler adds its ONNX runtime, whose compressed size is not pinned: about 3 MB.
+  assert.equal(DOWNLOAD_SIZE.upscale, Math.round(total("realesr-general-x4v3-onnx") + 3) + " MB");
   assert.equal(downloadMB.upscale, Math.round(total("realesr-general-x4v3-onnx") + 3));
 });
 
 test("every tool says what it downloads, the same in both size tables", () => {
-  // Text to Speech is a range in one table, and Image Upscaler another model.
-  for (const { id } of TOOL_REGISTRY.filter(tool => !["voice", "upscale"].includes(tool.id))) {
+  // Text to Speech is a range in one table.
+  for (const { id } of TOOL_REGISTRY.filter(tool => tool.id !== "voice")) {
     const mb = downloadMB[id];
     assert.equal(DOWNLOAD_SIZE[id], mb ? Math.round(mb) + " MB" : "No download needed",
       `${id}: DOWNLOAD_SIZE in src/tools/drawers.js says ${DOWNLOAD_SIZE[id]}, downloadMB in src/tools/model-storage.js says ${mb}. Give both the size, or leave it out of downloadMB and write "No download needed".`);

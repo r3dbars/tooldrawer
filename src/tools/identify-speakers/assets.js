@@ -3,6 +3,8 @@
 import { fetchOriginAsset, listOriginAssets } from "../origin-assets.js";
 import { modelLabels } from "../../telemetry/vocab.js";
 import origins from "./origins.json" with { type: "json" };
+// The website repairs saved files from the same pins.
+export { origins as speakersOrigins };
 
 export const IDENTIFY_SPEAKERS_MODEL_LABELS = modelLabels("onnx-community/Nemotron-3-Diarization-ONNX", "q4", "onnxruntime-web@1.31.1");
 
@@ -20,8 +22,6 @@ export function fetchIdentifySpeakersAsset(file, signal, progress, note) {
     IDENTIFY_SPEAKERS_MODEL_KEY,
     file,
     IDENTIFY_SPEAKERS_CACHE,
-    signal,
-    progress,
-    note,
+    { signal, progress, note, allowDownload: true },
   );
 }

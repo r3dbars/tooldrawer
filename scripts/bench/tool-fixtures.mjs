@@ -104,15 +104,19 @@ function strokesCase(name, seed, { strokes, length, background }) {
 // Cutout, holes: a flat cartoon dog with dark eyes and nose on a plain backdrop, like a
 // sticker or clip art. The eyes and nose belong to the subject, so a cutout that opens them
 // counts false holes (enclosedHoles in quality.mjs). The reference is the silhouette.
-function petCase(name) {
-  const size = 512, c = canvas(size, size), m = canvas(size, size);
+// pet-dark draws the same dog at 1024 px on a brown backdrop the colour of its eyes, as with
+// a dark-eyed dog in front of a dark bookcase: OR-MBG alone cuts both eyes out, and the app's
+// second opinion (IS-Net, src/tools/cutout-holes.js) must close them. Upscaled from 512 px the
+// holes come and go, so it is drawn at the model's own size.
+function petCase(name, { backdrop = "#e9edf0", eyes = "#16100c", scale = 1 } = {}) {
+  const size = 512 * scale, c = canvas(size, size), m = canvas(size, size);
   const oval = (g, x, y, rx, ry, color, angle = 0) => {
     g.fillStyle = color;
     g.beginPath();
-    g.ellipse(x, y, rx, ry, angle, 0, Math.PI * 2);
+    g.ellipse(x * scale, y * scale, rx * scale, ry * scale, angle, 0, Math.PI * 2);
     g.fill();
   };
-  c.fillStyle = "#e9edf0";
+  c.fillStyle = backdrop;
   c.fillRect(0, 0, size, size);
   for (const g of [c, m]) {
     const fill = g === m ? "#000" : null;
@@ -121,16 +125,16 @@ function petCase(name) {
     oval(g, 166, 215, 34, 70, fill || "#b07a3c", 0.26);
     oval(g, 346, 215, 34, 70, fill || "#b07a3c", -0.26);
   }
-  oval(c, 218, 190, 14, 14, "#16100c");
-  oval(c, 294, 190, 14, 14, "#16100c");
+  oval(c, 218, 190, 14, 14, eyes);
+  oval(c, 294, 190, 14, 14, eyes);
   oval(c, 256, 238, 22, 15, "#120d0a");
   return { name, input: c.canvas.toDataURL(), reference: alphaOf(m) };
 }
 
-// Image Upscaler: draw at three times the input size, then average each 3 by 3 block. The
+// Image Upscaler: draw at four times the input size, then average each 4 by 4 block. The
 // drawing is the reference; the panel enlarges the small copy.
 function upscaleCase(name, seed, opts) {
-  const W = 720, H = 540, w = W / 3, h = H / 3, scene = upscaleScene(seed, { width: W, height: H, ...opts });
+  const W = 960, H = 720, w = W / 4, h = H / 4, scene = upscaleScene(seed, { width: W, height: H, ...opts });
   const c = canvas(W, H);
   c.fillStyle = "hsl(" + scene.background + " 30% 88%)";
   c.fillRect(0, 0, W, H);
@@ -151,8 +155,8 @@ function upscaleCase(name, seed, opts) {
     for (let x = 0; x < w; x++)
       for (let k = 0; k < 4; k++) {
         let sum = 0;
-        for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) sum += hi[4 * ((3 * y + dy) * W + 3 * x + dx) + k];
-        img.data[4 * (y * w + x) + k] = Math.round(sum / 9);
+        for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 4; dx++) sum += hi[4 * ((4 * y + dy) * W + 4 * x + dx) + k];
+        img.data[4 * (y * w + x) + k] = Math.round(sum / 16);
       }
   small.putImageData(img, 0, 0);
   return { name, seed, input: small.canvas, reference: { width: W, height: H, rgba: hi } };
@@ -173,6 +177,7 @@ export async function toolFixtures(task, { guard = false } = {}) {
     strokesCase("hair", 31, { strokes: 160, length: 70, background: "plain" }),
     strokesCase("hair-busy", 33, { strokes: 220, length: 90, background: "busy" }),
     petCase("pet-flat"),
+    petCase("pet-dark", { backdrop: "#2b1d12", eyes: "#2b1d12", scale: 2 }),
   ];
   if (task === "upscale") return [
     upscaleCase("text", 71, { shapes: 2, lines: 6 }),

@@ -50,7 +50,14 @@ test("new events accept each vocabulary action and nothing else", () => {
   const cases = { error: ERROR_STAGES, model_load: MODEL_STAGES, panel: PANEL_ACTIONS, control: CONTROLS };
   for (const [event, actions] of Object.entries(cases)) {
     assert.deepEqual(eventSchema.actions[event], actions);
-    for (const action of actions) assert.ok(validEvent({ ...base(), event, action }), event + " " + action);
+    for (const action of actions) {
+      const row = { ...base(), event, action };
+      if (event === "control" && action.startsWith("image.")) {
+        assert.equal(validEvent(row), false);
+        row.tool = "generate-image";
+      }
+      assert.ok(validEvent(row), event + " " + action);
+    }
     assert.equal(validEvent({ ...base(), event, action: "unexpected" }), false);
     assert.equal(validEvent({ ...base(), event, action: "voice.not_a_listed_control" }), false);
   }
@@ -106,25 +113,26 @@ test("a full control event validates and basic reports never carry controls", ()
   assert.equal(validEvent({ ...control, voice_id: "Samantha" }), false);
 }));
 
-test("err_msg is accepted only scrubbed, only on detailed error events", () => {
-  const ok = errorEvent({ err_msg: "Fetch <url> failed" });
-  assert.ok(validEvent(ok));
+test("err_msg is outside the schema even when scrubbed", () => {
+  const legacy = errorEvent({ err_msg: "Fetch <url> failed" });
+  assert.equal(validEvent(legacy), false);
   for (const bad of [
     "Fetch https://cdn.example.com/kokoro.onnx failed", "mail robin@example.com", 'said "hi"', "C:\\Users\\Robin",
     "Request 0123abcdef9876 failed", "caf\u00e9", "x".repeat(161), "", 7, " padded", "a://b",
-  ]) assert.equal(validEvent({ ...ok, err_msg: bad }), false, JSON.stringify(bad));
-  assert.equal(validEvent({ ...ok, basic: true }), false);
-  assert.equal(validEvent({ ...ok, event: "model_load", action: "failed" }), false);
-  assert.equal(validEvent({ ...ok, event: "run_finished", action: "failed" }), false);
+  ]) assert.equal(validEvent({ ...legacy, err_msg: bad }), false, JSON.stringify(bad));
+  assert.equal(validEvent({ ...legacy, basic: true }), false);
+  assert.equal(validEvent({ ...legacy, event: "model_load", action: "failed" }), false);
+  assert.equal(validEvent({ ...legacy, event: "run_finished", action: "failed" }), false);
   // Without err_msg the same events are fine, including basic ones.
-  const { err_msg, ...plain } = ok;
+  const { err_msg, ...plain } = legacy;
   assert.ok(validEvent({ ...plain, basic: true }));
-  // errorFields output is always accepted.
+  // Only the local form of errorFields includes a message.
   const fields = errorFields(new TypeError("Fetch https://example.com/x failed for robin@example.com"), { detail: true });
-  assert.ok(validEvent(errorEvent(fields)));
+  assert.equal(validEvent(errorEvent(fields)), false);
+  assert.ok(validEvent(stripUnsafeFields(errorEvent(fields))));
 });
 
-test("stripUnsafeFields drops a bad err_msg but keeps the event", () => {
+test("stripUnsafeFields drops any err_msg but keeps the event", () => {
   const raw = errorEvent({ err_msg: "Open /Users/robin/Desktop/plan.txt" });
   assert.equal(validEvent(raw), false);
   stripUnsafeFields(raw);
@@ -132,8 +140,9 @@ test("stripUnsafeFields drops a bad err_msg but keeps the event", () => {
   assert.ok(validEvent(raw));
   const basic = stripUnsafeFields(errorEvent({ basic: true, err_msg: "Failed to fetch" }));
   assert.equal("err_msg" in basic, false);
-  const good = stripUnsafeFields(errorEvent({ err_msg: "Failed to fetch" }));
-  assert.equal(good.err_msg, "Failed to fetch");
+  const detailed = stripUnsafeFields(errorEvent({ err_msg: "Quindle Meadow <file>" }));
+  assert.equal("err_msg" in detailed, false);
+  assert.ok(validEvent(detailed));
   assert.equal(stripUnsafeFields(null), null);
 });
 
@@ -156,7 +165,7 @@ test("collector forwards new events, strips unsafe err_msg and sends errors to S
   const ph = calls.find((c) => c.url.includes("posthog"));
   const rows = JSON.parse(ph.body).batch;
   assert.deepEqual(rows.map((r) => r.event), ["td_error", "td_error", "td_model_load", "td_panel", "td_run_finished"]);
-  assert.equal(rows[0].properties.err_msg, "Out of memory: Cannot allocate Wasm memory for new instance");
+  assert.equal("err_msg" in rows[0].properties, false);
   assert.equal("err_msg" in rows[1].properties, false);
   assert.ok(!ph.body.includes("robin"));
   assert.equal(rows[3].properties.mode, "restricted");
@@ -172,7 +181,7 @@ test("collector forwards new events, strips unsafe err_msg and sends errors to S
   assert.deepEqual(first.tags, { stage: "model_fetch", tool: "voice", surface: "web", err_name: "RangeError",
     err_code: "wasm_memory", backend: "webgpu", model_id: "kokoro", host_app: "claude_ios", platform: "ios",
     browser: "safari", device_class: "iphone", os_major: "18", major: "0", app_build: "0123456789ab", status: "503" });
-  assert.deepEqual(first.extra, { err_msg: "Out of memory: Cannot allocate Wasm memory for new instance" });
+  assert.equal(first.extra, undefined);
   assert.equal(first.release, "abc");
   assert.equal(first.environment, "production");
   const second = items.find((i) => i.message === "td_error model_session fetch_failed");
@@ -181,16 +190,16 @@ test("collector forwards new events, strips unsafe err_msg and sends errors to S
   assert.ok(items.some((i) => i.message.includes("run_finished")));
 });
 
-test("an err_msg with quotes, backslashes and newlines reaches both sinks intact", async () => {
+test("forward omits err_msg from both sinks even if validation was bypassed", async () => {
   const calls = [];
   const send = async (url, init) => { calls.push({ url, body: init.body }); return new Response(); };
   const odd = errorEvent({ err_msg: 'quote " back \\ line\n' });
   await forward({ POSTHOG_PROJECT_TOKEN: "t", POSTHOG_REGION: "eu", SENTRY_DSN }, [odd], send);
   assert.equal(calls.length, 2);
-  assert.equal(JSON.parse(calls[0].body).batch[0].properties.err_msg, 'quote " back \\ line\n');
+  assert.equal(JSON.parse(calls[0].body).batch[0].properties.err_msg, undefined);
   const item = JSON.parse(calls[1].body.split("\n")[2]);
   assert.equal(item.message, "td_error model_fetch fetch_failed");
-  assert.equal(item.extra.err_msg, 'quote " back \\ line\n');
+  assert.equal(item.extra, undefined);
   assert.equal(item.environment, "development");
 });
 
@@ -234,7 +243,7 @@ test("collector caps still hold for the larger error events", async () => {
     browser: "chrome", app_build: "0123456789ab", os_major: 15, gpu_vendor: "qualcomm", webview: true, debug: false,
     device_class: "android", cores: 8, ram: 8, session_ms: 1000, first_infer_ms: 500, fetch_ms: 2000 });
   const eight = Array.from({ length: 8 }, full);
-  assert.ok(eight.every(validEvent));
+  assert.ok(eight.every(e => validEvent(stripUnsafeFields({ ...e }))));
   assert.ok(JSON.stringify(eight).length < 8192, "eight full error events fit in 8 KiB");
   assert.equal((await post(eight, env)).status, 202);
   assert.equal((await post(Array.from({ length: 9 }, full), env)).status, 400);

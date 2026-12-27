@@ -1,0 +1,116 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createDrawer } from "../src/ui/drawer.js";
+import { startingTools } from "../src/tools/registry.js";
+import { read } from "./helpers.mjs";
+import { createVoiceHarness } from "./voice-harness.mjs";
+
+// Use the shared stand-in page with the picker's selectors and native focus loss
+// when a render removes a button. The browser spec also exercises real Tab order.
+function picker(t) {
+  createVoiceHarness(t, { chat: true, search: "?td_probe=audit" });
+  document.body.innerHTML = '<button id="toolSwitch"></button>' + read("src/ui/drawer.html");
+  const byId = document.getElementById = id => document.body.querySelector("#" + id);
+  const list = byId("drawerList"), cats = byId("drawerCats"), search = byId("drawerSearch");
+  const proto = Object.getPrototypeOf(list);
+  const match = proto._m;
+  proto._m = function (el, selector) {
+    if (selector.startsWith("button")) selector = selector.slice(6) || "button";
+    if (selector === "[data-show-all]") return !!el.dataset.showAll;
+    if (selector === "[data-more-rows]") return !!el.dataset.moreRows;
+    if (selector === "[data-cat]") return "cat" in el.dataset;
+    return match.call(this, el, selector);
+  };
+  proto.matches = function (selector) { return this._m(this, selector); };
+  proto.focus = function () { document.activeElement = this; };
+  const fragment = Object.getPrototypeOf(document.createDocumentFragment());
+  const append = fragment.appendChild;
+  fragment.appendChild = function (node) {
+    if (node.contains(document.activeElement)) document.body.focus();
+    append.call(this, node);
+  };
+  const replace = list.replaceChildren.bind(list);
+  list.replaceChildren = (...nodes) => {
+    if (list.contains(document.activeElement)) document.body.focus();
+    replace(...nodes);
+  };
+  document.hasFocus = () => true;
+  const events = document.createElement("div");
+  document.addEventListener = events.addEventListener.bind(events);
+  const previousStyle = Object.getOwnPropertyDescriptor(globalThis, "getComputedStyle");
+  globalThis.getComputedStyle = () => ({ overflowY: "auto" });
+  t.after(() => {
+    if (previousStyle) Object.defineProperty(globalThis, "getComputedStyle", previousStyle);
+    else delete globalThis.getComputedStyle;
+  });
+  byId("toolDrawer").style.removeProperty = () => {};
+  const drawer = createDrawer({ activeTab: "voice" }, { tick() {}, chatRow: () => ({}) });
+  drawer.setupDrawer();
+  drawer.openDrawer(byId("toolSwitch"));
+  const rows = () => list.querySelectorAll("button.dr-item[data-tool]");
+  const click = target => {
+    target.focus();
+    byId("toolDrawer").dispatchEvent({ type: "click", target });
+  };
+  const key = (target, key) => events.dispatchEvent({ type: "keydown", target, key, preventDefault() {}, stopPropagation() {} });
+  return { rows, list, cats, search, click, key, refresh: drawer.renderDrawerList };
+}
+
+test("Down from a category enters its first tool and a refresh keeps the focused row", t => {
+  const { rows, cats, click, key, refresh, search } = picker(t);
+  const images = cats.children.find(c => c.dataset.cat === "images");
+  click(images);
+  key(images, "ArrowDown");
+  assert.equal(document.activeElement.dataset.tool, rows()[0].dataset.tool);
+  key(document.activeElement, "ArrowDown");
+  refresh();
+  assert.equal(document.activeElement.dataset.tool, rows()[1].dataset.tool);
+  assert.deepEqual(rows().filter(row => row.tabIndex === 0), [document.activeElement]);
+  search.focus();
+  refresh();
+  assert.ok(document.activeElement === search);
+});
+
+test("Show other tools puts focus on the first newly revealed button", t => {
+  const { list, search, rows, click, refresh } = picker(t);
+  search.value = "remove hiss";
+  search.dispatchEvent({ type: "input" });
+  const before = rows().length;
+  assert.equal(before, 1);
+  click(list.querySelector(".dr-more"));
+  assert.equal(document.activeElement.dataset.tool, rows()[before].dataset.tool);
+  assert.equal(document.activeElement.tabIndex, 0);
+  document.hasFocus = () => false;
+  refresh();
+  assert.ok(document.activeElement === document.body, "a background panel must not reclaim focus");
+});
+
+test("scrolling a focused Show more into view waits for activation before adding rows", t => {
+  const count = startingTools.length;
+  t.after(() => { startingTools.length = count; });
+  for (let i = 0; i < 20; i++)
+    startingTools.push({ id: "sample-" + i, label: "Sample " + i, category: "audio" });
+  const { list, rows, click } = picker(t);
+  const before = rows().length;
+  const more = list.querySelector("[data-more-rows]");
+  more.focus();
+  list.dispatchEvent({ type: "scroll" });
+  assert.equal(rows().length, before);
+  click(more);
+  assert.equal(document.activeElement.dataset.tool, rows()[before].dataset.tool);
+});
+
+test("category counts distinguish matches from tools and Show in All focuses the match", t => {
+  const { list, search, cats, click, rows } = picker(t);
+  const images = cats.children.find(c => c.dataset.cat === "images");
+  assert.match(images.getAttribute("aria-label"), /^Images, \d+ tools$/);
+  search.value = "remove hiss";
+  search.dispatchEvent({ type: "input" });
+  assert.equal(images.getAttribute("aria-label"), "Images, 0 matches");
+  click(images);
+  assert.equal(document.getElementById("drawerCount").textContent, "No matches in Images.");
+  assert.equal(rows().some(row => row.classList.contains("kb")), false);
+  click(list.querySelector(".dr-more-inline"));
+  assert.equal(document.activeElement.dataset.tool, "clean-audio");
+  assert.equal(document.activeElement.tabIndex, 0);
+});

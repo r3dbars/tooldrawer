@@ -469,13 +469,13 @@ describe("tooldrawer end-to-end verification", () => {
     await sharp(Buffer.from(svg)).png().toFile(inputPath);
     const result = await runCliJson(["upscale", inputPath, "--detail", "100", "--json"]);
     assert.equal(result.path, path.join(tmpDir, "blocks-upscaled.png"));
-    assert.deepEqual([result.width, result.height, result.detail], [711, 657, 100]);
+    assert.deepEqual([result.width, result.height, result.detail], [948, 876, 100]);
     const png = await readFile(result.path);
     assert.equal(sha256Hex(png), result.sha256);
     const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
-    assert.deepEqual([info.width, info.height, info.channels], [711, 657, 4]);
+    assert.deepEqual([info.width, info.height, info.channels], [948, 876, 4]);
     assert.equal(data[3], 0);
-    assert.ok(data[(100 * 711 + 100) * 4] > 190);
+    assert.ok(data[(100 * 948 + 100) * 4] > 190);
     const blue = data.subarray(-4);
     assert.ok(blue[2] > blue[0] + 50 && blue[3] === 255);
     const patch = await sharp(png).extract({ left: 612, top: 612, width: 26, height: 26 }).extractChannel(0).raw().toBuffer();
@@ -505,7 +505,7 @@ describe("tooldrawer end-to-end verification", () => {
     await assert.rejects(upscale({ inputPath, offline: true }), { code: "invalid_input" });
     await sharp({ create: { width: 10, height: 20, channels: 3, background: "blue" } }).png().toFile(inputPath);
     const original = await readFile(inputPath);
-    for (const options of [{ width: 31 }, { detail: -1 }, { outputPath: inputPath }, { outputPath: inputPath + ".jpg" }])
+    for (const options of [{ width: 41 }, { detail: -1 }, { outputPath: inputPath }, { outputPath: inputPath + ".jpg" }])
       await assert.rejects(upscale({ inputPath, ...options, offline: true }), { code: "invalid_input" });
     assert.deepEqual(await readFile(inputPath), original);
   });
@@ -619,5 +619,50 @@ describe("tooldrawer end-to-end verification", () => {
         `Expected opaque white corner at (${cx},${cy}), got rgba(${p.r},${p.g},${p.b},${p.a})`,
       );
     }
+  });
+
+  it("4b. cutout double-checks holes inside the subject with a second model, only when there are some", async () => {
+    // A flat cartoon dog drawn at 1024 px whose dark eyes match its brown backdrop: OR-MBG
+    // alone cuts both eyes out (scripts/bench/tool-fixtures.mjs, pet-dark).
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512"><rect width="512" height="512" fill="#2b1d12"/>
+      <ellipse cx="256" cy="330" rx="120" ry="130" fill="#d9a35c"/><ellipse cx="256" cy="200" rx="105" ry="95" fill="#e0ad68"/>
+      <ellipse cx="166" cy="215" rx="34" ry="70" fill="#b07a3c" transform="rotate(15 166 215)"/>
+      <ellipse cx="346" cy="215" rx="34" ry="70" fill="#b07a3c" transform="rotate(-15 346 215)"/>
+      <circle cx="218" cy="190" r="14" fill="#2b1d12"/><circle cx="294" cy="190" r="14" fill="#2b1d12"/>
+      <ellipse cx="256" cy="238" rx="22" ry="15" fill="#120d0a"/></svg>`;
+    const dogPath = path.join(tmpDir, "dark-dog.png"), outPath = path.join(tmpDir, "dark-dog-cutout.png");
+    await sharp(Buffer.from(svg)).png().toFile(dogPath);
+    const res = await runCliJson(["cutout", dogPath, "-o", outPath, "--overwrite", "--json"], { timeoutMs: 600_000 });
+    assert.deepEqual([res.holesFound, res.holesFilled], [2, 2]);
+    const { data } = await sharp(outPath).ensureAlpha().extractChannel(3).raw().toBuffer({ resolveWithObject: true });
+    for (const [x, y] of [[436, 380], [588, 380]]) assert.ok(data[y * 1024 + x] >= 128, `eye at ${x},${y} stays solid`);
+    assert.ok(data[20 * 1024 + 20] < 32, "the backdrop is still clear");
+
+    // When the second model cannot load, the cutout keeps OR-MBG's mask and still saves.
+    const { default: manifest } = await import("../src/shared/model-files.json", { with: { type: "json" } });
+    const { cutout } = await import("../src/tools/cutout.mjs");
+    const pinned = manifest["IS-Net"];
+    manifest["IS-Net"] = { ...pinned, files: { "onnx/model.onnx": { bytes: 10, sha256: "0".repeat(64), parts: [] } } };
+    try {
+      const kept = await cutout({ inputPath: dogPath, outputPath: outPath, overwrite: true, offline: true });
+      assert.deepEqual([kept.holesFound, kept.holesFilled], [2, 0]);
+      const { data: open } = await sharp(outPath).ensureAlpha().extractChannel(3).raw().toBuffer({ resolveWithObject: true });
+      assert.ok(open[380 * 1024 + 436] < 128, "without the second model the eye stays as OR-MBG cut it");
+    } finally {
+      manifest["IS-Net"] = pinned;
+    }
+
+    // A cutout with no hole inside the subject never loads the second model; one with holes does.
+    const mugPath = path.join(tmpDir, "mug.png");
+    await createMugPhotoPng(mugPath);
+    const plain = await runCliJson(["cutout", mugPath, "-o", path.join(tmpDir, "mug-plain.png"), "--overwrite", "--offline", "--json"]);
+    assert.deepEqual([plain.holesFound, plain.holesFilled], [0, 0]);
+    const stages = async inputPath => {
+      const seen = new Set();
+      await cutout({ inputPath, outputPath: path.join(tmpDir, "stages.png"), overwrite: true, onProgress: e => seen.add(e.stage) });
+      return seen.has("second-model");
+    };
+    assert.equal(await stages(mugPath), false, "no second model without a hole");
+    assert.equal(await stages(dogPath), true, "the second model runs for the eye holes");
   });
 });

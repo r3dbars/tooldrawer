@@ -1,5 +1,19 @@
+import { imageGenerator } from "./tools/image-generator-meta.js";
+
+// Only the website directory and homepage link to this beta. Keep it out of
+// websiteApps, which also drives catalog discovery and the chat build.
+export const desktopBeta = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__ === true
+  ? {
+      ...imageGenerator,
+      tagline: `Describe a picture and save it as a PNG. Desktop beta, ${imageGenerator.size} download.`,
+      aliases: "image generator|image generation|generate image|generate an image|create an image|make an image|text to image|flux",
+    }
+  : null;
+
 // The website is curated independently of the full MCP registry and direct URLs.
 // Insertion order is shared by the homepage and the standalone tool switcher.
+import { MAX_SPEAKERS } from "./tools/limits.js";
+
 export const websiteApps = Object.freeze({
   voice: "Text to Speech",
   transcribe: "Speech to Text",
@@ -18,6 +32,7 @@ export const websiteApps = Object.freeze({
 // keeps it, so the page does not jump when the app starts. Other tools show their
 // tagline.
 export const websiteIntros = Object.freeze({
+  "generate-image": "Describe a scene to create a picture on this device.",
   voice: "Paste text, pick a voice and listen.",
   transcribe: "",
   cutout: "Cut out the subject of a photo.",
@@ -25,14 +40,16 @@ export const websiteIntros = Object.freeze({
   "clean-audio": "",
   "edit-video": "Cut words, ums and long pauses from an English video.",
   "reframe-video": "Turn a wide video into a vertical one that follows the speaker.",
-  "find-moments": "Search a video by description, photo or highlights to jump straight to key moments.",
-  "identify-speakers": "Detect up to 8 speakers, see who spoke when and rename each voice.",
+  "find-moments": "Describe a scene or pick a photo, and jump to it in your video.",
+  "identify-speakers": `See who spoke when and name each voice. Up to ${MAX_SPEAKERS} speakers.`,
   "remove-music": "Separate voice from background music and save a clean voice track.",
 });
 
-// The catalog describes each tool as it runs in chat and in the terminal. The website's
-// upscaler is a larger model, so the website has its own facts for it.
+// The catalog describes each tool as it runs in chat and in the terminal. Image
+// Upscaler uses the same Real-ESRGAN facts on every surface; websiteFacts keeps
+// the /tools.json `web` field stable.
 export const websiteFacts = Object.freeze({
+  "generate-image": imageGenerator,
   upscale: { model: "Real-ESRGAN General x4v3", size: "8 MB", tagline: websiteIntros.upscale },
 });
 

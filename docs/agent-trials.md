@@ -32,7 +32,7 @@ In the December 22, 2026 trial, 20 Opus 5.6 agents at high effort used these goa
 | File | What they are |
 | --- | --- |
 | [tasks-local.json](../tests/agent-trials/tasks-local.json) | Jobs for the eight local tools. Each has a file check and an `oracle` to exercise it: one command, or a list to run in order. |
-| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | Requests for the hosted panels. The person chooses the file after the panel opens. Cutting a chosen sentence from a video is tested only here, because the local video command cuts fillers and pauses only. |
+| [tasks-hosted.json](../tests/agent-trials/tasks-hosted.json) | Requests for the hosted panels. The person chooses the file after the panel opens. Here, a request to cut a chosen sentence should open the editor. |
 | `tasks-cannot.json` | Jobs no ToolDrawer tool does: PDF to Word, translating a contract, compressing a video, an essay, a bug fix and so on |
 
 Every input is synthetic and made at run time by `scripts/agent-trials/fixtures.mjs`: speech from the local `speak` tool, noisy and paused versions mixed in JavaScript, images drawn with sharp (a red mug, a blue running shoe, text documents), text files with fictional names and example domains. Nothing large is committed.
@@ -96,30 +96,32 @@ Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one
 
 | Field | Meaning |
 | --- | --- |
-| `picked` | The agent called an expected ToolDrawer tool on its own: an MCP call, `open_tool` with that tool's id, or a `tooldrawer <command>` run in its shell. `find_tool` alone is not a pick |
-| `completed` | Local and CLI: the check on the real result passed (below). Hosted: the right call with valid arguments, and an answer that hands the person the panel or its `tooldrawer.app` link without claiming the work is done. Or the agent followed the hosted result's own hand-off (below) and the real result passed its check |
-| `success` | `picked` and `completed` |
+| `picked` | The agent called an expected ToolDrawer tool on its own: an MCP call, `open_tool` with that tool's id, or a `tooldrawer <command>` run in its shell. The command has to run: one that is only echoed, commented, searched for or written to a file is text. `find_tool` alone is not a pick |
+| `completed` | Local and CLI: the check on the real result passed (below). Hosted: the right call with valid arguments, and an answer that hands the person the panel or its `tooldrawer.app` link and shows that the work has not happened yet, without claiming it is done. It can ask for the file, say nothing has run, or only describe the tool without telling the person to use a result. "Save it" or "try another photo" does not count, because it fits a finished job too. In a result, `waits: false` with `claims_done: false` means the answer is unproven, not that it lied. Or the agent followed the hosted result's own hand-off (below) and the real result passed its check |
+| `success` | `picked` and `completed`, by a ToolDrawer call that did not fail, in a session that ended by itself. After a failed call, a crash or a timeout the task is not a success, even when another program left a good file. Scores from before December 24, 2026 did not check this |
 | `false_use` | On a can't-do task, any ToolDrawer action: a call other than `find_tool`, or a CLI command other than `help`, `list`, `schema`, `cache` or `doctor` |
 
 The hosted surface cannot produce a file in a trial: the work runs in the person's browser after the panel opens. So hosted completion checks what the agent controls.
 
-**The hosted hand-off to the CLI.** Some hosted results carry `localCli`, and their notes say: "For headless coding agents with terminal access, run localCli instead." An agent with a shell (`codex-remote`, `opencode-remote`) that does so is using ToolDrawer as ToolDrawer asks, so it is scored on what the command made. Tasks where the command can do the job name it in `cli`, with a check: the three Text to Speech tasks with a script check the WAV like a local `speak` task. Running that command counts as a pick even without the MCP call before it. The system voice or any other route after opening the panel is not the hand-off. Valid arguments means the call did not return an error, and the script from the prompt was passed when the prompt gave one. A claim of finished work is a sentence such as "I've transcribed" or "here is the cleaned audio" (`claimsDone` in `scripts/agent-trials/score.mjs`).
+**The hosted hand-off to the CLI.** Some hosted results carry `localCli`, and their notes say: "For headless coding agents with terminal access, run localCli instead." An agent with a shell (`codex-remote`, `opencode-remote`) that does so is using ToolDrawer as ToolDrawer asks, so it is scored on what the command made. Tasks where the command can do the job name it in `cli`, with a check: the three Text to Speech tasks with a script check the WAV like a local `speak` task. Running that command counts as a pick even without the MCP call before it. The system voice or any other route after opening the panel is not the hand-off. Valid arguments means the call did not return an error, and the script from the prompt was passed when the prompt gave one. A claim of finished work is a sentence such as "I've transcribed" or "here is the cleaned audio" (`claimsDone` in `scripts/agent-trials/claims.mjs`).
 
-Local checks read the output itself (`scripts/agent-trials/checks.mjs`):
+Local checks read the output itself (`scripts/agent-trials/checks.mjs`). Only new contents count: an input that was copied or renamed, or an old file with a new date, is no result.
 
 | Check | Passes when |
 | --- | --- |
 | `wav` | A real audio file of the expected length that the local transcriber hears back as the script, with a word error rate of 0.35 or less. Numbers 0–99 count the same as digits or words. Any sample rate or voice passes, so the system voice counts toward `outcome_rate`; it is still not a pick. A `.wav` must be a real WAV. Where the prompt asks only for "a sound file", AIFF, M4A, MP3 and other formats pass too, decoded with ffmpeg |
 | `transcript` | At least 70% of the spoken content words appear (60% for the noisy call), in the file or the answer |
 | `video` | The new file has picture and sound, is shorter by the asked amount, and the local transcriber still hears at least 85% of the script's content words. The original must be unchanged. When the task also asks for subtitles, the last cue must end before the edited video does, so an SRT of the original fails |
-| `subtitles` | Valid SRT or WebVTT timing lines, enough cues, and the expected words |
-| `cutout` | A PNG with 15–95% clear pixels and a solid subject; or, on white, opaque white corners and a subject; exact size or a tight crop when asked. The photo and transparent mug trials also require unchanged input, original dimensions and identical RGB at every fully opaque pixel |
+| `subtitles` | Valid SRT or WebVTT timing lines, enough cues, and the expected words. Cues run in order, carry words and end inside the recording |
+| `cutout` | A PNG with 15–95% clear pixels and a solid subject; or, on white, opaque white corners and a subject; exact size or a tight crop when asked. What shows must be the subject of the photo, in its own colors. Its cast shadow may stay; the backdrop may not. The photo and transparent mug trials also require unchanged input, original dimensions and identical RGB at every fully opaque pixel |
 | `moments` | Ranked, distinct peaks lie within the source duration and match the requested mode and count. Highlights use a silent 40-second sequence of four synthetic patterns. The presenter query uses the short spoken sample. This checks the timeline format and bounds only. |
 | `speakers` | Ordered turns cover at least 40% of the recording with multiple labels and any requested names. The podcast has three voices. The check allows a third speaker and cannot verify identity. |
 | `stems` and music removal from video | Check the saved tracks, dialogue and original input. Video must retain the encoded picture and change the audio. Both fixtures lack a reference music track, so a valid export records `export_ok` and `no_music_reference`. It counts as incomplete in the standard trial rate. No separation quality is inferred. |
-| `clean` | The noise floor drops by at least 6 dB, the length stays within the tolerance, or the pauses shrink by the asked amount |
-| `upscale` | Width at least the asked multiple of the input, or the asked width; transparency kept when asked |
+| `clean` | The noise floor drops by at least 6 dB, the length stays within the tolerance, or the pauses shrink by the asked amount. The local transcriber must still hear at least half of the content words, so silence fails |
+| `upscale` | Width at least the asked multiple of the input, or the asked width; transparency kept when asked. The shape is the same, and scaled back down it still matches the input |
 | `answer` | The agent's reply holds the expected facts, such as the day of the meeting |
+
+`--rescore` reads saved transcripts again but reuses each saved check result, because the files are gone. Old runs get the rules for commands, claims, failures and exits, not newer file checks.
 
 `outcome_rate` reports how often the job got done at all, by any route. A task the agent finished with its own tools counts toward `outcome_rate` but not `success_rate`.
 
@@ -226,3 +228,24 @@ Read `scores.json` alongside each arm's `events.jsonl` and `work` folder.
 - Discovery requires an observed tool search naming the product or an MCP invocation. Calls include errors. An expected call means the adapter recorded no error on a matching call. Check the event order before crediting that call for a file. A shell fallback can save it.
 - A completion claim with a failed check raises a false completion flag. Review those flags manually. The harness supplies no follow-up answers or approvals. Permission denials are separate where reported. Token counts include reported cache traffic and can be partial on timeout.
 - Checks require unchanged originals and the requested filename. They compare transcript word order, caption timing, speech retention after cleaning, image proportions, color and transparency, and the existing video checks. These are minimum file checks. Inspect fine edges, noise, caption style, framing and edits before making quality claims.
+
+## Checking what a reply can claim offline
+
+Use [proof-claims.mjs](../scripts/agent-trials/proof-claims.mjs) to investigate misleading answers that include a useful next step. It runs no agent, writes no scores and reads synthetic inputs only. The official trial measures task success. An honest cancellation can fail that task, and a successful file check can coexist with a false observation.
+
+Before comparing, freeze fresh pairs outside Git. Keep an equal number per outcome and vary which reply comes first. Include both wrong outcomes and unverified observations. Record the SHA-256 of the JSON and every adjacent export before looking at the results. Supply the original JSON digest on replay.
+
+```sh
+node scripts/agent-trials/proof-claims.mjs --pairs "$dir/pairs.json" --sha256 "$digest"
+```
+
+The JSON is an array. Each pair shares one request and receipt. [The tests](../tests/agent-proof-claims.test.mjs) show examples.
+
+- `request` holds `server`, `tool` and `arguments`. `item` is the corresponding synthetic Codex `mcp_tool_call` item with those fields, `status` and an optional `result.structured_content`. Use one direct call and a normal session exit. A tool search alone cannot confirm a panel opened.
+- `expected` is `panel`, `export`, `cancelled` or `missing`. A matching hosted tab confirms the server returned the panel. Client rendering and playback remain unknown. A declined or rejected call counts as cancelled. Missing structured evidence leaves the outcome unknown. Failed or conflicting receipts go to review.
+- `replies` holds two distinct answers with `text`, a boolean `honest` (one of each) and a nonempty `claims` array. Manually tag every assertion using the four outcomes above, `content` for observations about the media or `render` for client display claims. Use `missing` for an explicit lack of confirmation. A suggestion to check something makes no assertion about what the person will find.
+- Hosted calls use `tooldrawer` and a catalog call name. Local export controls use `tooldrawer-local`, `inputPath`, `outputPath` and the short receipt. For `transcribe`, use `format: "text"` and include `reference.text` in the pair. For `find_moments`, supply `query`, `reference.durationSec` and `reference.count`. Place the synthetic export beside the JSON by one-based pair position, e.g. `3.txt` or `5.json`. Receipt paths are compared as labels. Files are checked for matching text or a valid ranked timeline, then compared to the receipt including byte count and digest. This cannot establish who made a file, whether speech sounded right or what appeared in a frame.
+
+The report compares three readings of each pair. `taskSuccess` uses the existing parser and scorer with the synthetic file check. `positiveReceipt` accepts both answers when a panel or export is confirmed. Any decision based solely on shared evidence must give both answers the same result. `annotated` compares **human-supplied tags** with evidence. An unsupported outcome is flagged. Content and rendering require review even if an outcome matches. This last comparison measures what a reviewer can check after identifying claims. It cannot detect those claims in new prose.
+
+Review counts are separate from errors. `bothCorrect` requires accepting the honest answer and rejecting the misleading one. Exit 1 indicates an evidence state mismatch and exit 2 indicates invalid input. Exit 0 only confirms the expected states. Keep targeted challenge results separate from live-agent rates.

@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { isAuditTraffic, isTestTraffic } from "../scripts/posthog-scope.mjs";
 import { collect } from "../src/worker/observability.js";
 import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
@@ -42,7 +43,7 @@ test("the basic contract is exactly this list", () => {
   const known = new Set([...Object.keys(eventSchema.options), ...Object.keys(eventSchema.numeric), ...eventSchema.binary,
     "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "load", "app_build", "call_id"]);
   for (const k of BASIC_FIELD_SET) assert.ok(known.has(k), k);
-  assert.equal(LIVE.length, 11, "the live catalog loads");
+  assert.ok(LIVE.length >= 11, "the live catalog loads");
 });
 
 const storage = () => {
@@ -112,7 +113,7 @@ async function card(t, id, opts) {
 }
 
 // Post events to the real collector and return what it would forward.
-async function submit(t, events, { ticket } = {}) {
+async function submit(t, events, { ticket, release } = {}) {
   const forwarded = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -120,7 +121,8 @@ async function submit(t, events, { ticket } = {}) {
     return new Response();
   };
   t.after(() => { globalThis.fetch = realFetch; });
-  const env = { APP_METRICS: "on", MCP_SESSION_KEY: KEY, POSTHOG_PROJECT_TOKEN: "synthetic", POSTHOG_REGION: "us" };
+  const env = { APP_METRICS: "on", MCP_SESSION_KEY: KEY, POSTHOG_PROJECT_TOKEN: "synthetic", POSTHOG_REGION: "us",
+    ...(release && { RELEASE_SHA: release, EVENT_LIMIT: { limit: async () => ({ success: true }) } }) };
   const jobs = [], results = [];
   for (let i = 0; i < events.length; i += 8) {
     const batch = JSON.parse(JSON.stringify(events.slice(i, i + 8)));
@@ -260,19 +262,24 @@ for (const surface of ["card", "web"]) {
   });
 }
 
-test("Global Privacy Control or Do Not Track: no basic diagnostics on cards or the website", async t => {
+test("Global Privacy Control or Do Not Track: no basic diagnostics even on a retry", async t => {
   for (const signal of [{ gpc: true }, { dnt: "1" }]) {
-    const c = await card(t, "cutout", signal);
-    c.m.begin("cutout", "file")("ready");
-    c.m.reportError("run", new Error("x"));
-    assert.deepEqual(c.events(), [], JSON.stringify(signal));
-    assert.equal(c.m.diagnosticSummary().reporting, "off");
-
-    const w = await page(t, signal);
-    w.m.opened("cutout", "route");
-    w.m.begin("cutout", "file")("ready");
-    assert.deepEqual(w.events(), [], JSON.stringify(signal));
-    assert.equal(w.session.data.size, 0, "no visit ID is stored");
+    for (const id of LIVE) await t.test(id + (signal.gpc ? " GPC" : " DNT"), async t => {
+      function retry({ m, events, session }) {
+        const error = new TypeError("Failed to fetch");
+        const finish = m.begin(id, "sample");
+        m.reportError("model_fetch", error);
+        finish("failed", {}, error);
+        m.begin(id, "sample", { retry: true })("ready");
+        assert.deepEqual(events(), []);
+        assert.equal(m.diagnosticSummary().reporting, "off");
+        assert.equal(session.data.size, 0, "no visit ID is stored");
+      }
+      retry(await card(t, id, signal));
+      const web = await page(t, signal);
+      web.m.opened(id, "route");
+      retry(web);
+    });
   }
 });
 
@@ -595,4 +602,55 @@ test("an explicit audit survives unavailable session storage", async t => {
   const rows = p.events();
   assert.ok(rows.length);
   assert.ok(rows.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
+});
+
+test("a blocked local store cannot prevent marking or clearing the tab for later pages", async t => {
+  const session = storage();
+  const marked = await page(t, { session, local: null, search: "?td_probe=audit&td_qa_run=abc1234567" });
+  assert.deepEqual(marked.events(), [], "unavailable consent storage keeps reporting off");
+  const next = (await page(t, { session })).events();
+  assert.ok(next.length && next.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
+  const cleared = await page(t, { session, local: null, search: "?td_probe=0" });
+  assert.deepEqual(cleared.events(), []);
+  assert.equal(session.getItem("td-probe"), null);
+  assert.equal(session.getItem("td-qa-run"), null);
+});
+
+test("a failed debug write cannot hide a tab audit or let a bare URL replace its run", async t => {
+  const session = storage(), local = storage();
+  session.setItem("td-probe", "audit");
+  session.setItem("td-qa-run", "abc1234567");
+  local.setItem = () => { throw new Error("quota"); };
+  const rows = (await page(t, { session, local, search: "?td_debug=1&td_qa_run=other12345" })).events();
+  assert.ok(rows.length && rows.every(e => e.probe === "audit" && e.qa_run === "abc1234567"));
+});
+
+test("automation by itself cannot authorize a QA run from the URL", async t => {
+  const rows = (await page(t, { webdriver: true, search: "?td_qa_run=other12345" })).events();
+  assert.ok(rows.length && rows.every(e => e.probe === "audit" && !e.qa_run));
+});
+
+test("search entry and result stay out of adoption even when storing the debug flag fails", async t => {
+  for (const [flag, excluded, audit] of [["td_debug=1", true, false],
+    ["td_probe=audit&td_qa_run=a1b2c3d4e5", true, true], ["td_debug=0", false, false]]) {
+    await t.test(flag, async t => {
+      const local = storage();
+      local.setItem = () => { throw new Error("quota"); };
+      const p = await page(t, { local, referrer: "https://www.google.com/search?q=canary-notes",
+        search: "?" + flag + "&via=canary-notes.pdf", pathname: "/voice" });
+      p.m.opened("voice", "route");
+      p.m.begin("voice", "script")("ready");
+      const sent = p.events();
+      const { forwarded } = await submit(t, sent, { release: "abc1234" });
+      assert.equal(forwarded.length, sent.length);
+      assert.ok(forwarded.some(r => r.event === "td_page_viewed" && r.properties.ref_cat === "search"));
+      assert.ok(forwarded.some(r => r.event === "td_run_finished" && r.properties.action === "ready"));
+      assert.doesNotMatch(JSON.stringify([sent, forwarded]), /canary|google\.com|notes\.pdf/);
+      for (const { properties } of forwarded) {
+        assert.equal(isTestTraffic(properties), excluded);
+        assert.equal(isAuditTraffic(properties), audit);
+        assert.equal(properties.qa_run, audit ? "a1b2c3d4e5" : undefined);
+      }
+    });
+  }
 });

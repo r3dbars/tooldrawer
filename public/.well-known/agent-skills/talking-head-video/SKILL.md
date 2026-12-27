@@ -1,19 +1,20 @@
 ---
 name: talking-head-video
-description: Cut the ums and long pauses out of one English talking-head video or a whole folder of them on this computer, save new MP4s, and make matching subtitles or transcripts when asked. Use for updates, lessons and interviews up to 30 minutes each.
+description: Cut the ums, long pauses, false starts or chosen sentences out of an English talking-head video on this computer, or clean up a whole folder, save new MP4s, and make matching subtitles or transcripts when asked. Use for updates, lessons and interviews up to 30 minutes each.
 ---
 
 # Talking-Head Video
 
-For advice, or to choose which words to cut, link to [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in desktop Chrome. The hosted `edit_video` call only opens that editor in chat. It takes no file path and returns no video. The person picks the file there. A panel opening is only the first step.
+For advice, or when they want to click the words themselves, link to [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in desktop Chrome. The hosted `edit_video` call only opens that editor in chat. It takes no file path and returns no video. The person picks the file there. A panel opening is only the first step.
 
-The local tool makes one cleanup pass. It cuts filler words and shortens long pauses. It cannot cut a chosen sentence, trim to a set time, add captions to the picture or read other languages.
+The local tool cuts filler words and shortens long pauses. In 0.12.0 or later it also [cuts words you choose](#cut-chosen-words). Older copies cannot cut chosen words. It cannot trim to a set time, add captions to the picture or read other languages.
 
 ## Pick the steps from the goal
 
 | They want | Steps |
 | --- | --- |
 | A tighter video | `edit-video` |
+| A false start, repeat or sentence gone | [Two `edit-video` calls](#cut-chosen-words) |
 | A tighter video with matching subtitles or a transcript | `edit-video,transcribe` |
 | Subtitles or a transcript, video unchanged | `transcribe` |
 
@@ -57,6 +58,17 @@ fi
 ```
 
 `--keep-fillers` only shortens pauses. `--keep-pauses` only cuts fillers.
+
+## Cut chosen words
+
+Check for a `cuts` argument on the local `edit_video`, or `--cut` in `tooldrawer edit-video --help`. If it is missing, offer the browser link.
+
+1. Call `edit_video` with `{"inputPath":"/full/path/talk.mp4","analyzeOnly":true}`, or run `tooldrawer edit-video talk.mp4 --analyze-only`. It saves no video. The transcript has a number on every word and long pause, such as `20:Um,(filler) 21:sorry, 22:let 23:me 24:start 25:over. 26:(0.5s pause)`.
+2. Choose the numbers to remove. For a false start, cut the abandoned words and any “let me start over”, and keep the last full take. If two takes differ in meaning, ask which one to keep.
+3. Call `edit_video` again with `"cuts":[{"from":20,"to":26}]` and an `outputPath`, or add `--cut 20-26` for each range. Fillers and long pauses go too unless `removeFillers` and `shortenPauses` are false.
+4. Read `chosenCuts` in the result. It repeats the words each range removed. If one is wrong, call again with a new `outputPath`. Every call starts from the original, so send every cut you want and leave out the ones to put back.
+
+Tell the person which words you removed.
 
 ## If they also want it vertical
 

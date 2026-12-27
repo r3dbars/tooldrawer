@@ -4,6 +4,7 @@
 
 // Manifest key -> `model_rev` label (repo slug and pinned revision prefix).
 export const MODEL_REVS = /* @__PURE__ */ Object.freeze({
+  "IS-Net": "is-net-9783722",
   "Kokoro-82M-v1.0-ONNX": "kokoro-82m-v1-0-onnx-1939ad2",
   "moonshine-tiny-ONNX": "moonshine-tiny-onnx-a6da124",
   "ormbg-ONNX": "ormbg-onnx-034e2d8",
@@ -30,7 +31,6 @@ export const SOURCE_REVS = /* @__PURE__ */ Object.freeze({
   "onnx-community/cohere-transcribe-2.0-nano-ONNX": "cohere-transcribe-2-0-nano-onnx-772ddbc",
   "onnx-community/dfine-nano-coco-ONNX": "dfine-nano-coco-onnx-89df95b",
   "onnx-community/pyannote-segmentation-3.0": "pyannote-segmentation-3-0-733a93b",
-  "onnxmodelzoo/super-resolution-10": "super-resolution-10-395472c",
   "pollen-robotics/face_detection_yunet_2026may": "face-detection-yunet-2026may-2b8e922",
   "rostrumstudios/scnet": "scnet-03ed135",
   "saracen9/lr-asd-talkset": "lr-asd-talkset-9a8dada",

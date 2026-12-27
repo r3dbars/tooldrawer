@@ -1,5 +1,6 @@
 // What more than one part of the server uses.
 import { TOOLS_CATALOG } from "./catalog.js";
+import { BASE_SECURITY_HEADERS } from "./security-headers.js";
 
 export const CATALOG_LIST = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
 export const LIVE_TOOLS = CATALOG_LIST.filter((tool) => tool && tool.status === "live");
@@ -30,6 +31,7 @@ export function resourceHost(request) {
 }
 
 export const CORS_HEADER_OBJ = {
+  ...BASE_SECURITY_HEADERS,
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
   "access-control-allow-headers":

@@ -39,6 +39,7 @@ function integrityOf(hex) {
 }
 
 const pause = (ms, signal) => new Promise((resolve, reject) => {
+  signal?.throwIfAborted();
   const stop = () => { clearTimeout(timer); reject(signal.reason); };
   const timer = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
   signal?.addEventListener("abort", stop, { once: true });
@@ -57,10 +58,25 @@ async function transferOnce(target, pin, state, signal, report, stalledMs) {
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
   signal?.addEventListener("abort", cancel, { once: true });
-  let timer;
+  let reader;
+  // A wrapped fetch or decompression stream may ignore its fetch signal.
+  // Bound each outstanding read independently, including nested gzip reads.
   const network = async work => {
-    timer = setTimeout(() => controller.abort(fault("Model download timed out", "timeout")), stalledMs);
-    try { return await work; } finally { clearTimeout(timer); }
+    const timer = setTimeout(() => controller.abort(fault("Model download timed out", "timeout")), stalledMs);
+    const { signal: active } = controller;
+    let stop;
+    try {
+      const result = await Promise.race([work, new Promise((_, reject) => {
+        stop = () => reject(active.reason);
+        if (active.aborted) stop();
+        else active.addEventListener("abort", stop, { once: true });
+      })]);
+      active.throwIfAborted();
+      return result;
+    } finally {
+      clearTimeout(timer);
+      active.removeEventListener("abort", stop);
+    }
   };
   try {
     const canResume = !requestedGzip && state.checked > 0;
@@ -82,7 +98,7 @@ async function transferOnce(target, pin, state, signal, report, stalledMs) {
     }
 
     const gzipHeader = hasGzipEncoding(response.headers);
-    let reader = response.body.getReader();
+    reader = response.body.getReader();
     let pending = null;
     let unpacking = gzipHeader;
     if (requestedGzip && !gzipHeader) {
@@ -144,10 +160,12 @@ async function transferOnce(target, pin, state, signal, report, stalledMs) {
       bytes.set(value, used);
       used += value.length;
       report?.(used / bytes.length);
+      signal?.throwIfAborted();
       while (state.checked < used) {
         const end = Math.min(state.checked + BLOCK, bytes.length);
         if (used < end) break;
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.subarray(state.checked, end)));
+        signal?.throwIfAborted();
         if (btoa(String.fromCharCode(...hash)) !== pin.parts[state.checked / BLOCK]) {
           throw fault("Corrupt model download: checksum mismatch", "hash_mismatch");
         }
@@ -163,6 +181,7 @@ async function transferOnce(target, pin, state, signal, report, stalledMs) {
     if (state.checked === pin.bytes) state.checked = 0;
     const cause = controller.signal.aborted ? controller.signal.reason : error;
     controller.abort(error);
+    reader?.cancel().catch(() => {});
     throw cause;
   } finally {
     signal?.removeEventListener("abort", cancel);
@@ -177,8 +196,11 @@ export async function downloadVerifiedAsset(
   pin,
   signal,
   report,
-  { stalledMs = STALLED_MS, checkOffline = true, retryBusy = true } = {},
+  { allowDownload, offline, stalledMs = STALLED_MS, checkOffline = true, retryBusy = true } = {},
 ) {
+  signal?.throwIfAborted();
+  if (offline) throw fault("Model download disabled offline", "offline");
+  if (allowDownload !== true) throw fault("Skipped uncached model download", "cancelled");
   const targets = Array.isArray(targetsOrUrl)
     ? targetsOrUrl
     : [{ kind: "origin", url: targetsOrUrl, gzip: false }];
@@ -189,38 +211,37 @@ export async function downloadVerifiedAsset(
     const isLast = i === targets.length - 1;
     // Skip gzip targets if we already verified a prefix and can Range-resume raw.
     if (target.gzip && state.checked > 0) continue;
-    let busy = 0, most = state.checked / Math.max(1, pin.bytes), before = 0, resumeReset = false;
+    // Only a newly verified block renews the budget. A server ignoring Range
+    // can repeatedly send (and lose) the same prefix.
+    let furthest = state.checked, received = furthest > 0, waitedOffline = false, resumeReset = false;
     for (let failures = 0; ;) {
-      const prevChecked = state.checked;
+      signal?.throwIfAborted();
       try {
-        await transferOnce(target, pin, state, signal, f => { most = Math.max(most, f); report?.(f); }, stalledMs);
+        await transferOnce(target, pin, state, signal, f => { received = true; report?.(f); }, stalledMs);
+        signal?.throwIfAborted();
         return state.bytes;
       } catch (error) {
         signal?.throwIfAborted();
         lastError = error;
-        const damaged = DAMAGED.includes(error.code);
-        const canResetOnce = Boolean(error.rangeMismatch && !resumeReset);
-        if (canResetOnce) {
-          resumeReset = true;
-          state.checked = 0;
-        }
         // If another host exists, move to the next target immediately instead of
         // burning retries on a failing mirror or gzip representation.
         if (!isLast) break;
-        if (retryBusy && BUSY.includes(error.status) && busy < WAITS.length) {
-          await pause(WAITS[busy++], signal);
+        if (state.checked > furthest) {
+          furthest = state.checked;
+          failures = 0;
+          waitedOffline = false;
+        }
+        if (error.status && error.status < 500 && !(retryBusy && BUSY.includes(error.status))) throw error;
+        const reset = error.rangeMismatch && !resumeReset;
+        if (reset) resumeReset = true;
+        const tries = DAMAGED.includes(error.code) && !reset ? 1 : WAITS.length;
+        if (++failures > tries) throw error;
+        if (checkOffline && isOffline()) {
+          if (!received || waitedOffline || !await backOnline(signal))
+            throw fault("No internet connection to download model", "offline");
+          waitedOffline = true;
           continue;
         }
-        if (checkOffline && isOffline()) {
-          if (most === 0) throw fault("No internet connection to download model", "offline");
-          if (most > before && await backOnline(signal)) {
-            before = most;
-            continue;
-          }
-        }
-        failures = state.checked > prevChecked || canResetOnce ? 1 : failures + 1;
-        const tries = damaged ? 1 : WAITS.length;
-        if (failures > tries || (error.status && error.status < 500)) throw error;
         await pause(WAITS[failures - 1], signal);
       }
     }
@@ -245,7 +266,9 @@ export function listOriginAssets(origins) {
   });
 }
 
-export async function fetchOriginAsset(origins, key, file, cacheName, signal, progress, note) {
+// Read and verify saved bytes by default. Only an authorized job may set
+// allowDownload: true for this call. Offline also forbids repairs on a miss.
+export async function fetchOriginAsset(origins, key, file, cacheName, { signal, progress, note, allowDownload, offline } = {}) {
   signal?.throwIfAborted();
   const entry = origins[key];
   const pin = entry?.files?.[file];
@@ -261,7 +284,7 @@ export async function fetchOriginAsset(origins, key, file, cacheName, signal, pr
     integrityOf(pin.sha256),
     pin.bytes,
     signal,
-    () => downloadVerifiedAsset(targets, pin, signal, f => report(f * 0.99)),
+    () => downloadVerifiedAsset(targets, pin, signal, f => report(f * 0.99), { allowDownload, offline }),
     cacheName,
     note,
   );

@@ -5,6 +5,9 @@
 export const handheld = (n = navigator) =>
   /Android|iPhone|iPad|iPod/.test(n.userAgent) || (n.platform === "MacIntel" && n.maxTouchPoints > 1);
 
+// Chrome, or a browser built on it, on a computer: where the video tools are tested.
+export const desktopChrome = (n = navigator) => !handheld(n) && /Chrome\//.test(n.userAgent);
+
 // One to spare extra workers and large pictures: also any other touch screen,
 // or less than 8 GB of memory. Safari and Firefox do not tell the memory.
 export const limitedDevice = (n = navigator) => handheld(n) || n.maxTouchPoints > 1 || n.deviceMemory < 8;

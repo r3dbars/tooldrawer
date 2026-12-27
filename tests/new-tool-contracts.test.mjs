@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import test from "node:test";
+import { dirname, join } from "node:path";
+import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { starterWebp } from "../scripts/new-tool/art.mjs";
 import { preflightTool } from "../scripts/new-tool/preflight.mjs";
@@ -16,36 +16,105 @@ const REPO = fileURLToPath(new URL("..", import.meta.url));
 const SCRIPT = join(REPO, "scripts/new-tool.mjs");
 const HAS_BUILD = existsSync(join(REPO, "src/worker/html.generated.js"));
 
-function makeDisposableRepo(t) {
-  const dir = mkdtempSync(join(tmpdir(), "td-gen-contracts-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
-  // Copy the live working tree (tracked files + current edits, excluding heavy/ignored folders).
-  const tracked = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO, encoding: "utf8" })
-    .split("\n")
-    .filter(Boolean);
-  for (const rel of tracked) {
-    const src = join(REPO, rel);
-    if (!existsSync(src)) continue;
-    cpSync(src, join(dir, rel), { recursive: true });
-  }
-  execFileSync("git", ["init", "-q"], { cwd: dir });
-  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
-  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
-  execFileSync("git", ["add", "-A"], { cwd: dir });
-  execFileSync("git", ["commit", "-q", "-m", "fixture"], { cwd: dir });
+const activeTempDirs = new Set();
+let baseTemplate = null;
+let signalHandlersInstalled = false;
 
-  // Copy built artifacts when present so worker/snapshot tests run offline without rebuilding.
-  for (const rel of ["src/worker/html.generated.js", "dist"]) {
-    if (existsSync(join(REPO, rel))) cpSync(join(REPO, rel), join(dir, rel), { recursive: true });
+function cleanupTempDir(dir) {
+  if (!dir) return;
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch {}
+}
+
+function cleanupAllFixtures() {
+  if (baseTemplate) {
+    const dir = baseTemplate;
+    baseTemplate = null;
+    cleanupTempDir(dir);
   }
-  cpSync(join(REPO, "public"), join(dir, "public"), { recursive: true, force: false });
-  for (const mods of ["node_modules", "packages/tooldrawer/node_modules"]) {
-    if (existsSync(join(REPO, mods))) symlinkSync(join(REPO, mods), join(dir, mods), "dir");
+  for (const dir of [...activeTempDirs]) {
+    activeTempDirs.delete(dir);
+    cleanupTempDir(dir);
+  }
+}
+
+function installCleanupHandlers() {
+  if (signalHandlersInstalled) return;
+  signalHandlersInstalled = true;
+  process.once("exit", cleanupAllFixtures);
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.once(sig, () => {
+      cleanupAllFixtures();
+      const code = sig === "SIGINT" ? 130 : 143;
+      if (process.platform === "win32") process.exit(code);
+      try { process.kill(process.pid, sig); } catch { process.exit(code); }
+    });
+  }
+}
+
+after(cleanupAllFixtures);
+
+function ensureBaseTemplate() {
+  if (baseTemplate) return baseTemplate;
+  installCleanupHandlers();
+  const dir = mkdtempSync(join(tmpdir(), "td-gen-contracts-base-"));
+  activeTempDirs.add(dir);
+  try {
+    // Copy the live working tree once (tracked files + current edits, excluding heavy/ignored folders).
+    // Keep public/examples copied (not symlinked) so disposable clones stay isolated and git-identical.
+    const tracked = execFileSync("git", ["ls-files", "-co", "--exclude-standard"], { cwd: REPO, encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean);
+    for (const rel of tracked) {
+      const src = join(REPO, rel);
+      if (!existsSync(src)) continue;
+      cpSync(src, join(dir, rel), { recursive: true });
+    }
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+    execFileSync("git", ["add", "-A"], { cwd: dir });
+    execFileSync("git", ["commit", "-q", "-m", "fixture"], { cwd: dir });
+
+    // Copy built artifacts when present so worker/snapshot tests run offline without rebuilding.
+    for (const rel of ["src/worker/html.generated.js", "dist"]) {
+      if (existsSync(join(REPO, rel))) cpSync(join(REPO, rel), join(dir, rel), { recursive: true });
+    }
+    cpSync(join(REPO, "public"), join(dir, "public"), { recursive: true, force: false });
+    for (const mods of ["node_modules", "packages/tooldrawer/node_modules"]) {
+      if (existsSync(join(REPO, mods))) symlinkSync(join(REPO, mods), join(dir, mods), "dir");
+    }
+    activeTempDirs.delete(dir);
+    baseTemplate = dir;
+    return dir;
+  } catch (err) {
+    activeTempDirs.delete(dir);
+    cleanupTempDir(dir);
+    throw err;
+  }
+}
+
+function makeDisposableRepo(t) {
+  const base = ensureBaseTemplate();
+  const parent = mkdtempSync(join(tmpdir(), "td-gen-contracts-"));
+  const dir = join(parent, "repo");
+  activeTempDirs.add(parent);
+  t.after(() => {
+    activeTempDirs.delete(parent);
+    rmSync(parent, { recursive: true, force: true, maxRetries: 3 });
+  });
+  const cpRes = process.platform === "darwin"
+    ? spawnSync("cp", ["-cRp", base, dir])
+    : process.platform === "linux"
+      ? spawnSync("cp", ["-a", "--reflink=auto", base, dir])
+      : { status: 1 };
+  if (cpRes.status !== 0) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    cpSync(base, dir, { recursive: true, verbatimSymlinks: true });
   }
   return dir;
 }
 
-function runNode(cwd, args, env = {}) {
+function runNode(cwd, args, env = {}, { timeout = 90_000 } = {}) {
   const childEnv = { ...process.env, ...env };
   delete childEnv.NODE_TEST_CONTEXT;
   const r = spawnSync(process.execPath, args, {
@@ -53,8 +122,12 @@ function runNode(cwd, args, env = {}) {
     encoding: "utf8",
     env: childEnv,
     maxBuffer: 20 * 1024 * 1024,
+    timeout,
   });
-  return { ...r, out: (r.stdout || "") + (r.stderr || "") };
+  const out = (r.stdout || "") + (r.stderr || "");
+  if (r.error) throw new Error(`node ${args.join(" ")} failed (${r.error.code || r.error.message}):\n${out}`, { cause: r.error });
+  if (r.signal) throw new Error(`node ${args.join(" ")} terminated by ${r.signal}:\n${out}`);
+  return { ...r, out };
 }
 
 test("starterWebp encodes distinct, valid, sharp-decodable 360x360 transparent VP8X WebPs", async () => {
@@ -115,6 +188,142 @@ test("raw placeholder generation never auto-passes gates and --preflight names e
   assert.ok(byId.facts.details.some((d) => /LICENSES/.test(d.message)));
   assert.ok(byId.facts.details.some((d) => /TODO/.test(d.message)));
   assert.ok(byId.quality.details.some((d) => /todo: true/.test(d.message)));
+});
+
+test("preflight reads the code: pending adapters, blob locations, name keys and missing next steps", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "td-implementation-"));
+  t.after(() => cleanupTempDir(dir));
+  const id = "sort-notes";
+  const adapterRel = `packages/tooldrawer/src/tools/${id}.mjs`;
+  const base = {
+    [`src/tools/${id}.js`]: "export async function run() {}\n",
+    [`src/tools/${id}/worker.js`]: 'import "./core.js";\nconst base = new URL("./", import.meta.url).href;\n',
+    [`src/tools/${id}/core.js`]: "export {};\n",
+    [adapterRel]: "export async function sortNotes(x) { return go(x); }\n",
+    "packages/tooldrawer/src/core/composition.mjs": `const COMPOSITIONS = { "${id}": { accepts: [".txt"], next: [{ tool: "speak", goal: "Hear it." }] } };\n`,
+  };
+  const check = async (changes = {}) => {
+    for (const [rel, body] of Object.entries({ ...base, ...changes })) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), body);
+    }
+    return (await preflightTool(dir, id)).checks.find((c) => c.id === "implementation");
+  };
+  assert.equal((await check()).status, "pass");
+
+  const worker = `src/tools/${id}/worker.js`;
+  for (const code of [
+    "fetch(new URL('a.wasm', self.location));", "const { location } = globalThis; use(location);",
+    'const at = self["location"].href;', "const at = `${location.origin}/a`;", "const ok = /[/*]/; load(self?.location?.href);",
+    "const u = new URL('.', location.href); function f(location) {}", "const g = self; use(g.location.href);", "const at = self.location; use(at.href);",
+    "function f({ location } = self) { return location.href; }",
+  ]) assert.equal((await check({ [worker]: code })).status, "blocked", code);
+  assert.equal((await check({ [`src/tools/${id}/core.js`]: "export const at = self.location.href;" })).status, "blocked");
+  for (const code of [
+    "// never self.location.href\n", 'const note = "self.location.href";', "const location = face.location; use(location.x);", "use(node.location.href);",
+    "faces.map(({ location }) => location.origin);", "if (self.location.protocol === 'blob:') start();",
+    "const { protocol } = self.location;", "post({ location: 1 });", "function f(self) { return self.location.href; }",
+    'const base = self.location.protocol === "blob:" ? import.meta.url : self.location.href;',
+  ]) assert.equal((await check({ [worker]: code })).status, "pass", code);
+
+  for (const file of [worker, adapterRel, `src/tools/${id}.js`]) {
+    const res = await check({ [file]: 'throw Error("Model adapter pending.");\n' });
+    assert.equal(res.status, "blocked");
+    assert.equal(res.details[0].file, file);
+  }
+  for (const code of [
+    'export async function run() { throw new Error("Not implemented yet"); }', 'export const run = async ({ a } = {}) => { throw new Error("Nope"); };',
+    'async function infer() {\n  throw new ToolError("Inference is not implemented");\n}\nexport async function run(x) { return infer(x); }',
+    'export async function run(x) { await open(x); throw Error("TODO"); }',
+    'export function run() { return Promise.reject(new Error("Later")); }', 'export const run = () => Promise.reject(new Error("Later"));',
+    'export const run = () => new Promise((resolve, reject) => reject(new Error("Later")));',
+    'async function run() { throw new Error("Nope"); }\nexport { run };', 'async function go() { throw new Error("Nope"); }\nexport { go as run };',
+    'export default { async run() { throw new Error("Nope"); } };', 'export default async () => { throw new Error("Nope"); };',
+    'export async function run() { const e = new Error("Not yet"); throw e; }', 'export async function run(x) { if (!x) return null; throw new Error("Nope"); }',
+    'const fail = () => { throw new Error("Nope"); };\nexport async function run(x) { fail(); return x; }',
+    'async function infer() { throw new Error("Nope"); }\nexport async function run(x) { const data = await infer(x); return { data }; }',
+    'export async function run() { try { throw new Error("Nope"); } finally { close(); } }',
+    'export async function run(x) { if (x) { throw new Error("A"); } else { throw new Error("B"); } }',
+    'export const LIMIT = 3;\nexport function label(x) { return "x"; }\nexport async function sortNotes() { throw new Error("Nope"); }',
+    'export async function run() { return { text: "" }; }', "export async function run( {",
+    // A stub behind a method, a chained promise, a constant test or a loop.
+    'class M { async infer() { throw new Error("Nope"); } }\nexport async function run(x) { return new M().infer(x); }',
+    'const model = { async infer() { throw new Error("Nope"); } };\nexport async function run(x) { return model.infer(x); }',
+    'async function infer() { throw new Error("Nope"); }\nexport async function run(x) { return infer(x).then((r) => r); }',
+    'export async function run(x) { if (true) throw new Error("Nope"); return x; }', 'export async function run(x) { for (const y of x) { throw new Error("Nope"); } }',
+    'export async function run(x) { await open(x); return null; }', 'export async function run(x) { const text = ""; return { text }; }',
+    'export async function run() { process.exit(1); }',
+  ]) assert.equal((await check({ [adapterRel]: code })).status, "blocked", code);
+  for (const code of [
+    '// throw new Error("Not implemented yet")\nexport async function run() { return 1; }',
+    'export async function run(x) { if (x.stereo) { throw new Error("Stereo is not implemented"); } return 1; }',
+    'export async function run(x) { if (!x) throw new Error("Not implemented"); await save(x); }',
+    'export async function run(x) { await save(x); if (!x.ok) throw new Error("Not implemented"); }',
+    'export function fail(message) { throw new Error(message); }\nexport async function run() { return 1; }', "export function fail(message) { throw new Error(message); }",
+    'const HELP = "Not implemented yet";\nexport async function run() { return HELP; }',
+    'function unsupported() { throw new Error("Stereo is not implemented"); }\nexport async function run(x) { return x.stereo ? unsupported() : x; }',
+    'export function stereo() { throw new Error("Stereo is not implemented"); }\nexport async function run(x) { return x; }',
+    'export async function run(x) { switch (x.t) { case 1: await save(x); break; default: throw new Error("Unsupported"); } }',
+    'export async function run(x) { try { return await fast(x); } catch { throw new Error("Failed"); } }',
+    'export async function run(x) { try { throw new Error("skip"); } catch { return slow(x); } }',
+    'export async function run(x) { for (const y of x) { if (await save(y)) return y; } throw new Error("None worked"); }',
+    'export async function run(x) { if (!x) throw new Error("Choose a file"); await save(x); return; }',
+    'export function stereo() { throw new Error("Unsupported"); }\nexport async function other(x) { return x; }',
+    'export { run } from "./other.mjs";', "export const run = (x) => save(x);",
+    // The result can arrive through a callback, a file or a name filled in later.
+    'export function run(x) { return new Promise((resolve, reject) => { x.on("error", (e) => reject(e)); x.on("close", resolve); }); }',
+    'export async function run(x) { writeFileSync(x.out, encode(x)); return null; }',
+    'let infer = () => { throw new Error("Not loaded"); };\nasync function load() { infer = (await import("./m.mjs")).infer; }\nexport async function run(x) { await load(); return infer(x); }',
+    'async function finish(x) { await writeFile(x.out, infer(x)); }\nexport async function run(x) { await finish(x); return { warnings: [] }; }',
+    ...["await fetchAndSave(x);", "await createExport(x);", "console.log(await readText(x.in));"].map((line) => `export async function run(x) { ${line} return null; }`),
+    "async function save(f) { await writeFile(f, infer(f)); }\nexport async function run(x) { await Promise.all(x.map(save)); return null; }",
+    "export async function run(x) { await sharp(x.in).toFile(x.out); return null; }",
+    "export async function run(x) { await Promise.all(x.map(async (f) => { await writeFile(f, infer(f)); })); return null; }",
+    'const model = { infer() { throw new Error("Load first"); } };\nexport async function run(x) { Object.assign(model, await import("./m.mjs")); return model.infer(x); }',
+    'const model = { infer() { throw new Error("Load first"); }, ...real };\nexport async function run(x) { return model.infer(x); }',
+    ...["const { a = fail() } = x;", "const [a = fail()] = x;", "x.a ??= fail();", "x.a ||= fail();", "x.a || fail();"].map((line) =>
+      `const fail = () => { throw new Error("Choose a file"); };\nexport async function run(x) { ${line} return go(x); }`),
+    'export async function sortNotes(x) { return go(x); }\nexport async function run() { throw new Error("Use sortNotes"); }',
+    'export async function run(x) { while (busy()) { throw new Error("Busy"); } return go(x); }',
+  ]) assert.equal((await check({ [adapterRel]: code })).status, "pass", code);
+  // Only a command has to return something. A panel may mount and return nothing useful.
+  assert.equal((await check({ [`src/tools/${id}.js`]: "export function mount() { return {}; }\n" })).status, "pass");
+  assert.equal((await check({ [`src/tools/${id}.js`]: 'export async function run() { throw Error("Later"); }\n' })).status, "blocked");
+  assert.equal((await check({ [adapterRel]: "// Replaced: Model adapter pending.\nexport async function sortNotes(x) { return go(x); }\n" })).status, "pass");
+  assert.equal((await check({ [adapterRel]: `// TODO(new-tool ${id}): finish\n` })).status, "action_required");
+
+  const loader = (body) => `export async function loadAssets(options = {}) { const assets = new Map(); ${body} return assets; }\n`;
+  for (const body of [
+    "for (const item of models) assets.set(item.name, await get(item));",
+    "for (const { name } of models) { assets.set(name, 1); }",
+    "for (const m of models) { const key = m.name; assets.set(key, 1); }",
+    "return new Map(models.map((m) => [m.name, m]));", "return new Map(await Promise.all(models.map(async (m) => [m.name, await get(m)])));",
+    "const sizes = new Map(); for (const m of models) { sizes.set(m.file, 1); assets.set(m.name, 1); }",
+  ]) assert.equal((await check({ [adapterRel]: loader(body) })).status, "action_required", body);
+  for (const body of [
+    "for (const m of models) assets.set(m.file, m.name);",
+    "const labels = new Map(); for (const m of models) { labels.set(m.name, 1); assets.set(m.file, 1); }",
+    "for (const m of models) { if (twice.has(m.file)) assets.set(m.name, 1); else assets.set(m.file, 1); }",
+    "for (const model of models) { const key = counts.get(model.file) === 1 ? model.file : model.name; assets.set(key, 1); }",
+    "for (const m of models) for (const f of m.files) assets.set(f.name, 1);",
+  ]) assert.equal((await check({ [adapterRel]: loader(body) })).status, "pass", body);
+  assert.equal((await check({ [adapterRel]: `${loader("")}byName.set(voice.name, voice);\n` })).status, "pass");
+
+  const composition = "packages/tooldrawer/src/core/composition.mjs";
+  for (const entry of [`"${id}": { next: [\n  // later\n] }`, `"${id}": { accepts: ["{"] }`, `"${id}": { accepts: [], next: null }`, `"${id}": { next: [{}] }`, `"${id}": { next: [null] }`, `"${id}": { accepts: [], meta: { next: [{ tool: "x" }] } }`, `"${id}": { accepts: [], next: [...[]] }`, `"${id}": { purpose: "what comes next: x" }`, `"${id}": Object.freeze({ accepts: [], next: [] })`, `"${id}": { accepts: [], next: [{ tool: "${id}" }] }`, '"other-tool": { next: [{ tool: "speak" }] }']) {
+    assert.equal((await check({ [composition]: `const COMPOSITIONS = { ${entry} };\n` })).status, "action_required", entry);
+  }
+  assert.equal((await check({ [composition]: `const STEPS = [{ tool: "speak" }];\nconst COMPOSITIONS = { "${id}": { accepts: [], next: [...STEPS] } };\n` })).status, "pass");
+  for (const entry of [`"${id}": Object.freeze({ accepts: [], next: ["speak"] })`, `"${id}": { ...base, accepts: [] }`])
+    assert.equal((await check({ [composition]: `const base = { next: ["speak"] };\nconst COMPOSITIONS = { ${entry} };\n` })).status, "pass", entry);
+});
+
+test("shipped tools pass the code checks, including commands under another name", async () => {
+  for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video",
+    "find-moments", "identify-speakers", "remove-music", "speak"]) {
+    const check = (await preflightTool(REPO, id)).checks.find((c) => c.id === "implementation");
+    assert.equal(check.status, "pass", id + JSON.stringify(check.details));
+  }
 });
 
 test("preflight catches examplePrompt hijack, tool-names alias collision and boundary rule conflicts", async (t) => {
@@ -253,18 +462,22 @@ test("sequential tool 12, 13 and 14 additions satisfy catalog, art, facts, grade
   const smBuild = runNode(dir, ["scripts/build-search-model.mjs"]);
   assert.equal(smBuild.status, 0, smBuild.out);
 
-  // Verify every non-human-gated contract passes at N=14!
+  // Verify every non-human-gated contract passes at N=14 (batched node --test instead of 8 serial spawns)!
+  const batchTest = runNode(dir, [
+    "--test",
+    "tests/catalog.test.mjs",
+    "tests/tool-icons.test.mjs",
+    "tests/tool-facts.test.mjs",
+    "tests/model-note.test.mjs",
+    "tests/model-bench.test.mjs",
+    "tests/tool-grade.test.mjs",
+    "tests/mcp-tool-quality.test.mjs",
+    "tests/navigation.test.mjs",
+  ]);
+  assert.equal(batchTest.status, 0, `N=14 contract tests failed:\n${batchTest.out}`);
   for (const [label, args] of [
-    ["catalog", ["--test", "tests/catalog.test.mjs"]],
-    ["tool-icons", ["--test", "tests/tool-icons.test.mjs"]],
-    ["tool-facts", ["--test", "tests/tool-facts.test.mjs"]],
-    ["model-note", ["--test", "tests/model-note.test.mjs"]],
-    ["model-bench", ["--test", "tests/model-bench.test.mjs"]],
-    ["tool-grade", ["--test", "tests/tool-grade.test.mjs"]],
-    ["mcp-tool-quality", ["--test", "tests/mcp-tool-quality.test.mjs"]],
     ["search-model-check", ["scripts/build-search-model.mjs", "--check"]],
     ["discovery-queries", ["tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries", "--no-scores"]],
-    ["navigation", ["--test", "tests/navigation.test.mjs"]],
   ]) {
     const r = runNode(dir, args);
     assert.equal(r.status, 0, `${label} failed:\n${r.out}`);

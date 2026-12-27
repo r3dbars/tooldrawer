@@ -191,6 +191,7 @@ test("every reporting action, category and numeric bound survives the event cont
   for (const [name, variants] of Object.entries(actions)) {
     for (const action of variants) examples.push({
       ...event, id: crypto.randomUUID(), event: name, action,
+      ...(name === "control" && action.startsWith("image.") && {tool:"generate-image"}),
       ...(name === "audio_control" && {tool:Object.keys(audioControls).find(id => audioControls[id].includes(action))}),
       ...(name === "quality" && {check:"cutout_images",items:1,issues:0}),
       ...(name === "host" && action === "linked" && {surface:"panel",call_id:crypto.randomUUID()}),

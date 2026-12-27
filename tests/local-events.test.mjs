@@ -14,9 +14,17 @@ test("local runs accept only bounded metrics",async()=>{
   const env={APP_METRICS:"on", POSTHOG_PROJECT_TOKEN:"test", PROBE:"smoke"};
   assert.equal((await localEvents(req.clone(),env,{})).status,204);
   env.EVENT_LIMIT={limit:async()=>({success:false})};
-  assert.equal((await localEvents(req.clone(),env,{})).status,429);
+  const refused = await localEvents(req.clone(),env,{});
+  assert.equal(refused.status,429);
+  assert.equal(refused.headers.get("Retry-After"),"60");
   env.EVENT_LIMIT={limit:async()=>{throw new Error("synthetic limiter failure")}};
-  assert.equal((await localEvents(req,env,{})).status,503);
+  const broken = await localEvents(req.clone(),env,{});
+  assert.equal(broken.status,503);
+  assert.equal(broken.headers.get("Retry-After"),null);
+  const badLen = new Request("https://tooldrawer.app/api/local-events",{method:"POST",body,
+    headers:{"content-length":"1e6","content-type":"application/json"}});
+  env.EVENT_LIMIT={limit:async()=>({success:true})};
+  assert.equal((await localEvents(badLen,env,{})).status,413);
 });
 
 test("every shipped local command has an allowed diagnostics label", () => {
@@ -75,7 +83,7 @@ test("CLI rows may name the model and library that ran, and every label the pack
   // The shared manifest gets the website's own labels.
   assert.equal(modelIdentity("Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "cache").model_rev, MODEL_REVS["Kokoro-82M-v1.0-ONNX"]);
   assert.deepEqual(modelIdentity("Kokoro-82M-v1.0-ONNX", "onnx/model_quantized.onnx", "compact").model_variant, "compact");
-  assert.deepEqual(modelIdentity("super-resolution-10", "super-resolution-10.onnx", "network").model_variant, "fp32");
+  assert.deepEqual(modelIdentity("realesr-general-x4v3-onnx", "realesr-general-x4v3.onnx", "network").model_variant, "fp32");
   assert.equal(modelIdentity("nope", "x.onnx", "cache"), undefined);
   // RNNoise: the same labels the website sends for Clean Audio (src/telemetry/model-labels.js).
   const { SOURCE_REVS, RUNTIME_LABELS } = await import("../src/telemetry/model-labels.js");

@@ -10,6 +10,7 @@ import {
 
 export {
   CAPTION_MAX_CHARS,
+  CAPTION_MAX_LINE,
   CAPTION_MAX_SEC,
   OVERLAP_MIN_SEC,
   SAMPLE_TARGET_SEC,
@@ -17,6 +18,12 @@ export {
   alignTranscript,
   applySpeakerEdits,
   attachTranscript,
+  parseTranscript,
+  splitTranscriptAtTurns,
+  summarizeSpeakers,
+} from "./format.js";
+
+export {
   formatClock,
   formatClockTenths,
   formatSpeakers,
@@ -26,9 +33,8 @@ export {
   formatSpeakersVtt,
   formatSrtTime,
   formatVttTime,
-  parseTranscript,
-  summarizeSpeakers,
-} from "./format.js";
+  wrapSubtitleLines,
+} from "./export.js";
 
 export const SAMPLE_RATE = 16000;
 export const N_FFT = 512;
@@ -42,6 +48,7 @@ export const HIDDEN_DIM = 512;
 export const CACHE_LEN = 264;
 export const HISTORY_SAMPLES = 320;
 export const FRAME_HOP_SEC = HOP / SAMPLE_RATE; // 0.01s (100 Hz)
+export const BACKCHANNEL_MIN_SEC = 0.08;
 const REASSIGN_MIN_PROB = 0.12;
 
 export const LONG_PROFILE = Object.freeze({
@@ -461,7 +468,7 @@ function normalizeFrameProbs(frameProbs) {
   return { flat: new Float32Array(0), numFrames: 0, numSlots: NUM_SPEAKERS };
 }
 
-function extractSlotRuns(flat, numFrames, numSlots, slot, { threshold, minOnSec, minOffSec, frameHopSec, durationSec }) {
+function extractSlotRuns(flat, numFrames, numSlots, slot, { threshold, minOnSec, minOffSec, frameHopSec, durationSec, backchannelMinSec = 0 }) {
   const rawRuns = [];
   for (let t = 0; t < numFrames; t++) {
     if (flat[t * numSlots + slot] > threshold) {
@@ -480,9 +487,22 @@ function extractSlotRuns(flat, numFrames, numSlots, slot, { threshold, minOnSec,
       cur.end = rawRuns[i].end;
       i++;
     }
-    const st = cur.begin * frameHopSec;
+    const st = Math.max(0, cur.begin * frameHopSec);
     const en = Math.min(durationSec, cur.end * frameHopSec);
-    if (en - st >= minOnSec) {
+    const dur = en - st;
+    let keep = dur >= minOnSec;
+    if (!keep && backchannelMinSec > 0 && dur >= backchannelMinSec) {
+      for (let f = cur.begin; f < cur.end && f < numFrames && !keep; f++) {
+        const off = f * numSlots;
+        for (let s = 0; s < numSlots; s++) {
+          if (s !== slot && flat[off + s] > threshold) {
+            keep = true;
+            break;
+          }
+        }
+      }
+    }
+    if (keep) {
       let sumP = 0;
       let cnt = 0;
       for (let f = cur.begin; f < cur.end && f < numFrames; f++) {
@@ -492,8 +512,8 @@ function extractSlotRuns(flat, numFrames, numSlots, slot, { threshold, minOnSec,
       totalProb += sumP;
       kept.push({
         start: round3(st),
-        end: round3(en),
-        durationSec: round3(en - st),
+        end: round3(Math.max(st, en)),
+        durationSec: round3(Math.max(0, en - st)),
         confidence: cnt > 0 ? round3(sumP / cnt) : 1,
       });
     }
@@ -526,12 +546,27 @@ export function extractTurns(frameProbs, options = {}) {
   const { flat, numFrames, numSlots } = probInfo;
   const durationSec = round3(options.durationSec ?? numFrames * frameHopSec);
   const maxSpk = Math.max(1, Math.min(numSlots, Math.floor(maxSpeakers || NUM_SPEAKERS)));
-  const runCfg = { threshold, minOnSec, minOffSec, frameHopSec, durationSec };
+  const runCfg = {
+    threshold,
+    minOnSec,
+    minOffSec,
+    frameHopSec,
+    durationSec,
+    backchannelMinSec: BACKCHANNEL_MIN_SEC,
+  };
 
-  const slotData = [];
-  for (let s = 0; s < numSlots; s++) {
-    const info = extractSlotRuns(flat, numFrames, numSlots, s, runCfg);
-    if (info) slotData.push(info);
+  const collectSlots = (cfg) => {
+    const slotData = [];
+    for (let s = 0; s < numSlots; s++) {
+      const info = extractSlotRuns(flat, numFrames, numSlots, s, cfg);
+      if (info) slotData.push(info);
+    }
+    return slotData;
+  };
+
+  let slotData = collectSlots(runCfg);
+  if (!slotData.length && durationSec <= Math.max(1, minOnSec * 4) && minOnSec > BACKCHANNEL_MIN_SEC) {
+    slotData = collectSlots({ ...runCfg, minOnSec: BACKCHANNEL_MIN_SEC, backchannelMinSec: 0 });
   }
 
   // Enforce maxSpeakers by keeping the top speakers by speaking duration / active probability

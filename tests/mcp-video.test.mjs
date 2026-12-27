@@ -19,7 +19,7 @@ const rpc = async (path, method, params, env = {}) => JSON.parse(await (await wo
 const call = async (name, args, path = "/mcp") => rpc(path, "tools/call", { name, arguments: args });
 
 test("edit_video opens its panel and says nothing has run", async () => {
-  for (const [path, webUrl] of [["/mcp", ORIGIN + "/edit-video"], ["/mcp/claude", ORIGIN + "/claude/edit-video"]]) {
+  for (const [path, webUrl] of [["/mcp", ORIGIN + "/edit-video"]]) {
     const { result } = await call("edit_video", {}, path);
     const { tab, note, ...rest } = result.structuredContent;
     assert.equal(tab, "edit-video");
@@ -29,9 +29,9 @@ test("edit_video opens its panel and says nothing has run", async () => {
     assert.match(note, /580 MB/);
     assert.match(note, /Save video/);
     assert.match(note, /desktop browser/);
-    // An agent that follows localCli must know it can't cut the words a person chose.
+    // An agent that follows localCli must know which version can cut chosen words.
     assert.equal(rest.localCli, LOCAL_CLI_EXAMPLES["edit-video"]);
-    assert.match(note, /local command cuts ums and long pauses only\. To cut chosen words, use the panel or the browser\..*run localCli instead\.$/);
+    assert.match(note, /0\.12\.0 or later it also cuts chosen words by number\. To pick words on screen, use the panel or the browser\..*run localCli instead\.$/);
     const needs = /command needs tooldrawer 0\.8\.0 or later and Google Chrome/;
     assert.match(note, needs);
     assert.match((await call("find_tool", { query: "remove ums from a video" }, path)).result.structuredContent.readyNow[0].howToOpen, needs);
@@ -41,7 +41,7 @@ test("edit_video opens its panel and says nothing has run", async () => {
 });
 
 test("reframe_video names the version and browser its local command needs, and batch has a version too", async () => {
-  for (const path of ["/mcp", "/mcp/claude"]) {
+  for (const path of ["/mcp"]) {
     const { note, localCli } = (await call("reframe_video", {}, path)).result.structuredContent;
     assert.equal(localCli, LOCAL_CLI_EXAMPLES["reframe-video"]);
     assert.match(note, /No file has been processed yet/);
@@ -96,7 +96,7 @@ test("panels may load the worker and its models, and PyPI only as data", async (
 });
 
 const file = (body, type = "text/plain") => new Response(body, { headers: { "content-type": type, etag: '"abc"', "cache-control": "public, max-age=0" } });
-const get = (path, read, init) => videoRuntime(new URL(ORIGIN + path), new Request(ORIGIN + path, init), "build7", read);
+const get = (path, read, init) => videoRuntime(new URL(ORIGIN + path), new Request(ORIGIN + path, init), "build7", "libs3", read);
 
 test("the runtime route serves code that both the website and a panel can start", async () => {
   for (const [name, type] of [["worker.js", "text/javascript; charset=utf-8"], ["ort-wasm-simd-threaded.mjs", "text/javascript; charset=utf-8"], ["ort-wasm-simd-threaded.wasm", "application/wasm"]]) {
@@ -116,6 +116,13 @@ test("only this build's address is cached for good", async () => {
   const cache = async (query) => (await get("/edit-video-runtime/worker.js" + query, async () => file("x"))).headers.get("cache-control");
   assert.match(await cache("?v=build7"), /immutable/);
   assert.equal(await cache("?v=build6"), "public, no-cache");
+  assert.equal(await cache("?v=libs3"), "public, no-cache");
+  // A saved library has to open without asking the site, or a second file fails offline.
+  for (const name of ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.wasm", "transformers.min.js"]) {
+    const library = async query => (await get("/edit-video-runtime/" + name + query, async () => file("x"))).headers.get("cache-control");
+    assert.match(await library("?v=libs3"), /immutable/, name);
+    for (const query of ["", "?v=libs2", "?v=build7"]) assert.equal(await library(query), "public, no-cache", name + query);
+  }
 });
 
 test("a revalidation stays a 304 and HEAD sends no body", async () => {

@@ -1,15 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir, hostname } from "node:os";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { loopTemp } from "./loop-temp.mjs";
 import { SLOT_COUNT, acquireSlot, acquireSlotSync, listSlots, locksDir, pidAlive, pidFromText, readSlot, reapStale, releaseSlotsOf,
   tryAcquire, waitingFor, withSlot } from "../scripts/loop/slots.mjs";
 
 const SLOTS = fileURLToPath(new URL("../scripts/loop/slots.mjs", import.meta.url));
-const home = () => mkdtempSync(join(tmpdir(), "loop-slots-"));
+const home = () => loopTemp("loop-slots-");
 // A pid that certainly belonged to a process and is gone now.
 const deadPid = () => spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout * 1;
 const MIN = 60000;

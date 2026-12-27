@@ -1,4 +1,4 @@
-import { readSound, saveSound } from "../sound-preference.js";
+import { soundPreference } from "../sound-preference.js";
 import { control } from "./metrics.js";
 let ac = null;
 const EFFECT_GAIN = 10 ** (-2 / 20);
@@ -37,7 +37,7 @@ async function connectOutput(ctx) {
 
 export function getAudioContext(drawer = false) {
   if (document.documentElement.dataset.sound !== "on") return null;
-  if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording")) return null;
+  if (document.hidden || document.querySelector?.(".app.recording")) return null;
   try {
     if (!ac || ac.state === "closed") {
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -131,25 +131,25 @@ export function setupSound({ defaultOn = false, storageKey = "td-sound", volume 
     button.setAttribute("aria-pressed", String(on));
     button.title = on ? "Turn off sound effects" : "Turn on sound effects";
   }
-  let enabled = readSound(storageKey) ?? defaultOn;
-  apply(enabled);
+  const preference = soundPreference(storageKey);
+  apply(preference.value ?? defaultOn);
   button.addEventListener("click", (event) => {
-    enabled = !enabled;
-    if (!enabled) powerChime(false);
-    apply(enabled);
+    const enabled = !(preference.value ?? defaultOn);
+    // The confirmation needs an enabled output in either direction.
+    if (enabled) apply(true);
+    try { powerChime(enabled); } catch { /* The switch works without audio. */ }
+    if (!enabled) apply(false);
+    preference.set(enabled);
     // The only source for this press, so the new state rides along.
     if (event?.isTrusted) control("extras.sound", { on: enabled });
-    saveSound(enabled, storageKey);
-    if (enabled) powerChime(true);
   });
   // Website only: follow the saved choice from other tabs and back/forward restores, silently.
   if (typeof __SITE_BUILD__ !== "undefined") {
-    const sync = () => {
-      const next = readSound(storageKey) ?? defaultOn;
-      if (next !== enabled) apply(enabled = next);
-    };
-    addEventListener("storage", e => { if (e.key === storageKey || e.key === null) sync(); });
-    addEventListener("pageshow", e => { if (e.persisted) sync(); });
+    preference.follow(choice => {
+      const enabled = choice ?? defaultOn;
+      apply(enabled);
+      if (!enabled && ac) fadeEffects(ac);
+    });
   }
 }
 
@@ -166,14 +166,17 @@ function playEffect(ctx, buffer) {
   activeEffects.set(src, gain);
 }
 
-// Play the descending confirmation before the sound preference switches off.
-function powerChime(on) {
-  const ctx = getAudioContext();
-  if (!ctx) return;
+function fadeEffects(ctx) {
   for (const [src, gain] of activeEffects) {
     gain.gain.setTargetAtTime(0, ctx.currentTime, .003);
     src.stop(ctx.currentTime + .015);
   }
+}
+
+function powerChime(on) {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  fadeEffects(ctx);
   playEffect(ctx, memo(on ? "p1" : "p0", () => synth(ctx, on ? .46 : .38, (samples, rate, len) => {
     const notes = on ? [392, 587.33, 783.99] : [783.99, 587.33, 392];
     notes.forEach((hz, n) => {

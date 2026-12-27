@@ -25,7 +25,7 @@ const boundaryClip = /\b(?:videos?|mp4|mov|m4v|webm|mkv|footage|films?|movies?|r
 const photoOrPost = "(?:photos?|pictures?|pics?|images?|selfies?|screenshots?|png|jpe?g|memes?|(?<!(?:i|we|to|can) )posts?)";
 
 const imagePairRe = new RegExp(String.raw`\b(${boundaryImage})(?: (?:files?|images?|photos?|pictures?|pics?))? (?:in)?to (?:an? )?(${boundaryImage})\b`);
-const mediaPairRe = new RegExp(String.raw`\b(${boundaryMedia}|videos?|audio|recordings?)(?: files?)? (?:in)?to (?:an? )?(${boundaryMedia}|gif)\b`);
+const mediaPairRe = new RegExp(String.raw`\b(${boundaryMedia}|videos?|audio|recordings?)(?: (?:files?|voice memos?|memos?|notes?|clips?|recordings?))? (?:in)?to (?:an? )?(${boundaryMedia}|gif)\b`);
 const mediaSourceRe = new RegExp(`^(?:${boundaryMedia})$`);
 const photoCaptionRe = new RegExp(String.raw`\bcaptions? (?:\w+ ){0,3}${photoOrPost}\b|\b${photoOrPost} caption`);
 
@@ -71,8 +71,26 @@ const boundaryRules = [
       const pair = q.match(mediaPairRe);
       // A named media file ("a.m4a to mp3") is the source even when a folder is called "notes".
       if (pair && pair[1] !== pair[2] && (mediaSourceRe.test(pair[1]) || !boundaryTextSource.test(q))) return true;
-      return /\bconvert\w* (?:\w+ ){0,4}(?:to|into|as) (?:an? )?(?:mp3|mp4|m4a|mov|avi|mkv|ogg|flac|aac|webm)\b/.test(q) && !boundaryTextSource.test(q);
+      return /\bconvert\w* (?:\w+ ){0,4}(?:to|into|as) (?:an? )?(?:mp3|mp4|m4a|wav|mov|avi|mkv|ogg|flac|aac|webm)\b/.test(q) && !boundaryTextSource.test(q);
     },
+  },
+  {
+    // Only the final format can be the destination. In "save an MP3 file
+    // as text", MP3 names the input. Keep local video and thumbnail exports.
+    id: "file-format",
+    message: "ToolDrawer can't save that result in the requested format.",
+    test: q => {
+      const format = q.match(/(?<!not |don t |without )\b(?:save|export|render|download) (?:(?:(?:the|my|this|an?) )?(?:(?!not |and |then )\w+ ){0,2}(?:as|to|in) )?(?:an? )?(?:transparent |cleaned )?(mp3|m4a|ogg|aac|flac|opus|avi|mov|mkv|gif|jpe?g|webp|svg|heic|tiff?|pdf|csv|xlsx?)(?: file| format)?(?: please)? $/)?.[1];
+      if (!format) return false;
+      if (/^jpe?g$/.test(format)) return !/\b(?:frames?|thumbnails?|highlights?|moments?)\b/.test(q);
+      return !/^(mov|mkv)$/.test(format) || !/\b(?:music|song|soundtrack)\b/.test(q);
+    },
+  },
+  {
+    // An intervening action ends the match, as in "add captions and remove music".
+    id: "media-edit",
+    message: "ToolDrawer can't add music, noise, pauses or filler words to a recording.",
+    test: q => /(?<!not |don t |without )\b(?:add|put|insert|mix in) (?:(?!(?:and|then|to|on|with|remove|strip|keep|no|not|captions?|subtitles?)\b)\w+ ){0,3}(?:music|song|soundtrack|noise|hiss|pauses?|silence|filler words?)\b(?! (?:remov\w*|reduction|suppression|video)\b)/.test(q),
   },
   {
     id: "compress",
@@ -91,7 +109,8 @@ const boundaryRules = [
       /\b(?:audio|podcasts?|voice ?(?:memos?|notes?|mails?|recordings?)|recordings?|mp3|m4a|wav)\b/.test(q) &&
       !/\b(?:videos?|mp4|mov|webm|mkv|m4v|footage|vlogs?|film\w*|(?<!audio |voice |sound )clips?|camera|webcam|screen recordings?)\b/.test(q) &&
       (/\b(?:cut|delete|remove|strip|drop|snip|edit out|take out|get rid of|take(?= (?:\w+ ){1,4}out\b)) (?:\w+ ){0,3}(?:ums?|uhs?|fillers?|words?|sentences?|phrases?|stutters?)\b/.test(q) &&
-        !/\b(?:transcri\w*|text|written|writing|captions?|subtitles?)\b/.test(q) ||
+        !/\b(?:transcri\w*|text|written|writing|captions?|subtitles?)\b/.test(q) &&
+        !/\b(?:dead air|pauses?|silences?|silent (?:parts?|bits?|gaps?)|quiet gaps?)\b/.test(q) ||
         /\bfiller word remov\w*\b|\bedit (?:\w+ ){0,2}(?:audio|recordings?|podcasts?) by\b/.test(q)),
   },
   {
@@ -135,7 +154,8 @@ const boundaryRules = [
     id: "translate",
     message: "ToolDrawer can't translate documents, text or subtitles.",
     test: (q) => /(?<!\bwithout )\btranslat(?:e|es|ed|ing|ion|ions)?\b/.test(q) ||
-      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && (translateTo.test(q) || foreignCaptions.test(q))),
+      (/\b(?:subtitles?|captions?|srt|vtt|subs)\b/.test(q) && (translateTo.test(q) || foreignCaptions.test(q))) ||
+      (/\b(?:dub\w*|lip ?sync)\b/.test(q) && (translateTo.test(q) || foreignCaptions.test(q))),
   },
   {
     id: "english-only",
@@ -151,15 +171,17 @@ export function normalizeBoundaryText(query) {
 /**
  * Returns every matching boundary rule for `query` as { id, message, instead, rule }.
  * Used by catalog search to retire rules that a live tool now covers while keeping
- * every remaining boundary active.
+ * every remaining boundary active. Stop at the first hit when no rule can retire.
  */
-export function matchingBoundaries(query, more = []) {
+export function matchingBoundaries(query, more = [], firstOnly = false) {
   const q = normalizeBoundaryText(query);
   if (q.length < 4) return [];
   const rules = more.length ? [...boundaryRules, ...more] : boundaryRules;
   const hits = [];
   for (const rule of rules) {
-    if (rule.test(q)) hits.push({ id: rule.id, message: rule.message, instead: [...(rule.instead ?? [])], rule });
+    if (!rule.test(q)) continue;
+    hits.push({ id: rule.id, message: rule.message, instead: [...(rule.instead ?? [])], rule });
+    if (firstOnly) break;
   }
   return hits;
 }
@@ -170,11 +192,6 @@ export function matchingBoundaries(query, more = []) {
  * rules checked after these: find_tool passes the ones in search-boundary-more.js.
  */
 export function searchBoundary(query, more = []) {
-  const q = normalizeBoundaryText(query);
-  if (q.length < 4) return null;
-  const rules = more.length ? [...boundaryRules, ...more] : boundaryRules;
-  for (const rule of rules) {
-    if (rule.test(q)) return { id: rule.id, message: rule.message, instead: [...(rule.instead ?? [])] };
-  }
-  return null;
+  const [hit] = matchingBoundaries(query, more, true);
+  return hit ? { id: hit.id, message: hit.message, instead: hit.instead } : null;
 }

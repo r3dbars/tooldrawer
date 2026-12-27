@@ -6,10 +6,51 @@
 // Nothing here is a hand-kept list of flows, so a new spec appears without an edit.
 // The few env flags that decide whether a spec registers its tests at all are in GATES; a unit test
 // checks that every spec file on disk appears in the listing, so a new gate cannot hide a spec.
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const LIST_TIMEOUT_MS = 60_000;
+
+// Playwright CLI flags that consume the next argv token when written without `=`.
+const VALUE_FLAGS = new Set([
+  "--add-reporter", "--browser", "-c", "--config", "-g", "--grep", "-G", "--grep-invert",
+  "--global-timeout", "-j", "--workers", "--last-failed-file", "--max-failures", "--output",
+  "--project", "--repeat-each", "--reporter", "--retries", "--run-agents", "--shard",
+  "--test-list", "--test-list-invert", "--timeout", "--trace", "--tsconfig", "--ui-host",
+  "--ui-port", "--update-source-method",
+]);
+const OPTIONAL_VALUE_FLAGS = new Set(["--debug", "--only-changed", "--shuffle", "-u", "--update-snapshots"]);
+// Flags whose semantics depend on the full test-file set or override the Playwright config,
+// so gated passes must not narrow to a subset of default-config spec files.
+const FULL_SCAN_FLAGS = new Set(["-c", "--config", "--shard", "--only-changed", "--last-failed"]);
+
+// Whether Playwright argv contains a positional test-file filter (vs option flags and their values).
+export function hasExplicitFileArg(args) {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") return i + 1 < args.length;
+    if (!a.startsWith("-")) return true;
+    if (a.includes("=")) continue;
+    if (VALUE_FLAGS.has(a)) { i++; continue; }
+    if (OPTIONAL_VALUE_FLAGS.has(a) && i + 1 < args.length && !args[i + 1].startsWith("-")) return true;
+  }
+  return false;
+}
+
+// Whether gated Playwright listing passes can safely narrow to spec files mentioning a gate.
+export function canNarrowGatePasses(args) {
+  if (hasExplicitFileArg(args)) return false;
+  for (const a of args) {
+    if (a === "--") break;
+    if (a.startsWith("-c") && a.length > 2) return false;
+    const eq = a.indexOf("=");
+    const flag = eq === -1 ? a : a.slice(0, eq);
+    if (FULL_SCAN_FLAGS.has(flag)) return false;
+  }
+  return true;
+}
 
 export const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const CONFIG = "tests/qa/playwright.config.mjs";
@@ -28,7 +69,10 @@ export const GATES = [
 
 // Specs the default config ignores (its testIgnore) because they run under their own config,
 // such as the opt-in tool latency pass. They are not listed as flows.
-export const OWN_CONFIG = { "perf/tool-latency.spec.mjs": "tests/qa/perf/latency.config.mjs" };
+export const OWN_CONFIG = {
+  "e2e-delivery.spec.mjs": "tests/qa/e2e-delivery.config.mjs",
+  "perf/tool-latency.spec.mjs": "tests/qa/perf/latency.config.mjs",
+};
 
 // The harness itself: Chrome only, emulated viewports, a loopback Worker.
 export const HARNESS = {
@@ -197,15 +241,34 @@ export function lastDurations(root = ROOT) {
   return out;
 }
 
-function listReport(args, env) {
+function execFileClosedStdin(cmd, args, options) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(cmd, args, options, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+      } else {
+        resolve({ stdout, stderr });
+      }
+    });
+    // Close stdin immediately (matching execFileSync stdio: ["ignore", ...]) so nothing blocks reading stdin.
+    child.stdin?.end();
+  });
+}
+
+async function listReport(args, env, { signal, timeoutMs = LIST_TIMEOUT_MS } = {}) {
   const cli = join(ROOT, "node_modules/@playwright/test/cli.js");
   let out;
   try {
-    out = execFileSync(process.execPath, [cli, "test", "--config=" + CONFIG, ...args, "--list", "--reporter=json"], {
+    ({ stdout: out } = await execFileClosedStdin(process.execPath, [cli, "test", "--config=" + CONFIG, ...args, "--list", "--reporter=json"], {
       cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"],
-    });
+      env: { ...process.env, ...env }, signal, timeout: timeoutMs, killSignal: "SIGKILL",
+    }));
   } catch (e) {
+    if (e.code === "ABORT_ERR" || (e.killed && e.signal === "SIGKILL")) {
+      throw Error(`Playwright listing timed out or was aborted after ${timeoutMs} ms`);
+    }
     // Playwright exits 1 when a spec cannot load, but still prints the JSON report that says why.
     // Without that report, the original error is the best clue.
     if (!String(e.stdout || "").trimStart().startsWith("{")) throw e;
@@ -251,11 +314,36 @@ export async function buildListing(args = [], { gates = GATES } = {}) {
   const tools = await toolIndex();
   const durations = lastDurations();
   const clean = Object.fromEntries(gates.map(g => [g.name, ""]));
-  const base = flowsFromReport(listReport(args, clean), { tools, durations });
-  const gated = gates.map(gate => ({
-    gate,
-    flows: flowsFromReport(listReport(args, { ...clean, [gate.name]: gate.value }), { tools, durations }),
-  }));
+  const narrow = canNarrowGatePasses(args);
+  // Exclude OWN_CONFIG specs ignored by the default Playwright config so targeted passes never pass an ignored file.
+  const activeSpecs = narrow ? specFiles().filter(f => !Object.hasOwn(OWN_CONFIG, f)) : [];
+  const specSources = narrow ? new Map(activeSpecs.map(f => [f, readFileSync(join(ROOT, "tests/qa", f), "utf8")])) : null;
+  const helperSources = narrow ? qaHelperFiles().map(f => readFileSync(join(ROOT, "tests/qa", f), "utf8")) : null;
+  const ac = new AbortController();
+  const basePromise = listReport(args, clean, { signal: ac.signal })
+    .then(r => flowsFromReport(r, { tools, durations }));
+  const gatedPromises = gates.map(async gate => {
+    const env = { ...clean, [gate.name]: gate.value };
+    // Fall back to full caller args when explicit files/shards/custom configs are used or any QA helper mentions this gate.
+    if (!narrow || helperSources.some(src => src.includes(gate.name))) {
+      return { gate, flows: flowsFromReport(await listReport(args, env, { signal: ac.signal }), { tools, durations }) };
+    }
+    const matching = activeSpecs.filter(f => specSources.get(f).includes(gate.name));
+    if (matching.length === 0) return { gate, flows: [] };
+    // Narrowed gate passes may match 0 tests under a caller's --grep; --pass-with-no-tests prevents a false "No tests found" error while still surfacing load/syntax errors.
+    const passEmpty = args.includes("--pass-with-no-tests") ? [] : ["--pass-with-no-tests"];
+    const gateArgs = [...passEmpty, ...matching.map(f => escapeRegex("tests/qa/" + f) + "$"), ...args];
+    return { gate, flows: flowsFromReport(await listReport(gateArgs, env, { signal: ac.signal }), { tools, durations }) };
+  });
+  const pending = [basePromise, ...gatedPromises];
+  let base, gated;
+  try {
+    [base, ...gated] = await Promise.all(pending);
+  } catch (err) {
+    ac.abort();
+    await Promise.allSettled(pending);
+    throw err;
+  }
   const flows = mergeListings(base, gated);
   return {
     v: LISTING_VERSION,
@@ -267,6 +355,16 @@ export async function buildListing(args = [], { gates = GATES } = {}) {
     files: [...new Set(flows.map(f => f.file))].sort(),
     flows,
   };
+}
+
+// Non-spec JS/MJS/CJS helper files under tests/qa, relative to it.
+function qaHelperFiles(dir = join(ROOT, "tests/qa"), prefix = "") {
+  const out = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.isDirectory()) out.push(...qaHelperFiles(join(dir, e.name), prefix + e.name + "/"));
+    else if (/\.(?:m|c)?js$/.test(e.name) && !e.name.endsWith(".spec.mjs")) out.push(prefix + e.name);
+  }
+  return out.sort();
 }
 
 // Every *.spec.mjs under tests/qa, relative to it.

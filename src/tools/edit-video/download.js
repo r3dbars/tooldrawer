@@ -7,5 +7,5 @@ export { fault };
 // The largest file is over 400 MB, so a new try continues after the last block
 // that passed its check. Each new block earns the full set of tries again.
 export function download(urlOrTargets, file, signal, report) {
-  return downloadVerifiedAsset(urlOrTargets, file, signal, report, { stalledMs: 12_000, checkOffline: false, retryBusy: false });
+  return downloadVerifiedAsset(urlOrTargets, file, signal, report, { allowDownload: true, stalledMs: 12_000, checkOffline: false, retryBusy: false });
 }

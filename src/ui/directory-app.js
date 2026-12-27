@@ -1,6 +1,6 @@
 // Both chat resources (the full app and the focused directory) talk to their
 // chat host through this App in place of the @modelcontextprotocol/ext-apps
-// App (2.0.4). It implements the part of that App the ToolDrawer frame uses with the same messages, ids,
+// App (2.2.0). It implements the part of that App the ToolDrawer frame uses with the same messages, ids,
 // timeouts, validation and results, without bundling the SDK protocol layer
 // and its schema library. tests/directory-app.test.mjs runs both Apps side by
 // side over the same host traffic and compares everything they do.

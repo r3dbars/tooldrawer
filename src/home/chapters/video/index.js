@@ -11,7 +11,6 @@ import { makeReframe, sway } from './reframe.js';
 import { makeUms } from './ums.js';
 import { makeVoice } from './voice.js';
 import { write } from './write.js';
-import setUpSend from './send.js';
 
 export default (S, c) => {
   let stale = true, cell = 0, was = 0, current = 0;
@@ -29,7 +28,6 @@ export default (S, c) => {
   for (const el of [listen, near]) el.addEventListener('click', hear);
   again.addEventListener('click', watch);
   const grab = makeGrab(S, c, watch);
-  setUpSend(c);
 
   // What the buttons say. The big one slides out for a moment, like a drawer that shows its inside: when what it plays has changed, and now and then while the magnet
   // rests, until somebody has pressed it.

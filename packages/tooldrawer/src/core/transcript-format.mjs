@@ -15,21 +15,11 @@ export function transcriptFormat(format, outputPath) {
       { path: file },
     );
   }
-  return normalizeFormat(format ?? named);
-}
-
-function normalizeFormat(format) {
-  if (typeof format !== "string") {
-    throw inputError(
-      `Unsupported output format: ${String(format)}`,
-      "Use one of: json, text, srt, vtt.",
-      { format },
-    );
-  }
-  const normalized = format.trim().toLowerCase();
+  const raw = typeof format === "string" ? format.trim().toLowerCase() : format;
+  const normalized = raw === "txt" ? "text" : raw ?? named;
   if (!VALID_FORMATS.has(normalized)) {
     throw inputError(
-      `Unsupported output format: ${format}`,
+      `Unsupported output format: ${String(format)}`,
       "Use one of: json, text, srt, vtt.",
       { format },
     );

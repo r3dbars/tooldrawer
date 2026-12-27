@@ -139,7 +139,7 @@ export function renderDiscoveryReport(result, { briefFiles = [] } = {}) {
     lines.push(`- **Harvest warnings:** ${result.warnings.join(" | ")}`);
   }
   lines.push("");
-  lines.push("## Top Three Candidates");
+  lines.push("## Top Candidates");
   lines.push("");
 
   if (!result.top.length) {

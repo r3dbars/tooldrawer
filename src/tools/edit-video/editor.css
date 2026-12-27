@@ -1,4 +1,23 @@
 /* Edit Video. Only what the shared drawer styles do not already cover. */
+/* The longest speech check wraps to four lines here. Keep the same space
+   above the track and the same Cancel target during the download. */
+@media (max-width: 380px) {
+  .standalone [data-panel="edit-video"] .activity .td-meter {
+    min-height: calc(4lh + 15px);
+    align-content: space-between;
+  }
+  .standalone [data-panel="edit-video"] .activity:has(.model-progress) button {
+    padding: 0 11px;
+    font: 500 13px var(--sans);
+    border-radius: 10px;
+    background: transparent;
+  }
+}
+/* On short screens the sticky card uses the inactive sample's space. */
+@media (max-width: 380px) and (max-height: 640px) {
+  .standalone [data-panel="edit-video"] .intake[inert] .example { visibility: hidden }
+}
+
 .studio .ev {
   --mark: light-dark(#f6d77b, #6e5712);
   --stage: min(calc(var(--panel-height) * .36), 340px);
@@ -41,13 +60,6 @@
 }
 /* The drawer stretches every button beside a primary one. These keep their own width. */
 .studio .ev .rail.ev-helpers > .studio-btn { flex: none; margin: 0 }
-.studio .ev-helpers .ev-size {
-  margin-left: auto;
-  font: 500 13px var(--sans);
-  font-variant-numeric: tabular-nums;
-  color: var(--mute);
-  white-space: nowrap;
-}
 .ev-note { font: 500 14px/1.4 var(--sans); min-height: 1.4em; color: var(--soft); overflow-wrap: anywhere }
 /* The words scroll on their own, so the video and the keys stay in reach. */
 .studio .ev-text {
@@ -97,6 +109,7 @@
   min-height: 48px;
 }
 .ev-tools svg { width: 19px; height: 19px }
+.studio .ev > .tx-next { margin-top: 2px }
 /* Wide enough for both names, so the key never moves under a thumb. */
 .studio .ev-tools > .ev-delete { min-width: 104px }
 .studio .ev-tools > .ev-delete:enabled { border-color: light-dark(#a77a08, #f5cc58) }
@@ -112,16 +125,12 @@
   .studio .ev .rail.ev-helpers { gap: 8px }
   .studio .ev .rail.ev-helpers > .studio-btn { flex: 1 1 0; padding-inline: 6px }
   .studio .ev .rail.ev-helpers > .primary { flex-basis: 100% }
-  /* The line below says the new length. */
-  .studio .ev-helpers .ev-size { display: none }
+  /* Two lines, so a longer message does not push the words down. */
+  .studio .ev-note { min-height: 2.8em }
   .studio .ev-tools { flex-wrap: wrap; gap: 8px 4px }
   .studio .ev-tools > .studio-btn { min-width: 44px }
   .studio .ev-tools > .ev-delete { min-width: 84px }
   .studio .ev-tools .td-keys { flex: 1 1 128px }
-}
-@media (max-width: 360px) {
-  /* Two lines, so a longer message does not push the words down. */
-  .studio .ev-note { min-height: 2.8em }
 }
 @media (forced-colors: active) {
   .ev-text .now { outline: 2px solid Highlight }

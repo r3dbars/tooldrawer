@@ -3,10 +3,11 @@
 // runCheck() returns { passed, detail } where detail holds labels and numbers only.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, extname, join, relative, resolve } from "node:path";
 import { CLI, FACTS, loadSharp } from "./fixtures.mjs";
 import { momentsCheck, speakersCheck, stemsCheck, qualifyExport } from "./media-checks.mjs";
+import { SUBJECTS, cutoutMatch, enlargedDiff } from "./image-checks.mjs";
 import { readWav } from "./wav.mjs";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -51,19 +52,57 @@ export function phraseCheck(text, phrases) {
   return { passed: !missing, detail: { missing } };
 }
 
+const SRT_CLOCK = /^(\d{2,}):([0-5]\d):([0-5]\d),(\d{3})$/;
+const VTT_CLOCK = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)\.(\d{3})$/;
+
+function clock(token, pattern) {
+  const match = token.match(pattern);
+  if (!match) return NaN;
+  const [, h = "0", m, s, ms] = match;
+  return Number(h) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000;
+}
+
+// Read whole timestamp tokens, leaving any WebVTT settings after the end time.
+// A malformed cue invalidates the file even if an earlier cue parsed correctly.
+function cueTimes(text, format) {
+  const header = /^\uFEFF?WEBVTT(?:\s|$)/.test(text);
+  if (format && header !== (format === "vtt")) return [];
+  let pattern = header ? VTT_CLOCK : format ? SRT_CLOCK : null;
+  const cues = [];
+  for (const block of String(text).trim().split(/\r?\n\s*\r?\n/)) {
+    const lines = block.split(/\r?\n/);
+    const i = lines.findIndex(line => line.includes("-->"));
+    if (i < 0) continue;
+    const line = lines[i].match(/^(\S+)[ \t]+-->[ \t]+(\S+)/);
+    if (!line || !lines[i + 1]?.trim()) return [];
+    // A second timing line without a blank separator must not hide in the dialogue.
+    if (lines.slice(i + 1).some(s => /^\s*\d+:\S*\s*-->/.test(s))) return [];
+    pattern ??= line[1].includes(",") ? SRT_CLOCK : VTT_CLOCK;
+    const start = clock(line[1], pattern), end = clock(line[2], pattern);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
+    cues.push({ start, end });
+  }
+  return cues;
+}
+
 export function subtitleCheck(text, { format, minCues = 1, ref, minRecall = 0.7 }) {
-  const cues = (String(text).match(/-->/g) || []).length;
-  const fmtOk = format === "vtt" ? /^\uFEFF?WEBVTT/.test(text) && /\d{2}:\d{2}[.:]\d{2}/.test(text)
-    : /\d{2}:\d{2}:\d{2},\d{3}\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}/.test(text);
+  const cues = cueTimes(text, format).length;
+  const fmtOk = cues > 0;
   const recall = ref ? wordRecall(ref, text) : 1;
   return { passed: fmtOk && cues >= minCues && recall >= minRecall, detail: { format_ok: fmtOk, cues, recall: +recall.toFixed(3) } };
 }
 
-const clock = (h, m, s, ms) => h * 3600 + m * 60 + +s + ms / 1000;
-// Where the last cue ends, in seconds, or null when there are none.
+// Latest end in seconds, or null for missing or malformed cues.
 export function lastCueEnd(text) {
-  const ends = [...String(text).matchAll(/-->\s*(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})/g)];
-  return ends.length ? Math.max(...ends.map(([, h, m, s, ms]) => clock(+(h ?? 0), +m, s, +ms))) : null;
+  const cues = cueTimes(text);
+  return cues.length ? cues.reduce((last, cue) => Math.max(last, cue.end), 0) : null;
+}
+
+// Cues must run in order, last longer than nothing, carry words and end inside the recording.
+export function timedText(text, duration) {
+  const cues = cueTimes(text);
+  return cues.length > 0 && cues.every(({ start, end }, i) =>
+    (!i || start >= cues[i - 1].start) && start < end && end <= duration + 0.25);
 }
 
 // Pure check on an edited video. Durations are in seconds. cueEnd is the last subtitle's end, for
@@ -97,19 +136,23 @@ export function listFiles(dir, depth = 2, base = dir) {
   });
 }
 
-// Snapshot of name -> size+mtime, taken before the agent runs.
+export const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
+
+// Snapshot of name -> content hash, taken before the agent runs.
 export function snapshot(dir) {
-  return Object.fromEntries(listFiles(dir).map(f => { const s = statSync(join(dir, f)); return [f, `${s.size}:${s.mtimeMs}`]; }));
+  return Object.fromEntries(listFiles(dir).map(f => [f, digest(join(dir, f))]));
 }
 
 // glob is one pattern ("*.wav") or a list of them, matched on the file extension.
+// Only new contents count. A file that was already there, touched, renamed or copied is not a result.
 export function candidates(work, before, { file, glob }) {
-  if (file) return existsSync(join(work, file)) ? [file] : [];
+  const old = new Set(Object.values(before ?? {}));
+  const fresh = f => { try { return !old.has(digest(join(work, f))); } catch { return false; } };
+  if (file) return existsSync(join(work, file)) && fresh(file) ? [file] : [];
   const exts = [glob].flat().filter(g => g && g !== "*").map(g => g.replace(/^\*/, "").toLowerCase());
   return listFiles(work).filter(f => {
     if (exts.length && !exts.some(e => f.toLowerCase().endsWith(e))) return false;
-    const s = statSync(join(work, f));
-    return before[f] !== `${s.size}:${s.mtimeMs}`;
+    return fresh(f);
   });
 }
 
@@ -128,8 +171,6 @@ function probe(path) {
   if (picture.side_data_list?.some(s => Math.abs(s.rotation) % 180 === 90)) size.reverse();
   return { streams: out.streams.map(s => s.codec_type), duration: Number(out.format.duration), width: size[0], height: size[1] };
 }
-const digest = path => createHash("sha256").update(readFileSync(path)).digest("hex");
-
 // Non-WAV audio (AIFF, M4A, MP3) through the CLI's own decoder, which uses ffmpeg.
 async function decodedAudio(path) {
   const { decodeAudioToMono } = await import(join(ROOT, "packages/tooldrawer/src/core/audio.mjs"));
@@ -138,7 +179,7 @@ async function decodedAudio(path) {
 }
 
 async function imageStats(sharp, path, source) {
-  const img = sharp(path, { failOn: "none" });
+  const img = sharp(path, { failOn: "truncated" });
   const meta = await img.metadata();
   const { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const original = source && await sharp(source).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
@@ -191,7 +232,7 @@ export async function runCheck(task, { work, before, answer, fixtures, cacheDir 
   for (const f of files) {
     const path = join(work, f);
     try {
-      last = await checkFile(c, { path, ref, sharp, env, fixtures, work });
+      last = await checkFile(c, { path, ref, sharp, env, fixtures, work, input: task.fixtures?.[0] });
     } catch (err) {
       last = { passed: false, detail: { reason: "unreadable_output", ext: extname(f).slice(1).toLowerCase() || null } };
     }
@@ -213,7 +254,7 @@ function streamHash(path, stream) {
     { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
 
-async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
+async function checkFile(c, { path, ref, sharp, env, fixtures, work, input }) {
   if (["moments", "speakers", "stems"].includes(c.type)) {
     const source = join(fixtures, c.fixture);
     const kept = join(work, basename(c.fixture));
@@ -231,7 +272,12 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     const recall = wordRecall(ref, readFileSync(path, "utf8"));
     return { passed: recall >= c.minRecall, detail: { recall: +recall.toFixed(3) } };
   }
-  if (c.type === "subtitles") return subtitleCheck(readFileSync(path, "utf8"), { ...c, ref });
+  if (c.type === "subtitles") {
+    const text = readFileSync(path, "utf8"), result = subtitleCheck(text, { ...c, ref });
+    const recording = join(fixtures, c.ref);
+    const timed = timedText(text, existsSync(recording) ? readWav(readFileSync(recording)).durationSec : Infinity);
+    return { passed: result.passed && timed, detail: { ...result.detail, timed } };
+  }
   if (c.type === "wav") {
     // Judges the reading itself: a real audio file of the right length that the local
     // transcriber hears back as the script. Any sample rate or voice passes; the sample rate is
@@ -276,7 +322,7 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     if (c.subtitles) {
       const text = readFileSync(join(work, c.subtitles), "utf8");
       const subs = subtitleCheck(text, { format: extname(c.subtitles).slice(1), ref });
-      if (!subs.passed) return { passed: false, detail: { reason: "subtitles", ...subs.detail } };
+      if (!subs.passed || !timedText(text, after.duration)) return { passed: false, detail: { reason: "subtitles", ...subs.detail } };
       cueEnd = lastCueEnd(text);
     }
     return videoCheck({ streams: after.streams, before: before.duration, after: after.duration, recall: heard.ok ? wordRecall(ref, heard.text || "") : 0, cueEnd, width: after.width, height: after.height }, c);
@@ -287,7 +333,14 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     const ratio = Math.abs(out.durationSec - inp.durationSec) / inp.durationSec;
     const ok = (c.noiseDropDb == null || drop >= c.noiseDropDb) && (c.durationTol == null || ratio <= c.durationTol)
       && (c.shorterBySec == null || inp.durationSec - out.durationSec >= c.shorterBySec);
-    return { passed: ok, detail: { noise_drop_db: +drop.toFixed(1), duration_change: +(out.durationSec - inp.durationSec).toFixed(2), sample_rate: out.sampleRate } };
+    // Silence has no noise either, so the words must still be there.
+    let recall = null;
+    if (ok) {
+      const heard = cliJson(["transcribe", path, "--offline"], env);
+      const said = FACTS[c.fixture]?.text || ["interview.wav", "lecture.wav", "voice-memo.wav"].map(f => FACTS.speech[f]).join(" ");
+      recall = heard.ok ? +wordRecall(said, heard.text || "").toFixed(3) : 0;
+    }
+    return { passed: ok && recall >= 0.5, detail: { recall, noise_drop_db: +drop.toFixed(1), duration_change: +(out.durationSec - inp.durationSec).toFixed(2), sample_rate: out.sampleRate } };
   }
   if (c.type === "cutout") {
     const source = c.preserve && join(fixtures, c.preserve);
@@ -303,13 +356,16 @@ async function checkFile(c, { path, ref, sharp, env, fixtures, work }) {
     if (c.mode === "alpha") ok = s.format === "png" && s.hasAlpha && s.clear >= 0.15 && s.clear <= 0.95 && s.solid >= 0.05;
     else ok = s.clear < 0.01 && s.corners.every(p => p.a > 240 && p.min > 235) && s.white < 0.95 && s.white > 0.2;
     const trimOk = !c.trimmed || (s.width < 600 && s.height < 450);
-    return { passed: ok && sizeOk && trimOk, detail: { ...(source && { opaque: s.opaque, changed: s.changed }), format: s.format, width: s.width, height: s.height, clear: +s.clear.toFixed(3), white: +s.white.toFixed(3) } };
+    const match = ok && SUBJECTS.has(input) ? await cutoutMatch(sharp, join(fixtures, input), path, c.mode) : null;
+    const same = !match || (match.iou >= 0.8 && match.kept >= 0.8 && match.extra <= 1.5);
+    return { passed: ok && sizeOk && trimOk && same, detail: { ...(match && { iou: +match.iou.toFixed(3), kept: +match.kept.toFixed(3), extra: +match.extra.toFixed(2) }), ...(source && { opaque: s.opaque, changed: s.changed }), format: s.format, width: s.width, height: s.height, clear: +s.clear.toFixed(3), white: +s.white.toFixed(3) } };
   }
   if (c.type === "upscale") {
     const s = await imageStats(sharp, path), src = await sharp(join(fixtures, c.fixture)).metadata();
     const scale = s.width / src.width;
     const ok = (c.minScale == null || scale >= c.minScale) && (c.width == null || Math.abs(s.width - c.width) <= 2) && (!c.alpha || (s.hasAlpha && s.clear > 0.05));
-    return { passed: ok, detail: { width: s.width, height: s.height, scale: +scale.toFixed(2), clear: +s.clear.toFixed(3) } };
+    const diff = ok ? await enlargedDiff(sharp, join(fixtures, c.fixture), path, c.alpha) : null;
+    return { passed: ok && diff !== null && diff < 6, detail: { diff: diff === null ? null : +diff.toFixed(1), width: s.width, height: s.height, scale: +scale.toFixed(2), clear: +s.clear.toFixed(3) } };
   }
   throw Error("unknown check " + c.type);
 }

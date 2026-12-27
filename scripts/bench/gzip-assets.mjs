@@ -2,12 +2,14 @@
 import { readFileSync } from "node:fs";
 import { kittenRuntime } from "../../src/tools/kitten.js";
 import models from "../../src/tools/model-files.json" with { type: "json" };
+import upscaleModels from "../../src/tools/upscale-model.json" with { type: "json" };
 
 const source = (name) => readFileSync(new URL("../../src/tools/" + name + ".js", import.meta.url), "utf8");
 export function inventory() {
   const assets = [];
   const add = (group, url, sha, name = url.split("/").at(-1)) => assets.push({ group, name, url, sha });
-  for (const [id, model] of Object.entries(models)) {
+  const shipped = { ...models, ...upscaleModels };
+  for (const [id, model] of Object.entries(shipped)) {
     for (const [name, file] of Object.entries(model.files)) {
       const group = id.startsWith("Kokoro")
         ? name === "onnx/model.onnx"
@@ -17,7 +19,9 @@ export function inventory() {
             : "Kokoro voices and config"
         : id === "rnnoise"
           ? "RNNoise bundle"
-          : id;
+          : id === "realesr-general-x4v3-onnx"
+            ? "upscale"
+            : id;
       const path = file.sha256 + (name.endsWith(".gz") ? "/" + name : ".bin");
       add(group, "https://models.tooldrawer.app/v1/" + path, file.sha256, name);
     }
@@ -27,14 +31,6 @@ export function inventory() {
       add(newer ? "Kitten 0.8" : "Kitten 0.2", url, sha);
   }
 
-  // Read the pinned model declaration without running a worker.
-  const compact = source("compact-worker");
-  const m = compact.match(/"(https:\/\/huggingface\.co\/([^"]+)\/resolve\/[0-9a-f]{40}\/[^"]+\.onnx)"/);
-  if (m) {
-    const [, url, repo] = m;
-    const mirrored = new Set(Object.values(models).map((x) => x.repo));
-    if (!mirrored.has(repo)) add("upscale", url);
-  }
   const runtime = source("kokoro-js/runtime");
   const path = runtime.match(/const LEXICON_PATH = "([^"]+)"/)[1];
   const digest = runtime.match(/integrity: "sha256-([^"]+)"/)[1];

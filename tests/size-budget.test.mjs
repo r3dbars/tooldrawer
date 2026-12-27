@@ -34,6 +34,14 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   const [decoder, source] = decoders[0];
   assert.ok(Buffer.byteLength(source) < 420_000 && gzip(source) < 115_000, "long audio decoder exceeds budget");
   assert.ok(chunks.some(([, code]) => code.includes('import(".' + decoder + '")')), "decoder must load on demand");
+  // HEVC stills: parse HEIF with the photo tools, then load WebCodecs only after
+  // a HEIC file is chosen. People who never open one should not download it.
+  const heic = chunks.filter(([, code]) => code.includes("This browser cannot read HEIC photos"));
+  assert.equal(heic.length, 1, "HEIC WebCodecs decoder should be one chunk");
+  const [heicName, heicSource] = heic[0];
+  assert.ok(heicName.startsWith("/chunk-"), `${heicName} should be a lazy chunk`);
+  assert.ok(gzip(heicSource) < 8_000, `HEIC decoder is ${kb(gzip(heicSource))} gzipped, over 8 KB`);
+  assert.ok(chunks.some(([, code]) => code.includes('import(".' + heicName + '")')), "HEIC decoder must load on demand");
   for (const [name, code] of chunks) {
     if (name === decoder) continue;
     if (name.startsWith("/clean-local-")) {

@@ -539,6 +539,58 @@ test("a tablet keeps to two threads and short pieces, though its worker looks li
   }
 });
 
+test("Silero lets go of every step's tensors, also when a run fails", async () => {
+  let live = 0, calls = 0;
+  const wrap = models => {
+    const ort = fakeOrt(models);
+    const Base = ort.Tensor;
+    ort.Tensor = class extends Base {
+      constructor(type, data, dims) { super(type, data, dims); live++; }
+      dispose() { if (!this.dropped) { this.dropped = true; live--; } }
+    };
+    return ort;
+  };
+  const pcm = new Int16Array(2048).fill(9000);
+  const nextState = (ort, state) => new ort.Tensor("float32", Float32Array.from(state.data, v => v + 1), [2, 1, 128]);
+  const ort = wrap({ 9: ({ state }) => ({ output: { data: [0.9] }, stateN: nextState(ort, state) }) });
+  await runSileroVad(ort, [9], pcm, {});
+  assert.equal(live, 0);
+  assert.equal(ort.log.open, 0);
+  const broken = wrap({ 9: ({ state }) => {
+    if (++calls === 2) throw Error("no");
+    return { output: { data: [0.1] }, stateN: nextState(broken, state) };
+  } });
+  await assert.rejects(runSileroVad(broken, [9], pcm, {}));
+  assert.equal(live, 0);
+  assert.equal(broken.log.open, 0);
+});
+
+test("shot features let go of every window's tensors", async () => {
+  let live = 0;
+  const models = shotModels();
+  const counted = {};
+  for (const [id, run] of Object.entries(models)) counted[id] = feed => {
+    const out = run(feed);
+    for (const tensor of Object.values(out)) {
+      live++;
+      tensor.dispose = () => { if (!tensor.dropped) { tensor.dropped = true; live--; } };
+    }
+    return out;
+  };
+  const ort = fakeOrt(counted);
+  const Base = ort.Tensor;
+  ort.Tensor = class extends Base {
+    constructor(type, data, dims) { super(type, data, dims); live++; }
+    dispose() { if (!this.dropped) { this.dropped = true; live--; } }
+  };
+  const finder = await createShotDetector(ort, [1], [2], {});
+  await finder.push(atlas([[255, 0, 0], [0, 0, 255]]), [0, 0.04]);
+  await finder.finish(1);
+  assert.equal(live, 0);
+  await finder.release();
+  assert.equal(ort.log.open, 0);
+});
+
 test("voice is read in overlapping steps and given every 40 ms", async () => {
   const inputs = [];
   const ort = fakeOrt({ 9: ({ input, state, sr }) => {

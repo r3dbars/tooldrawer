@@ -1,4 +1,4 @@
-import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE, MAX_VIDEO_MINUTES } from "./limits.js";
+import { MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_VIDEO_MINUTES } from "./limits.js";
 
 // Names a tool used before it took its current one. Saved prompts, host
 // payloads and searches can still use them, so they keep resolving.
@@ -20,8 +20,8 @@ export const DOWNLOAD_SIZE = Object.freeze({
   transcribe: "21 MB",
   "clean-audio": "3 MB",
   cutout: "30 MB",
-  // A 240 KB model plus the 2 MB compressed ONNX runtime.
-  upscale: "2.2 MB",
+  // Real-ESRGAN general v3 plus the compressed ONNX runtime (~3 MB).
+  upscale: "8 MB",
   // The speech model plus the smaller ones that place each cut.
   "add-captions": "547 MB",
   "edit-video": "580 MB",
@@ -86,7 +86,7 @@ export const DRAWERS = [
       examplePrompt: "Remove the background from a photo",
       accept: "image/*",
       pick: "Choose a photo",
-      formats: "JPG, PNG or WebP",
+      formats: "JPG, PNG, WebP or HEIC",
     }),
   },
   {
@@ -100,7 +100,7 @@ export const DRAWERS = [
       examplePrompt: "Remove the ums and long pauses from my interview video",
       accept: "video/*",
       pick: "Choose a video",
-      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
+      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes`,
     }),
   },
   {
@@ -114,7 +114,7 @@ export const DRAWERS = [
       examplePrompt: "Add word-by-word captions to my video",
       accept: "video/*,.json",
       pick: "Choose a video",
-      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer.`,
+      formats: `English MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes`,
     }),
     multiple: true,
   },
@@ -129,7 +129,7 @@ export const DRAWERS = [
       examplePrompt: "Make my wide interview video vertical and follow the speaker",
       accept: "video/*",
       pick: "Choose a video",
-      formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes. Use Chrome on a computer. Not tested on phones yet.`,
+      formats: `MP4, MOV or WebM, up to ${MAX_VIDEO_MINUTES} minutes`,
     }),
   },
   {
@@ -158,7 +158,7 @@ export const DRAWERS = [
       examplePrompt: "Identify who spoke when in my interview recording",
       accept: "audio/*,video/*,.json,.srt,.vtt",
       pick: "Choose a recording",
-      formats: "WAV, MP3, M4A or video (plus optional .json, .srt or .vtt transcript) · up to 8 speakers",
+      formats: `WAV, MP3, M4A or video, up to ${MAX_FILE_MB} MB`,
     }),
     multiple: true,
     size: DOWNLOAD_SIZE["identify-speakers"],
@@ -174,7 +174,7 @@ export const DRAWERS = [
       examplePrompt: "Remove the background music from my podcast recording and keep the voice",
       accept: media,
       pick: "Choose file",
-      formats: "WAV, MP3, M4A or video, up to 15 min · exports WAV in browser",
+      formats: `WAV, MP3, M4A or video, up to ${MAX_REMOVE_MUSIC_MINUTES} min`,
     }),
     size: DOWNLOAD_SIZE["remove-music"],
   },
@@ -183,13 +183,14 @@ export const DRAWERS = [
       id: "upscale",
       name: "Image Upscaler",
       category: "Images",
-      model: typeof __SITE_BUILD__ !== "undefined" ? "Real-ESRGAN General x4v3" : "ESPCN",
-      tagline: typeof __SITE_BUILD__ !== "undefined" ? "Enlarge a small photo to four times its size." : "Enlarge a small photo to three times its size.",
-      keywords: "upscale enlarge bigger sharper sharpen enhance photo image picture thumbnail resolution pixels 3x small",
+      model: "Real-ESRGAN General x4v3",
+      tagline: "Enlarge a small photo to four times its size.",
+      keywords: "upscale enlarge bigger sharper sharpen enhance photo image picture thumbnail resolution pixels 4x 3x small",
       examplePrompt: "Make this small photo bigger and sharper",
-      accept: "image/jpeg,image/png,image/webp",
+      accept: "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif",
       pick: "Choose a small photo",
-      formats: `JPG, PNG or WebP · up to ${MAX_UPSCALE_PIXELS / 1e6} MP and ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side`,
+      // The limit is 600,000 pixels and 1,024 px a side. A size people can picture says it sooner.
+      formats: "JPG, PNG, WebP or HEIC, up to about 1,000 × 600 px",
     }),
   },
 ];

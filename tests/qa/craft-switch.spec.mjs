@@ -1,4 +1,5 @@
 import { test, expect } from "./fixture.mjs";
+import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { siteTools } from "../../src/worker/site-tools.js";
 
 // Visit every tool once in a seeded order through the drawer, with random
@@ -24,7 +25,7 @@ for (const { width, height, scheme } of [
 ]) {
   test("@craft shuffled switch keeps history and drafts at " + width, async ({ page }) => {
     test.setTimeout(180_000);
-    expect(siteTools.map(t => t.id)).toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"]);
+    expect(siteTools.map(t => t.id).sort()).toEqual(TOOL_REGISTRY.map(t => t.id).sort());
     const seed = Number(process.env.QA_SEED ?? 0xb186199) + width;
     const { order, rnd } = shuffled(seed);
     const draft = "QA " + seed + " · Keep my draft 🪁.";

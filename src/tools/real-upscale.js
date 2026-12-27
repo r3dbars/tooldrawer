@@ -1,6 +1,8 @@
 import models from "./upscale-model.json" with { type: "json" };
 
-// Origin-only web model. The CLI and embedded panels still use ESPCN.
+// Real-ESRGAN general v3, 4× RGB. The website, chat panels and CLI share this
+// pin and the tiling below (scripts/sync-cli-shared.mjs copies both files).
+export const UPSCALE_SCALE = 4;
 const pin = models["realesr-general-x4v3-onnx"];
 const file = "realesr-general-x4v3.onnx";
 const { bytes, sha256 } = pin.files[file];
@@ -45,13 +47,20 @@ export async function realUpscale({ width, height, rgb }, ort, session, progress
         const src = ((y.start + j) * width + x.start + i) * 4;
         for (let c = 0; c < 3; c++) input[c * n + j * w + i] = rgb[src + c] / 255;
       }
-      const outputs = await session.run({ [session.inputNames[0]]: new ort.Tensor("float32", input, [1, 3, h, w]) });
-      const data = outputs[session.outputNames[0]].data;
-      if (data.length !== 48 * n) throw Error("Unexpected image dimensions.");
-      for (let j = 4 * y.from; j < 4 * y.to; j++) {
-        let dst = (j * 4 * width + 4 * x.from) * 3, src = (j - 4 * y.start) * 4 * w + 4 * (x.from - x.start);
-        for (const end = src + 4 * (x.to - x.from); src < end; src++)
-          for (let c = 0; c < 3; c++) out[dst++] = data[src + c * 16 * n] * 255;
+      const tensor = new ort.Tensor("float32", input, [1, 3, h, w]);
+      let outputs;
+      try {
+        outputs = await session.run({ [session.inputNames[0]]: tensor });
+        const data = outputs[session.outputNames[0]].data;
+        if (data.length !== 48 * n) throw Error("Unexpected image dimensions.");
+        for (let j = 4 * y.from; j < 4 * y.to; j++) {
+          let dst = (j * 4 * width + 4 * x.from) * 3, src = (j - 4 * y.start) * 4 * w + 4 * (x.from - x.start);
+          for (const end = src + 4 * (x.to - x.from); src < end; src++)
+            for (let c = 0; c < 3; c++) out[dst++] = data[src + c * 16 * n] * 255;
+        }
+      } finally {
+        tensor.dispose?.();
+        outputs?.[session.outputNames[0]]?.dispose?.();
       }
     }
   }

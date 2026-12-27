@@ -6,6 +6,9 @@ import { buildTargetPlan, originUrlOf } from "../delivery-policy.js";
 import { CLARITY_BYTES, CLARITY_URL, loadClarity } from "./clarity.js";
 import { download, fault } from "./download.js";
 import origins from "./origins.json" with { type: "json" };
+export { default as clarityOrigin } from "./clarity-origin.json" with { type: "json" };
+// The website repairs saved files from the same pins.
+export { origins as videoOrigins };
 
 export const VIDEO_CACHE = "td-edit-video-v1";
 
@@ -44,11 +47,13 @@ function locate([key, name, member]) {
 // Path, download address (also the Cache Storage key) and download size of
 // every file. The two preprocessors list the same package, so count each
 // address once when adding up sizes. Clarity's size is its download, which is
-// smaller than the file loadClarity() returns.
+// smaller than the file loadClarity() returns. The transcriber may look for the
+// two optional files but today never does, so a job is ready without them.
+const OPTIONAL = ["nano/special_tokens_map.json", "nano/chat_template.jinja"];
 export const VIDEO_ASSETS = [
   ...Object.entries(SOURCES).map(([path, source]) => {
     const { url, file } = locate(source);
-    return { path, url, bytes: file.bytes };
+    return { path, url, bytes: file.bytes, ...OPTIONAL.includes(path) && { optional: true } };
   }),
   { path: "clarity.onnx", url: CLARITY_URL, bytes: CLARITY_BYTES },
 ];

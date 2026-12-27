@@ -137,9 +137,8 @@ test("@edit-video cuts the filler and the still pause, and the saved file holds 
   await expect(cut).toHaveText(["um,", "1.7s"]);
   await expect(button("Remove fillers")).toBeDisabled();
   await expect(button("Shorten pauses")).toBeDisabled();
-  await expect(panel.locator(".ev-size")).toHaveText("0:11.0 → 0:08.7");
 
-  // At narrow widths the note alone carries the previous length.
+  // The note carries the previous length at every width.
   for (const width of [320, 390, 481, 1280]) {
     await page.setViewportSize({ width, height: 760 });
     await expect(note).toHaveText("Shortened 1 pause. Now 0:08.7 (was 0:10.4).");
@@ -403,4 +402,87 @@ test("@edit-video @error a cancelled save keeps the cuts and can be saved again"
   await page.evaluate(() => { window.holdSave = false; });
   const bytes = await download(page, button("Save video"), SAVED_NAME);
   expect(Math.abs((await inspect(page, bytes, [])).duration - 10.4)).toBeLessThan(0.1);
+});
+
+test("@edit-video @site @mobile a finished edit opens Add captions without a download", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const { panel, button, note } = await open(page);
+  await expect(note).toHaveText("Found 1 filler and 1 long pause.");
+  const next = panel.locator(".tx-next");
+  await expect(next.getByRole("button", { name: "Add captions", exact: true })).toBeVisible();
+  await expect(next.getByRole("button", { name: "Reframe", exact: true })).toBeVisible();
+  for (const name of ["Add captions", "Reframe"]) {
+    const box = await next.getByRole("button", { name, exact: true }).boundingBox();
+    expect(box.height, name).toBeGreaterThanOrEqual(44);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(next.getByRole("button", { name: "Add captions", exact: true })).toBeVisible();
+
+  await panel.locator(".ev-text").press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await expect(note).toHaveText("Nothing left to save. Put some words back.");
+  await expect(button("Save video")).toBeDisabled();
+  await expect(next.getByRole("button", { name: "Add captions", exact: true })).toBeDisabled();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(button("Save video")).toBeEnabled();
+  await expect(next.getByRole("button", { name: "Add captions", exact: true })).toBeEnabled();
+
+  await next.getByRole("button", { name: "Add captions", exact: true }).click();
+  await expect(page).toHaveURL(/\/add-captions$/);
+  const captions = page.locator('main[data-panel="add-captions"]');
+  await expect(captions.locator(".filename")).toHaveText(clip.name);
+  const cancel = captions.getByRole("button", { name: "Cancel", exact: true });
+  if (await cancel.isVisible()) await cancel.click();
+});
+
+test("@edit-video @mobile short-screen progress leaves the picker clear and Cancel steady", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  // Hold each real meter state until the page has measured it, even on a slow machine.
+  await page.context().route(RUNTIME, script(`
+    self.onmessage = () => {
+      const steps = new BroadcastChannel("speech-progress");
+      steps.onmessage = ({ data }) => self.postMessage({ message: { type: "progress", ...data } });
+      self.postMessage({ message: { type: "progress", label: "Loading the speech model in your browser", fraction: 0.01 } });
+    };`));
+  await page.goto("/edit-video");
+  const panel = page.locator('[data-panel="edit-video"]');
+  const sample = panel.getByRole("button", { name: "Try a sample" });
+  const cancel = panel.getByRole("button", { name: "Cancel", exact: true });
+  await expect(sample).toBeInViewport({ ratio: 1 });
+  await sample.tap();
+  const meter = panel.locator(".td-meter");
+  await expect(meter).toContainText("Loading the speech model", { timeout: 60_000 });
+  const boxes = [];
+  async function measure() {
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    boxes.push(await cancel.boundingBox());
+    const card = await panel.locator(".activity").boundingBox();
+    const pick = await panel.locator(".pick").boundingBox();
+    expect(pick.y + pick.height).toBeLessThanOrEqual(card.y);
+    expect.soft(await panel.locator(".example").isVisible(), "sample under progress").toBe(false);
+  }
+  await measure();
+  for (const step of [
+    { transfer: { received: 120_000_000, total: 580_000_000 } },
+    { label: "Reading the words", fraction: 0.5 },
+    { label: "Checking for laughter and overlapping voices", fraction: 0.9 },
+  ]) {
+    await page.evaluate(message => {
+      const channel = new BroadcastChannel("speech-progress");
+      channel.postMessage(message);
+      channel.close();
+    }, step);
+    await expect(meter).toContainText(step.label ?? "Downloading model");
+    await measure();
+  }
+  for (const edge of ["x", "y", "width", "height"]) {
+    const values = boxes.map(box => box[edge]);
+    expect.soft(Math.max(...values) - Math.min(...values), edge).toBeLessThanOrEqual(0.5);
+  }
+  await cancel.tap();
+  await expect(cancel).toBeHidden();
+  await expect(sample).toBeVisible();
+  await sample.tap({ trial: true });
 });

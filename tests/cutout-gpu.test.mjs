@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { floatCutout } from "../src/tools/cutout-float.js";
-import { cutoutGpu } from "../src/tools/cutout-gpu.js";
+import { cutoutGpu, cutoutGpuScript, SECOND } from "../src/tools/cutout-gpu.js";
+import { cutoutHoles, fillHoles, secondInput, secondMask } from "../src/tools/cutout-holes.js";
 import models from "../src/tools/model-files.json" with { type: "json" };
 
 // ---- A tiny quantized model in ONNX's protobuf form. ----
@@ -130,10 +131,21 @@ function figure() {
   }
   return out;
 }
-function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped } = {}) {
-  const posted = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
-  let runs = 0, sessions = 0, options, scopes = [];
+function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, throwOnRun, second = null, secondSession, caches, serve } = {}) {
+  const posted = [], canvases = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
+  let runs = 0, sessions = 0, live = 0, released = 0, options, scopes = [];
   const asked = [];
+  const hold = obj => {
+    live++;
+    const drop = obj.dispose;
+    obj.dispose = () => {
+      if (obj.dropped) return;
+      obj.dropped = true;
+      live--;
+      drop?.call(obj);
+    };
+    return obj;
+  };
   // A GPU whose next run can lose the device, hang or cause an error.
   const gpu = { answers: [], error: {} };
   const device = {
@@ -143,16 +155,23 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped } 
   };
   const ort = {
     env: { wasm: {}, webgpu: { device: Promise.resolve(device) } },
-    Tensor: class { dispose() {} },
+    Tensor: class { constructor() { hold(this); } dispose() {} },
     InferenceSession: { create: async (model, given) => {
+      if (given.executionProviders[0] === "wasm") return secondSession(model);
       sessions++;
       options = given;
       if (create) return create();
-      return { run: async () => ({ alphas: { getData: async () => (runs++, await gpu.wait, gpu.answers.shift() ?? alphas), dispose() {} } }) };
+      return {
+        run: async () => {
+          if (throwOnRun) throw Object.assign(Error("run failed"), { code: "webgpu_validation" });
+          return { alphas: hold({ getData: async () => (runs++, await gpu.wait, gpu.answers.shift() ?? alphas), dispose() {} }) };
+        },
+        release: async () => { released++; },
+      };
     } },
   };
   class Canvas {
-    constructor(w, h) { Object.assign(this, { width: w, height: h }); }
+    constructor(w, h) { Object.assign(this, { width: w, height: h }); canvases.push(this); }
     getContext() {
       const data = this.data = new Uint8ClampedArray(this.width * this.height * 4);
       return { fillRect() {}, drawImage: from => { if (from.data?.length === data.length) data.set(from.data); },
@@ -168,10 +187,10 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped } 
     return new Uint8Array(1);
   };
   const source = cutoutGpu.toString().replace(/await import\(/g, "await __import(");
-  new Function("self", "__import", "OffscreenCanvas", "fetch", "WebAssembly", "return (" + source + ")")(self,
-    async url => (asked.push(url.split("/").at(-1)), ort), Canvas, async url => (asked.push(url.split("/").at(-1)), new Response("x")), wasm)(
-    { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }));
-  return { self, posted, asked, gpu, scopes, counts: () => ({ runs, sessions }), options: () => options, send: data => self.onmessage({ data }) };
+  new Function("self", "__import", "OffscreenCanvas", "fetch", "WebAssembly", "caches", "return (" + source + ")")(self,
+    async url => (asked.push(url.split("/").at(-1)), ort), Canvas, async url => (asked.push(url.split("/").at(-1)), serve?.(url) ?? new Response("x")), wasm, caches)(
+    { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }), second);
+  return { self, posted, asked, gpu, scopes, canvases, counts: () => ({ runs, sessions, live, released }), options: () => options, send: data => self.onmessage({ data }) };
 }
 const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++; } });
 
@@ -179,14 +198,15 @@ test("a preloaded worker proves the GPU first, then answers photos without loadi
   const w = worker();
   await w.send({ preload: true, cached: true });
   assert.deepEqual(w.posted.splice(0), [{ status: "Loading model…" }, { loaded: true, cache: true }]);
-  assert.deepEqual(w.counts(), { runs: 1, sessions: 1 });
+  assert.deepEqual(w.counts(), { runs: 1, sessions: 1, live: 0, released: 0 });
   const input = photo();
   await w.send({ input });
   await w.send({ input: photo() });
-  assert.deepEqual(w.counts(), { runs: 3, sessions: 1 });
+  assert.deepEqual(w.counts(), { runs: 3, sessions: 1, live: 0, released: 0 });
   assert.deepEqual(w.posted.filter(m => m.result).map(m => m.result), [{ width: 40, height: 30 }, { width: 40, height: 30 }]);
   assert.equal(w.posted.some(m => /^Loading/.test(m.status)), false);
   assert.equal(input.closed, 1, "the photo's pixels are freed");
+  assert.ok(w.canvases.length && w.canvases.every(c => c.width === 0 && c.height === 0), "scratch canvases are zeroed");
 });
 
 test("a dropped download names its reason for the page, which hands it back to the next worker", async () => {
@@ -222,7 +242,7 @@ test("a preload answers once the GPU is ready, and again when it already was", a
   await w.send({ preload: true });
   await w.send({ preload: true });
   assert.deepEqual(w.posted, [{ status: "Loading model…" }, { loaded: true, cache: true }, { loaded: true, cache: true }]);
-  assert.deepEqual(w.counts(), { runs: 1, sessions: 1 });
+  assert.deepEqual(w.counts(), { runs: 1, sessions: 1, live: 0, released: 0 });
 });
 
 test("the mask makes nearly solid and nearly clear pixels exact", async () => {
@@ -247,17 +267,20 @@ test("a load from saved files stops when there are none, and the first photo dow
 
 test("wrong numbers, a missing device and NaN all stop before a photo is cut", async () => {
   const cases = [
-    [{ alphas: new Float32Array(AREA).fill(1) }, "webgpu_validation"],
-    [{ alphas: new Float32Array(AREA).fill(NaN) }, "webgpu_validation"],
-    [{ create: () => { throw Object.assign(Error("no device"), { code: "webgpu_no_adapter" }); } }, "webgpu_no_adapter"],
+    [{ alphas: new Float32Array(AREA).fill(1) }, "webgpu_validation", 1],
+    [{ alphas: new Float32Array(AREA).fill(NaN) }, "webgpu_validation", 1],
+    [{ create: () => { throw Object.assign(Error("no device"), { code: "webgpu_no_adapter" }); } }, "webgpu_no_adapter", 0],
   ];
-  for (const [options, code] of cases) {
+  for (const [options, code, released] of cases) {
     const w = worker(options);
     await w.send({ preload: true });
     assert.deepEqual([w.posted[1].errorStage, w.posted[1].errorCode], ["model_session", code]);
+    assert.equal(w.counts().live, 0);
+    assert.equal(w.counts().released, released);
     await w.send({ input: photo() });
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_session", code]);
     assert.equal(w.posted.some(m => m.result), false);
+    assert.equal(w.counts().live, 0);
   }
 });
 
@@ -278,7 +301,20 @@ test("a photo the GPU gets wrong is an error, never a blank or partial picture",
     assert.deepEqual([w.posted.at(-1).errorStage, w.posted.at(-1).errorCode], ["model_infer", code]);
     assert.equal(w.posted.some(m => m.result), false);
     assert.equal(input.closed, 1);
+    assert.equal(w.counts().live, 0);
+    assert.equal(w.counts().released, 1, "a failed photo drops the GPU session");
+    assert.deepEqual(w.scopes, [], "error scopes close even when the run throws");
   });
+});
+
+test("a run that throws before it answers still frees its input tensor and session", async () => {
+  const w = worker({ throwOnRun: true }), input = photo();
+  await w.send({ input });
+  assert.equal(w.posted.at(-1).errorStage, "model_session");
+  assert.equal(w.counts().live, 0);
+  assert.equal(w.counts().released, 1);
+  assert.equal(input.closed, 1);
+  assert.deepEqual(w.scopes, []);
 });
 
 test("a photo with no subject is blank only after the GPU proves itself again", async () => {
@@ -287,8 +323,94 @@ test("a photo with no subject is blank only after the GPU proves itself again", 
   w.gpu.answers = [new Float32Array(AREA)];
   await w.send({ input: photo() });
   assert.ok(w.posted.at(-1).result);
-  assert.deepEqual(w.counts(), { runs: 3, sessions: 1 });
+  assert.deepEqual(w.counts(), { runs: 3, sessions: 1, live: 0, released: 0 });
   assert.deepEqual(w.scopes, [], "every error scope is closed");
+});
+
+// ---- The second opinion on holes inside the subject. ----
+// The drawn figure with two holes in its body, as a pet's eyes come out.
+function holed() {
+  const out = figure();
+  for (const x0 of [440, 560]) for (let y = 700; y < 724; y++) out.fill(0, y * SIDE + x0, y * SIDE + x0 + 24);
+  return out;
+}
+const at = (x, y) => (y * SIDE + x) * 4 + 3;
+const sha = b => createHash("sha256").update(b).digest("hex");
+// The second model sees subject in the first hole and background in the second.
+function opinion({ damaged = false, broken = false, marked = false } = {}) {
+  const graph = Buffer.from("second model"), url = "https://models.test/second.onnx", store = new Map(), given = [], fetched = [];
+  if (damaged) store.set(url, new Response("other bytes"));
+  const answer = new Float32Array(AREA).fill(3);
+  for (let i = 0; i < AREA; i++) if (i % SIDE >= 540 && i % SIDE < 600 && i >= 690 * SIDE && i < 730 * SIDE) answer[i] = 0;
+  return { given, fetched, store, options: {
+    second: { url, sha256: marked ? "original" : sha(graph), decoded: sha(graph), cutoutHoles, secondInput, secondMask, fillHoles },
+    caches: { open: async () => ({ match: async u => store.get(u)?.clone(), put: async (u, r) => { store.set(u, r); }, delete: async u => store.delete(u) }) },
+    serve: u => u === url ? (fetched.push(u), new Response(graph, { headers: marked ? { "x-tooldrawer-decoded": sha(graph) } : {} })) : undefined,
+    secondSession: async model => {
+      given.push(Buffer.from(model).toString());
+      if (broken) throw Error("no memory");
+      return { inputNames: ["image"], outputNames: ["mask"], run: async () => ({ mask: { data: answer } }) };
+    },
+  } };
+}
+const large = () => ({ ...photo(), width: SIDE, height: SIDE });
+
+test("a hole the second model sees as subject is filled, and a real gap stays open", async () => {
+  const o = opinion(), w = worker(o.options);
+  await w.send({ preload: true, cached: true });
+  assert.deepEqual(o.fetched, [], "loading the tool never loads the second model");
+  w.gpu.answers = [holed(), holed()];
+  await w.send({ input: large() });
+  assert.deepEqual([w.self.mask[at(450, 710)], w.self.mask[at(570, 710)]], [255, 0]);
+  const reply = w.posted.at(-1);
+  assert.ok(reply.result);
+  assert.deepEqual([reply.holes, reply.filled], [2, 1]);
+  assert.deepEqual(w.posted.filter(m => m.second).map(m => m.second), ["start", "ready"]);
+  // The next photo reuses the session.
+  await w.send({ input: large() });
+  assert.equal(o.given.length, 1);
+  assert.equal(w.posted.filter(m => m.second).length, 2);
+});
+
+test("a photo without holes never loads the second model", async () => {
+  const o = opinion(), w = worker(o.options);
+  await w.send({ input: large() });
+  assert.deepEqual([o.fetched, o.given], [[], []]);
+  assert.equal(w.posted.at(-1).holes, undefined);
+});
+
+test("the second model is read from its saved copy, and a damaged copy is replaced", async () => {
+  for (const marked of [false, true]) {
+    const o = opinion({ damaged: true, marked });
+    for (const downloads of [1, 1]) {
+      const w = worker(o.options);
+      w.gpu.answers = [figure(), holed()];
+      await w.send({ input: large() });
+      assert.equal(o.fetched.length, downloads);
+      assert.equal(w.posted.at(-1).filled, 1);
+    }
+    assert.deepEqual(o.given, ["second model", "second model"], "a session only ever gets verified bytes");
+  }
+});
+
+test("when the second model cannot run, the photo keeps the first mask and still saves", async () => {
+  const o = opinion({ broken: true }), w = worker(o.options);
+  w.gpu.answers = [figure(), holed()];
+  await w.send({ input: large() });
+  assert.equal(w.posted.some(m => m.error), false);
+  assert.deepEqual(w.posted.filter(m => m.second).map(m => m.second), ["start", "failed"]);
+  assert.deepEqual([w.self.mask[at(450, 710)], w.posted.at(-1).holes, w.posted.at(-1).filled], [0, 2, 0]);
+});
+
+test("the GPU worker's program pins the second model only when the manifest has it", () => {
+  const isnet = models[SECOND].files["onnx/model.onnx"];
+  const program = cutoutGpuScript(models, true);
+  assert.doesNotThrow(() => new Function("self", program));
+  assert.ok(program.includes(isnet.compact.decoded) && program.includes(models[SECOND].repo));
+  const { [SECOND]: _, ...alone } = models;
+  const without = cutoutGpuScript(alone, true);
+  assert.doesNotThrow(() => new Function("self", without));
+  assert.equal(without.includes(isnet.sha256), false);
 });
 
 // ---- The page's choice of GPU or CPU. ----
@@ -380,6 +502,16 @@ test("a GPU failure sends the photo to the CPU and the page stays there", async 
     await preload({ ...context(), preloadOnly: true }, "cutout");
     assert.equal(await cutoutOnGpu(context(), {}), picture);
     assert.deepEqual(made.map(w => [w.jobs, !!w.dead]), [[2, false]]);
+    release("cutout");
+    hold("cutout");
+  });
+  await t.test("a hidden tab does not keep the GPU worker after a photo", async t => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+    Object.defineProperty(globalThis, "document", { configurable: true, value: { hidden: true } });
+    t.after(() => previous ? Object.defineProperty(globalThis, "document", previous) : delete globalThis.document);
+    const made = workers(t, [{ result: picture }]);
+    assert.equal(await cutoutOnGpu(context(), {}), picture);
+    assert.equal(made[0].dead, true);
     release("cutout");
     hold("cutout");
   });

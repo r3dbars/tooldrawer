@@ -2,8 +2,8 @@
 // No network and no model downloads; the verifier itself runs in CI
 // (.github/workflows/local-package.yml).
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -116,6 +116,41 @@ describe("bundled dependencies", () => {
   const base = { ...GOOD_PACKAGE, "package/package.json": JSON.stringify(pkg) };
   const kit = "package/node_modules/@example/kit";
   const problems = (files) => tarballProblems(readTarGz(tarGz(files)));
+
+  it("refuses to pack when a bundled dependency or one of its dependencies is missing", async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "td-prepack-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const cwd = path.join(root, "packages/tooldrawer");
+    const manifest = await readFile(new URL("../packages/tooldrawer/package.json", import.meta.url), "utf8");
+    const { dependencies, bundleDependencies: [bundled] } = JSON.parse(manifest);
+    // Exercise the real prepack script with only package metadata and a stand-in build.
+    await mkdir(path.join(root, "scripts"));
+    await writeFile(path.join(root, "scripts/build-video-cli.mjs"), "");
+    const dependency = async (name, version, requires = {}) => {
+      const dir = path.join(cwd, "node_modules", name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "package.json"), JSON.stringify({ name, version, dependencies: requires }));
+      return dir;
+    };
+    for (const [name, version] of Object.entries(dependencies)) {
+      await dependency(name, version, name === bundled ? { "example-child": "1.0.0" } : {});
+    }
+    const child = await dependency("example-child", "1.0.0");
+    await writeFile(path.join(cwd, "package.json"), manifest);
+    const pack = () => spawnSync("npm", ["pack", "--offline", "--dry-run", "--foreground-scripts"], {
+      cwd, encoding: "utf8", shell: process.platform === "win32",
+    });
+    const complete = pack();
+    assert.equal(complete.status, 0, complete.stderr);
+    await rm(child, { recursive: true });
+    const incomplete = pack();
+    assert.equal(incomplete.status, 1, incomplete.stderr);
+    assert.match(incomplete.stderr, /example-child/);
+    await rm(path.join(cwd, "node_modules", bundled), { recursive: true });
+    const missing = pack();
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.ok(missing.stderr.includes(bundled), missing.stderr);
+  });
 
   it("accepts a bundled dependency with its license", () => {
     assert.deepEqual(problems({ ...base, [`${kit}/package.json`]: "{}", [`${kit}/LICENSE`]: "MIT\n" }), []);
@@ -233,6 +268,11 @@ describe("Edit Video on this computer", () => {
     assert.equal(videoBlocker("ready"), null);
     assert.throws(() => videoBlocker("failed"), /Could not determine/);
     assert.throws(() => videoBlocker(undefined), /Could not determine/);
+    for (const chrome of ["missing", "no_mp4"]) {
+      const { reason } = videoBlocker(chrome);
+      assert.equal(typeof reason, "string", chrome);
+      assert.ok(reason.length, chrome);
+    }
     // The CI log must say which step failed. The check still fails.
     for (const fixture of [fit, cut]) {
       assert.throws(() => fixture.blocker("failed", { reason: "start_timeout", ms: 60012 }), /Could not determine.*failed \(start_timeout after 60012 ms\)/);

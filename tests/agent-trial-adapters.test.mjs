@@ -12,6 +12,7 @@ import * as opencode from "../scripts/agent-trials/adapters/opencode.mjs";
 import * as cursor from "../scripts/agent-trials/adapters/cursor.mjs";
 import { sandboxProfile } from "../scripts/agent-trials/adapters/isolate.mjs";
 import { toolDrawerActions } from "../scripts/agent-trials/score.mjs";
+import { BATCH, LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { LOCAL, judge, namesIn } from "../scripts/agent-trials/isolation.mjs";
 
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join("\n");
@@ -175,7 +176,6 @@ test("every agent run carries the audit mark, so no trial counts as a person usi
     rmSync(home, { recursive: true, force: true });
   });
   for (const k of keys) delete process.env[k];
-  process.env.QA_RUN = "abcd123456";
   // What a real adapter would be handed. The command it returns does nothing.
   const given = async opts => {
     let seen;
@@ -183,6 +183,12 @@ test("every agent run carries the audit mark, so no trial counts as a person usi
     await runAgent({ cli: "fake", version: "1", build, parse: () => ({}) }, { cwd: home, home, ...opts });
     return seen;
   };
+  // With no preassigned run, the URL and process must share one fresh ID.
+  const remote = await given({ setup: "remote", mcpUrl: "https://tooldrawer.app/mcp?td_qa_run=old1234567" });
+  assert.equal(remote.env.TOOLDRAWER_DIAGNOSTICS, "audit");
+  assert.match(remote.env.TOOLDRAWER_QA_RUN, /^[a-z0-9]{10}$/);
+  assert.deepEqual(new URL(remote.mcpUrl).searchParams.getAll("td_qa_run"), [remote.env.TOOLDRAWER_QA_RUN]);
+  process.env.QA_RUN = "abcd123456";
   const url = async mcpUrl => (await given({ setup: "remote", mcpUrl })).mcpUrl;
   const mark = "td_probe=audit&td_qa_run=abcd123456";
   for (const u of ["https://tooldrawer.app/mcp", "https://www.tooldrawer.app/mcp", "http://tooldrawer.app/mcp/claude", "https://tooldrawer.example.workers.dev/mcp"])
@@ -281,12 +287,13 @@ test("the write sandbox allows writes only under the given folders", () => {
 test("the isolation check reads tool names from a listing", () => {
   const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n**tooldrawer-local**\n1. `speak`\n- tooldrawer-local_clean_audio\n- mcp_tooldrawer_local_upscale\n- edit_video.";
   assert.deepEqual(namesIn(text).sort(), ["clean_audio", "edit_video", "find_tool", "read_aloud", "speak", "upscale"]);
-  assert.deepEqual([...LOCAL].sort(), ["add_captions", "clean_audio", "cutout", "edit_video", "find_moments", "identify_speakers", "reframe_video", "remove_music", "run_batch", "speak", "transcribe", "upscale"], "eleven local tools plus batch execution");
+  assert.deepEqual([...LOCAL].sort(), [...LOCAL_TOOLS, BATCH].map(tool => tool.mcpName).sort(), "every local tool plus batch execution");
+  for (const name of ["add_captions", "clean_audio", "cutout", "edit_video", "find_moments", "identify_speakers", "reframe_video", "remove_music", "run_batch", "speak", "transcribe", "upscale"]) assert.ok(LOCAL.includes(name), name);
 });
 
 test("an agent that sees another server is never called isolated", () => {
   const ours = LOCAL.map(name => "tooldrawer-local_" + name).join("\n");
-  assert.deepEqual(judge(ours, LOCAL), { ok: true, listed: 12, missing: [], others: [] });
+  assert.deepEqual(judge(ours, LOCAL), { ok: true, listed: LOCAL_TOOLS.length + 1, missing: [], others: [] });
   assert.equal(judge("```text\n" + ours + "\n```", LOCAL).ok, true, "a code fence and its language are no tools");
   assert.equal(judge("NO MCP TOOLS", []).ok, true);
   for (const [answer, expected] of [

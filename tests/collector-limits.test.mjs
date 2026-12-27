@@ -260,3 +260,29 @@ test("a QA run id rides only on audit traffic and reaches PostHog, Sentry and th
   assert.equal(basic.reply.status, 202);
   assert.equal(basic.ph[0].properties.qa_run, run);
 });
+
+test("429 names Retry-After; X-Forwarded-For and injected IPs cannot spend another address's budget", async t => {
+  capture(t);
+  const env = { APP_METRICS: "on", ...PH, EVENT_LIMIT: limiter(1) };
+  assert.equal((await collect(post([event(randomUUID())], "198.51.100.7"), env, ctx())).status, 202);
+  const refused = await collect(post([event(randomUUID())], "198.51.100.7", { "X-Forwarded-For": "203.0.113.9" }), env, ctx());
+  assert.equal(refused.status, 429);
+  assert.equal(refused.headers.get("Retry-After"), "60");
+  assert.equal((await collect(post([event(randomUUID())], "203.0.113.9"), env, ctx())).status, 202);
+  // Garbage and injected separators share the local bucket, not the victim's.
+  assert.equal((await collect(post([event(randomUUID())], "198.51.100.7|visit"), env, ctx())).status, 202);
+  const localAgain = await collect(post([event(randomUUID())], "not-an-ip"), env, ctx());
+  assert.equal(localAgain.status, 429);
+  assert.equal(localAgain.headers.get("Retry-After"), "60");
+});
+
+test("unsigned collector accepts JSON with a charset parameter", async t => {
+  capture(t);
+  const env = { APP_METRICS: "on", ...PH, EVENT_LIMIT: limiter(8), EVENT_IP_LIMIT: limiter(8) };
+  const charset = new Request(SITE + "/api/events", {
+    method: "POST",
+    headers: { origin: SITE, "content-type": "application/json; charset=utf-8", "CF-Connecting-IP": "198.51.100.7" },
+    body: JSON.stringify([event(randomUUID())]),
+  });
+  assert.equal((await collect(charset, env, ctx())).status, 202);
+});

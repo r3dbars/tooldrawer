@@ -106,16 +106,22 @@ for (const failure of ["Incomplete", "Corrupt"]) {
       calls.push(path);
       return broken ? badStream() : new Response(data);
     });
+    const completions = [];
+    scope.start.onBytes = (_, received, total) => {
+      if (received === total) completions.push(received);
+    };
     const reader = (await scope.fetch(url)).body.getReader();
     const first = await reader.read();
     assert.deepEqual(Buffer.from(first.value), data.subarray(0, blockSize));
     await assert.rejects(reader.read(), new RegExp(failure + " model download"));
     assert.deepEqual(calls, [object, pinned]);
+    assert.deepEqual(completions, []);
 
     broken = false;
     const retry = await scope.fetch(url);
     assert.deepEqual(Buffer.from(await retry.arrayBuffer()), data);
     assert.deepEqual(calls, [object, pinned, object]);
+    assert.deepEqual(completions, [data.length]);
   });
 }
 

@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, parseListReport, specFiles, command, grepFor, OWN_CONFIG } from "../scripts/qa/flows.mjs";
+import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, parseListReport, specFiles, command, grepFor, OWN_CONFIG, hasExplicitFileArg, canNarrowGatePasses } from "../scripts/qa/flows.mjs";
 
 const tools = toolIndexFrom([
   { id: "voice", mcpToolName: "read_aloud", path: "/voice" },
@@ -124,6 +124,41 @@ test("every browser flow the guides name still selects a test", async () => {
       if (![...specs].some(s => s === spec || s.endsWith("/" + spec))) wrong.push(`${doc}: ${spec}`);
   }
   assert.deepEqual([...new Set(wrong)], []);
+});
+
+test("hasExplicitFileArg and canNarrowGatePasses guard file, shard, config and optional-value flags", () => {
+  assert.equal(hasExplicitFileArg([]), false);
+  assert.equal(hasExplicitFileArg(["--grep", "@required"]), false);
+  assert.equal(hasExplicitFileArg(["-g", "@voice"]), false);
+  assert.equal(hasExplicitFileArg(["--grep=@required"]), false);
+  assert.equal(hasExplicitFileArg(["--project", "chromium"]), false);
+  assert.equal(hasExplicitFileArg(["tests/qa/voice.spec.mjs"]), true);
+  assert.equal(hasExplicitFileArg(["--grep", "@voice", "tests/qa/voice.spec.mjs"]), true);
+  assert.equal(hasExplicitFileArg(["--", "voice.spec.mjs"]), true);
+  assert.equal(hasExplicitFileArg(["--debug", "cli"]), true);
+  assert.equal(hasExplicitFileArg(["--only-changed", "origin/dev"]), true);
+  assert.equal(hasExplicitFileArg(["-u", "all"]), true);
+
+  assert.equal(canNarrowGatePasses([]), true);
+  assert.equal(canNarrowGatePasses(["--grep", "@required"]), true);
+  assert.equal(canNarrowGatePasses(["--grep=@required"]), true);
+  assert.equal(canNarrowGatePasses(["--shard", "1/2"]), false);
+  assert.equal(canNarrowGatePasses(["--shard=1/2"]), false);
+  assert.equal(canNarrowGatePasses(["-c", "tests/qa/perf/latency.config.mjs"]), false);
+  assert.equal(canNarrowGatePasses(["-ctests/qa/perf/latency.config.mjs"]), false);
+  assert.equal(canNarrowGatePasses(["--config", "tests/qa/perf/latency.config.mjs"]), false);
+  assert.equal(canNarrowGatePasses(["--config=tests/qa/perf/latency.config.mjs"]), false);
+  assert.equal(canNarrowGatePasses(["--only-changed"]), false);
+  assert.equal(canNarrowGatePasses(["--last-failed"]), false);
+});
+
+test("buildListing with --grep=@required matches the full listing without crashing on empty gates", async () => {
+  const [full, joined] = await Promise.all([fullListing(), buildListing(["--grep=@required"])]);
+  const expectedIds = full.flows
+    .filter(f => /@required/i.test(["", "", f.file, ...f.title_path, ...f.tags.map(t => "@" + t)].join(" ")))
+    .map(f => f.id);
+  assert.ok(joined.count > 0);
+  assert.deepEqual(joined.flows.map(f => f.id), expectedIds);
 });
 
 test("a spec that cannot load names itself and the build step, not just the failed command", () => {

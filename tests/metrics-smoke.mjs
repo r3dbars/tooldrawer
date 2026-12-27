@@ -15,7 +15,7 @@ const request = (path, body, options = env) =>
   worker.fetch(
     new Request(
       "https://tooldrawer.app" + path,
-      body ? { method: "POST", headers: { "user-agent": "OpenAI " + canary }, body } : {},
+      body ? { method: "POST", headers: { "content-type": "application/json", "user-agent": "OpenAI " + canary }, body } : {},
     ),
     options,
   );
@@ -76,7 +76,7 @@ const enabled = {
 async function send(message, session, route = "/mcp", config = enabled) {
   const headers = session ? { "mcp-session-id": session } : {};
   const response = await worker.fetch(
-    new Request("https://tooldrawer.app" + route, { method: "POST", headers, body: JSON.stringify(message) }),
+    new Request("https://tooldrawer.app" + route, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(message) }),
     config,
     context,
   );
@@ -94,7 +94,7 @@ try {
   const n = points.length;
   for (const probe of ["smoke", "audit"]) {
     const res = await worker.fetch(new Request("https://tooldrawer.app/mcp", {
-      method: "POST", headers: { "X-ToolDrawer-Probe": probe },
+      method: "POST", headers: { "content-type": "application/json", "X-ToolDrawer-Probe": probe },
       body: JSON.stringify(call("transcribe_audio", {})),
     }), probeEnv, context);
     assert.ok((await res.json()).result._meta["tooldrawer/call"]);

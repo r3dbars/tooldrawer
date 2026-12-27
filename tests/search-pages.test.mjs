@@ -6,9 +6,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
 import { SEARCH_PAGES, plainText } from "../src/search-pages.js";
-import { SEARCH_PATHS, searchPageTool } from "../src/search-paths.js";
+import { SEARCH_PATHS, searchPageTool, searchPagesFor } from "../src/search-paths.js";
 import { guides, renderGuide } from "../src/guides.js";
 import { websiteApps } from "../src/website.js";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { retiredTool } from "../src/tools/tool-names.js";
 
 const legacyApps = { ...websiteApps };
 const origin = "https://tooldrawer.app";
@@ -21,11 +23,27 @@ const ASSETS = {
 const get = (path, init) => worker.fetch(new Request(origin + path, init), { ASSETS });
 const attr = (html, re) => html.match(re)?.[1];
 
+const liveIds = new Set(TOOLS_CATALOG.filter(tool => tool.status === "live").map(tool => tool.id));
+const HIGH_INTENT = {
+  "add-captions": "/add-captions-to-video",
+  "edit-video": "/remove-pauses-from-video",
+  "reframe-video": "/vertical-video-9-16",
+  "find-moments": "/find-video-highlights",
+  "identify-speakers": "/identify-speakers-in-audio",
+  "remove-music": "/remove-music-from-video",
+};
+
 test("legacy task links still open their original tools", () => {
   assert.deepEqual(new Set(SEARCH_PAGES.map(page => page.tool)), new Set(Object.keys(legacyApps)));
   assert.equal(new Set(SEARCH_PAGES.map(p => p.path)).size, SEARCH_PAGES.length);
+  assert.equal(new Set(SEARCH_PAGES.map(p => p.title)).size, SEARCH_PAGES.length);
+  assert.equal(new Set(SEARCH_PAGES.map(p => p.description)).size, SEARCH_PAGES.length);
+  assert.equal(new Set(SEARCH_PAGES.map(p => p.h1)).size, SEARCH_PAGES.length);
   for (const page of SEARCH_PAGES) {
     assert.ok(Object.hasOwn(legacyApps, page.tool), `${page.path} opens a website tool`);
+    assert.ok(liveIds.has(page.tool), `${page.path} opens a live tool`);
+    assert.equal(retiredTool(page.tool), null, `${page.path} must not open a retired tool`);
+    assert.equal(retiredTool(page.path.slice(1)), null, `${page.path} must not reuse a retired id`);
     assert.equal(SEARCH_PATHS[page.path][0], page.tool);
     assert.equal(searchPageTool(page.path), page.tool);
     assert.equal(searchPageTool(page.path + "/"), page.tool);
@@ -35,8 +53,16 @@ test("legacy task links still open their original tools", () => {
     // Two questions of their own. Every guide used to repeat the same account and setup questions.
     assert.ok(page.faq.length >= 2 && page.sections.length >= 2, page.path);
   }
+  for (const id of Object.keys(websiteApps)) {
+    assert.ok(searchPagesFor(id).length >= 2, `${id} needs more than one task page`);
+  }
+  for (const [id, path] of Object.entries(HIGH_INTENT)) {
+    assert.equal(SEARCH_PATHS[path][0], id, path);
+    assert.ok(SEARCH_PAGES.some(page => page.path === path && page.tool === id), path);
+  }
   assert.equal(searchPageTool("/voice"), undefined);
   assert.equal(searchPageTool("/constructor"), undefined);
+  assert.equal(searchPageTool("/redact"), undefined);
 });
 
 test("page data is plain text", () => {
@@ -77,6 +103,11 @@ test("task pages render a self-canonical page with the working tool mounted", as
     assert.equal((html.match(/rel="canonical"/g) || []).length, 1);
     assert.equal(attr(html, /<link rel="canonical" href="([^"]*)"/), origin + page.path);
     assert.equal(attr(html, /<meta property="og:url" content="([^"]*)"/), origin + page.path);
+    assert.equal(attr(html, /<meta property="og:title" content="([^"]*)"/), page.title.replaceAll("&", "&amp;"));
+    assert.equal(attr(html, /<meta property="og:description" content="([^"]*)"/).replaceAll("&#39;", "'"), page.description);
+    assert.equal(attr(html, /<meta property="og:type" content="([^"]*)"/), "website");
+    assert.equal(attr(html, /<meta name="twitter:title" content="([^"]*)"/), page.title.replaceAll("&", "&amp;"));
+    assert.equal(attr(html, /<meta name="twitter:description" content="([^"]*)"/).replaceAll("&#39;", "'"), page.description);
     assert.ok(html.includes(`<link rel="alternate" type="text/markdown" href="${origin}${page.path}.md"`));
     assert.ok(res.headers.get("link").includes(`<${page.path}.md>; rel="alternate"; type="text/markdown"`));
     assert.equal(res.headers.get("vary"), "Accept");
@@ -138,6 +169,49 @@ test("the machine-readable indexes list every guide, and the noindex tools page 
     assert.ok(!tools.includes(`<a href="${page.path}">${SEARCH_PATHS[page.path][1]}</a>`), page.path);
   }
   assert.equal(directory.tools.find(tool => tool.id === "redact"), undefined);
+  for (const id of Object.keys(websiteApps)) {
+    const tool = TOOLS_CATALOG.find(entry => entry.id === id);
+    assert.ok(tool && tool.status === "live", id);
+    const entry = directory.tools.find(item => item.id === id);
+    assert.ok(entry, `/tools.json missing ${id}`);
+    assert.equal(entry.mcpToolName, tool.mcpToolName);
+  }
+});
+
+test("the noindex tools directory lists every live website tool and complete share tags", async () => {
+  const res = await get("/tools");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("x-robots-tag"), "noindex");
+  const html = await res.text();
+  assert.equal(attr(html, /<title>([^<]*)<\/title>/), "All tools | ToolDrawer");
+  assert.equal(attr(html, /<link rel="canonical" href="([^"]*)"/), origin + "/tools");
+  assert.equal(attr(html, /<meta property="og:url" content="([^"]*)"/), origin + "/tools");
+  assert.equal(attr(html, /<meta property="og:title" content="([^"]*)"/), "All tools | ToolDrawer");
+  assert.equal(attr(html, /<meta property="og:type" content="([^"]*)"/), "website");
+  assert.equal(attr(html, /<meta name="twitter:title" content="([^"]*)"/), "All tools | ToolDrawer");
+  assert.equal(attr(html, /<meta property="og:description" content="([^"]*)"/), "Browse 11 free tools for audio, images and video. Pick a tool and open it in your browser.");
+  assert.equal(attr(html, /<meta name="twitter:description" content="([^"]*)"/), "Browse 11 free tools for audio, images and video. Pick a tool and open it in your browser.");
+  assert.match(html, /Browse 11 free tools for audio, images and video/);
+  for (const [id, name] of Object.entries(websiteApps)) {
+    assert.ok(html.includes(`data-tool="${id}"`), id);
+    assert.ok(html.includes(`href="/${id}"`), id);
+    assert.ok(html.includes(`<h2>${name.replaceAll("&", "&amp;")}</h2>`), name);
+  }
+  for (const id of ["redact", "ocr", "youtube", "caption", "audiobook"]) {
+    assert.ok(!html.includes(`data-tool="${id}"`), id);
+  }
+});
+
+test("llms-install.md names every live hosted call and no retired tool ids", () => {
+  const install = readFileSync(new URL("../llms-install.md", import.meta.url), "utf8");
+  assert.match(install, /eleven live tools/);
+  for (const id of Object.keys(websiteApps)) {
+    const tool = TOOLS_CATALOG.find(entry => entry.id === id);
+    assert.ok(install.includes("`" + tool.mcpToolName + "`"), tool.mcpToolName);
+    assert.ok(install.includes("https://tooldrawer.app/" + id), id);
+  }
+  assert.ok(install.includes("`find_tool`") && install.includes("`open_tool`"));
+  assert.doesNotMatch(install, /`redact`|`ocr`|`youtube_transcript`|\/redact|\/ocr\b/);
 });
 
 // Static HTML is served by the asset layer before requests reach the Worker.
@@ -230,6 +304,8 @@ test("a browser gets a small 404 page and other clients keep the short reply", a
   assert.match(await (await get("/youtube-transcript", { headers: { accept: "text/html" } })).text(), /no longer has YouTube Transcript/);
   const unknown = await (await get("/<b>nope", { headers: { accept: "text/html" } })).text();
   assert.ok(!unknown.includes("nope") && unknown.includes("Nothing lives at this address."));
+  // The whole row opens the tool, not only its name.
+  assert.match(unknown, /<li><a href="\/voice"><strong>Text to Speech<\/strong> [^<]+<\/a><\/li>/);
   for (const accept of [undefined, "*/*", "application/json"]) {
     const plain = await get("/redact", accept ? { headers: { accept } } : undefined);
     assert.equal(plain.status, 404);
@@ -386,15 +462,18 @@ test("the documentation omits duplicate task links", async () => {
 });
 
 test("the launch pages, tasks and benchmark appear in the sitemap, with other routes available by direct link", async () => {
-  const launch = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video", "/find-moments", "/identify-speakers", "/remove-music", ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"];
+  const shipped = ["/", "/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale", "/edit-video", "/add-captions", "/reframe-video", "/find-moments", "/identify-speakers", "/remove-music"];
+  const added = Object.keys(websiteApps).map(id => "/" + id).filter(path => !shipped.includes(path));
   const xml = await (await get("/sitemap.xml")).text();
-  assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]), launch.map(path => origin + path));
+  const listed = [...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1].slice(origin.length));
+  assert.deepEqual(listed.filter(path => !added.includes(path)), [...shipped, ...SEARCH_PAGES.map(p => p.path), "/install", "/support", "/local-model-benchmarks.html", "/local-models.html"]);
+  for (const path of added) assert.equal(listed.filter(p => p === path).length, 1, path);
   const { tools } = await (await get("/tools.json")).json();
   const paths = tools.map(t => new URL(t.webUrl).pathname);
   for (const path of [...paths, ...SEARCH_PAGES.map(p => p.path), "/tools", "/docs", "/pro", "/privacy", "/terms", "/claude/home"]) {
     const res = await get(path, { method: "HEAD" });
     assert.equal(res.status, 200, path);
-    assert.equal(res.headers.get("x-robots-tag"), launch.includes(path) ? null : "noindex", path);
+    assert.equal(res.headers.get("x-robots-tag"), listed.includes(path) ? null : "noindex", path);
   }
 });
 
@@ -410,5 +489,111 @@ test("worked examples expose the same existing media in HTML and Markdown", asyn
       assert.ok(readFileSync(new URL("../public" + file, import.meta.url)).length);
       assert.ok(md.includes("](" + origin + file + ")"));
     }
+  }
+});
+
+// Inspect the served body separately. Finding a limit inside the JSON-LD script
+// alone says nothing about whether a person can read it.
+const readable = html => html.replace(/<[^>]+>/g, "").replaceAll("&#39;", "'")
+  .replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+test("tool and task facts agree in the article, Markdown and application schema", async () => {
+  for (const path of [...Object.keys(websiteApps).map(id => "/" + id), ...Object.keys(SEARCH_PATHS)]) {
+    const html = await (await get(path)).text();
+    const md = await (await get(path + ".md")).text();
+    const ld = JSON.parse(attr(html, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/));
+    const app = ld["@graph"]?.[1] ?? ld;
+    const body = html.slice(html.indexOf("<body"));
+    const facts = [...body.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/gs)].map(([, label, value]) => [readable(label), readable(value)]);
+    assert.ok(facts.some(([label]) => label === "Limits"), path);
+    assert.deepEqual(app.featureList, facts.map(([label, value]) => label + ": " + value), path);
+    for (const fact of app.featureList) assert.ok(md.includes("- " + fact), path + " " + fact);
+    assert.equal(app.browserRequirements, Object.fromEntries(facts).Browser, path);
+    assert.notEqual(app.operatingSystem, "Any modern web browser", path);
+  }
+});
+
+test("task answers, tool link and script help are present before the app starts", async () => {
+  for (const { path, tool } of SEARCH_PAGES) {
+    const html = await (await get(path)).text();
+    const [faq, app] = JSON.parse(attr(html, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/))["@graph"];
+    const article = attr(html, /<article id="search-page"[^>]*>([\s\S]*?)<\/article>/);
+    const intro = attr(html, /id="search-hero"[^>]*><h1>.*?<\/h1><p>(.*?)<\/p>/);
+    assert.equal(faq.description, readable(intro), path);
+    assert.deepEqual([...article.matchAll(/<h3>(.*?)<\/h3><p>(.*?)<\/p>/gs)].map(([, q, a]) => [readable(q), readable(a)]),
+      faq.mainEntity.map(q => [q.name, q.acceptedAnswer.text]), path);
+    assert.equal(app.url, origin + "/" + tool);
+    assert.ok(article.includes('href="/' + tool + '"'), path);
+    assert.match(html, /<noscript><p class="js-notice">.*href="\/support"/, path);
+    const md = await (await get(path + ".md")).text();
+    for (const [, href, label] of article.matchAll(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g)) {
+      assert.ok(md.includes(`[${readable(label)}](${origin}${href})`), path + " links " + href);
+    }
+  }
+});
+
+test("Workers preview robots, sitemap, HTML and alternate guides agree on the public URL", async () => {
+  const preview = path => worker.fetch(new Request("https://preview.workers.dev" + path + "?td_probe=audit"), { ASSETS });
+  const robots = await (await preview("/robots.txt")).text();
+  assert.ok(robots.includes("Allow: /\n\nSitemap: " + origin + "/sitemap.xml"));
+  const sitemap = await (await preview("/sitemap.xml")).text();
+  assert.equal(sitemap, await (await get("/sitemap.xml")).text());
+  const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(m => m[1]);
+  assert.equal(new Set(urls).size, urls.length);
+  for (const url of urls) {
+    const path = new URL(url).pathname;
+    assert.equal(url, origin + path);
+    if (path.endsWith(".html")) continue; // Static assets bypass the Worker.
+    const res = await preview(path);
+    assert.equal(res.headers.get("x-robots-tag"), null, path);
+    const html = await res.text();
+    assert.equal(attr(html, /<link rel="canonical" href="(.*?)"/), url, path);
+    if (!SEARCH_PATHS[path] && !websiteApps[path.slice(1)]) continue;
+    assert.ok(res.headers.get("link").startsWith('<' + url + '>; rel="canonical"'), path);
+    assert.equal(attr(html, /<link rel="alternate" type="text\/markdown" href="(.*?)"/), url + ".md", path);
+    const md = await preview(path + ".md");
+    assert.equal(md.headers.get("link"), '<' + url + '>; rel="canonical"', path);
+    assert.equal(md.headers.get("x-robots-tag"), "noindex", path);
+  }
+});
+
+test("the loopback preview advertises no nonexistent guide or public entry", async () => {
+  const path = "/generate-image";
+  const local = "http://127.0.0.1:8787" + path;
+  const preview = await worker.fetch(new Request(local + "?td_probe=audit", { headers: { "x-tooldrawer-flux": "local" } }), { FLUX_DEV: "1" });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.headers.get("x-robots-tag"), "noindex");
+  const links = preview.headers.get("link");
+  assert.ok(links.startsWith('<' + local + '>; rel="canonical"'));
+  // The shared links name the public catalog, which leaves this page out (checked below).
+  assert.doesNotMatch(links, /generate-image\.md|text\/markdown/);
+  assert.doesNotMatch(await preview.text(), /generate-image\.md/);
+  assert.equal((await get(path)).status, 404);
+  assert.equal((await get(path + ".md")).status, 404);
+  for (const index of ["/sitemap.xml", "/llms.txt", "/tools.json"]) {
+    assert.ok(!(await (await get(index)).text()).includes(path), index);
+  }
+  assert.equal((await get("/voice-engine.html")).headers.get("x-robots-tag"), "noindex");
+});
+
+test("task copy promises only the files and searches each browser tool has", () => {
+  const source = path => readFileSync(new URL("../src/tools/" + path, import.meta.url), "utf8");
+  const copy = tool => JSON.stringify([guides[tool], ...SEARCH_PAGES.filter(page => page.tool === tool)]);
+  // Remove Background Music saves WAV files only on the website.
+  assert.doesNotMatch(source("remove-music.js"), /video\/(?:mp4|webm)/);
+  assert.doesNotMatch(copy("remove-music"), /export WAV or video/i);
+  // Speech to Text saves TXT, so no page may say its SRT, VTT or JSON can be attached.
+  assert.doesNotMatch(source("transcribe.js"), /\.srt|\.vtt/);
+  assert.doesNotMatch(copy("identify-speakers"), /(?:JSON|SRT|VTT)[^.]* from \[?Speech to Text|Transcribe the recording first in Speech to Text/);
+  // Best moments also weighs loudness, and nothing here searches spoken words.
+  assert.match(source("find-moments/core.js"), /High energy/);
+  assert.doesNotMatch(copy("find-moments"), /hunt a phrase, type it|ranks what the picture does|search the same footage later without/);
+});
+
+test("the main task pages for the large tools state the length limit and the download", () => {
+  for (const path of ["/find-video-moments", "/horizontal-to-vertical-video", "/word-by-word-captions", "/remove-background-music", "/who-is-speaking"]) {
+    const page = JSON.stringify(SEARCH_PAGES.find(entry => entry.path === path));
+    assert.match(page, /up to \d+ (?:minutes|MB)/, path + " limit");
+    assert.match(page, /about \d+ MB/, path + " download");
   }
 });

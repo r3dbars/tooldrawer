@@ -2,19 +2,15 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, extname, join, parse } from "node:path";
 import { LOCAL_TOOLS } from "../catalog.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
-import { compositionFor } from "./composition.mjs";
+import { compositionFor, defaultRemoveMusicOutputExt } from "./composition.mjs";
 import { inputError } from "./errors.mjs";
 import { assertOutputFolder, localPath, sha256 } from "./io.mjs";
 
 const ANY_TOOL = `Use any of: ${LOCAL_TOOLS.map((tool) => tool.cliName).join(", ")}.`;
-const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
+const TRANSCRIPT_TYPES = new Map([["text", ".txt"], ["txt", ".txt"], ["srt", ".srt"], ["vtt", ".vtt"], ["json", ".json"]]);
 const SPEAKER_TYPES = new Map([["json", ".json"], ["srt", ".srt"], ["vtt", ".vtt"], ["txt", ".txt"], ["text", ".txt"]]);
-const VIDEO_EXTS = new Set([".mp4", ".m4v", ".mov", ".webm", ".mkv"]);
-
 function removeMusicExt(inputExt) {
-  if (!VIDEO_EXTS.has(inputExt)) return ".wav";
-  if (inputExt === ".webm" || inputExt === ".mov") return inputExt;
-  return ".mp4";
+  return defaultRemoveMusicOutputExt(inputExt);
 }
 
 function stepOutputExt(step, inputExt) {
@@ -47,6 +43,9 @@ function planChain(steps, format, settings) {
   }
   if (format !== undefined) {
     const lastTool = steps.at(-1);
+    if (lastTool === "transcribe" && typeof format === "string" && format.trim().toLowerCase() === "txt") {
+      format = "text";
+    }
     if (lastTool === "transcribe") {
       if (!TRANSCRIPT_TYPES.has(format)) {
         throw inputError(`Unknown transcript format: ${String(format)}`, "Use text, srt, vtt or json.");
@@ -69,7 +68,7 @@ function planChain(steps, format, settings) {
     if (!steps.includes(SETTINGS[name].tool)) throw inputError(`${name} needs a ${SETTINGS[name].tool} step.`);
   }
   const { voice, width } = settings;
-  if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 3072)) throw inputError("width must be an integer from 1 to 3072.");
+  if (width !== undefined && (!Number.isInteger(width) || width < 1 || width > 4096)) throw inputError("width must be an integer from 1 to 4096.");
   if (voice !== undefined && !isText(voice)) throw inputError("Choose a voice by name.");
   // Resolve voices before naming files so aliases share a checkpoint and raw input never enters a path.
   const chosen = given.filter(([, value]) => value !== false)
@@ -139,6 +138,11 @@ async function listFolder(folder, accepts, omitted) {
   return names.sort(byName).map((name) => join(folder, name));
 }
 
+function rememberInput(found, real, inputPath, issue) {
+  // Keep the first spelling of a path so a later alias does not hide a problem.
+  if (!found.has(real)) found.set(real, { inputPath, ...(issue && { issue }) });
+}
+
 async function collectInputs(inputs, accepts, outputInfo, omitted) {
   if (!Array.isArray(inputs) || !inputs.length || !inputs.every(isText)) {
     throw inputError("inputs must be a list of file or folder paths.", "Pass at least one path.");
@@ -150,10 +154,11 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
     try {
       info = await stat(path);
     } catch (err) {
+      // A missing or unreadable file is this item's failure. The rest still run.
       const missing = err?.code === "ENOENT" || err?.code === "ENOTDIR";
-      throw inputError(`${missing ? "File not found" : "File is not accessible"}: ${input}`, "Check the path and try again.", { path });
+      rememberInput(found, path, path, missing ? "missing_input" : "unreadable_input");
+      continue;
     }
-    let paths = [path];
     if (info.isDirectory()) {
       if (outputInfo && fileId(info) === fileId(outputInfo)) {
         throw inputError(
@@ -162,17 +167,21 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
           { path },
         );
       }
-      paths = await listFolder(path, accepts, omitted);
-    } else if (!info.isFile()) {
-      throw inputError(`Path is not a regular file: ${input}`, "Provide a path to a regular file or folder.", { path });
-    } else if (!acceptsExt(accepts, extname(path).toLowerCase())) {
-      throw inputError(`The first step cannot open this file: ${input}`, `It opens ${formatAccepts(accepts)}.`, { path });
+      for (const item of await listFolder(path, accepts, omitted)) {
+        rememberInput(found, await realpath(item).catch(() => item), item);
+      }
+      continue;
+    }
+    if (!info.isFile()) {
+      rememberInput(found, path, path, "unsupported_type");
+      continue;
+    }
+    if (!acceptsExt(accepts, extname(path).toLowerCase())) {
+      rememberInput(found, path, path, "unsupported_type");
+      continue;
     }
     // A file named twice, or listed beside its folder, runs once.
-    for (const item of paths) {
-      const real = await realpath(item).catch(() => item);
-      if (!found.has(real)) found.set(real, item);
-    }
+    rememberInput(found, await realpath(path).catch(() => path), path);
   }
   return found;
 }
@@ -210,21 +219,23 @@ export async function planBatch({ inputs, steps, outputDir, format, ...settings 
     return true;
   });
   const found = await collectInputs(inputs, firstAccepts, await statOrNull(folder), omitted);
-  const plan = [...found].map(([real, inputPath]) => {
+  const plan = [...found].map(([real, { inputPath, issue }]) => {
     let prevExt = extname(inputPath).toLowerCase();
     return {
       inputPath,
+      ...(issue && { issue }),
       steps: chain.map(({ ext: defaultExt, label, ...step }, i) => {
         const ext = step.tool === "remove-music" ? removeMusicExt(prevExt) : defaultExt;
         prevExt = ext;
-        // Players pair subtitles with media by basename. A standalone transcript
-        // still needs its own label as the source lives in a different folder.
-        const sidecar = i > 0 && (ext === ".srt" || ext === ".vtt");
-        const name = outputName(real, labels.slice(0, i + 1), ext);
-        // Keep an earlier batch's .transcribe.srt path so its verified results
-        // can resume. Never take paths directly from a manifest.
-        const filename = sidecar && !Object.hasOwn(previous, name)
-          ? outputName(real, labels.slice(0, i), ext) : name;
+        let filename = outputName(real, labels.slice(0, i + 1), ext);
+        // Players pair plain subtitles with the media basename. Speaker captions
+        // keep their tool label unless an older batch already owns the paired
+        // name. Resume either spelling without accepting paths from a manifest.
+        if (i > 0 && (ext === ".srt" || ext === ".vtt") && !Object.hasOwn(previous, filename)) {
+          const paired = outputName(real, labels.slice(0, i), ext);
+          const owner = Object.hasOwn(previous, paired) ? previous[paired]?.tool : "transcribe";
+          if (owner === step.tool) filename = paired;
+        }
         return { ...step, outputPath: join(folder, filename) };
       }),
     };

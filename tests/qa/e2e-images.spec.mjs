@@ -337,7 +337,7 @@ async function ready(root, timeout = 180_000) {
 }
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
 
-if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a saved 3× card image", async ({ page, request }) => {
+if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a saved 4× card image", async ({ page, request }) => {
   test.setTimeout(120_000);
   const asked = [];
   await page.route(/^https:\/\/(cdn|fastly)\.jsdelivr\.net\/npm\/onnxruntime-web@[^/]+\/dist\/ort\.wasm\.min\.mjs$/, route => {
@@ -353,7 +353,7 @@ if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a sav
   expect(asked).toContain("cdn.jsdelivr.net");
   expect(asked).toContain("fastly.jsdelivr.net");
   const saved = await surf.save(btn(root, "Save PNG"), /\.png$/);
-  expect(pngSize(saved)).toEqual({ width: 768, height: 513 });
+  expect(pngSize(saved)).toEqual({ width: 1024, height: 684 });
   await surf.log.settle(events => events.some(e => e.event === "export" && e.action === "host_confirmed"), "saved after a stall");
 });
 
@@ -425,7 +425,7 @@ const TOOLS = {
       await expect(upscale).toBeVisible();
       await ready(upscale);
       const big = await pixels(page, await save(btn(upscale, "Save PNG"), /subject-cutout-upscaled\.png$/));
-      expect([big.width, big.height]).toEqual(surface === "web" ? [1440, 1080] : [1080, 810]);
+      expect([big.width, big.height]).toEqual([1440, 1080]);
       expect(big.at(6, 6)[3], "alpha survives the handoff").toBe(0);
       expect(big.at(big.width / 2, big.height / 2)[3]).toBeGreaterThan(240);
       // A card keeps the upscaler's result. A later handoff into it asks for
@@ -435,17 +435,15 @@ const TOOLS = {
   },
   upscale: {
     mcp: "upscale",
-    controls: ["photos.upscale_detail", "photos.upscale_export_width", "photos.upscale_save_png", "photos.upscale_zoom"],
-    panelControls: ["photos.upscale_show_enhanced", "photos.upscale_show_original"],
+    controls: ["photos.upscale_export_width", "photos.upscale_save_png", "photos.upscale_zoom"],
+    panelControls: ["photos.upscale_detail", "photos.upscale_show_enhanced", "photos.upscale_show_original"],
     models: [],
     files: (page) => Promise.all([picture(page, "toy", 160, 120)]),
     async run({ page, root, save, surface }) {
-      const detail = root.getByRole("slider", { name: "Detail" });
-      await nudge(detail, ["ArrowLeft", "ArrowLeft"]);
-      const box = await detail.boundingBox();
-      await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
-      await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
       if (surface === "web") {
+        await expect(root.getByRole("slider", { name: "Detail" })).toHaveCount(0);
+        await expect(root.getByText(/Lower Detail/)).toHaveCount(0);
+        await expect(root.getByText("Zoom in to check small text.")).toBeVisible();
         const compare = root.getByRole("slider", { name: "Compare original and enhanced" });
         await compare.press("End");
         await expect(compare).toHaveAttribute("aria-valuenow", "100");
@@ -454,6 +452,11 @@ const TOOLS = {
         await btn(root, "Zoom in").click();
         await expect(root.getByLabel("Zoom level")).toHaveText("2×");
       } else {
+        const detail = root.getByRole("slider", { name: "Detail" });
+        await nudge(detail, ["ArrowLeft", "ArrowLeft"]);
+        const box = await detail.boundingBox();
+        await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
+        await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
         await btn(root, "Original").click();
         await expect(btn(root, "Original")).toHaveAttribute("aria-pressed", "true");
         await btn(root, "Enhanced").click();
@@ -462,10 +465,13 @@ const TOOLS = {
       }
       await btn(root, "Fit image").click();
       const full = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
-      expect(pngSize(full)).toEqual(surface === "web" ? { width: 640, height: 480 } : { width: 480, height: 360 });
-      const width = root.getByRole("spinbutton");
+      expect(pngSize(full)).toEqual({ width: 640, height: 480 });
+      const width = root.getByRole("spinbutton", { name: /Export width/ });
+      await width.fill("0");
+      await expect(btn(root, "Save PNG")).toBeDisabled();
       await width.fill("240");
       await width.blur();
+      await expect(btn(root, "Save PNG")).toBeEnabled();
       await expect(root).toContainText("× 180 px");
       const small = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
       expect(pngSize(small)).toEqual({ width: 240, height: 180 });

@@ -1,0 +1,432 @@
+// Identify Speakers unsaved-edit protection across browser saves, host saves
+// (declined, cancelled/unconfirmed, failed, timed out, unsupported, rejected,
+// unresolved), Undo-after-save, Attach-transcript, formatting failures, Send
+// to chat resilience, and late completions after newer edits, tool switch, or
+// disposal.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  audioClip,
+  fake,
+  installHost,
+  installIdentifySpeakersHooks,
+  openHarness,
+  settle,
+  until,
+} from "./fixtures/telemetry/identify-speakers-harness.mjs";
+
+installIdentifySpeakersHooks();
+
+const { setHostSave } = await import("../src/tools/controls.js");
+const { checkReports } = await import("./reports.mjs");
+
+test("identify-speakers save and unsaved-edit protection", async (suite) => {
+  checkReports(suite, "identify-speakers");
+
+  await suite.test("legitimate browser save clears unsaved guard synchronously, updates saveNotice, and keeps telemetry private", async (t) => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("private-interview-42.wav");
+
+    // Unedited view resets without prompting.
+    h.assertNotProtected("no edits yet");
+
+    // Reload, make an edit, verify guard triggers, then save in browser mode.
+    await h.load("private-interview-42.wav");
+    h.renameFirst("SecretSpeaker99");
+    h.assertProtected("after rename before save");
+
+    h.findBtn("Save JSON").click();
+    assert.equal(h.downloads.length, 1);
+    assert.equal(h.downloads[0].download, "private-interview-42-speakers.json");
+    assert.equal(h.saveNotice.textContent, "Download started");
+
+    // Legitimate browser save clears dirty immediately without waiting on microtasks.
+    h.assertNotProtected("after successful browser save");
+
+    // Verify no personal data (speaker name or filename) leaked into telemetry.
+    const serialized = JSON.stringify(h.entries);
+    assert.ok(!serialized.includes("SecretSpeaker99"), "renamed speaker text leaked into telemetry");
+    assert.ok(!serialized.includes("private-interview-42"), "filename leaked into telemetry");
+  });
+
+  await suite.test("Undo after confirmed save protects changed state; Undo back to saved or initial state is clean", async (t) => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("undo-clip.wav");
+
+    // Case 1: Merge -> Undo (never saved) returns to untouched initial state (clean).
+    h.mergeSecondIntoFirst();
+    h.assertProtected("after merge before undo");
+    h.findBtn("Undo").click();
+    h.assertNotProtected("undo back to initial unsaved state is clean");
+
+    // Case 2 (F-EVT-6a): Merge -> Save -> Undo differs from what was saved (protected).
+    await h.load("undo-clip.wav");
+    h.mergeSecondIntoFirst();
+    h.findBtn("Save JSON").click();
+    h.findBtn("Undo").click();
+    h.assertProtected("after Save -> Undo, state differs from saved export");
+    h.findBtn("Save JSON").click();
+    h.assertNotProtected("saving after Undo clears guard");
+
+    // Case 3: Rename -> Save -> Merge -> Undo returns to the exact saved state (clean).
+    await h.load("undo-clip.wav");
+    h.renameFirst("Host");
+    h.findBtn("Save JSON").click();
+    h.mergeSecondIntoFirst();
+    h.assertProtected("merge after save is dirty");
+    h.findBtn("Undo").click();
+    h.assertNotProtected("undo back to exact saved rename state is clean");
+  });
+
+  await suite.test("attaching a transcript protects unsaved alignment until exported (F-EVT-6b)", async (t) => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("transcript-clip.wav");
+
+    const txInput = h.container.querySelector(".is-toolbar-actions input");
+    txInput.files = [
+      new File(
+        [JSON.stringify({ chunks: [{ timestamp: [0.2, 3.0], text: "Aligned transcript line." }] })],
+        "notes.json",
+        { type: "application/json" },
+      ),
+    ];
+    await txInput.onchange();
+    assert.match(h.container.textContent, /Aligned transcript line/);
+    h.assertProtected("attaching a transcript without prior edits must protect unsaved alignment");
+
+    h.findBtn("Save JSON").click();
+    h.assertNotProtected("saving aligned transcript clears guard");
+  });
+
+  await suite.test("browser save failure preserves unsaved edits, shows inline note, and reports export error once", async (t) => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("private-interview-42.wav");
+    h.renameFirst("Host");
+
+    h.setClickHook(() => {
+      throw new DOMException("Download blocked by sandbox", "SecurityError");
+    });
+
+    h.findBtn("Save JSON").click();
+    await settle();
+
+    assert.equal(h.saveNotice.textContent, "", "failed browser save must not show Download started");
+    assert.equal(h.inlineNote().hidden, false, "failed save should show inline recovery note");
+    assert.match(h.inlineNote().textContent, /Could not save|Try again|Copy/i);
+    const exportErrors = h.entries.filter((e) => e.event === "error" && e.action === "export");
+    assert.equal(exportErrors.length, 1, "save() reports export error once without duplication");
+    h.assertProtected("after failed browser save");
+
+    // Using Copy as the recovery action clears the prior failed-save inline note.
+    h.findBtn("Copy").click();
+    await settle();
+    assert.equal(h.inlineNote().hidden, true, "successful Copy clears prior save error note");
+    h.assertProtected("Copy does not clear unsaved edits");
+
+    // Re-trigger a save error, then verify retrying browser save clears it and unguards.
+    h.findBtn("Save JSON").click();
+    await settle();
+    assert.equal(h.inlineNote().hidden, false);
+
+    h.setClickHook(null);
+    h.findBtn("Save JSON").click();
+    assert.equal(h.inlineNote().hidden, true, "successful retry clears prior save error note");
+    assert.equal(h.inlineNote().textContent, "");
+    h.assertNotProtected("after successful browser retry");
+  });
+
+  await suite.test("export preparation failure preserves unsaved edits, reports output error, and never leaks content (F-EVT-6c)", async (t) => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("private-interview-42.wav");
+    h.renameFirst("CanaryExportName77");
+
+    const origBlob = globalThis.Blob;
+    t.after(() => { globalThis.Blob = origBlob; });
+    globalThis.Blob = class extends origBlob {
+      constructor() {
+        super([]);
+        throw new RangeError("Failed to allocate buffer for CanaryExportName77");
+      }
+    };
+
+    h.findBtn("Save JSON").click();
+    await settle();
+
+    assert.equal(h.inlineNote().hidden, false);
+    h.assertProtected("after export preparation throw");
+    const outErrors = h.entries.filter((e) => e.event === "error" && e.action === "output");
+    assert.equal(outErrors.length, 1, "formatting/Blob failure reports error:output once");
+    assert.equal(outErrors[0].fields.err_code, "encode_failed");
+    assert.ok(!JSON.stringify(h.entries).includes("CanaryExportName77"), "export error must not leak speaker name");
+  });
+
+  await suite.test("host save preserves unsaved edits while unresolved and on declined, cancelled, refused, failed, timed out, and unsupported outcomes", async (t) => {
+    const h = await openHarness(t, { standalone: false });
+    await h.load("private-interview-42.wav");
+    h.renameFirst("Host");
+
+    // 1. Unresolved (consent dialog still open) + duplicate save while pending + Declined (Close before approval).
+    let host = installHost(t);
+    h.findBtn("Save JSON").click();
+    await settle();
+    assert.ok(h.hostSaveDialog(), "host consent dialog should be open");
+    assert.equal(h.saveNotice.textContent, "", "unresolved host save must not mark Saved");
+    h.assertProtected("while host consent dialog is unresolved");
+
+    // Duplicate save while dialog is open resolves false immediately without clearing edits.
+    h.findBtn("Save SRT").click();
+    await settle();
+    h.assertProtected("after duplicate save refused while pending");
+
+    // Opening another recording while edits are unsaved also asks before discarding.
+    h.drawer.acceptFiles([audioClip("second-clip.wav")], { via: "drop" });
+    const replaceGuard = h.unsavedDialog();
+    assert.ok(replaceGuard, "opening another recording must prompt while host save is unresolved");
+    assert.match(replaceGuard.textContent, /^Open another recording and lose your edits\?/);
+    h.dialogBtn("Keep editing", replaceGuard).click();
+    assert.equal(h.unsavedDialog(), null);
+
+    h.dialogBtn("Close", h.hostSaveDialog()).click();
+    await settle();
+    assert.equal(h.hostSaveDialog(), null);
+    h.assertProtected("after host save declined");
+
+    // 2. Cancelled / Stop waiting (unconfirmed), even if host later replies { isError: false }.
+    host = installHost(t);
+    h.findBtn("Save SRT").click();
+    await settle();
+    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    await until(() => host.calls.length === 1, "host downloadFile call");
+    h.assertProtected("while host downloadFile call is pending/unresolved");
+
+    h.dialogBtn("Stop waiting", h.hostSaveDialog()).click();
+    await settle();
+    host.calls[0].resolve({ isError: false });
+    await settle();
+    assert.equal(h.saveNotice.textContent, "", "cancelled/unconfirmed save must not show Saved");
+    h.assertProtected("after Stop waiting and late host confirmation");
+
+    // 3. Host refusal ({ isError: true }).
+    host = installHost(t, { handler: (c) => c.resolve({ isError: true }) });
+    h.findBtn("Save VTT").click();
+    await settle();
+    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    await until(() => h.hostSaveDialog()?.querySelectorAll("button").some((b) => b.textContent === "Close"), "refusal fallback");
+    h.dialogBtn("Close", h.hostSaveDialog()).click();
+    await settle();
+    h.assertProtected("after host refusal");
+
+    // 4. Host rejection (thrown error).
+    host = installHost(t, { handler: (c) => c.reject(new Error("transport broken")) });
+    h.findBtn("Save TXT").click();
+    await settle();
+    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    await until(() => h.hostSaveDialog()?.querySelectorAll("button").some((b) => b.textContent === "Close"), "rejection fallback");
+    h.dialogBtn("Close", h.hostSaveDialog()).click();
+    await settle();
+    h.assertProtected("after host download rejection");
+
+    // 5. Host timeout (-32001).
+    host = installHost(t, {
+      handler: (c) => c.reject(Object.assign(new Error("MCP error -32001: Request timed out"), { code: -32001 })),
+    });
+    h.findBtn("Save JSON").click();
+    await settle();
+    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    await until(() => h.hostSaveDialog()?.querySelectorAll("button").some((b) => b.textContent === "Close"), "timeout fallback");
+    h.dialogBtn("Close", h.hostSaveDialog()).click();
+    await settle();
+    h.assertProtected("after host timeout");
+
+    // 6. Unsupported host (no downloadFile capability).
+    host = installHost(t, { canDownload: false });
+    h.findBtn("Save JSON").click();
+    await settle();
+    h.dialogBtn("Close", h.hostSaveDialog()).click();
+    await settle();
+    h.assertProtected("after unsupported host save");
+
+    // 7. Finally, a confirmed host save clears the guard and shows Saved.
+    host = installHost(t, { handler: (c) => c.resolve({ isError: false }) });
+    h.findBtn("Save JSON").click();
+    await settle();
+    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    await settle();
+    assert.equal(h.saveNotice.textContent, "Saved");
+    h.assertNotProtected("after confirmed host save");
+  });
+
+  await suite.test("rejected or non-boolean hostSave promises preserve unsaved edits cleanly", async (t) => {
+    const h = await openHarness(t, { standalone: false });
+    await h.load();
+    h.renameFirst("Host");
+
+    setHostSave(async () => undefined);
+    h.findBtn("Save JSON").click();
+    await settle();
+    h.assertProtected("after hostSave resolving undefined");
+
+    setHostSave(async () => {
+      throw new Error("host bridge crashed");
+    });
+
+    h.findBtn("Save JSON").click();
+    await settle();
+
+    assert.equal(h.inlineNote().hidden, false);
+    h.assertProtected("after rejected hostSave promise");
+
+    // If an older overlapping hostSave rejects after a newer hostSave succeeds, the error note stays clear.
+    let rejectOlder;
+    let resolveNewer;
+    let callNum = 0;
+    setHostSave(() => {
+      callNum++;
+      if (callNum === 1) return new Promise((_, reject) => { rejectOlder = reject; });
+      return new Promise((resolve) => { resolveNewer = resolve; });
+    });
+    h.findBtn("Save JSON").click();
+    h.findBtn("Save SRT").click();
+    await until(() => typeof rejectOlder === "function" && typeof resolveNewer === "function", "overlapping saves");
+    resolveNewer(true);
+    await settle();
+    assert.equal(h.inlineNote().hidden, true);
+    rejectOlder(new Error("older save timed out"));
+    await settle();
+    assert.equal(h.inlineNote().hidden, true, "stale older rejection must not re-show error note after newer save succeeded");
+    h.assertNotProtected("newer confirmed save keeps state clean after older save rejects");
+  });
+
+  await suite.test("late host save completion after a newer edit does not clear unsaved edits", async (t) => {
+    const h = await openHarness(t, { standalone: false });
+    await h.load();
+
+    let resolveFirst;
+    setHostSave(() => new Promise((resolve) => { resolveFirst = resolve; }));
+
+    // Edit 1 + start save 1 (stays pending).
+    h.renameFirst("Host");
+    h.findBtn("Save JSON").click();
+    await until(() => typeof resolveFirst === "function", "first hostSave started");
+
+    // Edit 2 happens before save 1 completes (turn reassignment).
+    h.reassignFirstTurn("speaker_2");
+
+    // Save 1 now completes with true — must NOT clear dirty because edit 2 is unsaved.
+    resolveFirst(true);
+    await settle();
+    h.assertProtected("late host save completion after turn reassignment");
+
+    // Also check late completion after a speaker merge.
+    let resolveSecond;
+    setHostSave(() => new Promise((resolve) => { resolveSecond = resolve; }));
+    h.findBtn("Save JSON").click();
+    await until(() => typeof resolveSecond === "function", "second hostSave started");
+    h.mergeSecondIntoFirst();
+    resolveSecond(true);
+    await settle();
+    h.assertProtected("late host save completion after speaker merge");
+
+    // Also check late completion after Undo.
+    let resolveThird;
+    setHostSave(() => new Promise((resolve) => { resolveThird = resolve; }));
+    h.findBtn("Save JSON").click();
+    await until(() => typeof resolveThird === "function", "third hostSave started");
+    h.findBtn("Undo").click();
+    resolveThird(true);
+    await settle();
+    h.assertProtected("late host save completion after Undo back to earlier dirty state");
+
+    // Also check late completion after attaching a transcript.
+    let resolveFourth;
+    setHostSave(() => new Promise((resolve) => { resolveFourth = resolve; }));
+    h.findBtn("Save JSON").click();
+    await until(() => typeof resolveFourth === "function", "fourth hostSave started");
+    const txInput = h.container.querySelector(".is-toolbar-actions input");
+    const txFile = new File(
+      [JSON.stringify({ chunks: [{ timestamp: [0.2, 3.0], text: "Hello there." }] })],
+      "notes.json",
+      { type: "application/json" },
+    );
+    txInput.files = [txFile];
+    await txInput.onchange();
+    resolveFourth(true);
+    await settle();
+    h.assertProtected("late host save completion after attaching transcript");
+  });
+
+  await suite.test("late host save completion after tool switch (onDeactivate) does not clear unsaved edits", async (t) => {
+    const h = await openHarness(t, { standalone: false });
+    await h.load();
+
+    let resolveSave;
+    setHostSave(() => new Promise((resolve) => { resolveSave = resolve; }));
+
+    h.renameFirst("Host");
+    h.findBtn("Save JSON").click();
+    await until(() => typeof resolveSave === "function", "hostSave started");
+
+    // Switching to another tool deactivates Identify Speakers and bumps ctx.activation.
+    h.drawer.onDeactivate();
+    resolveSave(true);
+    await settle();
+
+    // Returning to Identify Speakers must still protect unsaved edits.
+    h.drawer.onActivate();
+    h.assertProtected("late host save completion after tool deactivation");
+  });
+
+  await suite.test("late host save completion after disposal or recording replacement does not affect the new view", async (t) => {
+    const h = await openHarness(t, { standalone: false });
+    await h.load("clip-one.wav");
+
+    let resolveOldSave;
+    setHostSave(() => new Promise((resolve) => { resolveOldSave = resolve; }));
+
+    h.renameFirst("Host One");
+    h.findBtn("Save JSON").click();
+    await until(() => typeof resolveOldSave === "function", "old hostSave started");
+
+    // User starts over and discards clip-one edits, disposing view 1.
+    h.findBtn("Start over").click();
+    h.dialogBtn("Discard edits", h.unsavedDialog()).click();
+    await settle();
+
+    // User opens clip-two and makes a new edit.
+    await h.load("clip-two.wav");
+    h.renameFirst("Host Two");
+
+    // Old save from disposed view 1 resolves true late.
+    resolveOldSave(true);
+    await settle();
+
+    // New view's edits must stay protected.
+    h.assertProtected("late host save from disposed view must not affect replacement view");
+  });
+
+  await suite.test("Send to chat recovers cleanly if host context bridge rejects and emits valid host.send_context control", async (t) => {
+    let rejectSend;
+    const h = await openHarness(t, {
+      standalone: false,
+      connected: true,
+      onSendToHost: () => new Promise((_, reject) => { rejectSend = reject; }),
+    });
+    await h.load();
+    fake.buildChatContextPayload = () => ({ summary: "2 speakers", structured: {} });
+
+    const sendBtn = h.findBtn("Send to chat");
+    assert.ok(sendBtn && !sendBtn.hidden, "Send to chat button should be visible in connected panel");
+    sendBtn.click();
+    await until(() => typeof rejectSend === "function", "onSendToHost called");
+    assert.equal(sendBtn.ariaBusy, "true");
+
+    rejectSend(new Error("host bridge disconnected"));
+    await settle();
+
+    assert.equal(sendBtn.ariaBusy, "false", "ariaBusy must reset after rejection");
+    assert.equal(sendBtn.textContent, "Use Copy", "failed send must fall back to Use Copy");
+    const controls = h.entries.filter((e) => e.event === "control" && e.action === "host.send_context");
+    assert.equal(controls.length, 1);
+    assert.equal(controls[0].fields.tool, "identify-speakers");
+  });
+});

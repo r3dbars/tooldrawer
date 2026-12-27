@@ -5,18 +5,34 @@ import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
 import { IMAGE_TYPES, imageError } from "../core/image-error.mjs";
+import { heifDisplaySize, shouldDecodeHevc } from "../shared/heif.js";
+import { openStillRgba, readFileHead } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
-import { upscaleTiles } from "../shared/upscale-tiles.js";
+import { realUpscale, tilePlan, UPSCALE_SCALE } from "../shared/real-upscale.js";
 
 const MAX_PIXELS = 600000;
 
 async function readImage(path) {
   if ((await stat(path)).size > 12e6) throw inputError("Choose an image up to 12 MB.");
+  const peek = await readFileHead(path, 512 * 1024);
+  const heif = heifDisplaySize(peek);
+  if (heif || shouldDecodeHevc(peek, { name: path })) {
+    if (heif && (Math.max(heif.width, heif.height) > 1024 || heif.width * heif.height > MAX_PIXELS)) {
+      throw inputError(`This image is ${heif.width} × ${heif.height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`);
+    }
+    const opened = await openStillRgba(path, { limitInputPixels: MAX_PIXELS });
+    const { data, width, height } = opened;
+    if (Math.max(width, height) > 1024 || width * height > MAX_PIXELS) {
+      throw inputError(`This image is ${width} × ${height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`);
+    }
+    for (let k = 0; k < data.length; k += 4) if (!data[k + 3]) data.fill(0, k, k + 3);
+    return { rgb: data, width, height };
+  }
   const image = sharp(path, { limitInputPixels: MAX_PIXELS, failOn: "error" });
   // Read the size without the pixel limit so the error can name it. This decodes nothing.
   const meta = await sharp(path, { limitInputPixels: false }).metadata().catch((err) => { throw imageError(err, path); });
-  // sharp reports AVIF as heif too. HEIC itself fails in the decode below.
+  // sharp reports AVIF as heif too.
   if (!["jpeg", "png", "webp", "tiff", "heif", "gif"].includes(meta.format)) {
     throw inputError(`Image Upscaler cannot read ${meta.format.toUpperCase()} files.`, IMAGE_TYPES, { path });
   }
@@ -34,18 +50,18 @@ async function readImage(path) {
   return { rgb: data, width: info.width, height: info.height };
 }
 
-// Enlarge 3x with output pixel 3x+1 centered on input pixel x, like the
+// Enlarge 4× with output pixel 4x+1.5 centered on input pixel x, like the
 // model's tiles and the browser canvas. sharp's resize lands half an output
 // pixel down and right, which blurs the blend and offsets color from detail.
 // Copy the edge outward first so the border does not fade into the background.
 export async function enlargeBase({ rgb, width, height }) {
-  const pad = 2, wide = width + 2 * pad, w = width * 3, h = height * 3;
+  const pad = 2, scale = UPSCALE_SCALE, wide = width + 2 * pad, w = width * scale, h = height * scale;
   const padded = await sharp(rgb, { raw: { width, height, channels: 4 } })
     .extend({ top: pad, bottom: pad, left: pad, right: pad, extendWith: "copy" }).raw().toBuffer();
   const big = await sharp(padded, { raw: { width: wide, height: height + 2 * pad, channels: 4 } })
-    .affine([[3, 0], [0, 3]], { interpolator: "bicubic", odx: 1, ody: 1 }).raw().toBuffer();
-  const base = Buffer.alloc(w * h * 4), stride = wide * 3 * 4;
-  for (let y = 0; y < h; y++) big.copy(base, y * w * 4, (y + 3 * pad) * stride + 3 * pad * 4, (y + 3 * pad) * stride + (3 * pad + w) * 4);
+    .affine([[scale, 0], [0, scale]], { interpolator: "bicubic", odx: 1.5, ody: 1.5 }).raw().toBuffer();
+  const base = Buffer.alloc(w * h * 4), stride = wide * scale * 4, inset = scale * pad;
+  for (let y = 0; y < h; y++) big.copy(base, y * w * 4, (y + inset) * stride + inset * 4, (y + inset) * stride + (inset + w) * 4);
   return base;
 }
 
@@ -57,7 +73,7 @@ export async function upscale({
   const input = await ensureReadableFile(inputPath);
   const path = await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "png", "-upscaled"), { overwrite, inputPaths: [input] });
   const source = await readImage(input);
-  const w = source.width * 3, h = source.height * 3;
+  const w = source.width * UPSCALE_SCALE, h = source.height * UPSCALE_SCALE;
   if (width === undefined) width = w;
   if (!Number.isInteger(width) || width < 1 || width > w) throw inputError(`Width must be an integer from 1 to ${w}.`);
   const height = Math.max(1, Math.round(width * h / w));
@@ -65,26 +81,25 @@ export async function upscale({
   const asset = await fetchAsset(key, file, { offline, onProgress, signal });
   signal?.throwIfAborted();
   const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 }));
-  let luma;
+  let rgb;
   try {
-    luma = await stageStep("model_infer", () => upscaleTiles(source, ort, session, (tile, total) => {
+    rgb = await stageStep("model_infer", () => realUpscale(source, ort, session, (tile, total) => {
       signal?.throwIfAborted();
       onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
-    }));
+    }, tilePlan));
   } finally {
     await session.release();
   }
   signal?.throwIfAborted();
   const base = await enlargeBase(source);
   const rgba = new Uint8ClampedArray(base.buffer, base.byteOffset, base.byteLength);
-  // Match the panel's Detail slider. Preserve interpolated color and alpha.
+  // Match the panel's Detail slider: mix model RGB over the smooth base, less where the photo is see-through.
   const strength = detail / 100;
-  for (let i = 0, k = 0; i < luma.length; i++, k += 4) {
-    const y = 0.299 * rgba[k] + 0.587 * rgba[k + 1] + 0.114 * rgba[k + 2];
-    const delta = (luma[i] - y) * rgba[k + 3] / 255 * strength;
-    rgba[k] += delta;
-    rgba[k + 1] += delta;
-    rgba[k + 2] += delta;
+  for (let k = 0, i = 0; k < rgba.length; k += 4, i += 3) {
+    const r = rgba[k], g = rgba[k + 1], b = rgba[k + 2], a = rgba[k + 3], weight = strength * a / 255;
+    rgba[k] = r + weight * (rgb[i] - r);
+    rgba[k + 1] = g + weight * (rgb[i + 1] - g);
+    rgba[k + 2] = b + weight * (rgb[i + 2] - b);
   }
   const image = sharp(base, { raw: { width: w, height: h, channels: 4 } });
   if (width !== w) image.resize(width, height, { fit: "fill" });

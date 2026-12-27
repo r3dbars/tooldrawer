@@ -69,6 +69,56 @@ function stage({ edit, made = MP4, size = made.length, launch, serve, serverErro
   };
 }
 
+describe("cuts an agent chose", () => {
+  const word = (text, start, end, more) => ({ text, start, end, cutStart: start, cutEnd: end, ...more });
+  const analysis = { length: 9, held: 0, pieces: [
+    word("Um,", 0.2, 0.6, { filler: true }), word("the", 0.8, 1), word("cattle.", 1, 1.6), word("", 1.8, 3, { pause: true }),
+    word("Sorry,", 3.2, 3.6), word("the", 4, 4.2), word("kettle", 4.2, 4.8), word("boils.", 4.8, 5.4),
+  ] };
+  const listing = () => stage({ edit: async () => ({ facts: { analysis } }) });
+  let cache;
+  beforeEach(() => { cache = process.env.TOOLDRAWER_CACHE_DIR; process.env.TOOLDRAWER_CACHE_DIR = path.join(dir, "cache"); });
+  afterEach(() => { if (cache === undefined) delete process.env.TOOLDRAWER_CACHE_DIR; else process.env.TOOLDRAWER_CACHE_DIR = cache; });
+
+  it("numbers every word and pause, saves no video and answers the second time at once", async () => {
+    const { seen, parts } = listing();
+    const first = await editVideo({ inputPath: clip, analyzeOnly: true }, parts);
+    assert.deepEqual(first, {
+      tool: "edit-video", inputPath: clip, analyzedOnly: true, analysisCached: false, originalDurationSec: 9, wordCount: 7,
+      transcript: "[0:00] 1:Um,(filler) 2:the 3:cattle. 4:(1.2s pause)\n[0:03] 5:Sorry, 6:the 7:kettle 8:boils.",
+    });
+    assert.equal(seen.options.edits.analyzeOnly, true);
+    assert.deepEqual((await readdir(dir)).filter((name) => name.endsWith(".mp4")), []);
+    const again = listing();
+    assert.deepEqual(await editVideo({ inputPath: clip, analyzeOnly: true }, again.parts), { ...first, analysisCached: true });
+    assert.equal(again.seen.url, undefined, "Chrome stays closed");
+  });
+
+  it("cuts by those numbers and repeats the words that went", async () => {
+    await editVideo({ inputPath: clip, analyzeOnly: true }, listing().parts);
+    const { seen, parts } = stage({ edit: async () => ({ facts: { ...FACTS, chosenWords: 3 }, size: MP4.length }) });
+    const result = await editVideo({ inputPath: clip, cuts: [{ from: 2, to: 5 }, { from: 4 }] }, parts);
+    assert.equal(result.chosenWords, 3);
+    assert.deepEqual(result.chosenCuts, [{ from: 2, to: 5, text: "the cattle. Sorry," }, { from: 4, to: 4, text: "(pause)" }]);
+    assert.deepEqual(seen.options.edits, { removeFillers: true, shortenPauses: true, analysis, cuts: [[1, 4], [3, 3]] });
+  });
+
+  it("refuses cuts it cannot place, before opening anything", async () => {
+    const { seen, parts } = stage(), refused = (options, message) => assert.rejects(editVideo({ inputPath: clip, ...options }, parts), message);
+    await refused({ cuts: [{ from: 1 }] }, /have no numbers yet/);
+    await editVideo({ inputPath: clip, analyzeOnly: true }, listing().parts);
+    await refused({ cuts: [{ from: 9 }] }, /no number 9 in this video\. The last one is 8/);
+    await refused({ cuts: [{ from: 1, to: 8 }] }, /leave nothing/);
+    for (const cuts of [[{ from: 0 }], [{ from: 3, to: 2 }], [{ from: 1.5 }], [{ to: 4 }], [null]]) await refused({ cuts }, /needs a from number/);
+    await refused({ cuts: "1-2" }, /cuts must be a list/);
+    await refused({ cuts: [{ from: 1 }], analyzeOnly: true }, /saves no video/);
+    // The same name with other footage in it: the old numbers would cut the wrong words.
+    await writeFile(clip, "another video");
+    await refused({ cuts: [{ from: 1 }] }, /the file changed/);
+    assert.equal(seen.url, undefined);
+  });
+});
+
 describe("edit video", () => {
   it("saves a checked MP4 beside the input and closes everything", async () => {
     const { seen, parts } = stage({ edit: async ({ bound }) => {

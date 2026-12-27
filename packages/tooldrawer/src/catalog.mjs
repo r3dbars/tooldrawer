@@ -3,9 +3,15 @@
 
 import { VOICE_LIST } from "./tools/voices.mjs";
 import { MEDIA_TOOLS } from "./catalog-media.mjs";
+import {
+  formatList, recordingFormats, IMAGES, EDIT_VIDEO,
+  MAX_AUDIO_HOURS, MAX_SPEECH_CHARS, MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE,
+  MAX_VIDEO_MINUTES,
+} from "./core/composition.mjs";
 
-// The longest script speak reads. The guides repeat it in words, and tests/tool-facts.test.mjs checks them.
-export const MAX_SPEECH_CHARS = 30_000;
+export { MAX_SPEECH_CHARS };
+// Kept here because this file loads instantly.
+export const MAX_CUTS = 200;
 
 // Every tool takes `full`. A saved file comes back as a short receipt unless it is true.
 const FULL = Object.freeze({
@@ -101,6 +107,12 @@ export const LOCAL_TOOLS = Object.freeze([
           sha256: { type: "string", description: "SHA-256 hex digest of the WAV file." },
           characters: { type: "integer", description: "Characters in the script." },
           cachedModel: { type: "boolean", description: "True if the model was already on this computer." },
+          warmSession: { type: "boolean", description: "True if this process already had the speech model loaded." },
+          replay: { type: "boolean", description: "True if every sentence came from a finished take, not a new model run." },
+          firstAudioMs: { type: "integer", description: "Milliseconds from the request to the first playable sentence." },
+          wavMs: { type: "integer", description: "Milliseconds from the request to the complete WAV." },
+          generatedGroups: { type: "integer", description: "Sentences voiced on this call." },
+          reusedGroups: { type: "integer", description: "Sentences reused from a finished take in this process." },
           warning: { type: "string", description: "Present when words were skipped or spelled out. With full: true it names some of them." },
         },
         required: [...SAVED, "voice", "speed", "durationSec"],
@@ -114,9 +126,9 @@ export const LOCAL_TOOLS = Object.freeze([
     mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/transcribe" },
     title: "Speech to Text",
     model: "Moonshine-Tiny (quantized ONNX)",
-    approxSize: "~21 MB gzip (~32 MB decoded)",
-    summary: "Turn an English recording into text or timed subtitles locally.",
-    inputSummary: "Local audio file (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg).",
+    approxSize: `~21 MB gzip (~32 MB decoded) by default, or ~547 MB for Cohere word timing up to ${MAX_VIDEO_MINUTES} minutes`,
+    summary: "Turn an English recording into text or a separate SRT or VTT subtitle file locally.",
+    inputSummary: `Local audio file (${recordingFormats()}).`,
     outputSummary: "With outputPath, a saved transcript file and a short receipt without its contents. Without outputPath, or with full: true, the transcript text, timed segments and subtitles.",
     exampleCli: "tooldrawer transcribe memo.wav --format srt -o memo.srt --json",
     jsonSchema: Object.freeze({
@@ -128,7 +140,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio file, up to 12 hours long.",
+            description: `Local recording up to ${MAX_AUDIO_HOURS} hours (${recordingFormats()}).`,
           },
           outputPath: {
             type: "string",
@@ -143,9 +155,9 @@ export const LOCAL_TOOLS = Object.freeze([
           format: {
             type: "string",
             enum: ["json", "text", "srt", "vtt"],
-            description: "Transcript output format. text is one paragraph without times. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
+            description: "Transcript output format. text is one paragraph without times. txt is accepted as an alias for text. Default: the one outputPath ends in (.srt, .vtt or .json), otherwise text.",
           },
-          wordTimestamps: { type: "boolean", default: false, description: "Time individual English words for add-captions (up to 30 minutes)." },
+          wordTimestamps: { type: "boolean", default: false, description: `Time English words for add-captions with Cohere Transcribe 2 Nano (up to ${MAX_VIDEO_MINUTES} minutes, ~547 MB on first use). Save as JSON to keep word timings.` },
           cache: { type: "boolean", default: true, description: "Reuse timed words locally. Disable with the CLI flag (CLI: --no-cache)." },
           chunkSec: {
             type: "number",
@@ -232,7 +244,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "OR-MBG (quantized ONNX)",
     approxSize: "~30 MB gzip (~44 MB decoded)",
     summary: "Remove the background from a photo locally and save the subject as a PNG.",
-    inputSummary: "Local image file (PNG, JPEG, WebP, TIFF, AVIF) plus optional background fill, --trim, and --square.",
+    inputSummary: `Local image file (${formatList(IMAGES)}) plus optional background fill, --trim, and --square. HEIC needs ffmpeg.`,
     outputSummary: "Cutout PNG file and image metadata (path, width, height, background, bytes, sha256).",
     exampleCli: "tooldrawer cutout product.jpg --bg transparent --trim --square 1024 -o cutout.png --json",
     jsonSchema: Object.freeze({
@@ -244,7 +256,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local image file.",
+            description: `Path to a local image file (${formatList(IMAGES)}).`,
           },
           outputPath: {
             type: "string",
@@ -294,6 +306,8 @@ export const LOCAL_TOOLS = Object.freeze([
           originalWidth: { type: "integer" },
           originalHeight: { type: "integer" },
           background: { type: "string" },
+          holesFound: { type: "integer", description: "Enclosed gaps detected inside the subject." },
+          holesFilled: { type: "integer", description: "Gaps restored after a second model checked them." },
           transparentRatio: { type: "number", description: "Share of the picture removed, from 0 to 1." },
           trimmed: { type: "boolean" },
           square: { type: ["integer", "null"], description: "Square canvas size in pixels, or null." },
@@ -314,7 +328,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "RNNoise (WASM, bundled)",
     approxSize: "0 MB download (bundled)",
     summary: "Reduce background noise in a voice recording locally, shorten long pauses if asked, and save a cleaned WAV.",
-    inputSummary: "Local audio file (WAV natively; other formats via ffmpeg) plus optional pause shortening controls.",
+    inputSummary: `Local audio file (${recordingFormats()}) plus optional pause shortening controls.`,
     outputSummary: "Cleaned 48 kHz mono PCM WAV file and before/after level & pause-cut statistics.",
     exampleCli: "tooldrawer clean-audio noisy.wav --shorten-pauses --keep-ms 450 --min-ms 900 -o clean.wav --json",
     jsonSchema: Object.freeze({
@@ -326,7 +340,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local audio file to denoise, up to 12 hours long.",
+            description: `Local audio or video up to ${MAX_AUDIO_HOURS} hours (${recordingFormats()}).`,
           },
           outputPath: {
             type: "string",
@@ -360,7 +374,7 @@ export const LOCAL_TOOLS = Object.freeze([
           offline: {
             type: "boolean",
             default: false,
-            description: "Accepted like the other tools. Changes nothing, because this tool never downloads.",
+            description: "Skip optional diagnostics. The bundled runtime needs no model download.",
           },
           full: FULL,
         },
@@ -393,10 +407,10 @@ export const LOCAL_TOOLS = Object.freeze([
     mcpName: "upscale",
     mcpEmptyInput: { status: "awaiting_input", completed: false, webUrl: "https://tooldrawer.app/upscale" },
     title: "Image Upscaler",
-    model: "Super Resolution 10 (ONNX)",
-    approxSize: "240 KB",
-    summary: "Enlarge a small image up to 3× locally and save it as a PNG that keeps any transparency.",
-    inputSummary: "Still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+    model: "Real-ESRGAN General x4v3",
+    approxSize: "4.9 MB",
+    summary: "Enlarge a small image up to 4× locally and save it as a PNG that keeps any transparency.",
+    inputSummary: `Still image (${formatList(IMAGES)}) up to ${MAX_UPSCALE_MB} MB, ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total. HEIC needs ffmpeg.`,
     outputSummary: "PNG file, dimensions, detail, bytes and SHA-256.",
     exampleCli: "tooldrawer upscale photo.jpg -o enlarged.png --json",
     jsonSchema: Object.freeze({
@@ -405,10 +419,10 @@ export const LOCAL_TOOLS = Object.freeze([
         additionalProperties: false,
         required: ["inputPath"],
         properties: {
-          inputPath: { type: "string", minLength: 1, description: "Local image path." },
+          inputPath: { type: "string", minLength: 1, description: `Local image path (${formatList(IMAGES)}).` },
           outputPath: { type: "string", minLength: 1, description: "Destination PNG (CLI: --out). Defaults to <name>-upscaled.png." },
           overwrite: { type: "boolean", default: false, description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file." },
-          width: { type: "integer", minimum: 1, maximum: 3072, description: "Export width, up to 3× the original (default)." },
+          width: { type: "integer", minimum: 1, maximum: 4096, description: "Export width, up to 4× the original (default)." },
           detail: { type: "integer", minimum: 0, maximum: 100, default: 50, description: "Strength of the added detail." },
           offline: { type: "boolean", default: false, description: "Use only cached model files." },
           full: FULL,
@@ -439,9 +453,9 @@ export const LOCAL_TOOLS = Object.freeze([
     title: "Remove Fillers & Pauses",
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector, run in installed Chrome",
     approxSize: "~580 MB, one time",
-    summary: "Cut filler words and shorten long pauses in an English talking-head video locally, then save an edited MP4.",
-    inputSummary: "Local English talking-head video up to 30 minutes (MP4, MOV or WebM). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.",
-    outputSummary: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256.",
+    summary: "Cut filler words, long pauses and any words you choose from an English talking-head video locally, then save an edited MP4.",
+    inputSummary: `Local English talking-head video up to ${MAX_VIDEO_MINUTES} minutes (${formatList(EDIT_VIDEO)}). Needs Google Chrome that can save H.264/AAC: normally on a Mac or Windows computer, usually not on Linux.`,
+    outputSummary: "Re-encoded H.264/AAC MP4 file (made smaller if Chrome cannot encode the full size; HDR becomes SDR), before and after durations, cut counts, bytes and SHA-256 (or a numbered transcript only with --analyze-only).",
     exampleCli: "tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
     jsonSchema: Object.freeze({
       input: {
@@ -452,7 +466,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local English video, up to 30 minutes long.",
+            description: `English ${formatList(EDIT_VIDEO)} up to ${MAX_VIDEO_MINUTES} minutes in Chrome. FFmpeg with ffprobe supports clips up to 5 minutes and 4,096 pixels per side.`,
           },
           outputPath: {
             type: "string",
@@ -467,12 +481,31 @@ export const LOCAL_TOOLS = Object.freeze([
           removeFillers: {
             type: "boolean",
             default: true,
-            description: "Cut filler words such as um and uh (CLI: --keep-fillers turns this off). Cannot be off together with shortenPauses.",
+            description: "Cut filler words such as um and uh (CLI: --keep-fillers turns this off). Without cuts, cannot be off together with shortenPauses.",
           },
           shortenPauses: {
             type: "boolean",
             default: true,
-            description: "Shorten long pauses between words (CLI: --keep-pauses turns this off). Cannot be off together with removeFillers.",
+            description: "Shorten long pauses between words (CLI: --keep-pauses turns this off). Without cuts, cannot be off together with removeFillers.",
+          },
+          analyzeOnly: {
+            type: "boolean",
+            default: false,
+            description: "Return the transcript with a number on every word and pause, and save no video (CLI: --analyze-only). Keeps the numbers on this computer for the cuts that follow.",
+          },
+          cuts: {
+            type: "array",
+            maxItems: MAX_CUTS,
+            description: "Ranges to cut, using the numbers from analyzeOnly for this same file (CLI: --cut 12-16, repeatable). Every run edits the original, so pass all the cuts to keep.",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["from"],
+              properties: {
+                from: { type: "integer", minimum: 1, description: "Number of the first word or pause to cut." },
+                to: { type: "integer", minimum: 1, description: "Number of the last one, included. Default: the same as from." },
+              },
+            },
           },
           offline: {
             type: "boolean",
@@ -487,18 +520,44 @@ export const LOCAL_TOOLS = Object.freeze([
         properties: {
           tool: { type: "string", const: "edit-video" },
           inputPath: { type: "string" },
-          path: { type: "string", description: "Absolute path to the edited MP4. Pass it to another tool as its input." },
+          path: { type: "string", description: "Absolute path to the edited MP4 (omitted when analyzeOnly=true). Pass it to another tool as its input." },
           outputPath: OUTPUT_PATH,
+          analyzedOnly: { type: "boolean", description: "True when analyzeOnly=true listed the words without saving an MP4." },
+          analysisCached: { type: "boolean", description: "True when the saved numbers for this file were reused without listening again." },
+          wordCount: { type: "integer", description: "Words in the numbered transcript." },
+          transcript: { type: "string", description: "One line per sentence with its start time. Every word and long pause has a number to use in cuts." },
           originalDurationSec: { type: "number" },
           durationSec: { type: "number" },
           removedSec: { type: "number" },
           fillerCuts: { type: "integer", description: "Filler words cut. 0 with pauseCuts 0 means the MP4 is a re-encoded copy with nothing removed." },
           pauseCuts: { type: "integer", description: "Pauses shortened." },
+          chosenWords: { type: "integer", description: "Words removed by cuts, not counting fillers already cut." },
+          chosenCuts: {
+            type: "array",
+            description: "Each range from cuts with the words it removed. Check these before sharing.",
+            items: {
+              type: "object",
+              properties: { from: { type: "integer" }, to: { type: "integer" }, text: { type: "string" } },
+              required: ["from", "to", "text"],
+            },
+          },
           held: { type: "integer", description: "Possible cuts left in because cutting could damage speech, or because the picture changes during the pause." },
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-        required: [...SAVED, "originalDurationSec", "durationSec", "removedSec", "fillerCuts", "pauseCuts", "held"],
+        required: ["originalDurationSec"],
+        oneOf: [
+          {
+            title: "Edited video",
+            required: [...SAVED, "durationSec", "removedSec", "fillerCuts", "pauseCuts", "held"],
+            properties: { analyzedOnly: false, transcript: false },
+          },
+          {
+            title: "Numbered transcript",
+            required: ["analyzedOnly", "analysisCached", "wordCount", "transcript"],
+            properties: { analyzedOnly: { const: true }, path: false, outputPath: false, bytes: false, sha256: false },
+          },
+        ],
       },
     }),
   }),
@@ -510,29 +569,29 @@ export const LOCAL_TOOLS = Object.freeze([
     title: "Add Captions",
     model: "Cohere Transcribe 2 Nano (Q4 ONNX) locally",
     approxSize: "~547 MB once, shared with edit-video",
-    summary: "Burn word-timed English captions into a new local MP4.",
-    inputSummary: "English MP4, MOV or WebM up to 30 minutes. Uses FFmpeg with libx264, AAC and ffprobe or desktop Chrome.",
+    summary: "Burn English captions onto a new MP4 locally, using speech or supplied timings.",
+    inputSummary: `English ${formatList(EDIT_VIDEO)} up to ${MAX_VIDEO_MINUTES} minutes. Uses FFmpeg with libx264, AAC and ffprobe or desktop Chrome.`,
     outputSummary: "Captioned MP4, duration, word count, bytes and SHA-256. Full results include timed words.",
     exampleCli: "tooldrawer add-captions vertical.mp4 -o captioned.mp4 --json",
     jsonSchema: Object.freeze({
       input: {
         type: "object", additionalProperties: false, required: ["inputPath"],
         properties: {
-          inputPath: { type: "string", minLength: 1, description: "Local MP4, MOV or WebM path." },
+          inputPath: { type: "string", minLength: 1, description: `Local ${formatList(EDIT_VIDEO)} up to ${MAX_VIDEO_MINUTES} minutes. Chrome by default, with FFmpeg fallback. Previews require FFmpeg and ffprobe.` },
           outputPath: { type: "string", minLength: 1, description: "Default path is <name>-captioned.mp4 (CLI: --out)." },
           layoutPath: { type: "string", minLength: 1, description: "Full Reframe Video JSON or array of timed layouts (CLI: --layout-file)." },
-          previewStart: { type: "number", minimum: 0, maximum: 1800, description: "Preview start in seconds, with previewDuration." },
-          previewDuration: { type: "number", minimum: 0.01, maximum: 1800, description: "Render this many seconds with FFmpeg." },
+          previewStart: { type: "number", minimum: 0, maximum: MAX_VIDEO_MINUTES * 60, description: "Preview start in seconds, with previewDuration." },
+          previewDuration: { type: "number", minimum: 0.01, maximum: MAX_VIDEO_MINUTES * 60, description: "Render this many seconds with FFmpeg." },
           font: { type: "string", maxLength: 64, description: "Installed font family, for example Arial. Defaults to the preset font." },
           fontSize: { type: "integer", minimum: 8, maximum: 256, description: "Font size in pixels, 8 to 256. Default scales with video size." },
-          maxWords: { type: "integer", minimum: 1, maximum: 12, description: "Maximum words per phrase, 1 to 12 (default 5)." },
-          maxLines: { type: "integer", minimum: 1, maximum: 2, description: "Maximum lines per phrase, 1 or 2 (default 2)." },
+          maxWords: { type: "integer", minimum: 1, maximum: 12, default: 5, description: "Maximum words per phrase, 1 to 12 (default 5)." },
+          maxLines: { type: "integer", minimum: 1, maximum: 2, default: 2, description: "Maximum lines per phrase, 1 or 2 (default 2)." },
           safeMargin: { type: "number", minimum: 0, maximum: 0.4, description: "Horizontal inset on each side as a fraction of width." },
           textColor: { type: "string", pattern: "^#[a-fA-F0-9]{6}$", description: "Plain word color as hex, for example #FFFFFF." },
           highlightColor: { type: "string", pattern: "^#[a-fA-F0-9]{6}$", description: "Accent hex color such as #FFD700. Overrides color." },
-          position: { type: "string", enum: ["auto", "top", "center", "bottom"], default: "auto", description: "Default auto uses supplied scenes or looks for stacked panels in portrait video with FFmpeg." },
+          position: { type: "string", enum: ["auto", "top", "center", "bottom"], default: "auto", description: "Auto uses supplied scenes or looks for stacked panels in portrait video." },
           cache: { type: "boolean", default: true, description: "Reuse timed words locally. Disable with the CLI flag (CLI: --no-cache)." },
-          wordsPath: { type: "string", minLength: 1, description: "Timed JSON, SRT or VTT from the same timeline (CLI: --transcript)." },
+          wordsPath: { type: "string", minLength: 1, description: "Timed JSON, SRT or VTT from the same timeline (CLI: --transcript or --words). Subtitle cue timings are used to estimate word times." },
           style: { type: "string", enum: ["highlight", "karaoke", "classic", "stack", "editorial", "solo"], default: "highlight", description: "Caption appearance (CLI: --style)." },
           color: { type: "string", enum: ["gold", "mint", "pink", "sky", "white"], default: "gold", description: "Accent color (CLI: --color)." },
           overwrite: { type: "boolean", default: false, description: "Allow replacing an existing output file (CLI: --overwrite)." },
@@ -542,6 +601,7 @@ export const LOCAL_TOOLS = Object.freeze([
       },
       output: {
         type: "object",
+        description: "Receipt for a rendered MP4. The CLI-only --dry-run returns a plan with plannedOutput and needsRecognition instead of a saved file.",
         properties: {
           tool: { type: "string", const: "add-captions" },
           inputPath: { type: "string" }, path: { type: "string" }, outputPath: OUTPUT_PATH,
@@ -566,7 +626,7 @@ export const LOCAL_TOOLS = Object.freeze([
     model: "LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX), run locally in Node or Chrome",
     approxSize: "~23 MB, one time",
     summary: "Crop a wide video locally to a vertical 9:16 MP4 (up to 1080x1920) that follows whoever is speaking.",
-    inputSummary: "Local wide video up to 30 minutes (MP4, MOV or WebM). Use FFmpeg with libx264 and AAC plus ffprobe, or Chrome with H.264 encoding.",
+    inputSummary: `Local wide video up to ${MAX_VIDEO_MINUTES} minutes (${formatList(EDIT_VIDEO)}). Use FFmpeg with libx264 and AAC plus ffprobe, or Chrome with H.264 encoding.`,
     outputSummary: "Vertical 9:16 H.264/AAC MP4 file (720x1280 or 1080x1920), its size, length, detected scenes, counts, bytes and SHA-256 (or scenes only with --analyze-only).",
     exampleCli: "tooldrawer reframe-video interview.mp4 -o interview-vertical.mp4 --json",
     jsonSchema: Object.freeze({
@@ -578,7 +638,7 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local wide video, up to 30 minutes long.",
+            description: `Path to a local wide ${formatList(EDIT_VIDEO)} video, up to ${MAX_VIDEO_MINUTES} minutes long.`,
           },
           outputPath: {
             type: "string",
@@ -589,7 +649,7 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             enum: ["auto", "split", "fit"],
             default: "auto",
-            description: "auto follows the speaker. split stacks two people. fit keeps the whole picture over a blurred copy and needs no models.",
+            description: "auto follows the speaker. split stacks two people. fit keeps the whole picture over a blurred copy. Overrides that track people can still require models.",
           },
           size: {
             type: "number",
@@ -700,7 +760,7 @@ export const LOCAL_TOOLS = Object.freeze([
             },
           },
           frozenSeconds: { type: "number", minimum: 0, description: "Seconds of still picture substituted for unreadable frames in the source." },
-          warning: { type: "string", description: "What to check before sharing when the speaker check failed or the picture froze." },
+          warning: { type: "string", description: "What to check before sharing when the speaker check failed (so scenes with several people follow the largest face), FFmpeg kept the whole picture without speaker tracking, or the picture froze." },
           scenes: {
             type: "array",
             description: "Ordered scene list with number, timing, layout, framed speaker side, present people and planner reason. Left out of the short receipt.",
@@ -732,7 +792,6 @@ export const LOCAL_TOOLS = Object.freeze([
           },
           analysisCached: { type: "boolean", description: "True when cached or supplied analysis was reused without re-running ML." },
           analysisPath: { type: "string", description: "Saved raw analysis JSON path when CLI --analysis-out is passed." },
-          warning: { type: "string", description: "Present when the step that hears who is speaking failed, so scenes with several people follow the largest face, or when the --analysis-out file was not saved." },
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
@@ -777,6 +836,9 @@ export function findTool(query) {
   );
 }
 
+// Keep the canonical commands first, then add distinct MCP spellings.
+const BATCH_STEPS = [...new Set([...LOCAL_TOOLS.map(t => t.cliName), ...LOCAL_TOOLS.map(t => t.mcpName)])];
+
 // Batch runs the commands above. Keep it discoverable without advertising
 // another model or requiring another browser panel.
 export const BATCH = {
@@ -788,13 +850,14 @@ export const BATCH = {
       type: "object", additionalProperties: false, required: ["inputs", "steps", "outputDir"],
       properties: {
         inputs: { type: "array", minItems: 1, items: { type: "string", minLength: 1 }, description: "Files or folders, one level deep." },
-        steps: { type: "array", minItems: 1, items: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) }, description: "Tools to run on each file in order. Each must open what the one before it saves." },
+        steps: { type: "array", minItems: 1, items: { type: "string", enum: BATCH_STEPS }, description: "Tools to run on each file in order. Each must open what the one before it saves." },
         outputDir: { type: "string", minLength: 1, description: "Folder for the results and the manifest (CLI: --out). Use the same one to resume." },
         voice: { type: "string", minLength: 1, description: "Preset for all speak steps, e.g. Emma." },
-        width: { type: "integer", minimum: 1, maximum: 3072, description: "Output width for upscale, at most 3× input." },
+        width: { type: "integer", minimum: 1, maximum: 4096, description: "Output width for upscale, at most 4× input." },
         keepPauses: { type: "boolean", description: "Only remove fillers in edit-video." },
         solidBackground: { type: "boolean", description: "Use cutout on a flat background touching the border." },
         format: { type: "string", enum: ["text", "json", "srt", "vtt"], description: "Only for a final transcribe or identify-speakers step." },
+        failFast: { type: "boolean", description: "Stop after the first file that fails. Remaining files stay pending for a later run (CLI: --fail-fast)." },
         offline: { type: "boolean", description: "Fail instead of downloading missing model files." },
       },
     },
@@ -803,10 +866,15 @@ export const BATCH = {
       properties: {
         ok: { type: "boolean" }, total: { type: "integer" }, succeeded: { type: "integer" }, failed: { type: "integer" },
         skipped: { type: "integer", description: "Verified previous results included in succeeded." },
+        pending: { type: "integer", description: "Files not started, such as after --fail-fast. Omitted when 0." },
         outputDir: { type: "string" }, manifestPath: { type: "string" },
-        firstFailure: { type: "object", properties: { file: { type: "string" }, path: { type: "string" }, step: { type: "string" }, code: { type: "string" } } },
+        firstFailure: { type: "object", properties: { file: { type: "string" }, path: { type: "string" }, step: { type: "string" }, code: { type: "string" }, reason: { type: "string" } } },
         omitted: { type: "object", properties: { files: { type: "integer" }, folders: { type: "integer" } } },
         warning: { type: "string" },
+        items: {
+          type: "array",
+          description: "Short per-file receipts: status, reason, output paths and timings. The CLI --json reply includes them; local MCP keeps them in the manifest.",
+        },
       },
     },
   },

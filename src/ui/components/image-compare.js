@@ -7,11 +7,14 @@ export function imageCompare(original, enhanced, alpha, onZoom) {
   const frame = el("div", "compare-frame" + (alpha ? " alpha" : ""));
   frame.style.setProperty("--ratio", original.width / original.height);
   frame.setAttribute("data-focus-result", "");
+  frame.setAttribute("role", "group");
+  frame.setAttribute("aria-label", "Image comparison");
   frame.tabIndex = -1;
   const divider = el("div", "compare-divider");
   divider.tabIndex = 0;
   divider.setAttribute("role", "slider");
   divider.setAttribute("aria-label", "Compare original and enhanced");
+  divider.setAttribute("aria-description", "Use the arrow keys to move the divider. When zoomed in, hold Shift and use the arrow keys to pan.");
   divider.setAttribute("aria-valuemin", "0");
   divider.setAttribute("aria-valuemax", "100");
   divider.append(el("span", "", "‹ ›"));
@@ -51,7 +54,10 @@ export function imageCompare(original, enhanced, alpha, onZoom) {
     x = cx + (x - cx) * next / scale;
     y = cy + (y - cy) * next / scale;
     scale = next;
+    // Disabling the pressed zoom button can drop focus to the page body.
+    const active = document.activeElement;
     paint();
+    if (active?.disabled && toolbar.contains(active) && document.hasFocus()) divider.focus();
     if (report) onZoom(scale > 1);
   }
   function reveal(value) {

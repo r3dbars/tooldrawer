@@ -54,7 +54,8 @@ async function cutOut(page) {
 }
 async function checked(page) {
   const studio = studioOf(page);
-  await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
+  // The last cutout stays on screen, inert, until the next one is ready.
+  await expect(studio.locator(".output:not([inert])").getByRole("img", { name: "Transparent cutout" })).toBeVisible({ timeout: 150_000 });
   const save = studio.getByRole("button", { name: "Save transparent PNG", exact: true });
   const result = await alphas(page, await download(page, save, /-cutout\.png$/));
   expect(result).toEqual({ unclean: 0, size: [900, 600], ball: 255, edge: 255, wall: 0, strip: 0 });
@@ -182,7 +183,8 @@ test("@cutout a sideways photo comes out upright", async ({ page }) => {
   file.buffer = Buffer.concat([file.buffer.subarray(0, 2), exif, file.buffer.subarray(2)]);
   await choose(page, { ...file, name: "ball.jpg" });
   const studio = studioOf(page);
-  await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
+  // The last cutout stays on screen, inert, until the next one is ready.
+  await expect(studio.locator(".output:not([inert])").getByRole("img", { name: "Transparent cutout" })).toBeVisible({ timeout: 150_000 });
   const bytes = await download(page, studio.getByRole("button", { name: "Save transparent PNG", exact: true }), /-cutout\.png$/);
   // 900 × 600 with its ball at (450, 300) becomes 600 × 900 with it at (300, 450).
   expect(await page.evaluate(async base64 => {

@@ -33,13 +33,13 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
     font: 400 15px/1.5 var(--sans); color: var(--soft); letter-spacing: -.012em;
   }
   #intro p:not(:empty) { display: block; margin-top: 14px }
+  /* The line says what the tool does. It goes once a file is open. */
+  #app:has(main:not([hidden]) .intake[hidden]) #intro p:not(:empty) { display: none }
   #app .studio .pick:has(strong) {
     display: flex; flex-direction: column; gap: 10px; padding: 5px;
     background: transparent; border: none; min-height: 0; height: auto;
   }
   #app .studio .pick strong { width: 100%; min-height: 60px; justify-content: center; border-radius: 12px }
-  #app .studio .example { font-size: 14px; font-weight: 500; color: var(--soft) }
-  #app .studio .example::before { display: none }
   #app .studio .pick:hover strong { background:var(--action-hover) }
   #app .studio .pick strong { font-weight: 600; font-size: 16px }
 
@@ -113,15 +113,6 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   }
   .tx-foot span { display: inline-flex; gap: 6px; align-items: center }
   .tx-foot svg { width: 15px; height: 15px }
-  #tx-sampleBtn {
-    padding: 0;
-    margin: 0;
-    color: var(--soft);
-    font: 500 13px var(--sans);
-    cursor: pointer;
-  }
-  #tx-sampleBtn::before { display: none }
-  #tx-sampleBtn:hover { text-decoration: underline; text-underline-offset: 3px }
   .tx:has(#tx-result:not([hidden])) .tx-foot { display: none }
   #tx-progDeck {
     gap: 12px;
@@ -199,8 +190,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
 .standalone #app.recording #tx-cancel { color: var(--soft) }
 
 @media (max-width: 380px) {
-  .standalone [data-panel="transcribe"] .tx-foot,
-  .standalone [data-panel="transcribe"] #tx-sampleBtn { font-size: 12px }
+  .standalone [data-panel="transcribe"] .tx-foot { font-size: 12px }
   .standalone [data-panel="transcribe"] .tx-actions .cap svg { display: block; width: 16px }
 }
 
@@ -240,11 +230,19 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   color: var(--td-quiet);
   font-size: 13px;
 }
+.standalone .sb-left .saved-models[open] { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere }
+.standalone .saved-models summary { cursor: pointer; line-height: 44px; font-weight: 500 }
+.standalone .saved-models ul { padding: 0; list-style: none }
+.standalone .saved-models li { margin-block: 12px }
+.standalone .saved-models progress { max-width: 100% }
 #tx-help #clearCacheBtn { min-height: 44px; font-size: inherit }
 #tx-help :focus-visible { outline: 2px solid var(--td-ring); outline-offset: 2px }
 
 .standalone [data-panel="transcribe"] .tx-deck-bar {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
   padding: 0;
   margin-bottom: 6px;
   border: none;

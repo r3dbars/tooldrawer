@@ -9,6 +9,7 @@
 // job win over it when the word model agrees (src/worker/find-tool-search.js).
 
 import { wantsCaptionedVideo, wantsVerticalVideo } from "./video-intent.js";
+import { MAX_SPEAKERS } from "./limits.js";
 
 // Words that show a request is about a file or recording the person has.
 const boundaryHasInput = /\b(?:photos?|pictures?|pics?|images?|pdfs?|files?|recordings?|audio|video|screenshots?|scans?|documents?|transcripts?|clips?|attached|uploaded|mp3|mp4|wav|png|jpe?g|csv|srt|notes|survey|feedback|draft)\b/;
@@ -21,12 +22,12 @@ export const toolResults = {
   transcribe: "Text from an English recording saved as a file, or SRT and VTT with the local command",
   "clean-audio": "A WAV of a recording with less background noise or shorter pauses",
   cutout: "A transparent PNG of the main subject of one photo, or of one video frame saved as an image",
-  upscale: "A PNG up to three times larger of one small image, or of one video frame saved as an image",
+  upscale: "A PNG up to four times larger of one small image, or of one video frame saved as an image",
   "add-captions": "An English video with permanent captions",
   "edit-video": "A new video without the words, ums and long pauses deleted from its English transcript",
   "reframe-video": "A vertical 9:16 copy of a wide video that follows the speaker",
   "find-moments": "Ranked video timestamps, thumbnails and optional MP4 clips matching a visual query, photo or highlight signals",
-  "identify-speakers": "Speaker-labeled turns and speaking-time stats saved as JSON, SRT, VTT or TXT (up to 8 speakers)",
+  "identify-speakers": `Speaker-labeled turns and speaking-time stats saved as JSON, SRT, VTT or TXT (up to ${MAX_SPEAKERS} speakers)`,
   "remove-music": "A clean voice-only stereo WAV (or stream-copied video without music) separated from background music",
 };
 
@@ -166,7 +167,7 @@ export const moreBoundaryRules = [
       // Looking for a subject in frames is visual search. Exporting frames is a different job.
       (/\b(?:(?:every|each|all|individual) frames?|frames? (?:from|of))\b/.test(q) &&
         !/\b(?:search|find|locate|scan) (?:\w+ ){0,3}frames? (?:\w+ ){0,5}(?:showing|matching|containing|with|for|where)\b/.test(q) ||
-        /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|green ?screen|chroma ?key|colou?r grad\w*|(?:add|put) (?:\w+ ){0,3}(?:background )?music|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?|mp3s|audio files|tracks|songs|recordings)|dub\w*|lip ?sync|reverse (?:the |a |my |this )?(?:video|clip)|play\w* (?:\w+ ){0,3}(?:backwards?|in reverse)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q)) &&
+        /\b(?:stabiliz\w*|shaky|slow ?mo\w*|slow motion|speed (?:it )?up|\d(?:\.\d)?x speed|playback speed|crossfade|transitions?|green ?screen|chroma ?key|colou?r grad\w*|(?:merge|join|stitch|combine) (?:\w+ ){0,3}(?:videos?|clips|mp4s?|mp3s|audio files|tracks|songs|recordings)|dub\w*|lip ?sync|reverse (?:the |a |my |this )?(?:video|clip)|play\w* (?:\w+ ){0,3}(?:backwards?|in reverse)|loudness|lufs|normali[sz]e (?:\w+ ){0,2}(?:volume|loudness|audio)|(?:move|shift|nudge|offset|delay) (?:it |them |the \w+ )?(?:forward|back|backward|earlier|later) (?:by )?(?:\d+|a|one|two|three|half|five|ten)|out of sync|(?:bring|turn|raise|boost|level) (?:\w+ ){0,3}volume|volume (?:\w+ ){0,3}(?:consistent|level|louder)|too quiet)\b/.test(q)) &&
       /\b(?:videos?|clips?|mp4|mov|footage|film|movie|vlogs?|recordings?|podcast|audio|lecture|episode|track|songs?|reel)\b/.test(q) ||
       (/\b(?:videos?|screen recordings?|clips?|mp4|mov|footage) (?:\w+ ){0,6}(?:in)?to (?:an? )?(?:animated |looping )?gifs?\b/.test(q) ||
         /\b(?:make|create|turn|export|save|generate) (?:an? )?(?:animated |looping |short )?gifs? (?:from|of|out of) (?:\w+ ){0,3}(?:videos?|clips?|footage|mp4|mov|screen recordings?)\b/.test(q)) &&
@@ -176,7 +177,7 @@ export const moreBoundaryRules = [
     id: "make-audio",
     message: "ToolDrawer can't make or analyze music, clone or change voices or name a song.",
     test: (q) =>
-      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model|ai version|imitation) of (?:\w+ ){1,3}voice|(?:imitate|impersonate|mimic|recreate|deepfake) (?:\w+ ){0,5}(?:voice|actor|singer|president|celebrity|sounds?|speech)|voice sound like an? (?!studio|pro |professional|clean|real)|(?:sounds?|talk|speak|say|read|narrate) (?:\w+ ){0,5}(?:like|as|in the voice of) (?:\w+ ){0,3}(?:famous|celebrity|celebrities|singer|politician|president|chipmunk)|sounds? (?:\w+ ){0,3}like (?:\w+ ){0,3}(?:actors?|actress|robot|cartoon|character)|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?song|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
+      /\b(?:(?:compose|generate|create|make|write) (?!(?:\w+ ){0,2}(?:a ?capp?ella|instrumental|vocals?) (?:\w+ ){0,2}from )(?:\w+ ){0,4}(?:music|song|beat|jingle|soundtrack|melody|sound effects?|sfx|whoosh)|royalty ?free|clone (?:\w+ )?voice|voice clon\w*|(?:copy|clone|replica|model|ai version|imitation) of (?:\w+ ){1,3}voice|(?:imitate|impersonate|mimic|recreate|deepfake) (?:\w+ ){0,5}(?:voice|actor|singer|president|celebrity|sounds?|speech)|voice sound like an? (?!studio|pro |professional|clean|real)|(?:sounds?|talk|speak|say|read|narrate) (?:\w+ ){0,5}(?:like|as|in the voice of) (?:\w+ ){0,3}(?:famous|celebrity|celebrities|singer|politician|president|chipmunk)|sounds? (?:\w+ ){0,3}like (?:\w+ ){0,3}(?:actors?|actress|robot|cartoon|character)|my voice (?:model|clone)|custom voice|train (?:a |my |an? ai )?voice|(?:voice|sounds?) (?:\w+ ){0,3}exactly like me|voice changer|change (?:\w+ )?(?:voice|pitch)|pitch (?:up|down|shift\w*)|semitones?|deeper voice|sound deeper|(?:identify|name|recogni[sz]e) (?:the |this |a )?(?:name of (?:the |this |a )?)?song|name of (?:the |this |a )?song|title of (?:the |this |a )?(?:song|tune|track)|what song|bpm|tempo|beats per minute|musical key|(?:key|chords?) of (?:the |a |this |my )?(?:song|track|tune))\b/.test(q),
   },
   {
     id: "make-image",
@@ -196,7 +197,7 @@ export const moreBoundaryRules = [
     sideJob: true,
     message: "ToolDrawer can't write, summarize or proofread text.",
     test: (q) =>
-      /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ ){0,2}summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
+      /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ ){0,2}summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|(?:fix|correct) (?:\w+ ){0,2}typos?|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:\w+ ){0,2}(?:email|letter|reply|post))\b/.test(q) &&
       !/\b(?:themes?|counts?|survey|feedback|reviews|responses|what customers (?:are saying|say)|aloud|out loud|by ear|listen|hear|read (?:it|this|my) (?:\w+ )?(?:to me|back)|so (?:i|we|they) can (?:\w+ ){0,4}(?:summari[sz]e|fix|edit|proofread|rewrite)|restore)\b/.test(q),
   },
   {
@@ -277,7 +278,8 @@ export const moreBoundaryRules = [
     test: (q) =>
       /^ (?:please |can you |could you |help me |pls )?(?:explain|teach me|solve|calculate|compute|recommend|suggest|what is the difference|what s the difference|how (?:does|do) (?:\w+ ){1,4}work|how (?:do|can|should) i (?:clean|wash|boil|cook|repair|unclog|get (?:\w+ ){0,3}stains? out)|why (?:does|do|is|are)|what can i (?:cook|make|eat|buy|do)|which \w+ (?:\w+ )?should i (?:buy|get|choose|pick)|is it (?:better|worth|safe|ok)|should i|how (?:many|much) \w+ (?:is|are|in|does|do)|look up|meal plan|plan (?:a|my|the) (?:\w+ ){0,2}(?:trip|weekend|day|itinerary|meal|vacation|party|holiday)|track (?:my |the |a )?(?:parcel|package|order|shipment))\b/.test(q) &&
       !boundaryHasInput.test(q) ||
-      /\b(?:what can i (?:cook|make for (?:dinner|lunch|breakfast)|eat)|meal plan)\b/.test(q),
+      /\b(?:what can i (?:cook|make for (?:dinner|lunch|breakfast)|eat)|meal plan)\b/.test(q) ||
+      /\b(?:recipes? for|exchange rates?|currency conversion|fx (?:quotes?|rates?))\b/.test(q) && !boundaryHasInput.test(q),
   },
   {
     id: "code",

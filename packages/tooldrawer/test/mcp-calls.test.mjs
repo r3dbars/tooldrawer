@@ -1,6 +1,7 @@
 // What a client hears during a call and when it asks for a tool that is not here.
 // In-process server, fake downloads, no models.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -10,6 +11,7 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import sharp from "sharp";
+import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 import { createMcpServer } from "../src/mcp-server.mjs";
 import { CODES } from "../src/core/errors.mjs";
 import { createJobs } from "../src/core/jobs.mjs";
@@ -110,10 +112,13 @@ describe("MCP calls", () => {
     });
     delete process.env.DO_NOT_TRACK;
     process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
-    t.mock.method(globalThis, "fetch", async (_, { body }) => {
+    // Node 20 exposes fetch through an accessor that mock.method cannot replace.
+    const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    t.after(() => Object.defineProperty(globalThis, "fetch", fetchDescriptor));
+    globalThis.fetch = async (_, { body }) => {
       rows.push(JSON.parse(body));
       return new Response(null, { status: 204 });
-    });
+    };
     const controller = new AbortController();
     const jobs = {
       stop() {},
@@ -132,11 +137,47 @@ describe("MCP calls", () => {
     assert.doesNotMatch(JSON.stringify(rows), /private client note|red kite/);
   });
 
-  it("distinguishes a worker exiting mid-call from an unknown error", async () => {
+  it("cancels at launch even if another listener stops propagation, but keeps a finished WAV's receipt", async (t) => {
     const jobs = createJobs();
+    t.after(jobs.stop);
+    const inputPath = path.join(dir, "noise.wav"), outputPath = path.join(dir, "prior.wav");
+    await writeFile(inputPath, noiseWav(0.2));
+    const prior = noiseWav(0.1, 2);
+    await writeFile(outputPath, prior);
+    const early = new AbortController();
+    early.signal.addEventListener("abort", event => event.stopImmediatePropagation());
+    const call = jobs.run("clean-audio", { inputPath, outputPath, overwrite: true }, { signal: early.signal });
+    early.abort();
+    await assert.rejects(call, err => errorCode(err) === "cancelled");
+    assert.deepEqual(await readFile(outputPath), prior);
+
+    const late = new AbortController();
+    const saved = path.join(dir, "finished.wav");
+    const receipt = await jobs.run("clean-audio", { inputPath, outputPath: saved }, {
+      signal: late.signal,
+      onProgress: ({ stage }) => { if (stage === "done") late.abort(); },
+    });
+    assert.ok(late.signal.aborted);
+    const bytes = await readFile(saved);
+    assert.equal(receipt.path, saved);
+    assert.equal(receipt.bytes, bytes.length);
+    assert.equal(receipt.sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.deepEqual(await readBack(saved), { hz: 48000, samples: 9600 });
+  });
+
+  it("reports a stopped worker as crashed without letting its idle timer stop the replacement", async (t) => {
+    const jobs = createJobs({ idleMs: 1 });
+    t.after(jobs.stop);
+    const inputPath = path.join(dir, "restart.wav"), outputPath = path.join(dir, "restarted.wav");
+    await writeFile(inputPath, noiseWav(0.1));
     const call = jobs.run("speak", { text: "One blue boat.", offline: true });
     jobs.stop();
-    await assert.rejects(call, err => errorCode(err) === "worker_crashed");
+    const [, result] = await Promise.all([
+      assert.rejects(call, err => errorCode(err) === "worker_crashed"),
+      jobs.run("clean-audio", { inputPath, outputPath }),
+    ]);
+    assert.equal(result.path, outputPath);
+    assert.deepEqual(await readBack(outputPath), { hz: 48000, samples: 4800 });
   });
 
   it("names this server's call for a hosted, website or removed name", async () => {
@@ -146,7 +187,9 @@ describe("MCP calls", () => {
     assert.match(await errorText("video_editor"), /Call edit_video\.$/);
     assert.match(await errorText("reframe-video"), /Call reframe_video\.$/);
     assert.match(await errorText("redact"), /removed after ToolDrawer 0\.6\.0.*tooldrawer@0\.6\.0 redact/);
-    assert.match(await errorText("open_tool"), /This server's tools are speak, transcribe, cutout, clean_audio, upscale, edit_video, add_captions, reframe_video, find_moments, identify_speakers, remove_music, run_batch\.$/);
+    const listed = (await errorText("open_tool")).match(/This server's tools are ([a-z0-9_, ]+)\.$/)[1].split(", ");
+    assert.deepEqual([...listed].sort(), [...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName).sort());
+    for (const name of ["speak", "transcribe", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music", "run_batch"]) assert.ok(listed.includes(name), name);
   });
 
   it("gives a missing model the CLI's code, not the one for a wrong argument", async () => {
@@ -157,6 +200,15 @@ describe("MCP calls", () => {
 
   it("clean_audio accepts offline like the other tools", async () => {
     assert.match(await errorText("clean_audio", { inputPath: path.join(dir, "gone.wav"), offline: true }), /File not found/);
+  });
+
+  it("refuses reframe_video analyzeOnly with an output path before any encoder runs", async () => {
+    const inputPath = path.join(dir, "plan.mp4");
+    await writeFile(inputPath, "not-a-video");
+    assert.match(
+      await errorText("reframe_video", { inputPath, analyzeOnly: true, outputPath: path.join(dir, "conflict.mp4") }),
+      /Cannot combine outputPath with analyzeOnly/,
+    );
   });
 
   it("every tool accepts full as a boolean and nothing else", async () => {
@@ -251,13 +303,26 @@ describe("MCP calls", () => {
         [{ format: "srt" }, /transcribe or identify-speakers as the last step/],
         [{ steps: ["transcribe", "clean-audio"] }, /clean-audio cannot open the \.txt file from transcribe/],
         [{ steps: ["cutout"] }, /No supported files in this folder/],
-        [{ inputs: [inputs, path.join(dir, "gone.wav")] }, /File not found/],
       ]) {
         assert.match(await errorText("run_batch", { ...args, ...change }), message);
       }
       assert.match(await errorText("run_batch", { ...args, outputDir: inputs }), /output folder is also an input folder/);
       assert.equal(existsSync(outputDir), false, "no output folder");
       assert.deepEqual(await readdir(inputs), ["a.wav"], "nothing beside the inputs");
+    });
+
+    it("keeps going when one listed file is missing, and names that file", async () => {
+      const { inputs, outputDir, args } = await job({ "a.wav": noiseWav(0.2) });
+      const gone = path.join(dir, "gone.wav");
+      const reply = await call("run_batch", { ...args, inputs: [inputs, gone] });
+      assert.ok(!reply.isError, "the good file still ran");
+      assert.deepEqual(counts(reply), [2, 1, 1, 0]);
+      assert.equal(reply.structuredContent.ok, false);
+      assert.equal(reply.structuredContent.error.code, "batch_incomplete");
+      assert.deepEqual(reply.structuredContent.firstFailure, {
+        file: "gone.wav", path: gone, step: "clean-audio", code: "invalid_input", reason: "missing_input",
+      });
+      assert.equal((await wavs(outputDir)).length, 1);
     });
 
     it("finishes 99 of 100 files, names the bad one and retries only that", async () => {
@@ -269,7 +334,10 @@ describe("MCP calls", () => {
       assert.ok(!first.isError, "some files worked, so the call did too");
       assert.deepEqual(counts(first), [100, 99, 1, 0]);
       const { tool, ok, manifestPath, firstFailure, error, ...rest } = first.structuredContent;
-      assert.deepEqual(firstFailure, { file: "memo-041.wav", path: path.join(inputs, "memo-041.wav"), step: "clean-audio", code: "invalid_input" });
+      assert.deepEqual(firstFailure, {
+        file: "memo-041.wav", path: path.join(inputs, "memo-041.wav"), step: "clean-audio",
+        code: "invalid_input", reason: "corrupt_input",
+      });
       assert.deepEqual([tool, ok], ["run_batch", false], "ok is false while a file needs attention");
       assert.deepEqual([error.code, error.message], ["batch_incomplete", "1 of 100 files failed."]);
       assert.ok(error.hint.includes(manifestPath), error.hint);
@@ -313,7 +381,7 @@ describe("MCP calls", () => {
       assert.equal(reply.isError, true);
       assert.deepEqual(counts(reply), [2, 0, 2, 0]);
       assert.equal(reply.structuredContent.ok, false);
-      assert.equal(reply.structuredContent.error.code, "batch_incomplete");
+      assert.equal(reply.structuredContent.error.code, "batch_failed");
       assert.match(await readFile(reply.structuredContent.manifestPath, "utf8"), /missing fmt chunk/);
     });
 
@@ -380,11 +448,17 @@ describe("MCP calls", () => {
   it("enforces find_moments query max length, links exported clips, and normalizes identify_speakers format text -> txt", async () => {
     const seen = [];
     const clipPath = path.join(dir, "clip-01.mp4");
+    const thumbPath = path.join(dir, "moment-01.jpg");
     const jsonPath = path.join(dir, "moments.json");
     const txtPath = path.join(dir, "speakers.txt");
+    const voicePath = path.join(dir, "voice.wav");
+    const musicPath = path.join(dir, "music.wav");
     await writeFile(clipPath, "mp4");
+    await writeFile(thumbPath, "jpg");
     await writeFile(jsonPath, "{}");
     await writeFile(txtPath, "Speaker 1: hi\n");
+    await writeFile(voicePath, "wav");
+    await writeFile(musicPath, "wav");
     const fakeJobs = {
       stop() {},
       async run(tool, options) {
@@ -393,9 +467,18 @@ describe("MCP calls", () => {
           return {
             tool: "find-moments", inputPath: options.inputPath, outputPath: jsonPath, path: jsonPath,
             mode: "query", query: options.query, durationSec: 10, fps: 1, sampledFrames: 10, matchCount: 1,
-            moments: [{ rank: 1, start: 1, end: 5, peakSec: 3, score: 0.4, confidence: "high", reason: "match", clipPath }],
+            moments: [{ rank: 1, start: 1, end: 5, peakSec: 3, score: 0.4, confidence: "high", reason: "match", clipPath, thumbnailPath: thumbPath }],
             exportedClips: [{ rank: 1, path: clipPath, start: 1, end: 5, bytes: 3 }],
-            thumbnails: [], indexCached: false, bytes: 2, sha256: "a".repeat(64),
+            thumbnails: [{ rank: 1, path: thumbPath, peakSec: 3, bytes: 3 }],
+            indexCached: false, bytes: 2, sha256: "a".repeat(64),
+          };
+        }
+        if (tool === "remove-music") {
+          return {
+            tool: "remove-music", inputPath: options.inputPath, outputPath: voicePath, path: voicePath,
+            musicPath, stem: "both", videoCopied: false, durationSec: 1, sampleRate: 44100, channels: 2,
+            musicRemovedDb: 10, voiceRatio: 0.8, lowVoiceWarning: false, bytes: 4, sha256: "c".repeat(64),
+            musicBytes: 5, musicSha256: "d".repeat(64),
           };
         }
         return {
@@ -417,7 +500,7 @@ describe("MCP calls", () => {
       const fm = await cli.callTool({ name: "find_moments", arguments: { inputPath: clipPath, query: "red shoe" } });
       assert.ok(!fm.isError, fm.content?.[0]?.text);
       const links = fm.content.filter((c) => c.type === "resource_link");
-      assert.equal(links.length, 2);
+      assert.equal(links.length, 3);
       assert.deepEqual(links[1], {
         type: "resource_link",
         uri: pathToFileURL(clipPath).href,
@@ -425,7 +508,25 @@ describe("MCP calls", () => {
         mimeType: "video/mp4",
         size: 3,
       });
-      assert.ok(!("thumbnails" in fm.structuredContent));
+      assert.deepEqual(links[2], {
+        type: "resource_link",
+        uri: pathToFileURL(thumbPath).href,
+        name: "moment-01.jpg",
+        mimeType: "image/jpeg",
+        size: 3,
+      });
+      assert.equal(fm.structuredContent.thumbnails.length, 1);
+
+      const rm = await cli.callTool({ name: "remove_music", arguments: { inputPath: clipPath, stem: "both" } });
+      assert.ok(!rm.isError, rm.content?.[0]?.text);
+      const musicLink = rm.content.find((c) => c.type === "resource_link" && c.name === "music.wav");
+      assert.deepEqual(musicLink, {
+        type: "resource_link",
+        uri: pathToFileURL(musicPath).href,
+        name: "music.wav",
+        mimeType: "audio/wav",
+        size: 5,
+      });
 
       const is = await cli.callTool({ name: "identify_speakers", arguments: { inputPath: clipPath, format: "text", outputPath: txtPath } });
       assert.ok(!is.isError, is.content?.[0]?.text);

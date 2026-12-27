@@ -28,6 +28,7 @@ import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256,
 export async function editVideo({ signal, onProgress = () => {}, ...options }) {
   const inputPath = await ensureReadableFile(options.inputPath);
   await writeFile(inputPath + ".options.json", JSON.stringify(options));
+  if (options.analyzeOnly) return { tool: "edit-video", inputPath, analyzedOnly: true, analysisCached: false, originalDurationSec: 12.5, wordCount: 1, transcript: "[0:00] 1:Hello." };
   const path = await assertOutputPathAllowed(resolveOutputPath(inputPath, options.outputPath, "mp4", "-edited"), { overwrite: options.overwrite, inputPaths: [inputPath] });
   const name = basename(inputPath);
   if (name === "no-chrome.mp4") throw unsupportedError("Google Chrome is not installed.", "Install Chrome, then try again.");
@@ -144,6 +145,17 @@ describe("edit-video command", () => {
     assert.deepEqual([second.removeFillers, second.shortenPauses], [true, false]);
   });
 
+  it("passes chosen cuts and --analyze-only on, only when they are given", async () => {
+    const input = await video("chosen.mp4");
+    assert.equal((await cli(input, "--cut", "12-16", "--cut", "40", "--keep-fillers", "--keep-pauses", "--json")).code, 0);
+    assert.deepEqual((await given(input)).cuts, [{ from: 12, to: 16 }, { from: 40 }]);
+    const listed = await cli(input, "--analyze-only");
+    assert.equal(listed.stdout, "[0:00] 1:Hello.\n");
+    assert.deepEqual(await given(input), { inputPath: input, overwrite: false, removeFillers: true, shortenPauses: true, analyzeOnly: true, offline: false });
+    const { ok, transcript } = JSON.parse((await cli(input, "--analyze-only", "--json")).stdout);
+    assert.deepEqual([ok, transcript], [true, "[0:00] 1:Hello."]);
+  });
+
   it("answers to the MCP name", async () => {
     const input = await video("alias.mp4");
     const { code, stdout } = await start(["edit_video", input, "--json"]).done;
@@ -166,6 +178,7 @@ describe("edit-video command", () => {
       [[], /Missing video file path/],
       [[input, input], /single video file/],
       [[input, "--keep-fillers", "--keep-pauses"], /Nothing to edit/],
+      [[input, "--cut", "the first line"], /--cut needs numbers such as 12-16/],
       [[input, "--shorten-pauses"], /Unknown option/],
     ]) {
       const { code, stdout } = await cli(...args, "--json");
@@ -191,7 +204,7 @@ describe("edit-video command", () => {
     }
   });
 
-  it("lets the edit clean up when it is stopped", { skip: process.platform === "win32" }, async () => {
+  it("lets the edit clean up when it is stopped", { skip: process.platform === "win32" && "needs POSIX SIGTERM/SIGINT" }, async () => {
     const input = await video("slow.mp4");
     for (const signal of ["SIGTERM", "SIGINT"]) {
       await Promise.all([".started", ".cleaned"].map((end) => rm(input + end, { force: true })));
@@ -205,7 +218,7 @@ describe("edit-video command", () => {
     }
   });
 
-  it("ends at once on a second signal, even if the edit will not stop", { skip: process.platform === "win32" }, async () => {
+  it("ends at once on a second signal, even if the edit will not stop", { skip: process.platform === "win32" && "needs POSIX SIGTERM/SIGINT" }, async () => {
     const input = await video("stuck.mp4");
     const { child, done } = start(["edit-video", input]);
     assert.ok(await until(() => existsSync(input + ".started")));
@@ -228,6 +241,18 @@ describe("edit_video over MCP", () => {
   });
   after(() => client.close());
   const call = (args, options) => client.callTool({ name: "edit_video", arguments: args }, undefined, options);
+
+  it("lists the words, then takes the cuts, and refuses a cut without a number", async () => {
+    const input = await video("mcp-chosen.mp4");
+    const listed = await call({ inputPath: input, analyzeOnly: true });
+    assert.equal(listed.structuredContent.transcript, "[0:00] 1:Hello.");
+    assert.ok(!("path" in listed.structuredContent));
+    const cuts = [{ from: 3, to: 5 }];
+    const cut = await call({ inputPath: input, cuts, removeFillers: false, shortenPauses: false });
+    assert.ok(!cut.isError, JSON.stringify(cut));
+    assert.deepEqual((await given(input)).cuts, cuts);
+    assert.ok((await call({ inputPath: input, cuts: [{ to: 5 }] })).isError);
+  });
 
   it("opens the browser tool for an empty call", async () => {
     const { structuredContent, isError } = await call({});
@@ -273,7 +298,7 @@ describe("edit_video over MCP", () => {
     assert.ok(!(await call({ inputPath: input })).isError);
   });
 
-  it("cancels, and cleans up when the server closes during an edit", { skip: process.platform === "win32" }, async () => {
+  it("cancels, and cleans up when the server closes during an edit", { skip: process.platform === "win32" && "needs POSIX abort of a child MCP session" }, async () => {
     const input = await video("slow.mp4");
     const reset = () => Promise.all([".started", ".cleaned"].map((end) => rm(input + end, { force: true })));
     await reset();

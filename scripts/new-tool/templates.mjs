@@ -160,9 +160,14 @@ export const flatIcon = (o) => buildFlatIcon(o, marker(o.id));
 export const toolArt = (o) => buildToolArt(o, marker(o.id));
 export const starterWebp = (o) => buildStarterWebp(o);
 
-// Ten unique starter phrases per discovery folder, grounded in the tool's title,
+// Search sets the loop's fixer cannot read. tests/new-tool.test.mjs keeps this the same as SEALED_SETS in scripts/loop/targets.mjs.
+export const HELD_OUT_SETS = ["holdout-v3", "adversarial-v2"];
+
+// Ten unique starter phrases per discovery folder. The held-out sets start empty, because
+// phrases made here would repeat the ones in the tuning sets. Starters are grounded in the tool's title,
 // action, input noun and keywords. Replace with real user phrasings before shipping.
 export function phrases(o, setOrHoldout) {
+  if (HELD_OUT_SETS.includes(setOrHoldout)) return "[]\n";
   const holdout = typeof setOrHoldout === "boolean" ? setOrHoldout : setOrHoldout !== "queries";
   const t = o.title;
   const low = o.title.toLowerCase();

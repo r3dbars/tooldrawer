@@ -1,7 +1,7 @@
 // Check deterministic file outputs with an independent expected file.
 // node prove-local.mjs id input expected externalDirectory
 import { createRequire } from "node:module";
-import { fingerprint, imageScore } from "./evidence.mjs";
+import { fingerprint, exportExtension, scoreEvidence } from "./evidence.mjs";
 import { batchExport, checkBatchSummary, localRequest, verifyLocal } from "./local-evidence.mjs";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -52,7 +52,7 @@ function readJsonSafe(filePath) {
 }
 
 const [id, input, expected, dir, option, companion, ...rest] = process.argv.slice(2);
-const usage = "node prove-local.mjs id input expected externalDirectory [--option file] (offline, exact file comparison)";
+const usage = "node prove-local.mjs id input expected externalDirectory [--option file] (offline, exact by default)";
 if (id === "--help") { console.log(usage); process.exit(0); }
 if (option && (!/^--[a-z]+(-[a-z]+)*$/.test(option) || !companion)) throw Error(usage);
 const flags = option ? [option, resolve(companion)] : [];
@@ -65,14 +65,14 @@ const { Client } = sdk("@modelcontextprotocol/sdk/client/index.js");
 const { StdioClientTransport } = sdk("@modelcontextprotocol/sdk/client/stdio.js");
 const bin = resolve("packages/tooldrawer/bin/tooldrawer.mjs");
 const reference = fingerprint(resolve(expected));
-const scorer = process.env.TD_TRIAL_SCORER;
+const scorer = process.env.TD_TRIAL_SCORER || undefined;
 const trial = { input: resolve(input), expected: resolve(expected), option, companion, scorer, modelOff: process.env.TD_TRIAL_MODEL_OFF };
 const commit = process.env.TD_TRIAL_COMMIT;
 const requestKey = localRequest(id, trial, commit);
 const output = join(canonicalPath(dir), "proof-" + requestKey.slice(0, 12));
 mkdirSync(output, { recursive: true });
 assert.equal(realpathSync(output), output, "Redirected proof directory");
-const path = surface => join(output, surface + extname(expected));
+const path = surface => join(output, surface + exportExtension(trial));
 const audit = () => ({ ...process.env, TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID().replaceAll("-", "").slice(0, 10) });
 
 const cpPath = join(output, "checkpoint.json");
@@ -85,7 +85,7 @@ const proof = { id, requestKey, surfaces: checkpoint.surfaces };
 const batchOut = join(output, "batch");
 
 function validate(surface, actual) {
-  if (scorer) imageScore(trial, ...new Set([proof.cli, actual.path].filter(Boolean)));
+  if (scorer) scoreEvidence(trial, ...new Set([proof.cli, actual.path].filter(Boolean)));
   else assert.equal(actual.sha256, reference.sha256, "Saved file differs from expected output");
   proof[surface] = actual.path;
   if (surface === "cli") Object.assign(proof, { bytes: actual.bytes, sha256: actual.sha256 });
@@ -101,7 +101,7 @@ function reusableSurface(surface) {
   const saved = checkpoint.surfaces[surface];
   if (!saved) return false;
   try {
-    const actual = surface === "batch" ? batchExport(batchOut, id, input) : fingerprint(path(surface));
+    const actual = surface === "batch" ? batchExport(batchOut, id, input, exportExtension(trial)) : fingerprint(path(surface));
     assert.deepEqual(saved, actual);
     validate(surface, actual);
     return true;
@@ -136,7 +136,12 @@ if (!reusableSurface("stdio")) {
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [bin, "mcp"], env: audit() }));
     const name = id.replaceAll("-", "_");
-    assert((await client.listTools()).tools.some(t => t.name === name));
+    // Past MAX_DIRECT_LOCAL_TOOLS the server lists find_tool and run_tool instead of every tool.
+    const listed = (await client.listTools()).tools.some(t => t.name === name);
+    if (!listed) {
+      const found = await client.callTool({ name: "find_tool", arguments: { query: name } });
+      assert(found.structuredContent?.matches?.some(t => t.mcpName === name), name + " is neither listed nor found");
+    }
     const result = await client.callTool({ name, arguments: {
       ...settings, inputPath: resolve(input), outputPath: path("stdio"), offline: true,
     } }, undefined, { timeout: 300000 });
@@ -151,10 +156,10 @@ if (!reusableSurface("batch")) {
   checkBatchSummary(batch);
   assert.equal(batch.outputDir, batchOut);
   assert.equal(batch.manifestPath, join(batchOut, "tooldrawer-batch.json"));
-  saveCheckpoint("batch", batchExport(batchOut, id, input));
+  saveCheckpoint("batch", batchExport(batchOut, id, input, exportExtension(trial)));
 }
 
 verifyLocal(output, id, trial, commit, proof);
-if (scorer) imageScore(trial, proof.cli, proof.stdio, proof.batch);
+if (scorer) scoreEvidence(trial, proof.cli, proof.stdio, proof.batch);
 atomicWriteJson(join(output, "proof.json"), proof);
 console.log(output);

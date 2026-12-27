@@ -10,22 +10,57 @@ The [video models](edit-video.md#model-files) come directly from pinned Hugging 
 
 The [reframing models](reframe-video.md#model-files) come from pinned Hugging Face revisions, about 23 MB in six files. The browser keeps them in the `td-reframe-video-v1` cache and rebuilds LR-ASD as ONNX on the device from its checked original. The local agent command uses the same pins and keeps the files in its own subfolder of the CLI cache.
 
+## Downloading a pinned file in a bundled worker
+
+For an `origins.json` file, use [fetchOriginAsset](../src/tools/origin-assets.js). By default it reads only a verified local copy. After the tool has approved the job, pass the decision with the job's signal. Never store the decision in the pin.
+
+```js
+const bytes = await fetchOriginAsset(origins, key, file, cacheName, {
+  allowDownload: approved, offline, signal, progress, note,
+});
+```
+
+On a missing or damaged copy, `offline: true` always stops with `offline`. Otherwise only `allowDownload: true` permits a request. A refused download returns a `cancelled` error. Aborting the signal also stops retries and host changes. Only the final host retries, up to four times between newly verified blocks. Replaying an old block never restores those tries.
+
 ## Summary
 
 - [`src/tools/model-files.json`](../src/tools/model-files.json) is the manifest. It pins each file's source revision, byte size, SHA-256 and one SHA-256 per 4 MiB block.
 - Files are served from the public R2 bucket `tooldrawer-models` at `https://models.tooldrawer.app/v1/<sha256>.bin`. The key is the lowercase hex SHA-256 of the original file. Objects never change.
 - A file with a `gzip` size is first requested as `<sha256>.bin.gz`. The browser decodes it, and the decoded bytes are checked against the original hashes.
-- A file with a `compact` entry (the two Kokoro weight files) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
+- A file with a `compact` entry (the two Kokoro weight files and Background Remover's IS-Net file) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
 - If the preferred copy fails, the next one is tried: compact, then gzip, then the original R2 object, then the pinned Hugging Face revision. The CLI and local MCP server use the same order, in [`assets.mjs`](../packages/tooldrawer/src/core/assets.mjs). They also keep the start of an interrupted download and ask the original R2 object for the rest with `Range`, since R2 ignores `Range` on a gzip object.
 - [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
 - A runtime module pinned by npm version (`"npm": "<package>@<version>"`, today only RNNoise for Clean Up Audio) goes through the same delivery on the page: gzip mirror copy, original mirror copy, then the pinned jsDelivr URL. See [Runtime modules](#runtime-modules).
 
-Image Upscaler has its own loaders and two models. Both are checked against a pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again.
+Image Upscaler has its own loaders. The same 4.9 MB Real-ESRGAN general v3 file is pinned in [`upscale-model.json`](../src/tools/upscale-model.json) for the website, chat panels and the CLI. It is checked against a pinned SHA-256 on download and again on every read from the cache, and a damaged copy is deleted and downloaded again.
 
-- **Website, 4x.** The 4.9 MB model is pinned in [`upscale-model.json`](../src/tools/upscale-model.json). The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js) workers share [`downloadPinned`](../src/tools/pinned-download.js), which uses the order above: gzip copy, original copy, then the pinned Hugging Face revision. A 404, a 5xx, a lost connection, 12 seconds without data or wrong bytes moves on to the next. The saved copy is keyed by the Hugging Face URL in `tooldrawer-compact-v1`, whichever host it came from. A switch is reported as `mirror_fallback` and `fallback_reason` on the load's `ready` mark.
-- **Chat panels and the CLI, 3x.** The 240 KB model comes only from a pinned Hugging Face revision. In a panel the browser verifies the whole response before exposing bytes. Allow 30 seconds per attempt and retry once on timeout, a network error or a server error. The pin matches the [CLI pin](../packages/tooldrawer/src/core/origin-models.json), and a test compares them.
+The [CPU](../src/tools/compact-worker.js) and [GPU](../src/tools/upscale-gpu.js) workers share [`downloadPinned`](../src/tools/pinned-download.js), which uses the order above: gzip copy, original copy, then the pinned Hugging Face revision. A 404, a 5xx, a lost connection, 12 seconds without data or wrong bytes moves on to the next. The saved copy is keyed by the Hugging Face URL in `tooldrawer-compact-v1`, whichever host it came from. A switch is reported as `mirror_fallback` and `fallback_reason` on the load's `ready` mark. The CLI uses the same pin through `scripts/sync-cli-shared.mjs` and the mirrored download in [`assets.mjs`](../packages/tooldrawer/src/core/assets.mjs). GPU inference is website-only.
 
 The [CPU upscaler worker](../src/tools/compact-worker.js) uses the same pinned ONNX Runtime version on the website and in chat. After 12 seconds without progress loading the runtime it can switch once from jsDelivr to its Fastly endpoint, taking the module and WASM together. Each new chunk restarts the WASM timer. The worker stops timing once it has all the bytes, so slow compilation does not count as a stalled download.
+
+Background Remover's workers (`cutoutScript` in [`inference.js`](../src/tools/inference.js) and [`cutout-gpu.js`](../src/tools/cutout-gpu.js)) pass the compact decoder to `installDelivery` for their second model, IS-Net, which loads only for a cutout with holes inside the subject.
+
+## Which path a new tool takes
+
+Start with a **bundled module worker and its own pin file**. Remove Fillers & Pauses, Reframe Video, Find Video Moments, Identify Speakers and Remove Background Music work this way, and the [new-tool skill](../.agents/skills/new-tool/SKILL.md) writes it with `--origins`. It needs four files in `src/tools/<id>/`:
+
+| File | What it holds |
+| --- | --- |
+| `origins.json` | The tool's pins, written by `npm run add-model -- <repo> --revision <commit> --files <a,b> --manifest src/tools/<id>/origins.json` |
+| `assets.js` | `listOriginAssets` and `fetchOriginAsset` from [`origin-assets.js`](../src/tools/origin-assets.js), with a cache name of its own |
+| `core.js` | Preparing the input and reading the output, shared with the CLI |
+| `worker.js` | The session and its messages. It imports the other files as usual, and the build bundles it. |
+
+It downloads from the pinned source, checks every block and the whole file, keeps one copy and checks that copy on each read. The generated `fetchAsset` reads only a saved copy until the job passes [`allowDownload: true`](#downloading-a-pinned-file-in-a-bundled-worker). Nothing needs an upload unless you set `"mirror": true`. `tests/worker-reuse.test.mjs` bundles these files for a made-up tool, runs them in a worker and lists exactly what the bundle contains.
+
+The other two paths belong to the tools that already use them. Extend them only for those tools:
+
+| Path | Used by | What to watch |
+| --- | --- | --- |
+| Worker text from `name.toString()`, with `installDelivery` replacing `fetch` | Text to Speech, Speech to Text, Background Remover | Each function is sent alone. It cannot use an import, a name outside itself, a page object or a relative path. The library must ask for the `resolve/main` address, or its request is not checked. |
+| Worker text with `downloadPinned` | Image Upscaler | The same limits. It loads one whole file. |
+
+`tests/source-rules.test.mjs` checks every function sent as text, including the image previews in `scripts/`. It also fails if a tool's `worker.js` reaches panel code.
 
 The rest of this guide covers the shared manifest path.
 
@@ -46,7 +81,7 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
    - It adds a gzip copy (level 9) only if it saves at least 32 KiB, and checks the copy decodes back to the original.
    - It writes `bytes`, `sha256`, 4 MiB `parts` and `gzip` into `model-files.json` in the existing format. It omits `repo` when it is `onnx-community/<key>`.
    - It ends with a "Next steps" list: each mirror object to upload, with its headers and upload command marked as needing approval. It never uploads.
-3. **Check every entry offline:** `npm run add-model -- --check`. It validates hash formats, part counts, gzip sizes, compact keys, revisions and the CLI copy. `npm run check` runs it.
+3. **Check every entry offline:** `npm run add-model -- --check`. It validates hash formats, part counts, gzip sizes, compact keys and revisions in every pin file under `src/tools`, and the CLI copy of the shared manifest. `npm run check` runs it.
 4. **Upload (with approval).** Upload new objects before the manifest change reaches any user. Never overwrite or delete an existing key: open tabs still use it.
    - `v1/<sha256>.bin`: the original bytes. `Cache-Control: public, max-age=31536000, immutable`.
    - `v1/<sha256>.bin.gz`: the gzip copy, keyed by the **original** hash. Add `Content-Encoding: gzip` and `Cache-Control: public, max-age=31536000, immutable, no-transform`.
@@ -87,7 +122,7 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 | A stalled network read fails after 12 s of no data. Hashing time does not count. | `inactivityMs` in `delivery.js`; `tests/stalled-read.test.mjs` |
 | The gzip object must decode to the original bytes. Hashes and sizes stay those of the original. | `checkedBody` with `compressed`; `tests/delivery.test.mjs` ("gzip delivery preserves decoded length") |
 | Gzip objects need `Content-Encoding: gzip` and `no-transform`. All objects need `immutable` and `Access-Control-Allow-Origin: *`. | `scripts/models.mjs --verify`, run by `scripts/release.mjs` |
-| Only `onnx/model.onnx` and `onnx/model_quantized.onnx` (Kokoro) have `compact` entries. Compact entries have exactly `bytes`, `parts`, `sha256`, `decoded`, no `gzip`, and `decoded` never equals the original hash. | `tests/kokoro-compact.test.mjs` ("manifest pins both compact Kokoro objects") |
+| Only `onnx/model.onnx` and `onnx/model_quantized.onnx` (Kokoro) and IS-Net's `onnx/model.onnx` (Background Remover's second opinion) have `compact` entries. Compact entries have exactly `bytes`, `parts`, `sha256`, `decoded`, no `gzip`, and `decoded` never equals the original hash. | `tests/kokoro-compact.test.mjs` ("manifest pins both compact Kokoro objects"); `tests/cutout-second-opinion.test.mjs` ("manifest pins IS-Net") |
 | Decoded compact bytes must match `bytes` and the `decoded` SHA-256 before any loader sees them. | `expand` in `delivery.js`; `tests/kokoro-compact.test.mjs` |
 | Decoded compact responses carry `x-tooldrawer-decoded: <decoded sha256>`. That header follows them into Cache Storage. Readers that expect the original file must skip entries with it. | `respond` in `delivery.js`; `kokoro-patch.js`; `tests/kokoro-compact.test.mjs` ("the Q8 rebuild skips a decoded FP32 entry") |
 | Displayed Kokoro sizes match the compact byte counts. | `tests/kokoro-compact.test.mjs` ("visible Kokoro sizes") |
@@ -100,7 +135,10 @@ Clean Up Audio's RNNoise is one self-contained JavaScript file with its weights 
 | Failure messages carry a fixed `code`, contain the word "download", and never include URLs or file names. | comment in `delivery.js`; `tests/telemetry-delivery.test.mjs` |
 | The manifest and its CLI copy must be byte-identical. | `node scripts/sync-cli-shared.mjs --check`, run by `npm run check` |
 | `cachedModel` stores only complete, size-checked bytes and rechecks the SHA-256 on every cache read. | `cached-model.js`; `tests/cached-model.test.mjs` |
-| The model libraries read their own saved files without checking them. When a CPU model fails to start, `dropDamaged` deletes each saved file that does not match its pin. Background Remover then downloads it and finishes the same job. The speech tools ask the person to try again. | `cached-model.js`, `inference.js`, `engine-runtime.js`; `tests/perf-tool-warm.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| CLI and local MCP cache files are written to a temp file, fsynced, SHA-256 checked, then renamed. A truncated or hash-mismatched cached file in the writable cache is deleted on the next load and fetched again. Abandoned `.tmp` and `.part` files are removed. A lock whose process is gone is freed after two missed heartbeats, or after 30 seconds if nobody can vouch for it. | `atomicWriteFile` / `saveModel`; `withModelLock`; `readVerifiedCacheFile`; `packages/tooldrawer/test/model-cache-integrity.test.mjs`, `cache.test.mjs`, `resume.test.mjs` |
+| When a CPU model fails to start, `dropDamaged` deletes saved files that fail their integrity checks. Background Remover downloads replacements and continues. Speech to Text retries once online after removing a damaged model or runtime. Offline, it keeps the recording so the person can reconnect and press Retry. Text to Speech asks the person to try again. | `cached-model.js`, `inference.js`, `engine-runtime.js`, `engine.js`; `tests/perf-tool-warm.test.mjs`, `tests/engine.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| Transformers.js also saves the ONNX Runtime files it runs on the processor. `dropDamaged` checks those against hashes in `cached-model.js`. Update the version and both hashes there with the library. | `tests/cached-model.test.mjs`, `tests/qa/model-recovery.spec.mjs` |
+| A video worker opened by its versioned address asks for its libraries by their own version, so the browser keeps them and the next file works without a connection. The version changes only with a library. | `video-libraries.js`, `src/worker/video-runtime.js`; `tests/mcp-video.test.mjs`, `tests/edit-video-runtime.test.mjs`, `tests/qa/offline-second-file.spec.mjs` |
 | After a failed session, the next load in that worker imports a fresh copy of the library, because Transformers.js keeps the failed one. | `load` in `inference.js` and `engine-runtime.js`; `tests/perf-tool-warm.test.mjs` |
 
 ## Failure and fallback
@@ -124,6 +162,28 @@ The count resets after a successful load, a page reload or an interrupted attemp
 `stats.dropped` holds the reason for an interruption. The page passes that reason back in `stats.backup` when it changes the order. Only the existing `stats.mirror_fallback` and `stats.fallback_reason` go on the worker's `ready` mark. The reason for the first switch comes from the status, code and error name alone. See [Fallback reasons](telemetry-reference.md#fallback-reasons) for the fixed labels.
 
 Other limits: the engine stops after 60 s without progress and each inference step has 90 s (`createEngine` in [`engine.js`](../src/tools/engine.js)). `cachedModel` waits at most 30 s for another tab's download lock, then loads on its own. `npm run models` runs three downloads at once. Its metadata HEADs time out after 10 s and retry up to 3 times. Full downloads time out after 300 s and never retry. A failed hash is never retried.
+
+## Without a connection
+
+**A tab that is already open and warm works with no connection at all:**
+
+- A tool that finished one file can do another, and save it.
+- A tool whose download stopped halfway says so. Verified small files stay saved. A large file that stopped starts over on the next try.
+- A damaged saved model needs a connection once, to replace it.
+
+**A website tool page also opens with no connection, after a reload or after the browser was closed,** once that tool has been ready on the device. The website's service worker, [`offline-worker.js`](../src/ui/offline-worker.js), answers when the network cannot. [`offline.js`](../src/ui/offline.js) decides when to keep something, and `scripts/build-offline-worker.mjs` lists what a build needs.
+
+- Nothing is kept until the open tool's model is saved. Then the worker keeps the website's own code (2.6 MB, about 0.8 MB to download), every tool's page, and the libraries the tool really loaded (up to about 24 MB). It never downloads a model.
+- The network always comes first. A saved copy answers only when the request fails, or when the site no longer has the file an older open page asks for.
+- Each build has a store of its own, which counts only when it is complete. An interrupted update leaves the last complete one in use. The store before it stays for tabs still open.
+- Every saved file has its SHA-256 and is checked when it is used. A damaged one is deleted and fetched again on the next visit with a connection. Our own files are checked against the build's hashes. For a library from a public host the hash is the one it had when it was saved.
+- Pages are saved by path alone, without the query or the hash. Files, text, results and usage events are never in these stores. **Clear cache** removes them with the models.
+- A new version of a library needs one visit with a connection. So does a video tool whose first job has not finished.
+- If a release is taken back to one without `/sw.js`, browsers keep the worker they have. Online visits still get the older site.
+- The homepage and the task pages do not open without a connection. Chat cards have no service worker.
+- Code a worker loads must match the list in [`offline-code.js`](../src/tools/offline-code.js), or it is not kept. After you add or update a library, run the test below.
+
+`tests/offline.test.mjs` runs the built worker against a stand-in network. `tests/qa/offline-restart.spec.mjs` closes a real browser and opens it again with no connection.
 
 ## What not to do
 

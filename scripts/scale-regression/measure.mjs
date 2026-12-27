@@ -2,6 +2,7 @@
 // scripts/new-tool.mjs generator. Each scale runs inside a fresh Node subprocess so ESM caches
 // never leak across scales.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -10,6 +11,7 @@ import { gzipSync } from "node:zlib";
 import { FEATURED_EIGHT, SYNTHETIC_TOOLS, sliceSynthetic } from "../../tests/fixtures/scale-catalog.mjs";
 import { measureBrowser } from "./browser.mjs";
 import { readLiveCatalogIds } from "./materialize.mjs";
+import { scoreSealedSearch } from "./sealed-search.mjs";
 import { REPO_ROOT, withIsolatedClone } from "./workspace.mjs";
 
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -28,13 +30,19 @@ function evalSearchSet(pairs, fn) {
   let staleBoundaryBlocked = 0;
   const times = [];
   const sampleMisses = [];
-  for (const { id, query } of pairs) {
+  const byTrainingStatus = {};
+  for (const { id, query, trainingStatus } of pairs) {
     const t0 = performance.now();
     const res = fn(query);
     times.push(performance.now() - t0);
     const ranked = res.ids;
     const pos = ranked.indexOf(id);
     if (pos === 0) top1++;
+    if (trainingStatus) {
+      const group = byTrainingStatus[trainingStatus] ??= { total: 0, top1: 0 };
+      group.total++;
+      if (pos === 0) group.top1++;
+    }
     if (pos >= 0 && pos < 3) top3++;
     if (pos >= 0) mrrSum += 1 / (pos + 1);
     if (res.boundary && res.boundary !== "no-tool" && ranked.length === 0) staleBoundaryBlocked++;
@@ -55,6 +63,7 @@ function evalSearchSet(pairs, fn) {
     p50Ms: pct(times, 50),
     p95Ms: pct(times, 95),
     sampleMisses,
+    byTrainingStatus,
   };
 }
 
@@ -81,11 +90,46 @@ function extractMainHtml(html) {
   return m ? m[1] : html;
 }
 
+// Reuse the exact full answers from the strict pass. Only the original
+// scope needs a separate search on the same scaled model.
+export function measureCatalogGrowth({ baseIds, liveCatalog, negQueries, searchTools }) {
+  const ids = liveCatalog.map(t => t.id);
+  const live = new Set(ids);
+  const original = new Set(baseIds);
+  if (live.size !== ids.length || !original.size || original.size !== baseIds.length ||
+      ids.some(id => typeof id !== "string" || !id) || baseIds.some(id => !live.has(id))) {
+    throw new Error("Invalid original scope or live catalog.");
+  }
+  if (negQueries.length !== 61) throw new Error("Expected all 61 historical negatives.");
+  const scope = Object.freeze(Object.fromEntries(baseIds.map(id => [id, true])));
+  let scopedRejected = 0;
+  const rows = Array.from(negQueries, ({ query, full }, i) => {
+    if (full?.totalLive !== live.size || typeof full.refused !== "boolean" ||
+        !Array.isArray(full.ids) || !Array.from(full.ids).every(id => live.has(id))) {
+      throw new Error("Invalid full-catalog prediction from the strict run.");
+    }
+    const scoped = searchTools(query, scope);
+    if (scoped?.totalLive !== original.size || !Array.isArray(scoped.liveMatches) ||
+        !Array.from(scoped.liveMatches).every(tool => original.has(tool?.id))) {
+      throw new Error("Invalid search result or out-of-scope match.");
+    }
+    if (scoped.boundary && !scoped.liveMatches.length) scopedRejected++;
+    return {
+      row: i + 1,
+      digest: createHash("sha256").update(query).digest("hex"),
+      refused: full.refused,
+      first: full.ids[0] ?? null,
+    };
+  });
+  return { scopedIds: Object.keys(scope), scopedRejected, prediction: { size: ids.length, ids, rows } };
+}
+
 export async function measureWorkspace(workDir, {
   scale = "current",
   baseIds = null,
   timings = {},
   runBrowser = false,
+  catalogAware = false,
   qaPort = Number(process.env.QA_PORT || 9135),
 } = {}) {
   const imp = (rel) => import(pathToFileURL(join(workDir, rel)).href);
@@ -125,6 +169,9 @@ export async function measureWorkspace(workDir, {
   const built = withBuildFiles(gen);
 
   const liveCatalog = TOOLS_CATALOG.filter((t) => t.status === "live");
+  if (catalogAware && scale === "current" && baseIds?.length !== liveCatalog.length) {
+    throw new Error("Original scope must cover the entire unscaled catalog.");
+  }
   const initialBaseIds = baseIds || readLiveCatalogIds(workDir);
   const baseIdSet = new Set(initialBaseIds);
   const addedCount = Math.max(0, liveCatalog.length - baseIdSet.size);
@@ -218,14 +265,18 @@ export async function measureWorkspace(workDir, {
   };
 
   // 4. Search quality (orig holdout, negatives, new-tool held-out, exact ID/MCP lookup)
+  // Keep the mixed historical gate, but report how much came from sets
+  // actually used to build this workspace's model. Excluded sets are historic too.
+  const { default: { sets } } = await imp("src/tools/search-model.generated.js");
   const origHoldoutPairs = [];
   const negQueries = [];
   for (const setName of ["holdout", "holdout-v3", "adversarial-v2"]) {
+    const trainingStatus = sets.includes(setName) ? "training" : "excluded";
     const dir = join(workDir, "tests", setName);
     for (const id of baseIdSet) {
       const f = join(dir, id + ".json");
       if (existsSync(f)) {
-        for (const query of JSON.parse(readFileSync(f, "utf8"))) origHoldoutPairs.push({ id, query });
+        for (const query of JSON.parse(readFileSync(f, "utf8"))) origHoldoutPairs.push({ id, query, trainingStatus });
       }
     }
     const negFile = join(dir, "unsupported.json");
@@ -253,8 +304,11 @@ export async function measureWorkspace(workDir, {
 
   let negCorrect = 0;
   const negFpSamples = [];
-  for (const { query } of negQueries) {
+  for (const negative of negQueries) {
+    const { query } = negative;
     const r = searchTools(query);
+    // Snapshot the first choice and refusal together before any other search.
+    negative.full = { totalLive: r.totalLive, refused: Boolean(r.boundary), ids: r.liveMatches.map(t => t.id) };
     if (r.boundary && r.liveMatches.length === 0) negCorrect++;
     else if (negFpSamples.length < 10) negFpSamples.push({ query, got: r.liveMatches.slice(0, 3).map((t) => t.id) });
   }
@@ -289,6 +343,7 @@ export async function measureWorkspace(workDir, {
       sampleFalsePositives: negFpSamples,
     },
     exactLookupCollisions,
+    sealedFindTool: scoreSealedSearch(searchTools, liveCatalog.map((t) => t.id)),
   };
 
   // 5. MCP context & grading
@@ -327,8 +382,20 @@ export async function measureWorkspace(workDir, {
     ? await measureBrowser(workDir, worker, ASSETS, { qaPort })
     : { skipped: true, reason: "fast mode (pass --mode full for headless Chrome)" };
 
+  // Private checker input travels only to the parent. Never include examples
+  // from the historical or held-out sets in the opt-in report.
+  if (catalogAware) {
+    for (const group of [search.originalHoldout, search.newToolsHeldOut]) {
+      delete group.findTool.sampleMisses;
+      delete group.rankTools.sampleMisses;
+    }
+    delete search.negativesFindTool.sampleFalsePositives;
+    delete search.sealedFindTool?.unsupported?.sampleFalsePositives;
+    delete search.sealedFindTool?.newTools?.sampleMisses;
+  }
   return {
     scale,
+    ...(catalogAware && { growth: measureCatalogGrowth({ baseIds, liveCatalog, negQueries, searchTools }) }),
     catalogTotal: liveCatalog.length,
     baseCount: baseIdSet.size,
     added: addedCount,

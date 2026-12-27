@@ -5,12 +5,25 @@
 import { z } from "zod";
 import { basename, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { compositionFor } from "./core/composition.mjs";
+import { compositionFor, formatList, recordingFormats, FIND_MOMENTS_VIDEO, MAX_SPEAKERS } from "./core/composition.mjs";
 
 function mimeForSpeakerFormat(format, outputPath, mimeForTranscriptFormat) {
   const ext = typeof outputPath === "string" ? extname(outputPath).toLowerCase() : "";
   const resolved = format ?? (ext === ".srt" ? "srt" : ext === ".vtt" ? "vtt" : ext === ".txt" ? "txt" : "json");
   return mimeForTranscriptFormat(resolved);
+}
+
+function pushLocalFileLink(content, filePath, mimeType, size) {
+  if (typeof filePath !== "string" || !filePath) return;
+  const abs = resolve(filePath);
+  const link = {
+    type: "resource_link",
+    uri: pathToFileURL(abs).href,
+    name: basename(abs),
+    mimeType,
+  };
+  if (typeof size === "number") link.size = size;
+  content.push(link);
 }
 
 function mimeForRemoveMusic(result) {
@@ -38,15 +51,15 @@ export function createMediaTools({
         _meta: { "tooldrawer.app/composition": compositionFor("find-moments") },
         description:
           "Find matching moments in a local video using plain-English queries, a reference photo or automatic highlights with TinyCLIP. " +
-          "For how-to questions or missing input, call with {} for a free browser tool. " +
+          "Pass {} for a free browser tool. " +
           "Use it to locate scenes or highlights and export MP4 clips or JPEG thumbnails via exportClipsDir or thumbnailsDir. " +
-          "Pass query, queries or imagePath to search, or omit them for highlights. " +
-          "Not for speech transcripts (use transcribe), speaker diarization (use identify_speakers), cutting fillers or pauses (use edit_video), or vertical 9:16 cropping (use reframe_video). " +
-          "Requires ffmpeg on PATH; the first call downloads ~89 MB once and runs offline after. The video is never uploaded. " +
-          "Writes JSON when outputPath is set (only replaces if overwrite is true) and returns ranked moments, scores and clip paths.",
+          "Pass query, queries or imagePath to search, or omit them for highlights. Automatic highlights ignore minScore. " +
+          "Not for speech transcripts (use transcribe), speaker diarization (use identify_speakers), cutting fillers or pauses (use edit_video), vertical 9:16 cropping (use reframe_video), or trimming to a set duration. " +
+          "Requires FFmpeg and an ~89 MB model download. Video is never uploaded. " +
+          "Returns ranked moments, scores and any clip paths. Pass outputPath to save JSON with chapters (only replaces if overwrite is true) and full=true for per-query lists.",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
-            .describe("Absolute path to a local video file, e.g. demo.mp4 (MP4, MOV, MKV or WebM; requires ffmpeg)."),
+            .describe(`Absolute path to a local video file, e.g. demo.mp4 (${formatList(FIND_MOMENTS_VIDEO)}; requires ffmpeg).`),
           query: z.string().trim().min(1).max(500).optional()
             .describe('Plain-English visual description to search for, e.g. "whiteboard diagram" (up to 500 chars). Omit for highlights.'),
           queries: z.array(z.string().trim().min(1).max(500)).min(1).max(25).optional()
@@ -89,16 +102,12 @@ export function createMediaTools({
           const reply = await toolReply("find-moments", result, "application/json", { full });
           if (Array.isArray(result?.exportedClips)) {
             for (const clip of result.exportedClips) {
-              if (typeof clip?.path !== "string" || !clip.path) continue;
-              const absClip = resolve(clip.path);
-              const link = {
-                type: "resource_link",
-                uri: pathToFileURL(absClip).href,
-                name: basename(absClip),
-                mimeType: "video/mp4",
-              };
-              if (typeof clip.bytes === "number") link.size = clip.bytes;
-              reply.content.push(link);
+              pushLocalFileLink(reply.content, clip?.path, "video/mp4", clip?.bytes);
+            }
+          }
+          if (Array.isArray(result?.thumbnails)) {
+            for (const thumb of result.thumbnails) {
+              pushLocalFileLink(reply.content, thumb?.path, "image/jpeg", thumb?.bytes);
             }
           }
           return reply;
@@ -111,26 +120,26 @@ export function createMediaTools({
         title: "Identify Speakers",
         _meta: { "tooldrawer.app/composition": compositionFor("identify-speakers") },
         description:
-          "Identify who speaks and when (up to 8 speakers) in a local audio or video file with Nemotron-3-Diarization. " +
-          "For how-to questions or missing input, call with {} for a free browser tool. " +
+          `Identify who speaks and when (up to ${MAX_SPEAKERS} speakers) in a local audio or video file with Nemotron-3-Diarization. ` +
+          "Pass {} for a free browser tool. " +
           "Use it on interviews or podcasts to separate speaker turns and align a transcript via transcriptPath. " +
-          "Pass speakerNames to label voices, or omit outputPath to save <name>-speakers.json beside the input. " +
+          "Pass speakerNames to label voices. Without outputPath the tool saves <name>-speakers.<format> beside the input as JSON (default), SRT, VTT or TXT. " +
           "Not for transcribing speech (use transcribe), finding video moments (use find_moments), or separating music (use remove_music). " +
-          "WAV works directly; other formats need ffmpeg. The first call downloads ~83 MB once, then runs offline; audio is never uploaded. " +
+          "Use FFmpeg for non-WAV formats. The first run downloads ~83 MB. Audio is never uploaded. " +
           "Replaces a file only when overwrite is true and returns path, speakers, speakerCount and turnCount (set full=true for all turns).",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
-            .describe("Absolute path to a local audio or video file, e.g. interview.wav (WAV natively; MP3, M4A, OGG, WebM, FLAC, MP4 via ffmpeg)."),
+            .describe(`Absolute path to a local audio or video file, e.g. interview.wav (${recordingFormats()}).`),
           outputPath: z.string().trim().min(1).optional()
             .describe("Optional absolute destination path. Default: <name>-speakers.<format> beside the input. Refuses an existing file unless overwrite is true."),
           format: z.enum(["json", "srt", "vtt", "txt", "text"]).optional()
             .describe("Output format: one of json, srt, vtt or txt (text is accepted as an alias for txt). Default: inferred from outputPath extension, otherwise json."),
           transcriptPath: z.string().trim().min(1).optional()
             .describe("Optional absolute path to a ToolDrawer JSON, SRT or VTT transcript to align with detected speakers."),
-          speakerNames: z.array(z.string().trim().min(1)).max(8).optional()
-            .describe('Optional custom names for speakers in order of appearance, up to 8 names, e.g. ["Host", "Guest"].'),
-          maxSpeakers: z.number().int().min(1).max(8).optional()
-            .describe("Maximum number of speakers to keep, integer from 1 to 8 (default 8)."),
+          speakerNames: z.array(z.string().trim().min(1)).max(MAX_SPEAKERS).optional()
+            .describe(`Optional custom names for speakers in order of appearance, up to ${MAX_SPEAKERS} names, e.g. ["Host", "Guest"].`),
+          maxSpeakers: z.number().int().min(1).max(MAX_SPEAKERS).optional()
+            .describe(`Maximum number of speakers to keep, integer from 1 to ${MAX_SPEAKERS} (default ${MAX_SPEAKERS}).`),
           minTurnSec: z.number().min(0.05).max(30).optional()
             .describe("Minimum speaking turn duration in seconds, from 0.05 to 30 (default 0.25)."),
           overwrite: z.boolean().optional()
@@ -162,17 +171,17 @@ export function createMediaTools({
         _meta: { "tooldrawer.app/composition": compositionFor("remove-music") },
         description:
           "Remove background music from a local audio or video file with SCNet and save a clean stereo voice WAV or stream-copied video. " +
-          "For how-to questions or missing input, call with {} for a free browser tool. " +
+          "Pass {} for a free browser tool. " +
           "Use it when speech sits over songs or music beds. " +
-          "Pass stem to save voice (default), music or both, or set keepVideo=false for audio only. " +
-          "Not for room noise or pauses (use clean_audio), cutting video fillers (use edit_video), or speaker labels (use identify_speakers). " +
-          "WAV works directly; other formats need ffmpeg. The first call downloads ~43 MB once, then runs offline; files are never uploaded. " +
-          "Replaces a file only when overwrite is true and returns path, musicPath, durationSec, musicRemovedDb and voiceRatio.",
+          "Pass stem to save voice (default), music or both. Video outputs support MP4, M4V, MOV, MKV and WebM. For audio only use a .wav path or keepVideo=false. " +
+          "Not for composing or generating music, room noise or pauses (use clean_audio), cutting video fillers (use edit_video), or speaker labels (use identify_speakers). " +
+          "Use FFmpeg for non-WAV formats. The model downloads ~43 MB once. Files are never uploaded. " +
+          "Replaces a file only when overwrite is true. Returns path, durationSec, musicRemovedDb and voiceRatio. Returns musicPath only for a separate music WAV.",
         inputSchema: z.strictObject({
           inputPath: z.string().trim().min(1).optional()
-            .describe("Absolute path to a local audio or video file, e.g. vlog.mp4 (WAV natively; MP3, M4A, FLAC, OGG, MP4, MOV, MKV, WebM via ffmpeg)."),
+            .describe(`Absolute path to a local audio or video file, e.g. vlog.mp4 (${recordingFormats()}).`),
           outputPath: z.string().trim().min(1).optional()
-            .describe("Optional absolute destination path (.wav, .mp4, .mov, .mkv or .webm). Default saves beside the input."),
+            .describe("Optional absolute destination path (.wav, .mp4, .m4v, .mov, .mkv or .webm). Default saves beside the input."),
           stem: z.enum(["voice", "music", "both"]).optional()
             .describe('Which separated stem to export: "voice" (default), "music" or "both". Melodic lead instruments without vocals can partially appear in the voice stem.'),
           musicOutputPath: z.string().trim().min(1).optional()
@@ -190,7 +199,11 @@ export function createMediaTools({
       handler: measured("remove-music", async ({ full, ...args }, { signal, onProgress }) => {
         return await enqueueInference(async () => {
           const result = await jobs.run("remove-music", { ...args, full: Boolean(full) }, { signal, onProgress });
-          return await toolReply("remove-music", result, mimeForRemoveMusic(result), { full });
+          const reply = await toolReply("remove-music", result, mimeForRemoveMusic(result), { full });
+          if (typeof result?.musicPath === "string" && result.musicPath && result.musicPath !== result.path) {
+            pushLocalFileLink(reply.content, result.musicPath, "audio/wav", result.musicBytes);
+          }
+          return reply;
         }, signal);
       }),
     },

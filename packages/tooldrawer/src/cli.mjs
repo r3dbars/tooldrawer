@@ -1,12 +1,10 @@
-import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
-import { formatBytes, localPath, stderrLog } from "./core/io.mjs";
-import { compositionFor } from "./core/composition.mjs";
-import { receiptFor, withoutBytes } from "./core/receipt.mjs";
+import { EXIT_CODES, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
+import { aboutTool } from "./cli-list.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { MAX_AUDIO_HOURS, MAX_SPEAKERS, MAX_VIDEO_MINUTES } from "./core/composition.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { LOCAL_NAME } from "./shared/connectors.js";
@@ -67,9 +65,24 @@ function hasFlagBeforeDoubleDash(argv, flag) {
   return false;
 }
 
+function numberRangeLabel({ minimum: min = -Infinity, maximum: max = Infinity, exclusiveMinimum, exclusiveMaximum }) {
+  const lo = exclusiveMinimum !== undefined
+    ? `> ${exclusiveMinimum}`
+    : Number.isFinite(min) ? `>= ${min}` : null;
+  const hi = exclusiveMaximum !== undefined
+    ? `< ${exclusiveMaximum}`
+    : Number.isFinite(max) ? `<= ${max}` : null;
+  if (exclusiveMinimum === undefined && exclusiveMaximum === undefined && Number.isFinite(min) && Number.isFinite(max)) {
+    return `between ${min} and ${max}`;
+  }
+  if (lo && hi) return `${lo} and ${hi}`;
+  return lo ?? hi ?? "a finite number";
+}
+
 // The limits are the ones in the catalog's schema for this option.
-function parseFiniteNumber(raw, flagName, { type, minimum: min = -Infinity, maximum: max = Infinity }) {
+function parseFiniteNumber(raw, flagName, schema = {}) {
   if (raw === undefined) return undefined;
+  const { type, minimum: min = -Infinity, maximum: max = Infinity, exclusiveMinimum, exclusiveMaximum } = schema;
   const trimmed = String(raw).trim();
   if (!trimmed) {
     throw inputError(`${flagName} requires a numeric value.`);
@@ -81,14 +94,10 @@ function parseFiniteNumber(raw, flagName, { type, minimum: min = -Infinity, maxi
   if (type === "integer" && !Number.isInteger(num)) {
     throw inputError(`${flagName} must be an integer (received "${raw}").`);
   }
-  if (num < min || num > max) {
-    const range =
-      Number.isFinite(min) && Number.isFinite(max)
-        ? `between ${min} and ${max}`
-        : Number.isFinite(min)
-          ? `>= ${min}`
-          : `<= ${max}`;
-    throw inputError(`${flagName} must be ${range} (received ${num}).`);
+  const belowMin = exclusiveMinimum !== undefined ? num <= exclusiveMinimum : num < min;
+  const aboveMax = exclusiveMaximum !== undefined ? num >= exclusiveMaximum : num > max;
+  if (belowMin || aboveMax) {
+    throw inputError(`${flagName} must be ${numberRangeLabel(schema)} (received ${num}).`);
   }
   return num;
 }
@@ -119,56 +128,6 @@ async function readStreamText(stream, onWait) {
     clearTimeout(timer);
   }
   return Buffer.concat(chunks).toString("utf8");
-}
-
-function createProgressLogger(logErr, quiet) {
-  if (quiet) return undefined;
-  let lastStage = null;
-  let lastStepBucket = -1;
-  const downloadBuckets = new Map();
-
-  return (event) => {
-    if (!event) return;
-    if (typeof event === "string") {
-      logErr(event);
-      return;
-    }
-
-    if (typeof event.modelKey === "string" && typeof event.fileName === "string") {
-      const loaded = Number(event.loaded ?? 0);
-      const total = Number(event.total ?? 0);
-      const key = `${event.modelKey}/${event.fileName}`;
-      const pct = total > 0 ? Math.min(100, Math.floor((loaded / total) * 100)) : 0;
-      const bucket = pct === 100 ? 4 : Math.floor(pct / 25);
-      if (downloadBuckets.get(key) === bucket && pct < 100) return;
-      downloadBuckets.set(key, bucket);
-      const sizeText =
-        total > 0 ? `${formatBytes(loaded)} / ${formatBytes(total)} (${pct}%)` : formatBytes(loaded);
-      logErr(`[download] ${key}: ${sizeText}`);
-      return;
-    }
-
-    const stage = event.stage ?? "progress";
-    const message = event.message ?? stage;
-    const progress = typeof event.progress === "number" && Number.isFinite(event.progress)
-      ? Math.max(0, Math.min(1, event.progress))
-      : null;
-
-    if (progress === null) {
-      if (stage !== lastStage) {
-        lastStage = stage;
-        logErr(`[${stage}] ${message}`);
-      }
-      return;
-    }
-
-    const pct = Math.round(progress * 100);
-    const bucket = pct === 100 ? 5 : Math.floor(pct / 20);
-    if (stage === lastStage && bucket === lastStepBucket) return;
-    lastStage = stage;
-    lastStepBucket = bucket;
-    logErr(`[${stage}] ${message} (${pct}%)`);
-  };
 }
 
 // Stopping a video edit also has to close its browser, so the first Ctrl-C or
@@ -221,14 +180,14 @@ function mainHelpText() {
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
     "  cache         Prepare verified models for offline use, inspect or clear the cache",
-    "  doctor        Check Node, the cache, model files and the model host",
+    "  doctor        Check Node, FFmpeg, Chrome, the cache and which tools can run",
     "  help [cmd]    Show general help or help for a specific command",
     "",
     "Global Options:",
     "  --json        Emit strict JSON only to stdout ({ ok: true, ... } or { ok: false, error })",
     "  --offline     Run tools and batches with cached models only",
     "  --full        With --json on a single tool, print every field of a saved result",
-    "  -q, --quiet   Suppress progress notes on stderr",
+    "  -q, --quiet   Suppress progress. Use --quiet with find-moments because -q sets the query.",
     "  -h, --help    Show help",
     "  -V, --version Print version",
     "",
@@ -248,6 +207,23 @@ function mainHelpText() {
   ].join("\n");
 }
 
+// The beta server is started separately. Never accept a destination or
+// put a prompt or reference file in the link.
+const IMAGE_BETA_URL = "http://127.0.0.1:61548/generate-image?td_probe=audit";
+const IMAGE_BETA_HELP = [
+  "Usage: tooldrawer generate-image [--json]",
+  "Print the local Image Generator beta link. The CLI does not generate images.",
+  "Run npm run dev:flux:beta from the ToolDrawer repository, then open the link in a desktop browser with WebGPU.",
+  "Enter your prompt there, check the image and save the PNG.",
+].join("\n");
+
+function isImageHandoff(name) {
+  // The private preview launcher is available only in the source checkout.
+  return name === "generate-image" && process.env.TOOLDRAWER_FLUX_BETA === "1" &&
+    import.meta.url.endsWith("/packages/tooldrawer/src/cli.mjs") &&
+    existsSync(new URL("../../../scripts/flux-dev.mjs", import.meta.url));
+}
+
 const COMMAND_HELP = {
   speak: [
     "Usage: tooldrawer speak [text] [options]",
@@ -265,7 +241,7 @@ const COMMAND_HELP = {
     "  --compact            Use the compact ~35 MB weights (the default)",
     "  --no-compact         Use full quantized ~92 MB weights instead of ~35 MB compact",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --json               Print a short receipt with the path, size and SHA-256",
     "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
@@ -274,17 +250,18 @@ const COMMAND_HELP = {
   transcribe: [
     "Usage: tooldrawer transcribe <file> [options]",
     "",
-    "Transcribe English audio locally with Moonshine-Tiny ONNX. Recordings up to 12 hours.",
+    `Transcribe English audio or video locally with Moonshine Tiny (up to ${MAX_AUDIO_HOURS} hours).`,
     "",
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
     "  --overwrite          Replace the output file if it already exists",
-    "  --format <fmt>       Output format: text | json | srt | vtt (default: from the",
-    "                       --out file name, otherwise text). text is one paragraph",
-    "                       without times; the others have them",
-    "  --word-timestamps    Time English words for add-captions (up to 30 minutes, save as .json)",
+    "  --format <fmt>       Output format: text | json | srt | vtt (txt is an alias for",
+    "                       text; default: from the --out file name, otherwise text).",
+    "                       text is one paragraph without times; the others have them",
+    `  --word-timestamps    Time words for add-captions with Cohere (up to ${MAX_VIDEO_MINUTES} minutes, ~547 MB).`,
+    "                       Save as .json to keep individual word times.",
     "  --no-cache           Skip reading and saving recognized words with --word-timestamps",
-    "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
+    "  --chunk-sec <num>    Moonshine chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON only to stdout. With --out it is a short receipt",
     "                       with the path; without --out it holds the transcript",
@@ -296,11 +273,12 @@ const COMMAND_HELP = {
   upscale: [
     "Usage: tooldrawer upscale <file> [options]",
     "",
-    "Enlarge a still image up to 3×. Choose up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+    "Enlarge a still image up to 4×. Choose up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+    "PNG, JPEG, WebP, HEIC, AVIF, TIFF or GIF. HEIC needs ffmpeg with HEVC.",
     "  -o, --out <file>     Save PNG (default <name>-upscaled.png)",
     "  --overwrite          Replace the output file if it already exists",
     "  Preserves existing transparency. Skip cutout if the background is already clear.",
-    "  --width <px>         Export width up to 3× the original (default), preserving aspect ratio",
+    "  --width <px>         Export width up to 4× the original (default), preserving aspect ratio",
     "  --detail <0-100>     Strength of added detail (default 50)",
     "  --offline            Use only cached model files",
     "  --json               Print a short JSON receipt with the path",
@@ -313,6 +291,7 @@ const COMMAND_HELP = {
     "Usage: tooldrawer cutout <file> [options]",
     "",
     "Remove photo backgrounds locally with OR-MBG ONNX and export a PNG.",
+    "PNG, JPEG, WebP, HEIC, AVIF, TIFF or GIF. HEIC needs ffmpeg with HEVC.",
     "",
     "Options:",
     "  -o, --out <path>     Output PNG path",
@@ -323,7 +302,7 @@ const COMMAND_HELP = {
     "  --trim               Trim transparent padding around the subject",
     "  --square <px>        Center cutout on a square canvas of <px> x <px>",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --json               Print a short receipt with the path, size and SHA-256",
     "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
@@ -343,8 +322,8 @@ const COMMAND_HELP = {
     "  --shorten-pauses     Shorten long silent intervals between words",
     "  --keep-ms <num>      With --shorten-pauses, pause length to retain in ms (default: 450)",
     "  --min-ms <num>       With --shorten-pauses, minimum quiet interval to shorten in ms (default: 900)",
-    "  --offline            Accepted; Clean Audio never downloads (bundled runtime)",
-    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --offline            Skip diagnostics. The bundled runtime needs no model download.",
+    "  --json               Print a short receipt with the path, size and SHA-256",
     "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
@@ -352,7 +331,9 @@ const COMMAND_HELP = {
 
   "add-captions": [
     "Usage: tooldrawer add-captions <file> [options]",
-    "Burn word-timed English captions into MP4, up to 30 minutes. Uses FFmpeg and ffprobe first.",
+    "Burn word-timed English captions into MP4, up to 30 minutes. Uses Chrome by default.",
+    "FFmpeg and ffprobe can take over if Chrome cannot start or encode MP4.",
+    "Previews and dry runs require FFmpeg and ffprobe.",
     "  --config <file>      JSON style options using the same keys as local MCP",
     "  --font <family>      Installed font family, --font-size <pixels> sets the size (8–256)",
     "  --highlight-color <#RRGGBB>  Override preset accent, --text-color <#RRGGBB> for plain words",
@@ -363,13 +344,13 @@ const COMMAND_HELP = {
     "  --transcript <file>  Timed JSON or SRT/VTT (word timing estimated within subtitle cues)",
     "  --no-cache           Skip reading and saving recognized words",
     "  --progress-json      Send progress as JSON lines on stderr",
-    "  --dry-run            Check paths, supplied timings and FFmpeg without rendering",
+    "  --dry-run            Check inputs and return plannedOutput in JSON without saving a video",
     "  --format mp4         H.264 video with AAC audio when present",
     "  -o, --out <path>     Save as <name>-captioned.mp4 by default",
     "  --style <name>       highlight (default), karaoke, classic, stack, editorial, solo",
     "  --color <name>       gold (default), mint, pink, sky, white",
     "  --layout-file <file> Center captions between speakers in split scenes from Reframe Video JSON",
-    "  --words <file>       Reuse timed words JSON from the same timeline instead of transcribing",
+    "  --words <file>       Alias for --transcript. Choose either flag.",
     "  --offline            Use cached models only",
     "  --overwrite          Replace an existing output",
     "  --json               Return a short file receipt",
@@ -380,13 +361,17 @@ const COMMAND_HELP = {
   "edit-video": [
     "Usage: tooldrawer edit-video <file> [options]",
     "",
-    "Cut filler words and shorten long pauses in an English talking-head video up to",
-    "30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
+    "Cut filler words, long pauses and any words you choose from an English talking-head",
+    "video up to 30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
     "",
-    "For MP4s up to 5 minutes, FFmpeg and ffprobe can take over if Chrome cannot start.",
+    "To choose words, run --analyze-only first. It numbers every word and pause. Then pass",
+    "the numbers with --cut. Every run edits the original, so pass all the cuts to keep.",
+    "",
+    "If Chrome cannot start or encode MP4, FFmpeg and ffprobe can take over",
+    "for clips up to 5 minutes and 4,096 pixels per side.",
     "Longer clips need desktop Google Chrome that can make H.264 video and AAC sound. Chrome on a Mac",
-    "or Windows computer normally can. Chrome on Linux usually cannot make AAC, so the",
-    "command stops before downloading. Chrome runs in the background and opens no window.",
+    "or Windows computer normally can. Chrome on Linux usually cannot make AAC.",
+    "Chrome runs in the background and opens no window.",
     "Check yours with `tooldrawer doctor`.",
     "The first run downloads about 580 MB of model files. The video is never uploaded.",
     "",
@@ -400,11 +385,17 @@ const COMMAND_HELP = {
     "  --overwrite          Replace the output file if it already exists",
     "  --keep-fillers       Only shorten pauses",
     "  --keep-pauses        Only cut filler words",
+    "  --analyze-only       Print the numbered transcript and save no video",
+    "  --cut <from-to>      Cut these numbers, such as 12-16 or 40 (repeat for more)",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit a short JSON receipt with the path only to stdout",
+    "  --json               Print a short receipt with the path, size and SHA-256",
     "  --full               With --json, print every field of the result",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
+    "",
+    "Cut a false start:",
+    "  tooldrawer edit-video update.mp4 --analyze-only",
+    "  tooldrawer edit-video update.mp4 --cut 12-16 --cut 40 -o update-edited.mp4 --json",
     "",
     "The saved MP4 works as input for the next command (transcribe needs ffmpeg for MP4):",
     "  tooldrawer edit-video update.mp4 -o update-edited.mp4 --json",
@@ -419,9 +410,10 @@ const COMMAND_HELP = {
     "the original file.",
     "",
     "Uses Google Chrome by default so saved frames match the website. Falls back to FFmpeg",
-    "with libx264, AAC and ffprobe when Chrome cannot launch, or set TOOLDRAWER_VIDEO_ENGINE=ffmpeg.",
+    "with libx264, AAC and ffprobe if Chrome cannot launch or encode MP4.",
+    "Set TOOLDRAWER_VIDEO_ENGINE=ffmpeg to request FFmpeg directly.",
     "Check yours with `tooldrawer doctor`.",
-    "The first run downloads about 23 MB of model files. The video is never uploaded.",
+    "Speaker tracking downloads about 23 MB on first use. The video is never uploaded.",
     "",
     "The choice of speaker can be wrong. Inspect scenes with --analyze-only, adjust scenes",
     "or time ranges with --overrides (reusing the automatic local analysis cache), or open",
@@ -434,18 +426,18 @@ const COMMAND_HELP = {
     "  -o, --out <path>          Output MP4 path (default: <name>-vertical.mp4)",
     "  --mode <mode>             auto   follow the speaker (default)",
     "                            split  stack two people; a scene with one keeps following them",
-    "                            fit    keep the whole picture over a blurred copy; no models needed",
+    "                            fit    keep the whole picture over a blurred copy without tracking",
     "  --size <720|1080>         Output width in pixels (720x1280 or 1080x1920)",
     "  --no-auto-split           Disable automatic split screen during crosstalk in auto mode",
     "  --analyze-only            Inspect detected scenes and speakers without encoding an MP4",
     "  --overrides <json>        JSON array of per-scene or time-range framing overrides",
     "  --overrides-file <path>   Read overrides JSON array from a UTF-8 file",
-    "  --analysis-out <path>     Save raw analysis JSON to a file",
+    "  --analysis-out <path>     Save raw JSON when the run uses scene analysis",
     "  --analysis-in <path>      Reuse an analysis file saved from this same video and skip ML analysis",
     "  --no-analysis-cache       Bypass reading/writing the automatic local analysis cache",
     "  --overwrite               Replace existing output files",
     "  --offline                 Fail instead of downloading missing model files",
-    "  --json                    Emit a short JSON receipt with the path only to stdout",
+    "  --json                    Print a file receipt or, with --analyze-only, the scenes",
     "  --full                    With --json, print every field including detected scenes",
     "  -q, --quiet               Suppress stderr progress logs",
     "  -h, --help                Show this help",
@@ -473,21 +465,22 @@ const COMMAND_HELP = {
     "Options:",
     "  -q, --query <text>     Plain-English visual query (repeatable for multiple queries)",
     "  --image <path>         Match moments visually similar to a local reference photo",
-    "  --highlights           Discover standout visual and audio highlight moments",
+    "  --highlights           Find highlights (default without a query or image)",
     "  --top <n>              Maximum ranked moments to return (1-25, default: 5)",
     "  --fps <num>            Frame sampling rate (0.1-2.0, default: adaptive 1.0/0.5/0.25)",
-    "  --pad <sec>            Padding before and after each matched range in seconds (default: 2)",
-    "  --min-score <num>      Minimum similarity floor from -1 to 1 (default: 0.16; 0.35 for --image)",
+    "  --pad <sec>            Padding before and after each matched range in seconds (0-60, default: 2)",
+    "  --min-score <num>      Similarity floor from -1 to 1 (text 0.16, image 0.35, ignored for highlights)",
     "  --start <sec>          Start time of search window in seconds (default: 0)",
-    "  --end <sec>            End time of search window in seconds",
+    "  --end <sec>            End time of search window in seconds (greater than 0 and --start)",
     "  --export-clips <dir>   Export each matched moment as an MP4 clip into <dir>",
     "  --thumbnails <dir>     Save a JPEG thumbnail at each moment's peak frame into <dir>",
     "  --no-index-cache       Skip reading and writing the cached frame-embedding index",
-    "  -o, --out <path>       Write full JSON results and YouTube chapters to a file",
+    "  -o, --out <path>       Save ranked moments and YouTube chapters as JSON",
+    "  --output <path>        Alias for --out",
     "  --overwrite            Replace existing output, clip or thumbnail files",
     "  --offline              Fail instead of downloading missing model files",
     "  --json                 Emit JSON only to stdout",
-    "  --full                 With --json, include YouTube chapters and per-query results",
+    "  --full                 Add per-query lists to saved JSON. With --json, return them and chapters.",
     "  --quiet                Suppress stderr progress logs",
     "  -h, --help             Show this help",
   ].join("\n"),
@@ -495,17 +488,18 @@ const COMMAND_HELP = {
   "identify-speakers": [
     "Usage: tooldrawer identify-speakers <file> [options]",
     "",
-    "Identify who speaks and when (up to 8 speakers) in a local audio or video recording",
+    `Identify who speaks and when (up to ${MAX_SPEAKERS} speakers) in a local audio or video recording`,
     "using Nemotron-3-Diarization (Q4 ONNX). WAV works natively; other formats need ffmpeg.",
     "The first run downloads ~83 MB once. Optionally align an existing JSON, SRT or VTT transcript.",
     "",
     "Options:",
     "  -o, --out <path>       Destination file path (default: <name>-speakers.<format>)",
-    "  --format <fmt>         Output format: json | srt | vtt | txt (default: from output path, else json)",
+    "  --output <path>        Alias for --out",
+    "  --format <fmt>         json | srt | vtt | txt (alias: text). Defaults to the file extension or json.",
     "  --transcript <path>    Align detected speakers with a ToolDrawer JSON, SRT or VTT transcript",
     "  --speakers <a,b,...>   Comma-separated custom speaker names in order of appearance",
     "  --speaker <name>       Custom speaker name (repeatable; combines with --speakers)",
-    "  --max-speakers <1-8>   Maximum number of speakers to keep (default: 8)",
+    `  --max-speakers <1-${MAX_SPEAKERS}>   Maximum number of speakers to keep (default: ${MAX_SPEAKERS})`,
     "  --min-turn <sec>       Minimum speaking turn length in seconds (0.05-30, default: 0.25)",
     "  --overwrite            Replace the output file if it already exists",
     "  --offline              Fail instead of downloading missing model files",
@@ -519,14 +513,15 @@ const COMMAND_HELP = {
     "Usage: tooldrawer remove-music <file> [options]",
     "",
     "Separate speech from background music locally using SCNet (ONNX) at 44.1 kHz stereo.",
-    "WAV works natively; MP3, M4A, FLAC, OGG and video files (MP4, MOV, MKV, WebM) need ffmpeg.",
-    "Video inputs copy the original video stream losslessly by default.",
+    "WAV works natively; MP3, M4A, FLAC, OGG and video files (MP4, M4V, MOV, MKV, WebM) need ffmpeg.",
+    "Video inputs copy the original video stream by default unless the output ends in .wav.",
     "",
     "Options:",
     "  -o, --out <path>       Destination WAV or video path (default beside input)",
+    "  --output <path>        Alias for --out",
     "  --stem <name>          Which stem to save: voice (default) | music | both",
     "  --music-output <path>  Destination .wav path for the separated music stem",
-    "  --keep-video           Remux separated audio back into the video stream (default for video)",
+    "  --keep-video           Copy the video stream with the separated audio. Requires video output.",
     "  --audio-only           Export a 44.1 kHz stereo WAV even when the input is a video",
     "  --overwrite            Replace existing output files",
     "  --offline              Fail instead of downloading missing model files",
@@ -540,20 +535,23 @@ const COMMAND_HELP = {
     "Usage: tooldrawer batch <file-or-folder>... --steps <tool,tool> -o <folder> [options]",
     "",
     "Run the same steps over many files on this computer. Each step opens the file the",
-    "step before it saved. A file that fails does not stop the others. Run the same",
-    "command again to continue: finished files are skipped and failed ones are retried.",
-    "A folder adds the files directly inside it that the first step can open.",
+    "step before it saved. A file that fails does not stop the others, unless you pass",
+    "--fail-fast. Run the same command again to continue: finished files are skipped",
+    "and failed ones are retried. A folder adds the files directly inside it that the",
+    "first step can open.",
     "",
     "Options:",
     "  --steps <a,b>        Tools to run in order, by command name, separated by commas",
     "  -o, --out <folder>   Folder for the results and the manifest",
     "  -v, --voice <name>   Voice for every speak step, e.g. Emma (British)",
-    "  --width <px>         Width for every upscale step, up to 3× the input",
+    "  --width <px>         Width for every upscale step, up to 4× the input",
     "  --keep-pauses        Edit videos for fillers only",
     "  --solid-background   Cut out only the flat background touching the border",
     "  --format <fmt>       Output format for transcribe or identify-speakers: text | json | srt | vtt",
+    "                       (txt is an alias for text; identify-speakers also accepts txt as canonical)",
+    "  --fail-fast          Stop after the first file that fails; the rest stay pending",
     "  --offline            Fail instead of downloading missing model files",
-    "  --json               Emit counts and the manifest path as JSON only to stdout",
+    "  --json               Emit counts, per-file receipts and the manifest path as JSON only to stdout",
     "  -q, --quiet          Suppress progress and print only the output folder",
     "  -h, --help           Show this help",
     "",
@@ -573,8 +571,9 @@ const COMMAND_HELP = {
     "Usage: tooldrawer install [client] [options]",
     "",
     "Add the local MCP server to your AI apps, then start it once to check it.",
-    "Also install a personal ToolDrawer skill for supported agents. The shared",
-    "~/.agents skill can be discovered by other compatible agents on this computer.",
+    "Also install a personal ToolDrawer skill: Claude Code in ~/.claude, Codex in",
+    "$CODEX_HOME (default ~/.codex), Gemini CLI in ~/.gemini, Cursor in ~/.cursor,",
+    "plus a shared ~/.agents copy other compatible agents can discover.",
     "Without a client it sets up every supported app it finds. It shows each change",
     "and asks first, saves a backup of a file it edits, and keeps your other servers.",
     "",
@@ -599,9 +598,12 @@ const COMMAND_HELP = {
   ].join("\n"),
 
   list: [
-    "Usage: tooldrawer list [--json]",
+    "Usage: tooldrawer list [--query <task> [--limit <n>]] [--json]",
+    "       tooldrawer list --json --index [--query <task> [--limit <n>]]",
     "",
-    "List all local commands/MCP tools with model, size, and example invocation.",
+    "List local commands and MCP tools with model, size and example invocation.",
+    "Use --json --index for just the command names and what each one does.",
+    "Use --query to find matching tools. Run tooldrawer schema <command> for details.",
   ].join("\n"),
 
   schema: [
@@ -627,9 +629,11 @@ const COMMAND_HELP = {
     "Usage: tooldrawer doctor [--json] [--offline] [--site <url>]",
     "",
     "Check that this machine can run the local tools: Node version, OS and CPU,",
-    "a writable model cache, free disk, verified model files per tool, the model",
-    "host, and whether the site's /api/status pins the same models as this CLI.",
-    "Checks local FFmpeg encoders, ffprobe and canvas support, then tests the Chrome fallback.",
+    "a writable model cache, free disk, FFmpeg (encoders, ffprobe, canvas), Chrome",
+    "H.264/AAC MP4 encoding, verified model files, and a ready / needs-model-download",
+    "/ degraded / unavailable status for each of the 11 tools with a next step.",
+    "With --json, read `tools[]` (and `summary`) for agents; `labels` is counts and",
+    "fixed enums only, never a cache path or file name.",
     "Read-only: it never downloads models or reads your files.",
     "",
     "Options:",
@@ -637,8 +641,8 @@ const COMMAND_HELP = {
     "  --site <url>  Site to compare with (default: TOOLDRAWER_SITE or https://tooldrawer.app)",
     "  --json        Emit the report as JSON only to stdout",
     "",
-    "Exit codes: 0 ready (warnings allowed), 1 cache not writable, 3 model host",
-    "unreachable with models missing, 4 Node too old.",
+    "Exit codes: 0 ready (warnings and unavailable tools allowed), 1 cache not writable,",
+    "3 model host unreachable with models missing, 4 Node too old.",
   ].join("\n"),
 
   help: [
@@ -654,12 +658,6 @@ const COMMAND_HELP = {
   ].join("\n"),
 };
 
-// What `list` says about a tool. `schema` says the same, then prints its input and output schemas.
-const aboutTool = ({ jsonSchema, ...tool }) => ({
-  ...tool,
-  help: `tooldrawer ${tool.cliName} --help`,
-  composition: compositionFor(tool.cliName) ?? undefined,
-});
 const toolContract = (tool) => ({ ...aboutTool(tool), ...tool.jsonSchema });
 
 function formatHumanList() {
@@ -693,13 +691,19 @@ function commandFirst(argv) {
 export async function runCli(argv = process.argv.slice(2), io = {}) {
   argv = commandFirst(argv.map(String));
   const first = COMMAND_ALIASES.get(argv[0]?.toLowerCase()) ?? argv[0]?.toLowerCase();
+  // These commands only print catalog data, even on errors. Offline jobs still
+  // need delivery tracking so their receipts can name the source of a model.
+  if (!first || isImageHandoff(first) || ["help", "version", "list", "schema"].includes(first)) return executeCli(argv, io);
+
+  const runtime = await import("./cli-runtime.mjs");
   const tool = LOCAL_TOOLS.find(t => t.cliName === first);
   const skip = (!tool && first !== "batch") || argv.some(x => ["--help","-h","--offline"].includes(x));
-  const run = () => trackDelivery(() => executeCli(argv, io));
-  return skip ? run() : measure(tool?.cliName ?? "batch", VERSION, null, false, run);
+  const run = () => runtime.trackDelivery(() => executeCli(argv, io, runtime));
+  return skip ? run() : runtime.measure(tool?.cliName ?? "batch", VERSION, null, false, run);
 }
 
-async function executeCli(args, io) {
+async function executeCli(args, io, runtime = {}) {
+  const { createProgressLogger, deliveryFields, formatBytes, localPath, noteFailure, receiptFor, batchItemReceipt, withoutBytes } = runtime;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -712,12 +716,8 @@ async function executeCli(args, io) {
 
   const writeErr = (text, quiet = false) => {
     if (quiet) return;
-    if (stderr === process.stderr) {
-      stderrLog(text, { quiet });
-    } else {
-      const str = String(text ?? "");
-      stderr.write(str.endsWith("\n") ? str : `${str}\n`);
-    }
+    const str = String(text ?? "");
+    stderr.write(str.endsWith("\n") ? str : `${str}\n`);
   };
 
   // A saved result answers --json with a short receipt, so the file's contents
@@ -739,7 +739,7 @@ async function executeCli(args, io) {
   const schema = (command === "batch" ? BATCH : findTool(command))?.jsonSchema.input.properties;
 
   const writeHelp = (name) => {
-    const help = name ? COMMAND_HELP[name] : mainHelpText();
+    const help = isImageHandoff(name) ? IMAGE_BETA_HELP : name ? COMMAND_HELP[name] : mainHelpText();
     writeOut(wantsJson ? JSON.stringify({ ok: true, command: name, help }) : help);
   };
 
@@ -750,8 +750,27 @@ async function executeCli(args, io) {
         if (positionals.length > 1) throw inputError("Expected at most one command name.", "Usage: tooldrawer help [command]");
         const typed = positionals[0] ?? (values.help ? command : undefined);
         const name = COMMAND_ALIASES.get(typed?.toLowerCase()) ?? typed?.toLowerCase();
-        if (typed && !Object.hasOwn(COMMAND_HELP, name)) throw unknownCommandError(typed);
+        if (typed && !isImageHandoff(name) && !Object.hasOwn(COMMAND_HELP, name)) throw unknownCommandError(typed);
         writeHelp(name);
+        return EXIT_CODES.OK;
+      }
+
+      case "generate-image": {
+        if (!isImageHandoff(command)) throw unknownCommandError(first);
+        let values;
+        try {
+          ({ values } = parseArgs({ args: rest, strict: true, allowPositionals: false, options: HELP_OPTIONS }));
+        } catch {
+          // Parser errors can echo private input.
+          throw inputError("This command only prints a link. Enter prompts and choose reference images in the browser.");
+        }
+        if (values.help) {
+          writeHelp(command);
+          return EXIT_CODES.OK;
+        }
+        writeOut(wantsJson
+          ? JSON.stringify({ ok: true, command, mode: "browser-handoff", url: IMAGE_BETA_URL, generated: false })
+          : IMAGE_BETA_URL);
         return EXIT_CODES.OK;
       }
 
@@ -772,6 +791,7 @@ async function executeCli(args, io) {
           allowPositionals: false,
           options: {
             ...PRINT_OPTIONS,
+            index: { type: "boolean" },
             query: { type: "string" },
             limit: { type: "string" },
           },
@@ -781,6 +801,9 @@ async function executeCli(args, io) {
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
+        if (values.index && !jsonMode) {
+          throw inputError("--index needs --json.", "Run `tooldrawer list --json --index`.");
+        }
         const queryText = typeof values.query === "string" ? values.query.trim() : "";
         const limitVal = values.limit !== undefined
           ? parseFiniteNumber(values.limit, "--limit", { type: "integer", minimum: 1, maximum: 100 })
@@ -790,21 +813,26 @@ async function executeCli(args, io) {
           // Discovery also loads the MCP SDK and Zod. Only a filtered list needs it.
           const { searchLocalTools } = await import("./mcp-discovery.mjs");
           listed = searchLocalTools(queryText, LOCAL_TOOLS, limitVal ? { limit: limitVal } : {}).matches;
+        } else if (limitVal) {
+          listed = LOCAL_TOOLS.slice(0, limitVal);
         }
         if (jsonMode) {
+          // Keep the job descriptions from help without building the full list entries.
+          const describe = values.index ? ({ cliName, summary }) => ({ cliName, summary }) : aboutTool;
           writeOut(
             JSON.stringify({
               ok: true,
               name: "tooldrawer",
               version: VERSION,
-              ...(queryText ? { query: queryText, total: LOCAL_TOOLS.length } : {}),
+              ...(queryText ? { query: queryText, total: LOCAL_TOOLS.length } : limitVal ? { total: LOCAL_TOOLS.length } : {}),
               count: listed.length,
-              batch: aboutTool(BATCH),
-              tools: listed.map(aboutTool),
+              ...(values.index ? { schema: "tooldrawer schema <cliName>" } : {}),
+              batch: describe(BATCH),
+              tools: listed.map(describe),
             }),
           );
         } else {
-          writeOut(queryText
+          writeOut(queryText || limitVal
             ? (listed.length
               ? listed.map((t) => `  ${t.cliName.padEnd(18)} ${t.summary}`).join("\n")
               : `No local tools matched "${queryText}".`)
@@ -1039,6 +1067,7 @@ async function executeCli(args, io) {
             "solid-background": { type: "boolean" },
             out: { type: "string", short: "o" },
             format: { type: "string" },
+            "fail-fast": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
@@ -1072,29 +1101,36 @@ async function executeCli(args, io) {
             ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", schema.width) }),
             ...(values["keep-pauses"] && { keepPauses: true }),
             ...(values["solid-background"] && { solidBackground: true }),
+            ...(values["fail-fast"] && { failFast: true }),
             inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
             signal: cancelled, onProgress,
           });
         };
-        const { ok, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure } =
+        const { ok, total, succeeded, failed, skipped, pending, manifestPath, outputDir, omitted, warning, firstFailure, items } =
           await (signal ? work(signal) : cancelOnSignal(work));
-        const done = ok && failed === 0;
-        const { error } = done ? {} : serializeError(batchError({ total, failed, manifestPath }));
+        const done = Boolean(ok) && failed === 0 && !pending;
+        const { error } = done ? {} : serializeError(batchError({ total, failed, succeeded, manifestPath }));
+        const compactItems = Array.isArray(items) && batchItemReceipt ? items.map(batchItemReceipt) : undefined;
 
         if (jsonMode) {
           writeOut(JSON.stringify({
-            ok: done, total, succeeded, failed, skipped, manifestPath, outputDir, omitted, warning, firstFailure, error,
+            ok: done, total, succeeded, failed, skipped, ...(pending ? { pending } : {}),
+            manifestPath, outputDir, omitted, warning, firstFailure, error,
+            ...(compactItems && { items: compactItems }),
           }));
         } else {
           // `succeeded` already includes the files an earlier run finished.
-          const meta = [`${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`, failed > 0 && `${failed} failed`];
+          const meta = [
+            `${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`,
+            failed > 0 && `${failed} failed`, pending > 0 && `${pending} not started`,
+          ];
           if (omitted) meta.push(`${omitted.files} unsupported files and ${omitted.folders} subfolders left out`);
           if (warning && !quiet) meta.push(warning);
           writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
           if (warning && quiet) writeErr(warning);
           if (error) writeErr(`Error: ${error.message}\nHint: ${error.hint}`);
         }
-        return done ? EXIT_CODES.OK : EXIT_CODES.ERROR;
+        return batchExitCode({ failed, succeeded, pending: pending || 0 });
       }
 
       case "speak": {
@@ -1525,6 +1561,8 @@ async function executeCli(args, io) {
             overwrite: { type: "boolean" },
             "keep-fillers": { type: "boolean" },
             "keep-pauses": { type: "boolean" },
+            "analyze-only": { type: "boolean" },
+            cut: { type: "string", multiple: true },
             offline: { type: "boolean" },
             json: { type: "boolean" },
             full: { type: "boolean" },
@@ -1545,8 +1583,13 @@ async function executeCli(args, io) {
         if (positionals.length > 1) {
           throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
         }
-        if (values["keep-fillers"] && values["keep-pauses"]) {
-          throw inputError("Nothing to edit: --keep-fillers and --keep-pauses leave the video as it is.", "Pass only one of them, or neither.");
+        const cuts = values.cut?.map((range) => {
+          const [, from, to] = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(range) ?? [];
+          if (!from) throw inputError(`--cut needs numbers such as 12-16 or 40 (received "${range}").`, "See the numbers with --analyze-only.");
+          return { from: Number(from), ...(to && { to: Number(to) }) };
+        });
+        if (values["keep-fillers"] && values["keep-pauses"] && !cuts && !values["analyze-only"]) {
+          throw inputError("Nothing to edit: --keep-fillers and --keep-pauses leave the video as it is.", "Pass only one of them, neither, or add --cut.");
         }
 
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
@@ -1558,6 +1601,8 @@ async function executeCli(args, io) {
             overwrite: Boolean(values.overwrite),
             removeFillers: !values["keep-fillers"],
             shortenPauses: !values["keep-pauses"],
+            ...(values["analyze-only"] && { analyzeOnly: true }),
+            ...(cuts && { cuts }),
             offline: Boolean(values.offline),
             signal: cancelled,
             onProgress,
@@ -1565,18 +1610,21 @@ async function executeCli(args, io) {
         };
         const cleaned = withoutBytes(await (signal ? edit(signal) : cancelOnSignal(edit)));
 
-        if (jsonMode) {
+        if (cleaned.analyzedOnly) {
+          writeOut(jsonMode ? JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }) : cleaned.transcript);
+        } else if (jsonMode) {
           writeSaved("edit-video", cleaned, values.full);
         } else if (quiet) {
           writeOut(cleaned.path);
         } else {
-          const { fillerCuts, pauseCuts, held } = cleaned;
+          const { fillerCuts, pauseCuts, chosenWords = 0, held } = cleaned;
           const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
           const meta = [
             `${cleaned.durationSec.toFixed(2)}s`,
             fillerCuts > 0 && `${count(fillerCuts, "filler")} cut`,
             pauseCuts > 0 && `${count(pauseCuts, "pause")} shortened`,
-            fillerCuts + pauseCuts > 0 ? `-${cleaned.removedSec}s` : "nothing cut, saved a re-encoded copy",
+            chosenWords > 0 && `${count(chosenWords, "chosen word")} cut`,
+            cleaned.removedSec > 0 ? `-${cleaned.removedSec}s` : "nothing cut, saved a re-encoded copy",
             held > 0 && `${count(held, "possible cut")} left in`,
             formatBytes(cleaned.bytes),
           ];
@@ -1779,7 +1827,7 @@ async function executeCli(args, io) {
         const padSec = parseFiniteNumber(values.pad, "--pad", schema.padSec);
         const minScore = parseFiniteNumber(values["min-score"], "--min-score", schema.minScore);
         const startSec = parseFiniteNumber(values.start, "--start", schema.startSec);
-        const endSec = parseFiniteNumber(values.end, "--end", { minimum: 0 });
+        const endSec = parseFiniteNumber(values.end, "--end", schema.endSec);
         const rawQueries = Array.isArray(values.query) ? values.query : [];
         const query = rawQueries.length === 1 ? rawQueries[0] : undefined;
         const queries = rawQueries.length > 1 ? rawQueries : undefined;
@@ -2023,7 +2071,7 @@ async function executeCli(args, io) {
       typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_") ? inputError(err.message) : err;
 
     const serialized = serializeError(normalizedErr);
-    noteFailure(normalizedErr);
+    noteFailure?.(normalizedErr);
     if (command === "batch" && serialized.error.code === "aborted") {
       serialized.error.hint = "Finished files were kept. Run the same command again to continue.";
     }
@@ -2033,7 +2081,7 @@ async function executeCli(args, io) {
     }
 
     if (jsonMode) {
-      writeOut(JSON.stringify({ ...serialized, ...deliveryFields({ failed: true }) }));
+      writeOut(JSON.stringify({ ...serialized, ...deliveryFields?.({ failed: true }) }));
     } else {
       writeErr(`Error: ${serialized.error.message}`, false);
       if (serialized.error.hint) {

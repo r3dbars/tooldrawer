@@ -349,7 +349,7 @@ export const FIXTURES = Object.freeze([
       const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"], { budget: "upscale.cli" });
       assert.equal(json.tool, "upscale");
       assert.equal(json.detail, 50);
-      await assertEnlargedMug(ctx, await readWritten(json, out), 1536);
+      await assertEnlargedMug(ctx, await readWritten(json, out), 2048);
     },
     async mcp(ctx) {
       const out = path.join(ctx.dir, "mcp-enlarged.png");

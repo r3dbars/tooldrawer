@@ -12,6 +12,7 @@ import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from ".
 import { mixInSteps } from "./mono.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { assetBase } from "./asset-base.js";
+import { exampleLanding } from "../search-paths.js";
 import { DOWNLOAD_SIZE } from "./drawers.js";
 import { MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./limits.js";
 import { outputName, resetPicker, save } from "./controls.js";
@@ -22,10 +23,10 @@ import { createEngine, modelError, helperCount } from "./engine.js";
 
 // JFK inaugural address, 11 s. Same public sample as Xenova/transformers.js-docs
 // (resolve/main/jfk.wav), downmixed to the model's 16 kHz mono input rate.
-// Standalone /transcribe#example offers the homepage podcast clip instead.
+// Standalone /transcribe#example and task pages offer the homepage podcast clip instead.
 const SAMPLES = {
   "jfk-sample.wav": { url: assetBase + "/examples/jfk.wav", label: typeof __SITE_BUILD__ !== "undefined" ? "Try a sample" : "Try an 11-second sample", meta: "Sample" },
-  ...typeof __SITE_BUILD__ !== "undefined" && { "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" } },
+  "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" },
 };
 const TARGET_SR = 16000;
 // Moonshine cannot read less than about 0.06 s, and 0.1 s holds no word. The CLI has the same floor.
@@ -299,11 +300,19 @@ export function createTranscribeTool({
     if (saveEdits) edit.click();
     else discardEdits();
   };
+  // Retry can bring back the same words. A response from before the retry
+  // must not select them or unlock a newer Copy or TXT request.
+  let exportRevision = 0, actionsDisabled = true;
+  function resetExports() {
+    exportRevision++;
+    copyBtn.disabled = txtBtn.disabled = actionsDisabled;
+  }
   function updateMeta(label = lastLabel || SAMPLES[lastFilename]?.meta || lastFilename) {
     const count = lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
     metaEl.textContent = `${label} · ${count} ${count === 1 ? "word" : "words"}`;
-    const actionsDisabled = !count || !editor.hidden;
-    for (const button of [copyBtn, txtBtn, ...nextTools.children]) button.disabled = actionsDisabled;
+    actionsDisabled = !count || !editor.hidden;
+    resetExports();
+    for (const button of nextTools.children) button.disabled = actionsDisabled;
     if (sendBtn) sendBtn.disabled = actionsDisabled || sending;
     return count;
   }
@@ -553,6 +562,7 @@ export function createTranscribeTool({
     // A take's own load began with the recording; its failure is this run's.
     engine.preload(kind !== "mic" || !!extra?.retry);
     showError("");
+    resetExports();
     resultWrap.hidden = true;
     let failure = source ? "Could not read the file. Try choosing it again." :
       "Could not load the sample. Check your connection or choose a file.";
@@ -770,7 +780,7 @@ export function createTranscribeTool({
       if (job !== current) return;
       stats.read_ms = Math.round(performance.now() - mark);
       mark = performance.now();
-      failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
+      failure = "Could not read that file as audio. Try MP3, WAV, M4A, MP4, MOV or WebM.";
       processing();
       stats.stage = "decode";
       if (incompleteWav(buffer)) {
@@ -1201,7 +1211,7 @@ export function createTranscribeTool({
     if (file) handleFile(file, "drop");
   });
 
-  const sampleName = () => typeof __SITE_BUILD__ !== "undefined" && location.hash === "#example" ? "podcast-sample.mp3" : "jfk-sample.wav";
+  const sampleName = () => exampleLanding() ? "podcast-sample.mp3" : "jfk-sample.wav";
   const syncSample = () => { sampleBtn.textContent = SAMPLES[sampleName()].label; };
   syncSample();
   sampleBtn.addEventListener("click", () => {
@@ -1210,41 +1220,37 @@ export function createTranscribeTool({
     void transcribe(null, sampleName());
   });
 
-  copyBtn.addEventListener("click", async () => {
-    if (!lastTranscript || resultWrap.hidden) return;
-    const revision = resultRevision;
-    showError("");
-    copyBtn.classList.remove("done");
+  async function exportTranscript(button) {
+    if (!lastTranscript || resultWrap.hidden || button.disabled) return;
+    const revision = exportRevision;
+    button.disabled = true;
+    button.classList.remove("done");
     try {
-      const text = lastTranscript;
-      await copyResult(text);
-      if (text === lastTranscript && revision === resultRevision) {
-        edited = false;
-        flashDone(copyBtn);
+      if (button === copyBtn) {
+        showError("");
+        await copyResult(lastTranscript);
+      } else {
+        const blob = new Blob([lastTranscript + "\n"], { type: "text/plain;charset=utf-8" });
+        if (!await save(blob, outputName(lastFilename, "transcript.txt"))) return;
       }
-    } catch {
-      // copyResult reports copy_failed and the reason.
-      if (revision !== resultRevision) return;
-      window.getSelection()?.selectAllChildren(outputEl);
-      showError("Clipboard blocked. Use your device’s Copy command on the transcript.");
-    }
-  });
-
-  txtBtn.addEventListener("click", async () => {
-    if (!lastTranscript || resultWrap.hidden) return;
-    try {
-      const text = lastTranscript;
-      const blob = new Blob([text + "\n"], { type: "text/plain;charset=utf-8" });
-      const revision = resultRevision;
-      if (await save(blob, outputName(lastFilename, "transcript.txt")) && resultRevision === revision && text === lastTranscript) {
-        edited = false;
-        flashDone(txtBtn);
-      }
+      if (revision !== exportRevision) return;
+      edited = false;
+      flashDone(button);
     } catch (err) {
-      reportError("export", err, { tool: toolId });
-      showError("Download blocked here. Use Copy instead.");
+      // copyResult reports its own failures.
+      if (button === txtBtn) reportError("export", err, { tool: toolId });
+      if (revision !== exportRevision) return;
+      if (button === copyBtn) {
+        outputEl.focus({ preventScroll: true });
+        window.getSelection()?.selectAllChildren(outputEl);
+        showError("Clipboard blocked. Use your device’s Copy command on the transcript.");
+      } else showError("Download blocked here. Use Copy instead.");
+    } finally {
+      if (revision === exportRevision) button.disabled = false;
     }
-  });
+  }
+  copyBtn.addEventListener("click", () => exportTranscript(copyBtn));
+  txtBtn.addEventListener("click", () => exportTranscript(txtBtn));
 
   if (typeof __SITE_BUILD__ === "undefined") sendBtn.addEventListener("click", async () => {
     if (!lastTranscript || resultWrap.hidden || sendBtn.disabled || !isConnected?.()) return;
@@ -1263,7 +1269,7 @@ export function createTranscribeTool({
     });
     if (revision !== resultRevision) return;
     sending = false;
-    sendBtn.disabled = copyBtn.disabled;
+    sendBtn.disabled = actionsDisabled;
     if (sent !== lastTranscript) return;
     if (ok) flashDone(sendBtn);
     else {
@@ -1299,6 +1305,7 @@ export function createTranscribeTool({
       syncHostButton();
     },
     onDeactivate() {
+      resetExports();
       pauseReplay();
       clearPickerWatch();
       fileInput = resetPicker(fileInput);
@@ -1315,7 +1322,7 @@ export function createTranscribeTool({
     applyInput() {
       syncHostButton();
     },
-    dispose() { cancelJob(); dropSpare(); clearAudio(); keepTake(null); engine.clear(); },
+    dispose() { resetExports(); cancelJob(); dropSpare(); clearAudio(); keepTake(null); engine.clear(); },
     get isRecording() { return !!recorder; },
     clearCache() {
       cancelJob();

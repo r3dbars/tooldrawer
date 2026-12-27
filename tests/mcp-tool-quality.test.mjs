@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker/index.js";
+import { ALL_TOOLS } from "../src/worker/mcp.js";
 import { getToolById } from "../src/worker/catalog.js";
 
 async function listTools(path) {
@@ -18,8 +19,9 @@ async function listTools(path) {
 
 const full = await listTools("/mcp");
 const focused = await listTools("/mcp/claude");
-const editions = [["/mcp", full], ["/mcp/claude", focused]];
-const ALL_CALLS = new Set(full.map(t => t.name));
+// Tools past the direct-list cap still answer by name, so they are checked with the rest.
+const editions = [["/mcp", full], ["/mcp/claude", focused], ["every hosted call", ALL_TOOLS]];
+const ALL_CALLS = new Set(ALL_TOOLS.map(t => t.name));
 
 for (const [path, tools] of editions) {
   test(`${path} uses the same tool names as the catalog`, () => {

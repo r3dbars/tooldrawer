@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
-import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
+import { AGENT_COMMANDS, HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_NAME, LOCAL_PREFETCH, LOCAL_STDIO, REMOTE_NAME } from "../src/connectors.js";
 import { CLIENT_SETUP, CLIENTS_CHECKED, INSTALL_LINKS, clientSetup } from "../src/client-setup.js";
 import { CLIENTS_RUN, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
@@ -226,7 +226,7 @@ test("README, package README, llms-install.md, docs and /install match the catal
       assert.equal(version, VERSION, `${file}: says ${version}, package is ${VERSION}`);
     }
     // Local tool count.
-    const words = { 5: "five", 6: "six", 7: "seven", 8: "eight", 10: "ten", 11: "eleven" };
+    const words = { 5: "five", 6: "six", 7: "seven", 8: "eight", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen" };
     for (const [, count] of text.matchAll(/\b(\w+) (?:tools on local files|local tools)\b/gi)) {
       assert.ok([String(LOCAL_TOOLS.length), words[LOCAL_TOOLS.length], words[LOCAL_TOOLS.length][0].toUpperCase() + words[LOCAL_TOOLS.length].slice(1)].includes(count), `${file}: "${count} tools on local files", package has ${LOCAL_TOOLS.length}`);
     }
@@ -235,7 +235,11 @@ test("README, package README, llms-install.md, docs and /install match the catal
 
 test("setup offers the commands npm has and none it lacks", () => {
   // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. 0.10.0 added captions. Newer dev tools are not on npm yet.
-  assert.deepEqual(NOT_ON_NPM, ["find-moments", "identify-speakers", "remove-music"]);
+  assert.deepEqual(NOT_ON_NPM.slice(0, 3), ["find-moments", "identify-speakers", "remove-music"]);
+  for (const { id, cliName } of LOCAL_TOOLS) {
+    const page = id === "speak" ? "voice" : id;
+    assert.equal(NOT_ON_NPM.includes(page), !Object.hasOwn(LOCAL_CLI_EXAMPLES, page), `${cliName} is offered through npx or listed in NOT_ON_NPM, never both`);
+  }
   const local = (id) => INSTALL_TOOLS.find((tool) => tool.path === "/" + id).local;
   assert.equal(local("edit-video"), "edit_video");
   assert.equal(local("reframe-video"), "reframe_video");
@@ -260,12 +264,16 @@ test("setup offers the commands npm has and none it lacks", () => {
   assert.ok(page.includes(VIDEO_NOTE) && read("public/install.html").includes(VIDEO_NOTE));
   assert.ok(page.includes(BATCH_NOTE) && decodeHtml(read("public/install.html")).includes(BATCH_NOTE.replaceAll("`", "")));
   assert.match(VIDEO_NOTE, /Reframe Video needs the same setup\. Its local command needs version 0\.9\.0 or later/);
-  // The setup prompt and llms-install.md say how many calls a current server lists: each tool and run_batch.
-  assert.equal(LOCAL_TOOLS.length - NOT_ON_NPM.length + 1, 9);
-  assert.match(SETUP_PROMPT, /0\.10\.0 or later has nine, including add_captions, reframe_video and run_batch/);
+  // Check capabilities by name. A newer server can list extra tools.
+  const published = new Set([...INSTALL_TOOLS.map(tool => tool.local), "run_batch"]);
+  for (const call of ["speak", "transcribe", "add_captions", "reframe_video", "run_batch"]) {
+    assert.ok(published.has(call), call);
+    assert.ok(SETUP_PROMPT.includes(call), call);
+  }
+  assert.match(SETUP_PROMPT, /0\.10\.0 or later/);
   const install = read("llms-install.md");
   for (const name of [...LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName), "run_batch"]) assert.ok(install.includes("`" + name + "`"), `llms-install.md: ${name}`);
-  assert.match(VIDEO_NOTE, /local command cuts ums and long pauses only.*choose which words to cut, open it in chat or on the website/);
+  assert.match(VIDEO_NOTE, /0\.12\.0 or later it also cuts chosen words by number\. To pick words on screen, open it in chat or on the website/);
   // It ships inside the package and can be read beside an older copy, so it says how to check.
   const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];
   for (const [title, command] of [["Clean up a video", "list"], ["Make a wide video vertical", "list"], ["Run the same steps on many files", "batch --help"]]) {
@@ -290,7 +298,11 @@ test("the Remove Fillers & Pauses guide runs from npm or a checkout, then hands 
 
   const [result, calls] = [...guide.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => JSON.parse(m[1]));
   const schema = Object.fromEntries(LOCAL_TOOLS.map((tool) => [tool.mcpName, tool.jsonSchema]));
-  assert.deepEqual(Object.keys(result).filter((key) => key !== "ok").sort(), Object.keys(schema.edit_video.output.properties).sort());
+  // The guide shows a saved edit. A list of numbered words is the other result.
+  const { output } = schema.edit_video, check = new AjvJsonSchemaValidator().getValidator(output);
+  assert.ok(check(result).valid, check(result).errorMessage);
+  assert.equal(check({ ...result, analyzedOnly: true }).valid, false);
+  assert.deepEqual(Object.keys(result).filter((key) => key !== "ok" && !Object.hasOwn(output.properties, key)), []);
   for (const { name, arguments: args } of calls) for (const key of Object.keys(args)) assert.ok(key in schema[name].input.properties, `${name}.${key}`);
   assert.equal(calls[1].arguments.inputPath, calls[0].arguments.outputPath);
   for (const key of Object.keys(schema.edit_video.input.properties)) assert.ok(guide.includes("`" + key), `${key} is explained`);

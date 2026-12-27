@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
-import { receiptFor, withoutBytes } from "../src/core/receipt.mjs";
+import { BATCH_REASONS, batchItemReceipt, batchReceipt, receiptFor, withoutBytes } from "../src/core/receipt.mjs";
 
 const SECRET = "marmalade";
 const saved = { bytes: 1234, sha256: "a".repeat(64) };
@@ -9,14 +9,15 @@ const saved = { bytes: 1234, sha256: "a".repeat(64) };
 const RESULTS = {
   speak: {
     tool: "speak", path: "/out/a.wav", voice: "af_heart", voiceName: "Heart", speed: 1, durationSec: 2.5,
-    sampleRate: 24000, ...saved, cachedModel: true, characters: 40,
+    sampleRate: 24000, ...saved, cachedModel: true, warmSession: true, replay: false,
+    firstAudioMs: 120, wavMs: 400, generatedGroups: 2, reusedGroups: 0, characters: 40,
   },
   transcribe: {
     tool: "transcribe", inputPath: "/in/a.wav", outputPath: "/out/a.srt", model: "moonshine-tiny", durationSec: 9.1, ...saved,
   },
   cutout: {
     tool: "cutout", inputPath: "/in/a.jpg", path: "/out/a.png", width: 512, height: 512, originalWidth: 800, originalHeight: 600,
-    background: "transparent", transparentRatio: 0.4, trimmed: false, square: 512, ...saved, cachedModel: false,
+    background: "transparent", transparentRatio: 0.4, holesFound: 2, holesFilled: 1, trimmed: false, square: 512, ...saved, cachedModel: false,
   },
   "clean-audio": {
     tool: "clean-audio", inputPath: "/in/a.wav", path: "/out/a.wav", sampleRate: 48000, originalDurationSec: 9, durationSec: 8,
@@ -182,4 +183,42 @@ test("a complete reply leaves out raw bytes and keeps the rest", () => {
     segments: [{ text: "Hello.", start: 0 }, new Uint8Array(1)], warning: "", nested: { ok: false, bytes: 4, data: new Uint8Array(1) } };
   assert.deepEqual(withoutBytes(result),
     { path: null, segments: [{ text: "Hello.", start: 0 }], warning: "", nested: { ok: false, bytes: 4 } });
+});
+
+test("a batch receipt keeps counts, firstFailure and compact items", () => {
+  const raw = {
+    ok: false, total: 2, succeeded: 1, failed: 1, skipped: 0, pending: 0,
+    manifestPath: "/out/tooldrawer-batch.json", outputDir: "/out",
+    firstFailure: { file: "bad.wav", path: "/in/bad.wav", step: "transcribe", code: "invalid_input", reason: "corrupt_input" },
+    items: [
+      {
+        inputPath: "/in/ok.wav", status: "succeeded", reason: "ok", skipped: false, elapsedMs: 10,
+        outputs: [{ tool: "transcribe", path: "/out/ok.txt", bytes: 4, sha256: "ab" }],
+        text: SECRET,
+      },
+      {
+        inputPath: "/in/bad.wav", status: "failed", reason: "corrupt_input",
+        error: { step: "transcribe", code: "invalid_input", reason: "corrupt_input", message: "Could not read this recording." },
+      },
+    ],
+  };
+  const receipt = receiptFor("batch", raw);
+  assert.equal(receipt.tool, "batch");
+  assert.equal(receipt.path, raw.manifestPath);
+  assert.equal(receipt.manifestPath, raw.manifestPath);
+  assert.deepEqual(receipt.firstFailure, raw.firstFailure);
+  assert.equal(receipt.items.length, 2);
+  assert.equal(receipt.items[0].reason, "ok");
+  assert.ok(!("text" in receipt.items[0]));
+  assert.doesNotMatch(JSON.stringify(receipt), new RegExp(SECRET));
+  assert.deepEqual(batchReceipt(raw), receipt);
+  assert.deepEqual(receiptFor("batch", receipt), receipt);
+});
+
+test("every batch reason is a fixed label the item receipt keeps", () => {
+  assert.equal(BATCH_REASONS.length, new Set(BATCH_REASONS).size);
+  for (const reason of BATCH_REASONS) {
+    assert.equal(batchItemReceipt({ status: "failed", reason }).reason, reason);
+  }
+  assert.equal(batchItemReceipt({ status: "failed", reason: "not_a_reason" }).reason, undefined);
 });

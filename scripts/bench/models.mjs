@@ -1,7 +1,7 @@
 import { kittenRuntime } from "/kitten.js";
 import { installDelivery } from "/delivery.js";
 import files from "/model-files.json" with { type: "json" };
-import { lumaDiff, applyDetail, UPSCALE_DETAIL } from "/photo-detail.js";
+import { blend, UPSCALE_DETAIL } from "/photo-detail.js";
 import { keepVoice } from "/voice-mix.js";
 
 const cdn = "https://cdn.jsdelivr.net/npm/";
@@ -69,22 +69,21 @@ export function appWorker(type) {
 }
 const rgbaOf = c => c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
 
-// Image Upscaler: the app's tiled ESPCN run, then its luminance merge at the default Detail over
-// the browser's smooth 3x enlargement, as the panel shows it.
+// Image Upscaler: the app's tiled Real-ESRGAN run, then its RGB blend at default
+// Detail over the browser's smooth 4x enlargement, as the panel shows it.
 function upscaler() {
   const run = appWorker("upscale");
   return async small => {
-    const { width, height } = small;
-    const luma = await run({ width, height, rgb: rgbaOf(small) });
-    const base = smooth3x(small);
-    return applyDetail(base, lumaDiff(base, luma), UPSCALE_DETAIL / 100, new Uint8ClampedArray(base.length));
+    const rgb = await run({ width: small.width, height: small.height, rgb: rgbaOf(small) });
+    const base = smooth4x(small);
+    return blend(base, rgb, UPSCALE_DETAIL / 100, new Uint8ClampedArray(base.length));
   };
 }
-// The panel's starting point: the photo drawn at 3x with high-quality smoothing.
-export function smooth3x(small) {
+// The panel's starting point: the photo drawn at 4x with high-quality smoothing.
+export function smooth4x(small) {
   const big = document.createElement("canvas");
-  big.width = small.width * 3;
-  big.height = small.height * 3;
+  big.width = small.width * 4;
+  big.height = small.height * 4;
   const g = big.getContext("2d", { willReadFrequently: true });
   g.imageSmoothingQuality = "high";
   g.drawImage(small, 0, 0, big.width, big.height);

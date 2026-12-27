@@ -5,8 +5,8 @@ import { directoryBuild } from "../edition.js";
 import { heapPct, watchPressure } from "./pressure.js";
 import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
-import { errorFields, isScrubbedMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, ERROR_CODES, FALLBACK_REASONS,
+import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
   RUN_MARK_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
 import { CALL_LINKS, MODEL_REV_LABELS, MODEL_VARIANTS, REF_CATS, RUNTIMES, VIA_LABELS } from "../telemetry/vocab.js";
 import { wasReported } from "../telemetry/reported.js";
@@ -32,8 +32,11 @@ let panel = false,
   device;
 let queue = [],
   timer,
+  deferFlush = false,
+  closeGen = 0,
   errors = 0,
   capabilities;
+const pendingRetries = new Set();
 let seq = 0, viewId, interactions, viewStart;
 const activeRuns = new Map();
 // Active runs by tool, for run_hidden, run_closed and the tab note that lets
@@ -80,7 +83,9 @@ function markProbe(run) {
 }
 const callLifetime = 30 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const detailedOn = () => localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch;
+const detailedOn = () => {
+  try { return localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch; } catch { return false; }
+};
 // Basic website diagnostics are on unless this browser turned them off or
 // signals Global Privacy Control or Do Not Track. Without storage there is no
 // way to keep an off choice, so basic stays off.
@@ -154,16 +159,71 @@ let diagnosticButton, diagnosticStatus, diagnosticHeading;
 let basic = false, openedAction;
 const rejectedTickets = new Set();
 
+function clearFlushTimer() {
+  clearTimeout(timer);
+  timer = null;
+}
+
+function cancelRetries(reason = "cancel", ticketOnly) {
+  for (const entry of [...pendingRetries]) {
+    if (ticketOnly !== undefined && entry.ticket !== ticketOnly) continue;
+    entry.cancel(reason);
+  }
+}
+
+function flushRetries(closing = false) {
+  for (const entry of [...pendingRetries]) try { entry.flush(closing); } catch {}
+}
+
+function waitRetry(ms, ticket, onFlush) {
+  return new Promise(resolve => {
+    let done = false;
+    const entry = {
+      ticket,
+      cancel(reason = "cancel") {
+        if (done) return;
+        done = true;
+        clearTimeout(id);
+        pendingRetries.delete(entry);
+        resolve(reason);
+      },
+      flush(closing = false) {
+        if (done) return;
+        done = true;
+        clearTimeout(id);
+        pendingRetries.delete(entry);
+        const result = onFlush();
+        if (result && typeof result.then === "function") result.catch(() => {});
+        resolve({ kind: "flush", result, closing });
+      },
+    };
+    const id = setTimeout(() => {
+      if (done) return;
+      done = true;
+      pendingRetries.delete(entry);
+      resolve("timer");
+    }, ms);
+    pendingRetries.add(entry);
+  });
+}
+
+function flushLifecycle(fn, closing = false) {
+  const prev = deferFlush;
+  deferFlush = true;
+  try { fn(); } finally { deferFlush = prev; }
+  flush(true, closing);
+}
+
 function rejectPanelTicket(value) {
   if (typeof value === "string" && value) {
     if (rejectedTickets.size >= 32) rejectedTickets.delete(rejectedTickets.values().next().value);
     rejectedTickets.add(value);
+    cancelRetries("rejected", value);
   }
   if (panelTicket === value) {
     panelTicket = null;
     panelTicketAt = 0;
-    clearTimeout(timer);
-    timer = null;
+    clearFlushTimer();
     // Basic card diagnostics require a valid ticket. Drop unsent events so
     // they never fall back to the unsigned endpoint or resend a dead ticket.
     if (panel) queue = [];
@@ -214,9 +274,10 @@ export function acceptPanelTicket(value) {
   showDiagnostics();
 }
 
-function flush(keepalive = false) {
-  clearTimeout(timer);
-  timer = null;
+function flush(keepalive = false, closing = false) {
+  clearFlushTimer();
+  if (closing) closeGen++;
+  if (keepalive || closing) flushRetries(closing);
   if (!queue.length) return;
   const events = queue;
   queue = [];
@@ -224,54 +285,107 @@ function flush(keepalive = false) {
     if (!consentCurrent() || !canSend()) return;
     // Only fixed ASCII labels, UUIDs and numbers reach this queue.
     const ticket = activePanelTicket();
+    const ticketAt = ticket ? panelTicketAt : 0;
     if (panel && (basic || hadTicket) && !ticket) return;
+    const url = ticket ? "https://tooldrawer.app/api/panel-events" : panel ? "https://tooldrawer.app/api/events" : "/api/events";
+    const contentType = ticket ? "text/plain" : "application/json";
+    const ticketPrefix = ticket ? '{"ticket":' + JSON.stringify(ticket) + ',"events":' : "";
+    const limit = ticket ? 8192 - ticketPrefix.length - 1 : 8192;
+    const ticketStillValid = () => !ticket || (!rejectedTickets.has(ticket) && Date.now() - ticketAt < TICKET_LIFETIME_MS);
     while (events.length) {
       const batch = events.splice(0, 8);
-      const limit = ticket ? 8192 - JSON.stringify({ticket, events:[]}).length + 2 : 8192;
-      while (batch.length > 1 && JSON.stringify(batch).length > limit) events.unshift(batch.pop());
+      let eventsJson = JSON.stringify(batch);
+      while (batch.length > 1 && eventsJson.length > limit) {
+        events.unshift(batch.pop());
+        eventsJson = JSON.stringify(batch);
+      }
+      const body = ticket ? ticketPrefix + eventsJson + "}" : eventsJson;
       const active = visit;
       // Keepalive is reserved for unload/hide flushes (pagehide / hidden).
       // Routine in-session fetches avoid Chromium's browser-process keepalive
       // loader quota and duplicate/ERR_ABORTED network log noise.
-      const send = (bg) => fetch(ticket ? "https://tooldrawer.app/api/panel-events" : panel ? "https://tooldrawer.app/api/events" : "/api/events", {
+      const send = (bg) => fetch(url, {
         method: "POST",
         credentials: "omit",
         referrerPolicy: "no-referrer",
         ...(bg ? { keepalive: true } : {}),
-        headers: { "Content-Type": ticket ? "text/plain" : "application/json" },
-        body: JSON.stringify(ticket ? {ticket, events:batch} : batch),
+        headers: { "Content-Type": contentType },
+        body,
         redirect: "error",
       });
       // Retry explicit pre-ingest refusals. An ambiguous network failure
       // might already have reached the Worker, so never replay that batch.
-      const failed = () => { if (active === visit) lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0); };
+      let counted = false;
+      const failed = () => {
+        if (!counted && active === visit) {
+          counted = true;
+          lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0);
+        }
+      };
       // Drain every collector reply to EOF (never body.cancel(), which causes
       // Chromium to emit Network.loadingFailed / net::ERR_ABORTED, and never
       // leave a Cache-Control: no-store 202 body unconsumed in Blink's pipe).
       const drain = (r) => r?.arrayBuffer?.().catch(() => {});
-      send(keepalive).then(async response => {
+      const gen = closeGen;
+      let req;
+      try {
+        req = send(keepalive);
+      } catch {
+        failed();
+        continue;
+      }
+      req.then(async response => {
         // A refusal before ingest is safe to resend: once soon, and once more
         // after the rate window has moved on if the collector is still busy.
-        for (const wait of [1500, 15000 + Math.random() * 5000]) {
-          if (![429,503].includes(response.status) || (wait > 1500 && response.status !== 429)) break;
-          await drain(response);
-          await new Promise(resolve => setTimeout(resolve, wait));
-          if (active !== visit || !consentCurrent() || (ticket && panelTicket !== ticket)) return;
-          response = await send(false);
+        if (!closing) {
+          for (const wait of [1500, 15000 + Math.random() * 5000]) {
+            if (![429, 503].includes(response.status) || (wait > 1500 && response.status !== 429)) break;
+            if (closeGen !== gen) break;
+            await drain(response);
+            if (active !== visit || !consentCurrent()) return;
+            if (closeGen !== gen) break;
+            if (collectorBlocked || !ticketStillValid()) { failed(); return; }
+            const wake = await waitRetry(wait, ticket, () => {
+              if (active !== visit || !consentCurrent()) return "abort";
+              if (collectorBlocked || !ticketStillValid()) return "drop";
+              try { return send(true); } catch { return "drop"; }
+            });
+            if (wake === "cancel" || active !== visit || !consentCurrent()) return;
+            if (wake === "blocked" || wake === "rejected") { failed(); return; }
+            if (wake && typeof wake === "object") {
+              if (wake.result === "abort") return;
+              if (wake.result === "drop") { failed(); return; }
+              response = await wake.result;
+              if (wake.closing || closeGen !== gen) break;
+              continue;
+            }
+            if (collectorBlocked || !ticketStillValid()) { failed(); return; }
+            response = await send(false);
+          }
         }
         if ((!ticket || !ticket.includes(".audit.")) && response.headers?.get("X-ToolDrawer-Probe") === "audit")
           markProbe(response.headers.get("X-ToolDrawer-QA-Run"));
         if (response.status === 401 || response.status === 403) {
           if (ticket) rejectPanelTicket(ticket);
-          else if (active === visit) collectorBlocked = true;
+          else if (active === visit) {
+            cancelRetries("blocked", false);
+            if (!panelTicket) {
+              collectorBlocked = true;
+              clearFlushTimer();
+              queue = [];
+            }
+          }
           failed();
           await drain(response);
           return;
         }
         if (!response.ok) failed();
         else if (active === visit) {
-          const n = response.headers?.get("X-Accepted-Events");
-          if (n != null && +n < batch.length) lost += batch.length - n;
+          const raw = response.headers?.get("X-Accepted-Events")?.trim();
+          if (raw && /^\d+$/.test(raw)) {
+            const n = Number(raw);
+            if (n < batch.length) lost += batch.length - n;
+          }
         }
         await drain(response);
       }).catch(failed);
@@ -333,8 +447,9 @@ function currentHostApp(ua = globalThis.navigator?.userAgent) {
 }
 
 function enable(on) {
-  clearTimeout(timer);
-  timer = visit = null;
+  clearFlushTimer();
+  cancelRetries("cancel");
+  visit = null;
   freshVisit = false;
   lost = errors = seq = 0;
   collectorBlocked = false;
@@ -362,7 +477,7 @@ function enable(on) {
   }
   try {
     if (globalThis.document?.addEventListener)
-      interactions ??= import("./interaction.js").then(m => m.install({ metric, reporting, flush, control }))
+      interactions ??= import("./interaction.js").then(m => m.install({ metric, reporting, control }))
         .catch(() => { interactions = undefined; });
     viewStart = performance.now();
     viewId = newId();
@@ -388,8 +503,6 @@ function enable(on) {
 }
 
 export function metric(event, action, data = {}) {
-  // Only reportError, for an error we threw ourselves, may send a message. A
-  // caller's own err_msg never leaves, even when it looks scrubbed.
   if (data && typeof data === "object" && Object.hasOwn(data, "err_msg")) {
     const { err_msg: _dropped, ...rest } = data;
     data = rest;
@@ -402,10 +515,7 @@ export function metric(event, action, data = {}) {
 }
 
 // Queue one event. Returns whether it was queued for this consent period.
-// `message` is the scrubbed message of an error we threw ourselves: only
-// reportError passes one, and only detailed error reports send it. An err_msg
-// inside `data` is never sent, whatever event carries it.
-function send(event, action, data, message) {
+function send(event, action, data) {
   data = withToolContext(event, action, data);
   if (!visit || !canSend()) return false;
   try {
@@ -446,7 +556,7 @@ function send(event, action, data, message) {
     } else {
       // Detailed reports keep the same shape rule for whatever a caller
       // passes: a lowercase field name, and a value that is a number, a flag,
-      // a fixed label, an error constructor name or the scrubbed message. A
+      // a fixed label or an error constructor name. A
       // stray sentence, filename, link or object never leaves the page.
       const fields = {};
       for (const [k, v] of Object.entries({ ...device, ...data })) {
@@ -455,13 +565,13 @@ function send(event, action, data, message) {
             (k === "err_name" ? ERROR_NAME_SET.has(v) : label.test(v))))
           fields[k] = v;
       }
-      if (event === "error" && typeof message === "string" && isScrubbedMessage(message)) fields.err_msg = message;
       data = { ...fields, elapsed_ms };
     }
     // The envelope follows the same rule: a mistaken event, action or tool
     // name is never sent, since it could carry content too.
     if (!label.test(event) || !(label.test(action) || CONTROL_SET.has(action)) || !label.test(data.tool ?? tool))
       return false;
+    const carry = lost ? Math.min(10000, lost) : 0;
     queue.push({
       tool,
       client,
@@ -469,7 +579,7 @@ function send(event, action, data, message) {
       debug: debug || undefined,
       probe: probe ? "audit" : undefined,
       qa_run: probe && qaRun ? qaRun : undefined,
-      missing_events: lost ? Math.min(10000, lost) : undefined,
+      missing_events: carry || undefined,
       view_id: viewId, seq: ++seq,
       id: newId(),
       visit,
@@ -478,7 +588,8 @@ function send(event, action, data, message) {
       surface: panel ? "panel" : "web",
       edition: directoryBuild ? "focused" : "full",
     });
-    lost = 0;
+    lost -= carry;
+    if (deferFlush) return true;
     if (queue.length >= 8 || event === "run_started" ||
         (event === "export" && ["timeout", "failed", "unsupported", "host_requested"].includes(action))) flush();
     else timer ??= setTimeout(() => flush(), 450);
@@ -668,14 +779,14 @@ export function reportError(stage, err, data = {}) {
     const site = data?.err_site;
     if (local.err_code === "unknown" && Object.hasOwn(ERROR_SITE_CODES, site)) local.err_code = ERROR_SITE_CODES[site];
     const fields = clean(data, ERROR_KEYS);
-    // Two tools that fail alike are two reports. So are a recovery (fallback: true) and the failure
-    // that follows it: a retry that fails the same way within 2 s must still send its final error.
-    const key = [stage, local.err_code, local.err_name, fields.tool ?? tool, fields.fallback === true].join("|"), t = now();
+    const run = activeRuns.get(fields.tool ?? tool)?.run;
+    if (run && !fields.run) fields.run = run;
+    // Collapse duplicates within one attempt. A quick retry and a fallback
+    // that ends in failure each need their own error.
+    const key = [stage, local.err_code, local.err_name, fields.tool ?? tool, fields.run, fields.fallback === true].join("|"), t = now();
     if (t - (recent.get(key) ?? -Infinity) < 2000) return;
     recent.set(key, t);
     if (recent.size > 100) recent.delete(recent.keys().next().value);
-    const run = activeRuns.get(fields.tool ?? tool)?.run;
-    if (run && !fields.run) fields.run = run;
     // A fallback that still worked is not what ended the run.
     if (fields.run && !fields.fallback) {
       runErrors.set(fields.run, [err, local.err_code]);
@@ -684,14 +795,9 @@ export function reportError(stage, err, data = {}) {
     const online = globalThis.navigator?.onLine;
     if (typeof online === "boolean") fields.online = online;
     const { err_msg, ...bounded } = local;
-    // Only a message we threw ourselves, marked with a fixed code, may leave the
-    // device. Browser, library and host messages can carry a filename or text.
-    // A worker ErrorEvent keeps the browser's message even when the caller adds
-    // a fixed code, so it never counts.
-    const authored = typeof err?.code === "string" && ERROR_CODES.includes(err.code) && err?.name !== "ErrorEvent";
     const out = withToolContext("error", stage, { ...fields, ...bounded });
-    const message = reporting() && authored && err_msg && stage !== "host" ? err_msg : undefined;
-    const sent = !!visit && spend("error", 25) && send("error", stage, out, message);
+    // Even a fixed code can accompany a filename or free text. Keep the message local.
+    const sent = !!visit && spend("error", 25) && send("error", stage, out);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
   } catch {}
 }
@@ -843,7 +949,6 @@ function markRuns(event) {
     if (!live.size) return;
     const flag = event === "run_hidden" ? "hidden" : "closed";
     const heap_pct = heapPct();
-    let sent = false;
     for (const [id, r] of live) {
       if (r[flag]) continue;
       r[flag] = true;
@@ -851,10 +956,8 @@ function markRuns(event) {
       const fields = { tool: id, run: r.run, ms: Math.min(86400000, Math.max(0, Math.round(now() - r.start))),
         ...(r.model_id && { model_id: r.model_id }), ...(r.backend && { backend: r.backend }),
         ...(heap_pct !== undefined && { heap_pct }), ...(flag === "closed" && { hidden: !!r.hidden }) };
-      if (visit && spend("run_mark", 40)) { metric(event, r.stage, fields); sent = true; }
+      if (visit && spend("run_mark", 40)) metric(event, r.stage, fields);
     }
-    // A hidden page may be frozen or killed before the batch timer fires.
-    if (sent && flag === "hidden") flush(true);
   } catch {}
 }
 
@@ -863,8 +966,7 @@ function markRuns(event) {
 export function hostClosing() {
   try {
     if (!panel) return;
-    markRuns("run_closed");
-    flush(true);
+    flushLifecycle(() => markRuns("run_closed"), true);
   } catch {}
 }
 
@@ -947,9 +1049,17 @@ export function startMetrics(page, embedded = false) {
   // ?td_debug=0 clears it. It never turns reporting on. Panels never touch storage.
   if (!panel) try {
     const flag = params.get("td_debug");
-    if (flag === "1") localStorage.setItem("td-debug", "1");
-    else if (flag === "0") localStorage.removeItem("td-debug");
-    debug = localStorage.getItem("td-debug") === "1";
+    // A full store can still allow reads and reporting. Mark this page before trying to persist.
+    if (flag === "1") {
+      debug = true;
+      localStorage.setItem("td-debug", "1");
+    } else {
+      if (flag === "0") localStorage.removeItem("td-debug");
+      debug = localStorage.getItem("td-debug") === "1";
+    }
+  } catch {}
+  // Tab attribution must survive a blocked browser store or a failed debug write.
+  if (!panel) try {
     if (audit === "audit") {
       sessionStorage.setItem("td-probe", "audit");
       if (validQaRun(run)) sessionStorage.setItem("td-qa-run", run);
@@ -988,15 +1098,27 @@ export function startMetrics(page, embedded = false) {
       if (e.persisted) sync();
     });
   }
-  window.addEventListener("pagehide", () => {
-    markRuns("run_closed");
-    if (globalThis.document?.addEventListener) metric("lifecycle","exit");
-    flush(true);
+  window.addEventListener("pagehide", e => {
+    // A cached page can resume its retry budget when restored.
+    flushLifecycle(() => {
+      markRuns("run_closed");
+      if (globalThis.document?.addEventListener) metric("lifecycle", "exit");
+    }, !e.persisted);
   });
   window.addEventListener("pageshow", e => { if (e.persisted) reopenRuns(); });
   try {
     globalThis.document?.addEventListener?.("visibilitychange", () => {
-      if (globalThis.document.visibilityState === "hidden") markRuns("run_hidden");
+      const doc = globalThis.document;
+      if (!doc) return;
+      const hidden = doc.visibilityState ? doc.visibilityState === "hidden" : doc.hidden === true;
+      if (hidden) {
+        flushLifecycle(() => {
+          markRuns("run_hidden");
+          metric("lifecycle", "hidden");
+        });
+      } else {
+        metric("lifecycle", "visible");
+      }
     });
   } catch {}
   for (const event of ["error", "unhandledrejection"])
@@ -1080,7 +1202,7 @@ function diagnosticsDisclosure(parent) {
   } catch {}
 }
 
-const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts, feedback and error messages with links, paths, filenames, emails, numbers and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text or chat content.";
+const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts and feedback with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text, error messages or chat content.";
 
 function syncPanelControls() {
   for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();

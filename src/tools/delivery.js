@@ -149,12 +149,17 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
       let timeout;
       const start = performance.now();
       try {
-        return await Promise.race([
-          r.read(),
-          new Promise((_, reject) => {
-            timeout = setTimeout(() => reject(fault("Model download timed out", "timeout")), inactivityMs);
-          }),
-        ]);
+        // The raw gzip pump already times its network reads. Inflating a
+        // partial header can take several of them before producing output.
+        if (r !== rawReader) return await r.read();
+        const idle = new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(fault("Model download timed out", "timeout")), inactivityMs);
+        });
+        // Only actual bytes reset the idle deadline.
+        for (;;) {
+          const result = await Promise.race([r.read(), idle]);
+          if (result.done || result.value?.length) return result;
+        }
       } catch (error) {
         if (stopped(signal)) throw stopped(signal);
         if (isGzipStream && isDecompressErr(error)) {
@@ -162,7 +167,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
         }
         throw error;
       } finally {
-        add("download_ms", performance.now() - start);
+        if (r === rawReader) add("download_ms", performance.now() - start);
         clearTimeout(timeout);
       }
     }
@@ -177,7 +182,6 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
       for (;;) {
         const res = await timedRead(rawReader, false);
         if (res.done) break;
-        if (!res.value?.length) continue;
         if (!first) first = res.value;
         else {
           const merged = new Uint8Array(first.length + res.value.length);
@@ -204,10 +208,8 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
             }
             const res = await timedRead(rawReader, false);
             if (res.done) { stream.close(); return; }
-            if (res.value?.length) {
-              noteTransfer(res.value.length, true, true, encoding);
-              stream.enqueue(res.value);
-            }
+            noteTransfer(res.value.length, true, true, encoding);
+            stream.enqueue(res.value);
           },
           cancel(reason) { return rawReader.cancel(reason); },
         }, { highWaterMark: 0 });
@@ -235,11 +237,11 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
       }
     }
 
-    function reportBytes(len) {
+    function reportBytes(len, complete = false) {
+      received += len;
       if (file.bytes >= 1e6 && startTransfer.onBytes) {
-        received += len;
         const now = performance.now();
-        if (received <= file.bytes && (received === file.bytes || now - last >= 90)) {
+        if (complete || (received < file.bytes && now - last >= 90)) {
           last = now;
           startTransfer.onBytes(file.name, received, file.bytes, unpacking);
         }
@@ -312,6 +314,9 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
           if (value.length) throw fault("Unexpected model download size: size mismatch", "size_mismatch");
         }
         signal?.removeEventListener("abort", cancelListener);
+        // The meter switches to "Preparing model" at 100%. Wait for the
+        // last verified block and EOF, since either can still force a retry.
+        reportBytes(0, true);
       }
       return block;
     }

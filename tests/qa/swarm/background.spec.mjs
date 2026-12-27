@@ -8,14 +8,14 @@ test("@cutout White and Dark export the cutout even with the original fully reve
   const button = name => studio.getByRole("button", { name, exact: true });
   const primary = button("Save transparent PNG");
   const secondary = name => button(`Save with ${name.toLowerCase()} background`);
-  const previews = studio.getByRole("group", { name: "Preview background", exact: true });
+  const previews = studio.getByRole("group", { name: "Background", exact: true });
   const saves = studio.getByRole("group", { name: "Save", exact: true });
   const stage = studio.locator(".checker");
 
   await button("Try a sample").click();
   await expect(primary).toBeVisible({ timeout: 120_000 });
   await expect(previews).toBeVisible();
-  await expect(previews).toContainText("Preview background");
+  await expect(previews).toContainText("Background");
   await expect(previews.getByRole("button")).toHaveText(["Transparent", "White", "Dark"]);
   const rows = await previews.getByRole("button").evaluateAll(buttons => buttons.map(b => b.offsetTop));
   expect(new Set(rows).size, "the three preview choices fit on one row").toBe(1);
@@ -27,26 +27,26 @@ test("@cutout White and Dark export the cutout even with the original fully reve
   await reveal.press("End");
   await expect(reveal).toHaveValue("100");
 
-  const flattened = {}, transparent = [];
+  const flattened = {}, transparent = [await download(page, primary, /\.png$/i)];
   for (const [name, { css }] of Object.entries(COLORS)) {
     await button(name).click();
     await expect(button(name)).toHaveAttribute("aria-pressed", "true");
     await expect(stage).toHaveCSS("background-color", css);
     await expect(stage).toHaveCSS("background-image", "none");
-    // The two saves sit side by side in one group, transparent first.
-    await expect(saves.getByRole("button")).toHaveText(["Save transparent PNG", `Save with ${name.toLowerCase()} background`]);
+    // One save button, and it names the background on screen.
+    await expect(saves.getByRole("button")).toHaveText([`Save with ${name.toLowerCase()} background`]);
     await expect(secondary(name)).toBeEnabled();
     flattened[name] = await download(page, secondary(name), new RegExp(name + ".*\\.png$", "i"));
-    transparent.push(await download(page, primary, /\.png$/i));
   }
-  // The preview color never leaks into the transparent PNG.
-  expect(transparent[1].equals(transparent[0])).toBe(true);
 
   await button("Transparent").click();
   await expect(button("Transparent")).toHaveAttribute("aria-pressed", "true");
   await expect(stage).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(stage).toHaveCSS("background-image", /conic-gradient/);
   await expect(saves.getByRole("button")).toHaveText(["Save transparent PNG"]);
+  // A color chosen earlier never leaks into the transparent PNG.
+  transparent.push(await download(page, primary, /\.png$/i));
+  expect(transparent[1].equals(transparent[0])).toBe(true);
   for (const name of Object.keys(COLORS)) await expect(secondary(name)).toBeHidden();
 
   const url = bytes => {

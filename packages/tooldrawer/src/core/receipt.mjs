@@ -12,6 +12,8 @@ const FIELDS = {
   speak: {
     takeId: "string", voice: "string", voiceName: "string", speed: "number", durationSec: "number",
     sampleRate: "number", characters: "number", cachedModel: "boolean",
+    warmSession: "boolean", replay: "boolean", firstAudioMs: "number", wavMs: "number",
+    generatedGroups: "number", reusedGroups: "number",
   },
   transcribe: {
     analysisCached: "boolean", model: "string", durationSec: "number", segmentCount: "number", wordCount: "number",
@@ -19,6 +21,7 @@ const FIELDS = {
   cutout: {
     width: "number", height: "number", originalWidth: "number", originalHeight: "number", background: "string",
     transparentRatio: "number", trimmed: "boolean", square: "number", cachedModel: "boolean",
+    holesFound: "number", holesFilled: "number",
   },
   "clean-audio": {
     sampleRate: "number", originalDurationSec: "number", durationSec: "number", shortenedPauses: "boolean",
@@ -28,7 +31,7 @@ const FIELDS = {
   "add-captions": { width: "number", height: "number", engine: "string", analysisCached: "boolean", durationSec: "number", wordCount: "number" },
   "edit-video": {
     originalDurationSec: "number", durationSec: "number", removedSec: "number",
-    fillerCuts: "number", pauseCuts: "number", held: "number",
+    fillerCuts: "number", pauseCuts: "number", chosenWords: "number", held: "number",
   },
   "reframe-video": {
     engine: "string",
@@ -53,6 +56,8 @@ const FIELDS = {
 
 // Compact structured summary arrays kept in receipts for bounded-cardinality outputs.
 const COMPACT_ARRAY_ITEMS = {
+  // Only the ranges the caller sent, with a clipped excerpt to check them by.
+  "edit-video": { chosenCuts: { from: "number", to: "number", text: "string" } },
   "find-moments": {
     moments: {
       rank: "number", start: "number", end: "number", peakSec: "number",
@@ -71,6 +76,41 @@ const COMPACT_ARRAY_ITEMS = {
 };
 
 const OMIT_EMPTY_ARRAYS = new Set(["exportedClips", "thumbnails"]);
+
+// Fixed labels for one file in a batch. Agents resume from these, never from messages.
+export const BATCH_REASONS = Object.freeze([
+  "ok",
+  "already_done",
+  "empty_input",
+  "missing_input",
+  "unreadable_input",
+  "unsupported_type",
+  "corrupt_input",
+  "output_conflict",
+  "input_changed",
+  "incomplete_output",
+  "step_failed",
+  "fail_fast",
+  "cancelled",
+]);
+
+const BATCH_STATUSES = new Set(["succeeded", "failed", "pending"]);
+const STR = "string";
+const BATCH_COUNTS = {
+  ok: "boolean", total: "number", succeeded: "number", failed: "number", skipped: "number", pending: "number",
+};
+const ITEM_ERROR = { step: STR, code: STR, reason: STR, message: STR, hint: STR };
+const ITEM_OUTPUT = { tool: STR, path: STR, bytes: "number", sha256: STR };
+const FIRST_FAILURE = { file: STR, path: STR, step: STR, code: STR, reason: STR };
+
+function pickTyped(source, schema) {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return undefined;
+  const picked = {};
+  for (const [key, type] of Object.entries(schema)) {
+    if (typeof source[key] === type) picked[key] = source[key];
+  }
+  return Object.keys(picked).length ? picked : undefined;
+}
 
 function compactArray(items, schema) {
   if (!Array.isArray(items)) return undefined;
@@ -94,12 +134,63 @@ function counts({ segments, text }) {
 }
 
 /**
+ * One file in a batch: status, a fixed reason, output paths and timing.
+ * File contents never appear here.
+ */
+export function batchItemReceipt(item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) {
+    throw new TypeError("No batch item.");
+  }
+  const receipt = {
+    skipped: item.skipped === true,
+  };
+  if (typeof item.inputPath === "string" && item.inputPath) receipt.inputPath = item.inputPath;
+  if (BATCH_STATUSES.has(item.status)) receipt.status = item.status;
+  if (BATCH_REASONS.includes(item.reason)) receipt.reason = item.reason;
+  if (Number.isFinite(item.elapsedMs) && item.elapsedMs >= 0) receipt.elapsedMs = Math.round(item.elapsedMs);
+  if (typeof item.startedAt === "string") receipt.startedAt = item.startedAt;
+  if (typeof item.finishedAt === "string") receipt.finishedAt = item.finishedAt;
+  if (Array.isArray(item.outputs)) {
+    receipt.outputs = item.outputs
+      .filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry))
+      .map((entry) => pickTyped(entry, ITEM_OUTPUT) ?? {})
+      .filter((entry) => Object.keys(entry).length);
+  }
+  const error = pickTyped(item.error, ITEM_ERROR);
+  if (error) receipt.error = error;
+  return receipt;
+}
+
+/**
+ * Counts, the manifest path, and a short receipt for every file. A longer
+ * recording does not make a longer item. More files make a longer list.
+ */
+export function batchReceipt(rawResult) {
+  const path = rawResult?.manifestPath ?? rawResult?.path ?? rawResult?.outputPath;
+  if (typeof path !== "string" || !path) throw new TypeError("No saved file in the batch result.");
+  const receipt = { tool: "batch", path, outputPath: path };
+  if (typeof rawResult.outputDir === "string" && rawResult.outputDir) receipt.outputDir = rawResult.outputDir;
+  if (typeof rawResult.manifestPath === "string" && rawResult.manifestPath) receipt.manifestPath = rawResult.manifestPath;
+  for (const [key, type] of Object.entries(BATCH_COUNTS)) {
+    if (typeof rawResult[key] === type) receipt[key] = rawResult[key];
+  }
+  const firstFailure = pickTyped(rawResult.firstFailure, FIRST_FAILURE);
+  if (firstFailure) receipt.firstFailure = firstFailure;
+  const omitted = pickTyped(rawResult.omitted, { files: "number", folders: "number" });
+  if (omitted) receipt.omitted = omitted;
+  if (typeof rawResult.warning === "string") receipt.warning = rawResult.warning;
+  if (Array.isArray(rawResult.items)) receipt.items = rawResult.items.map(batchItemReceipt);
+  return receipt;
+}
+
+/**
  * The receipt for a file a tool has saved. The caller handles results
  * that were not saved and requests for the full result.
  * @param {string} cliName The tool's command name, e.g. "clean-audio".
  * @param {object} rawResult What the tool returned. It is not changed.
  */
 export function receiptFor(cliName, rawResult) {
+  if (cliName === "batch") return batchReceipt(rawResult);
   if (!Object.hasOwn(FIELDS, cliName)) throw new TypeError(`No receipt for tool: ${cliName}`);
   const path = rawResult?.path ?? rawResult?.outputPath;
   if (typeof path !== "string" || !path) throw new TypeError(`No saved file in the ${cliName} result.`);

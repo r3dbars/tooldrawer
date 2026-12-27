@@ -70,12 +70,13 @@ export function generateFixtures({
   tool,
   id,
   force = false,
+  ffmpegAvailable = hasFfmpeg(),
 } = {}) {
   const entries = listFixtures({ domain, tier, tool, id });
   if (!entries.length) throw new Error("No fixtures matched the requested filters.");
 
   const needsFfmpeg = entries.some((e) => e.domain === "audio" || e.domain === "video");
-  if (needsFfmpeg && !hasFfmpeg()) {
+  if (needsFfmpeg && !ffmpegAvailable) {
     throw new Error("ffmpeg and ffprobe are required on PATH to generate audio and video fixtures.");
   }
 

@@ -41,7 +41,7 @@ import { buildTargetPlan, manifestWireBytes, wireBytesOf } from "../src/tools/de
 import { DOWNLOAD_SIZE } from "../src/tools/drawers.js";
 import { downloadMB } from "../src/tools/model-storage.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { registerOrigins } from "../.agents/skills/new-tool/scripts/origins.mjs";
+import { readOrigins, registerOrigins } from "../.agents/skills/new-tool/scripts/origins.mjs";
 import cliManifest from "../packages/tooldrawer/src/shared/model-files.json" with { type: "json" };
 import { clearCache, fetchAsset, fetchWithAllowedRedirects, listCache } from "../packages/tooldrawer/src/core/assets.mjs";
 import { expandOriginModels, fetchOriginModel } from "../packages/tooldrawer/src/core/origin-assets.mjs";
@@ -250,7 +250,7 @@ describe("Group A: Real HTTP wire transfer size, gzip decode & honest transfer a
     globalThis.fetch = loopbackFetch;
     globalThis.caches = createMockCacheStorage();
     try {
-      const b1 = await fetchOriginAsset(unmirrored, "synth-origin", "model.onnx", "td-synth-a4-v1");
+      const b1 = await fetchOriginAsset(unmirrored, "synth-origin", "model.onnx", "td-synth-a4-v1", { allowDownload: true });
       assert.deepEqual(Buffer.from(b1), SMALL_RAW);
       assert.equal(srv.logs.at(-1).path, originPath);
       assert.equal(srv.logs.some(l => l.path.startsWith("/mirror/")), false);
@@ -272,7 +272,7 @@ describe("Group A: Real HTTP wire transfer size, gzip decode & honest transfer a
         [originPath]: { body: SMALL_RAW },
       });
       globalThis.caches = createMockCacheStorage();
-      const b2 = await fetchOriginAsset(mirrored, "synth-origin", "model.onnx", "td-synth-a4-v2");
+      const b2 = await fetchOriginAsset(mirrored, "synth-origin", "model.onnx", "td-synth-a4-v2", { allowDownload: true });
       assert.deepEqual(Buffer.from(b2), SMALL_RAW);
       assert.equal(srv.logs.at(-1).path, mirrorGz);
       assert.equal(srv.logs.at(-1).wireBodyBytes, SMALL_GZ.length);
@@ -603,7 +603,7 @@ describe("Group C: Full fallback chains, redirect host safety, all browser paths
     }
   });
 
-  test("C3. Cancellation safety, chat 3x upscaler integrity check, and Kitten/Phonon transient retry", async () => {
+  test("C3. Cancellation safety, chat upscaler integrity check, and Kitten/Phonon transient retry", async () => {
     // 1. Cancellation stops installDelivery without fallback or stats.dropped
     const rev = "7777777777777777777777777777777777777777";
     const mainUrl = "https://huggingface.co/onnx-community/synth-cancel/resolve/main/w.bin";
@@ -617,7 +617,7 @@ describe("Group C: Full fallback chains, redirect host safety, all browser paths
     assert.equal(srv.logs.length, 0);
     assert.equal(stats.dropped, undefined);
 
-    // 2. Chat 3x compactWorker rejects corrupt bytes both via native SRI and via Web Crypto SHA-256 when fetch ignores integrity
+    // 2. Chat compactWorker rejects corrupt bytes both via native SRI and via Web Crypto SHA-256 when fetch ignores integrity
     const posted = [];
     const mockCaches = createMockCacheStorage();
     const selfStub = { postMessage: m => posted.push(m) };
@@ -632,7 +632,7 @@ describe("Group C: Full fallback chains, redirect host safety, all browser paths
       const loadFn = new Function("caches", "globalThis", "return " + cachedModel.toString())(mockCaches, { crypto, caches: mockCaches });
       workerFn({ url: `${srv.origin}/origin/chat-3x.onnx`, bytes: SMALL_RAW.length, integrity: SMALL_SRI }, loadFn, null, 1);
       await selfStub.onmessage({ data: { type: "upscale", preload: true } });
-      assert.equal(posted.at(-1).errorCode, "hash_mismatch", "chat 3x upscaler maps native SRI failure to hash_mismatch");
+      assert.equal(posted.at(-1).errorCode, "hash_mismatch", "chat upscaler maps native SRI failure to hash_mismatch");
       // Now strip init.integrity to prove Web Crypto SHA-256 verification also catches corruption
       const noSriFetch = (input, init = {}) => {
         const next = { ...init };
@@ -646,7 +646,7 @@ describe("Group C: Full fallback chains, redirect host safety, all browser paths
       );
       workerFn2({ url: `${srv.origin}/origin/chat-3x.onnx`, bytes: SMALL_RAW.length, integrity: SMALL_SRI }, loadFn, null, 1);
       await selfStub2.onmessage({ data: { type: "upscale", preload: true } });
-      assert.equal(posted2.at(-1).errorCode, "hash_mismatch", "chat 3x upscaler verifies SHA-256 via Web Crypto even if fetch ignores integrity");
+      assert.equal(posted2.at(-1).errorCode, "hash_mismatch", "chat upscaler verifies SHA-256 via Web Crypto even if fetch ignores integrity");
     } finally {
       globalThis.fetch = prevFetch;
     }
@@ -815,18 +815,19 @@ describe("Group E: Generated-tool defaults proof & manifest policy invariants", 
     const inserts = [];
     const creates = new Map();
     const result = registerOrigins({
-      file: manifestPath,
+      origins: readOrigins(manifestPath),
       id: "demo-synth",
       camel: "demoSynth",
       title: "Demo Synth",
       model: "example/demo-model",
       revision: rev,
-      insert: (...args) => inserts.push(args),
+      insert: (edit) => inserts.push(edit),
       creates,
       todo: "TODO(new-tool demo-synth)",
     });
 
     // Honest raw size: Math.round(4,195,328 / 1e6) === 4 MB (NOT 2 MB from gzip!).
+    assert.ok(inserts.some((edit) => edit.name === "src/tools/model-storage.js" && edit.code === '  "demo-synth": 4,\n'));
     assert.equal(result.size, "4 MB", "generated tool must advertise raw bytes until mirrored");
     assert.ok(creates.has("src/tools/demo-synth/origins.json"));
     assert.ok(creates.has("src/tools/demo-synth/assets.js"));

@@ -1,4 +1,5 @@
 export const examples = {
+  "generate-image": "A little fox sleeping on a mossy stump, painted in watercolor.",
   "add-captions": "Add word-by-word captions to an English video and save the result for review.",
   voice: "Paste the welcome script for the Maple Street Art Fair and save the narration as a WAV file for the opening slideshow.",
   transcribe: "Turn a voice memo about repairs to the theater roof into a TXT transcript you can search for the contractor’s estimate.",

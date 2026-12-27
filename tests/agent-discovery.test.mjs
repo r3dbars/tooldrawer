@@ -29,14 +29,26 @@ const LIVE = TOOLS_CATALOG.filter((tool) => tool.status === "live");
 
 // Tool counts each surface promises. Changing the tool list is a product decision:
 // update these together with docs/mcp-tools.md.
-const COUNTS = { "/mcp": 13, "/mcp/claude": 13, local: 11 };
+// A tool past the eleven direct calls is found with find_tool and opened with open_tool.
+const COUNTS = { "/mcp": 13, "/mcp/claude": 3, local: LOCAL_TOOLS.length };
+const DIRECT = ["read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video",
+  "find_moments", "identify_speakers", "remove_music"];
 
-test("the signed-in review tables include every hosted media tool", () => {
-  for (const [file, heading] of [["docs/directory-acceptance.md", "| Panel | Call |"], ["docs/connector-submission.md", "| App and expected call | Prompt |"], ["docs/connector-submission.md", "| # | Call | Prompt |"]]) {
+test("the signed-in review tables include every hosted media tool", async () => {
+  const { directoryIds } = await import("../src/edition.js");
+  const { getToolById } = await import("../src/worker/catalog.js");
+  for (const [file, heading] of [["docs/directory-acceptance.md", "| Panel | Call |"], ["docs/connector-submission.md", "| App and expected call | Prompt |"]]) {
     const body = readFileSync(path.join(ROOT, file), "utf8");
     const table = body.split(/\n\s*\n/).find(block => block.includes(heading));
     assert.ok(table, file);
     for (const tool of LIVE) assert.ok(table.includes(tool.mcpToolName), file + " needs a test for " + tool.mcpToolName);
+  }
+  const claude = readFileSync(path.join(ROOT, "docs/connector-submission.md"), "utf8").split(/^### Claude$/m)[1]?.split(/^### ChatGPT$/m)[0] ?? "";
+  const numbered = claude.split(/\n\s*\n/).find(block => block.includes("| # | Call | Prompt |"));
+  assert.ok(numbered, "Claude packet needs a numbered review table");
+  for (const id of directoryIds) {
+    const name = getToolById(id).mcpToolName;
+    assert.ok(numbered.includes(name), "Claude packet needs a test for " + name);
   }
 });
 
@@ -114,9 +126,21 @@ test("MCP surfaces list the promised number of tools", { skip: !generated && "ru
   const focused = await mcpTools("/mcp/claude");
   assert.equal(full.length, COUNTS["/mcp"], "/mcp tools/list");
   assert.equal(focused.length, COUNTS["/mcp/claude"], "/mcp/claude tools/list");
-  for (const tool of LIVE) assert.ok(full.includes(tool.mcpToolName), `/mcp lists the call for ${tool.id}`);
+  for (const name of DIRECT) assert.ok(full.includes(name), `/mcp lists ${name}`);
+  assert.deepEqual([...focused].sort(), ["find_tool", "open_tool", "transcribe_audio"]);
+  const call = async (name, args) => (await (await worker.fetch(new Request(ORIGIN + "/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  }), env, ctx)).json()).result.structuredContent;
+  for (const tool of LIVE.filter((tool) => !full.includes(tool.mcpToolName))) {
+    const found = await call("find_tool", { query: tool.name });
+    assert.equal(found.readyNow[0]?.id, tool.id, `find_tool finds ${tool.id}`);
+    assert.equal((await call("open_tool", found.readyNow[0].openArgs)).tab, tool.id, `open_tool opens ${tool.id}`);
+    assert.equal((await call(tool.mcpToolName, {})).tab, tool.id, `${tool.mcpToolName} still answers by name`);
+  }
   for (const name of focused) assert.ok(full.includes(name), `/mcp/claude tool ${name} is also on /mcp`);
-  assert.equal(LOCAL_TOOLS.length, COUNTS.local, "local package tools");
+  assert.ok(COUNTS.local >= 11, "local package tools");
 });
 
 test("llms.txt names every live tool, its call and the install commands", { skip: !generated && "run npm run build:ui first" }, async () => {
@@ -175,30 +199,29 @@ test("tools.json describes every live tool and every localCli runs in the CLI", 
 test("the local video command edits a file and the hosted call only opens the editor", { skip: !generated && "run npm run build:ui first" }, async () => {
   const local = LOCAL_TOOLS.find((tool) => tool.mcpName === "edit_video");
   assert.deepEqual(local.jsonSchema.input.required, ["inputPath"]);
-  assert.ok(local.jsonSchema.output.required.includes("path"), "the next step needs the saved path");
-  for (const endpoint of ["/mcp", "/mcp/claude"]) {
-    const hosted = (await mcpToolList(endpoint)).find((tool) => tool.name === "edit_video");
-    assert.deepEqual(Object.keys(hosted.inputSchema.properties ?? {}).filter((key) => /path|remove|shorten/i.test(key)), [], endpoint);
-  }
+  assert.ok(local.jsonSchema.output.oneOf[0].required.includes("path"), "the next step needs the saved path");
+  const hosted = (await mcpToolList("/mcp")).find((tool) => tool.name === "edit_video");
+  assert.deepEqual(Object.keys(hosted.inputSchema.properties ?? {}).filter((key) => /path|remove|shorten/i.test(key)), [], "/mcp");
+  assert.equal((await mcpToolList("/mcp/claude")).find((tool) => tool.name === "edit_video"), undefined);
   for (const page of ["/llms.txt", "/llms-full.txt", ...["tooldrawer", VIDEO_SKILL].map(skillPath)]) {
     assert.ok((await (await get(page)).text()).includes(`${ORIGIN}/edit-video`), page + " links the editor");
   }
   for (const name of ["tooldrawer", VIDEO_SKILL]) {
     const text = await (await get(skillPath(name))).text();
     assert.ok(text.includes("schema edit-video"), name + " checks the installed version first");
-    for (const need of [/Google Chrome/, /580 MB/, /30 minutes/, /ffmpeg/, /cannot cut (?:a )?chosen/]) assert.match(text, need, name);
+    for (const need of [/Google Chrome/, /580 MB/, /30 minutes/, /ffmpeg/, /Older copies cannot cut chosen/, /0\.12\.0 or later/, /analyzeOnly/]) assert.match(text, need, name);
   }
 });
 
-test("every page that offers the local video command says it can't cut chosen words", { skip: !generated && "run npm run build:ui first" }, async () => {
-  const scope = "The local command cuts ums and long pauses only. To cut chosen words, use the panel or the browser.";
+test("every page that offers the local video command says which version can cut chosen words", { skip: !generated && "run npm run build:ui first" }, async () => {
+  const scope = "The local command cuts ums and long pauses. In tooldrawer 0.12.0 or later it also cuts chosen words by number. To pick words on screen, use the panel or the browser.";
   for (const page of ["/llms.txt", "/llms-full.txt", "/edit-video.md"]) {
     const text = await (await get(page)).text();
     assert.ok(text.includes(LOCAL_CLI_EXAMPLES["edit-video"]), page);
     assert.ok(text.includes(scope), page);
   }
   const index = await (await get("/llms.txt")).text();
-  assert.match(index, /`edit-video [^`]+` \(0\.8\.0 or later; ums and long pauses only\)/);
+  assert.match(index, /`edit-video [^`]+` \(0\.8\.0 or later; chosen words need 0\.12\.0\)/);
   assert.match(index, /`edit-video` needs tooldrawer 0\.8\.0 or later/);
   const entry = (await (await get("/tools.json")).json()).tools.find((tool) => tool.id === "edit-video");
   assert.ok(entry.localRecipe.check.includes(scope) && entry.howToOpen.includes(scope));

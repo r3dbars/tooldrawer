@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, utimesSync } from "node:fs";
-import { tmpdir, hostname } from "node:os";
+import { writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync, utimesSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { loopTemp } from "./loop-temp.mjs";
 import {
   STATUSES, TRANSITIONS, canMove, waitingOn, readLedger, migrate, updateLedger, transition, applyTransition, newEntry,
   recordFixRun, syncLedger, listEntries, formatList, formatShow, trackTarget, acquireLock, main, validateEntry,
@@ -19,7 +20,7 @@ const RELEASED = "3333333333333333333333333333333333333333";
 const LATER = "4444444444444444444444444444444444444444";
 const ledgerModule = fileURLToPath(new URL("../scripts/loop/ledger.mjs", import.meta.url));
 
-const home = () => { const dir = mkdtempSync(join(tmpdir(), "ledger-")); return { dir, ledger: join(dir, "ledger.jsonl") }; };
+const home = () => { const dir = loopTemp("ledger-"); return { dir, ledger: join(dir, "ledger.jsonl") }; };
 const seed = (ledger, ...entries) => updateLedger(ledger, m => { for (const e of entries) m.set(e.id, e); });
 const finding = (id = "voice-run-failed-phone", over = {}) => ({ ...newEntry({ id, now: new Date("2026-12-10T00:00:00Z"), by: "triage", ref: "window:a/b" }),
   metric: "run_failed_rate", cohort: { tool: "voice" }, severity: "high", ...over });

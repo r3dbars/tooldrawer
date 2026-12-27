@@ -18,8 +18,8 @@ if (!validQaRun(process.env.QA_RUN)) throw Error("Invalid QA_RUN");
 
 export default defineConfig({
   testDir: ".", workers: 1, retries: 0, forbidOnly: true,
-  // The tool latency pass has its own config (perf/latency.config.mjs).
-  testIgnore: ["**/perf/tool-latency.spec.mjs"],
+  // These have their own configs (perf/latency.config.mjs, e2e-delivery.config.mjs).
+  testIgnore: ["**/perf/tool-latency.spec.mjs", "**/e2e-delivery.spec.mjs"],
   metadata: { qa_run: process.env.QA_RUN },
   timeout: 180_000, expect: { timeout: 10_000 },
   outputDir: out + "/results",
@@ -35,6 +35,9 @@ export default defineConfig({
   use: {
     baseURL, channel: "chrome", actionTimeout: 10_000, navigationTimeout: 30_000,
     viewport: { width: 390, height: 844 }, hasTouch: true,
+    // page.route() does not see what a page asks through a service worker. The worker has
+    // its own test in offline-restart.spec.mjs.
+    serviceWorkers: "block",
     launchOptions: { executablePath: process.env.QA_CHROME_PATH || undefined, args: ["--mute-audio", "--use-fake-device-for-media-stream"] },
     screenshot: "only-on-failure", trace: "retain-on-failure",
   },

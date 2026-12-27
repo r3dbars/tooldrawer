@@ -16,7 +16,8 @@ import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
-const EXPECTED_TOOLS = [
+// These ship today. Each new tool joins from the catalog.
+const SHIPPED_TOOLS = [
   "add_captions",
   "clean_audio",
   "cutout",
@@ -30,6 +31,8 @@ const EXPECTED_TOOLS = [
   "transcribe",
   "upscale",
 ];
+const EXPECTED_TOOLS = [...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName).sort();
+for (const name of SHIPPED_TOOLS) assert.ok(EXPECTED_TOOLS.includes(name), name);
 function sha256Hex(buffer) {
   return createHash("sha256").update(buffer).digest("hex");
 }
@@ -176,6 +179,8 @@ describe("tooldrawer stdio MCP server", () => {
       ...getDefaultEnvironment(),
       TD_SPEECH_DIR: tmpDir,
       TOOLDRAWER_DIAGNOSTICS: "0",
+      // List every tool here however many there are. mcp-discovery.test.mjs covers the short list.
+      TOOLDRAWER_MCP_MODE: "direct",
     };
     for (const key of ["TOOLDRAWER_CACHE_DIR", "XDG_CACHE_HOME", "QA_MODEL_DIR"]) {
       if (process.env[key]) childEnv[key] = process.env[key];
@@ -234,7 +239,7 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 12 expected MCP tools with valid input schemas", async () => {
+  it("lists every catalog tool and run_batch with valid input schemas", async () => {
     const { tools } = await client.listTools();
     assert.deepEqual(tools.map((t) => t.name), [...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName), `server stderr:\n${stderrOutput}`);
     const names = tools.map((t) => t.name).sort();
@@ -248,10 +253,7 @@ describe("tooldrawer stdio MCP server", () => {
       assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
       // These stdio tools accept {} for browser guidance. The CLI still
       // requires an input file and every other schema requirement stays intact.
-      const browserOnly = [
-        "transcribe", "cutout", "clean_audio", "upscale", "edit_video",
-        "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music",
-      ].includes(tool.name);
+      const browserOnly = !["speak", "run_batch"].includes(tool.name);
       const required = [...(expected.required ?? [])];
       if (browserOnly) assert.ok(required.includes("inputPath"), tool.name);
       assert.deepEqual([...(actual.required ?? [])].sort(),
@@ -299,7 +301,17 @@ describe("tooldrawer stdio MCP server", () => {
       text: "The red kite sailed over the dunes.", voice: "af_heart", outputPath: wavPath, full: true,
     });
     assert.equal(whole.takeId, data.takeId);
-    assertReceipt(data, whole);
+    assert.equal(whole.replay, true);
+    assert.equal(whole.generatedGroups, 0);
+    const {
+      replay: _firstReplay, warmSession: _firstWarm, generatedGroups: _firstGenerated,
+      reusedGroups: _firstReused, firstAudioMs: _firstAudio, wavMs: _firstWav, ...stable
+    } = data;
+    const {
+      replay: _wholeReplay, warmSession: _wholeWarm, generatedGroups: _wholeGenerated,
+      reusedGroups: _wholeReused, firstAudioMs: _wholeAudio, wavMs: _wholeWav, ...fullStable
+    } = whole;
+    assertReceipt(stable, fullStable);
 
     // Revise the take via takeId at faster speed without resending text/voice.
     const { data: revised } = await callToolOk(client, "speak", {
@@ -447,7 +459,7 @@ describe("tooldrawer stdio MCP server", () => {
   it("keeps a batch's finished step when the next one cannot run", async () => {
     const inputPath = path.join(tmpDir, "wide.png"), outputDir = path.join(tmpDir, "wide-out");
     await sharp({ create: { width: 400, height: 300, channels: 3, background: "#c33" } }).png().toFile(inputPath);
-    // The first pass saves 1200 x 900, which is too large for the second.
+    // The first pass saves 1600 x 1200, which is too large for the second.
     const run = () => client.callTool({ name: "run_batch", arguments: { inputs: [inputPath], steps: ["upscale", "upscale"], outputDir } });
     const reply = await run();
     assert.equal(reply.isError, true);
@@ -459,7 +471,7 @@ describe("tooldrawer stdio MCP server", () => {
     assert.deepEqual(others, [], "nothing saved for the step that failed");
     const saved = path.join(outputDir, enlarged), before = await stat(saved);
     const { width, height } = await sharp(saved).metadata();
-    assert.deepEqual([width, height], [1200, 900]);
+    assert.deepEqual([width, height], [1600, 1200]);
     assert.equal((await run()).structuredContent.failed, 1);
     assert.deepEqual(await pngs(), [enlarged]);
     assert.equal((await stat(saved)).mtimeMs, before.mtimeMs, "the retry starts from the saved step");
@@ -471,9 +483,9 @@ describe("tooldrawer stdio MCP server", () => {
     const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
-    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
     const { spawnSync } = await import("node:child_process");
-    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Caption sample.mp4");
     makeEditVideo(inputPath);
@@ -501,9 +513,9 @@ describe("tooldrawer stdio MCP server", () => {
     const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
-    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
     const { spawnSync } = await import("node:child_process");
-    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Team update.mp4");
     makeEditVideo(inputPath);
@@ -529,9 +541,9 @@ describe("tooldrawer stdio MCP server", () => {
     const support = await checkVideoSupport(), blocker = videoBlocker(support.chrome, support);
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
-    if (!existsSync(new URL("../src/video-runtime/reframe-agent.js", import.meta.url))) return t.skip("Run npm run build:video-cli first");
+    if (!existsSync(new URL("../src/video-runtime/reframe-agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
     const { spawnSync } = await import("node:child_process");
-    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("The video sample needs ffmpeg");
+    if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Wide talk.mp4");
     makeEditVideo(inputPath);
@@ -614,6 +626,75 @@ describe("tooldrawer stdio MCP server", () => {
     assert.equal(info.height, 512);
     assert.ok(rgba[(10 * 512 + 10) * 4 + 3] < 32, "Top-left corner should be transparent");
     assert.ok(rgba[(260 * 512 + 256) * 4 + 3] > 200, "Center subject should be opaque");
+  });
+
+  it("rejects blank input paths for both single files and batches", async () => {
+    const blank = " \t\n";
+    const outputDir = path.join(tmpDir, "blank-batch");
+    for (const [name, args] of [
+      ["clean_audio", { inputPath: blank }],
+      ["run_batch", { inputs: [blank], steps: ["clean-audio"], outputDir }],
+    ]) {
+      const reply = await client.callTool({ name, arguments: { ...args, offline: true } });
+      assert.equal(reply.isError, true, name);
+      assert.equal(reply.structuredContent.error.code, "invalid_input", name);
+    }
+  });
+
+  it("clean_audio reads the literal filename even when a shorter sibling exists", {
+    skip: process.platform === "win32" && "Windows strips trailing spaces from file names",
+  }, async () => {
+    const shorter = path.join(tmpDir, "sibling.wav");
+    const inputPath = shorter + " ";
+    await writeFile(shorter, writeMonoWav16(new Float32Array(4800), 48000));
+    await writeFile(inputPath, writeMonoWav16(new Float32Array(14400), 48000));
+    const outputPath = path.join(tmpDir, "literal.wav");
+    const { data } = await callToolOk(client, "clean_audio", { inputPath, outputPath, offline: true });
+    assert.equal(data.inputPath, inputPath);
+    assert.equal(data.path, outputPath);
+    assert.equal(assertValidWav(await readFile(data.path), 48000).samples.length, 14400);
+  });
+
+  it("run_batch reads the literal folder even when a shorter sibling exists", {
+    skip: process.platform === "win32" && "Windows strips trailing spaces from folder names",
+  }, async () => {
+    const shorter = path.join(tmpDir, "recordings");
+    const folder = shorter + " ";
+    const inputPath = path.join(folder, "wanted.wav");
+    await mkdir(shorter);
+    await mkdir(folder);
+    await writeFile(path.join(shorter, "other.wav"), writeMonoWav16(new Float32Array(4800), 48000));
+    await writeFile(inputPath, writeMonoWav16(new Float32Array(14400), 48000));
+    const outputDir = path.join(tmpDir, "literal-batch");
+    const { data } = await callToolOk(client, "run_batch", {
+      inputs: [folder], steps: ["clean-audio"], outputDir, offline: true,
+    });
+    assert.equal(data.succeeded, 1);
+    const { items } = JSON.parse(await readFile(data.manifestPath, "utf8"));
+    assert.deepEqual(items.map(item => item.inputPath), [inputPath]);
+    const [output] = items[0].outputs;
+    assert.equal(path.dirname(output.path), outputDir);
+    assert.match(path.basename(output.path), /^wanted-.*\.wav$/);
+    assert.equal(assertValidWav(await readFile(output.path), 48000).samples.length, 14400);
+  });
+
+  it("preserves an extensionless input and links to the exact WAV in a dotted folder", async () => {
+    const folder = path.join(tmpDir, "takes.v1");
+    await mkdir(folder);
+    const inputPath = path.join(folder, "--雪 'take one'");
+    const outputPath = path.join(folder, "--雪 'clean' #1%");
+    const original = writeMonoWav16(new Float32Array(4800), 48000);
+    await writeFile(inputPath, original);
+
+    const { result, data } = await callToolOk(client, "clean_audio", { inputPath, outputPath, offline: true });
+    assert.equal(data.inputPath, inputPath);
+    assert.equal(data.path, outputPath + ".wav");
+    const link = result.content.find(item => item.type === "resource_link");
+    assert.equal(fileURLToPath(link.uri), data.path);
+    const saved = await readFile(data.path);
+    assert.equal(assertValidWav(saved, 48000).samples.length, 4800);
+    assert.equal(data.sha256, sha256Hex(saved));
+    assert.deepEqual(await readFile(inputPath), original);
   });
 
   it("runs clean_audio on a synthetic noisy WAV with pause shortening", async () => {

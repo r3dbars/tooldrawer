@@ -254,7 +254,7 @@
   .standalone .studio :is(input:not([type="range"]), textarea) {
     border-color: var(--line-strong);
   }
-  .standalone .rail[aria-label="Preview background"] > span {
+  .standalone .rail[aria-label="Background"] > span {
     flex-basis: 100%;
   }
   .standalone .studio :is(input, textarea):focus-visible {
@@ -277,13 +277,17 @@
     background: var(--text);
     box-shadow: 0 0 0 4px var(--well);
   }
-  /* Errors keep a warm edge and their alert role; the box itself stays neutral. */
+  /* The same neutral box and type as an error in the other tools. The alert role announces it. */
   .standalone .err {
+    margin-inline: var(--pad);
+    padding: 11px 12px;
     background: var(--card-2);
-    box-shadow:
-      inset 0 0 0 1px var(--line-strong),
-      inset 3px 0 0 var(--signal-ink);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
     color: var(--text);
+    font: 400 14px/1.45 var(--sans);
+  }
+  .standalone .tx .err {
+    margin: 0;
   }
   .standalone :is(.js-notice, #tool-guide) {
     color: var(--soft);
@@ -365,15 +369,19 @@
 .model-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap }
 .model-note a:hover { color: var(--text) }
 .model-note span { display: inline-block; white-space: nowrap }
-.model-note .ready::before {
-  content: "";
-  display: inline-block;
-  width: 8px;
-  height: 4px;
-  margin: 0 6px 3px 3px;
-  border: solid light-dark(#16804b, #70d9a0);
-  border-width: 0 0 1.75px 1.75px;
-  transform: rotate(-45deg);
+/* A download size puts the upscaler status on a second line on narrow
+   phones. Start it there so it doesn't jump across the panel. */
+@media (max-width: 360px) {
+  .standalone .app:has(main[data-panel=upscale]:not([hidden])) .model-note span:not(.ready) { width: 100% }
+}
+/* A saved model is the normal state, so only a screen reader hears about it.
+   The line still shows a download size, a failed delete and progress. */
+.model-note .ready {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .image-compare { min-width: 0 }
@@ -487,21 +495,21 @@
 }
 
 /* Once the job takes over, it owns the progress and Cancel control. */
+/* It takes the model line's place in the row, so nothing below it moves. */
 .standalone .open-download:not([hidden]) {
+  grid-area: 1 / 1;
+  align-self: center;
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 10px var(--pad) 0;
-  font: 500 14px/1.4 var(--sans);
+  height: 44px;
+  font: 500 13px/1.4 var(--sans);
 }
 .standalone .open-download > div { flex: 1; min-width: 0 }
-/* On phones only some of its wording fits on one line. Keep two lines throughout,
-   so the panel and the links below it hold still while the model loads. */
-@media (max-width: 480px) {
-  .standalone .open-download { min-height: 54px }
-  .standalone .open-download > div { align-self: flex-start }
-  .standalone .open-download .td-meter > :first-child { flex: 0 0 100% }
-}
+.standalone .open-download .td-meter { flex-wrap: wrap; gap: 0 8px; font-size: 13px }
+.standalone .open-download .td-meter > :nth-child(-n+2) { white-space: nowrap }
+.standalone .open-download .td-meter > :nth-child(2) { font-size: 12px }
+.standalone .tool-info:has(.open-download:not([hidden])) .model-note { visibility: hidden }
 .standalone .open-download button {
   min-height: 44px;
   padding-inline: 10px;
@@ -515,6 +523,10 @@
 .standalone .app:is(.busy, :has(main:not([hidden]) .activity progress:not([hidden]))) .open-download,
 .standalone .app:has(.open-download:not([hidden])) .remove-model { display: none }
 .standalone .app:has(.model-progress) .model-note span { display: none }
+/* Progress hides the size. Keep its line on phones, where it can be the second one, so the footer holds still. */
+@media (max-width: 480px) {
+  .standalone .app:has(main:is([data-panel=transcribe], [data-panel=cutout], [data-panel=add-captions]):not([hidden])):has(.model-progress) .model-note span:not(.ready) { display: inline-block; visibility: hidden }
+}
 .standalone .studio .activity:has(.td-meter) button {
   flex: none;
   padding-inline: 10px;

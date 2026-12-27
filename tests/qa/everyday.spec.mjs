@@ -30,6 +30,8 @@ test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha"
   await panel.getByRole("button", { name: "Zoom in" }).tap();
   await expect(viewport).toHaveClass(/\bmagnified\b/);
   // The photo as plain resizing makes it, then with all the detail the model found.
+  await expect(panel.getByRole("slider", { name: "Detail" })).toHaveCount(0);
+  await expect(panel.getByRole("spinbutton", { name: /Export width/ })).toBeVisible();
   const preview = panel.locator(".compare-side canvas").nth(1);
   const edge = () => preview.evaluate(c => Array.from(c.getContext("2d").getImageData(416, 213, 24, 1).data));
   const plain = await panel.locator(".compare-side canvas").first().evaluate((c, [w, h]) => {
@@ -38,14 +40,8 @@ test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha"
     g.drawImage(c, 0, 0, w, h);
     return Array.from(g.getImageData(416, 213, 24, 1).data);
   }, [948, 876]);
-  const detail = panel.getByRole("slider", { name: "Detail" });
-  await detail.press("Home");
-  await expect.poll(async () => Math.max(...(await edge()).map((v, i) => Math.abs(v - plain[i])))).toBeLessThanOrEqual(1);
-  const resized = await edge();
-  await detail.press("End");
-  await expect.poll(edge).not.toEqual(resized);
-  await page.waitForTimeout(300);
   const enhanced = await edge();
+  expect(Math.max(...enhanced.map((v, i) => Math.abs(v - plain[i])))).toBeGreaterThan(1);
   const bytes = await download(page, save, /\.png$/);
   const result = await page.evaluate(async base64 => {
     const image = new Image();
@@ -70,7 +66,7 @@ test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha"
 
 test("@upscale @error an oversized image never starts the model or silently shrinks", async ({ page }) => {
   const models = [];
-  page.on("request", r => { if (r.url().includes("super-resolution")) models.push(r.url()); });
+  page.on("request", r => { if (r.url().includes("realesr-general-x4v3")) models.push(r.url()); });
   await page.goto("/upscale");
   const panel = page.getByRole("main");
   const data = await page.evaluate(() => {
@@ -96,16 +92,30 @@ test("@upscale @mobile the sample takes the keyboard and shows more detail than 
   await expect(panel.locator(".compare-frame")).toBeFocused();
   // The opaque sample keeps the plain well.
   await expect(panel.locator(".compare-frame")).not.toHaveClass(/\balpha\b/);
-  // How much neighboring pixels differ, in the enlarged photo with and without the model's detail.
-  const texture = () => panel.locator(".compare-side canvas").nth(1).evaluate(c => {
+  await expect(panel.getByRole("slider", { name: "Detail" })).toHaveCount(0);
+  const width = panel.getByRole("spinbutton", { name: /Export width/ });
+  await expect(width).toBeVisible();
+  await width.focus();
+  await expect(width).toBeFocused();
+  // How much neighboring pixels differ, in the enlarged photo and in a plain resize.
+  const preview = panel.locator(".compare-side canvas").nth(1);
+  const size = await preview.evaluate(c => [c.width, c.height]);
+  const enhanced = await preview.evaluate(c => {
     const { data, width } = c.getContext("2d").getImageData(0, 0, c.width, c.height);
     let sum = 0;
     for (let i = 0; i < data.length - 4 * width; i += 4) sum += Math.abs(data[i + 1] - data[i + 5]) + Math.abs(data[i + 1] - data[i + 1 + 4 * width]);
     return sum / data.length;
   });
-  const enhanced = await texture();
-  await panel.getByRole("slider", { name: "Detail" }).press("Home");
-  await expect.poll(async () => enhanced / await texture()).toBeGreaterThan(1.05);
+  const resized = await panel.locator(".compare-side canvas").first().evaluate((c, [w, h]) => {
+    const g = new OffscreenCanvas(w, h).getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.drawImage(c, 0, 0, w, h);
+    const { data, width } = g.getImageData(0, 0, w, h);
+    let sum = 0;
+    for (let i = 0; i < data.length - 4 * width; i += 4) sum += Math.abs(data[i + 1] - data[i + 5]) + Math.abs(data[i + 1] - data[i + 1 + 4 * width]);
+    return sum / data.length;
+  }, size);
+  expect(enhanced / resized).toBeGreaterThan(1.05);
   await test.info().attach("sample-texture.json", { contentType: "application/json",
-    body: JSON.stringify({ enhanced, resized: await texture() }) });
+    body: JSON.stringify({ enhanced, resized }) });
 });

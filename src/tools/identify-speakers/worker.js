@@ -9,6 +9,7 @@ import {
   IDENTIFY_SPEAKERS_WEIGHTS_FILE,
   fetchIdentifySpeakersAsset,
 } from "./assets.js";
+import { libraryName } from "../video-libraries.js";
 import { HIDDEN_DIM, N_MELS, diarizePcm } from "./core.js";
 
 const GRAPH_BYTES =
@@ -32,10 +33,10 @@ export function speakerThreadCount(
 }
 
 async function startRuntime(base, small = false) {
-  const ort = await import(base + "ort.wasm.min.mjs");
+  const ort = await import(base + libraryName("ort.wasm.min.mjs"));
   const numThreads = speakerThreadCount(small);
   const stem = base + "ort-wasm-simd-threaded";
-  let mjs = stem + ".mjs";
+  let mjs = libraryName(stem + ".mjs");
   if (numThreads > 1) {
     const response = await fetch(mjs);
     if (!response.ok) {
@@ -49,15 +50,16 @@ async function startRuntime(base, small = false) {
   }
   Object.assign(ort.env.wasm, {
     numThreads,
-    wasmPaths: { mjs, wasm: stem + ".wasm" },
+    wasmPaths: { mjs, wasm: libraryName(stem + ".wasm") },
   });
   return ort;
 }
 
 export function describeSpeakerFailure(error) {
   const err = error && typeof error === "object" ? error : new Error(String(error));
-  const code = err.code || (err.name === "AbortError" ? "aborted" : "inference_failed");
   const stage = err.stage || "run";
+  const fallback = stage === "model_fetch" ? undefined : "inference_failed";
+  const code = err.code || (err.name === "AbortError" ? "aborted" : fallback);
   let message = err.message || "Could not identify speakers in this recording.";
   if (code === "hash_mismatch" || code === "size_mismatch" || code === "truncated") {
     message = "The speaker model download was interrupted or damaged. Choose Retry to try again.";

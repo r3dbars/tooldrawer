@@ -72,11 +72,15 @@ const results = async (dir, tool) =>
 const contents = async (dir, tool) => (await results(dir, tool)).map((file) => file.content).sort();
 
 function assertCounts(summary, expected) {
-  const { total, succeeded, failed, skipped } = summary;
-  assert.deepEqual({ total, succeeded, failed, skipped }, expected);
-  assert.equal(succeeded + failed, total, "every input is accounted for");
-  assert.ok(skipped <= succeeded, "skipped inputs are earlier successes");
-  assert.equal(summary.ok, failed === 0);
+  const pending = summary.pending || 0;
+  const actual = {
+    total: summary.total, succeeded: summary.succeeded, failed: summary.failed, skipped: summary.skipped,
+    ...(expected.pending != null && { pending }),
+  };
+  assert.deepEqual(actual, expected);
+  assert.equal(actual.succeeded + actual.failed + pending, actual.total, "every input is accounted for");
+  assert.ok(actual.skipped <= actual.succeeded, "skipped inputs are earlier successes");
+  assert.equal(summary.ok, expected.failed === 0 && pending === 0);
 }
 
 const cancelled = (run) => assert.rejects(run, { name: "AbortError" });
@@ -112,9 +116,16 @@ describe("one plan over 100 mixed files", () => {
     assert.equal(summary.firstFailure.file, "needs-attention.wav");
     assert.equal(summary.firstFailure.step, "clean-audio");
     assert.equal(summary.firstFailure.path, bad, "the path tells same-named files apart");
-    const reply = JSON.stringify(summary);
+    assert.equal(summary.firstFailure.reason, "corrupt_input");
+    const { items, ...counts } = summary;
+    const reply = JSON.stringify(counts);
     assert.doesNotMatch(reply, /FULL TRANSCRIPT/);
     assert.ok(reply.length < 4000, `summary is ${reply.length} characters`);
+    assert.equal(items.length, 100);
+    assert.doesNotMatch(JSON.stringify(items), /FULL TRANSCRIPT/);
+    const failedItem = items.find((item) => item.status === "failed");
+    assert.equal(failedItem.reason, "corrupt_input");
+    assert.equal(typeof failedItem.elapsedMs, "number");
     const manifest = await readFile(summary.manifestPath, "utf8");
     assert.match(manifest, /needs-attention\.wav/);
     assert.match(manifest, /Could not read this recording/);
@@ -189,7 +200,7 @@ describe("an interrupted run", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("continues after the process is killed between the steps of a file", { skip: process.platform === "win32" }, async (t) => {
+  it("continues after the process is killed between the steps of a file", { skip: process.platform === "win32" && "needs POSIX SIGKILL between batch steps" }, async (t) => {
     const box = await sandbox(t);
     const plan = { inputs: await makeClips(box, 12), steps: ["clean-audio", "transcribe"], outputDir: box.outputDir, format: "text" };
     // Dies on the eighth transcript, with half of it written: no cleanup runs.
@@ -296,6 +307,59 @@ describe("what counts as done", () => {
     assert.match(await readFile(summary.manifestPath, "utf8"), /The input changed after this result was saved/);
     await oldFilesAreKept();
   });
+
+  it("checks the original input before rebuilding a missing step under a finished result", async (t) => {
+    const box = await sandbox(t);
+    const inputs = await Promise.all(["a", "b"].map(folder => put(box.at(folder, "take.wav"), folder)));
+    const plan = { inputs, steps: ["clean-audio", "transcribe"], outputDir: box.outputDir };
+    // A change to metadata can leave the cleaned audio byte-for-byte identical.
+    const cleaner = () => fakeExecutor(async ({ tool, outputPath }) => {
+      if (tool !== "clean-audio") return;
+      await writeFile(outputPath, "same audio", { flag: "wx" });
+      return "handled";
+    });
+    const { manifestPath } = await runBatch({ ...plan, execute: cleaner().execute });
+    const { items, checkpoints } = JSON.parse(await readFile(manifestPath, "utf8"));
+    const [audio, transcript] = items[0].outputs;
+    await rm(audio.path);
+    await writeFile(inputs[0], "changed");
+    const before = await snapshot(box.outputDir);
+    const retry = cleaner();
+    const result = await runBatch({ ...plan, execute: retry.execute, includeOutputIndex: true });
+    assertCounts(result, { total: 2, succeeded: 1, failed: 1, skipped: 1 });
+    assert.equal(result.firstFailure.path, inputs[0]);
+    assert.equal(retry.calls.length, 0);
+    assert.deepEqual(JSON.parse(result.outputIndex).outputs, items[1].outputs);
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, "utf8")).checkpoints, checkpoints);
+    const after = await snapshot(box.outputDir);
+    assert.equal(after.has(path.basename(audio.path)), false);
+    const name = path.basename(transcript.path);
+    assert.deepEqual(after.get(name), before.get(name));
+
+    // Adding a step must not let the same stale transcript through either.
+    const extended = await runBatch({ ...plan, inputs: [inputs[0]], steps: [...plan.steps, "speak"], execute: retry.execute });
+    assert.equal(extended.failed, 1);
+    assert.equal(retry.calls.length, 0);
+  });
+
+  for (const steps of [["edit-video", "clean-audio", "transcribe"], ["transcribe", "speak", "transcribe"]]) {
+    it(`retries only captions after discarding the ${steps[0]} result`, async (t) => {
+      const box = await sandbox(t);
+      const plan = { inputs: [await put(box.at("talk.mp4"), "talk")], outputDir: box.outputDir, steps, format: "srt" };
+      const first = fakeExecutor();
+      const { manifestPath } = await runBatch({ ...plan, execute: first.execute });
+      const [discarded, audio, captions] = JSON.parse(await readFile(manifestPath, "utf8")).items[0].outputs;
+      if (steps[1] === "speak") assert.equal(first.calls[2].options.script.path, discarded.path);
+      await rm(discarded.path);
+      await rm(captions.path);
+      const retry = fakeExecutor();
+      const result = await runBatch({ ...plan, execute: retry.execute, includeOutputIndex: true });
+      assertCounts(result, { total: 1, succeeded: 1, failed: 0, skipped: 0 });
+      assert.deepEqual(retry.calls.map(call => call.tool), ["transcribe"]);
+      assert.equal(retry.calls[0].options.script, undefined);
+      assert.deepEqual(JSON.parse(result.outputIndex).outputs, [audio, captions]);
+    });
+  }
 
   it("recovers when interrupted between recording a replacement and publishing it", async (t) => {
     const box = await sandbox(t);

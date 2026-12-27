@@ -3,7 +3,8 @@
 // Uses clean-audio on a tiny WAV, which runs bundled RNNoise with no network.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { chmod, link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -14,7 +15,7 @@ import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { fetchWithAllowedRedirects } from "../src/core/assets.mjs";
 import { compositionFor } from "../src/core/composition.mjs";
 import { ToolError } from "../src/core/errors.mjs";
-import { assertOutputPathAllowed, localPath, resolveOutputPath, writeOutputFile } from "../src/core/io.mjs";
+import { assertOutputPathAllowed, localPath, resolveOutputPath, withOutputGroup, writeOutputFile } from "../src/core/io.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const ENV = { ...process.env, TOOLDRAWER_DIAGNOSTICS: "0" };
@@ -135,6 +136,321 @@ describe("output path safety", () => {
       if (overwrite) assert.equal(await readFile(out, "utf8"), "original");
       await writeOutputFile(out, "retry", { overwrite });
       assert.equal(await readFile(out, "utf8"), "retry");
+    });
+  }
+
+  it("keeps a valid WAV on a partial write failure or cancellation in the final check", async () => {
+    const folder = await mkdtemp(path.join(dir, "replace-"));
+    const out = path.join(folder, "saved.wav");
+    const replacement = Buffer.from(WAV_BYTES);
+    replacement.writeInt16LE(128, 44);
+    await writeFile(out, WAV_BYTES);
+    async function* partial() {
+      yield replacement.subarray(0, 512);
+      throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    }
+    await assert.rejects(writeOutputFile(out, partial(), { overwrite: true }), { code: "ENOSPC" });
+    assert.deepEqual(await readFile(out), WAV_BYTES);
+    const stop = new AbortController();
+    await assert.rejects(writeOutputFile(out, replacement, {
+      overwrite: true, signal: stop.signal, beforeCommit: () => stop.abort(),
+    }), { name: "AbortError" });
+    assert.deepEqual(await readFile(out), WAV_BYTES);
+    assert.deepEqual(await readdir(folder), ["saved.wav"]);
+    await writeOutputFile(out, replacement, { overwrite: true });
+    assert.deepEqual(await readFile(out), replacement);
+  });
+
+  it("discards the whole staged export when the second file runs out of space", async () => {
+    const folder = await mkdtemp(path.join(dir, "stage-"));
+    const audio = path.join(folder, "audio.wav"), text = path.join(folder, "words.txt");
+    await writeFile(audio, WAV_BYTES);
+    await writeFile(text, "First take.");
+    async function* partial() {
+      yield Buffer.from("Another");
+      assert.deepEqual(await readFile(audio), WAV_BYTES);
+      throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    }
+    const save = data => withOutputGroup({ overwrite: true }, async stage => {
+      await writeOutputFile(audio, "replacement", { overwrite: true, stage });
+      await writeOutputFile(text, data, { overwrite: true, stage });
+    });
+    await assert.rejects(save(partial()), { code: "ENOSPC" });
+    assert.deepEqual(await readFile(audio), WAV_BYTES);
+    assert.equal(await readFile(text, "utf8"), "First take.");
+    assert.deepEqual((await readdir(folder)).sort(), ["audio.wav", "words.txt"]);
+    await save("Another take.");
+    assert.equal(await readFile(audio, "utf8"), "replacement");
+    assert.equal(await readFile(text, "utf8"), "Another take.");
+  });
+
+  it("removes newly published files if a companion appears during a first export", async () => {
+    const folder = await mkdtemp(path.join(dir, "group-"));
+    const paths = ["clip.mp4", "preview.jpg", "index.json"].map(name => path.join(folder, name));
+    const run = conflict => withOutputGroup({}, async stage => {
+      for (const file of paths) await writeOutputFile(file, "new", { stage });
+      if (conflict) await writeFile(paths[2], "someone else's file");
+    });
+    await assert.rejects(run(true), /already exists/);
+    assert.deepEqual(await readdir(folder), ["index.json"]);
+    assert.equal(await readFile(paths[2], "utf8"), "someone else's file");
+    await rm(paths[2]);
+    await run(false);
+    for (const file of paths) assert.equal(await readFile(file, "utf8"), "new");
+    assert.equal((await readdir(folder)).length, paths.length);
+  });
+
+  // Faults affect only the disposable export below. Real files exercise backup
+  // ownership, short writes and the rename that restores the first output.
+  const backupCases = {
+    success: null, rollback: { code: "ENOSPC" }, full: { code: "ENOSPC" },
+    cancel: { name: "AbortError" }, lateCancel: { name: "AbortError" },
+    short: /backup/i, collision: { code: "EEXIST" }, symlink: { code: "ENOTSUP" },
+    EACCES: { code: "EACCES" }, EPERM: { code: "EPERM" }, ENOSPC: { code: "ENOSPC" },
+  };
+  for (const [fault, expected] of Object.entries(backupCases)) {
+    it(`protects an existing export when a backup link fails (${fault})`, async () => {
+      const folder = await mkdtemp(path.join(dir, "portable-"));
+      const audio = path.join(folder, "take.wav"), text = path.join(folder, "words.txt");
+      const replacement = Buffer.from(WAV_BYTES);
+      replacement.writeInt16LE(400, 44);
+      const stop = new AbortController();
+      const run = () => withOutputGroup({ overwrite: true, signal: stop.signal }, async stage => {
+        await writeOutputFile(audio, replacement, { overwrite: true, stage });
+        await writeOutputFile(text, "New", { overwrite: true, stage });
+      });
+      if (fault === "symlink") await symlink(clip, audio);
+      else await writeFile(audio, WAV_BYTES);
+      await writeFile(text, "Old");
+
+      const { link, open, rename } = fs;
+      const fail = code => Object.assign(new Error(code), { code });
+      const denied = ["EACCES", "EPERM", "ENOSPC"].includes(fault);
+      const linkError = denied ? fault : fault === "rollback" ? "EOPNOTSUPP" : "ENOTSUP";
+      const canCopy = Boolean(fs.constants.O_NOFOLLOW) && !denied && fault !== "symlink";
+      let backup, copied = false, published = false, readSource = false;
+      fs.link = async (from, to) => {
+        if (from !== audio) return link(from, to);
+        backup = to;
+        if (fault === "collision") await writeFile(to, "Keep this", { flag: "wx" });
+        throw fail(linkError);
+      };
+      fs.open = async (file, ...args) => {
+        if (file === audio) {
+          readSource = true;
+          assert.ok(args[0] & fs.constants.O_NOFOLLOW);
+        }
+        const handle = await open(file, ...args);
+        if (file === backup) {
+          copied = true;
+          if (["full", "cancel", "short"].includes(fault)) {
+            handle.writeFile = async data => {
+              await handle.write(data.subarray(0, 32));
+              if (fault === "full") throw fail("ENOSPC");
+              if (fault === "cancel") stop.abort();
+            };
+          }
+        }
+        return handle;
+      };
+      fs.rename = async (from, to) => {
+        if (to === text && fault === "rollback") throw fail("ENOSPC");
+        await rename(from, to);
+        if (to === audio && from !== backup) {
+          published = true;
+          if (fault === "lateCancel") stop.abort();
+        }
+      };
+      syncBuiltinESMExports();
+      try {
+        if (!canCopy) await assert.rejects(run(), { code: linkError });
+        else if (expected) await assert.rejects(run(), expected);
+        else await run();
+      } finally {
+        Object.assign(fs, { link, open, rename });
+        syncBuiltinESMExports();
+      }
+      assert.ok(backup);
+      assert.equal(readSource, canCopy);
+      assert.equal(copied, readSource && fault !== "collision");
+      assert.equal(published, canCopy && ["success", "rollback", "lateCancel"].includes(fault));
+      if (fault === "collision") {
+        assert.equal(await readFile(backup, "utf8"), "Keep this");
+        await rm(backup);
+      }
+      if (fault === "symlink") assert.equal(await fs.readlink(audio), clip);
+      assert.deepEqual(await readFile(audio), canCopy && !expected ? replacement : WAV_BYTES);
+      assert.equal(await readFile(text, "utf8"), canCopy && !expected ? "New" : "Old");
+      assert.deepEqual((await readdir(folder)).sort(), ["take.wav", "words.txt"]);
+    });
+  }
+
+  for (const portable of [false, true]) {
+    const drive = portable ? "exclusive copies" : "hard links";
+    it(`keeps concurrent changes before publication and during rollback with ${drive}`, async t => {
+      if (portable && !fs.constants.O_NOFOLLOW) return t.skip("needs fs.constants.O_NOFOLLOW for a portable backup copy");
+      for (const [index, action] of [[0, "edit"], [1, "edit"], [1, "replace"], [1, "create"],
+        [2, "edit"], [2, "replace"], [2, "create"]]) {
+        const folder = await mkdtemp(path.join(dir, "race-"));
+        const paths = ["a", "b", "c"].map(name => path.join(folder, name));
+        const changed = paths[index];
+        for (const file of paths) {
+          if (action === "create" && file === changed) continue;
+          await writeFile(file, "old!");
+          await chmod(file, 0o640);
+          await fs.utimes(file, 1234567890, 1234567890);
+        }
+        const { link, rename } = fs;
+        if (portable) fs.link = async () => { throw Object.assign(new Error("No links"), { code: "ENOTSUP" }); };
+        fs.rename = async (from, to) => {
+          if (index === 0 && to === paths[2]) throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+          await rename(from, to);
+          if (to !== paths[0] || !from.endsWith(".tmp")) return;
+          if (action === "replace") {
+            await writeFile(path.join(folder, "other"), "EDIT");
+            await rename(path.join(folder, "other"), changed);
+          } else {
+            await writeFile(changed, "EDIT", { flag: action === "create" ? "wx" : "w" });
+            // Even on a drive with coarse timestamps this is a distinct version.
+            await fs.utimes(changed, 1234567900, 1234567900);
+          }
+        };
+        syncBuiltinESMExports();
+        let failure;
+        try {
+          const run = withOutputGroup({ overwrite: true }, async stage => {
+            for (const file of paths) await writeOutputFile(file, "new!", { overwrite: true, stage });
+          });
+          await assert.rejects(run, err => { failure = err; return true; });
+        } finally {
+          Object.assign(fs, { link, rename });
+          syncBuiltinESMExports();
+        }
+        for (const file of paths) {
+          assert.equal(await readFile(file, "utf8"), file === changed ? "EDIT" : "old!");
+          if (file !== changed) {
+            const info = await fs.stat(file);
+            if (process.platform !== "win32") assert.equal(info.mode & 0o777, 0o640);
+            assert.equal(info.mtimeMs, 1234567890000);
+          }
+        }
+        const extras = (await readdir(folder)).filter(name => !paths.includes(path.join(folder, name)));
+        if (index === 0) {
+          assert.equal(extras.length, 1);
+          const backup = path.join(folder, extras[0]);
+          assert.ok(failure.hint.includes(backup) && failure.hint.includes(changed));
+          assert.equal(await readFile(backup, "utf8"), "old!");
+        } else {
+          assert.equal(failure.code, "invalid_input");
+          assert.deepEqual(extras, []);
+        }
+      }
+    });
+
+    it(`never clobbers a file created at the last instant with ${drive}`, async () => {
+      const folder = await mkdtemp(path.join(dir, "create-"));
+      const target = path.join(folder, "new.txt");
+      const { link, open } = fs;
+      const other = () => writeFile(target, "another writer", { flag: "wx" });
+      fs.link = async (from, to) => {
+        if (portable) throw Object.assign(new Error("No links"), { code: "ENOTSUP" });
+        if (to === target) await other();
+        return link(from, to);
+      };
+      fs.open = async (file, ...args) => {
+        if (file === target) await other();
+        return open(file, ...args);
+      };
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(writeOutputFile(target, "new"), /already exists/);
+      } finally {
+        Object.assign(fs, { link, open });
+        syncBuiltinESMExports();
+      }
+      assert.equal(await readFile(target, "utf8"), "another writer");
+      assert.deepEqual(await readdir(folder), ["new.txt"]);
+    });
+  }
+
+  for (const fault of [
+    "stat", "stat-stuck", "stuck", "cancel", "cancel-sync", "edit", "edit-write", "edit-fail", "edit-close", "combined",
+  ]) {
+    it(`protects a fresh exclusive copy if it cannot finish (${fault})`, async () => {
+      const folder = await mkdtemp(path.join(dir, "exclusive-"));
+      const first = path.join(folder, "first.txt"), target = path.join(folder, "new.txt");
+      await writeFile(first, "old");
+      const stop = new AbortController();
+      const { open, rm, rename, link } = fs;
+      const fail = code => { throw Object.assign(new Error(code), { code }); };
+      const edit = async () => {
+        await writeFile(target, "EDIT");
+        await fs.utimes(target, 1234567800, 1234567800);
+      };
+      fs.link = async (from, to) => to === target ? fail("ENOTSUP") : link(from, to);
+      fs.rm = async (file, ...args) => {
+        if (file === target && ["stat-stuck", "stuck", "cancel", "combined"].includes(fault)) fail("EACCES");
+        return rm(file, ...args);
+      };
+      fs.rename = async (from, to) => {
+        if (fault === "combined" && from.endsWith(".bak")) fail("EIO");
+        return rename(from, to);
+      };
+      fs.open = async (file, ...args) => {
+        const handle = await open(file, ...args);
+        if (file !== target || args[0] !== "wx") return handle;
+        if (fault.startsWith("stat")) handle.stat = async () => fail("EIO");
+        if (fault === "cancel-sync") {
+          handle.sync = async () => stop.abort();
+        } else if (fault.startsWith("edit")) {
+          const method = fault === "edit-close" ? "close" : fault === "edit-write" ? "writeFile" : "sync";
+          const finish = handle[method].bind(handle);
+          handle[method] = async (...args) => {
+            await finish(...args);
+            await edit();
+            if (fault === "edit-fail") fail("EIO");
+          };
+        } else {
+          handle.writeFile = async bytes => {
+            await handle.write(bytes.subarray(0, 1));
+            if (fault === "stuck") fail("ENOSPC");
+            stop.abort();
+          };
+        }
+        return handle;
+      };
+      syncBuiltinESMExports();
+      let error;
+      try {
+        const signal = stop.signal;
+        const run = withOutputGroup({ overwrite: true, signal }, async stage => {
+          await writeOutputFile(first, "new", { overwrite: true, signal, stage });
+          await writeOutputFile(target, "COPY", { overwrite: true, signal, stage });
+        });
+        await assert.rejects(run, err => { error = err; return true; });
+      } finally {
+        Object.assign(fs, { open, rm, rename, link });
+        syncBuiltinESMExports();
+      }
+      const extras = (await readdir(folder)).filter(name => name.startsWith("."));
+      if (fault === "combined") {
+        assert.equal(extras.length, 1);
+        const backup = path.join(folder, extras[0]);
+        assert.ok(error.hint.includes(backup));
+        assert.equal(await readFile(backup, "utf8"), "old");
+      } else {
+        assert.deepEqual(extras, []);
+        assert.equal(await readFile(first, "utf8"), "old");
+      }
+      if (fault === "stat" || fault === "cancel-sync") {
+        if (fault === "stat") assert.equal(error.code, "EIO");
+        else assert.equal(error.name, "AbortError");
+        await assert.rejects(readFile(target), { code: "ENOENT" });
+      } else {
+        if (fault === "stuck") assert.equal(error.code, "ENOSPC");
+        assert.equal(await readFile(target, "utf8"), fault.startsWith("edit") ? "EDIT" : fault === "stat-stuck" ? "" : "C");
+        assert.ok(error.hint?.includes(target), "the recovery hint names the unconfirmed output");
+      }
     });
   }
 
@@ -341,7 +657,7 @@ describe("stdio MCP process lifecycle", () => {
   const ping = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`;
 
   it("exits cleanly on SIGTERM", async (t) => {
-    if (process.platform === "win32") return t.skip("POSIX signals only");
+    if (process.platform === "win32") return t.skip("needs POSIX SIGTERM");
     const { child, exited } = startServer();
     // Wait until the server answers so its handlers are installed.
     child.stdin.write(ping);

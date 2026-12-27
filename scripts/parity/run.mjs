@@ -140,7 +140,7 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
       if (d) log(`${c.id} website default ${d.backend || "unknown"} vs CPU ${d.ok ? "pass" : "FAIL"}\n`);
     }
     for (const pr of c.pairs) {
-      const pass = pr.basis === "shipped-models" ? "different sizes, each matches its released model" : "match";
+      const pass = pr.basis === "shipped-models" ? "each matches its reference pixels" : "match";
       const what = pr.match == null ? `FAILED (no result from ${pr.missing.join(", ")})` : pr.match ? pass : "DIFFER " + pr.failing.map(k => `${k}=${+pr.fields[k].toFixed(6)}`).join(" ");
       log(`${c.id.padEnd(28)} ${pr.pair.padEnd(20)} ${what}\n`);
     }

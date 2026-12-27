@@ -6,6 +6,7 @@ import { clock, openAudio, SampleQueue } from "../core/audio.mjs";
 import { assertOutputPathAllowed, sha256, ensureReadableFile, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { finishedPieces } from "../core/finished.mjs";
+import { SPEECH_CPU } from "../core/speech-cpu.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
 import { phrases, subtitles } from "../shared/formats.js";
 import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
@@ -53,14 +54,14 @@ function enqueueInference(fn) {
 }
 
 function normalizeChunkSec(chunkSec = DEFAULT_CHUNK_SEC) {
-  if (typeof chunkSec !== "number" || !Number.isFinite(chunkSec) || chunkSec <= 0) {
+  if (typeof chunkSec !== "number" || !Number.isFinite(chunkSec) || chunkSec < MIN_CHUNK_SEC || chunkSec > MAX_CHUNK_SEC) {
     throw inputError(
       `Invalid chunkSec: ${String(chunkSec)}`,
-      `Provide a finite positive chunk duration (clamped to ${MIN_CHUNK_SEC}–${MAX_CHUNK_SEC} seconds).`,
+      `Provide a finite chunk duration of ${MIN_CHUNK_SEC}–${MAX_CHUNK_SEC} seconds.`,
       { chunkSec },
     );
   }
-  return Math.min(MAX_CHUNK_SEC, Math.max(MIN_CHUNK_SEC, chunkSec));
+  return chunkSec;
 }
 
 function computeRms(samples, start = 0, end = samples.length) {
@@ -315,6 +316,7 @@ async function loadMoonshine({ offline = false, signal, onProgress } = {}) {
       executionProviders: ["cpu"],
       intraOpNumThreads: threads,
       logSeverityLevel: 3,
+      extra: SPEECH_CPU,
     };
 
     const [encoder, decoder] = await stageStep("model_session", () => Promise.all([
@@ -448,6 +450,12 @@ async function decodeChunk(runtime, chunkSamples, { signal } = {}) {
   return tokenizer.decode(generatedIds);
 }
 
+// Round on the sample clock. Decimal seconds can put a half-millisecond tie
+// just below the boundary. A nonempty clip needs at least one millisecond.
+function transcriptTime(samples) {
+  return samples === 0 ? 0 : Math.max(1, Math.round(samples / (SAMPLE_RATE / 1000))) / 1000;
+}
+
 function renderTranscript(format, { text, segments, durationSec, srt, vtt, words }) {
   switch (format) {
     case "text":
@@ -510,8 +518,9 @@ export async function transcribe({
   signal?.throwIfAborted();
 
   onProgress({ stage: "decode", message: "Decoding audio to 16 kHz mono", progress: 0 });
-  const videoTiming = wordTimestamps && /\.(mp4|mov|webm)$/i.test(absInput);
-  const audio = videoTiming ? null : await openAudio(absInput, SAMPLE_RATE, { signal });
+  const videoClock = /\.(mp4|m4v|mov|webm|mkv)$/i.test(absInput);
+  const videoTiming = wordTimestamps && videoClock;
+  const audio = videoTiming ? null : await openAudio(absInput, SAMPLE_RATE, { signal, videoClock });
   let samples = 0;
   const queue = new SampleQueue((async function* () {
     for await (const block of audio.blocks) {
@@ -571,8 +580,9 @@ export async function transcribe({
         }
         if (!text) continue;
         texts.push(text);
+        const cueTime = (seconds) => transcriptTime(chunk.at + Math.round(seconds * SAMPLE_RATE));
         for (const cue of subtitleCues(text, chunk.samples, SAMPLE_RATE)) {
-          segments.push({ start: Number((done + cue.start).toFixed(3)), end: Number((done + cue.end).toFixed(3)), text: cue.text });
+          segments.push({ start: cueTime(cue.start), end: cueTime(cue.end), text: cue.text });
         }
       }
     } finally {
@@ -584,7 +594,7 @@ export async function transcribe({
   const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
   const result = {
-    durationSec: Number((samples / SAMPLE_RATE).toFixed(3)),
+    durationSec: transcriptTime(samples),
     text: texts.join(" "),
     ...(words && { version: 1, language: "en", words, analysisCached }),
     segments,

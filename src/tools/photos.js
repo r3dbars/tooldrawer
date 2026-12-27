@@ -1,9 +1,10 @@
 import { imageCompare } from "../ui/components/image-compare.js";
 import { el, button, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
 import { raster, png, release, UPSCALE_LIMIT } from "./local-vision.js";
+import { nextSteps, resultFile } from "./next-steps.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
-import { applyDetail, lumaDiff, UPSCALE_DETAIL } from "./photo-detail.js";
 import { enlargePhoto } from "./inference.js";
+import { blend, UPSCALE_DETAIL } from "./photo-detail.js";
 import { control, reportError } from "../ui/metrics.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
 
@@ -81,18 +82,6 @@ function pixels(c) {
   }
   return img;
 }
-// The website's model returns finished RGB. Mix it over the smoothly enlarged photo, less where the
-// photo is see-through, and keep the photo's own transparency.
-function blend(base, rgb, amount, out) {
-  for (let k = 0, i = 0; k < base.length; k += 4, i += 3) {
-    const r = base[k], g = base[k + 1], b = base[k + 2], a = base[k + 3], weight = amount * a / 255;
-    out[k] = r + weight * (rgb[i] - r);
-    out[k + 1] = g + weight * (rgb[i + 1] - g);
-    out[k + 2] = b + weight * (rgb[i + 2] - b);
-    out[k + 3] = a;
-  }
-}
-
 export async function upscale(ctx, file) {
   let stage = "input_read";
   try {
@@ -122,8 +111,8 @@ async function enlarge(ctx, file, step) {
     for (let i = 3; i < rgba.length && !alpha; i += 4) alpha = rgba[i] < 255;
     step("model_infer");
     const web = typeof __SITE_BUILD__ !== "undefined";
-    const scale = web ? 4 : 3;
-    const expected = width * height * (web ? 48 : 9);
+    const scale = 4;
+    const expected = width * height * 48;
     const enhanced = await enlargePhoto(ctx, { width, height, rgb: rgba });
     ctx.signal.throwIfAborted();
     step("output");
@@ -144,7 +133,7 @@ async function enlarge(ctx, file, step) {
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
     viewport.setAttribute("data-focus-result", "");
-    const detail = range("Detail", 0, 100, web ? 100 : UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
+    const detail = web ? null : range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -167,14 +156,15 @@ async function enlarge(ctx, file, step) {
     const heightLabel = el("span");
     dimensions.append(widthField, heightLabel);
     const outputHeight = () => Math.max(1, Math.round(widthField.valueAsNumber * photo.height / photo.width));
-    const saveButton = button("Save PNG", () => ctx.run(async (job) => {
+    // Hand off exactly what Save PNG would produce, including the chosen width.
+    async function exportPng(job, handoff = false) {
       let resized;
       try {
         if (disposed || !photo || !(photo.width > 0 && photo.height > 0)) {
           throw Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
         }
-        job.status?.("Saving PNG...");
-        // Save the detail the slider shows, not the redraw before it.
+        job.status?.(handoff ? "Preparing PNG…" : "Saving PNG...");
+        // Save the pixels on screen, including a Detail move that is still drawing.
         await redrawing;
         job.signal.throwIfAborted();
         const w = widthField.valueAsNumber;
@@ -190,15 +180,29 @@ async function enlarge(ctx, file, step) {
           resized = null;
         }
         job.signal.throwIfAborted();
+        const name = outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png");
+        if (handoff) return resultFile(result, name, "image/png");
         job.exportReady();
-        await save(result, outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png"));
+        await save(result, name);
       } catch (err) {
         if (resized) release(resized);
         failed(job, "export", err);
         throw err;
       }
-    }), true);
+    }
+    const saveButton = button("Save PNG", () => ctx.run(exportPng), true);
     tag(saveButton, "photos.upscale_save_png");
+    const next = typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__ &&
+      nextSteps(ctx, [{ id: "cutout", label: "Remove background" }], async () => {
+        // Finish the export step before switching panels (deactivation cancels it).
+        const activation = ctx.activation;
+        let output, signal;
+        await ctx.run(async job => {
+          signal = job.signal;
+          output = await exportPng(job, true);
+        });
+        if (!disposed && !signal?.aborted && ctx.activation === activation) return output;
+      });
     // One event per committed width, with full size or not as on.
     widthField.addEventListener("change", () => {
       if (widthField.validity.valid)
@@ -206,14 +210,16 @@ async function enlarge(ctx, file, step) {
     });
     widthField.oninput = () => {
       saveButton.disabled = widthField.disabled || !widthField.validity.valid;
+      if (next) next.firstElementChild.disabled = saveButton.disabled;
       heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";
     };
-    let original = false, drawn, redrawing, baseDiff;
+    let original = false, drawn, redrawing;
     function show(next) {
       original = next;
       before.setAttribute("aria-pressed", original);
       after.setAttribute("aria-pressed", !original);
-      widthField.disabled = detail.field.disabled = original;
+      widthField.disabled = original;
+      if (detail) detail.field.disabled = original;
       widthField.oninput();
       // A redraw in progress paints the enhanced photo when it is whole.
       if (original || !redrawing) g.putImageData(original ? base : adjusted, 0, 0);
@@ -221,16 +227,14 @@ async function enlarge(ctx, file, step) {
     // A whole photo takes longer than a frame, several on a phone, so work in slices of a few
     // milliseconds and let the thumb move between them. Positions passed meanwhile are skipped.
     async function redraw() {
-      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
-      if (!web) baseDiff ??= lumaDiff(p, enhanced);
-      while (!disposed && drawn !== detail.field.value) {
-        drawn = detail.field.value;
+      const position = () => detail?.field.value ?? "100";
+      while (!disposed && drawn !== position()) {
+        drawn = position();
         const amount = Number(drawn) / 100;
         let slice = performance.now();
         for (let i = 0; i < width * height * scale * scale; i += SLICE) {
           const end = i + SLICE, from = p.subarray(4 * i, 4 * end), to = q.subarray(4 * i, 4 * end);
-          if (web) blend(from, enhanced.subarray(3 * i, 3 * end), amount, to);
-          else applyDetail(from, baseDiff.subarray(i, end), amount, to);
+          blend(from, enhanced.subarray(3 * i, 3 * end), amount, to);
           if (performance.now() - slice > 6) {
             await nextTask();
             if (disposed) return;
@@ -246,10 +250,11 @@ async function enlarge(ctx, file, step) {
     await draw();
     ctx.signal.throwIfAborted();
     show(false);
-    ctx.show(...(web ? [comparison] : [line(before, after), viewport]), detail.wrap,
-      el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
-        (web ? " px. Drag the line to compare. Zoom in to check small text. Lower Detail if letters change." : " px. Check fine edges and lettering at full size. Lower Detail if letters change.")),
-      dimensions, web ? line(saveButton) : line(zoom, saveButton));
+    ctx.show(...(web ? [comparison] : [line(before, after), viewport, detail.wrap]),
+      // The website shows the labelled divider and the export size right here.
+      el("div", "note", web ? "Zoom in to check small text." :
+        width + " × " + height + " → " + photo.width + " × " + photo.height + " px. Check fine edges and lettering at full size. Lower Detail if letters change."),
+      dimensions, web ? line(saveButton) : line(zoom, saveButton), ...(next ? [next] : []));
     ctx.cleanup(() => {
       disposed = true;
       if (web) release(source);

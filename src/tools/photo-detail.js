@@ -1,9 +1,21 @@
 // Pure pixel steps shared by the Image Upscaler panel and the quality benchmark
 // (scripts/bench), so the benchmark scores what the panel shows. No imports.
 
-// Upscale: the model returns luminance only. The panel keeps the smoothly enlarged photo's
-// chroma and transparency and adds the luminance correction, faded at translucent pixels so
-// edges get no dark fringe. base is RGBA at 3x, luma one value per pixel.
+// Real-ESRGAN returns RGB. Mix it over the smoothly enlarged photo, less where
+// the photo is see-through, and keep the photo's own transparency.
+export function blend(base, rgb, amount, out) {
+  for (let k = 0, i = 0; k < base.length; k += 4, i += 3) {
+    const r = base[k], g = base[k + 1], b = base[k + 2], a = base[k + 3], weight = amount * a / 255;
+    out[k] = r + weight * (rgb[i] - r);
+    out[k + 1] = g + weight * (rgb[i + 1] - g);
+    out[k + 2] = b + weight * (rgb[i + 2] - b);
+    out[k + 3] = a;
+  }
+  return out;
+}
+
+// Older ESPCN score rows: the model returned luminance only. base is RGBA, luma
+// one value per pixel. Kept so stored 3× scores still decode.
 export const UPSCALE_DETAIL = 50;
 export function lumaDiff(base, luma) {
   const n = base.length >>> 2, diff = new Float32Array(n);

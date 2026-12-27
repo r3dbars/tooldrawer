@@ -1,3 +1,4 @@
+import { deviceSpeech } from "./device-speech.js";
 import { mountDrawer } from "./studio.js";
 import { createVoiceTool } from "./voice.js";
 import { createTranscribeTool } from "./transcribe.js";
@@ -10,7 +11,7 @@ import { createTranscribeTool } from "./transcribe.js";
 
 // The panel factory a registry entry starts with.
 export function mountFor(tool) {
-  if (tool.id === "voice") return createVoiceTool;
+  if (tool.id === "voice") return options => createVoiceTool({ ...options, deviceSpeech });
   if (tool.id === "transcribe") return createTranscribeTool;
   return (options) => mountDrawer(tool, options);
 }

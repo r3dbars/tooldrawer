@@ -5,7 +5,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  extractRefs, resolveRef, makeIndex, buildGraph, affected, plan, staleBuild, runUnitTests, execute, gaps, changedFiles, runScores,
+  extractRefs, resolveRef, makeIndex, buildGraph, affected, plan, sealPlan, staleBuild, runUnitTests, coalesceRun, execute, gaps, changedFiles, runScores,
   parseArgs, isUnitTest, loadGraph, repoFiles, ALWAYS_TESTS, CHECKS, FULL_TRIGGERS, PANELS, ROOT, TEST_FLAGS,
 } from "../scripts/check-fast.mjs";
 import { validateScore } from "../scripts/loop/contracts.mjs";
@@ -214,7 +214,7 @@ test("checks run by path, by deep dependency, or by direct reference when shallo
 
 test("the explicit table covers the non-import cases", () => {
   const byId = Object.fromEntries(CHECKS.map(c => [c.id, c]));
-  assert.ok(byId["add-model"].paths.includes("src/tools/model-files.json"));
+  for (const file of ["model-files.json", "upscale-model.json", "find-moments/origins.json"]) assert.ok(byId["add-model"].paths.includes("src/tools/" + file), file);
   assert.ok(byId["sync-cli-shared"].paths.includes("packages/tooldrawer/"));
   assert.ok(byId["package-tests"].paths.includes("packages/tooldrawer/"));
   assert.ok(byId["wrangler-dry-run"].paths.includes("src/worker/"));
@@ -357,4 +357,106 @@ test("options parse and unknown options are refused", () => {
   assert.throws(() => parseArgs(["--files"]), /--files needs a value/);
   assert.throws(() => parseArgs(["--base", "--json"]), /--base needs a value/);
   assert.throws(() => changedFiles("no-such-ref-here"), /no commit in this repository has that name/, "a mistyped base must not pass on the working tree alone");
+});
+
+test("coalesceRun collapses per-set discovery commands in order and leaves other shapes alone", () => {
+  const discoveryRun = CHECKS.find(c => c.id === "discovery").run;
+  const sets = Object.keys(DISCOVERY_SETS);
+  assert.deepEqual(coalesceRun(discoveryRun), [["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", sets.join(",")]]);
+
+  const single = [["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries"]];
+  assert.deepEqual(coalesceRun(single), single);
+  assert.deepEqual(coalesceRun([]), []);
+
+  const other = [["node", "scripts/add-model.mjs", "--check"], ["node", "scripts/sync-cli-shared.mjs", "--check"]];
+  assert.deepEqual(coalesceRun(other), other);
+
+  const mixedFlags = [
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries"],
+    ["node", "tests/discovery-bench.mjs", "--check", "--verbose", "--set", "holdout"],
+  ];
+  assert.deepEqual(coalesceRun(mixedFlags), mixedFlags);
+
+  const duplicate = [
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries"],
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries"],
+  ];
+  assert.deepEqual(coalesceRun(duplicate), duplicate);
+
+  const paddedDuplicate = [
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries"],
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", " queries "],
+  ];
+  assert.deepEqual(coalesceRun(paddedDuplicate), paddedDuplicate);
+
+  const leadingDash = [
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries"],
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "-bad"],
+  ];
+  assert.deepEqual(coalesceRun(leadingDash), leadingDash);
+
+  const commaInSet = [
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "queries,holdout"],
+    ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", "dev-2"],
+  ];
+  assert.deepEqual(coalesceRun(commaInSet), commaInSet);
+
+  const selectorFlag = [
+    ["node", "tests/discovery-bench.mjs", "--all-sets", "--set", "queries"],
+    ["node", "tests/discovery-bench.mjs", "--all-sets", "--set", "holdout"],
+  ];
+  assert.deepEqual(coalesceRun(selectorFlag), selectorFlag);
+});
+
+test("execute runs discovery once for unsealed sets and once for remaining sets after sealPlan", async () => {
+  const allSets = Object.keys(DISCOVERY_SETS);
+  const calls = [];
+  const fakeRun = (cmd, args) => { calls.push([cmd, ...args]); return true; };
+
+  const unsealed = await execute({ build: { needed: false }, tests: [], checks: [{ id: "discovery", why: "x" }] }, { log: () => {}, quiet: true, run: fakeRun });
+  assert.deepEqual(calls, [["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", allSets.join(",")]]);
+  assert.equal(unsealed.steps.find(s => s.name === "discovery")?.ok, true);
+
+  // After sealPlan removes held-out sets, execute coalesces only the unsealed sets in order.
+  calls.length = 0;
+  const basePlan = { mode: "selected", reasons: [], build: { needed: false }, uncovered: [], tests: [], checks: [{ id: "discovery", why: "x" }] };
+  const sealed = sealPlan(basePlan, ["tests/holdout-v3/", "tests/adversarial-v2/"], { graph, files, source: () => "" });
+  const expectedRemaining = allSets.filter(s => s !== "holdout-v3" && s !== "adversarial-v2");
+  assert.equal(sealed.sealed.commands, 2);
+  const sealedResult = await execute(sealed, { log: () => {}, quiet: true, run: fakeRun });
+  assert.deepEqual(calls, [["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", expectedRemaining.join(",")]]);
+  assert.equal(sealedResult.steps.find(s => s.name === "discovery")?.ok, true);
+
+  // Failure propagates as ok: false.
+  const failed = await execute(sealed, { log: () => {}, quiet: true, run: () => false });
+  assert.equal(failed.steps.find(s => s.name === "discovery")?.ok, false);
+});
+
+test("runUnitTests enforces bounded concurrency when requested and runs single files cleanly", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "check-fast-conc-")));
+  const trace = join(dir, "trace.jsonl");
+  const savedTrace = process.env.CHECK_FAST_TRACE;
+  process.env.CHECK_FAST_TRACE = trace;
+  try {
+    const files = [];
+    for (let i = 0; i < 6; i++) {
+      const f = join(dir, `c${i}.test.mjs`);
+      writeFileSync(f, `import { test } from "node:test"; import { appendFileSync } from "node:fs";
+        test("c${i}", async () => { const s = Date.now(); await new Promise(r => setTimeout(r, 120));
+          appendFileSync(process.env.CHECK_FAST_TRACE, JSON.stringify([s, Date.now()]) + "\\n"); });\n`);
+      files.push(f);
+    }
+    const r = runUnitTests(files, { stdio: "ignore", concurrency: 2 });
+    assert.equal(r.ok, true);
+    const intervals = readFileSync(trace, "utf8").trim().split("\n").map(l => JSON.parse(l));
+    assert.equal(intervals.length, 6);
+    const events = intervals.flatMap(([s, e]) => [[s, 1], [e, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    let cur = 0, peak = 0;
+    for (const [, d] of events) { cur += d; if (cur > peak) peak = cur; }
+    assert.ok(peak >= 1 && peak <= 2, `expected <= 2 concurrent workers, got ${peak}`);
+    assert.equal(runUnitTests([files[0]], { stdio: "ignore" }).ok, true, "single-file fast path runs cleanly");
+  } finally {
+    if (savedTrace === undefined) delete process.env.CHECK_FAST_TRACE; else process.env.CHECK_FAST_TRACE = savedTrace;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

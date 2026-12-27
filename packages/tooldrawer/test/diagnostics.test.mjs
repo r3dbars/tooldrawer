@@ -172,8 +172,8 @@ test("a report names the model and library of the largest model file the command
   await measure("transcribe","0.6.0",null,false,async () => 0);
   const by = tool => events.find(e => e.tool === tool);
   assert.deepEqual([by("speak").model_rev, by("speak").model_variant, by("speak").runtime],
-    ["kokoro-82m-v1-0-onnx-1939ad2", "compact", "ort-node-1-24-3"]);
-  assert.deepEqual([by("cutout").model_variant, by("cutout").runtime], ["q8", "ort-node-1-24-3"]);
+    ["kokoro-82m-v1-0-onnx-1939ad2", "compact", "ort-node-1-31-1"]);
+  assert.deepEqual([by("cutout").model_variant, by("cutout").runtime], ["q8", "ort-node-1-31-1"]);
   assert.match(by("cutout").model_rev, /^ormbg-onnx-[0-9a-f]{7}$/);
   assert.deepEqual([by("clean-audio").model_rev, by("clean-audio").model_variant, by("clean-audio").runtime],
     ["rnnoise-weights-2025-1-5", "bundled", "rnnoise-2025-1-5"]);
@@ -351,6 +351,37 @@ test("each ONNX tool marks its session and inference steps", async () => {
     assert.ok(id?.model_rev, `${key} model_rev`);
     assert.equal(id.model_variant, variant, `${key} model_variant`);
     assert.ok(labels.model_revs.includes(id.model_rev), `${key} in knownLabels()`);
+  }
+});
+
+test("doctor telemetry is counts and enums, never a path or file name", async () => {
+  const { doctorTelemetry } = await import("../src/core/diagnostics.mjs");
+  const labels = doctorTelemetry({
+    ok: true,
+    checks: {
+      node: { status: "ok" },
+      platform: { status: "warn" },
+      cache: { status: "fail", dir: "/Users/priya/Quarterly lanterns" },
+      disk: { free_band: "under_1gb" },
+      video: { chrome: "no_mp4" },
+      ffmpeg: { status: "warn" },
+      models: { status: "warn" },
+    },
+    tools: [
+      { tool: "speak", status: "ready", fix: "Run tooldrawer cache prepare speak" },
+      { tool: "transcribe", status: "needs-model-download" },
+      { tool: "edit-video", status: "degraded" },
+      { tool: "find-moments", status: "unavailable" },
+    ],
+  });
+  assert.equal(labels.tool, "doctor");
+  assert.equal(labels.ok, true);
+  assert.deepEqual([labels.node, labels.platform, labels.cache, labels.disk, labels.chrome, labels.ffmpeg, labels.models],
+    ["ok", "warn", "fail", "under_1gb", "no_mp4", "warn", "warn"]);
+  assert.deepEqual([labels.tools_ready, labels.tools_download, labels.tools_degraded, labels.tools_unavailable], [1, 1, 1, 1]);
+  assert.doesNotMatch(JSON.stringify(labels), /priya|lanterns|Users|speak|transcribe|edit-video|find-moments|prepare|Quarterly|\.bin|\.wav|\//);
+  for (const [k, v] of Object.entries(labels)) {
+    if (typeof v === "string") assert.ok(k === "process" || LABEL.test(v), k);
   }
 });
 

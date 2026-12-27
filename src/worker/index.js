@@ -1,3 +1,4 @@
+import { imageGenerator } from "../tools/image-generator-meta.js";
 // The Worker's entry: the website, the files agents read to find us, and the collector routes.
 // mcp.js answers /mcp and /mcp/claude.
 import { localEvents } from "./local-events.js";
@@ -8,7 +9,7 @@ import { videoRuntime, VIDEO_RUNTIME_PATH } from "./video-runtime.js";
 import { collect, flushPipelineCounts, flushUpstreamTiming, upstreamWaitsPending, observeDiscovery, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, timeUpstream } from "./observability.js";
 import { directoryIds } from "../edition.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
-import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, STANDALONE_HTML, STATIC_ASSETS } from "./html.generated.js";
+import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, STANDALONE_HTML, STATIC_ASSETS, VIDEO_LIBRARIES } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderSearchPage,
@@ -25,7 +26,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { BRAND } from "./catalog.js";
 import { CLI_SINCE, localBatch, localRecipes, agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, taskMarkdown, cardResponse } from "./discovery.js";
 import { installMarkdown } from "./install-md.js";
-import { limited } from "./rate-limit.js";
+import { connectingIp, limited, limitHeaders } from "./rate-limit.js";
 import { acceptsBrotli, prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { SEARCH_PAGES, SEARCH_PAGE_BY_PATH } from "../search-pages.js";
@@ -34,7 +35,7 @@ import { BASE_SECURITY_HEADERS, SITE_HTML_SECURITY_HEADERS } from "./security-he
 import { bytesEtag, cachedPage, etagMatches } from "./etag.js";
 import MODEL_FILES from "../tools/model-files.json" with { type: "json" };
 import { buildStatus, createMirrorCheck, manifestSha, mirrorProbePath, modelSummaries } from "./status.js";
-import { CATALOG_LIST, LIVE_TOOLS, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_204_INIT, CORS_404_INIT, JSON_CORS_INIT } from "./shared.js";
+import { CATALOG_LIST, LIVE_TOOLS, UTF8_ENCODER, MAX_ORIGINS, boundedSet, resourceHost, CORS_HEADER_OBJ, CORS_204_INIT, CORS_404_INIT } from "./shared.js";
 import { SERVER_INFO, VIDEO_CONNECT_DOMAIN, CSP_CONFIG, TOOLS, directoryTools, TOOLS_BY_NAME, summarizeLiveTool, computeClaudeDomain, observedRpcErrors, mcpResponse } from "./mcp.js";
 
 const LIVE_TOOL_BY_PATH = new Map(LIVE_TOOLS.map(tool => [tool.path, tool]));
@@ -46,8 +47,70 @@ const sitemapCache = new Map();
 const toolsJsonCache = new Map();
 const homeHtmlCache = new Map();
 const staticPageCache = new Map();
+const installHtmlProdCache = new Map();
+const installHtmlTestCache = new WeakMap();
+const staticAssetProdCache = new Map();
+const staticAssetTestCache = new WeakMap();
+const STATIC_BYTE_CACHE_MAX = 65536;
+const STATIC_ASSET_TOO_LARGE = Symbol("too-large");
 const toolHtmlCache = new Map();
 const mdInitCache = new Map();
+
+function assetReleaseKey(env) {
+  const rel = typeof env?.RELEASE_SHA === "string" ? env.RELEASE_SHA.trim() : "";
+  return rel && rel !== "local" ? rel : "";
+}
+
+function isWorkersRuntime() {
+  return typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
+}
+
+function isNativeAssetsBinding(assets) {
+  const proto = assets && typeof assets === "object" ? Object.getPrototypeOf(assets) : null;
+  return proto !== null && proto !== Object.prototype;
+}
+
+// Isolate cached asset bytes by deployment release in Cloudflare Workers (where
+// env.ASSETS is a native Fetcher binding that may be wrapped per request) and by
+// both binding identity and release in local/test environments. Workers-runtime
+// unit tests should use plain object mocks ({ fetch }) or unique RELEASE_SHA
+// values. Unhashed assets (such as /install.html) stay uncached in local
+// `wrangler dev` so disk edits show up immediately without restarting the server.
+function getAssetCacheBucket(env, assets, prodMap, testWeakMap, { create = false, unhashed = false } = {}) {
+  if (!assets || typeof assets.fetch !== "function") return null;
+  const release = assetReleaseKey(env);
+  if (isWorkersRuntime()) {
+    if (!release) {
+      if (unhashed) return null;
+    } else if (isNativeAssetsBinding(assets)) {
+      return { map: prodMap, prefix: release + "\0" };
+    }
+  }
+  let map = testWeakMap.get(assets);
+  if (map === undefined) {
+    if (!create) return null;
+    map = new Map();
+    testWeakMap.set(assets, map);
+  }
+  return { map, prefix: (release || "local") + "\0" };
+}
+
+// Overwriting an existing key at capacity must not evict an unrelated live entry.
+function cacheSet(map, key, value, max = MAX_ORIGINS) {
+  if (map.has(key)) {
+    map.set(key, value);
+    return value;
+  }
+  return boundedSet(map, key, value, max);
+}
+
+function discardBody(response) {
+  try {
+    response?.body?.cancel?.().catch?.(() => {});
+  } catch {
+    /* Body may already be locked or disturbed. */
+  }
+}
 
 let cachedDirectoryHtmlBytes = null;
 
@@ -58,12 +121,14 @@ function getDirectoryHtmlBytes() {
 const CHALLENGE_HEADERS = new Headers({
   "content-type": "text/plain; charset=utf-8",
   "cache-control": "no-store",
+  ...BASE_SECURITY_HEADERS,
 });
 const CHALLENGE_200_INIT = Object.freeze({ status: 200, headers: CHALLENGE_HEADERS });
 const CHALLENGE_404_INIT = Object.freeze({ status: 404, headers: CHALLENGE_HEADERS });
 const GLAMA_CLAIM_HEADERS = new Headers({
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
+  ...BASE_SECURITY_HEADERS,
 });
 
 // Glama shows the exact claim JSON for a remote connector. Serve it only when it parses.
@@ -115,7 +180,7 @@ const DISCOVERY_TEXT_INIT = Object.freeze({
     "content-type": "text/plain; charset=utf-8",
     "cache-control": "public, max-age=300",
     "access-control-allow-origin": "*",
-    "x-content-type-options": "nosniff",
+    ...BASE_SECURITY_HEADERS,
   }),
 });
 const DISCOVERY_XML_INIT = Object.freeze({
@@ -123,7 +188,7 @@ const DISCOVERY_XML_INIT = Object.freeze({
     "content-type": "application/xml; charset=utf-8",
     "cache-control": "public, max-age=300",
     "access-control-allow-origin": "*",
-    "x-content-type-options": "nosniff",
+    ...BASE_SECURITY_HEADERS,
   }),
 });
 const DISCOVERY_JSON_INIT = Object.freeze({
@@ -131,7 +196,18 @@ const DISCOVERY_JSON_INIT = Object.freeze({
     "content-type": "application/json; charset=utf-8",
     "cache-control": "public, max-age=300",
     "access-control-allow-origin": "*",
+    ...BASE_SECURITY_HEADERS,
+  }),
+});
+// /health carries the live release and build ids: clients must revalidate on
+// every check, while matching If-None-Match gets an empty 304.
+const HEALTH_JSON_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "application/json",
+    "cache-control": "no-cache",
     "x-content-type-options": "nosniff",
+    ...CORS_HEADER_OBJ,
   }),
 });
 
@@ -163,7 +239,7 @@ const INSTALL_HTML_INIT = Object.freeze({
 function unlisted(init) {
   const headers = new Headers(init.headers);
   headers.set("x-robots-tag", "noindex");
-  return { ...init, headers };
+  return Object.freeze({ ...init, headers });
 }
 const UNLISTED_HTML_INIT = unlisted(HTML_CACHE_300_INIT);
 const HOME_HTML_INIT = Object.freeze({
@@ -194,12 +270,12 @@ const CLAUDE_HTML_INIT = Object.freeze({
 const DIRECTORY_ETAG = 'W/"' + DIRECTORY_HASH + '"';
 const TOOL_HTML_INITS = new Map();
 // Both tool and task pages mount the same application.
-for (const path of [...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS]) {
+for (const path of [imageGenerator.path, ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS]) {
   TOOL_HTML_INITS.set(path, Object.freeze({
     status: 200,
     headers: new Headers({
       "content-type": "text/html; charset=utf-8",
-      "cache-control": BUILD_HTML_CACHE,
+      "cache-control": path === imageGenerator.path ? "no-store" : BUILD_HTML_CACHE,
       vary: "Accept",
       link: agentLinks(path),
       ...(!sitemapPaths.includes(path) && { "x-robots-tag": "noindex" }),
@@ -225,7 +301,9 @@ const VOICE_ENGINE_INIT = Object.freeze({
   headers: new Headers({
     "content-type": "text/html; charset=utf-8",
     "cache-control": "no-store",
+    "x-robots-tag": "noindex",
     "referrer-policy": "no-referrer",
+    "permissions-policy": "camera=(), display-capture=(), geolocation=(), microphone=(), payment=(), usb=(), browsing-topics=()",
     ...BASE_SECURITY_HEADERS,
     "content-security-policy":
       "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
@@ -243,18 +321,24 @@ const STATIC_IMMUTABLE = "public, max-age=31536000, immutable";
 const STATIC_BARE = "public, max-age=300";
 // Each file has a .br copy from the build. no-transform keeps the edge from
 // packing it again.
+const staticTypes = { css: "text/css", js: "text/javascript", json: "application/json", svg: "image/svg+xml" };
 const staticInit = (type, cacheControl, etag) => {
   const plain = {
-    "content-type": type === "css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
+    "content-type": staticTypes[type] + "; charset=utf-8",
     "cache-control": cacheControl,
     vary: "Accept-Encoding",
+    ...BASE_SECURITY_HEADERS,
+    "referrer-policy": "strict-origin-when-cross-origin",
     ...(etag ? { etag } : {}),
   };
+  const packed = { ...plain, "cache-control": cacheControl + ", no-transform" };
   return Object.freeze({
     plain: Object.freeze({ headers: new Headers(plain) }),
+    // Keep no-transform without relabeling a cached plain fallback as Brotli.
+    brotli304: new Headers(packed),
     brotli: Object.freeze({
       encodeBody: "manual",
-      headers: new Headers({ ...plain, "content-encoding": "br", "cache-control": cacheControl + ", no-transform" }),
+      headers: new Headers({ ...packed, "content-encoding": "br" }),
     }),
   });
 };
@@ -272,21 +356,84 @@ for (const [assetPath, { version, file, type }] of Object.entries(STATIC_ASSETS 
   });
 }
 
+const hasFluxBeta = STATIC_ASSET_MAP.has("/flux/delivery.js");
+
+async function readCachedStaticAsset(env, assets, path, url, isHead, optional = false) {
+  const bucket = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache);
+  const cached = bucket ? bucket.map.get(bucket.prefix + path) : undefined;
+  if (cached instanceof Uint8Array) return cached;
+  if (isHead) {
+    let headRes;
+    try {
+      headRes = await assets.fetch(new Request(new URL(path, url), { method: "HEAD" }));
+    } catch (err) {
+      if (optional) return null;
+      throw err;
+    }
+    discardBody(headRes);
+    return headRes?.status === 200 ? headRes : null;
+  }
+  let res;
+  try {
+    res = await assets.fetch(new Request(new URL(path, url), { method: "GET" }));
+  } catch (err) {
+    if (optional) return null;
+    throw err;
+  }
+  // Internal asset fetches are unconditional and non-Range: refuse partial/empty
+  // 2xx statuses (such as 204/206) so truncated bodies can never be sent as 200
+  // with immutable/public Cache-Control headers.
+  if (res?.status !== 200) {
+    discardBody(res);
+    return null;
+  }
+  if (cached === STATIC_ASSET_TOO_LARGE) return res;
+  const rawLen = res.headers.get("content-length");
+  const len = rawLen !== null && rawLen.trim() !== "" ? Number(rawLen) : NaN;
+  if (Number.isFinite(len) && len > STATIC_BYTE_CACHE_MAX) {
+    const target = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache, { create: true });
+    if (target) cacheSet(target.map, target.prefix + path, STATIC_ASSET_TOO_LARGE, 32);
+    return res;
+  }
+  let bytes;
+  try {
+    bytes = new Uint8Array(await res.arrayBuffer());
+  } catch (err) {
+    discardBody(res);
+    if (optional) return null;
+    throw err;
+  }
+  const target = getAssetCacheBucket(env, assets, staticAssetProdCache, staticAssetTestCache, { create: true });
+  if (target) {
+    cacheSet(
+      target.map,
+      target.prefix + path,
+      bytes.byteLength <= STATIC_BYTE_CACHE_MAX ? bytes : STATIC_ASSET_TOO_LARGE,
+      32
+    );
+  }
+  return bytes;
+}
+
 async function staticAssetResponse(asset, url, request, env, isHead) {
   const search = url.search;
   const v = search.length === 0 ? null : search === asset.exactQuery ? asset.version : url.searchParams.get("v");
   const init = v === asset.version ? asset.immutableInit : v === null ? asset.bareInit : asset.staleInit;
-  if (init !== asset.staleInit && etagMatches(request.headers.get("if-none-match"), asset.etag)) {
-    return new Response(null, { status: 304, headers: init.plain.headers });
-  }
-  const read = path => env?.ASSETS?.fetch(new Request(new URL(path, url), { method: isHead ? "HEAD" : "GET" }));
   // Cloudflare rewrites accept-encoding and keeps the browser's own in cf.
-  if (acceptsBrotli(request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"))) {
-    const packed = await read(asset.file + ".br");
-    if (packed?.ok) return new Response(isHead ? null : packed.body, init.brotli);
+  const brotli = acceptsBrotli(request.cf?.clientAcceptEncoding ?? request.headers.get("accept-encoding"));
+  if (init !== asset.staleInit && etagMatches(request.headers.get("if-none-match"), asset.etag)) {
+    return new Response(null, { status: 304, headers: brotli ? init.brotli304 : init.plain.headers });
   }
-  const file = await read(asset.file);
-  if (!file?.ok) return new Response("Not Found", CORS_404_INIT);
+  const assets = env?.ASSETS;
+  if (!assets || typeof assets.fetch !== "function") return new Response(isHead ? null : "Not Found", CORS_404_INIT);
+  if (brotli) {
+    const packed = await readCachedStaticAsset(env, assets, asset.file + ".br", url, isHead, true);
+    if (packed instanceof Uint8Array) return new Response(isHead ? null : packed, init.brotli);
+    if (packed?.status === 200) return new Response(isHead ? null : packed.body, init.brotli);
+  }
+  const file = await readCachedStaticAsset(env, assets, asset.file, url, isHead, false);
+  if (file instanceof Uint8Array) return new Response(isHead ? null : file, init.plain);
+  if (file?.status !== 200) return new Response(isHead ? null : "Not Found", CORS_404_INIT);
   return new Response(isHead ? null : file.body, init.plain);
 }
 
@@ -360,15 +507,16 @@ function getToolsJsonBytes(site) {
   return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
 }
 
-function getHomeHtmlBytes(site) {
-  return homeHtmlCache.get(site) ?? boundedSet(homeHtmlCache, site, UTF8_ENCODER.encode(homepage(site)));
+function getHomeHtmlBytes(site, beta) {
+  const key = beta ? site + "\0beta" : site;
+  return homeHtmlCache.get(key) ?? boundedSet(homeHtmlCache, key, UTF8_ENCODER.encode(homepage(site, beta)));
 }
 
-function getStaticPageHtmlBytes(site, pathname, renderFn) {
-  const key = site + "\0" + pathname;
+function getStaticPageHtmlBytes(site, pathname, renderFn, beta = false) {
+  const key = site + "\0" + pathname + (beta ? "\0beta" : "");
   const cached = staticPageCache.get(key);
   if (cached !== undefined) return cached;
-  return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(stylePage(renderFn(site), pathname)), MAX_ORIGINS * 5);
+  return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(stylePage(renderFn(site), pathname)), MAX_ORIGINS * 6);
 }
 
 function getToolHtmlBytes(site, pathname) {
@@ -411,7 +559,7 @@ function getMdInit(site, path, isDotMd) {
           "content-type": "text/markdown; charset=utf-8",
           "cache-control": "public, max-age=300",
           "access-control-allow-origin": "*",
-          "x-content-type-options": "nosniff",
+          ...BASE_SECURITY_HEADERS,
           link: canonical,
           "x-robots-tag": "noindex",
         }),
@@ -421,9 +569,10 @@ function getMdInit(site, path, isDotMd) {
           "content-type": "text/markdown; charset=utf-8",
           "cache-control": "no-store",
           "access-control-allow-origin": "*",
-          "x-content-type-options": "nosniff",
+          ...BASE_SECURITY_HEADERS,
           link: canonical,
           vary: "Accept",
+          ...(!sitemapPaths.includes(path) && { "x-robots-tag": "noindex" }),
         }),
       }),
     };
@@ -475,11 +624,11 @@ const statusMirror = createMirrorCheck({ fetch: (...args) => fetch(...args), pat
 async function statusResponse(request, url, env, isHead) {
   let mirror;
   if (url.searchParams.get("check") === "mirror") {
-    const ip = request.headers.get("CF-Connecting-IP") || "local";
+    const ip = connectingIp(request);
     const refused = await limited(env?.EVENT_IP_LIMIT || env?.EVENT_LIMIT, "status|" + ip);
     if (refused) {
       return new Response(isHead ? null : JSON.stringify({ ok: false, error: { code: refused === 429 ? "rate_limited" : "unavailable" } }),
-        { status: refused, headers: STATUS_HEADERS });
+        { status: refused, headers: limitHeaders(refused, STATUS_HEADERS) });
     }
     mirror = await statusMirror();
   }
@@ -500,13 +649,15 @@ async function statusResponse(request, url, env, isHead) {
 }
 
 // Marks our own checks, which get the same routing, validation and rate limits but stay out of the
-// adoption numbers. The mark is the probe header, or ?td_probe=audit on an MCP server, because a chat
-// app may only let us set the connector's address. An audit can also name its QA run
+// adoption numbers. A connector or a link to a discovery document may only let us set the
+// address, so GET, HEAD and MCP accept ?td_probe=audit too. An audit can also name its QA run
 // (src/telemetry/qa-run.js) by header or with ?td_qa_run=. Any other label is ignored.
 function reportingEnv(request, url, env) {
   let probe = request.headers.get("X-ToolDrawer-Probe");
   if (probe !== "smoke" && probe !== "audit") {
-    if ((url.pathname !== "/mcp" && url.pathname !== "/mcp/claude") || url.searchParams.get("td_probe") !== "audit") return env;
+    const link = request.method === "GET" || request.method === "HEAD";
+    if (!link && url.pathname !== "/mcp" && url.pathname !== "/mcp/claude") return env;
+    if (!url.search || url.searchParams.get("td_probe") !== "audit") return env;
     probe = "audit";
   }
   const run = probe === "audit" && [request.headers.get("X-ToolDrawer-QA-Run"), url.searchParams.get("td_qa_run")].find(validQaRun);
@@ -576,17 +727,26 @@ async function route(request, env, ctx, asked) {
       return new Response(null, CORS_204_INIT);
     }
 
-    if (pathname === "/mcp" || pathname === "/mcp/claude") return mcpResponse(request, env, ctx, url, asked);
+    if (pathname === "/mcp" || pathname === "/mcp/claude") {
+      const bindings = !hasFluxBeta && env?.FLUX_BETA === "1" ? Object.create(env, { FLUX_BETA: { value: "0" } }) : env;
+      return mcpResponse(request, bindings, ctx, url, asked);
+    }
 
     if (method === "GET" || method === "HEAD") {
       const isHead = method === "HEAD";
 
       // Versioned site scripts and styles. Hashed chunks never reach the Worker.
+      // The binding alone cannot enable a site built without the generator.
+      const beta = hasFluxBeta && env?.FLUX_BETA === "1";
+      if (!beta && (pathname.startsWith("/flux/") || pathname === "/art/tools/generate-image.svg" ||
+          pathname === "/art/flat/generate-image.svg")) {
+        return new Response(isHead ? null : "Not Found", CORS_404_INIT);
+      }
       const asset = STATIC_ASSET_MAP.get(pathname);
       if (asset !== undefined) return staticAssetResponse(asset, url, request, env, isHead);
 
       if (pathname.startsWith(VIDEO_RUNTIME_PATH))
-        return videoRuntime(url, request, APP_BUILD, req => env?.ASSETS && timeUpstream(env, "asset", "assets", () => env.ASSETS.fetch(req)));
+        return videoRuntime(url, request, APP_BUILD, VIDEO_LIBRARIES, req => env?.ASSETS && timeUpstream(env, "asset", "assets", () => env.ASSETS.fetch(req)));
 
       const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
 
@@ -597,7 +757,7 @@ async function route(request, env, ctx, asked) {
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
           {
-            const bytes = getHomeHtmlBytes(site);
+            const bytes = getHomeHtmlBytes(site, beta);
             return cachedPage(request, isHead, bytes, await bytesEtag(bytes), siteInit(site, HOME_HTML_INIT));
           }
 
@@ -611,7 +771,7 @@ async function route(request, env, ctx, asked) {
 
         case "/health": {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
-          return new Response(isHead ? null : payload, JSON_CORS_INIT);
+          return cachedPage(request, isHead, payload, await bytesEtag(payload), HEALTH_JSON_INIT);
         }
 
         case "/api/status":
@@ -675,8 +835,10 @@ async function route(request, env, ctx, asked) {
         case "/voice-engine.html":
           return new Response(isHead ? null : VOICE_ENGINE_BYTES, VOICE_ENGINE_INIT);
 
-        case "/tools":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), UNLISTED_HTML_INIT);
+        case "/tools": {
+          const bytes = getStaticPageHtmlBytes(site, "/tools", origin => renderToolsPage(origin, beta), beta);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
         case "/install.md":
           return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", true));
@@ -684,17 +846,40 @@ async function route(request, env, ctx, asked) {
         case "/install": {
           if (prefersMarkdown(request.headers.get("accept")))
             return new Response(isHead ? null : installMarkdown(site), getMdInit(site, "/install", false));
-          const page = await timeUpstream(env, "page", "assets", () => env.ASSETS.fetch(new Request(new URL("/install.html", request.url)))).catch(() => null);
-          if (!page?.ok) return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store" } });
-          const bytes = UTF8_ENCODER.encode((await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
+          const assets = env?.ASSETS;
+          const bucket = getAssetCacheBucket(env, assets, installHtmlProdCache, installHtmlTestCache, { unhashed: true });
+          let bytes = bucket ? bucket.map.get(bucket.prefix + site) : undefined;
+          if (bytes === undefined) {
+            const page = assets && typeof assets.fetch === "function"
+              ? await timeUpstream(env, "page", "assets", () => assets.fetch(new Request(new URL("/install.html", request.url)))).catch(() => null)
+              : null;
+            if (page?.status !== 200) {
+              discardBody(page);
+              return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store", ...BASE_SECURITY_HEADERS } });
+            }
+            let text;
+            try {
+              text = await page.text();
+            } catch {
+              discardBody(page);
+              return new Response(isHead ? null : `This page did not load. The same steps are at ${site}/install.md`, { status: 503, headers: { "cache-control": "no-store", ...BASE_SECURITY_HEADERS } });
+            }
+            bytes = UTF8_ENCODER.encode(text.replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"'));
+            const target = getAssetCacheBucket(env, assets, installHtmlProdCache, installHtmlTestCache, { create: true, unhashed: true });
+            if (target) cacheSet(target.map, target.prefix + site, bytes);
+          }
           return cachedPage(request, isHead, bytes, await bytesEtag(bytes), INSTALL_HTML_INIT);
         }
 
-        case "/docs":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/docs", renderDocsPage), UNLISTED_HTML_INIT);
+        case "/docs": {
+          const bytes = getStaticPageHtmlBytes(site, "/docs", renderDocsPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
-        case "/pro":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/pro", renderProPage), UNLISTED_HTML_INIT);
+        case "/pro": {
+          const bytes = getStaticPageHtmlBytes(site, "/pro", renderProPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
         case "/.well-known/glama.json": {
           const body = glamaClaimBody(env);
@@ -707,11 +892,15 @@ async function route(request, env, ctx, asked) {
           return cachedPage(request, isHead, bytes, await bytesEtag(bytes), HTML_CACHE_300_INIT);
         }
 
-        case "/privacy":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage), UNLISTED_HTML_INIT);
+        case "/privacy": {
+          const bytes = getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
-        case "/terms":
-          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/terms", renderTermsPage), UNLISTED_HTML_INIT);
+        case "/terms": {
+          const bytes = getStaticPageHtmlBytes(site, "/terms", renderTermsPage);
+          return cachedPage(request, isHead, bytes, await bytesEtag(bytes), UNLISTED_HTML_INIT);
+        }
 
         case "/.well-known/openai-apps-challenge": {
           const token =
@@ -735,9 +924,12 @@ async function route(request, env, ctx, asked) {
         return cachedPage(request, isHead, page, await bytesEtag(page), siteInit(site, TOOL_HTML_INITS.get(pathname)));
       }
 
-      const tool = LIVE_TOOL_BY_PATH.get(pathname);
+      // Only the loopback development relay supplies the pinned model blocks.
+      const preview = pathname === imageGenerator.path && url.hostname === "127.0.0.1" &&
+        env?.FLUX_DEV === "1" && request.headers.get("x-tooldrawer-flux") === "local";
+      const tool = preview || (beta && pathname === imageGenerator.path) ? imageGenerator : LIVE_TOOL_BY_PATH.get(pathname);
       if (tool !== undefined) {
-        if (prefersMarkdown(request.headers.get("accept"))) {
+        if (tool !== imageGenerator && prefersMarkdown(request.headers.get("accept"))) {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
           return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
         }

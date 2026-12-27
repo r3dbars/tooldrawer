@@ -35,7 +35,8 @@ const js = new Map(files.filter(f => /\.(js|mjs|cjs)$/.test(f) && !BUILT.test(f)
     if (/^Export(Named|Default)Declaration$/.test(n.type)) kept.add(n.declaration);
     // `const { a, ...rest } = x` leaves `a` out on purpose.
     if (n.type === "ObjectPattern" && n.properties.some(q => q.type === "RestElement")) for (const id of declared(n)) kept.add(id);
-    if (n.type === "TemplateLiteral") for (const x of n.expressions) if (x.type === "CallExpression" && x.callee.property?.name === "toString" && x.callee.object.type === "Identifier") m.sent.push(x.callee.object.name);
+    // Any fn.toString() counts, however the text is joined. Only a call with no arguments reads a function's source.
+    if (n.type === "CallExpression" && !n.arguments.length && n.callee.property?.name === "toString" && n.callee.object.type === "Identifier") m.sent.push(n.callee.object.name);
     if (n.type === "MemberExpression" && !n.computed && lazy(n.object)) take(lazy(n.object), [n.property.name]);
     if (n.type === "VariableDeclarator" && n.id.type === "ObjectPattern" && lazy(n.init)) take(lazy(n.init), keys(n.id));
     if (n.type === "CallExpression" && n.callee.object?.type === "ImportExpression" && n.callee.property.name === "then") {
@@ -59,7 +60,7 @@ const BROWSER = new Set(`Audio AudioBuffer AudioBufferSourceNode AudioContext Au
   CanvasRenderingContext2D ClipboardEvent CompositionEvent DOMMatrix DOMParser DOMPoint DataTransfer DragEvent ErrorEvent FileReader FontFace GPUAdapter
   HTMLCanvasElement HTMLImageElement HTMLMediaElement Image ImageData InputEvent IntersectionObserver KeyboardEvent MediaRecorder MutationObserver
   NetworkInformation NodeFilter OfflineAudioContext OffscreenCanvas OffscreenCanvasRenderingContext2D Option PageTransitionEvent Path2D PointerEvent
-  ResizeObserver SpeechSynthesisUtterance VTTCue VideoEncoder VideoFrame Worker WorkerGlobalScope addEventListener caches cancelAnimationFrame createImageBitmap
+  ResizeObserver SpeechSynthesisUtterance VTTCue VideoDecoder VideoEncoder VideoFrame EncodedVideoChunk ImageDecoder Worker WorkerGlobalScope addEventListener caches cancelAnimationFrame createImageBitmap
   crossOriginIsolated devicePixelRatio dispatchEvent document getComputedStyle getSelection history indexedDB innerHeight innerWidth localStorage
   location matchMedia parent postMessage removeEventListener requestAnimationFrame screen scrollTo scrollX scrollY self sessionStorage speechSynthesis top
   visualViewport window`.split(/\s+/));
@@ -141,23 +142,59 @@ test("a script asks isMain() whether it was started, and reads its own path safe
 
 // ---- Functions sent to a worker ----
 
+// Where a name declared at the top of a file, or imported there, is a function.
+function functionNamed(f, name) {
+  for (const item of js.get(f)?.ast.body ?? []) {
+    const s = item.type === "ImportDeclaration" && item.specifiers.find(s => s.local.name === name);
+    if (s) return functionNamed(target(f, item.source.value), s.imported?.name ?? "default");
+    const node = item.declaration ?? item;
+    if (node.type === "FunctionDeclaration" && node.id?.name === name) return [f, node];
+    const v = node.type === "VariableDeclaration" && node.declarations.find(d => d.id.name === name);
+    if (v && /^(Arrow)?FunctionExpression$/.test(v.init?.type)) return [f, v.init];
+  }
+}
+// The two speech runtimes reach engineScript() as an argument.
+const SENT = [["src/tools/kitten.js", "kittenRuntime"], ["src/tools/phonon.js", "phononRuntime"],
+  ...[...js].filter(([f]) => /^(src|scripts)\//.test(f)).flatMap(([f, m]) => m.sent.map(name => [f, name]))]
+  .flatMap(([from, name]) => { const found = functionNamed(from, name); return found ? [[...found, name]] : []; });
+// What only a page has. Scripts also send functions to pages, so this holds for the app and the image previews' workers.
+const PAGE_ONLY = new Set(`Audio AudioContext DOMParser HTMLCanvasElement HTMLImageElement Image IntersectionObserver MutationObserver OfflineAudioContext ResizeObserver
+  document getComputedStyle getSelection history localStorage matchMedia parent requestAnimationFrame screen sessionStorage speechSynthesis top visualViewport window`.split(/\s+/));
+const RUNS_IN_WORKER = /^(src\/|scripts\/flux-(compact-worker|delivery|packed-worker)\.mjs$)/;
+const freeIn = node => outside({ type: "Program", range: node.range, body: [node.type === "FunctionDeclaration" ? node : { type: "ExpressionStatement", expression: node, range: node.range }] });
+
 test("a function sent to a worker uses nothing outside itself", () => {
-  // The two speech runtimes reach engineScript() as an argument.
-  const sent = [["src/tools/kitten.js", "kittenRuntime"], ["src/tools/phonon.js", "phononRuntime"],
-    ...[...js].filter(([f]) => f.startsWith("src/")).flatMap(([f, m]) => m.sent.map(name => [f, name]))];
-  const find = (f, name) => {
-    for (const item of js.get(f)?.ast.body ?? []) {
-      const s = item.type === "ImportDeclaration" && item.specifiers.find(s => s.local.name === name);
-      if (s) return find(target(f, item.source.value), s.imported.name);
-      const node = item.declaration ?? item;
-      if (node.type === "FunctionDeclaration" && node.id.name === name) return [f, node];
+  for (const name of ["kittenRuntime", "phononRuntime", "installDelivery", "inference", "createRuntime"]) assert.ok(SENT.some(s => s[2] === name), name + " is no longer checked");
+  // An imported name whose function cannot be read cannot be checked either.
+  none([...js].filter(([f]) => f.startsWith("src/")).flatMap(([f, m]) => m.sent.filter(name => m.ast.body.some(n => n.type === "ImportDeclaration" && n.specifiers.some(s => s.local.name === name)) && !functionNamed(f, name)).map(name => `${f} ${name}`)),
+    "Cannot find this function's source. Export it by name from the file that declares it.");
+  none(SENT.flatMap(([f, node, name]) => freeIn(node).filter(id => !known(id.name) || RUNS_IN_WORKER.test(f) && PAGE_ONLY.has(id.name)).map(id => `${f} ${name} uses ${id.name}`)),
+  "The worker gets only this function's text, and a worker has no page, so these names do not exist there. Move them inside the function or pass them in.");
+});
+
+test("a function sent to a worker does not load a file by a relative path", () => {
+  const hits = [];
+  for (const [f, node, name] of SENT) walk(node, n => {
+    if (n.type === "MetaProperty" && n.meta.name === "import") hits.push(`${f} ${name} uses import.meta`);
+    if (n.type === "ImportExpression" && n.source.type === "Literal" && /^\.{0,2}\//.test(n.source.value)) hits.push(`${f} ${name} imports ${n.source.value}`);
+  });
+  none(hits, "A worker made from text has a blob: address, so it cannot find files beside the source. Pass the function or a full address in.");
+});
+
+// ---- Module workers ----
+
+test("a tool's worker file brings in no panel code", () => {
+  const workers = [...js.keys()].filter(f => /^src\/tools\/[^/]+\/worker\.js$/.test(f));
+  assert.ok(workers.length >= 5);
+  const hits = [];
+  for (const worker of workers) {
+    const seen = new Set([worker]);
+    for (const f of seen) {
+      if (/^src\/ui\/|^src\/tools\/(studio|controls|registry[\w-]*|inference|engine)\.js$/.test(f)) hits.push(`${worker} reaches ${f}`);
+      for (const i of js.get(f)?.imports ?? []) seen.add(i.file);
     }
-  };
-  none(sent.flatMap(([from, name]) => {
-    const [f, node] = find(from, name) ?? [];
-    if (!node) return [`${from} ${name}: cannot find its source`];
-    return outside({ type: "Program", range: node.range, body: [node] }).filter(id => !known(id.name)).map(id => `${f} ${name} uses ${id.name}`);
-  }), "The worker gets only this function's text, so these names do not exist there. Move them inside the function or pass them in.");
+  }
+  none(hits, "The panel is a second copy in the worker's download and throws where it touches the page. Keep the shared code in core.js.");
 });
 
 // ---- Files and guides ----
@@ -245,4 +282,83 @@ test("no real email addresses", () => {
   const text = files.filter(f => /\.(js|mjs|json|jsonl|md|html|css|txt|csv|srt|vtt|toml|ya?ml)$/.test(f) && !/package-lock\.json$|^public\/licenses\//.test(f));
   none(text.flatMap(f => [...read(f).matchAll(/[\w.%+-]+@((?:[a-z0-9-]+\.)+[a-z]{2,})\b/gi)].filter(m => !ours.test(m[1])).map(m => `${f} has an address at ${m[1]}`)),
     "Use a fictional name at example.com (AGENTS.md, Privacy and repo hygiene).");
+});
+
+// Boolean `{ skip: !ready }` prints "no reason given" and hides a regression. Other agents own jobs.test.mjs.
+const SKIP_ALLOW = new Set(["packages/tooldrawer/test/jobs.test.mjs"]);
+const isSkipTestFile = f => /^(tests\/(?!fixtures\/|qa\/).*\.test\.mjs|packages\/tooldrawer\/test\/.*\.test\.mjs)$/.test(f);
+
+test("every skipped test names a reason", () => {
+  none([...SKIP_ALLOW].filter(f => !exists.has(f)), "Skip-reason allowlist names a file that is not in the repo.");
+  const skipProp = obj => {
+    for (const p of obj.properties) {
+      if (p.type === "Property" && !p.computed && (p.key.name === "skip" || p.key.value === "skip")) return p.value;
+    }
+  };
+  const skipExprOk = (node, bindings, seen = new Set()) => {
+    if (!node) return false;
+    if (node.type === "Literal") return typeof node.value === "string" ? node.value.length > 0 : node.value === false;
+    if (node.type === "TemplateLiteral" || node.type === "MemberExpression" || node.type === "ChainExpression") return true;
+    if (node.type === "Identifier") {
+      if (seen.has(node.name)) return true;
+      seen.add(node.name);
+      const init = bindings.get(node.name);
+      if (!init) return true;
+      if (init.type === "ObjectExpression") {
+        const skip = skipProp(init);
+        return !skip || skipExprOk(skip, bindings, seen);
+      }
+      if (init.type === "AwaitExpression" || init.type === "CallExpression") return true;
+      return skipExprOk(init, bindings, seen);
+    }
+    if (node.type === "LogicalExpression" && node.operator === "&&") {
+      return skipExprOk(node.left, bindings, seen) || skipExprOk(node.right, bindings, seen);
+    }
+    if (node.type === "LogicalExpression" && node.operator === "||") {
+      return skipExprOk(node.left, bindings, seen) && skipExprOk(node.right, bindings, seen);
+    }
+    if (node.type === "ConditionalExpression") {
+      return skipExprOk(node.consequent, bindings, seen) && skipExprOk(node.alternate, bindings, seen);
+    }
+    if (node.type === "BinaryExpression" && node.operator === "+") {
+      return skipExprOk(node.left, bindings, seen) || skipExprOk(node.right, bindings, seen);
+    }
+    if (node.type === "CallExpression") {
+      const name = node.callee.type === "Identifier" ? node.callee.name
+        : node.callee.type === "MemberExpression" && !node.callee.computed ? node.callee.property.name : "";
+      return name === "skipUnless" && node.arguments[1] ? skipExprOk(node.arguments[1], bindings, seen) : false;
+    }
+    return false;
+  };
+  const hits = [];
+  for (const [f, m] of js) {
+    if (!isSkipTestFile(f) || SKIP_ALLOW.has(f)) continue;
+    const bindings = new Map();
+    walk(m.ast, n => {
+      if (n.type === "VariableDeclarator" && n.id.type === "Identifier" && n.init) bindings.set(n.id.name, n.init);
+    });
+    const line = n => m.source.slice(0, n.range[0]).split("\n").length;
+    walk(m.ast, n => {
+      if (n.type !== "CallExpression") return;
+      const { callee } = n;
+      const testCall = callee.type === "Identifier" && /^(test|it|describe)$/.test(callee.name)
+        || callee.type === "MemberExpression" && !callee.computed && callee.property.name === "test";
+      if (testCall && n.arguments[1]) {
+        let options = n.arguments[1];
+        if (options.type === "Identifier") {
+          const init = bindings.get(options.name);
+          if (init?.type === "ObjectExpression") options = init;
+          else return;
+        }
+        if (options.type !== "ObjectExpression") return;
+        const skip = skipProp(options);
+        if (skip && !skipExprOk(skip, bindings)) hits.push(`${f}:${line(skip)} skip has no reason`);
+      }
+      if (callee.type === "MemberExpression" && !callee.computed && callee.property.name === "skip"
+        && callee.object.type === "Identifier" && /^(t|test|it)$/.test(callee.object.name)) {
+        if (!n.arguments.length || !skipExprOk(n.arguments[0], bindings)) hits.push(`${f}:${line(n)} t.skip() has no reason`);
+      }
+    });
+  }
+  none(hits, 'A skipped test with no reason prints "no reason given" and hides a regression. Use { skip: !ready && "needs X; how to get X" } or t.skip("needs X").');
 });

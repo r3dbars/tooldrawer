@@ -214,6 +214,7 @@ export function buildOptions(id, v) {
     ...(license ? { license } : {}),
     ...(downloadMb ? { downloadMb } : {}),
     ...(noDownload ? { noDownload: true } : {}),
+    ...(v.wireSize ? { wireSize: v.wireSize } : {}),
     ...(repo ? { repo } : {}),
     ...(when ? { when } : {}),
     ...(forOther ? { forOther } : {}),

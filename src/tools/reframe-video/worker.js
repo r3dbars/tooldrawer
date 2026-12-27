@@ -20,6 +20,7 @@
 // The page keeps the only copy of the tracks, and writes the scores into it.
 import { describeFailure } from "../edit-video/failure.js";
 import { threadCount } from "../edit-video/precise.js";
+import { libraryName } from "../video-libraries.js";
 import { createCard, findCard } from "./accelerate.js";
 import { createSpeakerModel, FPS, runSileroVad, soundFeatures, speechSpans } from "./asd.js";
 import { fetchReframeAsset } from "./assets.js";
@@ -73,15 +74,15 @@ export const threadsFor = (small, isolated, n) => Math.min(small ? 2 : Infinity,
 // over Cloudflare's limit for one asset. The addresses here give it the JSPI build
 // instead, which canPause() has checked for.
 async function startRuntime(base, card, small) {
-  const ort = await import(base + (card ? "ort.webgpu.min.mjs" : "ort.wasm.min.mjs")), numThreads = threadsFor(small);
+  const ort = await import(base + libraryName(card ? "ort.webgpu.min.mjs" : "ort.wasm.min.mjs")), numThreads = threadsFor(small);
   const file = base + "ort-wasm-simd-threaded" + (card ? ".jspi" : "");
-  let mjs = file + ".mjs";
+  let mjs = libraryName(file + ".mjs");
   if (numThreads > 1) {
     const response = await fetch(mjs);
     if (!response.ok) throw Object.assign(new Error("Runtime download failed"), { status: response.status });
     mjs = URL.createObjectURL(new Blob([await response.text()], { type: "text/javascript" }));
   }
-  Object.assign(ort.env.wasm, { numThreads, wasmPaths: { mjs, wasm: file + ".wasm" } });
+  Object.assign(ort.env.wasm, { numThreads, wasmPaths: { mjs, wasm: libraryName(file + ".wasm") } });
   return ort;
 }
 

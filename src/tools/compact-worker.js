@@ -1,46 +1,19 @@
 import { realUpscale, tilePlan, webUpscaler } from "./real-upscale.js";
 import { cachedModel } from "./cached-model.js";
 import { downloadPinned } from "./pinned-download.js";
-import { upscaleTiles } from "./upscale-tiles.js";
-
-// The Upscaler model. The package pins the same file in
-// packages/tooldrawer/src/core/origin-models.json; a test compares the two.
-export const UPSCALE_MODEL = {
-  url: "https://huggingface.co/onnxmodelzoo/super-resolution-10/resolve/395472c4b6b92f788357237983d83fd913cfe7e3/super-resolution-10.onnx",
-  bytes: 240078,
-  integrity: "sha256-hfNv+IzFBKJK9eBgIUi8VqiqCaWOyowNonVvPoGGA14=",
-};
-
-// The pinned file fixes its photo at 224 square, though its convolutions take
-// any size. This copy takes width by height instead. The size sits in eight
-// places, at offsets that hold for exactly the file whose hash is pinned above.
-export function resizeUpscaler(graph, width, height) {
-  const sized = graph.slice(), view = new DataView(sized.buffer);
-  const big = [width * 3, height * 3];
-  // The declared input and output sizes: two-byte protobuf numbers.
-  for (const [at, size] of [[239757, height], [239762, width], [240067, big[1]], [240072, big[0]]]) {
-    sized[at] = (size & 127) | 128;
-    sized[at + 1] = size >> 7;
-  }
-  // The two Reshape targets: the low half of 64-bit integers.
-  for (const [at, size] of [[682, height], [690, width], [817, big[1]], [825, big[0]]]) view.setUint32(at, size, true);
-  return sized;
-}
 
 // The worker program for upscale. `threads` applies on an isolated page only.
+// Website, chat panels and the CLI all run Real-ESRGAN general v3.
 export function compactScript(threads = 1) {
-  if (typeof __SITE_BUILD__ !== "undefined") {
-    return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, (...job) => (${realUpscale.toString()})(...job, ${tilePlan.toString()}), ${threads}, undefined, ${downloadPinned.toString()});`;
-  }
-  return `(${compactWorker.toString()})(${JSON.stringify(UPSCALE_MODEL)}, ${cachedModel.toString()}, ${upscaleTiles.toString()}, ${threads}, ${resizeUpscaler.toString()});`;
+  return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, (...job) => (${realUpscale.toString()})(...job, ${tilePlan.toString()}), ${threads}, undefined, ${downloadPinned.toString()});`;
 }
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
 // The worker keeps its session for later jobs of its tool. A prepare message,
 // or a cached one, loads only weights already in Cache Storage.
-// loadCached is cachedModel, enlargeTiles is upscaleTiles and resize is
-// resizeUpscaler, passed in because a serialized function cannot import them.
-// downloadCopy is downloadPinned, for the website's model.
+// loadCached is cachedModel, enlargeTiles is realUpscale (with tilePlan
+// closed over) and resize is unused for Real-ESRGAN. downloadCopy is
+// downloadPinned. They are passed in because a serialized function cannot import them.
 export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resize, downloadCopy) {
   // Whether the model came over the network and why it left our server, for
   // load telemetry.
@@ -99,7 +72,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
         if (downloadCopy)
           return downloadCopy(model, (received, unpacking) => transfer(received, model.bytes, { unpacking }), reason => { switched = reason; });
         for (let again = false; ; again = true) {
-          // With `integrity` the answer comes only once all 240 KB are here, so wait longer.
+          // With `integrity` the answer comes only once all bytes are here, so wait longer.
           const response = await limited((_, signal) => fetch(model.url, {
             credentials: "omit", cache: again ? "no-store" : "default", integrity: model.integrity, signal,
           }), 30000).catch(e => e);

@@ -169,10 +169,10 @@ async function claudeEdition() {
   const home = await rpc(path, "tools/call", { name: "open_tool", arguments: { tool_id: "home" } }, UA.claude);
   check(home.structuredContent.tab === "home" && home._meta.ui.resourceUri === uri, `${label}: open_tool(home) opens the library`);
   check(home.structuredContent.webUrl === ORIGIN + "/claude/home", `${label}: library fallback`);
-  for (const name of ["extract", "redact", "audiobook"])
+  for (const name of ["extract", "redact", "audiobook", "read_aloud", "clean_audio", "cutout", "upscale", "edit_video"])
     await expectRejected(path, name, {}, "a tool outside the edition", UA.claude);
   for (const tool of tools) for (const key of ["file", "url", "attachment"]) {
-    const base = tool.name === "open_tool" ? { tool_id: "cutout" } : tool.name === "read_aloud" ? { text: "Hello" } : {};
+    const base = tool.name === "open_tool" ? { tool_id: "transcribe" } : {};
     await expectRejected(path, tool.name, { ...base, [key]: "https://fixture.invalid/synthetic" }, key, UA.claude);
   }
   check(!directoryIds.includes("youtube"), `${label}: youtube_transcript fetches third-party captions and must stay out of the edition (see docs/connector-submission.md)`);

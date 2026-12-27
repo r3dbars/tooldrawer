@@ -19,6 +19,8 @@ const LETTERS = [
 // While the recording plays, the ums the host hasn't said yet are as dim as the words that are still to come.
 const THICK = .62, BLACK = new THREE.MeshBasicMaterial({ color: '#000' });
 const front = (color, glow, emissiveIntensity) => Object.assign(M.white.clone(), { color: new THREE.Color(color), emissive: new THREE.Color(glow), emissiveIntensity });
+// Held flat to the light, a varnished magnet turns white. This one has no varnish, so it stays orange.
+const dull = it => { const paint = Object.assign(M.hot.clone(), { clearcoat: 0, roughness: .75 }); it.traverse(q => { if (q.material === M.hot) q.material = paint; }); return it; };
 const side = color => Object.assign(M.white.clone(), { color: new THREE.Color(color), roughness: 1, clearcoat: 0 });
 const SAID = [front('#ffffff', '#c9d4ff', 1.2), side('#2c3bcb')], UNSAID = [front('#8292ff', '#5a68e0', .5), side('#202ad0')];
 const makeUm = parent => {
@@ -40,7 +42,7 @@ const HUNG = [[-.88, -1.72, .1], [.64, -1.73, -.1], [.76, -1.22, .12], [-.7, -1.
 const JUMPS = [.9, -.7, .5, -1, .7, -.5];
 
 export const makeUms = (S, c) => {
-  const talk = c.$('.talk'), count = c.$('.count'), lie = c.$('.lie.magnet'), near = c.$('.near'), mag = pickUp(c, magnet());
+  const talk = c.$('.talk'), count = c.$('.count'), lie = c.$('.lie.magnet'), near = c.$('.near'), mag = pickUp(c, dull(magnet()));
 
   // The words, piece by piece. cutNo: which cut takes this piece out, or -1 for words that stay. x, y, w, h: where it stands before anything moves.
   // room: how much space it leaves behind. slid: how far it has moved. giveX, giveY: how far it makes way for an um. tidyX, tidyY, line: where it ends up.

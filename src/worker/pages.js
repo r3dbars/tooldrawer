@@ -1,6 +1,6 @@
-import { guides, pageData, renderGuide } from "../guides.js";
+import { imageGenerator } from "../tools/image-generator-meta.js";
+import { guideLinkText, pageData, renderGuide, renderGuideFacts } from "../guides.js";
 import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
-import { SEARCH_PATHS } from "../search-paths.js";
 import { HOSTED_MCP_URL, AGENT_COMMANDS, LOCAL_PREFETCH, INSTALL_PATH, SETUP, listed } from "../connectors.js";
 import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
@@ -40,7 +40,7 @@ const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
 // Precompute catalog partitions and path lookup once at module load.
 const CATALOG = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG.filter(Boolean) : [];
 const LIVE_TOOLS = [];
-const LIVE_BY_PATH = new Map();
+const LIVE_BY_PATH = new Map([[imageGenerator.path, imageGenerator]]);
 for (let i = 0; i < CATALOG.length; i++) {
   const tool = CATALOG[i];
   if (tool.status === "live") {
@@ -55,6 +55,7 @@ const ICON_RE = /<link rel="icon"[^>]*>/;
 
 // Without scripts the page keeps its name and guide. The tool itself cannot run.
 const NO_JS_STYLE = "<noscript><style>#tool-panels,.tool-info,#sound,.sw-end,#topbar .add-btn,#standaloneBar{display:none!important}#toolSwitch{pointer-events:none}</style></noscript>";
+const NO_JS_NOTICE = '<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>';
 const toolRouteMetaCache = Object.create(null);
 
 const STARTING_TOOLS_COUNT = Object.keys(websiteApps).filter(id => LIVE_TOOLS.some(t => t.id === id)).length;
@@ -67,7 +68,8 @@ function getToolRouteMeta(tool) {
   const escDesc = escapeHtml(description);
   const escName = escapeHtml(websiteApps[tool.id] || tool.name);
   const escPath = escapeHtml("/" + tool.id);
-  const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
+  const beta = tool === imageGenerator;
+  const escImgPath = beta ? "/art/tools/generate-image.svg" : escapeHtml("/art/" + tool.id + ".webp");
   const schemaParts = (JSON.stringify(schema).replaceAll("<", "\\u003c") + "</script>").split(ORIGIN_TOKEN);
   const kind = tool.id === "voice" ? "voice" : tool.id === "transcribe" ? "transcribe" : "studio";
   // The tool cannot start without its own chunks, so they load beside tools.css
@@ -99,11 +101,12 @@ function getToolRouteMeta(tool) {
     later.map(h => `<link rel="modulepreload" href="${h}" fetchpriority="low">`).join("") +
     `<script id="td-tool-data" type="application/json">${JSON.stringify(seed).replaceAll("<", "\\u003c")}</script>`;
   meta = {
+    id: tool.id,
     h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
     h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
-    h3: `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
-    h4: `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
+    h3: beta ? `${escImgPath}">\n<meta name="robots" content="noindex">\n` : `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
+    h4: beta ? `<script type="application/ld+json">` : `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
     schemaParts,
     h5: `\n${NO_JS_STYLE}`,
     preloads,
@@ -114,8 +117,7 @@ function getToolRouteMeta(tool) {
     switchName: `id="toolSwitchName">${escName}<`,
     pTag: `<p>${escapeHtml(websiteIntros[tool.id] ?? tool.tagline)}</p>`,
     panel: `<main data-panel="${tool.id}"></main>`,
-    guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/support">Get help</a></p></noscript>
-      <section id="tool-guide" data-tool="${tool.id}">
+    guideBlock: `<section id="tool-guide" data-tool="${tool.id}">
       ${renderGuide(tool.id)}</section>`,
   };
   toolRouteMetaCache[tool.id] = meta;
@@ -134,7 +136,7 @@ function toolHead(meta, site) {
     meta.h2 +
     escOrigin +
     meta.h3 +
-    escOrigin +
+    (meta.id === imageGenerator.id ? "" : escOrigin) +
     meta.h4 +
     meta.schemaParts.join(jsonOrigin) +
     meta.h5
@@ -145,9 +147,12 @@ function toolHead(meta, site) {
 // The embedded MCP document never passes through this renderer.
 export function injectAppRouteMeta(html, pathname, origin) {
   const meta = getToolRouteMeta(LIVE_BY_PATH.get(pathname));
-  const site = String(origin);
+  return renderApp(html, meta, toolHead(meta, String(origin)), meta.guideBlock);
+}
+
+function renderApp(html, meta, head, guide) {
   return html
-    .replace(HEAD_RE, () => toolHead(meta, site))
+    .replace(HEAD_RE, () => head)
     .replace(ICON_RE, iconLinks)
     .replace("<!--TOOL_PRELOADS-->", () => meta.preloads)
     .replace("<body>", '<body class="standalone">')
@@ -158,7 +163,7 @@ export function injectAppRouteMeta(html, pathname, origin) {
     .replace('id="toolSwitchName">Text to Speech<', () => meta.switchName)
     .replace("<p></p>", () => meta.pTag)
     .replace('<div id="tool-panels">', (slot) => slot + meta.panel)
-    .replace("<!--TOOL_GUIDE-->", () => meta.guideBlock);
+    .replace("<!--TOOL_GUIDE-->", () => NO_JS_NOTICE + guide);
 }
 
 // ---------- Task pages ----------
@@ -174,6 +179,10 @@ const SEARCH_CSS = `<style>
 #search-page>section:first-child>h2{margin-top:0}
 #search-page h3{margin:16px 0 2px;color:var(--text);font-size:15px;line-height:1.4;font-weight:600}
 #search-page p{margin:0 0 8px;max-width:68ch}
+#search-page dl{margin:12px 0;max-width:68ch;overflow-wrap:anywhere}
+#search-page dl div{margin:6px 0}
+#search-page dt{display:inline;color:var(--text);font-weight:600}
+#search-page dd{display:inline;margin:0 0 0 .5em}
 #search-page :is(ol,ul){margin:6px 0 8px;padding-left:1.4em;max-width:68ch}
 #search-page li{margin-block:4px;padding-left:2px}
 #search-page pre{margin:6px 0 10px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;color:var(--text);font:400 13px/1.5 var(--mono)}
@@ -185,7 +194,6 @@ const SEARCH_CSS = `<style>
 </style>`;
 
 const TOOL_BY_ID = new Map(LIVE_TOOLS.map((tool) => [tool.id, tool]));
-const linkLabel = (path) => SEARCH_PATHS[path]?.[1] ?? guides[path.slice(1)].linkText;
 const searchText = (text) => linkedHtml(text, escapeHtml);
 
 function searchSection({ h, p = [], steps, list, code, after }) {
@@ -200,13 +208,17 @@ const searchBodyCache = new Map();
 function searchBody(page) {
   let parts = searchBodyCache.get(page.path);
   if (parts) return parts;
-  const name = escapeHtml(websiteApps[page.tool] || TOOL_BY_ID.get(page.tool).name);
+  const tool = TOOL_BY_ID.get(page.tool);
+  const name = escapeHtml(websiteApps[page.tool] || tool.name);
   const faq = page.faq.map(({ q, a }) => `<h3>${escapeHtml(q)}</h3><p>${searchText(a)}</p>`).join("");
-  const related = page.related.map((path) => `<a href="${escapeHtml(path)}">${escapeHtml(linkLabel(path))}</a>`).join("");
+  const related = page.related.map((path) => `<a href="${escapeHtml(path)}">${escapeHtml(guideLinkText(path))}</a>`).join("");
   parts = {
     hero: `<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.lede)}</p></header>\n`,
     article: `\n<article id="search-page" data-search-page="${page.tool}" aria-label="About ${name}">${page.sections.map(searchSection).join("")}
       <section><h2>Questions</h2>${faq}</section>
+      <section><h2>Tool details</h2>
+        <p><a href="${escapeHtml(tool.path)}" target="_blank" rel="noopener">${name}</a> runs for free on your device. No account needed.</p>
+        ${renderGuideFacts(page.tool)}</section>
       <section><h2>More free tools</h2><nav aria-label="Related tools">${related}<a href="/tools">All tools</a></nav></section></article>`,
   };
   searchBodyCache.set(page.path, parts);
@@ -225,7 +237,7 @@ function searchHead(page, tool, origin) {
         "@id": url + "#page",
         url,
         name: page.h1,
-        description: page.description,
+        description: page.lede,
         isPartOf: { "@id": origin + "/#website" },
         about: { "@id": app["@id"] },
         mainEntity: page.faq.map(({ q, a }) => ({
@@ -251,6 +263,8 @@ function searchHead(page, tool, origin) {
 <meta property="og:image" content="${escapeHtml(origin + "/art/" + tool.id + ".webp")}">
 <meta property="og:image:alt" content="ToolDrawer ${escapeHtml(websiteApps[tool.id] || tool.name)} icon">
 <meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="${title}">
+<meta name="twitter:description" content="${desc}">
 <link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(ld).replaceAll("<", "\\u003c")}</script>
@@ -263,22 +277,13 @@ export function renderSearchPage(html, pathname, origin) {
   const tool = page && TOOL_BY_ID.get(page.tool);
   if (!tool) return null;
   const site = String(origin);
-  const rendered = injectAppRouteMeta(html, tool.path, site);
-  const meta = getToolRouteMeta(tool);
   const { hero, article } = searchBody(page);
+  // Keep the mount for tool switches without duplicating the guide on the task page.
+  const mount = `<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
   // One h1 per page: the search headline. The tool switcher heading steps down to h2.
-  let out = rendered.replace(toolHead(meta, site), () => searchHead(page, tool, site))
+  return renderApp(html, getToolRouteMeta(tool), searchHead(page, tool, site), mount + article)
     .replace(/<h1(.*?)<\/h1>/s, "<h2$1</h2>")
     .replace('<div class="app" id="app">', (app) => hero + app);
-  const guide = out.indexOf(meta.guideBlock);
-  if (guide !== -1) {
-    // Render a single hidden #tool-guide mount for client hydration without
-    // duplicating the full tool guide above the task article.
-    const end = guide + meta.guideBlock.length;
-    const mount = `<section id="tool-guide" data-tool="${tool.id}" hidden></section>`;
-    out = out.slice(0, guide) + mount + article + out.slice(end);
-  }
-  return out;
 }
 
 const NAV_ITEMS = [
@@ -390,9 +395,10 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
 <main class="content" id="main" tabindex="-1">
   <h1>Page not found</h1>
   <p class="lead">${escapeHtml(retired ? retired.message : "Nothing lives at this address.")} These free tools run in your browser.</p>
-  <ul>${siteTools.map(tool =>
-    `<li><a href="${escapeHtml(tool.path)}">${escapeHtml(tool.name)}</a>. ${escapeHtml(tool.tagline)}</li>`).join("")}</ul>${SHELL_AFTER_BODY}`
-    .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}</style></head>`);
+  <ul class="tool-rows">${siteTools.map(tool =>
+    `<li><a href="${escapeHtml(tool.path)}"><strong>${escapeHtml(tool.name)}</strong> ${escapeHtml(tool.tagline)}</a></li>`).join("")}</ul>${SHELL_AFTER_BODY}`
+    .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}
+.content .tool-rows{list-style:none;margin:24px 0 0;padding:0}.tool-rows li{margin:0;border-top:1px solid var(--line)}.tool-rows a{display:block;padding:12px 0;color:var(--mid);text-decoration:none}.tool-rows strong{display:block}.tool-rows a:hover{background:var(--panel);box-shadow:-12px 0 var(--panel),12px 0 var(--panel)}</style></head>`);
 }
 
 function renderCatalogCard(tool) {
@@ -465,7 +471,7 @@ export const renderDocsPage = makeOriginPageRenderer({
     </details>
     <details class="topic"><summary id="tools">MCP tools and example prompts</summary>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
-    <p>Ask for a tool by name, or use these two shortcuts. The other cards describe each tool as it runs in chat. On the website, Image Upscaler enlarges up to 4×.</p>
+    <p>Ask for a tool by name, or use these two shortcuts. The other cards describe each tool as it runs in chat. Image Upscaler enlarges up to 4×.</p>
     <div class="grid">
       <div class="card">
         <span class="tag">find_tool</span>
@@ -523,7 +529,7 @@ export const renderDocsPage = makeOriginPageRenderer({
 });
 
 export const renderProPage = makeOriginPageRenderer({
-  title: "Pro is coming soon | ToolDrawer",
+  title: "Pro is paused | ToolDrawer",
   description: "ToolDrawer runs free on your device. Pro is paused right now while I focus on the free on-device tools.",
   pathname: "/pro",
   bodyParts: [
@@ -540,9 +546,8 @@ export const renderProPage = makeOriginPageRenderer({
       .pro-foot-cta{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
       @media (hover:hover){.content .pro-pick:hover{background:var(--hover);border-color:var(--mid);text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 20%,var(--panel))}}
     </style>
-    <p class="eyebrow">ToolDrawer Pro</p>
-    <h1>ToolDrawer Pro is coming soon.</h1>
-    <p class="lead">Pro is paused right now while I focus on the free on-device tools. When I pick it back up, it would be a paid option for AI models too large to run on your device. You can use the free tools today without an account.</p>
+    <h1>ToolDrawer Pro is paused.</h1>
+    <p class="lead">I’m working on the free tools first. Pro would be a paid option for AI models too large to run on your device.</p>
 
     <h2 id="free-commitment">What stays free?</h2>
     <p>If a model runs well on your phone or laptop, I want you to run it there for free. You already paid for the hardware.</p>
@@ -625,7 +630,7 @@ const TERMS_MODEL_LIST = [...new Set([...LIVE_TOOLS, ...siteTools].map((tool) =>
 
 export const renderSupportPage = makeOriginPageRenderer({
   title: "Help, Privacy and Terms | ToolDrawer",
-  description: "Help with ToolDrawer, private files, downloads and chat connectors.",
+  description: "Fix a stalled download, a tool that won’t open in chat or a result you can’t save. See what stays on your device and how to email ToolDrawer for help.",
   pathname: "/support",
   bodyParts: [
     `<h1 id="help">Help</h1>
@@ -649,6 +654,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <details class="topic"><summary id="iphone">On iPhone or iPad</summary>
     <p>Add ToolDrawer on claude.ai or chatgpt.com first. In the Claude app, look under + → Connectors.</p>
     <p>Phones have less memory than computers. If a tool reloads or stops partway, close other tabs and apps and try again, or use a computer for long recordings and large files.</p>
+    <p>For Remove Fillers &amp; Pauses, Add Captions and Reframe Video, use Chrome on a computer. We have not tested them on phones yet.</p>
     </details>
     <details class="topic"><summary id="coding-agents">Coding agents and the terminal</summary>
     <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.12 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
@@ -681,11 +687,11 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p id="basic-state" role="status"></p>
     <p>Turning this off stops reports right away, clears the visit ID and stores a plain off setting in this browser. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
     <h3 id="detailed">Detailed usage (opt-in)</h3>
-    <p>When you turn this on, ToolDrawer also sends which buttons and controls you use, file selections, drops, paste and edit activity, feedback, return-day buckets, model and voice settings, experiment variant, local quality counts (never inputs), delivery gaps, a storage quota band (under 1 GB, 1 GB, 10 GB or 100 GB and up) and coarse GPU memory-limit bands. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Errors include the error message with links, paths, filenames, emails, numbers and quoted text removed. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
+    <p>When you turn this on, ToolDrawer also sends which buttons and controls you use, file selections, drops, paste and edit activity, feedback, return-day buckets, model and voice settings, experiment variant, local quality counts (never inputs), delivery gaps, a storage quota band (under 1 GB, 1 GB, 10 GB or 100 GB and up) and coarse GPU memory-limit bands. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Error reports include the step, error type and code. Error messages stay on your device. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share detailed usage and error reports from this browser</label>
     <p id="usage-state" role="status"></p>
     <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. Turn this off to stop detailed reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy in the card and include the same details for that card. Some hosts prevent reporting.</p>
-    <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy report puts it on your clipboard, so you decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
+    <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy report leaves out error messages and puts the report on your clipboard. You decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
     <script>
       (() => {
         const key = "td-metrics-v1", off = "td-basic-v1";
@@ -739,6 +745,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <details class="topic"><summary id="downloads">4. Model and library downloads</summary>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Remove Fillers &amp; Pauses, Add Captions and Reframe Video get their code from <code>tooldrawer.app</code> and their models from Hugging Face. Remove Fillers &amp; Pauses also gets two small files that prepare the sound from the Python Package Index (<code>files.pythonhosted.org</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text, audio or video is sent to them.</p>
 
+    <p>See <a href="/local-model-benchmarks.html">how the models did in our tests</a> or <a href="/local-models.html">search other local models</a>.</p>
     <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/gradium/phonon-31m-en">Phonon 31M</a> and <a href="https://huggingface.co/gradium/phonon-voices">Phonon Voices</a> (<a href="/licenses/phonon.txt">Apache 2.0</a>), <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
 
     <p>Remove Fillers &amp; Pauses uses Cohere Transcribe 2 Nano to read the words, Clarity to find hesitations and smaller models to check pauses, laughter and overlapping voices. See its <a href="/licenses/edit-video.txt">model and library notices</a> and the <a href="/licenses/clarity.txt">Clarity license (MIT)</a>. Your browser converts the Clarity weights to another file format on your device.</p>
@@ -746,7 +753,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>Reframe Video uses LR-ASD to work out who is speaking, LeanScene to find cuts, YuNet to find faces, D-FINE Nano to find people and objects and Silero VAD to find speech. Face positions stay on your device and are not used to identify anyone. See its <a href="/licenses/reframe-video.txt">model and library notices</a>. Your browser converts the LR-ASD weights to another file format on your device.</p>
     </details>
     <details class="topic"><summary>5. Browser cache storage</summary>
-    <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
+    <p>Your browser can save model files, voice presets and the public sample clip locally. Once a tool’s model is saved, the website also saves its own tool pages and code, so the tool can open without a connection. Your files, text and results are not part of that copy. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
     <p>The tool library stores favorite and recent tool IDs on this device where allowed. You can remove stars and clear recent tools under Device &amp; privacy. Clearing site data also removes these preferences. Copy diagnostics includes capability flags and the last recorded issue category, never your file contents.</p>
     </details>
@@ -762,14 +769,14 @@ export const renderSupportPage = makeOriginPageRenderer({
     </details>
     <details class="topic"><summary id="cli">9. Command line and local MCP server</summary>
     <p>The <code>tooldrawer</code> npm package runs tools on your computer for coding agents and the terminal. It reads and writes only the files you or your agent name and never uploads them. It downloads model files from <code>models.tooldrawer.app</code>, checks each against a pinned SHA-256 and caches them in <code>~/.cache/tooldrawer</code>. The Image Upscaler model comes from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>), and so do the others in newer versions when our host cannot be reached. Versions with Remove Fillers &amp; Pauses or Reframe Video download their models from Hugging Face, and Remove Fillers &amp; Pauses's two audio preprocessors from PyPI (<code>files.pythonhosted.org</code>). The command runs Chrome in a temporary profile and serves code and models on this computer only. <code>tooldrawer doctor</code> checks the model host and this site’s status page. Newer versions also ask <code>registry.npmjs.org</code> for the latest version number. None of these requests carry your files or text. Version 0.6.0 and earlier also have a YouTube Transcript command, which contacts YouTube only when given a link or video ID.</p>
-    <p>Usage reports are off by default. If you set <code>TOOLDRAWER_DIAGNOSTICS=1</code>, the package sends one summary per tool attempt through ToolDrawer’s server to PostHog: the command, whether it ran from the terminal or MCP, a recognized MCP client family, the operating system, package version, whether it worked, a fixed error or download fallback code, which pinned model file, weight variant and library version ran (fixed labels such as <code>q8</code> or <code>ort-node-1-24-3</code>), elapsed time, cache hits, network attempts, downloaded bytes and download time, the processor architecture, the Node.js and operating system major versions, the step a failed run stopped in, a random ID made fresh each time the package starts so its reports can be grouped, and a coarse band for how recently you last reported a run. For that band it keeps only the day of the last report in a <code>report-day</code> file in the cache folder. Reports exclude arguments, file names, file contents, output, raw client names and persistent identifiers. <code>--offline</code> and <code>DO_NOT_TRACK=1</code> stop reports.</p>
+    <p>Usage reports are off by default. If you set <code>TOOLDRAWER_DIAGNOSTICS=1</code>, the package sends one summary per tool attempt through ToolDrawer’s server to PostHog: the command, whether it ran from the terminal or MCP, a recognized MCP client family, the operating system, package version, whether it worked, a fixed error or download fallback code, which pinned model file, weight variant and library version ran (fixed labels such as <code>q8</code> or <code>ort-node-1-31-1</code>), elapsed time, cache hits, network attempts, downloaded bytes and download time, the processor architecture, the Node.js and operating system major versions, the step a failed run stopped in, a random ID made fresh each time the package starts so its reports can be grouped, and a coarse band for how recently you last reported a run. For that band it keeps only the day of the last report in a <code>report-day</code> file in the cache folder. Reports exclude arguments, file names, file contents, output, raw client names and persistent identifiers. <code>--offline</code> and <code>DO_NOT_TRACK=1</code> stop reports.</p>
     </details>
     <details class="topic"><summary id="processors">10. Service providers</summary>
     <p>ToolDrawer uses these processors to run the service. Each receives only the data described above.</p>
     <ul>
       <li><strong>Cloudflare</strong> hosts the website and MCP server on Workers, serves model files from R2 and counts MCP requests.</li>
       <li><strong>PostHog</strong> stores diagnostics, usage reports and MCP Analytics categories forwarded by ToolDrawer’s server.</li>
-      <li><strong>Sentry</strong> stores error categories from the website, chat cards and ToolDrawer’s server, plus scrubbed error messages from detailed reports.</li>
+      <li><strong>Sentry</strong> stores error categories from the website, chat cards and ToolDrawer’s server.</li>
     </ul>
     <p>Model and library hosts in section 4 deliver public files and are not sent your content. Your chat provider handles your conversation under its own policy.</p>
     </details>

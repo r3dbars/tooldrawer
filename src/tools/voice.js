@@ -23,7 +23,6 @@ export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { slowConnection } from "./device.js";
 import { recordedSpeech } from "./voice-samples.js";
-import { deviceSpeech } from "./device-speech.js";
 import { followWords, save, copyResult } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
@@ -97,6 +96,7 @@ export function createVoiceTool({
   isChatGPT,
   canDownload,
   voiceLinkOpener,
+  deviceSpeech,
 }) {
   // ---------- Host, voices and engine ----------
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
@@ -134,6 +134,8 @@ export function createVoiceTool({
   // pause, seek and new take. After an await, compare the number you started
   // with before you touch the page. If it moved, something newer owns the page.
   let revision = 0, playRevision = 0;
+  // The words of the last run, when it failed. Making them again is a retry, however it starts.
+  let failedText;
   let progressTimer;
   let pendingTouch = null;
 
@@ -320,12 +322,12 @@ export function createVoiceTool({
 
     <section class="studio" id="v-alternate" hidden>
       <p class="note reason" role="status"></p>
-      <p class="note instructions"></p>
       <div class="rail">
-        <button type="button" class="studio-btn primary preview" hidden></button>
         <button type="button" class="studio-btn retry">Try again</button>
         <span class="browser"></span>
+        <button type="button" class="studio-btn primary preview" style="flex-basis:100%" hidden></button>
       </div>
+      <p class="note instructions"></p>
     </section>
     <div class="err" role="alert" id="v-err" hidden></div>
   `;
@@ -511,6 +513,53 @@ export function createVoiceTool({
   function grokPhone() {
     return grok() && (/iPhone/.test(navigator.userAgent) || navigator.platform === "iPhone");
   }
+  function trackDevice() {
+    const start = performance.now();
+    const finish = begin("voice", "script", {fallback:true, model:"device"});
+    failedText = undefined;
+    const report = outcome("playback", "voice");
+    return {finish, play:action => report(action, {player:"device", ms:Math.round(performance.now()-start)})};
+  }
+  function retryVoice() {
+    device?.stop();
+    press("retry");
+    alternatePlayback(false);
+    playBtn.focus();
+    togglePlay();
+  }
+
+  // Chat has its own inline player and draft handoff. Only a framed site
+  // without WebAssembly needs the separate preview. Never gate Retry on it.
+  let previewRevision = 0;
+  function detachDevice() {
+    // Some hosts retain the panel after teardown, even during an import.
+    previewRevision++;
+    altRetry.onclick = null;
+    device?.dispose();
+  }
+  function resetDevice() {
+    // Reattach on return without losing an interrupted article's place.
+    device?.attach();
+    altRetry.onclick = retryVoice;
+    if (device) return device.reset();
+    if (typeof __SITE_BUILD__ === "undefined") {
+      device = deviceSpeech(alternate, {
+        article: grokPhone(), track: trackDevice, draft: () => curText,
+        splitSentences, copyText, chatDraft: () => chatDraft, narrator: () => curVoice,
+        voiceLinkOpener, browserLink,
+      });
+      return device.reset();
+    }
+    alternate.querySelector(".browser").replaceChildren(browserLink());
+    const token = ++previewRevision;
+    import("./device-speech.js").then(({ localPreview }) => {
+      if (token !== previewRevision || alternate.hidden) return;
+      device = localPreview(alternate, () => curText, null, null, splitSentences, trackDevice);
+      device.reset();
+    }, error => {
+      if (token === previewRevision && !alternate.hidden) failed("network", error, { fallback: true });
+    });
+  }
   function alternatePlayback(show, error) {
     alternate.hidden = !show;
     deck.hidden = transport.hidden = show;
@@ -527,40 +576,20 @@ export function createVoiceTool({
       };
       const [code, message] = reasons[error.name] || ["voice-start", "This voice couldn’t start in this chat."];
       const phone = grokPhone();
+      const firstPhoneOffer = phone && !device;
       recordBlock("voice", code);
       altReason.textContent = message;
-      if (phone) {
+      if (firstPhoneOffer) {
         $(".stage").before(alternate);
-        const listen = alternate.querySelector(".preview");
-        listen.classList.remove("primary");
-        alternate.prepend(alternate.querySelector(".browser"), listen);
+        // Keep the changing preview label and instructions below Retry during a tap.
+        alternate.querySelector(".preview").classList.remove("primary");
+        alternate.prepend(alternate.querySelector(".browser"));
         altRetry.textContent = "Try selected voice";
       }
-      device ??= deviceSpeech(alternate, {
-        article: phone,
-        track() {
-          const start = performance.now();
-          const finish = begin("voice", "script", {fallback:true, model:"device"});
-          const report = outcome("playback", "voice");
-          return {finish, play:action => report(action, {player:"device", ms:Math.round(performance.now()-start)})};
-        },
-        draft: () => curText,
-        splitSentences, copyText,
-        chatDraft: () => chatDraft,
-        narrator: () => curVoice,
-        voiceLinkOpener,
-        browserLink,
-        retry() {
-          press("retry");
-          alternatePlayback(false);
-          playBtn.focus();
-          togglePlay();
-        },
-      });
-      device.reset();
+      resetDevice();
 
       onStatus?.(phone ? "On this iPhone" : "Text to Speech unavailable");
-      if (!phone) altRetry.focus({ preventScroll: true });
+      if (!firstPhoneOffer) altRetry.focus({ preventScroll: true });
     } else {
       showVoiceStatus();
       syncDeckHeader();
@@ -1441,7 +1470,8 @@ export function createVoiceTool({
     // One time-to-first-value clock per Generate. Text the chat supplied and nobody edited counts as prefill.
     askedWarm = !!engine.ready;
     inputGiven("voice", script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text");
-    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,...assignment});
+    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,retry:raw === failedText || undefined,...assignment});
+    failedText = undefined;
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
     // Playback continuity while this run streams: buffering stalls plus late
@@ -1841,6 +1871,7 @@ export function createVoiceTool({
       if (loading) loadEvent("load_failed");
       loading = false;
       finish("failed",stats,err);
+      failedText = raw;
       setSynthesizingVisual(false);
       setProgress(null);
       syncDeckHeader();
@@ -2059,7 +2090,7 @@ export function createVoiceTool({
     setAttr(b, "role", "radio");
     setAttr(b, "aria-label", `${v.name}, ${v.reg}, ${v.tone}`);
     b.innerHTML =
-      `<span class="krow"><i class="kled"></i><span class="kreg">${v.reg}</span></span>` +
+      `<span class="krow"><span class="kreg">${v.reg}</span></span>` +
       `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
     kregEls.push(b.querySelector(".kreg"));
     bind(b, "click", () => {
@@ -2649,7 +2680,7 @@ export function createVoiceTool({
     onActivate() {
       if (!alternate.hidden) {
         onStatus?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
-        device.reset();
+        resetDevice();
         return;
       }
       if (!routeSettled && !isStandalone()) {
@@ -2671,13 +2702,13 @@ export function createVoiceTool({
       });
     },
     onDeactivate() {
+      detachDevice();
       routeSettled = true;
       clearTimeout(warmTimer);
       aheadTimer = clearTimeout(aheadTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
       stopAudition();
-      device?.stop();
       cancelSynthesis();
       playRevision++;
       engine.deactivate();
@@ -2685,6 +2716,8 @@ export function createVoiceTool({
       if (isEditing) exitEdit();
     },
     dispose() {
+      detachDevice();
+      device = null;
       clearTimeout(voicePress);
       pausePlayback();
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
@@ -2699,7 +2732,6 @@ export function createVoiceTool({
       document.removeEventListener("visibilitychange", prepareOnOpen);
       document.removeEventListener("keydown", onKeydown);
       stopAudition();
-      device?.dispose();
       clearSampleDraft();
       takeCache.clear();
       ahead = null;

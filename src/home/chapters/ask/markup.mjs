@@ -8,7 +8,7 @@ const CONNECT = 'https://claude.ai/customize/connectors?modal=add-custom-connect
 const TURNS = [
   ['clean', 'claude', 'Use ToolDrawer and take the traffic out of this recording.', 'I’ve opened Clean Up Audio.', 'Choose your recording and it takes the traffic out.'],
   ['voice', 'openai', 'Read this article out loud in George’s voice.', 'I’ve opened Text to Speech and picked George.', 'Press Play to hear it.'],
-  ['upscale', 'claude', 'Make this photo bigger.', 'I’ve opened Image Upscaler.', 'Choose your photo and it gets bigger, up to three times as wide.'],
+  ['upscale', 'claude', 'Make this photo bigger.', 'I’ve opened Image Upscaler.', 'Choose your photo and it gets bigger, up to four times as wide.'],
   ['captions', 'openai', 'Put captions on this video.', 'I’ve opened Add Captions.', 'Choose your video and your words appear on it as you say them.'],
   ['reframe', 'claude', 'Make this into a vertical video.', 'I’ve opened Reframe Video.', 'Choose your video. It turns tall and follows whoever is talking.'],
 ];
@@ -28,15 +28,15 @@ const hear = `<button class="btn hi hear" type="button">${icon.play}${icon.stop}
 
 const step = (text, action = '') => `<li><p>${text}</p>${action}</li>`;
 // The form opens next to this page, because the other steps and the address are here.
-const link = (href, text) => `<a class="btn" href="${href}" target="_blank" rel="noopener">${text}<span class="sr"> in a new tab</span>${icon.arrow}</a>`;
+const link = (href, text) => `<a class="btn" href="${href}" target="_blank" rel="noopener">${text}<span class="sr"> in a new tab</span></a>`;
 // What a phone does differently has to be read before the first step, not after the last.
 const phone = text => `<p class="small on-phone">${text}</p>`, later = text => `<span class="on-computer">${text}</span>`;
 const GPT = 'On a phone, do this in the browser, not in the app.', CLAUDE = 'On a phone, do this on claude.ai first.';
 const INSIDE = [
   `<ol class="steps">${[
     step('In Plugins on chatgpt.com, choose <b>+</b> and then <b class="whole">Add custom MCP server</b>.', phone(GPT) + link('https://chatgpt.com/plugins', 'Open ChatGPT')),
-    step('Name it ToolDrawer and paste this address.', cmd('https://tooldrawer.app/mcp', 'the address')),
-    step('Choose no authentication. Read the warning, then choose <b class="whole">Create as a plugin</b>, then <b>Install</b>.'),
+    step('Name it ToolDrawer, add a short description and paste this address under Connection.', cmd('https://tooldrawer.app/mcp', 'the address')),
+    step('Choose no authentication. Review the warning, choose <b class="whole">Create as a plugin</b>, check the tools and choose <b>Install</b>.'),
     step('In a new chat, type <b>@</b> and pick ToolDrawer.'),
   ].join('')}</ol><p class="small">Whether you can add one depends on your plan. ${later(GPT)}</p>`,
   `<ol class="steps">${[
@@ -47,11 +47,11 @@ const INSIDE = [
   `<ul class="steps">${[
     step('Set up your coding agent. This finds Claude Code, Codex, Cursor and a few others, shows you each change, and asks first.', cmd('npx -y tooldrawer@latest install', 'the install command')),
     step('Or use a tool right in the terminal.', cmd('npx -y tooldrawer speak "Hello." -o hello.wav', 'the example command')),
-  ].join('')}</ul><p class="small">It runs on Node.js 20.12 or newer and includes seven tools. <a href="/install#agents">All the commands</a></p>`,
+  ].join('')}</ul><p class="small">It runs on Node.js 20.12 or newer. <a href="/install#agents">All the commands</a></p>`,
 ].map(inside => `<div class="how">${inside}</div><i class="stand" aria-hidden="true"></i>`); // stand: the place for what stands in the drawer
 
 // What the box can answer a visitor with: a link to each tool, and one to the whole drawer.
-const links = TOOLS.map(t => openTool(t.id).replace('<a ', `<a data-tool="${t.id}" data-name="${t.name.replace('&', '&amp;')}" `)).join('') + `<a class="go" data-tool="none" href="#tools">See what’s in it${icon.arrow}</a>`;
+const links = TOOLS.map(t => openTool(t.id).replace('<a ', `<a data-tool="${t.id}" data-name="${t.name.replace('&', '&amp;')}" `)).join('') + `<a class="go" data-tool="none" href="#tools">See what’s in it</a>`;
 
 export default `<section class="ch ask" id="ask" style="--hold:3"><div class="pin">
 <h2 data-in>Or just ask for it.</h2>
@@ -62,7 +62,7 @@ export default `<section class="ch ask" id="ask" style="--hold:3"><div class="pi
 <button class="btn hi play" type="button" aria-label="Play. George reads the article.">${icon.play}Play</button>
 <textarea class="field" rows="2" maxlength="120" aria-label="Ask for something" placeholder="What do you need done?" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
 <div class="said mine"><p class="sent"></p><p class="they"></p>${links}</div>
-<p class="who"><span data-app="claude">${app.claude}Claude</span><span data-app="openai">${app.openai}ChatGPT</span><span data-app="here">Type a request. It stays on this page.</span></p>
+<p class="who"><span data-app="claude">${app.claude}Claude</span><span data-app="openai">${app.openai}ChatGPT</span></p>
 <button class="send" aria-label="Send">${icon.up}${icon.stop}</button>
 </form>
 <nav class="fronts" aria-label="Add ToolDrawer to your assistant" data-live>${FRONTS.map(([id, label]) => `<a class="front" href="#${id}">${label}</a>`).join('')}</nav>

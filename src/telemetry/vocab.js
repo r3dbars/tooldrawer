@@ -64,6 +64,7 @@ export const ERROR_CODES = [
   "media_failed", "script_no_value", "promise_no_value", "resize_loop",
   // The browser dropped a 2D canvas, as when its graphics process crashes.
   "canvas_lost",
+  "quota_unknown",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.
@@ -82,7 +83,7 @@ export const ERROR_SITE_CODES = {
   review_player: "media_failed",
   // Web storage, Cache Storage and IndexedDB.
   recent_tools: "storage_blocked",
-  storage_estimate: "storage_blocked", clear_caches: "cache_unavailable", clear_ocr: "idb_failed",
+  storage_estimate: "storage_blocked", clear_caches: "cache_unavailable", clear_ocr: "idb_failed", image_model: "storage_blocked",
   sample_cache: "cache_unavailable", voice_sample_cache: "cache_unavailable",
   // Code and data the page loads on demand, and lookups it makes.
   lazy_chunk: "module_load_failed",
@@ -129,8 +130,8 @@ export const REF_CATS = ["direct", "internal", "search", "ai_chat", "github", "n
 // by the collector. Add a label here before a listing uses it.
 export const VIA_LABELS = [
   "glama", "mcp_registry", "awesome_remote", "awesome_mcp", "docker", "cline", "mcpservers", "mcp_so",
-  "pulsemcp", "lobehub", "mcp_market", "cursor_dir", "npm", "github", "producthunt", "hn", "reddit",
-  "newsletter", "demo",
+  "pulsemcp", "lobehub", "mcp_market", "cursor_dir", "mcp_directory", "npm", "github", "producthunt", "hn",
+  "reddit", "newsletter", "demo",
 ];
 
 // Voice labels the speech tools ship. Device voices are always "device": a
@@ -355,8 +356,8 @@ export function classifyError(err) {
   return NAME_RULES[name] || "unknown";
 }
 
-// Bounded fields for any caught error. `detail` adds the scrubbed message and
-// must only be used for opted-in detailed reports.
+// Bounded fields for any caught error. `detail` adds the scrubbed message for
+// local Diagnostics only. Never include that message in a report.
 export function errorFields(err, { detail = false } = {}) {
   const fields = { err_name: errorName(err), err_code: classifyError(err) };
   const status = errorStatus(err);
@@ -373,4 +374,10 @@ export function editShape(before, after) {
   const a = typeof before === "string" ? before.length : 0;
   const b = typeof after === "string" ? after.length : 0;
   return { chars: Math.min(1000000, b), chars_added: Math.min(1000000, Math.max(0, b - a)), chars_removed: Math.min(1000000, Math.max(0, a - b)) };
+}
+
+// Classify before dropping the message, even for the local diagnostic log.
+export function drawerDiagnostic(error) {
+  const { err_name: name, err_code: code, status } = errorFields(error);
+  return { name, code, status };
 }

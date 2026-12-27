@@ -53,6 +53,7 @@
   .clean .talk{position:static;translate:none;flex:none;width:auto;margin:6px var(--edge) 0}.clean :is(.talk,.said){justify-items:start}
   .clean .said{font-size:clamp(17px,2.700vw,26px);line-height:1.350;min-height:2.700em}.clean .said li{text-wrap:balance}.clean .tip{line-height:1.350}
 }
+@media(min-width:700px){.clean .foot>:first-child{flex:1}.clean .foot .small{max-width:none;text-wrap:balance}.clean .hear{flex:none}}
 @media(max-width:699px){.clean .hear{flex-direction:row;justify-content:flex-start;gap:12px}.clean .foot .small{max-width:none}}
 /* The smallest phones: everything a little closer together, and the wave gets the room of the small print. */
 @media(max-width:349px){.clean :is(.tags,.tip){font-size:13px}.clean .hear{gap:8px}.clean .hear .btn{min-width:7em;padding:0 12px}.clean .switch .pick{padding:0 13px}}
@@ -71,3 +72,5 @@
 :is(.flat,html:not(.js)) .clean .wave{flex:none;height:calc(30*var(--v))}@media(max-aspect-ratio:1/1){:is(.flat,html:not(.js)) .clean .wave{height:calc(56*var(--v))}}
 :is(.flat,html:not(.js)) .clean .wave i:nth-child(-n+54){--high:var(--n);background:var(--blue)}
 :is(.flat,html:not(.js)) .clean .wave::before{visibility:hidden}
+/* The smallest phones on their side: the link keeps to one line, and the tip makes room for the two labels. */
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:639px){.clean>.pin{min-height:max(310px,100svh)}.clean h2{margin-top:86px}.clean .go{white-space:nowrap;font-size:15px}.clean>.pin>.foot{gap:18px}.clean .hear{gap:10px}.clean .hear .btn{min-width:7em;padding:0 14px}.clean .switch .pick{padding:0 14px}.clean .tip{display:none}}

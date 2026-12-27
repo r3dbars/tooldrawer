@@ -5,7 +5,7 @@ One Cloudflare Worker serves the pages and the hosted MCP server, and collects u
 ## Where things are
 
 - `index.js` answers every request: first usage events, `/mcp` and static files, then named pages in one `switch (pathname)`, then task and tool pages. It also has the redirects, `tools.json` and the sitemap. `mcp.js` is the MCP server, and the descriptions agents read are its `DRAWER_TOOLS` and `CALLABLE_TOOLS`. What both need is in `shared.js`.
-- The homepage's body is `site.js` and its `<head>` is `landing.js`. Its script and styles are `start.client.js` and `start.css` in `src/ui/atelier/`.
+- The homepage's body is `site.js` and its `<head>` is `landing.js`. Its scripts and styles live in `src/home/`.
 - `pages.js` draws the tool pages, docs, help, privacy, terms and the 404 page. The words on a tool page are in `../guides.js` and `../examples.js`. `tools-page.js` is `/tools`. `/install` is `public/install.html`, and `install-md.js` is its Markdown twin.
 - `discovery.js` writes the Markdown pages and `llms.txt`. `server-card.js` holds what `/mcp/server-card` and `/.well-known/ai-catalog.json` return. `status.js` puts together `/api/status`.
 - `catalog.js` holds the tool list and its search. It also ships to the browser, through `src/tools/intent.js`, so its size counts there too. `find-tool-search.js` ranks the answers of `find_tool`.

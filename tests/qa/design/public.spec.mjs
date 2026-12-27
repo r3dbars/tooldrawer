@@ -63,7 +63,7 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
         await page.getByRole("button", { name: "Open the tool drawer" }).click();
         const drawer = page.getByRole("navigation", { name: "Featured tools and directory" });
         await expect(drawer.locator("li a")).toHaveCount(8);
-        await expect(drawer.getByRole("link", { name: "View all tools" })).toHaveAttribute("href", "/tools");
+        await expect(drawer.getByRole("link", { name: /^All \d+ tools$/ })).toHaveAttribute("href", "/tools");
         await expect(drawer.getByRole("link", { name: "Text to Speech" })).toBeVisible();
       });
     }

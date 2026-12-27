@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 const ORIGIN = "https://tooldrawer.app";
 const { default: worker } = await import("../src/worker/index.js");
 const { TOOLS_CATALOG } = await import("../src/worker/catalog.js");
+const { directoryIds } = await import("../src/edition.js");
 
 function post(body, { path = "/mcp", headers = {}, env = {} } = {}) {
   const init = { method: "POST", headers: { "content-type": "application/json", ...headers } };
@@ -68,11 +69,17 @@ test("a refused argument says what the call takes and repeats nothing", async ()
       for (const key of required) assert.match(await refused(name, {}), new RegExp(`requires ${key}\\b`));
     }
     const missing = await refused("open_tool", {});
-    for (const id of ["home", ...TOOLS_CATALOG.map((tool) => tool.id)]) assert.ok(missing.includes(id), `${path} leaves out ${id}`);
-    assert.match(await refused("open_tool", { tool_id: "cutout", text: "canary" }), /takes only tool_id for cutout\. It takes no file path.*npx -y tooldrawer cutout /);
-    for (const [name, args] of [["read_aloud", { text: "Hello" }], ["open_tool", { tool_id: "voice" }]]) {
-      const message = await refused(name, { ...args, voice: "canary" });
-      for (const voice of schemas.read_aloud.properties.voice.enum) assert.ok(message.includes(voice), `${path} ${name} leaves out ${voice}`);
+    const offered = path === "/mcp" ? ["home", ...TOOLS_CATALOG.map((tool) => tool.id)] : ["home", ...directoryIds];
+    for (const id of offered) assert.ok(missing.includes(id), `${path} leaves out ${id}`);
+    if (path === "/mcp") {
+      assert.match(await refused("open_tool", { tool_id: "cutout", text: "canary" }), /takes only tool_id for cutout\. It takes no file path.*npx -y tooldrawer cutout /);
+      for (const [name, args] of [["read_aloud", { text: "Hello" }], ["open_tool", { tool_id: "voice" }]]) {
+        const message = await refused(name, { ...args, voice: "canary" });
+        for (const voice of schemas.read_aloud.properties.voice.enum) assert.ok(message.includes(voice), `${path} ${name} leaves out ${voice}`);
+      }
+    } else {
+      assert.match(await refused("open_tool", { tool_id: "cutout", text: "canary" }), /takes only these arguments: tool_id/);
+      assert.match(await refused("read_aloud", { text: "Hello" }), /Unknown tool/);
     }
     for (const [method, list] of [["skills/get", "skills/list"], ["resources/read", "resources/list"]]) {
       const { error } = await send(method, { uri: "ui://canary" });
@@ -130,10 +137,54 @@ test("bodies over 2 MB get 413 by declared or actual length", async () => {
   assert.equal(declared.status, 413);
 });
 
+test("non-JSON content types are 415 and never parsed", async () => {
+  for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data", ""]) {
+    const res = await post('{"jsonrpc":"2.0","id":1,"method":"ping"}', { headers: { "content-type": type } });
+    assert.equal(res.status, 415, type);
+    assert.deepEqual(await res.json(), { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported Media Type" } });
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  }
+  const charset = await post({ jsonrpc: "2.0", id: 1, method: "ping" }, { headers: { "content-type": "application/json; charset=utf-8" } });
+  assert.deepEqual(await charset.json(), { jsonrpc: "2.0", id: 1, result: {} });
+  assert.equal(charset.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains");
+  const missing = await worker.fetch(new Request(ORIGIN + "/mcp", { method: "POST", body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' }), {}, { waitUntil() {} });
+  assert.equal(missing.status, 415);
+});
+
+test("malformed content-length is refused as too large", async () => {
+  // Fetch Request drops non-numeric Content-Length, so the Worker must see the
+  // raw header the way the edge would: mock get() the same way the throw path does.
+  for (const length of ["-1", "1e7", "0x200000", " 32", "2_000_000"]) {
+    const req = new Request(ORIGIN + "/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"jsonrpc":"2.0","id":1,"method":"ping"}',
+    });
+    const real = req.headers;
+    Object.defineProperty(req, "headers", {
+      value: { get: (name) => (name.toLowerCase() === "content-length" ? length : real.get(name)) },
+    });
+    const res = await worker.fetch(req, {}, { waitUntil() {} });
+    assert.equal(res.status, 413, length);
+  }
+});
+
+test("unknown methods do not echo unbounded or hostile names", async () => {
+  const ok = await post({ jsonrpc: "2.0", id: 10, method: "sampling/createMessage" });
+  assert.deepEqual(await ok.json(), { jsonrpc: "2.0", id: 10, error: { code: -32601, message: "Method not found: sampling/createMessage" } });
+  const hostile = "x".repeat(200) + "<script>";
+  const res = await post({ jsonrpc: "2.0", id: 11, method: hostile });
+  const { error } = await res.json();
+  assert.equal(error.code, -32601);
+  assert.equal(error.message, "Method not found: unknown");
+  assert.doesNotMatch(error.message, /script/i);
+  assert.ok(!error.message.includes(hostile.slice(0, 40)));
+});
+
 test("an MCP failure outside the recorded call path reaches the server error metric", async () => {
   const points = [];
   const env = { MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (p) => points.push(p) } };
-  const req = new Request(ORIGIN + "/mcp", { method: "POST", body: "{}" });
+  const req = new Request(ORIGIN + "/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   const boom = new TypeError("synthetic read failure");
   const real = req.headers;
   const headers = { get: (name) => { if (name === "content-length") throw boom; return real.get(name); } };
@@ -162,6 +213,16 @@ test("a streamed body without a length stops at the cap", async () => {
 
   const parts = ['{"jsonrpc":"2.0",', '"id":"s","method":"ping"}'].map((t) => new TextEncoder().encode(t));
   const small = new ReadableStream({ pull(c) { parts.length ? c.enqueue(parts.shift()) : c.close(); } });
-  const ok = await worker.fetch(new Request(ORIGIN + "/mcp", { method: "POST", body: small, duplex: "half" }), {}, { waitUntil() {} });
+  const ok = await worker.fetch(new Request(ORIGIN + "/mcp", { method: "POST", body: small, duplex: "half", headers: { "content-type": "application/json" } }), {}, { waitUntil() {} });
   assert.deepEqual(await ok.json(), { jsonrpc: "2.0", id: "s", result: {} });
+});
+
+test("invalid UTF-8 is a parse error, not a Worker exception", async () => {
+  const res = await worker.fetch(new Request(ORIGIN + "/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: new Uint8Array([0x7b, 0xff, 0x7d]),
+  }), {}, { waitUntil() {} });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } });
 });

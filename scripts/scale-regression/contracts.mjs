@@ -4,6 +4,7 @@
 // Never relax a threshold here; known pre-existing failures are documented explicitly in
 // KNOWN_BASELINE_GAPS for reporting only and still fail strict evaluation.
 import { FEATURED_EIGHT } from "../../tests/fixtures/scale-catalog.mjs";
+import { checkSearchGrowth } from "../check-search-growth.mjs";
 
 export const STRICT_THRESHOLDS = Object.freeze({
   navigation: Object.freeze({
@@ -86,6 +87,40 @@ function check(domain, id, pass, actual, expected, detail = "") {
     knownGap: !pass && id in KNOWN_BASELINE_GAPS ? KNOWN_BASELINE_GAPS[id] : null,
     ...(detail ? { detail } : {}),
   };
+}
+
+// The independent checker enforces 98% refusal and 100% first choice for
+// definite cases. Keep every other strict check in this second verdict.
+export function catalogGrowthVerdict({ scopedIds, scopedRejected }, review, strictChecks, currentIds) {
+  // currentIds comes from the unscaled prediction validated by the checker.
+  if (!Array.isArray(scopedIds) || scopedIds.length !== currentIds.length ||
+      !currentIds.every(id => scopedIds.includes(id))) {
+    throw new Error("Original scope differs from the unscaled catalog.");
+  }
+  const { total, historicalNegatives, definite } = review;
+  const legacy = strictChecks.find(c => c.id === "negatives_rejection_rate");
+  if (total !== 61 || !Number.isInteger(scopedRejected) || scopedRejected < 0 || scopedRejected > total ||
+      legacy?.actual !== Number((historicalNegatives.rejected / total).toFixed(4))) {
+    throw new Error("Catalog growth measurements do not match the strict run.");
+  }
+  const originalScope = {
+    rejected: scopedRejected, total,
+    pass: scopedRejected / total >= STRICT_THRESHOLDS.search.negativesRejectionRateMin,
+  };
+  const ok = originalScope.pass && definite.pass && strictChecks.every(c => c === legacy || c.pass);
+  return { ...review, originalScope, ok };
+}
+
+export function evaluateCatalogGrowth(evidencePath, measurements, scaleResults, generator) {
+  const predictions = measurements.map(m => m.prediction);
+  const review = checkSearchGrowth({ evidencePath, predictions });
+  const sizes = review.sizes.map((row, i) => {
+    const result = scaleResults[i];
+    if (row.size !== result.catalogTotal) throw new Error("Catalog size mismatch.");
+    return catalogGrowthVerdict(measurements[i], row, result.evaluation.checks, predictions[0].ids);
+  });
+  const ok = sizes.every(s => s.ok) && (!generator || generator.evaluation.ok);
+  return { evidenceSha256: review.evidenceSha256, sizes, ok };
 }
 
 export function evaluateScaleMetrics(measured, { domains = DOMAINS } = {}) {
@@ -252,6 +287,32 @@ export function evaluateScaleMetrics(measured, { domains = DOMAINS } = {}) {
         s.newToolsHeldOut.staleBoundaryBlockRate,
         `<= ${T.search.newToolsStaleBoundaryBlockMax}`,
         `${s.newToolsHeldOut.staleBoundaryBlocked}/${s.newToolsHeldOut.findTool.total} queries blocked by named boundaries`,
+      ));
+    }
+    if (s.sealedFindTool?.unsupported?.total) {
+      checks.push(check(
+        "search",
+        "sealed_unsupported_rejection",
+        s.sealedFindTool.unsupported.rejectionRate >= T.search.negativesRejectionRateMin,
+        s.sealedFindTool.unsupported.rejectionRate,
+        `>= ${T.search.negativesRejectionRateMin}`,
+      ));
+    }
+    if (isScaled && s.sealedFindTool?.newTools?.total) {
+      checks.push(check(
+        "search",
+        "sealed_new_tools_top1",
+        s.sealedFindTool.newTools.top1Rate >= T.search.newToolsFindToolTop1Min,
+        s.sealedFindTool.newTools.top1Rate,
+        `>= ${T.search.newToolsFindToolTop1Min}`,
+      ));
+      checks.push(check(
+        "search",
+        "sealed_new_tools_stale_boundary",
+        s.sealedFindTool.newTools.staleBoundaryBlockRate <= T.search.newToolsStaleBoundaryBlockMax,
+        s.sealedFindTool.newTools.staleBoundaryBlockRate,
+        `<= ${T.search.newToolsStaleBoundaryBlockMax}`,
+        `${s.sealedFindTool.newTools.staleBoundaryBlocked}/${s.sealedFindTool.newTools.total} sealed queries blocked by named boundaries`,
       ));
     }
   }

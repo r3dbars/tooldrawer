@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, statSync } from "node:fs";
-import { access, constants, link, lstat, mkdir, open, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createReadStream, fstatSync, statSync } from "node:fs";
+import { access, constants, link, lstat, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, parse, resolve } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { inputError } from "./errors.mjs";
+import { inputError, ToolError } from "./errors.mjs";
 import { step } from "./stage.mjs";
 
 export function sha256(data) {
@@ -36,28 +36,41 @@ async function beforePublish(signal) {
   signal.throwIfAborted();
 }
 
-export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit } = {}) {
+// Internal integrity failure. The cache layer translates it to a public error.
+class IntegrityError extends Error {
+  code = "hash_mismatch";
+}
+
+export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit, publish = rename, digest, sync = false } = {}) {
   const target = resolve(filePath);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
   const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
-  let renamed = false;
+  let handedOff = false;
   try {
     const file = await open(tmp, "wx", preserveMode ? 0o600 : mode);
     try {
       await file.writeFile(data);
       // Creation applies the umask. Restore existing permissions before publishing the replacement.
       if (preserveMode) await file.chmod(mode);
+      if (sync) await file.sync().catch(() => {});
     } finally {
       await file.close();
     }
+    if (digest) {
+      const got = await hashFile(tmp, signal);
+      if (got.sha256 !== digest) {
+        throw new IntegrityError("Temporary file failed its integrity check.");
+      }
+    }
     if (signal) await beforePublish(signal);
     if (beforeCommit) await beforeCommit();
-    await rename(tmp, target);
-    renamed = true;
+    signal?.throwIfAborted();
+    await publish(tmp, target);
+    handedOff = true;
     return target;
   } finally {
-    if (!renamed) {
+    if (!handedOff) {
       await rm(tmp, { force: true }).catch(() => {});
     }
   }
@@ -83,9 +96,9 @@ export function localPath(value) {
   }
 }
 
-async function statOrNull(filePath) {
+async function statOrNull(filePath, inspect = stat) {
   try {
-    return await stat(filePath);
+    return await inspect(filePath);
   } catch (err) {
     if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
     throw err;
@@ -159,48 +172,222 @@ export async function assertOutputPathAllowed(filePath, { overwrite = false, inp
   return target;
 }
 
-/**
- * Write a tool's result file with the same guards as assertOutputPathAllowed.
- * beforeCommit can publish a primary result while this companion is still
- * staged. If that fails the companion never appears under its final name.
- */
-export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600, signal, beforeCommit } = {}) {
-  // A failure here reports stage `output` in diagnostics (stage.mjs).
+/** Write a tool's result with the same guards as assertOutputPathAllowed.
+ * A group can take ownership of the temporary file until all outputs are ready. */
+export function writeOutputFile(filePath, data, { overwrite = false, inputPaths = [], mode = 0o600, signal, beforeCommit, stage } = {}) {
   return step("output", async () => {
     signal?.throwIfAborted();
     const target = await assertOutputPathAllowed(filePath, { overwrite, inputPaths });
     try {
-      return await (overwrite ? atomicWriteFile : atomicCreateFile)(target, data, { mode, signal, beforeCommit });
+      const publish = stage ?? (overwrite ? rename : (tmp, to) => publishNew(tmp, to, signal));
+      return await atomicWriteFile(target, data, { mode, signal, beforeCommit, publish });
     } catch (err) {
-      // Access checks can be wrong on network and sandboxed folders.
       throw folderError(err, dirname(target));
     }
   });
 }
 
-// Like atomicWriteFile, but fails with EEXIST-style input error instead of
-// replacing a file that appears between the existence check and the write.
-async function atomicCreateFile(target, data, { mode, signal, beforeCommit }) {
-  const dir = dirname(target);
-  await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+const unsupportedLink = err => ["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err?.code);
+const entry = path => lstat(path, { bigint: true });
+const sameVersion = (a, b) => sameFileStats(a, b) && a.size === b.size &&
+  a.mtimeNs === b.mtimeNs && a.mode === b.mode;
+const changedOutput = target => inputError(`The output changed while saving: ${target}`,
+  "Check the changed file and choose a different output path before retrying.");
+
+const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+// A fresh destination is visible while it is being copied. An edit during
+// writeFile could otherwise become our baseline for both success and cleanup.
+// Check even a partial write against the corresponding prefix of the source.
+async function matchesPrefix(source, path, version) {
+  if (!version.size) return true;
+  const reader = await open(path, readFlags);
   try {
-    await writeFile(tmp, data, { flag: "wx", mode });
-    if (signal) await beforePublish(signal);
-    if (beforeCommit) await beforeCommit();
-    try {
-      await link(tmp, target);
-    } catch (err) {
-      if (err?.code === "EEXIST") throw outputExistsError(target);
-      // Filesystems without hard links: fall back to check-then-rename.
-      if (await lstat(target).then(() => true, () => false)) throw outputExistsError(target);
-      signal?.throwIfAborted();
-      await rename(tmp, target);
+    if (!sameVersion(version, await reader.stat({ bigint: true }))) return false;
+    const expected = Buffer.allocUnsafe(64 * 1024), actual = Buffer.allocUnsafe(expected.length);
+    for (let at = 0; at < Number(version.size);) {
+      const length = Math.min(expected.length, Number(version.size) - at);
+      const a = await source.read(expected, 0, length, at);
+      const b = await reader.read(actual, 0, length, at);
+      const n = Math.min(a.bytesRead, b.bytesRead);
+      if (!n || !expected.subarray(0, n).equals(actual.subarray(0, n))) return false;
+      at += n;
     }
-    return target;
+    return true;
   } finally {
-    await rm(tmp, { force: true }).catch(() => {});
+    await reader.close();
   }
+}
+
+async function copyBytes(source, copy, original, signal, preserve) {
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  signal?.throwIfAborted();
+  for (let left = Number(original.size); left > 0;) {
+    const { bytesRead } = await source.read(buffer, 0, Math.min(left, buffer.length));
+    if (!bytesRead) break;
+    await copy.writeFile(buffer.subarray(0, bytesRead));
+    signal?.throwIfAborted();
+    left -= bytesRead;
+  }
+  if (preserve) {
+    await copy.chmod(Number(original.mode & 0o777n));
+    await copy.utimes(Number(original.atimeNs) / 1e9, Number(original.mtimeNs) / 1e9);
+  }
+}
+
+// Opening the destination exclusively protects a competing creator even on
+// drives without hard links. Never remove an entry whose ownership is unclear.
+async function copyExclusive(from, to, original, signal, preserve) {
+  signal?.throwIfAborted();
+  const source = await open(from, readFlags);
+  let opened = false, version;
+  try {
+    try {
+      if (!sameVersion(original, await source.stat({ bigint: true }))) throw changedOutput(from);
+      const copy = await open(to, "wx", 0o600);
+      opened = true;
+      try {
+        try {
+          if ((await copy.stat({ bigint: true })).size !== 0n) throw changedOutput(to);
+        } catch (err) {
+          // A path lookup alone could mistake another writer's empty file for ours.
+          const initial = fstatSync(copy.fd, { bigint: true });
+          if (initial.size === 0n) version = initial;
+          throw err;
+        }
+        try {
+          await copyBytes(source, copy, original, signal, preserve);
+        } finally {
+          // Keep this snapshot through sync and close, even if either fails.
+          const written = await copy.stat({ bigint: true });
+          if (written.size <= original.size && (preserve || await matchesPrefix(source, to, written))) version = written;
+        }
+        if (!version) throw changedOutput(to);
+        if (version.size !== original.size) throw new ToolError(preserve ?
+          "Could not make a complete backup of the previous export." : "Could not save the complete file.");
+        signal?.throwIfAborted();
+        await copy.sync();
+        signal?.throwIfAborted();
+      } finally {
+        await copy.close();
+      }
+    } finally {
+      await source.close();
+    }
+    if (!sameVersion(original, await entry(from))) throw changedOutput(from);
+    if (!sameVersion(version, await entry(to))) throw changedOutput(to);
+    return version;
+  } catch (err) {
+    if (opened) {
+      try {
+        const current = await statOrNull(to, entry);
+        if (current) {
+          if (!sameVersion(version, current)) throw changedOutput(to);
+          await rm(to, { force: true });
+        }
+      } catch {
+        throw new OutputRecoveryError("The copy could not be confirmed.", {
+          code: err.code === "ENOSPC" ? "ENOSPC" : "error",
+          hint: `Check ${to} before retrying. It may be incomplete or have changed during the save.`, cause: err,
+        });
+      }
+    }
+    throw err;
+  }
+}
+
+async function publishNew(tmp, target, signal, conflict = outputExistsError) {
+  let copied;
+  try {
+    await link(tmp, target);
+  } catch (err) {
+    if (err?.code === "EEXIST") throw conflict(target);
+    if (!unsupportedLink(err)) throw err;
+    try {
+      copied = await copyExclusive(tmp, target, await entry(tmp), signal, false);
+    } catch (error) {
+      if (error.code === "EEXIST") throw conflict(target);
+      throw error;
+    }
+  }
+  await rm(tmp, { force: true }).catch(() => {});
+  return copied;
+}
+
+// Reserve the previous bytes without copying a large video where possible.
+// Only a completed backup is eligible for rollback.
+async function backupOutput(file, signal) {
+  const { target, original } = file;
+  const backup = join(dirname(target), `.tooldrawer-${randomUUID()}.bak`);
+  try {
+    await link(target, backup);
+  } catch (err) {
+    if (!unsupportedLink(err) || !original.isFile() || !constants.O_NOFOLLOW) throw err;
+    await copyExclusive(target, backup, original, signal, true);
+  }
+  file.backup = backup;
+}
+
+export class OutputRecoveryError extends ToolError {}
+
+// Compare each entry again immediately before replacing it. Node has no
+// conditional rename/unlink, so another process can still race the last
+// check and syscall. Size and mtime cannot detect edits that preserve both.
+export function withOutputGroup({ overwrite, signal }, write) {
+  return step("output", async () => {
+    const files = [];
+    const stage = async (tmp, target) => {
+      const original = overwrite ? await statOrNull(target, entry) : null;
+      files.push({ tmp, target, original, identity: await entry(tmp) });
+    };
+    try {
+      const result = await write(stage);
+      // The final successful publication completes the group.
+      for (const file of files.slice(0, -1)) {
+        signal?.throwIfAborted();
+        if (file.original) await backupOutput(file, signal);
+      }
+      for (const file of files) {
+        const { tmp, target, original } = file;
+        signal?.throwIfAborted();
+        if (original) {
+          if (!sameVersion(original, await statOrNull(target, entry))) throw changedOutput(target);
+          signal?.throwIfAborted();
+          await rename(tmp, target);
+        } else {
+          const conflict = overwrite ? changedOutput : outputExistsError;
+          file.identity = await publishNew(tmp, target, signal, conflict) ?? file.identity;
+        }
+        file.published = true;
+      }
+      return result;
+    } catch (err) {
+      const unrestored = [];
+      for (const file of files.reverse()) {
+        if (!file.published) continue;
+        try {
+          if (!sameVersion(file.identity, await entry(file.target))) throw changedOutput(file.target);
+          if (file.backup) await rename(file.backup, file.target);
+          else await rm(file.target);
+        } catch {
+          unrestored.push(file.backup ? `Previous copy of ${file.target} is at ${file.backup}` : `Check ${file.target}`);
+          file.backup = null;
+        }
+      }
+      if (unrestored.length) {
+        const hint = err instanceof OutputRecoveryError ? err.hint : "Check the files before retrying.";
+        throw new OutputRecoveryError("Some files could not be restored.", {
+          hint: `${hint} ${unrestored.join(". ")}`, cause: err,
+        });
+      }
+      throw err;
+    } finally {
+      for (const file of files) {
+        if (!file.published) await rm(file.tmp, { force: true }).catch(() => {});
+        if (file.backup) await rm(file.backup, { force: true }).catch(() => {});
+      }
+    }
+  });
 }
 
 // A failure here reports stage `input_read` in diagnostics (stage.mjs).

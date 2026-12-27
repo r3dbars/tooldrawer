@@ -95,12 +95,15 @@ test("simulated Safari opens all candidate pages and rejects mixed scripts, redi
   assert.equal(href, qaRunUrl(ORIGIN + "/voice", run));
 });
 
-test("all 11 samples, four files and one retry require saved bytes and audit capture", t => {
+test("every sample, four files and one retry require saved bytes and audit capture", t => {
   const dir = mkdtempSync(join(tmpdir(), "phone-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const receipt = { private_candidate: target, origin: target.origin, release_before: target.sha, release_after: target.sha,
     audit: { marked: true, iphone: true }, device: { physical: true, kind: "iPhone" }, qa_run: run, tools: {} };
-  for (const [kind, count] of Object.entries({ sample: 11, file: 4, retry: 1 })) {
+  const samples = Object.keys(coverage);
+  for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video", "find-moments",
+    "identify-speakers", "remove-music"]) assert.ok(samples.includes(id), id);
+  for (const [kind, count] of Object.entries({ sample: samples.length, file: 4, retry: 1 })) {
     const tools = Object.keys(coverage).filter(tool => coverage[tool][kind]);
     assert.equal(tools.length, count);
     for (const tool of tools) {

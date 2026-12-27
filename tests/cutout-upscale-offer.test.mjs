@@ -17,8 +17,8 @@ test("a cutout within 1,024 px but over 600,000 pixels says the size it is resiz
   assert.ok(offer.scale < 1);
   assert.deepEqual([offer.w, offer.h], [894, 670]);
   assert.ok(offer.w * offer.h <= 600000);
-  // Resized, it still comes back at least 2.6 times larger after a 3x upscale.
-  assert.ok(offer.w * 3 > 1024 * 2.6);
+  // Resized, it still comes back at least 2.6 times larger after a 4x upscale.
+  assert.ok(offer.w * 4 > 1024 * 2.6);
   const square = upscaleOffer(1024, 1024);
   assert.deepEqual([square.w, square.h], [774, 774]);
 });

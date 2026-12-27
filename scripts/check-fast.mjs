@@ -19,6 +19,8 @@ import { withLocalWorker } from "./local-worker.mjs";
 import { DISCOVERY_SETS } from "../tests/discovery-sets.mjs";
 import { score } from "./loop/contracts.mjs";
 import { writeGateScores } from "./loop/gate-scores.mjs";
+import { npmTestInvocation, testConcurrencyArgs } from "./loop/test-concurrency.mjs";
+import { pinFiles } from "./pin-files.mjs";
 import { inRepo } from "./test-results.mjs";
 
 const USAGE = `npm run check:fast                     the tests and checks that cover what changed since origin/dev
@@ -52,7 +54,7 @@ export const TEST_FLAGS = ["--test", "--test-timeout=300000"];
 // These hold for the whole repo, so the scan ties no single change to them.
 export const ALWAYS_TESTS = ["tests/loop-contracts.test.mjs", "tests/source-rules.test.mjs", "tests/tool-facts.test.mjs"];
 // Changes the map cannot judge: dependencies, the build itself. Run every unit test.
-export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", ".bun-version"];
+export const FULL_TRIGGERS = ["package.json", "package-lock.json", "scripts/build-html.mjs", "scripts/build-cache.mjs", "scripts/build-offline-worker.mjs", ".bun-version"];
 // Generated outputs and the inputs that produce them. The scan follows these like imports, and
 // a change that reaches one rebuilds the UI before tests run.
 export const GENERATED = {
@@ -83,7 +85,7 @@ const DISCOVERY_SET_NAMES = Object.keys(DISCOVERY_SETS);
 // under a second, so --direct runs them too.
 export const CHECKS = [
   { id: "add-model", quick: true, run: [["node", "scripts/add-model.mjs", "--check"]],
-    roots: ["scripts/add-model.mjs"], paths: ["src/tools/model-files.json"] },
+    roots: ["scripts/add-model.mjs"], paths: pinFiles() },
   { id: "sync-cli-shared", quick: true, run: [["node", "scripts/sync-cli-shared.mjs", "--check"]],
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
   { id: "package-tests", run: [["npm", "test", "--prefix", "packages/tooldrawer"]],
@@ -444,12 +446,13 @@ const runStep = (cmd, args, { cwd = ROOT, stdio = childStdio } = {}) =>
   spawnSync(cmd, args, { cwd, stdio, env: { ...process.env, NODE_TEST_CONTEXT: undefined } }).status === 0;
 
 // Run unit test files in one node process. Returns { ok, ms, failed: [file], skipped: [{ file, name, why }] }.
-export function runUnitTests(files, { cwd, stdio } = {}) {
+export function runUnitTests(files, { cwd, stdio, concurrency } = {}) {
   const started = Date.now();
   // One report per run: this file's own test calls this from inside check:fast.
   const dir = mkdtempSync(path.join(tmpdir(), "check-fast-")), out = path.join(dir, "results.json");
   try {
-    const ok = runStep(process.execPath, [...TEST_FLAGS, "--import=" + new URL("test-end.mjs", import.meta.url),
+    const concurrencyArgs = files.length > 1 || concurrency != null ? testConcurrencyArgs({ concurrency }) : [];
+    const ok = runStep(process.execPath, [...TEST_FLAGS, ...concurrencyArgs, "--import=" + new URL("test-end.mjs", import.meta.url),
       "--test-global-setup=" + path.join(ROOT, "scripts/test-temp.mjs"),
       "--test-reporter=" + path.join(ROOT, "scripts/test-reporter.mjs"), "--test-reporter-destination=stdout",
       "--test-reporter=" + path.join(ROOT, "scripts/test-results.mjs"), "--test-reporter-destination=" + out,
@@ -462,7 +465,33 @@ export function runUnitTests(files, { cwd, stdio } = {}) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-export async function execute(p, { log = console.log, quiet = false } = {}) {
+const DISCOVERY_COALESCE_FLAGS = new Set(["--check", "--quiet", "--verbose", "--scores", "--no-scores"]);
+
+// Collapse per-set discovery commands into one process after sealPlan() has filtered out sealed sets.
+export function coalesceRun(run) {
+  if (!Array.isArray(run) || run.length <= 1) return run;
+  const first = run[0];
+  if (!Array.isArray(first) || first.length < 4 || first[0] !== "node" || first[1] !== "tests/discovery-bench.mjs" || first.at(-2) !== "--set") {
+    return run;
+  }
+  const flags = first.slice(2, -2);
+  if (flags.some(f => !DISCOVERY_COALESCE_FLAGS.has(f))) return run;
+  const sets = [];
+  const seen = new Set();
+  for (const args of run) {
+    if (!Array.isArray(args) || args.length !== first.length || args[0] !== "node" || args[1] !== "tests/discovery-bench.mjs" || args.at(-2) !== "--set") {
+      return run;
+    }
+    for (let i = 0; i < flags.length; i++) if (args[i + 2] !== flags[i]) return run;
+    const set = args.at(-1);
+    if (typeof set !== "string" || !set.trim() || set !== set.trim() || set.startsWith("-") || set.includes(",") || seen.has(set)) return run;
+    seen.add(set);
+    sets.push(set);
+  }
+  return [["node", "tests/discovery-bench.mjs", ...flags, "--set", sets.join(",")]];
+}
+
+export async function execute(p, { log = console.log, quiet = false, run = runStep } = {}) {
   childStdio = quiet ? ["ignore", 2, 2] : "inherit";
   const steps = [];
   const record = (name, ok, ms) => { steps.push({ name, ok, ms }); log(`${ok ? "✔" : "✖"} ${name} (${(ms / 1000).toFixed(1)}s)`); };
@@ -472,7 +501,7 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
     record(name, ok, Date.now() - t);
   };
 
-  if (p.build.needed) await timed("build:ui", () => runStep("npm", ["run", "build:ui"]));
+  if (p.build.needed) await timed("build:ui", () => run("npm", ["run", "build:ui"]));
 
   const skipped = [];
   const files = p.tests.map(t => t.file);
@@ -493,12 +522,21 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
   const local = chosen.filter(c => c && !c.worker);
   const remote = chosen.filter(c => c?.worker);
   for (const c of local) {
-    if (c.id === "package-tests" && !existsSync(path.join(ROOT, "packages/tooldrawer/node_modules"))) {
-      log("✖ package-tests: packages/tooldrawer has no node_modules. Run npm ci --prefix packages/tooldrawer");
-      steps.push({ name: c.id, ok: false, ms: 0 });
-      continue;
+    if (c.id === "package-tests") {
+      if (!existsSync(path.join(ROOT, "packages/tooldrawer/node_modules"))) {
+        log("✖ package-tests: packages/tooldrawer has no node_modules. Run npm ci --prefix packages/tooldrawer");
+        steps.push({ name: c.id, ok: false, ms: 0 });
+        continue;
+      }
+      const bounded = c.run.length === 1 && c.run[0].length === 4 && c.run[0][0] === "npm" && c.run[0][1] === "test"
+        && c.run[0][2] === "--prefix" && c.run[0][3] === "packages/tooldrawer"
+        ? npmTestInvocation(path.join(ROOT, PACKAGE)) : null;
+      if (bounded) {
+        await timed(c.id, () => run(bounded.cmd, bounded.args, { cwd: bounded.cwd }));
+        continue;
+      }
     }
-    await timed(c.id, () => c.run.every(([cmd, ...args]) => runStep(cmd, args)));
+    await timed(c.id, () => coalesceRun(c.run).every(([cmd, ...args]) => run(cmd, args)));
   }
   if (remote.length) {
     const t = Date.now();
@@ -510,7 +548,7 @@ export async function execute(p, { log = console.log, quiet = false } = {}) {
           const r = await fetch(base + "/__test_delivery").catch(() => null);
           return !!r?.ok && await r.text() === "ok";
         });
-        for (const c of remote) await timed(c.id, () => c.run.every(([cmd, ...args]) => runStep(cmd, args.map(a => a === "$BASE" ? base : a))));
+        for (const c of remote) await timed(c.id, () => c.run.every(([cmd, ...args]) => run(cmd, args.map(a => a === "$BASE" ? base : a))));
       });
     } catch (err) {
       log("✖ local Worker: " + err.message);

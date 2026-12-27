@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The CLI half of the telemetry coverage run. Runs every local command in packages/tooldrawer
-// once on a small synthetic or bundled input with TOOLDRAWER_DIAGNOSTICS=1, captures the
+// once on a small synthetic or bundled input with TOOLDRAWER_DIAGNOSTICS=audit, captures the
 // diagnostics report it would send (scripts/qa/capture-local-events.mjs), replays that exact
 // request through the real Worker in this process (/api/local-events, vendor rows kept in
 // memory) and judges the row with judgeCli. Writes the cli half of
@@ -8,18 +8,26 @@
 //
 //   node scripts/qa/telemetry-coverage-cli.mjs [--tools speak,upscale] [--port 9311]
 //
-// Model files come from the normal cache (~/.cache/tooldrawer) read-only, through QA_MODEL_DIR;
-// the run's own cache and return-day file live in a temporary folder that is removed afterwards.
+// Reads the configured CLI cache and its flat QA fallback. All writes stay in a temporary cache.
+// QA_MODEL_CACHE=1 requires verified local pins. A missing or damaged pin fails that command
+// without downloading. Leave the flag unset to allow downloads into the temporary cache.
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readArgs } from "../args.mjs";
+import { isMain, readArgs, refuse } from "../args.mjs";
+import { currentQaRun } from "../loop/qa-run.mjs";
 import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
-import { PREPARE_TARGETS } from "../../packages/tooldrawer/src/core/assets.mjs";
+import { findCachedAsset, getCacheDir, PREPARE_TARGETS } from "../../packages/tooldrawer/src/core/assets.mjs";
+import { expandOriginModels, findCachedOrigin } from "../../packages/tooldrawer/src/core/origin-assets.mjs";
+import { CAPTION_FILES, VIDEO_FILES } from "../../packages/tooldrawer/src/core/video-assets.mjs";
+import { DEFAULT_VOICE } from "../../packages/tooldrawer/src/tools/voices.mjs";
+import reframe from "../../packages/tooldrawer/src/shared/reframe-origins.json" with { type: "json" };
+import moments from "../../packages/tooldrawer/src/shared/find-moments-origins.json" with { type: "json" };
+import speakers from "../../packages/tooldrawer/src/shared/identify-speakers-origins.json" with { type: "json" };
+import music from "../../packages/tooldrawer/src/shared/remove-music-origins.json" with { type: "json" };
 import { validLocalEvent } from "../../src/worker/local-events.js";
-import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 import { judgeCli, report, writeMatrix, writeScores } from "./telemetry-coverage.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -29,22 +37,63 @@ const PRELOAD = join(ROOT, "scripts/qa/capture-local-events.mjs");
 // for ocr and redact (an image input), RNNoise, bundled with clean-audio, and the two video tools' own lists.
 export const MODEL_COMMANDS = new Set([...Object.keys(PREPARE_TARGETS), "ocr", "redact", "clean-audio", "add-captions", "edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
 
-const values = readArgs(null, import.meta, { tools: { type: "string" }, port: { type: "string" } });
-const port = Number(values.port || process.env.QA_PORT || 8937);
-const qaRun = validQaRun(process.env.QA_RUN) ? process.env.QA_RUN : newQaRun();
-const commands = LOCAL_TOOLS.map(t => t.cliName);
-const pick = values.tools ? values.tools.split(",").map(s => s.trim()).filter(Boolean) : commands;
-const unknown = pick.filter(c => !commands.includes(c));
-if (unknown.length) {
-  console.error("Unknown CLI command: " + unknown.join(", "));
-  process.exit(2);
+const origins = { "reframe-video": reframe, "find-moments": moments, "identify-speakers": speakers, "remove-music": music };
+
+function flatFiles(command) {
+  if (command === "edit-video") return VIDEO_FILES;
+  if (command === "add-captions") return CAPTION_FILES;
+  if (command === "clean-audio") return []; // Bundled.
+  const [key, ...names] = PREPARE_TARGETS[command];
+  if (command === "speak") names.push(`voices/${DEFAULT_VOICE}.bin`);
+  return names.map(name => [key, name]);
 }
 
-const work = mkdtempSync(join(tmpdir(), "td-cli-coverage-"));
-const out = name => join(work, name);
-const example = name => join(ROOT, "public/examples", name);
+// Use the CLI's own offline readers before replacing its writable cache. They check the exact
+// length and digest, and search the tool folder, cache root and configured flat fallback per pin.
+// QA_MODEL_DIR can point at only one folder. Clone just the other hits into the private cache.
+export async function coverageCache(command, cache, pins = origins[command]) {
+  const required = process.env.QA_MODEL_CACHE === "1";
+  const hits = [], missing = [];
+  if (pins) {
+    for (const model of expandOriginModels(pins)) {
+      const hit = await findCachedOrigin(command, model);
+      if (hit) hits.push(hit);
+      else missing.push(model.name);
+    }
+  } else if (required) {
+    for (const [key, name] of flatFiles(command)) {
+      const hit = await findCachedAsset(key, name, { preferCompact: command === "speak" });
+      if (hit) hits.push(hit);
+      else missing.push(key + "/" + name);
+    }
+  }
+  if (!hits.length || (required && missing.length)) return { dir: getCacheDir(), missing };
+  // Keep the largest files in place even on filesystems that cannot clone.
+  const sizes = new Map();
+  for (const { path } of hits) {
+    const folder = dirname(path);
+    const bytes = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+    sizes.set(folder, (sizes.get(folder) ?? 0) + bytes);
+  }
+  const dir = [...sizes.keys()].sort((a, b) => sizes.get(b) - sizes.get(a))[0];
+  for (const { path, sha256 } of hits) {
+    if (dirname(path) === dir) continue;
+    mkdirSync(cache, { recursive: true });
+    try {
+      copyFileSync(path, join(cache, sha256 + ".bin"), constants.COPYFILE_FICLONE);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      missing.push(sha256);
+    }
+  }
+  return { dir, missing };
+}
 
-function argsFor(command) {
+const example = name => join(ROOT, "public/examples", name);
+// A new tool's input type may have no example yet. The run then fails for that tool by name.
+export const noInput = command => { throw Error("Write a synthetic coverage input for " + command); };
+
+function argsFor(command, out) {
   switch (command) {
     case "speak": return ["speak", "A synthetic line for the coverage run.", "-o", out("speak.wav"), "--json"];
     case "transcribe": return ["transcribe", example("jfk.wav"), "-o", out("jfk.txt"), "--json"];
@@ -95,40 +144,65 @@ async function replay(captured) {
   }
 }
 
-const started = Date.now();
-const rows = {};
-try {
-  for (const command of pick) {
-    const t0 = Date.now();
-    const capture = out(command + ".jsonl");
-    const env = { ...process.env, TOOLDRAWER_DIAGNOSTICS: "1", TOOLDRAWER_QA_RUN: qaRun, TD_COVERAGE_CAPTURE: capture,
-      TOOLDRAWER_CACHE_DIR: out("cache"), QA_MODEL_DIR: join(homedir(), ".cache/tooldrawer") };
-    delete env.DO_NOT_TRACK;
-    delete env.XDG_CACHE_HOME;
-    const { exit, stderr } = await run(argsFor(command), env);
-    const captured = existsSync(capture) ? readFileSync(capture, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
-    const parsed = captured.map(c => { try { return JSON.parse(c.body); } catch { return null; } }).filter(Boolean);
-    let status, stored = [];
-    if (captured.length === 1) ({ status, stored } = await replay(captured[0]));
-    const row = judgeCli(command, { rows: parsed, valid: parsed.length === 1 && validLocalEvent(parsed[0]), status,
-      exit, model: Boolean(LOCAL_TOOLS.find(t => t.cliName === command).model) });
-    // What PostHog would store: the same row, marked as this QA run.
-    const kept = stored[0]?.properties ?? {};
-    if (status === 204 && !(stored.length === 1 && kept.qa_run === qaRun && kept.tool === command &&
-        ["model_rev", "runtime"].every(k => kept[k] !== "other"))) {
-      row.items.accepted = "invalid";
-      row.detail.accepted = ["stored:" + stored.length];
-      if (!row.gaps.includes("accepted")) row.gaps.push("accepted");
+if (isMain(import.meta)) {
+  const values = readArgs(null, import.meta, { tools: { type: "string" }, port: { type: "string" } });
+  const port = Number(values.port || process.env.QA_PORT || 8937);
+  let qaRun;
+  try { qaRun = currentQaRun(); }
+  catch (error) { refuse(error.message, import.meta); }
+  const commands = LOCAL_TOOLS.map(t => t.cliName);
+  const pick = values.tools ? values.tools.split(",").map(s => s.trim()) : commands;
+  if (!pick.length || pick.includes("")) refuse("Empty CLI command in --tools", import.meta);
+  if (new Set(pick).size !== pick.length) refuse("Duplicate CLI command in --tools", import.meta);
+  const unknown = pick.filter(c => !commands.includes(c));
+  if (unknown.length) refuse("Unknown CLI command: " + unknown.join(", "), import.meta);
+
+  const work = mkdtempSync(join(tmpdir(), "td-cli-coverage-"));
+  const out = name => join(work, name);
+  const started = Date.now();
+  const rows = {};
+  try {
+    for (const command of pick) {
+      const t0 = Date.now();
+      const capture = out(command + ".jsonl");
+      const cache = out("cache");
+      const { dir, missing } = await coverageCache(command, cache);
+      if (process.env.QA_MODEL_CACHE === "1" && missing.length) {
+        const row = judgeCli(command, { model: true });
+        row.detail.reported = ["missing or invalid cached pins", ...missing];
+        rows[command] = { ...row, exit: null, ms: Date.now() - t0, fields: [] };
+        console.log("[coverage] " + report("cli", { [command]: row }) + `. Check tooldrawer cache prepare ${command} or QA_MODEL_DIR.`);
+        continue;
+      }
+      const env = { ...process.env, TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: qaRun, TD_COVERAGE_CAPTURE: capture,
+        TOOLDRAWER_CACHE_DIR: cache, QA_MODEL_DIR: dir };
+      delete env.DO_NOT_TRACK;
+      delete env.XDG_CACHE_HOME;
+      const { exit, stderr } = await run(argsFor(command, out), env);
+      const captured = existsSync(capture) ? readFileSync(capture, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
+      const parsed = captured.map(c => { try { return JSON.parse(c.body); } catch { return null; } }).filter(Boolean);
+      let status, stored = [];
+      if (captured.length === 1) ({ status, stored } = await replay(captured[0]));
+      const row = judgeCli(command, { rows: parsed, valid: parsed.length === 1 && validLocalEvent(parsed[0]), status,
+        exit, model: Boolean(LOCAL_TOOLS.find(t => t.cliName === command).model) });
+      // What PostHog would store: the same row, marked as this QA run.
+      const kept = stored[0]?.properties ?? {};
+      if (status === 204 && !(stored.length === 1 && kept.qa_run === qaRun && kept.tool === command &&
+          ["model_rev", "runtime"].every(k => kept[k] !== "other"))) {
+        row.items.accepted = "invalid";
+        row.detail.accepted = ["stored:" + stored.length];
+        if (!row.gaps.includes("accepted")) row.gaps.push("accepted");
+      }
+      rows[command] = { ...row, exit, ms: Date.now() - t0, fields: parsed[0] ? Object.keys(parsed[0]).sort() : [] };
+      if (exit !== 0) console.log(`[coverage] cli.${command} exited ${exit}: ${stderr.split("\n").filter(Boolean).slice(-1)[0]?.slice(0, 160) ?? ""}`);
+      console.log("[coverage] " + report("cli", { [command]: rows[command] }) + ` (${Math.round((Date.now() - t0) / 1000)} s)`);
     }
-    rows[command] = { ...row, exit, ms: Date.now() - t0, fields: parsed[0] ? Object.keys(parsed[0]).sort() : [] };
-    if (exit !== 0) console.log(`[coverage] cli.${command} exited ${exit}: ${stderr.split("\n").filter(Boolean).slice(-1)[0]?.slice(0, 160) ?? ""}`);
-    console.log("[coverage] " + report("cli", { [command]: rows[command] }) + ` (${Math.round((Date.now() - t0) / 1000)} s)`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
-} finally {
-  rmSync(work, { recursive: true, force: true });
+  const wall_ms = Date.now() - started;
+  const { file, matrix } = writeMatrix(port, "cli", rows, { qa_run: qaRun, wall_ms, tools: pick.length });
+  writeScores("cli", rows, { run_id: qaRun, wall_ms });
+  console.log("[coverage] cli " + JSON.stringify(matrix.summary.cli) + " in " + Math.round(wall_ms / 1000) + " s -> " + file);
+  process.exit(Object.values(rows).some(r => r.gaps.length) ? 1 : 0);
 }
-const wall_ms = Date.now() - started;
-const { file, matrix } = writeMatrix(port, "cli", rows, { qa_run: qaRun, wall_ms, tools: pick.length });
-writeScores("cli", rows, { run_id: qaRun, wall_ms });
-console.log("[coverage] cli " + JSON.stringify(matrix.summary.cli) + " in " + Math.round(wall_ms / 1000) + " s -> " + file);
-process.exit(Object.values(rows).some(r => r.gaps.length) ? 1 : 0);

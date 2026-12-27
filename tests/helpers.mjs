@@ -173,3 +173,35 @@ export function parseDump(text) {
   }
   return out;
 }
+
+// What wrangler prints about past deployments, newest first in the list given.
+export function cloudflare(versions) {
+  return (command, action, id) => {
+    if (command === "deployments") return JSON.stringify(versions.map((version, i) => ({
+      created_on: "2026-01-0" + (9 - i) + "T00:00:00Z",
+      versions: version.split ? [{ version_id: version.id, percentage: 50 }, { version_id: "other", percentage: 50 }]
+        : [{ version_id: version.id, percentage: 100 }],
+    })).reverse());
+    const { beta, sha = "c".repeat(40) } = versions.find(version => version.id === id);
+    return JSON.stringify({ id, annotations: { "workers/message": "ToolDrawer " + sha },
+      resources: { bindings: beta === undefined ? [] : [{ type: "plain_text", name: "FLUX_BETA", text: beta }] } });
+  };
+}
+
+// A site's private folders in memory. A number is a file of that many bytes.
+export function privateFiles() {
+  const items = new Map();
+  const folder = files => ({ kind: "directory", async *values() {
+    for (const value of Object.values(files))
+      yield typeof value === "number" ? { kind: "file", getFile: async () => ({ size: value }) } : folder(value);
+  } });
+  const root = {
+    async *entries() { yield* [...items]; },
+    async removeEntry(name, options) {
+      if (!items.has(name)) throw new DOMException("", "NotFoundError");
+      if (!options?.recursive) throw new DOMException("", "InvalidModificationError");
+      items.delete(name);
+    },
+  };
+  return { root, getDirectory: async () => root, names: () => [...items.keys()], add: (name, files) => items.set(name, folder(files)) };
+}

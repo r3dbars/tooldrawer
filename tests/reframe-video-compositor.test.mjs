@@ -35,18 +35,89 @@ class Canvas {
   fillText(text, x, y) { this.labels.push({ text, x, y, color: this.fillStyle }); }
   paint(x, y, w, h, color) {
     const c = this.box ?? { x: 0, y: 0, w: this.width, h: this.height };
-    for (let py = Math.max(0, Math.floor(Math.max(y, c.y))); py < Math.min(this.height, y + h, c.y + c.h); py++) for (let px = Math.max(0, Math.floor(Math.max(x, c.x))); px < Math.min(this.width, x + w, c.x + c.w); px++) {
-      const [mx, my] = [px + 0.5, py + 0.5];
-      if (mx < Math.max(x, c.x) || my < Math.max(y, c.y) || mx >= Math.min(x + w, c.x + c.w) || my >= Math.min(y + h, c.y + c.h)) continue;
-      const [r, g, b, a = 1] = color((mx - x) / w, (my - y) / h), i = (py * this.width + px) * 4;
-      [r, g, b].forEach((v, k) => { this.data[i + k] = v * a + this.data[i + k] * (1 - a); });
-      this.data[i + 3] = 255;
+    const py0 = Math.max(0, Math.ceil(Math.max(y, c.y) - 0.5));
+    const py1 = Math.min(this.height, Math.ceil(Math.min(y + h, c.y + c.h) - 0.5));
+    const px0 = Math.max(0, Math.ceil(Math.max(x, c.x) - 0.5));
+    const px1 = Math.min(this.width, Math.ceil(Math.min(x + w, c.x + c.w) - 0.5));
+    const data = this.data, width = this.width;
+    for (let py = py0; py < py1; py++) {
+      const v = (py + 0.5 - y) / h;
+      let i = (py * width + px0) * 4;
+      for (let px = px0; px < px1; px++, i += 4) {
+        const col = color((px + 0.5 - x) / w, v);
+        const a = col.length > 3 && col[3] !== undefined ? col[3] : 1;
+        if (a === 1) { data[i] = col[0]; data[i + 1] = col[1]; data[i + 2] = col[2]; }
+        else { const ia = 1 - a; data[i] = col[0] * a + data[i] * ia; data[i + 1] = col[1] * a + data[i + 1] * ia; data[i + 2] = col[2] * a + data[i + 2] * ia; }
+        data[i + 3] = 255;
+      }
     }
   }
-  fillRect(x, y, w, h) { this.fills.push({ x, y, w, h, color: this.fillStyle }); const color = colorOf(this.fillStyle); this.paint(x, y, w, h, () => color); }
+  fillRect(x, y, w, h) {
+    this.fills.push({ x, y, w, h, color: this.fillStyle });
+    const color = colorOf(this.fillStyle);
+    if (this.paint !== Canvas.prototype.paint) return this.paint(x, y, w, h, () => color);
+    const [r, g, b, a = 1] = color;
+    const c = this.box ?? { x: 0, y: 0, w: this.width, h: this.height };
+    const py0 = Math.max(0, Math.ceil(Math.max(y, c.y) - 0.5));
+    const py1 = Math.min(this.height, Math.ceil(Math.min(y + h, c.y + c.h) - 0.5));
+    const px0 = Math.max(0, Math.ceil(Math.max(x, c.x) - 0.5));
+    const px1 = Math.min(this.width, Math.ceil(Math.min(x + w, c.x + c.w) - 0.5));
+    const data = this.data, width = this.width, ia = 1 - a, ra = r * a, ga = g * a, ba = b * a;
+    for (let py = py0; py < py1; py++) {
+      let i = (py * width + px0) * 4;
+      if (a === 1) {
+        for (let px = px0; px < px1; px++, i += 4) { data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255; }
+      } else {
+        for (let px = px0; px < px1; px++, i += 4) { data[i] = ra + data[i] * ia; data[i + 1] = ga + data[i + 1] * ia; data[i + 2] = ba + data[i + 2] * ia; data[i + 3] = 255; }
+      }
+    }
+  }
   drawImage(source, ...at) {
     this.calls.push(at);
     assert.equal(at.length, 4, "never draw with a source box");
+    if (this.paint === Canvas.prototype.paint) {
+      if (source.color === ramp || source.rampBlue !== undefined) {
+        const [x, y, w, h] = at, blue = source.rampBlue ?? 0;
+        const c = this.box ?? { x: 0, y: 0, w: this.width, h: this.height };
+        const py0 = Math.max(0, Math.ceil(Math.max(y, c.y) - 0.5));
+        const py1 = Math.min(this.height, Math.ceil(Math.min(y + h, c.y + c.h) - 0.5));
+        const px0 = Math.max(0, Math.ceil(Math.max(x, c.x) - 0.5));
+        const px1 = Math.min(this.width, Math.ceil(Math.min(x + w, c.x + c.w) - 0.5));
+        const data = this.data, width = this.width;
+        for (let py = py0; py < py1; py++) {
+          const g = ((py + 0.5 - y) / h) * 255;
+          let i = (py * width + px0) * 4;
+          for (let px = px0; px < px1; px++, i += 4) {
+            data[i] = ((px + 0.5 - x) / w) * 255;
+            data[i + 1] = g;
+            data[i + 2] = blue;
+            data[i + 3] = 255;
+          }
+        }
+        return;
+      }
+      if (source instanceof Canvas && source.color === Canvas.prototype.color && source.at === Canvas.prototype.at && source.width > 0 && source.height > 0) {
+        const [x, y, w, h] = at;
+        const c = this.box ?? { x: 0, y: 0, w: this.width, h: this.height };
+        const py0 = Math.max(0, Math.ceil(Math.max(y, c.y) - 0.5));
+        const py1 = Math.min(this.height, Math.ceil(Math.min(y + h, c.y + c.h) - 0.5));
+        const px0 = Math.max(0, Math.ceil(Math.max(x, c.x) - 0.5));
+        const px1 = Math.min(this.width, Math.ceil(Math.min(x + w, c.x + c.w) - 0.5));
+        const data = this.data, width = this.width, sdata = source.data, sw = source.width, sh = source.height, sw1 = sw - 1, sh1 = sh - 1;
+        for (let py = py0; py < py1; py++) {
+          const srow = Math.min(sh1, Math.floor(((py + 0.5 - y) / h) * sh)) * sw;
+          let i = (py * width + px0) * 4;
+          for (let px = px0; px < px1; px++, i += 4) {
+            const si = (srow + Math.min(sw1, Math.floor(((px + 0.5 - x) / w) * sw))) * 4;
+            data[i] = sdata[si];
+            data[i + 1] = sdata[si + 1];
+            data[i + 2] = sdata[si + 2];
+            data[i + 3] = 255;
+          }
+        }
+        return;
+      }
+    }
     this.paint(...at, (u, v) => source.color(u, v));
   }
   color(u, v) { return this.at(Math.min(this.width - 1, Math.floor(u * this.width)), Math.min(this.height - 1, Math.floor(v * this.height))); }
@@ -727,7 +798,7 @@ registerEncoder(class extends CustomAudioEncoder {
 // Blue tells which frame it was.
 VideoSample.prototype.draw = function (ctx, ...at) {
   const blue = Math.round(this.timestamp * FPS) % 256;
-  ctx.drawImage({ color: (u, v) => [u * 255, v * 255, blue] }, ...at);
+  ctx.drawImage({ color: (u, v) => [u * 255, v * 255, blue], rampBlue: blue }, ...at);
 };
 // `start` and `soundStart` are where the first picture and the first sound are.
 async function movie({ width = W, height = H, seconds = 2, sound = "aac", heard = seconds, fps = FPS, scale = 1, start = 0, soundStart = start } = {}) {

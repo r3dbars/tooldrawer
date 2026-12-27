@@ -133,9 +133,6 @@
 #td-list > div:is(:hover, [aria-selected="true"]) {
   background: var(--td-soft);
 }
-#td-list > div[aria-selected="true"] {
-  box-shadow: inset 2px 0 var(--td-gold);
-}
 #td-list > div[aria-selected="true"] kbd {
   color: var(--td-accent);
 }

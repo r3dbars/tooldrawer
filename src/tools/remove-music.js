@@ -6,6 +6,7 @@
 import { assetBase } from "./asset-base.js";
 import { button, el, line, nextTask, outputName, save } from "./controls.js";
 import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
+import { nextSteps, resultFile } from "./next-steps.js";
 import {
   encodeStereoWav,
   MAX_RESAMPLE_FILTER_FLOATS,
@@ -25,11 +26,12 @@ import { videoWorker } from "./video-worker.js";
 import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
 import { actionKey } from "../ui/components/controls.js";
 import { firstValue, outcome, reportError } from "../ui/metrics.js";
+import { MAX_BROWSER_AUDIO_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES } from "./limits.js";
 
 const TOOL_ID = "remove-music";
-const MAX_AUDIO_FILE_BYTES = 200 * 1024 * 1024;
-const MAX_SECONDS_DESKTOP = 900;
-const MAX_SECONDS_SMALL = 300;
+const MAX_AUDIO_FILE_BYTES = MAX_BROWSER_AUDIO_MB * 1024 * 1024;
+const MAX_SECONDS_DESKTOP = MAX_REMOVE_MUSIC_MINUTES * 60;
+const MAX_SECONDS_SMALL = MAX_REMOVE_MUSIC_PHONE_MINUTES * 60;
 const REPORTED = Symbol.for("td.reported");
 const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
 
@@ -229,7 +231,7 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal, optio
   } = options;
   signal?.throwIfAborted();
   if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
-    throw Object.assign(new Error("Choose a file under 200 MB to open on this device."), { code: "too_large" });
+    throw Object.assign(new Error(`Choose a file under ${MAX_BROWSER_AUDIO_MB} MB to open on this device.`), { code: "too_large" });
   }
   let buffer;
   let data;
@@ -725,6 +727,11 @@ export async function runRemoveMusic(ctx, files) {
       sampleRate,
       small,
     });
+    // Never offer a shortened stem as a transcript source for the original.
+    if ([separated.voiceL, separated.voiceR, separated.musicL, separated.musicR]
+      .some(channel => channel?.length !== decoded.mixL.length)) {
+      throw new Error("The separated tracks are incomplete. Try again.");
+    }
   } catch (error) {
     if (!ctx.signal.aborted && !load.fail(error)) {
       reportError(error?.stage || "model_infer", error, { tool: TOOL_ID, model_id: "scnet", backend: "wasm" });
@@ -832,15 +839,24 @@ export async function runRemoveMusic(ctx, files) {
   deck.append(notice);
 
   // 4. Visible 1-click Save voice WAV (primary) + Save music WAV (secondary).
-  const exportStem = (stem, eventName) => {
+  // A failure is said here, beside the keys. The tracks stay ready to save again.
+  const exportStem = async (stem, eventName) => {
     if (gone) return;
+    let blob;
+    notice.textContent = warningText;
     try {
-      const blob = stem.blob();
-      report(eventName);
-      save(blob, stem.filename);
+      blob = stem.blob();
     } catch (error) {
       reportError("output", error, { tool: TOOL_ID });
-      throw markReported(error);
+      notice.textContent = "Could not prepare this WAV. Try again.";
+      return;
+    }
+    report(eventName);
+    try {
+      await save(blob, stem.filename);
+    } catch {
+      // save() has already reported why.
+      if (!gone) notice.textContent = "Could not save this WAV. Try again.";
     }
   };
 
@@ -855,35 +871,34 @@ export async function runRemoveMusic(ctx, files) {
   const keys = el("div", "transport td-keys");
   keys.append(voiceSaveKey, musicSaveKey);
 
-  // 5. More options: next-step handoff (Transcribe / Identify speakers) + stats.
-  const openNextTool = (targetTool) => {
-    if (gone || typeof ctx.openLocal !== "function") return;
-    const stem = activeTab === "music" ? stems.music : stems.voice;
+  // Comparison changes playback only. Speech tools always receive the same
+  // full-length voice WAV as Save voice WAV, even while auditioning Music only.
+  const next = metrics.voicePeak > 0 && nextSteps(ctx, [
+    { id: "clean-audio", label: "Clean up voice" },
+    { id: "transcribe", label: "Transcribe" },
+    { id: "identify-speakers", label: "Identify speakers" },
+  ], async () => {
+    if (gone || ctx.signal.aborted) return null;
+    const activation = ctx.activation;
     try {
-      const blob = stem.blob();
-      const wavFile = new File([blob], stem.filename, { type: "audio/wav" });
-      report(targetTool.replaceAll("-", "_") + "_" + stem.id);
-      ctx.openLocal(targetTool, wavFile);
+      const file = resultFile(stems.voice.blob(), stems.voice.filename);
+      // A browser can exhaust its Blob quota without throwing on creation.
+      await file.slice(-2).arrayBuffer();
+      if (gone || ctx.signal.aborted || activation !== ctx.activation) return null;
+      notice.textContent = warningText;
+      return file;
     } catch (error) {
+      if (gone || ctx.signal.aborted || activation !== ctx.activation) return null;
       reportError("output", error, { tool: TOOL_ID });
-      throw markReported(error);
+      notice.textContent = "Couldn’t prepare the voice WAV. Try again or save the voice track.";
+      return null;
     }
-  };
+  });
 
-  const statsText = metrics.musicRemovedDb >= 0.5
-    ? `Music reduced by ${metrics.musicRemovedDb} dB · 44.1 kHz stereo`
-    : "Music reduced · 44.1 kHz stereo";
-  const statsLine = el("p", "rm-stats", statsText);
+  const statsLine = el("p", "rm-stats", "Both files are 44.1 kHz stereo WAV.");
 
   const moreBody = el("div", "rm-more-body");
-  if (typeof ctx.openLocal === "function") {
-    moreBody.append(
-      line(
-        button("Transcribe", () => openNextTool("transcribe")),
-        button("Identify speakers", () => openNextTool("identify-speakers")),
-      ),
-    );
-  }
+  if (next) moreBody.append(el("p", "rm-stats", "Continue with Voice only"), next);
   moreBody.append(statsLine);
 
   const more = el("details", "more");

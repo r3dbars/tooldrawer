@@ -117,3 +117,31 @@ test("@desktop @keyboard search collapses unmatched tools, offers category recov
   await expect(search).toBeFocused();
   await expect(drawer.locator("button[data-tool]")).toHaveCount(liveTools.length);
 });
+
+test("@desktop @keyboard moving from filters and expanding results keeps focus in the tool list", async ({ page }) => {
+  const { drawer, search, switcher } = await openDrawer(page);
+  const rows = drawer.locator("button[data-tool]");
+  const images = drawer.locator('.dr-cat[data-cat="images"]');
+  await images.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.first()).toBeFocused();
+
+  await search.fill("remove hiss");
+  await expect(images).toHaveAccessibleName("Images, 0 matches");
+  await expect(drawer.getByRole("status")).toHaveText("No matches in Images.");
+  await images.focus();
+  await page.keyboard.press("Tab");
+  await expect(drawer.locator(".dr-more-inline")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toBeFocused();
+  await expect(rows.first()).toHaveAttribute("data-tool", "clean-audio");
+
+  await page.keyboard.press("Tab");
+  await expect(drawer.locator("[data-show-all]")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(rows.nth(1)).toBeFocused();
+  await expect(drawer.locator('button[data-tool][tabindex="0"]')).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(switcher).toBeFocused();
+});

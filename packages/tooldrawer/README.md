@@ -15,23 +15,27 @@ Play `kite.wav`. Compare the words you hear with the transcript in your terminal
 
 ## Pick a command
 
-Version 0.10.0 includes eight website tools; this development build adds `find-moments`, `identify-speakers` and `remove-music` for eleven total. Check `tooldrawer schema add-captions` before using it with an installed version. To burn word highlights into a vertical copy, run `tooldrawer add-captions vertical.mp4 --style highlight --color gold -o captioned.mp4 --json`. `edit-video` needs 0.8.0 or later and `reframe-video` needs 0.9.0 or later. Captioning and speaker tracking prefer FFmpeg and ffprobe. `find-moments`, `identify-speakers` and `remove-music` run directly in Node.js with ONNX Runtime (and ffmpeg for video or non-WAV audio). To work through a folder, use [`batch`](#run-the-same-steps-on-many-files). Five others were removed after 0.6.0: `ocr`, `redact`, `convert-image`, `image-info` and `youtube`. Run one and ToolDrawer prints the command for the release that still has it. Check `npx -y tooldrawer list` for the tools in your installation.
+This package includes eleven local tools. Run `tooldrawer list` to see which commands your installation has. For inputs, outputs and examples, run `tooldrawer schema` followed by a command name, such as `tooldrawer schema add-captions`. To work through a folder, use [`batch`](#run-the-same-steps-on-many-files).
+
+If you have an older installation, `edit-video` needs 0.8.0 or later, `reframe-video` needs 0.9.0 or later and `add-captions` needs 0.10.0 or later. For commands removed after 0.6.0 (`ocr`, `redact`, `convert-image`, `image-info` and `youtube`), run the old command with ToolDrawer, such as `tooldrawer ocr`, to see how to use that release.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
-| `speak` | `speak` | Kokoro-82M (quantized ONNX) | ~35 MB compact (+0.5 MB/voice) |
-| `transcribe` | `transcribe` | Moonshine-Tiny (quantized ONNX) | ~21 MB gzip |
-| `cutout` | `cutout` | OR-MBG (quantized ONNX) | ~30 MB gzip |
+| `speak` | `speak` | Kokoro-82M (quantized ONNX) | ~35 MB compact or ~92 MB with `--no-compact`, plus ~0.5 MB/voice |
+| `transcribe` | `transcribe` | Moonshine Tiny or Cohere Transcribe 2 Nano for word timing | ~21 MB by default or ~547 MB with `--word-timestamps` |
+| `cutout` | `cutout` | OR-MBG (quantized ONNX) | ~30 MB or none with `--solid-background` |
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
-| `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
+| `upscale` | `upscale` | Real-ESRGAN General x4v3 (ONNX) | 4.9 MB |
 | `edit-video` | `edit_video` | Cohere Transcribe 2 Nano (Q4 ONNX) and Clarity Filler Detector | ~580 MB |
-| `add-captions` | `add_captions` | Cohere Transcribe 2 Nano locally | ~547 MB shared with edit-video |
-| `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB |
+| `add-captions` | `add_captions` | Cohere Transcribe 2 Nano locally | ~547 MB shared with edit-video, or none with supplied timings |
+| `reframe-video` | `reframe_video` | LR-ASD, LeanScene, YuNet, D-FINE Nano and Silero VAD (ONNX) | ~23 MB for speaker tracking |
 | `find-moments` | `find_moments` | TinyCLIP-ViT-40M-32 (quantized ONNX) | ~89 MB |
 | `identify-speakers` | `identify_speakers` | Nemotron-3-Diarization (Q4 ONNX) | ~83 MB |
 | `remove-music` | `remove_music` | SCNet (ONNX) | ~43 MB |
 
-WAV works without a separate decoder. Install ffmpeg for other audio formats and for phone recordings saved as mu-law or ADPCM WAV. A recording can be up to 12 hours long. On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
+Use mono or stereo PCM WAV for audio without a separate decoder. Install FFmpeg for other formats, including compressed WAV, and for `find-moments`. Install ffprobe alongside FFmpeg for video work. Standard transcription and audio cleanup accept recordings up to 12 hours. Word timing accepts up to 30 minutes.
+
+On Linux x64, install with `--ignore-scripts` to skip a 205 MB CUDA download. The tools run on CPU.
 
 ```sh
 npx -y tooldrawer speak --text-file script.txt -v Heart -o narration.wav
@@ -42,6 +46,10 @@ tooldrawer find-moments demo.mp4 -q "whiteboard diagram" --top 5 --json
 tooldrawer identify-speakers interview.wav --speakers "Host,Guest" -o speakers.json --json
 tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4 --json
 ```
+
+For `find-moments`, omit the query and image to get automatic highlights. Use `--export-clips clips/` for MP4 clips or `--thumbnails frames/` for JPEGs. A saved JSON file includes chapters. Add `--full` for separate lists per query.
+
+`identify-speakers` saves JSON by default. Use `--format srt`, `--format vtt` or `--format txt` to change it. `remove-music` keeps the video stream by default. Use a `.wav` output path or `--audio-only` for audio alone. With `--stem both`, the receipt also identifies the separate music WAV as `musicPath`.
 
 Use a new output name for each take. Add `--json` for scripts. Read the result on stdout and progress on stderr. `--quiet` hides progress.
 
@@ -54,7 +62,7 @@ tooldrawer transcribe meeting.wav -o meeting.srt --json
 tooldrawer transcribe meeting.wav -o meeting-full.srt --json --full
 ```
 
-**Upgrading a script:** releases before 0.9.0 always return every field. If your script saves a transcript and reads `text`, `segments`, `srt` or `vtt` from the reply, upgrade and add `--full`. MCP callers add `full: true`. Older releases reject `--full`, so look for it in `npx -y tooldrawer transcribe --help` first. The [Node.js functions](#call-it-from-nodejs) still return every field.
+**Upgrading a script:** releases before 0.9.0 always return every field. If your script saves a transcript and reads `text`, `segments`, `srt` or `vtt` from the reply, upgrade and add `--full`. MCP callers add `full: true`. Older releases reject `--full`, so look for it in `npx -y tooldrawer transcribe --help` first. The [Node.js functions](#call-it-from-nodejs) return tool-specific results. Pass `full: true` to `addCaptions` for timed words and SRT or to `findMoments` for chapters and per-query lists.
 
 ### Find tools that fit together
 
@@ -70,19 +78,23 @@ For a full example of each output, error codes, cache settings and Docker, see t
 
 ## Caption a video without Chrome
 
-Install FFmpeg with libx264, AAC and ffprobe. Check `tooldrawer doctor --offline --json` for `checks.video.native.captions`. For a single pass, run `tooldrawer add-captions in.mp4 -o out.mp4 --json`. For a review pass, edit the text of each timed entry in `words.json` before rendering.
+By default, `add-captions` tries Chrome first. FFmpeg can take over if Chrome cannot start or encode MP4. Previews and dry runs require FFmpeg and ffprobe.
+
+To skip Chrome, install FFmpeg with libx264 and AAC plus ffprobe. Check `checks.video.native.captions` in `tooldrawer doctor --offline --json`. Run `TOOLDRAWER_VIDEO_ENGINE=ffmpeg tooldrawer add-captions in.mp4 -o out.mp4 --json` in a POSIX shell.
+
+For a review pass, use a video at least 15 seconds long. Edit the words in `words.json` after the first command. The second command makes a five-second preview starting ten seconds in. Check it before running the last command.
 
 ```sh
 tooldrawer transcribe in.mp4 --word-timestamps -o words.json --json
 tooldrawer add-captions in.mp4 --transcript words.json --preview-start 10 --preview-duration 5 -o sample.mp4
-tooldrawer add-captions in.mp4 --transcript words.json --style highlight --color gold -o out.mp4 --json
+TOOLDRAWER_VIDEO_ENGINE=ffmpeg tooldrawer add-captions in.mp4 --transcript words.json --style highlight --color gold -o out.mp4 --json
 ```
 
 The local MCP tools use `wordTimestamps: true` on `transcribe` and `wordsPath` on `add_captions`. Both run on your device. English word timing downloads about 547 MB once and accepts up to 30 minutes. Recognized words are cached locally by default. Pass `--no-cache` or MCP `cache: false` to skip reading and saving them. A supplied transcript needs no model. For split-screen footage, pass the full reframe JSON with `--layout-file`. See `tooldrawer capabilities --json` for options.
 
 ## Clean up a video
 
-`edit-video` cuts filler words and shortens long pauses in an English video of someone talking, up to 30 minutes long. It saves a new MP4 and leaves the original alone. It needs Google Chrome with H.264 and AAC encoding on macOS or Windows. Chrome runs without opening a window. Large or HDR files may be resized or converted to standard color when re-encoded.
+`edit-video` cuts filler words and shortens long pauses in an English video of someone talking, up to 30 minutes long. It saves a new MP4 and leaves the original alone. By default it tries Google Chrome with H.264 and AAC encoding in the background. If Chrome cannot start or encode MP4, FFmpeg with libx264 and AAC plus ffprobe can handle clips up to 5 minutes and 4,096 pixels per side. Longer videos need Chrome. Large or HDR files may be resized or converted to standard color when re-encoded.
 
 Run `npx -y tooldrawer list` first. If `edit-video` is missing, your release doesn't include it. Try `npx -y tooldrawer@latest` in place of `tooldrawer` in the examples below. You can [run it from a source checkout](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md#edit-video-from-a-source-checkout) or use the [browser editor](https://tooldrawer.app/edit-video). These lines work once `tooldrawer` on your computer lists it:
 
@@ -93,7 +105,16 @@ tooldrawer transcribe update-edited.mp4 -o update-edited.srt --json
 
 Play `update-edited.mp4` to check the cuts. The second line makes a separate subtitle file timed to the edit. It needs ffmpeg to read the MP4. No captions are added to the picture. In an MCP client, pass the `path` that `edit_video` returns to `transcribe` as `inputPath`.
 
-The command chooses the cuts. To pick which words go, use the [browser editor](https://tooldrawer.app/edit-video). Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`.
+To cut a false start or any other words, list them first, then pass their numbers. This needs 0.12.0 or later:
+
+```sh
+tooldrawer edit-video update.mp4 --analyze-only
+tooldrawer edit-video update.mp4 --cut 12-16 --cut 40 -o update-edited.mp4 --json
+```
+
+`--analyze-only` prints a transcript with a number on every word and long pause. In an MCP client use `analyzeOnly: true`, then `cuts: [{ "from": 12, "to": 16 }]`. Every run edits the original, so pass all the cuts you want each time. Leave one out to put those words back. The word list is saved on your computer, and `tooldrawer cache clear` removes it. You can also click the words in the [browser editor](https://tooldrawer.app/edit-video).
+
+Fillers and long pauses go too unless you say otherwise. Add `--keep-fillers` to only shorten pauses, or `--keep-pauses` to only cut fillers. Without `-o`, the file is `<name>-edited.mp4` beside the original. It won't replace an existing file unless you add `--overwrite`.
 
 ## Make a wide video vertical
 
@@ -135,7 +156,7 @@ The reply stays small for any number of files:
 }
 ```
 
-`skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false` and the command exits with `1`.
+`skipped` is part of `succeeded`. Here, 40 files were already done and 60 ran this time. The manifest at `manifestPath` lists each file's outputs or error. If any file fails, `ok` is `false`. The command exits `5` when some files succeeded and `1` when none did.
 
 In an MCP client, call `run_batch`. `steps` takes CLI or MCP names, such as `clean-audio` or `clean_audio`. `format` and `offline` are optional. If the call times out, retry once with the same arguments. If no new files finish, raise the client timeout or run the equivalent CLI batch with the same destination.
 
@@ -161,11 +182,11 @@ npx -y tooldrawer@latest install
 
 It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
 
-In version 0.10.0, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
+Since version 0.10.0, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
 
 Some agents use an image generator for edits unless you explicitly choose another tool. Attach a photo the agent can read locally, then ask “Use ToolDrawer locally to remove the background from this photo. Keep the original subject and save a transparent PNG.” Check the edges and any faces against the original. Installing the skill leaves the agent’s image editing defaults alone.
 
-Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex, Gemini CLI, Cursor and VS Code share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
+Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex also writes `$CODEX_HOME/skills` (default `~/.codex`). Gemini CLI also writes `~/.gemini/skills`. Cursor also writes `~/.cursor/skills`, which can sync to Cloud Agents. Codex, Gemini CLI, Cursor and VS Code still share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. The installed guide and local MCP instructions tell agents to call local MCP tools on files they already have, and not to use ToolDrawer for PDFs, Office, translation, writing, GIFs, trim-to-time, compress, pitch-shift or generating images or music. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
 You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `run_batch` appears there too in 0.9.0 or later. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 
@@ -265,7 +286,10 @@ npx -y tooldrawer cache prepare speak --voice af_heart
 npx -y tooldrawer cache prepare transcribe
 npx -y tooldrawer cache status --json
 npx -y tooldrawer doctor --offline
+npx -y tooldrawer doctor --offline --json
 ```
+
+`doctor --json` lists each of the 11 tools as `ready`, `needs-model-download`, `degraded` or `unavailable`, with a `fix`. `labels` is counts and fixed enums for diagnostics: it never includes a cache path or file name.
 
 An MCP client may stop waiting while the first call downloads a model. Call again and the download continues where it stopped, or run `cache prepare` for each tool before the first call. The server sends progress about once a second to clients that ask for it.
 
@@ -288,7 +312,7 @@ package version, success, a fixed error code when a run fails (such as
 `http_503` or `invalid_input`), a fixed reason when a model download fell
 back to another path (such as `mirror_http_5xx`), which pinned model file,
 weight variant and library version ran (fixed labels such as
-`kokoro-82m-v1-0-onnx-1939ad2`, `q8` and `ort-node-1-24-3`), elapsed time, asset cache
+`kokoro-82m-v1-0-onnx-1939ad2`, `q8` and `ort-node-1-31-1`), elapsed time, asset cache
 hits, network attempts, downloaded bytes and download time, the CPU
 architecture (`x64`, `arm64` or `other`), the Node.js and operating system
 major versions, the step a failed run stopped in (such as `model_fetch` or
@@ -316,7 +340,7 @@ const transcript = await transcribe({ inputPath: take.path });
 console.log(transcript.text);
 ```
 
-Releases with `edit-video` also export `editVideo({ inputPath, outputPath })`. Its result has the same `path` field, so you can pass it to `transcribe` in the same way. Releases with `reframe-video` export `reframeVideo({ inputPath, outputPath, mode })`. This build also exports `findMoments`, `identifySpeakers` and `removeMusic`.
+The other tools are available as `cutout`, `cleanAudio`, `upscale`, `editVideo`, `addCaptions`, `reframeVideo`, `findMoments`, `identifySpeakers` and `removeMusic`. For subtitles timed to a shorter video, pass the `path` from `editVideo` to `transcribe` as `inputPath`.
 
 ## Contributing
 

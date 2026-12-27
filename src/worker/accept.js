@@ -114,3 +114,45 @@ export const acceptsBrotli = (acceptEncoding) => (acceptEncoding || "").toLowerC
   const semi = entry.indexOf(";");
   return (semi < 0 ? entry : entry.slice(0, semi)).trim() === "br" && (semi < 0 || parseQ(entry, semi, entry.length) > 0);
 });
+
+export function isJsonContentType(header) {
+  if (typeof header !== "string" || !header) return false;
+  const semi = header.indexOf(";");
+  const type = (semi < 0 ? header : header.slice(0, semi)).trim().toLowerCase();
+  return type === "application/json";
+}
+
+// Malformed lengths fail closed. A missing header is unknown: the caller still
+// caps the actual body.
+export function contentLengthExceeds(header, maxBytes) {
+  if (header === null) return false;
+  if (typeof header !== "string" || !/^(?:0|[1-9]\d{0,15})$/.test(header)) return true;
+  return BigInt(header) > BigInt(maxBytes);
+}
+
+// Read at most limit bytes. Returns null once the body runs past it, so a
+// chunked upload without a length cannot fill memory before the check.
+export async function readCapped(request, limit) {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(size);
+  let pos = 0;
+  for (const part of parts) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  return out;
+}

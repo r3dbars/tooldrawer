@@ -1,6 +1,6 @@
 ---
 name: tooldrawer
-description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. Use the browser or chat panel to cut specific words from a video. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
+description: Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.
 ---
 
 # ToolDrawer
@@ -16,7 +16,7 @@ With version 0.10.0, run the matching command directly. Substitute the chosen fi
 - `tooldrawer identify-speakers interview.wav -o speakers.json` detects up to 8 speakers and aligns optional transcripts.
 - `tooldrawer remove-music vlog.mp4 -o vlog-voice.mp4` separates speech from background music with lossless video stream copy.
 - `tooldrawer find-moments demo.mp4 -q "whiteboard" --top 5 --json` finds matching video moments or highlights.
-- `tooldrawer edit-video in.mp4 -o cut.mp4` removes fillers and shortens pauses.
+- `tooldrawer edit-video in.mp4 -o cut.mp4` removes fillers and shortens pauses. In 0.12.0 or later, `--analyze-only` numbers the words and `--cut 12-16` removes the ones you choose.
 - `tooldrawer reframe-video in.mp4 --size 720 -o tall.mp4` makes 720×1280 video.
 - `tooldrawer add-captions tall.mp4 -o final.mp4` highlights each spoken word in gold.
 
@@ -27,8 +27,8 @@ Match the request to a supported result. Respect a tool the person has already c
 - When they ask how to do a job or have no file here, offer the matching browser link from Common jobs and a concrete way to check the result. They can pick their file there without attaching it to chat. Do not download anything or create a file for an advice question.
 - When they ask you to do the work, use the connected local tool on the file they chose. Ask for the missing input if needed. Never guess a file path. The eleven local MCP calls are `speak`, `transcribe`, `clean_audio`, `cutout`, `upscale`, `edit_video`, `add_captions`, `reframe_video`, `find_moments`, `identify_speakers` and `remove_music`. `run_batch` handles many files. `reframe_video` and `run_batch` need 0.9.0 or later. Some hosted call names differ.
 - Both servers have calls named `edit_video`, `add_captions` and `reframe_video`. The local ones take `inputPath` and save an MP4: `edit_video` cuts the ums and shortens long pauses, `reframe_video` crops to 9:16 and `add_captions` burns in the words. The hosted ones take no file and open a panel.
-- The local video command cannot cut chosen words or a sentence. For that, open the hosted `edit_video` panel or give them https://tooldrawer.app/edit-video, even if the file is on this computer. Check for `add_captions` in the local tool list first. Older installations including npm 0.9.0 require the hosted panel for captions.
-- When one result feeds the next step, pass on the `path` from the JSON result. Never rebuild it from the input name. See [Combine tools](#combine-tools-and-run-many-files).
+- To cut chosen words, a false start or a sentence, check the local `edit_video` for a `cuts` argument (0.12.0 or later). Call it with `analyzeOnly: true`, read the numbers, then call it with `cuts`. Older copies cannot cut chosen words. For those, or to click words on screen, open the hosted `edit_video` panel or give them https://tooldrawer.app/edit-video. Check for `add_captions` in the local tool list first. Older installations including npm 0.9.0 require the hosted panel for captions.
+- When one result feeds the next step, pass on the returned `path`. For video highlights, use `exportedClips[].path`. Never rebuild it from the input name. See [Combine tools](#combine-tools-and-run-many-files).
 - Distinguish opening a panel from completing a job. Verify the output before reporting success. If a feature is unavailable or the input exceeds a limit, explain it and suggest a suitable alternative.
 
 Supported jobs
@@ -36,14 +36,14 @@ Supported jobs
 - **Speech:** a WAV voiceover of an English script in a natural voice.
 - **Transcription:** text, SRT or VTT from an English recording.
 - **Image cutout:** a transparent PNG of a photo's subject. It keeps the photo's own pixels, where an image generator redraws them.
-- **Upscaling:** a small image enlarged up to 3×, or up to 4× on the web page.
+- **Upscaling:** a small image enlarged up to 4×.
 - **Noise cleanup:** a recording with background noise removed, or long pauses tightened.
 - **Speaker diarization:** who speaks and when (up to 8 speakers), saved as JSON, SRT, VTT or TXT, optionally aligned with a transcript.
 - **Background music removal:** speech separated from background music into a clean stereo WAV or stream-copied video, with optional music stem.
 - **Find video moments:** search a local video by plain-English query, reference photo or automatic highlights, with optional exported MP4 clips and thumbnails.
 - **Video captions:** show the spoken words on the picture and save a new video. Use local `add_captions` when installed or offer the hosted panel.
 - **Vertical video:** a wide video cropped to a 9:16 MP4 (up to 1080x1920) that follows whoever is speaking, with the same length and sound.
-- **Video edit:** ums and long pauses cut from an English talking-head video in one pass, saved as a new MP4. Cutting chosen words from the transcript is browser or chat panel only.
+- **Video edit:** ums and long pauses cut from an English talking-head video in one pass, saved as a new MP4. Chosen words can go too, by number in 0.12.0 or later or by clicking them in the browser or chat panel.
 
 Do **not** reach for it for writing, summarizing or translating text, for unrelated advice, for jobs no tool here does (cloning or imitating a voice, music generation, PDF or Office conversion, or other video work such as trimming to a set time, making a vertical video wide, compressing, effects or GIFs), or when a tool the person already chose does the job. Never use `speak` or `transcribe` as steps toward a job ToolDrawer does not do, such as cloning a voice.
 
@@ -63,11 +63,11 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 | Transcribe a recording | `npx -y tooldrawer transcribe ./recording.wav -o transcript.txt --json` | `transcribe_audio` | https://tooldrawer.app/transcribe |
 | Remove a photo background | `npx -y tooldrawer cutout ./photo.png -o cutout.png --json` | `cutout` | https://tooldrawer.app/cutout |
 | Reduce background noise in speech | `npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
-| Enlarge a small image 3× (4× in the browser) | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
+| Enlarge a small image 4× | `npx -y tooldrawer upscale ./photo.png -o enlarged.png --json` (needs 0.6.0 or later) | `upscale` | https://tooldrawer.app/upscale |
 | Trim long pauses from speech | `npx -y tooldrawer clean-audio ./talk.wav --shorten-pauses -o tight.wav --json` | `clean_audio` | https://tooldrawer.app/clean-audio |
 | Burn captions into a video | `tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json` (0.10.0 or later) | `add_captions` | https://tooldrawer.app/add-captions |
 | Cut ums and long pauses from a video | `npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json` (needs 0.8.0 or later, see below) | `edit_video` | https://tooldrawer.app/edit-video |
-| Cut chosen words from a video | None. Use the panel or browser | `edit_video` | https://tooldrawer.app/edit-video |
+| Cut chosen words from a video | `tooldrawer edit-video ./talk.mp4 --analyze-only`, then `--cut 12-16` (needs 0.12.0 or later) | `edit_video` | https://tooldrawer.app/edit-video |
 | Make a wide video vertical, 9:16 | `npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json` (needs 0.9.0 or later, see below) | `reframe_video` | https://tooldrawer.app/reframe-video |
 | Find moments or highlights in a video | `tooldrawer find-moments ./demo.mp4 -q "whiteboard" --top 5 --json` (development build) | `find_moments` | https://tooldrawer.app/find-moments |
 | Identify who speaks and when | `tooldrawer identify-speakers ./interview.wav -o speakers.json --json` (development build) | `identify_speakers` | https://tooldrawer.app/identify-speakers |
@@ -84,17 +84,27 @@ To add the local server, first run `npx -y --ignore-scripts tooldrawer@latest --
 
 ### Long video to vertical clips
 
-To turn a long recording into short vertical clips (development build; pair with `transcribe` when searching by spoken words or jokes, since `find-moments` matches visual CLIP embeddings and audio energy rather than speech text):
+In the development build, `find-moments` uses visuals and audio energy to pick highlights. Use `transcribe` to search for spoken words. Exported filenames include a timestamp, so take each MP4 from `exportedClips[].path`. Stop if there are no exports.
 
-1. Extract top highlight clips first with `--pad 10` to `15` for social-ready clip length:
-   `tooldrawer find-moments ./long.mp4 --highlights --top 5 --pad 12 --export-clips ./clips/ --json`
-2. Optionally separate background music on an exported clip (or run `remove-music` in `batch` with `reframe-video,add-captions`):
-   `tooldrawer remove-music ./clips/moment-01.mp4 -o ./clips/moment-01-voice.mp4 --json`
-3. Optionally label speakers:
-   `tooldrawer identify-speakers ./clips/moment-01-voice.mp4 -o ./clips/moment-01-speakers.json --json`
-4. Reframe to vertical 9:16 and burn captions:
-   `tooldrawer reframe-video ./clips/moment-01-voice.mp4 -o ./clips/moment-01-vertical.mp4 --json`
-   `tooldrawer add-captions ./clips/moment-01-vertical.mp4 -o ./clips/moment-01-final.mp4 --json`
+This Bash example uses `jq` to make captioned 9:16 clips. Uncomment either optional line only if requested. Music removal changes the video input. Speaker labels stay in a separate JSON file.
+
+```bash
+(
+  set -eo pipefail
+  result=$(tooldrawer find-moments ./long.mp4 --highlights --top 5 --pad 12 --export-clips ./clips/ --json)
+  clips=$(jq -er '.exportedClips[]?.path' <<< "$result")
+  while IFS= read -r clip; do
+    base=${clip%.mp4}
+    video="$clip"
+    # video=$(tooldrawer remove-music "$clip" -o "$base-voice.mp4" --json | jq -er '.path')
+    # tooldrawer identify-speakers "$video" -o "$base-speakers.json" --json
+    vertical=$(tooldrawer reframe-video "$video" -o "$base-vertical.mp4" --json | jq -er '.path')
+    tooldrawer add-captions "$vertical" -o "$base-final.mp4" --json
+  done <<< "$clips"
+)
+```
+
+Play each final `path` to check the framing and caption timing.
 
 **Find the next step.** `npx -y tooldrawer list --json` and `npx -y tooldrawer schema cutout` include a `composition` in 0.9.0 or later: the file types a tool `accepts` and `produces`, and a useful `next` tool. It does not check length or size, so read the tool's limits too. If `composition` is missing, these pairs work: `edit-video` then `transcribe`, `clean-audio` then `transcribe`, `cutout` then `upscale` for small images.
 
@@ -108,7 +118,7 @@ To turn a long recording into short vertical clips (development build; pair with
 - Recordings: `npx -y tooldrawer batch ./recordings --steps clean-audio,transcribe -o transcripts --format srt --json`
 - Local MCP: `run_batch` with `{"inputs":["/full/path/photos"],"steps":["upscale","cutout"],"outputDir":"/full/path/finished"}`
 
-Steps run in order and take CLI or MCP names. `format` (`text`, `json`, `srt` or `vtt`) applies when `transcribe` or `identify-speakers` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
+Steps run in order and take CLI or MCP names. `format` (`text`, `json`, `srt` or `vtt`) applies when `transcribe` or `identify-speakers` is the last step. The result has `total`, `succeeded`, `failed`, `skipped`, `manifestPath` and `outputDir`. `skipped` counts successes kept from an earlier run. Take result paths from the manifest, where the last entry in an item's `outputs` is the final file. A folder input does not include its subfolders. If some fail, read the manifest for the reasons, fix those inputs and repeat the same command. It skips finished files. The CLI exits `5` when some files succeeded and `1` when none did. If a finished input has since changed, use a new output folder. Report failures even when most files worked.
 
 Without batch support, loop over the single-file command, give each input its own output path and record which ones fail.
 
@@ -132,7 +142,7 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Transcript of a recording or microphone input | `transcribe` | `transcribe_audio` |
 | Remove an image background for a transparent PNG | `cutout` | `cutout` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
-| Enlarge a small picture 3× | `upscale` | `upscale` |
+| Enlarge a small picture 4× | `upscale` | `upscale` |
 | Put captions on an English video | `add-captions` | `add_captions` |
 | Cut words, ums and long pauses from an English video | `edit-video` | `edit_video` |
 | Make a wide video vertical, following the speaker | `reframe-video` | `reframe_video` |

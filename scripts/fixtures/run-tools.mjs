@@ -166,9 +166,9 @@ function buildChecks(dir, workDir) {
       verify(res) {
         if (res.exitCode !== 0 || !res.json?.ok) return { ok: false, detail: `exit=${res.exitCode}` };
         const out = parsePng(readFileSync(o("upscaled.png")));
-        const ref = parsePng(readFileSync(f("images/upscale-text-shapes-standard.ref3x.png")));
+        const ref = parsePng(readFileSync(f("images/upscale-text-shapes-standard.ref4x.png")));
         const psnr = lumaPsnrDb(out, ref);
-        const ok = out.width === 720 && out.height === 540 && psnr !== null && psnr >= 20;
+        const ok = out.width === 960 && out.height === 720 && psnr !== null && psnr >= 20;
         return { ok, detail: `${out.width}x${out.height}, lumaPSNR=${psnr?.toFixed(2)} dB` };
       },
     },
@@ -188,13 +188,13 @@ function buildChecks(dir, workDir) {
       name: "upscale:difficult-alpha-badge",
       tool: "upscale",
       fixtureId: "img-upscale-alpha-badge-difficult",
-      args: ["upscale", f("images/upscale-alpha-badge-difficult.png"), "-o", o("badge-3x.png"), "--offline", "--json"],
+      args: ["upscale", f("images/upscale-alpha-badge-difficult.png"), "-o", o("badge-4x.png"), "--offline", "--json"],
       verify(res) {
         if (res.exitCode !== 0 || !res.json?.ok) return { ok: false, detail: `exit=${res.exitCode}` };
-        const out = parsePng(readFileSync(o("badge-3x.png")));
+        const out = parsePng(readFileSync(o("badge-4x.png")));
         const cornerA = out.pixels[(4 * out.width + 4) * out.channels + (out.channels - 1)];
-        const centerA = out.pixels[(192 * out.width + 192) * out.channels + (out.channels - 1)];
-        const ok = out.width === 384 && out.height === 384 && out.hasAlpha && cornerA < 16 && centerA > 240;
+        const centerA = out.pixels[(256 * out.width + 256) * out.channels + (out.channels - 1)];
+        const ok = out.width === 512 && out.height === 512 && out.hasAlpha && cornerA < 16 && centerA > 240;
         return { ok, detail: `${out.width}x${out.height}, cornerA=${cornerA}, centerA=${centerA}` };
       },
     },

@@ -1,4 +1,4 @@
-import { compositionFor } from "../src/core/composition.mjs";
+import { compositionFor, formatLabels } from "../src/core/composition.mjs";
 // Directory-grade checks for the stdio MCP server's tool definitions, the way a registry
 // inspects it: start `tooldrawer mcp` in a fresh home with the network blocked, send
 // `initialize` and `tools/list` over raw stdio, and judge every listed tool's purpose,
@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
 // The same rubric the hosted endpoints are graded with (docs/tool-grading.md).
 import { gradeServer } from "../../../scripts/tool-grade/rubric.mjs";
 
@@ -57,6 +57,8 @@ class RawStdioClient {
     this.pending = new Map();
     this.noise = [];
     this.stderr = "";
+    this.closedError = null;
+    this.exitTimer = null;
     let buffer = "";
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -72,6 +74,41 @@ class RawStdioClient {
     child.stderr.on("data", (chunk) => {
       this.stderr += chunk;
     });
+    child.stdin.on("error", (err) => {
+      // Let close/exit deliver the real exit code and flushed stderr on EPIPE during an early crash.
+      if (err.code === "EPIPE") return;
+      this.failAll(new Error(`MCP server stdin failed: ${err.message}\nstderr:\n${this.stderr}`));
+    });
+    child.on("error", (err) => {
+      this.failAll(new Error(`MCP server failed to start: ${err.message}\nstderr:\n${this.stderr}`));
+    });
+    child.on("close", (code, signal) => {
+      const why = signal ? `signal ${signal}` : `code ${code}`;
+      this.failAll(new Error(`MCP server exited before replying (${why}).\nstderr:\n${this.stderr}`));
+    });
+    child.on("exit", (code, signal) => {
+      if (this.closedError || this.exitTimer) return;
+      this.exitTimer = setTimeout(() => {
+        const why = signal ? `signal ${signal}` : `code ${code}`;
+        this.failAll(new Error(`MCP server exited before replying (${why}).\nstderr:\n${this.stderr}`));
+      }, 100);
+      this.exitTimer.unref();
+    });
+  }
+
+  failAll(error) {
+    clearTimeout(this.exitTimer);
+    this.exitTimer = null;
+    this.closedError ??= error;
+    for (const [id, waiter] of this.pending) {
+      this.pending.delete(id);
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+    }
+  }
+
+  close() {
+    this.failAll(new Error("MCP client closed."));
   }
 
   onLine(line) {
@@ -95,6 +132,7 @@ class RawStdioClient {
   }
 
   request(method, params = {}) {
+    if (this.closedError) return Promise.reject(this.closedError);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -107,6 +145,7 @@ class RawStdioClient {
   }
 
   notify(method, params = {}) {
+    if (this.closedError) return;
     this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
   }
 }
@@ -122,6 +161,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
   let client;
   let initialized;
   let tools;
+  const description = name => tools.find(tool => tool.name === name).description;
 
   before(async () => {
     home = await mkdtemp(path.join(os.tmpdir(), "tooldrawer-quality-"));
@@ -136,6 +176,8 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       // An accidental measurement would create report-day and attempt a
       // network request. The preload blocks all network in this child.
       TOOLDRAWER_DIAGNOSTICS: "1",
+      // List every tool here however many there are. mcp-discovery.test.mjs covers the short list.
+      TOOLDRAWER_MCP_MODE: "direct",
     };
     if (process.env.SYSTEMROOT) env.SYSTEMROOT = process.env.SYSTEMROOT;
     child = spawn(
@@ -154,11 +196,37 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
   });
 
   after(async () => {
-    if (child && child.exitCode === null) {
-      child.stdin.end();
-      child.kill();
+    client?.close();
+    if (child) {
+      if (child.exitCode === null && child.signalCode === null) {
+        const stopped = new Promise((resolve) => {
+          child.once("exit", resolve);
+          child.once("close", resolve);
+          child.once("error", resolve);
+        });
+        child.stdin?.end();
+        child.kill();
+        let force;
+        let giveUp;
+        await Promise.race([
+          stopped,
+          new Promise((resolve) => {
+            force = setTimeout(() => {
+              if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+              giveUp = setTimeout(resolve, 1_000);
+              giveUp.unref();
+            }, 2_000);
+            force.unref();
+          }),
+        ]);
+        clearTimeout(force);
+        clearTimeout(giveUp);
+      }
+      child.stdin?.destroy();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
     }
-    if (home) await rm(home, { recursive: true, force: true });
+    if (home) await rm(home, { recursive: true, force: true, maxRetries: 3 });
   });
 
   it("initializes cleanly with server info, instructions and a tools capability", () => {
@@ -179,17 +247,49 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(instructions, /ums.*pauses.*edit_video/);
     assert.match(instructions, /no voice cloning/i);
     assert.match(instructions, /absolute paths.*relative paths.*server.*folder/i);
-    const description = name => tools.find(tool => tool.name === name).description;
+    assert.match(instructions, /Do not write ffmpeg scripts/);
+    assert.match(instructions, /Not for PDFs, Office/);
+    assert.match(instructions, /summaries/);
+    assert.match(instructions, /frame rate/);
     assert.match(description("speak"), /replacing a file requires overwrite=true/i);
     assert.match(description("transcribe"), /set outputPath, e\.g\. talk\.srt/i);
     assert.match(description("clean_audio"), /always denoises/i);
     assert.match(description("clean_audio"), /leading and trailing silence/i);
     assert.match(description("cutout"), /transparent PNG by default/i);
-    assert.match(description("edit_video"), /Needs Google Chrome installed\. The first call downloads ~580 MB/);
-    assert.match(description("reframe_video"), /Uses FFmpeg and ffprobe or Chrome\. The first call downloads ~23 MB/);
     assert.match(description("reframe_video"), /choice of speaker can be wrong/i);
     assert.doesNotMatch(instructions, /no local command/i);
     assert.match(description("upscale"), /1,024 pixels per side and 600,000 pixels total/);
+  });
+
+  it("distinguishes default video engines, fallbacks and optional downloads", () => {
+    assert.match(description("edit_video"), /Chrome.*30 minutes.*FFmpeg.*ffprobe.*5 minutes.*4,096/);
+    assert.match(description("edit_video"), /580 MB/);
+    assert.match(description("add_captions"), /Chrome by default.*[Pp]reviews require FFmpeg and ffprobe/);
+    assert.match(description("reframe_video"), /[Ss]peaker tracking downloads ~23 MB/);
+    assert.match(description("speak"), /35 MB.*92 MB.*compact=false/);
+    assert.match(description("transcribe"), /21 MB.*wordTimestamps.*547 MB/);
+    assert.match(description("cutout"), /solidBackground.*without a model/);
+    assert.match(description("clean_audio"), /offline.*diagnostics/);
+    assert.doesNotMatch(description("clean_audio"), /uses no network/);
+  });
+
+  it("qualifies optional media outputs and highlight search limits", () => {
+    assert.match(description("find_moments"), /highlights ignore minScore/i);
+    assert.match(description("identify_speakers"), /JSON.*SRT.*VTT.*TXT/);
+    assert.match(description("remove_music"), /musicPath only.*separate.*WAV/i);
+    assert.match(description("remove_music"), /M4V/);
+  });
+
+  it("states cannot-do jobs in per-tool Not-for clauses", () => {
+    assert.match(description("speak"), /pitch-shift/);
+    assert.match(description("transcribe"), /translation, summaries/);
+    assert.match(description("cutout"), /generating a new image/);
+    assert.match(description("clean_audio"), /pitch-shift, voice cloning/);
+    assert.match(description("edit_video"), /trim-to-time, compressing or GIFs/);
+    assert.match(description("reframe_video"), /compressing, GIFs or changing frame rate/);
+    assert.match(description("upscale"), /generating images/);
+    assert.match(description("find_moments"), /trimming to a set duration/);
+    assert.match(description("remove_music"), /composing or generating music/);
   });
 
   it("lists every catalog tool without touching the network or the model cache", () => {
@@ -314,14 +414,42 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.match(initialized.instructions, /short receipt/i);
   });
 
-  it("describes a batch as inputs, command-name steps and one output folder", () => {
+  it("describes a batch as inputs, CLI or MCP steps and one output folder", () => {
     const { properties, required } = tools.find(({ name }) => name === "run_batch").inputSchema;
-    assert.deepEqual(Object.keys(properties).sort(), ["format", "inputs", "keepPauses", "offline", "outputDir", "solidBackground", "steps", "voice", "width"]);
+    assert.deepEqual(Object.keys(properties).sort(), ["failFast", "format", "inputs", "keepPauses", "offline", "outputDir", "solidBackground", "steps", "voice", "width"]);
     assert.deepEqual([...required].sort(), ["inputs", "outputDir", "steps"]);
     assert.deepEqual([properties.inputs.type, properties.inputs.items.type], ["array", "string"]);
     assert.equal(properties.steps.type, "array");
-    assert.deepEqual(properties.steps.items.enum, LOCAL_TOOLS.map(({ cliName }) => cliName));
+    assert.deepEqual(properties.steps.items.enum, BATCH.jsonSchema.input.properties.steps.items.enum);
     assert.deepEqual([...properties.format.enum].sort(), ["json", "srt", "text", "vtt"]);
+    const transcribe = tools.find(({ name }) => name === "transcribe").inputSchema.properties.format;
+    assert.deepEqual([...transcribe.enum].sort(), ["json", "srt", "text", "vtt"]);
+  });
+
+  it("names every composition input type in inputPath descriptions", () => {
+    const token = /\b(WAV|MP3|M4A|AAC|OGG|OPUS|FLAC|MP4|M4V|MOV|WebM|MKV|PNG|JPEG|JPG|WebP|AVIF|TIFF|GIF)\b/gi;
+    const toExts = (label) => ({
+      WAV: [".wav"], MP3: [".mp3"], M4A: [".m4a"], AAC: [".aac"], OGG: [".ogg"], OPUS: [".opus"],
+      FLAC: [".flac"], MP4: [".mp4"], M4V: [".m4v"], MOV: [".mov"], WEBM: [".webm"], MKV: [".mkv"],
+      PNG: [".png"], JPEG: [".jpg", ".jpeg"], JPG: [".jpg", ".jpeg"], WEBP: [".webp"], AVIF: [".avif"],
+      TIFF: [".tif", ".tiff"], GIF: [".gif"],
+    }[label.toUpperCase()] ?? []);
+    for (const { cliName, mcpName } of LOCAL_TOOLS) {
+      const advertised = tools.find(({ name }) => name === mcpName).inputSchema.properties.inputPath?.description;
+      if (!advertised) continue;
+      const accepts = compositionFor(cliName).accepts;
+      const promised = advertised.match(token) ?? [];
+      for (const type of promised) {
+        const accepted = toExts(type).some((ext) => accepts.includes(ext));
+        if (!accepted && type.toUpperCase() === "AAC" && !accepts.includes(".aac")) continue;
+        assert.ok(accepted, `${mcpName} advertises ${type}`);
+      }
+      if (promised.length) {
+        for (const label of formatLabels(accepts)) {
+          assert.match(advertised, new RegExp(`\\b${label}\\b`, "i"), `${mcpName} omits ${label}`);
+        }
+      }
+    }
   });
 
   it("sets every annotation explicitly and consistently with what the tool does", () => {

@@ -1,4 +1,10 @@
+import { appEl, state, refreshCacheInfo } from "./app.js";
+import { modelInUse } from "./model-use.js";
+import { invalidateModelNote } from "./model-note.js";
+import { deferModel } from "../tools/model-storage.js";
 import { boot } from "./boot.js";
+import { installModelStorage } from "./model-storage-entry.js";
+import { watchCode } from "./offline.js";
 // Help and keyboard actions share a deferred bundle, separate from model code.
 const enhancements = import("./craft/commands.js").catch(() => null);
 let active;
@@ -75,7 +81,44 @@ function installAddDialog(options) {
   return { close: () => dialog?.close(), resize: () => dialog?.resize() };
 }
 
+// Listen before the first tool opens and starts a worker.
+watchCode();
 boot(null, { syncPage, installAddDialog,
+});
+
+// Each open gets its own confirmation snapshot. The image engine owns OPFS
+// removal, and caption files are shared with the video editor.
+installModelStorage({
+  async load() {
+    const { createModelStorage } = await import("../tools/local-model-removal.js");
+    const options = typeof __FLUX_BETA__ !== "undefined" && __FLUX_BETA__
+      ? { fluxBeta: true, inspectFlux: (await import("../tools/flux-inventory.js")).inspectFlux }
+      : {};
+    const inUse = () => modelInUse(state, appEl);
+    const storage = createModelStorage({ ...options, inUse });
+    return {
+      listLocalModels: storage.listLocalModels,
+      async removeModel(id) {
+        const result = await storage.removeModel(id);
+        deferModel(id);
+        invalidateModelNote(id);
+        // Only release an idle engine. A full clear can discard finished audio.
+        const voice = ["kokoro", "kitten08", "kitten", "phonon"].includes(id);
+        const selected = document.getElementById("v-voiceMeta")?.dataset.engine || "kokoro";
+        const tool = voice && selected !== id ? null : state.mountedTools.get(voice ? "voice" : id);
+        if (tool && !await inUse()) {
+          if (tool.releaseModel) await tool.releaseModel();
+          else if (id === "transcribe") tool.clearCache?.();
+        }
+        await refreshCacheInfo();
+        return result;
+      },
+      async repairModel(id, callbacks) {
+        try { return await storage.repairModel(id, callbacks); }
+        finally { await refreshCacheInfo(); }
+      },
+    };
+  },
 });
 
 enhancements.then(module => module?.install()).catch(() => {});

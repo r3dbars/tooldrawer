@@ -42,7 +42,7 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 .pick:is([aria-pressed=true],[aria-checked=true]){translate:0 -7px;box-shadow:0 7px 0 0 var(--hot);background:var(--ink);color:#0a0a0c}
 @media(hover:hover){.pick:not([aria-pressed=true],[aria-checked=true]):hover{translate:0 -3px;box-shadow:0 3px 0 0 var(--hot);color:var(--ink)}}
 .pick:active{translate:0 0;box-shadow:0 0 0 0 var(--hot);transition-duration:.06s}
-.go{display:inline-flex;align-items:center;gap:8px;font-weight:560;color:var(--ink);padding:10px 0;position:relative}.go svg{width:19px;height:19px;transition:translate .25s var(--ease)}.go:hover svg{translate:5px 0}.go::after{content:"";position:absolute;left:0;right:27px;bottom:9px;height:1px;background:currentColor;opacity:.28;transition:opacity .2s}.go:hover::after{opacity:1}
+.go{display:inline-flex;align-items:center;gap:8px;font-weight:560;color:var(--ink);padding:10px 0;position:relative}.go::after{content:"";position:absolute;left:0;right:0;bottom:9px;height:1px;background:currentColor;opacity:.28;transition:opacity .2s}.go:hover::after{opacity:1}
 /* A wide drawer: a front you press, and a tray that slides out from under it. Markup from slot() in parts/bits.mjs, movement by parts/slots.js.
    It shuts the way a good kitchen drawer does: quickly, then softly over the last bit. */
 .slot{position:relative}
@@ -91,6 +91,7 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 @media(max-aspect-ratio:1/1){:root{--v:min(1vw,.462svh)}}
 @media(max-width:1099px){:root{--cell:2px}}@media(min-width:2000px){:root{--cell:4px}}
 @media(max-width:699px){.on-phone{display:inline}.on-computer{display:none}.front{min-height:64px;padding:10px 18px}.slot>.tray .body{padding:40px 18px 22px}.hd .in{height:64px}#page::before{height:90px}.foot{flex-direction:column-reverse;align-items:stretch}.hd nav{gap:20px}.hd .wide{display:none}.mark svg{width:128px}.btn{min-height:52px;padding:0 16px}.ft .in{flex-direction:column}.gx{right:14px;bottom:14px}}
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (hover:none){.on-phone{display:inline}.on-computer{display:none}}
 /* A phone on its side is lower than a part. What you press comes up to where you can see it. */
 @media(max-height:519px) and (min-aspect-ratio:1/1){.ch>.pin>.foot,.ch>.pin>.in>.foot{translate:0 calc(100svh - 520px)}:is(.voice,.upscale) .foot .small{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.ch:has(>.pin){height:auto}.ch>.pin{position:relative;height:auto;min-height:100svh}}

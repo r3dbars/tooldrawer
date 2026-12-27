@@ -63,6 +63,9 @@ test("no default exports in src/tools/identify-speakers/* or src/tools/identify-
   const files = [
     "../src/tools/identify-speakers.js",
     "../src/tools/identify-speakers/core.js",
+    "../src/tools/identify-speakers/align.js",
+    "../src/tools/identify-speakers/format.js",
+    "../src/tools/identify-speakers/export.js",
     "../src/tools/identify-speakers/assets.js",
     "../src/tools/identify-speakers/player.js",
     "../src/tools/identify-speakers/worker.js",
@@ -450,6 +453,24 @@ test("worker factory loads externalData model_q4.onnx_data and runs diarization"
   assert.equal(res.speakerCount, 1);
   assert.ok(progressEvents.some((e) => e.stage === "analyze"));
   await handle({ id: 2, type: "release" });
+});
+
+test("the speaker sample alternates four complete sentences without repeating a line", async () => {
+  const timing = JSON.parse(await readFile(new URL("../public/examples/speech/v1/timing.json", import.meta.url)));
+  // Mark the first and last words inside each sentence's quiet margins.
+  // The sign identifies the voice and the magnitude identifies the line.
+  function draft(name, sign) {
+    const pcm = new Float32Array(15 * SAMPLE_RATE);
+    let at = 0;
+    for (const [i, length] of timing[name].entries()) {
+      pcm[Math.round((at + 0.25) * SAMPLE_RATE)] = sign * (i + 1);
+      at += length / 24000;
+      pcm[Math.round((at - 0.35) * SAMPLE_RATE)] = sign * (i + 1);
+    }
+    return pcm;
+  }
+  const pcm = composeTwoSpeakerConversation(draft("af_heart-draft", 1), draft("am_michael-draft", -1));
+  assert.deepEqual([...pcm.filter(Boolean)], [1, 1, -2, -2, 3, 3, -4, -4]);
 });
 
 test("sample synthesizer and resampler produce non-empty 16 kHz PCM", () => {

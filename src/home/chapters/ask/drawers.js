@@ -104,9 +104,11 @@ export const makeDrawers = (S, c) => {
     },
     fit(f) {
       const { v, tall, cell } = f;
+      // The handle is in the middle, unless a name reaches that far. Then all three go to the right, as on a phone.
+      const aside = tall || all.some(d => { const b = f.box(d.link), name = f.box(d.faces[0].firstElementChild); return name.x + name.w + 14 > b.x + b.w / 2 - Math.max(60, 5.75 * v); });
       for (const d of all) {
         const b = f.box(d.link), name = f.box(d.faces[0].firstElementChild), w = tall ? Math.max(46, 11.8 * v) : Math.max(120, 11.5 * v), h = Math.max(12, Math.round(b.h * .27 / cell) * cell);
-        d.look.fit({ w: b.w, h: Math.round(b.h / cell) * cell }, { curve: Math.min(16, (tall ? 3.7 : 1.02) * v), label: name.x - b.x + name.w + (tall ? 8 : 26), cell, knob: { x: tall ? b.w / 2 - Math.max(16, 4.6 * v) - w / 2 : 0, y: 0, w, h } });
+        d.look.fit({ w: b.w, h: Math.round(b.h / cell) * cell }, { curve: Math.min(16, (tall ? 3.7 : 1.02) * v), label: name.x - b.x + name.w + (tall ? 8 : 26), cell, knob: { x: aside ? b.w / 2 - Math.max(16, 4.6 * v) - w / 2 : 0, y: 0, w, h } });
       }
     },
 

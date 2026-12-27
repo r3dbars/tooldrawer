@@ -13,7 +13,7 @@
 .free h2{font-size:calc(var(--w)*.12)}
 .free .price{font-size:calc(var(--w)*.74);line-height:.74;letter-spacing:-.057em;font-weight:620;margin:.018em 0 0 -.043em}
 .free .paid{font-size:calc(var(--w)*.192);line-height:1;letter-spacing:-.06em;font-weight:600}
-@media(max-width:699px){.free .paid{font-size:calc(var(--w)*.195);line-height:1.02}} /* four lines on a phone, five on a computer */
+@media(max-width:699px),(max-height:519px) and (min-aspect-ratio:1/1) and (hover:none){.free .paid{font-size:calc(var(--w)*.195);line-height:1.02}} /* four lines on a phone, five on a computer */
 @media(forced-colors:active){.free .print{forced-color-adjust:none}} /* the card stays orange, so its print stays black */
 
 /* The button swings along, but it doesn't turn round: it always faces the reader, so no press gets lost. It pivots on the ring. */

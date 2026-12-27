@@ -42,7 +42,8 @@ const inputs = {
 try {
   await client.connect(new StreamableHTTPClientTransport(endpoint));
   const { tools } = await client.listTools();
-  assert.deepEqual(tools.map(t => t.name).sort(), [...Object.keys(tabs), "find_tool", "open_tool"].sort());
+  // tools/list shows eleven tools and the two that find and open the rest. New tools go last in tabs.
+  assert.deepEqual(tools.map(t => t.name).sort(), [...Object.keys(tabs).slice(0, 11), "find_tool", "open_tool"].sort());
   const { resources } = await client.listResources();
   assert.equal(resources.length, 1);
   const [{ uri }] = resources;
@@ -80,7 +81,9 @@ try {
     assert.equal(published.mcpToolName, name);
     assert.equal(published.webUrl, entry.webUrl);
     assert.deepEqual(published.openArgs, entry.openArgs);
-    assert.deepEqual(published.inputSchema, tools.find(t => t.name === name).inputSchema);
+    const listed = tools.find(t => t.name === name);
+    if (listed) assert.deepEqual(published.inputSchema, listed.inputSchema);
+    else assert.equal(published.inputSchema.type, "object", name);
     assert.ok(published.examplePrompt && published.description);
     assert.equal(entry.webUrl, endpoint.origin + "/" + tab);
     for (const [method, input] of [[name, args], ["open_tool", { ...entry.openArgs, ...args }]]) {

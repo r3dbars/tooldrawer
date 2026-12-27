@@ -54,7 +54,7 @@ export function createStage({ back, front, still = false }) {
   const probe = Object.assign(document.createElement('div'), { ariaHidden: 'true' });
   probe.style.cssText = 'position:absolute;top:0;left:0;width:0;height:100vh;height:100lvh;visibility:hidden;pointer-events:none'; document.body.append(probe);
   const low = probe.cloneNode(); low.style.height = '100vh'; low.style.height = '100svh'; document.body.append(low); // the height that stays the same when a phone's address bar slides away
-  let rt, tall = 0, cellWas = 0, sizeWas = '', blank = false; const isPhone = matchMedia('(max-width:699px)'), isTall = matchMedia('(max-aspect-ratio:1/1)');
+  let rt, tall = 0, cellWas = 0, sizeWas = '', blank = false; const isPhone = matchMedia('(max-width:699px)'), isTall = matchMedia('(max-aspect-ratio:1/1)'), isLow = matchMedia('(max-height:560px) and (min-aspect-ratio:1/1)');
   const S = {
     THREE, R, scene, cam, still, lamp, sun, vw: 0, vh: 0, phone: false, u: 1, D: 1900, scroll: 0, vel: 0, lean: 0, t: 0, dt: .016, cell: 0, flow: 0,
     chapters: [], always: [], takeover: null, hold: false, home: { x: 40, y: 38 }, homeOpen: 0, quality: 1,
@@ -75,7 +75,7 @@ export function createStage({ back, front, still = false }) {
   const baseCell = () => S.vw < 1100 ? 2 : S.vw < 2000 ? 3 : 4;
 
   S.measure = () => {
-    S.vw = document.documentElement.clientWidth; S.vh = low.offsetHeight || window.innerHeight; tall = Math.max(probe.offsetHeight, window.innerHeight); S.phone = isPhone.matches; S.tall = isTall.matches; S.two = S.phone || S.tall /* the big name on two lines */; S.u = clamp(S.vw / 1440, S.phone ? .46 : .55, 1.25);
+    S.vw = document.documentElement.clientWidth; S.vh = low.offsetHeight || window.innerHeight; tall = Math.max(probe.offsetHeight, window.innerHeight); S.phone = isPhone.matches; S.tall = isTall.matches; S.two = S.tall || S.phone && !isLow.matches /* the big name on two lines */; S.u = clamp(S.vw / 1440, S.phone ? .46 : .55, 1.25);
     const y = window.scrollY; let gone = 0;
     for (const c of S.chapters) {
       const r = c.el.getBoundingClientRect(); c.top = r.top + y; c.h = r.height; c.vw = c.pin === c.el ? r.width : c.pin.offsetWidth; c.vh = c.pin === c.el ? S.vh : c.pin.offsetHeight;

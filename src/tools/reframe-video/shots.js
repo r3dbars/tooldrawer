@@ -1,5 +1,6 @@
 // Finds where one shot ends and the next begins, with LeanScene: a small picture
 // network run on every frame, then a second one that reads them in order.
+import { runOnce } from "./detectors.js";
 const SIDE = 100, PX = SIDE * SIDE, PICTURE = 832, HIST = 64, SPLIT = 128, BLOCKS = 300;
 export const FEATURES = PICTURE + HIST; // 896 values a frame
 const CUT = Math.fround(0.7), FADE = Math.fround(0.8), JOIN = 8, SAME = 0.96;
@@ -147,8 +148,9 @@ export async function createShotDetector(ort, featuresBytes, headBytes, sessionO
   async function readWindow(end) {
     // The runtime copies what it is given, so a view will do here and in push().
     const x = features.subarray(0, (Math.min(times.length, end + CONTEXT) - base) * FEATURES);
-    const { y } = await head.run({ x: new ort.Tensor("float32", x, [1, x.length / FEATURES, FEATURES]) });
-    for (let i = (next - base) * 3; i < (end - base) * 3; i++) probs.push(y.data[i]);
+    await runOnce(head, { x: new ort.Tensor("float32", x, [1, x.length / FEATURES, FEATURES]) }, ({ y }) => {
+      for (let i = (next - base) * 3; i < (end - base) * 3; i++) probs.push(y.data[i]);
+    });
     const keep = Math.max(0, end - CONTEXT);
     features.copyWithin(0, (keep - base) * FEATURES, (times.length - base) * FEATURES);
     base = keep;
@@ -163,15 +165,16 @@ export async function createShotDetector(ort, featuresBytes, headBytes, sessionO
       for (let from = 0; from < at.length; from += BATCH) {
         const n = Math.min(BATCH, at.length - from), read = [];
         for (let k = 0; k < n; k++) read.push(readPicture(rgba, columns, from + k, planar, k * 3 * PX));
-        const { y } = await picture.run({ x: new ort.Tensor("float32", planar.subarray(0, n * 3 * PX), [n, 3, SIDE, SIDE]) });
-        for (let k = 0; k < n; k++) {
-          const i = times.length - base;
-          grow(i + 1);
-          joinFeatures(y.data.subarray(k * PICTURE, (k + 1) * PICTURE), read[k].hist, features, i * FEATURES);
-          times.push(at[from + k]);
-          blocks.push(read[k].blocks);
-          if (times.length === next + WINDOW + CONTEXT) await readWindow(next + WINDOW);
-        }
+        await runOnce(picture, { x: new ort.Tensor("float32", planar.subarray(0, n * 3 * PX), [n, 3, SIDE, SIDE]) }, ({ y }) => {
+          for (let k = 0; k < n; k++) {
+            const i = times.length - base;
+            grow(i + 1);
+            joinFeatures(y.data.subarray(k * PICTURE, (k + 1) * PICTURE), read[k].hist, features, i * FEATURES);
+            times.push(at[from + k]);
+            blocks.push(read[k].blocks);
+          }
+        });
+        while (times.length >= next + WINDOW + CONTEXT) await readWindow(next + WINDOW);
       }
     },
     async finish(duration) {

@@ -66,27 +66,48 @@ JS
 
 So **for candidates, cold bytes cannot show savings from compact or gzip delivery**. Treat their column as upstream bytes for the adapter, not what a user downloads. To measure delivery, test through the app: [kokoro-compact.spec.mjs](../tests/qa/kokoro-compact.spec.mjs) checks the compact download and its fallback, and the [gzip delivery benchmark](#gzip-delivery-benchmark) times transfers. Use `bench:models` for quality and compute time only.
 
-**No task scores the website's Image Upscaler.** `upscale` runs the small model that chat panels and the command line use. The website runs [a larger one](#image-upscaler).
+`upscale` scores Real-ESRGAN general v3, the same model the website, chat panels and the command line share. The website can also run it on the GPU; the bench stays on the CPU.
 
 A lossy model (quantized, pruned or re-encoded) also needs more than this small fixture set. Judge it on held-out inputs that were not used to tune it, compared pair by pair with the shipped file. See [model compression](model-compression.md).
 
+### Local CLI and stdio speech reuse
+
+[`local-speech.mjs`](../scripts/bench/local-speech.mjs) times Kokoro on this computer in four buckets: a cold cache, a new process with files already on disk, a different script in a warm process, and a replay of the same script. It records time to the first playable sentence and to the complete WAV. Replay is not fresh generation.
+
+```sh
+npm run bench:local-speech
+npm run bench:local-speech -- --repeats 5 --json
+npm run bench:local-speech -- --cold
+```
+
+`--cold` downloads into a throwaway cache once. Default repeats are 3, which is exploratory. Targets in [the runtime plan](local-runtime-plan.md#decision-rules): five seconds for cold speech, one second for a different script on a warm model.
+
 ### What a person waits for on the website
 
-[`web-latency.mjs`](../scripts/bench/web-latency.mjs) times the real app in installed desktop Chrome with its real GPU. It covers every tool except the three for video. It records when the page is ready, the first result on a later visit, repeats in the same tab, how long the page was blocked and a hash of the transcript or picture. It does not hash audio.
+[`web-latency.mjs`](../scripts/bench/web-latency.mjs) times the real app in installed desktop Chrome with its real GPU. It covers Text to Speech, Speech to Text, Background Remover, Clean Up Audio and Image Upscaler. It records when the page is ready, the first result on a later visit, repeats in the same tab, how long the page was blocked and a hash of the transcript or picture. It does not hash audio.
 
 ```sh
 npm run dev -- --port 8961            # in another terminal
 node scripts/bench/web-latency.mjs --base http://127.0.0.1:8961 --label new
 node scripts/bench/web-latency.mjs --tools cutout --input cutout=photo.jpg --cold --choose 4000 --label choose
 node scripts/bench/web-latency.mjs --tools voice --pause 1000 --label pause
+npm run loop:slot -- run --owner "website benchmark" -- node scripts/bench/web-latency.mjs --tools upscale --off webgpu --cold --resources --visits 3 --repeats 3 --label app
 ```
 
 Results go to `dist/web-latency/<label>.json`. Each tool gets a new browser profile, and its first visit fills the caches. Use synthetic files.
 
-- **`--cold`** also reports that first visit. It includes every model download over the real network.
+- **`--cold`** includes the first visit in the report. The tool can download models even without this flag. Each invocation gives one cold observation per tool. Use a new label for each independent run.
+- **`--resources`** adds raw visits and jobs on a loopback HTTP site. Use it on both builds when comparing them because polling adds work. Keep the served build revision with each report. `resources.runner` identifies the checkout running the benchmark, which can differ from the server.
 - **`--choose <ms>`** presses Choose, takes that long to pick the file, and times the wait from the pick. With `--cold` it shows how much of the download the picker hides. The image tools and Clean Up Audio need an `--input` file for it. Without one they open the sample and ignore the option. Speech to Text uses its bundled clip. Text to Speech has no Choose.
 - **`--pause <ms>`** is for Text to Speech: the time between writing a script and pressing Play. The default is 0, which presses Play before any early speech exists. Rendering starts after a 400 ms pause, so allow about 1000.
 - **`--off webgpu`** hides the GPU, to time the CPU path of the same build.
+
+Read `resources.visits` in order. `ready` is the elapsed time from navigation until the input control appears. Each visit has a first job in a fresh tab, either `cold` in an empty profile or `return` in the same profile. Later jobs in that tab are `warm`. These labels describe the procedure. Check for repeated transfers before concluding that a cache worked.
+
+- `ms` runs from Play, sample click or file selection until speech playback starts in the browser, the transcript can be copied, or the result's Save button is available. `export_ms` waits for Copy or Save, including Save WAV after streaming speech. `navigation_to_result_ms` on the first job includes the configured pauses and automation time. Playback scheduling cannot establish audible onset. Check audio and exported files separately.
+- `download.bodyBytes` sums HTTPS response bodies across the browser context, including workers, runtime and fallback requests. The first job starts tracking before navigation, repeats before resetting the tool. Tracking ends when the job returns with export available, before hashing the output. The local HTTP page is excluded. `page_kb` is an earlier page snapshot. Keep it separate. `spanMs` spans the first request through the last finish, including gaps. A request-free repeat records zero observed bytes and no span. Failed, unfinished or unmeasurable requests and a cold visit with no requests leave the total and span null. `gaps.measuredBytes` is a lower bound. Inspect `byHost` for unexpected traffic.
+- `renderer` samples Chrome renderer RSS before and after the same job and about every 125 ms. Compare `baseMiB`, `peakMiB`, `deltaMiB` and `endMiB` alongside `samples` and `missed`. This can miss brief peaks and count shared pages twice. It excludes the GPU process. Unsupported measurements are null. A prior output may still occupy memory when the next job starts.
+- Compare timings only with matching inputs and successful outputs. The upscaler now hashes the enhanced canvas. Earlier reports hashed the original. Text to Speech rotates through six scripts, so long runs may replay one.
 
 **Compare timings only from the same machine and the same hour.** They move with whatever else the machine and network are doing. On December 22, 2026 one unchanged build, measured twice six minutes apart on the shared M5 Max, gave Clean Up Audio repeat medians of 287 and 503 ms. Serve the old and new builds on two ports and alternate them for at least three rounds. Report the medians and the spread. Do not compare a new run with a number on this page. Output hashes, bytes and request counts do not depend on load, so prefer them where they answer the question.
 
@@ -132,9 +153,9 @@ The shipped models already do so well on the fixtures above (WER 0 on clean spee
 | --- | --- | --- | --- |
 | `transcribe-hard` | Speech to Text | The shipped voice samples joined into 27–55 s clips: two voices at 5 dB white noise, four voices under 3 dB babble, two small-model voices at 0 dB. Cut near pauses with the app's `speechCuts` | WER per clip and pooled |
 | `cutout-hard` | Background Remover | A subject with 160–220 hair-like strokes 1–3 px wide, on plain and busy ground, and a flat cartoon dog with dark eyes and nose | IoU, alpha MAE, boundary F-score (2 px tolerance) and false holes: holes cut through the subject, gated at 0 on the dog |
-| `upscale` | Image Upscaler in chat panels and the command line | Shapes and lines of text drawn at 720 × 540, then shrunk to 240 × 180 by averaging each 3 × 3 block; text-heavy and shape-heavy | PSNR on luminance against the drawing, and its gain in dB over the smooth 3× enlargement the panel starts from (3 px border left out) |
+| `upscale` | Image Upscaler in chat panels and the command line | Shapes and lines of text drawn at 960 × 720, then shrunk to 240 × 180 by averaging each 4 × 4 block; text-heavy and shape-heavy | PSNR on luminance against the drawing, and its gain in dB over the smooth 4× enlargement the panel starts from (3 px border left out) |
 
-`upscale` runs the app's own worker program (`compactScript`) and the panel's own luminance merge in [photo-detail.js](../src/tools/photo-detail.js).
+`upscale` runs the app's own worker program (`compactScript`) and the panel's default RGB blend at Detail 50 in [photos.js](../src/tools/photos.js).
 
 Every run appends [score records](agent-loop.md#score-records) to `dist/scores/<commit>.jsonl`: check `bench.<task>` for the shipped adapter, with the thresholds in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs), and `bench.<task>.<adapter>` for a candidate, without them. A failed row records `completed` as fail and each gate as skip. A row that finished but left a gated metric without a value (a case it did not produce, or not a number) records that gate as fail.
 
@@ -204,7 +225,7 @@ Nothing binary may sit under `scripts/bench`. A tool that misses a point is list
 | voice | voice | voice, voice:everyday, **voice:hard**, voice:hard-second-voice | 4 | kokoro | engine-runtime.js, voice-sentences.js | 5 | Meets the bar |
 | transcribe | transcribe, transcribe-hard | transcribe-hard, transcribe-hard:four-voices-babble-3db, **transcribe-hard:small-voices-0db**, transcribe-hard:two-voices-5db, transcribe:0db, transcribe:10db, transcribe:clean | 3 | moonshine, moonshine | engine-runtime.js, transcribe-chunks.js | 5 | Meets the bar |
 | clean-audio | cleanup | cleanup:0db, **cleanup:10db** | 1 | rnnoise | voice-mix.js | 5 | Meets the bar |
-| cutout | cutout, cutout-hard | cutout, cutout-hard:hair, **cutout-hard:hair-busy**, cutout-hard:pet-flat | 4 | ormbg, ormbg | inference.js | 5 | Meets the bar |
+| cutout | cutout, cutout-hard | cutout, cutout-hard:hair, **cutout-hard:hair-busy**, cutout-hard:pet-dark, cutout-hard:pet-flat | 5 | ormbg, ormbg | inference.js | 5 | Meets the bar |
 | edit-video | edit-video | edit-video:clean, edit-video:leave-alone, **edit-video:noisy-pair** | 7 | cohere-nano | analyze.js, cuts.js, edits.js | 5 | Meets the bar |
 | add-captions | add-captions | add-captions:clean, **add-captions:noisy** | 2 | cohere-words | analyze.js | 5 | Meets the bar |
 | reframe-video | reframe-video | reframe-video:clean, **reframe-video:hard**, **reframe-video:walk** | 7 | framing-planner | planner.js | 5 | Meets the bar |
@@ -357,7 +378,28 @@ Measured December 18, 2026 in Node with the shipped q8 file, on the 22 held-out 
 Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heavy load (load average 50–180), with `tests/qa/perf/tool-latency.spec.mjs`.
 
 - **Keeping the loaded model helps Background Remover little.** A repeat after Start over went from 8776–8980 ms to 7429–8510 ms (medians of three), with the same output hash. Over 95% is the session run ([see above](#cutout-execution-options)).
-- **First downloads on the real network:** Background Remover 33.1 MB, Clean Up Audio 3.1 MB and Image Upscaler 2.2 MB. The website's upscaler has used a larger model since.
+- **First downloads on the real network:** Background Remover 33.1 MB, Clean Up Audio 3.1 MB and Image Upscaler about 8 MB (Real-ESRGAN general v3 plus the ONNX runtime).
+
+## Background Remover second opinion
+
+Shipped on the branch that adds [`src/tools/cutout-holes.js`](../src/tools/cutout-holes.js). OR-MBG cuts false holes through some subjects, such as both eyes of a golden retriever in front of a dark bookcase and one eye of a grey cat. The holes are already in its 1024 × 1024 mask. After OR-MBG, the worker looks for clear regions (alpha under 128) that the subject fully encloses, from 0.05% to 2% of the subject and at least 16 px. Only then does it load IS-Net general-use (Apache-2.0, [pinned](../src/tools/model-files.json) as `IS-Net`) and fill each hole where IS-Net's mean alpha is at least half, taking the larger alpha per pixel and reaching up to 3 px into the hole's soft rim. A hole IS-Net also sees as clear stays clear. Any failure keeps OR-MBG's mask. Phones and tablets skip the second pass until a physical device has been tried. The CLI and local MCP run the same functions.
+
+Measured December 18, 2026 in Node (ONNX Runtime, same 1024 px input as the CLI) on the 22 held-out photos and 18 full-size photos (CC0, 824 px to 23 MP, 14 pets and 4 products). The photos, reference masks and scripts stay outside Git.
+
+| | OR-MBG alone | With the second opinion |
+| --- | --- | --- |
+| Held-out false holes (photos with any) | 37 (7) | 10 (5) |
+| Held-out real holes kept | 107 | 105 (a headphone-band gap and a bike-stand gap filled) |
+| Held-out IoU / boundary F vs reference | 0.7606 / 0.640 | 0.7641 / 0.644 |
+| Retriever eyes, grey cat eye | 2 holes, 1 hole | 0, 0 |
+| Enclosed holes left on the 18 full-size photos | 35 | 20, none through a pet (rug, bedding, floor and lamp-fringe gaps checked by eye) |
+| Photos that load IS-Net | none | 13 of 22 held-out, 12 of 18 full-size |
+
+- **What is left.** Bike frames, where IS-Net also sees the gap as clear, and white mug or teapot bodies that OR-MBG clears wholesale (16% and 52% of the subject), over the 2% cap. Without a cap, held-out IoU rises to 0.784 and false holes fall to 8 with real holes unchanged; that needs more photos before the cap moves.
+- **Trigger rate.** The held-out and pet sets lean hard (bikes, chairs, mugs, pets on rugs), so most of them trigger. Plain studio shots and pets on plain floors do not.
+- **Compact copy.** IS-Net's FP32 file is 178.6 MB (163.8 MB gzip). [`scripts/compress/tdk-rows.mjs`](../scripts/compress/tdk-rows.mjs) stores one 8-bit step per output row with rANS-coded indices: 38.6 MB, 7.0 bits per weight, weight SNR 35.2 dB. Paired against FP32 on all 40 photos, every one of 161 hole decisions is the same (largest gap in a hole's mean alpha 11 of 255), and the final cutout IoU change is 0 (95% interval −0.00001 to 0). IS-Net's own IoU against the reference ties (−0.0017, interval −0.0045 to +0.0011). A 7-bit copy (33.0 MB) also agreed, with less margin (gap 28); a 6-bit copy (27.4 MB) flipped 3 holes.
+- **Bench gate.** `cutout-hard` now runs the app's own cutout worker and has a `pet-dark` case: the flat cartoon dog drawn at 1024 px on a brown backdrop the colour of its eyes. OR-MBG alone cuts both eyes out there; `false_holes.pet-dark` is gated at 0. Drawn at 512 px and upscaled, the holes came and went with the resize kernel, so the case is drawn at the model's size.
+- **Memory.** ONNX Runtime's WASM build, one thread, the same build the site loads: OR-MBG then IS-Net in one heap peaked at 1.66 GB resident in Node, against 1.28 GB for OR-MBG alone. The native CLI build is heavier: a CLI run that loads IS-Net peaks at 5.5 GB with its memory arena off (6.1 GB with it), against 1.2 GB without the second pass.
 
 ## Audio Enhancer
 
@@ -383,14 +425,11 @@ That time predates the denoiser's [SIMD layer](local-runtime-plan.md#the-denoise
 
 ## Image Upscaler
 
-The website and the other surfaces run different models. Both are unmodified publisher files at a pinned revision. The [public notices](../public/licenses/compact.txt) cover both.
+The website, chat panels and the command line share Real-ESRGAN General x4v3 in an [ONNX conversion](https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/tree/c6a971706797c7502945a2b4c4274fce4900d4ab), BSD-3-Clause, 4.9 MB, 4×. The pin and tiling live in [real-upscale.js](../src/tools/real-upscale.js). [The website picks GPU or CPU](local-runtime-plan.md#how-image-upscaler-picks-gpu-or-cpu-exists) for each visit. Chat panels and the CLI stay on the CPU. On an isolated page a computer can use up to four threads.
 
-- **Website:** Real-ESRGAN General x4v3 in an [ONNX conversion](https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/tree/c6a971706797c7502945a2b4c4274fce4900d4ab), BSD-3-Clause, 4.9 MB, 4×. [It picks GPU or CPU](local-runtime-plan.md#how-image-upscaler-picks-gpu-or-cpu-exists) for each visit.
-- **Chat panels and the command line:** [ESPCN from ONNX Model Zoo](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3), Apache-2.0, 240,078 bytes, 3×. It takes luminance tiles of up to 224 × 224 px, one at a time, and discards a five-pixel halo around each. On an isolated page a computer can use up to four threads, about 3 to 5 times sooner with the same pixels.
+All three surfaces accept up to 600,000 pixels. At that limit each RGBA buffer of the result takes 38.4 MB at 4×, and several exist at once during comparison and export. Speed, memory and battery use on a physical phone are unmeasured.
 
-Both accept up to 600,000 pixels. At that limit each RGBA buffer of the result takes 21.6 MB at 3× and 38.4 MB at 4×, and several exist at once during comparison and export. Speed, memory and battery use on a physical phone are unmeasured.
-
-For a visual sanity check of ESPCN, a 256 × 171 thumbnail was enlarged to 768 × 513 and compared with the source artwork drawn at that size over the same blue background. RGB PSNR was 26.96 dB at zero detail, 27.33 dB at the default 50% and 26.72 dB at full detail. This one synthetic illustration cannot establish general photo quality. Check halos and text manually. The [browser tests](browser-qa.md#photo-upscaler) cover downloaded results and host consent.
+The [browser tests](browser-qa.md#photo-upscaler) cover downloaded results and host consent. Check halos and text manually.
 
 ## Gzip delivery benchmark
 

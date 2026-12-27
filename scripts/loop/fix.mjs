@@ -67,7 +67,7 @@ export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/discovery-sets
 // The agent's environment names its sealed paths; check:fast reads it (scripts/check-fast.mjs).
 export const SEALED_ENV = "LOOP_FIX_SEALED";
 const TEXT_OUTPUT_TEST = "tests/loop-text-output.test.mjs";
-export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", "scripts/args.mjs", "scripts/local-worker.mjs",
+export const GATE_PATHS = [TEXT_OUTPUT_TEST, "scripts/loop/", "scripts/pin-files.mjs", "scripts/check-fast.mjs", "scripts/check.mjs", "scripts/args.mjs", "scripts/local-worker.mjs",
   "scripts/test-end.mjs", "scripts/test-temp.mjs", "scripts/test-reporter.mjs", "scripts/test-results.mjs", "scripts/ui-sources.mjs",
   "tests/build-output.mjs", "tests/source-rules.test.mjs", ".github/", ".claude/",
   "package.json", "package-lock.json", "packages/tooldrawer/package.json", ...MEASURE_PATHS];
@@ -127,7 +127,7 @@ export function fixerSettings(worktree, { root = ROOT, protect = [], sealed = []
       deny: ["WebFetch", "WebSearch", "Agent", "Task", ...bash(DENY_BASH), `Edit(${abs(".git")})`, `Edit(${abs(".git", true)})`,
         ...gate.map(p => `Edit(${abs(p.replace(/\/$/, ""), p.endsWith("/"))})`),
         ...unreadable.map(p => `Read(${p})`),
-        ...(sealed.length ? [...bash(SEALED_DENY_BASH), "Bash(*--guard*)", ...sealedTokens(sealed).map(t => `Bash(*${t}*)`)] : [])],
+        ...(sealed.length ? [...bash(SEALED_DENY_BASH), "Bash(*--guard*)", "Bash(*--all-sets*)", ...sealedTokens(sealed).map(t => `Bash(*${t}*)`)] : [])],
     },
     // check:fast in the agent's sandbox skips what reads a sealed path (scripts/check-fast.mjs).
     ...(sealed.length && { env: { [SEALED_ENV]: sealed.join(",") } }),

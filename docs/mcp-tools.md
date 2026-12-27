@@ -5,9 +5,9 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 ## How it works
 
 - One Worker serves MCP at `/mcp` (full) and `/mcp/claude` (focused). Both are in [src/worker/mcp.js](../src/worker/mcp.js). Both are anonymous Streamable HTTP over JSON-RPC.
-- Each endpoint lists ten calls. Eight open tools directly. The other two are `find_tool` and `open_tool`. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
+- Each endpoint lists at most 11 tools that open directly, plus `find_tool` and `open_tool`. `MAX_DIRECT_LIST_TOOLS` in [edition.js](../src/edition.js) sets the limit. The 11 tools that ship today fill it. A later tool stays callable by name and through `find_tool` and `open_tool`, but `tools/list` leaves it out until someone decides which tools stay direct. The [reference table](../README.md#tool-reference) maps browser tools to hosted calls.
 - A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`, and every tool declares that shape as its `outputSchema`. The host then shows the panel. The person chooses files in the panel and the work runs on their device. When a run ends, the panel tells the host how it ended ([run outcomes](#run-outcomes)), never what it produced.
-- There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint lists the same tools and serves its own build, `ui://tooldrawer/claude-<hash>.html`.
+- There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint lists only the tools in `directoryIds` (Speech to Text today) and serves its own build, `ui://tooldrawer/claude-<hash>.html`.
 
 ## Steps
 
@@ -19,7 +19,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
    - `FILE_DRAWERS` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs), with `fields: ["text"]` if it takes text.
    - Drawers only: `calls` in [tests/qa/embedded.spec.mjs](../tests/qa/embedded.spec.mjs), with the label and first button name.
    - Ten unique discovery phrases each in `tests/<set>/<id>.json` for every set in [tests/discovery-sets.mjs](../tests/discovery-sets.mjs). The bench fails on a missing file. Then rebuild the `find_tool` word model with `node scripts/build-search-model.mjs`. See [search measurement](search-measurement.md).
-5. **Add it to the focused endpoint.** Both endpoints list the same tools today, Text to Speech included. Add the id to `directoryIds` in [src/edition.js](../src/edition.js). If the tool uses a model from the lock file, add a `dirSet.has(...)` line for it where `dirModels` is filled in [scripts/build-html.mjs](../scripts/build-html.mjs). Then update the focused list at the end of [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs). Which tools the Claude directory may list is an open question for the owner. Do not take one out on your own (see [connector submission](connector-submission.md#claude)).
+5. **Decide whether it belongs on the focused endpoint.** `/mcp/claude` lists only Speech to Text today. Do not add an id to `directoryIds` in [src/edition.js](../src/edition.js) without the owner's decision (see [connector submission](connector-submission.md#claude)). If the tool uses a model from the lock file and it is in the edition, add a `dirSet.has(...)` line for it where `dirModels` is filled in [scripts/build-html.mjs](../scripts/build-html.mjs). Then update the focused list at the end of [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs).
 6. **Rebuild and run the tests.**
 
    ```sh
@@ -163,9 +163,9 @@ The local stdio server has a call with the same name and a different job:
 | Server | Arguments | What comes back |
 | --- | --- | --- |
 | Hosted (`/mcp`, `/mcp/claude`) | `{}` only. It takes no file or path. | A panel, or a `webUrl`. Nothing has been edited yet. |
-| Local stdio, [0.8.0 or later](agent-cli.md#remove-fillers-and-pauses-locally) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline`. 0.9.0 or later adds `full`. | A finished MP4 at `path`. Pass it to the local `transcribe` for a separate SRT file. |
+| Local stdio, [0.8.0 or later](agent-cli.md#remove-fillers-and-pauses-locally) | `inputPath`, with optional `outputPath`, `removeFillers`, `shortenPauses`, `overwrite` and `offline`. 0.9.0 or later adds `full`. 0.12.0 or later adds `analyzeOnly` and `cuts`. | A finished MP4 at `path`, or a numbered transcript with `analyzeOnly`. Pass it to the local `transcribe` for a separate SRT file. |
 
-With `{}`, the local call returns the web link and makes no file. The local call cuts fillers and long pauses only. Cutting chosen words needs the panel or the website. The hosted result also carries `localCli`, and its note says the same. Neither one adds captions to the picture.
+With `{}`, the local call returns the web link and makes no file. The local call cuts fillers, long pauses and, from 0.12.0, [words chosen by number](agent-cli.md#cut-words-you-choose). Picking words on screen needs the panel or the website. The hosted result also carries `localCli`, and its note says the same. Neither one adds captions to the picture.
 
 - **Two downloads on first use.** The editor is one file, `/edit-video-local-<hash>.js`, imported with a pinned SHA-256. The analysis worker, its libraries and their WebAssembly are in `/edit-video-runtime/`. The models are about 580 MB in all. They come from Hugging Face, except two small sound preprocessors inside a Python package on `https://files.pythonhosted.org`. That host is in `connectDomains` only, because the file is read as data and never run.
 - **Headers on `/edit-video-runtime/`.** [video-runtime.js](../src/worker/video-runtime.js) serves these files through the Worker (`run_worker_first` in `wrangler.toml`). Panels are on another origin, so they need `Access-Control-Allow-Origin: *`. The website page is cross-origin isolated, so the scripts it starts as threads need `Cross-Origin-Embedder-Policy: require-corp`. Only `?v=<this build>` is cached for good. The other names have no hash, so they revalidate with an ETag.
@@ -186,7 +186,7 @@ Real signed-in hosts have not been checked.
 
 ### Long recordings in Clean Up Audio
 
-The website and both chat resources accept recordings up to two hours. Over 10 minutes or 200 MiB, Clean Up Audio decodes and cleans in 20-second blocks. Keep the tab open and allow several GB of temporary space. Shorten pauses and Transcribe require the short-file path.
+The website and both chat resources accept recordings up to two hours. Over 10 minutes or 200 MiB, Clean Up Audio decodes and cleans in 20-second blocks. Keep the tab open and allow several GB of temporary space. Shorten pauses requires the short-file path. Transcribe takes the selected WAV up to the Speech to Text limit of 500 MiB, including streamed results.
 
 Chat loads the decoder from a content-addressed ToolDrawer asset with a pinned SHA-256. If the host blocks blob media, Web Audio reads five-second windows from the two local WAVs. Above 200 MiB the save dialog offers a direct browser download because the host requires one base64 string. Some sandbox policies block direct downloads too. The dialog offers the website for a separate run and keeps the panel result available.
 

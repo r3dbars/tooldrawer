@@ -3,6 +3,7 @@
 // scenes and faces, planner.js decides the framing, edits.js holds what the person
 // changed, and compositor.js paints both the preview and the saved file.
 import { el, button, outputName, save } from "./controls.js";
+import { nextSteps, resultFile } from "./next-steps.js";
 import { mediaError, playFailed } from "./transport.js";
 import { finishedFiles } from "./edit-video.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
@@ -688,67 +689,94 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
   });
 
   // ---- Saving ----
-  // The last finished file, so saving the same framing again is instant.
-  let made = null, saved = "", savingNow = false, work = null, waiting = false;
+  // The last finished file, so saving or handing off the same framing again is instant.
+  let made = null, saved = "", savingNow = false, work = null, waiting = false, exportJob = null;
   const files = finishedFiles(media.clearSaved);
+  async function finishExport() {
+    const wanted = edits.version;
+    if (made?.version === wanted) return made;
+    if (exportJob) return exportJob;
+    const pending = exportJob = (async () => {
+      files.drop(made);
+      made = null;
+      const { plan } = edits;
+      let result, broke = false, failMsg = "", runSignal;
+      await ctx.run(async job => {
+        work = runSignal = job.signal;
+        job.status("Saving your video…", 0);
+        const { createWork } = await import("./reframe-video/analyze.js");
+        const rest = keepAwake([job.signal, life.signal]), pace = createWork();
+        result = await media.exportReframed(file, t => cameraAt(plan, t), {
+          size: format.width,
+          movesFn: (from, to) => planMoves(plan, from, to),
+          signal: job.signal,
+          onProgress(fraction) { if (!job.signal.aborted) job.status(withTime("Saving your video…", pace.update(fraction).left), fraction); },
+        }).catch(error => {
+          broke = !job.signal.aborted;
+          if (broke && error?.plain && error.message) failMsg = error.message;
+          return failedAt("export", { err_site: "video_save" }, job.signal)(error);
+        }).finally(rest);
+        job.signal.throwIfAborted();
+      });
+      // Cancel can land after the file is finished. Nobody will download it.
+      if (runSignal?.aborted || life.signal.aborted) {
+        files.drop(result);
+        result = null;
+      }
+      if (life.signal.aborted) return null;
+      // Cancelled or failed. Say so in view, and keep the framing intact.
+      if (!result) {
+        if (broke) say(failMsg ? `${failMsg} Your framing is still here.` : "The video wasn't saved. Your framing is still here. Press Save video to try again.");
+        else if (runSignal?.aborted) {
+          mark("cancel");
+          say("Stopped. Your framing is still here.");
+        }
+        return null;
+      }
+      made = {
+        version: wanted,
+        blob: result.blob,
+        scratch: result.scratch,
+        length: result.length,
+        frozen: result.frozenSeconds,
+        name: outputName(file.name, "vertical." + (result.mp4 ? "mp4" : "webm")),
+        type: result.mp4 ? "video/mp4" : "video/webm",
+      };
+      return made;
+    })();
+    try {
+      return await pending;
+    } finally {
+      if (exportJob === pending) exportJob = null;
+    }
+  }
+  const next = nextSteps(ctx, [{ id: "add-captions", label: "Add captions" }], async () => {
+    player.pause();
+    const out = await finishExport();
+    if (!out || life.signal.aborted) return null;
+    files.reading(out, Promise.resolve());
+    return resultFile(out.blob, out.name, out.type);
+  });
   keep.addEventListener("click", async function press() {
     // Cancel gives the keys back before the stopped save has wound down. A press in
     // between counts, and starts when it has.
     if (savingNow) return void (waiting = !!work?.aborted);
     savingNow = true;
-    work = null;
     try {
       player.pause();
       mark("save");
-      const wanted = edits.version;
-      if (made?.version !== wanted) {
-        files.drop(made);
-        made = null;
-        const { plan } = edits;
-        let result, broke = false, failMsg = "";
-        await ctx.run(async job => {
-          work = job.signal;
-          job.status("Saving your video…", 0);
-          const { createWork } = await import("./reframe-video/analyze.js");
-          const rest = keepAwake([job.signal, life.signal]), pace = createWork();
-          result = await media.exportReframed(file, t => cameraAt(plan, t), {
-            size: format.width,
-            movesFn: (from, to) => planMoves(plan, from, to),
-            signal: job.signal,
-            onProgress(fraction) { if (!job.signal.aborted) job.status(withTime("Saving your video…", pace.update(fraction).left), fraction); },
-          }).catch(error => {
-            broke = !job.signal.aborted;
-            if (broke && error?.plain && error.message) failMsg = error.message;
-            return failedAt("export", { err_site: "video_save" }, job.signal)(error);
-          }).finally(rest);
-          job.signal.throwIfAborted();
-        });
-        // Cancel can land after the file is finished. Nobody will download it.
-        if (work?.aborted || life.signal.aborted) {
-          files.drop(result);
-          result = null;
-        }
-        if (life.signal.aborted) return;
-        if (document.activeElement === document.body || document.activeElement === play) keep.focus({ preventScroll: true });
-        // Cancelled or failed. Say so in view, and keep the framing intact.
-        if (!result) {
-          if (broke) say(failMsg ? `${failMsg} Your framing is still here.` : "The video wasn't saved. Your framing is still here. Press Save video to try again.");
-          else if (work?.aborted) {
-            mark("cancel");
-            say("Stopped. Your framing is still here.");
-          }
-          return;
-        }
-        made = { version: wanted, blob: result.blob, scratch: result.scratch, length: result.length, frozen: result.frozenSeconds, name: outputName(file.name, "vertical." + (result.mp4 ? "mp4" : "webm")) };
-      }
-      const { blob, name } = made;
+      const out = await finishExport();
+      if (life.signal.aborted) return;
+      if (document.activeElement === document.body || document.activeElement === play) keep.focus({ preventScroll: true });
+      if (!out) return;
+      const { blob, name } = out;
       try {
         const saving = (async () => save(blob, name))();
-        files.reading(made, saving);
+        files.reading(out, saving);
         const ok = await saving;
         if (life.signal.aborted) return;
-        if (ok) saved = wanted;
-        say(ok ? `${name} is ${formatTime(made.length ?? length)} long.${frozenText(made.frozen)}` : "Not saved yet. Press Save video to try again.");
+        if (ok) saved = out.version;
+        say(ok ? `${name} is ${formatTime(out.length ?? length)} long.${frozenText(out.frozen)}` : "Not saved yet. Press Save video to try again.");
       } catch {
         // save() has already reported why.
         if (!life.signal.aborted) say("The download was blocked. Press Save video to try again.");
@@ -776,9 +804,9 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     size = el("span", "rf-size", `${format.width} × ${format.height}`);
   size.title = "Size of the saved video";
   keys.append(play, speed, keep);
-  nav.append(...[timeline.badge, timeline.back, timeline.next].filter(Boolean));
+  nav.append(...[timeline.back, timeline.next].filter(Boolean));
   cuts.append(timeline.clock, size, nav);
-  deck.append(timeline.node, cuts, keys);
+  deck.append(timeline.node, cuts, keys, ...(next ? [next] : []));
   // A format some apps refuse is worth knowing before the wait, not after it.
   if (!format.mp4) deck.append(el("p", "note", "This browser saves WebM. Some apps only take MP4."));
   if (stills) deck.append(el("p", "note", "This browser would play this video the wrong way round, so the preview shows still pictures. The saved video plays normally."));

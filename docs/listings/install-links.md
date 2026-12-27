@@ -41,7 +41,7 @@ npx -y --ignore-scripts tooldrawer@latest --version
 | Cline | checked against docs | checked against docs | [docs.cline.bot](https://docs.cline.bot/mcp/configuring-mcp-servers) |
 | Zed | not offered | checked against docs | [zed.dev](https://zed.dev/docs/ai/mcp) |
 | Codex | run here | run here | [developers.openai.com](https://developers.openai.com/codex/mcp), [developers.openai.com](https://developers.openai.com/codex/config-file/config-reference) |
-| ChatGPT | checked against docs | not offered | [developers.openai.com](https://developers.openai.com/api/docs/guides/developer-mode), [help.openai.com](https://help.openai.com/en/articles/12584461) |
+| ChatGPT | checked against docs | not offered | [developers.openai.com](https://developers.openai.com/plugins/deploy/connect-chatgpt), [help.openai.com](https://help.openai.com/en/articles/12584461) |
 | Gemini CLI | run here | run here | [github.com](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md) |
 | OpenClaw | not offered | run here | none published |
 
@@ -67,7 +67,7 @@ Check: `claude mcp list`
 
 **Remote** · checked against docs
 
-Customize → Connectors → Add → Add custom connector. Paste the URL, keep No sign-in and choose Add.
+Customize → Connectors → Add → Add custom connector. Enter ToolDrawer and paste the URL. Choose Continue, keep No sign-in and choose Add. In a chat, select + → Connectors and turn on ToolDrawer.
 
 Open: https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp
 
@@ -216,7 +216,7 @@ extensions:
     timeout: 300
 ```
 
-- App link: `goose://extension?url=https%3A%2F%2Ftooldrawer.app%2Fmcp&type=streamable_http&id=tooldrawer&name=ToolDrawer&description=Voiceovers%2C%20transcripts%2C%20cleaner%20audio%2C%20background%20removal%2C%20image%20upscaling%20and%20video%20editing.&timeout=300`
+- App link: `goose://extension?url=https%3A%2F%2Ftooldrawer.app%2Fmcp&type=streamable_http&id=tooldrawer&name=ToolDrawer&description=Voiceovers%2C%20transcripts%2C%20cleaner%20audio%2C%20cutouts%2C%20upscaling%2C%20captions%2C%20video%2C%20speakers%20and%20music.&timeout=300`
 
 **Local** · checked against docs
 
@@ -233,7 +233,7 @@ extensions:
     timeout: 300
 ```
 
-- App link: `goose://extension?cmd=npx&arg=-y&arg=--ignore-scripts&arg=--fetch-retries%3D0&arg=tooldrawer%40latest&arg=mcp&id=tooldrawer-local&name=ToolDrawer%20local&description=Voiceovers%2C%20transcripts%2C%20cleaner%20audio%2C%20background%20removal%2C%20image%20upscaling%20and%20video%20editing.%20Works%20on%20local%20files.&timeout=300`
+- App link: `goose://extension?cmd=npx&arg=-y&arg=--ignore-scripts&arg=--fetch-retries%3D0&arg=tooldrawer%40latest&arg=mcp&id=tooldrawer-local&name=ToolDrawer%20local&description=Voiceovers%2C%20transcripts%2C%20cleaner%20audio%2C%20cutouts%2C%20upscaling%2C%20captions%2C%20video%2C%20speakers%20and%20music.%20Works%20on%20local%20files.&timeout=300`
 
 ### LM Studio
 
@@ -356,7 +356,7 @@ args = ["-y", "--ignore-scripts", "--fetch-retries=0", "tooldrawer@latest", "mcp
 
 **Remote** · checked against docs
 
-In Plugins on chatgpt.com, choose + → Add custom MCP server. Name it ToolDrawer. Paste the URL and choose no authentication. Read the warning, then choose Create as a plugin → Install. In a new chat, type @ and select ToolDrawer.
+In Plugins on chatgpt.com, choose + → Add custom MCP server. Name it ToolDrawer and describe it, for example “Transcribe audio on my device.” Under Connection, paste the URL and choose no authentication. Review the warning before you continue. Choose Create as a plugin, review the tools, then select Install. In a new chat, type @ and select ToolDrawer.
 
 Open: https://chatgpt.com/plugins
 
@@ -434,7 +434,7 @@ The Linux GPU download was checked by making the `onnxruntime-node` script belie
 
 ## npx -y on every OS
 
-`.github/workflows/local-package.yml` runs `scripts/verify-local-package.mjs` on ubuntu x64 and arm64, macOS and Windows with Node 22 and 24, plus Node 20.12.0 on ubuntu. Each run includes `npx -y file:<tarball> --version`, `list --json` and `npx -y file:<tarball> mcp` with `initialize` and `tools/list`, from an empty npm cache. The **Clean container** job runs `scripts/container-npx-check.sh` in `node:22-bookworm-slim` as the non-root `node` user, with an empty HOME and npm cache. It speaks a sentence and transcribes it back. See the PR checks for run links.
+`.github/workflows/local-package.yml` runs `scripts/verify-local-package.mjs` on ubuntu x64 and arm64, macOS and Windows with Node 22 and 24, plus Node 20.12.0 on ubuntu. Each run includes `npx -y file:<tarball> --version`, `list --json` and `npx -y file:<tarball> mcp` with `initialize` and `tools/list`, from an empty npm cache. The **Clean container** job runs `scripts/container-npx-check.sh` in `node:22-bookworm-slim` as the non-root `node` user, with an empty HOME and npm cache. It speaks a sentence and transcribes it back. In the private repository the full set is [started by hand](../ci-local.md#before-a-package-release); pull requests there check one Mac.
 
 ## Discovery files
 

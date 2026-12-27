@@ -2,6 +2,7 @@
 // discovery files around them. Typed lists here are the release contract, on purpose.
 //
 //   npm run test:mcp -- [origin]   default TOOLDRAWER_URL, else http://127.0.0.1:8787
+import { fluxBetaEnabled } from "../scripts/build-cache.mjs";
 import { websiteApps } from "../src/website.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
@@ -94,6 +95,8 @@ const CONTRACTS = [
   { name: "open_tool", fields: ["tool_id", "text", "voice"], required: ["tool_id"] },
 ];
 const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
+// tools/list shows eleven tools and the two that find and open the rest. New tools go last in FILE_DRAWERS.
+const LISTED_TOOLS = [...DRAWERS.slice(0, 11).map(({ name }) => name), "find_tool", "open_tool"];
 const TABS = DRAWERS.map(({ tab }) => tab);
 const UI_MIME = "text/html;profile=mcp-app";
 const LANDING_MAX_BYTES = 200_000;
@@ -147,7 +150,7 @@ assert(healthRes.status === 200, `/health returned ${healthRes.status}`);
 const health = JSON.parse(healthRes.text);
 assert(health.ok === true, "/health ok !== true");
 assert(health.name === "tooldrawer", `/health name expected tooldrawer, got ${health.name}`);
-deepStrictEqual(health.tools?.slice().sort(), [...EXPECTED_TOOLS].sort(), "/health tools");
+deepStrictEqual(health.tools?.slice().sort(), [...LISTED_TOOLS].sort(), "/health tools");
 deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS].sort(), "/health live catalog");
 for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp", "/api/status"]) {
   assert(health.routes?.includes(route), `/health missing route ${route}`);
@@ -167,7 +170,7 @@ assert(status.ok === true, "/api/status ok !== true");
 assert(status.release === health.release, `/api/status release ${status.release} != /health ${health.release}`);
 assert(status.app_build === health.app_build, "/api/status app_build differs from /health");
 deepStrictEqual(status.mcp_editions.map(e => e.path), ["/mcp", "/mcp/claude"], "/api/status editions");
-assert(status.mcp_editions[0].tools === EXPECTED_TOOLS.length, "/api/status full edition tool count");
+assert(status.mcp_editions[0].tools === LISTED_TOOLS.length, "/api/status full edition tool count");
 assert(status.tools.live === TABS.length, "/api/status live tool count");
 const pinned = (await import("../src/tools/model-files.json", { with: { type: "json" } })).default;
 deepStrictEqual(status.models.map(m => m.id), Object.keys(pinned), "/api/status models");
@@ -419,8 +422,8 @@ console.log("Initialize OK:", init.serverInfo);
 const toolsResult = await rpc("tools/list", {}, 2);
 assert(toolsResult.tools.find(t => t.name === "read_aloud")?.title === "Text to Speech", "Text to Speech display name");
 const toolNames = toolsResult.tools.map((t) => t.name);
-deepStrictEqual([...toolNames].sort(), [...EXPECTED_TOOLS].sort(), "tools/list callable names");
-for (const contract of CONTRACTS) {
+deepStrictEqual([...toolNames].sort(), [...LISTED_TOOLS].sort(), "tools/list callable names");
+for (const contract of CONTRACTS.filter(({ name }) => LISTED_TOOLS.includes(name))) {
   const tool = toolsResult.tools.find((t) => t.name === contract.name);
   assert(typeof tool.title === "string" && tool.title.length > 0, `${tool.name} missing title`);
   assert(typeof tool.description === "string" && tool.description.length > 0, `${tool.name} missing description`);
@@ -698,12 +701,11 @@ const library = await getRoute(new URL(home.structuredContent.webUrl).pathname);
 assert(library.status === 200, "Library fallback must load");
 const libraryLinks = [...library.text.matchAll(/<a class="tool" href="([^"]+)"/g)].map(m => m[1]);
 const featuredLinks = Object.keys(websiteApps).map(id => "/" + id);
+if (fluxBetaEnabled(process.env)) featuredLinks.push("/generate-image");
 deepStrictEqual(libraryLinks, featuredLinks, "Directory lists only the approved homepage tools in order");
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
-deepStrictEqual(list.sort(), [
-  "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "edit_video", "add_captions", "reframe_video", "find_moments", "identify_speakers", "remove_music", "open_tool", "find_tool",
-].sort());
+deepStrictEqual(list.sort(), ["transcribe_audio", "open_tool", "find_tool"].sort());
 const focusedHome = (await focused("tools/call", homeCall)).result;
 assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");
 const focusedUri = focusedHome._meta.ui.resourceUri;

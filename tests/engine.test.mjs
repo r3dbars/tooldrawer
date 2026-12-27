@@ -207,6 +207,52 @@ test("a failed preload is the job's failure, without a second download", async t
   assert.equal(requests.length, 1);
 });
 
+const damaged = { error: "Saved model was damaged", errorCode: "hash_mismatch", errorCacheRemoved: true };
+
+test("a cold Moonshine repair preserves the original audio for the new worker", async t => {
+  const { workers } = harness(t, (w, { input }) =>
+    w.reply(workers.length === 1 ? damaged : { result: [...input] }));
+  const engine = createEngine("transcribe");
+  assert.deepEqual(await engine.run(new Float32Array([0, .5])), [0, .5]);
+  assert.equal(workers.length, 2);
+  assert.equal(workers[0].stopped, true);
+});
+
+test("cancelling as a repair starts never sends the recording to a second worker", async t => {
+  const { requests } = harness(t, w => w.reply(damaged));
+  const engine = createEngine("transcribe");
+  let loads = 0;
+  await assert.rejects(engine.run(new Float32Array(4), event => {
+    if (event.phase === "loading" && ++loads === 2) engine.cancel();
+  }), { name: "AbortError" });
+  assert.equal(requests.length, 1);
+});
+
+for (const [reason, error, online, attempts] of [
+  ["repeat damage", damaged, true, 2],
+  ["fresh download mismatch", { ...damaged, errorCacheRemoved: false }, true, 1],
+  ["offline", damaged, false, 1],
+]) {
+  test("Moonshine limits automatic preload repair: " + reason, async t => {
+    const { requests } = harness(t, w => w.reply(error), { onLine: online });
+    const engine = createEngine("transcribe");
+    engine.preload();
+    await assert.rejects(engine.run(new Float32Array(4)), e => {
+      assert.match(modelError(e), online ? /damaged/ : /Reconnect/);
+      return true;
+    });
+    assert.equal(requests.length, attempts);
+  });
+}
+
+test("a saved-only warm-up can remove damage but cannot download a replacement", async t => {
+  const { requests } = harness(t, w => w.reply(damaged));
+  await savedModel(t, "moonshine-tiny-ONNX");
+  const engine = createEngine("transcribe");
+  assert.equal(await engine.warm(), false);
+  assert.deepEqual(requests.map(r => r.input), [null]);
+});
+
 test("cancelling a preload stops its worker and the next job loads again", async t => {
   const { workers, requests } = harness(t, (w, { input }) => {
     if (workers.length > 1) w.reply({ result: { text: "fresh", samples: input.length } });
@@ -374,4 +420,31 @@ test("the iPhone trial respects memory and data limits and leaves Android unchan
   navigator.connection = undefined;
   navigator.userAgent = "Android";
   assert.equal(await probe(), false);
+});
+
+test("leaving a tool drops or holds the warm model by whether the tab is hidden", async t => {
+  const withDocument = (st, hidden) => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+    Object.defineProperty(globalThis, "document", { configurable: true, value: { hidden } });
+    st.after(() => previous ? Object.defineProperty(globalThis, "document", previous) : delete globalThis.document);
+  };
+  await t.test("a hidden tab drops the model at once", async t => {
+    const { workers } = harness(t, w => w.reply({ result: "ok" }));
+    withDocument(t, true);
+    const engine = createEngine("voice");
+    assert.equal(await engine.run(voice), "ok");
+    assert.equal(!!workers[0].stopped, false);
+    engine.deactivate();
+    assert.equal(workers[0].stopped, true);
+    assert.equal(engine.ready, false);
+  });
+  await t.test("a visible tool keeps the model until it is cleared", async t => {
+    const { workers } = harness(t, w => w.reply({ result: "ok" }));
+    withDocument(t, false);
+    const engine = createEngine("voice");
+    assert.equal(await engine.run(voice), "ok");
+    engine.deactivate();
+    assert.equal(!!workers[0].stopped, false);
+    assert.equal(engine.ready, true);
+  });
 });
