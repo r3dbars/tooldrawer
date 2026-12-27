@@ -107,9 +107,12 @@ const CHOSEN_CUT = new RegExp(String.raw`\b(?:cut|remove|delete|strike|drop|take
 const SPOKEN_VIDEO = /\b(?:videos?|mp4|mov|webm|m4v|footage|vlogs?|talking head)\b/;
 const ON_VIDEO = /\b(?:put|show|display|overlay|add) (?:the )?subtitles? (?:directly )?(?:on|onto|over|to) (?=(?:\w+ ){0,3}(?:videos?|it|mp4|mov|webm|footage)\b(?! as (?:a |an )?(?:separate|srt|vtt|file)))/g;
 // "Make a logo" asks for generation. "Make a logo bigger" needs an existing image.
-const ENLARGE_IMAGE = /\bmake (?:my |this |the |a |an |our )?(?:small |tiny )?(?:logos?|icons?|images?|photos?|pictures?|pngs?) (?:bigger|larger|twice as (?:big|large|wide))\b/;
+const ENLARGE_IMAGE = /\bmake (?:my |this |the |a |an |our )?(?:small |tiny )?(?:logos?|icons?|images?|photos?|pictures?|pngs?) (?:bigger|larger|twice (?:the size|as (?:big|large|wide)))\b/;
 
 const QUERY_PHRASES = [
+  [/\bread (?:my|this|the|our) (?:script|draft|text|notes?|article|paragraph) to me\b/g, " tts "],
+  [/\b(?:write|type) (?:down|out|up) (?:everything|what) (?:they|we|i|he|she) said\b/g, " transcribe "],
+  [/\b(?:who said what|how many (?:people|voices) (?:are |were )?(?:speaking|talking|spoke)|when each (?:person|speaker) (?:starts? |stops? )?(?:talking|speaking|spoke|talks|speaks))\b/g, " speaker diarization "],
   [/\b(?:find|locate|spot) (?:the |a |all )?scenes? (?:with|showing|of)\b/g, " find moments "],
   [/\b(?:speech|audio|video|recording|mp3|m4a|wav|mp4|webm|mov|ogg|flac|voice[\s-]+memo)\s+(?:files?\s+)?(?:in)?to\s+(?:(?!(?:speech|audio|wav|mp3|mp4|video)\b)\w+\s+){0,3}(?:text|txt|writing)\b/g, " stt transcribe "],
   [/\b(?:write\s+(?:out|down)|type\s+(?:out|up)|extract|pull)\s+(?:\w+\s+){0,3}(?:spoken\s+)?words\s+(?:from|in|of)\s+(?:\w+\s+){0,4}(?:audio|speech|voice|recording|memo|interview|meeting|podcast|video|wav|mp3|m4a|mp4)\b/g, " stt transcribe "],
@@ -211,7 +214,18 @@ function expandQuery(value) {
   let out = ` ${preprocess(value)} `;
   out = out.replace(ENLARGE_IMAGE, " upscale ");
   if (SPOKEN_VIDEO.test(out)) {
+    // A visual search needs both a location question and video context.
+    if (/\b(?:when (?:(?:does|do|did) (?:\w+ ){1,6}(?:appear|show up|enter|leave|jump|cross|start running)|can i see)|(?:show me|find|locate) (?:where|when)|(?:parts?|scenes?|frames?) (?:of (?:the |my |this )?video )?where)\b/.test(out) &&
+        !/\b(?:say|says|said|speaks?|speaking|spoken|mentions?|talks?|talking|hear|phrase|words?|music|audio|sound|noise)\b/.test(out)) {
+      out += " find moments ";
+    }
+    out = out.replace(/\b(?:keep|follow|track) (?:\w+ ){0,3}(?:speaker|person|presenter)(?: talking)? (?:centered|centred|in (?:the )?frame)\b/g, " reframe vertical ")
+      .replace(/\b(?:words|text) (?:appear|show up) as (?:they are |they're |i |we |they )(?:spoken|speak|talk)\b/g, " burn captions ");
     out = out.replace(CHOSEN_CUT, " edit-video filler ").replace(ON_VIDEO, " burn captions ");
+  }
+  if (/\b(?:remove|cut|shorten|trim|tighten|skip|take out|get rid of) (?:\w+ ){0,3}(?:dead air|silences?|silent gaps?)\b/.test(out)) {
+    if (SPOKEN_VIDEO.test(out)) out += " edit-video filler ";
+    else if (/\b(?:audio|recordings?|podcasts?|wav|mp3|m4a|voice memos?)\b/.test(out)) out += " clean-audio denoise ";
   }
   for (const [pattern, replacement] of QUERY_PHRASES) out = out.replace(pattern, replacement);
   return out.trim();
@@ -262,6 +276,24 @@ const FOREIGN_SPEECH_RE = new RegExp(`\\b(?:${OTHER_LANG}) (?:language )?(?:spee
 // compression, translation, opposite-direction edits). Self-retires if a tool in
 // `tools` covers the rule in its own title/summary.
 const LOCAL_BOUNDARIES = [
+  // Diarization marks turns. It cannot identify real people or export isolated voices.
+  {
+    test: (q) => /\b(?:recognize|recognise|identify|match) (?:\w+ ){0,3}(?:speakers?|people|person) by (?:their )?(?:names?|voices?)\b/.test(q),
+  },
+  {
+    test: (q) => /\b(?:each|every|per|individual) (?:speaker|voice) (?:as|to|into|in|on) (?:\w+ ){0,4}(?:wav|mp3|audio files?|tracks?|stems?)\b|\b(?:separate|individual) (?:audio )?(?:files?|tracks?|stems?) (?:for|per) (?:each )?speaker\b/.test(q),
+  },
+  {
+    test: (q) => /\bsummar(?:y of|ize|ise) (?:\w+ ){0,4}(?:transcripts?|recordings?|meetings?|interviews?|podcasts?|videos?)\b/.test(q),
+  },
+  {
+    test: (q) => SPOKEN_VIDEO.test(q) && !/\b(?:photos?|pictures?|images?|png|jpe?g)\b/.test(q) &&
+      /\b(?:upscal\w*|(?:remove|erase|replace) (?:the |my |its )?background(?! (?:music|noise|song|soundtrack|hum|hiss|buzz|chatter|static)))\b/.test(q),
+  },
+  {
+    test: (q) => /\b(?:photos?|pictures?|images?|png|jpe?g)\b/.test(q) &&
+      /\b(?:denoise|background noise|noise reduction)\b/.test(q) && !/\b(?:audio|voice|recording|video)\b/.test(q),
+  },
   {
     test: (q) => {
       if (SUPPORTED_JOB_WORD.test(q)) return false;
@@ -456,7 +488,7 @@ const smoothIdf = (df, n) => Math.log(1 + (n - df + 0.5) / (df + 0.5));
 const indexCache = new WeakMap();
 function getLocalIndex(tools) {
   let idx = indexCache.get(tools);
-  if (!idx) {
+  if (!idx || idx.n !== tools.length || (!Object.isFrozen(tools) && idx.items.some(({ tool }, i) => tools[i] !== tool))) {
     idx = buildLocalIndex(tools);
     indexCache.set(tools, idx);
   }
@@ -527,6 +559,7 @@ function findToolIn(tools, query) {
  * Exact live ID/CLI/MCP names always win over aliases.
  */
 export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
+  if (tools.some(tool => tool.hidden)) tools = tools.filter(tool => !tool.hidden);
   const typed = typeof query === "string" ? query.trim() : "";
   if (!typed) {
     return browseResult("", tools, limit);
@@ -548,7 +581,7 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
   const exactAliasCli = EXACT_ALIAS_TO_CLI.get(exactFold) ?? (exactFold.length >= 4 ? EXACT_ALIAS_TO_CLI.get(exactFold.replace(/s$/, "")) : undefined);
   if (exactAliasCli) {
     const aliased = tools.find((t) => t.cliName === exactAliasCli);
-    if (aliased) return { query: typed, total: tools.length, truncated: false, matches: [aliased] };
+    return { query: typed, total: tools.length, truncated: false, matches: aliased ? [aliased] : [] };
   }
 
   const corpus = getLocalIndex(tools);
@@ -636,9 +669,13 @@ const TWO_STAGE_LISTED = new Set(["find_tool", "run_tool", "run_batch"]);
 
 /**
  * Enable compact two-stage discovery (find_tool + run_tool + run_batch) in tools/list
- * while keeping every registered direct local tool callable via tools/call.
+ * while keeping direct calls available for tools in the supplied catalog.
  */
 export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCall } = {}) {
+  // Snapshot custom catalogs so later additions cannot silently grant access.
+  if (tools !== LOCAL_TOOLS || tools.some(tool => tool.hidden)) {
+    tools = Object.freeze(tools.filter(tool => !tool.hidden));
+  }
   const READ_ONLY_LOCAL = Object.freeze({
     readOnlyHint: true,
     destructiveHint: false,
@@ -740,18 +777,35 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
     },
   );
 
-  // Override tools/list to expose only the compact two-stage surface while keeping
-  // every direct tool enabled in server._registeredTools for backwards compatibility.
+  // A compact list hides direct names for brevity. The supplied catalog also
+  // limits what may run, including steps inside a batch.
+  const allowedNames = new Set(tools.map(tool => tool.mcpName));
+  const allowedStep = name => tools.some(tool => tool.cliName === name || tool.mcpName === name);
   server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
     const result = await nativeList(request, extra);
-    return {
-      ...result,
-      tools: result.tools.filter((tool) => TWO_STAGE_LISTED.has(tool.name)),
-    };
+    const listed = result.tools.filter(tool => TWO_STAGE_LISTED.has(tool.name));
+    if (tools !== LOCAL_TOOLS) {
+      const batch = listed.find(tool => tool.name === "run_batch");
+      if (batch?.inputSchema?.properties?.steps?.items?.enum) {
+        const scoped = structuredClone(batch);
+        const steps = scoped.inputSchema.properties.steps;
+        steps.items.enum = steps.items.enum.filter(allowedStep);
+        steps.description = "Run these available steps in order on each file.";
+        const index = listed.indexOf(batch);
+        if (steps.items.enum.length) listed[index] = scoped;
+        else listed.splice(index, 1);
+      }
+    }
+    return { ...result, tools: listed };
   });
 
-  // Preserve native CallToolRequestSchema reference for clarity and explicitness.
-  if (nativeCall) {
-    server.server.setRequestHandler(CallToolRequestSchema, nativeCall);
-  }
+  server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    const { name, arguments: args } = request.params;
+    if ((!TWO_STAGE_LISTED.has(name) && !allowedNames.has(name)) ||
+        (name === "run_batch" && tools !== LOCAL_TOOLS && Array.isArray(args?.steps) && !args.steps.every(allowedStep))) {
+      const err = inputError("Unknown local tool or batch step.", "Call find_tool to search available local tools.");
+      return failedCall ? failedCall(err) : { isError: true, content: [{ type: "text", text: err.message }] };
+    }
+    return nativeCall(request, extra);
+  });
 }
