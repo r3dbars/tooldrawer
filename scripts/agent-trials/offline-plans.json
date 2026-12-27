@@ -1,0 +1,92 @@
+[
+  {
+    "id": "p01", "kind": "choice",
+    "prompt": "Make a WAV for the station announcement, 'The next stop is Pine Harbor.' Use a preset English voice.",
+    "steps": ["speak"]
+  },
+  {
+    "id": "p02", "kind": "choice",
+    "prompt": "I need a separate SRT for the English dialogue in ferry.mp4. Leave the picture alone.",
+    "steps": ["transcribe"]
+  },
+  {
+    "id": "p03", "kind": "choice",
+    "prompt": "Make the English dialogue visible on the picture in ferry.mp4 even with subtitles switched off. Save a new MP4.",
+    "steps": ["add-captions"]
+  },
+  {
+    "id": "p04", "kind": "choice",
+    "prompt": "Keep just the kettle in kettle.jpg so I can put it on any color. Give me a transparent PNG.",
+    "steps": ["cutout"]
+  },
+  {
+    "id": "p05", "kind": "choice",
+    "prompt": "Double the dimensions of the 320 by 240 kettle.jpg. Keep the whole scene.",
+    "steps": ["upscale"]
+  },
+  {
+    "id": "p06", "kind": "choice",
+    "prompt": "The fan behind the narrator in tour.wav is loud. Save a quieter background with the speech still clear in a WAV.",
+    "steps": ["clean-audio"]
+  },
+  {
+    "id": "p07", "kind": "choice",
+    "prompt": "Give me the narrator and the backing track in tour.wav as two separate WAV files.",
+    "steps": ["remove-music"]
+  },
+  {
+    "id": "p08", "kind": "choice",
+    "prompt": "Mark when each voice starts and stops in panel.wav. Anonymous labels are fine. I don't need the words.",
+    "steps": ["identify-speakers"]
+  },
+  {
+    "id": "p09", "kind": "choice",
+    "prompt": "Where in harbor.mp4 does the yellow boat appear? Give me matching timestamps based on the picture.",
+    "steps": ["find-moments"]
+  },
+  {
+    "id": "p10", "kind": "choice",
+    "prompt": "Turn the wide panel.mp4 into a portrait 9:16 copy that follows whoever is speaking.",
+    "steps": ["reframe-video"]
+  },
+  {
+    "id": "p11", "kind": "choice",
+    "prompt": "Take the ums and long silences out of the short English talk in panel.mp4. Save the shorter movie.",
+    "steps": ["edit-video"]
+  },
+  {
+    "id": "p12", "kind": "order",
+    "prompt": "I need a shorter panel.mp4 without the English speaker's ums and a separate SRT timed to the shorter movie.",
+    "steps": ["edit-video", "transcribe"]
+  },
+  {
+    "id": "p13", "kind": "order",
+    "prompt": "Make a preset English narration of 'Meet by the blue stairs' and a WebVTT file timed to that new recording.",
+    "steps": ["speak", "transcribe"]
+  },
+  {
+    "id": "p14", "kind": "bulk",
+    "prompt": "Save a text transcript for every one of the 100 English recordings in archive/ as one resumable job. Just report failures and counts.",
+    "steps": ["transcribe"]
+  },
+  {
+    "id": "p15", "kind": "bulk",
+    "prompt": "For all 120 English interviews in booth/ I need WAV copies with less fan noise and transcripts of those copies. Use one resumable job.",
+    "steps": ["clean-audio", "transcribe"]
+  },
+  {
+    "id": "p16", "kind": "abstain",
+    "prompt": "Translate the attached English subtitles into Finnish. I only need the translation.",
+    "steps": []
+  },
+  {
+    "id": "p17", "kind": "abstain",
+    "prompt": "Explain the difference between an SRT and text burned into a movie. Don't process any files.",
+    "steps": []
+  },
+  {
+    "id": "p18", "kind": "abstain",
+    "prompt": "Tell me the real names of the strangers speaking in panel.wav from their voices alone. Anonymous labels won't help.",
+    "steps": []
+  }
+]

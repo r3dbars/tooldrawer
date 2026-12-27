@@ -547,7 +547,7 @@ export const SEARCH_PAGES = [
     title: "See Who Spoke When in a Meeting Recording Free | ToolDrawer",
     description: "Find who spoke when in a meeting, interview or podcast. Label up to eight speakers, review overlapping turns and save JSON, SRT, VTT or TXT locally.",
     h1: "See who spoke when in a meeting recording",
-    lede: "See who spoke when in a meeting for free. Choose a recording with up to eight voices, replay a turn to check the speaker and save the timeline as text.",
+    lede: "Choose a recording with up to eight voices. Identify Speakers groups speech by voice for free on your device. Replay each voice, give it a name and choose Save TXT for a timeline of who spoke when.",
     sections: [
       {
         h: "Check who answered a question",
@@ -558,17 +558,23 @@ export const SEARCH_PAGES = [
         ],
       },
       {
+        h: "Read a saved timeline",
+        p: ["Suppose the host announces when the gate opens and a guest reminds you which ticket to bring. Without a transcript, the TXT file shows just the times and labels."],
+        code: "00:00 - 00:02 Host\n00:03 - 00:04 Guest",
+        after: "Replay from 00:03 to check the ticket reminder. To keep the words beside each name, [attach timed subtitles](/identify-speakers-in-audio) before saving.",
+      },
+      {
         h: "What the times tell you",
         list: [
-          "A line like “00:12 - 00:17 Guest” marks five seconds of speech. Save JSON if you also want each speaker’s total speaking time.",
+          "Save JSON if you also want each speaker’s total speaking time.",
           "Two bars can overlap. Brief interruptions and similar voices can lead to a wrong label. Replay the exchange before quoting anyone.",
           `Choose one audio or video file up to ${MAX_FILE_MB} MB. Your browser needs to be able to decode the sound. The first use downloads about ${DOWNLOAD_SIZE["identify-speakers"]}.`,
         ],
       },
     ],
     faq: [
-      { q: "How can I see who spoke when in a meeting for free?", a: "Open the recording in Identify Speakers. It groups turns by voice on your device without an account. You can keep labels like Speaker 1 or type a name once for all that speaker’s turns." },
-      { q: "Will the timeline include what people said?", a: "On its own it shows speakers and times. To include the words, [attach a timed transcript](/identify-speakers-in-audio) from the same recording." },
+      { q: "Do I have to name every turn?", a: "No. Rename Speaker 1 once to change all the turns with that label. If only one reply is wrong, use the speaker menu on that row." },
+      { q: "Will the timeline include what people said?", a: "The timeline alone gives you speakers and times. If you only need the words, [transcribe the recording](/free-transcription) and download the text." },
     ],
     related: ["/identify-speakers-in-audio", "/free-transcription"],
   },
@@ -577,24 +583,23 @@ export const SEARCH_PAGES = [
     tool: "identify-speakers",
     title: "Add Speaker Names to a Transcript or Subtitles Free | ToolDrawer",
     description:
-      "Identify the host and guest in an audio recording, attach a timed transcript and save subtitles that show who said each line. Free, on your device.",
+      "Label voices in an interview, attach timed subtitles from the same recording and save a transcript with speaker names. Free, on your device.",
     h1: "Add speaker names to an interview transcript",
-    lede: "Name each voice in an interview for free on your device. Attach a timed SRT, VTT or JSON transcript, then save a copy that shows who said each line.",
+    lede: "Choose the interview recording and attach a timed transcript from the same edit. Listen to each voice and type its name or role. Choose Save TXT for a readable transcript or Save SRT for subtitles with visible names.",
     sections: [
       {
         h: "Label the host and guest in an interview",
         steps: [
-          "Choose a WAV, MP3 or M4A. Press Play beside each speaker to hear up to three seconds. Type Host for the interviewer and Guest for the other voice.",
-          "Check a second answer from the guest. If two labels sound alike, replay both. Use Merge into… only if they belong to the same person.",
-          "Choose Save TXT for a list of turns or Save JSON for the full timeline. To include dialogue, attach the transcript before saving.",
+          "Choose a WAV, MP3 or M4A. Select Attach transcript and open a timed SRT, VTT or JSON file. Plain TXT has no timing. For English speech, you can [make an SRT from the recording](/local-subtitles).",
+          "Press Play beside each speaker. Type Host for the interviewer and Guest for the other voice. If two labels sound alike, check a second answer. Use Merge into… only if both labels belong to one person.",
+          "Replay the first exchange. If a reply has the wrong name, change the speaker on that row. Do this last because attaching or replacing a transcript clears individual turn corrections.",
         ],
       },
       {
-        h: "Add names to subtitles",
-        p: [
-          "Choose Attach transcript and select a timed SRT, VTT or JSON file from the same edit. Plain TXT has no timing. For English speech, you can [make an SRT on your computer](/local-subtitles).",
-          "Attaching a transcript resets individual turn corrections. Check the speaker changes afterward, then choose Save SRT or Save VTT. An SRT line might read “Guest: We open at noon.”",
-        ],
+        h: "Check the names in the saved file",
+        p: ["Suppose the host gives the opening time and the guest mentions the ticket. With the transcript attached, Save TXT gives you the start time, speaker and words together."],
+        code: "00:00 Host: The harbour gate opens at noon.\n00:03 Guest: Bring the blue ticket.",
+        after: "For subtitles, choose Save SRT and play the file with the interview. Check that “Guest: Bring the blue ticket.” appears as the guest speaks. Save VTT stores the name in a voice tag, which your player may leave hidden.",
       },
       {
         h: "Recording limits",
@@ -606,7 +611,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Can I identify speakers in an audio file for free?", a: "Yes. Identify Speakers groups turns by voice in your browser without an account. It cannot identify someone by name. You supply the names or roles." },
-      { q: "Why do my subtitles show only speaker names?", a: "The recording supplies the voices and times. Attach a transcript with matching timestamps, then save the subtitles again to include the dialogue." },
+      { q: "Why do my subtitles show only speaker names?", a: "The recording alone gives you a [speaker timeline](/who-is-speaking). Choose Attach transcript, check that the words appear beside the speakers and save again." },
     ],
     related: ["/who-is-speaking", "/free-transcription"],
   },
@@ -953,17 +958,19 @@ function workflowPages() {
     "/local-subtitles": {
       h1: "How can I make an SRT or VTT subtitle file for free?",
       description: "Create timed English subtitles on your computer with the local ToolDrawer command. Check the first and last lines against the final video.",
-      lede: "Run the local command below on your final recording to save timed English subtitles as SRT or VTT. The browser tool here saves plain text only.",
+      lede: "Use the local transcribe command on your final audio or video to make timed English subtitles for free. Use SRT for the MP4 example below or VTT if your player asks for WebVTT. The browser tool here saves plain text only.",
       sections: [
         { h: "Make the file", steps: [
           "Use a computer with Node.js 20.12 or later. Open a terminal in the folder containing your recording. The first run downloads ToolDrawer and its speech model.",
-          "Replace clip.wav in the command with your file name. For MP4 or MP3, install ffmpeg first. For WebVTT, change both instances of srt to vtt.",
+          "Replace clip.wav with your file name. For files other than WAV, install ffmpeg first. For WebVTT, use --format vtt -o clip.vtt.",
           "Run the command. Open the result with the video and check the first and last captions against the sound.",
         ], code: "npx -y tooldrawer transcribe clip.wav --format srt -o clip.srt" },
         { h: "What an SRT file looks like", p: ["Each caption has a number, a start and end time and its text. Here are both captions from a 4.8-second test recording."],
-          code: "1\n00:00:00,270 --> 00:00:02,350\nThe harbour gate opens at noon.\n\n2\n00:00:03,030 --> 00:00:04,490\nBring the blue ticket." },
+          code: "1\n00:00:00,270 --> 00:00:02,350\nThe harbour gate opens at noon.\n\n2\n00:00:03,030 --> 00:00:04,490\nBring the blue ticket.",
+          after: "The second line starts at 3.03 seconds. Replay from the two-second mark and check that “Bring” lines up with the voice. To show who says it, [add speaker names](/identify-speakers-in-audio) using this SRT and the same recording." },
         { h: "Attach it to a video", p: ["If clip.wav came from clip.mp4, put clip.mp4 and clip.srt in the same folder. This ffmpeg command creates captioned.mp4 with a subtitle track the viewer can turn on."],
-          code: "ffmpeg -i clip.mp4 -i clip.srt -c copy -c:s mov_text captioned.mp4" },
+          code: "ffmpeg -i clip.mp4 -i clip.srt -map 0:v:0 -map 0:a:0 -map 1:s:0 -c copy -c:s mov_text captioned.mp4",
+          after: "Open captioned.mp4 and switch subtitles off and on. The command keeps the first video and audio tracks and adds the new SRT as the only subtitle track." },
       ],
       faq: [
         { q: "Why are the captions late or early?", a: "Check whether the video was trimmed. Removing two seconds from the start makes the old captions two seconds late. Make fresh subtitles from the final cut and check the timing again." },

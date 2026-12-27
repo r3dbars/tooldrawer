@@ -130,6 +130,11 @@ async function main() {
       top: res.evaluated.top.map(c => ({
         id: c.id,
         jobCategory: c.jobCategory,
+        job: c.job,
+        check: c.jobSpec.check,
+        revision: c.revision,
+        decision: c.decision,
+        codeLicense: c.license.codeLabel,
         score: c.score,
         license: c.license.label,
         licenseStatus: c.license.status,
@@ -139,13 +144,15 @@ async function main() {
         overlap: c.overlap.status,
         links: c.links,
       })),
+      held: res.evaluated.shortlist.filter(c => c.verdict === "review").map(c => ({ id: c.id, reasons: c.decision.reasons })),
+      rejected: res.evaluated.rejected.map(c => ({ id: c.id, reasons: c.rejectReasons })),
       rejectedCount: res.evaluated.rejected.length,
     }, null, 2));
   } else if (values.stdout) {
     console.log(res.report);
   } else {
     console.log(`Discovery complete → ${res.outDir}`);
-    console.log(`- Unified candidates: ${res.evaluated.stats.unifiedCount} (${res.evaluated.stats.acceptedCount} viable, ${res.evaluated.stats.rejectedCount} rejected)`);
+    console.log(`- Unified candidates: ${res.evaluated.stats.unifiedCount} (${res.evaluated.stats.acceptedCount} candidates, ${res.evaluated.stats.reviewCount} held, ${res.evaluated.stats.rejectedCount} rejected)`);
     console.log(`- Report: ${join(res.outDir, "report.md")}`);
     for (const file of res.briefFiles) console.log(`- Brief: ${file}`);
   }

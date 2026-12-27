@@ -1,20 +1,40 @@
-# New model to shipped tool
+# From one useful job to a tested tool
 
-For a Hugging Face link, start with the [new-tool skill](../.agents/skills/new-tool/SKILL.md). It screens public metadata, extends the panel generator with local CLI, MCP and batch wiring, and prepares a private review. Stage 4 uses the shrink-model skill when installed. Record pending compression separately from a measured baseline.
+## Daily checklist
 
-You see a new local model, try it in an afternoon and want a working tool soon after. This playbook takes an agent from "here is a model" to a released tool on the website, in a chat panel, in the `tooldrawer` CLI and through local MCP. Most of the stack already exists. Each stage below says what exists, which files to touch and how to check the result. Where the work is still manual, the stage says so. Read [AGENTS.md](../AGENTS.md) first. Its rules on branches, checks and releases apply throughout.
+Read [AGENTS.md](../AGENTS.md) first. Copy this checklist into private notes outside Git. Work on one outcome at a time. Use the numbered stages below as references. For an existing tool, skip scaffolding and repeat the checks affected by the change. Skip model intake if the model stays the same.
+
+- [ ] **Choose the job (stage 2).** Write who needs the result and why. Complete “I have … I want … I can check it by … I leave with …” Preserve the original request and corrections. Give each requirement an observable check.
+- [ ] **Try the current tools first.** Give an agent the goal alone. Where does it get stuck? Check the [catalog](../README.md#tool-reference), retired names and history. If the pieces exist, fix the failing step or capture the useful sequence in a skill. Add a tool only for a missing capability.
+- [ ] **Check the model before building (stages 1–5).** For an explicitly requested model search, use [discover-models](../.agents/skills/discover-models/SKILL.md) for metadata only. Give the chosen model and outcome to [new-tool](../.agents/skills/new-tool/SKILL.md). Resolve rights for code, weights, training data and dependencies before downloading weights or generating files. Freeze expected results for a realistic synthetic input and a hard negative. Inspect both raw CPU results before making corrections.
+- [ ] **Build one complete path (stages 6–7).** For a new tool, preview the new-tool skill’s combined scaffold. Reuse the [Kit](component-guide.md#kit). Make the same result available on the website, in chat, through the CLI and via local MCP. Keep the job free and local without credentials.
+- [ ] **Prove the agent can finish.** Run the [handoff checks](tool-quality.md#agent-execution-and-handoff). Test valid and invalid inputs through both headless interfaces. Check short receipts and opt-in content retrieval. Give an agent the goal alone again. Verify the next tool accepts the saved file unchanged and inspect the final output.
+- [ ] **Prove recovery.** Interrupt and resume one plan for 100 synthetic files including one unreadable file. Account for 99 good outputs and one clear failure. Repair and retry only that file. Verify all 100 results and confirm the first 99 survived unchanged.
+- [ ] **Check the person’s result (stages 8–9).** Follow the full [quality checklist](tool-quality.md). Reopen the export and compare it with the original request. Record automated checks and human review separately. Verify [audit telemetry](../AGENTS.md#keep-our-testing-out-of-adoption-metrics) independently of output quality.
+- [ ] **Record the decision.** Use the [acceptance ledger](tool-quality.md#record) and [skill evidence](../.agents/skills/new-tool/evidence.md). Keep the exact commit, commands, environment, counts, inspected outputs and remaining gaps together outside Git. Separate simulated panels, signed-in hosts and physical devices. Mark each missed check failed, blocked or untested as appropriate. A required gap keeps the candidate open. Passing the checklist ends at review (stage 10).
+
+**Example.** “Give me subtitles that match the interview after you shorten the pauses.” Try the existing video editor and transcription command first. Pass the edited MP4 directly to transcription. Replay the last spoken line after several cuts and check its SRT timing against the edited video. If the timestamps drift, keep that clip as a regression case and fix the handoff.
+
+### If the job stalls
+
+| What happened | What to do next |
+| --- | --- |
+| Rights or access remain unclear | Stop that trial. Save the evidence and the specific decision needed to resume. Try a cleared alternative against the same cases. |
+| The model misses the hard case or exceeds device limits | Record the failure. Compare a smaller local candidate on the same inputs. If compression alone fails, retain a proven viable baseline and mark compression pending or failed. |
+| A required check fails or cannot run | Keep the failing input and expected result private. Fix and repeat the check or record what would unblock it. Never count a skipped check as a pass. |
+| No candidate can finish the job | Leave it blocked. Pick a separate, already screened job or improve a broken handoff in an existing tool. Give that work its own evidence and describe it as an improvement when applicable. |
 
 ## The stages
 
 ### 1. Try it
 
-- [ ] Run the model on one synthetic input in a browser and get a real result.
+- [ ] After intake and rights review, run the synthetic example and hard negative on CPU in a browser. Compare both with the frozen expectations.
 
 The [browser benchmark](../scripts/bench/run.mjs) has a group for each kind of job, such as `voice` or `cutout`. Start with a synthetic [fixture](../scripts/bench/fixtures.mjs). Keep throwaway trials outside Git. [Model benchmarks](model-benchmarks.md) explains the scores and [what they cannot measure](model-benchmarks.md#what-the-benchmark-cannot-measure).
 
 **Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, it also needs a [group, a fixture and a scorer](model-benchmarks.md#adding-a-metric-to-a-tool).
 
-**How to check it.** `QA_PORT=8978 npm run bench:models -- --run <group>`. Without `--run` it only prints the groups. Read `dist/bench-8978/results.json`. Then listen to, look at or read the output yourself.
+**How to check it.** Choose a free port and use a [heavy job slot](agent-loop.md#heavy-job-slots). For example, replace GROUP in `QA_PORT=8978 npm run loop:slot -- run --owner "model trial" -- npm run bench:models -- --run GROUP`. Use `npm run bench:models` alone to list groups. Read `dist/bench-8978/results.json`. Then listen to, look at or read the output yourself.
 
 **Missing.** No quick "try any model" page.
 
@@ -43,11 +63,11 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 **Command.** `npm run add-model -- <owner/repo> --revision <commit> --files <a,b>` downloads, hashes, decides gzip, writes the lock entry, syncs the CLI copy and prints the upload list. For a tool's own pins add `--manifest src/tools/<id>/origins.json`. That skips the CLI copy and the model labels, so then run `node scripts/sync-cli-shared.mjs` and `node scripts/model-labels.mjs` (the new-tool skill adds the file to both). `npm run add-model -- --check` validates every entry offline. Details in [docs/model-delivery.md](model-delivery.md#adding-a-model).
 
-**Missing.** Nothing uploads to the mirror. The command prints the upload commands; the upload is a manual owner step.
+**Mirror approval.** The command prints upload instructions. Get owner approval and upload new objects before pointing the manifest at them. Never replace or delete a mirror object.
 
 ### 4. Shrink
 
-- [ ] Ship a smaller file only if it decodes back exactly or passes its own quality gate.
+- [ ] Use [shrink-model](../.agents/skills/shrink-model/SKILL.md) to verify identical decoded bytes. Changing weights requires separate explicit approval and its own quality checks.
 
 **What exists.** See [docs/model-compression.md](model-compression.md) and [docs/model-delivery.md](model-delivery.md). In short: shrink the model to a compact file offline, unshrink it in the browser, check the decoded hash, and fall back to the original file on any failure. [delivery.js](../src/tools/delivery.js) does the fallback and records why in `stats.compact`. [scripts/pack-voice.mjs](../scripts/pack-voice.mjs) prepares a gzip copy locally. The gzip study is `scripts/bench/gzip.mjs` and the inventory is `scripts/bench/gzip-assets.mjs`. The rule from [docs/local-runtime-plan.md](local-runtime-plan.md): call it lossless only after reproducing the original digest. Test any lossy compact file on its own for quality, memory and first-result time.
 
@@ -67,7 +87,7 @@ Measure first run, repeat run, memory and output quality on the same input. Add 
 
 - [ ] Use this stage only when the model cannot run on a phone or laptop, even after [shrinking](model-compression.md). Otherwise skip it.
 
-ToolDrawer Pro is the paid tier. It runs large open-weight models on GPUs we rent and host ourselves. Free tools stay on the device.
+ToolDrawer Pro is an unbuilt proposal. Stop at the feasibility evidence unless the owner explicitly approves hosted work. Never switch a local job to a hosted runner automatically.
 
 **Decide.** Write down why the model can't run locally: download size, memory, or speed on a mid-range phone, measured, not guessed. If a smaller local model gets a result the person would accept, ship that instead.
 
@@ -83,7 +103,7 @@ ToolDrawer Pro is the paid tier. It runs large open-weight models on GPUs we ren
 
 ### 6. Build the panel from shared components
 
-Read the [component guide](component-guide.md) and [design philosophy](app-design.md). Start on a clean branch. Preview the files the generator would touch.
+Read the [component guide](component-guide.md) and [design philosophy](app-design.md). Start on a clean branch. Use the combined scaffold in the new-tool skill for model trials. It calls the base generator below and adds local wiring. Skip the separate generator run if you used the skill.
 
 ```sh
 npm run new-tool -- demo-tool --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
@@ -123,10 +143,6 @@ Use the [quality checklist](tool-quality.md). Add a [sample and export check](sa
 
 ### 10. Release
 
-- [ ] Only on the owner's explicit request (see AGENTS.md).
-
-**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` refuses at once when a required score is missing, or when npm does not have this version of `tooldrawer` with exactly these files. Then it runs `scripts/models.mjs --verify`, packs, installs and tries this checkout's package and runs `npm run check`. Last it compares the stored scores with the last release's ([release gate](agent-loop.md#release-gate)) and prints the exact publish command. The publish step deploys, checks `/health` for the commit, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site, and only then pushes `main` and tags `live-*`. If the deploy or a check fails, `main` and the tags stay put, the script prints the `wrangler rollback` command, and the same publish command can be retried. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
-
-**Files to touch.** The version in `package.json`, `packages/tooldrawer/package.json` and `server.json` (twice), because a new tool changes files that ship in the npm package. Raise it before `npm run score:candidate`: scores belong to one commit. Then publish the package with the owner's OK ([versions and publishing](agent-cli.md#versions-and-publishing)). Upload new mirror objects before the release, or `--verify` fails.
-
-**How to check it.** Open the public `/<id>` page. Run the sample. Reopen the saved file. Report the tag and the untested gaps.
+- [ ] **Stop at review while the [publishing hold](distribution.md#publishing-hold) applies.** No publishing workflows, manual releases or rehearsals. Keep research, previews and reports private. A development push is public. Review the full diff and commit messages before any authorized push.
+- [ ] **After the owner lifts the hold**, follow the [release order](distribution.md#order-for-a-combined-release) and [repository rules](../AGENTS.md#development-and-releases). Get explicit owner approval for the exact commit and each destination. A merge into `dev` grants no release approval. If the commit changes, recheck the candidate and approval.
+- [ ] **After an authorized release**, verify each approved destination. Use audit traffic for live checks. Run the sample, reopen the saved result and report the released revision, tag where applicable and outstanding [signed-in host checks](host-acceptance.md).
