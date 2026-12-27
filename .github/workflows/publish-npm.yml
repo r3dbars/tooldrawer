@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # Read the Check result.
 
 concurrency:
   group: publish-cli
@@ -37,6 +38,12 @@ env:
   DIST_TAG: ${{ inputs.tag }}
   EXPECTED: ${{ inputs.integrity }}
   npm_config_registry: https://registry.npmjs.org/
+  # The newest Check run for this exact commit's push to main must be green.
+  # A dev or pull request run does not count. There is no override.
+  CHECK_IS_GREEN: >-
+    [.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and
+    .event == "push" and .head_repository.full_name == $repo)] | max_by(.run_number) |
+    .status == "completed" and .conclusion == "success"
 
 jobs:
   verify:
@@ -48,6 +55,7 @@ jobs:
         env:
           COMMIT: ${{ inputs.commit }}
           PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           test "$COMMIT" = "$GITHUB_SHA"
@@ -55,6 +63,11 @@ jobs:
           if [[ "$PUBLISH" == true || -n "$EXPECTED" ]]; then
             [[ "$EXPECTED" =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] || exit 1
           fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=100" > check-runs.json
+          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" "$CHECK_IS_GREEN" check-runs.json || {
+            echo "::error::The latest Check run for this commit's push to main has not succeeded."
+            exit 1
+          }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -111,6 +124,7 @@ jobs:
     environment: npm-publish
     permissions:
       contents: read
+      actions: read
       id-token: write
     timeout-minutes: 10
     steps:
@@ -130,6 +144,11 @@ jobs:
           test "sha512-$(openssl dgst -sha512 -binary tooldrawer.tgz | openssl base64 -A)" = "$EXPECTED"
           tar -xOf tooldrawer.tgz package/package.json | jq -e --arg v "$VERSION" '.name == "tooldrawer" and .version == $v'
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=100" > check-runs.json
+          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" "$CHECK_IS_GREEN" check-runs.json || {
+            echo "::error::The latest Check run for this commit's push to main has not succeeded."
+            exit 1
+          }
           curl -fsS --retry 2 https://registry.npmjs.org/tooldrawer > current.json
           jq -e --arg v "$VERSION" '(.versions | type == "object") and (.versions | has($v) | not)' current.json
           if [[ "$DIST_TAG" == latest ]]; then

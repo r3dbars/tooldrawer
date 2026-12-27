@@ -100,6 +100,11 @@ export function scoreGate({ head, git = gitRunner(), load = commit => loadScores
     counts: { base: baseRecords.length, head: headRecords.length }, lines };
   lines.push(`Score gate: candidate ${head.slice(0, 7)} against ${base.ref} (${base.commit.slice(0, 7)}, ${base.source}).`);
 
+  if (base.commit === head) {
+    result.refused = "same-baseline";
+    lines.push("The release baseline is the candidate itself. Compare against a distinct, previously released commit.");
+    return result;
+  }
   result.missingRequired = missingRequired(head, { load: () => headRecords, metrics });
   if (result.missingRequired.length) {
     result.refused = "missing-required";

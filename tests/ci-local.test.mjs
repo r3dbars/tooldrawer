@@ -29,6 +29,7 @@ test("a workflow this command does not understand stops it", () => {
   assert.throws(() => jobs(changed(check, "npm run check -- --part package", "npm run check -- --part package --quick")), /Check runs/);
   assert.throws(() => jobs(changed(check, "npm run check -- --part unit --shard 2/2", "npm test")), /one check per shard/);
   assert.throws(() => jobs(check + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"), /Check job extra/);
+  assert.throws(() => jobs(changed(check, "runs-on: ubuntu-latest", "runs-on: self-hosted")), /runs on self-hosted/);
   assert.throws(() => jobs(check, local + "\n  extra:\n    runs-on: ubuntu-latest\n"), /other jobs/);
   assert.throws(() => jobs(check, changed(local, "macos-latest, windows-latest", "macos-latest, freebsd-latest")), /freebsd/);
   assert.throws(() => jobs(check, changed(local, 'then args+=(--release); fi', 'then args+=(--release); fi\n          args+=(--new)')), /other flags/);

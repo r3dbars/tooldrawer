@@ -1,6 +1,6 @@
-// Run the GitHub checks this Mac can run, and write a receipt. Everyday private-repo
-// jobs target the tooldrawer-mac runner; while Actions cannot start, this receipt is
-// the verification record. The full OS matrix is still hosted, started by hand.
+// Run the GitHub checks this Mac can run, and write a receipt. GitHub runs every job
+// on its own hosted machines. While Actions cannot start, this receipt is the
+// verification record.
 //
 //   npm run ci:local                       list each hosted job, what this Mac can say about it and what this change would start
 //   npm run ci:local -- --run all          try every local job, flag missing Nodes
@@ -30,7 +30,7 @@ import { isMain, readArgs, refuse } from "./args.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const WORKFLOWS = [".github/workflows/check.yml", ".github/workflows/local-package.yml"];
 // What each workflow does, as last compared with this file. Comments and action versions may change freely.
-const REVIEWED = { ".github/workflows/check.yml": "fd8386751b6c69b4", ".github/workflows/local-package.yml": "8b37f31eceecb56c" };
+const REVIEWED = { ".github/workflows/check.yml": "40a8d00239f317e4", ".github/workflows/local-package.yml": "98e051496afb9f30" };
 const STOP_GRACE_MS = 5000; // A heavy-job slot kills this command 10 seconds after a stop, so its job must be gone before.
 const MIN_FREE_GIB = 6; // verify-local-package leaves about 2.5 GiB of models behind when it fails.
 
@@ -57,11 +57,9 @@ export function sameWorkflow(file, yml) {
 export function hostedJobs(checkYml, packageYml, floor) {
   const jobs = [];
   const check = jobBlocks(checkYml);
-  const macJobs = [...check].filter(([, body]) => body.includes("tooldrawer-mac"));
-  must(macJobs.length === 1 && macJobs[0][0] === "mac", "Check Mac job");
   for (const [name, body] of check) {
-    if (name === "mac") continue;
     const runsOn = must(body.match(/^ {4}runs-on: ([\w.-]+)$/m)?.[1], `Check job ${name} has no plain runs-on`);
+    must(PRICE[runsOn], `Check job ${name} runs on ${runsOn}`);
     const node = must(body.match(/node-version: "(\d+)"/)?.[1], `Check job ${name} has no Node version`);
     const runs = [...body.matchAll(/run: (npm run check\b.*)$/gm)].map(m => m[1]);
     must(runs.length && runs.length === (list(body, "shard")?.length ?? 1), `Check job ${name} no longer runs one check per shard`);
@@ -73,8 +71,7 @@ export function hostedJobs(checkYml, packageYml, floor) {
   }
   must(jobs.length && new Set(jobs.map(job => job.id)).size === jobs.length, "two Check jobs run the same part");
   const blocks = jobBlocks(packageYml);
-  must(blocks.get("quick")?.includes("tooldrawer-mac"), "Local package has no Mac job");
-  must([...blocks.keys()].join() === "quick,engines,verify,container", "Local package has other jobs than quick, engines, verify and container");
+  must([...blocks.keys()].join() === "engines,verify,container", "Local package has other jobs than engines, verify and container");
   const verify = blocks.get("verify");
   for (const line of ['args=(--report "$REPORT" --npm-cache "$verify_npm_cache")', 'node scripts/verify-local-package.mjs "${args[@]}"',
     "node --test tests/local-package.test.mjs"]) must(verify.includes(line), "Local package no longer runs " + line);
@@ -211,8 +208,7 @@ function showPlan({ base, changedFiles, starts, jobs, runnable, missingNodes }) 
   console.log(`${triggered.filter(job => !job.needs).length} initial jobs, ${triggered.filter(job => job.needs).length} after the Node floor check.\n`);
   if (missingNodes.length) console.log("For --run all, pass --node for the missing versions " + missingNodes.join(", ") + ".\n");
   for (const job of jobs) console.log(`${job.workflow.padEnd(14)} ${job.name.padEnd(34)} ${job.level.padEnd(12)} ${job.id && job.nodePath ? job.id : "hosted only"}\n${" ".repeat(15)}${job.why}`);
-  console.log(`\nLocal package lists at about $${usd[1].toFixed(2)} a private run of the full set (estimate from six public runs). Check has no timing since it was split.
-On r3dbars/tooldrawer-dev, everyday GitHub jobs run on this Mac. The full OS matrix is hosted only when started by hand.
+  console.log(`\nStandard GitHub runners are free in a public repository. In a private one Local package would list at about $${usd[1].toFixed(2)} a run (estimate from six public runs).
 While Actions cannot start, a receipt from this command is the verification record.
 Run here: npm run ci:local -- --run ${runnable.join(",")}`);
 }
