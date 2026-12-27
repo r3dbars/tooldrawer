@@ -143,7 +143,9 @@ test("local package workflow preserves full OS matrix, container check, cache sa
   }
 
   assert.match(yml, /node --test tests\/local-package\.test\.mjs/);
-  assert.match(yml, /image: node:22-bookworm-slim/);
+  const container = yml.split(/^  container:$/m)[1];
+  assert.match(container, /image: node:22-bookworm-slim/);
+  assert.match(container, /^    defaults:\n      run:\n        shell: bash$/m);
   assert.match(yml, /bash scripts\/container-npx-check\.sh/);
   assert.match(yml, /node scripts\/verify-local-package\.mjs/);
   assert.match(yml, /--npm-cache/, "verify-local-package must receive an isolated empty --npm-cache");

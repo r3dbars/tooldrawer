@@ -303,6 +303,10 @@ jobs:
     timeout-minutes: 30
     container:
       image: node:22-bookworm-slim
+    # Container steps default to sh, which rejects pipefail on Debian.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

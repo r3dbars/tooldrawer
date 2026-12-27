@@ -53,7 +53,7 @@ test("historical release selects only the approved, pushed dev commit", t => {
     assert.match(result.output, pattern);
     assert.doesNotMatch(result.output, /fake publication/);
   };
-  for (const url of ["https://github.com/r3dbars/tooldrawer.git", "git@github.com:r3dbars/tooldrawer"]) {
+  for (const url of ["https://github.com/r3dbars/tooldrawer.git", "git@example.com:r3dbars/tooldrawer"]) {
     git(dev, "remote", "set-url", "origin", url);
     refused(/Public repository releases are on hold/, sha, "--publish", sha);
   }

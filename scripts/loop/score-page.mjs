@@ -22,7 +22,7 @@ import { compareGroup, headFailures, median, robustSigma } from "./score-cli.mjs
 import { requiredChecks, gated } from "./release-scores.mjs";
 import { PENDING, TOOL_METRICS } from "../bench/tool-metrics.mjs";
 
-export const REPO_BLOB = "https://github.com/r3dbars/tooldrawer-dev/blob/";
+export const REPO_BLOB = "https://github.com/r3dbars/tooldrawer/blob/";
 export const DEFAULT_OUT = "dist/score-page/index.html";
 const SHA = /^[0-9a-f]{7,40}$/;
 const PATH = /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/;
