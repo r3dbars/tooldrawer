@@ -169,7 +169,15 @@ async function takeLock(outputDir) {
 
 // ------------------------------------------------------------ the manifest
 
+// Reading follows symlinks (even a dangling one looks absent), but saving
+// replaces the link itself. Check the directory entry before both operations.
+async function checkManifestPath(path) {
+  const info = await statOrNull(path);
+  if (info && !info.isFile()) throw inTheWay(path);
+}
+
 async function readManifest(path) {
+  await checkManifestPath(path);
   let text;
   try {
     text = await readFile(path, "utf8");
@@ -369,7 +377,7 @@ export async function runBatch({
         kind: KIND, version: VERSION, state, startedAt, updatedAt: new Date().toISOString(),
         steps, format: format ?? null, ...settings, workDir: state === "running" ? workName : null,
         summary: count(), items, checkpoints: Object.fromEntries(checkpoints),
-      }, null, 2)}\n`);
+      }, null, 2)}\n`, { beforeCommit: () => checkManifestPath(manifestPath) });
     };
     const keyOf = (path) => relative(root, path).split(sep).join("/");
 
