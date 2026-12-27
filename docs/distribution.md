@@ -8,16 +8,27 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 
 Compare [health](https://tooldrawer.app/health), the [server card](https://tooldrawer.app/mcp/server-card) and [installation](https://tooldrawer.app/install) with `npm view tooldrawer version engines` and `npx -y tooldrawer list`. For this build, each hosted endpoint has thirteen calls. Eleven open panels, and the other two are `find_tool` and `open_tool`. The local CLI lists eleven media tools. The local MCP server exposes those eleven plus `run_batch`, twelve calls in all. Directory approval is a separate check.
 
+### Publishing hold
+
+**Do not publish from this repository yet.** The website release script and the npm and MCP Registry workflows were written for an earlier setup with a private development repository. They have not been migrated to a single public repository.
+
+Until the owner lifts this hold, do not run `npm run release -- --publish`, dispatch `publish-npm.yml` or `publish-mcp.yml`, or publish by hand. This includes rehearsals. The site release command refuses the public origin. The npm workflow still exists on the released branch. Do not dispatch it during migration.
+
+The owner can lift the hold after a separate, reviewed change that:
+
+- updates the release script, the publishing workflows and their tests for one repository
+- confirms that `main` and `dev` are protected, and that the release script still works with those protections
+- confirms who can start a publishing workflow and that npm and the MCP Registry trust only the intended one
+- replaces the older release instructions in the other guides and removes this section.
+
 ### Order for a combined release
 
-The owner approves the public mirror, npm, website and registry separately or together. Finish QA and any requested preview first. When the site advertises new package files, use the same approved development commit throughout.
+This is the intended order once the hold is lifted. The owner approves npm, the website and the registry separately or together, for one exact commit. Merging a pull request approves none of them.
 
-1. Qualify the clean, pushed `dev` commit that contains `origin/main`. Check the version, the results of `npm run score:candidate` and the package verifier. Record the full commit ID and the SHA-512 integrity from `npm pack --json` in `packages/tooldrawer`. Recheck the candidate if it changes.
-2. [Mirror the approved source](#github). The public commit has a different ID. Use its ID for the [npm workflow](#publish-the-cli-from-an-agent). Rehearse with the reviewed integrity, publish, then verify the installed files against the candidate.
-3. Return to the private checkout. Run `npm run release` and use the exact publish command it prints for that development commit. The check requires an installable version on npm. Verify the live release tag, health and server card. Check audit-marked tool calls and `npm run verify:connectors -- --status` separately.
-4. [Publish and verify the MCP Registry entry](#official-mcp-registry) from private `main` after the site is live.
-
-A mirror-only refresh after a site release can use the already released commit. For a new package, private `main` still points to the previous release until step 3.
+1. Finish QA and any requested preview. Qualify the clean, pushed `dev` commit that contains `origin/main`. Check the version, the results of `npm run score:candidate` and the package verifier. Record the full commit ID and the SHA-512 integrity from `npm pack --json` in `packages/tooldrawer`. Recheck the candidate if it changes.
+2. For a new package version, [publish to npm](#publish-the-cli-from-an-agent) and verify the installed files against the candidate. The site must not advertise a version people can't install.
+3. Release the website from the same commit. Verify the live release tag, health and server card. Check audit-marked tool calls and `npm run verify:connectors -- --status` separately.
+4. [Publish and verify the MCP Registry entry](#official-mcp-registry) after the site is live.
 
 ## Listing copy
 
@@ -35,74 +46,46 @@ Use the [registry manifest](../server.json) for the short description and [plugi
 
 ## GitHub
 
-Public since December 18, 2026. [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer) holds one clean commit per release, so the `repository.url` in `server.json` and npm now opens for signed-out visitors. Development, pull requests and release tags stay in the private `r3dbars/tooldrawer-dev`. The two repositories share no history.
+[r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer) is the public repository for contributions. Its history joins the cleaned development history with the work that was already public. Both stay in place.
 
-The public repository refuses every branch except `main`, every tag, and any push that is not a fast-forward of `main`. This stops a stale clone from publishing the private history. Do not loosen those rules or add the public repository as a remote of a development checkout.
+- `dev` holds work in progress. Changes arrive through reviewed pull requests, from a fork or a short-lived branch. See [Contributing](../CONTRIBUTING.md#make-a-change).
+- `main` holds released work. Only an owner-approved release moves it, and only forward. Nobody pushes to it directly.
+- Never force push `dev` or `main`, and never move or reuse a release tag.
+- Repository settings, branch rules, access and secrets belong to the owner. Don't loosen a rule to get a push through.
 
-Only update the mirror when Justin asks. Start in the development checkout. Set `APPROVED_SHA` to the full approved development commit and `PUBLIC_CHECKOUT` to a separate clean checkout of the public repo. For the combined release, check the candidate before copying it.
+The private development repository remains separate and writable. Its commits have different IDs. Never add it as a remote of a public checkout or push its branches, tags or commits here. To bring over an outstanding patch, apply the reviewed diff to a new branch from `dev`. Scan it with `gitleaks dir --redact .` and check for private names with a list kept outside Git. Investigate every match before you commit. Use a GitHub no-reply address.
 
-```bash
-set -euo pipefail
-dev=$(git rev-parse --show-toplevel)
-sha=$(git rev-parse --verify "${APPROVED_SHA:?}^{commit}")
-git fetch origin dev main
-test "$sha" = "$APPROVED_SHA"
-test "$sha" = "$(git rev-parse origin/dev)"
-git merge-base --is-ancestor origin/main "$sha"
-cd "${PUBLIC_CHECKOUT:?}"
-test "$(git rev-parse --show-toplevel)" != "$dev"
-test "$(git branch --show-current)" = main
-test -z "$(git status --porcelain)"
-git remote get-url origin | grep -Eq 'github[.]com[:/]r3dbars/tooldrawer(\.git)?$'
-git pull --ff-only origin main
-test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
-git rm -rq .
-git -C "$dev" archive "$sha" | tar -x -C .
-```
+### Outside pull requests
 
-Scan the exported files with `gitleaks dir --redact .` and check for private names with a list kept outside Git. Investigate every match before staging. Test fixtures, model identifiers and response hashes can trigger a warning. Verify each one against the source. Resolve any real exposure in development and recheck the candidate before copying it again.
+Treat a pull request from a fork as untrusted code until someone has read it.
 
-After review, stage the snapshot in the same shell and compare the complete file tree, including executable bits. The two repositories use different commit IDs.
+- Read the diff before approving its checks. Look closely at workflows, install scripts, lockfiles, new dependencies and model hashes.
+- Run its checks on GitHub's own machines, with read-only access and no secrets. Never use a self-hosted runner or a maintainer's computer for code nobody has reviewed.
+- Don't add a `pull_request_target` workflow that checks out or runs the contributor's code.
+- Merge into `dev`, never straight into `main`. Merging is not a release.
 
-```bash
-git add -A
-test "$(git write-tree)" = "$(git -C "$dev" rev-parse "$sha^{tree}")"
-git diff --cached --check
-git diff --cached --stat
-```
+### Publishing workflows
 
-Inspect the staged changes, including any files unique to the mirror and the npm workflow. Commit the reviewed snapshot with a GitHub no-reply address, then fast-forward only the public `main`. Never transfer private history or tags.
-
-### Publishing workflows and the two repositories
-
-Run the MCP Registry workflow on `main` in **r3dbars/tooldrawer-dev**. Only the private repository's release commit matches the SHA at `/health`. The public mirror has its own history. Both repositories contain the workflow file and the mirror skips the job. GitHub Actions signs in to the registry with OIDC. The job reads repository contents and requests a short-lived identity token. It does not need a personal access token.
+Publishing is [on hold](#publishing-hold). `publish-npm.yml` and `publish-mcp.yml` start only by hand. No push or merge should ever start one. `publish-mcp.yml` still expects the earlier private repository and skips its job here.
 
 #### Publish the CLI from an agent
 
-The CLI uses the public mirror because npm checks that the publisher matches the package repository. A site release, a public mirror update and an npm publication each require the owner's instruction. No push triggers npm. The MCP Registry remains a separate release.
+An agent may publish only after the hold is lifted and the owner has asked for that exact version and commit. Holding a GitHub or npm login is not approval. A site release, an npm publication and a registry entry each need the owner's instruction.
 
-**One-time setup for a maintainer.** On the public repository restrict the GitHub environment `npm-publish` to deployments from the branch `main` only. Do not add a reviewer if unattended release is intended. Only trusted maintainers should have write access. In npm package settings, check existing trusted publishers first. Authorize this exact GitHub Actions workflow for direct publishing and complete npm's two-factor prompt. Use the public mirror’s publisher even if an older entry has the same repository name. npm binds a validated publisher to the repository ID on its first publish. A replacement repository needs its own connection and a first publish within [two days](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry). Keep account two-factor authentication enabled. No npm token belongs in GitHub secrets or the agent's environment.
+When the workflow is migrated, keep these protections:
 
-```sh
-npm trust github tooldrawer --repo r3dbars/tooldrawer --file publish-npm.yml --env npm-publish --allow-publish
-```
-
-**For each release**, verify the reviewed version and the SHA-512 integrity from the local `npm pack --json` result for `packages/tooldrawer`. Run the package verifier. Follow the public mirror steps above with the approved source. Check that public main contains the exact reviewed release, then use its public commit SHA. Keep the development history private.
-
-```sh
-repo=r3dbars/tooldrawer
-gh workflow run publish-npm.yml --repo "$repo" --ref main \
-  -f commit="$public_sha" -f version="$version" -f integrity="$integrity" -f tag=latest
-```
-
-The default run is a rehearsal. It checks package metadata, runs the package tests, packs the CLI and does a dry run. After explicit release authorization, add `-f publish=true` to the same command with the same reviewed inputs. Only the separate publish job can request an npm identity. It verifies the archive again and stops if main moved, the version exists or latest would go backwards. A successful run verifies the registry tag and integrity. Check the run conclusion, fetch the public archive and compare it with the reviewed file, then smoke-test a fresh install in audit mode. If verification times out, inspect the registry before retrying.
+- Restrict the GitHub environment `npm-publish` to `main` and require the owner's approval for each deployment.
+- Trust exactly one GitHub Actions workflow in the npm package settings. Check the existing trusted publishers first. npm binds a publisher to the repository ID, so a replacement repository needs its own connection and a first publish within [two days](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry).
+- Keep two-factor authentication on. No npm token belongs in GitHub secrets or the agent's environment.
+- Rehearse by default. Publish only the reviewed commit, version and SHA-512 integrity, and let only the publish job request an npm identity.
+- Afterward compare the public archive with the reviewed file and smoke-test a fresh install in audit mode. If verification times out, inspect the registry before retrying.
 
 A release already waiting under npm Staged Packages still needs its own approval. Never restage, reject or replace it as part of enabling this workflow.
 
 Also still open:
 
-- Commit links in older notes point at development commits and do not open in the mirror.
-- Upload the social preview under Settings → General → Social preview in the mirror. It is [docs/listings/social-preview.png](listings/social-preview.png): 1280 × 640, the eleven tool icons and the homepage drawer illustration. Only the owner can set it. It lives outside `public/`, so it never enters the Worker bundle. To change it, edit [social-preview.html](listings/social-preview.html) and render it with Chrome:
+- Commit IDs in older notes may come from the private repository and do not open here.
+- Upload the social preview under Settings → General → Social preview. It is [docs/listings/social-preview.png](listings/social-preview.png): 1280 × 640, the eleven tool icons and the homepage drawer illustration. Only the owner can set it. It lives outside `public/`, so it never enters the Worker bundle. To change it, edit [social-preview.html](listings/social-preview.html) and render it with Chrome:
 
   ```sh
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --hide-scrollbars \
@@ -118,8 +101,10 @@ The registry stores metadata only. It checks that the publisher controls the `io
 
 `.github/workflows/publish-mcp.yml` publishes on manual dispatch from `main`. It checks that `/health` reports the workflow's commit, that `/mcp/server-card` matches `server.json` and that npm has the version with the right `mcpName`. It downloads `mcp-publisher` 1.8.36 with a pinned SHA-256, which matches the official checksum file. It signs in with GitHub OIDC and publishes with `--skip-existing`.
 
+This is part of [the publishing hold](#publishing-hold). Once it is lifted and the owner approves the entry:
+
 1. Verify the approved version has been published to npm and the site release is live. The workflow refuses to run until the live server card matches `server.json`.
-2. Dispatch [Publish ToolDrawer to the MCP Registry](https://github.com/r3dbars/tooldrawer-dev/actions/workflows/publish-mcp.yml) on the private repository's `main` after the release. The workflow checks the public registry after publishing. If verification fails, check the listing before retrying. A retry skips a version that already exists.
+2. Dispatch the migrated [registry workflow](../.github/workflows/publish-mcp.yml) on `main` after the release. The workflow checks the public registry after publishing. If verification fails, check the listing before retrying. A retry skips a version that already exists.
 3. Verify the listing from a signed-out shell:
 
    ```sh
@@ -129,7 +114,7 @@ The registry stores metadata only. It checks that the publisher controls the `io
    Expect one server named `io.github.r3dbars/tooldrawer` at the released version, with the remote and the npm package.
 4. Record the version and date with the release notes.
 
-For a manual publish instead, install `mcp-publisher`, run `mcp-publisher login github` as `r3dbars`, then `mcp-publisher publish` from the repository root. The same release rules apply.
+The hold covers manual publishing too. Afterward, for a manual publish, install `mcp-publisher`, run `mcp-publisher login github` as `r3dbars`, then `mcp-publisher publish` from the repository root. The same release rules apply.
 
 Each later release must bump all three versions together, as [the agent CLI guide](agent-cli.md#maintaining-the-package) describes, and then run the workflow again.
 

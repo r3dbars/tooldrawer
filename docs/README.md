@@ -52,6 +52,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. If an 
 | --- | --- |
 | [Browser QA](browser-qa.md) | Reproducing bugs and browser test runs |
 | [Sample checks](sample-checks.md) | Checking built-in samples and their exports |
+| [Sample provenance](sample-provenance.md) | Where sample media, fonts and logos came from |
 | [Surface parity](parity.md) | Proving the website, chat panel, CLI and local MCP give the same result |
 | [End-to-end proofs](proofs.md) | Running a whole flow and checking its real output |
 | [Local image generator](flux-dev.md) | Run the private WebGPU preview and reuse a saved model |
@@ -60,7 +61,7 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. If an 
 | [Host acceptance](host-acceptance.md) | Signed-in checks in Claude, ChatGPT and Grok Bot |
 | [Directory acceptance](directory-acceptance.md) | Checks for the focused directory edition |
 | [Voice verification](voice-verification.md) | Checking Text to Speech around a release |
-| [Automatic checks on this Mac](ci-local.md) | Everyday GitHub jobs on Justin's Mac, local receipts, and what only GitHub can show |
+| [Local and hosted checks](ci-local.md) | Reproduce trusted changes locally and check results across systems on GitHub |
 | [Agent loops](agent-loop.md) | Scores, the release gate, heavy-job slots, triage and fixes |
 
 ## Reporting

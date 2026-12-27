@@ -2,9 +2,11 @@
 
 ToolDrawer gives people and their agents a library of small AI tools that run on their own devices. Each tool does one job. The agent chooses how to combine tools for the outcome the person wants. Skills capture combinations worth repeating. Start any new tool with the [new tool playbook](docs/new-tool-playbook.md).
 
-## Public forks
+## One public repository
 
-If you cloned the public repository or a fork of it, start with [Contributing](CONTRIBUTING.md). Branch from public `main` in your fork. The `dev` branch, development pushes and release steps below apply only to the private maintainer checkout.
+Development happens in the open at [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer). `dev` holds work in progress. `main` holds released work. Everything pushed here is public at once, including branches, commit messages and pull requests.
+
+If you are not a maintainer, start with [Contributing](CONTRIBUTING.md). Work on a branch in your fork and open a pull request into `dev`. The release steps below are for the owner. Cloning the repository, opening a pull request or having one merged gives nobody access to production.
 
 ## How we build
 
@@ -64,15 +66,16 @@ These folders have their own short guide: what each file is for, what is generat
 ## Development and releases
 
 - New checkout: install Node.js 24 or 26 and Bun at the version in `.bun-version`, then run `npm ci` and `npm ci --prefix packages/tooldrawer`. `npm run check` and `npm run check:fast` build the UI for you. Before you run one test file yourself, run `npm run build:ui`, or it cannot find `html.generated.js`.
-- Work on `dev`. Check the branch and working tree before edits. Keep other people's changes intact. For concurrent work use a short-lived branch off `dev` and integrate it into `dev`.
+- Start a short-lived branch from the latest `dev` and bring it back through a pull request into `dev`. Check the branch and working tree before edits. Keep other people's changes intact.
 - Run `npm run dev` for a local preview and close it when you finish. While editing, `npm run check:fast -- --direct` runs the tests that load your changed files, in seconds. `npm run check:fast` runs the tests and checks that cover your change. Run `npm run check` before handing off. For inference changes also run the browser benchmark ([model benchmarks](docs/model-benchmarks.md#reproduce)) and verify real output by ear, eye or reading.
 - `npm run check` runs the unit, package and discovery tests and checks a local Worker. It opens no page or chat panel, so also run the [matching browser test](docs/browser-qa.md#pick-the-smallest-matching-test) for anything people see. The first run needs the network: the package tests download the speech and photo models, under 100 MB. On a computer with ffmpeg and a Chrome that can save MP4, they also run the real video tools and download those models, over half a gigabyte.
 - At most three heavy jobs run at once on a shared machine: `npm run check`, `npm run qa`, `npm run bench:models`, other headless Chrome and `claude -p`. Run each one in a slot, such as `npm run loop:slot -- run --owner "<task>" -- npm run check`, which waits its turn. `loop:fix`, `loop:auto`, `loop:targets`, `loop:audit-traffic`, `proof` and `score:candidate` take [their own](docs/agent-loop.md#heavy-job-slots).
 - Give each concurrent browser QA run its own `QA_PORT`. Never stop another run that holds the default port.
-- "Commit", "push", "save" and "show me" refer to development only. Push experiments to `origin/dev`. Keep previews local unless Justin requests a shared preview.
-- Production requires Justin's explicit request to release or go live. Use `npm run release` on a clean, pushed `dev` that contains `origin/main`, and use its exact command for the approved commit. Recheck if the candidate changed. Never push directly to main. Never deploy with Wrangler yourself: [a guard](scripts/guard-deploy.mjs) refuses it. Publishing `tooldrawer` to npm or an MCP registry is also a production release.
+- "Commit", "push", "save" and "show me" refer to development only. A push is public, so read the full diff and the commit messages first. Push a development branch, never `main`, and never force push `dev` or `main`. Keep private experiments and previews local unless Justin requests a shared preview.
+- Production requires Justin's explicit request to release or go live. A merged pull request, a passing check or write access is not that request. Never push directly to main. Never deploy with Wrangler yourself: [a guard](scripts/guard-deploy.mjs) refuses it. Publishing `tooldrawer` to npm or an MCP registry is also a production release.
+- **Publishing from this repository is on hold.** The release scripts and publishing workflows were written for an earlier private setup. Do not run `npm run release -- --publish` or dispatch a publishing workflow, even as a rehearsal, until they are migrated separately and Justin lifts [the hold](docs/distribution.md#publishing-hold). After that, release only a clean, pushed `dev` that contains `origin/main`, with the exact command `npm run release` prints for the approved commit. Recheck if the candidate changed.
 - After publishing, verify the public site and report the release tag and remaining test gaps, including signed-in hosts (`npm run verify:connectors -- --status`). Keep the local checkout on `dev`.
-- The development remote is the private `r3dbars/tooldrawer-dev`. The public `r3dbars/tooldrawer` is a release mirror with its own history. Never add it as a remote here or push this history, a branch or a tag to it. Update it only when Justin asks, following [the mirror steps](docs/distribution.md#github).
+- Never add an older private checkout as a remote here, and never push its branches, tags or commits. Bring over an outstanding patch as a reviewed diff on a new branch. Commit with a GitHub no-reply address. See [the repository rules](docs/distribution.md#github).
 - Keep model execution local and preserve the no-account flow. The one exception is ToolDrawer Pro, the paid tier for open-weight models that cannot run on a phone or laptop even after shrinking. Nothing is built yet. New services, hosted infrastructure, GPU spend and pricing need Justin's approval. Read [its rules](docs/new-tool-playbook.md#5b-pro-too-big-for-a-device) first.
 
 ## Privacy and repo hygiene
