@@ -1,96 +1,69 @@
-[![ToolDrawer · Free AI tools that run on your device](docs/images/drawer.webp)](https://tooldrawer.app/)
+<a href="https://tooldrawer.app/"><img src="docs/images/showcase/tooldrawer-hero.gif" alt="ToolDrawer · Free AI tools on your device" width="100%"></a>
 
-<p align="center">
-  <a href="https://tooldrawer.app/"><strong>Open ToolDrawer</strong></a> ·
-  <a href="#add-tooldrawer-to-your-ai">Connect your AI</a> ·
-  <a href="#in-the-terminal">Use the CLI</a> ·
-  <a href="docs/architecture.md">How it works</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a>
-</p>
+<p align="center"><a href="https://tooldrawer.app/tools">Try the tools</a> · <a href="#add-tooldrawer-to-your-ai">Connect your AI</a> · <a href="#in-the-terminal">Use the CLI</a> · <a href="#help-build-tooldrawer">Contribute</a></p>
 
-[Read a draft aloud](https://tooldrawer.app/free-text-to-speech), [transcribe a voice memo](https://tooldrawer.app/transcribe) or [cut the background out of a photo](https://tooldrawer.app/cutout). Most of the tools work on a phone, and none needs an account or an install.
+**Eleven free tools. No account.** Pick a sample or drop in your own file. The model downloads to your browser and runs on your device.
 
-## Text to Speech
+## See what you can make
 
-Open [Text to Speech](https://tooldrawer.app/voice) and press **Play**. You'll hear a short story about a radio. Choose **Edit text**, paste your own paragraph and play it again. If you like the take, **Save** gives you a WAV.
+<table>
+<tr>
+<td width="50%" valign="top"><a href="https://tooldrawer.app/cutout"><img src="docs/images/showcase/headphones-reveal.gif" alt="Remove a background" width="100%"></a><br><strong><a href="https://tooldrawer.app/cutout">Remove a background</a></strong><br>Keep the headphones. Save a transparent PNG.</td>
+<td width="50%" valign="top"><a href="https://tooldrawer.app/upscale"><img src="docs/images/showcase/parrot-upscale.gif" alt="Parrot at 224 × 224 compared with the 896 × 896 ToolDrawer result" width="100%"></a><br><strong><a href="https://tooldrawer.app/upscale">Enlarge a small image</a></strong><br>Watch the fine feathers around the parrot’s eye as the divider moves.</td>
+</tr>
+</table>
 
-The sample can play while the model downloads. Your first custom script may take a little longer.
+<table>
+<tr>
+<td width="50%" valign="top"><a href="https://tooldrawer.app/transcribe"><img src="docs/images/showcase/speech-to-text.gif" alt="Transcribe a recording" width="100%"></a><br><strong><a href="https://tooldrawer.app/transcribe">Transcribe a recording</a></strong><br>Replay a word before you save the transcript.</td>
+<td width="50%" valign="top"><a href="https://tooldrawer.app/clean-audio"><img src="docs/images/showcase/clean-audio-poster.png" alt="Clean up a recording" width="100%"></a><br><strong><a href="https://tooldrawer.app/clean-audio">Clean up a recording</a></strong><br>Listen for the fan in the pauses between words.</td>
+</tr>
+</table>
 
-<p align="center">
-  <a href="https://tooldrawer.app/voice"><img width="480" src="docs/images/voice.webp" alt="Text to Speech paused on Every morning, with the words highlighted above the waveform"></a>
-</p>
+## Give your words a voice
 
-[Watch the voiceover demo](https://tooldrawer.app/listing/voiceover-demo.mp4) · [Make a voiceover for a video](https://tooldrawer.app/ai-voiceover)
+<a href="https://tooldrawer.app/voice"><img src="docs/images/showcase/voiceover.gif" alt="A bakery announcement read aloud, with words highlighted during playback" width="100%"></a>
 
-## Remove a background or enlarge a photo
+Paste a script, pick an English voice and listen. Save the take as a WAV. [Watch with sound ↗](https://tooldrawer.app/listing/voiceover-demo.mp4)
 
-Use your own files or download the [headphones](public/examples/studio.webp) and [radio dial](public/examples/dial.webp) from the website examples.
+## Finish an edit
 
-| [Background Remover](https://tooldrawer.app/remove-background) | [Image Upscaler](https://tooldrawer.app/upscale-small-image) |
-| --- | --- |
-| ![Headphones on a transparent background](docs/images/cutout.webp) | ![An enlarged radio dial beside the original](docs/images/upscale.webp) |
-| Choose the headphones. Switch between white and dark to check the headband. Pick **Transparent** and save the PNG. | Choose the dial. Zoom in and drag the divider to compare the tick marks with the original before saving. |
+<img src="docs/images/showcase/hero-pixel.webp" alt="A captioned lighthouse scene, pixel-art headphones on a transparency grid, shortened recording and speaker timeline" width="100%">
 
-## Clean up a recording or turn it into text
+- [Remove fillers and long pauses](https://tooldrawer.app/edit-video) while keeping the picture and sound together.
+- [Turn a wide shot into a vertical clip](https://tooldrawer.app/reframe-video) that follows the speaker.
+- [Find a moment](https://tooldrawer.app/find-moments) and save a clip or still.
+- [See who spoke when](https://tooldrawer.app/identify-speakers) in a conversation.
+- [Remove background music](https://tooldrawer.app/remove-music) to hear the dialogue.
 
-| [Clean Up Audio](https://tooldrawer.app/remove-background-noise) | [Speech to Text](https://tooldrawer.app/free-transcription) |
-| --- | --- |
-| ![Original and cleaned versions of a street recording with a shared playhead](docs/images/clean-audio.webp) | ![The seven words transcribed from kite.wav, with the recording beside the text](docs/images/transcribe.webp) |
-| Try the street recording. Switch between **Original** and **Cleaned** as it plays. Listen for the quiet words before you save the WAV. | Choose a recording or record yourself. Replay names and numbers, fix any mistakes, then copy the words or download a TXT file. |
+## Add a voiceover and captions to a video
 
-## Put captions on a video
+<a href="https://tooldrawer.app/add-captions"><img src="docs/images/showcase/lighthouse-captioned.gif" alt="A lighthouse and a boat flash back and forth as the narration is captioned" width="100%"></a>
 
-[Add Captions](https://tooldrawer.app/add-captions) puts the words on an English video as they’re spoken. Choose a video in desktop Chrome, try six styles, fix any mistakes in **Edit text** and select **Save video**. The captions stay visible in the saved copy. [Add captions to a video](https://tooldrawer.app/add-captions-to-video) · [Show each word as it’s spoken](https://tooldrawer.app/word-by-word-captions) · [How caption timing works](docs/add-captions.md)
+“Every night at sea, the lighthouse blinks twice. And the little boat blinks back.”
 
-## Cut words out of a video
-
-Open [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in Chrome on a computer and choose a video of someone speaking English, up to 30 minutes long. Press **Clean up video** to cut the ums and shorten the long pauses. **Remove fillers** and **Shorten pauses** do one at a time, and you can delete any other words in the transcript. Play the preview before you choose **Save video**. Your original file doesn't change.
-
-The models are about 580 MB on first use and run on your processor. The tool removes parts of a video. It doesn't add captions, music or effects. [Remove ums and pauses from a video](https://tooldrawer.app/remove-filler-words) · [Cut long pauses from a talking-head video](https://tooldrawer.app/remove-pauses-from-video) · [What to check and where the models come from](docs/edit-video.md)
-
-## Make a wide video vertical
-
-Open [Reframe Video](https://tooldrawer.app/reframe-video) in Chrome on a computer and choose a wide video, up to 30 minutes long. It crops to 9:16 and follows the person talking. Select a section on the timeline. You can pick a different person, stack two people or keep the whole picture. Then choose **Save video**. Your original file doesn't change.
-
-The models are about 23 MB. If you want to cut words as well, start with [Remove Fillers & Pauses](https://tooldrawer.app/edit-video). [Turn a horizontal video vertical](https://tooldrawer.app/horizontal-to-vertical-video) · [Crop a wide video to 9:16](https://tooldrawer.app/vertical-video-9-16) · [What to check and where the models come from](docs/reframe-video.md)
-
-## Search footage, identify speakers and remove music
-
-- [Find Video Moments](https://tooldrawer.app/find-moments) indexes a video locally so you can search scenes by text, drop a reference photo or pull highlights. [Search a video for moments by text or photo](https://tooldrawer.app/find-video-moments) · [Find highlight moments in a video](https://tooldrawer.app/find-video-highlights)
-- [Identify Speakers](https://tooldrawer.app/identify-speakers) runs local speaker diarization for up to 8 speakers, lets you rename speakers inline and saves JSON, SRT, VTT or TXT. [See who spoke when in a recording](https://tooldrawer.app/who-is-speaking) · [Identify speakers in an audio recording](https://tooldrawer.app/identify-speakers-in-audio)
-- [Remove Background Music](https://tooldrawer.app/remove-music) separates spoken dialogue from songs and soundtracks locally so you can preview and save Voice only or Music only. [Remove background music and keep the voice](https://tooldrawer.app/remove-background-music) · [Remove music from a video and keep the voice](https://tooldrawer.app/remove-music-from-video)
-
-## Why I built it
-
-<img align="right" width="182" src="public/art/justin-gpu.webp" alt="Hi, I’m Justin.">
-
-I think some of the most exciting work in AI right now is happening with open-weight models.
-
-Every week, I see something on Hugging Face and think, *Oh, that’s really cool. I know exactly what I’d use that for.*
-
-Then I start figuring out how to actually use it.
-
-Do I need to set up Python? Can I run it with Ollama? Has somebody built an app for this, or am I going to have to build one myself?
-
-Honestly, it’s a bit of a mess. And I think it’s keeping a lot of people from using some really incredible technology.
-
-So I started building the little apps I wish came with these models. I put them all in one place and called it ToolDrawer.
-
-I love figuring out how small I can make a model and still get a good result. Can I get it to run on my phone? Can I send you a link and have it work on yours?
-
-I also built an MCP server so you can use the same tools from your favorite AI agent.
-
-The next time you see something really cool on Hugging Face, I want you to be one click away from trying it.
-
-[Justin on GitHub](https://github.com/r3dbars) · [X @betkerbuilds](https://x.com/betkerbuilds) · [Why I built it](https://tooldrawer.app/#why)
+For this lighthouse clip, we used [Text to Speech](https://tooldrawer.app/voice) to narrate those two lines, then [Add Captions](https://tooldrawer.app/add-captions) to time the gold highlights to the voice.
 
 ## Add ToolDrawer to your AI
+
+Connect ChatGPT, Claude or another MCP client to this address.
+
+```text
+https://tooldrawer.app/mcp
+```
+
+Try asking *“Open ToolDrawer so I can clean up a noisy voice memo.”* Choose your recording in the tool panel. Files attached to the chat go to your chat provider.
+
+<details>
+<summary>Setup guides for ChatGPT and Claude</summary>
 
 [ChatGPT](https://tooldrawer.app/install#chatgpt) · [Claude](https://tooldrawer.app/install#claude) · [Agents & terminal](https://tooldrawer.app/install#agents)
 
 Choose your app above or add `https://tooldrawer.app/mcp` as a remote Model Context Protocol (MCP) server with no authentication. Ask **“Can you clean up a noisy voice memo?”** You should get a panel or a link. Choose your recording there.
 
 **For private work**, open the [website](https://tooldrawer.app/) and choose the file there. ToolDrawer processes it on your device. Your chat provider sees what you put in chat. The hosted server receives tool arguments, including any script your assistant sends. Sharing a result with chat gives the host that result. [Privacy and diagnostics](https://tooldrawer.app/support#privacy)
+
+</details>
 
 <details>
 <summary>Connect Claude Code, Codex or Gemini CLI to the hosted panels</summary>
@@ -109,14 +82,19 @@ gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
 
 ## In the terminal
 
-With [Node.js](https://nodejs.org/) 20.12 or newer, run these in an empty folder. The first command makes the recording in the Speech to Text screenshot. The second reads it back.
+<img src="docs/images/showcase/terminal.gif" alt="The transcribe command turns kite.wav into a subtitle file" width="100%">
+
+With Node.js 20.12 or newer, try this in an empty folder. The first run downloads the package and each model as needed.
 
 ```sh
 npx -y tooldrawer speak "The red kite sailed over the dunes." -o kite.wav
-npx -y tooldrawer transcribe kite.wav
+npx -y tooldrawer transcribe kite.wav --format srt -o kite.srt
 ```
 
-Play `kite.wav` and compare it with the transcript. You should see “The red kite sailed over the dunes.”
+[CLI guide](docs/agent-cli.md) · [npm package](https://www.npmjs.com/package/tooldrawer)
+
+<details>
+<summary>More CLI examples and local media workflows</summary>
 
 The [npm package](https://www.npmjs.com/package/tooldrawer) at 0.10.0 or later runs eight website tools. This checkout has eleven, including Find Video Moments, Identify Speakers and Remove Background Music. Reframe Video and batch jobs need 0.9.0 or later. Run `npx -y tooldrawer list` to see which tools your copy has. [Compare versions](docs/agent-cli.md#which-tools-are-installed).
 
@@ -136,28 +114,6 @@ npx -y tooldrawer reframe-video talk-edited.mp4 -o talk-vertical.mp4
 
 If your agent needs to read and write files, [connect the local MCP server](llms-install.md) on the machine that holds them. It runs from npm with one command. Your agent may pass results back to its provider.
 
-## Tool reference
-
-| Browser | Hosted MCP |
-| --- | --- |
-| [Text to Speech](https://tooldrawer.app/voice) | `read_aloud` |
-| [Speech to Text](https://tooldrawer.app/transcribe) | `transcribe_audio` |
-| [Clean Up Audio](https://tooldrawer.app/clean-audio) | `clean_audio` |
-| [Background Remover](https://tooldrawer.app/cutout) | `cutout` |
-| [Image Upscaler](https://tooldrawer.app/upscale) | `upscale` |
-| [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) | `edit_video` |
-| [Add Captions](https://tooldrawer.app/add-captions) | `add_captions` |
-| [Reframe Video](https://tooldrawer.app/reframe-video) | `reframe_video` |
-| [Find Video Moments](https://tooldrawer.app/find-moments) | `find_moments` |
-| [Identify Speakers](https://tooldrawer.app/identify-speakers) | `identify_speakers` |
-| [Remove Background Music](https://tooldrawer.app/remove-music) | `remove_music` |
-
-The hosted server has 11 panels available through 11 tool calls. Two more calls help an assistant find a tool (`find_tool`) or open one by name (`open_tool`).
-
-[CLI and local MCP names](docs/agent-cli.md) · [Live schemas](https://tooldrawer.app/tools.json) · [Follow a request through the code](docs/architecture.md)
-
-## Local media workflows
-
 With version 0.9.0 or later, an agent can [process a folder with one command](docs/agent-cli.md#many-files-in-one-command). For example, to save a transcript for each meeting, run the command below.
 
 ```sh
@@ -169,6 +125,33 @@ The reply gives counts and a manifest path. The words stay in the files until th
 [Explore the agent skills](docs/agent-skills.md) · [Try the models](examples/local-media/models.md) · [Search the ONNX directory](https://tooldrawer.app/local-models.html)
 
 [Run five examples with the CLI](examples/local-media/README.md) · [Compare local models](https://tooldrawer.app/local-model-benchmarks.html) · [Reproduce the benchmark](docs/model-benchmarks.md)
+
+</details>
+
+## Tool reference
+
+<details>
+<summary>Browser tools, hosted MCP calls and guides</summary>
+
+| Browser | Hosted MCP | Guides |
+| --- | --- | --- |
+| [Text to Speech](https://tooldrawer.app/voice) | `read_aloud` | [Free text to speech with WAV download](https://tooldrawer.app/free-text-to-speech) · [Make a voiceover for a video](https://tooldrawer.app/ai-voiceover) |
+| [Speech to Text](https://tooldrawer.app/transcribe) | `transcribe_audio` | [Transcribe without uploading](https://tooldrawer.app/free-transcription) |
+| [Clean Up Audio](https://tooldrawer.app/clean-audio) | `clean_audio` | [Remove background noise from a recording](https://tooldrawer.app/remove-background-noise) |
+| [Background Remover](https://tooldrawer.app/cutout) | `cutout` | [Remove a background without uploading](https://tooldrawer.app/remove-background) |
+| [Image Upscaler](https://tooldrawer.app/upscale) | `upscale` | [Enlarge a small image up to 4×](https://tooldrawer.app/upscale-small-image) |
+| [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) | `edit_video` | [Remove ums and pauses from a video](https://tooldrawer.app/remove-filler-words) |
+| [Add Captions](https://tooldrawer.app/add-captions) | `add_captions` | [Show each word as it’s spoken](https://tooldrawer.app/word-by-word-captions) |
+| [Reframe Video](https://tooldrawer.app/reframe-video) | `reframe_video` | [Turn a horizontal interview vertical](https://tooldrawer.app/horizontal-to-vertical-video) |
+| [Find Video Moments](https://tooldrawer.app/find-moments) | `find_moments` | [Search a video for moments by text or photo](https://tooldrawer.app/find-video-moments) |
+| [Identify Speakers](https://tooldrawer.app/identify-speakers) | `identify_speakers` | [See who spoke when in a recording](https://tooldrawer.app/who-is-speaking) |
+| [Remove Background Music](https://tooldrawer.app/remove-music) | `remove_music` | [Remove background music from a voice recording](https://tooldrawer.app/remove-background-music) |
+
+The hosted server has 11 panels available through 11 tool calls. Two more calls help an assistant find a tool (`find_tool`) or open one by name (`open_tool`).
+
+[CLI and local MCP names](docs/agent-cli.md) · [Live schemas](https://tooldrawer.app/tools.json) · [Follow a request through the code](docs/architecture.md)
+
+</details>
 
 <details>
 <summary>31 step-by-step guides with a working browser tool</summary>
@@ -207,10 +190,36 @@ The reply gives counts and a manifest path. The words stay in the files until th
 
 </details>
 
+## Where do my files go?
+
+<img src="docs/images/showcase/files-stay.webp" alt="The model downloads to your device. The recording and cleaned copy stay there. Usage reports can be disabled." width="100%">
+
+On the website, your browser reads the file and saves the result locally. You can turn off usage reports. With a connected assistant, its tool requests can include text such as a script to read aloud.
+
+[What gets reported](docs/telemetry.md#rules) · [Follow a file through the code](docs/architecture.md) · [Inspect the models](src/tools/model-files.json)
+
+## Why I built ToolDrawer
+
+I’m constantly finding incredible AI models on Hugging Face that I want to try. The problem is figuring out how to actually use them.
+
+I wanted to make that as simple as clicking a link.
+
+So I started building little tools that let anyone use these models directly in their browser, for free, on their own device.
+
+I love figuring out how to make these models smaller, faster, and accessible to more people.
+
+The next time you see something really cool on Hugging Face, I want you to be one click away from trying it.
+
+**Found a model you’d love to see in ToolDrawer?** I'd love for you to [contribute](CONTRIBUTING.md) or [open an issue](https://github.com/r3dbars/tooldrawer/issues/new?template=idea.yml) and tell me about it. Let's build this together.
+
+— [Justin](https://github.com/r3dbars)
+
 ## Help build ToolDrawer
 
-Try a sample on your phone. Did the first tap do what you expected? Did the saved file match what you saw or heard? [Tell us where it went wrong](https://github.com/r3dbars/tooldrawer/issues/new/choose). A short example we can repeat helps more than a private recording.
+Try a sample on your phone. Did the first tap do what you expected? Did the saved file match what you saw or heard? [Tell us what happened](https://github.com/r3dbars/tooldrawer/issues/new/choose) with an example we can repeat.
 
-If you want to write code, [run your fork](CONTRIBUTING.md) and [pick a place to start](docs/README.md). Read [how we design a tool](docs/app-design.md) before adding a control. Have a model in mind? Tell us what you’d use it for and how you’d check the result.
+[Run your own copy](CONTRIBUTING.md) · [Design a tool](docs/app-design.md) · [Add a model](docs/new-tool-playbook.md)
 
-[Support](SUPPORT.md) · [Report a security issue privately](SECURITY.md) · [MIT license](LICENSE) · [Model and library notices](public/licenses/)
+---
+
+[MIT license](LICENSE) · [Model notices](public/licenses) · [Security](SECURITY.md) · [Support](SUPPORT.md)
