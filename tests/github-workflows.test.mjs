@@ -21,13 +21,13 @@ test("npm publication requires a manual request for the exact public main commit
 test("only the isolated publish job gets an identity, and it must use the checked tarball", async () => {
   const yml = await read("workflows/publish-npm.yml");
   const [verify, publish] = yml.split("\n  publish:\n");
-  assert.match(verify, /^permissions:\n  contents: read\n+\S/m);
+  assert.match(verify, /^permissions:\n  contents: read\n  actions: read # [^\n]+\n+\S/m);
   assert.doesNotMatch(verify, /^ +permissions:|id-token: write/m);
   assert.match(verify, /npm test --prefix packages\/tooldrawer/);
   assert.match(verify, /npm pack --json/);
   assert.match(verify, /npm publish .*--dry-run/);
   assert.match(publish, /needs: verify/);
-  assert.match(publish, /^    permissions:\n      contents: read\n      id-token: write\n+    \S/m);
+  assert.match(publish, /^    permissions:\n      contents: read\n      actions: read\n      id-token: write\n+    \S/m);
   assert.doesNotMatch(publish, /actions\/checkout|npm (ci|install)|secrets\./);
   const send = publish.indexOf("npm publish ./tooldrawer.tgz --ignore-scripts");
   for (const check of ["openssl dgst -sha512", '"$EXPECTED"', "commits/main", "has($v)", "($v | parts) >"]) {
@@ -40,6 +40,25 @@ test("only the isolated publish job gets an identity, and it must use the checke
   assert.ok(publish.indexOf(".dist.integrity == $hash") > send);
   assert.ok(publish.indexOf('."dist-tags"[$tag] == $v') > send);
   assert.match(publish, /exit 1\s*$/);
+});
+
+test("npm publication needs a green Check for this commit's push to main, with no override", async () => {
+  const yml = await read("workflows/publish-npm.yml");
+  const [verify, publish] = yml.split("\n  publish:\n");
+  const filter = yml.match(/^  CHECK_IS_GREEN: >-\n((?: {4}.+\n)+)/m)?.[1].replace(/\s+/g, " ").trim();
+  assert.equal(filter, '[.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and ' +
+    '.event == "push" and .head_repository.full_name == $repo)] | max_by(.run_number) | ' +
+    '.status == "completed" and .conclusion == "success"');
+  const query = 'gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=100" > check-runs.json';
+  const gate = /jq -e --arg sha "\$GITHUB_SHA" --arg repo "\$GITHUB_REPOSITORY" "\$CHECK_IS_GREEN" check-runs\.json \|\| \{\n +echo "::error::[^\n]+\n +exit 1\n +\}/;
+  // Before the commit's code runs, and again just before npm.
+  for (const [job, next] of [[verify, "actions/checkout@"], [publish, "npm publish ./tooldrawer.tgz"]]) {
+    const at = job.search(gate);
+    assert.ok(job.includes(query) && job.indexOf(query) < at && at < job.indexOf(next), next);
+  }
+  const inputs = yml.match(/^    inputs:\n([\s\S]*?)^permissions:/m)[1];
+  assert.deepEqual([...inputs.matchAll(/^ {6}([\w-]+):$/gm)].map(m => m[1]), ["commit", "version", "tag", "integrity", "publish"]);
+  assert.doesNotMatch(yml, /inputs\.override|continue-on-error/i);
 });
 
 test("npm hands one verified tarball to the publish workspace in the same run", async () => {
@@ -114,18 +133,19 @@ test("local package workflow preserves full OS matrix, container check, cache sa
   assert.match(yml, /node: \$\{\{ needs\.engines\.outputs\.floor \}\}/);
 
   const jobsSection = yml.split(/^jobs:\n/m)[1] ?? "";
-  const hostedIf = /^ {4}if: github\.repository != 'r3dbars\/tooldrawer-dev' \|\| github\.event_name == 'workflow_dispatch'$/m;
   for (const jobName of ["engines", "verify", "container"]) {
     const match = jobsSection.match(new RegExp(`^ {2}${jobName}:\\n([\\s\\S]*?)(?=^ {2}[\\w-]+:\\n|(?![\\s\\S]))`, "m"));
     assert.ok(match, `missing ${jobName} job`);
     const body = match[1];
-    assert.match(body, hostedIf, `${jobName} runs in the public repository and on a hand start`);
+    assert.doesNotMatch(body, /^ {4}if:/m, `${jobName} must always run`);
     assert.doesNotMatch(body, /^\s+exclude:/m, `${jobName} matrix must not exclude platforms`);
     assert.doesNotMatch(body, /^\s+continue-on-error:/m, `${jobName} must not swallow failures`);
   }
 
   assert.match(yml, /node --test tests\/local-package\.test\.mjs/);
-  assert.match(yml, /image: node:22-bookworm-slim/);
+  const container = yml.split(/^  container:$/m)[1];
+  assert.match(container, /image: node:22-bookworm-slim/);
+  assert.match(container, /^    defaults:\n      run:\n        shell: bash$/m);
   assert.match(yml, /bash scripts\/container-npx-check\.sh/);
   assert.match(yml, /node scripts\/verify-local-package\.mjs/);
   assert.match(yml, /--npm-cache/, "verify-local-package must receive an isolated empty --npm-cache");
@@ -191,25 +211,20 @@ test("MCP publication requires the private live main, npm and a matching registr
   assert.ok(yml.lastIndexOf(".version == $expected[0].version") > publish);
 });
 
-test("only the private repository uses Justin's Mac, and never for Dependabot", async () => {
-  for (const name of ["check.yml", "local-package.yml"]) {
+test("checks run on GitHub-hosted machines with a read-only token and no secrets", async () => {
+  const hosted = ["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"];
+  for (const [name, count] of [["check.yml", 2], ["local-package.yml", 3]]) {
     const yml = await read(`workflows/${name}`);
-    const lines = yml.split("\n").filter(line => line.includes("tooldrawer-mac"));
-    assert.equal(lines.length, 1, `${name} has one Mac job`);
-    const job = yml.slice(0, yml.indexOf(lines[0]) + lines[0].length).split(/^ {2}[\w-]+:$/m).at(-1);
-    assert.match(job, /github\.repository == 'r3dbars\/tooldrawer-dev' &&/, name);
-    assert.match(job, /pull_request\.user\.login != 'dependabot\[bot\]'/, name);
-  }
-  const check = await read("workflows/check.yml");
-  assert.match(check, /^ {4}runs-on: tooldrawer-mac$/m);
-  const pack = await read("workflows/local-package.yml");
-  assert.match(pack, /pull_request\.user\.login != 'dependabot\[bot\]' && 'tooldrawer-mac' \|\| 'ubuntu-latest'/);
-});
-
-test("the full set of systems runs in the private repository only by hand", async () => {
-  const jobs = (await read("workflows/local-package.yml")).split(/^jobs:$/m)[1].split(/^ {2}(?=[\w-]+:$)/m).slice(1);
-  for (const id of ["engines", "verify", "container"]) {
-    const job = jobs.find(j => j.startsWith(id + ":"));
-    assert.match(job, /^ {4}if: github\.repository != 'r3dbars\/tooldrawer-dev' \|\| github\.event_name == 'workflow_dispatch'$/m, id);
+    const jobs = yml.split(/^jobs:$/m)[1].split(/^ {2}(?=[\w-]+:$)/m).slice(1);
+    assert.equal(jobs.length, count, name);
+    for (const job of jobs) {
+      const runsOn = job.match(/^ {4}runs-on: (.+)$/m)?.[1];
+      const systems = runsOn === "${{ matrix.os }}" ? job.match(/^ {8}os: \[(.+)\]$/m)[1].split(", ") : [runsOn];
+      for (const [, os] of job.matchAll(/^ {10}- os: (.+)$/gm)) systems.push(os);
+      for (const os of systems) assert.ok(hosted.includes(os), `${name}: ${os}`);
+    }
+    assert.equal(yml.match(/^ *permissions:/gm).length, 1, name);
+    assert.match(yml, /^permissions:\n {2}contents: read\n\n/m, name);
+    assert.doesNotMatch(yml, /self-hosted\n|pull_request_target|workflow_run|secrets[.[]|github\.token|github\.repository\b/, name);
   }
 });

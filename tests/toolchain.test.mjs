@@ -49,9 +49,6 @@ test("npm publish works only in the CLI's folder", () => {
   assert.equal(JSON.parse(read("packages/tooldrawer/package.json")).private, undefined);
 });
 
-const HOSTED_CHECK_IF = "github.repository != 'r3dbars/tooldrawer-dev' || github.event.pull_request.user.login == 'dependabot[bot]'";
-const MAC_CHECK_IF = "github.repository == 'r3dbars/tooldrawer-dev' && github.event.pull_request.user.login != 'dependabot[bot]' && github.ref != 'refs/heads/main'";
-
 // Verify every active job/matrix shard in check.yml executes and covers all of STEPS.
 function assertCheckWorkflowCoverage(ci) {
   const jobsSection = ci.split(/^jobs:\n/m)[1];
@@ -61,20 +58,10 @@ function assertCheckWorkflowCoverage(ci) {
 
   const covered = new Set();
   const unitShards = [];
-  let sawMac = false;
   for (const [, jobName, body] of jobBlocks) {
     const jobIf = body.match(/^ {4}if: (.+)$/m)?.[1];
-    if (jobName === "mac") {
-      assert.equal(jobIf, MAC_CHECK_IF, "mac job runs only on the private repository, never for Dependabot or main");
-      assert.match(body, /^ {4}runs-on: tooldrawer-mac$/m);
-      assert.match(body, /npm run check:fast/);
-      assert.match(body, /npm run loop:slot/);
-      assert.match(body, /TOOLDRAWER_LOOP_HOME=/);
-      assert.doesNotMatch(body, /^\s+continue-on-error:/m, "mac job must not swallow failures");
-      sawMac = true;
-      continue;
-    }
-    assert.equal(jobIf, HOSTED_CHECK_IF, `job ${jobName} must skip the private Mac path except Dependabot`);
+    assert.equal(jobIf, undefined, `job ${jobName} must always run`);
+    assert.match(body, /^ {4}runs-on: ubuntu-latest$/m, `job ${jobName} must use a GitHub-hosted runner`);
     assert.doesNotMatch(body, /^\s+exclude:/m, `job ${jobName} matrix must not exclude shards`);
     assert.doesNotMatch(body, /^\s+continue-on-error:/m, `job ${jobName} must not swallow failures`);
     const matrixMatch = body.match(/^ {8}shard:\s*\[([^\]]+)\]/m);
@@ -139,7 +126,6 @@ function assertCheckWorkflowCoverage(ci) {
       "unit shards must cover 1..N without gaps or duplicates",
     );
   }
-  assert.equal(sawMac, true, "check.yml must keep the private Mac job");
 }
 
 test("CI runs every check step with SHA-pinned actions, cache safety and read-only permissions", () => {
@@ -154,6 +140,8 @@ test("CI runs every check step with SHA-pinned actions, cache safety and read-on
   assertCheckWorkflowCoverage(ci);
   // Prove disabling or weakening a shard in matrix, step `if:`, `exclude:`, or `continue-on-error:` fails.
   assert.throws(() => assertCheckWorkflowCoverage(ci.replace("shard: [1, 2]", "shard: [1]")));
+  assert.throws(() => assertCheckWorkflowCoverage(ci.replace("runs-on: ubuntu-latest", "if: false\n    runs-on: ubuntu-latest")));
+  assert.throws(() => assertCheckWorkflowCoverage(ci.replace("runs-on: ubuntu-latest", "runs-on: self-hosted")));
   assert.throws(() => assertCheckWorkflowCoverage(ci.replace("if: matrix.shard == 2", "if: false && matrix.shard == 2")));
   assert.throws(() => assertCheckWorkflowCoverage(ci.replace("shard: [1, 2]", "shard: [1, 2]\n        exclude:\n          - shard: 2")));
   assert.throws(() => assertCheckWorkflowCoverage(ci.replace("if: matrix.shard == 2", "if: matrix.shard == 2\n        continue-on-error: true")));

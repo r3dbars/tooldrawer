@@ -79,7 +79,7 @@ export async function clock(t, work, each) {
         await nextTurn();
       }
       if (outcome) break;
-      each?.(waited);
+      await each?.(waited);
       t.mock.timers.tick(100);
     }
   } finally {

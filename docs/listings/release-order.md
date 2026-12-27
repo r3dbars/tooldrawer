@@ -1,6 +1,6 @@
 # Release order
 
-Follow the [combined release checklist](../distribution.md#order-for-a-combined-release) for publication. It covers the approved source, public mirror, npm rehearsal and publication, site deployment and MCP Registry verification. Use each repository’s own commit ID. The site checks that the advertised package is already installable.
+Read the [publishing hold](../distribution.md#publishing-hold) before planning a release. The [combined release checklist](../distribution.md#order-for-a-combined-release) applies only after the owner lifts that hold.
 
 ## Separate directory follow-up
 

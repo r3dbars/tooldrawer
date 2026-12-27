@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { stat } from "node:fs/promises";
 import ort from "onnxruntime-node";
 import { step as stageStep } from "../core/stage.mjs";
@@ -80,13 +81,25 @@ export async function upscale({
   const [key, file] = PREPARE_TARGETS.upscale;
   const asset = await fetchAsset(key, file, { offline, onProgress, signal });
   signal?.throwIfAborted();
-  const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 }));
+  const options = { executionProviders: ["cpu"], logSeverityLevel: 3 };
+  // On small Mac VMs, workers spinning between convolutions compete with
+  // the threads still doing useful work. Let idle workers sleep instead.
+  const cores = availableParallelism();
+  if (process.platform === "darwin" && cores <= 4) {
+    options.intraOpNumThreads = cores;
+    options.extra = { session: { intra_op: { allow_spinning: "0" } } };
+  }
+  const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.bytes, options));
   let rgb;
   try {
+    // A 512px square otherwise processes four overlapping 290px tiles.
+    // Bound a single pass to 512² and retain the smaller tiles for large photos.
+    const plan = Math.max(source.width, source.height) <= 512
+      ? size => tilePlan(size, 512) : tilePlan;
     rgb = await stageStep("model_infer", () => realUpscale(source, ort, session, (tile, total) => {
       signal?.throwIfAborted();
       onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
-    }, tilePlan));
+    }, plan));
   } finally {
     await session.release();
   }

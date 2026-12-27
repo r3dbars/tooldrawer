@@ -51,6 +51,10 @@ const reframeStatus = (cached) => async () => ({ files: Array.from({ length: 6 }
 const originStatus = (count, bytesEach) => (cached) => async () => ({
   files: Array.from({ length: count }, (_, i) => ({ name: "o/" + i, bytes: bytesEach, cached })),
 });
+// The doctor command probes the real FFmpeg unless a test passes its own answer.
+const nativeReady = async () => ({
+  ffmpeg: true, ffprobe: true, h264: true, aac: true, canvas: true, captions: true, speakerTracking: true,
+});
 const options = (over = {}) => ({
   version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached,
   reframeStatus: reframeStatus(true),
@@ -341,9 +345,7 @@ describe("doctor checks", () => {
   it("maps a healthy machine with FFmpeg and Chrome to 11 ready tools", async () => {
     const report = await runDoctor(options({
       offline: true,
-      checkNative: async () => ({
-        ffmpeg: true, ffprobe: true, h264: true, aac: true, canvas: true, captions: true, speakerTracking: true,
-      }),
+      checkNative: nativeReady,
     }));
     assert.equal(report.ok, true);
     assert.equal(report.checks.ffmpeg.status, "ok");
@@ -496,7 +498,7 @@ describe("tooldrawer doctor command", () => {
   it("--json prints one report object and exits with its code", async () => {
     const out = capture();
     const code = await runCli(["doctor", "--json", "--site", "https://example.com"],
-      { stdout: out.stream, stderr: capture().stream, doctor: options({ site: undefined }) });
+      { stdout: out.stream, stderr: capture().stream, doctor: options({ site: undefined, checkNative: nativeReady }) });
     assert.equal(code, 0);
     const report = JSON.parse(out.text);
     assert.equal(report.ok, true);
@@ -510,7 +512,7 @@ describe("tooldrawer doctor command", () => {
   it("--json failure keeps the shared error shape", async () => {
     const out = capture();
     const code = await runCli(["doctor", "--json", "--offline"],
-      { stdout: out.stream, stderr: capture().stream, doctor: options({ nodeVersion: "18.0.0" }) });
+      { stdout: out.stream, stderr: capture().stream, doctor: options({ nodeVersion: "18.0.0", checkNative: nativeReady }) });
     assert.equal(code, EXIT_CODES.UNSUPPORTED);
     const report = JSON.parse(out.text);
     assert.equal(report.ok, false);

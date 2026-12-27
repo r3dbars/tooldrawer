@@ -4,6 +4,9 @@ import { parentPort, workerData } from "node:worker_threads";
 import { openAsBlob } from "node:fs";
 import { VIDEO_MODELS, videoModel } from "./video-assets.mjs";
 
+// Node 20 has no Navigator. The browser runtime reads it during WASM setup.
+// Keep the fallback in this worker and leave newer Node implementations alone.
+if (typeof navigator === "undefined") globalThis.navigator = { hardwareConcurrency: 1, userAgent: "Node.js" };
 globalThis.self = globalThis;
 globalThis.postMessage = ({ result, failure, message }) => {
   if (Number.isFinite(message?.fraction)) parentPort.postMessage({ fraction: message.fraction });

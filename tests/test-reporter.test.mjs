@@ -106,7 +106,7 @@ test("a describe block that fails by itself names the file and the reason", () =
 
 test("a huge value is cut, so one failure cannot fill an agent's context", () => {
   const { text } = report({ "huge.test.mjs": `test("page", () => assert.match("x\\n".repeat(50_000), /y/));`,
-    "noisy.test.mjs": `for (let i = 0; i < 500; i++) console.error("noise " + i); throw Error("the reason comes last");` });
+    "noisy.test.mjs": `console.error(Array.from({ length: 500 }, (_, i) => "noise " + i).join("\\n")); throw Error("the reason comes last");` });
   assert.ok(text.length < 10_000, `${text.length} characters`);
   assert.match(text, /… \d+ more lines/);
   assert.match(text, /… \d+ earlier lines[^]*the reason comes last/);

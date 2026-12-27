@@ -53,6 +53,14 @@ test("required checks: check, discovery, local-package and bench quality for eac
   assert.deepEqual(benchTasks(requiredChecks(METRICS)), ["voice", "transcribe"]);
 });
 
+test("a candidate cannot supply its own release baseline even with an override", () => {
+  const git = (...args) => args[0] === "merge-base" ? HEAD : fakeGit({})(...args);
+  const result = gate({ [HEAD]: full(HEAD) }, { git, allow: "accept regressions" });
+  assert.equal(result.ok, false);
+  assert.equal(result.allowed, false);
+  assert.equal(result.refused, "same-baseline");
+});
+
 test("release refuses when the last release has no stored scores: a missing baseline is never a pass", () => {
   const r = gate({ [HEAD]: full(HEAD) });
   console.log(r.lines.join("\n"));

@@ -94,7 +94,12 @@ function originUrl() {
 
 function verify(sha, fromOrigin = null) {
   requireState(!git("rev-parse", "--show-prefix"), "Release from the checkout root only.");
-  if (fromOrigin) requireState(originUrl() === fromOrigin, "Release checkouts must have the same origin.");
+  // The public development branch is for review while release baselines and
+  // package ordering are migrated. Stop before any fetch, build or deployment.
+  const origin = originUrl();
+  requireState(!/[/:]r3dbars\/tooldrawer(?:\.git)?\/?$/i.test(origin),
+    "Public repository releases are on hold. See docs/distribution.md.");
+  if (fromOrigin) requireState(origin === fromOrigin, "Release checkouts must have the same origin.");
   requireState(git("branch", "--show-current") === "dev", "Release from dev only.");
   requireState(!git("status", "--porcelain"), "Commit your changes before releasing.");
   requireState(git("rev-parse", "HEAD") === sha, "The reviewed commit has changed.");

@@ -225,7 +225,14 @@ test("a dropped download survives a short outage and keeps its checked part", as
     if (now < 3000) throw new TypeError("Failed to fetch");
     return new Response(body(file.bytes - BLOCK), { status: 206 });
   });
-  const { value, error } = await clock(t, () => loadClarity(), time => { now = time; });
+  // Graph decompression runs on the real thread pool. Let its response
+  // finish before advancing the simulated network clock again.
+  const buffers = t.mock.method(Response.prototype, "arrayBuffer");
+  let read = 0;
+  const { value, error } = await clock(t, () => loadClarity(), async time => {
+    now = time;
+    while (read < buffers.mock.callCount()) await buffers.mock.calls[read++].result;
+  });
   assert.ifError(error);
   assert.equal(sha256(value), graph.sha256);
   assert.deepEqual(asked, [undefined, ...Array(3).fill(`bytes=${BLOCK}-`)]);
