@@ -128,8 +128,10 @@ The reply gives counts and a manifest path. The words stay in the files until th
 
 </details>
 
+## Tool reference
+
 <details>
-<summary>Tool reference and hosted MCP calls</summary>
+<summary>Browser tools, hosted MCP calls and guides</summary>
 
 | Browser | Hosted MCP | Guides |
 | --- | --- | --- |
