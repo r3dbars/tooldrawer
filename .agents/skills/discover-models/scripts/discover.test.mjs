@@ -346,10 +346,12 @@ test("end-to-end fixture replay ranks obscure viable jobs, rejects blocked/overl
   writeFileSync(fixturePath, JSON.stringify(sample, null, 2));
 
   const res = await runDiscovery({ fixture: fixturePath, out: outDir, top: 3, repoRoot: REPO_ROOT });
-  assert.equal(res.evaluated.top.length, 3);
+  assert.equal(res.evaluated.stats.reviewCount, 1);
+  assert.equal(res.evaluated.shortlist.find(c => c.verdict === "review").overlap.status, "retired-overlap");
+  assert.equal(res.evaluated.top.length, 2);
   assert.equal(res.evaluated.top[0].id, "example/compact-dereverb-onnx");
   assert.deepEqual(res.evaluated.top[0].sources.sort(), ["github", "huggingface", "papers"]);
-  assert.equal(res.evaluated.top[0].feasibility.tier, "browser-ready-phone");
+  assert.equal(res.evaluated.top[0].feasibility.tier, "size-fit-phone");
 
   const rejectedIds = new Map(res.evaluated.rejected.map(r => [r.id, r.rejectReasons.join(" ")]));
   assert.match(rejectedIds.get("example/nc-deblur-onnx"), /Non-commercial/i);
@@ -360,7 +362,7 @@ test("end-to-end fixture replay ranks obscure viable jobs, rejects blocked/overl
   assert.ok(existsSync(join(outDir, "raw-sample.json")));
   assert.ok(existsSync(join(outDir, "candidates.json")));
   assert.ok(existsSync(join(outDir, "report.md")));
-  assert.equal(res.briefFiles.length, 3);
+  assert.equal(res.briefFiles.length, 2);
 
   const brief = readFileSync(res.briefFiles[0], "utf8");
   assert.match(brief, /Seven Agent-First Product Rules/);
@@ -383,4 +385,66 @@ test("end-to-end fixture replay ranks obscure viable jobs, rejects blocked/overl
   const ev = evaluateSample(sample, inv, { topN: 3 });
   assert.match(renderNewToolBrief(ev.top[0], { rank: 1 }), /New-Tool Brief #1/);
   assert.match(renderDiscoveryReport(ev), /## Top Candidates/);
+});
+
+test("code labels cannot clear missing or restrictive weight evidence", () => {
+  const github = { licenseSpdx: "MIT" };
+  for (const hf of [null, card({ cardData: {} })]) {
+    const result = screenLicense({ hf, github });
+    assert.equal(result.label, "unspecified");
+    assert.equal(result.codeLabel, "MIT");
+    assert.equal(result.status, "review");
+  }
+  assert.equal(screenLicense({ hf: card(), github: { licenseSpdx: "AGPL-3.0" } }).status, "copyleft-review");
+  assert.equal(screenLicense({ hf: card({ cardData: { license: "geo-restricted" } }) }).status, "blocked");
+});
+
+test("missing evidence holds even popular models without generating intake commands", async () => {
+  const inventory = await loadRepoInventory(REPO_ROOT);
+  const model = card({ id: "example/audio-dereverb", sha: "a".repeat(40), likes: 200,
+    pipeline_tag: "audio-to-audio", siblings: [{ rfilename: "model.onnx", size: 1000 }] });
+  for (const [override, reason] of [
+    [{ sha: "main" }, /immutable revision/],
+    [{ pipeline_tag: null }, /input modality/],
+    [{ pipeline_tag: "audio-classification" }, /proposed result/],
+    [{ cardData: { license: "mit", base_model: "example/base" } }, /base_model/],
+    [{ config: { auto_map: {} } }, /custom code/],
+    [files(["model_arm64.onnx", 400]).hf, /portable graph/],
+    [files(["model.onnx", 400], ["model.onnx_data", null]).hf, /tensor sizes/],
+    [files(["model.onnx", 400], ["config.json", null]).hf, /support file sizes/],
+    [files(["one.onnx", 400], ["two.onnx", 900]).hf, /run together/],
+    [files(["model.safetensors", 400]).hf, /portable ONNX export/],
+  ]) {
+    const result = evaluateSample({ hfModels: [{ ...model, ...override }] }, inventory);
+    assert.equal(result.stats.reviewCount, 1);
+    assert.deepEqual(result.top, []);
+    assert.match(result.shortlist[0].decision.reasons.join(" "), reason);
+    assert.throws(() => renderNewToolBrief(result.shortlist[0]), /screened candidates/);
+    assert.doesNotMatch(renderDiscoveryReport(result), /trial\.mjs/);
+  }
+  const wrong = evaluateSample({ hfModels: [{ ...model, pipeline_tag: "text-to-audio" }] }, inventory);
+  assert.match(wrong.rejected[0].rejectReasons.join(" "), /not sound/);
+});
+
+test("a pinned size fit records evidence, proposed formats and untested fallback", async () => {
+  const inventory = await loadRepoInventory(REPO_ROOT);
+  const model = card({ id: "example/audio-dereverb", sha: "b".repeat(40), pipeline_tag: "audio-to-audio",
+    cardData: { license: "mit", language: "en" },
+    ...files(["model.onnx", 20 * 1024 ** 2], ["model.onnx_data", 10 * 1024 ** 2], ["config.json", 100]).hf });
+  const result = evaluateSample({ hfModels: [model] }, inventory);
+  const [c] = result.top;
+  assert.equal(c.verdict, "candidate");
+  assert.equal(c.decision.matchedTerms, "dereverb");
+  assert.deepEqual(c.decision.declaredLanguages, ["en"]);
+  assert.equal(c.decision.proposedInput, "wav");
+  assert.equal(c.decision.supportedInputs, "unverified");
+  assert.equal(c.decision.browser, "untested");
+  assert.match(c.decision.fallback, /CPU\/WASM.*pinned original.*stop locally/);
+  assert.equal(c.bytes.selectedFiles.reduce((sum, f) => sum + f.bytes, 0), c.bytes.totalBytes);
+  assert.ok(!c.bytes.notes.some(n => n.includes("25 MiB")));
+  assert.ok(c.links.huggingface.endsWith("/tree/" + model.sha));
+  const report = renderDiscoveryReport(result);
+  assert.match(report, /Supported formats and limits remain unverified/);
+  assert.match(report, /Fallback to prove/);
+  assert.doesNotMatch(report, /browser-ready|Pairs directly/);
 });

@@ -31,7 +31,19 @@ function sourceLinksInline(links) {
   return parts.join(" · ") || "none";
 }
 
+function decisionLines(c) {
+  const d = c.decision;
+  return [
+    `- **Proposed result** — ${c.job} Check by ${c.jobSpec.check}.`,
+    `- **Input evidence** — pipeline \`${d.pipeline ?? "unknown"}\`, matched “${d.matchedTerms}”. Card languages: ${d.declaredLanguages.join(", ") || "unspecified"}. Proposed ${d.proposedInput} → ${d.proposedOutput}. Supported formats and limits remain ${d.supportedInputs}.`,
+    `- **Rights** — weight label ${c.license.label}, code label ${c.license.codeLabel ?? "unknown"}. Full terms unverified.`,
+    `- **Browser** — ${d.browser}. ${d.next}`,
+    `- **Fallback to prove** — ${d.fallback}`,
+  ];
+}
+
 export function renderNewToolBrief(cand, { rank = null } = {}) {
+  if (cand.verdict !== "candidate") throw new Error("Only screened candidates can have a trial brief.");
   const spec = cand.jobSpec;
   const slug = slugForCandidate(cand);
   const title = spec ? spec.id.split("-").map(w => w[0].toUpperCase() + w.slice(1)).join(" ") : cand.id;
@@ -39,31 +51,17 @@ export function renderNewToolBrief(cand, { rank = null } = {}) {
   const hfUrl = cand.links.huggingface;
   const escapedOutcome = outcome.replaceAll('"', '\\"');
 
-  const handoffCommand = hfUrl
-    ? [
-        "```sh",
-        "helper=.agents/skills/new-tool/scripts",
-        'trial=$(mktemp -d "$HOME/td-trial.XXXXXX")',
-        `node "$helper/trial.mjs" start "$trial" "${hfUrl}" "${escapedOutcome}"`,
-        "```",
-      ].join("\n")
-    : [
-        "No Hugging Face model repo URL is attached yet. Before invoking `.agents/skills/new-tool/SKILL.md`:",
-        `1. Inspect upstream source (${cand.links.github ?? cand.links.paper ?? "source link"}) and verify license text for code and weights.`,
-        "2. Confirm or produce a clean ONNX export pinned to an immutable revision, then run `new-tool` intake.",
-      ].join("\n");
+  const handoffCommand = [
+    "```sh",
+    "helper=.agents/skills/new-tool/scripts",
+    'trial=$(mktemp -d "$HOME/td-trial.XXXXXX")',
+    `node "$helper/trial.mjs" start "$trial" "${hfUrl}" "${escapedOutcome}"`,
+    "```",
+  ].join("\n");
 
   const filesSection = cand.bytes.selectedFiles.length
     ? cand.bytes.selectedFiles.map(f => `- \`${f.file}\` — ${formatBytes(f.bytes)}${f.sha256 ? ` (sha256: \`${f.sha256.slice(0, 16)}...\`)` : ""}`).join("\n")
     : "- No measurable weight files in public API metadata.";
-
-  const flagsSection = cand.license.review.length
-    ? cand.license.review.map(f => `- ${f}`).join("\n")
-    : "- None flagged by automated screen (still verify full pinned license text and upstream dependencies before downloading weights).";
-
-  const retiredWarning = cand.overlap.status === "retired-overlap"
-    ? `\n> **Retired-tool overlap:** Matches ${cand.overlap.retiredMatches.map(m => `\`${m.id}\` (${m.title})`).join(", ")}. Search \`git log\` for why it was retired and recover any earlier fixtures or tests before rebuilding.\n`
-    : "";
 
   return `# New-Tool Brief${rank ? ` #${rank}` : ""}: ${title}
 
@@ -71,13 +69,13 @@ export function renderNewToolBrief(cand, { rank = null } = {}) {
 - **Proposed Tool ID (draft):** \`${slug}\`
 - **Discovery Score:** ${cand.score}/100 (feasibility ${cand.breakdown.feasibility}/32, license ${cand.breakdown.license}/20, job fit ${cand.breakdown.jobFit}/24, obscurity ${cand.breakdown.obscurity}/14, evidence/overlap ${cand.breakdown.evidenceAndOverlap})
 - **Verdict:** \`${cand.verdict}\` — feasibility \`${cand.feasibility.tier}\`
-${retiredWarning}
+${decisionLines(cand).join("\n")}
 ## Job and Person Sentence
 
 - **Job in one sentence:** ${outcome}
 - **Person sentence:** I have ${spec?.input ?? "an input file"}. I want ${spec?.want ?? "a concrete local result"}. I can check it by ${spec?.check ?? "inspecting the result directly beside the input"}. I leave with ${spec?.leave ?? "a saved file another tool can open"}.
 
-## Seven Agent-First Product Rules
+## Seven Agent-First Product Rules (proposed, untested)
 
 1. **One-sentence job:** ${outcome}
 2. **Usable without knowing the model:** One-click sample + file picker inside the shared \`mountDrawer\` shell; preview check beside the original; model and CPU/GPU choice stay hidden.
@@ -85,7 +83,7 @@ ${retiredWarning}
 4. **Direct file handoff:** Accepts \`${spec?.fileIn ?? "standard local media"}\` and saves \`${spec?.fileOut ?? "standard output file"}\` that downstream tools can open unchanged; default reply stays small unless content is explicitly requested.
 5. **Hundreds of files under one plan:** Supports \`tooldrawer batch <dir> --steps ${slug} -o <out>\` with shared settings, resumable manifest, skip-completed behavior and isolated single-item retry.
 6. **Free local execution:** Runs on-device CPU first (no account, no API key, no per-file fee). Measured metadata footprint: **${formatBytes(cand.bytes.totalBytes)}** (${cand.bytes.format}). ${cand.feasibility.reason}
-7. **Natural two-tool combination:** "${spec?.pairPrompt ?? `Process this file with ${slug} and pass it into an existing ToolDrawer tool.`}" Pairs directly with \`${spec?.pairTool ?? "transcribe"}\` using the saved \`${spec?.fileOut ?? "output"}\` file within both tools' size and duration limits.
+7. **Natural two-tool combination:** "${spec?.pairPrompt ?? `Process this file with ${slug} and pass it into an existing ToolDrawer tool.`}" Verify the order of steps with \`${spec?.pairTool ?? "transcribe"}\` and confirm a shared file format within both tools’ limits.
 
 ## Source Links and Pinned Identity
 
@@ -97,8 +95,7 @@ ${sourceLinkList(cand.links)}
 
 - **Detected License:** \`${cand.license.label}\` (status: \`${cand.license.status}\`)
 - **Notices Found:** ${cand.license.notices.length ? cand.license.notices.map(n => `\`${n}\``).join(", ") : "none detected in API listing"}
-- **Review Flags to Clear Before Downloading Weights:**
-${flagsSection}
+- Verify full pinned terms and upstream dependencies before downloading weights.
 
 ## Exact Byte Inventory (Metadata Only — No Weights Downloaded)
 
@@ -115,7 +112,7 @@ ${filesSection}
 - **Overlap Status:** \`${cand.overlap.status}\`
 - **Detail:** ${cand.overlap.note}
 
-## Ready-to-Use \`new-tool\` Handoff
+## Conditional \`new-tool\` handoff after review
 
 ${handoffCommand}
 
@@ -134,7 +131,7 @@ export function renderDiscoveryReport(result, { briefFiles = [] } = {}) {
   lines.push(`- **Captured at:** ${result.capturedAt}`);
   lines.push(`- **Focus:** \`${result.focus}\`${result.customQuery ? ` (custom query: \`${result.customQuery}\`)` : ""}`);
   lines.push(`- **Sample counts:** HF queries=${result.stats.hfQueries} (${result.stats.hfHits} raw hits, ${result.stats.hfInspected} inspected with \`?blobs=true\`), GitHub queries=${result.stats.ghQueries} (${result.stats.ghHits} raw hits, ${result.stats.ghInspected} release-checked), Papers=${result.stats.papersDaily} HF Daily + ${result.stats.papersArxiv} arXiv`);
-  lines.push(`- **Evaluated unified candidates:** ${result.stats.unifiedCount} total → **${result.stats.acceptedCount} viable**, **${result.stats.rejectedCount} rejected**, **${result.stats.topCount} top picks**`);
+  lines.push(`- **Evaluated unified candidates:** ${result.stats.unifiedCount} total → **Candidates ${result.stats.acceptedCount}**, **Held ${result.stats.reviewCount}**, **Rejected ${result.stats.rejectedCount}**, **Top picks ${result.stats.topCount}**`);
   if (result.warnings.length) {
     lines.push(`- **Harvest warnings:** ${result.warnings.join(" | ")}`);
   }
@@ -143,7 +140,7 @@ export function renderDiscoveryReport(result, { briefFiles = [] } = {}) {
   lines.push("");
 
   if (!result.top.length) {
-    lines.push("No viable candidates passed all local, license and overlap gates in this sample.");
+    lines.push("No candidates cleared the metadata screen.");
   } else {
     lines.push("| Rank | Candidate | Obscure Job | Sources | License | Uncompressed Bytes | Feasibility | Overlap | Score |");
     lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
@@ -155,8 +152,8 @@ export function renderDiscoveryReport(result, { briefFiles = [] } = {}) {
       const briefPath = briefFiles[idx];
       lines.push(`### #${idx + 1}: \`${c.id}\` — ${c.jobCategory ?? "candidate"} (${c.score}/100)`);
       lines.push("");
-      lines.push(`- **Job:** ${c.job}`);
-      lines.push(`- **Sources:** ${sourceLinksInline(c.links)} (discovered via: ${c.discoveredBy.join(", ")})`);
+      lines.push(...decisionLines(c));
+      lines.push(`- **Sources:** ${sourceLinksInline(c.links)} (discovered via: ${c.discoveredBy.join(", ") || "unspecified"})`);
       if (c.revision) lines.push(`- **Pinned HF SHA:** \`${c.revision}\``);
       lines.push(`- **License:** \`${c.license.label}\` (${c.license.status})${c.license.review.length ? ` — flags: ${c.license.review.join("; ")}` : ""}`);
       lines.push(`- **Bytes:** ${formatBytes(c.bytes.totalBytes)} (\`${c.bytes.format}\`; ${c.bytes.notes.join(" ") || "exact metadata sum"})`);
@@ -168,7 +165,12 @@ export function renderDiscoveryReport(result, { briefFiles = [] } = {}) {
     });
   }
 
-  lines.push("## Rejected Candidates (With Reasons)");
+  lines.push("## Held for review", "");
+  for (const c of result.shortlist.filter(c => c.verdict === "review")) {
+    lines.push(`- \`${c.id}\` (${sourceLinksInline(c.links)}) — ${c.decision.reasons.join(" ")}`);
+  }
+  if (!result.stats.reviewCount) lines.push("None.");
+  lines.push("", "## Rejected Candidates (With Reasons)");
   lines.push("");
   if (!result.rejected.length) {
     lines.push("No candidates were rejected in this sample.");
@@ -181,7 +183,7 @@ export function renderDiscoveryReport(result, { briefFiles = [] } = {}) {
     }
   }
   lines.push("");
-  lines.push("## Ready-to-Use `new-tool` Briefs for Top Candidates");
+  if (result.top.length) lines.push("## Draft `new-tool` briefs after screening");
   lines.push("");
   result.top.forEach((c, idx) => {
     lines.push("---");

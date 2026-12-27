@@ -55,6 +55,7 @@ test("quickMatch ranks title and job matches before remaining tools", () => {
 test("artwork helpers keep above-the-fold images eager and lazy-load off-screen rows", () => {
   assert.match(websiteArt("voice"), /loading="lazy" decoding="async"/);
   assert.doesNotMatch(websiteArt("voice", { lazy: false }), /loading="lazy"/);
+  for (const { id } of siteTools) assert.ok(toolIllustration(id).includes(`src="/art/tools/${id}.svg?v=2"`));
   assert.doesNotMatch(toolIllustration("voice"), /loading="lazy"/);
   assert.match(toolIllustration("voice", { lazy: true }), /loading="lazy" decoding="async"/);
 });

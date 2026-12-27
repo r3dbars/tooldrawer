@@ -13,7 +13,7 @@ export const siteTools = websiteCatalog.map(tool => {
   return { id, name: websiteApps[id], path, category, tagline, model };
 });
 
-// Both lists use the same decorative illustration next to the tool name.
+// Bump the revision when the artwork changes. Browsers cache /art/ for a week.
 export function toolIllustration(id, { lazy = false } = {}) {
-  return `<img src="/art/tools/${id}.svg" width="88" height="60" alt=""${lazy ? ' loading="lazy"' : ""} decoding="async">`;
+  return `<img src="/art/tools/${id}.svg?v=2" width="88" height="60" alt=""${lazy ? ' loading="lazy"' : ""} decoding="async">`;
 }

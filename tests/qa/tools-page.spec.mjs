@@ -54,7 +54,7 @@ test("@site directory lists all website tools with their artwork and website out
     expect(name).toBe(tool.name);
     expect(copy).toBe(tool.tagline);
     if (tool.id === "upscale") expect(copy).toBe("Enlarge a small photo to four times its size.");
-    expect(icon).toBe("/art/tools/" + tool.id + ".svg");
+    expect(icon).toBe("/art/tools/" + tool.id + ".svg?v=2");
     byPath.delete(path);
   }
   expect(byPath.size).toBe(0);

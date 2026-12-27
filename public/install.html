@@ -34,6 +34,7 @@
 <main>
   <h1>Add ToolDrawer to your AI</h1>
   <p class="lede">Give your AI text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing, video reframing, scene search, speaker labels and music removal. Free on your device. No ToolDrawer account or API key required.</p>
+  <p>In <strong>ChatGPT or Claude</strong>, the hosted connector opens a panel where you pick a file. Choose <strong>Agents &amp; terminal</strong> to work directly with files in a local folder.</p>
   <div class="tabs" role="tablist" aria-label="Where will you use ToolDrawer?" hidden>
     <button type="button" role="tab" id="tab-chatgpt" aria-controls="chatgpt">ChatGPT</button>
     <button type="button" role="tab" id="tab-claude" aria-controls="claude">Claude</button>
@@ -75,7 +76,7 @@
 
   <section id="agents">
     <h2>Agents &amp; terminal</h2>
-    <p class="note">Requires Node.js 20.12 or newer.</p>
+    <p class="note">Agents use a local MCP server (stdio). Terminal commands run directly. Both require Node.js 20.12 or newer.</p>
     <label hidden>Use
       <select id="agent">
         <option value="any">Any coding agent</option>
@@ -94,7 +95,7 @@
     <section class="panel" id="any" data-client="Any coding agent" aria-labelledby="h-any">
       <h3 id="h-any">Any coding agent</h3>
       <button class="primary" id="copy-prompt" type="button" hidden>Copy setup prompt</button>
-      <p class="hint">Paste this into your coding agent. It sets up ToolDrawer and checks the connection.</p>
+      <p class="hint">Paste this into your coding agent to add tooldrawer-local and check its tools. The first download is about 160 MB.</p>
       <details id="prompt-details" open>
         <summary>Read the prompt</summary>
         <pre id="setup-prompt">Set up ToolDrawer, a local MCP server for speech, audio, images and video, in this coding agent.
@@ -216,12 +217,17 @@ openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts 
       <p>Open <code>kite.srt</code> as text. Compare the cue times with the recording and check all seven words. Correct any punctuation before sharing.</p>
       <p class="note">To see every command, run <code>npx -y --ignore-scripts tooldrawer@latest list</code>.</p>
     </section>
-    <details class="agent-only">
-      <summary>Try a voiceover with subtitles</summary>
-      <p>Restart your agent and open a new conversation in an empty project folder. The first run downloads both models.</p>
-      <div class="code"><pre id="ask-speak"><code>Use ToolDrawer locally to read “The red kite sailed over the dunes.” Save kite.wav and make kite.srt from that recording. Check the subtitle timing and all seven words. Show me both file paths.</code></pre></div>
-      <p>Play <code>kite.wav</code> and compare it with <code>kite.srt</code>. Check the last word and punctuation.</p>
-    </details>
+    <div class="agent-only">
+      <p><strong>Verify your setup</strong> by pasting this into a new conversation.</p>
+      <div class="code"><pre id="verify-local"><code>List the tools you can see on tooldrawer-local. Are speak and transcribe both available? Report any missing tools. Don’t run tools or change settings.</code></pre></div>
+      <p class="note">Look for both <code>speak</code> and <code>transcribe</code>. Seeing <code>read_aloud</code> and <code>transcribe_audio</code> instead? Those are chat tools. Add the local server above. If the local server is missing, restart your agent and check again.</p>
+      <details>
+        <summary>Try a voiceover with subtitles</summary>
+        <p>Start in an empty project folder. The first run downloads both models.</p>
+        <div class="code"><pre id="ask-speak"><code>Use ToolDrawer locally to read “The red kite sailed over the dunes.” Save kite.wav and make kite.srt from that recording. Check the subtitle timing and all seven words. Show me both file paths.</code></pre></div>
+        <p>Play <code>kite.wav</code> and compare it with <code>kite.srt</code>. Check the last word and punctuation.</p>
+      </details>
+    </div>
     <p class="note">For a whole folder, see the agent skills for <a href="/.well-known/agent-skills/free-text-to-speech/SKILL.md">narrating scripts</a> and <a href="/.well-known/agent-skills/subtitle-generator/SKILL.md">making subtitles</a>.</p>
   </section>
 

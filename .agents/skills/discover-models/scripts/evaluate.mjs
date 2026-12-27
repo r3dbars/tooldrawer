@@ -7,7 +7,7 @@ const MIB = 1024 * 1024;
 const STANDARD_PERMISSIVE = new Set(["mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "cc0-1.0"]);
 const COPYLEFT_LICENSES = /\b(?:agpl|gpl|lgpl|cc-by-sa)\b/i;
 const REVIEW_LICENSES = /openmdw|rail|llama|gpl|agpl|lgpl|cc-by-sa|mpl|geo-restricted|other|unknown/i;
-const BLOCKED_LICENSES = /(?:^|[^a-z])nc(?:[^a-z]|$)|non[\s_-]?commercial|cc-by-nc|proprietary|all-rights-reserved|research[\s_-]?only|academic[\s_-]?only/i;
+const BLOCKED_LICENSES = /(?:^|[^a-z])nc(?:[^a-z]|$)|non[\s_-]?commercial|cc-by-nc|proprietary|geo[\s_-]?restricted|all-rights-reserved|research[\s_-]?only|academic[\s_-]?only/i;
 
 // Commodity or non-ToolDrawer categories rejected as poor fit for single-job local tools.
 const COMMODITY_PATTERNS = [
@@ -252,6 +252,7 @@ const SOUND_WORDS = /\b(?:audio|speech|voice|sound|music|wav2vec2)\b/i;
 // What the model takes in, from its pipeline tag, or from plain words when the card has no tag.
 export function inputDomain(record) {
   const task = String(record?.hf?.pipeline_tag ?? record?.task ?? "").toLowerCase();
+  if (/^(?:text|video)-/.test(task)) return "other";
   if (/audio|speech|voice/.test(task)) return "audio";
   if (/image|object-detection|depth|mask|video|keypoint/.test(task)) return "vision";
   if (task) return "other";
@@ -283,9 +284,10 @@ function findJob(text, domain) {
   const normalized = String(text ?? "").replace(/[_\-/]+/g, " ");
   let conflict = null;
   for (const job of OBSCURE_JOB_CATALOG) {
-    if (!job.pattern.test(normalized)) continue;
+    const match = job.pattern.exec(normalized);
+    if (!match) continue;
     const problem = jobConflict(job, domain, normalized);
-    if (!problem) return { job, conflict: null };
+    if (!problem) return { job, conflict: null, matchedTerms: match[0] };
     conflict ??= problem;
   }
   return { job: null, conflict };
@@ -307,7 +309,7 @@ export function screenLicense({ hf = null, github = null }) {
     const { license_name, license_link, base_model, datasets } = hf.cardData ?? {};
     const checkList = [...labels, license_name, license_link].filter(Boolean);
     if (checkList.some(x => BLOCKED_LICENSES.test(String(x)))) {
-      blocked.push(`Non-commercial or restrictive license restriction (${checkList.join(", ")}).`);
+      blocked.push(`Non-commercial or otherwise restricted terms (${checkList.join(", ")}).`);
     }
     if (labels.length !== 1 || !STANDARD_PERMISSIVE.has(labels[0])) {
       review.push(`Missing, multiple or non-standard HF license (${labels.join(", ") || "none"}).`);
@@ -322,10 +324,10 @@ export function screenLicense({ hf = null, github = null }) {
 
   if (github) {
     const spdx = github.licenseSpdx ? github.licenseSpdx.toLowerCase() : null;
-    if (!rawLicense && spdx) rawLicense = spdx;
-    if (spdx && BLOCKED_LICENSES.test(spdx)) {
-      blocked.push(`Restrictive GitHub license (${github.licenseSpdx}).`);
-    } else if (!hf && (!spdx || !STANDARD_PERMISSIVE.has(spdx))) {
+    if (!hf) review.push("GitHub code terms do not establish rights to redistribute weights.");
+    if ([spdx, github.licenseName].some(x => x && BLOCKED_LICENSES.test(x))) {
+      blocked.push(`Restrictive GitHub license (${github.licenseSpdx ?? github.licenseName}).`);
+    } else if (!spdx || !STANDARD_PERMISSIVE.has(spdx)) {
       review.push(`GitHub license needs verification (${github.licenseSpdx ?? github.licenseName ?? "unspecified"}).`);
     }
     if (github.archived) review.push("GitHub repository is archived.");
@@ -348,7 +350,7 @@ export function screenLicense({ hf = null, github = null }) {
 
   const label = Array.isArray(rawLicense)
     ? rawLicense.join(" + ")
-    : (rawLicense ? String(rawLicense) : (github?.licenseSpdx ?? "unspecified"));
+    : (rawLicense ? String(rawLicense) : "unspecified");
 
   const lowerLabel = label.toLowerCase();
   const isPermissiveSingle = STANDARD_PERMISSIVE.has(lowerLabel);
@@ -356,7 +358,7 @@ export function screenLicense({ hf = null, github = null }) {
   if (yolo) {
     review.push(`"${yolo}" points to a YOLO family usually released under AGPL-3.0 or GPL-3.0. A permissive label on the copy does not change that. Trace the training code and weights.`);
   }
-  const isCopyleft = Boolean(yolo) || COPYLEFT_LICENSES.test(lowerLabel);
+  const isCopyleft = Boolean(yolo) || COPYLEFT_LICENSES.test(lowerLabel) || COPYLEFT_LICENSES.test(github?.licenseSpdx ?? "");
   if (isCopyleft) {
     review.push("Strong copyleft license requires legal/distribution compatibility check before shipping in ToolDrawer.");
   }
@@ -370,7 +372,7 @@ export function screenLicense({ hf = null, github = null }) {
         : review.length
           ? "permissive-review"
           : "clean";
-  return { label, status, blocked, review: [...new Set(review)], notices };
+  return { label, codeLabel: github?.licenseSpdx ?? github?.licenseName ?? null, status, blocked, review: [...new Set(review)], notices };
 }
 
 // YOLOX and similarly named permissive projects have no version number here, so they do not match.
@@ -430,9 +432,11 @@ export function inspectBytes({ hf = null, github = null }) {
         const role = graphRole(g.file);
         if (role && !(stages.get(role)?.graphBytes <= g.graphBytes)) stages.set(role, g);
       }
+      const gaps = [];
       let selected = [];
       if (stages.size > 1) {
         selected = [...stages.values()];
+        if (validGraphs.some(g => !graphRole(g.file))) gaps.push("Verify which graphs run together.");
         notes.push(`Multi-graph ONNX (${[...stages.keys()].join(" + ")}): counted the smallest portable copy of each stage.`);
       } else {
         // Prefer quantized portable variant when available, otherwise smallest portable ONNX graph.
@@ -440,11 +444,20 @@ export function inspectBytes({ hf = null, github = null }) {
         selected = [sorted[0]];
         if (validGraphs.length > 1) notes.push(`Found ${validGraphs.length} ONNX variants; counted smallest portable variant (${sorted[0].file}) without double-counting alternates.`);
         const names = new Set(validGraphs.map(g => graphStem(g.file)));
-        if (names.size > 1) notes.push(`Graph names differ beyond precision (${[...names].slice(0, 4).join(", ")}). If they are separate stages, the real download is larger. Check the card.`);
+        if (names.size > 1) {
+          gaps.push("Verify which graphs run together.");
+          notes.push(`Graph names differ beyond precision (${[...names].slice(0, 4).join(", ")}). If they are separate stages, the real download is larger. Check the card.`);
+        }
       }
       const selectedBytes = selected.reduce((sum, g) => sum + g.graphBytes, 0);
       const totalBytes = selectedBytes + supportBytes;
-      if (selected.some(g => g.graphBytes > 25 * MIB)) {
+      const selectedFiles = [...selected.flatMap(g => [{ file: g.file, bytes: g.bytes, sha256: g.sha256 ?? null }, ...g.tensors]), ...support];
+      if (selected.some(g => g.archSpecific)) gaps.push("Find a portable graph without CPU-specific instructions.");
+      if (support.some(f => !Number.isSafeInteger(f.bytes) || f.bytes < 0) || onnxGraphs.some(g => g.graphBytes == null)) {
+        gaps.push("Resolve missing graph, tensor or support file sizes.");
+      }
+      if (external.some(t => !onnxGraphs.some(g => g.tensors.includes(t)))) gaps.push("Identify unassigned external tensors.");
+      if (selectedFiles.some(f => f.bytes > 25 * MIB)) {
         notes.push("Exceeds Cloudflare 25 MiB single-asset cap; requires models.tooldrawer.app chunked/mirrored delivery.");
       }
       if (selected.some(g => g.tensors.length > 0)) {
@@ -456,13 +469,19 @@ export function inspectBytes({ hf = null, github = null }) {
         totalBytes,
         modelBytes: selectedBytes,
         supportBytes,
-        selectedFiles: selected.map(g => ({ file: g.file, bytes: g.graphBytes, sha256: g.sha256 ?? null })),
+        selectedFiles,
+        gaps,
         variantCount: onnxGraphs.length,
         hasPickleOnly: false,
         notes,
       };
     }
 
+    if (onnxGraphs.length) {
+      return { format: "onnx", known: false, totalBytes: null, modelBytes: null, supportBytes,
+        selectedFiles: [], variantCount: onnxGraphs.length, hasPickleOnly: false,
+        notes: ["Incomplete ONNX graph or tensor sizes."] };
+    }
     // No ONNX graph: inspect safetensors / tflite / gguf / wasm / pickle weights.
     const safetensors = hf.siblings.filter(f => /\.safetensors$/i.test(f.rfilename)).map(asset);
     const safeBytes = safetensors.every(f => Number.isSafeInteger(f.bytes)) && safetensors.length
@@ -553,6 +572,9 @@ export function classifyFeasibility({ bytes, license, hf = null, github = null }
   if (license.status === "blocked") {
     return { tier: "blocked", localViable: false, phoneRisk: "blocked", reason: license.blocked.join(" ") };
   }
+  if (!bytes.known && bytes.format === "onnx") {
+    return { tier: "bundle-review", localViable: true, phoneRisk: "unknown", reason: "Resolve missing ONNX graph or tensor sizes." };
+  }
   if (!bytes.known || bytes.format === "none") {
     const reason = hf
       ? "HF repo contains no ONNX, safetensors, tflite or wasm weights in public file metadata (custom or unsupported archive format)."
@@ -560,6 +582,10 @@ export function classifyFeasibility({ bytes, license, hf = null, github = null }
         ? "Code repo with no measurable ONNX/safetensors weights in metadata or latest release."
         : "Paper-only entry with no released weights linked.";
     return { tier: "unverified-no-weights", localViable: false, phoneRisk: "unknown", reason };
+  }
+  if (bytes.gaps?.length || bytes.format === "onnx-github-release") {
+    return { tier: "bundle-review", localViable: true, phoneRisk: "unknown",
+      reason: bytes.gaps?.join(" ") || "Release asset size alone cannot establish a complete portable bundle." };
   }
   const mb = bytes.totalBytes / MIB;
   const customCode = Boolean(hf?.config?.auto_map || (hf?.siblings ?? []).some(f => /\.py$/i.test(f.rfilename)));
@@ -582,7 +608,7 @@ export function classifyFeasibility({ bytes, license, hf = null, github = null }
   if (bytes.format === "onnx" || bytes.format === "onnx-github-release") {
     if (mb <= 80) {
       return {
-        tier: "browser-ready-phone",
+        tier: "size-fit-phone",
         localViable: true,
         phoneRisk: customCode ? "review-custom-code" : "low",
         reason: `ONNX artifact is ${mb.toFixed(1)} MiB (estimate from download size only; working memory is unmeasured and a physical phone test is still required).`,
@@ -590,17 +616,17 @@ export function classifyFeasibility({ bytes, license, hf = null, github = null }
     }
     if (mb <= 350) {
       return {
-        tier: "browser-ready-desktop",
+        tier: "size-fit-desktop",
         localViable: true,
         phoneRisk: "medium-shrink-recommended",
-        reason: `ONNX artifact is ${mb.toFixed(1)} MiB (desktop CPU/WASM and CLI viable; run shrink-model and physical iPhone check before phone rollout).`,
+        reason: `ONNX artifact is ${mb.toFixed(1)} MiB (test desktop CPU/WASM and CLI first, then measure on a physical phone).`,
       };
     }
     return {
       tier: "cli-or-shrink-first",
       localViable: true,
       phoneRisk: "high-jetsam-risk",
-      reason: `ONNX artifact is ${mb.toFixed(1)} MiB (likely heavy for mobile Safari; desktop CLI or shrink-model quantization needed first).`,
+      reason: `ONNX artifact is ${mb.toFixed(1)} MiB (likely heavy for mobile Safari; check desktop CLI or lossless delivery first).`,
     };
   }
   if (bytes.format === "safetensors" || bytes.format === "tflite" || bytes.format === "wasm") {
@@ -722,6 +748,26 @@ export function unifyRawSample(sample) {
   return [...byKey.values()];
 }
 
+// Plausible task families only. A tag cannot establish file formats or preprocessing.
+const PIPELINES = {
+  "audio-dereverb": ["audio-to-audio"],
+  "audio-events": ["audio-classification"],
+  "pitch-midi": ["audio-to-audio", "audio-classification"],
+  "audio-spoof-check": ["audio-classification"],
+  "voice-activity-segments": ["audio-classification"],
+  "document-layout": ["object-detection", "image-segmentation"],
+  "table-structure": ["object-detection", "image-to-text"],
+  "formula-recognition": ["image-to-text"],
+  "document-dewarp": ["image-to-image"],
+  "image-deblur": ["image-to-image"],
+  "low-light-enhance": ["image-to-image"],
+  "object-inpaint": ["image-to-image"],
+  "photo-colorize": ["image-to-image"],
+  "depth-map": ["depth-estimation"],
+  "face-privacy-blur": ["object-detection"],
+  "barcode-qr": ["object-detection", "image-to-text"],
+};
+
 export function evaluateCandidate(record, inventory) {
   const fullText = [
     record.id,
@@ -732,7 +778,7 @@ export function evaluateCandidate(record, inventory) {
     ...(record.topics ?? []),
   ].filter(Boolean).join(" ");
 
-  const { job: jobMatch, conflict } = findJob(fullText, inputDomain(record));
+  const { job: jobMatch, conflict, matchedTerms } = findJob(fullText, inputDomain(record));
   const license = screenLicense({ hf: record.hf, github: record.github });
   const bytes = inspectBytes({ hf: record.hf, github: record.github });
   const feasibility = classifyFeasibility({ bytes, license, hf: record.hf, github: record.github });
@@ -746,7 +792,7 @@ export function evaluateCandidate(record, inventory) {
   if (overlap.status === "existing-overlap") {
     rejectReasons.push(overlap.note);
   }
-  if (feasibility.tier === "blocked" || feasibility.tier === "blocked-pickle" || feasibility.tier === "pro-or-too-large" || feasibility.tier === "unverified-no-weights") {
+  if (!feasibility.localViable) {
     rejectReasons.push(feasibility.reason);
   }
   if (!jobMatch && rejectReasons.length === 0) {
@@ -759,8 +805,8 @@ export function evaluateCandidate(record, inventory) {
 
   // 1. Local feasibility & ONNX readiness (0–32)
   const feasPoints = {
-    "browser-ready-phone": 32,
-    "browser-ready-desktop": 26,
+    "size-fit-phone": 32,
+    "size-fit-desktop": 26,
     "conversion-needed": 18,
     "cli-or-shrink-first": 10,
   }[feasibility.tier] ?? 0;
@@ -804,10 +850,44 @@ export function evaluateCandidate(record, inventory) {
   score += evidencePoints;
   breakdown.evidenceAndOverlap = evidencePoints;
 
-  const verdict = rejectReasons.length ? "rejected" : score >= 55 ? "candidate" : "review";
+  // A popularity score cannot clear missing evidence.
+  const pipeline = record.hf?.pipeline_tag || null;
+  const holds = [...license.review, ...(bytes.gaps ?? [])];
+  if (license.status !== "clean" && !license.review.length) holds.push("Verify weight license terms.");
+  const revision = /^[a-f0-9]{40}$/.test(record.hf?.sha) ? record.hf.sha : null;
+  if (!/^[\w.-]+\/[\w.-]+$/.test(record.hfId ?? "")) holds.push("Confirm the weight repository identity.");
+  if (!revision) holds.push("Pin the weight repository to an immutable revision.");
+  if (!pipeline) holds.push("Confirm input modality from the model card.");
+  else if (jobMatch && !PIPELINES[jobMatch.id]?.includes(pipeline)) {
+    holds.push(`Confirm that ${pipeline} produces the proposed result, including any missing stages.`);
+  }
+  if (feasibility.tier === "bundle-review" && !bytes.gaps?.length) holds.push(feasibility.reason);
+  if (bytes.format !== "onnx") holds.push("Locate a portable ONNX export and measure its full bundle.");
+  if (feasibility.tier === "cli-or-shrink-first") holds.push("Measure a smaller local delivery or desktop baseline.");
+  if (record.hf?.config?.auto_map || record.hf?.siblings?.some(f => /\.py$/i.test(f.rfilename))) {
+    holds.push("Check whether inference requires custom code without running it.");
+  }
+  if (overlap.status === "retired-overlap") holds.push("Check why the earlier tool was retired and identify what changed.");
+  const verdict = rejectReasons.length ? "rejected" : holds.length ? "review" : "candidate";
+  const decision = {
+    pipeline,
+    matchedTerms: matchedTerms ?? null,
+    declaredLanguages: [record.hf?.cardData?.language].flat().filter(x => typeof x === "string"),
+    proposedInput: jobMatch?.fileIn ?? null,
+    proposedOutput: jobMatch?.fileOut ?? null,
+    supportedInputs: "unverified",
+    browser: "untested",
+    reasons: verdict === "rejected" ? [...new Set(rejectReasons)] : holds,
+    next: verdict === "candidate"
+      ? "Verify pinned weight terms, input limits and actual output before a CPU/WASM trial."
+      : verdict === "review" ? "Resolve the listed gaps before intake." : "Skip this candidate.",
+    fallback: verdict === "candidate"
+      ? "Test CPU/WASM if GPU fails and the pinned original if compact delivery fails. If CPU fails, preserve input and stop locally."
+      : "Keep the existing workflow. Seek another local export with verified rights and input support.",
+  };
 
   const links = {
-    huggingface: record.hf?.cardUrl ?? (record.hfId ? `https://huggingface.co/${record.hfId}` : null),
+    huggingface: record.hfId ? `https://huggingface.co/${record.hfId}${revision ? "/tree/" + revision : ""}` : null,
     huggingfaceApi: record.hf?.apiUrl ?? null,
     github: record.github?.htmlUrl ?? (record.paper?.githubRepo ? `https://github.com/${record.paper.githubRepo}` : null),
     paper: record.paper?.paperUrl ?? null,
@@ -828,7 +908,8 @@ export function evaluateCandidate(record, inventory) {
     job: jobMatch?.job ?? null,
     jobSpec: jobMatch ?? null,
     links,
-    revision: record.hf?.sha ?? null,
+    revision,
+    decision,
     signals: {
       hfLikes: record.hf?.likes ?? null,
       hfDownloads: record.hf?.downloads ?? null,
@@ -849,10 +930,11 @@ export function evaluateCandidate(record, inventory) {
 export function evaluateSample(sample, inventory, { topN = 3 } = {}) {
   const unified = unifyRawSample(sample);
   const evaluated = unified.map(r => evaluateCandidate(r, inventory));
-  const accepted = evaluated
+  const shortlist = evaluated
     .filter(c => c.verdict !== "rejected")
     .sort((a, b) => b.score - a.score || (a.bytes.totalBytes ?? Infinity) - (b.bytes.totalBytes ?? Infinity));
 
+  const accepted = shortlist.filter(c => c.verdict === "candidate");
   // Enforce job-category diversity in the top N so top 3 surfaces distinct obscure jobs when available.
   const top = [];
   const seenJobs = new Set();
@@ -879,12 +961,13 @@ export function evaluateSample(sample, inventory, { topN = 3 } = {}) {
       ...sample.stats,
       unifiedCount: unified.length,
       acceptedCount: accepted.length,
+      reviewCount: shortlist.length - accepted.length,
       rejectedCount: rejected.length,
       topCount: top.length,
     },
     warnings: sample.warnings ?? [],
     top,
-    shortlist: accepted,
+    shortlist,
     rejected,
   };
 }
