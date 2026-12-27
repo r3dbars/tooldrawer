@@ -92,6 +92,31 @@ describe("a repeated call continues", () => {
   });
 });
 
+// Loaded into the child with --import. Writes down each voice model it opens and each time
+// one runs, so reuse is counted and not guessed from how long two scripts took.
+const watchModels = (log) => `
+  import { appendFileSync } from "node:fs";
+  import { createRequire } from "node:module";
+  if (process.argv[1]?.endsWith("job-worker.mjs")) {
+    const { InferenceSession } = createRequire(${JSON.stringify(import.meta.url)})("onnxruntime-node");
+    const note = (row) => appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, ...row }) + "\\n");
+    const create = InferenceSession.create;
+    let opened = 0;
+    InferenceSession.create = async function (...args) {
+      const session = await create.apply(this, args);
+      const id = ++opened, run = session.run;
+      note({ event: "open", id });
+      session.run = async function (...input) {
+        const began = performance.now();
+        const output = await run.apply(this, input);
+        note({ event: "run", id, ms: performance.now() - began });
+        return output;
+      };
+      return session;
+    };
+  }
+`;
+
 describe("the MCP server's child process", { skip: process.platform === "win32" }, () => {
   const open = [];
   after(() => Promise.all(open.map((client) => client.close().catch(() => {}))));
@@ -142,18 +167,33 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
   });
 
   it("reuses the loaded speech model for a different script in the same child", async () => {
-    const { call, pid } = await start({ idleMs: 60_000 });
+    const log = path.join(dir, "models.jsonl"), watch = path.join(dir, "watch-models.mjs");
+    await writeFile(watch, watchModels(log));
+    const seen = async () => (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
+    const { call, pid } = await start({ idleMs: 60_000 }, {}, [`--import=${pathToFileURL(watch).href}`]);
     const first = await call({ text: SCRIPT[0] });
     const [[worker]] = children(pid);
+    const before = await seen();
+    const loaded = before.filter(({ event }) => event === "open").at(-1);
+    assert.equal(loaded?.pid, worker, "the first script opens the model in the child");
     assert.equal(first.warmSession, false);
     assert.equal(first.replay, false);
     assert.ok(first.generatedGroups > 0);
-    const second = await call({ text: SCRIPT[1] });
+    assert.ok(first.firstAudioMs <= first.wavMs);
+    const second = await call({ text: SCRIPT.slice(1, 3).join(" ") });
     assert.equal(children(pid)[0][0], worker);
     assert.equal(second.warmSession, true);
     assert.equal(second.replay, false);
-    assert.ok(second.generatedGroups > 0);
-    assert.ok(second.firstAudioMs <= first.wavMs, `warm first audio ${second.firstAudioMs} ms, cold wav ${first.wavMs} ms`);
+    assert.equal(second.generatedGroups, 2);
+    const work = (await seen()).slice(before.length);
+    assert.deepEqual(work.map(({ pid, event, id }) => [pid, event, id]),
+      [[worker, "run", loaded.id], [worker, "run", loaded.id]], "two new sentences, no model opened");
+    // First audio comes after the first sentence and before the second. Both sides are the
+    // same call on the same clock, so a slow computer cannot change the order. Times in the
+    // result are whole milliseconds, so allow one for rounding.
+    const times = `first audio ${second.firstAudioMs} ms, wav ${second.wavMs} ms, sentences ${work.map(({ ms }) => ms.toFixed(1))} ms`;
+    assert.ok(second.firstAudioMs + 1 >= work[0].ms, times);
+    assert.ok(second.wavMs - second.firstAudioMs + 1 >= work[1].ms, times);
   });
 
   it("hears progress, stops on cancel and keeps working after its child is killed", async () => {
