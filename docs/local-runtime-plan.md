@@ -8,7 +8,7 @@ Related docs: [model delivery](model-delivery.md) (hosts, hashes, gzip, caches),
 
 ## What runs where (Exists)
 
-Kokoro speech, Background Remover, the website's Image Upscaler and two of Reframe Video's five models can use the GPU through WebGPU. Every other model runs on the CPU through WebAssembly (WASM).
+Kokoro speech, Background Remover, Image Upscaler (on the website and, on Apple silicon Macs, the command line) and two of Reframe Video's five models can use the GPU through WebGPU. Every other model runs on the CPU through WebAssembly (WASM).
 
 | Model / tool | Code | Runtime | Backend | Weights |
 | --- | --- | --- | --- | --- |
@@ -81,7 +81,7 @@ The GPU mask is close to the CPU mask, not identical. Compare pictures, not hash
 
 ## How Image Upscaler picks GPU or CPU (Exists)
 
-`upscaleRunner()` in `src/tools/upscale-gpu.js` follows the Background Remover's rules above, including the CPU fallback and its two exceptions. Chat panels and the CLI stay on the CPU. The GPU path is website-only.
+`upscaleRunner()` in `src/tools/upscale-gpu.js` follows the Background Remover's rules above, including the CPU fallback and its two exceptions. Chat panels stay on the CPU. The CLI and local MCP have their own GPU path on Apple silicon Macs (below).
 
 - **Firefox stays on the CPU.** Firefox 162 on a Mac cannot compile one of the runtime's shaders for this model. Each visit would fetch the runtime and lose about 3 seconds before the CPU took over. Firefox on Windows is untested. The Background Remover's model does start there.
 - **Same picture.** Both paths run the pinned 32-bit file. On 15 photos no color value differed by more than 1 of 255. 16-bit weights were up to 12 off and saved about 0.1 to 0.4 seconds a photo, so the GPU does not use them.
@@ -90,6 +90,8 @@ The GPU mask is close to the CPU mask, not identical. Compare pictures, not hash
 - **Self-check.** Before any photo, the worker enlarges a drawn pattern and compares 64 values with stored CPU answers. More than 1 level off on average fails the load (`webgpu_validation`). Work out the stored answers again if the model or the GPU tile size changes.
 
 **Tested and untested.** On an Apple M5 Max: desktop Chrome, the Mac's own WebKit in a plain window (not Safari itself) and Playwright's WebKit. In WebKit a warm 1000 × 600 photo took 0.9 seconds on the GPU and 11 to 15 on the CPU. There is no recorded run on Windows or on a slow built-in GPU.
+
+**Command line and local MCP.** `packages/tooldrawer/src/core/upscale-gpu.mjs` runs the same pinned file through onnxruntime-node's `webgpu` provider on Apple silicon Macs only. Windows, Linux and Intel Macs stay on the CPU. Before a photo it enlarges a small drawn pattern and compares 64 values with stored CPU answers. After each tile it checks that the enlarged picture still looks like the original. A wrong answer, an error or 20 seconds of silence sends the whole photo to the CPU. Work out the stored answers again with `checkLevels()` if the model changes. Tested on an Apple M5 Max only. Nobody has timed it on an M1 or on GitHub's 3-core Mac yet.
 
 ## How Reframe Video picks GPU or CPU (Exists)
 

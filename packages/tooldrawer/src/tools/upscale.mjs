@@ -10,6 +10,7 @@ import { heifDisplaySize, shouldDecodeHevc } from "../shared/heif.js";
 import { openStillRgba, readImageHeader } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
+import { gpuAvailable, openGpu } from "../core/upscale-gpu.mjs";
 import { realUpscale, tilePlan, UPSCALE_SCALE } from "../shared/real-upscale.js";
 
 const MAX_PIXELS = 600000;
@@ -73,6 +74,42 @@ export async function enlargeBase({ rgb, width, height }) {
   return big.subarray(0, h * rowBytes);
 }
 
+// The model's own enlargement, on the GPU where there is one to trust.
+export async function enlargeDetail(source, model, { signal, onProgress, gpu = gpuAvailable(), openGpuSession = openGpu } = {}) {
+  // A 512px square otherwise processes four overlapping 290px tiles.
+  // Bound a single pass to 512² and retain the smaller tiles for large photos.
+  const plan = Math.max(source.width, source.height) <= 512
+    ? size => tilePlan(size, 512) : tilePlan;
+  const enlarge = async (session) => {
+    try {
+      signal?.throwIfAborted();
+      return await stageStep("model_infer", () => realUpscale(source, ort, session, (tile, total) => {
+        signal?.throwIfAborted();
+        onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
+      }, plan));
+    } finally {
+      await session.release();
+    }
+  };
+  if (gpu) {
+    try {
+      return await enlarge(await stageStep("model_session", () => openGpuSession(model)));
+    } catch {
+      // The CPU does the whole photo again, unless the person stopped it.
+      signal?.throwIfAborted();
+    }
+  }
+  const options = { executionProviders: ["cpu"], logSeverityLevel: 3 };
+  // On small Mac VMs, workers spinning between convolutions compete with
+  // the threads still doing useful work. Let idle workers sleep instead.
+  const cores = availableParallelism();
+  if (process.platform === "darwin" && cores <= 4) {
+    options.intraOpNumThreads = cores;
+    options.extra = { session: { intra_op: { allow_spinning: "0" } } };
+  }
+  return enlarge(await stageStep("model_session", () => ort.InferenceSession.create(model, options)));
+}
+
 export async function upscale({
   inputPath, outputPath, width, detail = 50, offline = false, overwrite = false, signal, onProgress,
 } = {}) {
@@ -95,28 +132,7 @@ export async function upscale({
   const [key, file] = PREPARE_TARGETS.upscale;
   const asset = await fetchAsset(key, file, { offline, onProgress, signal });
   signal?.throwIfAborted();
-  const options = { executionProviders: ["cpu"], logSeverityLevel: 3 };
-  // On small Mac VMs, workers spinning between convolutions compete with
-  // the threads still doing useful work. Let idle workers sleep instead.
-  const cores = availableParallelism();
-  if (process.platform === "darwin" && cores <= 4) {
-    options.intraOpNumThreads = cores;
-    options.extra = { session: { intra_op: { allow_spinning: "0" } } };
-  }
-  const session = await stageStep("model_session", () => ort.InferenceSession.create(asset.bytes, options));
-  let rgb;
-  try {
-    // A 512px square otherwise processes four overlapping 290px tiles.
-    // Bound a single pass to 512² and retain the smaller tiles for large photos.
-    const plan = Math.max(source.width, source.height) <= 512
-      ? size => tilePlan(size, 512) : tilePlan;
-    rgb = await stageStep("model_infer", () => realUpscale(source, ort, session, (tile, total) => {
-      signal?.throwIfAborted();
-      onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
-    }, plan));
-  } finally {
-    await session.release();
-  }
+  const rgb = await enlargeDetail(source, asset.bytes, { signal, onProgress });
   signal?.throwIfAborted();
   const base = await enlargeBase(source);
   const rgba = new Uint8ClampedArray(base.buffer, base.byteOffset, base.byteLength);
