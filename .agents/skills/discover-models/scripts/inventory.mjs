@@ -60,6 +60,7 @@ const LIVE_CONCEPTS = {
 };
 
 const RETIRED_CONCEPTS = {
+  extract: ["extract text", "extract words", "copy text from", "text extraction", "tesseract"],
   ocr: ["optical character recognition", "text recognition", "text extraction", "paddleocr", "rapidocr", "trocr", "easyocr", "surya ocr", "doctr", "tesseract"],
   handwriting: ["handwriting recognition", "handwritten text", "htr", "iam handwriting"],
   "blur-faces": ["face blur", "blur faces", "face anonymization", "anonymize faces", "face redaction"],
@@ -201,7 +202,8 @@ export function detectOverlap(candidate, inventory) {
     for (const concept of tool.concepts) {
       if (phraseHit(haystack, concept)) matched.push(concept);
     }
-    if (phraseHit(haystack, tool.title) && tool.title.length >= 6) matched.push(tool.title.toLowerCase());
+    // Extract was an OCR tool. The verb alone also describes unrelated jobs.
+    if (tool.id !== "extract" && tool.title.length >= 6 && phraseHit(haystack, tool.title)) matched.push(tool.title.toLowerCase());
     if (matched.length) {
       retiredMatches.push({
         id: tool.id,

@@ -8,8 +8,8 @@ import { stripJsComments, verifyModelProof } from "./model-proof.mjs";
 import { founder } from "./founder.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { clearRights, qualify, fingerprint, exportExtension, scoreEvidence, frozenFiles, contentKey, weightDigest } from "./evidence.mjs";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { clearRights, qualify, fingerprint, exportExtension, scoreEvidence, clearDerived, frozenFiles, contentKey, weightDigest } from "./evidence.mjs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
@@ -62,9 +62,14 @@ function validateBaseline(baseline, clearance, pins) {
   }
 }
 
-function candidate(id) {
+// Before the first proof only code that runs has to be finished. The artwork, the search
+// phrases and the sign-in questions are checked by review.mjs before anything goes live.
+const RUNS = id => ["src/tools/" + id + ".js", "src/tools/" + id, "packages/tooldrawer/src", "tests/qa/" + id + ".spec.mjs"];
+
+function candidate(id, action) {
   assert.equal(git("status", "--porcelain", "--untracked-files=all"), "", "Commit the prototype before proof");
-  const scan = spawnSync("git", ["grep", "-lF", "TODO(new-tool " + id + ")", "--", "src", "packages", "tests", "scripts", "public", "art"]);
+  const scan = spawnSync("git", ["grep", "-lF", "TODO(new-tool " + id + ")", "--",
+    ...(action === "prove" ? RUNS(id) : ["src", "packages", "tests", "scripts", "public", "art"])]);
   assert.equal(scan.status, 1, "Resolve scaffold markers or scan failure");
   const workerPath = "src/tools/" + id + "/worker.js";
   const targets = [
@@ -142,6 +147,79 @@ function reusableWebExport(webCpPath, caseKey, web, c) {
   }
 }
 
+// The daily rehearsal and scaffold check the same frozen inputs as prove.
+// This part never executes a candidate, starts a download or writes a receipt.
+function readTrial(path) {
+  const intakeState = readJsonState(path("intake.json"));
+  if (intakeState.state !== "valid") {
+    throw new Error("intake.json is missing or corrupt. Rerun `trial.mjs start` to rebuild it.");
+  }
+  const intake = intakeState.value;
+  const { model, revision, status, blocked, source, outcome } = intake;
+  assert(["candidate", "review"].includes(status) && !blocked.length && outcome?.trim() && /^[a-f0-9]{40}$/.test(revision));
+  const prefix = "https://huggingface.co/api/models/";
+  assert(typeof source === "string" && source.startsWith(prefix), "Fixture or missing live metadata");
+  const [repo, ref] = source.slice(prefix.length).split("?")[0].split("/revision/");
+  assert(repo.toLowerCase() === model.toLowerCase() && source === prefix + repo + (ref ? "/revision/" + ref : "") + "?blobs=true");
+  assertNoRightsHold(path("intake.json"));
+  const rights = read(path("rights.json"));
+  const license = clearRights(intake, rights);
+  assert(Array.isArray(rights.pins) && rights.pins.length);
+  if (intake.graphs?.length) {
+    assert(rights.pins.every(p => typeof p.name === "string" && p.name), "Include upstream filenames");
+    assert(rights.pins.some(p => intake.graphs.some(g => g.file === (p.derivedFrom ?? p.name))), "Pin the selected graph");
+  }
+  for (const pin of rights.pins) {
+    if (pin.derivedFrom !== undefined) {
+      assert(pin.derivedFrom === "weights" || intake.graphs?.some(g => g.file === pin.derivedFrom), "derivedFrom names no upstream file");
+      clearDerived(intake, pin, rights.conversion);
+      continue;
+    }
+    const upstream = intake.graphs?.find(g => g.file === pin.name);
+    for (const tensor of upstream?.tensors ?? []) {
+      const part = rights.pins.find(p => p.name === tensor.file);
+      assert(part && (!tensor.sha256 || tensor.sha256 === part.sha256), "Missing or mismatched external tensor");
+    }
+    if (upstream?.sha256) assert.equal(pin.sha256, upstream.sha256, "Graph differs from pinned metadata");
+  }
+  const { cases, brief } = rights;
+  validateBrief(brief);
+  assert(Array.isArray(cases) && cases.length === 2);
+  assert.equal(cases[0].scorer, cases[1].scorer);
+  if (cases[0].scorer !== undefined) exportExtension(cases[0]);
+  const clearance = frozenFiles(path("intake.json"), path("rights.json"), rights, license);
+  return { intake, rights, clearance, license };
+}
+
+export function qualifiedTrial(directory) {
+  const path = name => join(resolve(directory), name);
+  return checkTrial(path, readTrial(path));
+}
+
+function checkTrial(path, { intake, rights, clearance, license }) {
+  const { model, revision } = intake;
+  const { cases } = rights;
+  const baseState = readJsonState(path("baseline.json"));
+  if (baseState.state !== "valid") {
+    throw new Error("baseline.json is missing or corrupt. Rerun `trial.mjs pack` to rebuild it.");
+  }
+  const baseline = baseState.value;
+  validateBaseline(baseline, clearance, rights.pins);
+
+  const checks = read(path("checks.json"));
+  const { id, licenseEvidence, outputEvidence, modelOff, qualityEvidence } = checks;
+  assert(typeof id === "string" && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id));
+  assert(checks.model === model && checks.revision === revision && checks.rights === "pass" && checks.cpu === "pass");
+  assert(licenseEvidence === rights.licenseEvidence);
+  assert.equal(checks.scorer, cases[1].scorer);
+  if (checks.scorer !== undefined) assert.equal(modelOff, cases[1].modelOff);
+  const run = qualify(intake, checks, id);
+  assert(run.input === cases[1].input && run.expected === cases[1].expected && rights.pins.some(p => p.sha256 === run.modelSha256));
+  const basis = [...clearance, ...[path("checks.json"), checks.cpuEvidence, qualityEvidence, outputEvidence, modelOff].map(fingerprint)];
+  assert.equal(new Set(basis.slice(-3).map(f => f.key)).size, 3, "Separate quality and ablation files");
+  return { intake, rights, baseline, run, checks, basis, license };
+}
+
 function main([action, directory, ...args]) {
   const root = realpathSync(directory);
   assert(!((root + sep).startsWith(realpathSync(".") + sep)), "Use an external trial directory");
@@ -171,40 +249,10 @@ function main([action, directory, ...args]) {
   }
 
   assert(!args.length && ["pack", "prove", "review"].includes(action));
-  const intakeState = readJsonState(path("intake.json"));
-  if (intakeState.state !== "valid") {
-    throw new Error("intake.json is missing or corrupt. Rerun `trial.mjs start` to rebuild it.");
-  }
-  const intake = intakeState.value;
-  const { model, revision, status, blocked, source, outcome } = intake;
-  assert(["candidate", "review"].includes(status) && !blocked.length && outcome?.trim() && /^[a-f0-9]{40}$/.test(revision));
-  const prefix = "https://huggingface.co/api/models/";
-  assert(typeof source === "string" && source.startsWith(prefix), "Fixture or missing live metadata");
-  const [repo, ref] = source.slice(prefix.length).split("?")[0].split("/revision/");
-  assert(repo.toLowerCase() === model.toLowerCase() && source === prefix + repo + (ref ? "/revision/" + ref : "") + "?blobs=true");
-  assertNoRightsHold(path("intake.json"));
-  const rights = read(path("rights.json"));
-  const license = clearRights(intake, rights);
-  assert(Array.isArray(rights.pins) && rights.pins.length);
-  if (intake.graphs?.length) {
-    assert(rights.pins.every(p => typeof p.name === "string" && p.name), "Include upstream filenames");
-    assert(rights.pins.some(p => intake.graphs.some(g => g.file === p.name)), "Pin the selected graph");
-  }
-  for (const pin of rights.pins) {
-    const upstream = intake.graphs?.find(g => g.file === pin.name);
-    for (const tensor of upstream?.tensors ?? []) {
-      const part = rights.pins.find(p => p.name === tensor.file);
-      assert(part && (!tensor.sha256 || tensor.sha256 === part.sha256), "Missing or mismatched external tensor");
-    }
-    if (upstream?.sha256) assert.equal(pin.sha256, upstream.sha256, "Graph differs from pinned metadata");
-  }
+  const trial = readTrial(path);
+  const { intake, rights, clearance } = trial;
+  const { model, revision, outcome } = intake;
   const { cases, brief } = rights;
-  validateBrief(brief);
-  assert(Array.isArray(cases) && cases.length === 2);
-  assert.equal(cases[0].scorer, cases[1].scorer);
-  if (cases[0].scorer !== undefined) exportExtension(cases[0]);
-  const clearance = frozenFiles(path("intake.json"), path("rights.json"), rights, license);
-
   if (action === "pack") {
     const baseState = readJsonState(path("baseline.json"));
     if (baseState.state === "valid") {
@@ -216,26 +264,16 @@ function main([action, directory, ...args]) {
     return;
   }
 
-  const baseState = readJsonState(path("baseline.json"));
-  if (baseState.state !== "valid") {
-    throw new Error("baseline.json is missing or corrupt. Rerun `trial.mjs pack` to rebuild it.");
+  const { baseline, run, checks, basis } = checkTrial(path, trial);
+  const { id, qualityEvidence, gaps } = checks;
+  const stamp = { commit: candidate(id, action), baseline: fingerprint(path("baseline.json")), basis };
+  if (action === "prove") {
+    // A converted file is on no server yet. The CLI and the browser tests both read this
+    // folder, which Git ignores, before they try the network.
+    const saved = resolve("dist/qa-models");
+    mkdirSync(saved, { recursive: true });
+    for (const pin of rights.pins) copyFileSync(pin.file, join(saved, pin.sha256 + ".bin"));
   }
-  const baseline = baseState.value;
-  validateBaseline(baseline, clearance, rights.pins);
-
-  const checks = read(path("checks.json"));
-  const { id, licenseEvidence, outputEvidence, modelOff, qualityEvidence, gaps } = checks;
-  assert(typeof id === "string" && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id));
-  assert(checks.model === model && checks.revision === revision && checks.rights === "pass" && checks.cpu === "pass");
-  assert(licenseEvidence === rights.licenseEvidence);
-  assert.equal(checks.scorer, cases[1].scorer);
-  if (checks.scorer !== undefined) assert.equal(modelOff, cases[1].modelOff);
-  const run = qualify(intake, checks, id);
-  assert(run.input === cases[1].input && run.expected === cases[1].expected && rights.pins.some(p => p.sha256 === run.modelSha256));
-  const basis = [...clearance, ...[path("checks.json"), checks.cpuEvidence, qualityEvidence, outputEvidence, modelOff].map(fingerprint)];
-  assert.equal(new Set(basis.slice(-3).map(f => f.key)).size, 3, "Separate quality and ablation files");
-
-  const stamp = { commit: candidate(id), baseline: fingerprint(path("baseline.json")), basis };
   const results = [];
   for (const [i, c] of cases.entries()) {
     const name = "case-" + i + ".json";
@@ -254,7 +292,7 @@ function main([action, directory, ...args]) {
         assert(/^[1-9]\d{3,4}$/.test(process.env.QA_PORT ?? ""), "Set a dedicated QA_PORT");
         rmSync(web, { force: true });
         execFileSync("npm", ["run", "qa", "--", "tests/qa/" + id + ".spec.mjs"], {
-          stdio: "inherit", env: { ...process.env, TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "", TD_TRIAL_COMPANION: c.companion || "", TD_TRIAL_INPUT: resolve(c.input), TD_TRIAL_EXPECTED: resolve(c.expected), TD_TRIAL_EXPORT: web },
+          stdio: "inherit", env: { ...process.env, QA_MODEL_CACHE: "1", TD_TRIAL_SCORER: c.scorer ?? "", TD_TRIAL_MODEL_OFF: c.modelOff ?? "", TD_TRIAL_COMPANION: c.companion || "", TD_TRIAL_INPUT: resolve(c.input), TD_TRIAL_EXPECTED: resolve(c.expected), TD_TRIAL_EXPORT: web },
         });
         if (c.scorer !== undefined) scoreEvidence(c, web);
         else assert.equal(fingerprint(web).sha256, fingerprint(c.expected).sha256);
@@ -271,7 +309,7 @@ function main([action, directory, ...args]) {
         const receipt = read(local);
         scoreEvidence(c, receipt.cli, web, receipt.stdio, receipt.batch);
       }
-      assert.equal(candidate(id), stamp.commit);
+      assert.equal(candidate(id, action), stamp.commit);
       atomicWriteJson(path(name), { ...stamp, web, local, download: fingerprint(web), proof: fingerprint(local) });
     }
     const finalCase = readJsonState(path(name));

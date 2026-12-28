@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { approvalOnly, findAdmittedRestrictions, findCopyleft, hasNcText, isUnsettledLabel, matchUseRestrictions, repeatsFlag, resolutionKey } from "./rights-text.mjs";
 import { extname, isAbsolute } from "node:path";
 import { isTextScorer, textScore } from "./text-score.mjs";
+import { CLOSE, closeScore, isCloseScorer } from "./close-score.mjs";
 
 export function fingerprint(path) {
   assert(isAbsolute(path), "Use absolute evidence paths");
@@ -124,6 +125,20 @@ export function weightDigest(path) {
   } finally { closeSync(fd); }
 }
 
+/**
+ * A pin this project made from the pinned original names its parent in `derivedFrom` (a
+ * file in the upstream repo, or "weights" when there was no ONNX file). It counts only with
+ * the match-model report that ran these exact bytes against the original's answers.
+ */
+export function clearDerived(intake, pin, conversion) {
+  assert(typeof conversion === "string", "Set rights.conversion to the match-model report for " + pin.name);
+  const found = report(conversion, intake);
+  const row = [...(Array.isArray(found.candidates) ? found.candidates : []), found].find(r => (r.onnx?.sha256 ?? r.sha256) === pin.sha256);
+  assert(row, "The match-model report ran another file");
+  assert(["pass", "review"].includes(found.verdict) && (found.backends?.wasm?.pass ?? row.pass) === true, "The converted file does not match the original on the processor");
+  return fingerprint(conversion);
+}
+
 export function frozenFiles(intakePath, rightsPath, rights, license) {
   return [intakePath, rightsPath, rights.licenseEvidence, license.file,
     ...rights.cases.flatMap(c => [c.input, c.expected, ...(c.scorer !== undefined ? [c.modelOff] : []),
@@ -193,6 +208,7 @@ export function exportExtension({ scorer, expected }) {
   if (scorer === undefined) return extname(expected);
   if (scorer === "row-labels") return ".csv";
   if (scorer === "punctuation") return ".txt";
+  if (isCloseScorer(scorer)) return CLOSE[scorer];
   assert(["png-rmse", "ruled-page", "png-rgba-exact"].includes(scorer), "Unknown scorer");
   return ".png";
 }
@@ -206,6 +222,7 @@ export function scoreEvidence({ scorer, input, expected, modelOff }, ...outputs)
   const files = [expected, input, modelOff, ...outputs].map(fingerprint);
   assert.equal(new Set(files.map(f => f.key)).size, files.length, "Reused evidence");
   if (isTextScorer(scorer)) return textScore(scorer, files);
+  if (isCloseScorer(scorer)) return closeScore(scorer, files);
   const result = spawnSync(process.execPath, [fileURLToPath(new URL("./image-score.mjs", import.meta.url)),
     scorer, ...files.map(f => f.path)], { encoding: "utf8", timeout: 30000 });
   assert.equal(result.status, 0, result.stderr || "Scoring failed");

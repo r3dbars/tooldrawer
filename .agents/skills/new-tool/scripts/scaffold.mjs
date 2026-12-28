@@ -1,5 +1,8 @@
 // Run from the repo root. Dry by default. See --help.
 import { assertNoRightsHold } from "./rights-hold.mjs";
+import { TYPES, fileBrief, matchBrief } from "./brief.mjs";
+import { contractContent, stdioCase } from "./contract.mjs";
+import { fileTrial } from "./file-trial.mjs";
 import { originEdits, originFiles, originLoader, readOrigins, registerOrigins } from "./origins.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -9,13 +12,8 @@ import * as evidence from "./evidence.mjs";
 import { existsSync, readdirSync, readFileSync, rmSync, rmdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { atomicWriteFileSync, buildOptions, commitTransaction, hasToolReference, prepareGenerate, prepareRemove } from "../../../../scripts/new-tool.mjs";
-import { HEADER, OPTIONS_PREFIX } from "../../../../scripts/new-tool/templates.mjs";
+import { HEADER, OPTIONS_PREFIX, fileGuide } from "../../../../scripts/new-tool/templates.mjs";
 
-const TYPES = {
-  webp: "image/webp", md: "text/markdown", srt: "application/x-subrip", vtt: "text/vtt", webm: "video/webm",
-  txt: "text/plain", png: "image/png", jpg: "image/jpeg", wav: "audio/wav",
-  json: "application/json", mp4: "video/mp4", csv: "text/csv", pdf: "application/pdf",
-};
 const RESERVED_LOCAL = new Set(["help", "version", "list", "schema", "cache", "doctor", "install", "mcp", "batch", "run-batch"]);
 const JS_KEYWORDS = /^(await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|let|new|null|return|static|super|switch|this|throw|true|try|typeof|var|void|while|with|yield)$/;
 const PKG_ROOT = "packages/tooldrawer/src/";
@@ -76,10 +74,13 @@ function guideLicense({ license, terms, review = [] }) {
 }
 
 // The generator options a scaffold uses. --remove rebuilds them from the saved metadata.
-const generatorOptions = ({ id, title, sentence, model, accepts, license, wireSize }) =>
-  buildOptions(id, { title, does: sentence, model, accepts, license, wireSize, cli: true });
+const generatorOptions = ({ id, title, sentence, model, accepts, license, wireSize, file }) => ({
+  ...buildOptions(id, { title, does: sentence, model, accepts, license, wireSize, limit: file?.limit, cli: true }),
+  ...(file ? { file } : {}),
+});
 
 const usage = [
+  "node scaffold.mjs intake.json --brief brief.json [--origins manifest.json] [--apply --evidence checks.json]",
   "node scaffold.mjs intake.json id title sentence accepts inputExt[,ext2,...]|* outputExt [--origins manifest.json] [--apply --evidence checks.json]",
   "node scaffold.mjs --remove id [--dry-run] [--force]",
 ].join("\n");
@@ -130,7 +131,10 @@ function relatedMcpFor(accepts, snake) {
   return candidate === snake ? "cutout" : candidate;
 }
 
-function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize }) {
+const stdioTitle = (snake, inputSpec) =>
+  `runs ${snake} on a synthetic ${inputSpec.wildcard ? "file" : inputSpec.exts[0].slice(1).toUpperCase()}`;
+
+function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize, file }) {
   const direct = originsSize !== null && originsSize !== undefined;
   const relatedMcp = relatedMcpFor(accepts, snake);
   const job = sentence.replace(/\.$/, "");
@@ -145,7 +149,6 @@ function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, ou
   const result = `Saved ${output.toUpperCase()} file`;
   const command = `${id} ./${inputSpec.sampleFile} -o result.${output} --json`;
   add("src/worker/install-md.js", "};\n// In the source but not in the npm package", `  ${q(id)}: ${q(result)},\n`);
-  add("src/worker/install-md.js", "];\nexport const INSTALL_TOOLS", `, ${q(id)}`);
   add("public/install.html", '      </tbody>\n    </table>\n    <p class="note">In chat, the server', `        <tr><th scope="row"><a href="/${id}">${title}</a> <span>${result}</span></th><td><code>${snake}</code></td><td>No local command</td></tr>\n`);
   add("src/worker/discovery.js", "];\nconst DEV_CLI_COMMANDS", `  [${q(id)}, ${q(job)}],\n`);
   add("src/worker/discovery.js", "};\nfunction quickRow", `  ${q(id)}: ${q(command)},\n`);
@@ -158,6 +161,12 @@ function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, ou
   add(AGENT_SKILL, "| Subtitles for a video |", `| ${job} | \`tooldrawer ${command}\` (development build) | \`${snake}\` | https://tooldrawer.app/${id} |\n`);
   add(AGENT_SKILL, "\n\n**Panel-only options**", `\n| ${job} | \`${id}\` | \`${snake}\` |`);
   add("install-skill.mjs", "`;\nconst managed =", `    tooldrawer ${id} ${inputSpec.shortFile}\n`);
+  if (file) {
+    const skillTest = PKG_TESTS + "install-skill.test.mjs";
+    const row = `    assert.ok(CLI_NAMES.includes(${q(id)}));\n`;
+    bump(skillTest, /covers all (\d+) local tools with a worked video handoff", \(\) => \{\n    assert.equal\(LOCAL_TOOLS.length, (\d+)\);/, row);
+    add(skillTest, "    const examples = [...guide.matchAll(", row);
+  }
   // A person writes the two questions. inspectExport() knows no other format, so the check cannot pass before that.
   add("scripts/connector-acceptance.mjs", "};\n\nconst transcript = text =>", `  // ${todo}: ask what shows a correct result, and what the reopened file must contain.\n  ${q(id)}: [${q(ACCEPTANCE_FORMATS[output] ?? output.toUpperCase())}, "TODO: does the result match the input?", "TODO: contains the expected result"],\n`);
   // Rows the package tests and QA reports keep for each command.
@@ -165,13 +174,19 @@ function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, ou
   add(PKG_TESTS + "cli-workflows.test.mjs", "};\n\nglobalThis.standIn", `  ${q(id)}: { ${facts}, bytes: 1234, sha256: "4".repeat(64) },\n`);
   add(PKG_TESTS + "cli-workflows.test.mjs", "  };\n  // The check an MCP client runs", `    ${q(id)}: [${q(id)}, ${q(inputSpec.sampleFile)}, "-o", ${q("/out/result." + output)}],\n`);
   add(PKG_TESTS + "receipt.test.mjs", "};\n\nconst COMPACT_ARRAY_KEYS", `  ${q(id)}: { ${facts}, path: ${q("/out/result." + output)}, ...saved },\n`);
-  const stdioCheck = `runs ${snake} on a synthetic ${inputSpec.wildcard ? "file" : inputSpec.exts[0].slice(1).toUpperCase()}`;
-  add("scripts/qa-matrix.mjs", '    upscale:"upscales', `    ${snake}:${q(stdioCheck)},\n`);
-  add("tests/qa-matrix.test.mjs", "  ]) {\n    if (!names.some", `    ${q(stdioCheck)},\n`);
+  // Only a real test in mcp-stdio.test.mjs can supply the expected result.
+  add("scripts/qa-matrix.mjs", '    upscale:"upscales', `    ${snake}:${q(stdioTitle(snake, inputSpec))},\n`);
+  if (file) add(PKG_TESTS + "mcp-stdio.test.mjs", '  it("runs speak and supports takeId', stdioCase(file, stdioTitle(snake, inputSpec)));
   const coverage = "scripts/qa/telemetry-coverage-cli.mjs";
   const example = inputSpec.exts.map((ext) => COVERAGE_EXAMPLES[ext]).find(Boolean);
+  if (file && direct) {
+    add(coverage, "import music from", `import ${camel}Origins from "../../packages/tooldrawer/src/shared/${id}-origins.json" with { type: "json" };\n`);
+    add(coverage, "const origins = { ", `${q(id)}: ${camel}Origins, `, true);
+  }
+  const sample = example ? `example("${example}")` : `noInput("${id}")`;
+  const coverageInput = file ? `process.env.TD_TRIAL_INPUT || ${sample}` : sample;
   add(coverage, '"add-captions", "edit-video", "reframe-video"', `${q(id)}, `);
-  add(coverage, '    case "upscale": return', `${example ? "" : `    // ${todo}: write a small synthetic input for this run.\n`}    case "${id}": return ["${id}", ${example ? `example("${example}")` : `noInput("${id}")`}, "-o", out("${id}.${output}"), "--json"];\n`);
+  add(coverage, '    case "upscale": return', `${example ? "" : `    // ${todo}: write a small synthetic input for this run.\n`}    case "${id}": return ["${id}", ${coverageInput}, "-o", out("${id}.${output}"), "--json"];\n`);
   add("src/connectors.js", '    upscale: "Choose', '    "' + id + '": ' + q(sentence) + ",\n");
   add("index.mjs", "export { upscale }", `export { ${camel} } from "./tools/${id}.mjs";\n`);
   if (!direct) add("core/prepare.mjs", '  "upscale",', `  // ${todo}: map PREPARE_TARGETS in assets.mjs before enabling cache preparation.\n`);
@@ -202,7 +217,8 @@ function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, ou
 `);
   add("core/receipt.mjs", "  upscale: {", `  "${id}": {},
 `);
-  add("cli.mjs", "  upscale: [", `  "${id}": ["Usage: tooldrawer ${id} <file> [-o, --out result.${output}] [--overwrite] [--offline] [--json] [--full] [-q, --quiet] [-h, --help]", ${q(sentence)}].join("\\n"),
+  const help = file ? [sentence, inputSpec.summary + ". " + file.limit, file.check].join("\n") : sentence;
+  add("cli.mjs", "  upscale: [", `  "${id}": ["Usage: tooldrawer ${id} <file> [-o, --out result.${output}] [--overwrite] [--offline] [--json] [--full] [-q, --quiet] [-h, --help]", ${q(help)}].join("\\n"),
 `);
   add("cli.mjs", '      case "upscale":', `      case "${id}": {
         const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
@@ -225,13 +241,18 @@ function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, ou
 `);
   add("mcp-server.mjs", '    upscale: "Choose', `    "${id}": ${q(sentence)},
 `);
+  // Keep literal input paths. Trimming before validation can select a sibling.
+  const pathType = file ? "z.string().min(1).refine(value => /\\S/.test(value))" : "z.string().trim().min(1)";
+  const localDescription = file
+    ? q(`${sentence} Use it for ${inputSpec.usageDesc}. ${file.limit} ${file.check} Not for web links. Pass inputPath or {} for a browser link. Runs locally without uploading files. ${direct ? "First download " + originsSize + ". " : ""}Use offline for cached files. Saves a .${output} copy (only replaces if overwrite is true) and returns path, bytes and SHA-256.`)
+    : `${q(sentence)} + " Use it locally for ${inputSpec.usageDesc} without uploading files. Not for unrelated edits or other formats (use ${relatedMcp}). Runs offline after the first download; the input is never uploaded. Pass inputPath or {} for a browser link. Saves a local .${output} copy (only replaces if overwrite is true) and returns path, bytes and SHA-256."`;
   add("mcp-file-tools.mjs", "  // upscale (", `  // ${todo}: include actual model size, limits, sibling exclusions and a tested next step.
   server.registerTool("${snake}", {
     title: ${q(title)}, _meta: { "tooldrawer.app/composition": compositionFor("${id}") },
-    description: ${q(sentence)} + " Use it locally for ${inputSpec.usageDesc} without uploading files. Not for unrelated edits or other formats (use ${relatedMcp}). Runs offline after the first download; the input is never uploaded. Pass inputPath or {} for a browser link. Saves a local .${output} copy (only replaces if overwrite is true) and returns path, bytes and SHA-256.",
+    description: ${localDescription},
     inputSchema: z.strictObject({
-      inputPath: z.string().trim().min(1).optional().describe(${q(inputSpec.argDesc)}),
-      outputPath: z.string().trim().min(1).optional().describe("Optional absolute destination .${output} path."),
+      inputPath: ${pathType}.optional().describe(${q(inputSpec.argDesc)}),
+      outputPath: ${pathType}.optional().describe("Optional absolute destination .${output} path."),
       overwrite: z.boolean().optional().describe("Replace outputPath if a file already exists (default false)."),
       offline: z.boolean().optional().describe("Use cached model files only and fail if missing (default false)."), full: FULL_RESULT,
     }),
@@ -243,7 +264,10 @@ function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, ou
   return edits;
 }
 
-function adapterContent({ id, camel, inputSpec, output, model, revision, todo, loader }) {
+function adapterContent({ id, camel, inputSpec, output, model, revision, todo, loader, file }) {
+  const outputGuard = file ? `  if (outputPath !== undefined && (typeof outputPath !== "string" || !outputPath || outputPath !== outputPath.trim())) {
+    throw inputError("Use an output path without leading or trailing spaces.");
+  }\n` : "";
   const extImport = inputSpec.wildcard ? "" : 'import { extname } from "node:path";\n';
   const allowedConst = !inputSpec.wildcard && inputSpec.exts.length > 1
     ? `const ALLOWED_EXTS = new Set(${JSON.stringify(inputSpec.exts)});\n\n`
@@ -265,7 +289,7 @@ async function infer() {
 export async function ${camel}({ inputPath, outputPath, overwrite = false, offline = false, signal, onProgress } = {}) {
   signal?.throwIfAborted();
   const input = await ensureReadableFile(inputPath);
-${extCheck}  const path = await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "${output}", "-${id}"), { overwrite, inputPaths: [input] });
+${extCheck}${outputGuard}  const path = await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "${output}", "-${id}"), { overwrite, inputPaths: [input] });
   const data = await infer(input, { offline, signal, onProgress });
   signal?.throwIfAborted();
   if (!(data instanceof Uint8Array) || !data.length) throw inputError("No result to save.");
@@ -275,7 +299,8 @@ ${extCheck}  const path = await assertOutputPathAllowed(resolveOutputPath(input,
 `;
 }
 
-function trialSpecContent({ id, output, todo }) {
+function trialSpecContent({ id, output, todo, file }) {
+  const picker = file ? `  await expect(panel.locator('input[type="file"]')).toHaveAttribute("accept", ${q(fileGuide(file).accept)});\n` : "";
   return `import { readFile, writeFile } from "node:fs/promises";
 import { capture } from "./capture-metrics.mjs";
 import { test, expect, download } from "./fixture.mjs";
@@ -288,7 +313,7 @@ test("@${id} saves the expected result", async ({ page }) => {
   await capture(page);
   await page.goto("/${id}?td_probe=audit");
   const panel = page.locator('[data-panel="${id}"]');
-  await panel.locator('input[type="file"]').setInputFiles(TD_TRIAL_INPUT);
+${picker}  await panel.locator('input[type="file"]').setInputFiles(TD_TRIAL_INPUT);
   const button = panel.getByRole("button", { name: "Save ${output.toUpperCase()}", exact: true });
   await expect(button).toBeVisible({ timeout: 120_000 });
   const saved = await download(page, button, /\\.${output}$/);
@@ -305,6 +330,12 @@ test("@${id} saves the expected result", async ({ page }) => {
 function trialPanelContent({ id, output, model, revision, todo, newToolOpts, scaffoldMeta }) {
   const header = "// Model trial from " + model + "@" + revision + ". Review the full branch diff before reverting.";
   const text = output === "txt";
+  const spec = scaffoldMeta.file && parseInputSpec(scaffoldMeta.input);
+  const guard = spec && !spec.wildcard
+    ? `  if (!${q(spec.exts)}.some(ext => file.name.length > ext.length && file.name.toLowerCase().endsWith(ext))) {
+    throw Object.assign(Error(${q(spec.cliMissing)}), { code: "unsupported_format" });
+  }\n`
+    : "";
   const show = text ? `  const area = editor(await result.text(), "Review result");
   ctx.signal.throwIfAborted();
   ctx.show(area, actions(ctx, area, ctx.tool.id).bar);` : `  // ${todo}: show the result and a meaningful comparison next to this export.
@@ -321,7 +352,7 @@ async function infer() {
 }
 
 export async function run(ctx, [file]) {
-  ctx.status("Reading the file…");
+${guard}  ctx.status("Reading the file…");
   const result = await infer(file, ctx);
   ctx.signal.throwIfAborted();
   if (!(result instanceof Blob) || result.type !== "${TYPES[output]}" || !result.size) throw Error("No usable result.");
@@ -333,7 +364,7 @@ ${show}
 
 // Files other scripts write from what the scaffold changed: the skill index with its digest
 // and the package's copy, plus the model labels when the tool has pinned files.
-const DERIVED = ["public/.well-known/agent-skills/index.json", PKG_ROOT + "skills.generated.json"];
+const DERIVED = ["public/.well-known/agent-skills/index.json", PKG_ROOT + "skills.generated.json", "src/telemetry/model-labels.js"];
 const derivedSources = (cwd) => DERIVED.map((rel) => join(cwd, rel)).filter(existsSync).map((full) => [full, readFileSync(full)]);
 function refreshDerived(cwd, labels) {
   const run = (name) => execFileSync(process.execPath, [join(cwd, "scripts", name)], { cwd, stdio: "inherit" });
@@ -369,8 +400,8 @@ function removeScaffold(cwd, id, { dry, force }) {
   const loader = meta.originsMb !== null && meta.originsMb !== undefined ? originLoader({ id, title: meta.title }) : "";
 
   const expectedPanel = trialPanelContent({ id, output: meta.output, model: meta.model, revision: meta.revision, todo, newToolOpts, scaffoldMeta: meta });
-  const expectedSpec = trialSpecContent({ id, output: meta.output, todo });
-  const expectedAdapter = adapterContent({ id, camel, inputSpec, output: meta.output, model: meta.model, revision: meta.revision, todo, loader });
+  const expectedSpec = trialSpecContent({ id, output: meta.output, todo, file: meta.file });
+  const expectedAdapter = adapterContent({ id, camel, inputSpec, output: meta.output, model: meta.model, revision: meta.revision, todo, loader, file: meta.file });
   const adapterRel = PKG_ROOT + "tools/" + id + ".mjs";
   const specRel = `tests/qa/${id}.spec.mjs`;
   const extraFiles = new Map([
@@ -378,15 +409,27 @@ function removeScaffold(cwd, id, { dry, force }) {
     [specRel, expectedSpec],
     [adapterRel, expectedAdapter],
   ]);
+  if (meta.file) extraFiles.set(`tests/${id}-contract.test.mjs`, contractContent(meta.file));
   const originDeletes = [];
   if (meta.originsMb !== null && meta.originsMb !== undefined) {
     const oFiles = originFiles({ id, todo, originsText: null });
     for (const [rel, body] of Object.entries(oFiles)) extraFiles.set(rel, body);
-    originDeletes.push(`src/tools/${id}/origins.json`, `packages/tooldrawer/src/shared/${id}-origins.json`);
+    originDeletes.push(`src/tools/${id}/origins.json`, `src/tools/${id}/labels.js`, `packages/tooldrawer/src/shared/${id}-origins.json`);
   }
 
   if (!force) {
     const modified = [];
+    if (meta.originSha) for (const rel of originDeletes) {
+      const full = join(cwd, rel);
+      if (!existsSync(full)) continue;
+      const text = readFileSync(full, "utf8");
+      // The labels are written from the manifest, so compare them with a fresh copy.
+      const manifest = join(cwd, `src/tools/${id}/origins.json`);
+      const same = rel.endsWith("/labels.js")
+        ? existsSync(manifest) && text === originFiles({ id, todo, originsText: readFileSync(manifest, "utf8") })[rel]
+        : sha256(text) === meta.originSha;
+      if (!same) modified.push(rel);
+    }
     for (const [rel, expected] of extraFiles) {
       const full = join(cwd, rel);
       if (!existsSync(full)) continue;
@@ -432,7 +475,7 @@ function removeScaffold(cwd, id, { dry, force }) {
   };
 
   const bEdits = [
-    ...phaseBEdits({ id, snake, camel, title: meta.title, sentence: meta.sentence, accepts: meta.accepts, inputSpec, output: meta.output, model: meta.model, todo, originsSize: meta.originsSize }),
+    ...phaseBEdits({ id, snake, camel, title: meta.title, sentence: meta.sentence, accepts: meta.accepts, inputSpec, output: meta.output, model: meta.model, todo, originsSize: meta.originsSize, file: meta.file }),
     ...(meta.originsMb !== null && meta.originsMb !== undefined ? originEdits({ id, camel, title: meta.title, mb: meta.originsMb }) : []),
   ];
   // Older scaffolds offered the command through npx before npm had it. Take out only the exact
@@ -443,6 +486,11 @@ function removeScaffold(cwd, id, { dry, force }) {
   const examples = withoutNpx.split("export const LOCAL_CLI_EXAMPLES")[1]?.split("\n});")[0] ?? "";
   if (hasToolReference(examples, id, snake)) handEdited.push(`src/connectors.js (an npx command for "${id}" was added or edited by hand)`);
   edited.set(join(cwd, "src/connectors.js"), withoutNpx);
+  // Older scaffolds also inserted a passing title directly into the matrix test.
+  const matrix = "tests/qa-matrix.test.mjs", anchor = "  ]) {\n    if (!names.some";
+  if (existsSync(join(cwd, matrix)) && readFileSync(join(cwd, matrix), "utf8").includes(anchor)) {
+    revertEdit({ name: matrix, anchor, code: `    ${q(stdioTitle(snake, inputSpec))},\n` });
+  }
   for (const e of [...bEdits].reverse()) revertEdit(e);
   if (handEdited.length) {
     throw Error("Some scaffold edits were modified by hand and cannot be reverted safely:\n  " + handEdited.join("\n  "));
@@ -535,6 +583,7 @@ function removeScaffold(cwd, id, { dry, force }) {
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
+    brief: { type: "string" },
     origins: { type: "string" }, apply: { type: "boolean" }, evidence: { type: "string" },
     remove: { type: "boolean" }, "dry-run": { type: "boolean" }, force: { type: "boolean" }, help: { type: "boolean" },
   },
@@ -543,26 +592,42 @@ if (values.help) { console.log(usage); process.exit(0); }
 
 const cwd = process.cwd();
 if (values.remove) {
-  if (positionals.length !== 1) throw Error(usage);
+  if (positionals.length !== 1 || values.apply || values.evidence || values.brief || values.origins) throw Error(usage);
   removeScaffold(cwd, positionals[0], { dry: !!values["dry-run"], force: !!values.force });
   process.exit(0);
 }
 
-const [file, id, title, description, accepts, input, output] = positionals;
+if (values.force || (values.apply && values["dry-run"]) || (values.evidence && !values.apply)) throw Error(usage);
+// An intake hold takes priority even if later evidence hasn't been created.
+for (const source of [positionals[0], values.brief, values.evidence, values.origins]) if (source) assertNoRightsHold(source);
+const data = values.brief && JSON.parse(readFileSync(values.brief, "utf8"));
+const brief = values.brief && fileBrief(data, { requireReview: !!values.apply });
+const [file, id, title, description, accepts, input, output] = brief
+  ? [positionals[0], brief.id, brief.title, brief.sentence, brief.accepts, brief.input, brief.output] : positionals;
 const sentence = description?.trim().replace(/\.?$/, ".");
 const inputSpec = parseInputSpec(input);
-if (positionals.length !== 7 || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.length > 40 || !/^[A-Z][^.]*\.$/.test(sentence) || !inputSpec
+if (positionals.length !== (brief ? 1 : 7) || !/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) || id.length > 40 || !/^[A-Z][^.]*\.$/.test(sentence) || !inputSpec
     || !Object.hasOwn(TYPES, output) || !["image", "text", "docs", "pdf", "video", "audio", "any"].includes(accepts)
     || !/^[\w .&-]+$/.test(title) || /[\r\n<>$|]/.test(sentence)) throw Error(usage);
 
-assertNoRightsHold(file);
 const intake = JSON.parse(readFileSync(file, "utf8"));
 const { model, status, revision, blocked } = intake;
+if (brief) {
+  matchBrief(data, intake);
+  assert(evidence.validIntake(intake), "Blocked or invalid intake");
+}
 if (!["candidate", "review"].includes(status) || blocked.length || !/^[\w.-]+\/[\w.-]+$/.test(model)
     || !/^[a-f0-9]{40}$/.test(revision)) throw Error("Blocked or invalid intake");
 
-let run;
-if (values.apply) {
+let run, origins;
+if (values.apply && brief) {
+  const directory = dirname(resolve(file));
+  assert(values.origins && values.evidence && resolve(file) === join(directory, "intake.json") &&
+    resolve(values.evidence) === join(directory, "checks.json"), "Use --origins and the trial's intake.json and --evidence checks.json");
+  const trial = await fileTrial(directory, data, values.origins);
+  assert.deepEqual(trial.intake, intake);
+  ({ run, origins } = trial);
+} else if (values.apply) {
   if (!values.evidence) throw Error("Provide --evidence checks.json after rights review and CPU trial");
   const checks = JSON.parse(readFileSync(values.evidence, "utf8"));
   run = evidence.qualify(intake, checks, id);
@@ -602,9 +667,9 @@ if (RESERVED_LOCAL.has(id) || existsSync(join(cwd, adapterRel)) || hasToolRefere
 }
 
 // Step 1: Preflight Phase A (scripts/new-tool.mjs) completely in memory.
-const origins = values.origins ? readOrigins(values.origins) : null;
+origins ??= values.origins ? readOrigins(values.origins) : null;
 const license = guideLicense(intake);
-const newToolOpts = generatorOptions({ id, title, sentence, model, accepts, license, wireSize: origins?.size });
+const newToolOpts = generatorOptions({ id, title, sentence, model, accepts, license, wireSize: origins?.size, file: brief });
 const phaseA = prepareGenerate(cwd, newToolOpts);
 
 // Step 2: Preflight Phase B (scaffold + optional --origins) in memory on top of Phase A.
@@ -636,10 +701,15 @@ const direct = origins && registerOrigins({
   origins, graphs: intake.graphs, id, camel, title, model, revision,
   insert, creates: localCreates, todo, run, cwd,
 });
-for (const edit of phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize: direct?.size ?? null })) {
+for (const edit of phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, output, model, todo, originsSize: direct?.size ?? null, file: brief })) {
   insert(edit);
 }
-localCreates.set(adapterRel, adapterContent({ id, camel, inputSpec, output, model, revision, todo, loader: direct?.loader ?? "" }));
+localCreates.set(adapterRel, adapterContent({ id, camel, inputSpec, output, model, revision, todo, loader: direct?.loader ?? "", file: brief }));
+if (brief) {
+  const test = `tests/${id}-contract.test.mjs`;
+  if (existsSync(join(cwd, test))) throw Error("Refusing to replace " + test);
+  localCreates.set(test, contractContent(brief));
+}
 
 // Step 3: Apply Phase C transforms in memory (keep HEADER + OPTIONS_PREFIX + SCAFFOLD_PREFIX for undo!).
 const scaffoldMeta = {
@@ -648,6 +718,7 @@ const scaffoldMeta = {
   originsMb: direct?.mb ?? null,
   ...(license ? { license } : {}),
   ...(direct ? { wireSize: direct.size } : {}),
+  ...(brief ? { file: brief, originSha: origins && sha256(origins.text) } : {}),
 };
 const embeddedFull = join(cwd, "tests/qa/embedded.spec.mjs");
 const embeddedSrc = updates.get(embeddedFull) ?? readFileSync(embeddedFull, "utf8");
@@ -655,7 +726,7 @@ const saveLabel = q(id) + ': "Save TXT"';
 if (!embeddedSrc.includes(saveLabel)) throw Error("Check embedded.spec.mjs save label for " + id);
 updates.set(embeddedFull, embeddedSrc.replace(saveLabel, q(id) + ': "Save ' + output.toUpperCase() + '"'));
 
-creates.set(join(cwd, "tests/qa/" + id + ".spec.mjs"), trialSpecContent({ id, output, todo }));
+creates.set(join(cwd, "tests/qa/" + id + ".spec.mjs"), trialSpecContent({ id, output, todo, file: brief }));
 creates.set(join(cwd, "src/tools/" + id + ".js"), trialPanelContent({ id, output, model, revision, todo, newToolOpts, scaffoldMeta }));
 for (const [rel, body] of localCreates) creates.set(join(cwd, rel), body);
 
@@ -666,7 +737,9 @@ if (updates.has(srcConnFull) && existsSync(pkgConnFull)) {
   updates.set(pkgConnFull, updates.get(srcConnFull));
 }
 
-console.log("Model trial: replace the generated placeholder panel and sample spec with a guarded adapter and export comparison.");
+console.log(brief
+  ? "File trial: implement the CPU adapter and sample, then verify both saved results and the search draft."
+  : "Model trial: replace the generated placeholder panel and sample spec with a guarded adapter and export comparison.");
 for (const rel of [...localTouched, ...localCreates.keys()]) console.log("Local:", rel);
 if (!license) console.log(`License: add ${q(id)} to LICENSES in src/guides.js by hand. The card does not settle on one standard license.`);
 if (!values.apply) {

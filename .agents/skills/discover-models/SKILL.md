@@ -1,6 +1,6 @@
 ---
 name: discover-models
-description: Discover obscure, high-utility local AI model candidates across Hugging Face, GitHub and papers for ToolDrawer. Screens licenses, exact file bytes, local feasibility, existing and retired tool overlap, and separates candidates, holds and rejections with evidence. On-demand only.
+description: Discover obscure local models across Hugging Face, GitHub and papers for ToolDrawer. Run an on-demand daily search with private history, deduplicate results, and review rights, file sizes, portability and tool overlap. Replay a capture offline.
 ---
 
 # Discover Models (On-Demand)
@@ -12,31 +12,40 @@ Find under-the-radar, single-job open-weight models across **Hugging Face**, **G
 - **On-demand only.** Run only when asked. Never create cron jobs, launchd timers, GitHub Actions schedules, or background polling loops.
 - **Metadata only — zero weight downloads.** Inspect public APIs (`?blobs=true`, GitHub repo/release metadata, arXiv Atom feeds, HF Daily Papers) without downloading model weights, executing remote code, or deserializing pickle files.
 - **Keep evidence outside Git.** Write all raw snapshots, JSON evaluations, reports, and briefs to an external scratch or lab directory. The CLI refuses output paths inside the repository.
-- **No external writes, spend, or personal data.** Read-only public requests only, under a generic client name that never mentions this project. Optional `GITHUB_TOKEN` from the environment raises GitHub search rate limits and is never logged or saved.
+- **No external writes, spend, or personal data.** Use anonymous public requests with a generic client name. The reader ignores local credentials and refuses HTTP redirects. Check harvest warnings for missing coverage.
 - **Do not duplicate downstream skills.** Stop at metadata screening and a conditional `new-tool` brief. Hand off actual prototyping to `.agents/skills/new-tool/SKILL.md` and transfer compression to `.agents/skills/shrink-model/SKILL.md`.
 - **Read ToolDrawer guides first.** Ground every brief in `AGENTS.md`, `docs/app-design.md` (the seven agent-first product rules), `docs/component-guide.md`, `docs/tool-quality.md`, `docs/new-tool-playbook.md`, and `docs/open-model-strategy.md`.
 
 ## Quick run
 
-Work from the repository root with Node.js 24+. Pick an external output folder outside Git.
+Work from the repository root with Node.js 24+. To run a single daily search, reuse one private directory outside Git. Each invocation covers the UTC date when the command starts.
 
 ```sh
 helper=.agents/skills/discover-models/scripts
-out=$(mktemp -d "$HOME/td-discover.XXXXXX")
-node "$helper/discover.mjs" --out "$out" --focus all --top 3
+root="$HOME/td-discovery"
+node "$helper/discover.mjs" --daily "$root"
 ```
 
-Focused sweeps and custom queries:
+Open the printed report first. The `daily` pack searches recently modified ONNX listings across several specialist jobs, GitHub repositories and papers. Search budgets favor unseen sources and revised Hub models. Review warnings and coverage before drawing conclusions. A search is a sample.
+
+- To skip earlier research, add `--exclude "$root/prior.txt"` on each daily run. Use one entry per line, such as `example/model`, `gh:example/repo`, `paper:2601.12345` or `job:document-layout`. Blank lines and lines beginning with `#` are ignored. Exclusions stay local. Use public terms only in `--query`, which goes to the search services.
+- `YYYY-MM-DD/queue.json` groups new and updated candidates and holds by job. It keeps one lead with alternative keys, source links, rights declarations, selected files and remaining checks. Only candidates can get briefs. `--top` limits briefs, and the defaults inspect up to 18 Hub models, 10 GitHub repositories and 16 papers. Adjust with `--hf-limit`, `--gh-limit` and `--paper-limit`.
+- Keep each dated directory intact. The next run checks the saved history, including rejections. It compares source IDs, revisions and decision evidence, ignoring popularity alone. Cross-repository graph matches require published SHA-256 values for every selected ONNX graph and external tensor. Equal sizes, common upstream models and shared papers alone never establish identity.
+- Check `candidates.json` for repeats, exclusions, duplicate links and changes to rejected entries. A changed license can remove an earlier candidate. A held job still needs human review. An interrupted or entirely failed harvest can be retried. An existing day is never replaced.
+
+To reproduce a completed day, use the same checkout, its tool inventory and the original snapshot. The snapshot includes the search plan and matching prior history. This works offline without the original queue or exclusion file. Leave `--top` unchanged for identical output.
 
 ```sh
-# Focus on a single domain (all | audio | vision | document)
-node "$helper/discover.mjs" --out "$out" --focus audio --top 3
+day=$(date -u +%Y-%m-%d)
+out=$(mktemp -d "$HOME/td-replay.XXXXXX")
+node "$helper/discover.mjs" --fixture "$root/$day/raw-sample.json" --out "$out"
+```
 
-# Target a specific obscure job
-node "$helper/discover.mjs" --out "$out" --query "dewarp" --top 3
+For a separate search on the same day, use a fresh empty directory for each run. Available packs are `all`, `audio`, `vision`, `document` and `daily`. A custom query replaces the pack's search terms.
 
-# Deterministic offline replay of a captured snapshot
-node "$helper/discover.mjs" --out "$out-replay" --fixture "$out/raw-sample.json" --top 3
+```sh
+node "$helper/discover.mjs" --out "$(mktemp -d "$HOME/td-audio.XXXXXX")" --focus audio
+node "$helper/discover.mjs" --out "$(mktemp -d "$HOME/td-query.XXXXXX")" --query "dewarp"
 ```
 
 Run offline unit tests before or after modifying any discovery script:
@@ -67,7 +76,7 @@ Record a short decision outside Git. Cite the revision and source section for ea
 
 Every `--out <dir>` run writes four clean artifacts outside Git:
 
-1. `raw-sample.json` — exact captured public metadata snapshot from HF, GitHub, and papers for reproducible offline replay.
+1. `raw-sample.json` — the selected public metadata, source plan and warnings for offline replay.
 2. `candidates.json` — full structured evaluation of every unified candidate (shortlist including holds, top picks, and rejected items with exact rejection reasons).
 3. `report.md` — concise review report with source stats, top-candidates summary table, detailed evidence cards, rejected candidates table with reasons, and embedded briefs.
 4. `briefs/<rank>-<slug>.md` — standalone draft `new-tool` briefs answering all seven product rules and providing the exact `new-tool` intake command.
@@ -78,14 +87,15 @@ Every `--out <dir>` run writes four clean artifacts outside Git:
 2. **License hygiene.** Mirror `.agents/skills/new-tool/scripts/intake.mjs` and `docs/open-model-strategy.md`:
    - **Blocked:** private, gated, or disabled HF repos; non-commercial (`nc`, `cc-by-nc`, `non-commercial`), proprietary, geo-restricted or research-only terms.
    - **Review:** missing, dual, or non-standard licenses (`gpl`, `agpl`, `cc-by-sa`, `rail`, `openmdw`, `llama`, `other`) and any `license_name`, `license_link`, `base_model`, or `datasets` card fields. Always verify full pinned license text before downloading weights.
-   - **Copyleft hidden by a permissive label:** a YOLO version number or `ultralytics` in the name, tags or files holds the candidate at `copyleft-review`, whatever its card says.
-   - **Clean:** single standard commercial-permissive license matching `new-tool/scripts/intake.mjs` (`mit`, `apache-2.0`, `bsd-3-clause`, `bsd-2-clause`, `cc0-1.0`).
-3. **Exact byte accounting.** Sum only the smallest viable portable runtime set (single graph or encoder+decoder pair) plus required `.onnx_data` external tensors and tokenizer/config support files. Count every stage of a multi-graph model, such as backbone + head. Never double-count mutually exclusive precision variants (`fp32`, `fp16`, `q8`, `q4`). When graph names differ for no known reason, the report says the size may be low. Flag single assets above Cloudflare's 25 MiB limit as requiring `models.tooldrawer.app` mirrored delivery.
+   - **Not offered:** copyleft and any label new-tool cannot clear, such as `other` or `openrail`. Each would stop a build for a person's decision after hours of work. They stay in the report under rejected candidates with the reason.
+   - **Copyleft hidden by a permissive label:** a YOLO version number or `ultralytics` in the name, tags or files marks the candidate `copyleft-review` and keeps it out of the queue, whatever its card says.
+   - **Clean:** single standard permissive label matching `new-tool/scripts/intake.mjs` (`mit`, `apache-2.0`, `bsd-3-clause`, `bsd-2-clause`, `cc0-1.0`). Check independent license tags, base models, declared datasets and evaluation references under `license.rights`. Redistribution remains unverified even with a clean label.
+3. **Selected file sizes.** Count the smallest measured portable graph per recognized stage, external tensors and matching support files. Missing sizes stay unknown. Ambiguous variants, incomplete stages, adapter dependencies and architecture-specific exports need review. Check the pinned card for required preprocessing, other graphs and recommended versions. A measured sum covers only the selected files. Transfer size, working memory and operator support still need trials. Flag single assets above 25 MiB for a delivery review.
 4. **Local feasibility tiers:**
    - `size-fit-phone` — portable ONNX bundle up to 80 MiB (headroom under iOS Safari's ~600–800 MiB Jetsam ceiling; physical phone test still required).
    - `size-fit-desktop` — portable ONNX bundle 80–350 MiB (test desktop CPU/WASM and CLI first; run `shrink-model` and physical phone checks before mobile rollout).
    - `bundle-review` — incomplete sizes, ambiguous stages, architecture-specific graphs or release assets without a verified bundle.
-   - `conversion-needed` — safetensors/tflite/wasm up to 350 MiB without ONNX export yet.
+   - `conversion-needed` — safetensors/tflite/wasm up to 350 MiB without ONNX export yet. Held until [convert-model](../convert-model/SKILL.md) makes a matching ONNX file.
    - `cli-or-shrink-first` — 350–900 MiB; check lossless delivery or a desktop CLI baseline first.
    - `pro-or-too-large` / `blocked-pickle` / `unverified-no-weights` — rejected for Free Local tier (paper-only without released weights, pickle-only checkpoints without safe conversion, or multi-GB weights).
 5. **Live and retired overlap.** Reads `src/tools/drawers.js`, `src/tools/tool-names.js` (including `RETIRED`), and `src/tools/model-files.json` live from the checkout:
