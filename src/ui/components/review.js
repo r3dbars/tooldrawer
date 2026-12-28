@@ -27,12 +27,13 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   const play = listen.querySelector("button"), seek = scrollSafe(listen.querySelector("input"));
   const clock = listen.querySelector("span");
   const canvas = listen.querySelector("canvas");
-  const unplayed = elapsedTime ? "#89898f" : "#eee5ff";
+  const unplayed = "#8b8d9a";
   let ctx, frame, painted;
   let blobSource = null, mediaReady = false, clearing = false, pendingSeek = null;
   let fbActive = false, fbCtx = null, fbBuffer = null, fbDecode = null, fbNode = null;
   let fbPlaying = false, fbStarting = false, fbEnded = false;
   let fbOffset = 0, fbDuration = 0, fbStartCtxTime = 0, fbRate = 1, fbGen = 0;
+  let playRevision = 0;
 
   const AudioCtx = () => globalThis.AudioContext || globalThis.webkitAudioContext;
   const hasWebAudio = () => typeof AudioCtx() === "function";
@@ -237,10 +238,13 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     updateTime();
   }
   function startPlayback() {
+    const revision = ++playRevision;
     if (fbActive) return fbPlay();
     return audio.play().then(() => {
-      applyPendingSeek();
+      if (revision === playRevision) applyPendingSeek();
     }, e => {
+      // The old play() can reject after Pause or after another file loaded.
+      if (revision !== playRevision) return;
       if (fbActive) return fbPlay();
       if (!mediaReady && blobSource && e?.name === "NotSupportedError" && hasWebAudio()) {
         activateFallback();
@@ -250,6 +254,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     });
   }
   function pausePlayback() {
+    playRevision++;
     if (fbActive) fbPause();
     else audio.pause();
   }
@@ -273,7 +278,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   // Tint the cached waveform without retaining the decoded audio.
   function position() {
     seek.value = currentTime();
-    if (!elapsedTime || !ctx) return;
+    if (!ctx) return;
     const max = +seek.max;
     if (!(max > 0)) return;
     const x = Math.round(canvas.width * seek.valueAsNumber / max);
@@ -362,6 +367,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     if (!event.repeat) seeked(from, false);
   };
   function clearAudio() {
+    playRevision++;
     fbGen++;
     stopFbNode();
     fbPlaying = false;

@@ -3,7 +3,9 @@
 // Pin files with: npm run add-model -- <repo> ... --manifest src/tools/reframe-video/origins.json
 import { cachedModel } from "../cached-model.js";
 import { buildTargetPlan, originUrlOf } from "../delivery-policy.js";
-import { LR_ASD_CACHE, download, fault, loadLrAsd, sha256 } from "./lr-asd.js";
+import { borrowedAsset } from "../origin-assets.js";
+import { videoBucket } from "../model-storage.js";
+import { LR_ASD_CACHE, download, fault, loadLrAsd } from "./lr-asd.js";
 import origins from "./origins.json" with { type: "json" };
 // The website repairs saved files from the same pins.
 export { origins as reframeOrigins };
@@ -40,19 +42,6 @@ export const REFRAME_ASSETS = Object.entries(SOURCES).map(([path, source]) => {
 
 // Each address counts once.
 export const REFRAME_TOTAL_BYTES = [...new Map(REFRAME_ASSETS.map(a => [a.url, a.bytes])).values()].reduce((sum, bytes) => sum + bytes, 0);
-
-// Edit Video pins the same speech detector at the same address.
-const VIDEO_CACHE = "td-edit-video-v1";
-const SHARED = "silero.onnx";
-
-// A checked copy that Edit Video saved, or nothing. Leaves its storage alone.
-async function borrowed(url, file) {
-  try {
-    const hit = await globalThis.caches?.match(url, { cacheName: VIDEO_CACHE });
-    const bytes = hit?.ok && new Uint8Array(await hit.arrayBuffer());
-    if (bytes?.length === file.bytes && await sha256(bytes) === file.sha256) return bytes;
-  } catch { /* Storage that cannot be read must not stop the download. */ }
-}
 
 // download() in lr-asd.js goes on after a lost connection for 17.5 s. This adds two
 // cases where a little more patience saves the job. A host that is busy says so at
@@ -117,7 +106,7 @@ export async function fetchReframeAsset(path, signal, progress, note) {
   const integrity = "sha256-" + btoa(String.fromCharCode(...file.sha256.match(/../g).map(x => parseInt(x, 16))));
   // Checks a saved copy, and deletes and replaces a damaged one.
   const bytes = await cachedModel(url, integrity, file.bytes, signal,
-    async () => (path === SHARED && await borrowed(url, file)) ||
+    async () => (path === "silero.onnx" && await borrowedAsset(videoBucket, url, file)) ||
       fetchFile(targets, file, signal, fraction => report(fraction * 0.99)), REFRAME_CACHE, note);
   signal?.throwIfAborted();
   report(1);

@@ -2,7 +2,7 @@ import { restoreInterior } from "./cutout-interior.js";
 import { compactScript } from "./compact-worker.js";
 import { cutoutGpuScript, cutoutRunner, gpuCutoutFailed, SECOND } from "./cutout-gpu.js";
 import { gpuUpscaleFailed, upscaleGpuScript, upscaleRunner } from "./upscale-gpu.js";
-import { codeReport } from "./offline-code.js";
+import { codeReport } from "./code-report.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
@@ -80,6 +80,9 @@ export function inference(model, threads, repair, restoreInterior, second) {
       // The page times the second model's first load in this worker.
       const fresh = !checker, sizes = new Map();
       if (fresh) self.postMessage({ second: "start" });
+      // The saved-only preload ended when the person chose a photo. The
+      // second model may still be missing even if the first one was saved.
+      self.onlyCachedModels = false;
       const isnet = await (checker ??= lib.AutoModel.from_pretrained(second.model, {
         device: "wasm", dtype: "fp32",
         progress_callback(p) {

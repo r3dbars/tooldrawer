@@ -1,4 +1,5 @@
 import { clamp, damp, hump, mix as lerp } from "../../engine/ease.js";
+import { decoded } from "../../parts/decoded.js";
 
 function ease(x) {
   const t = clamp(x);
@@ -529,7 +530,7 @@ export function mountMascot(root, sound, inside) {
           0.2,
         );
       else
-        arm(-1, left, aim, 0.03 * Math.sin(t * 3), 0.35, -8 + ask.push * 9, 1);
+        arm(-1, left, aim, 0.03 * Math.sin(t * 3), 0.35, -8 + ask.push * 5, 1);
     }
     // Draw the face upright, then tilt it whole. Safari greys single pixels drawn at an angle.
     ctx = face;
@@ -685,7 +686,7 @@ export function mountMascot(root, sound, inside) {
     new IntersectionObserver(([v]) => show(v.isIntersecting)).observe(stage);
   }
   // Safari can report the picture loaded before it can be drawn, which leaves him blank.
-  img.decode().then(ready, () => {
+  decoded(img).then(ready, () => {
     if (img.complete && img.naturalWidth) ready();
     else img.addEventListener("load", ready, { once: true });
   });

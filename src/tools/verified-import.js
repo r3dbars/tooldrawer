@@ -13,20 +13,23 @@ import { mirrorReason } from "../telemetry/fallback.js";
 
 const loaded = new Map();
 
-export function verifiedImport(url, sha256) {
+// limit: give up on a silent connection after this many ms, so a later call
+// can ask again instead of joining a request that never ends.
+export function verifiedImport(url, sha256, limit) {
   let module = loaded.get(url);
   if (!module) {
-    module = load(url, sha256);
+    module = load(url, sha256, limit);
     loaded.set(url, module);
     module.catch(() => loaded.delete(url));
   }
   return module;
 }
 
-async function load(url, sha256) {
+async function load(url, sha256, limit) {
   const digest = sha256.match(/../g).map(x => parseInt(x, 16));
   const integrity = "sha256-" + btoa(String.fromCharCode(...digest));
-  const response = await fetch(url, { integrity, credentials: "omit", referrerPolicy: "no-referrer" });
+  const response = await fetch(url, { integrity, credentials: "omit", referrerPolicy: "no-referrer",
+    ...(limit && AbortSignal.timeout && { signal: AbortSignal.timeout(limit) }) });
   if (!response.ok) throw Object.assign(Error("Runtime download failed"), { status: response.status });
   const bytes = await response.arrayBuffer();
   // Fetch integrity already refuses changed bytes. Check again where Web Crypto

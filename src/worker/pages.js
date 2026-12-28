@@ -4,11 +4,12 @@ import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
 import { HOSTED_MCP_URL, AGENT_COMMANDS, LOCAL_PREFETCH, INSTALL_PATH, SETUP, listed } from "../connectors.js";
 import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
-import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
-import { siteTools, websiteCatalog } from "./site-tools.js";
+import { iconLinks, shareImage, shareImageAlt } from "../brand.js";
+import { siteFooter, siteHeader } from "../site-shell.js";
+import { siteTools, toolIllustration, websiteCatalog } from "./site-tools.js";
 import { websiteApps, websiteArt, websiteFacts, websiteIntros } from "../website.js";
 import { retiredTool } from "../tools/tool-names.js";
-import { BRAND, TOOLS_CATALOG } from "./catalog.js";
+import { TOOLS_CATALOG } from "./catalog.js";
 import * as build from "./html.generated.js";
 
 const ESC_TEST = /[\u2014&<>"']/;
@@ -33,8 +34,6 @@ function jsonEscapeFragment(str) {
   return JSON_ESC_TEST.test(str) ? JSON.stringify(str).slice(1, -1).replaceAll("<", "\\u003c") : str;
 }
 
-const ESC_BRAND_NAME = escapeHtml(BRAND.name);
-const ESC_BRAND_SLOGAN = escapeHtml(BRAND.slogan);
 const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
 
 // Precompute catalog partitions and path lookup once at module load.
@@ -69,7 +68,7 @@ function getToolRouteMeta(tool) {
   const escName = escapeHtml(websiteApps[tool.id] || tool.name);
   const escPath = escapeHtml("/" + tool.id);
   const beta = tool === imageGenerator;
-  const escImgPath = beta ? "/art/tools/generate-image.svg" : escapeHtml("/art/" + tool.id + ".webp");
+  const escImgPath = beta ? "/art/tools/generate-image.svg" : escapeHtml("/art/share/" + tool.id + ".png");
   const schemaParts = (JSON.stringify(schema).replaceAll("<", "\\u003c") + "</script>").split(ORIGIN_TOKEN);
   const kind = tool.id === "voice" ? "voice" : tool.id === "transcribe" ? "transcribe" : "studio";
   // The tool cannot start without its own chunks, so they load beside tools.css
@@ -105,7 +104,7 @@ function getToolRouteMeta(tool) {
     h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
     h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
     h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
-    h3: beta ? `${escImgPath}">\n<meta name="robots" content="noindex">\n` : `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
+    h3: beta ? `${escImgPath}">\n<meta name="robots" content="noindex">\n` : `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary_large_image">\n<link rel="alternate" type="text/markdown" href="`,
     h4: beta ? `<script type="application/ld+json">` : `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">`,
     schemaParts,
     h5: `\n${NO_JS_STYLE}`,
@@ -172,28 +171,33 @@ function renderApp(html, meta, head, guide) {
 // the path (src/search-paths.js), so the tool works exactly as on its own page.
 const SEARCH_CSS = `<style>
 .sp-hero{max-width:var(--page-width,832px);margin:0 auto;padding:clamp(4px,1.5vw,12px) clamp(12px,3vw,24px) clamp(12px,2.4vw,22px);font-family:var(--sans);color:var(--text)}
-.sp-hero h1{margin:0;font-size:clamp(26px,5vw,40px);line-height:1.1;font-weight:760;letter-spacing:-.045em;text-wrap:balance}
+.sp-hero h1{margin:0;font-size:clamp(26px,5vw,40px);line-height:1.1;font-weight:560;letter-spacing:-.035em;text-wrap:balance}
 .sp-hero p{margin:10px 0 0;max-width:62ch;color:var(--soft);font-size:clamp(15px,1.8vw,17px);line-height:1.45;letter-spacing:-.01em;text-wrap:pretty}
-#search-page{max-width:var(--page-width,832px);margin:8px auto 0;padding:20px clamp(16px,3vw,24px) 28px;border-top:1px solid var(--line);color:var(--soft);font:400 15px/1.6 var(--sans)}
-#search-page h2{margin:26px 0 6px;color:var(--text);font-size:18px;line-height:1.3;font-weight:650;letter-spacing:-.02em;text-wrap:balance}
+#search-page{max-width:var(--page-width,832px);margin:8px auto 0;padding:20px clamp(16px,3vw,24px) 28px;color:var(--soft);font:400 15px/1.6 var(--sans)}
+#search-page h2{margin:26px 0 6px;color:var(--text);font-size:18px;line-height:1.3;font-weight:560;letter-spacing:-.02em;text-wrap:balance}
 #search-page>section:first-child>h2{margin-top:0}
 #search-page h3{margin:16px 0 2px;color:var(--text);font-size:15px;line-height:1.4;font-weight:600}
 #search-page p{margin:0 0 8px;max-width:68ch}
-#search-page dl{margin:12px 0;max-width:68ch;overflow-wrap:anywhere}
-#search-page dl div{margin:6px 0}
-#search-page dt{display:inline;color:var(--text);font-weight:600}
-#search-page dd{display:inline;margin:0 0 0 .5em}
+#search-page dl{margin:12px 0;max-width:68ch;padding:6px 14px;overflow-wrap:anywhere;border:1px solid #1d1e24;border-radius:12px;background:#0f1014;font-size:14px}
+#search-page dl div{display:grid;grid-template-columns:5.4em minmax(0,1fr);gap:10px;padding:7px 0}
+#search-page dl div+div{border-top:1px solid #1d1e24}
+#search-page dt{color:var(--mute);font-weight:500}
+#search-page dd{margin:0;color:var(--text)}
 #search-page :is(ol,ul){margin:6px 0 8px;padding-left:1.4em;max-width:68ch}
 #search-page li{margin-block:4px;padding-left:2px}
 #search-page pre{margin:6px 0 10px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;color:var(--text);font:400 13px/1.5 var(--mono)}
+#search-page pre code{font:inherit}
+.word{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 #search-page a{color:var(--text);text-decoration-color:var(--line-strong);text-underline-offset:3px}
 #search-page nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-#search-page nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-weight:500}
-@media(hover:hover){#search-page a:hover{text-decoration-color:var(--td-gold,currentColor)}#search-page nav a:hover{border-color:var(--line-strong)}}
+#search-page nav a{display:inline-flex;align-items:center;min-height:44px;padding:10px 14px;border-radius:12px;background:var(--card-2);line-height:1.35;text-decoration:none;font-weight:500}
+@media(hover:hover){#search-page a:hover{text-decoration-color:var(--td-accent,currentColor)}#search-page nav a:hover{background:var(--line-strong)}}
 @media print{.sp-hero,#search-page{max-width:none}}
 </style>`;
 
 const TOOL_BY_ID = new Map(LIVE_TOOLS.map((tool) => [tool.id, tool]));
+// A command wraps between its parts, never at the hyphens inside an option.
+const codeWords = (code) => escapeHtml(code).replace(/\S+/g, '<span class="word">$&</span>');
 const searchText = (text) => linkedHtml(text, escapeHtml);
 
 function searchSection({ h, p = [], steps, list, code, after }) {
@@ -201,7 +205,7 @@ function searchSection({ h, p = [], steps, list, code, after }) {
   const tag = steps ? "ol" : "ul";
   return `<section><h2>${escapeHtml(h)}</h2>${p.map((text) => `<p>${searchText(text)}</p>`).join("")}${
     items ? `<${tag}>${items.map((text) => `<li>${searchText(text)}</li>`).join("")}</${tag}>` : ""
-  }${code ? `<pre tabindex="0"><code>${escapeHtml(code)}</code></pre>` : ""}${after ? `<p>${searchText(after)}</p>` : ""}</section>`;
+  }${code ? `<pre tabindex="0"><code>${codeWords(code)}</code></pre>` : ""}${after ? `<p>${searchText(after)}</p>` : ""}</section>`;
 }
 
 const searchBodyCache = new Map();
@@ -219,7 +223,7 @@ function searchBody(page) {
       <section><h2>Tool details</h2>
         <p><a href="${escapeHtml(tool.path)}" target="_blank" rel="noopener">${name}</a> runs for free on your device. No account needed.</p>
         ${renderGuideFacts(page.tool)}</section>
-      <section><h2>More free tools</h2><nav aria-label="Related tools">${related}<a href="/tools">All tools</a></nav></section></article>`,
+      <section><h2>More free tools</h2><nav aria-label="Related guides and tools">${related}<a href="/tools">All tools</a></nav></section></article>`,
   };
   searchBodyCache.set(page.path, parts);
   return parts;
@@ -260,9 +264,9 @@ function searchHead(page, tool, origin) {
 <meta property="og:url" content="${escUrl}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ToolDrawer">
-<meta property="og:image" content="${escapeHtml(origin + "/art/" + tool.id + ".webp")}">
+<meta property="og:image" content="${escapeHtml(origin + "/art/share/" + tool.id + ".png")}">
 <meta property="og:image:alt" content="ToolDrawer ${escapeHtml(websiteApps[tool.id] || tool.name)} icon">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${title}">
 <meta name="twitter:description" content="${desc}">
 <link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
@@ -286,15 +290,8 @@ export function renderSearchPage(html, pathname, origin) {
     .replace('<div class="app" id="app">', (app) => hero + app);
 }
 
-const NAV_ITEMS = [
-  ["/support#help", "Help"],
-  ["/support#privacy", "Privacy"],
-  ["/support#terms", "Terms"],
-];
-const navLinks = NAV_ITEMS.map(([href, label]) => `<a href="${href}">${label}</a>`).join("");
-
-const SHELL_STYLE_TO_TOPBAR = `${iconLinks}
-<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}:root{--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}*,*::before,*::after{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;overflow-wrap:anywhere}.skip{position:absolute;top:-10rem;left:var(--gutter);z-index:20;padding:8px 14px;text-decoration:none}.skip:focus{top:10px}.topbar{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}.topbar-inner,.foot-inner{margin:auto;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap}.brand{display:inline-flex;align-items:center;gap:9px;min-height:44px;font-size:1.375rem}.nav,.foot-links{display:flex;align-items:center;flex-wrap:wrap}.foot-links a{font-weight:560}.content{margin:auto}.eyebrow{display:flex;align-items:center}.eyebrow::before{content:"";flex:none;border-radius:99px}h1,h2,h3{text-wrap:balance}.lead{margin:0;max-width:62ch}p{text-wrap:pretty}.codebox{display:flex;align-items:center;justify-content:space-between}.codebox code{user-select:all;-webkit-user-select:all}.codebox .copy{margin-left:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr))}.card{min-width:0}.card-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 10px}.tag{display:inline-block}.cta-row{display:flex;flex-wrap:wrap}.btn,.copy{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}.btn.secondary:active{transform:translateY(1px)}.copy[hidden]{display:none}.callout p{margin:0}.foot-brand{display:inline-flex;align-items:center;gap:10px}@media (max-width:420px){.codebox{flex-direction:column;align-items:stretch}}</style></head><body><a class="skip" href="#main">Skip to content</a><header class="topbar"><div class="topbar-inner"><a class="brand" href="/" aria-label="${ESC_BRAND_NAME} home">${siteName}</a><nav class="nav" aria-label="Primary">`;
+const SHELL_HEAD = `${iconLinks}
+<style>:root{--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace}*,*::before,*::after{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;overflow-wrap:anywhere}.skip{position:absolute;top:-10rem;left:var(--gutter);z-index:20;padding:8px 14px;text-decoration:none}.skip:focus{top:10px}.content{margin:auto}.eyebrow{display:flex;align-items:center}.eyebrow::before{content:"";flex:none;border-radius:99px}h1,h2,h3{text-wrap:balance}.lead{margin:0;max-width:62ch}p{text-wrap:pretty}.codebox{display:flex;align-items:center;justify-content:space-between}.codebox code{user-select:all;-webkit-user-select:all}.codebox .copy{margin-left:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr))}.card{min-width:0}.card-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 10px}.tag{display:inline-block}.cta-row{display:flex;flex-wrap:wrap}.btn,.copy{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}.copy[hidden]{display:none}.callout p{margin:0}@media (max-width:420px){.codebox{flex-direction:column;align-items:stretch}}</style></head><body><a class="skip" href="#main">Skip to content</a>${siteHeader}`;
 
 // A link such as /docs#listings names a topic heading. Browsers open a closed
 // topic only for a target inside it, so open the one the link names.
@@ -310,21 +307,23 @@ const OPEN_LINKED_TOPIC = `
           }
         }
         window.addEventListener("hashchange", showTopic);
+        // Paper cannot unfold a topic, so print them all, then close them again.
+        let unfolded = [];
+        window.addEventListener("beforeprint", () => {
+          unfolded.push(...document.querySelectorAll("details:not([open])"));
+          for (const fold of unfolded) fold.open = true;
+        });
+        window.addEventListener("afterprint", () => {
+          for (const fold of unfolded) fold.open = false;
+          unfolded = [];
+        });
         showTopic();
       })();
     </script>`;
 
 const SHELL_AFTER_BODY = `
 </main>
-<footer class="foot">
-  <div class="foot-inner">
-    <span class="foot-brand">${iconSvg}<span>${ESC_BRAND_SLOGAN}</span></span>
-    <div class="foot-links">
-      <a href="/">Home</a>
-      ${navLinks}
-    </div>
-  </div>
-</footer>
+${siteFooter}
 </body>
 </html>`;
 
@@ -339,7 +338,7 @@ function makeOriginPageRenderer({ title, description, pathname, bodyParts }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0b0c">
+<meta name="theme-color" content="#050506">
 <title>${escTitle}</title>
 <meta name="description" content="${escDescription}">
 <link rel="canonical" href="`;
@@ -360,9 +359,7 @@ function makeOriginPageRenderer({ title, description, pathname, bodyParts }) {
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
 <meta name="twitter:title" content="${escTitle}">
 <meta name="twitter:description" content="${escDescription}">
-${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
-  </div>
-</header>
+${SHELL_HEAD}
 <main class="content" id="main" tabindex="-1">
   `;
 
@@ -386,19 +383,17 @@ export function renderNotFoundPage(pathname) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0b0c">
+<meta name="theme-color" content="#050506">
 <meta name="robots" content="noindex">
 <title>Page not found | ToolDrawer</title>
-${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
-  </div>
-</header>
+${SHELL_HEAD}
 <main class="content" id="main" tabindex="-1">
   <h1>Page not found</h1>
   <p class="lead">${escapeHtml(retired ? retired.message : "Nothing lives at this address.")} These free tools run in your browser.</p>
   <ul class="tool-rows">${siteTools.map(tool =>
-    `<li><a href="${escapeHtml(tool.path)}"><strong>${escapeHtml(tool.name)}</strong> ${escapeHtml(tool.tagline)}</a></li>`).join("")}</ul>${SHELL_AFTER_BODY}`
+    `<li><a href="${escapeHtml(tool.path)}">${toolIllustration(tool.id)}<span><strong>${escapeHtml(tool.name)}</strong> ${escapeHtml(tool.tagline)}</span></a></li>`).join("")}</ul>${SHELL_AFTER_BODY}`
     .replace("</head>", () => `<style>${build.DESIGN?.pages ?? ""}
-.content .tool-rows{list-style:none;margin:24px 0 0;padding:0}.tool-rows li{margin:0;border-top:1px solid var(--line)}.tool-rows a{display:block;padding:12px 0;color:var(--mid);text-decoration:none}.tool-rows strong{display:block}.tool-rows a:hover{background:var(--panel);box-shadow:-12px 0 var(--panel),12px 0 var(--panel)}</style></head>`);
+.content .tool-rows{list-style:none;margin:24px 0 0;padding:0}.tool-rows li{margin:0}.tool-rows a{display:flex;align-items:center;gap:14px;margin-inline:-12px;padding:9px 12px;border-radius:12px;color:var(--mid);text-decoration:none}.tool-rows img{flex:none;width:58px;height:58px;object-fit:contain;background:#17171c;border-radius:10px}.tool-rows strong{display:block}.tool-rows a:hover{background:var(--panel)}</style></head>`);
 }
 
 function renderCatalogCard(tool) {
@@ -505,6 +500,13 @@ export const renderDocsPage = makeOriginPageRenderer({
         const code = button.previousElementSibling;
         const status = button.parentElement.nextElementSibling;
         const label = button.textContent;
+        // Wrap between the parts of a command, never at the hyphens inside an option.
+        code.replaceChildren(...code.textContent.split(" ").flatMap((part, i) => {
+          const word = document.createElement("span");
+          word.className = "word";
+          word.textContent = part;
+          return i ? [" ", word] : [word];
+        }));
         let timer;
         button.hidden = false;
         button.addEventListener("click", async () => {
@@ -538,13 +540,13 @@ export const renderProPage = makeOriginPageRenderer({
       .pro-demand h2{margin-top:0;padding-top:0;border-top:0}
       .pro-picks{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 18px}
       .content .pro-pick{display:inline-flex;align-items:center;gap:9px;min-height:44px;padding:10px 15px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--fg);font:600 .875rem/1.3 var(--sans);letter-spacing:-.014em;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
-      .content .pro-pick[aria-pressed="true"]{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 14%,var(--panel));color:var(--fg)}
-      .pro-mark{flex:none;width:14px;height:14px;border-radius:999px;border:1.5px solid var(--mid);background:transparent;display:inline-block;transition:border-color .15s,background .15s}
-      .pro-pick[aria-pressed="true"] .pro-mark{border-color:var(--gold);background:var(--gold);box-shadow:inset 0 0 0 3px var(--panel)}
+      .content .pro-pick[aria-pressed="true"]{border-color:var(--blue);background:var(--blue);color:#fff}
+      .pro-mark{flex:none;width:14px;height:14px;border-radius:4px;border:1.5px solid var(--dim);display:inline-block;transition:border-color .15s,background .15s}
+      .pro-pick[aria-pressed="true"] .pro-mark{border-color:#fff;background:#fff;box-shadow:inset 0 0 0 3px var(--blue)}
       .pro-actions{display:flex;flex-direction:column;align-items:flex-start;gap:10px}
       .pro-note{margin:0;font-size:13px;line-height:1.5;color:var(--dim);min-height:1.5em;max-width:60ch}
       .pro-foot-cta{margin-top:34px;padding-top:22px;border-top:1px solid var(--line)}
-      @media (hover:hover){.content .pro-pick:hover{background:var(--hover);border-color:var(--mid);text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:var(--gold);background:color-mix(in srgb,var(--gold) 20%,var(--panel))}}
+      @media (hover:hover){.content .pro-pick:hover{background:var(--hover);border-color:var(--mid);text-decoration:none}.content .pro-pick[aria-pressed="true"]:hover{border-color:#5266ff;background:#5266ff}}
     </style>
     <h1>ToolDrawer Pro is paused.</h1>
     <p class="lead">I’m working on the free tools first. Pro would be a paid option for AI models too large to run on your device.</p>

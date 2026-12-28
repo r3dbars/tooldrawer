@@ -62,37 +62,23 @@
     padding-bottom: 12px;
   }
   .standalone #tool-guide summary {
-    display: flex;
-    align-items: center;
-    gap: 8px;
     min-height: 44px;
     padding-block: 0;
     color: var(--text);
-    list-style: none;
     border-radius: var(--control-radius);
-  }
-  .standalone #tool-guide summary::-webkit-details-marker {
-    display: none;
-  }
-  .standalone #tool-guide summary::before {
-    content: "";
-    flex: none;
-    width: 6px;
-    height: 6px;
-    border: solid var(--mute);
-    border-width: 0 1.5px 1.5px 0;
-    transform: translateY(-1px) rotate(-45deg);
-    transition: transform 0.15s ease;
-  }
-  .standalone #tool-guide details[open] > summary::before {
-    transform: translateY(-2px) rotate(45deg);
-  }
-  .standalone #tool-guide summary:hover::before {
-    border-color: var(--text);
   }
   .standalone #tool-guide details p {
     color: var(--soft);
     margin-bottom: 8px;
+  }
+  .standalone #tool-guide .guide-links ul {
+    margin: 0;
+    padding-inline-start: 1.4em;
+  }
+  .standalone #tool-guide .guide-links a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   /* Related tools: quiet chips that keep 44px touch targets. */
@@ -142,9 +128,9 @@
     font-weight: 400;
   }
 
-  /* Focus rings follow the neutral text color instead of orange or purple. */
+  /* Focus rings are the same pale blue everywhere. */
   .standalone :is(#tool-guide, .js-notice, #standaloneBar) :focus-visible {
-    outline: 2px solid var(--text);
+    outline: 2px solid var(--drawer-focus);
     outline-offset: 2px;
   }
   .standalone #tool-guide nav a:focus-visible {

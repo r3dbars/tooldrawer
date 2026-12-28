@@ -38,12 +38,18 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
   function handoff() {
     const token = ++revision;
     panel.querySelector(".copy-draft")?.remove();
-    const web = browserLink();
     const openVoiceLink = voiceLinkOpener();
     const { id, name } = narrator();
     const original = chatDraft();
-    const url = new URL(buildVoiceWebUrl(web.origin, original, id, { article }));
-    if (openVoiceLink) web.href = url.origin + url.pathname + url.search;
+    // The result can arrive while the button is visible or the host is
+    // opening the link. Use the current audit mark at each handoff.
+    function destination() {
+      const web = browserLink();
+      const url = new URL(buildVoiceWebUrl(web.origin, original, id, { article, audit: web.search }));
+      if (openVoiceLink) web.href = url.origin + url.pathname + url.search;
+      return { web, url };
+    }
+    const { web, url } = destination();
     browser.replaceChildren(web);
     note.textContent = "To save audio, copy your text and open Text to Speech in your browser.";
     function offerCopy() {
@@ -58,10 +64,12 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
     if (!openVoiceLink || !url.hash || draft() !== original) return offerCopy();
     const open = button(article ? "Open article in browser" : "Open with draft in browser", async () => {
       if (token !== revision || draft() !== original) return;
+      const current = destination().url;
+      if (!current.hash) return handoff();
       player.stop();
       open.disabled = true;
       try {
-        const result = await openVoiceLink(url.href);
+        const result = await openVoiceLink(current.href);
         if (result && !result.isError) return;
         report("host", fixedError("Host did not open the voice link", "host_refused"));
       } catch (error) {
@@ -69,7 +77,7 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
         report("host", error);
       } finally { open.disabled = false; }
       if (token === revision) {
-        browser.replaceChildren(web);
+        browser.replaceChildren(destination().web);
         offerCopy();
         note.textContent = "Couldn’t open the draft. Copy your text and open Text to Speech in your browser.";
       }

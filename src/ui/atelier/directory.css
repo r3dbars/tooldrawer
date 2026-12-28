@@ -1,68 +1,17 @@
-/* Loaded after the inline /tools styles. Scoped strictly to /tools. */
+/* The /tools page. public/page/page.css loads first, with the colors, header and footer. */
 :root {
-  color-scheme: dark;
-  --paper: #050506;
-  --ink: #f5f4f0;
-  --muted: #aaaab1;
-  --line: #323235;
-  --wash: #1c1c1e;
-  --selected: #2a2a2e;
-  --gutter: 32px;
+  --ink: var(--fg);
+  --muted: var(--dim);
+  --wash: var(--hover);
+  --selected: var(--raised);
+  --gutter: var(--pad);
 }
-
-body {
-  background: var(--paper);
+main {
+  width: min(100%, var(--page));
+  padding: var(--top) var(--gutter) 0;
+}
+a {
   color: var(--ink);
-  font:
-    400 16px/1.5 Inter,
-    system-ui,
-    sans-serif;
-  letter-spacing: -0.015em;
-  -webkit-font-smoothing: antialiased;
-}
-
-header {
-  background: transparent;
-}
-nav,
-main,
-footer {
-  width: min(100%, 700px);
-  padding-inline: var(--gutter);
-}
-
-nav {
-  padding-top: 48px;
-  min-height: 0;
-}
-header + main {
-  padding-top: 28px;
-}
-a,
-nav a {
-  color: var(--ink);
-}
-nav a,
-footer {
-  font-weight: 500;
-}
-.td-wordmark {
-  width: 124px;
-}
-.td-handle {
-  fill: #ff5428;
-  stroke: #ff5428;
-}
-
-nav a:last-child {
-  color: #a9b9ff;
-  min-height: 44px;
-  padding: 6px 12px;
-  border-radius: 9px;
-  background: var(--wash);
-  box-shadow: none;
-  font-size: 14px;
-  text-align: center;
 }
 
 .title {
@@ -81,14 +30,17 @@ nav a:last-child {
   white-space: nowrap;
 }
 
-h1,
+h1 {
+  font-size: 34px;
+  font-weight: 560;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+}
 h2 {
   color: var(--ink);
   font-size: 16px;
   font-weight: 500;
   line-height: 1.4;
-  letter-spacing: inherit;
-  padding: 0;
 }
 
 button {
@@ -104,9 +56,8 @@ button[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 55%, transparent);
 }
 
-:where(a, button, input):focus-visible,
-nav a:focus-visible {
-  outline: 2px solid var(--ink);
+:where(a, button, input):focus-visible {
+  outline: 2px solid var(--pale);
   outline-offset: 2px;
 }
 
@@ -117,13 +68,26 @@ nav a:focus-visible {
   z-index: 10;
   margin: 0 calc(-1 * var(--gutter)) 14px;
   padding: 8px var(--gutter) 12px;
-  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-bottom: 1px solid transparent;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* The line shows only while the search is stuck to the top. */
+.dir-controls.is-stuck {
+  border-bottom-color: color-mix(in srgb, var(--line) 75%, transparent);
+}
+
+@media (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .dir-controls {
+    background: var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 .dir-search {
@@ -137,7 +101,7 @@ nav a:focus-visible {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .dir-search:focus-within {
-  box-shadow: inset 0 0 0 1.5px var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--pale);
 }
 .dir-search > svg {
   width: 16px;
@@ -209,7 +173,7 @@ nav a:focus-visible {
     Menlo,
     monospace;
   color: var(--muted);
-  background: var(--paper);
+  background: var(--bg);
   box-shadow: inset 0 0 0 1px var(--line);
 }
 @media (hover: hover) and (pointer: fine) {
@@ -217,7 +181,7 @@ nav a:focus-visible {
     display: inline-block;
   }
   .dir-search:focus-within .dir-kbd {
-    opacity: 0.4;
+    display: none;
   }
 }
 
@@ -268,13 +232,13 @@ nav a:focus-visible {
   opacity: 0.55;
 }
 .dir-cat[aria-pressed="true"] {
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--blue);
+  color: #fff;
   box-shadow: none;
   opacity: 1;
 }
 .dir-cat[aria-pressed="true"] .dir-n {
-  color: color-mix(in srgb, var(--paper) 75%, transparent);
+  color: #ffffffbf;
 }
 
 .dir-note {
@@ -338,8 +302,6 @@ nav a:focus-visible {
   box-shadow: none;
   transition: none;
   -webkit-tap-highlight-color: transparent;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 76px;
 }
 .tool.is-top {
   background: var(--wash);
@@ -374,34 +336,10 @@ nav a:focus-visible {
   line-height: 1.45;
   color: var(--muted);
 }
-.tool svg {
-  position: static;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin-left: auto;
-  color: var(--muted);
-  stroke-width: 1.8;
-}
-.tool:focus-visible svg {
-  color: var(--ink);
-  transform: translate(2px, -2px);
-}
-
-footer {
-  padding-block: 32px 48px;
-  font-size: 14px;
-}
-footer a {
-  padding-block: 10px;
-  color: var(--muted);
-}
 
 @media (min-width: 760px) {
-  nav,
-  main,
-  footer {
-    width: min(100%, 920px);
+  :root {
+    --page: 920px;
   }
   .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -438,16 +376,6 @@ footer a {
   .dir-more-btn:hover {
     background: var(--selected);
   }
-  nav a:last-child:hover {
-    background: var(--selected);
-  }
-  .tool:hover svg,
-  footer a:hover {
-    color: var(--ink);
-  }
-  .tool:hover svg {
-    transform: translate(2px, -2px);
-  }
   .tool:hover:active {
     background: var(--selected);
   }
@@ -459,11 +387,6 @@ footer a {
     transition:
       background-color 0.15s ease,
       border-color 0.15s ease,
-      color 0.15s ease;
-  }
-  .tool svg {
-    transition:
-      transform 0.18s ease,
       color 0.15s ease;
   }
 }
@@ -488,14 +411,8 @@ footer a {
 }
 
 @media (max-width: 639px) {
-  :root {
-    --gutter: 20px;
-  }
-  nav {
-    padding-top: 24px;
-  }
-  header + main {
-    padding-top: 20px;
+  h1 {
+    font-size: 28px;
   }
   button,
   .dir-cat,
@@ -508,17 +425,19 @@ footer a {
     height: 44px;
   }
 }
-@media (max-width: 639px), (pointer: coarse) and (max-height: 520px) {
-  html {
-    scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom));
+@media (min-height: 521px) {
+  /* Keep keyboard focus below the sticky search, including the outline. */
+  .tool {
+    scroll-margin-top: 70px;
   }
-  body {
-    padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  .dir-controls:has(#dirCats) ~ .grid .tool {
+    scroll-margin-top: 124px;
   }
 }
 @media (max-height: 520px) {
   .dir-controls {
     position: static;
+    border-bottom: 0;
   }
 }
 
@@ -538,16 +457,12 @@ footer a {
 }
 
 @media (max-width: 359px) {
-  .td-wordmark {
-    width: 108px;
-  }
   button {
     font-size: 13px;
   }
 }
 
 @media (pointer: coarse) {
-  nav a,
   .dir-cat,
   .dir-clear,
   .dir-note-btn {

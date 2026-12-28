@@ -23,7 +23,7 @@ export default ({ S, sound, still, dissolve, tell }) => {
   D.tools = makeTools(links, (i, hard) => sound.ui('tok', { v: .02 + .05 * hard, k: 1.4 + i * .05, pan: D.pan(i) }));
   D.wake = () => slide.wake();
   D.shut = e => pushIn(e);
-  const { tools } = D, hands = makeHands(D), card = makeCard({ still, dissolve }), room = makeRoom(dissolve), suit = suitPage(hd, dissolve);
+  const { tools } = D, hands = makeHands(D), card = makeCard({ still, dissolve }), room = makeRoom(dissolve), suit = suitPage(hd, dissolve, still);
 
   /* ---------- where everything is ---------- */
   let down = 0, out = 0; // how far down the bar is, in px, and how far out the drawer is, from 0 to 1
@@ -33,6 +33,7 @@ export default ({ S, sound, still, dissolve, tell }) => {
       const dot = window.devicePixelRatio || 1;
       down = Math.round(y * dot) / dot;
       out = clamp(y / D.size.deep);
+      S?.wake();
       hd.style.translate = down ? `0 ${down}px` : '';
       dissolve(shade, out);
       dissolve(grab, clamp(y / 60)); // the pull is there after the first 60px
@@ -61,7 +62,12 @@ export default ({ S, sound, still, dissolve, tell }) => {
     if (D.open) room.find(D.size.deep + D.size.bar);
     slide.size(D.size.deep, D.open);
   };
-  const measureSoon = () => (window.requestIdleCallback ?? setTimeout)(measure);
+  let scheduled = false;
+  const measureSoon = () => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; if (D.open) measure(); });
+  };
 
   /* ---------- open and shut ---------- */
   const say = () => {
@@ -131,7 +137,7 @@ export default ({ S, sound, still, dissolve, tell }) => {
     const i = links.indexOf(a);
     if (i < 0 || a.hash || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     const box = a.querySelector('.tool').getBoundingClientRect(), name = a.querySelector('span').textContent;
-    card.take(i, name, { x: box.left + box.width / 2, y: box.top + box.height / 2, wide: D.size.wide, at: tools.at(i) });
+    card.take(i, name, { x: box.left + box.width / 2, y: box.top + box.height / 2, wide: D.size.wide, sheet: D.size.sheet, at: tools.at(i) });
     tools.away(i, true);
     tell('Opening ' + name);
   };
@@ -147,7 +153,7 @@ export default ({ S, sound, still, dissolve, tell }) => {
   addEventListener('resize', () => {
     if (S) S.home.y -= down; // main.js has just measured the logo where it is now, and that is lower than where it belongs
     from = null; // turn a phone and the page moves too, but nobody has scrolled
-    if (D.open) measure(); else measureSoon();
+    if (D.open) measureSoon();
   });
 
   /* ---------- the pull: take hold of it and move the drawer yourself ---------- */
@@ -163,7 +169,7 @@ export default ({ S, sound, still, dissolve, tell }) => {
   paintPull(grab.firstElementChild);
   for (const el of [shade, grab]) dissolve(el, 0);
   say();
-  measureSoon();
+  if (!still) (window.requestIdleCallback ?? setTimeout)(measure);
 
   // While the drawer is out the lamp over the page goes down, and the T in the logo opens with it.
   // First in the list, because main.js reads S.homeOpen in the same frame.

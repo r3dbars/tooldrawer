@@ -32,8 +32,14 @@ export const createIntro = (S, c, { word, cast, falling, logos, name, done }) =>
 
   I.frame = dt => {
     const q = FILM, waiting = I.state === 'wait'; I.wait += dt;
-    if (waiting) { const n = nine.find(n => !n.ok); if (n && I.wait > .1) { n.prep(); n.ok = true; if (nine.every(n => n.ok)) S.warm(g); } }
-    else { const k = I.clock?.(); if (k != null && k > I.t - .25) I.t = Math.max(I.t, k); else I.t += dt; }
+    // An immediate tap still leaves a second before the first tool rises.
+    // Prepare at most one morph per frame, in order of appearance.
+    if ((!waiting || I.wait > .1) && I.t < q.flat) {
+      const order = S.two ? [1, 0, 2, 5, 4, 6, 3, 7, 8] : [4, 3, 5, 2, 6, 1, 7, 0, 8];
+      const i = order.find(i => !nine[i].ok);
+      if (i != null) { nine[i].prep(); nine[i].ok = true; if (waiting && nine.every(n => n.ok)) S.warm(g); }
+    }
+    if (!waiting) { const k = I.clock?.(); if (k != null && k > I.t - .25) I.t = Math.max(I.t, k); else I.t += dt; }
     const t = waiting ? -1 : I.t, T = S.t, len = (from, d) => span(t, from, from + d), u = S.u, W = S.vw, H = S.vh, m = S.mouse;
     if (t >= q.end - .1 && arrive) { const f = arrive; arrive = null; f(); } if (t >= q.end) return finish();
     g.visible = true; g.position.set(0, 0, 0); cast.forEach(o => { o.visible = false; }); falling.forEach(o => { o.visible = false; }); logos.forEach(l => { l.style.opacity = 0; });
@@ -47,7 +53,7 @@ export const createIntro = (S, c, { word, cast, falling, logos, name, done }) =>
     if (waiting) I.near = damp(I.near, I.over ? 1 : 0, 9, dt); /* it stays ajar when you press */ const rest = Math.max(0, (I.wait % 4.6) - 3.9) / .7, nudge = waiting ? hump(rest) * Math.sin(rest * Math.PI * 3) : 0;
     let open = waiting ? I.near * .14 + Math.max(0, nudge) * .05 : mix(I.near * .14, 1, easeOut(len(q.open, q.openLen), 2.2)); open *= mix(1, .72, go) * (1 - easeInOut(len(q.shut, q.shutLen))); word.open(open);
     const settle = Math.exp(-Math.max(0, t - q.shut - q.shutLen) * 9) * Math.sin(Math.max(0, t - q.shut - q.shutLen) * 26) * (t > q.shut + q.shutLen ? 1 : 0), sway = Math.sin(T * .5) * .05 * (1 - calm);
-    a.set(W / 2, -H * (S.phone ? .62 : .665), 0); a.x = mix(a.x, w.position.x, tx); a.y = mix(a.y, w.position.y, ty) - 84 * u * smooth(len(q.travel, q.travelLen * .4)) * (1 - ty); a.z = hump(go) * 90 * u;
+    a.set(W / 2, -H * (S.phone ? .62 : .665), 0); a.x = mix(a.x - size * (S.two ? 15.6 : 12.8) * (1 - calm), w.position.x, tx); /* shut it is turned, and looks as if it stood too far to the right */ a.y = mix(a.y, w.position.y, ty) - 84 * u * smooth(len(q.travel, q.travelLen * .4)) * (1 - ty); a.z = hump(go) * 90 * u;
     D.position.copy(a); D.position.y += settle * -2.2 * un; D.scale.setScalar(size * mix(.95, 1, born) * (1 + .035 * calm) * (1 - gs) + un * gs);
     D.rotation.set(mix(mix(.4, .52, calm), TILT.x * k, go) + (waiting ? m.ny * .05 : 0), mix(mix(-.32, 0, calm) + sway + (waiting ? m.nx * .16 : 0), TILT.y * k, go), nudge * .012); D.updateMatrix(); D.matrixWorld.copy(D.matrix);
     if (go < 1) { word.T.matrixAutoUpdate = false; word.T.matrix.multiplyMatrices(inv, D.matrix); } else { word.T.matrixAutoUpdate = true; word.T.position.set(0, settle * -2.2, 0); word.T.rotation.set(0, 0, 0); word.T.scale.setScalar(1); word.T.updateMatrix(); }
@@ -79,10 +85,10 @@ export const createIntro = (S, c, { word, cast, falling, logos, name, done }) =>
     word.stem.visible = true; word.stem.scale.set(1, 1, 1); word.spelling.forEach(l => { l.visible = true; }); word.open(0); logos.forEach(l => { l.style.opacity = 1; }); done(); const f = onend; onend = null; f?.(); arrive = null;
   };
   // land() runs when the page may appear, end() when the film is over.
-  I.begin = ({ land, end }) => { build(); S.measure(); Object.assign(I, { on: true, state: 'wait', t: 0, wait: 0, clock: null, near: 0, over: false }); arrive = land; onend = end; S.takeover = I.frame; };
-  // Get the tools ready before the sound starts, or the first moment is lost.
-  I.ready = () => nine.forEach(n => { if (!n.ok) { n.prep(); n.ok = true; } });
-  I.go = () => { if (I.state !== 'wait') return; I.ready(); I.state = 'play'; I.t = 0; };
+  I.begin = ({ land, end }) => { S.wake(); build(); S.measure(); Object.assign(I, { on: true, state: 'wait', t: 0, wait: 0, clock: null, near: 0, over: false }); arrive = land; onend = end; S.takeover = I.frame; };
+  // Context loss stops the clock, so release the page without a final frame.
+  I.cancel = () => { if (I.on) { arrive?.(); finish(); } };
+  I.go = () => { if (I.state !== 'wait') return; I.state = 'play'; I.t = 0; };
   I.skip = () => { if (!I.on) return; I.state = 'play'; I.clock = null; I.t = Math.max(I.t, FILM.flat - .02); };
   return I;
 };

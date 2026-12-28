@@ -35,9 +35,13 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
   const retry = button("Check again", () => refresh());
   retry.dataset.tdControl = "studio.retry";
   retry.hidden = true;
+  // Routine checks are for a screen reader only. The list already shows them.
+  const say = (text, routine) => {
+    status.className = routine ? "note routine" : "note";
+    status.textContent = text;
+  };
   const writable = typeof removeModel === "function";
-  view.append(el("h2", "", "Models in this browser"),
-    el("p", "note", writable
+  view.append(el("p", "note", writable
       ? "You can check sizes without downloading models. Removing a model keeps your saved files. A tool may need to download it again."
       : "You can check saved models here. Individual removal is unavailable."),
     status, summary, list, retry);
@@ -132,7 +136,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
       if (target) {
         try {
           if (target.repair) {
-            status.textContent = "Checking " + target.label + "…";
+            say("Checking " + target.label + "…");
             controller = new AbortController();
             const request = controller;
             const cancel = button("Cancel repair", () => request.abort());
@@ -143,24 +147,26 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
             activity.replaceChildren(transfer, cancel);
             result = await repairModel(target.id, { signal: request.signal, progress(received, total) {
               if (!current() || request.signal.aborted) return;
-              if (transfer.hidden) status.textContent = "Repairing " + target.label + "…";
+              if (transfer.hidden) say("Repairing " + target.label + "…");
               transfer.max = total;
               transfer.value = received;
               transfer.hidden = false;
             } });
           } else {
-            status.textContent = "Removing " + target.label + "…";
+            say("Removing " + target.label + "…");
             result = await removeModel(target.id);
           }
         } catch (error) {
           failure = error?.code || "unavailable";
         } finally {
+          // The host may still be refreshing storage after the final write.
+          if (controller?.signal.aborted) failure = "cancelled";
           controller = undefined;
           activity.replaceChildren();
         }
         if (!current()) return;
       }
-      status.textContent = "Checking storage…";
+      say("Checking storage…", true);
       const models = await listLocalModels();
       if (!current()) return;
       const saved = models.filter(model => model.state !== "missing");
@@ -192,10 +198,10 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
           message = "Removed " + target.label + " from this browser.";
         }
       }
-      status.textContent = message || (saved.length ? "Storage checked." : "No models saved in this browser.");
+      say(message || (saved.length ? "Storage checked." : "No models saved in this browser."), !message && saved.length);
     } catch {
       if (!current()) return;
-      status.textContent = target ? unconfirmed : "Couldn’t check storage. Try again.";
+      say(target ? unconfirmed : "Couldn’t check storage. Try again.");
       retry.hidden = false;
     } finally {
       list.setAttribute("aria-busy", "false");

@@ -1,15 +1,12 @@
 import { diagnosticSummary } from "../metrics.js";
 
-// Use decimal MB like the first-use note. Never round a partial transfer up
-// to its final size, or announce each network chunk as a live status.
-export function modelProgress({ received, total, unpacking, runtime }) {
+// A percentage, not MB: the bytes counted here are unpacked, so their total is
+// larger than the download size people were told. Never round a partial
+// transfer up to 100%, or announce each network chunk as a live status.
+export function modelProgress({ received, total, runtime }) {
   const title = received === total ? "Preparing model" : runtime ? "Loading engine" : "Downloading model";
-  const mb = n => (n / 1e6).toFixed(1);
-  const done = received === total;
-  const amount = done ? mb(total) : received < 1e5 ? "<0.1" :
-    (Math.min(Math.floor(received / 1e5), Math.round(total / 1e5) - 1) / 10).toFixed(1);
-  const text = amount + " / " + mb(total) + (unpacking ? " MB unpacked" : " MB");
-  return { title, text, fraction: received / total };
+  const fraction = received / total;
+  return { title, text: Math.floor(100 * fraction) + "%", fraction };
 }
 
 export function showTransfer(host, transfer) {
@@ -31,9 +28,18 @@ function renderMeter(host, kind, { title, text, fraction, estimated }) {
     host.replaceChildren(meter);
   }
   const [label, amount, track] = meter.children;
-  if (label.textContent !== title) label.textContent = title;
+  // A second line in the title is a small note under it.
+  const [name, hint] = title.split("\n");
+  if (label.textContent !== name + (hint ?? "")) {
+    label.textContent = name;
+    if (hint) {
+      const small = document.createElement("small");
+      small.textContent = hint;
+      label.append(small);
+    }
+  }
   if (amount.textContent !== text) amount.textContent = text;
-  track.setAttribute("aria-label", title);
+  track.setAttribute("aria-label", name);
   // A class, not :has(…[aria-valuenow]): the voice waveform changes that
   // attribute many times a second, and each change restyled every word.
   meter.classList.toggle("is-open", fraction == null);
@@ -44,7 +50,7 @@ function renderMeter(host, kind, { title, text, fraction, estimated }) {
     return;
   }
   track.setAttribute("aria-valuenow", Math.floor(100 * fraction));
-  track.setAttribute("aria-valuetext", estimated ? "estimated " + text : text.replace(" / ", " of "));
+  track.setAttribute("aria-valuetext", estimated ? "estimated " + text : text);
   track.firstChild.style.transform = "scaleX(" + fraction + ")";
 }
 

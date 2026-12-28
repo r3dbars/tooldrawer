@@ -28,22 +28,19 @@
 /* Voice: playing sentence, picked voice, edit state. Paint only. */
 :where(body.standalone) .sent.active {
   color: var(--td-ink);
-  background: color-mix(in srgb, var(--td-gold) 12%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--td-gold) 12%, transparent);
+  background: color-mix(in srgb, var(--td-accent) 12%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--td-accent) 12%, transparent);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
 :where(body.standalone) .sent.active .w.on {
   color: var(--td-accent);
-  text-decoration-color: var(--td-gold);
+  text-decoration-color: var(--td-accent);
 }
-/* The card's outline and the check mark show the picked voice. */
+/* The card's outline and tint show the picked voice. */
 :where(body.standalone) #v-keys .key[aria-checked="true"] {
   background: none;
   box-shadow: none;
-}
-:where(body.standalone) #v-keys .krow {
-  justify-content: flex-end;
 }
 :where(body.standalone) .key[aria-checked="true"] .kname {
   color: var(--td-ink);

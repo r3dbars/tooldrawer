@@ -1,12 +1,13 @@
 import { allowDownload, downloadMB } from "./model-storage.js";
-import { desktopChrome, slowConnection } from "./device.js";
+import { desktopChrome, shortRecordings, slowConnection } from "./device.js";
+import { MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES } from "./limits.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
-import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
+import { begin, control, fileRejected, firstValue, inputGiven, metric, outcome, reportError, reporting, runReached } from "../ui/metrics.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { hold, release } from "./warm.js";
 import { VIDEO_FOLDER, canEditVideo } from "./edit-video/support.js";
 import { REFRAME_FOLDER, canReframeVideo } from "./reframe-video/support.js";
-import { el, button, line, editGuard, resetPicker } from "./controls.js";
+import { el, button, line, editGuard, resetPicker, focusIfLost } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
 import { drawerDiagnostic } from "../telemetry/vocab.js";
 import { wasReported } from "../telemetry/reported.js";
@@ -93,9 +94,18 @@ export function registerNeed(id, entry) {
   needs[id] = entry;
 }
 
+// The code that tells a half-copied file from a whole one. Tools ask for it when
+// they open and when someone looks for a file, before the connection can go.
+const checks = {
+  photo: () => import("./image-copy.js"),
+  recording: () => import("./audio-copy.js"),
+};
+const CHECK = { cutout: "photo", upscale: "photo", "clean-audio": "recording", "identify-speakers": "recording", "remove-music": "recording" };
+const warmCheck = id => checks[CHECK[id]]?.().catch(() => {});
+
 export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
-  let preparation, heldSpeech;
+  let preparation;
   let pick = el("input"), pickerTimer, warmTimer;
   const { open, warm: key, promised, supported: videoTool, verb, leftovers } = needs[tool.id];
   // This chat can never run the tool. Say so before anyone looks for a file.
@@ -114,6 +124,7 @@ export function mountDrawer(tool, options) {
     // Some chat hosts silently ignore the native chooser.
     try {
       pick.click();
+      warmCheck(tool.id);
       // Load the model while the person finds their file, if opening did not.
       if (typeof __SITE_BUILD__ !== "undefined" && loadsEarly()) options.loadModel?.();
       if (clean) metric("audio_control", "pick_file", {tool: tool.id});
@@ -133,9 +144,7 @@ export function mountDrawer(tool, options) {
   // savedOnly: read the copy on this device and download nothing. Resolves true,
   // false when the model did not start, or undefined when it was not tried.
   const preloadModel = typeof __SITE_BUILD__ === "undefined" ? undefined : async (report, signal, savedOnly) => {
-    const captions = tool.id === "add-captions";
-    if (job || preparation || (!clean && !key && !captions) || !canCompile()) return;
-    if (captions && (savedOnly || !canEditVideo())) return;
+    if (job || preparation || (!clean && !key) || !canCompile()) return;
     const controller = new AbortController();
     const pending = preparation = { controller, report };
     // A job that joined still needs this load. It has a Cancel of its own.
@@ -148,16 +157,7 @@ export function mountDrawer(tool, options) {
       },
     };
     pending.task = (async () => {
-      if (captions) {
-        const { preloadCaptions } = await import("./edit-video/captions.js");
-        const { held } = await preloadCaptions(ctx);
-        ctx.signal.throwIfAborted();
-        // An in-memory copy is ready only until consumed or the tool closes.
-        if (held.size) {
-          heldSpeech = held;
-          return;
-        }
-      } else if (clean) {
+      if (clean) {
         const audio = await import("./sound.js");
         ctx.signal.throwIfAborted();
         await audio.prepareNoise(ctx);
@@ -183,7 +183,9 @@ export function mountDrawer(tool, options) {
     progress = el("progress"),
     cancel = button("Cancel", () => {
       ctl("studio.cancel");
+      const step = job && job !== replacingJob && face.hidden;
       stop();
+      if (step) interrupt();
       // Cancel hides itself. Keep keyboard focus on the next step.
       (retry.hidden ? (face.hidden ? resultFocus() || clear : hero) : retry).focus({preventScroll:true});
     }),
@@ -220,14 +222,18 @@ export function mountDrawer(tool, options) {
     lead.id = tool.id + "-formats";
   } else {
     const label = el("span");
-    label.append(el("small", "", tool.formats));
+    // The page text is written for a computer. A phone's limit is lower.
+    label.append(el("small", "", tool.id === "remove-music" && shortRecordings()
+      ? tool.formats.replace(MAX_REMOVE_MUSIC_MINUTES + " min", MAX_REMOVE_MUSIC_PHONE_MINUTES + " min") : tool.formats));
     // Only the tools that save a video need it, and only elsewhere.
-    if (videoTool && verb !== "search" && !desktopChrome()) label.append(el("small", "", "Use Chrome on a computer."));
+    if (videoTool && verb !== "search" && !desktopChrome()) label.append(el("small", "", "Works best in Chrome on a computer."));
     // The website's shared model line covers the tools it lists. For any other
     // tool, say the size here, before someone commits to the download.
     const modelSize = !blocked && (typeof __SITE_BUILD__ === "undefined" || !(tool.id in downloadMB)) && downloadHint(tool);
     if (modelSize) label.append(el("small", "", modelSize));
-    hero.append(el("strong", "", tool.pick), label);
+    const key = el("strong");
+    key.append(el("span", "cap", tool.pick));
+    hero.append(key, label);
     hero.setAttribute("aria-label", tool.pick);
     label.id = tool.id + "-formats";
   }
@@ -247,6 +253,13 @@ export function mountDrawer(tool, options) {
   studio.append(pick, face, head, body, activity);
   container.append(studio);
   let activation = 0;
+  const interruptions = new Set();
+  // Abandon actions on the current result without disposing it. The person
+  // can come back to it, including after a failed or cancelled replacement.
+  function interrupt() {
+    activation++;
+    for (const stop of interruptions) stop();
+  }
   // unsaved: set by a result that holds edits, through ctx.guard.
   let job, replacingJob = null, resultController = null, unsaved, tidied = false, resultEpoch = 0,
     urls = [],
@@ -258,10 +271,15 @@ export function mountDrawer(tool, options) {
     if (!busy) brief = clearTimeout(brief);
     retry.hidden = busy || !retry.onclick;
     clear.disabled = busy;
-    head.hidden = !face.hidden && retry.hidden;
+    // A file that cannot be read has only one way on: another file.
+    const another = retry.onclick === choose;
+    retry.textContent = another ? "Choose another" : "Retry";
+    head.hidden = !face.hidden && (retry.hidden || another);
     progress.hidden = cancel.hidden = !busy;
     face.inert = busy;
     body.inert = busy;
+    // With an earlier result on screen, the progress goes under the new file's name and that result steps back.
+    studio.classList.toggle("replacing", busy && job === replacingJob);
     if (clean) {
       hero.disabled = busy;
       face.setAttribute("aria-busy", busy);
@@ -292,15 +310,17 @@ export function mountDrawer(tool, options) {
     return false;
   }
   function stop() {
+    const quiet = job?.ownStop;
     job?.abort();
     job = null;
-    warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
+    if (quiet) warn();
+    else warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
   }
   const ask = editGuard(tool.id);
   function ifDiscarded(action, go) {
     if (!unsaved?.()) return go();
     const epoch = resultEpoch;
-    ask(action + " and lose your edits? Save the " + inputNoun(tool) + " first to keep them.", () => {
+    ask(action + " and lose your edits? Save first to keep them.", () => {
       if (resultEpoch !== epoch) return;
       go();
     });
@@ -337,8 +357,9 @@ export function mountDrawer(tool, options) {
     if (job) return;
     container.querySelector(".td-feedback")?.remove();
     const opening = source !== "step";
+    const pressed = document.activeElement;
     if (!opening) retry.onclick = null;
-    const finish = begin(tool.id, source, inputs),
+    const finish = begin(tool.id, source, inputs, { keepResult: replacing || !opening }),
       quality = outcome("quality", tool.id);
     const local = (job = new AbortController()),
       signal = local.signal;
@@ -369,6 +390,7 @@ export function mountDrawer(tool, options) {
     };
     // For an export made inside a step, finish processing before asking
     // whether to save it. The host may confirm or decline later.
+    let exporting = false;
     const stepComplete = () => finish("step_complete", { warm: ctx.warm });
     const meter = typeof __SITE_BUILD__ !== "undefined" ? processingMeter(notice, tool.id) : null;
     let presentResult;
@@ -390,8 +412,13 @@ export function mountDrawer(tool, options) {
       tool,
       body,
       signal,
-      run: (next, nextSource, nextInputs) => run(next, nextSource, nextInputs),
-      exportReady: stepComplete,
+      isSample: source === "sample",
+      run: (next, nextSource, nextInputs) => {
+        if (!stale()) return run(next, nextSource, nextInputs);
+      },
+      exportReady() { exporting = true; stepComplete(); },
+      /** The tool says in its own words that this job was cancelled. */
+      ownStop() { local.ownStop = true; },
       measure(check, items, issues = 0) {
         const n = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 1e6;
         if (!signal.aborted && typeof check === "string" && n(items) && n(issues))
@@ -408,6 +435,10 @@ export function mountDrawer(tool, options) {
         if (stale()) f();
         else if (committed) disposers.push(f);
         else stagedDisposers.push(f);
+      },
+      onInterrupt(f) {
+        interruptions.add(f);
+        ctx.cleanup(() => interruptions.delete(f));
       },
       url(blob) {
         signal.throwIfAborted();
@@ -491,7 +522,8 @@ export function mountDrawer(tool, options) {
         // next load instead of failing again behind the error message.
         clearTimeout(warmTimer);
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
-        const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), (err) => {
+        // A refused download can also throw SecurityError after processing succeeded.
+        const blocked = !exporting && await import("./inference.js").then((m) => m.executionBlocked(e), (err) => {
           reportError("network", drawerDiagnostic(err), { tool: tool.id, err_site: "studio_runner" });
           return false;
         });
@@ -501,22 +533,26 @@ export function mountDrawer(tool, options) {
         const beforeResult = opening && !committed;
         const recovery = advise?.(e, {
           id: tool.id, noun: inputNoun(tool), source, replacing, videoTool: !!videoTool,
+          fileName: source === "file" && inputs?.files === 1 ? fileName.textContent : "",
         });
         try {
           // The tool may have reported it already, at a more specific stage.
           if (!wasReported(e)) reportError(recovery?.stage || "run", drawerDiagnostic(e), { tool: tool.id });
         } catch {}
-        // The stage the run reached (model load, inference, output) when the
-        // page knows one; else whether a result had been shown.
+        // A model may warm in parallel. A file that failed to open stopped
+        // at read or decode, regardless of how far that load progressed.
         const reached = runReached(tool.id);
+        const stage = recovery?.stage === "input_decode" ? "decode" : recovery?.stage === "input_read" ? "read"
+          : reached && reached !== "work" ? reached : beforeResult ? "load" : "work";
         finish(blocked ? "blocked" : timedOut ? "timeout" : "failed",
-          {stage: reached && reached !== "work" ? reached : beforeResult ? "load" : "work", warm:ctx.warm}, e);
+          { stage, warm: ctx.warm }, e);
         local.abort();
-        recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
+        if (!exporting) recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
         if (blocked) unavailable("Local processing blocked. Open ");
         else {
           if (recovery.action === "replace") retry.onclick = null;
           if (recovery.action === "pick") retry.onclick = choose;
+          if (recovery.action === "refresh_sample") retry.onclick = () => openFiles([], { sample: true, again: true, refreshSample: true });
           const message = (replacing ? "Your previous result is still here. " : "") + recovery.message;
           if (recovery.browser && !options.isStandalone()) unavailable(message + " Or open ");
           else notice.textContent = message;
@@ -529,13 +565,13 @@ export function mountDrawer(tool, options) {
       if (job === local) {
         job = null;
         view();
-        // The pressed button may have disappeared. Offer Retry on failure,
-        // or return to the result (including after a failed export).
-        // A background frame also reports body as active. Focusing its result
-        // would pull the visitor back to a panel they already scrolled past.
-        if (!container.hidden && document.hasFocus() && document.activeElement === document.body) {
-          if (!retry.hidden) retry.focus();
-          else resultFocus()?.focus({preventScroll:true});
+        // A step can leave its button in place, for example when a save fails.
+        if (!container.hidden) {
+          if (!retry.hidden) focusIfLost(retry, source === "sample" && sample);
+          // A rejected first file has no Retry. The next step is choosing another.
+          else if (!face.hidden) focusIfLost(hero);
+          // A result can be taller than the window. Stay where the person is.
+          else focusIfLost(!opening && pressed && body.contains(pressed) ? pressed : resultFocus(), null, { preventScroll: true });
         }
       }
     }
@@ -543,7 +579,7 @@ export function mountDrawer(tool, options) {
   // Time to first value: a drawer's first rendered result. Never throws.
   const valueShown = (ctx) => firstValue(tool.id, "first_result", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
   // via: how the files arrived when the caller knows (drop, paste, other).
-  const openFiles = (files, { sample, again, via, confirmed } = {}) => {
+  const openFiles = (files, { sample, again, via, confirmed, refreshSample } = {}) => {
     if (!canOpen()) return;
     if (typeof __SITE_BUILD__ !== "undefined" && tool.id in downloadMB && !allowDownload(tool.id)) return;
     if (!sample && !files?.length) return job || face.hidden ? undefined : unavailable();
@@ -552,18 +588,20 @@ export function mountDrawer(tool, options) {
       return warn("Choose one file at a time.");
     }
     if ([...files].some((f) => !f?.size)) {
-      if (!job) retry.onclick = null;
+      if (!job) {
+        retry.onclick = null;
+        fileRejected(tool.id, "empty_input");
+      }
       return warn("Empty file. Choose another copy.");
     }
     if (clean && face.hidden && !job && !confirmed && !again) {
-      if (via !== "other") return warn("Choose Start over before opening another file.");
-      // A deliberate handoff can use the staged replacement path. Keep the
-      // current recording available if the person declines or cleanup fails.
+      // Ask, then use the staged replacement path. Keep the current recording
+      // available if the person declines or cleanup fails.
       const epoch = resultEpoch, opened = activation;
       return ask("Replace this recording? Save the current WAV first to keep it.", () => {
         if (resultEpoch === epoch && activation === opened && !job)
           openFiles(files, { via, confirmed: true });
-      }, "Replace recording");
+      }, "Replace recording", "Keep this one");
     }
     // A round trip between photo tools can land on a PNG the person still needs.
     // Let them keep it, and stage a confirmed replacement until it succeeds.
@@ -572,11 +610,11 @@ export function mountDrawer(tool, options) {
       const epoch = resultEpoch, opened = activation;
       return ask("Replace this result? Save the PNG first if you want to keep it.", () => {
         if (epoch === resultEpoch && opened === activation) openFiles(files, { via, confirmed: true });
-      }, "Replace result");
+      }, "Replace result", "Keep this one");
     }
     const supersedingReplacement = !!job && job === replacingJob;
     if (!confirmed && !supersedingReplacement && unsaved?.()) return ifDiscarded("Open another " + inputNoun(tool), () => {
-      openFiles(files, { sample, again, via, confirmed: true });
+      openFiles(files, { sample, again, via, refreshSample, confirmed: true });
     });
     if (job) {
       const active = job;
@@ -589,6 +627,7 @@ export function mountDrawer(tool, options) {
       disposeResult();
       notice.textContent = "";
     } else {
+      interrupt();
       body.querySelectorAll("video,audio").forEach((m) => m.pause?.());
     }
     retry.onclick = null;
@@ -599,7 +638,10 @@ export function mountDrawer(tool, options) {
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
       if (sample) {
-        ctx.status("Opening example…");
+        ctx.status("Opening sample…");
+        // A successful response with broken audio can be cached for a year.
+        // Bypass it only after an example failure. A model retry can reuse it.
+        ctx.sampleCache = refreshSample ? "reload" : "default";
         files = await import("./examples.js").then(m => m.examples(tool.id, ctx))
           .catch(e => { throw Object.assign(e, { sample: true }); });
         ctx.signal.throwIfAborted();
@@ -607,10 +649,7 @@ export function mountDrawer(tool, options) {
       }
       // A file chosen mid-download takes over the same worker and progress.
       const pending = typeof __SITE_BUILD__ !== "undefined" && preparation;
-      if (pending && tool.id === "add-captions" && files.length > 1) {
-        // A video paired with timed words needs no transcription.
-        pending.controller.abort();
-      } else if (pending) {
+      if (pending) {
         ctx.warm = false;
         const stop = () => pending.controller.abort();
         ctx.signal.addEventListener("abort", stop, { once: true });
@@ -623,11 +662,6 @@ export function mountDrawer(tool, options) {
         finally { ctx.signal.removeEventListener("abort", stop); }
         ctx.signal.throwIfAborted();
       }
-      if (heldSpeech) ctx.takeSpeech = () => {
-        const files = heldSpeech;
-        heldSpeech = undefined;
-        return files;
-      };
       return open(ctx, files);
     }, sample ? "sample" : "file", {
       retry: again || undefined,
@@ -677,13 +711,12 @@ export function mountDrawer(tool, options) {
   });
   view();
   return {
-    get modelReady() { return !!heldSpeech; },
     get modelBusy() { return !!job; },
+    get changes() { return resultEpoch + activation; },
     preloadModel,
     async releaseModel() {
-      heldSpeech = undefined;
       clearTimeout(warmTimer);
-      activation++;
+      interrupt();
       if (key) {
         release(key);
         hold(key);
@@ -695,6 +728,7 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
+      if (!blocked) warmCheck(tool.id);
       if (blocked && !notice.textContent) unavailable(BLOCKED);
       if (leftovers && !tidied) {
         tidied = true;
@@ -723,9 +757,8 @@ export function mountDrawer(tool, options) {
     },
     dispose: reset,
     onDeactivate() {
-      heldSpeech = undefined;
       preparation?.controller.abort();
-      activation++;
+      interrupt();
       clearTimeout(pickerTimer);
       clearTimeout(warmTimer);
       release(key);

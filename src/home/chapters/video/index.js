@@ -21,7 +21,7 @@ export default (S, c) => {
   // The big button plays what is on the screen: the messy take while there is still something to cut, and the clean one after that. Without motion it plays one after
   // the other. The host does the same as the button, because people press on whoever is talking.
   let heard = false, pressed = false;
-  const isMessy = () => S.still ? !heard : was < CUTS.at(-1).hit;
+  const isMessy = () => !c.run ? !heard : was < CUTS.at(-1).hit;
   const hear = () => { pressed = true; if (voice.playing) return voice.stop(); heard = isMessy(); voice.play(heard ? 'messy' : 'clean', 0); };
   // The other one is for the finished clip.
   const watch = () => voice.playing ? voice.stop() : voice.play('clean', 2);
@@ -51,8 +51,15 @@ export default (S, c) => {
   const actAt = s => s < second ? 0 : s < third ? 1 : 2;
   // Someone who moves with the Tab key gets to the buttons of all three acts and to the frame around the finished clip, and the page follows.
   const starts = c.$$('.start'), belongs = [[listen, feet[0]], [feet[1]], [feet[2]]];
-  belongs.forEach((list, i) => { for (const el of list) el.addEventListener('focusin', () => { if (!S.still && i !== current) S.goTo(starts[i]); }); });
-  for (const n of ['focusin', 'input']) grab.el.addEventListener(n, () => { if (!S.still && was < END) S.goTo(starts[3]); });
+  const reveal = i => {
+    if (!document.activeElement.matches(':focus-visible')) return S.goTo(starts[i]);
+    // A long glide through the previous act leaves the keyboard on an
+    // invisible control. Show its own act on the very next frame.
+    scrollTo({ top: starts[i].getBoundingClientRect().top + scrollY, behavior: 'instant' });
+    S.settle();
+  };
+  belongs.forEach((list, i) => { for (const el of list) el.addEventListener('focusin', () => { if (c.run && i !== current) reveal(i); }); });
+  for (const n of ['focusin', 'input']) grab.el.addEventListener(n, () => { if (c.run && was < END) reveal(3); });
 
   // A small sound when something lands, but only while someone scrolls forward past it by hand: not when they jump, and never a rattle.
   let quietUntil = 0;
@@ -76,8 +83,10 @@ export default (S, c) => {
     S.dissolve(fits, f.still ? 0 : Math.min(span(s, GROW[1] - .004, GROW[1] + .008), there(1)));
     // What nobody sees is only clear, not gone, so that a keyboard and a screen reader still find it.
     S.dissolve(grab.el, s >= END ? 1 : 0); grab.el.classList.toggle('away', s < END);
-    if (f.still) return;
-    const show = (el, k) => { S.dissolve(el, k); el.classList.toggle('away', !k); };
+    const show = (el, k) => {
+      S.dissolve(el, f.still ? 1 : k);
+      el.classList.toggle('away', el.style.visibility === 'hidden');
+    };
     heads.forEach((el, i) => show(el, i === 1 ? there(1, SECOND[f.tall ? 'tall' : 'wide']) : there(i)));
     belongs.forEach((list, i) => { for (const el of list) show(el, there(i)); });
     near.classList.toggle('away', current > 0);
@@ -89,7 +98,13 @@ export default (S, c) => {
 
   const held = { x: 0, y: 0, z: 0 }, ahead = { x: 0, y: 0 }, color = { x: 0, y: 0, r: 0, soft: 1 };
   const mood = { mouth: 'c', um: false, at: null, said: 0, jump: 0, sway: 0, thump: 0, glad: false };
+  const page = () => { const gut = Math.min(104, Math.max(20, innerWidth * .044)); return Math.max(gut, (innerWidth - 2200) / 2 + gut); }; // --edge
+  // The unpinned layout shows all three tools at once, even when zoom
+  // changes halfway through the animation. Keep the live frame's geometry.
+  const together = Object.assign(Object.create(c.f), { still: true, enter: 1, leave: 0, p: 1, s: 1, lean: 0 });
   return f => {
+    if (f.vw > 2200 && !f.tall) f.v = Math.min(f.v, (f.vw - 2 * page()) / 89); // as --v in style.css
+    if (!c.run) f = together;
     // The clip lies on whole cells of the pattern (style.css). How big a cell really is, only the stage knows.
     if (cell !== f.cell) { cell = f.cell; write(c.el, '--cell', cell + 'px'); c.boxes.clear(); stale = true; }
     if (stale) { ums.measure(f); stale = false; }

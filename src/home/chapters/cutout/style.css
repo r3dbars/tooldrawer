@@ -15,7 +15,7 @@
 .cutout .foot .small{max-width:17.6em}@media(min-width:700px){.cutout .foot .small span{display:block}}
 .cutout .aside{position:relative}
 /* The link is as tall as a finger, without taking more room. */
-.cutout .foot .go{padding-bottom:10px;margin-bottom:-10px}.cutout .foot .go::after{bottom:9px}
+.cutout .foot .go{padding-bottom:10px;margin-bottom:-10px;--ring-low:2px}.cutout .foot .go::after{bottom:9px}
 /* The mouse and the finger don't need this button, so only the keyboard sees it. */
 .cutout .push{position:absolute;right:0;bottom:calc(100% + 14px)}.cutout .push:not(:focus-visible){opacity:0;pointer-events:none}
 /* On squarish screens there is no room beside the photo for the small print, so the photo stays above it. */
@@ -31,6 +31,8 @@
 .cutout h2{left:calc(1.7*var(--q));top:calc(var(--rail) - 27.97*var(--q));font-size:calc(15.2*var(--q));line-height:.92;z-index:1;pointer-events:none}.cutout h2 .line{display:block}
 .cutout .hang{left:calc(50% - var(--w)/2 - .5*var(--q));top:calc(var(--rail) - 6.5*var(--q))}
 }
+/* A tablet needs more room above the words: they start a little higher than they end. See moveWords in index.js. */
+@media(min-width:700px) and (max-aspect-ratio:1/1){.cutout{--head:122px}}
 /* The small print stays clear of the scissors, which lie on the edge of the photo with their handles to the right. */
 @media(max-width:699px){.cutout{--foot:150px}.cutout .foot .small{max-width:380px}.cutout .push{left:0;right:auto}}
 @media(prefers-reduced-motion:reduce){.cutout .push{display:none}}

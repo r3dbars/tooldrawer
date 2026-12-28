@@ -47,14 +47,15 @@ export function firstCut(pcm, rate, end) {
 // Telemetry helpers. They only map an error to fixed labels; nothing here
 // reads audio, text or file names.
 // A browser that cannot decode the audio says so in many ways. Keep the
-// original name, status and message, and settle the reason on one of the two
-// input codes so every unreadable file groups together.
+// original name, status and message. Keep specific codes for a partial copy
+// or an empty track, and group other decoder errors by format or decoding.
 export function decodeFailure(err) {
   const code = classifyError(err);
   return {
     name: err?.name,
     message: typeof err === "string" ? err : err?.message,
     status: err?.status,
-    code: code === "unsupported_format" || code === "not_supported" ? "unsupported_format" : "decode_failed",
+    code: code === "truncated" || code === "empty_input" ? code
+      : code === "unsupported_format" || code === "not_supported" ? "unsupported_format" : "decode_failed",
   };
 }

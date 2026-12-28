@@ -54,7 +54,14 @@ agent.addEventListener("change", () => {
   history.replaceState(null, "", "#" + agentHash());
 });
 openHash();
-addEventListener("hashchange", openHash);
+addEventListener("hashchange", () => {
+  openHash();
+  // The hash may point to a panel that was hidden during native anchor
+  // scrolling. Keep the chosen tab visible after switching instructions.
+  if (idFromHash(location.hash, ids)) {
+    document.querySelector('[role="tablist"]').scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
+});
 agent.closest("label").hidden = false;
 document.querySelector('[role="tablist"]').hidden = false;
 document.body.classList.add("tabbed");
@@ -93,6 +100,14 @@ for (const box of document.querySelectorAll(".code")) {
   const pre = box.querySelector("pre");
   if (!pre) continue;
   const name = box.closest("[data-client]")?.dataset.client;
+  const code = pre.querySelector("code");
+  code.replaceChildren(...code.textContent.split(/(\s+)/).filter(Boolean).map(part => {
+    if (!part.trim()) return part;
+    const word = document.createElement("span");
+    word.className = "word";
+    word.textContent = part;
+    return word;
+  }));
   const button = document.createElement("button");
   button.type = "button";
   button.className = "copy";

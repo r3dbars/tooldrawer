@@ -1,6 +1,7 @@
 // Shared tool picker for the homepage, standalone apps and chat panels.
 import { closest } from "./closest.js";
 import { control, reportError } from "./metrics.js";
+import { sheetOpened } from "./sheet-back.js";
 import { assetBase } from "../tools/asset-base.js";
 import { getIntentHelpers, loadIntentHelpers } from "./app-extras.js";
 import { websiteArt, websiteIcon } from "../website-art.js";
@@ -71,9 +72,29 @@ function createDrawerView(state, chatRow) {
   }
 
   let found;
+  // "" when the list is ready, "loading" or "failed" while only this page's tool is known.
+  let missing = "";
   let totalInView = 0;
   let renderedInView = 0;
   const rowCache = new Map();
+
+  // Holds the sheet at its full size until the list arrives.
+  function renderDrawerLoading() {
+    missing = "loading";
+    drawerList.ariaBusy = "true";
+    drawerCats.innerHTML = '<i class="dr-cat dr-wait"></i>'.repeat(4);
+    drawerList.innerHTML = '<div class="dr-list" aria-hidden="true">' + '<i class="dr-item dr-wait"></i>'.repeat(startingToolsCount()) + "</div>";
+    drawerList.scrollTop = 0;
+    drawerCount.textContent = "Loading tools";
+  }
+
+  function drawerLoaded(ok) {
+    drawerList.ariaBusy = null;
+    if (ok && !missing) return;
+    missing = ok ? "" : "failed";
+    if (site) document.getElementById("drawerSearch").placeholder = ok ? "Search " + startingToolsCount() + " tools" : "Search tools";
+    renderDrawerCats();
+  }
 
   function renderDrawerCats() {
     drawerCats.innerHTML = categoriesFor(startingTools, toolInCategory).map(
@@ -143,13 +164,15 @@ function createDrawerView(state, chatRow) {
   }
 
   function renderDrawerList({ keepScroll = false } = {}) {
+    if (missing === "loading") return;
     // Moving cached buttons into the fragment drops focus before replaceChildren.
     const active = document.activeElement;
     const focused = drawerList.contains(active) && document.hasFocus() ? active.dataset : null;
     const previousCount = renderedInView;
     const prevScroll = keepScroll ? drawerList.scrollTop : 0;
     const q = state.drawerQuery.trim();
-    const live = found.tools.filter((t) => toolInCategory(t, state.drawerCat));
+    // A directory miss must not offer its only tool for a different job.
+    const live = directoryBuild && found.message ? [] : found.tools.filter((t) => toolInCategory(t, state.drawerCat));
     // Only likely tools in the chosen category count as matches.
     const rawMatched = found.message ? [] : found.tools.slice(0, found.matched).filter((t) => toolInCategory(t, state.drawerCat));
     const matchedList = q && rawMatched.length ? expandTitleMatches(q, rawMatched, live) : rawMatched;
@@ -220,13 +243,20 @@ function createDrawerView(state, chatRow) {
       }
     }
 
+    if (missing) {
+      const note = document.createElement("div");
+      note.className = "dr-failed";
+      note.innerHTML = '<b>The other tools didn\u2019t load.</b>Check your connection, then try again.<button type="button" data-retry-tools>Try again</button>';
+      frag.appendChild(note);
+    }
+
     drawerList.replaceChildren(frag);
     drawerList.scrollTop = prevScroll;
 
     const countLabel = hasClearSearch
       ? (matched === 1 ? "1 matching tool" : `${matched} matching tools`)
       : (live.length === 1 ? "1 tool" : `${live.length} tools`);
-    drawerCount.textContent = catMismatch || [found.message, countLabel].filter(Boolean).join(" ");
+    drawerCount.textContent = missing ? "The other tools didn\u2019t load." : catMismatch || [found.message, countLabel].filter(Boolean).join(" ");
 
     if (focused) {
       const row = rowCache.get(focused.tool)?.btn;
@@ -290,7 +320,8 @@ function createDrawerView(state, chatRow) {
   function syncDrawerBrowse() {
     if (site) return;
     const web = state.standalone && /^https?:$/.test(window.location.protocol);
-    drawerBrowse.href = directoryBuild ? FALLBACK_ORIGIN + "/claude/home" : web ? "/tools" : `${FALLBACK_ORIGIN}/`;
+    const path = directoryBuild ? FALLBACK_ORIGIN + "/claude/home" : web ? "/tools" : `${FALLBACK_ORIGIN}/`;
+    drawerBrowse.href = path + (state.browserQuery || "");
     if (web) {
       drawerBrowse.removeAttribute("target");
       drawerBrowse.removeAttribute("rel");
@@ -332,6 +363,8 @@ function createDrawerView(state, chatRow) {
     loadSearch,
     pendingSearch: () => searchPending,
     renderDrawerCats,
+    renderDrawerLoading,
+    drawerLoaded,
     syncDrawerCats,
     renderDrawerList,
     setDrawerKb,
@@ -374,12 +407,13 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
   }
 
   const {
-    loadSearch, pendingSearch, renderDrawerCats, syncDrawerCats, renderDrawerList, setDrawerKb,
+    loadSearch, pendingSearch, renderDrawerCats, renderDrawerLoading, drawerLoaded, syncDrawerCats, renderDrawerList, setDrawerKb,
     expandWindow, hasMoreBrowseRows, totalInView, syncDrawerBrowse, drawerFocusables, fitDrawer, scheduleFit, cancelFit,
   } = createDrawerView(state, chatRow);
 
   let catalogPending = null;
   let enterVersion = 0;
+  let sheetClosed;
 
   function openDrawer(opener = document.activeElement) {
     if (state.drawerOpen || state.modalOpen || !drawerEl) return;
@@ -391,33 +425,8 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     state.drawerCat = "all";
     state.drawerShowAll = false;
     drawerSearch.value = "";
-    const populate = () => {
-      if (!state.drawerOpen) return;
-      if (!drawerCats.childElementCount) renderDrawerCats();
-      const activeIndex = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
-      state.drawerKb = state.drawerQuery.trim() ? 0 : activeIndex;
-      state.drawerWindow = Math.max(BROWSE_WINDOW, activeIndex + 4);
-      syncDrawerCats();
-      renderDrawerList();
-      // Home has no current tool. Keep a Tab stop without preselecting a result.
-      if (state.activeTab === null && !state.drawerQuery.trim()) {
-        drawerList.querySelector(".kb")?.classList.remove("kb");
-        state.drawerKb = -1;
-      }
-      if (!state.drawerQuery.trim() && !finePointer() && !drawerEl.contains(document.activeElement)) {
-        (drawerList.querySelector('[aria-current="true"]') || drawerSheet).focus({ preventScroll: true });
-      }
-    };
-    if (catalogReady()) {
-      populate();
-    } else {
-      // Enter must wait for the full list to render, even if ranking loads first.
-      const pending = ensureCatalog().then(populate, populate);
-      catalogPending = pending;
-      pending.then(() => {
-        if (catalogPending === pending) catalogPending = null;
-      });
-    }
+    showTools();
+    sheetClosed = sheetOpened(() => closeDrawer());
     syncDrawerBrowse();
     const opened = enterVersion;
     tick(true, () => state.drawerOpen && opened === enterVersion);
@@ -443,11 +452,53 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     });
   }
 
-  function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
+  // Also runs again from Try again, so it keeps what was typed.
+  function showTools() {
+    const populate = () => {
+      if (!state.drawerOpen) return;
+      if (!drawerCats.childElementCount) renderDrawerCats();
+      const activeIndex = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
+      state.drawerKb = state.drawerQuery.trim() ? 0 : activeIndex;
+      state.drawerWindow = Math.max(BROWSE_WINDOW, activeIndex + 4);
+      syncDrawerCats();
+      renderDrawerList();
+      // Home has no current tool. Keep a Tab stop without preselecting a result.
+      if (state.activeTab === null && !state.drawerQuery.trim()) {
+        drawerList.querySelector(".kb")?.classList.remove("kb");
+        state.drawerKb = -1;
+      }
+      // The sheet holds the focus while the list loads. Hand it to the current tool.
+      const waiting = document.activeElement === drawerSheet || !drawerEl.contains(document.activeElement);
+      if (!state.drawerQuery.trim() && !finePointer() && waiting) {
+        (drawerList.querySelector('[aria-current="true"]') || drawerSheet).focus({ preventScroll: true });
+      }
+    };
+    if (catalogReady()) {
+      drawerLoaded(true);
+      populate();
+    } else {
+      // Keep the query editable while the catalog loads, even on a retry.
+      renderDrawerLoading();
+      const loaded = (ok) => {
+        drawerLoaded(ok);
+        populate();
+      };
+      // Keys must wait for the full list to render, even if ranking loads first.
+      // Without the full catalog, the public directory may still name every tool.
+      const pending = ensureCatalog().then(() => loaded(true), () => loaded(startingTools.length >= startingToolsCount()));
+      catalogPending = pending;
+      pending.then(() => {
+        if (catalogPending === pending) catalogPending = null;
+      });
+    }
+  }
+
+  function closeDrawer({ restoreFocus = true, focusSwitcher = false, keepStep = false } = {}) {
     if (!state.drawerOpen) return;
     state.drawerOpen = false;
     enterVersion++;
     onToggle?.(false);
+    sheetClosed?.({ keepStep });
     drawerEl.inert = true;
     window.visualViewport?.removeEventListener("resize", scheduleFit);
     window.visualViewport?.removeEventListener("scroll", scheduleFit);
@@ -520,6 +571,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     });
 
     if (onSearch) drawerSearch.addEventListener("change", onSearch);
+    if (site) drawerSearch.addEventListener("blur", () => { enterVersion++; });
     drawerSearch.addEventListener("input", () => {
       enterVersion++;
       state.drawerQuery = drawerSearch.value;
@@ -584,6 +636,12 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
         renderDrawerList({ keepScroll: true });
         return;
       }
+      if (closest(e.target, "[data-retry-tools]")) {
+        control("app.drawer_retry");
+        drawerSheet.focus({ preventScroll: true });
+        showTools();
+        return;
+      }
       if (closest(e.target, "[data-more-rows]")) {
         expandWindow();
         return;
@@ -614,7 +672,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
 
     document.addEventListener(
       "keydown",
-      (e) => {
+      async (e) => {
         if (e.isComposing || e.keyCode === 229 || document.querySelector("dialog[open]")) return;
         const isK =
           (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K");
@@ -627,7 +685,21 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
             closeDrawer();
             return;
           }
-          if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "PageDown" || e.key === "PageUp") {
+          const move = e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "PageDown" || e.key === "PageUp";
+          // Wait for the intended row before moving or activating. Editing,
+          // closing the drawer or leaving search cancels the pending key.
+          const wrap = e.shiftKey && e.key === "Tab";
+          if (e.target === drawerSearch && (e.key === "Enter" || (site && (move || wrap)))) {
+            const search = state.drawerQuery.trim() && pendingSearch();
+            if (catalogPending || search) {
+              e.preventDefault();
+              e.stopPropagation();
+              const version = enterVersion;
+              await Promise.all([search, catalogPending]);
+              if (version !== enterVersion || !state.drawerOpen || document.activeElement !== drawerSearch) return;
+            }
+          }
+          if (move) {
             e.preventDefault();
             e.stopPropagation();
             const delta = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : e.key === "PageDown" ? PAGE_STEP : -PAGE_STEP;
@@ -647,14 +719,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
           if (e.key === "Enter" && e.target === drawerSearch) {
             e.preventDefault();
             e.stopPropagation();
-            const open = () => drawerList.querySelector("button.dr-item.kb")?.click();
-            const version = ++enterVersion;
-            const search = pendingSearch();
-            if ((search || catalogPending) && state.drawerQuery.trim()) {
-              Promise.all([search, catalogPending]).then(() => {
-                if (version === enterVersion && state.drawerOpen && document.activeElement === drawerSearch) open();
-              });
-            } else open();
+            drawerList.querySelector("button.dr-item.kb")?.click();
             return;
           }
           if (e.key === "Tab") {

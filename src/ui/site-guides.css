@@ -15,6 +15,11 @@
   text-underline-offset: 3px;
 }
 .js-notice a:focus-visible { border-radius: 4px }
+/* While the page starts, the help text and the sound switch wait until their place and state are known. Without scripts nothing hides them. */
+@media (scripting: enabled) {
+  html:not([data-sound]) #sound { visibility: hidden }
+  body:not(:has(.td-boot-recovery)) > #tool-guide:not([data-ready]) { display: none }
+}
 #tool-guide {
   margin: 12px auto 0;
   font: 400 16px/1.58 var(--sans);
@@ -36,9 +41,6 @@
 #tool-guide dd { margin: 0 }
 #tool-guide details {
   border: 1px solid;
-}
-#tool-guide summary {
-  cursor: pointer;
 }
 #tool-guide nav {
   display: flex;

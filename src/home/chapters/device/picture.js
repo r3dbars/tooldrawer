@@ -6,6 +6,7 @@ import { DOTS, paint } from './inks.js';
 import { onto, put, under } from './plane.js';
 import { clamp, mix, once, span } from './small.js';
 import { stretch } from './stretch.js';
+import { decoded } from '../../parts/decoded.js';
 
 const LIFT = 6; // how many px the photo comes up to meet the pointer
 const LIP = 12; // rows of dots in the shadow under the page that is lifted off the photo. As many as under the front of a drawer
@@ -56,7 +57,7 @@ void main(){
 const load = (S, url) => {
   const map = new THREE.Texture(), img = new Image();
   img.src = url;
-  img.decode().then(() => {
+  decoded(img).then(() => {
     map.image = img;
     map.anisotropy = 4;
     map.needsUpdate = true;

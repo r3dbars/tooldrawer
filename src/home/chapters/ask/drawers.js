@@ -88,7 +88,19 @@ export const makeDrawers = (S, c) => {
     });
     el.addEventListener('pointerleave', () => { d.over = d.down = false; });
     el.addEventListener('pointerdown', e => { d.down = true; take(d, e); }); for (const n of ['pointerup', 'pointercancel']) el.addEventListener(n, () => { d.down = false; });
-    el.addEventListener('focus', () => { d.over = el.matches(':focus-visible'); }); el.addEventListener('blur', () => { d.over = false; });
+    const focus = () => {
+      d.over = el.matches(':focus-visible');
+      // On short screens scrolling a link into view replaces it with its
+      // real drawer. Give that button focus before the link disappears.
+      if (d.over && el === d.link && innerHeight < 520) {
+        come();
+        d.front.focus({ preventScroll: true });
+        d.front.scrollIntoView({ block: 'center', behavior: 'instant' });
+      }
+    };
+    el.addEventListener('focus', focus);
+    if (el === document.activeElement) focus(); // Tab can get here before the chapter is drawn.
+    el.addEventListener('blur', () => { d.over = false; });
   }
 
   return {
@@ -114,8 +126,11 @@ export const makeDrawers = (S, c) => {
 
     // box: where the chat box is. eye: the middle of the screen. Both in px.
     follow(f, box, eye) {
-      const { dt, still, tall } = f, shut = all.every(d => !d.open), past = f.scroll - end();
-      const on = f.p >= 1; if (on !== here) arrive(on);
+      const { dt, still, tall } = f, shut = all.every(d => !d.open);
+      // Focus may have just scrolled to a real drawer during this frame.
+      // Use the new position, allowing for fractional chapter heights.
+      const past = scrollY - end(), on = still || past > -1;
+      if (on !== here) arrive(on);
       // Somebody goes back up to the box, so it shuts behind them. A link from elsewhere can also open one before anybody is here.
       been = !shut && (been || (on && past > 40)); if (been && !still && !hand && !held && (!on || (past < 40 && f.vel < -30))) { all.find(d => d.open).front.click(); rest(); }
       const now = f.enter > .97 && f.p < .02; if (now && !arrived) shown = 0; arrived = now || f.p > 0; shown = shut ? shown + dt : 9;

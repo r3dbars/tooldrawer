@@ -30,6 +30,12 @@ export function button(label, fn, primary = false) {
   node.onclick = fn;
   return node;
 }
+// A fast failure can finish before the browser blurs an inert control.
+// Leave a new choice and a background chat panel alone.
+export function focusIfLost(target, previous, options) {
+  const active = document.activeElement;
+  if (target && (active === document.body || previous && active === previous) && document.hasFocus()) target.focus(options);
+}
 export function line(...children) {
   const node = el("div", "rail");
   node.append(...children);
@@ -40,17 +46,17 @@ export function line(...children) {
 // switching tools closes this kind of dialog without discarding anything.
 export function editGuard(id) {
   let active;
-  return function ask(prompt, go, replaceLabel = "Discard edits") {
+  return function ask(prompt, go, replaceLabel = "Discard edits", keepLabel) {
     // Escape clears .open immediately. Its close event can arrive after
     // the next file selection, so it must not block or clear a new prompt.
     if (active?.open) return;
-    const dialog = el("dialog", "host-save"), content = el("div", "studio"),
+    const dialog = el("dialog", "host-save edit-guard"), content = el("div", "studio"),
       message = el("div", "note", prompt);
     active = dialog;
-    dialog.setAttribute("aria-label", "Unsaved edits");
+    dialog.setAttribute("aria-label", keepLabel ? replaceLabel : "Unsaved edits");
     message.id = id + "-unsaved";
     dialog.setAttribute("aria-describedby", message.id);
-    content.append(message, line(button("Keep editing", () => dialog.close()), button(replaceLabel, () => dialog.close("discard"))));
+    content.append(message, line(button(keepLabel || "Keep editing", () => dialog.close(), true), button(replaceLabel, () => dialog.close("discard"))));
     dialog.append(content);
     dialog.addEventListener("close", () => {
       if (active === dialog) active = null;
@@ -107,6 +113,14 @@ export async function encodePng(canvas) {
   }
 }
 
+// Fades the last line of a scrolling list while there is more below it.
+export function fadeMore(box) {
+  const check = () => box.classList.toggle("has-more", box.scrollHeight - box.clientHeight - box.scrollTop > 2);
+  box.addEventListener("scroll", check, { passive: true });
+  if (typeof ResizeObserver === "function") new ResizeObserver(check).observe(box);
+  if (typeof MutationObserver === "function") new MutationObserver(check).observe(box, { childList: true, subtree: true, characterData: true });
+}
+
 // Keep the current word in view during playback, but never fight a reader's
 // swipe, including the momentum after they lift their finger.
 export function followWords(scroller) {
@@ -143,9 +157,33 @@ export function editor(text, label) {
   area.spellcheck = false;
   return area;
 }
-let hostSave, noticeTimer;
+let hostSave, noticeTimer, pressed;
+// Safari leaves focus where it was when a button is clicked, so remember the button itself.
+if (typeof __SITE_BUILD__ !== "undefined")
+  globalThis.document?.addEventListener?.("click", (event) => {
+    // The download itself clicks a link.
+    pressed = event.target.closest?.("button") ?? pressed;
+  }, true);
 export function setHostSave(fn) {
   hostSave = fn;
+}
+// On the website the pressed button says it for two seconds, over its own label, so nothing moves.
+function sayOnButton(text) {
+  const node = pressed, width = node?.offsetWidth;
+  if (!node?.closest(".studio") || width < 90) return false;
+  node.style.setProperty("--saved-ink", getComputedStyle(node).color);
+  node.dataset.saved = width < 190 ? "Saved" : text;
+  setTimeout(() => { delete node.dataset.saved; }, 2000);
+  return true;
+}
+// A save can restore focus after the notice appears. Keep the control
+// readable as the person tabs to the next action.
+function avoidFocus() {
+  const control = document.activeElement, notice = document.getElementById("saveNotice");
+  if (!notice?.textContent || !control?.matches(":focus-visible")) return;
+  const field = control.getBoundingClientRect(), box = notice.getBoundingClientRect();
+  if (field.bottom > box.top && field.top < box.bottom)
+    notice.classList.toggle("above", field.top > box.height + 12);
 }
 // File tools share a status message. Voice and Transcribe confirm on the button.
 function showSave(ok) {
@@ -154,7 +192,14 @@ function showSave(ok) {
     if (notice) {
       clearTimeout(noticeTimer);
       notice.textContent = hostSave ? "Saved" : "Download started";
-      noticeTimer = setTimeout(() => notice.textContent = "", 2000);
+      if (typeof __SITE_BUILD__ !== "undefined") notice.classList.toggle("on-button", sayOnButton(notice.textContent));
+      notice.ownerDocument?.addEventListener("focusin", avoidFocus);
+      avoidFocus();
+      noticeTimer = setTimeout(() => {
+        notice.ownerDocument?.removeEventListener("focusin", avoidFocus);
+        notice.textContent = "";
+        notice.classList?.remove("above");
+      }, 2000);
     }
   }
   return ok;
@@ -219,7 +264,7 @@ export function resetPicker(input) {
   return next;
 }
 
-export async function copyResult(text, target = "result") {
+export async function copyResult(text, target = "result", canFallback = () => true) {
   const report = outcome("action_taken");
   let clipboardError;
   try {
@@ -234,7 +279,8 @@ export async function copyResult(text, target = "result") {
   }
   // A chat's frame often blocks the clipboard API and still allows a copy during a tap.
   try {
-    if (legacyCopy(text)) {
+    // The fallback focuses a temporary text box, even in a background frame.
+    if (canFallback() && legacyCopy(text)) {
       report("copied", {target});
       return;
     }
@@ -308,10 +354,19 @@ export function watchNavigation(explain) {
   return watch;
 }
 
+// Keep the selectable copy in sync if the host delivers the result after a refused link.
+export function browserAddress(link) {
+  const address = el("span", "", link.href);
+  if (address.dataset) address.dataset.tdBrowser = link.href;
+  address.style.cssText = "-webkit-user-select:all;user-select:all;overflow-wrap:anywhere";
+  return address;
+}
+
 // Only pass a tool path to the host, never the selected file or editor contents.
-export function browserLink(app, id) {
+export function browserLink(app, id, query = "") {
   const link = el("a", "note", "tooldrawer.app/" + (directoryBuild ? "claude/" : "") + id);
-  link.href = "https://" + link.textContent;
+  link.href = "https://" + link.textContent + query;
+  if (app && link.dataset) link.dataset.tdBrowser = link.href;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   const toolUrl = link.href;
@@ -320,9 +375,7 @@ export function browserLink(app, id) {
   function explain() {
     help?.remove();
     help = el("span", "note");
-    const address = el("span", "", link.href);
-    address.style.cssText = "-webkit-user-select:all;user-select:all;overflow-wrap:anywhere";
-    help.append(" Nothing opened? Copy this address into your browser. ", address);
+    help.append(" Nothing opened? Copy this address into your browser. ", browserAddress(link));
     help.setAttribute("role", "status");
     const after = link.nextSibling;
     if (after?.nodeType === 3) after.after(help);
@@ -337,7 +390,7 @@ export function browserLink(app, id) {
     }
     event.preventDefault();
     // Callers that reuse this link for another address or tag it count the press themselves.
-    if (link.href === toolUrl && !link.dataset?.tdControl) control("host.open_link", { tool: id });
+    if (link.href === (link.dataset?.tdBrowser || toolUrl) && !link.dataset?.tdControl) control("host.open_link", { tool: id });
     try {
       const result = await app.openLink({ url: link.href }, { timeout: 8000 });
       if (!result.isError) return help?.remove();

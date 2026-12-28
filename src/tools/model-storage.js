@@ -1,7 +1,7 @@
 import { slowConnection } from "./device.js";
 
 // Decimal MB sent over the network for the whole first download, including the
-// Upscaler's runtime. The transfer meter counts unpacked bytes, and says so.
+// Upscaler's runtime. The transfer meter counts unpacked bytes, so it shows a percentage.
 // Unknown sizes always require permission. A tool that downloads nothing is not
 // listed. tests/tool-facts.test.mjs compares these with DOWNLOAD_SIZE in drawers.js.
 export const downloadMB = {
@@ -30,7 +30,7 @@ export function deferModel(key) {
 }
 
 // Too large or multi-file to fetch before someone has chosen a file, on any connection.
-const onFirstUse = new Set(["edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
+const onFirstUse = new Set(["add-captions", "edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"]);
 
 // On a slow connection nothing loads by itself, not even a saved copy: its
 // runtime may have left the browser's cache.

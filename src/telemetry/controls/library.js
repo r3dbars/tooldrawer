@@ -10,5 +10,6 @@ export default [
   "library.open_tool",
   "library.recent_clear",
   "library.search",
+  "library.search_clear",
   "library.settings",
 ];

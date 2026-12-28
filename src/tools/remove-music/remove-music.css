@@ -50,13 +50,6 @@
   transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
 }
 
-.studio .rm-tabs button[aria-pressed="true"] {
-  color: var(--text);
-  background: var(--card);
-  border-color: var(--line);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-
 /* Shared playback card with active stem waveform */
 [data-panel="remove-music"] .studio .playback {
   padding: 10px 12px;
@@ -91,29 +84,27 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Calm low-voice warning inside playback card */
-.rm-notice {
-  margin: 2px 0 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: light-dark(rgba(167, 122, 8, 0.1), rgba(245, 204, 88, 0.13));
-  border: 1px solid light-dark(rgba(167, 122, 8, 0.24), rgba(245, 204, 88, 0.26));
-  color: var(--text);
-  font: 480 13.5px/1.45 var(--sans);
+/* Calm low-voice note inside the playback card, like Clean Up Audio's. */
+.studio .playback > .rm-notice {
+  margin: 0;
+  padding: 0 0 4px;
+  font: 400 14px/1.45 var(--sans);
+  color: var(--mute);
+  text-align: center;
+  text-wrap: balance;
 }
 
-.rm-notice:empty {
+.studio .playback > .rm-notice:empty {
   display: none;
 }
 
-/* More options: secondary stem export + compact technical readout */
+/* More options: open the voice track in another tool */
 [data-panel="remove-music"] .studio .more {
   border-radius: 12px;
 }
 
 [data-panel="remove-music"] .studio .more summary {
   font: 500 14px/20px var(--sans);
-  text-align: center;
   color: var(--soft);
   min-height: 44px;
 }
@@ -124,22 +115,33 @@
   padding-top: 8px;
 }
 
-/* Cleanup leads on its own line. The other two share spare space after sizing
-   each label, and stack when both can't fit. */
+/* Cleanup leads on its own line over two equal columns. With room, all share one row. */
 .rm-more-body .tx-next {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
   margin: 0;
 }
 
 [data-panel="remove-music"] .rm-more-body .tx-next > .studio-btn {
-  flex: 1 1 auto;
-  padding-inline: 8px;
+  min-width: 0;
+  padding-inline: 6px;
 }
 
-[data-panel="remove-music"] .rm-more-body .tx-next > .studio-btn:first-child {
-  flex-basis: 100%;
+.rm-more-body .tx-next > .studio-btn:first-child {
+  grid-column: 1 / -1;
+}
+
+@container (min-width: 480px) {
+  .rm-more-body .tx-next {
+    grid-template-columns: none;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+
+  .rm-more-body .tx-next > .studio-btn:first-child {
+    grid-column: auto;
+  }
 }
 
 .rm-stats {

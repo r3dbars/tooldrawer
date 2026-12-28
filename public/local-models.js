@@ -34,13 +34,21 @@ async function load() {
   for (const [select, field] of [[task,"task"], [license,"license"]]) {
     for (const value of [...new Set(rows.map(row => row[field]))].sort()) select.add(new Option(value, value));
   }
+  // Keep the full list searchable with Find, and reuse its links as filters change.
+  const entries = rows.map(row => ({
+    row, item: render(row), key: [row.name, row.task, row.license].join(" ").toLowerCase(),
+  }));
+  results.replaceChildren(...entries.map(entry => entry.item));
   function filter() {
     const q = search.value.trim().toLowerCase();
-    const matches = rows.filter(row => (!task.value || task.value === row.task) &&
-      (!license.value || license.value === row.license) &&
-      [row.name, row.task, row.license].join(" ").toLowerCase().includes(q));
-    output.textContent = matches.length ? matches.length + " of " + rows.length + " models" : "No matches. Try a shorter name or clear a filter.";
-    results.replaceChildren(...matches.map(render));
+    let matches = 0;
+    for (const { row, item, key } of entries) {
+      const show = (!task.value || task.value === row.task) &&
+        (!license.value || license.value === row.license) && key.includes(q);
+      if (item.hidden === show) item.hidden = !show;
+      if (show) matches++;
+    }
+    output.textContent = matches ? matches + " of " + rows.length + " models" : "No matches. Try a shorter name or clear a filter.";
   }
   document.querySelector("form").addEventListener("input", filter);
   filter();

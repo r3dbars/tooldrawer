@@ -5,6 +5,7 @@
 /* A word is white while it is typed or said, and goes out slowly. */
 .voice .words span{display:inline-block;transition:color .5s}.voice .words .on{color:var(--ink);transition:none}
 .voice .caret{position:absolute;left:0;top:.1em;width:max(2px,calc(.180*var(--v)));height:1.250em;margin-left:1px;background:var(--hot);animation:voice-caret 1.1s steps(1) infinite}.voice .caret.busy{animation:none}
+.voice:not(.typing-visible) .caret{animation-play-state:paused}
 @keyframes voice-caret{55%{opacity:0}}
 .voice .pin:has(.talks) .caret{visibility:hidden}
 /* The giant words. shout.js gives each one its size, its weight and its place, and wipe.js cuts it off where it can't be seen yet. */
@@ -29,8 +30,9 @@
 /* The eight voices in one row, each with a word about it, and the white button where every chapter has it. The voices come when the megaphone says "pick a voice", see index.js. */
 .voice .booth{flex:none;display:flex;align-items:flex-end;gap:calc(1.600*var(--v))}
 .voice .booth .small{padding-left:calc(.8*var(--v))}.voice .cast{display:flex}
-.voice .who{min-height:50px;padding:5px calc(.8*var(--v)) 0;line-height:1.200;color:var(--dim);transition:color .2s}
+.voice .who{position:relative;min-height:50px;padding:5px calc(.8*var(--v)) 0;line-height:1.200;color:var(--dim);transition:color .2s}
 .voice .who span{display:block;width:max-content;padding-bottom:4px;box-shadow:0 0 0 0 var(--hot);transition:box-shadow .2s var(--ease)}
+.voice .who:focus-visible{outline:0}.voice .who:focus-visible::before{content:"";position:absolute;inset:3px 0 -6px;outline:2px solid var(--hot);border-radius:6px}
 .voice .who b{display:block;font-weight:560}.voice .who i{font-style:normal;font-size:14.500px;letter-spacing:-.005em;color:var(--dim)}
 .voice .who[aria-pressed=true]{color:var(--ink)}.voice .who[aria-pressed=true] span{box-shadow:0 var(--mouth,3px) 0 0 var(--hot)}
 /* While a voice talks, its line opens and shuts like a mouth. */
@@ -64,6 +66,10 @@
   .voice .line{padding-top:79px}.voice .words{margin-top:3px;line-height:1.240}
   .voice .foot{gap:6px 14px}.voice .foot>div>.small,.voice .who i{display:none}.voice .cast{row-gap:0}.voice .who{padding-top:10px}
 }
+
+/* On the narrowest phones the long names get more room than the short ones. */
+@media(max-width:349px) and (max-aspect-ratio:1/1){.voice .cast{grid-template-columns:repeat(4,auto);justify-content:space-between}}
+@media(min-width:2000px){.voice .who{font-size:21px}.voice .who i{font-size:19px}}
 
 /* A phone on its side has hardly any height, so the lines stand closer and the foot is one row. */
 @media(max-height:519px) and (min-aspect-ratio:1/1){

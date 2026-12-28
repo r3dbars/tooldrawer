@@ -5,10 +5,16 @@ import { exampleLanding } from "../search-paths.js";
 export { assetBase };
 
 // Keep the HTTP status on the error so a failed sample is classified (http_404, http_5xx).
-const unavailable = (res) => Object.assign(new Error("Sample unavailable. Choose a file instead."), { status: res.status });
+async function sampleBlob(path, { signal, sampleCache }) {
+  const res = await fetch(path, { signal, cache: sampleCache });
+  if (!res.ok) throw Object.assign(new Error("Sample unavailable. Choose a file instead."), { status: res.status });
+  const blob = await res.blob();
+  if (!blob.size) throw new Error("Sample unavailable. Choose a file instead.");
+  return blob;
+}
 
 export async function examples(id, ctx) {
-  if (id === "add-captions") return [await (await import("./edit-video/sample.js")).sampleVideo(ctx, true)];
+  if (id === "add-captions") return (await import("./edit-video/sample.js")).captionSample(ctx);
   if (id === "edit-video") return [await (await import("./edit-video/sample.js")).sampleVideo(ctx)];
   if (id === "reframe-video") return [await (await import("./reframe-video/sample.js")).reframeSampleVideo(ctx)];
   if (id === "find-moments") return [await (await import("./find-moments/sample.js")).findMomentsSample(ctx)];
@@ -21,17 +27,13 @@ export async function examples(id, ctx) {
     ? { "clean-audio": "original.mp3", cutout: "daisy.png", upscale: "butterfly.png" }[id]
     : id === "upscale" && "macaw.webp");
   if (showcase) {
-    const res = await fetch("/examples/" + showcase, { signal: ctx.signal });
-    if (!res.ok) throw unavailable(res);
-    const blob = await res.blob();
+    const blob = await sampleBlob("/examples/" + showcase, ctx);
     return [new File([blob], showcase, { type: blob.type })];
   }
   const thumbnail = id === "upscale";
   if (thumbnail) id = "cutout";
   const path = id === "cutout" ? "art/drawer.webp" : "examples/street.m4a";
-  const res = await fetch(assetBase + "/" + path, { signal: ctx.signal });
-  if (!res.ok) throw unavailable(res);
-  let blob = await res.blob();
+  let blob = await sampleBlob(assetBase + "/" + path, ctx);
   if (id === "cutout") {
     let pic;
     if (typeof createImageBitmap === "function") {

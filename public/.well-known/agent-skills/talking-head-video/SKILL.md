@@ -7,7 +7,7 @@ description: Cut the ums, long pauses, false starts or chosen sentences out of a
 
 For advice, or when they want to click the words themselves, link to [Remove Fillers & Pauses](https://tooldrawer.app/edit-video) in desktop Chrome. The hosted `edit_video` call only opens that editor in chat. It takes no file path and returns no video. The person picks the file there. A panel opening is only the first step.
 
-The local tool cuts filler words and shortens long pauses. In 0.12.0 or later it also [cuts words you choose](#cut-chosen-words). Older copies cannot cut chosen words. It cannot trim to a set time, add captions to the picture or read other languages.
+The local tool cuts filler words and shortens long pauses. [Cutting words you choose](#cut-chosen-words) needs a newer version that isn’t published yet. It cannot trim to a set time, add captions to the picture or read other languages.
 
 ## Pick the steps from the goal
 

@@ -44,7 +44,10 @@ export const CLIENT_SETUP = Object.freeze([
     id: "claude-code", name: "Claude Code",
     docs: ["https://code.claude.com/docs/en/mcp"],
     remote: { verified: "run", command: CLIENT_COMMANDS["claude-code"].remote, check: "claude mcp list" },
-    local: { verified: "run", command: CLIENT_COMMANDS["claude-code"].local, check: "claude mcp list" },
+    local: {
+      verified: "run", command: CLIENT_COMMANDS["claude-code"].local, check: "claude mcp list",
+      note: "If Claude Code says “Not checked” because the folder is untrusted, run claude mcp list in a project you already trust.",
+    },
   },
   {
     id: "claude-desktop", name: "Claude Desktop",

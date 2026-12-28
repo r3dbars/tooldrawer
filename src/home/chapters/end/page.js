@@ -43,7 +43,7 @@ export const makePage = (S, c) => {
       const squeezed = held && f.scroll - page.end > room + GIVE;
       there = clamp(there + (squeezed ? -f.dt : f.dt) / FADE);
       show(head, Math.min(said, there));
-      show(todo, said);
+      show(todo, todo.matches(':focus-within') ? 1 : said);
       logo.classList.toggle('off', !said);
       if (!pull) return;
       pull.k += f.dt / PULL;

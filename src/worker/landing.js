@@ -102,19 +102,44 @@ const HEAD_P4 = `${shareImage}">
 <meta name="twitter:description" content="${ESC_DESCRIPTION}">
 `;
 
-// Most people here go on to a tool. A second after this page has loaded, save the
-// code the five tool pages need, so the tool opens without waiting for it. No
-// model is fetched. Browsers with speculation rules also fetch the tool's page
-// as someone points at or presses its link.
+// Warm just the destination someone is about to open. The browser can fetch the
+// document on intent, and the same files the page declares can start beside it.
 export function toolPrefetch() {
-  const code = [...new Set([
+  const { shared = [], later = [], ...families } = SITE_TOOL_CHUNKS;
+  const common = [
     ...["/tools.css", "/tools.js"].map(route => route + "?v=" + STATIC_ASSETS[route].version),
-    ...Object.values(SITE_TOOL_CHUNKS).flat(),
-  ])];
+    ...shared, ...later,
+  ];
+  const paths = websiteCatalog.map(tool => tool.path);
   return `<script type="speculationrules">${safeJson({
-    prefetch: [{ where: { href_matches: websiteCatalog.map(tool => tool.path) }, eagerness: "moderate" }],
+    prefetch: [{ where: { href_matches: paths }, eagerness: "moderate" }],
   })}</script>
-<script>addEventListener("load",()=>setTimeout(()=>{const c=navigator.connection;if(c?.saveData||/2g|3g/.test(c?.effectiveType))return;for(const u of ${safeJson(code)})fetch(u,{priority:"low"}).then(r=>r.blob()).catch(()=>{})},1e3))</script>
+<script>(() => {
+  const paths=${safeJson(paths)},common=${safeJson(common)},groups=${safeJson(families)},sent=new Set();
+  function warm(e){
+    const a=e.target.closest?.("a[href]"),c=navigator.connection;
+    if(!a||a.origin!==location.origin||!paths.includes(a.pathname)||c?.saveData||/2g|3g/.test(c?.effectiveType))return;
+    const group=groups[a.pathname.slice(1)]||groups.studio||[];
+    for(const url of [...common,...group]){
+      if(sent.has(url))continue;
+      sent.add(url);
+      fetch(url,{priority:"low"}).then(r=>r.blob()).catch(()=>sent.delete(url));
+    }
+  }
+  let timer;
+  document.addEventListener("pointerover",e=>{
+    if(e.pointerType!=="mouse")return;
+    clearTimeout(timer);
+    timer=setTimeout(()=>warm(e),100);
+  });
+  document.addEventListener("pointerout",()=>clearTimeout(timer));
+  // Opening the drawer focuses its first link, even before a choice.
+  // Keyboard activation still starts the request before navigation.
+  document.addEventListener("keydown",e=>{if(e.key==="Enter")warm(e)});
+  // Touching a link is often just the start of a swipe. Wait for a tap.
+  document.addEventListener("pointerdown",e=>{if(e.pointerType!=="touch")warm(e)},{passive:true});
+  document.addEventListener("pointerup",e=>{if(e.pointerType==="touch")warm(e)},{passive:true});
+})()</script>
 `;
 }
 

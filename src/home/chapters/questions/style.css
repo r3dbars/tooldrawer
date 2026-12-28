@@ -74,6 +74,7 @@
   .questions.wall #q-bulb .body{width:calc(26*var(--v));height:calc(33*var(--v))}
   .questions.wall #q-scissors .body{width:calc(44*var(--v));height:calc(42*var(--v))}
 }
+@media(max-aspect-ratio:1/1) and (max-width:349px){.questions.wall .answer:not(#q-top)>.front{padding:0 14px;font-size:13px;line-height:1.1}}
 @media(max-height:700px){.questions.wall .answer>.tray .body{padding-block:20px 22px}}
 @media(max-aspect-ratio:1/1) and (max-height:700px){
   .questions.wall .answer>.tray .body{padding-block:16px 14px}

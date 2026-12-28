@@ -1,8 +1,11 @@
-import { el, line, button, encodePng, outputName, save, scrollSafe } from "./controls.js";
+import { el, line, button, encodePng, outputName, save, focusIfLost } from "./controls.js";
+import { imageCompare } from "../ui/components/image-compare.js";
 import { cutoutOnGpu, infer } from "./inference.js";
+import { isAlphaSilhouette } from "./cutout-interior.js";
 import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { limitedDevice } from "./device.js";
 import { heifDisplaySize, looksLikeHeif, shouldDecodeHevc } from "./heif.js";
+import { loadCheck } from "./load-check.js";
 import { control, reportError } from "../ui/metrics.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
 
@@ -50,16 +53,18 @@ export function tag(node, id) {
   } catch {}
   return node;
 }
-async function decodePhoto(file, { maxSide } = {}) {
+function unreadablePhoto(first, code = "decode_failed") {
+  const error = Object.assign(new Error("Could not open this photo. " + PHOTO), { code });
+  reportOnce("input_decode", fault(code, "EncodingError"), {}, error);
+  if (first) markReported(first);
+  return error;
+}
+
+async function decodePhoto(file, peek, maxSide, job) {
   // Safari and iOS decode HEIC natively. Chrome often cannot, so a failed
   // bitmap or <img> load can still succeed through WebCodecs + the OS HEVC
   // decoder, loaded only for that file.
   let first;
-  let peek = null;
-  if (typeof file?.slice === "function") {
-    try { peek = new Uint8Array(await file.slice(0, 512 * 1024).arrayBuffer()); }
-    catch {}
-  }
   const size = peek && heifDisplaySize(peek);
   const bitmapOpts = { imageOrientation: "from-image" };
   if (size && maxSide > 0) {
@@ -82,22 +87,20 @@ async function decodePhoto(file, { maxSide } = {}) {
     }
   }
   if (typeof ImageDecoder === "function" && file instanceof Blob && looksLikeHeif(peek)) {
+    let decoder;
     try {
-      const decoder = new ImageDecoder({ data: file, type: file.type || "image/heic" });
+      decoder = new ImageDecoder({ data: file.stream(), type: file.type || "image/heic" });
       const { image } = await decoder.decode();
-      decoder.close?.();
       if (first) reportOnce("input_decode", first, { fallback: true });
       return image;
     } catch (e) {
       first ??= e;
+    } finally {
+      decoder?.close();
     }
   }
-  if (!(file instanceof Blob)) {
-    const e = new Error("Could not open this photo. " + PHOTO);
-    reportOnce("input_decode", fault("decode_failed", "EncodingError"), {}, e);
-    markReported(first);
-    throw e;
-  }
+  if (!(file instanceof Blob)) throw unreadablePhoto(first);
+  if (first && peek?.[0] === 0x89 && await (await imageCopy(job)).damagedPng(file).catch(() => false)) throw unreadablePhoto(first);
   const image = el("img");
   const url = URL.createObjectURL(file);
   let drew = false;
@@ -108,11 +111,14 @@ async function decodePhoto(file, { maxSide } = {}) {
       image.src = url;
     });
     if (drew) {
-      if (first) reportOnce("input_decode", first, { fallback: true });
-      // Finish decoding while the object URL still exists; drawing a lazily
-      // decoded image after revoking it can come out blank in some webviews.
-      await image.decode?.().catch(() => {});
-      return image;
+      // An image with a good header but damaged pixels can fire load and
+      // still fail to decode. Check while its object URL is available.
+      try { await image.decode?.(); }
+      catch (e) { first ??= e; drew = false; }
+      if (drew) {
+        if (first) reportOnce("input_decode", first, { fallback: true });
+        return image;
+      }
     }
   } finally {
     URL.revokeObjectURL(url);
@@ -132,10 +138,7 @@ async function decodePhoto(file, { maxSide } = {}) {
       first ??= e;
     }
   }
-  const e = new Error("Could not open this photo. " + PHOTO);
-  reportOnce("input_decode", fault("decode_failed", "EncodingError"), {}, e);
-  markReported(first);
-  throw e;
+  throw unreadablePhoto(first);
 }
 
 // Free a canvas's pixel memory now instead of waiting for garbage collection.
@@ -199,17 +202,9 @@ export const UPSCALE_LIMIT = `up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} 
 
 // Check a photo's size from its header first, so an oversized image is turned
 // away before it is decoded into memory. Decoding checks again afterwards.
-async function precheck(source, validateSize, maxPixels) {
+function precheck(source, bytes, validateSize, maxPixels) {
   if (!validateSize) return;
-  let bytes = null, size = null;
-  if (typeof source?.slice === "function") {
-    try {
-      bytes = new Uint8Array(await source.slice(0, 512 * 1024).arrayBuffer());
-      size = imageSize(bytes);
-    } catch {
-      return;
-    }
-  }
+  const size = bytes && imageSize(bytes);
   if (size?.width > 0 && size.height > 0) {
     validateSize(size.width, size.height);
     return;
@@ -230,75 +225,28 @@ async function precheck(source, validateSize, maxPixels) {
   }
 }
 
-// A PNG that is still being copied has a good header, and browsers draw the rows
-// that arrived without an error. A whole one ends in an IEND chunk, so the last
-// 12 bytes settle it. When something else is there, such as data added after the
-// picture, step from chunk to chunk by length and look for IEND.
-const IEND = 0x49454e44;
-export async function cutOffPng(file, head) {
-  const read = async (from, to) => new DataView(await file.slice(from, to).arrayBuffer());
-  head ??= await read(0, 8);
-  if (head.byteLength < 8 || head.getUint32(0) !== 0x89504e47 || head.getUint32(4) !== 0x0d0a1a0a) return false;
-  const tail = await read(-12);
-  if (tail.byteLength === 12 && tail.getUint32(0) === 0 && tail.getUint32(4) === IEND) return false;
-  // Skip large chunks without ever loading the whole picture into memory.
-  let block, base = 0;
-  for (let at = 8; at + 8 <= file.size;) {
-    if (!block || at + 8 > base + block.byteLength) {
-      base = at;
-      block = await read(base, base + 65536);
-    }
-    const size = block.getUint32(at - base);
-    if (!size && block.getUint32(at - base + 4) === IEND) return false;
-    at += 12 + size;
-  }
-  return true;
+const loadImageCopy = () => import("./image-copy.js");
+const imageCopy = job => loadCheck(loadImageCopy, job);
+// Most whole pictures show it in their last bytes, and other formats have no
+// check. Only a file that doesn't needs the full check.
+async function endsWhole(source, head) {
+  if (head.byteLength < 12) return false;
+  const kind = head.getUint32(0), jpeg = kind >>> 8 === 0xffd8ff;
+  if (kind === 0x52494646) return 8 + head.getUint32(4, true) <= source.size; // RIFF
+  if (kind !== 0x89504e47 && !jpeg) return kind !== 0x47494638; // GIF8
+  const tail = new DataView(await source.slice(-12).arrayBuffer());
+  return jpeg ? tail.getUint16(10) === 0xffd9 : !tail.getUint32(0) && tail.getUint32(4) === 0x49454e44;
 }
-// A WebP states its own length in its first 12 bytes. Anything after it is fine.
-export async function cutOffWebp(file, head) {
-  head ??= new DataView(await file.slice(0, 12).arrayBuffer());
-  return head.byteLength === 12 && head.getUint32(0) === 0x52494646 && head.getUint32(8) === 0x57454250 &&
-    8 + head.getUint32(4, true) > file.size;
-}
-// A GIF has no total length, but each block states its own. Step to the end of
-// the first picture, the only one these tools use. Later frames, the end marker
-// and data added after the picture don't matter.
-export async function cutOffGif(file, head) {
-  let block = new Uint8Array(head?.buffer ?? await file.slice(0, 12).arrayBuffer()), base = 0;
-  if (!/^GIF8[79]a/.test(String.fromCharCode(...block.subarray(0, 6)))) return false;
-  const byte = async (at) => {
-    if (at < file.size && at >= base + block.length) {
-      base = at;
-      block = new Uint8Array(await file.slice(at, at + 65536).arrayBuffer());
-    }
-    return block[at - base]; // undefined past the end of the file
-  };
-  const colors = (flags) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
-  let at = 13 + colors(await byte(10));
-  for (;;) {
-    const kind = await byte(at), picture = kind === 0x2c;
-    if (picture) at += 11 + colors(await byte(at + 9));
-    else if (kind === 0x21) at += 2;
-    else return kind === undefined; // anything else is for the decoder
-    let size, last;
-    while ((size = await byte(at))) at += 1 + (last = size);
-    // If a short block ends exactly at EOF, the picture may be complete
-    // except for the terminator. Let the decoder decide.
-    if (size === undefined) return !(picture && at === file.size && last < 255);
-    if (picture) return false;
-    at++;
-  }
-}
-async function refuseCutOff(source) {
-  if (!(source instanceof Blob)) return;
+async function refuseCutOff(source, bytes, job) {
+  if (!(source instanceof Blob) || !bytes) return;
   // A file that cannot be read says nothing here. Decoding it gives the reason.
-  let kind;
-  try {
-    const head = new DataView(await source.slice(0, 12).arrayBuffer());
-    if (await cutOffPng(source, head)) kind = "PNG";
-    else if (await cutOffWebp(source, head)) kind = "WebP";
-    else if (await cutOffGif(source, head)) kind = "GIF";
-  } catch { return; }
+  const head = new DataView(bytes.buffer, bytes.byteOffset, Math.min(12, bytes.length));
+  if (await endsWhole(source, head).catch(() => true)) {
+    // Have the full check ready if the next photo needs it with no connection.
+    loadImageCopy().catch(() => {});
+    return;
+  }
+  const kind = await (await imageCopy(job)).incompleteImage(source, head).catch(() => null);
   if (!kind) return;
   const e = new Error("This " + kind + " is incomplete. If it is still copying or downloading, wait for it to finish, then choose it again.");
   e.name = "EncodingError"; // the drawer's Retry then opens the file picker
@@ -309,19 +257,21 @@ async function refuseCutOff(source) {
 // `apart` draws on a canvas that is not part of the page and stays out of GPU
 // memory. When a driver or the browser restarts the GPU, it keeps its picture
 // and every canvas element is cleared.
-export async function raster(source, validateSize, { maxSide = 3200, maxPixels, apart } = {}) {
-  if (!source) {
-    const e = new Error("Could not open this photo. " + PHOTO);
-    reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
-    throw e;
+export async function raster(source, validateSize, { maxSide = 3200, maxPixels, apart, job } = {}) {
+  if (!source) throw unreadablePhoto(null, "bad_format");
+  // Share one bounded read across size checks, format checks and decoding.
+  let header;
+  if (typeof source.slice === "function") {
+    try { header = new Uint8Array(await source.slice(0, 512 * 1024).arrayBuffer()); }
+    catch {} // Let the decoder explain a file it cannot read.
   }
-  await precheck(source, validateSize, maxPixels);
-  await refuseCutOff(source);
+  precheck(source, header, validateSize, maxPixels);
+  await refuseCutOff(source, header, job);
   const canvas = apart ? new OffscreenCanvas(1, 1) : el("canvas");
-  const image = await decodePhoto(source, { maxSide });
+  const image = await decodePhoto(source, header, maxSide, job);
   try {
-    const width = image?.naturalWidth ?? image?.width;
-    const height = image?.naturalHeight ?? image?.height;
+    const width = image?.naturalWidth ?? image?.displayWidth ?? image?.width;
+    const height = image?.naturalHeight ?? image?.displayHeight ?? image?.height;
     if (!(width > 0 && height > 0)) {
       const e = new Error("This image has no usable dimensions.");
       reportOnce("input_decode", fault("bad_format"), {}, e);
@@ -390,13 +340,18 @@ function paint(pixels) {
     pixels.close?.();
   }
 }
-// Whether anything on a canvas is more solid than clear. Look from the middle
-// down, then from the top, and stop at the first such pixel.
+// Look from the middle down, then from the top, without copying the full photo.
+function* pixelStrips(canvas) {
+  const { width, height } = canvas, c = canvas.getContext("2d"), rows = 64, strips = Math.ceil(height / rows);
+  for (let k = 0; k < strips; k++) {
+    const y = ((k + (strips >> 1)) % strips) * rows;
+    yield c.getImageData(0, y, width, Math.min(rows, height - y)).data;
+  }
+}
+// Whether anything on a canvas is more solid than clear.
 function solid(canvas) {
   try {
-    const { width, height } = canvas, c = canvas.getContext("2d"), rows = 64, strips = Math.ceil(height / rows);
-    for (let k = 0; k < strips; k++) {
-      const y = ((k + (strips >> 1)) % strips) * rows, { data } = c.getImageData(0, y, width, Math.min(rows, height - y));
+    for (const data of pixelStrips(canvas)) {
       for (let i = 3; i < data.length; i += 4) if (data[i] > 127) return true;
     }
     return false;
@@ -449,7 +404,11 @@ export async function cutout(ctx, file) {
   // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
   // largest canvas Safari allows.
   let source;
-  let original = await raster(file, (w, h) => (source = { w, h }), { maxSide: 4096 });
+  let original = await raster(file, (w, h) => {
+    // Prefer the decoded orientation, but keep the original size when the
+    // HEIF decoder already reduced the picture to fit the canvas.
+    if (!source || w * h >= source.w * source.h) source = { w, h };
+  }, { maxSide: 4096, job: ctx });
   if (ctx.signal.aborted) {
     release(original);
     ctx.signal.throwIfAborted();
@@ -496,26 +455,37 @@ export async function cutout(ctx, file) {
   }
   ctx.cleanup(() => release(pic));
   ctx.signal.throwIfAborted();
-  const stage = el("div", "checker"),
-    slide = el("input"),
-    reveal = el("span");
+  if (!subject) {
+    const photo = before || await raster(input, undefined, { maxSide: 4096, apart: true });
+    try {
+      ctx.signal.throwIfAborted();
+      if (isAlphaSilhouette(pixelStrips(photo))) {
+        const c = pic.getContext("2d");
+        c.clearRect(0, 0, width, height);
+        c.drawImage(photo, 0, 0);
+        blob = input; // On GPU, encode the restored canvas when the preview is ready.
+        subject = true;
+      }
+    } finally {
+      if (!before) release(photo);
+    }
+  }
   pic.setAttribute("role", "img");
   pic.setAttribute("aria-label", "Transparent cutout");
-  stage.append(pic);
+  // The divider starts at the left, so the whole cutout shows until someone drags it.
+  const compare = imageCompare(null, pic, false, null, {
+    names: ["Original", "Cutout"], start: 0, label: "Reveal original photo",
+    onReveal: split => { if (split > 0) loadOriginal(); },
+  });
+  const stage = compare.frame;
+  stage.classList.add("checker");
   // The pressed button is gone when the result appears: the shell moves focus
   // here, so a screen reader names the result instead of staying silent.
   stage.tabIndex = 0;
-  stage.setAttribute("role", "group");
   stage.setAttribute("aria-label", "Cutout preview");
-  stage.setAttribute("data-focus-result", "");
-  slide.type = "range";
-  slide.value = 0;
-  slide.setAttribute("aria-label", "Reveal original photo");
-  scrollSafe(slide);
-  watchSlider(slide, "vision.cutout_compare", "cutout");
+  watchSlider(stage, "vision.cutout_compare", "cutout");
   // Defer a second full-size decode until a comparison starts.
   let loading = false;
-  const clip = () => "inset(0 " + (100 - slide.value) + "% 0 0)";
   async function loadOriginal() {
     if (before?.parentNode || loading) return;
     loading = true;
@@ -528,26 +498,16 @@ export async function cutout(ctx, file) {
       if (ctx.signal.aborted) return;
       before.className = "before";
       before.setAttribute("aria-hidden", "true");
-      before.style.clipPath = clip();
-      stage.append(before);
+      compare.setOriginal(before);
     } catch {
       if (ctx.signal.aborted) return;
-      slide.value = 0;
-      reveal.textContent = "Comparison unavailable. Try again.";
-      slide.setAttribute("aria-valuetext", reveal.textContent);
+      compare.reveal(0);
+      feedback.textContent = "Comparison unavailable. Try again.";
     } finally {
       loading = false;
     }
   }
-  slide.addEventListener("pointerdown", loadOriginal, { once: true });
-  slide.oninput = () => {
-    if (slide.value > 0) loadOriginal();
-    if (before) before.style.clipPath = clip();
-    // The words name the two ends. The number is for screen readers only.
-    reveal.textContent = "Original";
-    slide.setAttribute("aria-valuetext", slide.value + "% original");
-  };
-  slide.oninput();
+  stage.addEventListener("pointerdown", loadOriginal, { once: true });
   const swatches = ["Transparent", "White", "Dark"].map((text, i) =>
     button(text, () => {
       control("vision.cutout_background", { tool: "cutout", index: i });
@@ -566,42 +526,38 @@ export async function cutout(ctx, file) {
     saving = busy;
     for (const item of [...swatches, transparentButton, exportButton]) item.disabled = busy;
   }
-  const transparentButton = button("Save transparent PNG", async () => {
-    if (saving || transparentButton.disabled || inactive()) return;
+  async function savePng(background) {
+    if (saving || inactive()) return;
     const revision = ctx.activation;
     const cancelled = () => inactive() || ctx.activation !== revision;
+    // Disabling the button drops keyboard focus. Give it back afterwards.
+    const saveButton = background ? exportButton : transparentButton;
+    const pressed = document.activeElement === saveButton && saveButton;
     setSaving(true);
-    feedback.textContent = "";
+    feedback.textContent = background ? "Preparing PNG…" : "";
     try {
-      await save(await encoded(), outputName(file.name, "cutout.png"));
-    } catch (error) {
-      if (!inactive()) reportOnce("export", error, { tool: "cutout" });
-      if (!inactive()) feedback.textContent = "Could not save this PNG. Try again.";
-    } finally {
-      if (cancelled()) feedback.textContent = "";
-      if (!inactive()) setSaving(false);
-    }
-  }, true);
-  tag(transparentButton, "vision.cutout_save_transparent");
-  transparentButton.setAttribute("data-focus-result", "");
-  const exportButton = button("Save with selected color", async () => {
-    if (!color || saving || exportButton.disabled || inactive()) return;
-    const revision = ctx.activation;
-    const cancelled = () => inactive() || ctx.activation !== revision;
-    setSaving(true);
-    feedback.textContent = "Preparing PNG…";
-    try {
-      const result = await flatten(await picture(), color);
+      const result = background ? await flatten(await picture(), background) : await encoded();
       if (cancelled()) return;
       feedback.textContent = "";
-      await save(result, outputName(file.name, color === "#fff" ? "cutout-white.png" : "cutout-dark.png"));
+      const ending = !background ? "cutout.png" : background === "#fff" ? "cutout-white.png" : "cutout-dark.png";
+      await save(result, outputName(file.name, ending));
     } catch (error) {
-      if (!inactive()) reportOnce("export", error, { tool: "cutout" });
-      if (!inactive()) feedback.textContent = "Could not save this PNG. Try again.";
+      if (cancelled()) return;
+      reportOnce("export", error, { tool: "cutout" });
+      feedback.textContent = "Could not save this PNG. Try again.";
     } finally {
-      if (cancelled()) feedback.textContent = "";
-      if (!inactive()) setSaving(false);
+      if (!cancelled()) {
+        setSaving(false);
+        focusIfLost(pressed);
+      }
     }
+  }
+  const transparentButton = button("Save transparent PNG", () => {
+    if (!transparentButton.disabled) return savePng();
+  }, true);
+  tag(transparentButton, "vision.cutout_save_transparent");
+  const exportButton = button("Save with selected color", () => {
+    if (color && !exportButton.disabled) return savePng(color);
   }, true);
   tag(exportButton, "vision.cutout_save_color");
   function preview(index) {
@@ -637,11 +593,19 @@ export async function cutout(ctx, file) {
       if (inactive() || revision !== ctx.activation) return;
       ctx.openLocal("upscale", new File([input], outputName(file.name, "cutout.png"), { type: "image/png" }));
     } catch (error) {
-      if (!inactive()) reportOnce("output", error, { tool: "cutout" });
-      if (!inactive()) feedback.textContent = "Could not resize this image. Save the transparent PNG instead.";
+      if (inactive() || revision !== ctx.activation) return;
+      reportOnce("output", error, { tool: "cutout" });
+      feedback.textContent = "Could not resize this image. Save the transparent PNG instead.";
     } finally {
-      upscale.disabled = false;
+      if (revision === ctx.activation) upscale.disabled = false;
     }
+  });
+  ctx.onInterrupt?.(() => {
+    if (saving) {
+      feedback.textContent = "";
+      setSaving(false);
+    }
+    if (upscale) upscale.disabled = false;
   });
   if (upscale) tag(upscale, "vision.cutout_upscale");
   const backgroundLabel = el("span", "", "Background");
@@ -684,9 +648,8 @@ export async function cutout(ctx, file) {
   restore(pic, saved);
   if (before) restore(before, reread);
   ctx.show(
-    stage,
+    compare,
     ...notes.map((text) => el("div", "note", text)),
-    line("Cutout", slide, reveal),
     backgrounds,
     saves,
     ...(upscale ? [upscale] : []),

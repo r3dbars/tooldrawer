@@ -29,27 +29,48 @@
     padding: 7px 6px;
     border-radius: var(--control-radius);
   }
-  /* Flat icons fill their viewBox, so inset them to match the row text. */
+  /* The pixel art is drawn for a dark ground, so light cards get a dark tile. */
   .standalone .lib-open img {
     flex: none;
     box-sizing: border-box;
-    width: 34px;
-    height: 34px;
-    padding: 6px;
+    width: 38px;
+    height: 38px;
     object-fit: contain;
-    filter: var(--glyph, grayscale(1));
+    border-radius: 17%;
+    background: light-dark(#17171c, transparent);
   }
   .standalone .lib-open strong {
     font-weight: 500;
   }
+  .standalone .library .lib-star[aria-pressed="false"] {
+    color: transparent;
+    -webkit-text-stroke: 1.2px var(--mute);
+  }
   .standalone .library .lib-star[aria-pressed="true"] {
     color: var(--text);
   }
+  .lib-search {
+    position: relative;
+  }
+  .standalone .library .lib-search input {
+    padding-right: 48px;
+  }
+  .lib-search input::-webkit-search-cancel-button {
+    display: none;
+  }
+  .standalone .library .lib-search .dr-clear {
+    position: absolute;
+    inset: 0 2px 0 auto;
+    width: 42px;
+    height: auto;
+    color: var(--dim);
+  }
+  /* More tools below. The fade goes at the end of the list. */
+  .lib-results.more {
+    mask-image: linear-gradient(#000 calc(100% - 34px), transparent);
+  }
   .standalone .library button:hover strong {
     color: inherit;
-  }
-  .standalone .app:has([data-panel="home"]:not([hidden])) .sw-ico img {
-    filter: var(--glyph, grayscale(1));
   }
   @media (hover: hover) {
     .standalone .library .lib-open:hover {

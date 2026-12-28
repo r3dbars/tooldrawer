@@ -41,7 +41,7 @@
   height:var(--catalog-height);min-height:44px;width:100%;border-radius:0;translate:none;box-shadow:none;flex-direction:row;align-items:center;justify-content:center;gap:8px;
   padding:0;background:var(--panel2);z-index:2;outline-offset:-4px;
 }
-#drawer a.catalog:hover{text-decoration:underline}
+@media(hover:hover){#drawer a.catalog:hover{background:#22242c;text-decoration:none}}
 #drawer span{max-width:7.600em;text-wrap:balance}
 #drawer b{font-weight:inherit}
 #drawer small{
@@ -53,9 +53,10 @@
    which picture. The sheet itself stays out of variables and out of any rule with a variable in it: browsers copy it around with those. */
 .tool{
   position:absolute;top:calc(-1*var(--up)*var(--cell));z-index:1;width:calc(var(--sw)*var(--cell));height:calc(var(--sh)*var(--cell));
-  background-image:url(asset:tools.webp);background-position-y:calc(var(--n)*-1*var(--sh)*var(--cell));
+  background-position-y:calc(var(--n)*-1*var(--sh)*var(--cell));
   background-size:calc(var(--strip)*var(--sw)*var(--cell)) auto;image-rendering:pixelated;pointer-events:none;
 }
+[data-sheet=tools] .tool{background-image:url(asset:tools.webp)}
 [data-sheet=tools-small] .tool{background-image:url(asset:tools-small.webp)}
 [data-sheet=tools-big] .tool{background-image:url(asset:tools-big.webp)}
 
@@ -144,6 +145,11 @@ html:not(.js) :is(#shade,#card,#pull,#snd){display:none}
   html{--footer-space:calc(112px + env(safe-area-inset-bottom));scroll-padding-bottom:var(--footer-space)}
   .ft .in{padding-bottom:var(--footer-space)}
 }
+html.keys{scroll-padding-top:90px}
+html.keys .hd:focus-within{transition:none}
+@media(max-width:519px) and (max-height:519px){
+  html,html.keys{scroll-padding-block:70px min(15svh,var(--footer-space))}
+}
 /* Nobody who holds a phone or a tablet knows that three of the tools need a computer. The names keep one line. */
 @media(hover:none){
   #drawer small{display:block}
@@ -170,5 +176,5 @@ html:not(.js) :is(#shade,#card,#pull,#snd){display:none}
 /* Without movement the name shows which slot you point at, and there is no opening to play again. */
 @media(prefers-reduced-motion:reduce){
   #drawer a:is(:hover,:focus-visible) span{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:.24em}
-  #again{display:none}
+  #again[data-live]{display:none}
 }

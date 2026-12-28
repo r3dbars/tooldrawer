@@ -57,5 +57,7 @@ export async function repairFiles({ cache, storage, bucket, files, check, signal
     if (!await intact(await storage.match(url, { cacheName: bucket }), pin)) throw Error();
     repaired++;
   }
+  // A final Cache.put can finish after cancellation. Keep its verified bytes.
+  signal?.throwIfAborted();
   return { repaired, checked: files.size };
 }

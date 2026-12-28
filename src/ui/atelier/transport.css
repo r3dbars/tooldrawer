@@ -6,9 +6,8 @@
     --key: light-dark(#fff, #262626);
     --ink: light-dark(#171717, #f7f7f8);
     --quiet: light-dark(#525252, #a1a1a1);
-    --gold: light-dark(#a77a08, #f5cc58);
-    --purple: var(--gold);
-    --signal: var(--gold);
+    --purple: var(--pale);
+    --signal: var(--pale);
     background: light-dark(#f5f5f5, #0f1014);
     color: var(--ink);
     box-shadow: none;
@@ -29,6 +28,15 @@
     --face: var(--key);
     color: var(--ink);
   }
+  /* A grey key has an underside too, a step lighter than its face. */
+  .standalone .td-keys button[data-key] {
+    --face: light-dark(#fff, #22242c);
+    --under: light-dark(#d4d6de, #3a3d4a);
+  }
+  .standalone .td-keys button[data-key]::before { background: var(--under) }
+  @media (hover: hover) {
+    .standalone .app:not(.recording) .td-keys button[data-key]:not([data-key=play], [data-key=primary], [data-key=file]):enabled:hover { --face: light-dark(#ececf0, #34363f) }
+  }
   .standalone .recording .tx .td-keys #tx-cancel {
     color: var(--ink);
   }
@@ -36,6 +44,7 @@
   .standalone .recording .td-keys button[data-key=record],
   .standalone .td-review .td-listen {
     --face: var(--ink);
+    --under: var(--ink);
     color: var(--key);
   }
   /* Only the exposed underside changes. The moving cap keeps its solid face. */
@@ -44,12 +53,28 @@
     letter-spacing: -0.015em;
   }
   @media (forced-colors: none) {
-    .standalone .td-keys button:is([data-key=primary],[data-key=play],[data-key=file]):enabled::before {
+    .standalone .td-keys button:is([data-key=primary],[data-key=play],[data-key=file]):enabled::before,
+    .standalone .recording .td-keys button[data-key=record]::before {
       background: var(--drawer-lip);
     }
   }
+  /* A key that is switched off lies flat and quiet. */
+  .standalone .transport.td-keys button[data-key]:disabled:not(.is-loading) {
+    --face: light-dark(#e9e9ed, #191a20);
+    opacity: 1;
+    color: light-dark(#85878f, #6d6f7c);
+  }
+  .standalone .transport.td-keys button[data-key]:disabled:not(.is-loading)::before { background: none }
+  .standalone .transport.td-keys button[data-key]:disabled:not(.is-loading) .cap { inset: 0 }
+  @media (forced-colors: active) {
+    .standalone .transport.td-keys button[data-key]:disabled:not(.is-loading) { color: GrayText }
+  }
   .standalone .td-review .td-listen { background: var(--face) }
-  .standalone .td-keys [data-key=record] i { background: var(--gold) }
+  /* While it works, Play keeps its color and stays down. */
+  .standalone .transport.td-keys button.is-loading { opacity: 1 }
+  .standalone .transport.td-keys button.is-loading::before { background: var(--drawer-lip) }
+  .standalone .transport.td-keys button.is-loading .cap { transform: translateY(calc(var(--travel) - 2px)) }
+  .standalone .td-keys [data-key=record] i { background: var(--drawer-lip) }
   .standalone .recording .td-keys [data-key=record] i { background: currentColor }
 
   .standalone [data-panel="voice"] .deck {
@@ -73,41 +98,26 @@
     .deck:not(:has(#v-cancel:not([hidden])))
     .lamp,
   .standalone [data-panel="voice"] #v-progFill {
-    background: var(--gold);
+    background: var(--blue);
     box-shadow: none;
   }
   .standalone [data-panel="voice"] #v-tip {
-    color: #171717;
-    background: #f2cf3b;
+    color: #050506;
+    background: #a9b9ff;
     box-shadow: none;
   }
 
-  /* Darken pale canvas bars on light surfaces while preserving playback contrast. */
-  .standalone [data-panel="voice"] #v-wave,
-  .standalone .td-review .tx-seek canvas {
-    filter: grayscale(1) brightness(0.58) contrast(1.4);
-  }
-  @media (prefers-color-scheme: dark) {
-    html:not([data-theme="light"]) .standalone [data-panel="voice"] #v-wave,
-    html:not([data-theme="light"]) .standalone .td-review .tx-seek canvas {
-      filter: grayscale(1);
-    }
-  }
-  html[data-theme="dark"] .standalone [data-panel="voice"] #v-wave,
-  html[data-theme="dark"] .standalone .td-review .tx-seek canvas {
-    filter: grayscale(1);
-  }
   .standalone [data-panel="transcribe"] .meter i {
     background: light-dark(#a1a1a1, #737373);
   }
   .standalone .recording [data-panel="transcribe"] .meter i {
-    background: var(--quiet);
+    background: light-dark(var(--quiet), var(--pale));
   }
   .standalone .td-review .tx-seek input::-webkit-slider-thumb {
-    background: var(--gold);
+    background: var(--pale);
   }
   .standalone .td-review .tx-seek input::-moz-range-thumb {
-    background: var(--gold);
+    background: var(--pale);
   }
   .standalone .tx-status-deck .ghost {
     color: var(--ink);

@@ -64,7 +64,7 @@ const guideFor = id => id === "generate-image" ? previewGuide : guides[id];
 
 export const guides = {
   "find-moments": {
-    summary: "Describe what you remember seeing or choose a reference photo. Your browser finds likely matches for free, without an account or a video upload.",
+    summary: "Describe a scene or choose a photo to find matching moments in your video. Preview the matches and copy their timestamps for free, without an account or upload.",
     input: "One MP4, MOV or WebM video, plus an optional reference photo",
     output: "Ranked previews, timestamps as text or JSON, PNG frames and clips in MP4 or WebM where supported",
     limit: `Videos up to ${MAX_VIDEO_MINUTES} minutes. A brief scene can fall between sampled frames. If your browser can’t save clips, save a frame or copy the timestamps.`,
@@ -84,11 +84,11 @@ export const guides = {
     related: ["reframe-video", "add-captions", "edit-video"],
   },
   "identify-speakers": {
-    summary: "Each voice gets a row on the timeline. Play a sample to put a name to it. It’s free, requires no account and keeps your recording on this device.",
+    summary: "See when each person speaks in your recording. Listen to each voice, add names and save the timeline for free on your device without an account.",
     input: "One WAV, MP3, M4A or video recording, plus an optional JSON, SRT or VTT transcript",
     output: "Speaker labels and timestamps as JSON, SRT, VTT or TXT, with dialogue if you attach a timed transcript",
     limit: `Files up to ${MAX_FILE_MB} MB and up to ${MAX_SPEAKERS} speakers. Similar voices and background music can cause mistakes. The tool groups voices without identifying people by name.`,
-    modelNote: `. Nemotron-3-Diarization (OpenMDW 1.1) detects up to ${MAX_SPEAKERS} speakers including overlapping speech in any language. Full notices are at /licenses/identify-speakers.txt`,
+    modelNote: `. Detects up to ${MAX_SPEAKERS} speakers, including overlapping speech, in any language. Full notices are at /licenses/identify-speakers.txt`,
     linkText: "Identify speakers in a recording",
     title: "Find Out Who Spoke When in a Recording for Free",
     description: "Label speakers for free in an interview or meeting recording. Listen to each voice, add names and save the timeline on your device.",
@@ -103,11 +103,11 @@ export const guides = {
     related: ["transcribe", "remove-music", "clean-audio", "voice"],
   },
   "remove-music": {
-    summary: "Choose a recording to split the voice and music into separate tracks for free. Your browser does the work on this device without an account.",
+    summary: "Separate speech from music in audio or video for free on your device. Save the voice and music as separate WAV files without an account.",
     input: "One WAV, MP3, M4A or video recording with voice and background music",
     output: "Separate 44.1 kHz stereo WAV files for voice and music. For video, the browser saves just the audio.",
     limit: `Files up to ${MAX_BROWSER_AUDIO_MB} MB and ${MAX_REMOVE_MUSIC_MINUTES} minutes. Phones, tablets and narrow windows have a ${MAX_REMOVE_MUSIC_PHONE_MINUTES}-minute limit. Some music may still be audible behind the voice.`,
-    modelNote: ". SCNet (MIT) separates vocals from accompaniment on your device. Full notices are at /licenses/remove-music.txt",
+    modelNote: ". Separates vocals from accompaniment on your device. Full notices are at /licenses/remove-music.txt",
     linkText: "Remove background music from a recording",
     title: "Remove Background Music and Keep the Voice for Free",
     description: "Separate a voice from background music in audio or video for free on your device. Compare the tracks and save the voice or music as a stereo WAV.",
@@ -135,15 +135,15 @@ export const guides = {
     heading: "How do I make a wide video vertical and keep the speaker in frame?",
     steps: [
       "In Chrome on a computer, choose a wide video or try the sample.",
-      "Play the preview. If the wrong person is in frame, open Framing, select that section and pick the speaker.",
-      "Return to Preview to check the changes, then choose Save video.",
+      "If the wrong person is in frame, select that section and click the speaker in the wide shot. In a narrow window, open Framing to see it.",
+      "Play the vertical preview to check the changes, then choose Save video.",
     ],
     question: "How can I keep two people in the vertical video?",
-    answer: "Use Split screen to stack two people in a section. If you also need a slide or the room around them, choose Whole picture to fit the full scene over a blurred background.",
+    answer: "Use Split screen to stack two people in a section. To include a slide or the room around them, choose Whole picture. Choose Apply to all to keep the full width in every section.",
     related: ["edit-video", "add-captions", "find-moments"],
   },
   "add-captions": {
-    summary: "Your browser can show each word as it’s spoken or highlight it in a phrase. Save a captioned copy for free without an account or a video upload.",
+    summary: "Add permanent captions to an English video for free in desktop Chrome. Check the timing and save a copy without an account or upload.",
     input: "One MP4, MOV or WebM video with English speech",
     output: "A new video with permanent captions. MP4 where available, otherwise WebM",
     extra: [["Language", "English"], ["Browser", "Chrome on a computer"]],
@@ -187,8 +187,8 @@ export const guides = {
     summary: "Enlarge a small image up to 4× for free on your device. You can set the exact width and keep the background transparent. No account needed.",
     input: "Small JPG, PNG, WebP or HEIC",
     output: "PNG up to 4× the original width and height",
-    // Machine-readable copy only. The panel, local command and website all enlarge 4×.
-    agentNote: "Enlarges up to 4× on the website, in chat and from a terminal.",
+    // Machine-readable copy only. npm still serves 0.11.1, which stops at 3×.
+    agentNote: "Enlarges up to 4× on the website and in chat. The terminal command stops at 3× in version 0.11.1.",
     limit: `Use up to ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total, ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_MB} MB. New detail is an estimate, so check lettering against the original.`,
     linkText: "Enlarge a small photo",
     title: "Enlarge a Small Image up to 4× for Free",
@@ -242,7 +242,7 @@ export const guides = {
     steps: [
       "Choose a file, drop it on the page or press Record and then Stop.",
       "Keep the tab open while the transcript appears. Replay the original to check names and numbers.",
-      "Use Edit text and Save edits to make corrections. Choose Copy or Download TXT.",
+      "Use Edit text and Save edits to make corrections. Choose Copy or Save TXT.",
     ],
     question: "Can I get a separate subtitle file?",
     answer: "This page saves plain text. For timed subtitles, use the local ToolDrawer transcribe command with --format srt or --format vtt.",
@@ -401,13 +401,14 @@ export function guideFacts(id) {
     ...extra,
     ["Limits", limit],
     ["Model", `${MODELS[id]}, ${LICENSES[id]} license${modelNote}`],
-    ["Download", /\d/.test(size) ? `About ${size} on first use, then kept in the browser${downloadNote}` : size],
+    ["Download", /\d/.test(size) ? `About ${size} on first use. Your browser reuses the model files it can save${downloadNote}` : size],
   ];
 }
 
 export function renderGuideFacts(id) {
+  // The license file opens beside the tool, so unsaved work stays where it is.
   const rows = guideFacts(id).map(([label, value]) =>
-    `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("\n      ");
+    `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value).replace(/Full notices are at (\/licenses\/[\w-]+\.txt)/, '<a href="$1" target="_blank" rel="noopener">Full notices</a>')}</dd></div>`).join("\n      ");
   return `<dl>${rows}</dl>`;
 }
 
@@ -445,7 +446,6 @@ export function updateGuide(guide, id, name) {
   const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
   document.title = title;
   canonical.href = url;
-  // Task pages have no Markdown twin of their own.
   const markdown = document.querySelector('link[type="text/markdown"]');
   if (markdown) markdown.href = url + ".md";
   document.querySelector('meta[name="description"]').content = description;

@@ -11,7 +11,7 @@ import { releaseAll } from "../tools/warm.js";
 import { setupTapeKeys } from "./tape-keys.js";
 import { closest } from "./closest.js";
 import { tick, setupSound } from "./sfx.js";
-import { FALLBACK_ORIGIN, escapeHtml } from "./drawer.js";
+import { FALLBACK_ORIGIN, escapeHtml, site } from "./drawer.js";
 import {
   state,
   setHost,
@@ -31,6 +31,7 @@ import {
   hostNotice,
   keepsRecording,
   setActiveTab,
+  showOpening,
   syncSwitcher,
   clearRecovery,
   showToolLoadRecovery,
@@ -117,12 +118,14 @@ function setupPageDrop() {
     depth = Math.max(0, depth - 1);
     if (!depth) dropzoneEl.classList.remove("show");
   });
+  // A tool may handle a drop itself and stop it reaching the page, for
+  // example a reference photo dropped onto an already open video.
+  window.addEventListener("drop", hide, true);
   window.addEventListener("drop", (e) => {
     if (!hasFiles(e)) return;
     // The Transcribe hero handles its own drops and calls preventDefault first.
     const handledByHero = e.defaultPrevented;
     e.preventDefault();
-    hide();
     if (handledByHero || state.modalOpen || state.drawerOpen) return;
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
@@ -134,6 +137,8 @@ function setupPageDrop() {
       state.mountedTools.get("transcribe")?.acceptFiles([file], { via: "drop" });
     });
   });
+  // On capture, because a tool may keep a drop for itself and stop it here.
+  window.addEventListener("drop", hide, true);
   window.addEventListener("blur", hide);
 }
 
@@ -188,10 +193,18 @@ function setupStandalone(installAddDialog) {
   window.addEventListener("popstate", () => {
     const go = () => {
       const id = initialTab().id;
+      const leavingPanel = site && (state.drawerOpen || document.activeElement?.closest("main[data-panel]"));
       if (state.drawerOpen) closeDrawer({ restoreFocus: false });
       if (state.modalOpen) addDialog?.close();
+      if (site && state.pendingTab) {
+        state.pendingTab = null;
+        showOpening();
+      }
       if (keepsRecording(id)) return syncUrl(state.activeTab); // Back stays on this tool, so its address does too.
-      if (id !== state.activeTab) setActiveTab(id, false, { updateUrl: false });
+      if (id !== state.activeTab) {
+        setActiveTab(id, false, { updateUrl: false });
+        if (leavingPanel) switchBtn.focus({ preventScroll: true });
+      }
       syncTitle(id);
     };
     if (!catalogReady() && !toolByPath(location.pathname) && !toolById(searchPageTool(location.pathname))) {
@@ -261,11 +274,13 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
   state.activeTab = route.id;
   syncSwitcher(route.id);
   let loaded = true;
+  if (site) showOpening(route.id);
   try {
     await loadTool(route.id);
     clearChunkReloadGuard({ embedded });
   } catch (err) {
     loaded = false;
+    if (site) showOpening();
     reportError(loadStage(err, "network"), err, { tool: route.id });
     if (tryChunkReload(err, { embedded })) return;
   }
@@ -320,7 +335,7 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
       showLibrary();
     };
     if (embedded && !directoryBuild) {
-      // Voice has no brand button. Keep favorites and privacy in the title menu.
+      // The picker over Text to Speech also leads to favorites and privacy.
       const libraryBtn = document.createElement("button");
       libraryBtn.type = "button";
       libraryBtn.className = "dr-library";

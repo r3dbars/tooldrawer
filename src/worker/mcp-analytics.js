@@ -8,6 +8,7 @@ import { getToolById, TOOLS_CATALOG } from "./catalog.js";
 import { DEFAULT_PROTOCOL, PROTOCOLS } from "./shared.js";
 import { clientFamily } from "../telemetry/client.js";
 import { classifyError, errorName } from "../telemetry/vocab.js";
+import { skillByUri } from "../../packages/tooldrawer/src/skills.mjs";
 
 // Direct calls require exact MCP names. open_tool accepts the catalog's aliases.
 const audioTools = new Set(["voice", "transcribe", "clean-audio"]);
@@ -399,7 +400,10 @@ function methodProps(msg, response, tools, callId, end) {
     case "tools/call": return callProps(msg, response, tools, callId, end);
     case "initialize": return initializeProps(msg.params, end);
     case "tools/list": return { $mcp_listed_tool_names: tools.map((t) => t.name), tool_count: tools.length, ...end };
-    case "resources/read": return { $mcp_resource_name: replyOutcome(response) === "ok" ? "tool_panel" : "unknown", ...end };
+    case "resources/read": {
+      const resource = skillByUri.has(msg.params?.uri) ? "skill" : "tool_panel";
+      return { $mcp_resource_name: replyOutcome(response) === "ok" ? resource : "unknown", ...end };
+    }
     default: return end;
   }
 }

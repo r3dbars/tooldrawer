@@ -2,12 +2,10 @@
 // Verifies 4 MiB chunks and full SHA-256 against origins.json and caches in
 // Cache Storage.
 import { fetchOriginAsset, listOriginAssets } from "../origin-assets.js";
-import { modelLabels } from "../../telemetry/vocab.js";
 import origins from "./origins.json" with { type: "json" };
 // The website repairs saved files from the same pins.
 export { origins as musicOrigins };
-
-export const REMOVE_MUSIC_MODEL_LABELS = modelLabels("rostrumstudios/scnet", "fp32", "onnxruntime-web@1.31.1");
+export { REMOVE_MUSIC_MODEL_LABELS } from "../media-model-labels.js";
 
 export const REMOVE_MUSIC_CACHE = "td-remove-music-v1";
 export const REMOVE_MUSIC_ASSETS = listOriginAssets(origins);

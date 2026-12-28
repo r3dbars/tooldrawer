@@ -7,8 +7,13 @@ const MAX_VIDEO_SECONDS = MAX_VIDEO_MINUTES * 60;
 const MAX_AUDIO_DECODE_BYTES = 180 * 1024 * 1024;
 const BATCH_SIZE = 8;
 
-export function loadVideoMetadata(video, url, signal) {
-  return new Promise((resolve, reject) => {
+// Some MP4s start partway into the file clock. At loadedmetadata Chrome
+// still shows zero. Its first decoded picture tells us where zero really is.
+const starts = new WeakMap();
+
+export async function loadVideoMetadata(video, url, signal) {
+  starts.delete(video);
+  const meta = await new Promise((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timer);
       video.onloadedmetadata = null;
@@ -39,7 +44,7 @@ export function loadVideoMetadata(video, url, signal) {
       }
       if (!(video.videoWidth > 0 && video.videoHeight > 0)) {
         reject(Object.assign(
-          new Error("This file has no video track. Choose a video file such as MP4, MOV or WebM."),
+          new Error("There is no picture in this file. Choose a video."),
           { code: "unsupported_format" },
         ));
         return;
@@ -58,13 +63,27 @@ export function loadVideoMetadata(video, url, signal) {
     video.src = url;
     video.load();
   });
+  if (video.readyState < 2) await seekVideo(video, 0.001, signal);
+  const start = video.currentTime > 0.001 ? video.currentTime : 0;
+  if (start) starts.set(video, start);
+  return { ...meta, start };
 }
 
-export function seekVideo(video, timeSec, signal) {
+export async function seekVideo(video, timeSec, signal) {
+  const target = Math.max(0, timeSec) + (starts.get(video) || 0);
+  // Chrome can initially report the length instead of the last timestamp.
+  // Seeking near that limit makes the remaining pictures accessible.
+  if (target > video.duration && starts.has(video)) await seekFrame(video, video.duration, signal);
+  await seekFrame(video, target, signal);
+}
+
+function seekFrame(video, timeSec, signal) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const target = Math.max(0, Math.min(timeSec, Math.max(0, (video.duration || 0) - 0.02)));
-    if (Math.abs(video.currentTime - target) < 0.02 && video.readyState >= 2) {
+    // Back off only at EOF. A 20 ms guard skips the last picture at 60 fps.
+    const end = video.duration || 0;
+    const target = Math.max(0, timeSec < end ? timeSec : end - 0.001);
+    if (!video.seeking && video.currentTime === target && video.readyState >= 2) {
       resolve();
       return;
     }
@@ -78,24 +97,23 @@ export function seekVideo(video, timeSec, signal) {
       cleanup();
       reject(signal.reason || Object.assign(new Error("Cancelled"), { name: "AbortError" }));
     };
-    const timer = setTimeout(() => {
+    // A timeout or a rejected seek leaves the old frame on the canvas. Never
+    // index it at the requested time or offer it as a matching picture.
+    const failed = () => {
       cleanup();
-      resolve();
-    }, SEEK_TIMEOUT_MS);
+      reject(Object.assign(new Error("Could not decode frames from this video."), { code: "decode_failed" }));
+    };
+    const timer = setTimeout(failed, SEEK_TIMEOUT_MS);
     video.onseeked = () => {
       cleanup();
       resolve();
     };
-    video.onerror = () => {
-      cleanup();
-      reject(Object.assign(new Error("Could not decode frames from this video."), { code: "decode_failed" }));
-    };
+    video.onerror = failed;
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       video.currentTime = target;
     } catch {
-      cleanup();
-      resolve();
+      failed();
     }
   });
 }

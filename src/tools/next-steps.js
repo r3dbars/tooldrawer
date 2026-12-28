@@ -15,21 +15,26 @@ export function nextSteps(ctx, steps, getFile) {
   const row = el("div", "tx-next");
   row.setAttribute("role", "group");
   row.setAttribute("aria-label", "Open result in another tool");
-  let busy = false;
+  let busy;
+  function reset() {
+    if (!busy) return;
+    [...row.children].forEach((child, i) => { child.disabled = busy[i]; });
+    busy = null;
+  }
+  ctx.onInterrupt?.(reset);
   for (const step of steps) {
     const node = button(step.label, async () => {
       if (busy || node.disabled) return;
-      busy = true;
-      const was = [...row.children].map(child => child.disabled);
+      const activation = ctx.activation;
+      const was = busy = [...row.children].map(child => child.disabled);
       for (const child of row.children) child.disabled = true;
       try {
         const file = await getFile(step);
-        if (file instanceof File) ctx.openLocal(step.id, file);
+        if (file instanceof File && !ctx.signal?.aborted && ctx.activation === activation) ctx.openLocal(step.id, file);
       } catch {
         /* The export already reported the failure. */
       } finally {
-        busy = false;
-        [...row.children].forEach((child, i) => { child.disabled = was[i]; });
+        if (busy === was) reset();
       }
     });
     row.append(node);

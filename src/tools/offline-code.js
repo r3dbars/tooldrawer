@@ -1,5 +1,5 @@
-// Which public code a tool needs to start again without a connection, and how a
-// worker says what it loaded. The website keeps those files (src/ui/offline.js and
+// Which public code a tool needs to start again without a connection. A worker says
+// what it loaded through code-report.js. The website keeps those files (src/ui/offline.js and
 // src/ui/offline-worker.js). Chat panels keep nothing.
 //
 // Only code is listed here. Models have their own checked copies in Cache Storage,
@@ -30,19 +30,3 @@ export function isOfflineCode(address, origin) {
   if (/^\/art\/(?:tools|flat)\/generate-image\.svg$/.test(url.pathname)) return false;
   return /^(?:\?v=\d+)?$/.test(url.search) && /^\/(?:art\/[\w./-]+\.(?:svg|png|webp)|favicon\.(?:png|svg|ico))$/.test(url.pathname);
 }
-
-// Runs in the page's workers, from its source: no imports or outside names. The page
-// cannot see what a worker fetched, so the worker names the code files. Everything
-// else it loads, such as a blob: address, stays here.
-export function reportCode(channel) {
-  try {
-    const out = new BroadcastChannel(channel);
-    new PerformanceObserver(list => {
-      const names = list.getEntries().map(e => e.name).filter(name => /^https?:.*(?:\/npm\/|\/edit-video-runtime\/|\/voice\/)/.test(name));
-      if (names.length) out.postMessage(names);
-    }).observe({ type: "resource", buffered: true });
-  } catch { /* Without this the tool works, but may need a connection after a restart. */ }
-}
-
-// Put this before a worker's own program.
-export const codeReport = () => typeof __SITE_BUILD__ === "undefined" ? "" : `(${reportCode.toString()})(${JSON.stringify(CODE_CHANNEL)});\n`;

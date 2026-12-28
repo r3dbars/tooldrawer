@@ -44,6 +44,7 @@ export const makeBox = (S, c, { send, reply }) => {
   };
   const write = () => { start(); S.redraw?.(); };
   field.addEventListener('focus', write);
+  if (document.activeElement === field) start();
   field.addEventListener('input', write);
   field.addEventListener('blur', () => { if (own.state === 'write' && !field.value.trim()) stop(); S.redraw?.(); });
   field.addEventListener('keydown', e => {
@@ -74,8 +75,9 @@ export const makeBox = (S, c, { send, reply }) => {
 
     // q: what film.js says about this moment. shown: how much of the film's words can be seen, 0 to 1.
     draw(q, f, shown) {
-      // Their own request makes way once they have scrolled on. A phone may move the page by itself, for its keyboard, and that doesn't count.
-      const writing = own.state === 'write' && (field.value || (S.mouse.touch && document.activeElement === field));
+      // Tab and the phone's keyboard can both scroll the field into view
+      // before the first letter arrives. Keep it ready for typing.
+      const writing = own.state === 'write' && (field.value || document.activeElement === field);
       own.since += f.dt;
       if (own.y === null || writing || (own.state === 'reply' && own.since < .9)) own.y = f.scroll;
       if (own.state && Math.abs(f.scroll - own.y) > AWAY) stop();

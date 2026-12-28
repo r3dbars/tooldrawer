@@ -9,17 +9,27 @@ export const makePress = (S, c, row, page) => {
     hurry: false, // somebody is taken straight to the end of the show
   };
 
-  // That is whoever gets here with the Tab key, or presses the button before its time.
+  // A press can also happen before the show is over.
   const finish = () => {
     press.hurry = true;
     // In the next frame, because the browser scrolls to the button first.
     if (scrollY < page.end - 1) requestAnimationFrame(() => page.toEnd('smooth'));
   };
+  const actions = c.$('.do');
   const focused = e => {
     const fromRow = list.contains(e?.relatedTarget ?? null); // the drawer shut, and the tool that had the focus gave it back
-    if (!fromRow && button.matches(':focus-visible')) finish();
+    const control = actions.querySelector(':focus-visible');
+    if (fromRow || !control) return;
+    // The directory link comes before the toggle in Tab order. Reveal both
+    // now so the person can see where the keyboard has taken them.
+    press.hurry = true;
+    requestAnimationFrame(() => {
+      if (control !== document.activeElement) return;
+      if (scrollY < page.end - 1) page.toEnd('instant');
+      control.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    });
   };
-  button.addEventListener('focus', focused);
+  actions.addEventListener('focusin', focused);
   focused(); // the Tab key can get here before this code does
 
   // After a press the drawer stays as it is until the pointer has been away, or it would creep open again under the hand that just shut

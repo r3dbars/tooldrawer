@@ -3,9 +3,7 @@
 import { modelTimer } from "../ui/metrics.js";
 import { markReported } from "../telemetry/reported.js";
 import { classifyError } from "../telemetry/vocab.js";
-import { FIND_MOMENTS_MODEL_LABELS } from "./find-moments/assets.js";
-import { IDENTIFY_SPEAKERS_MODEL_LABELS } from "./identify-speakers/assets.js";
-import { REMOVE_MUSIC_MODEL_LABELS } from "./remove-music/assets.js";
+import { FIND_MOMENTS_MODEL_LABELS, IDENTIFY_SPEAKERS_MODEL_LABELS, REMOVE_MUSIC_MODEL_LABELS } from "./media-model-labels.js";
 
 const models = {
   "find-moments": ["tinyclip", FIND_MOMENTS_MODEL_LABELS],

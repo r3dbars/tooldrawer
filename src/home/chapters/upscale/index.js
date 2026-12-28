@@ -108,11 +108,16 @@ export default (S, c) => {
     it.userData.fine.visible = size > 400;
   };
 
+  // While the glass is in front of everything, the header's shade has to be too. Not while it comes out of the T or goes back in, or the shade would hide it.
+  const header = document.querySelector('.hd'); let over = false;
+  S.always.push(() => header.classList.toggle('over', over && c.group.visible));
+
   return f => {
     const { s, still, tall } = f, b = f.box(bird), past = s >= PAST, near = smooth(span(s, COME, HANG));
     hand.step(f, b, s > SAY - .02 && f.leave < .3);
     const seen = past ? yours(f, b) : coming(f, b, near);
     if (it.visible) light(f);
+    over = seen && s > GO && f.leave < .1;
     see(glass, seen); if (seen) css(glass, 'clipPath', holeOf(S, f, it));
     glass.classList.toggle('reads', s < OVER); glass.classList.toggle('yours', past);
 

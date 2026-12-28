@@ -9,6 +9,16 @@ export const QA_RUN_SUFFIX_RE = /^[a-z0-9]{2,16}$/;
 
 export const validQaRun = value => typeof value === "string" && QA_RUN_RE.test(value);
 
+// A registered audit connector may send the person to a separate browser.
+// Copy only the explicit audit mark and a validated run, never the connector query.
+export function handoffQuery(search) {
+  if (!search) return "";
+  const query = new URLSearchParams(search);
+  if (query.get("td_probe") !== "audit") return "";
+  const run = query.get("td_qa_run");
+  return "?td_probe=audit" + (validQaRun(run) ? "&td_qa_run=" + run : "");
+}
+
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 // A new random id. `suffix` names a fleet host and must already be a clean label.

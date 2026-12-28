@@ -1,7 +1,7 @@
 import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { playbackKeys, progressTrack, setProgressFill, flashDone, revealSendError } from "../ui/components/controls.js";
-import { ENGLISH_ONLY, canRead, normalizeText, readable, splitSentences, splitOpeningClause, unreadableNote, voiceParts } from "./voice-sentences.js";
+import { ENGLISH_ONLY, canRead, normalizeText, speechText, splitSentences, splitOpeningClause, unreadableNote, voiceParts } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { PHONON_VOICES } from "./phonon-voices.js";
 import { QUICK_VOICES } from "./quick-voices.js";
@@ -155,7 +155,7 @@ export function createVoiceTool({
     audioUnlocked = false;
 
   const scrubber = new Scrubber();
-  const auditions = createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
+  const auditions = createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, msg => showError(msg, "preview"));
   let pcm, pcmReady, pcmTake, resumeDrag;
   function ensurePcm(take) {
     if (!take) return null;
@@ -273,7 +273,7 @@ export function createVoiceTool({
         <div class="script-actions">
           <button type="button" class="ghost edit" id="v-editBtn">Edit text</button>
           <button type="button" class="act" id="v-copyBtn" aria-label="Copy text" title="Copy text">
-            <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H3v13h2"/></svg>
+            <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M16 5v-.5A1.5 1.5 0 0 0 14.5 3h-10A1.5 1.5 0 0 0 3 4.5v10A1.5 1.5 0 0 0 4.5 16H5"/></svg>
             <svg class="i-done" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 12 5 5L20 6"/></svg>
           </button>
           <button type="button" class="act" id="v-sendBtn" aria-label="Send to chat" hidden>
@@ -312,11 +312,10 @@ export function createVoiceTool({
         <canvas id="v-wave" aria-label="Scrub through audio" role="slider" aria-valuemin="0"></canvas>
         <div class="tip" id="v-tip">0:00</div>
       </div>
-      <div class="time"><span id="v-cur">0:00</span><span class="tot" id="v-tot"></span></div>
+      <div class="time"><span id="v-cur">0:00</span><span id="v-rate" role="status" hidden>Saves at 1×</span><span class="tot" id="v-tot"></span></div>
       ${progressTrack("v")}
     </section>
 
-    <p class="note" id="v-rate" hidden style="margin:0 var(--pad);text-align:end"></p>
     ${playbackKeys("v")}
     ${restricted ? '<p class="note" id="v-keep" style="font-size:14px;line-height:1.45;color:var(--soft)" hidden></p>' + voiceNote : ""}
 
@@ -420,7 +419,7 @@ export function createVoiceTool({
   // These shared keys report their own `voice.*` control below. An empty label
   // keeps a tag added to the shared template from counting the same press twice.
   for (const el of [playBtn, speed, wavBtn]) setAttr(el, "data-td-control", "");
-  let sending = false, sendRevision = 0;
+  let sending = false, copying = false, saving = false, actionRevision = 0;
   let edited = false, takes = 0, typed = false;
   let locallyEdited = false, narratorChosen = false, receivedHostInput = false;
   // Your own draft or narrator change, or any run, spends a chat request's
@@ -624,7 +623,11 @@ export function createVoiceTool({
     return `${modelSelect.value}::${voiceId}::${normalized ?? normalizeText(text)}`;
   }
 
-  function showError(msg) {
+  let errorAction;
+  function showError(msg, action) {
+    // A successful retry must not dismiss a different action's warning.
+    if (!msg && action && errorAction !== action) return;
+    errorAction = msg && action;
     if (!msg) {
       errEl.hidden = true;
       errEl.textContent = "";
@@ -646,9 +649,10 @@ export function createVoiceTool({
     if (label) deckLeft.textContent = label;
   }
 
-  function resetSend() {
-    sendRevision++;
-    for (const btn of [copyBtn, sendBtn]) {
+  function resetActions() {
+    actionRevision++;
+    copying = saving = false;
+    for (const btn of [copyBtn, sendBtn, wavBtn]) {
       clearTimeout(btn._t);
       btn.classList.remove("done");
     }
@@ -797,7 +801,8 @@ export function createVoiceTool({
   let lastCurSec = -1, lastTotSec = -1, lastApprox = null, lastAriaNow = NaN, lastCurStr = "", lastTotStr = "";
   function updatePosition() {
     const curSec = wholeSec(playT);
-    const totSec = wholeSec(curTotal);
+    // A word or two still lasts a moment, so the estimate never reads 0:00.
+    const totSec = Math.max(!activeTake && curTotal > 0 ? 1 : 0, wholeSec(curTotal));
     const approx = !activeTake && curTotal > 0;
     let timeChanged = false;
     if (curSec !== lastCurSec) {
@@ -833,7 +838,7 @@ export function createVoiceTool({
       setAttr(canvas, "aria-disabled", String(!active));
     }
     const empty = !curSegs.length && !curText.trim();
-    copyBtn.disabled = empty;
+    copyBtn.disabled = copying || empty;
     sendBtn.disabled = sending || empty;
     if (lastHearDisabled !== isSynth) {
       lastHearDisabled = isSynth;
@@ -842,7 +847,7 @@ export function createVoiceTool({
     playBtn.disabled = (isSynth && !stream) || !curSegs.length;
     wavBtn.hidden = cannotSave();
     syncKeepNote();
-    wavBtn.disabled = isSynth || !curSegs.length;
+    wavBtn.disabled = saving || isSynth || !curSegs.length;
   }
 
   function syncDeckHeader() {
@@ -938,6 +943,7 @@ export function createVoiceTool({
   }
 
   // ---------- Waveform canvas ----------
+  const WAVE = "#8b8d9a"; // The part still to play. Reads on light and dark cards.
   const STEP = chat ? 4 : 3.5;
   const BW = 2;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -1063,20 +1069,21 @@ export function createVoiceTool({
       } else rr(p, x, mid - h / 2, BW, h, halfBW);
     }
     if (unplayed) {
-      ctx.fillStyle = chat ? "#999" : hasTake ? "#ad89b4" : "#dbb1f5";
+      ctx.fillStyle = WAVE;
       ctx.fill(unplayed);
     }
     if (preview) {
-      ctx.fillStyle = "#f3f1ecac";
+      ctx.fillStyle = "#8a99ff";
       ctx.fill(preview);
     }
     if (playedPath) {
-      ctx.fillStyle = chat ? "#fff" : "#e9bdff";
+      ctx.fillStyle = "#3f55ff";
       ctx.fill(playedPath);
     }
 
     // Sentence boundary ticks (binary search first visible tick)
-    if (curSegs.length > 1) {
+    // In a long script they would run together into two solid bars.
+    if (curSegs.length > 1 && W / curSegs.length >= 6) {
       const scale = W / T;
       let lo = 1, hi = curSegs.length;
       if (left > 0) while (lo < hi) {
@@ -1084,7 +1091,7 @@ export function createVoiceTool({
         if (curSegs[midI].start * scale < left - 1.5) lo = midI + 1;
         else hi = midI;
       }
-      ctx.fillStyle = "rgba(243,241,236,0.16)";
+      ctx.fillStyle = "#8b8d9a59";
       for (; lo < curSegs.length; lo++) {
         const x = Math.round(curSegs[lo].start * scale) - 0.5;
         if (x > right) break;
@@ -1097,11 +1104,11 @@ export function createVoiceTool({
 
     // Hover cursor
     if (hx != null && !isDragging) {
-      ctx.fillStyle = "rgba(243,241,236,0.45)";
+      ctx.fillStyle = WAVE;
       ctx.fillRect(Math.round(hx) - 0.5, 3, 1, H - 6);
     }
 
-    // Keep the chat playhead outside the canvas grayscale filter.
+    // The chat playhead follows the light or dark theme, so CSS draws it.
     if (chat) {
       const show = !!curTotal && (hasTake || playT > 0);
       if (show && head.hidden) head.hidden = false;
@@ -1110,7 +1117,7 @@ export function createVoiceTool({
     } else if (curTotal && (hasTake || playT > 0)) {
       const x = clamp(px, 1, W - 1);
       const width = isDragging ? 5 : 3;
-      ctx.fillStyle = "#ff632b";
+      ctx.fillStyle = "#f7f7f8";
       ctx.fillRect(clamp(x - width/2, 0, W-width), 0, width, H);
     }
     if (clipped) ctx.restore();
@@ -1339,7 +1346,7 @@ export function createVoiceTool({
         let started = performance.now();
         // A GPU failure moves to the CPU model. Play renders with that one. On the
         // website, a first sentence the CPU then reads is Play's to use.
-        const result = await (entry.runs[i] = engine.run({ text: readable(texts[i]).text, voice }, event => {
+        const result = await (entry.runs[i] = engine.run({ text: speechText(texts[i]), voice }, event => {
           if (event.phase === "ready") started = Math.max(started, performance.now() - (event.overlap_ms || 0));
           if (event.phase !== "fallback") return;
           fallbackToCPU();
@@ -1385,6 +1392,9 @@ export function createVoiceTool({
     selection.then(() => {
       if (choice !== selection || container.hidden || document.hidden || (isSynth && !scriptId()) ||
           engine.ready || preparation || !alternate.hidden) return;
+      // The host applies its script just after opening the panel. Check it
+      // here so a recorded example can play and save without loading a model.
+      if (chat && scriptId() && !isPhonon(curVoice)) return;
       prepare(reportLoading, true).catch(error => {
         if (error?.name !== "AbortError") failed(voiceFailStage(error, "load"), error);
         if (error?.name !== "AbortError" && !container.hidden && !isSynth && !preparation) {
@@ -1666,7 +1676,7 @@ export function createVoiceTool({
           const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
           out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate, spelled: seg.spelled };
         } else {
-          const started = performance.now(), { text } = readable(sentences[i]);
+          const started = performance.now(), text = speechText(sentences[i]);
           const input = isPhonon(voice)
             ? { text, voice: { id: voice.id, file: voice.file, sha256: voice.sha256 }, phonon: true }
             : voice.quick
@@ -1881,7 +1891,7 @@ export function createVoiceTool({
         alternatePlayback(true, grok() && download ? { name: "VoiceLoadError" } : err);
       } else {
         const standalone = Boolean(isStandalone());
-        showError(modelError(err, standalone || "linked"));
+        showError(modelError(err, standalone || "linked", "voice"));
         if (!standalone) {
           if (browserLink) errEl.append(" Open ", browserLink(), " to try in a browser.");
           if (curSegs.length) {
@@ -1912,9 +1922,7 @@ export function createVoiceTool({
   function invalidateTake(morphWave = true, keepLoad = false, preloadAllowed = true) {
     discardRecording();
     device?.reset();
-    resetSend();
-    clearTimeout(wavBtn._t);
-    wavBtn.classList.remove("done");
+    resetActions();
     cancelSynthesis(preparation?.background || keepLoad);
     clearTimeout(progressTimer);
     setProgress(null);
@@ -2075,7 +2083,6 @@ export function createVoiceTool({
 
   // ---------- Voices ----------
   const hearEls = [];
-  const kregEls = [];
   const keysFrag = document.createDocumentFragment();
   const sectionLabels = new Map([
     [PHONON_VOICES.find(x => x.group === "us"), "Natural voices · US"],
@@ -2090,9 +2097,8 @@ export function createVoiceTool({
     setAttr(b, "role", "radio");
     setAttr(b, "aria-label", `${v.name}, ${v.reg}, ${v.tone}`);
     b.innerHTML =
-      `<span class="krow"><span class="kreg">${v.reg}</span></span>` +
-      `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
-    kregEls.push(b.querySelector(".kreg"));
+      `<span class="kname">${v.name}</span>` +
+      `<span class="ktone">${v.tone}<span class="kreg"> · ${v.reg}</span></span>`;
     bind(b, "click", () => {
       cue("pick");
       selectVoice(v);
@@ -2132,7 +2138,6 @@ export function createVoiceTool({
     const k = keyEls[i];
     setAttr(k, "aria-checked", on ? "true" : "false");
     k.tabIndex = on ? 0 : -1;
-    kregEls[i].textContent = (on ? "✓ " : "") + voices[i].reg;
   }
 
   function setVoiceUI(v) {
@@ -2265,7 +2270,6 @@ export function createVoiceTool({
   setupSpeedKey(speed);
   speed.onchange = () => {
     playSpeed = Number(speed.value);
-    if (!chat) rateNote.textContent = `Listening at ${playSpeed}× · WAV saves at 1×`;
     audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
     reportControl("speed");
     if (!stream && !activeTake) reportChoice("speed");
@@ -2294,29 +2298,38 @@ export function createVoiceTool({
   bind(playBtn, "click", togglePlay);
 
   bind(wavBtn, "click", async () => {
-    if (isSynth) return;
+    if (isSynth || saving) return;
     if (isEditing) exitEdit();
+    const revision = actionRevision;
     let take = activeTake;
     press("save", { voice_id: curVoice.id });
     if (!take) {
       take = await synthesizeCurrent({ autoPlay: false });
     }
-    if (!take) return;
-    let saved;
+    if (!take || revision !== actionRevision) return;
+    saving = wavBtn.disabled = true;
+    wavBtn.classList.remove("done");
     try {
-      saved = await save(take.blob, `tooldrawer-${curVoice.id}.wav`);
+      const saved = await save(take.blob, `tooldrawer-${curVoice.id}.wav`);
+      if (saved && revision === actionRevision && take === activeTake) {
+        showError("", "save");
+        flashDone(wavBtn);
+      }
     } catch (err) {
       failed("export", err);
-      showError("Couldn’t save the WAV file. Try again.");
-      return;
+      if (revision === actionRevision) showError("Couldn’t save the WAV file. Try again.", "save");
+    } finally {
+      if (revision === actionRevision) {
+        saving = false;
+        updateTime();
+      }
     }
-    if (saved && take === activeTake) flashDone(wavBtn);
   });
 
   if (typeof __SITE_BUILD__ === "undefined") bind(sendBtn, "click", async () => {
     const raw = curText.trim();
     if (!raw) return;
-    const revision = sendRevision;
+    const revision = actionRevision;
     press("send", { voice_id: curVoice.id, chars: raw.length });
     if (isConnected?.()) {
       showError("");
@@ -2336,7 +2349,7 @@ export function createVoiceTool({
       });
       sending = false;
       updateTime();
-      if (revision !== sendRevision) return;
+      if (revision !== actionRevision) return;
       if (ok) {
         showError("");
         flashDone(sendBtn);
@@ -2350,21 +2363,31 @@ export function createVoiceTool({
 
   bind(copyBtn, "click", async () => {
     const raw = curText.trim();
-    if (!raw) return;
-    const revision = sendRevision;
+    if (!raw || copying) return;
+    const revision = actionRevision;
+    copying = copyBtn.disabled = true;
+    copyBtn.classList.remove("done");
     press("copy", { chars: raw.length });
     try {
       await copyResult(raw, "script");
-      if (revision === sendRevision) flashDone(copyBtn);
+      if (revision === actionRevision) {
+        showError("", "copy");
+        flashDone(copyBtn);
+      }
     } catch {
       // copyResult() reports the clipboard error itself.
-      if (revision !== sendRevision) return;
+      if (revision !== actionRevision) return;
       if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.()) {
         if (!isEditing) enterEdit();
         editor.focus();
         editor.select();
-        showError("Copy blocked. Use your device’s Copy command on the selected text.");
-      } else showError("Clipboard copy blocked by browser.");
+        showError("Copy blocked. Use your device’s Copy command on the selected text.", "copy");
+      } else showError("Clipboard copy blocked by browser.", "copy");
+    } finally {
+      if (revision === actionRevision) {
+        copying = false;
+        updateTime();
+      }
     }
   });
 
@@ -2710,6 +2733,8 @@ export function createVoiceTool({
       document.removeEventListener("visibilitychange", prepareOnOpen);
       stopAudition();
       cancelSynthesis();
+      resetActions();
+      updateTime();
       playRevision++;
       engine.deactivate();
       audio.pause();

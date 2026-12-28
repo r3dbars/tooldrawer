@@ -1,7 +1,7 @@
 // One picture, drawn one way. The preview passes a <video>, the export passes a
 // decoded VideoSample, and both pass what cameraAt() said. Boxes are in upright
 // source pixels, `cam.width` wide.
-const DARK = "#0d0d0f", GOLD = "#f5cc58", DIVIDER = 4;
+const DARK = "#0d0d0f", PALE = "#a9b9ff", DIVIDER = 4;
 const BLUR = { blurA: [216, 384], blurB: [108, 192], blurC: [54, 96], blurD: [27, 48] };
 const isSample = source => typeof source.draw === "function" && "displayWidth" in source;
 const crisp = ctx => {
@@ -114,15 +114,19 @@ function faceLabel(index, count, { active, chosen, hovered }) {
 
 export function paintGuide(
   ctx, source, cam, faces, canvasW, canvasH,
-  { selectedTrackId, selectedTrackIds, activePanel, hoveredTrackId = null, dragging = false, draggingPanel = -1, showFaceLabels = false } = {},
+  { selectedTrackId, selectedTrackIds, activePanel, hoveredTrackId = null, dragging = false, draggingPanel = -1, showFaceLabels = false, corner = 0 } = {},
 ) {
   const place = guideTransform(cam.width, cam.height, canvasW, canvasH), k = Math.max(1, canvasW / 640);
-  const outline = (box, color, width) => {
+  const outline = (box, color, width, round = 0) => {
     // Kept inside the box, so a crop at the very edge still shows its whole border.
     const half = width / 2;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
-    ctx.strokeRect(box.x + half, box.y + half, box.w - width, box.h - width);
+    if (round > half && typeof ctx.roundRect === "function") {
+      ctx.beginPath();
+      ctx.roundRect(box.x + half, box.y + half, box.w - width, box.h - width, round - half);
+      ctx.stroke();
+    } else ctx.strokeRect(box.x + half, box.y + half, box.w - width, box.h - width);
   };
   crisp(ctx);
   ctx.setLineDash([]);
@@ -144,32 +148,34 @@ export function paintGuide(
   }));
   for (const { rect, chosen, hovered } of placedFaces) {
     if (hovered) {
-      ctx.fillStyle = chosen ? "rgba(245,204,88,0.16)" : "rgba(255,255,255,0.14)";
+      ctx.fillStyle = chosen ? "rgba(169,185,255,0.16)" : "rgba(255,255,255,0.14)";
       ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
     }
     ctx.setLineDash(chosen || hovered ? [] : [5 * k, 4 * k]);
     outline(rect, "rgba(0,0,0,0.6)", (hovered ? 3.5 : 3) * k);
-    outline(rect, chosen ? GOLD : "#ffffff", (hovered ? 2 : chosen ? 1.75 : 1.5) * k);
+    outline(rect, chosen ? PALE : "#ffffff", (hovered ? 2 : chosen ? 1.75 : 1.5) * k);
   }
   ctx.setLineDash([]);
 
   const split = cam.layout === "split" && crops.length >= 2;
   const isActive = i => !split || activePanel == null || i === activePanel;
   const isDraggingCrop = i => cam.views[i].kind === "crop" && (draggingPanel >= 0 ? i === draggingPanel : Boolean(dragging) && isActive(i));
-  // Paint inactive split crops before the active crop so gold borders and grips stay on top.
+  // Paint inactive split crops before the active crop so pale borders and grips stay on top.
   const order = crops.map((_, i) => i).sort((a, b) => Number(isActive(a)) - Number(isActive(b)));
   for (const i of order) {
     const crop = crops[i], active = isActive(i), isCrop = cam.views[i].kind === "crop", moving = isDraggingCrop(i);
     const line = (moving ? 3 : active ? 2.5 : 1.5) * k;
     ctx.setLineDash(active ? [] : [6 * k, 4 * k]);
-    outline({ x: crop.x - 1, y: crop.y - 1, w: crop.w + 2, h: crop.h + 2 }, DARK, line + 2);
-    outline(crop, active ? GOLD : "rgba(245,204,88,0.55)", line);
+    // Around the whole picture the line turns with its rounded corners, which would cut it off.
+    const round = crop.w >= place.w - 1 && crop.h >= place.h - 1 ? corner : 0;
+    outline({ x: crop.x - 1, y: crop.y - 1, w: crop.w + 2, h: crop.h + 2 }, DARK, line + 2, round && round + 1);
+    outline(crop, active ? PALE : "rgba(169,185,255,0.55)", line, round);
     ctx.setLineDash([]);
 
     if (moving && crop.h > 2 * line) {
       const cx = crop.x + crop.w / 2, top = crop.y + line, bottom = crop.y + crop.h - line;
       if (typeof ctx.moveTo === "function" && typeof ctx.lineTo === "function" && typeof ctx.stroke === "function") {
-        ctx.strokeStyle = "rgba(245,204,88,0.45)";
+        ctx.strokeStyle = "rgba(169,185,255,0.45)";
         ctx.lineWidth = 1 * k;
         ctx.setLineDash([4 * k, 4 * k]);
         ctx.beginPath();
@@ -178,7 +184,7 @@ export function paintGuide(
         ctx.stroke();
         ctx.setLineDash([]);
       } else {
-        ctx.fillStyle = "rgba(245,204,88,0.45)";
+        ctx.fillStyle = "rgba(169,185,255,0.45)";
         for (let y = top; y < bottom; y += 8 * k) ctx.fillRect(cx - 0.5 * k, y, 1 * k, Math.min(4 * k, bottom - y));
       }
     }
@@ -194,7 +200,7 @@ export function paintGuide(
         for (const gx of [leftX, rightX]) {
           ctx.fillStyle = DARK;
           fillRoundedRect(ctx, gx - margin, gy - margin, gripW + 2 * margin, gripH + 2 * margin, (gripW + 2 * margin) / 2);
-          ctx.fillStyle = GOLD;
+          ctx.fillStyle = PALE;
           fillRoundedRect(ctx, gx, gy, gripW, gripH, gripW / 2);
           ctx.fillStyle = DARK;
           fillRoundedRect(ctx, gx + (gripW - notchW) / 2, gy + (gripH - notchH) / 2, notchW, notchH, notchW / 2);
@@ -216,11 +222,11 @@ export function paintGuide(
       const x = crop.x + line + 4 * k;
       const y = i ? crop.y + crop.h - line - bh - 4 * k : crop.y + line + 4 * k;
       if (active) {
-        ctx.fillStyle = GOLD;
+        ctx.fillStyle = PALE;
         fillRoundedRect(ctx, x, y, bw, bh, 4 * k);
         ctx.fillStyle = DARK;
       } else {
-        ctx.fillStyle = "rgba(245,204,88,0.35)";
+        ctx.fillStyle = "rgba(169,185,255,0.35)";
         fillRoundedRect(ctx, x - 1, y - 1, bw + 2, bh + 2, 4 * k + 1);
         ctx.fillStyle = "rgba(13,13,15,0.82)";
         fillRoundedRect(ctx, x, y, bw, bh, 4 * k);
@@ -247,10 +253,10 @@ export function paintGuide(
       ctx.fillStyle = "rgba(13,13,15,0.82)";
       fillRoundedRect(ctx, px, py, pillW, pillH, pillH / 2);
       if (hasDot) {
-        ctx.fillStyle = GOLD;
+        ctx.fillStyle = PALE;
         fillRoundedRect(ctx, px + padX, py + (pillH - dot) / 2, dot, dot, dot / 2);
       }
-      ctx.fillStyle = chosen || hovered ? GOLD : "#ffffff";
+      ctx.fillStyle = chosen || hovered ? PALE : "#ffffff";
       ctx.fillText(tag, px + padX + (hasDot ? dot + dotGap : 0), py + padY);
     });
   }

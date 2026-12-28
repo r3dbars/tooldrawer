@@ -1,49 +1,29 @@
-@font-face {
-  font-family: Inter;
-  src: url(/fonts/inter.woff2) format("woff2");
-  font-weight: 100 900;
-  /* On a slow first visit, keep the system font instead of moving the page. */
-  font-display: optional;
-}
-:root {
-  color-scheme: dark;
-  --gold: #f3c443;
-  --line: #343437;
-  background: #0b0b0c;
-  color: #f5f4f0;
-  font: 400 16px/1.55 Inter, system-ui, sans-serif;
-  letter-spacing: -.018em;
-  -webkit-font-smoothing: antialiased;
-}
+/* The install page. page.css loads first, with the colors, header, footer, fold-outs and main key. */
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 .tabbed [role="tabpanel"] :is(h2,h3) { display: none; }
-body { width: min(100% - 36px, 648px); margin: auto; overflow-wrap: anywhere; }
-header { padding: 20px 0; }
-.brand { display: inline-flex; align-items: center; min-height: 44px; color: inherit; }
-.td-wordmark { width: 152px; }
-.td-handle { fill: var(--gold); stroke: var(--gold); }
-h1 { margin: clamp(12px, 5vh, 56px) 0 24px; font-size: clamp(36px, 5vw, 54px); font-weight: 580; letter-spacing: -.057em; line-height: 1.05; }
-a, summary { color: var(--gold); text-underline-offset: 3px; }
-a:hover { color: white; }
-:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+body { overflow-wrap: anywhere; }
+main { width: min(100%, var(--page)); margin: auto; padding: var(--top) var(--pad) 0; }
+h1 { margin: 18px 0 14px; font-size: clamp(28px, 6vw, 34px); font-weight: 560; letter-spacing: -.035em; line-height: 1.15; text-wrap: balance; }
+main a { color: inherit; text-decoration-color: var(--pale); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+main a:hover { text-decoration-thickness: 2px; }
 button, select, summary { min-height: 44px; cursor: pointer; touch-action: manipulation; }
 button, select {
-  background: #1c1c1e;
+  background: var(--hover);
   color: inherit;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
   font: inherit;
   letter-spacing: inherit;
   font-weight: 550;
 }
 button { font-size: .91rem; padding: 4px 6px; }
-button:hover, select:hover { background: #28282c; }
+button:hover, select:hover { background: var(--raised); }
 .tabs { display: grid; grid-template-columns: 1fr .9fr 1.65fr; gap: 6px; margin-bottom: 28px; }
 @media (min-width: 570px) {
   .tabs { grid-template-columns: 1fr 1fr 1.4fr; }
 }
-[aria-selected="true"] { color: var(--gold); border-color: var(--gold); background: #282417; }
+[aria-selected="true"], [aria-selected="true"]:hover { color: #fff; background: var(--blue); }
 section { scroll-margin-top: 32rem; }
 ol { padding: 0; list-style: none; counter-reset: step; }
 li { position: relative; padding-left: 35px; margin: 18px 0; }
@@ -56,62 +36,80 @@ li::before {
   line-height: 24px;
   text-align: center;
   border-radius: 50%;
-  color: var(--gold);
-  background: #2b271c;
+  color: var(--pale);
+  background: var(--hover);
   font-size: 13px;
   font-weight: 600;
 }
-summary { padding: 10px 0; font-size: 14px; color: #bdbdc4; }
-summary:hover { color: var(--gold); }
+summary { padding: 10px 0; font-size: 14px; color: var(--mid); }
+summary:hover { color: var(--fg); }
 details p { margin: 4px 0 16px; }
 label { display: flex; gap: 16px; align-items: center; }
-select { flex: 1; min-width: 0; padding: 0 10px; }
+select {
+  flex: 1;
+  min-width: 0;
+  padding: 0 36px 0 14px;
+  appearance: none;
+}
+/* The same thin chevron as the fold-outs. */
+label:has(select) { position: relative; }
+label:has(select)::after {
+  content: "";
+  position: absolute;
+  right: 17px;
+  width: 7px;
+  height: 7px;
+  margin-top: -4px;
+  border: solid var(--pale);
+  border-width: 0 1.8px 1.8px 0;
+  rotate: 45deg;
+  pointer-events: none;
+}
 .code {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  background: #1c1c1e;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
-  padding: 10px 10px 10px 14px;
+  padding: 14px;
   margin: 12px 0;
 }
-pre { flex: 1 1 220px; margin: 0; min-width: 0; white-space: pre-wrap; user-select: all; }
-code { font: 14px/1.5 ui-monospace, monospace; }
-.copy { background: var(--gold); color: #17150f; min-width: 84px; border: 0; }
-.copy:hover { background: #ffda79; }
-.copy[data-state] { color: var(--gold); background: #333026; }
-.note, .check, footer { font-size: .9rem; color: #b2b2ba; }
-#privacy, footer { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 18px; }
-footer { margin: 28px 0 24px; font-size: .8rem; padding-top: 6px; }
-#mcp-url { flex-basis: 184px; }
+pre { margin: 0; white-space: pre-wrap; user-select: all; }
+/* A command wraps between its parts, never at the hyphens inside an option. */
+.word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+code { font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.copy { display: block; min-width: 120px; margin-top: 12px; }
+@media (max-width: 639px) { .copy { width: 100%; } }
+.copy[data-state] { color: var(--pale); }
+.note, .check, #listed { font-size: .9rem; color: var(--dim); }
+#privacy, #listed { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 18px; }
+#listed { font-size: .8rem; padding-top: 6px; }
 #mcp-url code { font-size: 13px; }
-footer a { color: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (forced-colors: active) {
   [aria-selected="true"] { border: 2px solid Highlight; }
   .copy { border: 1px solid ButtonText; }
 }
-.primary{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;background:var(--gold);color:#17150f;border:0;border-radius:12px;font:600 16px/1.3 Inter,system-ui,sans-serif;text-decoration:none}
-.primary:hover{background:#ffda79;color:#17150f}
-.hint{margin:18px 0 12px}
-.lede{margin:0 0 28px;color:#c6c6cc;text-wrap:pretty}
-#setup-prompt{font:inherit;color:#c6c6cc;margin:6px 0 18px}
+.primary{display:flex;align-items:center;justify-content:center;width:100%;min-height:52px;font:560 16px/1.3 Inter,system-ui,sans-serif}
+.hint{margin:22px 0 12px}
+.lede{margin:0 0 28px;color:var(--mid);text-wrap:pretty}
+#setup-prompt{font:inherit;color:var(--mid);margin:6px 0 18px}
 #agents>label{margin:0 0 20px}
-#prompt-details>summary,#chat-steps>summary{color:var(--gold)}
+#prompt-details>summary,#chat-steps>summary{color:var(--fg)}
 #tools{border-top:1px solid var(--line);margin-top:28px;padding-top:22px}
 #tools h2{margin:0 0 6px;font-size:1.1rem;font-weight:580}
 table{width:100%;border-collapse:collapse;font-size:.9rem}
 th,td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-weight:400;overflow-wrap:normal}
-thead th,th span{color:#b2b2ba;font-size:.8rem}
+thead th,th span{color:var(--dim);font-size:.8rem}
 th span{display:block}
 th a{display:inline-flex;align-items:center;min-height:24px}
 th:last-child,td:last-child{padding-right:0}
 td code{font-size:13px;white-space:nowrap}
-@media(max-width:375px){th,td{padding-right:8px}td code{font-size:11.5px}.tabs button{font-size:13px;padding-inline:3px}}
-@media (max-width:639px),(pointer:coarse) and (max-height:520px){
-  /* Keep the last links above the phone browser's floating bottom bar. */
-  html{scroll-padding-bottom:calc(112px + env(safe-area-inset-bottom))}
-  footer{padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+/* On a phone, give both call names a full half-row below the tool and result. */
+@media(max-width:440px){
+  table,thead,tbody{display:block}
+  tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px}
+  thead th:first-child{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+  tbody th{grid-column:1/-1;border-bottom:0;padding-bottom:0}
+  tbody td{padding:4px 0 10px}
+  td code{white-space:normal;overflow-wrap:anywhere}
 }
+@media(max-width:375px){th,td{padding-right:8px}td code{font-size:11.5px}.tabs button{font-size:13px;padding-inline:3px}}

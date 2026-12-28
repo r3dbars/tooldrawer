@@ -20,6 +20,14 @@
   transform: none;
   box-shadow: none;
 }
+/* A main key that is switched off goes quiet instead of turning into a grey slab. */
+body.standalone .studio .studio-btn.primary:not(.round):is(:disabled, [aria-disabled="true"]) {
+  opacity: 1;
+  color: light-dark(#85878f, #6d6f7c);
+  background: light-dark(#e9e9ed, #191a20);
+  box-shadow: none;
+  border-color: transparent;
+}
 @media (hover: hover) {
   :where(body.standalone)
     .studio

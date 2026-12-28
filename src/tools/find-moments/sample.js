@@ -367,9 +367,14 @@ async function encodeViaMediaRecorder(canvas, signal) {
 }
 
 export async function findMomentsSample(ctx = {}) {
+  const file = await encodeSample(ctx);
+  return Object.assign(file, { _momentsSample: true });
+}
+
+async function encodeSample(ctx) {
   const { signal, status = () => {} } = ctx;
   signal?.throwIfAborted();
-  status("Creating sample video…", 0);
+  status("Opening sample…", 0);
 
   const canvas = document.createElement("canvas");
   canvas.width = WIDTH;
@@ -428,7 +433,7 @@ export async function findMomentsSample(ctx = {}) {
             signal?.throwIfAborted();
             drawFrame(g, i / FPS);
             await videoTrack.add(i / FPS, 1 / FPS);
-            if (i % FPS === 0) status("Creating sample video…", i / totalFrames);
+            if (i % FPS === 0) status("Opening sample…", i / totalFrames);
           }
           videoTrack.close();
         })(),

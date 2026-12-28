@@ -58,6 +58,14 @@
 .upscale [data-who=finger] .grip{display:block}
 /* The slider for the keyboard. It lies where the chapter stands still for the last time, so whoever gets to it is taken there. */
 .upscale .slide{position:absolute;left:0;bottom:0;width:100%;height:100svh;min-height:520px;margin:0;opacity:0;pointer-events:none}
+/* When the poster is taller than the window, Tab must reveal the lens
+   itself. Its resting place is lower down in the still layout. */
+@media(max-height:519px) and (min-aspect-ratio:1/1){
+  .upscale .slide{min-height:0;height:56svh;bottom:calc(520px - 75svh)}
+}
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (prefers-reduced-motion:reduce){
+  .upscale .slide{top:82svh;bottom:auto}
+}
 
 /* The small print stops before the beak, and where the foot is empty the parrot can still be touched. Its link gets more room round it than the shared style
    gives, so a finger can hit it. Most of that is below, because somebody who touches the small print doesn't want to leave. */
@@ -65,9 +73,6 @@
 .upscale .foot :is(p,a){pointer-events:auto}
 .upscale .foot .small{max-width:min(27em,var(--x) + .06*var(--w) - var(--edge))}
 .upscale .foot .go::before{content:"";position:absolute;inset:-3px -8px -7px}
-/* The ring for the keyboard is drawn a little lower than the shared style has it, so that it stays off the small print. */
-.upscale .foot .go:focus-visible{outline:0}
-.upscale .foot .go:focus-visible::before{inset:6px -8px -6px;outline:2px solid var(--hot);border-radius:6px}
 
 /* Taller than wide: the words go on top in one line, as wide as the page allows, and the parrot under them. He runs off the right, and at the bottom he
    goes into the dark before the small print begins. --print is how high that is. index.js measures it. --free is what is left for him. */

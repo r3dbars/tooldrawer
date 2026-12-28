@@ -27,15 +27,55 @@ const rgb = hex => { const k = new THREE.Color(hex); k.convertLinearToSRGB(); re
 export function createStage({ back, front, still = false }) {
   if (!back.getContext('webgl2', { alpha: true, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__shots })) throw new Error('no WebGL 2');
   const R = new THREE.WebGLRenderer({ canvas: back, alpha: true, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__shots });
-  R.setPixelRatio(1); R.setClearColor(0, 0); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.shadowMap.autoUpdate = false;
+  R.setPixelRatio(1); R.setClearColor(0, 0); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFShadowMap; R.shadowMap.autoUpdate = false;
   const ink = front.getContext('2d'); R.debug.checkShaderErrors = !!window.__shots;
-  // The browser can take the graphics away and give them back. Until then the page works without them.
-  back.addEventListener('webglcontextlost', () => { back.style.visibility = front.style.visibility = 'hidden'; document.documentElement.classList.add('flat'); S.intro?.skip(); });
-  back.addEventListener('webglcontextrestored', () => { scene.environment = new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(), .04).texture; cellWas = 0; sizeWas = ''; back.style.visibility = front.style.visibility = ''; document.documentElement.classList.remove('flat'); });
+  // Only the resulting reflection map lives for the whole page. The room,
+  // cubemap and filter passes are temporary, including after a GPU reset.
+  let environment;
+  const lightRoom = () => {
+    const room = new RoomEnvironment(), generator = new THREE.PMREMGenerator(R);
+    try {
+      environment?.dispose();
+      environment = generator.fromScene(room, .04);
+      return environment.texture;
+    } finally {
+      generator.dispose();
+      room.dispose();
+    }
+  };
+  back.addEventListener('webglcontextlost', () => {
+    S.lost = true;
+    back.style.visibility = front.style.visibility = 'hidden';
+    document.documentElement.classList.add('flat');
+    S.sound?.stop(.05);
+    S.intro?.cancel();
+  });
+  back.addEventListener('webglcontextrestored', () => {
+    try {
+      scene.environment = lightRoom();
+      sizeWas = '';
+      document.documentElement.classList.remove('flat');
+      S.measure();
+      S.settle();
+      back.style.visibility = front.style.visibility = '';
+      S.lost = false;
+      S.wake();
+      S.prepare?.();
+    } catch (error) {
+      document.documentElement.classList.add('flat');
+      console.warn('Could not restore the animation.', error);
+    }
+  });
 
   /* ---------- scene, lens, lamps ---------- */
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 50, 20000);
-  scene.environment = new THREE.PMREMGenerator(R).fromScene(new RoomEnvironment(), .04).texture; scene.environmentIntensity = .32;
+  // The stage itself never moves. Update just the visible chapter trees and
+  // the lights once, even when the foreground and background both render.
+  scene.matrixWorldAutoUpdate = false;
+  const updateVisible = () => {
+    for (const child of scene.children) if (child.visible) child.updateMatrixWorld();
+  };
+  scene.environment = lightRoom(); scene.environmentIntensity = .32;
   const lamp = new THREE.PointLight('#e4eaff', 1, 0, 1), rim = new THREE.PointLight('#8ea2ff', 1, 0, 1), top = new THREE.DirectionalLight('#e8ecff', 1.05);
   top.position.set(-.25, 1, .55);
   // The sun is off unless a chapter asks for it. It is the only light that throws shadows.
@@ -64,7 +104,7 @@ export function createStage({ back, front, still = false }) {
     const w = Math.ceil(S.vw / cell), h = Math.ceil(tall / cell); S.cell = cell; cellWas = cell; const now = [w, h, cell, S.quality].join(); if (now === sizeWas) return; sizeWas = now; blank = false; R.setSize(w, h, false);
     front.width = w; front.height = h; ink.imageSmoothingEnabled = false;
     for (const c of [back, front]) { c.style.width = w * cell + 'px'; c.style.height = h * cell + 'px'; }
-    rt?.dispose(); rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, samples: S.quality ? 4 : 0 });
+    rt?.dispose(); rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, samples: S.quality > 0 ? 4 : 0 });
     pass.uniforms.src.value = rt.texture; pass.uniforms.res.value.set(w, h);
     S.cw = w * cell; S.ch = h * cell; S.D = 2.1 * tall; cam.aspect = w / h; cam.near = 40; cam.far = S.D + 5000; cam.fov = 2 * Math.atan(S.ch / 2 / S.D) * 180 / Math.PI; cam.updateProjectionMatrix();
     // The same lens for HTML: anything with .pin around it can be moved in 3D and will line up with the stage.
@@ -101,10 +141,33 @@ export function createStage({ back, front, still = false }) {
   S.build = c => { if (c.update) return; try { c.update = c.make(S, c) || (() => {}); } catch (e) { console.error('chapter ' + (c.el.id || '?'), e); c.update = () => {}; } c.fresh = true; };
   // Compiles shaders and uploads textures before anyone can see them, so nothing hitches on arrival.
   S.warm = async g => {
-    const was = []; g.traverse(o => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
-    const back_ = () => was.forEach(([o, v, f]) => { o.visible = v; o.frustumCulled = f; });
-    try { if (R.compileAsync && !S.hold) { const p = R.compileAsync(g, cam, scene); back_(); await p; was.forEach(([o]) => { o.visible = true; o.frustumCulled = false; }); } if (!rt) setSize(cellFor(baseCell())); cam.layers.enable(1); R.setRenderTarget(rt); R.render(scene, cam); R.setRenderTarget(null); } catch (e) { console.warn(e); }
-    back_(); cam.layers.set(0);
+    // Restore flags before yielding. A scroll during compilation may have
+    // changed the pose, so never restore a snapshot from a previous frame.
+    const withAllVisible = run => {
+      const was = [];
+      g.traverse(o => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+      // Compile for the same linear target and layers as the real draw.
+      const target = R.getRenderTarget(), mask = cam.layers.mask;
+      try {
+        cam.layers.enable(1);
+        R.setRenderTarget(rt);
+        return run();
+      } finally {
+        R.setRenderTarget(target);
+        cam.layers.mask = mask;
+        for (const [o, visible, culled] of was) { o.visible = visible; o.frustumCulled = culled; }
+      }
+    };
+    try {
+      if (document.hidden || S.lost) return;
+      if (!rt) setSize(cellFor(baseCell()));
+      if (R.compileAsync && !S.hold) await withAllVisible(() => R.compileAsync(g, cam, scene));
+      if (document.hidden || R.getContext().isContextLost()) return;
+      withAllVisible(() => {
+        updateVisible();
+        R.render(scene, cam);
+      });
+    } catch (e) { console.warn(e); }
   };
   // Things that must be drawn over the page instead of behind it (a pencil on top of text, a lens on top of a photo).
   const over = new Set();
@@ -155,7 +218,7 @@ export function createStage({ back, front, still = false }) {
     f.mouse.x = m.x - c.x; f.mouse.y = m.y + y - c.y0; f.mouse.nx = m.nx; f.mouse.ny = m.ny; f.mouse.idle = m.idle; f.mouse.down = m.down; f.mouse.touch = m.touch;
     c.group.position.set(c.x, -c.y0, 0); return f;
   };
-  const drawn = o => o.visible && (o.isMesh || o.isPoints || o.isLine || o.isSprite || o.children.some(drawn));
+  const drawn = o => o.visible && ((o.layers.isEnabled(0) && (o.isMesh || o.isPoints || o.isLine || o.isSprite)) || o.children.some(drawn));
   S.settle = () => S.chapters.forEach(c => { c.fresh = true; });
   let lx = 0, ly = 0, bent = 1, first = true;
   S.frame = dt => {
@@ -180,13 +243,22 @@ export function createStage({ back, front, still = false }) {
     cam.position.set(S.cw / 2, -(y + S.ch / 2), S.D); cam.rotation.set(0, 0, 0);
     pass.uniforms.hard.value = hard; pass.uniforms.expo.value = expo; pass.uniforms.off.value.set(0, -(Math.round(flow / cell) % 8)); // it repeats every 8 rows, and big numbers lose their precision in the shader
     let any = false; for (const o of over) if (shown(o)) { any = true; break; }
+    const live = scene.children.some(drawn);
+    if (any || live) updateVisible();
     if (any || front.dataset.on) {
       ink.clearRect(0, 0, front.width, front.height);
-      if (any) { cam.layers.set(1); R.setRenderTarget(rt); R.clear(); R.render(scene, cam); R.setRenderTarget(null); R.clear(); R.render(paper, flat); ink.drawImage(back, 0, 0); front.dataset.on = 1; } else delete front.dataset.on;
+      if (any) { cam.layers.set(1); R.setRenderTarget(rt); R.render(scene, cam); R.setRenderTarget(null); R.render(paper, flat); ink.drawImage(back, 0, 0); front.dataset.on = 1; } else delete front.dataset.on;
     }
-    // Nothing on the stage: draw it empty once, then rest.
-    const live = scene.children.some(drawn); if (!live && blank && !any) return; blank = !live;
-    cam.layers.set(0); R.setRenderTarget(rt); R.clear(); R.render(scene, cam); R.setRenderTarget(null); R.clear(); R.render(paper, flat);
+    // Foreground-only scenes already have their pixels on the top canvas.
+    // A clear is enough to leave the back transparent, without a second pass.
+    cam.layers.set(0);
+    if (!live) {
+      if (!blank || any) R.clear();
+      blank = true;
+      return;
+    }
+    blank = false;
+    R.setRenderTarget(rt); R.render(scene, cam); R.setRenderTarget(null); R.render(paper, flat);
   };
 
   /* ---------- pointer ---------- */
@@ -195,10 +267,24 @@ export function createStage({ back, front, still = false }) {
   for (const n of ['pointerup', 'pointercancel', 'blur']) addEventListener(n, () => { m.down = false; }, { passive: true });
 
   /* ---------- the clock ---------- */
+  // At the top the resting wordmark is SVG. Stop the clock entirely until
+  // someone scrolls, points at it, replays it or changes the viewport.
+  let queued = false;
+  const wake = () => {
+    if (queued || S.lost || document.hidden) return;
+    queued = true;
+    last = performance.now();
+    requestAnimationFrame(tick);
+  };
   let last = 0, slow = 0, fastest = 99, calm = 0, back_up = 0; S.pace = [];
   const tick = now => {
-    requestAnimationFrame(tick); const gap = now - last; last = now; if (S.hold || document.hidden) return;
+    queued = false;
+    if (S.lost || document.hidden) return;
+    const gap = now - last; last = now;
+    if (S.hold) return wake();
     S.frame(clamp(gap / 1000, .001, .05));
+    if (still || (blank && !S.scroll && !S.takeover && S.name?.flat && !S.name.over && !S.sound.talking)) return;
+    if (!queued) { queued = true; requestAnimationFrame(tick); }
     // If a machine really can't keep up, first stop smoothing edges, then use bigger pixels.
     // A browser that saves energy at 30 frames a second is not a slow machine.
     if (gap > 4) fastest = Math.min(fastest, gap);
@@ -206,19 +292,35 @@ export function createStage({ back, front, still = false }) {
       // One stall is not a slow machine: after six smooth seconds it gets another chance, twice at most.
       calm = gap < fastest * 1.35 ? calm + gap : Math.max(0, calm - gap * 8); if (S.quality < 1 && calm > 6000 && back_up < 2) { S.quality++; back_up++; calm = 0; cellWas = 0; } }
   };
-  S.start = () => { S.measure(); if (still) { const go = () => S.frame(.016); addEventListener('scroll', () => requestAnimationFrame(go), { passive: true }); S.redraw = go; go(); } else requestAnimationFrame(t => { last = t; tick(t); }); };
+  S.wake = wake;
+  S.start = () => {
+    S.measure();
+    addEventListener('scroll', wake, { passive: true });
+    document.addEventListener('visibilitychange', wake);
+    if (still) S.redraw = wake;
+    wake();
+  };
   // A window that changes its size keeps its place: the same moment of the same part. Not when a phone's address bar comes and goes, because then no part changes.
   let stay = null, until = 0; const shape = () => S.vw + ' ' + S.chapters.map(c => Math.round(c.h)).join();
   const place = () => {
     const y = S.scroll, mid = y + S.vh / 2, c = S.chapters.find(c => c.top <= mid && mid < c.top + c.h); if (y < 2 || !c) return () => (y < 2 ? 0 : 1e7);
+    // Zoom can turn a single screen into a long list. Keep the focused
+    // control in this chapter visible when its position in the list changes.
+    const control = c.el.querySelector(':focus-visible');
+    const restore = fallback => {
+      if (c.run || !control || control !== document.activeElement) return fallback;
+      const box = control.getBoundingClientRect(), bar = document.getElementById('hd').offsetHeight;
+      if (!box.height || box.height > S.vh - bar) return fallback;
+      return scrollY + box.top + (box.height - S.vh - bar) / 2;
+    };
     // A pinned section can become a scrolling list on rotation. Use its available travel in either layout.
     const travel = () => c.run || Math.max(0, c.h - S.vh), length = travel();
-    if (!length || c.pin === c.el) { const k = (mid - c.top) / c.h; return () => c.top + k * c.h - S.vh / 2; }
-    if (y < c.top) { const k = (y - c.top) / S.vh; return () => c.top + k * S.vh; }
-    if (y > c.top + length) { const k = (y - c.top - length) / S.vh; return () => c.top + travel() + k * S.vh; }
-    const k = (y - c.top) / length; return () => c.top + k * travel();
+    if (!length || c.pin === c.el) { const k = (mid - c.top) / c.h; return () => restore(c.top + k * c.h - S.vh / 2); }
+    if (y < c.top) { const k = (y - c.top) / S.vh; return () => restore(c.top + k * S.vh); }
+    if (y > c.top + length) { const k = (y - c.top - length) / S.vh; return () => restore(c.top + travel() + k * S.vh); }
+    const k = (y - c.top) / length; return () => restore(c.top + k * travel());
   };
-  const again = () => { const was = shape(); S.measure(); if (stay && performance.now() < until && !S.takeover && shape() !== was) { scrollTo({ top: Math.max(0, stay()), behavior: 'instant' }); S.settle(); } if (still && !S.hold) S.frame(.016); };
+  const again = () => { const was = shape(); S.measure(); if (stay && performance.now() < until && !S.takeover && shape() !== was) { scrollTo({ top: Math.max(0, stay()), behavior: 'instant' }); S.settle(); } wake(); };
   for (const k of ['wheel', 'touchstart', 'keydown']) addEventListener(k, () => { stay = null; }, { passive: true });
   addEventListener('resize', () => { const now = performance.now(); if (!stay || now > until) stay = place(); until = now + 400; again(); }); new ResizeObserver(again).observe(document.body); document.fonts?.ready.then(again);
   return S;

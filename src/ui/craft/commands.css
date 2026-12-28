@@ -10,16 +10,16 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   min-height: 36px;
-  padding: 0 6px;
+  padding: 0 0 0 6px;
   color: var(--td-ink);
   border-radius: 7px;
 }
 #td-actions svg {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
 }
 #td-actions kbd {
   font: 500 11px/18px var(--sans);
@@ -94,9 +94,9 @@
   caret-color: var(--td-accent);
 }
 #td-commands .td-filter:focus-within {
-  border-color: var(--td-gold);
+  border-color: var(--td-accent);
 }
-#td-commands button,
+#td-commands button:not(.x-btn),
 #td-commands kbd {
   font-weight: 500;
   font-family: inherit;
@@ -115,6 +115,13 @@
   content: "";
   position: absolute;
   inset: -12px -6px;
+}
+#td-commands .x-btn {
+  margin-right: -6px;
+  color: var(--soft);
+}
+#td-commands .td-filter .x-btn::after {
+  content: none;
 }
 #td-list:empty {
   display: none;
@@ -150,11 +157,8 @@
   padding: 4px 16px 8px;
 }
 @media (max-width: 560px) {
-  body.standalone .topbar .tb-right {
-    gap: 7px;
-  }
   #td-actions {
-    min-width: 38px;
+    min-width: 44px;
     min-height: 44px;
     justify-content: center;
   }

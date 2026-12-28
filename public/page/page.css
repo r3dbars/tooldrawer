@@ -1,0 +1,135 @@
+/* Colors, header, footer and fold-outs shared by every page around the tools.
+   The Worker pages get this inline at build time. The static pages link it. */
+@font-face {
+  font-family: Inter;
+  src: url(/fonts/inter.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: dark;
+  --bg: #050506;
+  --fg: #f7f7f8;
+  --mid: #c3c4cf;
+  --dim: #9092a0;
+  --line: #1d1e24;
+  --edge: #2a2b33;
+  --panel: #0f1014;
+  --hover: #191a20;
+  --raised: #292a32;
+  --blue: #3f55ff;
+  --pale: #a9b9ff;
+  --lip: #ff5428;
+  --page: 700px;
+  --pad: 32px;
+  --top: 28px;
+  background: var(--bg);
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 400 16px/1.6 Inter, system-ui, sans-serif;
+  letter-spacing: -.018em;
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible { outline: 2px solid var(--pale); outline-offset: 3px; border-radius: 4px; }
+::selection { background: color-mix(in srgb, var(--blue) 55%, transparent); color: #fff; }
+
+/* Header and footer */
+.top, .foot {
+  box-sizing: border-box;
+  width: min(100%, var(--page));
+  margin: 0 auto;
+  padding-inline: max(var(--pad), env(safe-area-inset-left)) max(var(--pad), env(safe-area-inset-right));
+}
+.top { padding-top: calc(48px + env(safe-area-inset-top)); }
+.top nav { display: flex; align-items: center; gap: 6px; }
+.top a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 580;
+  letter-spacing: -.02em;
+  white-space: nowrap;
+  text-decoration: none;
+  border-radius: 12px;
+}
+.top a:first-child { margin-right: auto; border-radius: 6px; }
+.top .td-wordmark { display: block; width: 152px; height: auto; }
+.top .github { width: 44px; }
+.top :is(.feedback-link, .add-ai) { padding: 0 12px; background: var(--hover); }
+.foot { margin-top: 48px; padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+.foot-links { display: flex; align-items: center; gap: 0 20px; }
+.foot-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.foot .td-sound { width: 44px; height: 44px; margin-left: auto; margin-right: -12px; color: var(--dim); }
+@media (hover: hover) {
+  .top :is(.feedback-link, .add-ai):hover { background: var(--raised); }
+  .foot-links a:hover { color: var(--fg); }
+}
+@media (max-width: 639px) {
+  :root { --pad: 20px; --top: 20px; }
+  .top { padding-top: calc(24px + env(safe-area-inset-top)); }
+}
+@media (max-width: 500px) {
+  .top nav { gap: 4px; }
+  .top .td-wordmark { width: clamp(86px, 28vw, 126px); }
+  .top :is(.feedback-link, .add-ai) { padding: 0 clamp(7px, 2.2vw, 11px); font-size: clamp(12px, 3.4vw, 14px); }
+}
+/* Keep the last links above a phone browser's floating bottom bar. */
+@media (max-width: 639px), (pointer: coarse) and (max-height: 520px) {
+  html { scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
+  .foot { padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
+}
+
+/* Fold-outs: one thin chevron at the right that turns over when open. */
+summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  list-style: none;
+  cursor: pointer;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 4px 0;
+  border: solid var(--pale);
+  border-width: 0 1.8px 1.8px 0;
+  rotate: 45deg;
+}
+details[open] > summary::after { rotate: 225deg; margin-bottom: -4px; }
+@media (prefers-reduced-motion: no-preference) {
+  summary::after { transition: rotate .18s ease, margin .18s ease; }
+}
+
+/* The main key: white, with an orange edge it presses down onto. */
+.key, .key:hover {
+  color: #0a0a0c;
+  background: var(--fg);
+  border: 0;
+  border-radius: 14px;
+  box-shadow: 0 5px var(--lip);
+  text-decoration: none;
+}
+@media (hover: hover) { .key:hover { background: #fff; } }
+.key:active { translate: 0 4px; box-shadow: 0 1px var(--lip); }
+@media (prefers-reduced-motion: no-preference) {
+  .key { transition: translate .09s ease, box-shadow .09s ease; }
+}
+@media (forced-colors: active) { .key { border: 1px solid ButtonText; } }

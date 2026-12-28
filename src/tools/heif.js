@@ -40,6 +40,8 @@ function full(b, box) {
 const HEVC = /^(heic|heix|hevc|hevx|heim|heis|hevm|hevs)$/i;
 const HEIF = /^(heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1|avif|avis)$/i;
 const HEVC_ITEM = /^(hvc1|hev1)$/;
+// A 12 megapixel photo has 48 tiles, a 50 megapixel one 192 and a long panorama about 250.
+const MAX_TILES = 1024;
 
 export function heifBrand(bytes) {
   return bytes?.length >= 12 && four(bytes, 4) === "ftyp" ? four(bytes, 8) : "";
@@ -61,7 +63,10 @@ export function shouldDecodeHevc(bytes, source) {
 
 export function sizeAfter(width, height, transforms) {
   let w = width, h = height;
-  for (const t of transforms) if (t.type === "irot" && t.value % 180) [w, h] = [h, w];
+  for (const t of transforms) {
+    if (t.type === "irot" && t.value % 180) [w, h] = [h, w];
+    if (t.type === "clap") [w, h] = [t.width, t.height];
+  }
   return { width: w, height: h };
 }
 
@@ -183,6 +188,7 @@ function parseMeta(b) {
     const { version, data } = full(b, iref);
     for (const child of boxes(b, data, iref.end)) {
       let p = child.payload;
+      if (child.type !== "dimg") continue;
       const from = version ? u32(b, p) : u16(b, p);
       p += version ? 4 : 2;
       const n = u16(b, p);
@@ -236,13 +242,47 @@ function ispeOf(b, item) {
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
-function transformsOf(b, item) {
+// Clean aperture offsets are signed fractions relative to the two centres.
+// A half-pixel offset is common for odd photos padded to even dimensions.
+// Leave fractional pixel boundaries to a native decoder instead of rounding.
+function aperture(b, box, size) {
+  const p = box.payload;
+  if (box.end - p !== 32) return null;
+  const width = u32(b, p) / u32(b, p + 4), height = u32(b, p + 8) / u32(b, p + 12);
+  const dx = 2 * (u32(b, p + 16) | 0) / u32(b, p + 20);
+  const dy = 2 * (u32(b, p + 24) | 0) / u32(b, p + 28);
+  const left = (size.width - width + dx) / 2, top = (size.height - height + dy) / 2;
+  if (![width, height, dx, dy, left, top].every(Number.isInteger) || width <= 0 || height <= 0 ||
+      left < 0 || top < 0 || left + width > size.width || top + height > size.height) return null;
+  return { type: "clap", left, top, width, height };
+}
+
+function transformsOf(b, item, width, height) {
   const out = [];
   for (const p of item?.props ?? []) {
+    if (p.type === "clap") {
+      const crop = aperture(b, p, sizeAfter(width, height, out));
+      if (!crop) return null;
+      out.push(crop);
+    }
     if (p.type === "irot" && p.payload < p.end) out.push({ type: "irot", value: (b[p.payload] & 3) * 90 });
     if (p.type === "imir" && p.payload < p.end) out.push({ type: "imir", value: b[p.payload] & 1 });
   }
   return out;
+}
+
+// iPhones save photos in Display P3, and so do many Samsung phones under a longer
+// name. Older iPhones say so only in the photo's color profile and Samsungs name
+// other colors in the HEVC data, so a decoder has to be told.
+const P3_PROFILE = /Display P3|DCI-P3 D65 Gamut with sRGB Transfer/;
+function isDisplayP3(b, item) {
+  return !!item?.props.some((p) => p.type === "colr" && four(b, p.payload) === "prof" &&
+    P3_PROFILE.test(ascii(b.subarray(p.payload + 4, p.end))));
+}
+function ascii(b) {
+  let s = "";
+  for (const c of b) if (c) s += String.fromCharCode(c);
+  return s;
 }
 
 function hvcCOf(b, item) {
@@ -261,7 +301,7 @@ function readGrid(data) {
   const width = wide ? u32(data, p) : u16(data, p);
   p += wide ? 4 : 2;
   const height = wide ? u32(data, p) : u16(data, p);
-  if (!(rows > 0 && cols > 0 && width > 0 && height > 0) || rows * cols > 64) return null;
+  if (!(rows > 0 && cols > 0 && width > 0 && height > 0) || rows * cols > MAX_TILES) return null;
   return { rows, cols, width, height };
 }
 
@@ -281,7 +321,8 @@ export function heifDisplaySize(bytes) {
     width = grid.width;
     height = grid.height;
   } else return null;
-  return sizeAfter(width, height, transformsOf(bytes, item));
+  const transforms = transformsOf(bytes, item, width, height);
+  return transforms && sizeAfter(width, height, transforms);
 }
 
 function hevcTile(b, item, meta) {
@@ -296,24 +337,36 @@ export function parseHevcStill(bytes) {
   const meta = parseMeta(bytes);
   const item = meta?.items.get(meta.primary);
   if (!item) return null;
-  const transforms = transformsOf(bytes, item);
+  // Only take the primary image's colour property. A thumbnail may use a
+  // different matrix, and an ICC profile has a different payload entirely.
+  const colr = item.props.find(p => p.type === "colr" && p.payload + 11 <= p.end && four(bytes, p.payload) === "nclx");
+  const nclx = colr && { primaries: u16(bytes, colr.payload + 4), transfer: u16(bytes, colr.payload + 6), matrix: u16(bytes, colr.payload + 8), fullRange: !!(bytes[colr.payload + 10] & 0x80) };
+  function still(width, height, tiles, p3) {
+    const transforms = transformsOf(bytes, item, width, height);
+    return transforms && { width, height, transforms, p3, nclx, tiles };
+  }
   if (HEVC_ITEM.test(item.type)) {
     const tile = hevcTile(bytes, item, meta);
     if (!tile) return null;
-    return { width: tile.width, height: tile.height, transforms, tiles: [{ ...tile, x: 0, y: 0 }] };
+    return still(tile.width, tile.height, [{ ...tile, x: 0, y: 0 }], isDisplayP3(bytes, item));
   }
   if (item.type !== "grid") return null;
   const grid = readGrid(itemData(bytes, item, meta.idat));
   const dimg = meta.refs.get(item.id);
-  if (!grid || dimg?.type !== "dimg" || !dimg.to.length) return null;
+  if (!grid || dimg?.type !== "dimg" || dimg.to.length !== grid.rows * grid.cols) return null;
+  // The profile is on the whole photo or, on an iPhone 8, on each tile.
+  const p3 = isDisplayP3(bytes, item) || isDisplayP3(bytes, meta.items.get(dimg.to[0]));
   const tiles = [];
-  const n = Math.min(dimg.to.length, grid.rows * grid.cols);
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < dimg.to.length; i++) {
     const tile = hevcTile(bytes, meta.items.get(dimg.to[i]), meta);
     if (!tile) return null;
+    // Tiles have a common stride. The outside edge can be cropped, but
+    // missing coverage would silently turn into transparent pixels.
+    if (i && (tile.width !== tiles[0].width || tile.height !== tiles[0].height)) return null;
+    if (tile.width * grid.cols < grid.width || tile.height * grid.rows < grid.height) return null;
     tiles.push({ ...tile, x: (i % grid.cols) * tile.width, y: Math.floor(i / grid.cols) * tile.height });
   }
-  return { width: grid.width, height: grid.height, transforms, tiles };
+  return still(grid.width, grid.height, tiles, p3);
 }
 
 export function hevcCodec(hvcC) {
