@@ -87,9 +87,10 @@ test("CLI and stdio MCP hand off saved transcripts without returning their conte
     ]) {
       const cliPath = join(dir, `CLI ${words.length} #50% café.${ext}`);
       const path = join(dir, `MCP ${words.length} #50% café.${ext}`);
-      const receipt = await cli(inputPath, cliPath);
+      // file:// may encode even the dot or a letter of the extension.
+      const receipt = await cli(inputPath, ext === "srt" ? pathToFileURL(cliPath).href.replace(/\.srt$/, "%2Esrt") : cliPath);
       assert.equal(receipt.ok, true);
-      const reply = await mcp(inputPath, path);
+      const reply = await mcp(inputPath, ext === "srt" ? pathToFileURL(path).href.replace(/\.srt$/, ".%73rt") : path);
       assert.ok(!reply.isError, reply.content[0].text);
       assert.doesNotMatch(JSON.stringify(reply), /Marigold/);
       const saved = await readFile(path);

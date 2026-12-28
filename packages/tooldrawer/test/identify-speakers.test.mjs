@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { twoSpeakerSample, writeConversation } from "./fixtures/speech-drafts.mjs";
 import {
   identifySpeakers,
   identifySpeakersCacheStatus,
@@ -15,12 +16,12 @@ import { sha256 } from "../src/core/io.mjs";
 import { wavHeader } from "../src/shared/encode-wav.js";
 
 const BENCH_MODELS = "/private/tmp/td-bench-speakers/models/nemotron-q4";
-const KOBE_WAV = "/private/tmp/td-bench-speakers/kobe_90s.wav";
-const KOBE_TRANSCRIPT = "/private/tmp/td-bench-speakers/kobe_90s_transcript.json";
+const INTERVIEW_WAV = "/private/tmp/td-bench-speakers/interview_90s.wav";
+const INTERVIEW_TRANSCRIPT = "/private/tmp/td-bench-speakers/interview_90s_transcript.json";
 const HAS_LOCAL_BENCH =
   existsSync(join(BENCH_MODELS, "model_q4.onnx")) &&
   existsSync(join(BENCH_MODELS, "model_q4.onnx_data")) &&
-  existsSync(KOBE_WAV);
+  existsSync(INTERVIEW_WAV) && existsSync(INTERVIEW_TRANSCRIPT);
 
 async function makeTempCacheWithSymlinks() {
   const dir = await mkdtemp(join(tmpdir(), "td-is-test-cache-"));
@@ -99,6 +100,13 @@ test("identifySpeakers validates options and fails fast offline when cache is em
       /Output file already exists/i,
     );
 
+    const captions = join(dir, "話者 #1.srt");
+    await writeFile(captions, "keep");
+    await assert.rejects(
+      () => identifySpeakers({ inputPath: wavPath, outputPath: pathToFileURL(captions).href.replace(/\.srt$/, "%2Esrt"), offline: true }),
+      /Output file already exists/i,
+    );
+
     await assert.rejects(
       () => identifySpeakers({ inputPath: wavPath, outputPath: join(dir, "offline.json"), offline: true }),
       /offline mode is on/i,
@@ -113,24 +121,30 @@ test("identifySpeakers validates options and fails fast offline when cache is em
 });
 
 test(
-  "integration: identifySpeakers detects 2 speakers on kobe_90s.wav and aligns transcript across JSON/SRT/VTT/TXT",
-  { skip: !HAS_LOCAL_BENCH && "needs local Nemotron Q4 bench files at /private/tmp/td-bench-speakers" },
-  async () => {
-    const cacheDir = await makeTempCacheWithSymlinks();
+  "integration: identifySpeakers detects 2 speakers in 90 seconds and aligns transcript across JSON/SRT/VTT/TXT",
+  async t => {
+    if (!HAS_LOCAL_BENCH) {
+      if (!(await identifySpeakersCacheStatus()).ready) return t.skip("needs cached Nemotron Q4 weights");
+      if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg to build the speech samples");
+    }
+    const cacheDir = HAS_LOCAL_BENCH ? await makeTempCacheWithSymlinks() : null;
     const outDir = await mkdtemp(join(tmpdir(), "td-is-int-"));
     const prevCache = process.env.TOOLDRAWER_CACHE_DIR;
-    process.env.TOOLDRAWER_CACHE_DIR = cacheDir;
+    if (cacheDir) process.env.TOOLDRAWER_CACHE_DIR = cacheDir;
 
     try {
+      const { inputPath, transcriptPath } = HAS_LOCAL_BENCH
+        ? { inputPath: INTERVIEW_WAV, transcriptPath: INTERVIEW_TRANSCRIPT }
+        : await writeConversation(outDir);
       const status = await identifySpeakersCacheStatus();
       assert.equal(status.ready, true);
       assert.equal(status.missingBytes, 0);
 
       // 1. Diarize without transcript -> default JSON format + verify strictly monotonic progress.
       const progressEvents = [];
-      const jsonOut = join(outDir, "kobe.json");
+      const jsonOut = join(outDir, "speakers.json");
       const rJson = await identifySpeakers({
-        inputPath: KOBE_WAV,
+        inputPath,
         outputPath: jsonOut,
         offline: true,
         onProgress: (ev) => {
@@ -166,10 +180,10 @@ test(
       assert.equal(parsed.turns.length, rJson.turnCount);
 
       // 2. Diarize WITH transcript + custom speakerNames -> TXT, SRT, VTT.
-      const txtOut = join(outDir, "kobe.txt");
+      const txtOut = join(outDir, "speakers.txt");
       const rTxt = await identifySpeakers({
-        inputPath: KOBE_WAV,
-        transcriptPath: KOBE_TRANSCRIPT,
+        inputPath,
+        transcriptPath,
         speakerNames: ["Host", "Guest"],
         outputPath: txtOut,
         offline: true,
@@ -186,10 +200,10 @@ test(
       assert.match(txtBody, /\d{2}:\d{2} Host:/);
       assert.match(txtBody, /\d{2}:\d{2} Guest:/);
 
-      const srtOut = join(outDir, "kobe.srt");
+      const srtOut = join(outDir, "speakers.srt");
       const rSrt = await identifySpeakers({
-        inputPath: KOBE_WAV,
-        transcriptPath: KOBE_TRANSCRIPT,
+        inputPath,
+        transcriptPath,
         speakerNames: ["Host", "Guest"],
         outputPath: srtOut,
         offline: true,
@@ -201,10 +215,10 @@ test(
       assert.ok(srtBlocks.length > rSrt.turnCount, `expected caption-sized SRT cues (${srtBlocks.length}) > merged turns (${rSrt.turnCount})`);
       assert.equal(rSrt.overlapCount, rSrt.turns.filter((t) => t.overlap).length);
 
-      const vttOut = join(outDir, "kobe.vtt");
+      const vttOut = join(outDir, "speakers.vtt");
       await identifySpeakers({
-        inputPath: KOBE_WAV,
-        transcriptPath: KOBE_TRANSCRIPT,
+        inputPath,
+        transcriptPath,
         speakerNames: ["Host", "Guest"],
         outputPath: vttOut,
         offline: true,
@@ -213,36 +227,20 @@ test(
       assert.ok(vttBody.startsWith("WEBVTT\n\n"));
       assert.match(vttBody, /<v Guest>/);
 
-      // 3. Also verify our composed 2-speaker browser sample WAV detects 2 speakers cleanly!
-      const speechDir = fileURLToPath(new URL("../../../public/examples/speech/v1/", import.meta.url));
-      if (existsSync(join(speechDir, "af_heart-draft.mp3")) && existsSync(join(speechDir, "am_michael-draft.mp3"))) {
-        const { composeTwoSpeakerConversation } = await import("../../../src/tools/identify-speakers/sample.js");
-        const decode16k = (p) => {
-          const buf = execFileSync("ffmpeg", ["-v", "error", "-i", p, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"]);
-          return new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
-        };
-        const pcm = composeTwoSpeakerConversation(
-          decode16k(join(speechDir, "af_heart-draft.mp3")),
-          decode16k(join(speechDir, "am_michael-draft.mp3")),
-          16000,
-        );
-        const i16 = new Int16Array(pcm.length);
-        for (let i = 0; i < pcm.length; i++) i16[i] = Math.round(Math.max(-1, Math.min(1, pcm[i])) * 32767);
-        const sampleWav = join(outDir, "sample-2spk.wav");
-        await writeFile(sampleWav, Buffer.concat([Buffer.from(wavHeader(i16.byteLength, 16000, 1)), Buffer.from(i16.buffer)]));
-
-        const rSample = await identifySpeakers({
-          inputPath: sampleWav,
-          outputPath: join(outDir, "sample-2spk.json"),
-          offline: true,
-        });
-        assert.equal(rSample.speakerCount, 2, "composed 2-speaker sample must detect 2 distinct speakers");
-        assert.ok(rSample.turnCount >= 4, `expected >= 4 turns, got ${rSample.turnCount}`);
-      }
+      // The shorter browser sample must also preserve both speakers and all four turns.
+      const sampleWav = join(outDir, "sample-2spk.wav");
+      await writeFile(sampleWav, twoSpeakerSample());
+      const rSample = await identifySpeakers({
+        inputPath: sampleWav,
+        outputPath: join(outDir, "sample-2spk.json"),
+        offline: true,
+      });
+      assert.equal(rSample.speakerCount, 2, "composed 2-speaker sample must detect 2 distinct speakers");
+      assert.ok(rSample.turnCount >= 4, `expected >= 4 turns, got ${rSample.turnCount}`);
     } finally {
       if (prevCache === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
       else process.env.TOOLDRAWER_CACHE_DIR = prevCache;
-      await rm(cacheDir, { recursive: true, force: true });
+      if (cacheDir) await rm(cacheDir, { recursive: true, force: true });
       await rm(outDir, { recursive: true, force: true });
     }
   },

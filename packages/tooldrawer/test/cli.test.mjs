@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -138,6 +138,18 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(parseCleanJsonStdout((await runCli(["--json"])).stdout, "--json alone").ok, false);
   });
 
+  it("accepts --offline throughout discovery without changing the result", async () => {
+    for (const args of [["list", "--index"], ["schema", "speak"], ["capabilities"]]) {
+      const plain = await runCli([...args, "--json"]);
+      assert.equal(plain.code, 0);
+      for (const command of [["--offline", ...args], [...args, "--offline"]]) {
+        const offline = await runCli([...command, "--json"]);
+        assert.equal(offline.code, 0, offline.stdout);
+        assert.equal(offline.stdout, plain.stdout);
+      }
+    }
+  });
+
   it("prints the package version with --version", async () => {
     const res = await runCli(["--version"]);
     assert.equal(res.code, 0, res.stderr);
@@ -184,6 +196,62 @@ describe("tooldrawer CLI contract", () => {
     assert.match(output.stderr, /^Waiting for text on stdin\. .*--text-file\.\n$/);
     assert.equal(code, 2);
     assert.match(assertValidJsonError(output, "empty stdin").error.message, /empty/);
+  });
+
+  it("returns one aborted receipt if interrupted while waiting on stdin", {
+    skip: process.platform === "win32" && "requires POSIX signals",
+  }, async () => {
+    const child = spawn(process.execPath, [BIN_PATH, "speak", "--offline", "--json"], { timeout: 15_000 });
+    let stdout = "";
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.once("data", () => child.kill("SIGINT"));
+    const code = await new Promise(resolve => child.on("close", resolve));
+    assert.equal(code, 1, stdout);
+    const result = parseCleanJsonStdout(stdout, "cancelled pipe");
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, "aborted");
+    assert.equal(result.error.exitCode, code);
+  });
+
+  it("rejects a named pipe for --overrides-file without waiting for a writer", {
+    skip: process.platform === "win32" && "requires a POSIX FIFO",
+  }, () => {
+    const pipe = path.join(tmpDir, "private changes.json");
+    execFileSync("mkfifo", [pipe]);
+    const args = ["reframe-video", "unused.mp4", "--overrides-file", pipe, "--offline", "--json"];
+    const result = spawnSync(process.execPath, [BIN_PATH, ...args], {
+      encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stdout);
+    const { error } = parseCleanJsonStdout(result.stdout, "framing overrides");
+    assert.equal(error.code, "invalid_input");
+    assert.match(error.message, /--overrides-file/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private changes/);
+  });
+
+  it("rejects empty script paths, binary input and invalid UTF-8 before synthesis", async () => {
+    const script = path.join(tmpDir, "unreadable café 旅.txt");
+    const env = { TOOLDRAWER_CACHE_DIR: path.join(tmpDir, "empty"), QA_MODEL_DIR: path.join(tmpDir, "no-fallback") };
+    const speak = (args, stdinText) => runCli(["speak", ...args, "--offline", "--json"], { env, stdinText });
+    for (const args of [["--text-file="], ["--text-file", script]]) {
+      const result = await speak(args, "Do not read this instead.");
+      assert.equal(result.code, 2, result.stdout);
+      assert.match(assertValidJsonError(result, "script path").error.message, /text-file/);
+      assert.doesNotMatch(result.stdout + result.stderr, /unreadable café|Do not read/);
+    }
+    for (const [bytes, message] of [
+      [Buffer.from([72, 105, 0xff]), /UTF-8/],
+      [Buffer.from("Hi\0there"), /UTF-8/],
+      [Buffer.alloc(150_000, 97), /too long/],
+    ]) {
+      await writeFile(script, bytes);
+      for (const result of [await speak(["--text-file", script]), await speak([], bytes)]) {
+        assert.equal(result.code, 2, result.stdout);
+        assert.match(assertValidJsonError(result, "script contents").error.message, message);
+        assert.doesNotMatch(result.stdout + result.stderr, /unreadable café|Hi.there/);
+      }
+    }
   });
 
   it("bundles the packages the MCP server imports, so an install never resolves them", async () => {
@@ -506,7 +574,29 @@ describe("tooldrawer CLI contract", () => {
     for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "edit-video", "add-captions", "reframe-video", "find-moments", "identify-speakers", "remove-music"]) {
       const res = await runCli([command, missing, "--offline", "--json"]);
       const payload = assertValidJsonError(res, `${command} --offline`);
+      assert.doesNotMatch(res.stdout + res.stderr, /missing-input|tooldrawer-cli-test/);
       assert.match(payload.error.message, /not found/i, `${command}: --offline must parse, then fail on the file`);
+    }
+  });
+
+  it("gives a file-specific fix before loading a model, in JSON and in the terminal", async () => {
+    for (const [command, name, bytes, hint] of [
+      ["cutout", "canary.png", "not an image", /PNG or JPEG/],
+      ["upscale", "canary.png", "", /complete copy/],
+      ["remove-music", "canary.wav", "RIFF\x04\0\0\0WAVE", /PCM WAV/],
+      // The media box promises more bytes than the file holds.
+      ["find-moments", "canary.mp4", "\0\0\0\x40mdatx", /complete copy/],
+    ]) {
+      const file = path.join(tmpDir, name);
+      await writeFile(file, bytes);
+      const result = await runCli([command, file, "--offline", "--json"]);
+      assert.equal(result.code, 2, command);
+      assert.match(assertValidJsonError(result, command).error.hint, hint);
+      assert.doesNotMatch(result.stdout + result.stderr, /canary|tooldrawer-cli-test|--help/);
+      const terminal = await runCli([command, file, "--offline"]);
+      assert.equal(terminal.code, 2);
+      assert.match(terminal.stderr, hint);
+      assert.doesNotMatch(terminal.stdout + terminal.stderr, /canary|tooldrawer-cli-test|--help/);
     }
   });
 
@@ -540,6 +630,27 @@ describe("tooldrawer CLI contract", () => {
       const res = await runCli(args);
       assert.equal(res.code, 2, `${label}: expected exit 2, got ${res.code}`);
       assertValidJsonError(res, label);
+    }
+  });
+
+  it("keeps malformed transcript and framing data out of JSON errors", async () => {
+    const video = path.join(tmpDir, "review.mp4");
+    const file = path.join(tmpDir, "private-name 旅.json");
+    const text = "SENSITIVE material";
+    await writeFile(video, "never decoded");
+    await writeFile(file, text);
+    for (const args of [
+      ["reframe-video", video, "--overrides", text],
+      ["reframe-video", video, "--overrides-file", file],
+      ["reframe-video", video, "--analysis-in", file],
+      ["identify-speakers", video, "--transcript", file],
+    ]) {
+      const result = await runCli([...args, "--offline", "--json"]);
+      assert.equal(result.code, 2);
+      const { error } = assertValidJsonError(result, args[2]);
+      assert.equal(error.code, "invalid_input");
+      assert.ok(error.hint);
+      assert.doesNotMatch(result.stdout + result.stderr, /private-name|SENSITIVE|Unexpected token/);
     }
   });
 

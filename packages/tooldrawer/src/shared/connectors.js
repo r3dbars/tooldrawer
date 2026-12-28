@@ -76,7 +76,8 @@ export const LOCAL_STDIO = Object.freeze({ command: "npx", args: Object.freeze([
 export const LOCAL_MCP_COMMAND = [LOCAL_STDIO.command, ...LOCAL_STDIO.args].join(" ");
 // Run once before a client first starts the server, so its wait is not spent on the download.
 // It keeps npm's normal retries. The package name must match LOCAL_STDIO's: npx caches by that text.
-export const LOCAL_PREFETCH = "npx -y --ignore-scripts " + LOCAL_PACKAGE + "@latest --version";
+export const LOCAL_NPX = "npx -y --ignore-scripts " + LOCAL_PACKAGE + "@latest";
+export const LOCAL_PREFETCH = LOCAL_NPX + " --version";
 
 // Terminal commands that add ToolDrawer to each agent CLI.
 export const CLIENT_COMMANDS = Object.freeze({
@@ -111,6 +112,9 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
   "edit-video": "npx -y tooldrawer edit-video ./talk.mp4 -o talk-edited.mp4 --json",
   "add-captions": "npx -y tooldrawer add-captions ./talk.mp4 -o captioned.mp4 --json",
   "reframe-video": "npx -y tooldrawer reframe-video ./talk.mp4 -o talk-vertical.mp4 --json",
+  "find-moments": LOCAL_NPX + " find-moments ./demo.mp4 --highlights -o moments.json --json",
+  "identify-speakers": LOCAL_NPX + " identify-speakers ./interview.wav -o speakers.json --json",
+  "remove-music": LOCAL_NPX + " remove-music ./vlog.mp4 -o vlog-voice.mp4 --json",
 });
 
 // Coding agents run the published package on the person's computer, so files never leave it.

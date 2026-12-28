@@ -384,6 +384,9 @@ export function padMomentWindow(startT, endT, padSec, durationSec, { minSec = MI
 
   start = clamp(round2(start), 0, dur);
   end = round2(end);
+  // The end of a saved clip is exclusive. If padding rounds away, keep
+  // the final hit for the same minimum time as a single matching frame.
+  if (end <= round2(b)) end = round2(b + minDur);
   if (end > dur) end = dur;
   if (end < start) end = start;
   return { start, end };

@@ -58,7 +58,34 @@ test("caption errors preserve the video and all supplied review files", async t 
   await assert.rejects(addCaptions({ ...args, textColor: "gold" }), /hex color/);
   await assert.rejects(addCaptions({ ...args, position: "left" }), /position/);
   await writeFile(layoutPath, '[{"start":1,"end":0,"layout":"split"}]');
-  await assert.rejects(addCaptions(args), /ordered/);
+  await assert.rejects(addCaptions(args), { message: /ordered/, hint: /leave the layout file out/ });
+  await writeFile(wordsPath, '[{"text":"Morning","start":2,"end":1}]');
+  await assert.rejects(addCaptions(args), { message: /timed words/, hint: /text, start and end in seconds/ });
+  const subtitles = join(dir, "timing.srt");
+  await writeFile(subtitles, "1\nbad time\nMorning");
+  await assert.rejects(addCaptions({ ...args, wordsPath: subtitles }), (error) => {
+    assert.equal(error.code, "invalid_input");
+    assert.match(error.hint, /00:00:01,000 --> 00:00:02,000/);
+    assert.doesNotMatch(JSON.stringify(error), /timing\.srt|Morning|bad time/);
+    return true;
+  });
   await writeFile(wordsPath, "invalid JSON");
   await assert.rejects(addCaptions(args), /readable JSON/);
+});
+
+test("a damaged subtitle cannot replace a good export, even with overwrite", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "caption-bytes-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const inputPath = join(dir, "clip.mp4"), wordsPath = join(dir, "words.srt"), outputPath = join(dir, "saved.mp4");
+  await writeFile(inputPath, "original");
+  await writeFile(outputPath, "previous export");
+  const cue = "1\n00:00:00,500 --> 00:00:01,500\nCafé";
+  for (const bad of [Buffer.from(cue, "latin1"), Buffer.from("\uFEFF" + cue, "utf16le").subarray(0, -1)]) {
+    await writeFile(wordsPath, bad);
+    await assert.rejects(addCaptions({ inputPath, wordsPath, outputPath, overwrite: true, offline: true }),
+      { code: "invalid_input", message: /UTF-8.*UTF-16/ });
+    assert.equal(await readFile(inputPath, "utf8"), "original");
+    assert.equal(await readFile(outputPath, "utf8"), "previous export");
+    assert.deepEqual(await readFile(wordsPath), bad);
+  }
 });

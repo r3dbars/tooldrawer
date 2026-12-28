@@ -126,8 +126,17 @@ describe("every option is the same everywhere", () => {
         given = undefined;
         const value = sample(key, field);
         const args = { ...needed, ...(key === "overwrite" && { outputPath }), [key]: value };
-        const { content } = await client.callTool({ name: mcpName, arguments: args });
-        assert.deepEqual(given?.[key], value, `${key} does not reach the tool: ${content[0].text}`);
+        const { content, structuredContent } = await client.callTool({ name: mcpName, arguments: args });
+        if (cliName === "batch" && key === "dryRun") {
+          // The server handles a preview directly. Starting the job worker
+          // here would turn an inspection into a request to process files.
+          assert.equal(given, undefined, "a preview must not launch a batch job");
+          assert.equal(structuredContent?.dryRun, value, content[0].text);
+          assert.equal(structuredContent.total, args.inputs.length);
+          assert.equal(structuredContent.readiness.status, "no-work");
+        } else {
+          assert.deepEqual(given?.[key], value, `${key} does not reach the tool: ${content[0].text}`);
+        }
       }
     });
 

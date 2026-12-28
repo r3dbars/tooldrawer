@@ -1,10 +1,11 @@
-import { spawn, execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { openAsBlob } from "node:fs";
 import { createCanvas, ImageData } from "@napi-rs/canvas";
-import { source, videoPcm } from "./local-video.mjs";
-import { inputError, ToolError, unsupportedError } from "./errors.mjs";
+import { videoPcm } from "./local-video.mjs";
+import { step } from "./stage.mjs";
+import { checkVideoSize, probeVideo, source, videoTrack } from "./video-input.mjs";
+import { ToolError } from "./errors.mjs";
 import { reframeModels, reframeModel } from "./reframe-assets.mjs";
 import { cameraAt } from "../shared/reframe-video/planner.js";
 import { pictureLead, scoringWindow } from "./reframe-clock.mjs";
@@ -12,16 +13,10 @@ import { createAnalysis, loadLrAsd, SOURCES, boxReader, putScores, paintFrame, c
 
 const failure = () => new ToolError("FFmpeg could not read or save the video.", { hint: "Check the input and available disk space." });
 
-export async function inspectVideo(path, signal) {
-  const { stdout } = await promisify(execFile)("ffprobe", ["-v", "error", "-show_entries",
-    "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,sample_rate,start_time,duration:stream_side_data=rotation:format=format_name,start_time,duration", "-of", "json", ...source(path)], { signal })
-    .catch(error => {
-      if (error.code === "ENOENT") throw unsupportedError("Install FFmpeg with ffprobe to reframe this video locally.");
-      throw error;
-    });
-  const { streams, format } = JSON.parse(stdout);
-  const video = streams.find(s => s.codec_type === "video"), audio = streams.find(s => s.codec_type === "audio");
-  let { width, height } = video ?? {};
+export async function inspectVideo(path, signal, saved = false) {
+  const { streams, format } = await probeVideo(path, signal, saved);
+  const video = videoTrack(streams), audio = streams.find(s => s.codec_type === "audio");
+  let { width, height } = video;
   // FFmpeg measures time from the start of the file.
   const pictureStart = pictureLead(video?.start_time, audio?.start_time, format.start_time);
   let span = Number(video?.duration);
@@ -35,8 +30,8 @@ export async function inspectVideo(path, signal) {
   // Matroska reports the absolute end of the segment, including its origin.
   const origin = format.format_name?.includes("matroska") ? Math.max(0, Number(format.start_time ?? 0)) : 0;
   const duration = span ? pictureStart + span : Number(format.duration) - origin;
-  if (!(width && height && duration > pictureStart && duration <= 1800 && Math.max(width, height) <= 4096))
-    throw inputError("For FFmpeg, choose a video up to 30 minutes and 4096 pixels per side.");
+  if (!saved) await step("input_read", () => checkVideoSize(video, duration > pictureStart ? duration : 0, 30));
+  else if (!(duration > pictureStart)) throw failure();
   if (Math.abs(video.side_data_list?.find(s => s.rotation)?.rotation) % 180 === 90) [width, height] = [height, width];
   const [n, d] = video.avg_frame_rate.split("/").map(Number);
   const fps = n / d >= 1 && n / d <= 60 ? n / d : 30;
@@ -88,7 +83,7 @@ export async function trackSpeakers(path, video, { offline, signal, tell }) {
   });
   const fetchAsset = async name => {
     const key = SOURCES[name === "lr-asd" ? "lr-asd.model" : name].join("/");
-    const { bytes } = await reframeModel(models.find(m => m.name === key), { offline, signal });
+    const { bytes } = await reframeModel(models.find(m => m.name === key), { offline, signal, engine: "node" });
     const data = new Uint8Array(bytes);
     return name === "lr-asd" ? loadLrAsd(signal, undefined, undefined, data) : data;
   };
@@ -199,7 +194,7 @@ export async function renderPlan(path, output, { video, audio }, plan, { signal,
     }
     encoder.stdin.end();
     if ((await closed)[0] !== 0 || !i || Math.abs(pictureStart + i / fps - duration) > Math.max(0.15, 1 / fps)) throw failure();
-    const saved = await inspectVideo(output, signal);
+    const saved = await inspectVideo(output, signal, true);
     if (saved.video.width !== w || saved.video.height !== h || !!saved.audio !== !!audio) throw failure();
     if (Math.abs(saved.video.pictureStart - pictureStart) > 0.001) throw failure();
   } finally {

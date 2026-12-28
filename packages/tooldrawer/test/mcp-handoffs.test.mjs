@@ -50,7 +50,8 @@ test("upscale receipt feeds cutout unchanged, including after a refused destinat
   const refused = await call("cutout", { ...next, outputPath: wrong });
   assert.equal(refused.isError, true);
   assert.equal(refused.structuredContent.error.code, "invalid_input");
-  assert.match(refused.structuredContent.error.hint, /subject\.png/);
+  assert.match(refused.structuredContent.error.hint, /ending in \.png/);
+  assert.doesNotMatch(JSON.stringify(refused), /subject\./);
   await assert.rejects(readFile(wrong), { code: "ENOENT" });
 
   const saved = await call("cutout", { ...next, outputPath: join(dir, "subject.png") });

@@ -184,6 +184,49 @@ test("a report names the model and library of the largest model file the command
   delete process.env.TOOLDRAWER_CACHE_DIR;
 });
 
+test("TinyCLIP waits for the actual engine and keeps the first runtime of the largest model", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-engine-"));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const env = { TOOLDRAWER_CACHE_DIR:dir, TOOLDRAWER_DIAGNOSTICS:"audit", DO_NOT_TRACK:"" };
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  const reports = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    reports.push(JSON.parse(init.body));
+    return new Response(null, {status:204});
+  });
+  const {noteModel} = await import("../src/core/diagnostics.mjs");
+  const {modelIdentity, RUNTIMES} = await import("../src/core/model-identity.mjs");
+  const key = "TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX", file = "onnx/model_quantized.onnx";
+  const identity = modelIdentity(key, file, "cache");
+  assert.equal(identity.runtime, undefined, "verifying bytes doesn't start a session");
+  const report = (work) => measure("find-moments", "0.12.0", null, false, work);
+  const found = async () => ({cached:true, source:"cache"});
+  const lookup = () => assetLookup(found, [], {key, file});
+  await report(async () => {
+    await lookup();
+    noteModel({...identity, model_rev:"different", runtime:RUNTIMES.onnx});
+    noteModel({...identity, model_variant:"fp32", runtime:RUNTIMES.onnx});
+    noteModel({...identity, bytes:1, runtime:RUNTIMES.onnx});
+  });
+  await report(async () => {
+    await lookup();
+    noteModel({...identity, runtime:RUNTIMES.videoChecks});
+    noteModel({...identity, runtime:RUNTIMES.onnx});
+  });
+  await report(async () => {
+    await lookup();
+    noteModel({...identity, runtime:RUNTIMES.onnx});
+  });
+  // A warm stdio process can reuse the model without a second asset lookup.
+  await report(async () => noteModel({...identity, runtime:RUNTIMES.videoChecks}));
+  assert.deepEqual(reports.map(r => r.runtime), [undefined, "ort-1-31-1", "ort-node-1-31-1", "ort-1-31-1"]);
+  for (const r of reports) assert.deepEqual([r.model_rev, r.model_variant], [identity.model_rev, "q8"]);
+});
+
 test("a failed run names the step it failed in, and every row carries cohort labels and one process ID", async t => {
   const dir = await mkdtemp(join(tmpdir(), "td-stage-"));
   t.after(() => rm(dir, {recursive:true, force:true}));

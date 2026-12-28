@@ -3,6 +3,7 @@
 // in these fixtures as the real catalog grows.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { aboutTool } from "../src/cli-list.mjs";
@@ -45,26 +46,47 @@ for (const count of [11, 13, 14, 25, 100]) test(`local discovery with ${count} t
   const guide = renderSkill(tools);
   assert.equal(renderSkill([...tools].reverse()), guide);
   if (count === 11 && LOCAL_TOOLS.length === 11) {
-    assert.equal(createHash("sha256").update(guide).digest("hex"), "d62bd367bd8ef88cbd43e14d24507d9a0d44a7bb150017cc8687164b6ace53dc");
+    assert.equal(createHash("sha256").update(guide).digest("hex"), "664637826d8dd2648c98f862feb59391eb281cbf7c5bb32ac5b6fd0b06081fe8");
   }
   const body = guide.split("<!-- tooldrawer-install ")[0];
   assert.equal(guide, body + "<!-- tooldrawer-install " + createHash("sha256").update(body).digest("hex") + " -->\n");
   assert.ok(Buffer.byteLength(guide) < 1000);
   assert.match(guide, /--offline.*--json/);
-  assert.match(guide, /tooldrawer schema <command>/);
+  assert.match(guide, /tooldrawer schema transcribe/);
   assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
-  if (count === 100) {
-    assert.match(guide, /`tooldrawer list --json --index`/);
-    const [, task, limit] = guide.match(/`--query "([^"]+)" --limit (\d+)`/);
-    const found = searchLocalTools(task, tools, { limit: Number(limit) });
+  assert.match(guide, /run_batch/);
+  assert.match(guide, /pass path only if ok|If ok pass path/);
+  let selected = "transcribe";
+  if (count !== 25) {
+    // Run the printed lookup and schema through the CLI, then check ranking
+    // separately with the synthetic catalog (the installed CLI has real tools).
+    const [, command, task] = guide.match(/`tooldrawer (list --json --index --query) (\S+)`/);
+    const index = await json(...command.split(" "), task);
+    const found = searchLocalTools(task, tools);
+    // npm 0.11.x rejects --index and --query, and npx setup adds no global executable.
+    const [, fallback] = guide.match(/`npx --offline -y --ignore-scripts tooldrawer@latest (list --json)`/);
+    const older = await json(...fallback.split(" "));
+    assert.ok(older.tools.some(tool => tool.cliName === index.tools[0].cliName));
     assert.equal(found.matches[0].cliName, "transcribe");
-    assert.equal((await json("schema", found.matches[0].cliName)).id, "transcribe");
+    assert.equal(index.tools[0].cliName, found.matches[0].cliName);
+    selected = index.tools[0].cliName;
+  } else {
+    assert.match(guide, /^- Audio — .*transcribe/m);
+  }
+  const [, schema] = guide.match(/`tooldrawer (schema \S+)`/);
+  assert.equal(schema, "schema " + selected);
+  const detail = await json(...schema.split(" "));
+  assert.ok(detail.composition.accepts.includes(".wav"));
+  assert.ok(detail.composition.produces.includes(".srt"));
+  if (count === 100) {
+    const [, list] = guide.match(/`tooldrawer (list --json --index)`/);
+    assert.equal((await json(...list.split(" "))).count, LOCAL_TOOLS.length);
     assert.doesNotMatch(guide, /restore-tv-/);
   } else {
-    assert.doesNotMatch(guide, /--index/);
+    assert.doesNotMatch(guide, /--index`/);
     const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map(match => match[1]);
     const groups = [...guide.matchAll(/^- (?:Audio|Images|Video|Text|Other) — (.+)$/gm)].flatMap(match => match[1].split(" "));
-    const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
+    const others = guide.match(/^Other\n(.+)$/m)?.[1].split(" ") ?? [];
     assert.deepEqual([...examples, ...groups, ...others].sort(), tools.map(tool => tool.cliName).sort());
     if (count === 14) {
       assert.match(guide, /^- Audio — clean-audio identify-speakers remove-music transcribe$/m);
@@ -98,11 +120,42 @@ for (const count of [11, 13, 14, 25, 100]) test(`local discovery with ${count} t
   }
 });
 
+test("a scaffolded command keeps all three working pairs and the lookup under 1000 bytes", async t => {
+  // Use the same insertion point as the generator without editing the package.
+  const url = new URL("../src/install-skill.mjs?scaffold", import.meta.url).href;
+  const anchor = "`;\nconst managed =";
+  const hook = registerHooks({
+    load(specifier, context, next) {
+      const loaded = next(specifier, context);
+      if (specifier !== url) return loaded;
+      const source = Buffer.from(loaded.source).toString();
+      assert.equal(source.split(anchor).length, 2);
+      return { ...loaded, source: source.replace(anchor, "    tooldrawer suggest-labels a.png\n" + anchor) };
+    },
+  });
+  t.after(() => hook.deregister());
+  const { renderSkill: generated } = await import(url);
+  const base = LOCAL_TOOLS.filter(t => original.includes(t.cliName));
+  assert.equal(generated(base), renderSkill(base));
+  const tools = [...base, { cliName: "suggest-labels" }];
+  const guide = generated(tools);
+  assert.equal(guide, generated([...tools].reverse()));
+  assert.ok(Buffer.byteLength(guide) < 1000);
+  assert.match(guide, /tooldrawer list --json --index --query/);
+  assert.match(guide, /tooldrawer schema transcribe/);
+  assert.match(guide, /reframe-video a.mp4 -o tall.mp4\n    tooldrawer add-captions tall.mp4/);
+  assert.match(guide, /clean-audio a.wav -o c.wav\n    tooldrawer transcribe c.wav/);
+  assert.match(guide, /cutout a.jpg -o c.png\n    tooldrawer upscale c.png/);
+  const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map(match => match[1]);
+  const names = guide.match(/^Other\n(.+)$/m)?.[1].split(" ") ?? [];
+  assert.deepEqual([...examples, ...names].sort(), tools.map(t => t.cliName).sort());
+});
+
 test("compact guide keeps long command names and the video handoff", () => {
   const names = Array.from({ length: 14 }, (_, i) => "restore-video-v" + (12 + i));
   const guide = renderSkill([...LOCAL_TOOLS.filter(t => original.includes(t.cliName)), ...names.map(cliName => ({ cliName }))]);
   assert.ok(Buffer.byteLength(guide) < 1000);
-  assert.match(guide, /^Other commands$/m);
+  assert.match(guide, /^Other$/m);
   assert.doesNotMatch(guide, /--index/);
   for (const name of [...original, ...names]) assert.ok(guide.split(/\s+/).includes(name), name);
   assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
@@ -111,8 +164,9 @@ test("compact guide keeps long command names and the video handoff", () => {
 test("switch to the index at 1000 installed bytes, including multibyte names", () => {
   const tools = LOCAL_TOOLS.filter(t => original.includes(t.cliName));
   for (let n = 12; n < 25; n++) tools.push({ cliName: "restore-video-v" + n });
-  const guide = suffix => renderSkill([...tools, { cliName: "restore-video-v25" + suffix }]);
+  const guide = suffix => renderSkill([...tools, { cliName: "restore-video-v2" + suffix }]);
   const remaining = 999 - Buffer.byteLength(guide(""));
+  assert.ok(remaining > 0, "leave room for a multibyte suffix");
   const fits = guide("a".repeat(remaining));
   assert.equal(Buffer.byteLength(fits), 999);
   assert.doesNotMatch(fits, /--index/);

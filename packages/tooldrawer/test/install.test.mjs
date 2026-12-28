@@ -1,74 +1,26 @@
-// `tooldrawer install` against scratch home folders. The clients and npx are
-// stand-in scripts on PATH, so no real app or setting is ever touched.
+// `tooldrawer install` in the scratch home folders of install-sandbox.mjs.
+// install-config.test.mjs covers --config.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { chmod, link, lstat, mkdir, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
+import { describe, it } from "node:test";
 import { promisify } from "node:util";
 import { INSTALL_CLIENTS, install } from "../src/install.mjs";
+import { applySkill, renderSkill } from "../src/install-skill.mjs";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
 import { MAX_DIRECT_LOCAL_TOOLS } from "../src/mcp-discovery.mjs";
-import { LOCAL_MCP_COMMAND, LOCAL_STDIO } from "../src/shared/connectors.js";
+import { LOCAL_MCP_COMMAND, LOCAL_PREFETCH, LOCAL_STDIO } from "../src/shared/connectors.js";
 import { clientSetup } from "../src/shared/client-setup.js";
-
-const BIN = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
-const NAME = "tooldrawer-local";
-const ENTRY = { command: LOCAL_STDIO.command, args: [...LOCAL_STDIO.args] };
-const read = (file) => readFile(file, "utf8");
-const readJson = async (file) => JSON.parse(await read(file));
+import {
+  BIN, NAME, ENTRY, read, readJson, previous, managed, home, cursorFile, program, calls, gemini, extraEnv, cwd, sandbox, run, json, cursor, useSandbox,
+} from "./install-sandbox.mjs";
 
 describe("tooldrawer install", { skip: process.platform === "win32" && "uses shell scripts as stand-in clients" }, () => {
-  let home, bin, cursorFile;
-
-  // A stand-in program that writes down how it was called.
-  async function program(name, body = "") {
-    const file = path.join(bin, name);
-    await writeFile(file, `#!/bin/sh\necho "${name} $*" >> "${home}/calls.log"\n${body}\n`);
-    await chmod(file, 0o755);
-  }
-  const calls = async () => (await read(path.join(home, "calls.log")).catch(() => "")).trim().split("\n").filter(Boolean);
-  // Like the real `gemini mcp add`: it writes a new file, puts it in place of the old one and always exits 0.
-  const gemini = () => program("gemini", `dir="\${GEMINI_CLI_HOME:-$HOME}/.gemini"; file="$dir/settings.json"; tmp="$dir/.settings.tmp"
-mkdir -p "$dir"; [ -e "$file" ] || echo '{"mcpServers": {}}' > "$file"
-sed 's|"mcpServers": {}|"mcpServers": ${JSON.stringify({ [NAME]: ENTRY })}|' "$file" > "$tmp"
-ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`);
-  let extraEnv, cwd, umask;
-  const run = (...args) => new Promise((resolve) => {
-    // A strict umask must not strip permissions from an existing config.
-    const child = execFile(process.execPath, [`--import=data:text/javascript,process.umask(${umask})`, BIN, "install", ...args], {
-      cwd, timeout: 60_000, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...extraEnv },
-    }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr }));
-    child.stdin.end();
-  });
-  const json = async (...args) => {
-    const { code, stdout } = await run(...args, "--json");
-    const reply = JSON.parse(stdout);
-    assert.equal(Boolean(reply.error?.message && reply.error.hint), !reply.ok, "a failed reply says what to do next");
-    return { code, ...reply };
-  };
-  const cursor = async (text) => {
-    await mkdir(path.dirname(cursorFile), { recursive: true });
-    if (text !== undefined) await writeFile(cursorFile, text);
-  };
-
-  beforeEach(async () => {
-    home = await realpath(await mkdtemp(path.join(os.tmpdir(), "td-install-")));
-    bin = path.join(home, "bin");
-    extraEnv = {};
-    cwd = home;
-    umask = 0o077;
-    await mkdir(bin);
-    cursorFile = path.join(home, ".cursor", "mcp.json");
-    // The clients' npx command -> this checkout.
-    await program("npx", `shift ${LOCAL_STDIO.args.indexOf("mcp")}\nexec "${process.execPath}" "${BIN}" "$@"`);
-  });
-  afterEach(() => rm(home, { recursive: true, force: true }));
+  useSandbox();
 
   it("takes every client's setup from the shared catalog", () => {
     for (const id of INSTALL_CLIENTS) assert.ok(clientSetup(id).local, id);
@@ -146,7 +98,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
       for (const command of examples) assert.ok(names.includes(command));
     } else {
       const groups = [...guide.matchAll(/^- \w+ — (.+)$/gm)].flatMap(match => match[1].split(" "));
-      const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
+      const others = guide.match(/^Other\n(.+)$/m)?.[1].split(" ") ?? [];
       names = [...examples, ...groups, ...others];
     }
     assert.deepEqual(names.sort(), LOCAL_TOOLS.map(t => t.cliName).sort());
@@ -164,19 +116,171 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     await cursor();
     const file = path.join(home, ".agents/skills/tooldrawer/SKILL.md");
     await mkdir(path.dirname(file), { recursive: true });
-    const old = "Previous guide\n";
-    const before = old + "<!-- tooldrawer-install " + createHash("sha256").update(old).digest("hex") + " -->\n";
+    const before = managed;
     await writeFile(file, before);
     const result = await json("cursor", "--yes");
     const updated = result.skills.find((s) => s.file === file);
     assert.equal(updated.action, "update");
     assert.equal(await read(updated.backup), before);
-    assert.ok(!JSON.stringify(result).includes(old.trim()));
+    assert.ok(!JSON.stringify(result).includes(previous.trim()));
     await rm(file);
     await symlink(cursorFile, file);
     const linked = await json("cursor", "--yes");
     assert.equal(linked.skills.find((s) => s.file === file).status, "preserved");
     assert.ok((await lstat(file)).isSymbolicLink());
+  });
+
+  it("--refresh-skill previews and refreshes only an unchanged guide, without touching MCP settings or starting a client", async () => {
+    const settings = "This is deliberately not JSON.\n";
+    await cursor(settings);
+    const native = path.join(home, ".cursor/skills/tooldrawer/SKILL.md");
+    const shared = path.join(home, ".agents/skills/tooldrawer/SKILL.md");
+    await mkdir(path.dirname(native), { recursive: true });
+    await writeFile(native, managed);
+    const refresh = (...args) => json("cursor", "--refresh-skill", ...args);
+    const dry = await refresh("--dry-run");
+    assert.equal(dry.code, 0);
+    assert.deepEqual(dry.clients, []);
+    assert.deepEqual(dry.skills.map(s => [s.file, s.status, s.action]), [
+      [native, "planned", "update"], [shared, "missing", undefined],
+    ]);
+    assert.equal((await refresh()).code, 2, "non-interactive updates need --yes");
+    assert.equal((await refresh("--yes", "--no-skill")).code, 2);
+    assert.equal(await read(native), managed);
+    assert.deepEqual(await readdir(path.dirname(native)), ["SKILL.md"]);
+    const result = await refresh("--yes");
+    assert.equal(result.code, 0);
+    assert.equal(result.check, undefined);
+    assert.equal(result.skills[0].status, "updated");
+    assert.equal(await read(result.skills[0].backup), managed);
+    assert.equal(await read(native), renderSkill());
+    assert.doesNotMatch(JSON.stringify([dry, result]), /Previous guide|deliberately/);
+    assert.equal((await refresh("--yes")).skills[0].status, "current");
+    assert.equal((await readdir(path.dirname(native))).length, 2, "no second backup");
+    await assert.rejects(lstat(path.join(home, ".agents")), { code: "ENOENT" });
+    assert.equal(await read(cursorFile), settings);
+    assert.deepEqual(await calls(), []);
+  });
+
+  it("--refresh-skill shares one update across clients and keeps edited, unmarked, read-only and linked files", async () => {
+    const skill = root => path.join(home, root, "skills/tooldrawer/SKILL.md");
+    const edited = managed.replace("Previous", "My own");
+    const files = [[".agents", managed], [".codex", edited], [".gemini", "My notes\n"], [".cursor", managed]];
+    for (const [root, text] of files) {
+      await mkdir(path.dirname(skill(root)), { recursive: true });
+      await writeFile(skill(root), text);
+    }
+    await chmod(skill(".cursor"), 0o444);
+    await mkdir(path.dirname(skill(".claude")), { recursive: true });
+    const other = path.join(home, "other.md");
+    await writeFile(other, managed);
+    await link(other, skill(".claude"));
+    const result = await json("--refresh-skill", "--yes");
+    assert.equal(result.code, 0);
+    const updates = result.skills.filter(s => s.status === "updated");
+    assert.deepEqual(updates.map(s => s.file), [skill(".agents")]);
+    assert.deepEqual(updates[0].ids, ["codex", "gemini", "cursor", "vscode"]);
+    assert.equal(await read(skill(".agents")), renderSkill());
+    assert.equal(result.skills.filter(s => s.status === "preserved").length, 4);
+    for (const [root, text] of [...files.slice(1), [".claude", managed]]) {
+      assert.equal(await read(skill(root)), text);
+      assert.deepEqual(await readdir(path.dirname(skill(root))), ["SKILL.md"]);
+    }
+    assert.equal((await lstat(other)).nlink, 2);
+    assert.deepEqual(await calls(), []);
+    assert.doesNotMatch(JSON.stringify(result), /My own|My notes|Previous guide/);
+  });
+
+  it("never applies a preserved plan or an update edited during confirmation", async () => {
+    const file = path.join(home, ".cursor/skills/tooldrawer/SKILL.md");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, "My own guide\n");
+    await assert.rejects(applySkill({ file, status: "preserved" }));
+    assert.equal(await read(file), "My own guide\n");
+    await writeFile(file, managed);
+    const saved = process.env.HOME;
+    try {
+      process.env.HOME = home;
+      const stdin = new PassThrough(), stdout = new PassThrough();
+      stdin.end("yes\n");
+      const result = await install({
+        client: "cursor", refreshSkill: true, terminal: { stdin, stdout },
+        say: line => { if (line.includes(file)) writeFileSync(file, managed + "My new notes\n"); },
+      });
+      assert.equal(result.ok, false);
+      assert.match(result.skills[0].message, /changed/);
+      assert.equal(await read(file), managed + "My new notes\n");
+      assert.deepEqual(await readdir(path.dirname(file)), ["SKILL.md"]);
+    } finally {
+      process.env.HOME = saved;
+    }
+  });
+
+  it("rechecks ownership and never overwrites a backup when applying an update", async t => {
+    const file = path.join(home, ".cursor/skills/tooldrawer/SKILL.md");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, managed);
+    const plan = { file, status: "planned", action: "update", before: managed };
+    const uid = (await lstat(file)).uid;
+    const owner = t.mock.method(process, "getuid", () => uid + 1);
+    await assert.rejects(applySkill(plan), /changed/);
+    assert.deepEqual(await readdir(path.dirname(file)), ["SKILL.md"]);
+    owner.mock.restore();
+    t.mock.method(Date, "now", () => 1234);
+    const backup = file + ".1234.bak";
+    await writeFile(backup, "Keep this backup");
+    await assert.rejects(applySkill(plan), /exist/i);
+    assert.equal(await read(backup), "Keep this backup");
+    assert.equal(await read(file), managed);
+  });
+
+  it("preserves invalid UTF-8 even if its replacement characters match the installer checksum", async () => {
+    const file = path.join(home, ".cursor/skills/tooldrawer/SKILL.md");
+    await mkdir(path.dirname(file), { recursive: true });
+    const bytes = Buffer.from([0xff, 0x0a]);
+    const checksum = createHash("sha256").update(bytes.toString("utf8")).digest("hex");
+    const broken = Buffer.concat([bytes, Buffer.from("<!-- tooldrawer-install " + checksum + " -->\n")]);
+    await writeFile(file, broken);
+    const result = await json("cursor", "--refresh-skill", "--yes");
+    assert.equal(result.skills[0].status, "preserved");
+    assert.deepEqual(await readFile(file), broken);
+    assert.deepEqual(await readdir(path.dirname(file)), ["SKILL.md"]);
+  });
+
+  it("keeps explicit profiles separate from guide refresh in both preview and apply", async () => {
+    const file = path.join(home, "profile.json");
+    const guide = path.join(home, ".agents/skills/tooldrawer/SKILL.md");
+    const settings = JSON.stringify({ mcpServers: { [NAME]: { command: "old", tools: [] } } });
+    await mkdir(path.dirname(guide), { recursive: true });
+    await writeFile(guide, managed);
+    await writeFile(file, settings);
+    for (const flag of ["--dry-run", "--yes"]) {
+      const mixed = await json("vscode", "--refresh-skill", "--config", file, flag);
+      assert.equal(mixed.code, 2);
+      assert.match(mixed.error.message, /--config.*--refresh-skill/);
+      assert.equal(await read(file), settings);
+      assert.equal(await read(guide), managed);
+      assert.deepEqual((await readdir(home)).sort(), [".agents", "bin", "profile.json"]);
+      assert.deepEqual(await readdir(path.dirname(guide)), ["SKILL.md"]);
+    }
+    const applied = await json("vscode", "--config", file, "--yes");
+    assert.equal(applied.code, 0);
+    assert.equal(await read(applied.clients[0].backup), settings);
+    assert.deepEqual(applied.skills, []);
+    assert.equal(applied.launch.command, process.execPath);
+    assert.ok(applied.check.tools.includes("run_batch"));
+    assert.equal(await read(guide), managed);
+    const saved = await read(file);
+    assert.deepEqual(JSON.parse(saved).mcpServers[NAME].tools, []);
+    const refreshed = await json("vscode", "--refresh-skill", "--yes");
+    assert.equal(refreshed.code, 0);
+    assert.deepEqual(refreshed.clients, []);
+    assert.equal(refreshed.refreshSkill, true);
+    for (const key of ["server", "launch", "command", "check"]) assert.ok(!(key in refreshed), key);
+    assert.equal(await read(refreshed.skills[0].backup), managed);
+    assert.equal(await read(guide), renderSkill());
+    assert.equal(await read(file), saved);
+    assert.deepEqual(await calls(), []);
   });
 
   it("--dry-run shows the change and touches nothing", async () => {
@@ -218,6 +322,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.match(after, /^ {4}"theme"/m);
     assert.equal((await lstat(cursorFile)).mode & 0o777, 0o640);
     assert.equal(await read(result.clients[0].backup), before);
+    assert.equal((await lstat(result.clients[0].backup)).mode & 0o777, 0o600);
 
     const again = await json("cursor", "--yes");
     assert.equal(again.code, 0);
@@ -232,6 +337,67 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     await cursor(JSON.stringify({ mcpServers: { [NAME]: { command: "node", args: ["old.mjs"], env: { TD_SPEECH_DIR: "/audio" } } } }));
     await json("cursor", "--yes");
     assert.deepEqual((await readJson(cursorFile)).mcpServers[NAME], { ...ENTRY, env: { TD_SPEECH_DIR: "/audio" } });
+  });
+
+  it("keeps custom commands and argument values out of previews and consent errors", async () => {
+    const custom = { command: "/private/demo-client", args: ["--token", "fictional-credential"], env: { X: "private-setting" } };
+    await cursor(JSON.stringify({ mcpServers: { [NAME]: custom } }));
+    for (const options of [["--dry-run"], ["--dry-run", "--json"], ["--json"], ["--yes", "--json"]]) {
+      const response = await run("cursor", "--no-skill", ...options);
+      assert.doesNotMatch(response.stdout + response.stderr, /demo-client|fictional-credential|private-setting/);
+      assert.match(response.stdout, /custom command/i);
+    }
+    assert.deepEqual((await readJson(cursorFile)).mcpServers[NAME], { ...ENTRY, env: custom.env });
+    assert.deepEqual(await calls(), [LOCAL_MCP_COMMAND]);
+  });
+
+  it("leaves disabled, non-stdio and malformed settings untouched", async () => {
+    for (const old of [
+      { ...ENTRY, disabled: true }, { ...ENTRY, enabled: false }, { ...ENTRY, url: "https://example.invalid/mcp" },
+      { ...ENTRY, type: "http" }, { ...ENTRY, transport: "sse" }, { serverUrl: "https://example.invalid/mcp" },
+      { command: "node", args: [null] }, null, [], "blocked", {},
+    ]) {
+      const before = JSON.stringify({ mcpServers: { [NAME]: old } });
+      await cursor(before);
+      const result = await json("cursor", "--yes");
+      assert.equal(result.clients[0].status, "failed", before);
+      assert.equal(result.ok, false);
+      assert.doesNotMatch(JSON.stringify(result), /example\.invalid/);
+      assert.equal(await read(cursorFile), before);
+    }
+    await cursor('{"mcpServers":null}');
+    assert.equal((await json("cursor", "--yes")).ok, false);
+    assert.deepEqual(await readdir(path.dirname(cursorFile)), ["mcp.json"]);
+    assert.deepEqual(await calls(), []);
+  });
+
+  it("refuses disabled or mixed Codex servers instead of reporting them as ready", async () => {
+    const section = `[mcp_servers.${NAME}]\ncommand = "npx"\nargs = [${ARGS}]\n`;
+    for (const extra of ["enabled = false", 'url = "https://example.invalid/mcp"', section]) {
+      const text = section + extra;
+      const [, file] = await saved({ claude: "{}", codex: text, gemini: "{}" });
+      const result = await json("codex", "--yes");
+      assert.equal(result.clients[0].status, "failed");
+      assert.equal(await read(file), text);
+    }
+    assert.deepEqual(await calls(), []);
+  });
+
+  it("backs up existing settings privately before native client commands, even if one fails", async () => {
+    const original = { claude: '{"theme":"dark"}', codex: 'model = "demo"\n', gemini: '{ // keep\n "mcpServers": {} }' };
+    const files = await saved(original);
+    await gemini();
+    await program("codex", 'echo "settings locked" >&2; exit 1');
+    for (const file of files) await chmod(file, 0o644);
+    const preview = await run("--dry-run", "--no-skill");
+    assert.equal(preview.stdout.match(/backup/gi)?.length, 3);
+    assert.deepEqual(await calls(), []);
+    const result = await json("--yes", "--no-skill");
+    assert.deepEqual(result.clients.map(c => c.status), ["added", "failed", "added"]);
+    for (const [index, { backup }] of result.clients.entries()) {
+      assert.equal(await read(backup), Object.values(original)[index]);
+      assert.equal((await lstat(backup)).mode & 0o777, 0o600);
+    }
   });
 
   it("writes through a linked settings file", async () => {
@@ -403,7 +569,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     await program("gemini", `mkdir -p "\${GEMINI_CLI_HOME:-$HOME}/.gemini"\necho '${JSON.stringify({ mcpServers: { [NAME]: ENTRY } })}' > "\${GEMINI_CLI_HOME:-$HOME}/.gemini/settings.json"`);
     const added = async () => (await calls()).filter((call) => call.startsWith("gemini")).length;
     // Gemini's own command runs in the home folder, so a relative value must not change meaning there.
-    cwd = path.join(home, "project");
+    sandbox({ cwd: path.join(home, "project") });
     const file = path.join(cwd, "custom", ".gemini", "settings.json");
     for (const value of [path.join(cwd, "custom"), "custom"]) {
       extraEnv.GEMINI_CLI_HOME = value;
@@ -489,7 +655,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
   });
 
   it("keeps the file mode, comments and link of Gemini settings on a first add", async () => {
-    umask = 0o022; // the usual one, which lets every account read a new file
+    sandbox({ umask: 0o022 }); // the usual one, which lets every account read a new file
     await gemini();
     const file = path.join(home, ".gemini/settings.json");
     await mkdir(path.dirname(file));
@@ -539,7 +705,7 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
   });
 
   it("creates private settings on a fresh Gemini install", async () => {
-    umask = 0o022;
+    sandbox({ umask: 0o022 });
     await gemini();
     assert.equal((await json("gemini", "--yes")).clients[0].status, "added");
     const file = path.join(home, ".gemini/settings.json");
@@ -562,15 +728,18 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.equal((await json("constructor")).code, 2);
   });
 
-  it("says when Cursor or Gemini may need approval, in text and JSON", async () => {
+  it("explains client approval and folder trust in text and JSON", async () => {
     await cursor("{}");
     await gemini();
+    await program("claude");
     await program("codex");
     const notes = Object.fromEntries((await json("--yes")).clients.map((c) => [c.id, c.note]));
+    assert.match(notes["claude-code"], /Not checked.*claude mcp list.*already trust/);
     assert.match(notes.cursor, /cursor-agent mcp enable tooldrawer-local/);
     assert.match(notes.gemini, /not trusted/);
     assert.equal(notes.codex, undefined);
-    const { stdout } = await run("--yes"); // everything but Codex is current now, and may still wait for approval
+    const { stdout } = await run("--yes");
+    assert.ok(stdout.includes(notes["claude-code"]));
     assert.ok(stdout.includes(notes.cursor) && stdout.includes(notes.gemini));
     assert.ok(!(await run("codex", "--yes")).stdout.includes("Cursor"));
     assert.equal((await json("cursor", "--dry-run")).clients[0].note, notes.cursor);
@@ -627,6 +796,28 @@ ls -l "$tmp" | cut -c1-10 > "${home}/gemini-mode"; mv -f "$tmp" "$file"; exit 0`
     assert.deepEqual(result.check, { ok: false, message: "npm error 404 Not Found" });
     assert.match(result.error.message, /did not start: npm error 404/);
     assert.match(result.error.hint, /tooldrawer doctor/);
+  });
+
+  it("keeps the npx server check offline and retries a cache miss without rewriting setup", async () => {
+    await cursor();
+    const cache = path.join(home, "npm cache");
+    sandbox({ extraEnv: { npm_config_offline: "true", npm_config_cache: cache, npm_config_userconfig: "ignored", UNRELATED: "ignored" } });
+    await program("npx", `printf '%s\\n' "$npm_config_offline" "$npm_config_cache" "$npm_config_userconfig" "$UNRELATED" > "${home}/check-env"
+echo "npm error code ENOTCACHED" >&2
+exit 1`);
+    const result = await json("cursor", "--yes");
+    assert.equal(result.code, 1);
+    assert.deepEqual((await read(path.join(home, "check-env"))).split("\n"), ["true", cache, "", "", ""]);
+    assert.equal(result.clients[0].status, "added");
+    assert.ok(result.error.hint.includes(LOCAL_PREFETCH));
+    assert.match(result.error.hint, /same npm cache/);
+    assert.deepEqual((await readJson(cursorFile)).mcpServers, { [NAME]: ENTRY });
+    const before = await read(cursorFile);
+    await program("npx", `shift ${LOCAL_STDIO.args.indexOf("mcp")}\nexec "${process.execPath}" "${BIN}" "$@"`);
+    const retry = await json("cursor", "--yes");
+    assert.ok(retry.ok && retry.check.ok);
+    assert.equal(retry.clients[0].status, "current");
+    assert.equal(await read(cursorFile), before);
   });
 
   it("asks in a terminal, takes no for an answer and stops if the file changed while it waited", async () => {

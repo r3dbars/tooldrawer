@@ -1,11 +1,12 @@
 // Prefer local FFmpeg and ONNX. Keep the isolated Chrome runtime as an alternative.
+import { ensureReadableVideo, VIDEO_HINT } from "../core/video-input.mjs";
 import { openAsBlob, rmSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, stat, readFile, readdir, readlink, rm } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { noteFallbacks } from "../core/diagnostics.mjs";
-import { assertOutputPathAllowed, ensureReadableFile, OutputRecoveryError, resolveOutputPath, withOutputGroup } from "../core/io.mjs";
+import { assertOutputPathAllowed, localPath, OutputRecoveryError, resolveOutputPath, withOutputGroup } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
 import { chromeLaunchError, loadChrome } from "../core/chrome.mjs";
 import { CLI_ERROR_CODES, coded, nodeErrorCode } from "../core/reasons.mjs";
@@ -151,7 +152,9 @@ const OVERRIDE_HINT = "Check the scene numbers, times and people with --analyze-
 export function pageError({ message, code, plain, override } = {}) {
   const text = plain && message ? message : "Could not reframe this video.";
   if (code === "invalid_input" && override) return inputError(text, OVERRIDE_HINT);
-  const error = INPUT_CODES.has(code) ? inputError(text, "Use a wide MP4, MOV or WebM video up to 30 minutes long.")
+  const hint = code === "too_large" ? "Trim the video to 30 minutes or less, or export a smaller copy."
+    : code === "decode_failed" ? VIDEO_HINT : "Use a wide MP4, MOV or WebM video up to 30 minutes long.";
+  const error = INPUT_CODES.has(code) ? inputError(text, hint)
     : UNSUPPORTED_CODES.has(code) ? unsupportedError(text, `Use Chrome with H.264 and AAC encoding on macOS or Windows, or open ${WEB}.`)
     : NETWORK_CODES.test(code) ? networkError(text, "Check your connection and run the command again.")
     : new ToolError(text, { hint: "Run the command again. If it keeps happening, try a shorter video or an MP4 copy.", cause: plain ? undefined : message });
@@ -348,6 +351,7 @@ export async function reframeVideo({
   autoSplit = true,
   analyzeOnly = false,
   overrides = [],
+  overridesPath,
   analysisIn,
   analysisOut,
   useAnalysisCache = true,
@@ -375,15 +379,19 @@ export async function reframeVideo({
     );
   }
 
-  const absInput = await ensureReadableFile(inputPath);
+  const absInput = await ensureReadableVideo(inputPath, signal);
+  const inputPaths = [absInput];
+  if (overridesPath) inputPaths.push(overridesPath);
+  if (typeof analysisIn === "string" && analysisIn.trim()) inputPaths.push(localPath(analysisIn));
   const outPath = analyzeOnly
     ? null
     : await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "mp4", "-vertical"), {
-        overwrite, inputPaths: [absInput],
+        overwrite, inputPaths,
       });
+  const analysisInputs = outPath ? [...inputPaths, outPath] : inputPaths;
   const analysisOutPath = analysisOut !== undefined && analysisOut !== null && String(analysisOut).trim() !== ""
     ? await assertOutputPathAllowed(resolveOutputPath(absInput, analysisOut, "json"), {
-        overwrite, inputPaths: [absInput, ...(outPath ? [outPath] : [])],
+        overwrite, inputPaths: analysisInputs,
       })
     : null;
 
@@ -446,7 +454,7 @@ export async function reframeVideo({
     } catch (err) {
       if (err?.code === "invalid_input") throw inputError(err.message, OVERRIDE_HINT);
       if (analysisSource === "external") {
-        throw inputError("The analysis file is damaged.", "Leave it out to look at the video again.", { cause: err });
+        throw inputError("The analysis file is damaged.", "Leave it out to look at the video again.");
       }
       // Our own copy is no good. Look at the video again.
       await dropCachedAnalysis(cacheMeta.key);
@@ -469,7 +477,7 @@ export async function reframeVideo({
     }, { analyzeOnly: true, needsAnalysis, overrides: cleanOverrides });
     noteFallbacks(facts.fallbacks);
     const savedAnalysisPath = analysisOutPath
-      ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, { overwrite, inputPaths: [absInput], signal })
+      ? await writeExternalAnalysis(analysisOutPath, cachedAnalysis, source, { overwrite, inputPaths: analysisInputs, signal })
       : null;
     onProgress?.({ stage: "done", message: "Scene plan ready", progress: 1 });
     return {
@@ -510,9 +518,9 @@ export async function reframeVideo({
   // Both renderers deliver the same MP4 and optional scene file together.
   const saveResult = (video, expectedBytes, analysis) => withOutputGroup({ overwrite, signal: stop.signal }, async stage => {
     const options = { overwrite, signal: stop.signal, stage };
-    const saved = analyzeOnly ? null : await saveMp4(video, outPath, { ...options, expectedBytes, inputPaths: [absInput] });
+    const saved = analyzeOnly ? null : await saveMp4(video, outPath, { ...options, expectedBytes, inputPaths });
     const analysisPath = analysisOutPath && analysis && await writeExternalAnalysis(analysisOutPath, analysis, source, {
-      ...options, inputPaths: [absInput, ...(outPath ? [outPath] : [])],
+      ...options, inputPaths: analysisInputs,
     });
     return { ...saved, ...(analysisPath && { analysisPath }) };
   });
@@ -520,7 +528,7 @@ export async function reframeVideo({
     const { localVideo, scratchDirectory } = await import("../core/local-video.mjs");
     const options = { signal: stop.signal, overwrite, offline, tell };
     if (!needsAnalysis) {
-      const result = await localVideo({ tool: "reframe-video", size, inputPath: absInput, outPath, ...options });
+      const result = await localVideo({ tool: "reframe-video", size, inputPath: absInput, inputPaths, outPath, ...options });
       delete result.speakerChecked;
       return result;
     }

@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { chosenPlan, editPlan, localVideo } from "../src/core/local-video.mjs";
-import { resultNotice } from "../src/tools/reframe-video.mjs";
+import { nativeSupport } from "../src/core/native-support.mjs";
+import { failedStage, trackStages } from "../src/core/stage.mjs";
+import { checkVideoSize, probeVideo } from "../src/core/video-input.mjs";
+import { addCaptions, editVideo } from "../src/tools/edit-video.mjs";
+import { checkAndProbeVideo } from "../src/tools/find-moments-media.mjs";
+import { reframeVideo, resultNotice } from "../src/tools/reframe-video.mjs";
 
 const speech = { held: 1, pieces: [
   { start: 0, end: 1, text: "Hello" },
@@ -68,4 +78,55 @@ test("a machine without FFmpeg gets an actionable unsupported error", async t =>
     inputPath: "example.mp4", signal: new AbortController().signal, tell() {},
   }), error => error.exitCode === 4 && error.code === "unsupported" &&
     /FFmpeg/.test(error.message) && /google\.com\/chrome/.test(error.hint));
+});
+
+test("video limits include the boundary and suggest a smaller copy above it", () => {
+  const video = { width: 4096, height: 2160 };
+  checkVideoSize(video, 300, 5);
+  for (const [dimensions, seconds] of [[video, 301], [{ ...video, width: 4097 }, 300]]) {
+    assert.throws(() => checkVideoSize(dimensions, seconds, 5), error =>
+      error.code === "invalid_input" && /5 minutes/.test(error.message) && /Trim/.test(error.hint));
+  }
+});
+
+test("bad originals and failed exports give different fixes and keep ffprobe paths private", async t => {
+  if (!(await nativeSupport()).ffprobe) return t.skip("needs ffprobe");
+  const dir = await mkdtemp(join(tmpdir(), "video-input-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "private clip.mp4");
+  await writeFile(path, "damaged video");
+  for (const saved of [false, true]) {
+    await assert.rejects(trackStages({}, () => probeVideo(path, undefined, saved)), error => {
+      assert.equal(failedStage(error), saved ? "output" : "input_read");
+      assert.equal(error.exitCode, saved ? 1 : 2);
+      assert.match(error.hint, saved ? /saving again/ : /plays from start/);
+      assert.doesNotMatch(error.message + error.hint, /private clip|video-input-|Command failed/);
+      return true;
+    });
+  }
+  await assert.rejects(probeVideo(path, AbortSignal.abort()), { name: "AbortError" });
+});
+
+test("a readable MP4 index cannot make a partial copy reach a video engine", async t => {
+  const support = await nativeSupport();
+  if (!support.h264 || !support.ffprobe) return t.skip("needs FFmpeg with libx264 and ffprobe");
+  const dir = await mkdtemp(join(tmpdir(), "video-input-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "growing.mp4");
+  await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:d=1",
+    "-c:v", "libx264", "-movflags", "+faststart", path]);
+  const bytes = await readFile(path);
+  assert.equal(Number((await probeVideo(path)).format.duration), 1);
+  assert.equal((await checkAndProbeVideo(path)).durationSec, 1);
+  const half = Math.floor(bytes.length / 2);
+  const before = process.env.PATH;
+  t.after(() => { process.env.PATH = before; });
+  process.env.PATH = "";
+  for (const pending of [bytes.subarray(0, half), Buffer.from(bytes).fill(0, half)]) {
+    await writeFile(path, pending);
+    for (const run of [editVideo, addCaptions, reframeVideo, () => checkAndProbeVideo(path)]) {
+      await assert.rejects(run({ inputPath: path, offline: true }), error =>
+        error.code === "invalid_input" && /end of this video/.test(error.message) && /Copy or download/.test(error.hint));
+    }
+  }
 });

@@ -838,6 +838,35 @@ export function findTool(query) {
 
 // Keep the canonical commands first, then add distinct MCP spellings.
 const BATCH_STEPS = [...new Set([...LOCAL_TOOLS.map(t => t.cliName), ...LOCAL_TOOLS.map(t => t.mcpName)])];
+export const TOOL_READINESS = Object.freeze(["ready", "needs-model-download", "degraded", "unavailable"]);
+const BATCH_READINESS = {
+  type: "object", required: ["status", "tools", "missingBytes"], additionalProperties: false,
+  description: "Offline checks for the work still needed. Check blocked separately for file problems.",
+  properties: {
+    status: { type: "string", enum: [...TOOL_READINESS, "no-work"] },
+    missingBytes: { type: "integer", description: "Estimated space for missing or damaged models, counting shared files once." },
+    fix: { type: "string", description: "How to make room when the combined model files would not fit." },
+    tools: {
+      type: "array", description: "One entry per remaining tool, in recipe order.",
+      items: {
+        type: "object", additionalProperties: false,
+        required: ["tool", "mcp", "status", "models", "files", "verified", "missingBytes", "blockers", "warnings", "fix"],
+        properties: {
+          tool: { type: "string", enum: LOCAL_TOOLS.map(t => t.cliName) },
+          mcp: { type: "string", enum: LOCAL_TOOLS.map(t => t.mcpName) },
+          status: { type: "string", enum: TOOL_READINESS },
+          voice: { type: "string", description: "Selected speech preset." },
+          models: { type: "string", enum: ["bundled", "ready", "missing", "corrupt"] },
+          files: { type: "integer" }, verified: { type: "integer" }, corrupt: { type: "integer" },
+          missingBytes: { type: "integer" },
+          blockers: { type: "array", items: { type: "string" } },
+          warnings: { type: "array", items: { type: "string" } },
+          fix: { type: ["string", "null"] },
+        },
+      },
+    },
+  },
+};
 
 // Batch runs the commands above. Keep it discoverable without advertising
 // another model or requiring another browser panel.
@@ -857,23 +886,50 @@ export const BATCH = {
         keepPauses: { type: "boolean", description: "Only remove fillers in edit-video." },
         solidBackground: { type: "boolean", description: "Use cutout on a flat background touching the border." },
         format: { type: "string", enum: ["text", "json", "srt", "vtt"], description: "Only for a final transcribe or identify-speakers step." },
+        dryRun: { type: "boolean", description: "Preview file conflicts, tool readiness and estimated downloads offline without writing or returning paths (CLI: --dry-run)." },
         failFast: { type: "boolean", description: "Stop after the first file that fails. Remaining files stay pending for a later run (CLI: --fail-fast)." },
         offline: { type: "boolean", description: "Fail instead of downloading missing model files." },
       },
     },
     output: {
-      type: "object", required: ["ok", "total", "succeeded", "failed", "skipped", "outputDir", "manifestPath"],
+      type: "object", required: ["ok", "total", "skipped"],
+      oneOf: [
+        { required: ["succeeded", "failed", "manifestPath", "outputDir"] },
+        {
+          required: ["dryRun", "wouldRun", "blocked", "pending", "collisions", "unsupported", "omitted", "estimatedDownloadBytes", "downloads", "readiness", "items"],
+          properties: {
+            outputDir: false, manifestPath: false, firstFailure: false,
+            items: {
+              type: "array", items: {
+                type: "object", required: ["index", "reason"], additionalProperties: false,
+                properties: {
+                  index: { type: "integer", minimum: 1, description: "Position after expanding folders and removing duplicate files." },
+                  reason: { type: "string" },
+                  nextStep: { type: "integer", minimum: 1 }, conflictStep: { type: "integer", minimum: 1 },
+                },
+              },
+            },
+          },
+        },
+      ],
       properties: {
         ok: { type: "boolean" }, total: { type: "integer" }, succeeded: { type: "integer" }, failed: { type: "integer" },
-        skipped: { type: "integer", description: "Verified previous results included in succeeded." },
-        pending: { type: "integer", description: "Files not started, such as after --fail-fast. Omitted when 0." },
+        dryRun: { const: true },
+        readiness: BATCH_READINESS,
+        wouldRun: { type: "integer", description: "Inputs needing work before decoding or model checks." },
+        blocked: { type: "integer" }, collisions: { type: "integer" },
+        unsupported: { type: "integer", description: "Explicit unsupported inputs. Folder exclusions appear in omitted." },
+        estimatedDownloadBytes: { type: "integer" },
+        downloads: { type: "array", items: { type: "object", properties: { tool: { type: "string" }, bytes: { type: "integer" } } } },
+        skipped: { type: "integer", description: "Verified previous results included in succeeded on a real run." },
+        pending: { type: "integer", description: "Files not started, such as after --fail-fast. Execution omits this when 0." },
         outputDir: { type: "string" }, manifestPath: { type: "string" },
         firstFailure: { type: "object", properties: { file: { type: "string" }, path: { type: "string" }, step: { type: "string" }, code: { type: "string" }, reason: { type: "string" } } },
         omitted: { type: "object", properties: { files: { type: "integer" }, folders: { type: "integer" } } },
         warning: { type: "string" },
         items: {
           type: "array",
-          description: "Short per-file receipts: status, reason, output paths and timings. The CLI --json reply includes them; local MCP keeps them in the manifest.",
+          description: "Previews use item and step numbers starting at 1, with no paths. Execution returns per-file receipts in CLI JSON and the saved manifest.",
         },
       },
     },

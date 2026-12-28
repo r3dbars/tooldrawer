@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -274,4 +274,47 @@ test("fresh native analysis works offline on silent footage and can be reused", 
   const saved = await reframe(["--analysis-in", data, "--analyze-only"]);
   assert.equal(saved.analysisCached, true);
   assert.deepEqual(saved.scenes, fresh.scenes);
+});
+
+test("only fresh FFmpeg analysis reports a native Reframe session", async t => {
+  const inputPath = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));
+  if (!existsSync(inputPath) || !(await nativeSupport()).speakerTracking)
+    return t.skip("needs the example video, FFmpeg and npm run build:video-cli");
+  const { findCachedOrigin } = await import("../src/core/origin-assets.mjs");
+  const { reframeModels } = await import("../src/core/reframe-assets.mjs");
+  const { RUNTIMES, modelIdentity } = await import("../src/core/model-identity.mjs");
+  const { measure } = await import("../src/core/diagnostics.mjs");
+  const { reframeVideo } = await import("../src/tools/reframe-video.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "td-reframe-runtime-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const model of await reframeModels()) {
+    const hit = await findCachedOrigin("reframe-video", model);
+    if (!hit) return t.skip("needs cached reframe models");
+    await copyFile(hit.path, join(dir, model.sha256 + ".bin"), constants.COPYFILE_FICLONE);
+  }
+  const prior = process.env;
+  process.env = { ...prior, TOOLDRAWER_CACHE_DIR: dir, QA_MODEL_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg",
+    TOOLDRAWER_DIAGNOSTICS: "audit", DO_NOT_TRACK: "" };
+  t.after(() => { process.env = prior; });
+  const reports = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.equal(url, "https://tooldrawer.app/api/local-events");
+    assert.equal(new Headers(init.headers).get("x-tooldrawer-probe"), "audit");
+    reports.push(JSON.parse(init.body));
+    return new Response(null, { status: 204 });
+  });
+  const analyze = () => measure("reframe-video", "0.12.0", null, false,
+    () => reframeVideo({ inputPath, analyzeOnly: true }));
+  const fresh = await analyze(), cached = await analyze();
+  assert.equal(fresh.engine, "ffmpeg");
+  assert.equal(fresh.analysisCached, false);
+  assert.equal(cached.analysisCached, true);
+  assert.deepEqual(cached.scenes, fresh.scenes);
+  assert.equal(reports.length, 2);
+  const browser = modelIdentity("dfine-nano-coco-ONNX", "onnx/model.onnx", "cache");
+  assert.equal(browser.runtime, RUNTIMES.videoChecks);
+  assert.deepEqual(reports.map(r => [r.model_rev, r.model_variant, r.runtime]), [
+    [browser.model_rev, browser.model_variant, RUNTIMES.onnx],
+    [undefined, undefined, undefined],
+  ]);
 });

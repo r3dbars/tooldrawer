@@ -1,23 +1,30 @@
-// ffmpeg reads a file that was cut short without failing, so look for proof in
+import { missingMp4Audio } from "./edit-video/cut-short.js";
+
+const tag = (bytes, at = 0) => String.fromCharCode(...bytes.subarray(at, at + 4));
+const view = bytes => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+// Decoders can read a partial copy without failing, so look for proof in
 // the file first. A stated length alone proves nothing: trimming an MP3 or FLAC
 // without re-encoding can leave the old length in a file that is whole. Those
 // two are refused only if they also stop inside a frame, as a copy that stopped
 // does. Returns what the file is, or null for a whole file and for one that
 // can't be told apart from a whole one.
 export async function incompleteAudio(read, size) {
-  const head = await read(0, 16), form = head.toString("latin1", 0, 4), type = head.toString("latin1", 8, 12);
+  const head = await read(0, 16), form = tag(head), type = tag(head, 8);
+  if (form === "RIFF") return null; // WAV frames are checked by the PCM reader.
+  if (await missingMp4Audio(head, size, read)) return "file";
   if ((form === "RF64" || form === "BW64") && type === "WAVE") return await chunksCut(read, size, RF64) ? "WAV file" : null;
   if (form === "FORM" && /^AIF[FC]$/.test(type)) return await chunksCut(read, size, AIFF) ? "AIFF file" : null;
-  if (head.toString("hex") === W64_RIFF) return await chunksCut(read, size, W64) ? "W64 file" : null;
+  if (W64_RIFF.every((byte, i) => head[i] === byte)) return await chunksCut(read, size, W64) ? "W64 file" : null;
   if (form === "OggS") return await oggCut(read, size) ? "Ogg file" : null;
   // Tags can come before the sound in MP3 and FLAC.
+  if (!form.startsWith("ID3") && form !== "fLaC" && head[0] !== 0xff) return null;
   let start = 0;
   if (form.startsWith("ID3")) {
-    const tag = head;
-    if (tag.length < 10 || tag.subarray(6, 10).some(byte => byte > 127)) return null;
-    start = 10 + ((tag[6] << 21) | (tag[7] << 14) | (tag[8] << 7) | tag[9]) + (tag[5] & 0x10 ? 10 : 0);
+    if (head.length < 10 || head.subarray(6, 10).some(byte => byte > 127)) return null;
+    start = 10 + ((head[6] << 21) | (head[7] << 14) | (head[8] << 7) | head[9]) + (head[5] & 0x10 ? 10 : 0);
   }
-  if ((await read(start, 4)).toString("latin1") === "fLaC") return await flacCut(read, size, start + 4) ? "FLAC file" : null;
+  if (tag(await read(start, 4)) === "fLaC") return await flacCut(read, size, start + 4) ? "FLAC file" : null;
   return await mp3Cut(read, size, start) ? "MP3 file" : null;
 }
 
@@ -25,23 +32,23 @@ export async function incompleteAudio(read, size) {
 // chunk's contents, and 0 or a huge size means the program that wrote it never
 // knew. In an AIFF anything near 2 GB or above counts as unknown, which at worst
 // misses a cut.
-const W64_RIFF = "726966662e91cf11a5d628db04c10000";
-const RF64 = { first: 12, head: 8, align: 2, sound: "data", stated: (head) => head.readUInt32LE(4), unknown: 2 ** 53 };
-const AIFF = { first: 12, head: 8, align: 2, sound: "SSND", stated: (head) => head.readUInt32BE(4), unknown: 0x7eff0000 };
-const W64 = { first: 40, head: 24, align: 8, sound: "data", stated: (head) => Number(head.readBigUInt64LE(16)) - 24, unknown: 2 ** 53 };
+const W64_RIFF = [0x72, 0x69, 0x66, 0x66, 0x2e, 0x91, 0xcf, 0x11, 0xa5, 0xd6, 0x28, 0xdb, 0x04, 0xc1, 0, 0];
+const RF64 = { first: 12, head: 8, align: 2, sound: "data", stated: (head) => view(head).getUint32(4, true), unknown: 2 ** 53 };
+const AIFF = { first: 12, head: 8, align: 2, sound: "SSND", stated: (head) => view(head).getUint32(4), unknown: 0x7eff0000 };
+const W64 = { first: 40, head: 24, align: 8, sound: "data", stated: (head) => Number(view(head).getBigUint64(16, true)) - 24, unknown: 2 ** 53 };
 // Room for a program that counts a header in the size. A few milliseconds.
 const CHUNK_SLACK = 1024;
 
 async function chunksCut(read, size, { first, head: headBytes, align, sound, stated, unknown }) {
   let long = 0;
   for (let offset = first; offset + headBytes <= size; ) {
-    const head = await read(offset, headBytes), id = head.toString("latin1", 0, 4), start = offset + headBytes;
+    const head = await read(offset, headBytes), id = tag(head), start = offset + headBytes;
     if (head.length < headBytes) return false;
     let length = stated(head);
     // RF64 keeps a size over 4 GB in an earlier chunk.
     if (id === "ds64" && length >= 16) {
       const sizes = await read(start, 16);
-      if (sizes.length === 16) long = Number(sizes.readBigUInt64LE(8));
+      if (sizes.length === 16) long = Number(view(sizes).getBigUint64(8, true));
     }
     if (id === sound) {
       if (length === 0xffffffff && headBytes === 8) length = long;
@@ -58,17 +65,23 @@ async function chunksCut(read, size, { first, head: headBytes, align, sound, sta
 async function oggCut(read, size) {
   // Keep one preceding page so an "OggS" inside a packet is skipped.
   const tail = await read(Math.max(0, size - 131072), 131072);
-  let at = tail.indexOf("OggS");
+  const nextPage = from => {
+    for (let i = tail.indexOf(0x4f, from); i !== -1; i = tail.indexOf(0x4f, i + 1)) {
+      if (tail[i + 1] === 0x67 && tail[i + 2] === 0x67 && tail[i + 3] === 0x53) return i;
+    }
+    return -1;
+  };
+  let at = nextPage(0);
   while (at >= 0) {
     if ((tail[at + 4] ?? 0) !== 0 || (tail[at + 5] & 0xf8)) {
-      at = tail.indexOf("OggS", at + 4);
+      at = nextPage(at + 4);
       continue;
     }
     if (at + 27 > tail.length) return true;
     const count = tail[at + 26], table = tail.subarray(at + 27, at + 27 + count);
     const end = at + 27 + count + table.reduce((sum, bytes) => sum + bytes, 0);
     if (end >= tail.length) return end > tail.length;
-    at = tail.indexOf("OggS", end);
+    at = nextPage(end);
   }
   return false;
 }
@@ -94,11 +107,11 @@ async function mp3Cut(read, size, start) {
   const head = await read(start, 64), first = mp3Frame(head, 0);
   if (!first) return false;
   const info = 4 + (first.version ? (first.mono ? 9 : 17) : (first.mono ? 17 : 32));
-  if (head.length < info + 16 || !/^(Xing|Info)$/.test(head.toString("latin1", info, info + 4))) return false;
-  const flags = head.readUInt32BE(info + 4);
+  if (head.length < info + 16 || !/^(Xing|Info)$/.test(tag(head, info))) return false;
+  const flags = view(head).getUint32(info + 4);
   // The size comes after the frame count, if there is one.
   if (!(flags & 2)) return false;
-  const stated = start + head.readUInt32BE(info + (flags & 1 ? 12 : 8));
+  const stated = start + view(head).getUint32(info + (flags & 1 ? 12 : 8));
   if (stated <= size) return false;
   // Require at least three consecutive frames at the original sample rate.
   const from = Math.max(start, size - 8 * MP3_MAX_FRAME), tail = await read(from, size - from);
@@ -129,8 +142,8 @@ function crc(bytes, width, poly) {
 async function flacCut(read, size, start) {
   const info = await read(start, 38);
   if (info.length < 38 || (info[0] & 0x7f) !== 0) return false;
-  const blockSize = info.readUInt16BE(6), maxFrame = info.readUIntBE(11, 3), channels = ((info[16] >> 1) & 7) + 1;
-  const total = (info[17] & 15) * 2 ** 32 + info.readUInt32BE(18);
+  const blockSize = view(info).getUint16(6), maxFrame = view(info).getUint32(10) & 0xffffff, channels = ((info[16] >> 1) & 7) + 1;
+  const total = (info[17] & 15) * 2 ** 32 + view(info).getUint32(18);
   if (!total) return false;
   const from = Math.max(start + 38, size - (maxFrame || blockSize * channels * 4) - 64);
   const tail = await read(from, Math.max(0, size - from));
@@ -161,6 +174,6 @@ function flacFrameEnd(bytes, at, blockSize, channels) {
   next += (block === 6 ? 1 : block === 7 ? 2 : 0) + (rate === 12 ? 1 : rate > 12 ? 2 : 0);
   if (next >= bytes.length || crc(bytes.subarray(at, next), 8, 0x07) !== bytes[next]) return null;
   const samples = block === 1 ? 192 : block < 6 ? 576 << (block - 2) : block === 6 ? bytes[sizeAt] + 1
-    : block === 7 ? bytes.readUInt16BE(sizeAt) + 1 : 256 << (block - 8);
+    : block === 7 ? view(bytes).getUint16(sizeAt) + 1 : 256 << (block - 8);
   return (bytes[at + 1] & 1 ? number : number * blockSize) + samples;
 }

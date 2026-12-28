@@ -34,6 +34,15 @@ test("ordinary words, initialisms and times do not trigger a spelling warning", 
   assert.deepEqual([...spelled.values()], []);
 });
 
+test("the local voice keeps the currency in euro prices", () => {
+  for (const voice of ["af_heart", "bm_george"]) {
+    const say = text => speechGroups(text, voice, vocab);
+    assert.deepEqual(say("The café opens at nine for €5."), say("The café opens at nine for five euros."));
+    assert.notDeepEqual(say("It costs €5."), say("It costs 5."));
+    assert.deepEqual(say("€1 and €3.50."), say("One euro and three euros and fifty cents."));
+  }
+});
+
 test("a script is voiced sentence by sentence, so no breath falls inside one", () => {
   const sentences = [
     "Dr. Lee keeps the harbor log in a blue notebook by the window.",

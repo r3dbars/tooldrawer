@@ -2,7 +2,7 @@
 import { formatBytes } from "./core/io.mjs";
 
 export { formatBytes };
-export { localPath } from "./core/io.mjs";
+export { ensureReadableFile } from "./core/io.mjs";
 export { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
 export { receiptFor, batchItemReceipt, withoutBytes } from "./core/receipt.mjs";
 

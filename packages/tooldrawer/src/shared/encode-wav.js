@@ -5,6 +5,15 @@ export function missingWavFrames(stated, available, frameBytes) {
   return Math.floor(available / frameBytes) < Math.floor(stated / frameBytes);
 }
 
+// Uncompressed samples use one container per channel. A corrupt block size
+// would skip samples and could turn a small read into a multi-gigabyte one.
+// Compressed formats define their own block sizes.
+export function invalidWavFrame(encoding, channels, bits, frameBytes) {
+  const pcm = encoding === 1 && [8, 16, 24, 32].includes(bits);
+  const float = encoding === 3 && [32, 64].includes(bits);
+  return (pcm || float) && (!channels || frameBytes !== channels * bits / 8);
+}
+
 // The 44-byte header of a 16-bit PCM WAV that holds `bytes` of samples.
 export function wavHeader(bytes, sampleRate, channels = 1) {
   const buffer = new ArrayBuffer(44);

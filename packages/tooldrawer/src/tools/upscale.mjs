@@ -7,45 +7,47 @@ import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
 import { IMAGE_TYPES, imageError } from "../core/image-error.mjs";
 import { heifDisplaySize, shouldDecodeHevc } from "../shared/heif.js";
-import { openStillRgba, readFileHead } from "../core/still-image.mjs";
+import { openStillRgba, readImageHeader } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
 import { realUpscale, tilePlan, UPSCALE_SCALE } from "../shared/real-upscale.js";
 
 const MAX_PIXELS = 600000;
 
-async function readImage(path) {
-  if ((await stat(path)).size > 12e6) throw inputError("Choose an image up to 12 MB.");
-  const peek = await readFileHead(path, 512 * 1024);
+function checkSize({ width, height }) {
+  if (Math.max(width, height) > 1024 || width * height > MAX_PIXELS) {
+    throw inputError(
+      `This image is ${width} × ${height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`,
+      "Crop or resize the original to fit both limits, then try the smaller copy.",
+    );
+  }
+}
+
+async function readImage(path, signal) {
+  if ((await stat(path)).size > 12e6) throw inputError("Choose an image up to 12 MB.", "Export a smaller JPEG or crop the original first.");
+  const peek = await readImageHeader(path, 512 * 1024);
   const heif = heifDisplaySize(peek);
   if (heif || shouldDecodeHevc(peek, { name: path })) {
-    if (heif && (Math.max(heif.width, heif.height) > 1024 || heif.width * heif.height > MAX_PIXELS)) {
-      throw inputError(`This image is ${heif.width} × ${heif.height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`);
-    }
-    const opened = await openStillRgba(path, { limitInputPixels: MAX_PIXELS });
+    if (heif) checkSize(heif);
+    const opened = await openStillRgba(path, { signal, limitInputPixels: MAX_PIXELS });
+    checkSize(opened);
     const { data, width, height } = opened;
-    if (Math.max(width, height) > 1024 || width * height > MAX_PIXELS) {
-      throw inputError(`This image is ${width} × ${height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`);
-    }
     for (let k = 0; k < data.length; k += 4) if (!data[k + 3]) data.fill(0, k, k + 3);
     return { rgb: data, width, height };
   }
   const image = sharp(path, { limitInputPixels: MAX_PIXELS, failOn: "error" });
   // Read the size without the pixel limit so the error can name it. This decodes nothing.
-  const meta = await sharp(path, { limitInputPixels: false }).metadata().catch((err) => { throw imageError(err, path); });
+  const meta = await sharp(path, { limitInputPixels: false }).metadata();
   // sharp reports AVIF as heif too.
   if (!["jpeg", "png", "webp", "tiff", "heif", "gif"].includes(meta.format)) {
-    throw inputError(`Image Upscaler cannot read ${meta.format.toUpperCase()} files.`, IMAGE_TYPES, { path });
+    throw inputError(`Image Upscaler cannot read ${meta.format.toUpperCase()} files.`, IMAGE_TYPES);
   }
   if (meta.pages > 1) {
-    throw inputError(`This file holds ${meta.pages} images or animation frames.`, "Choose a single still image.", { path });
+    throw inputError(`This file holds ${meta.pages} images or animation frames.`, "Choose a single still image.");
   }
-  const { width, height } = meta.autoOrient;
-  if (Math.max(width, height) > 1024 || width * height > MAX_PIXELS) {
-    throw inputError(`This image is ${width} × ${height} px. Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.`);
-  }
+  checkSize(meta.autoOrient);
   const { data, info } = await image.autoOrient().toColourspace("srgb").ensureAlpha().raw()
-    .toBuffer({ resolveWithObject: true }).catch((err) => { throw imageError(err, path); });
+    .toBuffer({ resolveWithObject: true });
   // Canvas discards hidden color. Keep it out of neighboring detail here too.
   for (let k = 0; k < data.length; k += 4) if (!data[k + 3]) data.fill(0, k, k + 3);
   return { rgb: data, width: info.width, height: info.height };
@@ -61,9 +63,14 @@ export async function enlargeBase({ rgb, width, height }) {
     .extend({ top: pad, bottom: pad, left: pad, right: pad, extendWith: "copy" }).raw().toBuffer();
   const big = await sharp(padded, { raw: { width: wide, height: height + 2 * pad, channels: 4 } })
     .affine([[scale, 0], [0, scale]], { interpolator: "bicubic", odx: 1.5, ody: 1.5 }).raw().toBuffer();
-  const base = Buffer.alloc(w * h * 4), stride = wide * scale * 4, inset = scale * pad;
-  for (let y = 0; y < h; y++) big.copy(base, y * w * 4, (y + inset) * stride + inset * 4, (y + inset) * stride + (inset + w) * 4);
-  return base;
+  // Each cropped row moves toward the start, leaving unread rows intact.
+  // Reuse the padded buffer to avoid a second 16 MiB image at 512 × 512.
+  const rowBytes = w * 4, stride = wide * scale * 4, inset = scale * pad;
+  for (let y = 0; y < h; y++) {
+    const start = (y + inset) * stride + inset * 4;
+    big.copyWithin(y * rowBytes, start, start + rowBytes);
+  }
+  return big.subarray(0, h * rowBytes);
 }
 
 export async function upscale({
@@ -73,7 +80,14 @@ export async function upscale({
   if (!Number.isInteger(detail) || detail < 0 || detail > 100) throw inputError("Detail must be an integer from 0 to 100.");
   const input = await ensureReadableFile(inputPath);
   const path = await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "png", "-upscaled"), { overwrite, inputPaths: [input] });
-  const source = await readImage(input);
+  const source = await stageStep("input_read", async () => {
+    try {
+      return await readImage(input, signal);
+    } catch (err) {
+      signal?.throwIfAborted();
+      throw imageError(err);
+    }
+  });
   const w = source.width * UPSCALE_SCALE, h = source.height * UPSCALE_SCALE;
   if (width === undefined) width = w;
   if (!Number.isInteger(width) || width < 1 || width > w) throw inputError(`Width must be an integer from 1 to ${w}.`);

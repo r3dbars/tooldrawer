@@ -57,10 +57,17 @@ export function secondMask(data, n) {
 // Fill each hole where the second mask's mean alpha is at least half, taking
 // the larger alpha of the two per pixel. The fill also reaches up to 3 pixels
 // into the hole's soft rim (alpha under 255), so no half-clear ring is left
-// around a filled eye. Changes mask in place and returns how many holes were
-// filled. A hole the second model also sees as clear stays.
+// around a filled eye.
+// A hole can also be the lowest spot of a larger half-clear patch, such as a
+// dog's dark nose. Filling only that spot leaves a hard blotch, so the fill
+// goes on through the soft subject around it (alpha under 224) wherever the
+// second model is more solid and sees subject. It stops 3 pixels short of the
+// background and of any gap that stayed clear, so those keep their soft edges.
+// Clear specks too small to count as holes fill along with the patch.
+// Changes mask in place and returns how many holes were filled. A hole the
+// second model also sees as clear stays.
 export function fillHoles(mask, second, holes, width) {
-  const n = mask.length, reached = new Uint8Array(n);
+  const n = mask.length, height = n / width, reached = new Uint8Array(n), soft = [];
   let filled = 0;
   for (const hole of holes) {
     let sum = 0;
@@ -71,6 +78,7 @@ export function fillHoles(mask, second, holes, width) {
     for (let step = 0; ring.length; step++) {
       const next = [];
       for (const i of ring) {
+        soft.push(i);
         if (second[i] > mask[i]) mask[i] = second[i];
         if (step === 3) continue;
         const x = i % width;
@@ -81,6 +89,46 @@ export function fillHoles(mask, second, holes, width) {
       ring = next;
     }
     filled++;
+  }
+  if (!filled) return 0;
+  // Clear regions left open: any that reach the image edge or are too big for a speck.
+  const open = new Uint8Array(n), queue = new Int32Array(n);
+  let subject = 0;
+  for (let i = 0; i < n; i++) if (mask[i] >= 128) subject++;
+  const speck = Math.max(16, subject * 0.0005);
+  for (let tail = 0, s = 0; s < n; s++) {
+    if (mask[s] >= 128 || reached[s] || open[s]) continue;
+    const start = tail;
+    let edge = false;
+    open[s] = 1;
+    queue[tail++] = s;
+    for (let head = start; head < tail; head++) {
+      const i = queue[head], x = i % width;
+      if (x === 0 || x === width - 1 || i < width || i >= n - width) edge = true;
+      for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, i - width, i + width]) {
+        if (j >= 0 && j < n && mask[j] < 128 && !reached[j] && !open[j]) { open[j] = 1; queue[tail++] = j; }
+      }
+    }
+    // 2 marks a speck, so the scan does not visit it again.
+    if (!edge && tail - start < speck) for (let k = start; k < tail; k++) open[queue[k]] = 2;
+  }
+  const nearOpen = (x, y) => {
+    for (let v = Math.max(0, y - 3); v <= Math.min(height - 1, y + 3); v++)
+      for (let u = Math.max(0, x - 3); u <= Math.min(width - 1, x + 3); u++)
+        if (open[v * width + u] === 1) return true;
+    return false;
+  };
+  // The list grows while it is read.
+  for (const i of soft) {
+    const x = i % width;
+    for (const j of [x > 0 ? i - 1 : -1, x < width - 1 ? i + 1 : -1, i - width, i + width]) {
+      if (j < 0 || j >= n || reached[j] || mask[j] > 223 || second[j] < 128 || second[j] <= mask[j]) continue;
+      const u = j % width;
+      if (nearOpen(u, (j - u) / width)) continue;
+      reached[j] = 1;
+      mask[j] = second[j];
+      soft.push(j);
+    }
   }
   return filled;
 }

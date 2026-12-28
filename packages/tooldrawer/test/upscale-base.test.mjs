@@ -48,4 +48,19 @@ describe("upscale base", () => {
       if (a > 16) assert.ok(r > 250, `edge pixel ${x} darkened to ${r} at alpha ${a}`);
     }
   });
+
+  it("packs every enlarged row without a gap or a padded tail", async () => {
+    // Repeating a one-pixel column should give the same RGBA pattern on
+    // each row, even when the row size is very different from the padding.
+    const width = 257, height = 11, rowBytes = 4 * width * 4;
+    const paint = (_, y) => [20 * y, 240 - 10 * y, 37, 24 * y];
+    const column = await enlargeBase(image(1, height, paint));
+    const wide = await enlargeBase(image(width, height, paint));
+    assert.equal(column.length, 4 * height * 16);
+    assert.equal(wide.length, 4 * height * rowBytes);
+    for (let y = 0; y < 4 * height; y++) {
+      const expected = Buffer.alloc(rowBytes, column.subarray(y * 16, (y + 1) * 16));
+      assert.deepEqual(wide.subarray(y * rowBytes, (y + 1) * rowBytes), expected, `row ${y}`);
+    }
+  });
 });

@@ -123,6 +123,15 @@ test("refuses a bad step before the tool runs", async (t) => {
   assert.equal(await readFile(taken, "utf8"), "keep me");
 });
 
+test("a batch names the missing extension without returning a local path", async (t) => {
+  const { dir, input } = await folder(t);
+  for (const [tool, ext] of [["clean-audio", ".wav"], ["identify-speakers", ".json"], ["remove-music", ".wav"]]) {
+    const step = { tool, outputPath: join(dir, "unshared-name") };
+    await assert.rejects(executeStep(step, { inputPath: input }, standIn(tool).loaders), err =>
+      err.code === "invalid_input" && err.hint.includes(ext) && !JSON.stringify(err).includes("unshared-name"));
+  }
+});
+
 test("speak reads UTF-8 text only", async (t) => {
   const { dir } = await folder(t);
   const script = join(dir, "script.txt"), step = { tool: "speak", outputPath: join(dir, "a.wav") }, fake = standIn("speak");
@@ -269,6 +278,7 @@ test("a recording still being copied fails, then the same batch finishes it once
   assert.equal(partial.firstFailure.file, "copying.wav");
   const { items } = await manifest();
   assert.deepEqual(items[1].outputs, []);
+  assert.equal(items[1].reason, "corrupt_input");
   assert.match(items[1].error.message, /WAV file is incomplete/);
   assert.match(items[1].error.hint, /still copying/);
   assert.equal((await wavs()).length, 1, "no file for the half recording");

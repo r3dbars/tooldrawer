@@ -1,11 +1,15 @@
 // Scalable local catalog search and two-stage stdio MCP discovery (find_tool + run_tool).
 // Shared by `tooldrawer list --query` and `tooldrawer mcp --two-stage` (or automatically
 // when the local catalog grows past MAX_DIRECT_LOCAL_TOOLS).
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, InitializeRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { LOCAL_TOOLS } from "./catalog.mjs";
 import { inputError } from "./core/errors.mjs";
+import { failedCall as toolError } from "./mcp-errors.mjs";
 import { fold, OTHER_NAMES } from "./shared/tool-names.js";
+import { withinOneEdit } from "./shared/one-edit.js";
+import { boundaryRules, scoreTerms, wantsSubtitles } from "./shared/search-terms.js";
+import { cutsVideoSpeech, wantsCaptionedVideo, wantsVerticalVideo } from "./shared/video-intent.js";
 import { suggestCommand, websiteOnly, retiredCommand } from "./suggest.mjs";
 
 export const MAX_DIRECT_LOCAL_TOOLS = 13;
@@ -48,7 +52,7 @@ const GENERIC = new Set((
 // Common English words one edit away from a catalog keyword that are not typos.
 const NOT_TYPOS = new Set((
   "audit chapter charter clatter clear noise output recover remote render rename revolution " +
-  "scale scene shall share smell sneak speed spoken stall steak"
+  "scale scene shall share shot shots smell sneak speed spoken stall steak"
 ).split(" "));
 
 const EXTRA_TERMS_BY_CLI = Object.freeze({
@@ -88,33 +92,27 @@ const stem = (word) => {
   return word.replace(/(ing|ers|er|ed|es|s|e|ion|ions)$/, "");
 };
 
-function withinOneEdit(a, b) {
-  if (a === b) return true;
-  const la = a.length, lb = b.length;
-  if (Math.abs(la - lb) > 1) return false;
-  let i = 0;
-  while (i < la && i < lb && a[i] === b[i]) i++;
-  if (la === lb) {
-    if (a.slice(i + 1) === b.slice(i + 1)) return true;
-    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2);
-  }
-  return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
-}
-
 // Words somebody wants out of a recording, and the retakes they left in it.
 const SAID = String.raw`(?:false starts?|restarts?|retakes?|(?:bad|repeated|extra) takes?|first (?:attempt|take|try)|flubs?|flubbed \w+|(?:chosen|selected|specific|spoken|repeated)(?: spoken)? (?:words?|lines?|phrases?|sentences?)|(?:sentence|line|phrase|part|bit|words?) where (?:i|he|she|they|we)\b)`;
 const CHOSEN_CUT = new RegExp(String.raw`\b(?:cut|remove|delete|strike|drop|take|edit|get rid of)(?: out)? (?:\w+ ){0,4}${SAID}`, "g");
-const SPOKEN_VIDEO = /\b(?:videos?|mp4|mov|webm|m4v|footage|vlogs?|talking head)\b/;
-const ON_VIDEO = /\b(?:put|show|display|overlay|add) (?:the )?subtitles? (?:directly )?(?:on|onto|over|to) (?=(?:\w+ ){0,3}(?:videos?|it|mp4|mov|webm|footage)\b(?! as (?:a |an )?(?:separate|srt|vtt|file)))/g;
+const SPOKEN_VIDEO = /\b(?:videos?|clips?|mp4|mov|webm|m4v|footage|vlogs?|talking head)\b/;
+const ON_VIDEO = /\b(?:put|show|display|overlay|add) (?:the )?subtitles? (?:directly )?(?:on|onto|over|to) (?=(?:\w+ ){0,3}(?:videos?|clips?|it|mp4|mov|webm|footage)\b(?! as (?:a |an )?(?:separate|srt|vtt|file)))/g;
 // "Make a logo" asks for generation. "Make a logo bigger" needs an existing image.
 const ENLARGE_IMAGE = /\bmake (?:my |this |the |a |an |our )?(?:small |tiny )?(?:logos?|icons?|images?|photos?|pictures?|pngs?) (?:bigger|larger|twice (?:the size|as (?:big|large|wide)))\b/;
 
+// Pair a requested result with its source. "Text" and "voice" alone describe
+// several tools, and the direction matters even when the same words occur.
 const QUERY_PHRASES = [
-  [/\bread (?:my|this|the|our) (?:script|draft|text|notes?|article|paragraph) to me\b/g, " tts "],
+  [/\b(?:hear|listen to) (?:my|this|the|our|these) (?:script|draft|text|notes?|article|paragraph|email|essay|transcript)\b/g, " read aloud "],
+  [/\b(?:wav|audio|speech|voiceover) (?:file )?from (?:my |this |the |a |an )?(?:script|text|notes?|article|paragraph|email|essay|draft)\b/g, " text to speech tts "],
+  [/\b(?:text (?:copy|version) of|(?:get|extract|pull) (?:the )?text (?:from|out of)) (?:\w+ ){0,3}(?:audio|recording|meeting|interview|video|podcast|voice memo|wav|mp3|m4a|mp4)\b/g, " transcribe "],
+  [/\b(?:write|type) (?:down|out|up) what (?:was|is|has been) said\b/g, " transcribe "],
+  [/\b(?:who (?:is |was )?(?:talking|speaking|talks|speaks|spoke) (?:and )?(?:when|at (?:each|what|which))|when (?:the )?(?:voice|speaker) changes)\b/g, " speaker diarization "],
+  [/\bread (?:my|this|the|our) (?:script|draft|text|notes?|article|paragraph|email|essay|transcript) to me\b/g, " tts "],
   [/\b(?:write|type) (?:down|out|up) (?:everything|what) (?:they|we|i|he|she) said\b/g, " transcribe "],
   [/\b(?:who said what|how many (?:people|voices) (?:are |were )?(?:speaking|talking|spoke)|when each (?:person|speaker) (?:starts? |stops? )?(?:talking|speaking|spoke|talks|speaks))\b/g, " speaker diarization "],
   [/\b(?:find|locate|spot) (?:the |a |all )?scenes? (?:with|showing|of)\b/g, " find moments "],
-  [/\b(?:speech|audio|video|recording|mp3|m4a|wav|mp4|webm|mov|ogg|flac|voice[\s-]+memo)\s+(?:files?\s+)?(?:in)?to\s+(?:(?!(?:speech|audio|wav|mp3|mp4|video)\b)\w+\s+){0,3}(?:text|txt|writing)\b/g, " stt transcribe "],
+  [/\b(?:speech|audio|video|recording|mp3|m4a|wav|mp4|webm|mov|ogg|flac|voice[\s-]+(?:memo|note))\s+(?:files?\s+)?(?:in)?to\s+(?:(?!(?:speech|audio|wav|mp3|mp4|video)\b)\w+\s+){0,3}(?:text|txt|writing)\b/g, " stt transcribe "],
   [/\b(?:write\s+(?:out|down)|type\s+(?:out|up)|extract|pull)\s+(?:\w+\s+){0,3}(?:spoken\s+)?words\s+(?:from|in|of)\s+(?:\w+\s+){0,4}(?:audio|speech|voice|recording|memo|interview|meeting|podcast|video|wav|mp3|m4a|mp4)\b/g, " stt transcribe "],
   [/\btext[\s-]*(?:in)?to[\s-]*(?:speech|audio|wav|spoken(?:\s+(?:wav|audio))?)\b/g, " tts "],
   [/\b(?:turn|convert)\s+(?:my\s+|this\s+|the\s+)?(?:text|script|notes?|paragraph|article|draft)\s+(?:in)?to\s+(?:a\s+|an\s+)?(?:spoken\s+)?(?:wav|audio|speech|voice)\b/g, " tts "],
@@ -124,11 +122,11 @@ const QUERY_PHRASES = [
   [/\b(?:separate|split)\s+(?:\w+\s+){0,3}(?:music|song|soundtrack|bgm|score)\s+(?:from|out of)\s+(?:\w+\s+){0,2}(?:speech|voice|vocals?|dialogue|talking)\b/g, " soundtrack vocal isolation "],
   [/\b(?:no|remove(?:\s+the)?|erase(?:\s+the)?)\s+background\b(?!\s+(?:noise|music|soundtrack|song|hiss|hum|chatter|static)\b)/g, " cutout background "],
   [/(?<!(?:keep|keeps|keeping|preserve|preserves|preserving|retain|retains|retaining)\s+(?:its\s+|the\s+|any\s+)?)\b(?:make|turn|save|export)\s+(?:\w+\s+){0,3}(?:transparent\s+(?:png|background)|background\s+transparent)\b/g, " cutout "],
-  [/\bcut[\s-]+out\b/g, " cutout "],
+  [/\bcut[\s-]+out\b(?! (?:\w+ ){0,3}(?:pauses?|gaps?|dead air|silences?|fillers?|ums?|uhs?)\b)/g, " cutout "],
   [/(?<!playing it )\bout[\s-]+loud\b/g, " aloud "],
   [/\b9\s*x\s*16\b/g, " 9:16 "],
   [/\b16\s*x\s*9\b/g, " 16:9 "],
-  [/\b(?:clean[\s-]+up|enhance)\s+(?:my\s+|this\s+|the\s+|our\s+|a\s+)?(?:(?:noisy|podcast|interview|meeting|voice|audio)\s+){0,2}(?:audio|voice|speech|recording|podcast|interview|sound|wav|mp3|m4a)\b/g, " denoise clean audio "],
+  [/\b(?:clean[\s-]+up|clear up(?: the sound of)?|enhance)\s+(?:my\s+|this\s+|the\s+|our\s+|a\s+)?(?:(?:noisy|podcast|interview|meeting|voice|audio)\s+){0,2}(?:audio|voice|speech|recording|podcast|interview|sound|wav|mp3|m4a)\b/g, " denoise clean audio "],
   [/\b(?:burn(?:ed|ing)?(?:[\s-]+in)?|hard[\s-]?cod(?:e|ed|ing)|hard[\s-]?sub(?:s|bed|bing)?|embed(?:ded|ding)?)\s+(?:\w+\s+){0,3}(?:srt|vtt|webvtt|subtitles?)(?:\s+files?)?(?:\s+(?:in|into|on|onto|to)\s+(?:\w+\s+){0,3}(?:videos?|mp4|mov|webm|mkv|clips?|footage))?\b/g, " add-captions burn captions "],
   [/\b(?:find|locate|pull|spot|discover|extract)\s+(?:\w+\s+){0,3}(?:best|top|standout|key|viral)\s+(?:\w+\s+){0,2}(?:clips?|moments?|parts?|segments?|scenes?)\b|\b(?:best|standout|key|viral)\s+(?:clips?|moments?|scenes?)\b/g, " find moments highlights "],
   [/\bsearch\s+(?:a\s+|my\s+|this\s+|the\s+|local\s+)?(?:videos?|mp4|mov|mkv|webm|footage|clips?)\b/g, " find moments search video "],
@@ -162,6 +160,15 @@ const QUERY_PHRASES = [
   [/\b(?:desk fan|computer fan|fan noise)\b/g, " denoise "],
   [/\btone it down\b/g, " denoise "],
   [/\beasier to hear\b/g, " denoise "],
+  // An object in the picture is a frame search. Words, sounds and file
+  // properties need different tools even when the input happens to be video.
+  [/\b(?:find|locate|spot) ((?:[\w-]+ ){1,6})(?:in|within) (?:a |the |this |my |our )?(?:videos?|footage|clips?|mp4|mov|webm|mkv)\b/g,
+    (phrase, subject) => {
+      if (/\b(?:say|said|says|speaks?|speakers?|spoken|speech|phrases?|words?|voices?|audio|music|songs?|sounds?|noise|pitch|silence|pauses?)\b/.test(subject) ||
+          /\b(?:names?|text|titles?|captions?|subtitles?|transcripts?|numbers?|address(?:es)?|typos?|spelling|code)\b/.test(subject) ||
+          /\b(?:metadata|rate|bitrate|duration|length|resolution|size|dates?|timecodes?|timestamps?|locations?|coordinates|source|copyright|camera model)\b/.test(subject)) return phrase;
+      return tokenize(subject).some(word => !isGenericToken(word)) ? " find moments " : phrase;
+    }],
   [/\b(?:fridge|heater|projector|traffic|ventilation)\b/g, " denoise "],
   [/\bscratchy mic\b/g, " denoise "],
   [/\bfuzzy sound\b/g, " denoise "],
@@ -213,18 +220,27 @@ const QUERY_PHRASES = [
 function expandQuery(value) {
   let out = ` ${preprocess(value)} `;
   out = out.replace(ENLARGE_IMAGE, " upscale ");
-  if (SPOKEN_VIDEO.test(out)) {
+  const video = SPOKEN_VIDEO.test(out);
+  if (!video && domainsOfQuery(out).has("image")) {
+    out = out.replace(/\b(?:get rid of|drop|strip|delete|take away) (?:the |its |my )?background\b(?! (?:music|song|noise|soundtrack)\b)/g, " cutout ")
+      .replace(/\b(?:cut (?:the |my |a |an )?(?!(?:text|logo|watermark|object|words?|date|timestamp)\b)\w+ out of|keep (?:just|only) (?:the )?(?:subject|product|person|foreground) (?:in|from))\b/g, " cutout ")
+      .replace(/\b(?:double|triple|quadruple) (?:the |its )?(?:size|resolution|width|height)\b|\b[234]x\b|\btwice as (?:wide|large|big)\b/g, " upscale ");
+  }
+  if (video) {
     // A visual search needs both a location question and video context.
-    if (/\b(?:when (?:(?:does|do|did) (?:\w+ ){1,6}(?:appear|show up|enter|leave|jump|cross|start running)|can i see)|(?:show me|find|locate) (?:where|when)|(?:parts?|scenes?|frames?) (?:of (?:the |my |this )?video )?where)\b/.test(out) &&
-        !/\b(?:say|says|said|speaks?|speaking|spoken|mentions?|talks?|talking|hear|phrase|words?|music|audio|sound|noise)\b/.test(out)) {
+    const visualSubject = /\bwhere in (?:\w+ ){0,2}(?:videos?|footage|clips?) (?:is|are)\b|\b(?:find|locate|show me) (?:the |a |all )?(?:frames?|shots?) (?:of|with|showing)\b/;
+    if ((visualSubject.test(out) || /\b(?:when (?:(?:does|do|did) (?:\w+ ){1,6}(?:appear|show up|enter|leave|jump|cross|start running)|can i see)|(?:show me|find|locate) (?:where|when)|(?:parts?|scenes?|frames?) (?:of (?:the |my |this )?video )?where)\b/.test(out)) &&
+        !/\b(?:say|says|said|speaks?|speaking|spoken|mentions?|talks?|talking|hear|phrase|words?|subtitles?|captions?|music|audio|sound|noise)\b/.test(out)) {
       out += " find moments ";
     }
     out = out.replace(/\b(?:keep|follow|track) (?:\w+ ){0,3}(?:speaker|person|presenter)(?: talking)? (?:centered|centred|in (?:the )?frame)\b/g, " reframe vertical ")
-      .replace(/\b(?:words|text) (?:appear|show up) as (?:they are |they're |i |we |they )(?:spoken|speak|talk)\b/g, " burn captions ");
-    out = out.replace(CHOSEN_CUT, " edit-video filler ").replace(ON_VIDEO, " burn captions ");
+      .replace(/\b(?:words|text) (?:appear|show up) as (?:they are |they're |i |we |they )(?:spoken|speak|talk)\b/g, " burn captions ")
+      .replace(/\b(?:show|put|display|overlay) (?:the )?(?:spoken )?words (?:on|over) (?:the )?(?:screen|videos?|clips?|footage)\b/g, " burn captions ")
+      .replace(/\bburn (?:the |my |this )?(?:timed )?transcript (?:on|onto|in|into)\b/g, " burn captions ")
+      .replace(CHOSEN_CUT, " edit-video filler ").replace(ON_VIDEO, " burn captions ");
   }
-  if (/\b(?:remove|cut|shorten|trim|tighten|skip|take out|get rid of) (?:\w+ ){0,3}(?:dead air|silences?|silent gaps?)\b/.test(out)) {
-    if (SPOKEN_VIDEO.test(out)) out += " edit-video filler ";
+  if (/\b(?:remove|cut|shorten|trim|tighten|skip|take out|get rid of) (?:\w+ ){0,3}(?:dead air|silences?|(?:silent |awkward |long )?gaps?)\b/.test(out)) {
+    if (video) out += " edit-video filler ";
     else if (/\b(?:audio|recordings?|podcasts?|wav|mp3|m4a|voice memos?)\b/.test(out)) out += " clean-audio denoise ";
   }
   for (const [pattern, replacement] of QUERY_PHRASES) out = out.replace(pattern, replacement);
@@ -276,12 +292,18 @@ const FOREIGN_SPEECH_RE = new RegExp(`\\b(?:${OTHER_LANG}) (?:language )?(?:spee
 // compression, translation, opposite-direction edits). Self-retires if a tool in
 // `tools` covers the rule in its own title/summary.
 const LOCAL_BOUNDARIES = [
+  {
+    test: (q) => /\b(?:put|show|overlay|burn|add) (?:\w+ ){0,3}(?:captions?|subtitles?) (?:on|onto|over|to|into) (?:\w+ ){0,3}(?:audio|voice|sound|podcast) clips?\b/.test(q),
+  },
+  {
+    test: (q) => /\b(?:separate|selectable|optional|switchable) (?:subtitle|caption) tracks?\b/.test(q),
+  },
   // Diarization marks turns. It cannot identify real people or export isolated voices.
   {
     test: (q) => /\b(?:recognize|recognise|identify|match) (?:\w+ ){0,3}(?:speakers?|people|person) by (?:their )?(?:names?|voices?)\b/.test(q),
   },
   {
-    test: (q) => /\b(?:each|every|per|individual) (?:speaker|voice) (?:as|to|into|in|on) (?:\w+ ){0,4}(?:wav|mp3|audio files?|tracks?|stems?)\b|\b(?:separate|individual) (?:audio )?(?:files?|tracks?|stems?) (?:for|per) (?:each )?speaker\b/.test(q),
+    test: (q) => /\b(?:each|every|per|individual) (?:speaker|voice) (?:(?:as|to|into|in|on) |(?:a |an )?(?:separate|individual|own) )(?:\w+ ){0,4}(?:wav|mp3|audio files?|tracks?|stems?)\b|\b(?:separate|individual) (?:audio )?(?:files?|tracks?|stems?) (?:for|per) (?:each )?speaker\b/.test(q),
   },
   {
     test: (q) => /\bsummar(?:y of|ize|ise) (?:\w+ ){0,4}(?:transcripts?|recordings?|meetings?|interviews?|podcasts?|videos?)\b/.test(q),
@@ -435,6 +457,7 @@ function buildLocalIndex(tools) {
     const bigrams = new Set();
     const aliases = OTHER_BY_CLI.get(tool.cliName) ?? [];
     const extraTerms = EXTRA_TERMS_BY_CLI[tool.cliName] ?? "";
+    const jobWords = new Set([tool.title, ...aliases].flatMap(tokenize).filter(word => !isGenericToken(word)));
     addTarget(tool.id, tool);
     addTarget(tool.cliName, tool);
     addTarget(tool.mcpName, tool);
@@ -470,7 +493,7 @@ function buildLocalIndex(tools) {
     for (const root of roots) rootDf.set(root, (rootDf.get(root) ?? 0) + 1);
     for (const bg of bigrams) bigramDf.set(bg, (bigramDf.get(bg) ?? 0) + 1);
     const jobText = ` ${preprocess([tool.id.replaceAll("-", " "), tool.title, tool.summary].join(" "))} `;
-    return { tool, index, wordsByInitial, bigrams, domains: domainsOfTool(tool), jobText };
+    return { tool, index, wordsByInitial, bigrams, jobWords, domains: domainsOfTool(tool), jobText };
   });
   return {
     items,
@@ -554,6 +577,56 @@ function findToolIn(tools, query) {
   );
 }
 
+// Reuse the picker's distinction between text on the picture and a file
+// alongside it. The local caption renderer also accepts existing timed text.
+function captionGoal(phrase, first) {
+  // A video with captions may be the input to an unrelated edit.
+  if (first && first !== "add-captions" && first !== "transcribe" &&
+      !/\b(?:burn\w*|embed\w*|overlay|bake\w*|show|display|put|subtitles? (?:on|over|onto|my|this|the)|add|style|read along)\b/.test(phrase)) return null;
+  if (wantsCaptionedVideo(phrase)) return "add-captions";
+  if (!wantsSubtitles(phrase)) return null;
+  if (/\b(?:burn\w*|embed\w*|bake\w*|hard ?cod\w*|overlay)\b/.test(phrase) &&
+      /\b(?:videos?|clips?|mp4|mov|webm|footage)\b/.test(phrase)) return "add-captions";
+  if (/\b(?:closed captions?|(?:caption|subtitle) files?|separate (?:\w+ ){0,2}(?:captions?|subtitles?|files?)|timed text)\b/.test(phrase)) {
+    return "transcribe";
+  }
+  return null;
+}
+
+// Only consult the shared vocabulary when the local index has no answer.
+// Choose the job before checking scope. A missing winner cannot promote a
+// runner-up that happens to accept the same file.
+function vocabularyGoal(phrase, domains) {
+  if (/\b(?:fillers?|ums?|uhs?)\b/.test(phrase) && !domains.has("video")) return null;
+  if (wantsVerticalVideo(phrase)) return "reframe-video";
+  if (cutsVideoSpeech(phrase)) return "edit-video";
+  const { scores, evidence } = scoreTerms(phrase.trim());
+  const ranked = [...scores].sort((a, b) => b[1] - a[1]);
+  if (!ranked.length) return null;
+  const [id, score] = ranked[0];
+  if (!evidence.has(id) || score === ranked[1]?.[1] || score < 5) return null;
+  // Terms such as "minutes" or "keyboard" can describe a recording
+  // without asking to transcribe it or remove noise.
+  if (id === "transcribe" && /\bminutes?\b/.test(phrase) && !/\b(?:text|transcri\w*|subtitles?|captions?)\b/.test(phrase)) return null;
+  if (id === "clean-audio" && !/\b(?:remove|reduce|clean|clear\w*|noise|noisy|quiet\w*|less|suppress|eliminate|filter|improve|enhance|get rid of|hard to hear)\b/.test(phrase)) return null;
+  if (id === "edit-video") return null; // Require cutsVideoSpeech above, not just "edit my video".
+  if (["reframe-video", "add-captions", "find-moments"].includes(id) && !domains.has("video")) return null;
+  if (["upscale", "cutout"].includes(id) && !domains.has("image")) return null;
+  if (["transcribe", "clean-audio", "remove-music", "identify-speakers"].includes(id) &&
+      !domains.has("audio") && !domains.has("video")) return null;
+  return id === "voice" ? "speak" : id;
+}
+
+const MULTI_JOB = /\b(?:and|then|also|before|after)\b/;
+const boundaryText = (query) => ` ${preprocess(query).replace(/[^a-z0-9:]+/g, " ").trim()} `;
+
+// Scoped servers can copy catalog entries. A custom job can also reuse a
+// command, so check the job description as well as its names.
+function isBuiltinJob(tool) {
+  return LOCAL_TOOLS.some(job => job.id === tool.id && job.cliName === tool.cliName &&
+    job.mcpName === tool.mcpName && job.title === tool.title && job.summary === tool.summary);
+}
+
 /**
  * Rank local CLI/MCP tools for a plain-English task query.
  * Exact live ID/CLI/MCP names always win over aliases.
@@ -561,10 +634,22 @@ function findToolIn(tools, query) {
 export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
   if (tools.some(tool => tool.hidden)) tools = tools.filter(tool => !tool.hidden);
   const typed = typeof query === "string" ? query.trim() : "";
-  if (!typed) {
-    return browseResult("", tools, limit);
-  }
+  if (!typed || !tools.length) return browseResult(typed, tools, limit);
 
+  // Removing a tool changes word frequencies. For a single built-in job,
+  // rank against the stable catalog first, then return only enabled entries.
+  // A compound request can still have a useful step in the smaller catalog.
+  if (tools.length < LOCAL_TOOLS.length && tools.every(isBuiltinJob) &&
+      !MULTI_JOB.test(boundaryText(typed)) && tokenize(typed).length) {
+    const ranked = rankLocalQuery(typed, LOCAL_TOOLS, LOCAL_TOOLS.length);
+    const visible = ranked.matches.map(job => tools.find(tool => tool.id === job.id));
+    const matches = visible[0] ? visible.filter(Boolean).slice(0, limit ?? MAX_SEARCH_LOCAL) : [];
+    return { query: typed, total: tools.length, truncated: false, matches };
+  }
+  return rankLocalQuery(typed, tools, limit);
+}
+
+function rankLocalQuery(typed, tools, limit) {
   // Pass 1: exact live tool id, cliName, mcpName or title takes precedence over synonyms.
   const exactFold = fold(typed);
   const direct =
@@ -591,7 +676,7 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
   if (typoMatch) return { query: typed, total: tools.length, truncated: false, matches: [typoMatch] };
 
   // Pass 3: reject explicitly unsupported operations unless a live tool covers them.
-  const boundaryPhrase = ` ${preprocess(typed).replace(/[^a-z0-9:]+/g, " ").trim()} `;
+  const boundaryPhrase = boundaryText(typed);
   for (const rule of LOCAL_BOUNDARIES) {
     if (!rule.test(boundaryPhrase)) continue;
     if (!corpus.items.some((item) => rule.test(item.jobText))) {
@@ -599,7 +684,9 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
     }
   }
 
-  const correctedQuery = preprocess(typed).replace(/[a-z]{5,}/g, (w) => correctToken(w, corpus));
+  // "Clip" normally signals video, unless the person specified audio.
+  const original = preprocess(typed).replace(/\b(audio|voice|sound|podcast|wav|mp3|m4a) clips?\b/g, "$1 recording");
+  const correctedQuery = original.replace(/[a-z]{5,}/g, (w) => correctToken(w, corpus));
   const expanded = expandQuery(correctedQuery);
   const rawTokens = tokenize(expanded).map((t) => correctToken(t, corpus));
   const tokens = [...new Set(rawTokens)].map((token) => ({ token, root: stem(token) }));
@@ -609,8 +696,13 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
 
   const queryBigrams = [...new Set(bigramsOf(rawTokens.join(" ")))];
   // Phrase expansion can replace a filename/type; keep domains from the original query too.
-  const qDomains = new Set([...domainsOfQuery(` ${preprocess(typed)} `), ...domainsOfQuery(` ${expanded} `)]);
-  const scored = corpus.items.map(({ tool, index, wordsByInitial, bigrams, domains }) => {
+  const qDomains = new Set([...domainsOfQuery(original), ...domainsOfQuery(` ${expanded} `)]);
+  // A source can itself be another tool's result ("enlarge this cutout").
+  // Prefer a title or alias word in the requested job over one in the source.
+  // Apply this preference after the relevance floor so it cannot add matches.
+  const [goal, source] = expanded.split(/\b(?:from|of|this|my|our|these)\b/, 2);
+  const goalWords = source && !/\b(?:and|then|also)\b/.test(expanded) ? tokenize(goal) : [];
+  const scored = corpus.items.map(({ tool, index, wordsByInitial, bigrams, domains, jobWords }) => {
     let score = 0;
     let specificHits = 0;
     for (const { token, root } of tokens) {
@@ -644,7 +736,7 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
       }
     }
     const domainMatch = qDomains.size === 0 || domains.size === 0 || [...qDomains].some((d) => domains.has(d));
-    return { tool, index, score, specificHits, domainMatch };
+    return { tool, index, score, specificHits, domainMatch, goalMatch: goalWords.some(word => jobWords.has(word)) };
   });
 
   const eligible = scored.filter((r) => r.specificHits > 0 && r.domainMatch);
@@ -652,11 +744,22 @@ export function searchLocalTools(query, tools = LOCAL_TOOLS, { limit } = {}) {
   const floor = Math.max(2, top * 0.25);
   const matches = eligible
     .filter((r) => r.score >= floor)
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, limit ?? MAX_SEARCH_LOCAL)
+    .sort((a, b) => Number(b.goalMatch) - Number(a.goalMatch) || b.score - a.score || a.index - b.index)
     .map((r) => r.tool);
 
-  return { query: typed, total: tools.length, truncated: false, matches };
+  // Leave multi-job lists and custom catalog winners in their original order.
+  if (!MULTI_JOB.test(boundaryPhrase) && (!matches.length || isBuiltinJob(matches[0]))) {
+    const goal = captionGoal(boundaryPhrase, matches[0]?.cliName) ??
+      (matches.length ? null : vocabularyGoal(boundaryPhrase, domainsOfQuery(original)));
+    if (goal && !boundaryRules.some(rule => rule.test(boundaryPhrase))) {
+      const preferred = tools.find(tool => tool.cliName === goal && isBuiltinJob(tool));
+      if (!preferred) return { query: typed, total: tools.length, truncated: false, matches: [] };
+      const index = matches.indexOf(preferred);
+      if (index >= 0) matches.splice(index, 1);
+      matches.unshift(preferred);
+    }
+  }
+  return { query: typed, total: tools.length, truncated: false, matches: matches.slice(0, limit ?? MAX_SEARCH_LOCAL) };
 }
 
 export const TWO_STAGE_LOCAL_INSTRUCTIONS = [
@@ -666,15 +769,43 @@ export const TWO_STAGE_LOCAL_INSTRUCTIONS = [
 ].join("\n");
 
 const TWO_STAGE_LISTED = new Set(["find_tool", "run_tool", "run_batch"]);
+const profiles = new WeakMap();
+export const discoveryProfile = server => profiles.get(server);
+const EMPTY_CATALOG = "No local tools are enabled in this catalog.";
+
+const BATCH_OPTIONS = {
+  voice: ["speak"],
+  width: ["upscale"],
+  keepPauses: ["edit_video"],
+  solidBackground: ["cutout"],
+  format: ["transcribe", "identify_speakers"],
+};
 
 /**
  * Enable compact two-stage discovery (find_tool + run_tool + run_batch) in tools/list
  * while keeping direct calls available for tools in the supplied catalog.
  */
-export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCall } = {}) {
-  // Snapshot custom catalogs so later additions cannot silently grant access.
+export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCall = toolError } = {}) {
+  // Capture names and schemas before the host reuses its catalog. Entries
+  // can include a run function, so only deep-copy the JSON metadata.
   if (tools !== LOCAL_TOOLS || tools.some(tool => tool.hidden)) {
-    tools = Object.freeze(tools.filter(tool => !tool.hidden));
+    tools = Object.freeze(tools.filter(tool => !tool.hidden).map(tool => ({
+      ...tool, jsonSchema: structuredClone(tool.jsonSchema),
+    })));
+  }
+  const allowedNames = new Set(tools.map(tool => tool.mcpName));
+  const allowedStep = name => tools.some(tool => tool.cliName === name || tool.mcpName === name);
+  const restricted = LOCAL_TOOLS.some(tool => !allowedNames.has(tool.mcpName));
+  const listedNames = tools.length ? TWO_STAGE_LISTED : new Set(["find_tool"]);
+  const excludedOptions = Object.keys(BATCH_OPTIONS).filter(key => !BATCH_OPTIONS[key].some(name => allowedNames.has(name)));
+  profiles.set(server, Object.freeze({ restricted }));
+  // A host can enable discovery on a server originally built for direct calls.
+  const initialize = server.server._requestHandlers.get("initialize");
+  if (initialize) {
+    server.server.setRequestHandler(InitializeRequestSchema, async (request, extra) => ({
+      ...await initialize(request, extra),
+      instructions: tools.length ? TWO_STAGE_LOCAL_INSTRUCTIONS : EMPTY_CATALOG,
+    }));
   }
   const READ_ONLY_LOCAL = Object.freeze({
     readOnlyHint: true,
@@ -693,24 +824,24 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
     "find_tool",
     {
       title: "Find Local Tool",
-      description:
-        "Search all local ToolDrawer tools by task description and return matching tool IDs, summaries and JSON input schemas. " +
+      description: !tools.length ? EMPTY_CATALOG :
+        "Search enabled local ToolDrawer tools by task description and return matching tool IDs, summaries and JSON input schemas. " +
         "Use it to discover which local tool fits a file job before calling run_tool, not to execute a job itself. " +
         "To run a matched tool use run_tool. For many files in one sequence use run_batch. " +
-        "Pass query as a short English phrase such as remove background noise, or omit query to browse featured tools; set includeSchema=false for a shorter list. " +
+        "Pass a short English query for schemas or omit query to browse short summaries. " +
         "Not for jobs this catalog cannot do, such as translation, PDFs, trim-to-time or generating images or music. " +
-        "Runs locally with no network or downloads, changes no file, and returns matches with tool_id and inputSchema.",
+        "Runs locally with no network or downloads, changes no file, and returns matches with tool_id and optional inputSchema.",
       inputSchema: z.strictObject({
         query: z.string().trim().max(512).optional()
-          .describe("Optional short English task description, e.g. remove background from photo. Omit to browse featured tools."),
+          .describe("Short English task description or tool ID. Omit to browse featured tools."),
         limit: z.number().int().min(1).max(15).optional()
-          .describe("Maximum matching tools to return, from 1 to 15 (default 8)."),
+          .describe("Maximum matches from 1 to 15. A search returns up to 8 by default."),
         includeSchema: z.boolean().optional()
-          .describe("Include each matched tool's inputSchema for run_tool (default true)."),
+          .describe("Include each inputSchema. Defaults to true for a query and false when browsing."),
       }),
       annotations: READ_ONLY_LOCAL,
     },
-    async ({ query = "", limit, includeSchema = true } = {}) => {
+    async ({ query = "", limit, includeSchema = tokenize(query).length > 0 } = {}) => {
       const { matches, total, truncated } = searchLocalTools(query, tools, limit !== undefined ? { limit } : {});
       const results = matches.map((t) => ({
         tool_id: t.cliName,
@@ -721,11 +852,13 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
         exampleCli: t.exampleCli,
         ...(includeSchema ? { inputSchema: t.jsonSchema.input } : {}),
       }));
-      const note = results.length
-        ? truncated
-          ? `Showing ${results.length} of ${total} local tools. Pass a specific query to search all ${total} tools, then execute with run_tool.`
-          : `Found ${results.length} local tool${results.length === 1 ? "" : "s"} of ${total}. Execute a match via run_tool with its tool_id and arguments, or pass arguments: {} for its free browser link.`
-        : `No local tool matched "${query}". Omit query to browse featured tools or try a plain English task description.`;
+      let note = total ? "No local tool matched this query. Omit query to browse or try a short English task description." : EMPTY_CATALOG;
+      if (results.length) {
+        const count = truncated ? `Showing ${results.length} of ${total} local tools.` : `Found ${results.length} of ${total} local tools.`;
+        note = count + (includeSchema
+          ? " Call run_tool with a tool_id and arguments. Pass {} as arguments for the browser link."
+          : " Call find_tool with a tool_id as query for its inputSchema, then use run_tool.");
+      }
       const structured = { query, total, matches: results, note };
       return { structuredContent: structured, content: [{ type: "text", text: JSON.stringify(structured) }] };
     },
@@ -747,7 +880,7 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
         "Models download once locally and files are never uploaded. Replacing an existing file requires overwrite=true. Returns a short receipt with path, bytes and sha256.",
       inputSchema: z.strictObject({
         tool_id: z.string().trim().min(1).max(80)
-          .describe("Local tool ID or MCP name from find_tool, such as speak, transcribe, cutout or clean-audio."),
+          .describe("Local tool ID or MCP name returned by find_tool."),
         arguments: z.record(z.string(), z.unknown()).optional()
           .describe("Arguments object matching the target tool's inputSchema from find_tool. Pass {} for its browser link."),
       }),
@@ -772,25 +905,27 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
           extra,
         );
       } catch (err) {
-        return failedCall ? failedCall(err) : { isError: true, content: [{ type: "text", text: err?.message ?? String(err) }] };
+        return failedCall(err);
       }
     },
   );
 
   // A compact list hides direct names for brevity. The supplied catalog also
   // limits what may run, including steps inside a batch.
-  const allowedNames = new Set(tools.map(tool => tool.mcpName));
-  const allowedStep = name => tools.some(tool => tool.cliName === name || tool.mcpName === name);
   server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
     const result = await nativeList(request, extra);
-    const listed = result.tools.filter(tool => TWO_STAGE_LISTED.has(tool.name));
+    const listed = result.tools.filter(tool => listedNames.has(tool.name));
     if (tools !== LOCAL_TOOLS) {
       const batch = listed.find(tool => tool.name === "run_batch");
       if (batch?.inputSchema?.properties?.steps?.items?.enum) {
         const scoped = structuredClone(batch);
-        const steps = scoped.inputSchema.properties.steps;
+        const properties = scoped.inputSchema.properties;
+        const { steps } = properties;
         steps.items.enum = steps.items.enum.filter(allowedStep);
         steps.description = "Run these available steps in order on each file.";
+        scoped.description = "Run enabled steps on local files or folders. Save results in outputDir. Reuse it to resume. Returns counts and manifestPath. Read the linked resource for saved paths.";
+        for (const key of excludedOptions) delete properties[key];
+        if (properties.format) properties.format.description = "Transcript or speaker timeline format for the final step.";
         const index = listed.indexOf(batch);
         if (steps.items.enum.length) listed[index] = scoped;
         else listed.splice(index, 1);
@@ -801,10 +936,12 @@ export function enableTwoStageDiscovery(server, { tools = LOCAL_TOOLS, failedCal
 
   server.server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args } = request.params;
-    if ((!TWO_STAGE_LISTED.has(name) && !allowedNames.has(name)) ||
-        (name === "run_batch" && tools !== LOCAL_TOOLS && Array.isArray(args?.steps) && !args.steps.every(allowedStep))) {
+    if ((!listedNames.has(name) && !allowedNames.has(name)) ||
+        (name === "run_batch" && tools !== LOCAL_TOOLS && (
+          (Array.isArray(args?.steps) && !args.steps.every(allowedStep)) ||
+          excludedOptions.some(key => Object.hasOwn(args ?? {}, key))))) {
       const err = inputError("Unknown local tool or batch step.", "Call find_tool to search available local tools.");
-      return failedCall ? failedCall(err) : { isError: true, content: [{ type: "text", text: err.message }] };
+      return failedCall(err);
     }
     return nativeCall(request, extra);
   });

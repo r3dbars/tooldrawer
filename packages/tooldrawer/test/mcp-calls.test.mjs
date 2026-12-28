@@ -202,6 +202,34 @@ describe("MCP calls", () => {
     assert.match(await errorText("clean_audio", { inputPath: path.join(dir, "gone.wav"), offline: true }), /File not found/);
   });
 
+  it("file errors give a next step without repeating paths or contents, then accept a complete copy", async () => {
+    const inputPath = path.join(dir, "canary-input.wav"), outputPath = path.join(dir, "canary-clean.wav");
+    const transcriptPath = path.join(dir, "canary-caption.json");
+    await writeFile(transcriptPath, "[canary-text]");
+    const protectedBytes = Buffer.from("Previous result");
+    await writeFile(outputPath, protectedBytes);
+    const args = { inputPath, outputPath, offline: true, overwrite: true };
+    for (const [bytes, hint] of [
+      ["", /complete copy/], [BROKEN_WAV, /PCM WAV/], [noiseWav(0.1).subarray(0, 100), /still copying/],
+    ]) {
+      await writeFile(inputPath, bytes);
+      for (const name of ["clean_audio", "remove_music", "transcribe", "identify_speakers"]) {
+        const reply = await call(name, name === "clean_audio" ? args : { inputPath, offline: true });
+        assert.equal(reply.isError, true, name);
+        assert.equal(reply.structuredContent.error.code, "invalid_input");
+        assert.match(reply.structuredContent.error.hint, hint, name);
+        assert.doesNotMatch(JSON.stringify(reply), /canary-|td-mcp-calls-|inputSchema/);
+      }
+      assert.deepEqual(await readFile(outputPath), protectedBytes);
+    }
+    await writeFile(inputPath, noiseWav(0.1));
+    const bad = await call("identify_speakers", { inputPath, transcriptPath, offline: true });
+    assert.match(bad.structuredContent.error.hint, /timestamps/);
+    assert.doesNotMatch(JSON.stringify(bad), /canary-|td-mcp-calls-/);
+    assert.equal((await call("clean_audio", args)).structuredContent.path, outputPath);
+    assert.deepEqual(await readBack(outputPath), { hz: 48000, samples: 4800 });
+  });
+
   it("refuses reframe_video analyzeOnly with an output path before any encoder runs", async () => {
     const inputPath = path.join(dir, "plan.mp4");
     await writeFile(inputPath, "not-a-video");
@@ -417,7 +445,7 @@ describe("MCP calls", () => {
     assert.doesNotMatch(text, /--offline/);
   });
 
-  it("reports a slow model download about once a second", async () => {
+  it("reports a slow model download about once a second", async t => {
     // The tools run in a child process, so the slow download is faked in there.
     const slowFetch = async () => new Response(new ReadableStream({
       async start(controller) {
@@ -428,14 +456,24 @@ describe("MCP calls", () => {
         controller.close();
       },
     }));
-    process.env.NODE_OPTIONS = `--import="data:text/javascript,${encodeURIComponent(`globalThis.fetch = ${slowFetch}`)}"`;
+    const inputPath = path.join(dir, "progress.png");
+    await sharp({ create: { width: 20, height: 20, channels: 3, background: "#c33" } }).png().toFile(inputPath);
+    // The test runner forwards its preloads through execArgv. Install the
+    // in-memory response last in this worker and restore the original flags.
+    const flags = process.execArgv;
+    process.execArgv = [...flags, "--import", `data:text/javascript,${encodeURIComponent(`globalThis.fetch = ${slowFetch}`)}`];
+    t.after(async () => {
+      process.execArgv = flags;
+      await reconnect();
+    });
     await reconnect();
     const heard = [];
-    const args = { inputPath: path.join(dir, "small.png"), outputPath: path.join(dir, "big.png") };
+    const args = { inputPath, outputPath: path.join(dir, "big.png") };
     const start = performance.now();
     const reply = await call("upscale", args, { onprogress: (progress) => heard.push(progress) });
     const seconds = (performance.now() - start) / 1000;
     assert.equal(reply.isError, true, "the fake model fails its checksum");
+    assert.equal(existsSync(args.outputPath), false);
     assert.ok(heard.length >= 1 && heard.length <= Math.ceil(seconds), `heard ${heard.length} in ${seconds.toFixed(1)} s`);
     // On a busy computer the worker may still be starting at the first note.
     assert.ok(heard.some(({ message }) => /^Downloading the model, first use only: \d+%$/.test(message)));

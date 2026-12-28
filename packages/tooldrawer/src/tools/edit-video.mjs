@@ -5,12 +5,14 @@
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError, networkError, ToolError, unsupportedError } from "../core/errors.mjs";
 import { CHROME_ARGS, LOOPBACK, chromeLaunchError, loadChrome } from "../core/chrome.mjs";
+import { ensureReadableVideo, VIDEO_HINT, source } from "../core/video-input.mjs";
 import { CLI_ERROR_CODES, coded } from "../core/reasons.mjs";
 import { captionFileKey, readCachedCaptionWords, writeCachedCaptionWords } from "../core/caption-cache.mjs";
-import { subtitleWords } from "../core/subtitle-input.mjs";
+import { layoutError, subtitleWords, timingError } from "../core/subtitle-input.mjs";
 import { checkFacts, saveMp4 } from "../core/video-output.mjs";
 import { describeCuts, listWords, readAnalysis, readCuts, saveAnalysis } from "../core/edit-words.mjs";
 import { readWordTimes } from "../shared/caption-paint.js";
+import { decodeTranscript, TRANSCRIPT_ENCODING_ADVICE } from "../shared/formats.js";
 import { applyEdits, createEdits } from "../shared/edits.js";
 
 const START_MS = 60_000;
@@ -59,7 +61,11 @@ const chromeStopped = (cause) => coded(new ToolError("Chrome stopped before the 
 /** A failure the page reported, as this package's error. Only wording written for people is passed on. */
 export function pageError({ message, code, plain } = {}, tool = "edit-video") {
   const text = plain && message ? message : "Could not edit this video.";
-  const error = INPUT_CODES.has(code) ? inputError(text, "Use an English MP4, MOV or WebM video up to 30 minutes long.")
+  const hint = code === "empty_input" && /no sound|sound .*empty|no speech/i.test(text)
+    ? tool === "add-captions" ? "Choose a video with speech or supply timed words." : "Choose a video with speech."
+    : code === "too_large" ? "Trim the video to 30 minutes or less, or export a smaller copy."
+    : VIDEO_HINT;
+  const error = INPUT_CODES.has(code) ? inputError(text, hint)
     : UNSUPPORTED_CODES.has(code) ? unsupportedError(text, `Use Chrome with H.264 and AAC encoding on macOS or Windows, or open https://tooldrawer.app/${tool}.`)
     : NETWORK_CODES.test(code) ? networkError(text, "Check your connection and run the command again.")
     : new ToolError(text, { hint: "Run the command again. If it keeps happening, try a shorter video or an MP4 copy.", cause: plain ? undefined : message });
@@ -109,13 +115,17 @@ const colors = { gold: "#ffdc41", mint: "#77ffbc", pink: "#ff98d1", sky: "#92e4f
 async function readSidecar(path, subtitles = false) {
   const { readFile, stat } = await import("node:fs/promises");
   const maxReviewBytes = 4_000_000;
-  if ((await stat(path)).size > maxReviewBytes) throw inputError("Choose a review file up to 4 MB.");
-  const raw = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
+  if ((await stat(path)).size > maxReviewBytes) throw inputError("Choose a review file up to 4 MB.", "Use only the timed words, layout or settings for this video.");
+  const bytes = await readFile(path);
+  let raw;
+  // JSON and subtitles share the decoder, which strips a byte order mark.
+  try { raw = decodeTranscript(bytes); }
+  catch { throw inputError(TRANSCRIPT_ENCODING_ADVICE, "Export the timed words, subtitles or layout again, then pass the new copy."); }
   if (subtitles && /\.(srt|vtt)$/i.test(path)) return subtitleWords(raw);
   try {
     return JSON.parse(raw);
   } catch {
-    throw inputError("Choose a readable JSON file.");
+    throw inputError("Choose a readable JSON file.", "Check that the file finished saving and contains valid JSON.");
   }
 }
 
@@ -133,7 +143,6 @@ async function probeDuration(inputPath, signal) {
   try {
     const { execFile } = await import("node:child_process");
     const { promisify } = await import("node:util");
-    const { source } = await import("../core/local-video.mjs");
     const { stdout } = await promisify(execFile)(
       "ffprobe",
       ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", ...source(inputPath)],
@@ -175,11 +184,11 @@ export async function addCaptions({
     inputs.push(path);
     const data = await readSidecar(path, true);
     captions.timings = data?.words ?? data;
-    if (!Array.isArray(captions.timings)) throw inputError("Choose a JSON array of timed words or a full caption result.");
+    if (!Array.isArray(captions.timings)) throw timingError("Choose a JSON array of timed words or a full caption result.");
     try {
       readWordTimes(captions.timings, Infinity);
     } catch {
-      throw inputError("Choose ordered timed words that fit this video.");
+      throw timingError();
     }
   }
   if (layoutPath !== undefined) {
@@ -190,7 +199,7 @@ export async function addCaptions({
     if (!Array.isArray(scenes) || scenes.length === 0 || scenes.some((row, i) =>
       !Number.isFinite(row?.start) || !Number.isFinite(row.end) || row.start < 0 || row.end <= row.start ||
       (i && row.start < scenes[i - 1].end) || !["split", "follow", "fit", "slides"].includes(row.layout))) {
-      throw inputError("Choose ordered, non-overlapping scenes with start, end and layout from Reframe Video.");
+      throw layoutError("Choose ordered, non-overlapping scenes with start, end and layout from Reframe Video.");
     }
     captions.scenes = scenes.map(({ start, end, layout }) => ({ start, end, layout }));
   }
@@ -226,7 +235,7 @@ async function runVideo({
     throw inputError("Nothing to edit: removeFillers and shortenPauses are both false.", "Set at least one of them to true, or pass cuts.");
   }
   const tool = captions ? "add-captions" : "edit-video";
-  const absInput = await ensureReadableFile(inputPath);
+  const absInput = await ensureReadableVideo(inputPath, signal);
   const inputPaths = [absInput, ...inputs];
   const outPath = analyzeOnly ? undefined : await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, "mp4", captions ? "-captioned" : "-edited"), {
     overwrite, inputPaths,
@@ -296,12 +305,12 @@ async function runVideo({
     if (captions && !parts.chromium && (captions.timings || captions.scenes)) {
       const duration = await probeDuration(absInput, stop.signal);
       if (duration !== null) {
-        if (captions.scenes?.at(-1)?.end > duration + 0.1) throw inputError("The layout extends past this video.");
+        if (captions.scenes?.at(-1)?.end > duration + 0.1) throw layoutError("The layout extends past this video.");
         if (captions.timings) {
           try {
             readWordTimes(captions.timings, duration);
           } catch {
-            throw inputError("Choose ordered timed words that fit this video.");
+            throw timingError();
           }
         }
       }

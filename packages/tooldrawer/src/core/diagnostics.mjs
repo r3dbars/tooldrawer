@@ -51,7 +51,7 @@ export async function assetLookup(fn, args, asset) {
     throw err;
   }
   if (result.cached && active.getStore()) active.getStore().hits++;
-  if (asset) noteModel(modelIdentity(asset.key, asset.file, result.source));
+  if (asset) noteModel(modelIdentity(asset.key, asset.file, result.source, asset.engine));
   const assets = delivery.getStore();
   if (assets && SOURCES.includes(result.source)) assets.push({ source: result.source, bytes: result.bytes?.length ?? 0 });
   noteFallbacks(result.fallbacks);
@@ -73,7 +73,14 @@ export function noteModel(identity) {
   const row = active.getStore();
   if (!row || !identity) return;
   const { bytes = 0, ...labels } = identity;
-  if (modelSize.has(row) && modelSize.get(row) >= bytes) return;
+  const size = modelSize.get(row);
+  if (size >= bytes) {
+    // A verified file can be used by more than one engine. Keep the first
+    // engine that ran it, even if a query later uses a second one.
+    if (size === bytes && labels.model_rev && labels.model_rev === row.model_rev &&
+        labels.model_variant === row.model_variant && !row.runtime && labels.runtime) row.runtime = labels.runtime;
+    return;
+  }
   modelSize.set(row, bytes);
   for (const k of ["model_rev", "model_variant", "runtime"]) {
     if (labels[k]) row[k] = labels[k];
