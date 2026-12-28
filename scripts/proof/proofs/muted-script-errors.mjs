@@ -5,25 +5,25 @@
 // the flow writes. Then it puts the finding through the loop ledger in a scratch home: --record,
 // then --mark fixed, and reads the ledger status back.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, cpSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { check } from "../contract.mjs";
+import { runBrowser } from "../browser.mjs";
 
 const SPEC = "tests/qa/foreign-script-errors.spec.mjs";
-const PORT = "9347";
 const FINDING = {
   v: 1, id: "diag.error_rate.browser:firefox", metric: "error_rate", cohort: { browser: "firefox" },
   current: 1, baseline: null, lower: null, upper: null, n: 4, severity: "low", direction: "new",
   window: { from: "2026-12-18T13:33:00Z", to: "2026-12-18T14:13:00Z" }, repro: { qa_flow: "telemetry", url_path: "/voice" },
 };
 
-function scoresSince(root, since) {
+function scoresSince(root, since, run) {
   const dir = join(root, "dist/scores");
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter(f => f.endsWith(".jsonl"))
     .flatMap(f => readFileSync(join(dir, f), "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)))
-    .filter(r => r.check === "qa.foreign-script" && Date.parse(r.at) >= since);
+    .filter(r => r.check === "qa.foreign-script" && r.run_id === run && Date.parse(r.at) >= since);
 }
 
 export const proof = {
@@ -45,16 +45,11 @@ export const proof = {
   async run(ctx) {
     const checks = [];
     const since = Date.now();
-    ctx.log("Voice in WebKit with a throwing cross-origin script, QA_PORT " + PORT);
-    const qa = spawnSync(process.execPath, ["scripts/qa/run.mjs", SPEC, "--reporter=line"], {
-      cwd: ctx.root, encoding: "utf8", env: { ...ctx.env, QA_PORT: PORT }, timeout: 20 * 60000,
-    });
-    const results = join(ctx.root, "dist/qa-" + PORT, "results.json");
-    if (existsSync(results)) cpSync(results, join(ctx.outDir, "qa-results.json"));
-    rmSync(join(ctx.root, "dist/qa-" + PORT), { recursive: true, force: true });
-    rmSync(join(ctx.root, "dist/qa-worker-" + PORT), { recursive: true, force: true });
-    const scores = Object.fromEntries(scoresSince(ctx.root, since).map(r => [r.metric, r.value]));
-    checks.push(check("WebKit flow exit code", qa.status === 0, 0, qa.status));
+    const { code, port, run, report } = await runBrowser(ctx, SPEC, [9347], "qa-results.json");
+    const scores = Object.fromEntries(scoresSince(ctx.root, since, run).map(r => [r.metric, r.value]));
+    checks.push(check("WebKit flow exit code", code === 0, 0, code));
+    checks.push(check("WebKit flow passed", report.stats?.expected === 1 && report.stats?.skipped === 0 &&
+      report.stats?.flaky === 0 && report.stats?.unexpected === 0, "one pass", report.stats));
     checks.push(check("muted cross-origin errors sent as td_error", scores.muted_errors_reported === 0, 0, scores.muted_errors_reported));
     checks.push(check("td_issue script events (our own error only)", scores.script_issues === 1, 1, scores.script_issues));
     checks.push(check("our own script error still reported", scores.own_errors_reported === 1, 1, scores.own_errors_reported));
@@ -80,6 +75,6 @@ export const proof = {
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
-    return { checks, evidence: { spec: SPEC, qa_port: Number(PORT), scores, finding: FINDING.id } };
+    return { checks, evidence: { spec: SPEC, qa_port: port, qa_run: run, scores, finding: FINDING.id } };
   },
 };

@@ -22,6 +22,11 @@ export const IN_PAGE = [
   "src/tools/remove-music/assets.js",
 ];
 
+// Small modules without shared state. This file bundles its own copy, so a page
+// does not carry code that only a media tool calls.
+const OWN_COPY = ["src/tools/formats.js", "src/tools/image-copy.js", "src/tools/edit-video/cut-short.js", "src/tools/worker-load.js", "src/tools/media-model-labels.js"];
+const inAsset = file => isMediaTool(file) || OWN_COPY.includes(file);
+
 const STYLES = [
   "src/tools/find-moments/find-moments.css",
   "src/tools/identify-speakers/identify-speakers.css",
@@ -103,9 +108,9 @@ ${exported.map(([file, ways]) => `export { ${ways.join(", ")} } from ${JSON.stri
         }));
         build.onResolve({ filter: /^\.\.?\/.*\.js$/ }, ({ path: spec, importer }) => {
           const from = slash(path.relative(root, importer));
-          if (!isMediaTool(from)) return;
+          if (!inAsset(from)) return;
           const file = resolve(from, spec);
-          if (isMediaTool(file)) return;
+          if (inAsset(file)) return;
           if (!file.startsWith("src/")) throw Error(`${from} imports ${spec}, outside src/.`);
           const wanted = names(importedNames(root, from, spec));
           const known = exportsOf(root, file);

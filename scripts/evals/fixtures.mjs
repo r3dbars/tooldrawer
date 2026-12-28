@@ -206,6 +206,9 @@ const SCAFFOLD_REPO_FILES = [
   "scripts/build-agent-skills.mjs", "scripts/qa-matrix.mjs", "scripts/qa/telemetry-coverage-cli.mjs", "scripts/connector-acceptance.mjs",
   ".github/workflows/local-package.yml", "packages/tooldrawer/test/cli-workflows.test.mjs", "packages/tooldrawer/test/receipt.test.mjs",
   "tests/qa-matrix.test.mjs", "tests/loopback-model-delivery.test.mjs", "tests/model-download.test.mjs",
+  "src/tools/local-model-inventory.js",
+  "src/tools/local-model-repair.js",
+  "scripts/model-coverage.mjs",
 ];
 
 function buildFreshCaseRecord({ trialDir, repoDir, toolId, index, c, stamp, adapterSha }) {

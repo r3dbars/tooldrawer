@@ -76,7 +76,8 @@ function fieldsFor(c, pair) {
     if (c.tool === "find-moments") fields.push("score_diff");
   }
   if (c.output === "png") {
-    if (c.tool !== "upscale" || !web) fields.push("size_equal", "pixel_mae");
+    if (c.tool !== "upscale" || !web) fields.push("size_equal");
+    fields.push("pixel_mae");
     if (c.tool === "cutout") fields.push("alpha_iou", "alpha_mae");
     if (c.tool === "upscale") fields.push("reference_size_equal", "reference_pixels_equal");
     if (web && c.photo) fields.push("web_default_equal");

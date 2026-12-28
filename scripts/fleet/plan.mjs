@@ -48,6 +48,8 @@ export const ARCHIVE_PATHS = Object.freeze([
   "scripts/compact-chat.mjs",
   "scripts/edit-video-asset.mjs",
   "scripts/media-tools-asset.mjs",
+  "scripts/copy-check-asset.mjs",
+  "scripts/site-outcomes.mjs",
   "scripts/drawer-tools-asset.mjs",
   "scripts/edit-video-runtime.mjs",
   "scripts/guard-deploy.mjs",

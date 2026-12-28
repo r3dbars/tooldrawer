@@ -37,10 +37,17 @@ export function readRuntime(folder, { path, bytes, sha256 }) {
   }
 }
 
+// In an opaque card, engine-runtime.js retries a failed GPU session by
+// importing a fresh module on the CPU. Reuse only these two verified files.
+const cpuRetry = new Map([
+  "/npm/kokoro-js@1.2.1/dist/kokoro.web.js",
+  "/npm/@huggingface/transformers@4.3.2",
+].map(path => [path + "?session=1", path]));
+
 export function runtimeHandler(files, counts) {
   return (req, res) => {
     const host = req.headers.host;
-    const body = files.get(req.url);
+    const body = files.get(cpuRetry.get(req.url) ?? req.url);
     if (!hosts.includes(host) || req.socket.servername !== host || !body || !["GET", "OPTIONS"].includes(req.method)) {
       counts.denied++;
       return res.writeHead(403).end();

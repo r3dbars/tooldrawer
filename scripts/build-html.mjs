@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { isMain, readArgs } from "./args.mjs";
 import { libraryVersion } from "./edit-video-runtime.mjs";
 import { buildOfflineWorker } from "./build-offline-worker.mjs";
+import { siteOutcomes } from "./site-outcomes.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -374,15 +375,15 @@ async function runBuild({ force = false } = {}) {
     // be older than the input fingerprint (closes H06r).
     const [
       { toolSwitch, soundSwitch },
-      { compactChat, chatIdentifiers, CHAT_COMPACT_OPTIONS, CHAT_MEDIA_LABEL_SWAPS, packManifestModule, createChatPrunePlugin },
+      { compactChat, chatIdentifiers, CHAT_COMPACT_OPTIONS, packManifestModule, createChatPrunePlugin },
       { siteAssets },
-      { buildEditVideo }, { buildMediaTools },
+      { buildEditVideo }, { buildMediaTools }, { buildCopyChecks },
       { extractStudioNeeds, buildDrawerToolAssets, buildGuidePayloads, buildPackedChatDrawers, createWebsiteSplitPlugin },
-      { projectLinks }, { wordmarkSvg, siteName, iconSvg }, { directoryIds },
+      { projectLinks }, { wordmarkSvg, iconSvg }, { directoryIds },
       { websiteApps }, { DRAWERS }, { SEARCH_PATHS }, { minify },
     ] = await Promise.all([
       import("../src/ui/components/header.js"), import("./compact-chat.mjs"), import("./site-assets.mjs"),
-      import("./edit-video-asset.mjs"), import("./media-tools-asset.mjs"), import("./drawer-tools-asset.mjs"),
+      import("./edit-video-asset.mjs"), import("./media-tools-asset.mjs"), import("./copy-check-asset.mjs"), import("./drawer-tools-asset.mjs"),
       import("../src/project-links.js"), import("../src/brand.js"), import("../src/edition.js"),
       import("../src/website.js"), import("../src/tools/drawers.js"), import("../src/search-paths.js"), import("terser"),
     ]);
@@ -451,6 +452,17 @@ async function runBuild({ force = false } = {}) {
             });
           }
           build.onLoad({ filter: /\/model-files\.json$/ }, () => ({ contents, loader: "js" }));
+          // The pin every page carries leaves out the block hashes. The code that
+          // repairs a saved model imports the same JSON and keeps them.
+          build.onLoad({ filter: /\/src\/tools\/upscale-pin\.js$/ }, async ({ path: file }) => {
+            const pins = JSON.parse(await fs.promises.readFile(path.join(path.dirname(file), "upscale-model.json"), "utf8"),
+              (key, value) => key === "parts" || key === "gzip" ? undefined : value);
+            return {
+              contents: patch(await fs.promises.readFile(file, "utf8"), file,
+                'import models from "./upscale-model.json" with { type: "json" };', () => `const models = ${JSON.stringify(pins)};`),
+              loader: "js",
+            };
+          });
         },
       };
     }
@@ -511,6 +523,8 @@ async function runBuild({ force = false } = {}) {
       name: "directory-edition-prune",
       setup(build) {
         if (!dirSet.has("voice")) swapImport(build, "src/tools/registry-mounts.js", "./voice.js", [], ["createVoiceTool"]);
+        // A speech-only directory never mounts a studio or starts its photo workers.
+        if (!drawerIds.some(id => dirSet.has(id))) swapImport(build, "src/tools/registry-mounts.js", "./studio.js", [], ["mountDrawer"]);
         build.onLoad({ filter: /\/src\/tools\/engine\.js$/ }, async ({ path: p }) => ({ contents: patch(await fs.promises.readFile(p, "utf8"), p, 'input?.phonon ? import("./phonon.js") : input?.quick ? import("./kitten.js") : null', "null", !dirSet.has("voice")), loader: "js" }));
         build.onLoad({ filter: /\/src\/tools\/studio\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
@@ -524,10 +538,11 @@ async function runBuild({ force = false } = {}) {
 
     // The Edit Video editor, media tools and any added drawer tools are built
     // as separate hashed files that both surfaces fetch on first use.
-    const [editVideo, mediaTools, drawerTools] = await Promise.all([
+    const [editVideo, mediaTools, drawerTools, copyChecks] = await Promise.all([
       buildEditVideo({ root, minifyCss }),
       buildMediaTools({ root, minifyCss }),
       buildDrawerToolAssets({ root }),
+      buildCopyChecks({ root }),
     ]);
 
     const buildChat = (define) => {
@@ -544,6 +559,7 @@ async function runBuild({ force = false } = {}) {
           editVideo.plugin,
           mediaTools.plugin,
           drawerTools.plugin,
+          copyChecks.plugin,
         ],
       });
     };
@@ -594,7 +610,7 @@ async function runBuild({ force = false } = {}) {
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [inlineVersion, compactManifest, lazyAppExtras, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
+        plugins: [inlineVersion, compactManifest, siteOutcomes, lazyAppExtras, splitWebsiteTools, editVideo.plugin, mediaTools.plugin],
         target: "browser", minify: true, splitting: true, write: false, metafile: true, modulePreload: false, // Worker preloads only the active tool's graph.
         define: {
           __SITE_BUILD__: "true", __DIRECTORY_BUILD__: "false", __APP_BUILD__: JSON.stringify(appBuild),
@@ -643,8 +659,7 @@ async function runBuild({ force = false } = {}) {
     const panelCss = css + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
     const styleTag = /<style>[\s\S]*?<\/style>/;
-    const shell = fill(compactHtml(tpl.replace(styleTag, "<style></style>")),
-      ['aria-label="ToolDrawer home"></a>', () => 'aria-label="ToolDrawer home">' + siteName + '</a>'])
+    const shell = compactHtml(tpl.replace(styleTag, "<style></style>"))
       .replaceAll("<!--BRAND_MARK-->", () => iconSvg);
     // Keep chat resources self-contained without making the host transfer the
     // full stylesheet as JSON. Older webviews can request the same versioned CSS.
@@ -672,7 +687,6 @@ async function runBuild({ force = false } = {}) {
     if (dirChatBundle && !dirChatBundle.success) throw new AggregateError(dirChatBundle.logs, "Directory chat bundle failed");
     for (const key of [
       ...swaps.keys(), "chat website order", "chat search paths", "chat edition",
-      ...CHAT_MEDIA_LABEL_SWAPS.map(([spec]) => "chat media labels " + spec),
       "lazy registry mounts", "lazy site registry", "site edition", "transcribe download size", "lazy site need loaders", "split studio needs",
     ])
       if (!swapped.has(key)) throw Error(`build-html: import swap ${key} never matched. Update scripts/build-html.mjs.`);
@@ -803,6 +817,7 @@ async function runBuild({ force = false } = {}) {
       [editVideo.path]: editVideo.code,
       [mediaTools.path]: mediaTools.code,
       ...drawerTools.chunks,
+      ...copyChecks.chunks,
       [cleanPath]: cleanJs,
       [enginePath]: engineJs,
       [localPath]: localJs,
@@ -820,7 +835,7 @@ async function runBuild({ force = false } = {}) {
       return "/" + path.basename(hit[0]);
     };
     const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
-    const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
+    const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
     // stylesheet before it builds the panel. Wrap the bundle in a
@@ -874,10 +889,10 @@ async function runBuild({ force = false } = {}) {
     // Keep the sound switch in the bottom row from the first paint.
     const standalone = fill(shell,
       ['<div class="tool-info">', '<div class="tool-info site-sound">'],
-      [siteName, () => wordmarkSvg],
+      ['aria-label="ToolDrawer home"></a>', () => 'aria-label="ToolDrawer home">' + wordmarkSvg + '</a>'],
       ['<a class="tb-link" href="/support">Help</a>', () => projectLinks],
       ['<html lang="en">', '<html lang="en" data-theme="dark">'],
-      ['name="theme-color" content="#ffffff"', 'name="theme-color" content="#0b0b0c"'],
+      ['name="theme-color" content="#ffffff"', 'name="theme-color" content="#050506"'],
       ["</head>", '<link rel="icon" href="/favicon.png"></head>'],
       [styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`],
       [/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, ""]);

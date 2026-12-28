@@ -1,5 +1,5 @@
 // Shipped speech and cutout workers injected by run.mjs.
-import { splitSentences } from "/voice-sentences.js";
+import { speechText, voiceParts } from "/voice-sentences.js";
 import { KOKORO_VOICES } from "/kokoro-voices.js";
 import { voicePassage } from "../references-legacy.mjs";
 import { appWorker } from "../models.mjs";
@@ -30,14 +30,13 @@ function engineRun(kind) {
 // The worker packs each sentence as 16-bit PCM (voice-pcm.js); the panel plays exactly that.
 const unpack = ({ audio }) => Float32Array.from(new Int16Array(audio.buffer, audio.byteOffset, audio.byteLength / 2), (v) => v / 0x7fff);
 
-// Text to Speech: the panel's sentence split (voice.js splitSentences), one engine request per
-// sentence with the chosen voice, the sentences' audio back to back.
+// Use the panel's sentence boundaries and spoken text. The grader keeps the original script.
 export function speak() {
   const run = engineRun("voice");
   return async (input) => {
     const [text, voice] = Array.isArray(input) ? input : [input, DEFAULT_VOICE];
     const parts = [];
-    for (const sentence of splitSentences(text)) parts.push(unpack(await run({ text: sentence, voice })));
+    for (const sentence of voiceParts(text)) parts.push(unpack(await run({ text: speechText(sentence), voice })));
     const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
     parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
     return out;
