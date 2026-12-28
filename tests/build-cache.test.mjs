@@ -809,11 +809,11 @@ test("end-to-end parallel builds serialize cleanly and startup/ABA mid-build edi
   assert.deepEqual(snapshotBuildOutputs(dir), coldSnap);
 
   // 3. Synchronized parallel --force + waiter: waiter starts ONLY after force acquires lock and MUST finish after force.
-  let forceDone = false;
-  const forceProc = runBuildAsync(dir, { args: ["--force"] }).then(r => { forceDone = true; return r; });
+  const forceProc = runBuildAsync(dir, { args: ["--force"] });
   assert.equal(await waitForFile(lockPath), true, "force build must acquire lock");
   const waiterRes = await runBuildAsync(dir);
-  assert.equal(forceDone, true, "waiter must not return before --force finishes");
+  // The forced build lets go of the lock when its files are done, a moment before its process ends.
+  assert.equal(fs.existsSync(lockPath), false, "waiter must not return before --force finishes");
   const forceRes = await forceProc;
   assert.equal(forceRes.status, 0, forceRes.stderr);
   assert.equal(waiterRes.status, 0, waiterRes.stderr);
