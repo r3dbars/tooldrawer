@@ -2,7 +2,7 @@
 
 - **Installed skill prefers MCP.** `tooldrawer install` writes a compact personal skill whose description names all 11 local jobs and the jobs this catalog does not do. When the local server is connected, agents should call the matching MCP tool on the file they already have instead of writing ffmpeg scripts. Codex, Gemini CLI and Cursor also get a copy in each host's own skills folder, plus the shared `~/.agents` guide.
 
-- **iPhone HEIC photos in Background Remover and Image Upscaler.** The website uses the browser's own decoder first (Safari on iPhone and Mac, no extra download). If that fails, it parses the HEIF file and decodes HEVC through WebCodecs using the OS codec. The CLI and local MCP do the same parse and hand the HEVC bitstream to ffmpeg. PNG exports strip location metadata. A browser without HEVC says to open the page in Safari or export JPEG. Convert-HEIC-to-JPG stays out of scope.
+- **iPhone HEIC photos in Background Remover, Image Upscaler and the reference photo in Find Video Moments.** The website uses the browser's own decoder first (Safari on iPhone and Mac, no extra download). If that fails, it parses the HEIF file and decodes HEVC through WebCodecs using the OS codec. The CLI and local MCP do the same parse and hand the HEVC bitstream to ffmpeg. PNG exports strip location metadata. A browser without HEVC says to open the page in Safari or export JPEG. 48 megapixel photos and panoramas open, mirrored selfies stay upright, the command line turns a sideways photo as one picture, and colors match the photo on iPhones that name Display P3 only in the color profile. Convert-HEIC-to-JPG stays out of scope.
 
 ## For agents and scripts
 

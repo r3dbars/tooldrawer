@@ -150,6 +150,20 @@ npm run agents:trial -- --rescore dist/agent-trials/<run>   # re-score saved tra
 
 Each run writes `dist/agent-trials/<run>/`: `summary.json` (setups, CLI versions, models, rates), and per task `transcript.jsonl`, `transcript.stderr.txt` and `result.json`. These stay out of Git. Scratch folders are deleted after each task unless `--keep-work`.
 
+## Compare saved hosted trials offline
+
+Give the [comparison script](../scripts/agent-trials/compare-hosted.mjs) one trial directory per run. It reads the original summaries and transcripts and prints JSON. It starts no agents, executes no recorded commands and leaves the archives and score ledger untouched.
+
+```sh
+node scripts/agent-trials/compare-hosted.mjs --run "$first" --run "$second"
+```
+
+The report keeps each setup separate and numbers runs in argument order. Prefer setups from the same run, endpoint and revision. It matches current public task IDs, task kinds and expected calls. Older archives do not prove the prompts stayed identical.
+
+For each group of supported or unsupported requests, `common` lists the tasks shared by every setup with usable evidence in that group. Missing rows and provider stops are counted separately. A setup with no usable controls gets `cannot: null`. No shared tasks in either group gives exit 1. An unavailable client, an oracle and a stopped setup stay outside the comparison.
+
+The current adapters and scoring rules check the saved receipts and handoffs. `lookups` counts searches separately from `actions`. `saved_ms` uses the original trial durations, including agent work. A panel receipt cannot establish that the client rendered the panel. Any CLI file check comes from the original run. Test today's Worker and files separately.
+
 ## The rubric table
 
 Agent runs vary, so one run is not enough to say a setup meets the targets. `--repeat N` runs each setup N times in a row, each as its own run with its own folder and score records. `--summary` reads the score records in `dist/scores` and prints one row per setup and variant:

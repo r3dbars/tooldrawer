@@ -31,3 +31,4 @@ public/clean-local-*.js
 public/edit-video-local-*.js
 public/media-tools-local-*.js
 public/tool-local-*.js
+__pycache__/

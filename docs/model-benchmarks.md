@@ -51,7 +51,7 @@ For [Remove Background Music](../scripts/bench/references/remove-music.json), us
 Check availability offline without running inference or writing scores. Expect three ready cases and seven verified files including the repository recording.
 
 ```sh
-export TOOLDRAWER_BENCH_MEDIA_DIR="$HOME/tooldrawer-lab/neon-eight-dec24/3/fixtures/audio"
+export TOOLDRAWER_BENCH_MEDIA_DIR="$HOME/tooldrawer-media/audio"
 node --input-type=module <<'JS'
 import { resolveLocalBenchMedia } from "./scripts/bench/local-media.mjs";
 const { statusByCase, verifiedFiles } = resolveLocalBenchMedia("remove-music");
@@ -395,6 +395,8 @@ Measured December 18, 2026 in Node (ONNX Runtime, same 1024 px input as the CLI)
 | Enclosed holes left on the 18 full-size photos | 35 | 20, none through a pet (rug, bedding, floor and lamp-fringe gaps checked by eye) |
 | Photos that load IS-Net | none | 13 of 22 held-out, 12 of 18 full-size |
 
+- **Soft patches (December 27, 2026).** On the GPU, the retriever's half-clear nose dipped under alpha 128 in one spot. Filling only that spot left a hard dark blotch. The fill now goes on through the soft subject around a filled hole and stops 3 px short of the background and open gaps. Checked by eye on 12 CC0 photos in the CLI and 8 of them in Chrome on an Apple GPU: in Chrome the nose is solid, and photos with no filled hole are unchanged. In the CLI that nose never dips under 128, so it stays half clear as before. The table above was not measured again.
+- **Gaps between strands stay a known limit (December 27, 2026).** A rule that left long, thin gaps open helped 21 of 89 drawn images and hurt none. On 31 CC0 photos it changed seven: six scored lower and a white mug got a new hole. It was not kept.
 - **What is left.** Bike frames, where IS-Net also sees the gap as clear, and white mug or teapot bodies that OR-MBG clears wholesale (16% and 52% of the subject), over the 2% cap. Without a cap, held-out IoU rises to 0.784 and false holes fall to 8 with real holes unchanged; that needs more photos before the cap moves.
 - **Trigger rate.** The held-out and pet sets lean hard (bikes, chairs, mugs, pets on rugs), so most of them trigger. Plain studio shots and pets on plain floors do not.
 - **Compact copy.** IS-Net's FP32 file is 178.6 MB (163.8 MB gzip). [`scripts/compress/tdk-rows.mjs`](../scripts/compress/tdk-rows.mjs) stores one 8-bit step per output row with rANS-coded indices: 38.6 MB, 7.0 bits per weight, weight SNR 35.2 dB. Paired against FP32 on all 40 photos, every one of 161 hole decisions is the same (largest gap in a hole's mean alpha 11 of 255), and the final cutout IoU change is 0 (95% interval −0.00001 to 0). IS-Net's own IoU against the reference ties (−0.0017, interval −0.0045 to +0.0011). A 7-bit copy (33.0 MB) also agreed, with less margin (gap 28); a 6-bit copy (27.4 MB) flipped 3 holes.

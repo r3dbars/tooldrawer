@@ -28,6 +28,10 @@ Test the [seven product rules](app-design.md#agent-first-product-rules) with syn
 - **Check what the agent receives.** Compare a short input with a long one. Both saved-file replies should stay small and identify the result. Check that large text or media comes back only on request. Keep paths and contents out of telemetry.
 - **Try 100 inputs under one plan.** Include one unreadable file. Interrupt the run, resume it and reconcile the results. Expect 99 valid outputs, one clear failure and no repeated decisions or overwritten successes. Correct the bad input and retry only that item.
 
+For a repeatable [offline handoff check](../scripts/agent-output-checks/run.mjs), run `npm run loop:slot -- run --owner outputs -- node scripts/agent-output-checks/run.mjs`. It needs the package dependencies, the cached default voice, transcription and upscaling models, and FFmpeg with ffprobe, libx264, AAC and `-display_rotation`. Missing prerequisites fail the check.
+
+Append `--keep DIR` with an existing private directory to inspect the generated files. The check compares each receipt with the bytes on disk and rechecks those bytes after the next tool runs. It composites transparent PNGs over black and white, compares caption pixels from different subtitle encodings, checks both sentences across sample rates and decodes every frame of rotated videos. It uses the FFmpeg video engine. Check browser playback separately.
+
 ### Models
 
 - Measure real download size through the app, not with `npm run bench:models`. The benchmark loads models through its own adapters and skips the app's compact and gzip delivery. See the caveat in [model benchmarks](model-benchmarks.md#what-the-benchmark-cannot-measure).

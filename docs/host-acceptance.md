@@ -23,6 +23,8 @@ Use an authorized account with synthetic content. Check natural discovery before
 
 The command names the address to connect, `https://tooldrawer.app/mcp?td_probe=audit`. Its mark keeps your calls out of the usage numbers, so never test on the plain address. Before sending synthetic prompts, confirm that the MCP request, panel reports and any browser handoff will be isolated from usage analytics. A website audit link does not mark a separate chat session. If the client cannot isolate these requests, record the blocker and stop before prompting. Never change an account to bypass this check.
 
+For a connector registered with `?td_probe=audit`, check the returned `webUrl` before opening it in a browser. It should include the mark and the optional valid `td_qa_run`. The site needs its own mark even when the chat request carried an audit header. If the host stripped the mark, stop before opening the link.
+
 ### What to record for each tool
 
 Use fresh, short test files and keep each export separate. Open each tool by name in the authorized chat. Record where the panel opened, check the result, then save from the host and reopen the file outside the panel. Give the verifier the local path to that exact file. For a phone, transfer the original export unchanged to the machine running the verifier. Leave the path blank if you cannot inspect it. Never substitute a website download for a host save.

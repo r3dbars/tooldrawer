@@ -43,6 +43,7 @@ These folders have their own short guide: what each file is for, what is generat
 | Task | Read first |
 | --- | --- |
 | New tool, from model to release | [new tool playbook](docs/new-tool-playbook.md); start with `npm run new-tool` |
+| Convert a model, or compare one with its original | [convert-model](.agents/skills/convert-model/SKILL.md), [match-model](.agents/skills/match-model/SKILL.md) |
 | Shrink a model's download | [model compression](docs/model-compression.md) |
 | Pin, host, cache and fall back model files | [adding a model](docs/model-delivery.md#adding-a-model) and [the rules](docs/model-delivery.md#rules) |
 | Run a model on GPU or CPU, desktop or phone | [what runs where](docs/local-runtime-plan.md#what-runs-where-exists), [device QA](docs/device-qa.md) |

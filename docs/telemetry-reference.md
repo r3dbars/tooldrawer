@@ -13,7 +13,7 @@ Start with [ToolDrawer — what people do](https://us.posthog.com/project/817129
 | `$mcp_initialize` | Negotiated protocol, normalized client, major and minor version when available, UI and elicitation capabilities |
 | `$mcp_tools_list` | Public names advertised by this edition, tool count |
 | `$mcp_tool_call` | Registered method, resolved tool ID, static description, known argument keys, route, input kind, top match, match count, result, duration, error category and random call ID |
-| `$mcp_resources_list`, `$mcp_resource_read` | Catalog and UI resource traffic with bounded resource category and outcome |
+| `$mcp_resources_list`, `$mcp_resource_read` | Resource discovery and reads. Reads report `$mcp_resource_name` as `tool_panel`, `skill` or `unknown` for a failed read. No URI is sent. |
 | `td_host` | Opted-in panel receipt, unchanged or stale payload, busy state and context acknowledgment |
 
 ### Shape and failure properties
@@ -649,14 +649,14 @@ The collector strips any `err_msg` from older clients, counts it under `msg_stri
 
 ### What people see
 
-When a local model fails to load, the shared engine picks the message from the fixed code, then appends ` (Code: <code>)`. A person can read the code to support, and it matches `err_code` in reports. These are a chat panel's words. The website cannot send the person to their browser, so there "Retry or open the tool in your browser" is "Try again".
+When a local model fails to load, the shared engine picks the message from the fixed code, then appends ` (Code: <code>)`. A person can read the code to support, and it matches `err_code` in reports. These are a chat panel's words. The website never shows the code, which is still in the report. It says what to do in plain words, such as "The voice couldn’t download. Check your connection, then press Play again." The other tools say "model" and "try again".
 
 | Codes | Message |
 | --- | --- |
 | `fetch_failed`, `offline`, `timeout`, `stalled`, `connection_reset`, `dns_failed`, `tls_failed`, `http_408`, `http_429`, `http_5xx` and the listed 5xx codes | "Could not download the local model. Check your connection and try again." |
 | `truncated` | "The model download was interrupted. Check your connection and try again." |
 | Other `http_4*` | "The model server refused the download. Try again later." |
-| `cors_blocked`, `csp_blocked`, `blocked_by_client`, `redirect_blocked`, `sandbox_blocked`, `security_error` | "This view blocked the model download. Open the tool in your browser." On the website: "The model download was blocked. Allow it in your content blocker or network settings, then try again." |
+| `cors_blocked`, `csp_blocked`, `blocked_by_client`, `redirect_blocked`, `sandbox_blocked`, `security_error` | "This view blocked the model download. Open the tool in your browser." |
 | `module_load_failed` | "Could not load the model code. Retry or open the tool in your browser." |
 | `hash_mismatch`, `size_mismatch` | "The model download was damaged. Try again." |
 | Storage quota | "There isn’t enough browser storage for the model. Free up space and try again." No code. |
@@ -715,6 +715,10 @@ How long people waited, and what the early start saved, comes from existing fiel
 Compare `ttfv_ms` between early and late loads with the same `model_id`, `backend`, `cache` and `device_class`. Late loads come from slower connections and people who pressed Cancel, and Data Saver also keeps Cutout on the CPU, so the hidden time is the fairer measure.
 
 ### Which model and runtime ran
+
+Local Find Video Moments reports the first engine that ran TinyCLIP. Building a frame index in Chrome uses `ort-1-31-1` (WASM). Native indexing uses `ort-node-1-31-1`. A text or image query over a saved index uses Node. Reading saved highlights or stopping before inference leaves `runtime` unset.
+
+Local Reframe Video uses `ort-1-31-1` for tracking in Chrome and `ort-node-1-31-1` for native tracking with FFmpeg. Reusing saved analysis or fitting the whole picture without tracking loads no model, so those runs omit the model and runtime labels.
 
 Every `td_model_load` carries a random `load` UUID. `modelTimer` makes one per timer, and `timer.load` returns it. A worker record forwarded with no ID gets a new one at `start`, and that tool's later stages for the same `model_id` share it. The tool's `td_run_finished`, `td_ttfv` and model-stage `td_error` events carry the tool's latest `load`, so a run joins the load that served it, warm or cold. A warm run names the earlier load. `td_run_started` carries no load, because a cold run's load starts after it.
 
@@ -1106,25 +1110,29 @@ Known gaps:
 
 ### Coverage run: every tool sends the full set
 
-`npm run qa:coverage` (in a [heavy-job slot](agent-loop.md#heavy-job-slots)) proves that no tool has quietly stopped reporting. It opens every live tool in the catalog on the website in Chrome, runs the tool's own sample (Text to Speech plays the Draft check example, the video tools also save, and Reframe Video opens a wide clip because its sample needs no model), captures every `/api/events` body at the default basic level and judges it with [telemetry-coverage.mjs](../scripts/qa/telemetry-coverage.mjs). Then it runs every CLI command once with `TOOLDRAWER_DIAGNOSTICS=1` on a bundled or synthetic input, captures the `/api/local-events` request it would send and replays that exact request through the real Worker in memory. It writes `dist/telemetry-coverage/<port>/matrix.json` (tool × item → `ok`, `missing`, `invalid` or `exempt`) and score records with `check: "telemetry-coverage"` in `dist/scores/<commit>.jsonl`, and fails on any missing or invalid item.
+`npm run qa:coverage` (in a [heavy-job slot](agent-loop.md#heavy-job-slots)) proves that no tool has quietly stopped reporting. It opens every live tool in the catalog on the website in Chrome, runs the tool's own sample (Text to Speech plays the Draft check example, the video tools also save, and Reframe Video opens a wide clip because its sample needs no model), captures every `/api/events` body at the default basic level and judges it with [telemetry-coverage.mjs](../scripts/qa/telemetry-coverage.mjs). Then it runs every CLI command once with `TOOLDRAWER_DIAGNOSTICS=audit` on a bundled or synthetic input, captures the `/api/local-events` request it would send and replays that exact request through the real Worker in memory. It writes `dist/telemetry-coverage/<port>/matrix.json` (tool × item → `ok`, `missing`, `invalid` or `exempt`) and score records with `check: "telemetry-coverage"` in `dist/scores/<commit>.jsonl`, and fails on any missing or invalid item.
 
 By default the tools share one browser profile, so later tools find weights earlier ones cached, as a returning person would. `--alone` gives each tool its own empty profile: a tool that reports a model load only because another tool left the weights behind fails there.
+
+The CLI audit inherits `DO_NOT_TRACK`. When that switch suppresses diagnostics, a successful command can still leave a missing report in the matrix. Rejected events produce only fixed labels in coverage output.
 
 Each tool's page stays open until every run it started has finished, its first value arrived and every model load it began has reached `ready`, `failed` or `cancelled` (`settledWeb`), for up to 60 seconds. A first value can need no model: Text to Speech's Draft check plays a recorded take while the model it prepares on open is still loading. A `model_load` gap that names `model_load/open_at_close` means a load was still running when the page closed.
 
 Use `npm run qa:coverage -- --card --web-only` for the hosted tools inside the full chat resource in a simulated MCP host. Website-only tools stay in the website run. The host reads the resource from the local Worker, opens the requested tool, and answers panel reports locally. The separate `card` matrix checks basic panel events. A Voice load during startup cannot earn credit for another tool. Signed-in clients still need the [host audit](host-visibility.md).
 
+Coverage opens each website tool with an audit URL and puts the same run ID in the simulated card’s signed ticket. After each page closes, the test replays its original batches through the Worker in memory, without adding audit headers. The matrix records the number sent, accepted and matched by event ID, tool, surface, action, run and audit label. A missing match or an event included in adoption fails coverage. The first value time is in milliseconds. No report goes to a live service. Check [live delivery](telemetry.md#keep-internal-testing-separate) separately.
+
 Required for each website or simulated card run:
 
 | Item | Passes when |
 | --- | --- |
-| `valid` | Every event the page sent passes the collector's own `validEvent` unchanged, so a basic event with a field outside the contract fails instead of being trimmed |
+| `valid` | Every event is basic, belongs to the tested surface and passes the collector’s `validEvent` after removing only valid audit marks |
 | `tool_opened` | The page named the tool |
 | `capability` | A device snapshot for the visit arrived before the first run started |
 | `run_started`, `run_finished` | Every `run_started` of the tool has a `run_finished` with the same `run` |
 | `outcome` | Each `run_finished` action is a collector result and a failure (`failed`, `timeout`, `blocked`) names its `problem`; at least one run ends `ready` or `step_complete` |
 | `ttfv` | A `td_ttfv` for the tool with `ttfv_ms`, `ttfv_stage` and `input_kind` |
-| `model_load` | At least one load reaches `ready`. Every load ID has a start and an ending stage for this tool. |
+| `model_load` | At least one load reaches `ready`. Every load ID has a start and exactly one ending stage for this tool. |
 | `load`, `backend`, `model_rev`, `model_variant`, `runtime` | On every `td_model_load` event of the page; `other` counts as missing |
 | `run_backend` | Every `run_finished` of the tool names its `backend`, cold or on a prepared worker: `javascript`, `webgpu` or `wasm`, or `none` for a run that computed nothing. `other` or no backend counts as missing |
 
