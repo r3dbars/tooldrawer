@@ -225,7 +225,7 @@ function fakePhone(bytes, shown, { stopped } = {}) {
     [/cut_fillers:/, () => ({ fillers: 2, cut_fillers: 2, cut_words: 0, cut_pauses: taps.includes("Shorten pauses") ? 1 : 0 })],
     [/\.join\(" "\)/, () => VIDEO_WORDS],
     [/timecode/, () => clock + " / " + clock],
-    [/ev-note/, () => "Sample-video-edited.mp4 is 0:0" + shown + " long."],
+    [/ev-note/, () => "Saved. Your video is 0:0" + shown + " long."],
     [/e\.name, type/, () => ({ name: "Sample-video-edited.mp4", type: "video/mp4", size: bytes.length })],
     [/dataset\.backend/, () => null],
   ];

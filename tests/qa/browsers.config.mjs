@@ -18,12 +18,13 @@ export default defineConfig({
     // Playwright cannot redirect a request in WebKit, which every @lab test needs, or restart a GPU
     // outside Chromium. Its private WebKit windows also forget saved models on every load. Check
     // those by hand, with launchPersistentContext for a saved model.
-    { name: "webkit", use: { browserName: "webkit" },
+    { name: "webkit", use: { browserName: "webkit", launchOptions: { executablePath: process.env.QA_WEBKIT_PATH || undefined } },
       grepInvert: /@mcp|@lab|a GPU restart|a saved voice is ready on the next visit/ },
     // This Firefox build finds a GPU only in a visible window (--headed). Without one the GPU cutout tests skip.
     // Playwright also holds a redirected download open there after the page has cancelled it. Firefox
     // itself closes it at once. The other tests left out need Chromium's debugging channel.
-    { name: "firefox", grepInvert: /@mcp|a GPU restart|full storage|leaving the tool stops|Cancel in |part way stops/, use: { browserName: "firefox", launchOptions: { firefoxUserPrefs: {
+    { name: "firefox", grepInvert: /@mcp|a GPU restart|full storage|leaving the tool stops|Cancel in |part way stops/, use: {
+      browserName: "firefox", launchOptions: { executablePath: process.env.QA_FIREFOX_PATH || undefined, firefoxUserPrefs: {
       "dom.webgpu.enabled": true, "media.volume_scale": "0.0", "media.navigator.streams.fake": true } } } },
   ],
 });

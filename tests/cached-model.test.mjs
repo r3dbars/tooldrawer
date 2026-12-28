@@ -139,6 +139,152 @@ test("after a lock timeout the cache is read again before downloading", async t 
   assert.deepEqual(loads(notes), [false]);
 });
 
+test("a late checksum from another tab cannot discard a completed repair", async t => {
+  const { requests, saved, store } = fixture(t);
+  const original = store.match;
+  const damaged = new Response(bytes.with(1, 99));
+  saved.set(key, damaged);
+  const reading = Promise.withResolvers(), resume = Promise.withResolvers();
+  store.match = async url => {
+    const snapshot = await original(url);
+    store.match = original;
+    const read = snapshot.arrayBuffer.bind(snapshot);
+    snapshot.arrayBuffer = async () => {
+      const data = await read();
+      reading.resolve();
+      await resume.promise;
+      return data;
+    };
+    return snapshot;
+  };
+  const notes = [];
+  const stale = modelBytes(key, hash, bytes.length, undefined, note => notes.push(note));
+  await reading.promise;
+  assert.deepEqual(await get(), bytes);
+  const repaired = saved.get(key);
+  resume.resolve();
+  assert.deepEqual(await stale, bytes);
+  assert.equal(saved.get(key), repaired);
+  assert.deepEqual(requests, [key]);
+  assert.deepEqual(loads(notes), [true]);
+});
+
+test("a reader without the lock cannot delete a concurrent repair on a failed retry", async t => {
+  const { saved, store } = fixture(t);
+  const repaired = new Response(bytes);
+  const damaged = new Response(bytes.slice(1));
+  fetch.mock.mockImplementation(() => { throw new DOMException("Blocked", "NetworkError"); });
+  let manager;
+  replace(t, navigator, "locks", { get: () => manager });
+  for (const locks of [undefined, { request: async () => { throw new DOMException("Timed out", "TimeoutError"); } }]) {
+    manager = locks;
+    saved.clear();
+    store.match = async () => {
+      // The other tab saves while this reader still has a truncated snapshot.
+      saved.set(key, repaired);
+      return damaged.clone();
+    };
+    await assert.rejects(get(), { name: "NetworkError" });
+    assert.equal(saved.get(key), repaired);
+  }
+});
+
+test("without Web Locks a stale reader can still reuse a replacement offline", async t => {
+  const { store, saved } = fixture(t);
+  replace(t, navigator, "locks", { value: undefined });
+  saved.set(key, new Response(bytes.slice(1)));
+  const match = store.match;
+  store.match = async url => {
+    const old = await match(url);
+    saved.set(key, new Response(bytes));
+    store.match = match;
+    return old;
+  };
+  fetch.mock.mockImplementation(() => { throw Error("No connection"); });
+  assert.deepEqual(await get(), bytes);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test("cancelling during a cache write leaves the verified copy for the next tab", async t => {
+  const { requests, store } = fixture(t);
+  const stop = new AbortController();
+  const put = store.put;
+  store.put = async (...args) => {
+    await put(...args);
+    stop.abort();
+  };
+  await assert.rejects(get(stop.signal), { name: "AbortError" });
+  assert.deepEqual(await get(), bytes);
+  assert.deepEqual(requests, [key]);
+});
+
+test("cancelling a stalled loader frees the lock without waiting for its late response", async t => {
+  const { saved } = fixture(t);
+  const stop = new AbortController(), started = Promise.withResolvers(), late = Promise.withResolvers();
+  let held = false;
+  replace(t, navigator, "locks", { value: { async request(_name, _options, work) {
+    held = true;
+    try { return await work(); } finally { held = false; }
+  } } });
+  fetch.mock.mockImplementationOnce(() => { started.resolve(); return late.promise; });
+  const cancelled = assert.rejects(get(stop.signal), { name: "AbortError" });
+  await started.promise;
+  stop.abort();
+  let completed;
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(held, false);
+    assert.deepEqual(await get(), bytes);
+    completed = saved.get(key);
+  } finally {
+    late.resolve(new Response(bytes));
+    await cancelled;
+  }
+  assert.equal(saved.get(key), completed);
+});
+
+test("a library cleanup skips a busy key and rechecks damage before deletion", async t => {
+  const { store, saved } = fixture(t);
+  const url = "https://huggingface.co/onnx-community/m/resolve/main/m.onnx";
+  const models = { m: { files: { "m.onnx": { sha256: hash } } } };
+  const good = new Response(bytes);
+  const bad = new Response(bytes.with(0, 99));
+  saved.set(url, bad);
+  const attempts = [];
+  let busy = true;
+  replace(t, navigator, "locks", { value: { request(name, options, run) {
+    attempts.push([name, options.ifAvailable]);
+    return run(busy ? null : {});
+  } } });
+  assert.equal(await dropDamaged(models, "m"), false);
+  assert.equal(saved.get(url), bad);
+  busy = false;
+  const match = store.match;
+  store.match = async key => {
+    const previous = await match(key);
+    saved.set(url, good);
+    return previous;
+  };
+  assert.equal(await dropDamaged(models, "m"), false);
+  assert.equal(saved.get(url), good);
+  const lock = "tooldrawer:sha256-" + Buffer.from(hash, "hex").toString("base64");
+  assert.deepEqual(attempts, [[lock, true], [lock, true]]);
+});
+
+test("a denied lock still lets the library recheck and remove confirmed damage", async t => {
+  const { saved } = fixture(t);
+  const models = { m: { files: { "m.onnx": { sha256: hash } } } };
+  const url = "https://huggingface.co/onnx-community/m/resolve/main/m.onnx";
+  const denied = () => { throw new DOMException("Denied", "SecurityError"); };
+  let locks;
+  replace(t, navigator, "locks", { get: () => locks ?? denied() });
+  for (locks of [undefined, { request: async () => denied() }]) {
+    saved.set(url, new Response(bytes.with(1, 99)));
+    assert.equal(await dropDamaged(models, "m"), true);
+    assert.equal(saved.has(url), false);
+  }
+});
+
 test("only a library's damaged files are dropped, and a decoded compact copy counts as good", async t => {
   const { saved } = fixture(t);
   const sha = b => createHash("sha256").update(b).digest("hex"), root = "https://huggingface.co/onnx-community/m/resolve/main/";

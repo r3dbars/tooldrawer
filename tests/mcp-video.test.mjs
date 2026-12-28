@@ -31,7 +31,7 @@ test("edit_video opens its panel and says nothing has run", async () => {
     assert.match(note, /desktop browser/);
     // An agent that follows localCli must know which version can cut chosen words.
     assert.equal(rest.localCli, LOCAL_CLI_EXAMPLES["edit-video"]);
-    assert.match(note, /0\.12\.0 or later it also cuts chosen words by number\. To pick words on screen, use the panel or the browser\..*run localCli instead\.$/);
+    assert.match(note, /Cutting chosen words by number needs a newer command-line version that isn’t published yet\. To pick words on screen, use the panel or the browser\..*run localCli instead\.$/);
     const needs = /command needs tooldrawer 0\.8\.0 or later and Google Chrome/;
     assert.match(note, needs);
     assert.match((await call("find_tool", { query: "remove ums from a video" }, path)).result.structuredContent.readyNow[0].howToOpen, needs);

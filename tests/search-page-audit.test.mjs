@@ -69,6 +69,22 @@ function distinct(seen, path, field, text) {
   seen.set(key, path);
 }
 
+// Independent of the guide data. Check the requested job in the title and
+// the distinguishing result in the opening answer, before any steps or FAQ.
+const outcomes = {
+  voice: [/text.*(?:aloud|speech|voiceover)/i, /WAV/],
+  transcribe: [/(?:audio|video).*(?:text|transcript)/i, /speech into text/i],
+  cutout: [/remove.*background/i, /transparent PNG/i],
+  upscale: [/enlarge.*image/i, /4×/],
+  "clean-audio": [/background noise/i, /fan noise|hiss/i],
+  "edit-video": [/filler words.*pauses/i, /shorten pauses/i],
+  "add-captions": [/captions.*video/i, /permanent|part of the picture/i],
+  "reframe-video": [/vertical.*9:16/i, /follow.*(?:speaker|person talking)/i],
+  "find-moments": [/scene.*video/i, /timestamp|frame|clip/i],
+  "identify-speakers": [/who spoke when/i, /when each person speaks|timestamp|speaker turns/i],
+  "remove-music": [/remove background music/i, /voice.*WAV/i],
+};
+
 function checkCopy({ path, id, task }, doc, seen) {
   const guide = guides[id];
   const title = task?.title ?? guide.title + " | ToolDrawer";
@@ -79,6 +95,12 @@ function checkCopy({ path, id, task }, doc, seen) {
   assert.deepEqual(doc.descriptions, [description], path);
   assert.deepEqual(doc.headings, [heading], path);
   assert.equal(doc.intro[0], compact(answer), path + " needs a visible direct answer");
+  if (!task) {
+    assert.equal(doc.sections[0], guide.heading, path + " outcome question");
+    const [job, result] = outcomes[id];
+    assert.match(doc.titles[0], job, path + " title needs the job");
+    assert.match(doc.intro[0], result, path + " opening answer needs the result");
+  }
   assert.ok(terms(answer).length >= 6, path + " has a thin answer");
   const steps = task ? task.sections.flatMap(section => section.steps ?? []) : guide.steps;
   const commands = task?.sections.flatMap(section => section.code ? [compact(section.code)] : []) ?? [];
@@ -123,6 +145,8 @@ function checkSchema({ path, id, task }, doc, md) {
   assert.equal(app["@id"], toolUrl + "#app", path);
   assert.equal(app.name, websiteApps[id], path);
   assert.equal(app.description, guides[id].description, path);
+  const browser = doc.labels.indexOf("Browser");
+  assert.equal(app.browserRequirements, doc.facts[browser], path + " browser requirements");
   assert.equal(app.isAccessibleForFree, true, path);
   assert.equal(app.offers.price, 0, path);
   const facts = guideFacts(id);
@@ -133,9 +157,18 @@ function checkSchema({ path, id, task }, doc, md) {
   }
   const faqs = ofType("FAQPage");
   assert.deepEqual(doc.labels, facts.map(([label]) => label), path);
-  assert.deepEqual(doc.facts, facts.map(([, value]) => compact(value)), path);
+  // The page links the license file where Markdown and the schema spell out its address.
+  assert.deepEqual(doc.facts, facts.map(([, value]) => compact(value).replace(/(Full notices) are at \S+/, "$1")), path);
+  // A successful run can still leave some model files uncached.
+  assert.doesNotMatch(doc.facts[doc.labels.indexOf("Download")], /then kept in the browser|only needs? to download once/i,
+    path + " promises that the browser will retain every file");
   if (!task) {
-    assert.ok(doc.questions.includes(guides[id].question) && doc.paragraphs.includes(compact(guides[id].answer)), path);
+    const { heading, question, answer } = guides[id];
+    assert.ok(md.includes(heading), path + " Markdown outcome question");
+    assert.deepEqual(doc.questions, [question], path);
+    assert.equal(doc.intro[1], compact(answer), path + " visible FAQ answer");
+    assert.ok(compact(md).includes(question + " " + doc.intro[1]), path + " Markdown FAQ");
+    assert.equal(app.description, doc.descriptions[0], path + " application snippet");
     for (const faq of faqs) for (const q of faq.mainEntity) {
       assert.ok(doc.questions.includes(q.name) && doc.paragraphs.includes(compact(q.acceptedAnswer.text)), path);
     }

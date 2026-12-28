@@ -1,3 +1,4 @@
+import { qaRunHeaders } from "../../scripts/loop/qa-run.mjs";
 import { SEARCH_PATHS } from "../../src/search-paths.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import { test, expect, download } from "./fixture.mjs";
@@ -16,6 +17,60 @@ for (const [path, [id]] of Object.entries(SEARCH_PATHS)) {
     expect(errors).toEqual([]);
   });
 }
+
+test("@site @search-pages guide links open the intended tool panel", async ({ page, baseURL }) => {
+  await page.setExtraHTTPHeaders(qaRunHeaders());
+  // Navigation needs no model weights.
+  await page.route("**/*", route => new URL(route.request().url()).origin === baseURL
+    ? route.continue() : route.abort());
+  for (const [from, to, panel] of [
+    ["/clean-voice-memo", "/transcribe", "transcribe"],
+    ["/record-draft", "/voice", "voice"],
+    ["/transparent-sticker", "/upscale", "upscale"],
+    ["/video-dialogue", "/add-captions", "add-captions"],
+    ["/meeting-action-items", "/identify-speakers-in-audio", "identify-speakers"],
+    ["/shorten-podcast-pauses", "/local-subtitles", "transcribe"],
+    ["/remove-filler-words", "/reframe-video", "reframe-video"],
+  ]) {
+    await page.goto(from + "?td_probe=audit");
+    const link = page.locator(`#search-page a[href="${to}"]`);
+    await expect(link).toHaveCount(1);
+    await link.click();
+    await expect(page).toHaveURL(url => url.pathname === to);
+    await expect(page.locator("main:visible")).toHaveAttribute("data-panel", panel);
+  }
+});
+
+test("@site @search-pages keyboard users can reach related guides and return to Help on a narrow screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("/who-is-speaking");
+  const help = page.getByRole("button", { name: "How it works" });
+  await help.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "How it works" });
+  const guides = dialog.locator(".guide-links");
+  await expect(guides.locator("summary")).toBeVisible();
+  // The steps above can hold links of their own.
+  const summary = guides.locator("summary");
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press("Tab");
+    if (await summary.evaluate(el => el === document.activeElement)) break;
+  }
+  await expect(summary).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(guides.locator('a[href="/who-is-speaking"]')).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  const related = guides.locator('a[href="/identify-speakers-in-audio"]');
+  await expect(related).toBeFocused();
+  await expect(related).toBeInViewport();
+  for (const link of await guides.getByRole("link").all()) {
+    const box = await link.boundingBox();
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+  }
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(help).toBeFocused();
+});
 
 test("@site @search-pages @upscale a transparent 128 px icon saves at 512 px", async ({ page }) => {
   await page.goto("/upscale-small-image");
@@ -54,6 +109,12 @@ test("@site @search-pages benchmark links to each working tool at narrow and des
   for (const width of [320, 390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // Links side by side must stay apart.
+    const links = await page.locator("header a").evaluateAll(all => all.map(link => link.getBoundingClientRect().toJSON()));
+    expect(links.length).toBeGreaterThan(1);
+    links.slice(1).forEach((next, i) => {
+      if (next.top < links[i].bottom && next.bottom > links[i].top) expect(next.left - links[i].right).toBeGreaterThanOrEqual(3);
+    });
   }
 });
 

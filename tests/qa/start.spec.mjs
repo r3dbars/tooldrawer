@@ -1,10 +1,45 @@
 import { test, expect } from "@playwright/test";
 import { websiteApps } from "../../src/website.js";
 
+// Reduced motion opens the plain page. This address asks for the full one.
+const FULL = "/#first";
 const ready = async (page, url = "/#second") => {
   await page.goto(url);
   await expect(page.locator("section.ch")).toHaveCount(13);
 };
+
+const expectFocusInView = async control => {
+  await expect(control).toBeFocused();
+  await expect.poll(() => control.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), { message: String(control) + " must clear the fixed header" }).toBe(true);
+};
+
+for (const height of [568, 225]) {
+  test(`@site narrow homepage keeps controls and labels in view at 320×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await ready(page, FULL);
+    await expect(page.locator("#pull")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    await expect(page.locator("#end-tools a")).toHaveCount(8);
+    const clipped = await page.locator(
+      "#mascot, .transcribe .or, .ch button, .ch a[href], #end-tools a > span"
+    ).evaluateAll(nodes => nodes.filter(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.width && (rect.left < -0.5 || rect.right > innerWidth + 0.5);
+    }).map(el => el.id || el.className || el.innerText));
+    expect(clipped).toEqual([]);
+    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
+    for (const selector of [".voice .listen", ".transcribe .hear", ".clean .pick:last-child", ".end .catalog"]) {
+      const control = page.locator(selector).first();
+      await control.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      await control.focus();
+      await expectFocusInView(control);
+    }
+  });
+}
 
 for (const failed of ["no scripts", "tour offline"]) {
   test(`@site homepage keeps featured tools, directory and setup links with ${failed}`, async ({ browser, baseURL }) => {
@@ -32,7 +67,7 @@ for (const [width, height] of [[320, 640], [390, 844], [1280, 800]]) {
     const hero = page.locator(".hero .name"), title = page.locator(".hero h1");
     const [name, heading] = await Promise.all([hero.boundingBox(), title.boundingBox()]);
     if (width < 700) expect(heading.y).toBeGreaterThan(name.y + name.height);
-    await expect(title).toContainText(width < 700 ? "phone" : "computer", { useInnerText: true });
+    await expect(title).toContainText(width < 700 ? "phone" : "tablet", { useInnerText: true });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await page.locator("#pull").click();
     await expect(page.locator("#pull")).toHaveAttribute("aria-expanded", "true");
@@ -199,6 +234,155 @@ test("@site first visit can be skipped and the opening can be replayed", async (
   await expect(page.locator("#enter")).toBeVisible();
 });
 
+test("@site @keyboard skipping the first visit hands focus to the drawer button", async ({ page }) => {
+  await ready(page, "/");
+  await expect(page.locator("#enter")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#quiet")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#gate")).toBeHidden();
+  await expectFocusInView(page.locator("#pull"));
+  await expect(page.locator("#hd")).toHaveCSS("opacity", "1");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#pull")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expectFocusInView(page.locator("#pull"));
+});
+
+// A window this short is a computer zoomed to 400%, so it has a mouse and no touch.
+test.describe("a zoomed computer window", () => {
+  test.use({ hasTouch: false });
+  test("@site @keyboard Tab scrolls through a tall poster in a short window", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 225 });
+    await ready(page);
+    await expect(page.locator("#pull")).toBeVisible();
+    await page.locator(".transcribe li button").last().focus();
+    await page.keyboard.press("Tab");
+    await expectFocusInView(page.locator(".transcribe .go"));
+    await page.keyboard.press("Tab");
+    await expectFocusInView(page.locator(".transcribe .hear"));
+    await page.locator(".device .small a").focus();
+    await expectFocusInView(page.locator(".device .small a"));
+  });
+});
+
+for (const [width, height] of [[320, 225], [640, 450]]) {
+  test(`@site @keyboard setup links hand focus to the real drawer at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await ready(page);
+    await expect(page.locator("#pull")).toBeVisible();
+    await page.locator("#ask .fronts a").first().focus();
+    for (const id of ["chatgpt", "claude", "code"]) {
+      await expectFocusInView(page.locator("#add-" + id + " button.front"));
+      if (id !== "code") await page.keyboard.press("Tab");
+    }
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#add-code .front")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#add-code li").first()).toBeInViewport();
+  });
+}
+
+for (const [width, height] of [[320, 225], [390, 844], [1280, 900]]) {
+  test(`@site @keyboard Tab reaches the demo request and its suggested tool at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await ready(page);
+    await expect(page.locator("#pull")).toBeVisible();
+    await page.locator(".device .small a").focus();
+    await page.keyboard.press("Tab");
+    const field = page.getByRole("textbox", { name: "Ask for something" });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveClass(/\bon\b/);
+    await expect(field).toBeInViewport();
+    await page.keyboard.type("Remove the background from my picture.");
+    await page.keyboard.press("Enter");
+    const result = page.locator('#ask .mine a[data-tool="cutout"]');
+    await expect(result).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expectFocusInView(result);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL("/cutout");
+    await expect(page.locator('main[data-panel="cutout"]')).toBeVisible();
+  });
+}
+
+test.describe("keyboard access to homepage examples at high zoom", () => {
+  test.use({ hasTouch: false });
+  for (const reducedMotion of ["reduce", "no-preference"]) {
+    test(`@site @keyboard zooming in keeps the focused play button in view with motion set to ${reducedMotion}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion });
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await ready(page, reducedMotion === "reduce" ? FULL : undefined);
+      const play = page.locator("#video .listen");
+      await play.focus();
+      await expectFocusInView(play);
+      await page.setViewportSize({ width: 320, height: 225 });
+      await expect(page.locator("#video .pin")).toHaveCSS("position", "relative");
+      await expectFocusInView(play);
+      await page.keyboard.press("Enter");
+      await expect(play).toHaveText("Stop");
+      await page.keyboard.press("Enter");
+      await expect(play).toHaveText("Hear it without");
+    });
+
+    test(`@site @keyboard the lens and video controls stay in view with motion set to ${reducedMotion}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion });
+      await page.setViewportSize({ width: 320, height: 225 });
+      await ready(page, reducedMotion === "reduce" ? FULL : undefined);
+      await expect(page.locator("#pull")).toBeVisible();
+      await page.locator("#upscale .go").focus();
+      await page.keyboard.press("Tab");
+      const lens = page.locator("#upscale .slide");
+      await expect(lens).toBeFocused();
+      await expect(page.locator("#upscale .halo")).toBeInViewport({ ratio: 0.5 });
+      const previous = await lens.inputValue();
+      await page.keyboard.press("ArrowRight");
+      await expect(lens).not.toHaveValue(previous);
+      const video = page.locator("#video");
+      for (const item of [
+        video.locator(".listen"),
+        video.getByRole("link", { name: "Open Remove Fillers & Pauses" }),
+        video.getByRole("link", { name: "Open Reframe Video" }),
+      ]) {
+        await page.keyboard.press("Tab");
+        await expectFocusInView(item);
+      }
+      await page.keyboard.press("Tab");
+      await expect(page.locator("#video .grab input")).toBeFocused();
+      await expect(page.locator("#video .grab")).toBeInViewport({ ratio: 0.75 });
+    });
+  }
+
+  test("@site @keyboard moving between video examples reveals the newly focused link", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await ready(page);
+    const links = page.locator("#video .go");
+    await links.first().focus();
+    await expectFocusInView(links.first());
+    await page.keyboard.press("Tab");
+    await expectFocusInView(links.nth(1));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL("/reframe-video");
+  });
+});
+
+test("@site @keyboard the final directory link is revealed when Tab reaches it", async ({ page }) => {
+  await ready(page);
+  await expect(page.locator("#pull")).toBeVisible();
+  await page.locator('#questions button.front:not([tabindex="-1"])').last().focus();
+  // Jumping here from the top can beat the wall of drawers. Someone pressing Tab arrives after it.
+  await expect(page.locator("#questions")).toHaveClass(/\bwall\b/);
+  await page.keyboard.press("Tab");
+  const link = page.locator("#end .catalog");
+  await expect(link).toBeFocused();
+  await expect(link).toHaveAttribute("href", "/tools");
+  await expect.poll(() => link.evaluate(el => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return !el.closest(".off") && el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  })).toBe(true);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL("/tools");
+});
+
 test("@site @keyboard the drawer supports arrows, End and Escape", async ({ page }) => {
   await ready(page);
   await page.locator("#pull").press("Enter");
@@ -312,7 +496,7 @@ for (const width of [320, 390, 1280]) {
       await expect(page.locator("#toolSwitchIcon img")).toHaveAttribute("src", "/art/tools/" + id + ".svg");
       await expect(page.locator("#standaloneBar #td-actions")).toBeVisible();
       const note = page.locator(".model-note");
-      await expect(note).toContainText(/MB on |Ready on this device/);
+      await expect(note).toContainText(/MB download|Ready on this device/);
       await expect(note).not.toContainText("↗");
       await expect(note.locator("a")).toHaveCount(id === "reframe-video" ? 5 : 1);
       for (const link of await note.locator("a").all()) {
@@ -362,4 +546,92 @@ test("@site saved mute survives the opening and navigation in both encodings", a
   await page.goto("/voice");
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("#allToolsLink")).toHaveAttribute("href", "/tools");
+});
+
+test("@site a low-memory phone keeps the drawer and setup without downloading WebGL", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => Object.defineProperty(navigator, "deviceMemory", { value: 2 }));
+  const scripts = [];
+  page.on("request", req => scripts.push(new URL(req.url()).pathname));
+  await ready(page, "/");
+  await expect(page.locator("html")).toHaveClass(/flat/);
+  await expect(page.locator("#gate")).toBeHidden();
+  await expect(page.locator("#open h1")).toBeInViewport();
+  await page.locator("#pull").click();
+  await expect(page.locator("#drawer .catalog")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await page.goto("/#add-claude");
+  await expect(page.locator("#add-claude .steps li").first()).toBeInViewport();
+  expect(scripts).toContain("/plain.js");
+  expect(scripts).not.toContain("/tour.js");
+  expect(scripts).not.toContain("/tools.js");
+  await page.locator("#again").click();
+  await expect(page.locator("#enter")).toBeVisible();
+  expect(scripts).toContain("/tour.js");
+});
+
+test("@site the returning homepage sleeps at rest and wakes on scroll", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => document.fonts.ready);
+  const state = () => page.evaluate(() => ({
+    frame: window.__S.R.info.render.frame,
+    time: window.__S.t,
+    built: window.__S.chapters.filter(c => c.update).map(c => c.el.id),
+  }));
+  await expect.poll(async () => (await state()).time).toBeGreaterThan(0);
+  const before = await state();
+  await page.waitForTimeout(1200); // includes the old post-load prefetch and shader warmup
+  expect(await state()).toEqual(before);
+  expect(before.built).toEqual(["open"]);
+  await page.evaluate(() => window.scrollBy({ top: 180, behavior: "instant" }));
+  await expect.poll(async () => (await state()).frame).toBeGreaterThan(before.frame);
+});
+
+test("@site a late tour preserves early keyboard navigation", async ({ page }) => {
+  let resume;
+  const waiting = new Promise(resolve => { resume = resolve; });
+  await page.route("**/tour.js?*", async route => { await waiting; await route.continue(); });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  const link = page.locator('#setup-links a[href="/install#claude"]');
+  await link.focus();
+  await page.keyboard.press("Shift+Tab");
+  resume();
+  await expect(page.locator("html")).toHaveClass(/js/);
+  await expect(page.locator("#gate")).toBeHidden();
+  await expect(page.locator('#setup-links a[href="/install#chatgpt"]')).toBeFocused();
+});
+
+test("@site lightweight drawer tracks a hand without an animation loop", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await ready(page);
+  await page.locator("#pull").click();
+  const grab = await page.locator("#grab").boundingBox();
+  const x = grab.x + grab.width / 2, y = grab.y + grab.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, 3, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator("#pull")).toHaveAttribute("aria-expanded", "false");
+});
+
+test("@site a four-core phone loads just the small module until a demo is requested", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, hasTouch: true, viewport: { width: 390, height: 844 } });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "hardwareConcurrency", { value: 4 });
+      Object.defineProperty(navigator, "deviceMemory", { value: 4 });
+    });
+    const files = [];
+    page.on("request", request => files.push(new URL(request.url()).pathname));
+    await ready(page, "/");
+    await expect(page.locator("#gate")).toBeHidden();
+    await expect(page.locator("#pull")).toBeVisible();
+    expect(files.filter(path => path.endsWith(".js")).sort()).toEqual(["/plain.js", "/start.js"]);
+    await page.locator("#again").click();
+    await expect(page.locator("#enter")).toBeVisible();
+    expect(new URL(page.url()).hash).toBe("");
+    await page.reload();
+    await expect(page.locator("html")).toHaveClass(/flat/);
+  } finally { await context.close(); }
 });

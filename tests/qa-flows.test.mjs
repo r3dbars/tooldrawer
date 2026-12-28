@@ -19,6 +19,14 @@ const spec = (file, line, title, tags, extra = {}) => ({
 });
 const report = (...specs) => ({ suites: [{ title: "x.spec.mjs", specs }] });
 
+test("the same flow in the browser projects keeps each engine and a distinct ID", () => {
+  const item = spec("early-load.spec.mjs", 12, "loads", []);
+  item.tests = ["webkit", "firefox", ""].map(projectId => ({ ...item.tests[0], projectId }));
+  const flows = flowsFromReport(report(item));
+  assert.deepEqual(flows.map(flow => flow.browsers), [["webkit"], ["firefox"], ["chrome"]]);
+  assert.deepEqual(flows.map(flow => flow.id), [item.id + ":webkit", item.id + ":firefox", item.id]);
+});
+
 test("derives tools, surfaces, hosts, backends and devices from tags and titles", () => {
   const flows = flowsFromReport(report(
     spec("embedded.spec.mjs", 10, "@mcp @connectors simulated Claude opens Transcribe", ["mcp", "connectors", "lab", "transcribe"]),
@@ -71,6 +79,12 @@ test("an env named in a skip reason becomes a requirement", () => {
 // Playwright takes seconds to list every spec, so the tests that read the list share one.
 let listed;
 const fullListing = () => (listed ??= buildListing());
+
+test("the muted-error proof lists the browser that actually runs it", async () => {
+  const flows = (await fullListing()).flows;
+  assert.deepEqual(flows.find(f => f.file === "foreign-script-errors.spec.mjs").browsers, ["webkit"]);
+  assert.deepEqual(flows.find(f => f.file === "run-outcome.spec.mjs").browsers, ["chrome"]);
+});
 
 test("every QA spec file appears in the JSON listing and each command selects one test", async () => {
   const listing = await fullListing();

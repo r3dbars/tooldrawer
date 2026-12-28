@@ -56,7 +56,7 @@ for (const keyboard of [false, true]) {
       await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     }
     await expect(cancel).toBeHidden();
-    await expect(page.locator(".model-note")).toContainText("on play");
+    await expect(page.locator(".model-note")).toContainText("MB download");
     await expect(page.locator(".model-note a")).toBeFocused();
     expect(await controls()).toEqual(keys);
     if (keyboard) {

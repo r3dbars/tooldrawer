@@ -221,6 +221,13 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     assert.ok(gen.DIRECTORY_HTML.length < gen.UI_HTML.length - 50_000, "DIRECTORY_HTML should prune non-directory tools");
   }
 
+  if (!directoryIds.includes("upscale")) {
+    for (const marker of ["realesr-general-x4v3.onnx", "Unsupported model request."]) {
+      assert.ok(gen.UI_HTML.includes(marker), "full chat includes the upscaler and its worker");
+      assert.ok(!gen.DIRECTORY_HTML.includes(marker), "the directory omits the upscaler and its worker");
+    }
+  }
+
   // Worker chunks carry only their needed model entries.
   const ormbgEntry = JSON.parse(fs.readFileSync(path.join(root, "src/tools/model-files.json"), "utf8"))["ormbg-ONNX"].revision;
   const engineChunk = gen.CHUNKS[gen.ENGINE_PATH];
@@ -238,7 +245,7 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   for (const route of ["/voice", "/transcribe"]) {
     const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
     assert.ok(page.includes('<body class="standalone">'));
-    assert.ok(page.includes('<meta name="theme-color" content="#0b0b0c">'), "the browser's bar is as dark as the page");
+    assert.ok(page.includes('<meta name="theme-color" content="#050506">'), "the browser's bar is as dark as the page");
     assert.ok(page.includes('id="tool-guide"'));
     // The font starts downloading with the page instead of after tools.css.
     const preload = page.indexOf('<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>');
@@ -260,7 +267,7 @@ test("tool pages preload the chunk each dynamic import names", async () => {
   }
 });
 
-test("the homepage and tool list save the code tool pages need, and nothing else", async () => {
+test("the homepage and tool list can warm the code tool pages need, and nothing else", async () => {
   const gen = await import("../src/worker/html.generated.js");
   const named = new Set();
   for (const { path } of websiteCatalog) {
@@ -268,8 +275,9 @@ test("the homepage and tool list save the code tool pages need, and nothing else
     for (const [, url] of page.matchAll(/(?:rel="(?:modulepreload|stylesheet)" href|type="module" src)="([^"]+)"/g)) named.add(url);
   }
   for (const page of [homepage("https://tooldrawer.app"), renderToolsPage("https://tooldrawer.app")]) {
-    const saved = JSON.parse(page.match(/for\(const u of (\[[^\]]+\])\)fetch/)[1]);
-    assert.deepEqual(saved.sort(), [...named].sort());
+    const [, common, groups] = page.match(/common=(\[.*?\]),groups=(\{.*?\}),sent=/);
+    const saved = new Set([...JSON.parse(common), ...Object.values(JSON.parse(groups)).flat()]);
+    assert.deepEqual([...saved].sort(), [...named].sort());
     const rules = JSON.parse(page.match(/<script type="speculationrules">(.*?)<\/script>/)[1]);
     assert.deepEqual(rules.prefetch[0].where.href_matches, websiteCatalog.map(tool => tool.path));
   }

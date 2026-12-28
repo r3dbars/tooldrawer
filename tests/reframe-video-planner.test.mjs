@@ -261,6 +261,23 @@ test("someone walking across stays in the crop", () => {
   assert.deepEqual([p.segments.length, p.segments[0].views[0].move], [1, "pan"]);
   for (const { t, faceBox } of a.tracks[0].frames) { const { src } = cameraAt(p, t).views[0]; assert.ok(faceBox.x >= src.x && faceBox.x + faceBox.w <= src.x + src.w, `lost at ${t}`); }
 });
+test("a close-up keeps both ears in view on a lean or walk without chasing small movements", () => {
+  // The face detector sees the cheeks. The whole head measures 166 px across.
+  for (const travel of [3, 20, 173]) {
+    const frames = Array.from({ length: 60 }, (_, i) => {
+      const t = i / 12, x = 320 - travel * Math.cos(Math.PI * t / 5);
+      return { t, faceBox: { x: x - 68.5, y: 68, w: 137, h: 167 } };
+    });
+    const person = { id: "A", kind: "person", shot: 0, score: 0.94, frames };
+    const p = plan(video([[0, 5]], [person], 5, [], { width: 640, height: 360 }), 5);
+    assert.deepEqual(layouts(p), ["single"]);
+    if (travel === 3) assert.equal(p.segments[0].views[0].move, "lock");
+    for (const { t, faceBox } of frames) {
+      const { src } = cameraAt(p, t).views[0], center = faceBox.x + faceBox.w / 2;
+      assert.ok(src.x <= center - 83 && src.x + src.w >= center + 83, `edge of head clipped at ${t}, travel ${travel}`);
+    }
+  }
+});
 for (const [name, width, height, layout] of [["21:9", 2560, 1080, "single"], ["4:3", 1440, 1080, "single"], ["1:1", 1080, 1080, "single"], ["9:16", 1080, 1920, "whole"], ["9:20", 1080, 2400, "single"]])
   test(`a ${name} source`, () => {
     assert.deepEqual(layouts(plan({ ...video([[0, 5]], [track("A", 0, [0, 5], width * 0.6, [[0, 5]])], 5), width, height }, 5)), [layout]);

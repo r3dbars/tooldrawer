@@ -283,7 +283,7 @@ test("library remembers recent tools, opens the first match, shows ready models 
   let voiceReady = false;
   const lib = library(panel, id => chosen.push(id), async () => true, () => "diag", async () => "cleared", id => id === "voice" && voiceReady);
   lib.onActivate();
-  const search = panel.children.find(n => n.tagName === "INPUT");
+  const search = panel.querySelector(".lib-search").children.find(n => n.tagName === "INPUT");
   const results = panel.children.find(n => n.className === "lib-results");
   const voiceRow = () => results.querySelectorAll(".lib-row").find(r => r.children[1].dataset.pin === "voice");
 

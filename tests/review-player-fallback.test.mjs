@@ -281,6 +281,25 @@ test("NotSupportedError on play() falls back to Web Audio seamlessly", async (t)
   bound.clearAudio();
 });
 
+for (const action of ["pause", "replace", "clear"]) {
+  test(`a late native playback failure after ${action} cannot start another recording or report a stale error`, async t => {
+    const contexts = fakeAudioContext(t);
+    const pending = Promise.withResolvers();
+    const { play, bound, shown, audio } = makePlayer(t, { playImpl: () => pending.promise });
+    bound.load(new Blob(["first"]), 6);
+    play.onclick();
+    if (action === "pause") bound.audio.pause();
+    if (action === "replace") bound.load(new Blob(["second"]), 4);
+    if (action === "clear") bound.clearAudio();
+    pending.reject(new DOMException("Cannot play this type", "NotSupportedError"));
+    await flush();
+    assert.equal(contexts.length, 0, "a stale Play must not start Web Audio");
+    assert.equal(bound.audio.paused, true);
+    assert.deepEqual(shown, []);
+    if (action === "replace") assert.equal(audio.src, "blob:review-2");
+  });
+}
+
 test("genuine corrupt files still report playback errors and behave cleanly", async (t) => {
   // Case 1: MEDIA_ERR_DECODE (code 3) falls back lazily to Web Audio (so .mov AAC
   // containers can recover via mp4AudioToAdts); corrupt bytes still report on Play.

@@ -32,7 +32,7 @@ for (const { id } of liveTools) for (const card of [false, true]) {
       }
       await root.locator("#v-playBtn").click();
     } else if (id === "transcribe") await root.locator("#tx-sampleBtn").click();
-    else if (["reframe-video", "find-moments", "remove-music"].includes(id))
+    else if (["edit-video", "add-captions", "reframe-video", "find-moments", "remove-music"].includes(id))
       await root.locator("input[type=file]").setInputFiles(id === "remove-music" ? "public/examples/speech/v1/af_heart-draft.mp3" : WIDE_CLIP);
     else await root.getByRole("button", { name: "Try a sample" }).click();
 

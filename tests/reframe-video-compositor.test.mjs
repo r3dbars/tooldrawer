@@ -267,7 +267,7 @@ test("the framing guide dims what is left out and outlines what is kept", () => 
   assert.equal(place.scale, 0.5);
   near(ctx.at(700, 300).slice(0, 2), from(1401, 601), 1, "inside the crop is untouched");
   near(ctx.at(200, 300).slice(0, 2), from(401, 601).map(v => v * 0.45), 2, "outside is dimmed");
-  const gold = ctx.strokes.filter(s => s.color === "#f5cc58");
+  const gold = ctx.strokes.filter(s => s.color === "#a9b9ff");
   assert.deepEqual(gold.map(s => s.dashed), [false, false], "the chosen face and the crop");
   near(gold[1].x - gold[1].width / 2, 1056.25 / 2, 0.01, "crop border");
   const dark = ctx.strokes.at(-2);
@@ -278,7 +278,7 @@ test("the framing guide dims what is left out and outlines what is kept", () => 
   const split = new Canvas(960, 540);
   paintGuide(split, sample, LAYOUTS.split, faces, 960, 540, { selectedTrackIds: ["a", "b"], activePanel: 0 });
   assert.deepEqual(split.labels.map(l => l.text), ["Top", "Bottom"]);
-  assert.equal(split.strokes.filter(s => s.color === "#f5cc58" && !s.dashed).length, 3, "both split faces and the active crop are solid gold");
+  assert.equal(split.strokes.filter(s => s.color === "#a9b9ff" && !s.dashed).length, 3, "both split faces and the active crop are solid gold");
   near(split.at(500, 200).slice(0, 2), from(1001, 401), 1, "where crops overlap stays bright");
 });
 
@@ -315,7 +315,7 @@ test("paintGuide draws tactile crop grips, drag hairline, and stays backward com
   assert.equal(bare.labels.length, 0);
 
   // Active crop gets left and right gold grip pills (both on fallback Canvas and RichCanvas).
-  const goldGrips = bare.fills.filter(f => f.color === "#f5cc58");
+  const goldGrips = bare.fills.filter(f => f.color === "#a9b9ff");
   assert.equal(goldGrips.length, 2, "left and right gold grip pills on crop");
   const cropLeft = 1056.25 / 2, cropRight = (1056.25 + 607.5) / 2;
   near(goldGrips[0].x + goldGrips[0].w / 2, cropLeft + (2.5 * 1.5) / 2, 1, "left grip centered on left crop edge");
@@ -324,35 +324,48 @@ test("paintGuide draws tactile crop grips, drag hairline, and stays backward com
   // Non-crop view (fit / contain) has no grip pills and no drag hairline even when dragging is true.
   const fit = new RichCanvas(960, 540);
   paintGuide(fit, sample, LAYOUTS.fit, faces, 960, 540, { selectedTrackId: "a", dragging: true });
-  assert.equal(fit.rounded.filter(r => r.color === "#f5cc58").length, 0, "contain view has no crop grips");
+  assert.equal(fit.rounded.filter(r => r.color === "#a9b9ff").length, 0, "contain view has no crop grips");
   assert.equal(fit.lines.length, 0, "contain view has no drag center hairline");
 
   // Dragging a crop thickens the gold border and draws a dashed vertical center hairline.
   const rich = new RichCanvas(960, 540);
   paintGuide(rich, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackId: "a", dragging: true });
   const cropStroke = rich.strokes.at(-1);
-  assert.equal(cropStroke.color, "#f5cc58");
+  assert.equal(cropStroke.color, "#a9b9ff");
   near(cropStroke.width, 3 * (960 / 640), 0.01, "thicker gold border while dragging");
   assert.equal(rich.lines.length, 1, "center hairline drawn while dragging");
-  assert.equal(rich.lines[0].color, "rgba(245,204,88,0.45)");
+  assert.equal(rich.lines[0].color, "rgba(169,185,255,0.45)");
   assert.equal(rich.lines[0].dashed, true);
   near(rich.lines[0].x1, (cropLeft + cropRight) / 2, 0.01, "hairline centered in crop");
   assert.equal(rich.lines[0].x1, rich.lines[0].x2);
-  assert.equal(rich.rounded.filter(r => r.color === "#f5cc58").length, 2, "uses roundRect when available");
+  assert.equal(rich.rounded.filter(r => r.color === "#a9b9ff").length, 2, "uses roundRect when available");
 
   // Software canvas fallback (no moveTo/roundRect) still draws dashed hairline ticks without throwing.
   const fallbackDrag = new Canvas(960, 540);
   paintGuide(fallbackDrag, sample, LAYOUTS.single, faces, 960, 540, { selectedTrackId: "a", dragging: true });
-  const ticks = fallbackDrag.fills.filter(f => f.color === "rgba(245,204,88,0.45)");
+  const ticks = fallbackDrag.fills.filter(f => f.color === "rgba(169,185,255,0.45)");
   assert.ok(ticks.length > 10, "fallback hairline ticks drawn on software canvas");
 
   // Edge-flush crop clamps its left grip inside the picture.
   const flush = new Canvas(960, 540);
   const edgeCam = cam("single", [crop(0, 0, 607.5, 1080, tall)]);
   paintGuide(flush, sample, edgeCam, faces, 960, 540);
-  const edgeGrips = flush.fills.filter(f => f.color === "#f5cc58");
+  const edgeGrips = flush.fills.filter(f => f.color === "#a9b9ff");
   assert.equal(edgeGrips.length, 2);
   assert.ok(edgeGrips[0].x >= 0, "left grip stays inside canvas");
+});
+
+test("the outline around the whole picture turns with its rounded corners", () => {
+  const curves = [];
+  class Curved extends RichCanvas {
+    stroke() { if (this.path?.kind === "roundRect") curves.push({ ...this.path, color: this.strokeStyle }); else super.stroke(); }
+  }
+  paintGuide(new Curved(960, 540), sample, LAYOUTS.fit, [], 960, 540, { corner: 24 });
+  const line = curves.find(c => c.color === "#a9b9ff");
+  near(line.x + line.r, 24, 0.01, "the outer edge of the line follows the corner");
+  curves.length = 0;
+  paintGuide(new Curved(960, 540), sample, LAYOUTS.single, [], 960, 540, { corner: 24 });
+  assert.equal(curves.length, 0, "a crop inside the picture keeps square corners");
 });
 
 test("paintGuide distinguishes active and inactive Split screen panels cleanly", () => {
@@ -374,17 +387,17 @@ test("paintGuide distinguishes active and inactive Split screen panels cleanly",
     assert.equal(ctx.labels[1 - activePanel].color, "rgba(255,255,255,0.85)", "inactive badge uses muted light text");
 
     // Inactive crop gets thinner dashed muted gold border; active crop gets solid gold border on top.
-    const muted = ctx.strokes.filter(s => s.color === "rgba(245,204,88,0.55)");
+    const muted = ctx.strokes.filter(s => s.color === "rgba(169,185,255,0.55)");
     assert.equal(muted.length, 1);
     assert.equal(muted[0].dashed, true, "inactive split border is dashed");
     near(muted[0].width, 1.5 * (960 / 640), 0.01, "inactive split border is thinner");
 
     const lastStroke = ctx.strokes.at(-1);
-    assert.equal(lastStroke.color, "#f5cc58", "active crop border paints on top of inactive crop");
+    assert.equal(lastStroke.color, "#a9b9ff", "active crop border paints on top of inactive crop");
     assert.equal(lastStroke.dashed, false);
 
     // Only the active split crop gets left/right gold grips + solid gold badge (2 grips + 1 badge = 3 gold rounded rects).
-    const goldRects = ctx.rounded.filter(r => r.color === "#f5cc58");
+    const goldRects = ctx.rounded.filter(r => r.color === "#a9b9ff");
     assert.equal(goldRects.length, 3, "active split panel has 2 grips + 1 gold label badge");
     assert.equal(ctx.lines.length, 1, "drag hairline appears only on the active dragging split panel");
   }
@@ -408,7 +421,7 @@ test("paintGuide highlights hovered faces and draws face label pills safely", ()
   assert.ok(hovered.fills.some(f => f.color === "rgba(255,255,255,0.14)"), "hovered unselected face gets subtle white tint");
   assert.deepEqual(hovered.labels.map(l => l.text), ["Left", "Right"]);
   // Speaking face ("a") gets a gold speaking dot inside its dark pill (in addition to 2 gold crop grips).
-  assert.equal(hovered.fills.filter(f => f.color === "#f5cc58").length, 3, "2 crop grips + 1 speaking dot");
+  assert.equal(hovered.fills.filter(f => f.color === "#a9b9ff").length, 3, "2 crop grips + 1 speaking dot");
 
   // Hovering the active speaker appends " · Speaking" and uses a gold tint.
   const hoveredSpeaker = new RichCanvas(960, 540);
@@ -417,7 +430,7 @@ test("paintGuide highlights hovered faces and draws face label pills safely", ()
     hoveredTrackId: "a",
     showFaceLabels: true,
   });
-  assert.ok(hoveredSpeaker.fills.some(f => f.color === "rgba(245,204,88,0.16)"), "hovered chosen face gets gold tint");
+  assert.ok(hoveredSpeaker.fills.some(f => f.color === "rgba(169,185,255,0.16)"), "hovered chosen face gets gold tint");
   assert.deepEqual(hoveredSpeaker.labels.map(l => l.text), ["Left · Speaking", "Right"]);
 
   // 3 faces and 4 faces positional pills.
@@ -813,7 +826,7 @@ async function movie({ width = W, height = H, seconds = 2, sound = "aac", heard 
   }
   const config = { codec: { aac: "mp4a.40.2", mp3: "mp3", opus: "opus", "ac3": "ac-3" }[sound], numberOfChannels: 2, sampleRate: RATE, ...sound === "aac" && { description: Uint8Array.of(0x11, 0x90) } };
   // A valid AC-3 frame header, since the MP4 writer reads it.
-  const data = sound === "ac3" ? Uint8Array.of(0x0b, 0x77, 0, 0, 0x14, 0x40, 0x43, 0xe0, ...new Uint8Array(120)) : new Uint8Array(64);
+  const data = sound === "ac3" ? Uint8Array.of(0x0b, 0x77, 0, 0, 0x14, 0x40, 0x43, 0xe0, ...new Uint8Array(120)) : new Uint8Array(64).fill(0x21); // An empty packet reads as an unfinished copy.
   if (sound) for (let n = 0; n * BLOCK / RATE < heard; n++) await sounds.add(new EncodedPacket(data, "key", soundStart + n * BLOCK / RATE, BLOCK / RATE), { decoderConfig: config });
   await output.finalize();
   return new Blob([output.target.buffer]);

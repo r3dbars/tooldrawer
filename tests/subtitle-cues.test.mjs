@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { subtitles } from "../src/tools/formats.js";
-import { captionLines, MAX_CUE_CHARS, MAX_CUE_SECONDS, MAX_LINE, subtitleCues } from "../src/tools/subtitle-cues.js";
+import { captionLines, MAX_CUE_CHARS, MAX_CUE_SECONDS, MAX_LINE, subtitleCues, timedSubtitleCues } from "../src/tools/subtitle-cues.js";
 
 const RATE = 16000;
 // Speech as [text, seconds of silence after it]. Each character sounds for 60 ms.
@@ -62,6 +62,140 @@ test("an ordinary pause inside a sentence stays in one cue", () => {
     const { pcm, text } = spoken([["Bring a warm coat,", silence], ["a hat", silence], ["and your ticket.", 0.3]]);
     assert.deepEqual(subtitleCues(text, pcm, RATE).map(c => c.text), [text], `${silence} s`);
   }
+});
+
+test("a faint startup click in a cleaned recording does not start the first subtitle", () => {
+  const { pcm, text, starts } = spoken([
+    ["", 0.612], ["The lighthouse opens at noon.", 0.79], ["Please bring a blue umbrella.", 0.5],
+  ]);
+  pcm.fill(0.003, 0, RATE / 100);
+  const cues = subtitleCues(text.trim(), pcm, RATE);
+  readable(cues, text.trim(), pcm.length / RATE);
+  assert.equal(cues.length, 2);
+  cues.forEach((c, i) => assert.ok(Math.abs(c.start - starts[i + 1]) < 0.02, `${c.start} for ${starts[i + 1]}`));
+});
+
+test("two brief taps separated by silence are still two taps", () => {
+  const { pcm, text } = spoken([["", 0.75], ["Bring the blue umbrella.", 0.5]]);
+  // The second tap touches four analysis frames but lasts only 30 ms.
+  const ms = RATE / 1000;
+  pcm.fill(0.06, 43 * ms, 53 * ms);
+  pcm.fill(0.06, 127 * ms, 157 * ms);
+  const cues = subtitleCues(text.trim(), pcm, RATE);
+  readable(cues, text.trim(), pcm.length / RATE);
+  assert.equal(cues[0].start, 0.75);
+});
+
+test("short leading silence is not a gap inside a word", () => {
+  for (const lead of [0, 0.02, 0.09, 0.12, 0.3]) {
+    const { pcm, text } = spoken([["", lead], ["Bring your coat.", 0.5]]);
+    const cues = subtitleCues(text.trim(), pcm, RATE);
+    readable(cues, text.trim(), pcm.length / RATE);
+    assert.equal(cues[0].start, lead);
+  }
+});
+
+test("a brief reply in a long recording and a short lead-in to steady sound keep their starts", () => {
+  // Both common level percentiles land on the same side of the transition.
+  for (const [lead, duration, tail] of [[6, 0.14, 16], [0.52, 6, 0]]) {
+    const pcm = new Float32Array(Math.round((lead + duration + tail) * RATE)).fill(0.0002);
+    pcm.fill(0.025, 0, RATE / 100);
+    pcm.fill(0.2, Math.round(lead * RATE), Math.round((lead + duration) * RATE));
+    const text = duration < 1 ? "Yes." : "Please wait for the light.";
+    const cues = subtitleCues(text, pcm, RATE);
+    readable(cues, text, pcm.length / RATE);
+    assert.equal(cues[0].start, lead);
+  }
+});
+
+test("a click in a long pause cannot pull the next phrase forward", () => {
+  for (const stop of ["", "."]) {
+    const first = "Open the library early" + stop, second = "please bring us lunch";
+    const { pcm, text, starts } = spoken([[first, 1.4], [second, 0.5]]);
+    const click = Math.round((starts[1] - 0.7) * RATE);
+    pcm.fill(0.12, click, click + RATE / 50);
+    const cues = subtitleCues(text, pcm, RATE);
+    readable(cues, text, pcm.length / RATE);
+    assert.deepEqual(cues.map(c => c.text), [first, second]);
+    assert.ok(Math.abs(cues[1].start - starts[1]) < 0.02);
+    assert.ok(cues[0].end < click / RATE);
+  }
+});
+
+test("a pause of exactly one second starts a cue, even at a fractional timestamp", () => {
+  // 2.32 - 1.32 falls just below one second on a floating-point clock.
+  // A few milliseconds of leading silence put both edges inside a frame.
+  for (const lead of [0, 0.003, 0.009]) for (const silence of [0.999, 1, 1.001]) {
+    const { pcm, text, starts } = spoken([["", lead], ["Open the library early", silence], ["please bring us lunch", 0.3]]);
+    const cues = subtitleCues(text.trim(), pcm, RATE);
+    readable(cues, text.trim(), pcm.length / RATE);
+    assert.equal(cues.length, silence < 1 ? 1 : 2, `${silence} s after ${lead} s lead`);
+    if (silence >= 1) assert.ok(Math.abs(cues[1].start - starts[2]) < 0.001);
+  }
+});
+
+test("short replies can stay on screen during the pause that follows them", () => {
+  const { pcm, text, starts } = spoken([["Please bring a warm coat.", 0.7], ["No.", 0.85], ["No.", 0.9]]);
+  const cues = subtitleCues(text, pcm, RATE);
+  readable(cues, text, pcm.length / RATE);
+  assert.deepEqual(cues.map(c => c.text), ["Please bring a warm coat.", "No.", "No."]);
+  cues.forEach((c, i) => {
+    assert.ok(Math.abs(c.start - starts[i]) < 0.01);
+    assert.ok(c.end - c.start >= 1 - 1e-9);
+  });
+
+  const short = spoken([["Please bring a warm coat.", 0.2], ["No.", 0.1]]);
+  assert.deepEqual(subtitleCues(short.text, short.pcm, RATE).map(c => c.text), [short.text]);
+});
+
+test("a short pause can locate a full stop when the speaker changes pace", () => {
+  // Equal text lengths, but the second sentence takes much longer to say.
+  const text = "The door will open. Wait for your turn.";
+  for (const pause of [0.08, 0.1, 0.15]) {
+    const pcm = new Float32Array(5 * RATE);
+    pcm.fill(0.2, 0, 1.4 * RATE);
+    const start = 1.4 + pause;
+    pcm.fill(0.2, Math.round(start * RATE), Math.round((start + 2.2) * RATE));
+    const cues = subtitleCues(text, pcm, RATE);
+    readable(cues, text, pcm.length / RATE);
+    assert.equal(cues.length, 2);
+    assert.ok(Math.abs(cues[1].start - start) < 0.01);
+  }
+});
+
+test("a hesitation in the faster sentence does not pull its first words across a long gap", () => {
+  const pcm = new Float32Array(7 * RATE);
+  pcm.fill(0.2, 0.2 * RATE, 2.7 * RATE);
+  pcm.fill(0.2, 4.7 * RATE, 5.35 * RATE);
+  pcm.fill(0.2, 5.55 * RATE, 6 * RATE);
+  const text = "The next train arrives at six. The lights were on all night.";
+  const cues = subtitleCues(text, pcm, RATE);
+  readable(cues, text, pcm.length / RATE);
+  assert.deepEqual(cues.map(c => c.text), ["The next train arrives at six.", "The lights were on all night."]);
+  assert.equal(cues[1].start, 4.7);
+});
+
+test("keep a soft first consonant, a brief answer and the only sound in a tiny clip", () => {
+  const { pcm, text, starts } = spoken([["", 0.6], ["No.", 1.5], ["No. Please try again.", 0.3]]);
+  // A quiet attack separated from its vowel by just 80 ms belongs with the word.
+  pcm.fill(0.005, Math.round(0.5 * RATE), Math.round(0.52 * RATE));
+  const cues = subtitleCues(text.trim(), pcm, RATE);
+  readable(cues, text.trim(), pcm.length / RATE);
+  assert.deepEqual(cues.map(c => c.text), ["No.", "No. Please try again."]);
+  assert.equal(cues[0].start, 0.5);
+  assert.ok(Math.abs(cues[1].start - starts[2]) < 0.01);
+
+  const tiny = new Float32Array(RATE / 2);
+  tiny.fill(0.1, RATE / 4, RATE / 4 + RATE / 50);
+  assert.deepEqual(subtitleCues("Oh.", tiny, RATE), [{ start: 0.25, end: 0.5, text: "Oh." }]);
+
+  // With only the last sample audible, rounding the onset up would leave
+  // no time for the supplied word in the saved subtitle.
+  const tail = new Float32Array(RATE / 10);
+  tail[tail.length - 1] = 0.2;
+  const final = subtitleCues("Oh.", tail, RATE);
+  readable(final, "Oh.", tail.length / RATE);
+  assert.ok(final[0].end - final[0].start >= 0.001 - 1e-9);
 });
 
 test("a long silence never falls inside a word", () => {
@@ -138,4 +272,42 @@ test("a long cue shows on two even lines", () => {
   const lines = captionLines("Every evening she writes down the wind, the tide and the names.").split("\n");
   assert.equal(lines.length, 2);
   assert.ok(lines.every(l => l.length <= MAX_LINE));
+});
+
+test("word timing keeps a brief final word with its sentence on two lines", () => {
+  const text = "The first boat carries fresh fruit and bread.";
+  const words = text.split(" ").map((word, i) => Object.freeze({ text: word, start: i * .4, end: i * .4 + .38 }));
+  const cues = timedSubtitleCues(words);
+  assert.deepEqual(cues, [{ text, start: words[0].start, end: words.at(-1).end }]);
+  readable(cues, text, words.at(-1).end);
+  const wrapped = captionLines(text);
+  assert.equal(wrapped.split("\n").length, 2);
+  for (const vtt of [false, true]) {
+    const saved = subtitles(cues.map(c => ({ ...c, text: wrapped })), vtt);
+    assert.equal(saved.split("-->").length, 2);
+    assert.ok(saved.includes(wrapped));
+  }
+});
+
+test("word timing keeps sentence breaks, pauses and subtitle limits", () => {
+  const line = (text, start, end) => ({ text, start, end });
+  const pair = (first, second, gap = 0) => [line(first, 0, 2), line(second, 2 + gap, 2.3 + gap)];
+  for (const words of [
+    pair("Ready?", "Yes."),
+    pair("That was easy.”", "Next."),
+    pair("Wait…", "Now!"),
+    pair("Wait", "here.", 1.1),
+    pair("A".repeat(40), "B".repeat(44)),
+    [line("A".repeat(40), 0, 2), line("now.", 2, 3.5)],
+  ]) assert.deepEqual(timedSubtitleCues(words), words);
+  assert.deepEqual(timedSubtitleCues([]), []);
+});
+
+test("word timing keeps the pause before a short final word", () => {
+  const text = "The last boat leaves the harbor before";
+  const words = text.split(" ").map((word, i) => ({ text: word, start: i / 2, end: (i + 1) / 2 }));
+  const last = { text: "noon.", start: 3.76, end: 3.99 };
+  assert.deepEqual(timedSubtitleCues([...words, last]), [{ text, start: 0, end: 3.5 }, last]);
+  const together = timedSubtitleCues([...words, { ...last, start: 3.6, end: 3.83 }]);
+  assert.deepEqual(together, [{ text: text + " noon.", start: 0, end: 3.83 }]);
 });

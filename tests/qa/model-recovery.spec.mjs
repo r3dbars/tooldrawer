@@ -63,7 +63,7 @@ for (const id of ["cutout", "upscale"]) {
     await sample(page, id);
     const panel = studio(page, id), retry = panel.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeVisible({ timeout: 60_000 });
-    await expect(panel.getByRole("status")).toHaveText("Could not download the local model. Check your connection and try again. (Code: fetch_failed)");
+    await expect(panel.getByRole("status")).toHaveText("The model couldn’t download. Check your connection, then try again.");
     await context.unroute(MODELS, blocked);
     await retry.click();
     realResult(id, await savedPng(page, id));
@@ -187,7 +187,7 @@ test("@transcribe @error a damaged saved model offline needs a connection and Re
     await route.fulfill({ response });
   }, { times: 1 });
   await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
-  await expect(page.locator("#tx-err")).toHaveText("The saved model was damaged. Reconnect and try again. (Code: hash_mismatch)", { timeout: 30_000 });
+  await expect(page.locator("#tx-err")).toHaveText("The saved model was damaged. Reconnect, then try again.", { timeout: 30_000 });
   expect(await page.evaluate(() => navigator.onLine)).toBe(false);
   expect(requests).toEqual([]);
   expect(await savedBytes(page, "transformers-cache", ENCODER)).toBeUndefined();

@@ -18,6 +18,17 @@ async function rpc(path, method, params = {}) {
 const init = path => rpc(path, "initialize", { protocolVersion: "2025-06-18", clientInfo: { name: "example-client" } });
 const list = async path => (await rpc(path, "tools/list")).tools;
 
+test("the panel description names the tools available in that edition", { skip }, async () => {
+  const { LIVE_TOOLS } = await import("../src/worker/shared.js");
+  const { directoryIds } = await import("../src/edition.js");
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    const { resources: [panel] } = await rpc(path, "resources/list");
+    for (const tool of LIVE_TOOLS) {
+      assert.equal(panel.description.includes(tool.name), path === "/mcp" || directoryIds.includes(tool.id), path + " " + tool.name);
+    }
+  }
+});
+
 test("focused instructions name only tools the focused edition lists", { skip }, async () => {
   const names = new Set((await list("/mcp/claude")).map(t => t.name));
   for (const pv of ["2025-06-18", "2025-03-26", "2025-11-25", "1999-01-01"]) {
@@ -43,6 +54,25 @@ test("focused tool descriptions do not route to unlisted tools", { skip }, async
       assert.ok(!(other.includes("_") ? json.includes(other) : route.test(json)), `${tool.name} routes to ${other}`);
     }
   }
+});
+
+test("script calls explain the server and link before a client sends text", { skip }, async () => {
+  const tools = await list("/mcp");
+  const text = "A paper boat on the river.";
+  for (const name of ["read_aloud", "open_tool"]) {
+    const { description } = tools.find(t => t.name === name);
+    assert.match(description, /text .*reaches the server/i, name);
+    assert.match(description, /webUrl may include (?:it|that text)/i, name);
+    assert.match(description, /private script.*tool_id voice.*omit text/i, name);
+    const args = name === "open_tool" ? { tool_id: "voice", text } : { text };
+    const { structuredContent } = await rpc("/mcp", "tools/call", { name, arguments: args });
+    const url = new URL(structuredContent.webUrl);
+    assert.equal(url.search, "");
+    assert.equal(new URLSearchParams(url.hash.slice(1)).get("text"), text);
+  }
+  const { structuredContent: blank } = await rpc("/mcp", "tools/call", { name: "open_tool", arguments: { tool_id: "voice" } });
+  assert.equal(blank.text, "");
+  assert.equal(new URL(blank.webUrl).hash, "");
 });
 
 test("open_tool offers the read_aloud voices and names every text-capable panel", { skip }, async () => {

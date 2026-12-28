@@ -16,15 +16,16 @@ const prepares = {
   transcribe: asksFor(files["moonshine-tiny-ONNX"]),
   "clean-audio": asksFor(files.rnnoise),
   cutout: asksFor(files["ormbg-ONNX"]),
-  "add-captions": asksFor(video["cohere-transcribe-2.0-nano-ONNX"]),
   upscale: url => url.startsWith(webUpscaler.object) || url === webUpscaler.url,
 };
+const speech = asksFor(video["cohere-transcribe-2.0-nano-ONNX"]);
 
 // Each test gets a fresh browser context, including HTTP and Cache Storage.
 for (const { id, path, label } of TOOL_REGISTRY) {
   if (path === "/voice") continue; // Voice preparation is covered in narration.spec.mjs.
   const prepare = prepares[id];
-  for (const manual of prepare ? [false, true] : [false]) {
+  const onUpload = id === "add-captions" || id === "edit-video";
+  for (const manual of prepare || onUpload ? [false, true] : [false]) {
     const action = manual ? "respects a saved manual download preference"
       : prepare ? "starts its own model download on entry" : "opens cold and stays idle without downloading models";
     test(`${label} ${action}`, async ({ page, context }) => {
@@ -52,6 +53,10 @@ for (const { id, path, label } of TOOL_REGISTRY) {
       // Observe delayed warm-up after mount without interacting with the drawer.
       await page.waitForTimeout(3000);
       expect(downloads, `Idle model requests on ${path}`).toEqual([]);
+      if (onUpload) {
+        await page.locator("main:visible input[type=file]").setInputFiles("public/examples/story.mp4");
+        await expect.poll(() => downloads.some(speech), { message: `Expected speech analysis after upload on ${path}` }).toBe(true);
+      }
     });
   }
 }

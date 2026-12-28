@@ -81,9 +81,9 @@ test("press() call sites never pass the script, only its length", () => {
 // The engine sees the first failure, only the panel sees the second.
 for (const [what, replies, report, says] of [
   ["a failed download", [{ error: "Failed to fetch", errorName: "TypeError" }],
-    ["model_fetch", "TypeError", "fetch_failed"], /^Could not download the local model\. /],
+    ["model_fetch", "TypeError", "fetch_failed"], /^The voice couldn’t download\. .*press Play again\.$/],
   ["a reply without sound", [{ progress: { phase: "ready", gpu: false } }, { result: {} }],
-    ["model_infer", "TypeError", "unknown"], /^The local model stopped\. /],
+    ["model_infer", "TypeError", "unknown"], /^The voice stopped\. /],
 ]) test(what + " is reported once, with its real cause, and the person reads a plain sentence", async t => {
   const reports = [];
   t.after(onDiagnostic(e => { if (e.event === "error" && e.fields.model_id && !e.fields.fallback) reports.push(e); }));

@@ -9,7 +9,7 @@ import { publicAssets } from "../../build-output.mjs";
 export async function secondBuild(dir) {
   // Mark the entry script so we can verify which build actually ran.
   // Only the library inputs are shared. All generated files belong to this test.
-  for (const path of ["src", "scripts", "package.json", "package-lock.json", "server.json", "public/art/apps", "public/fonts",
+  for (const path of ["src", "scripts", "package.json", "package-lock.json", "server.json", "public/art/apps", "public/fonts", "public/page",
     "packages/tooldrawer/src/skills.mjs", "packages/tooldrawer/src/skills.generated.json", "tests/build-output.mjs"]) {
     cpSync(path, join(dir, path), { recursive: true });
   }

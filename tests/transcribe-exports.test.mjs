@@ -69,6 +69,25 @@ test("a late Copy failure cannot interrupt editing or select text after disposal
   assert.deepEqual(selection, []);
 });
 
+test("in chat a failed replacement keeps Retry and its explanation above the old transcript", async t => {
+  const panel = await exportPanel(t);
+  const { $, drop, heard } = panel;
+  const result = $("#tx-result"), error = $("#tx-err"), retry = $("#tx-recovery");
+  panel.failure = "Model stopped";
+  await drop(note());
+  assert.equal($("#tx-output").textContent, heard);
+  assert.equal(retry.hidden, false);
+  assert.ok(error.nextElementSibling === retry);
+  assert.ok(retry.nextElementSibling === result);
+  panel.failure = null;
+  panel.heard = "The blue train leaves at noon.";
+  await drop(note());
+  assert.equal($("#tx-output").textContent, panel.heard);
+  assert.equal(error.hidden, true);
+  assert.equal(retry.hidden, true);
+  assert.ok(result.nextElementSibling === error, "Send errors belong next to the result again");
+});
+
 test("Retry and Cancel restore the transcript without letting an earlier Copy finish the new attempt", async t => {
   const panel = await exportPanel(t, { site: true });
   const { $, copy, writes, selection, drop } = panel;
@@ -117,6 +136,66 @@ test("TXT starts one save, and a late refusal leaves the replacement transcript 
   txt.click();
   await flush();
   assert.equal(txt.classList.contains("done"), true);
+});
+
+test("a successful TXT retry clears the blocked download notice", async t => {
+  const { $, txt, heard } = await exportPanel(t);
+  setHostSave(async () => { throw new Error("Blocked"); });
+  txt.click();
+  await flush();
+  assert.match($("#tx-err").textContent, /Saving is blocked/);
+  let saved;
+  setHostSave(async blob => { saved = await blob.text(); return true; });
+  txt.click();
+  await flush();
+  assert.equal(saved, heard + "\n");
+  assert.equal(txt.classList.contains("done"), true);
+  assert.equal($("#tx-err").hidden, true);
+});
+
+test("a late Copy or TXT reply respects the next control and a background chat panel", async t => {
+  const { txt, copy, writes, selection } = await exportPanel(t);
+  txt.focus = () => { if (!txt.disabled) document.activeElement = txt; };
+  for (const [foreground, active, expected] of [
+    [true, document.body, txt],
+    [true, copy, copy],
+    [false, document.body, document.body],
+  ]) {
+    const answer = Promise.withResolvers();
+    setHostSave(() => answer.promise);
+    txt.focus();
+    txt.click();
+    assert.equal(txt.disabled, true);
+    // Disabling a focused button blurs it. The person can then move on.
+    document.activeElement = active;
+    document.hasFocus = () => foreground;
+    answer.resolve(false);
+    await flush();
+    assert.equal(txt.disabled, false);
+    assert.ok(document.activeElement === expected, "a refused save must not lose or steal focus");
+  }
+  let legacyCopies = 0;
+  document.execCommand = () => { legacyCopies++; return false; };
+  for (const [foreground, active] of [[true, txt], [false, document.body]]) {
+    document.hasFocus = () => true;
+    document.activeElement = copy;
+    copy.click();
+    document.activeElement = active;
+    document.hasFocus = () => foreground;
+    writes.at(-1).reject(new Error("Clipboard unavailable"));
+    await flush();
+    assert.equal(legacyCopies, 0, "the temporary copy field would take focus");
+    assert.deepEqual(selection, []);
+    assert.equal(document.activeElement, active);
+  }
+  // A frame that never reports focus still gets the fallback it had on the press.
+  document.hasFocus = () => false;
+  document.activeElement = document.body;
+  copy.click();
+  writes.at(-1).reject(new Error("Clipboard unavailable"));
+  await flush();
+  assert.equal(legacyCopies, 1);
+  assert.equal(selection.length, 1);
 });
 
 test("Send can finish independently and leaving the panel silences a late Copy success", async t => {

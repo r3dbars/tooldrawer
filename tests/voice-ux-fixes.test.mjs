@@ -61,6 +61,87 @@ test("Save WAV exits edit mode and reports save() failures via #v-err instead of
   assert.equal(unhandled, null, "failed save() must not leak an unhandled rejection");
   assert.equal(errEl.hidden, false);
   assert.match(errEl.textContent, /save the WAV/i);
+
+  setHostSave(async () => true);
+  wavBtn.click();
+  await flush();
+  assert.equal(wavBtn.classList.contains("done"), true);
+  assert.equal(errEl.hidden, true, "a saved WAV clears the download failure");
+});
+
+test("a late WAV rejection cannot put an error on a different script", async t => {
+  const { container, tool } = createVoiceHarness(t);
+  const pending = Promise.withResolvers();
+  let started = false;
+  setHostSave(() => { started = true; return pending.promise; });
+  tool.applyInput({ text: "The ferry leaves at noon." });
+  container.querySelector("#v-wavBtn").click();
+  await flush();
+  assert.equal(started, true);
+  tool.applyInput({ text: "The next ferry leaves at six." });
+  pending.reject(new DOMException("Blocked", "SecurityError"));
+  await flush();
+  assert.equal(container.querySelector("#v-err").hidden, true);
+});
+
+test("leaving the panel releases a pending WAV save and ignores its late refusal", async t => {
+  const { container, tool } = createVoiceHarness(t);
+  const pending = Promise.withResolvers();
+  setHostSave(() => pending.promise);
+  const save = container.querySelector("#v-wavBtn");
+  tool.applyInput({ text: "Please meet by the clock." });
+  save.click();
+  await flush();
+  assert.equal(save.disabled, true);
+  tool.onDeactivate();
+  tool.onActivate();
+  assert.equal(save.disabled, false);
+  pending.reject(new DOMException("Blocked", "SecurityError"));
+  await flush();
+  assert.equal(container.querySelector("#v-err").hidden, true);
+});
+
+test("pending WAV and Copy actions accept one tap each and release on a new script", async t => {
+  const { container, tool } = createVoiceHarness(t);
+  tool.applyInput({ text: "The last boat leaves at five." });
+  const save = container.querySelector("#v-wavBtn"), copy = container.querySelector("#v-copyBtn");
+  const pending = Promise.withResolvers();
+  let saves = 0, copies = 0;
+  setHostSave(() => { saves++; return pending.promise; });
+  navigator.clipboard = { writeText() { copies++; return pending.promise; } };
+  save.click();
+  await flush();
+  save.click();
+  copy.click();
+  copy.click();
+  assert.deepEqual([saves, copies], [1, 1]);
+  assert.equal(save.disabled && copy.disabled, true);
+  tool.applyInput({ text: "The first train leaves at nine." });
+  assert.equal(save.disabled || copy.disabled, false);
+  pending.resolve(true);
+  await flush();
+  for (const button of [save, copy]) assert.equal(button.classList.contains("done"), false);
+});
+
+test("copy retry clears only its own error, keeping a separate WAV warning", async t => {
+  const { container, tool } = createVoiceHarness(t);
+  tool.applyInput({ text: "The blue umbrella." });
+  const copy = container.querySelector("#v-copyBtn"), error = container.querySelector("#v-err");
+  navigator.clipboard = { writeText: async () => { throw Error("Blocked"); } };
+  copy.click();
+  await flush();
+  assert.match(error.textContent, /blocked/i);
+  navigator.clipboard.writeText = async () => {};
+  copy.click();
+  await flush();
+  assert.equal(error.hidden, true);
+
+  setHostSave(async () => { throw Error("Blocked"); });
+  container.querySelector("#v-wavBtn").click();
+  await flush();
+  copy.click();
+  await flush();
+  assert.match(error.textContent, /save the WAV/i);
 });
 
 test("standalone errors never tell browser users to open in a browser, while non-restricted chat offers Retry and browser link", async t => {
@@ -113,6 +194,21 @@ test("standalone errors never tell browser users to open in a browser, while non
     assert.ok(getWorkerCalls() > before, "Try again button should retry synthesis");
     assert.equal(errEl.hidden, true);
   }
+});
+
+test("a recorded chat example skips model preparation until a custom script arrives", async t => {
+  t.mock.method(globalThis, "fetch", async () => new Response("missing", { status: 404 }));
+  const { container, tool, getWorkerCalls } = createVoiceHarness(t, { chat: true });
+  tool.prepareOnOpen();
+  await flush(60);
+  assert.equal(getWorkerCalls(), 0);
+  // The host can replace the example while the card is already active.
+  tool.prepareOnOpen();
+  tool.applyInput({ text: "A blue kite crossed the park." }, { host: true });
+  await flush(60);
+  assert.equal(tool.modelReady, true);
+  assert.ok(getWorkerCalls() > 0);
+  assert.equal(container.querySelector("#v-err").hidden, true);
 });
 
 test("background prepareOnOpen failure surfaces retry guidance in #v-deckLeft on custom scripts", async t => {
@@ -200,4 +296,13 @@ test("words the voice cannot read are named before Play and never sent to the mo
   assert.equal(note.hidden, true, "said once");
   tool.applyInput({ text: "All English again." });
   assert.deepEqual([note.hidden, err.hidden], [true, true]);
+});
+
+test("a one-word script never says it lasts 0:00, and the voice cards say the country once", async t => {
+  const { container, tool } = createVoiceHarness(t);
+  tool.applyInput({ text: "Hi" });
+  assert.equal(container.querySelector("#v-tot").textContent, "≈ 0:01");
+  const heart = container.querySelector("#v-keys").querySelectorAll(".key")[0];
+  assert.equal(heart.querySelector(".ktone").textContent, "Warm · US");
+  assert.equal(heart.getAttribute("aria-checked"), "true");
 });

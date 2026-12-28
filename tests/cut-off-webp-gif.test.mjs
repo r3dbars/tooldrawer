@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cutOffGif, cutOffWebp, cutout } from "../src/tools/local-vision.js";
+import { cutOffGif, cutOffWebp } from "../src/tools/image-copy.js";
+import { cutout } from "../src/tools/local-vision.js";
 import { upscale } from "../src/tools/photos.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
 

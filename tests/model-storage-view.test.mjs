@@ -52,7 +52,7 @@ test("browser scope, measured bytes and unknown storage stay distinct from missi
     { ...ready, id: "e", label: "Sun", state: "missing" }], () => assert.fail("unexpected removal"));
   assert.match(root.textContent, /Checking storage/);
   await tick();
-  assert.match(root.textContent, /this browser.*download it again.*Downloaded · 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
+  assert.match(root.textContent, /download it again.*Downloaded · 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
   assert.doesNotMatch(root.textContent, /Sun/);
   assert.equal(action("Remove Cloud"), undefined);
   assert.ok(action("Remove Moon"));
@@ -320,6 +320,26 @@ test("cancel and closing the disclosure abort repairs without a success message"
   await second;
   assert.equal(cancelled, 2);
   assert.doesNotMatch(root.textContent, /Repaired|Ink/);
+  dispose();
+});
+
+test("cancel during the final storage refresh takes precedence over a late success", async t => {
+  const { root } = website(t);
+  const saved = Promise.withResolvers();
+  const dispose = installModelStorage({
+    listLocalModels: async () => [{ ...part, canRepair: true, repairBytes: 1000 }],
+    repairModel: () => saved.promise,
+  });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  root.find("button", "Repair Ink").onclick();
+  const transfer = root.find("button", "Repair model Ink").onclick();
+  root.find("button", "Cancel repair").onclick();
+  saved.resolve({ repaired: 1 });
+  await transfer;
+  assert.match(root.textContent, /Repair stopped\. Completed files are kept\./);
+  assert.doesNotMatch(root.textContent, /Repaired 1/);
   dispose();
 });
 

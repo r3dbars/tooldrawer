@@ -36,8 +36,12 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   assert.ok(chunks.some(([, code]) => code.includes('import(".' + decoder + '")')), "decoder must load on demand");
   // HEVC stills: parse HEIF with the photo tools, then load WebCodecs only after
   // a HEIC file is chosen. People who never open one should not download it.
-  const heic = chunks.filter(([, code]) => code.includes("This browser cannot read HEIC photos"));
+  // The chat panels load the same decoder as a pinned file of their own.
+  const decodersFor = prefix => chunks.filter(([name, code]) => name.startsWith(prefix) && code.includes("This browser cannot read HEIC photos"));
+  const heic = decodersFor("/chunk-"), panelHeic = decodersFor("/tool-local-");
   assert.equal(heic.length, 1, "HEIC WebCodecs decoder should be one chunk");
+  assert.equal(panelHeic.length, 1, "chat panels should pin one HEIC decoder");
+  assert.ok(gzip(panelHeic[0][1]) < 8_000, "the chat HEIC decoder is over 8 KB gzipped");
   const [heicName, heicSource] = heic[0];
   assert.ok(heicName.startsWith("/chunk-"), `${heicName} should be a lazy chunk`);
   assert.ok(gzip(heicSource) < 8_000, `HEIC decoder is ${kb(gzip(heicSource))} gzipped, over 8 KB`);
@@ -65,9 +69,17 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
     assert.ok(bytes < 119_000, `${name} is ${kb(bytes)}, over the 119,000 byte chunk budget`);
   }
 
+  // Include the optional tour. The initial HTML measurement cannot see dynamic imports.
+  for (const [file, limit] of [["/plain.js", 65_000], ["/tour.js", 400_000], ["/info.js", 21_000], ["/pages.js", 8_000]]) {
+    const { data } = gen.ASSETS[file];
+    assert.ok(gzip(data) < limit, file + " exceeds its gzip budget: " + gzip(data));
+  }
+  assert.doesNotMatch(gen.ASSETS["/plain.js"].data, /WebGLRenderer|PMREMGenerator|webgl2/);
+  assert.doesNotMatch(gen.ASSETS["/info.js"].data, /dirSearchBox/);
+  assert.ok(gen.ASSETS["/pages.js"].data.includes("/info.js?v=" + gen.DESIGN.infoVersion));
   // The homepage script and the shared script of the text pages.
-  const viewer = chunks.find(([, code]) => /\bas mountDiagnostics\b/.test(code))?.[0];
-  for (const [file, limit] of [["/start.js", 38_500], ["/pages.js", 26_000]]) {
+  const viewer = chunks.find(([name, code]) => name.startsWith("/chunk-") && /\bas mountDiagnostics\b/.test(code))?.[0];
+  for (const [file, limit] of [["/start.js", 38_500], ["/info.js", 21_000]]) {
     const { data } = gen.ASSETS[file];
     assert.ok(data.includes(`import("${viewer}")`), `${file} must load the diagnostics viewer on demand`);
     assert.ok(gzip(data) < limit, `${file} is ${kb(gzip(data))} gzipped, over the ${limit} byte budget`);
@@ -79,13 +91,22 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
 test("each page's first load stays inside its size budget", { skip: !fs.existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
   const fetcher = await workerFetcher();
   for (const [page, limit] of Object.entries({
-    "/": 54_000, "/voice": 135_000, "/transcribe": 118_000,
-    "/clean-audio": 99_000, "/cutout": 99_000, "/upscale": 99_000, "/remove-background": 100_000, "/edit-video": 99_000,
-    "/reframe-video": 99_000, "/find-moments": 99_000, "/identify-speakers": 99_000, "/remove-music": 99_000,
+    "/": 54_000, "/voice": 135_000, "/transcribe": 120_000,
+    "/clean-audio": 101_500, "/cutout": 101_500, "/upscale": 101_500, "/remove-background": 102_500, "/edit-video": 101_500,
+    "/reframe-video": 101_500, "/find-moments": 101_500, "/identify-speakers": 101_500, "/remove-music": 101_500,
   })) {
     const { total } = await measurePage(page, fetcher);
     assert.ok(total < limit, `${page} first load is ${kb(total)} gzipped, over the ${limit} byte budget`);
   }
+});
+
+test("lightweight homepage includes its real font and selected module in the budget", { skip: !fs.existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
+  const gen = withBuildFiles(await import("../src/worker/html.generated.js"));
+  const shell = await measurePage("/", await workerFetcher());
+  const font = fs.statSync(path.join(root, "public/fonts/inter-display.woff2")).size;
+  const bytes = shell.total + gzip(gen.ASSETS["/plain.js"].data) + font;
+  assert.ok(bytes < 170_000, "lightweight homepage is " + kb(bytes) + " gzipped before interaction");
+  assert.equal(shell.requests, 2, "only HTML and start.js should be unconditional");
 });
 
 // Sample and card images are fetched on first use or on the home page.

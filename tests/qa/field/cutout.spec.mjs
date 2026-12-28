@@ -34,23 +34,23 @@ test("@cutout recovers from a corrupt paste and keeps preview changes out of the
   }
 
   expect(await paste("broken.png")).toBe(true);
-  await expect(studio.getByRole("status")).toContainText("Could not open this photo");
-  await expect(button("Retry")).toBeEnabled();
+  await expect(studio.getByRole("status")).toContainText("Could not open ");
+  await expect(button("Choose another")).toBeEnabled();
   await expect(button("Save transparent PNG")).toBeHidden();
 
   expect(await paste("cabinet.png")).toBe(true);
   await expect(studio.locator("progress")).toBeHidden({ timeout: 120_000 });
   await expect(studio.locator(".readout")).toHaveText("");
   await expect(studio.locator(".filename")).toHaveText("cabinet.png");
-  await expect(button("Retry")).toBeHidden();
+  await expect(button("Choose another")).toBeHidden();
   const slider = studio.getByRole("slider", { name: "Reveal original photo" });
   const stage = studio.locator(".checker");
-  await expect(slider).toHaveValue("0");
+  await expect(slider).toHaveAttribute("aria-valuenow", "0");
   await expect(button("Transparent")).toHaveAttribute("aria-pressed", "true");
 
   const baseline = await save();
   expect(baseline.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
-  const alpha = await page.evaluate(async base64 => {
+  const inspect = bytes => page.evaluate(async base64 => {
     const image = new Image();
     image.src = "data:image/png;base64," + base64;
     await image.decode();
@@ -60,29 +60,39 @@ test("@cutout recovers from a corrupt paste and keeps preview changes out of the
     const ctx = canvas.getContext("2d");
     ctx.drawImage(image, 0, 0);
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-    let clear = 0, nearOpaque = 0;
+    let clear = 0, nearOpaque = 0, opaque = 0;
     for (let i = 3; i < pixels.length; i += 4) {
       if (pixels[i] === 0) clear++;
       if (pixels[i] >= 240) nearOpaque++;
+      if (pixels[i] === 255) opaque++;
     }
-    return { clear, nearOpaque };
-  }, baseline.toString("base64"));
+    return { clear, nearOpaque, opaque, corner: Array.from(pixels.slice(0, 4)) };
+  }, bytes.toString("base64"));
+  const alpha = await inspect(baseline);
   expect(alpha.clear).toBeGreaterThan(1000);
   expect(alpha.nearOpaque).toBeGreaterThan(1000);
+  expect(alpha.corner[3]).toBe(0);
 
   await slider.press("End");
-  await expect(slider).toHaveValue("100");
-  await expect(stage.locator(".before")).toHaveCSS("clip-path", "inset(0px 0% 0px 0px)");
+  await expect(slider).toHaveAttribute("aria-valuenow", "100");
+  // The original covers the picture from the left edge to the handle.
+  await expect(stage.locator(".compare-side:has(.before)")).toHaveCSS("clip-path", "inset(0px 0% 0px 0px)");
   expect((await save()).equals(baseline), "full original reveal").toBe(true);
   await slider.press("Home");
-  await expect(slider).toHaveValue("0");
-  await expect(stage.locator(".before")).toHaveCSS("clip-path", "inset(0px 100% 0px 0px)");
-  for (const [mode, color] of [["White", "rgb(255, 255, 255)"], ["Dark", "rgb(34, 34, 34)"]]) {
+  await expect(slider).toHaveAttribute("aria-valuenow", "0");
+  await expect(stage.locator(".compare-side:has(.before)")).toHaveCSS("clip-path", "inset(0px 100% 0px 0px)");
+  for (const [mode, shade] of [["White", 255], ["Dark", 34]]) {
     await button(mode).click();
     await expect(button(mode)).toHaveAttribute("aria-pressed", "true");
-    await expect(stage).toHaveCSS("background-color", color);
-    expect((await save()).equals(baseline), mode + " preview").toBe(true);
+    await expect(stage).toHaveCSS("background-color", `rgb(${shade}, ${shade}, ${shade})`);
+    await expect(button("Save transparent PNG")).toBeHidden();
+    const colored = button(`Save with ${mode.toLowerCase()} background`);
+    const output = await inspect(await download(page, colored, new RegExp(mode + ".*\\.png$", "i")));
+    expect(output.opaque).toBe(640 * 427);
+    expect(output.corner).toEqual([shade, shade, shade, 255]);
+    await button("Transparent").click();
+    await expect(button("Transparent")).toHaveAttribute("aria-pressed", "true");
+    expect((await save()).equals(baseline), mode + " then transparent").toBe(true);
   }
-  await button("Transparent").click();
   await expect(stage).toHaveCSS("background-image", /repeating-conic-gradient/);
 });

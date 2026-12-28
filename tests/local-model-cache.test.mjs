@@ -191,6 +191,45 @@ test("local cache cancellation releases the writer and another tab rechecks an u
   assert.equal(await run(), "generated");
 });
 
+test("aborting a stalled last block releases ownership before the reader responds", async () => {
+  const base = Buffer.from("complete"), item = Buffer.alloc(block + 17, 5);
+  const { cache, entry, marker } = browser({ base, item });
+  const tail = Promise.withResolvers(), started = Promise.withResolvers();
+  const stop = new AbortController();
+  const pending = cache().recover({
+    approvedRevision: pinnedRevision, signal: stop.signal,
+    readPart({ name, index }) {
+      if (name === "base") return base;
+      if (!index) return item.subarray(0, block);
+      started.resolve();
+      return tail.promise;
+    },
+    use: () => assert.fail("cancelled"),
+  });
+  await started.promise;
+  const completed = entry("base"), receipt = marker("base");
+  const cancelled = assert.rejects(pending, { name: "AbortError" });
+  stop.abort();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    const saved = await cache().recover({
+      approvedRevision: pinnedRevision,
+      readPart({ name, index }) {
+        assert.deepEqual([name, index], ["item", 1]);
+        return item.subarray(block);
+      },
+    });
+    assert.equal(saved.ready, true);
+  } finally {
+    tail.resolve(item.subarray(block));
+    await cancelled;
+  }
+  assert.equal(entry("base"), completed);
+  assert.equal(marker("base"), receipt);
+  assert.deepEqual(entry("item").data, item);
+  assert.equal((await cache().inspect()).entries.item.receipt, "complete");
+});
+
 test("local cache falls back to verified bytes when saving a receipt fails and trims excess offline", async () => {
   const bytes = Buffer.from("payload");
   const { cache, entry, fault, trace, run } = browser({ item: bytes });

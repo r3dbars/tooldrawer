@@ -24,6 +24,26 @@ export function routeVideoRuntime(page, request) {
   });
 }
 
+// Only the File made by Try a sample has prepared word times. Give the
+// picker the same bytes in a new File so it must run real speech analysis.
+export async function reopenVideoSample(panel) {
+  const file = await panel.locator(".ev-stage video, .cc-stage video").first().evaluateHandle(async video => {
+    const blob = await (await fetch(video.src)).blob();
+    return new File([blob], blob.type === "video/mp4" ? "Sample video.mp4" : "Sample video.webm", { type: blob.type });
+  });
+  try {
+    await panel.getByRole("button", { name: "Start over", exact: true }).click();
+    await panel.locator("input[type=file]").evaluate((input, file) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }, file);
+  } finally {
+    await file.dispose();
+  }
+}
+
 // Press every cleanup control on a loaded result and check each one changed the edit. Leaves
 // the fillers and long pauses cut. Returns the length of the original in seconds.
 export async function cleanUp(panel) {

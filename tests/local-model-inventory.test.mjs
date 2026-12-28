@@ -65,6 +65,29 @@ test("stale revisions are ignored, and stale sizes or absent lengths cannot esta
   }
 });
 
+test("shared encoder parts count once and need every expected length", async () => {
+  const encoder = VIDEO_ASSETS.find(f => f.cacheParts);
+  const { urls } = encoder.cacheParts;
+  const files = new Map(VIDEO_ASSETS.filter(f => !f.optional).map(f => [f.url, response(f.bytes)]));
+  const match = (url, { cacheName }) => cacheName === videoBucket ? files.get(url) : undefined;
+  const whole = await list(match);
+  const offset = i => Math.floor(i * encoder.bytes / urls.length);
+  urls.forEach((url, i) => files.set(url, response(offset(i + 1) - offset(i))));
+  files.get(encoder.url).headers.set("x-tooldrawer-parts", String(urls.length));
+  assert.deepEqual(await list(match), whole);
+  const last = urls.at(-1);
+  const size = Number(files.get(last).headers.get("Content-Length"));
+  files.set(last, response(size - 1));
+  assert.equal(row(await list(match), "add-captions").state, "unchecked");
+  files.delete(last);
+  const partial = await list(match);
+  for (const id of ["add-captions", "edit-video"]) {
+    assert.equal(row(partial, id).state, "partial");
+    assert.equal(row(partial, id).stored, row(whole, id).stored - size);
+  }
+  assert.equal(counted(partial), counted(whole) - size);
+});
+
 test("captions can be complete while editing is partial, with one read per shared file", async () => {
   const files = new Map(VIDEO_ASSETS.filter(file => !file.optional).map(file => [file.url, file]));
   const saved = new Set([...files.values()].filter(file => file.path.startsWith("nano/")).map(file => file.url));

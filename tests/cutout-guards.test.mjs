@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { isAlphaSilhouette } from "../src/tools/cutout-interior.js";
 import { cutout } from "../src/tools/local-vision.js";
+import { heifHeader } from "./heif-build.mjs";
+import { setHostSave } from "../src/tools/controls.js";
+import { checkReports } from "./reports.mjs";
 
 function setupCutoutEnv(t, resultBlob) {
   const prevDoc = globalThis.document;
@@ -15,7 +19,8 @@ function setupCutoutEnv(t, resultBlob) {
       this.children = [];
       this.attributes = new Map();
       this.dataset = {};
-      this.style = {};
+      this.style = { setProperty() {} };
+      this.classList = { add() {}, remove() {}, toggle() {} };
       this.className = "";
       this.textContent = "";
       this.value = "";
@@ -32,6 +37,7 @@ function setupCutoutEnv(t, resultBlob) {
     removeAttribute(k) { this.attributes.delete(k); }
     addEventListener() {}
     removeEventListener() {}
+    dispatchEvent() {}
     decode() { return Promise.resolve(); }
     getContext() {
       return {
@@ -68,6 +74,17 @@ function setupCutoutEnv(t, resultBlob) {
   });
 }
 
+test("a silhouette needs clear space, a solid shape and just one visible color across all rows", () => {
+  const clear = Uint8Array.of(240, 80, 25, 0);
+  const ink = Uint8Array.of(0, 0, 0, 255);
+  const edge = Uint8Array.of(0, 0, 0, 80);
+  assert.ok(isAlphaSilhouette([clear, edge, ink]));
+  assert.ok(isAlphaSilhouette([Uint8Array.of(10, 20, 30, 255, 10, 20, 30, 100), clear]));
+  assert.ok(!isAlphaSilhouette([clear, edge]), "faint pixels alone");
+  assert.ok(!isAlphaSilhouette([edge, ink]), "no clear background");
+  assert.ok(!isAlphaSilhouette([clear, ink, Uint8Array.of(0, 0, 1, 40)]), "a second visible color");
+});
+
 test("cutout throws a clear error when infer returns an empty blob", async (t) => {
   setupCutoutEnv(t, new Blob([], { type: "image/png" }));
   const measures = [];
@@ -85,9 +102,50 @@ test("cutout throws a clear error when infer returns an empty blob", async (t) =
   assert.deepEqual(measures, [["cutout_images", 1, 1]]);
 });
 
+test("cutout keeps the original dimensions when a rotated photo is reduced during decoding", async (t) => {
+  setupCutoutEnv(t, new Blob(["cutout"], { type: "image/png" }));
+  const photo = new File([heifHeader({ width: 4200, height: 1050, rotation: 90 })], "tall.heic", { type: "image/heic" });
+  let shown, requested;
+  globalThis.createImageBitmap = async (file, options) => {
+    if (file === photo) requested = [options.resizeWidth, options.resizeHeight];
+    return { width: 1024, height: 4096, close() {} };
+  };
+  await cutout({
+    tool: { id: "cutout" }, signal: new AbortController().signal,
+    status() {}, cleanup() {}, show(...nodes) { shown = nodes; },
+  }, photo);
+  assert.deepEqual(requested, [1024, 4096]);
+  assert.equal(shown[1].textContent, "Saved at 1024 × 4096. Your photo is 1050 × 4200.");
+});
+
+test("leaving during transparent PNG preparation abandons the save but keeps the cutout for a retry", async t => {
+  checkReports(t, "cutout");
+  const png = new Blob(["cutout"], { type: "image/png" });
+  setupCutoutEnv(t, png);
+  const saves = [];
+  setHostSave(async blob => { saves.push(blob); return true; });
+  t.after(() => setHostSave(undefined));
+  let button, interrupt;
+  const ctx = {
+    tool: { id: "cutout" }, activation: 1, signal: new AbortController().signal,
+    status() {}, cleanup() {}, onInterrupt(fn) { interrupt = fn; },
+    show(...nodes) { button = nodes[2].children[0]; },
+  };
+  await cutout(ctx, { name: "leaf.png", size: 100 });
+  const pending = button.onclick();
+  ctx.activation++;
+  interrupt?.();
+  assert.equal(button.disabled, false, "retry is available while the first encode is still pending");
+  const retry = button.onclick();
+  await pending;
+  await retry;
+  assert.equal(button.disabled, false);
+  assert.deepEqual(saves, [png]);
+});
+
 test("cutout adds a subtle border on the White stage and guards transparent PNG saves", async (t) => {
   setupCutoutEnv(t, new Blob([new Uint8Array([9, 8, 7])], { type: "image/png" }));
-  let shown, cleanupFn;
+  let shown, cleanupFn, interrupt;
   const ctx = {
     tool: { id: "cutout" },
     activation: 1,
@@ -96,15 +154,16 @@ test("cutout adds a subtle border on the White stage and guards transparent PNG 
     url: () => "blob:mock",
     measure() {},
     cleanup(fn) { cleanupFn = fn; },
+    onInterrupt(fn) { interrupt = fn; },
     show(...nodes) { shown = nodes; },
     openLocal() {},
   };
   await cutout(ctx, { size: 100 });
 
-  const stage = shown[0];
-  const backgrounds = shown[2];
+  const stage = shown[0].frame;
+  const backgrounds = shown[1];
   const [transparentSwatch, whiteSwatch, darkSwatch] = backgrounds.children.slice(1);
-  const saves = shown[3];
+  const saves = shown[2];
   const transparentSave = saves.children[0];
   const feedback = shown.at(-1);
 
@@ -120,11 +179,30 @@ test("cutout adds a subtle border on the White stage and guards transparent PNG 
   assert.equal(stage.style.border, "1px solid transparent");
   transparentSwatch.onclick();
 
+  // The pending PNG belongs to this activation. Leaving the panel must not
+  // start a download, even if the person comes back to the same result.
+  let downloads = 0;
+  URL.createObjectURL = () => { downloads++; return "blob:mock-cutout"; };
+  const pending = transparentSave.onclick();
+  ctx.activation++;
+  interrupt();
+  await pending;
+  assert.equal(downloads, 0);
+  assert.equal(transparentSave.disabled, false);
+  assert.equal(feedback.textContent, "");
+
   // Save transparent PNG catches errors cleanly instead of rejecting unhandled and restores controls.
   URL.createObjectURL = () => { throw new Error("sandbox save blocked"); };
-  await transparentSave.onclick();
+  document.hasFocus = () => true;
+  transparentSave.focus = () => { if (!transparentSave.disabled) document.activeElement = transparentSave; };
+  transparentSave.focus();
+  const blocked = transparentSave.onclick();
+  assert.equal(transparentSave.disabled, true);
+  document.activeElement = document.body;
+  await blocked;
   assert.equal(feedback.textContent, "Could not save this PNG. Try again.");
   assert.equal(transparentSave.disabled, false);
+  assert.equal(document.activeElement, transparentSave);
 
   // After disposal, Save transparent PNG is a safe no-op.
   feedback.textContent = "";

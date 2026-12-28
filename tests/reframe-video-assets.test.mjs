@@ -10,7 +10,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { checkManifest } from "../scripts/add-model.mjs";
 import { LARGEST_CONSTANT, constants, packGraph } from "../scripts/pack-lr-asd.mjs";
-import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
+import { VIDEO_ASSETS, VIDEO_CACHE, fetchVideoAsset, videoOrigins } from "../src/tools/edit-video/assets.js";
 import { REFRAME_ASSETS, REFRAME_CACHE, REFRAME_TOTAL_BYTES, fetchReframeAsset } from "../src/tools/reframe-video/assets.js";
 import { allowWebGpu, boxReader, createWork, helpersFor, putScores, watchQuiet } from "../src/tools/reframe-video/analyze.js";
 import { speechSpans } from "../src/tools/reframe-video/asd.js";
@@ -249,6 +249,26 @@ test("Edit Video's saved speech detector is reused only when it is intact", asyn
   assert.deepEqual(await fetchReframeAsset("silero.onnx"), small);
   assert.equal(requests.length, 1);
   assert.ok(stores.get("td-edit-video-v1").has(url)); // Not ours to delete.
+});
+
+test("either video tool can restore its damaged detector from the other tool offline", async t => {
+  pin(t, ...SILERO, small);
+  const [key, name] = SILERO, { files } = videoOrigins[key], real = files[name];
+  files[name] = origins[key].files[name];
+  t.after(() => { files[name] = real; });
+  const { stores, requests } = fixture(t, () => new Response(null, { status: 404 }));
+  const { url } = asset("silero.onnx");
+  for (const [owner, target, load] of [[REFRAME_CACHE, VIDEO_CACHE, fetchVideoAsset], [VIDEO_CACHE, REFRAME_CACHE, fetchReframeAsset]]) {
+    const source = new Response(small);
+    stores.set(owner, new Map([[url, source]]));
+    stores.set(target, new Map([[url, new Response(small.with(0, 1))]]));
+    assert.deepEqual(await load("silero.onnx"), small);
+    assert.equal(stores.get(owner).get(url), source);
+    assert.equal(source.bodyUsed, false);
+    stores.delete(owner);
+    assert.deepEqual(await load("silero.onnx"), small);
+  }
+  assert.deepEqual(requests, []);
 });
 
 test("a lost connection continues after the last checked block", async t => {

@@ -27,7 +27,7 @@ function longWav(seconds, rate = 8000) {
   return Buffer.concat([header, Buffer.from(samples.buffer)]);
 }
 
-for (const tool of ["transcribe", "clean-audio"]) {
+for (const tool of ["transcribe", "clean-audio", "identify-speakers", "remove-music"]) {
   test(`@${tool} a video without an audio track asks for a video with sound`, async ({ page }) => {
     const buffer = await readFile(new URL("../fixtures/camera-clip.mov", import.meta.url));
     // Remove only the audio track. Keep the movie and every byte offset intact.
@@ -49,6 +49,14 @@ for (const tool of ["transcribe", "clean-audio"]) {
     const panel = page.locator(`main[data-panel="${tool}"]`);
     const file = panel.locator(speech ? "#tx-file" : '.studio input[type="file"]');
     const wav = longWav(4);
+    await file.setInputFiles({ name: "empty.wav", mimeType: "audio/wav", buffer: Buffer.alloc(0) });
+    await expect(panel.getByText("Empty file. Choose another copy.")).toBeVisible();
+    await file.setInputFiles({ name: "no-samples.wav", mimeType: "audio/wav", buffer: longWav(0) });
+    await expect(panel.getByText(/This WAV has no audio samples/)).toBeVisible();
+    const damaged = Buffer.from(wav);
+    damaged.writeUInt16LE(65535, 32);
+    await file.setInputFiles({ name: "damaged.wav", mimeType: "audio/wav", buffer: damaged });
+    await expect(panel.getByText(/damaged header.*Export a new WAV/)).toBeVisible();
     await file.setInputFiles({ name: "copy.wav", mimeType: "audio/wav", buffer: wav.subarray(0, wav.length / 2) });
     await expect(panel.getByText(/This WAV file is incomplete/)).toBeVisible();
     await expect(panel.locator(speech ? "#tx-result" : ".studio .output")).toBeHidden();
@@ -106,6 +114,22 @@ test("@transcribe @mic a recording stops itself at the limit and transcribes the
   await expect(page.locator("#tx-meta")).toContainText(/^Recording · \d+ words/, { timeout: 60_000 });
   await expect(output).toContainText(/my fellow americans\b.*your country/is, { timeout: 60_000 });
   await expect(page.locator("#tx-err")).toHaveText(/^Recording stopped at 60 minutes/);
+});
+
+test("@clean-audio a partial WAV cannot pass as a complete stream when the browser cannot tell its length", async ({ page }) => {
+  await page.addInitScript(() => {
+    const duration = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "duration").get;
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", {
+      configurable: true,
+      get() { return this.preload === "metadata" ? Infinity : duration.call(this); },
+    });
+  });
+  await page.goto("/clean-audio");
+  const studio = page.locator('main[data-panel="clean-audio"] .studio');
+  const wav = longWav(4);
+  await studio.locator('input[type="file"]').setInputFiles({ name: "copy.wav", mimeType: "audio/wav", buffer: wav.subarray(0, -2) });
+  await expect(studio.getByText(/This WAV file is incomplete/)).toBeVisible();
+  await expect(studio.getByRole("button", { name: "Save clean WAV" })).toHaveCount(0);
 });
 
 test("@clean-audio a recording past two hours is refused with a clear limit", async ({ page }, testInfo) => {

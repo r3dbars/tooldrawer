@@ -9,6 +9,7 @@ import { renderDocsPage, renderSupportPage, renderPrivacyPage, renderTermsPage, 
 import { TOOLS_BY_NAME } from "../src/worker/mcp.js";
 import { getToolById } from "../src/worker/catalog.js";
 import { websiteApps } from "../src/website.js";
+import { guides, renderGuideFacts } from "../src/guides.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import { AGENT_COMMANDS, CLI_COMMANDS, HOSTED_MCP_URL, INSTALL_PATH } from "../src/connectors.js";
@@ -158,4 +159,15 @@ test("the served server card matches server.json", async () => {
   const card = await (await worker.fetch(new Request(`${ORIGIN}/mcp/server-card`), {})).json();
   for (const key of ["name", "title", "description", "version", "repository", "websiteUrl", "icons", "remotes", "packages"])
     assert.deepEqual(card[key], server[key], key);
+});
+
+test("a tool's license note links to a file that exists", () => {
+  const linked = Object.keys(guides).filter(id => /\/licenses\//.test(renderGuideFacts(id)));
+  assert.ok(linked.length >= 5, linked.join());
+  for (const id of linked) {
+    const html = renderGuideFacts(id);
+    const [, path] = html.match(/<a href="(\/licenses\/[\w-]+\.txt)" target="_blank" rel="noopener">Full notices<\/a>/) ?? [];
+    assert.ok(path && existsSync(new URL("." + path, PUBLIC)), id);
+    assert.doesNotMatch(html, /Full notices are at/, id);
+  }
 });

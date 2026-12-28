@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { test, expect, wav } from "../fixture.mjs";
+import { test, expect, tabTo, wav } from "../fixture.mjs";
 
 const portrait = { width: 820, height: 1180 };
 const landscape = { width: 1180, height: 820 };
@@ -10,22 +10,6 @@ async function checkWidth(page, selector) {
     await expect.poll(() => element.evaluate(el => el.scrollWidth - el.clientWidth),
       { message: "Horizontal overflow in " + element }).toBeLessThanOrEqual(1);
   }
-}
-
-async function tabTo(page, button) {
-  await expect(button).toBeEnabled();
-  for (let i = 0; i < 32; i++) {
-    await page.keyboard.press("Tab");
-    if (await button.evaluate(el => el === document.activeElement)) break;
-  }
-  await expect(button).toBeFocused();
-  await expect(button).toBeInViewport({ ratio: 0.99 });
-  await expect(button).toHaveJSProperty("disabled", false);
-  expect(await button.evaluate(el => {
-    const r = el.getBoundingClientRect();
-    return el.matches(":focus-visible") && el.contains(document.elementFromPoint(
-      r.x + r.width / 2, r.y + r.height / 2));
-  })).toBe(true);
 }
 
 test("@tablet @voice @keyboard split view with large type reaches Play and saves WAV by keyboard", async ({ page }) => {

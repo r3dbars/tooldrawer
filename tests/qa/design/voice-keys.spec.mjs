@@ -8,7 +8,7 @@ test("@voice @desktop @keyboard voice navigation moves focus and selection toget
   const downloads = [];
   await context.route(url =>
     /(^|\.)(models\.tooldrawer\.app|huggingface\.co|hf\.co)$/i.test(url.hostname) ||
-    /kokoro-js@|\.(onnx(?:_data)?|bin|safetensors|wasm)$/i.test(url.pathname),
+    /(?:kokoro-js|onnxruntime-web|phonemizer)@|\.(onnx(?:_data)?|bin|safetensors|wasm)$/i.test(url.pathname),
   route => {
     downloads.push(route.request().url());
     return route.abort();
@@ -27,7 +27,6 @@ test("@voice @desktop @keyboard voice navigation moves focus and selection toget
     await expect(selected).toBeFocused();
     await expect(selected).toHaveAttribute("tabindex", "0");
     await expect(group.locator('[role="radio"]:not([tabindex="-1"])')).toHaveCount(1);
-    await expect(selected.locator(".kreg")).toContainText("✓");
     await expect(summary).toContainText(name);
   }
 

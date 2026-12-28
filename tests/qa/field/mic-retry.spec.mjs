@@ -36,7 +36,7 @@ test("@mic failed model download keeps a recording for local retry or discard", 
     await record.click();
     await expect(record).toHaveAccessibleName("Stop recording");
     await record.click();
-    await expect(page.locator("#tx-err")).toContainText("Could not download");
+    await expect(page.locator("#tx-err")).toContainText("couldn’t download");
     await expect(page.locator("#tx-recovery")).toContainText("Recording kept in this tab");
     await page.locator("#tx-" + action).click();
     await expect(page.locator("#tx-recovery")).toBeHidden();

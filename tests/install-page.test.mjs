@@ -1,16 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { websiteApps } from "../src/website.js";
 import { runCli } from "../packages/tooldrawer/src/cli.mjs";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
+import { encodeWav } from "../packages/tooldrawer/src/shared/encode-wav.js";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
 import { CLIENT_SETUP, clientSetup } from "../src/client-setup.js";
 import { FIRST_DOWNLOAD, SETUP_PROMPT } from "../src/setup-prompt.js";
 import { shareImageAlt } from "../src/brand.js";
 import { INSTALL_LEDE, INSTALL_TOOLS, NOT_ON_NPM, installMarkdown } from "../src/worker/install-md.js";
 import worker from "../src/worker/index.js";
-import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_PREFETCH, LOCAL_STDIO, SETUP, firstRun } from "../src/connectors.js";
+import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, LOCAL_MCP_COMMAND, LOCAL_NPX, LOCAL_PREFETCH, LOCAL_STDIO, SETUP, firstRun } from "../src/connectors.js";
 import { read, readJson } from "./helpers.mjs";
 
 const PUBLIC = new URL("../public/", import.meta.url);
@@ -88,7 +93,7 @@ test("install page declares a strict CSP and keeps all code out of the markup", 
 });
 
 test("every asset is local and exists", () => {
-  const refs = [...html.matchAll(/<(?:link|script|img)\b[^>]*?\s(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
+  const refs = [...html.matchAll(/<(?:link|script|img)\b[^>]*?\s(?:href|src)="([^"]+)"/g)].map((m) => m[1].replace(/\?v=\d+$/, ""));
   for (const ref of refs) {
     if (ref.startsWith("https://tooldrawer.app/")) continue; // canonical
     if (ref === "/install.md") continue; // written by the Worker
@@ -106,8 +111,8 @@ test("every asset is local and exists", () => {
     assert.ok(existsSync(new URL("install/" + from.slice(2), PUBLIC)), `${from} exists`);
   }
   // Outbound links only, never resources: the listings (Glama, the MCP Registry, npm)
-  // the two chat apps' connector settings and the one-click editor buttons.
-  const outbound = [GLAMA_LISTING_URL, MCP_REGISTRY_URL, "https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL,
+  // the two chat apps' connector settings, the one-click editor buttons and the code link in the header.
+  const outbound = [readJson("server.json").repository.url, GLAMA_LISTING_URL, MCP_REGISTRY_URL, "https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL,
     clientSetup("cursor").local.links.web, clientSetup("vscode").local.links.web];
   for (const [, href] of html.matchAll(/<a\b[^>]*\shref="(https?:[^"]+)"/g)) assert.ok(outbound.includes(decode(href)), href);
 });
@@ -132,6 +137,38 @@ test("three setup tabs and an agent picker lead to matching instructions", () =>
 test("terminal commands match the verified setup", () => {
   for (const [id, command] of Object.entries(COMMANDS)) assert.equal(pre(id), command, id);
   assert.doesNotMatch(html, /tooldrawer@\d/, "commands follow the latest release");
+  const { note } = clientSetup("claude-code").local;
+  assert.ok(decode(html).includes(note));
+  assert.ok(installMarkdown("https://example.com").includes(note));
+  assert.ok(read("docs/agent-cli.md").replaceAll("`", "").includes(note));
+});
+
+function isolatedCli(t) {
+  const home = mkdtempSync(join(tmpdir(), "install guide "));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const bin = fileURLToPath(new URL("../packages/tooldrawer/bin/tooldrawer.mjs", import.meta.url));
+  const cache = join(home, "empty");
+  const env = { ...process.env, HOME: home, USERPROFILE: home, TOOLDRAWER_CACHE_DIR: cache, QA_MODEL_DIR: cache,
+    npm_command: "", npm_lifecycle_event: "" };
+  const run = (args, launch = {}) => spawnSync(process.execPath, [bin, ...args],
+    { cwd: home, env: { ...env, ...launch }, encoding: "utf8" });
+  return { home, run };
+}
+
+test("the CLI guide previews the selected client's files separately from applying setup", t => {
+  const { home, run } = isolatedCli(t);
+  const prefix = LOCAL_NPX + " install cursor ";
+  const blocks = [...read("docs/agent-cli.md").matchAll(/^```sh\n([\s\S]*?)\n```/gm)]
+    .map(match => match[1]).filter(command => command.startsWith(prefix));
+  assert.deepEqual(blocks, [prefix + "--dry-run --json", prefix + "--yes --json"]);
+  const result = run(blocks[0].slice(LOCAL_NPX.length + 1).split(" "));
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  const plan = JSON.parse(result.stdout);
+  assert.ok(plan.ok && plan.dryRun);
+  assert.deepEqual(plan.clients.map(client => client.id), ["cursor"]);
+  assert.deepEqual(plan.skills.map(skill => skill.file).sort(),
+    [".agents", ".cursor"].map(dir => join(home, dir, "skills", "tooldrawer", "SKILL.md")));
+  for (const { file } of [...plan.clients, ...plan.skills]) assert.ok(!existsSync(file));
 });
 
 test("editor config files register the same stdio server", () => {
@@ -159,13 +196,63 @@ test("the two copyable commands pass the same recording to the subtitle tool", a
   ]) {
     const command = pre(id);
     const expected = args.map(arg => arg.includes(" ") ? JSON.stringify(arg) : arg).join(" ");
-    assert.equal(command, LOCAL_PREFETCH.replace("--version", expected));
-    for (const guide of [markdown, read("llms-install.md"), read("docs/agent-cli.md")]) assert.ok(guide.includes(command), id);
+    assert.equal(command, LOCAL_NPX + " " + expected);
+    for (const guide of [markdown, read("README.md"), read("llms-install.md"), read("docs/agent-cli.md"), read("packages/tooldrawer/README.md")]) {
+      assert.ok(guide.includes(command), id);
+    }
     assert.equal(await runCli([...args, "--help"], { stdout: sink, stderr: sink }), 0, id);
     assert.ok(prompt.includes(args.at(-1)));
   }
   assert.ok(prompt.includes(sentence));
   assert.match(html, /Play <code>kite\.wav/);
+});
+
+test("offline setup prepares both tools and a missing second model leaves the WAV intact", async t => {
+  const { home: cwd, run } = isolatedCli(t);
+  const prepare = pre("cmd-prepare").split("\n");
+  assert.equal(prepare.length, 2);
+  assert.equal(pre("cmd-retry"), pre("cmd-subtitles").replace("npx ", "npx --offline ") + " --offline");
+  assert.ok(installMarkdown("https://example.com").includes(pre("cmd-retry")));
+  for (const guide of [installMarkdown("https://example.com"), read("docs/agent-cli.md"), read("llms-install.md"), read("packages/tooldrawer/README.md")]) {
+    for (const command of prepare) assert.ok(guide.includes(command), command);
+  }
+  const prefix = LOCAL_NPX + " ";
+  function miss(command, launch = {}) {
+    assert.ok(command.startsWith(prefix), command);
+    const args = [...command.slice(prefix.length).matchAll(/"([^"]*)"|(\S+)/g)].map(m => m[1] ?? m[2]);
+    const result = run([...args, "--offline", "--json"], launch);
+    assert.equal(result.status, 3, result.stderr + result.stdout);
+    const { ok, error } = JSON.parse(result.stdout);
+    assert.equal(ok, false);
+    assert.equal(error.code, "network_error");
+    return error.hint;
+  }
+  const wav = Buffer.from(await encodeWav([new Int16Array(24000).fill(500)], 24000).arrayBuffer());
+  for (const [index, id] of ["cmd-cli", "cmd-subtitles"].entries()) {
+    const hint = miss(pre(id));
+    assert.ok(hint.includes("tooldrawer " + prepare[index].slice(prefix.length)), hint);
+    assert.equal(miss(prepare[index]), hint);
+    const npx = { npm_command: "exec", npm_lifecycle_event: "npx" };
+    const recovery = miss(pre(id), npx);
+    assert.ok(recovery.includes("`" + prepare[index] + "`"), recovery);
+    assert.equal(miss(prepare[index], npx), recovery);
+    if (!index) {
+      assert.ok(!existsSync(join(cwd, "kite.wav")));
+      writeFileSync(join(cwd, "kite.wav"), wav);
+    }
+  }
+  assert.ok(!existsSync(join(cwd, "kite.srt")));
+  assert.deepEqual(readFileSync(join(cwd, "kite.wav")), wav);
+});
+
+test("copying an offline tool command also keeps the npm launcher offline", () => {
+  const prefix = LOCAL_NPX.replace("npx ", "npx --offline ");
+  const guides = [read("packages/tooldrawer/README.md"), read("docs/agent-cli.md"), installMarkdown("https://example.com")];
+  for (const guide of guides) {
+    const commands = guide.match(/^npx .*\btooldrawer\S* .*--offline\b.*$/gm) ?? [];
+    assert.ok(commands.length);
+    for (const command of commands) assert.ok(command.startsWith(prefix + " "), command);
+  }
 });
 
 test("the workflow links resolve to indexed agent skills in both install formats", () => {
@@ -256,9 +343,9 @@ test("the site's coding-agent commands are the ones verified here", () => {
   }
 });
 
-test("the footer says where ToolDrawer is listed, after setup", () => {
-  const foot = html.match(/<footer class="foot">([\s\S]*?)<\/footer>/)?.[1];
-  assert.ok(foot, "footer");
+test("the last fold-out says where ToolDrawer is listed, after setup", () => {
+  const foot = html.match(/<details id="listed">([\s\S]*?)<\/details>/)?.[1];
+  assert.ok(foot, "project links");
   assert.match(decode(foot), /Listed on Glama, the MCP Registry and npm/);
   for (const url of [GLAMA_LISTING_URL, MCP_REGISTRY_URL]) assert.ok(foot.includes(`href="${url}"`), url);
   assert.ok(html.indexOf("Listed on") > html.indexOf('id="terminal"'), "below every setup step");
@@ -297,7 +384,7 @@ test("the tool table matches both servers' catalogs", () => {
 test("Cursor and VS Code get one button, and every local setup warns about the first download", () => {
   for (const id of ["cursor", "vscode"]) {
     const section = html.split(`<section class="panel" id="${id}"`)[1].split("</section>")[0];
-    assert.equal(decode(section.match(/<a class="primary" href="([^"]+)"/)[1]), clientSetup(id).local.links.web);
+    assert.equal(decode(section.match(/<a class="primary key" href="([^"]+)"/)[1]), clientSetup(id).local.links.web);
   }
   for (const id of CLIENTS) {
     const section = html.split(`<section class="panel" id="${id}"`)[1].split("</section>")[0];

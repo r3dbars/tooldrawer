@@ -1,6 +1,6 @@
 import { open, writeFile } from "node:fs/promises";
 import { wavFile } from "./helpers/audio.mjs";
-import { checkEdited, cleanUp, routeVideoRuntime, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
+import { checkEdited, cleanUp, reopenVideoSample, routeVideoRuntime, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
 import { checkReframed, chooseRight, reframeReady, savedVideo, VERTICAL_NAME, REFRAME_SAVE, WIDE_CLIP } from "./helpers/reframe.mjs";
 import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 import { directoryIds } from "../../src/edition.js";
@@ -60,7 +60,7 @@ function policyFor(csp) {
 async function mount(page, request, host) {
   const { resources: [{ uri }] } = await rpc(request, host, "resources/list");
   const { contents: [resource] } = await rpc(request, host, "resources/read", { uri });
-  if (host === HOSTS.claude) expect(resource._meta.ui.domain).toMatch(/^[0-9a-f]{32}\.claudemcpcontent\.com$/);
+  if (host.name === HOSTS.claude.name) expect(resource._meta.ui.domain).toMatch(/^[0-9a-f]{32}\.claudemcpcontent\.com$/);
   else expect(resource._meta.ui.domain).toBe("https://tooldrawer.app");
   const violations = [];
   page.on("console", msg => { if (/Content Security Policy/i.test(msg.text())) violations.push(msg.text()); });
@@ -204,15 +204,17 @@ test.describe("@directory-acceptance Claude focused edition at 390px", () => {
     expect(t.violations).toEqual([]);
   });
 
-  test("a retired call cannot open an unrelated panel", async ({ request }) => {
-    const response = await request.post(REMOTE + HOSTS.claude.path, {
-      headers: { "user-agent": HOSTS.claude.ua, ...PROBE },
-      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "redact", arguments: {} } },
+  for (const [name, reason] of [["redact", "a retired call"], ["clean_audio", "a full-edition audio call"]]) {
+    test(`${reason} cannot open an unrelated panel`, async ({ request }) => {
+      const response = await request.post(REMOTE + HOSTS.claude.path, {
+        headers: { "user-agent": HOSTS.claude.ua, ...PROBE },
+        data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } },
+      });
+      const body = await response.json();
+      expect(body.error?.message).toMatch(/unknown tool/i);
+      expect(body.result).toBeUndefined();
     });
-    const body = await response.json();
-    expect(body.error?.message).toMatch(/unknown tool/i);
-    expect(body.result).toBeUndefined();
-  });
+  }
 
   for (const id of directoryIds) {
     const { name, args } = focusedCall(id);
@@ -351,8 +353,7 @@ test.describe("@directory-acceptance ChatGPT review cases at 390px", () => {
 });
 
 // The Claude edition is Speech to Text only, so these video workers run on the
-// ChatGPT /mcp review path. Use a real upload for Reframe because its built-in
-// sample skips the analysis worker.
+// ChatGPT /mcp review path. All three samples skip the analysis worker.
 for (const name of ["edit_video", "add_captions", "reframe_video"]) {
   test(`@directory-acceptance @${name.replaceAll("_", "-")} ChatGPT video panel with blob workers only`, { tag: "@required" }, async ({ page, request }) => {
     const t = await launch(page, request, HOSTS.chatgpt, name);
@@ -364,12 +365,27 @@ for (const name of ["edit_video", "add_captions", "reframe_video"]) {
       checkReframed(await savedVideo(page, file.bytes, [0.5, 2.4, 4]), null, { length: 4.75 });
     } else {
       await REVIEW[name](page, t);
+      const workers = [];
+      page.context().on("request", req => {
+        if (/\/edit-video-runtime\/worker\.js/.test(req.url())) workers.push(req.url());
+      });
+      await reopenVideoSample(t.panel);
+      await t.ready(EDIT_VIDEO_READY);
+      if (name === "edit_video") {
+        await expect(t.panel.locator(".ev-text")).toContainText(/two more days/i);
+      } else {
+        await t.click("Edit text");
+        await expect(t.panel.locator(".cc-transcript textarea").first()).toHaveValue(/podcast/i);
+      }
+      expect(workers).toHaveLength(1);
     }
     await finish(page, t);
   });
 }
 
-for (const host of Object.values(HOSTS)) {
+// Clean Up Audio is part of the full connector on both hosts. The focused
+// Claude directory above deliberately rejects that call.
+for (const host of [{ ...HOSTS.claude, path: "/mcp" }, HOSTS.chatgpt]) {
   test(`@clean-audio long panel ${host.name} compares and saves locally`, async ({ page, request }, testInfo) => {
     test.skip(!!REMOTE, "The local decoder asset must match the locally built panel");
     // Normal runs use a fast two-frame delay and a WAV just over the chat

@@ -420,6 +420,7 @@ test("@e2e @voice website: typed script plays, exports the spoken words, basic b
   await page.getByRole("button", { name: "Hear Nova" }).click();  // voice.audition
   await page.getByRole("radio", { name: /^Nova,/, includeHidden: true }).click(); // voice.voice
   const options = page.locator("#v-options");
+  await expect.poll(() => page.locator("details.voices").evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0); // it closes over 180ms
   if (await options.isVisible()) {
     await options.click();                                        // voice.options
     if (await page.locator("#v-model").isVisible()) await page.locator("#v-model").selectOption("small"); // voice.model
@@ -462,7 +463,7 @@ test("@e2e @voice website: typed script plays, exports the spoken words, basic b
   await test.info().attach("voice-controls.json", { body: JSON.stringify(controls(detailed, "voice")), contentType: "application/json" });
 });
 
-test("@e2e @voice card: prefilled script plays and saves through the host, basic by default; Card diagnostics stops reports", async ({ page, request }) => {
+test("@e2e @voice card: prefilled script plays and saves through the host, basic by default; Card diagnostics stops reports", { tag: "@embedded" }, async ({ page, request }) => {
   test.setTimeout(300_000);
   const { frame, reports, worker } = await card(page, request, "read_aloud", { text: SCRIPT, voice: "af_nova" });
   await expect(frame.locator("#v-reader")).toHaveText(SCRIPT);
@@ -488,7 +489,7 @@ test("@e2e @voice card: prefilled script plays and saves through the host, basic
   expect(reports.bodies).toHaveLength(count);
 });
 
-test("@e2e @voice card: after opting in, Send to chat, Copy and Save report their controls", async ({ page, request }) => {
+test("@e2e @voice card: after opting in, Send to chat, Copy and Save report their controls", { tag: "@embedded" }, async ({ page, request }) => {
   test.setTimeout(300_000);
   const worker = PROD ? null : await memoryWorker();
   const frame = await host(page, request);
@@ -595,7 +596,7 @@ test("@e2e @clean-audio website: a noisy synthetic recording cleans, compares an
 
 // ---------- the same job in a chat card ----------
 
-test("@e2e @clean-audio card: the job runs and saves through the host with basic diagnostics, then the off switch stops them", async ({ page, request }) => {
+test("@e2e @clean-audio card: the job runs and saves through the host with basic diagnostics, then the off switch stops them", { tag: "@embedded" }, async ({ page, request }) => {
   test.setTimeout(400_000);
   const { frame, reports, worker } = await card(page, request, "clean_audio");
   const id = "clean-audio";
@@ -645,7 +646,7 @@ for (const signal of ["globalPrivacyControl", "doNotTrack", "privacy page"]) tes
   expect(reports.bodies).toEqual([]);
 });
 
-for (const signal of ["card switch", "globalPrivacyControl", "doNotTrack"]) test(`@e2e @transcribe card stays silent with ${signal} through a sample and a save, even with a ticket`, async ({ page, request }) => {
+for (const signal of ["card switch", "globalPrivacyControl", "doNotTrack"]) test(`@e2e @transcribe card stays silent with ${signal} through a sample and a save, even with a ticket`, { tag: "@embedded" }, async ({ page, request }) => {
   test.setTimeout(300_000);
   // Init scripts run in every frame, including the card.
   if (signal !== "card switch")

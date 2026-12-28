@@ -154,8 +154,17 @@ const ready = (page) => expect(page.locator(".model-note .ready")).toHaveText("R
 const downloading = (host) => expect.poll(() => host.big().length, { timeout: 30_000 }).toBeGreaterThan(0);
 const stopped = (host) => expect.poll(() => host.big().filter((s) => s.state === "open").length).toBe(0);
 // The model loads the page reported: how many began, and how each ended.
-const loads = (events, tool) => Object.values(Object.groupBy(events.filter((e) => e.event === "model_load" && e.model_id === tool.model), (e) => e.load))
-  .map((group) => group.map((e) => e.action).filter((a) => /^(?:start|ready|failed|cancelled)$/.test(a)).join(" "));
+// Background Remover loads a second model only for a photo with holes in its subject.
+// It has its own load, once, and is not a repeat of the first.
+const second = (e) => /^is-net/.test(e.model_rev);
+const loads = (events, tool) => {
+  const all = events.filter((e) => e.event === "model_load" && e.model_id === tool.model);
+  expect(all.filter((e) => second(e) && e.action === "start").length, "loads of the second model").toBeLessThanOrEqual(1);
+  return Object.values(Object.groupBy(all.filter((e) => !second(e)), (e) => e.load))
+    .map((group) => group.map((e) => e.action).filter((a) => /^(?:start|ready|failed|cancelled)$/.test(a)).join(" "));
+};
+const SECOND_FILES = Object.values(models["IS-Net"].files).flatMap((file) => [file.sha256, file.compact?.sha256]).filter(Boolean);
+const first = (host) => host.sent.filter((s) => !SECOND_FILES.some((sha) => s.url.includes(sha) || hashes.get(s.url) === sha));
 const each = (host) => { const names = host.big().map((s) => s.url.replace(/\.gz$/, "")); expect(names.length, names.join("\n")).toBe(new Set(names).size); };
 const saved = (page, tool) => page.evaluate(async (bucket) => {
   if (!(await caches.keys()).includes(bucket)) return 0;
@@ -246,7 +255,7 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     const events = await open(page, tool);
     await ready(page);
     await expect.poll(() => loads(events, tool)).toEqual(["start ready"]);
-    const before = host.sent.length;
+    const before = first(host).length;
     events.length = 0;
     await page.addInitScript(() => addEventListener("DOMContentLoaded", () => {
       new MutationObserver(() => { if (document.querySelector(".open-download:not([hidden])")) window.sawLine = true; })
@@ -261,7 +270,7 @@ for (const [name, tool] of Object.entries(TOOLS)) {
     await page.waitForTimeout(500);
     await picker.setFiles(tool.file);
     await tool.done(page);
-    expect(host.sent.length).toBe(before);
+    expect(first(host).length).toBe(before);
     await expect.poll(() => events.some((e) => e.event === "run_finished")).toBe(true);
     expect(events.find((e) => e.event === "run_finished").warm ?? true).toBe(true);
     expect(loads(events, tool)).toEqual(["start ready"]);
@@ -310,7 +319,7 @@ for (const [name, tool] of Object.entries(TOOLS)) {
   lab(`@${tool.id} @lab ${name}: after a failed load, Choose starts it again with the same line`, async ({ page, host }) => {
     host.refuse = () => true;
     await open(page, tool, { settle: 0 });
-    await expect(page.locator(".model-note")).toContainText("on first use", { timeout: 60_000 });
+    await expect(page.locator(".model-note")).toContainText("MB download", { timeout: 60_000 });
     host.back();
     host.stop = 0.5;
     await choose(page, tool);
@@ -376,14 +385,14 @@ for (const [name, tool] of Object.entries(TOOLS)) {
   });
 
   lab(`@${tool.id} @lab ${name}: a deleted model stays away until there is a file`, async ({ page, host }) => {
-    page.on("dialog", (dialog) => dialog.accept());
     await open(page, tool);
     await ready(page);
     await expect(line(page)).toBeHidden({ timeout: 60_000 });
     // Deleting while the next visit reads the saved copy, too.
     await page.reload();
     await page.locator(".remove-model").click({ timeout: 60_000 });
-    await expect(page.locator(".model-note")).toContainText("on first use");
+    await page.locator("dialog.ask").getByRole("button", { name: "Delete" }).click();
+    await expect(page.locator(".model-note")).toContainText("MB download");
     const before = host.sent.length;
     const picker = await choose(page, tool);
     await page.waitForTimeout(1500);

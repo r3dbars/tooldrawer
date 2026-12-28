@@ -29,13 +29,22 @@ test("every live tool has a required run on the website and in a chat panel", as
 test("the scheduled browser plan includes the required runs, and passing them all leaves no tool missing", () => {
   const listing = execFileSync(process.execPath, ["scripts/qa/nightly.mjs", "--list", "--reporter=json"], { encoding: "utf8" });
   const plan = JSON.parse(listing), passed = JSON.parse(listing);
-  coversEveryTool(flowsFromReport(plan, { tools: toolIndexFrom(TOOL_REGISTRY) }), "the plan of scripts/qa/nightly.mjs");
+  const flows = flowsFromReport(plan, { tools: toolIndexFrom(TOOL_REGISTRY) });
+  coversEveryTool(flows, "the plan of scripts/qa/nightly.mjs");
   const pass = suite => {
     for (const spec of suite.specs ?? []) for (const t of spec.tests) Object.assign(t, { status: "expected", results: [{ status: "passed" }] });
     suite.suites?.forEach(pass);
   };
   pass(passed);
-  assert.deepEqual(fullMatrix(passed, plan).rows.filter(row => row.qa_case === "missing"), []);
+  const { rows } = fullMatrix(passed, plan);
+  assert.deepEqual(rows.filter(row => row.qa_case === "missing"), []);
+  // Another passing journey can hide a misattributed run in the totals.
+  for (const flow of flows) {
+    const row = rows.find(r => r.qa_id === flow.id);
+    const surfaces = SURFACES.filter(s => flow.surfaces.includes(s));
+    assert.equal(row.tool, flow.tools[0] ?? "shell", flow.title);
+    assert.equal(row.qa_surface, surfaces.length === 2 ? "both" : surfaces[0], flow.title);
+  }
 });
 
 test("a tool with no run, a skipped run or a flaky run does not pass", () => {

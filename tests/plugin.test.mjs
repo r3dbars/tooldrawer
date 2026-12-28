@@ -130,6 +130,22 @@ test("the Claude screenshot set covers exactly the tools the directory build ope
   for (const id of prompts) assert.match(steps, new RegExp(`^  (?:async )?"?${id}"?[(:]`, "m"), id + " has a capture step");
 });
 
+test("the review capture rejects a clipped transcript typed into a visible editor", async () => {
+  const { clippedReviewContent } = await import("../scripts/claude-review-shots.mjs");
+  const editor = { tagName: "TEXTAREA", id: "tx-editor", classList: [], textContent: "", value: "A short note.",
+    checkVisibility: () => true, clientHeight: 176, scrollHeight: 236 };
+  const panel = { ownerDocument: { defaultView: { getComputedStyle: () => ({ overflowY: "auto" }) } },
+    checkVisibility: () => true, clientHeight: 400, scrollHeight: 400, querySelectorAll: () => [editor] };
+  assert.deepEqual(clippedReviewContent(panel), ["textarea#tx-editor 176/236"]);
+  editor.checkVisibility = () => false;
+  assert.deepEqual(clippedReviewContent(panel), []);
+  editor.checkVisibility = () => true;
+  editor.scrollHeight = editor.clientHeight;
+  assert.deepEqual(clippedReviewContent(panel), []);
+  Object.assign(editor, { tagName: "DIV", id: "tx-output", classList: ["result"], textContent: "A short note.", scrollHeight: 236 });
+  assert.deepEqual(clippedReviewContent(panel), ["div#tx-output.result 176/236"]);
+});
+
 test("the Claude review ZIP holds 3 to 5 chosen screenshots and only their prompts", t => {
   const script = fileURLToPath(new URL("../scripts/package-claude-review.mjs", import.meta.url));
   const source = read("plugin/claude-review/prompts.md");

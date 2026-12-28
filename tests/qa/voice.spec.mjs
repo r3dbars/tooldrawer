@@ -1,5 +1,5 @@
 import { capture } from "./capture-metrics.mjs";
-import { test, expect, wav, download, fits } from "./fixture.mjs";
+import { test, expect, wav, download, fits, blockNextDownload } from "./fixture.mjs";
 
 async function open(page, query = "") {
   await page.addInitScript(() => { if (location.protocol === "http:") localStorage.setItem("tooldrawer:voice-model", "small"); });
@@ -19,6 +19,25 @@ async function playing(page, after = 0.08) {
   }, after, { timeout: 120_000 });
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Pause");
   return media(page);
+}
+
+async function checkCacheConfirmation(page, src) {
+  await page.getByRole("button", { name: "How it works" }).click();
+  const clear = page.locator("#clearCacheBtn");
+  const clearWith = async accept => {
+    await clear.click();
+    // The app checks saved models before the box opens. The click below waits for it.
+    const box = page.getByRole("dialog", { name: "discard Text to Speech audio" });
+    await box.getByRole("button", { name: accept ? "Clear" : "Keep them" }).click();
+    await expect(box).toHaveCount(0);
+  };
+  await clearWith(false);
+  await expect(clear).toBeEnabled();
+  expect((await media(page)).src).toBe(src);
+  await clearWith(true);
+  await expect.poll(async () => (await media(page)).src).toBe("");
+  await expect(clear).toBeEnabled();
+  expect(await page.evaluate(() => caches.keys())).toEqual([]);
 }
 
 test("@voice pause, resume, export while playing, finish and replay", async ({ page }) => {
@@ -47,6 +66,7 @@ test("@voice pause, resume, export while playing, finish and replay", async ({ p
   await expect.poll(actions).toContain("replayed");
   expect(actions().filter(a => a === "started")).toHaveLength(1);
   expect(actions()).toEqual(expect.arrayContaining(["paused", "resumed", "speed", "ended"]));
+  await checkCacheConfirmation(page, first.src);
 });
 
 test("@voice @mobile switch samples during loading, playback and replay, latest wins", async ({ page }, info) => {
@@ -110,12 +130,35 @@ test("@voice @keyboard edit, blanks, decimals, links, copy, error and retry", as
   });
   await page.getByRole("button", { name: "Copy text" }).click();
   await expect(page.locator("#v-err")).toContainText("blocked");
+  await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.retry = text; }; });
+  await page.getByRole("button", { name: "Copy text" }).click();
+  expect(await page.evaluate(() => window.retry)).toBe(text);
+  await expect(page.locator("#v-err")).toBeHidden();
   await page.locator("#v-editBtn").click();
   await editor.fill("A new script. This one is ready.");
   await editor.press("Control+Enter");
   await playing(page);
   await page.locator("#v-editBtn").click();
   expect((await media(page)).paused).toBe(true);
+});
+
+test("@voice @error successful WAV and preview retries dismiss their own errors", async ({ page }) => {
+  await open(page);
+  const error = page.locator("#v-err"), save = page.locator("#v-wavBtn");
+  await blockNextDownload(page);
+  await save.click();
+  await expect(error).toContainText("save the WAV", { timeout: 120_000 });
+  expect(wav(await download(page, save, /\.wav$/))).toBeGreaterThan(1);
+  await expect.soft(error).toBeHidden();
+
+  await page.route("**/examples/voices/names/**", route => route.abort(), { times: 1 });
+  await page.locator(".voices summary").click();
+  const hear = page.getByRole("button", { name: "Hear Heart", exact: true });
+  await hear.click();
+  await expect(error).toContainText("play this sample");
+  await hear.click();
+  await expect(hear).toHaveAttribute("aria-pressed", "true");
+  await expect(error).toBeHidden();
 });
 
 test("@voice @keyboard rates, waveform, skips, sentence jumps and drawer", async ({ page }) => {
@@ -178,23 +221,7 @@ test("@voice export before play, all twelve voices from Kokoro and Kitten, cache
   expect((await media(page)).src).toBe([...urls][10]);
   await play(page);
   await playing(page);
-  await page.getByRole("button", { name: "How it works" }).click();
-  const clear = page.locator("#clearCacheBtn");
-  const clearWith = async accept => {
-    let message;
-    page.once("dialog", async dialog => {
-      message = dialog.message();
-      await (accept ? dialog.accept() : dialog.dismiss());
-    });
-    await clear.click();
-    expect(message).toContain("discard Text to Speech audio");
-  };
-  await clearWith(false);
-  expect((await media(page)).src).toBe([...urls][10]);
-  await clearWith(true);
-  await expect(page.locator("#clearCacheBtn")).toBeEnabled();
-  expect((await media(page)).src).toBe("");
-  expect(await page.evaluate(() => caches.keys())).toEqual([]);
+  await checkCacheConfirmation(page, [...urls][10]);
 });
 
 test("@voice @error cancel, change voice during generation, retry and replay without network", { tag: "@required" }, async ({ page }) => {
@@ -235,9 +262,8 @@ test("@voice @error blocked model download shows a recoverable error", async ({ 
   await context.route(runtime, route => { blocked++; return route.abort("failed"); });
   await open(page, "?text=Read%20my%20script.");
   await play(page);
-  // A blocked runtime script is a code-load failure: the message offers a retry and names the code.
-  await expect(page.locator("#v-err")).toContainText(/\bretry\b|try again/i, { timeout: 30000 });
-  await expect(page.locator("#v-err")).toContainText("(Code: module_load_failed)");
+  // A blocked runtime script is a code-load failure: the message says what to do, without the code.
+  await expect(page.locator("#v-err")).toHaveText("The voice couldn’t download. Check your connection, then press Play again.", { timeout: 30000 });
   expect(blocked).toBeGreaterThan(0);
   await context.unroute(runtime);
   await expect(page.locator("#v-playBtn")).toBeEnabled();
@@ -291,18 +317,23 @@ test("@voice @mobile words the voice cannot read are named, skipped and never bl
   await open(page);
   await page.locator("#v-reader .sent").first().click();
   const editor = page.locator("#v-editor"), note = page.locator("#v-skips"), error = page.locator("#v-err");
-  const seconds = async text => {
+  const render = async text => {
     await editor.fill(text);
-    return wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/));
+    return download(page, page.locator("#v-wavBtn"), /\.wav$/);
   };
-  const plain = await seconds("The café opens at nine for €5.");
+  const plain = await render("The café opens at nine for €5.");
   await expect(note).toBeHidden();
   await page.locator("#v-editBtn").click();
-  const mixed = await seconds("The café 咖啡店 opens at nine for €5.");
+  const mixed = await render("The café 咖啡店 opens at nine for €5.");
   await expect(note).toHaveText("This voice reads English text only. It skips 咖啡店.");
-  expect(mixed).toBeCloseTo(plain, 2);
+  expect(wav(mixed)).toBeCloseTo(wav(plain), 2);
   await fits(page);
   await page.screenshot({ path: test.info().outputPath("skipped-words.png"), fullPage: true });
+
+  await page.locator("#v-editBtn").click();
+  const english = await render("The café opens at nine for 5 euros.");
+  expect(plain.equals(english)).toBe(true);
+  expect(mixed.equals(english)).toBe(true);
 
   await page.locator("#v-editBtn").click();
   await editor.fill("Привет, как дела?");
@@ -345,15 +376,17 @@ if (process.env.QA_TEXT_FILE) {
 test.describe("Touch playback", () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 700 } });
 
-  test("@voice @mobile speed notice sits above Save when changed and hides at 1x", async ({ page }) => {
+  test("@voice @mobile speed notice sits beside the times, moves nothing, and hides at 1x", async ({ page }) => {
     await open(page);
     const speed = page.locator("#v-speed"), note = page.locator("#v-rate"), save = page.locator("#v-wavBtn");
     await expect(note).toBeHidden();
+    const still = await save.boundingBox();
     await speed.tap();
     await expect(note).toBeVisible();
-    await expect(note).toHaveText("Listening at 1.25× · WAV saves at 1×");
+    await expect(note).toHaveText("Saves at 1×");
     const [n, s] = [await note.boundingBox(), await save.boundingBox()];
     expect(n.y + n.height).toBeLessThanOrEqual(s.y);
+    expect(s).toEqual(still);
     for (let i = 0; i < 3; i++) await speed.tap();
     await expect(speed).toHaveAttribute("value", "1");
     await expect(note).toBeHidden();

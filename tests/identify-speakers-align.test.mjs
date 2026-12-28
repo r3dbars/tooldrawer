@@ -585,6 +585,31 @@ test("coerceTimestamp and segmentTimes keep 0, invert collapsed ends, and skip N
   assert.equal(assignedSpeakerLabel("", new Map()), "Unknown");
 });
 
+test("a pause by one speaker must not leave the last word flashing in a separate subtitle", () => {
+  const turns = [
+    { speakerId: "host", speaker: "Host", start: 1.29, end: 2.96 },
+    { speakerId: "host", speaker: "Host", start: 4.03, end: 5.24 },
+    { speakerId: "guest", speaker: "Guest", start: 5.43, end: 6.2 },
+  ];
+  const captions = [
+    { start: 1.3, end: 3.18, text: "Café & tea 2 < 5." },
+    { start: 4.07, end: 5.43, text: "Later, 7 > 4." },
+  ];
+  const aligned = alignTranscript(turns, captions);
+  assert.deepEqual(aligned.map(t => t.speaker), ["Host"]);
+  assert.deepEqual(aligned[0].cues, captions);
+  assert.match(formatSpeakersVtt({ turns: aligned }), /00:00:01\.300 --> 00:00:03\.180\n<v Host>Café &amp; tea 2 &lt; 5\./);
+  assert.match(formatSpeakersSrt({ turns: aligned }), /00:00:04,070 --> 00:00:05,430\nHost: Later, 7 > 4\./);
+  const one = [{ start: 1.3, end: 3.18, text: "Hello." }];
+  assert.deepEqual(alignTranscript(turns, one)[0].cues, one);
+  const acrossPause = [{ start: 1.3, end: 5.43, text: "There was a pause in the middle." }];
+  assert.deepEqual(alignTranscript(turns, acrossPause)[0].cues, acrossPause);
+  const changedVoice = [turns[0], { ...turns[1], speakerId: "guest", speaker: "Guest" }];
+  const split = alignTranscript(changedVoice, acrossPause);
+  assert.deepEqual(split.map(t => t.speaker), ["Host", "Guest"]);
+  assert.equal(split.map(t => t.text).join(" "), acrossPause[0].text);
+});
+
 test("alignTranscript splits phrases at speaker changes, keeps every word, and stays monotonic", () => {
   const turns = [
     { speakerId: "speaker_1", speaker: "Speaker 1", start: 0.0, end: 1.0 },
@@ -683,6 +708,8 @@ test("subtitle wrap, escape, cue numbering, and TXT sanitizing stay valid", () =
   for (const line of wrapped.split("\n")) assert.ok(line.length <= CAPTION_MAX_LINE);
   const hard = wrapSubtitleLines("x".repeat(90));
   assert.deepEqual(hard.split("\n").map((l) => l.length), [42, 42, 6]);
+  assert.equal(wrapSubtitleLines("🟢a", 1), "🟢\na");
+  assert.throws(() => wrapSubtitleLines("word", 0), /line length/);
 
   const result = {
     durationSec: 12,
@@ -734,8 +761,10 @@ test("subtitle wrap, escape, cue numbering, and TXT sanitizing stay valid", () =
     assert.ok(srtCues[i].split("\n").slice(2).every((line) => line.length <= CAPTION_MAX_LINE));
   }
   assert.match(srtCues[0], /^1\n00:00:00,000 --> 00:00:00,001\n/);
-  assert.match(srt, /Host & Guest: Use A B & C in the notes\./);
-  assert.doesNotMatch(srt.replace(/-->/g, ""), /[<>]/);
+  assert.match(srt, /Host & Guest: Use A < B & C in the notes\./);
+  const tagged = formatSpeakersSrt({ turns: [{ start: 0, end: 1, speaker: "Host", text: "<i>Keep</i> 2 < 5 > 1." }] });
+  assert.doesNotMatch(tagged, /<\/?i>/);
+  assert.match(tagged, /2 < 5 > 1\./);
 
   const vtt = formatSpeakersVtt(result);
   assert.ok(vtt.startsWith("WEBVTT\n\n"));

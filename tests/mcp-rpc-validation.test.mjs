@@ -71,6 +71,14 @@ test("a refused argument says what the call takes and repeats nothing", async ()
     const missing = await refused("open_tool", {});
     const offered = path === "/mcp" ? ["home", ...TOOLS_CATALOG.map((tool) => tool.id)] : ["home", ...directoryIds];
     for (const id of offered) assert.ok(missing.includes(id), `${path} leaves out ${id}`);
+    for (const tool of TOOLS_CATALOG) {
+      if (!offered.includes(tool.id) || tool.id === "voice") continue;
+      for (const key of ["inputPath", "/private/canary.wav"]) {
+        const message = await refused("open_tool", { tool_id: tool.id, [key]: "/private/canary.wav" });
+        assert.ok(message.startsWith(`open_tool takes only tool_id for ${tool.id}.`));
+        assert.match(message, /picks the file in its panel/);
+      }
+    }
     if (path === "/mcp") {
       assert.match(await refused("open_tool", { tool_id: "cutout", text: "canary" }), /takes only tool_id for cutout\. It takes no file path.*npx -y tooldrawer cutout /);
       for (const [name, args] of [["read_aloud", { text: "Hello" }], ["open_tool", { tool_id: "voice" }]]) {
@@ -93,6 +101,44 @@ test("only a missing id is a notification", async () => {
   const res = await post({ jsonrpc: "2.0", method: "notifications/initialized" });
   assert.equal(res.status, 202);
   assert.equal(await res.text(), "");
+});
+
+test("an invalid envelope cannot disappear as a notification", async () => {
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    const malformed = [{}, { jsonrpc: "2.0" }, { jsonrpc: "1.0", method: "ping" },
+      { jsonrpc: "2.0", method: 7 }, { jsonrpc: "2.0", method: "notifications/initialized", params: false }];
+    for (const msg of malformed) assert.deepEqual(await (await post(msg, { path })).json(), INVALID);
+    const quiet = { jsonrpc: "2.0", method: "notifications/initialized" };
+    const ping = { jsonrpc: "2.0", id: "next", method: "ping" };
+    const result = await post([quiet, ...malformed, ping], { path });
+    assert.deepEqual(await result.json(), [...malformed.map(() => INVALID), { jsonrpc: "2.0", id: "next", result: {} }]);
+  }
+});
+
+test("an id too large to echo exactly cannot be mistaken for another request", async () => {
+  // JSON.parse rounds the large integer and turns the exponent into infinity.
+  for (const id of ["9007199254740993", "-9007199254740993", "1e400", "-1e400"]) {
+    const res = await post('{"jsonrpc":"2.0","method":"ping","id":' + id + '}');
+    assert.deepEqual(await res.json(), INVALID);
+    const exact = { jsonrpc: "2.0", method: "ping", id };
+    assert.deepEqual(await (await post(exact)).json(), { jsonrpc: "2.0", id, result: {} });
+  }
+});
+
+test("malformed parameters fail before a cached reply and the next request still works", async () => {
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    for (const method of ["initialize", "ping", "tools/list", "skills/list", "resources/list", "resources/templates/list"]) {
+      for (const params of [null, 0, true, "canary", ["canary"]]) {
+        const bad = { jsonrpc: "2.0", id: 3, method, params };
+        const reply = await (await post(bad, { path })).json();
+        assert.equal(reply.id, 3);
+        assert.equal(reply.error?.code, -32602, method);
+        assert.doesNotMatch(reply.error.message, /canary/);
+      }
+      const ok = await post({ jsonrpc: "2.0", id: 4, method, params: {} }, { path });
+      assert.ok((await ok.json()).result, method);
+    }
+  }
 });
 
 test("an empty batch is Invalid Request and a notification-only batch gets a bare 202", async () => {

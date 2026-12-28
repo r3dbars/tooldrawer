@@ -13,9 +13,11 @@ export { expect };
 export function localMedia(route, { examples = false } = {}) {
   const { origin, pathname } = new URL(route.request().url());
   if (origin !== "https://tooldrawer.app") return;
-  const art = /^\/art\/(?:(?:grid\/)?[a-z0-9-]+\.webp|flat\/[a-z0-9-]+\.svg)$/.test(pathname);
+  const art = /^\/art\/(?:(?:grid\/)?[a-z0-9-]+\.webp|(?:flat|tools)\/[a-z0-9-]+\.svg)$/.test(pathname);
   const depth = /^\/examples\/depth\/[a-z0-9_-]+\.webp$/.test(pathname);
-  if (!art && !(examples && depth) && !(examples && /^\/examples\/(?:depth\/|speech\/v\d\/|voices\/(?:names\/)?)?[a-z0-9_-]+\.[a-z0-9]+$/.test(pathname))) return;
+  // Panel code that loads on demand comes from this build, never from the live site.
+  const code = /^\/tool-local-[0-9a-f]{12}\.js$/.test(pathname);
+  if (!art && !code && !(examples && depth) && !(examples && /^\/examples\/(?:depth\/|speech\/v\d\/|voices\/(?:names\/)?)?[a-z0-9_-]+\.[a-z0-9]+$/.test(pathname))) return;
   return route.fulfill({
     path: "public" + pathname,
     headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" },
@@ -125,6 +127,18 @@ export async function rpc(request, method, params = {}, headers) {
   return body.result;
 }
 
+// Simulate one sandbox refusal. The retry must still reach Chrome's downloader.
+export async function blockNextDownload(page) {
+  await page.evaluate(() => {
+    const anchor = window.HTMLAnchorElement.prototype, click = anchor.click;
+    anchor.click = function () {
+      if (!this.download) return click.call(this);
+      anchor.click = click;
+      throw new DOMException("Blocked", "SecurityError");
+    };
+  });
+}
+
 export async function download(page, button, suffix) {
   const pending = page.waitForEvent("download", { timeout: 120_000 });
   await button.click();
@@ -156,12 +170,31 @@ export async function fits(page) {
   }
 }
 
+// Navigate from the current control, including across a chat frame.
+export async function tabTo(page, button) {
+  await expect(button).toBeEnabled();
+  for (let i = 0; i < 32; i++) {
+    await page.keyboard.press("Tab");
+    if (await button.evaluate(el => el === document.activeElement)) break;
+  }
+  await expect(button).toBeFocused();
+  await expect(button).toBeInViewport({ ratio: 0.99 });
+  await expect(button).toHaveJSProperty("disabled", false);
+  expect(await button.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.matches(":focus-visible") && el.contains(document.elementFromPoint(
+      r.x + r.width / 2, r.y + r.height / 2));
+  })).toBe(true);
+}
+
 // Check the keyboard indicator itself as well as DOM focus.
 export async function expectFocusRing(control) {
   await expect(control).toBeFocused();
   await expect(control).toBeInViewport();
   expect(await control.evaluate(node => {
-    const style = getComputedStyle(node);
+    // The file button draws its ring on the key inside it.
+    // The transcript draws its ring on the card around it.
+    const style = getComputedStyle(node.querySelector(":scope.pick strong") || node.closest(".tx-read:has(#tx-output:focus-visible)") || node);
     return node.matches(":focus-visible") && parseFloat(style.outlineWidth) > 0 &&
       style.outlineStyle !== "none" && style.outlineColor !== "rgba(0, 0, 0, 0)";
   }), "visible focus outline").toBe(true);

@@ -50,7 +50,10 @@ test("decoder padding is trimmed and a different recording is refused", () => {
 });
 
 test("all three video samples have speech when the player takes its copy of the samples", async (t) => {
-  t.mock.method(globalThis, "fetch", async (url) => new Response(recording(url.includes("michael") ? 359400 : LENGTH)));
+  const draft = readFileSync("public/examples/speech/v1/af_heart-draft.mp3");
+  const podcast = readFileSync("public/examples/podcast.mp3");
+  t.mock.method(globalThis, "fetch", async url => new Response(url.endsWith("podcast.mp3")
+    ? podcast : url.endsWith("af_heart-draft.mp3") ? draft : recording(359400)));
   const original = globalThis.OfflineAudioContext;
   t.after(() => {
     if (original) globalThis.OfflineAudioContext = original;
@@ -59,7 +62,9 @@ test("all three video samples have speech when the player takes its copy of the 
   const seen = [], stop = new Error("stop before encoding");
   globalThis.OfflineAudioContext = class {
     decodeAudioData(bytes) {
-      return { getChannelData: () => new Float32Array(bytes) };
+      const pcm = bytes.byteLength === podcast.length ? recording(109800)
+        : bytes.byteLength === draft.length ? recording() : new Float32Array(bytes);
+      return { getChannelData: () => pcm };
     }
     createBuffer(_, frames) {
       const pcm = new Float32Array(frames);
@@ -95,3 +100,12 @@ test("a missing or cancelled sample fails cleanly and asks only for site files",
   t.mock.method(globalThis, "fetch", async (url, { signal }) => { signal.throwIfAborted(); });
   await assert.rejects(sampleVideo({ signal: AbortSignal.abort(), status() {} }), { name: "AbortError" });
 });
+
+for (const [id, path] of [["add-captions", "podcast.mp3"], ["edit-video", "speech/v1/af_heart-draft.mp3"]]) {
+  test(`${id} rejects changed speech before applying prepared timings`, async t => {
+    const bytes = readFileSync("public/examples/" + path);
+    bytes[bytes.length - 1] ^= 1;
+    t.mock.method(globalThis, "fetch", async () => new Response(bytes));
+    await assert.rejects(examples(id, { signal: new AbortController().signal }), { code: "hash_mismatch" });
+  });
+}

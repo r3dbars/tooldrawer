@@ -118,7 +118,7 @@ test("a cutout round trip preserves transparency, export size and the previous r
   assert.equal(transfers[1].file.name, "kite-cutout-upscaled.png");
   assert.deepEqual(await transfers[1].file.bytes(), await saved[0].blob.bytes());
   const dialog = () => document.body.querySelector("dialog");
-  button(dialog(), "Keep editing").click();
+  button(dialog(), "Keep this one").click();
   assert.equal(dialog(), null);
   assert.equal(button(cutout, "White").getAttribute("aria-pressed"), "true");
   openLocal("upscale");

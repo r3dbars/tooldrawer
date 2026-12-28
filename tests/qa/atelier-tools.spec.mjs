@@ -9,7 +9,7 @@ test("@site @atelier the catalog and standalone registry agree on every route", 
 
 tools.forEach((tool, i) => {
   const scheme = i % 2 ? "light" : "dark";
-  test(`@site @atelier ${tool.path} loads standalone in ${scheme}`, async ({ page, baseURL }) => {
+  test(`@site @atelier ${tool.path} loads standalone in ${scheme}`, { tag: "@" + tool.id }, async ({ page, baseURL }) => {
     const origin = new URL(baseURL).origin;
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));

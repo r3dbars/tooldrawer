@@ -478,6 +478,19 @@ test("createTimeline builds frozen DOM contract with .rf-tl-badge and handles em
   tl.dispose();
 });
 
+test("a short video or section never reports an empty range", t => {
+  installFakeDom(t);
+  const tl = createTimeline({ onSeek: () => {} });
+  t.after(() => tl.dispose());
+  tl.set([{ start: 0, end: 0.25, layout: "fit", targets: [] }], [], 0.25);
+  tl.time(0.12);
+  assert.equal(tl.clock.textContent, "0:00.12 / 0:00.25");
+  assert.equal(tl.node.querySelector(".rf-scrub").getAttribute("aria-valuetext"), "0:00.12 of 0:00.25");
+  assert.match(tl.node.querySelector(".rf-seg").getAttribute("aria-label"), /0:00\.00 to 0:00\.25/);
+  const brief = describeSegment({ start: 5.1, end: 5.4, layout: "fit", targets: [] }, 1, 4);
+  assert.match(brief.title, /0:05\.10–0:05\.40/);
+});
+
 test("createTimeline legacy 3-arg set(cuts, length, startEdited) guard works cleanly", t => {
   installFakeDom(t);
   const tl = createTimeline({ onSeek: () => {} });

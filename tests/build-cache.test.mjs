@@ -122,7 +122,7 @@ function makeBuildSandbox(t) {
   }
   fs.mkdirSync(path.join(dir, "public/art"), { recursive: true });
   fs.cpSync(path.join(REPO_ROOT, "public/art/apps"), path.join(dir, "public/art/apps"), { recursive: true });
-  fs.cpSync(path.join(REPO_ROOT, "public/fonts"), path.join(dir, "public/fonts"), { recursive: true });
+  for (const name of ["public/fonts", "public/page"]) fs.cpSync(path.join(REPO_ROOT, name), path.join(dir, name), { recursive: true });
   fs.writeFileSync(path.join(dir, "public/favicon.svg"), "<svg/>");
   fs.symlinkSync(NODE_MODULES_DIR, path.join(dir, "node_modules"));
   return dir;

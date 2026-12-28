@@ -113,6 +113,30 @@ test("CLI rows may name the model and library that ran, and every label the pack
     [["kokoro-82m-v1-0-onnx-1939ad2", "ort-node-1-24-3"], ["kokoro-82m-v1-0-onnx-1939ad2", "other"]]);
 });
 
+test("TinyCLIP uses the website label for a browser index and the Node label for native inference", async () => {
+  const { modelIdentity, RUNTIMES } = await import("../packages/tooldrawer/src/core/model-identity.mjs");
+  const { FIND_MOMENTS_MODEL_KEY, FIND_MOMENTS_FILES, FIND_MOMENTS_MODEL_LABELS } = await import("../src/tools/find-moments/assets.js");
+  const { bytes, ...labels } = modelIdentity(FIND_MOMENTS_MODEL_KEY, FIND_MOMENTS_FILES.model, "cache");
+  assert.deepEqual({ ...labels, runtime:RUNTIMES.videoChecks }, FIND_MOMENTS_MODEL_LABELS);
+  assert.match(RUNTIMES.onnx, /^ort-node-/);
+  assert.ok(validLocalEvent({...sample, tool:"find-moments", ...labels}));
+  for (const runtime of [RUNTIMES.videoChecks, RUNTIMES.onnx])
+    assert.ok(validLocalEvent({...sample, tool:"find-moments", ...labels, runtime}));
+});
+
+test("Reframe Video reports the same pinned file but distinct Chrome and Node runtimes", async () => {
+  const { modelIdentity, RUNTIMES } = await import("../packages/tooldrawer/src/core/model-identity.mjs");
+  const { reframeModels } = await import("../packages/tooldrawer/src/core/reframe-assets.mjs");
+  for (const { key, file } of await reframeModels()) {
+    const { bytes, ...browser } = modelIdentity(key, file, "cache");
+    const { bytes: nativeBytes, ...native } = modelIdentity(key, file, "cache", "node");
+    assert.equal(nativeBytes, bytes);
+    assert.equal(browser.runtime, RUNTIMES.videoChecks);
+    assert.deepEqual(native, { ...browser, runtime: RUNTIMES.onnx });
+    for (const labels of [browser, native]) assert.ok(validLocalEvent({ ...sample, tool: "reframe-video", ...labels }));
+  }
+});
+
 test("an Edit Video run names its models as the website does, and its largest row fits", async () => {
   const { modelIdentity } = await import("../packages/tooldrawer/src/core/model-identity.mjs");
   const { LABELS_OF } = await import("../src/tools/edit-video/loads.js");

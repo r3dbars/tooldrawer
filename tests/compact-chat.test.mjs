@@ -9,11 +9,9 @@ import { minify } from "terser";
 import {
   chatIdentifiers,
   CHAT_COMPACT_OPTIONS,
-  CHAT_MEDIA_LABEL_SWAPS,
   compactChat, jsLiteral,
   createChatPrunePlugin,
   expandManifest,
-  extractModelLabelModule,
   packChatWebsiteModule,
   packManifestModule,
   packSearchPathsModule,
@@ -21,9 +19,6 @@ import {
 import { SEARCH_PATHS, searchPageTool } from "../src/search-paths.js";
 import { DRAWERS } from "../src/tools/drawers.js";
 import { websiteApps } from "../src/website.js";
-import { FIND_MOMENTS_MODEL_LABELS } from "../src/tools/find-moments/assets.js";
-import { IDENTIFY_SPEAKERS_MODEL_LABELS } from "../src/tools/identify-speakers/assets.js";
-import { REMOVE_MUSIC_MODEL_LABELS } from "../src/tools/remove-music/assets.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -241,23 +236,6 @@ test("packChatWebsiteModule preserves websiteApps key order with compact index r
   assert.deepEqual(mod.websiteIntros, {});
 });
 
-test("extractModelLabelModule matches live media-tool label exports without origins.json", async () => {
-  const live = {
-    FIND_MOMENTS_MODEL_LABELS,
-    IDENTIFY_SPEAKERS_MODEL_LABELS,
-    REMOVE_MUSIC_MODEL_LABELS,
-  };
-  const vocabUrl = new URL("../src/telemetry/vocab.js", import.meta.url).href;
-  for (const [, rel, exportName] of CHAT_MEDIA_LABEL_SWAPS) {
-    const src = fs.readFileSync(path.join(root, rel), "utf8");
-    const extracted = extractModelLabelModule(src, rel, exportName, vocabUrl);
-    assert.ok(!extracted.includes("origins.json") && !extracted.includes("listOriginAssets"));
-    const mod = await import("data:text/javascript," + encodeURIComponent(extracted));
-    assert.deepEqual(mod[exportName], live[exportName], exportName);
-  }
-  assert.throws(() => extractModelLabelModule("export const OTHER = 1;", "demo.js", "MISSING", vocabUrl));
-});
-
 test("createChatPrunePlugin resolves chat swaps and keeps focused edition filtering intact", () => {
   function runPlugin({ sameEdition, focused }) {
     const resolves = [];
@@ -300,11 +278,6 @@ test("createChatPrunePlugin resolves chat swaps and keeps focused edition filter
   const shared = runPlugin({ sameEdition: true, focused: false });
   assert.equal(shared.resolve("../website.js", path.join(root, "src/tools/registry.js"))?.path, "chat-website");
   assert.equal(shared.resolve("../search-paths.js", path.join(root, "src/ui/boot.js"))?.path, "chat-search-paths");
-  for (const [spec] of CHAT_MEDIA_LABEL_SWAPS) {
-    const hit = shared.resolve(spec, path.join(root, "src/tools/worker-load.js"));
-    assert.ok(hit?.path.startsWith("media-labels:"), spec);
-    assert.ok(shared.load(hit)?.contents.includes("modelLabels("));
-  }
   const sharedEd = shared.resolve("../edition.js", path.join(root, "src/tools/registry.js"));
   assert.equal(sharedEd?.path, "chat-edition");
   assert.ok(shared.load(sharedEd)?.contents.includes("!!globalThis.__TD_DIR__"));

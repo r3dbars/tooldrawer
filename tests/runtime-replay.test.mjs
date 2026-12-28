@@ -117,6 +117,34 @@ test("only exact GETs serve verified bytes and preflights never count as deliver
   assert.deepEqual(counts, { denied: invalid.length, [primary]: pins.length, [backup]: pins.length });
 });
 
+test("the CPU retry imports a fresh copy of the same checked library", () => {
+  const files = new Map(pins.map(pin => [pin.path, Buffer.from(pin.path)]));
+  const counts = { denied: 0, [primary]: 0, [backup]: 0 };
+  const handle = runtimeHandler(files, counts);
+  function get(url, host = primary) {
+    const res = {
+      setHeader() {}, writeHead(code) { this.status = code; return this; },
+      end(body) { this.body = body; },
+    };
+    handle({ headers: { host }, socket: { servername: host }, url, method: "GET" }, res);
+    return res;
+  }
+  const voice = "/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
+  const speech = "/npm/@huggingface/transformers@4.3.2";
+  for (const host of [primary, backup]) {
+    for (const library of [voice, speech]) {
+      const reply = get(library + "?session=1", host);
+      assert.equal(reply.status, 200);
+      assert.ok(files.has(library));
+      assert.equal(reply.body, files.get(library));
+    }
+  }
+  const blocked = [path + "?session=1", voice + "?session=0", voice + "?session=01",
+    voice + "?session=1&more=1", speech + "?session=1&session=2", speech + "?other=1"];
+  for (const url of blocked) assert.equal(get(url).status, 403);
+  assert.deepEqual(counts, { denied: blocked.length, [primary]: 2, [backup]: 2 });
+});
+
 test("bad options, live hosts and missing cache refuse before starting a command", () => {
   const env = { ...process.env, QA_MODEL_CACHE: "1", QA_PORT: "50234", TOOLDRAWER_DIAGNOSTICS: "audit",
     QA_CHROME_PATH: "", QA_DIRECTORY_ORIGIN: "", E2E_PROD: "", QA_RUN: "" };

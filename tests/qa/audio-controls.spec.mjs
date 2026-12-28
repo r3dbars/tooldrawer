@@ -83,13 +83,16 @@ test("@audio-controls @clean-audio comparison and WAV share the file run", async
     const cache = await caches.open("tooldrawer-compact-v1");
     await cache.put(url, new Response("keep"));
   }, other);
-  page.once("dialog", dialog => dialog.dismiss());
+  const box = page.getByRole("dialog", { name: "Delete RNNoise?" });
   await remove.click();
-  await expect(remove).toBeVisible();
-  page.once("dialog", dialog => dialog.accept());
+  await expect(box.getByRole("button", { name: "Keep it" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await expect(remove).toBeFocused();
   await remove.click();
+  await box.getByRole("button", { name: "Delete" }).click();
   await expect(remove).toBeHidden();
-  await expect(page.locator(".model-note")).toContainText("MB on first use");
+  await expect(page.locator(".model-note")).toContainText("MB download");
   const remaining = await page.evaluate(async () =>
     (await (await caches.open("tooldrawer-compact-v1")).keys()).map(r => r.url));
   expect(remaining).toContain(other);

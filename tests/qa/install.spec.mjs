@@ -46,6 +46,10 @@ for (const width of [320, 390, 1440]) {
             await expect(button).toHaveAttribute("href", clientSetup(agent).local.links.web);
             await panel.getByText("Add it by hand").locator("visible=true").click();
           } else await expect(button).toHaveCount(0);
+          if (agent === "claude-code") {
+            await page.locator("#claude-code summary").click();
+            await expect(page.locator("#claude-code .check")).toContainText(clientSetup(agent).local.note);
+          }
           await checkCopy();
         }
       } else await checkCopy();
@@ -54,7 +58,17 @@ for (const width of [320, 390, 1440]) {
     await expect(page.locator("#codex")).toBeVisible();
     await page.goto("/install#terminal");
     await page.reload();
-    await expect(page.locator("#terminal")).toBeVisible();
+    const terminal = page.locator("#terminal");
+    await expect(terminal).toBeVisible();
+    await terminal.locator("summary").click();
+    await expect(terminal).toContainText("ENOTCACHED");
+    for (const id of ["cmd-cli", "cmd-subtitles", "cmd-prepare", "cmd-retry"]) {
+      const command = await terminal.locator("#" + id).textContent();
+      await page.evaluate(() => { window.lastCopy = null; });
+      await terminal.locator(`button[aria-describedby="${id}"]`).click();
+      await expect.poll(() => page.evaluate(() => window.lastCopy)).toBe(command.trim());
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await tabs.last().press("ArrowRight");
     await expect(page.locator("#chatgpt")).toBeVisible();
     expect(errors).toEqual([]);
@@ -118,4 +132,15 @@ test("@site without scripts every setup is listed and no dead control shows", as
   for (const dead of [".tabs", "#copy-prompt", "#agent"]) await expect(page.locator(dead)).toBeHidden();
   for (const shown of ["#chatgpt", "#claude", "#setup-prompt", "#cmd-codex", "#cmd-cli"]) await expect(page.locator(shown)).toBeVisible();
   await context.close();
+});
+
+test("@site a link to a hidden setup panel keeps the tabs in reach after scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 680 });
+  await page.goto("/install#claude");
+  await expect(page.locator("#claude")).toBeVisible();
+  await page.locator("footer").scrollIntoViewIfNeeded();
+  await expect(page.locator("#tab-agents")).not.toBeInViewport();
+  await page.evaluate(() => { location.hash = "#agents"; });
+  await expect(page.locator("#agents")).toBeVisible();
+  await expect(page.locator("#tab-agents")).toBeInViewport();
 });

@@ -8,7 +8,8 @@ import vm from "node:vm";
 import * as gen from "../src/worker/html.generated.js";
 import worker from "../src/worker/index.js";
 import { videoRuntime } from "../src/worker/video-runtime.js";
-import { CODE_PACKAGES, codeReport, isOfflineCode } from "../src/tools/offline-code.js";
+import { CODE_PACKAGES, isOfflineCode } from "../src/tools/offline-code.js";
+import { codeReport } from "../src/tools/code-report.js";
 import { compactBucket, sampleBucket } from "../src/tools/model-storage.js";
 import { webUpscaler } from "../src/tools/real-upscale.js";
 import { websiteCatalog } from "../src/worker/site-tools.js";
@@ -35,7 +36,7 @@ test("the saved libraries are the versions the tools import", () => {
 test("only public code can be saved", () => {
   for (const yes of [
     "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js", "https://fastly.jsdelivr.net/npm/@huggingface/transformers@4.3.2",
-    SITE + "/edit-video-runtime/worker.js?v=abc123", SITE + "/voice/32c7d09e86ad.bin", SITE + "/art/tools/voice.svg", SITE + "/favicon.png?v=6",
+    SITE + "/edit-video-runtime/worker.js?v=abc123", SITE + "/voice/32c7d09e86ad.bin", SITE + "/art/tools/voice.svg", SITE + "/favicon.png?v=7",
   ]) assert.ok(isOfflineCode(yes, SITE), yes);
   for (const no of [
     SITE + "/api/events", SITE + "/voice?text=hello", SITE + "/examples/jfk.wav", SITE + "/mcp", SITE + "/edit-video-runtime/worker.js",
@@ -393,7 +394,7 @@ test("an older controller finishing a save after Clear cache cannot reopen the c
     }
     return get(path);
   };
-  const saving = first.send({ keep: [SITE + "/favicon.png?v=6"], page: "/lecture-notes" });
+  const saving = first.send({ keep: [SITE + "/favicon.png?v=7"], page: "/lecture-notes" });
   await started.promise;
   await second.send({ forget: true });
   resume.resolve();

@@ -551,9 +551,22 @@ describe("reframe video server", () => {
     assert.equal(await raw(server.url, pathname, { method: "POST" }), 405);
   });
 
-  it("fails at once offline without models, and reports a failed download", async (t) => {
+  it("lets the page read the video offline before it needs a model", async (t) => {
+    const { origins } = pins(), runtimeDirs = [await fakeRuntime(ALL)], failures = [];
+    const get = globalThis.fetch;
+    t.mock.method(globalThis, "fetch", () => assert.fail("offline mode must not download anything"));
+    const server = await startReframeServer({ origins, runtimeDirs, offline: true, onFailure: error => failures.push(error) });
+    t.after(() => server.close());
+    assert.equal((await get(server.url + "reframe-agent.js")).status, 200);
+    assert.deepEqual(failures, []);
+    assert.equal((await get(server.url + "models/voices/voice.onnx")).status, 424);
+    assert.deepEqual(failures.map(errorCode), ["offline"]);
+    assert.equal(failures[0].exitCode, EXIT_CODES.NETWORK);
+    assert.match(failures[0].hint, /--mode fit/);
+  });
+
+  it("reports a missing runtime or a failed download", async (t) => {
     const { origins } = pins(), runtimeDirs = [await fakeRuntime(ALL)], real = globalThis.fetch;
-    await assert.rejects(startReframeServer({ origins, runtimeDirs, offline: true }), (error) => error.exitCode === EXIT_CODES.NETWORK && errorCode(error) === "offline");
     await assert.rejects(startReframeServer({ origins, runtimeDirs: [path.join(dir, "missing")] }), /missing a file: reframe-agent\.js/);
     t.mock.method(globalThis, "fetch", async (url, init) => String(url).startsWith("http://127.0.0.1:") ? real(url, init) : new Response(null, { status: 404 }));
     const failures = [], server = await startReframeServer({ origins, runtimeDirs, onFailure: (error) => failures.push(error) });

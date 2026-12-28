@@ -218,7 +218,7 @@ test("a reply the worker cannot send fails the job at once with worker_failed", 
 });
 
 // createRuntime's own source with a stand-in library, as in a worker.
-function runtime({ lib, put, start = null }) {
+function runtime({ lib, put, start = null, files = modelFiles, cache, locks }) {
   class WorkerGlobalScope {}
   const scope = Object.assign(new WorkerGlobalScope(), { crossOriginIsolated: false });
   class Cache {}
@@ -230,11 +230,11 @@ function runtime({ lib, put, start = null }) {
     device = { lost: new Promise((r) => { lose = r; }), destroy: () => lose({ reason: "destroyed", message: "" }) };
     return device;
   };
-  const caches = { open: async () => ({ match: async () => undefined, delete: async () => {} }) };
+  const caches = { open: async () => cache ?? { match: async () => undefined, delete: async () => {} } };
   const source = createRuntime.toString().replace(/await import\((?:[^()]|\([^()]*\))*\)/g, "await __imports()");
-  const run = new Function("__imports", "self", "WorkerGlobalScope", "Cache", "GPUAdapter", "caches",
-    "return (" + source + ")")(async () => lib, scope, WorkerGlobalScope, Cache, GPUAdapter, caches)(
-    modelFiles, start, (audio, rate) => ({ audio, rate }), null, {});
+  const run = new Function("__imports", "self", "WorkerGlobalScope", "Cache", "GPUAdapter", "caches", "navigator",
+    "return (" + source + ")")(async () => lib, scope, WorkerGlobalScope, Cache, GPUAdapter, caches, { locks })(
+    files, start, (audio, rate) => ({ audio, rate }), null, {});
   return { run, device: () => device, GPUAdapter, Cache };
 }
 const kokoro = (generate, { put, hang } = {}) => ({
@@ -292,15 +292,44 @@ test("a Kokoro ONNX weights write that fails is noted once as a model_cache reco
     [["model_cache", "quota_exceeded", "QuotaExceededError", true]]);
 });
 
+test("Kokoro rechecks damaged voice data before deleting a different tab's repair", async () => {
+  const voice = Uint8Array.of(3, 1, 4, 1);
+  const pin = { parts: [createHash("sha256").update(voice).digest("base64")] };
+  const files = { "Kokoro-82M-v1.0-ONNX": { files: { "voices/demo.bin": pin } } };
+  for (const state of ["repaired", "damaged", "denied"]) {
+    let held = false, deleted = false, requested;
+    const locks = { async request(name, options, work) {
+      requested = name;
+      if (state === "denied") throw new DOMException("Blocked", "SecurityError");
+      held = true;
+      try { return await work(); } finally { held = false; }
+    } };
+    const cache = {
+      async match() {
+        return new Response(held && state === "repaired" ? voice : voice.with(0, 7));
+      },
+      async delete() { deleted = true; },
+    };
+    const lib = { KokoroTTS: { from_pretrained: async () => ({
+      generate: async () => ({ audio: new Float32Array(1), sampling_rate: 24000 }),
+    }) } };
+    const { run } = runtime({ lib, cache, files, locks });
+    await run({ kind: "voice", gpu: false, input: { text: "Hello.", voice: "demo" } }, () => {});
+    assert.equal(requested, "tooldrawer:sha256-" + pin.parts[0]);
+    assert.equal(deleted, state !== "repaired");
+  }
+});
+
 // Kitten and Phonon reach the worker as text. Run that text with eight bytes for each pinned file.
 const refuse = (name) => async () => { throw new DOMException("Not today", name); };
 const empty = { match: async () => undefined, put: async () => {}, delete: async () => true };
 const roomFor = (fits) => async () => ({ ...empty, put: async (url) => { if (!fits(url)) throw new DOMException("Not today", "QuotaExceededError"); } });
 const { weights, tokenizer, config } = phononRuntime().phononAssets();
-for (const [name, runtime, files] of [
+const voiceFiles = [
   ["kitten", kittenRuntime, kittenRuntime().kittenAssets().map(([url, sha256]) => ({ url, sha256 }))],
   ["phonon", phononRuntime, [weights, tokenizer, config]],
-]) test(`${name} names each storage failure once and downloads the file instead`, async () => {
+];
+function voiceFixture(runtime, files) {
   const served = new Map(files.map((file, i) => [file.url, new Uint8Array(8).fill(i)]));
   let source = runtime.toString().replace(/\bimport\(/g, "__import(");
   for (const { url, sha256, bytes } of files) {
@@ -309,6 +338,32 @@ for (const [name, runtime, files] of [
   }
   const library = { env: { wasm: {} }, Tensor: class {}, InferenceSession: { create: async () => ({ outputNames: [] }) },
     default: async () => {}, Model: { load: async () => ({ sample_rate: () => 24000 }) } };
+  return { served, source, library };
+}
+
+for (const [name, runtime, files] of voiceFiles) test(`${name} reuses another tab's repair before going online`, async () => {
+  const { served, source, library } = voiceFixture(runtime, files);
+  const saved = new Map(served), stale = new Set(served.keys()), notes = [], fetched = [];
+  const open = async () => ({
+    match: async url => {
+      const data = saved.get(url);
+      return data && new Response(stale.delete(url) ? data.with(0, 99) : data);
+    },
+    delete: async url => saved.delete(url),
+    put: async () => { throw Error("Unexpected write"); },
+  });
+  const offline = async url => { fetched.push(url); return new Response(null, { status: 403 }); };
+  const engine = new Function("__import", "fetch", "caches", "return (" + source + ")")(async () => library, offline, { open })(true, n => notes.push(n));
+  await engine[name]();
+  assert.deepEqual(saved, served);
+  assert.equal(stale.size, 0);
+  assert.deepEqual(fetched, []);
+  assert.deepEqual(notes.filter(n => n.kind === "error").map(n => n.err.code), ["hash_mismatch"]);
+  assert.equal(notes.filter(n => n.stage === "cache_hit").length, 1);
+});
+
+for (const [name, runtime, files] of voiceFiles) test(`${name} names each storage failure once and downloads the file instead`, async () => {
+  const { served, source, library } = voiceFixture(runtime, files);
   for (const [what, open, ...expected] of [
     ["storage refused", refuse("SecurityError"), "model_cache", "cache_unavailable"],
     ["saved copy unreadable", async () => ({ ...empty, match: async () => ({ arrayBuffer: refuse("NotReadableError") }) }), "model_cache", "cache_unavailable"],

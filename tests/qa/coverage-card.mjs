@@ -4,15 +4,17 @@ import { expect, rpc } from "./fixture.mjs";
 import { routePublic } from "../../scripts/bench/mcp-perf-serve.mjs";
 import { routeVideoRuntime } from "./helpers/video.mjs";
 import { issueTicket } from "../../src/worker/panel-ticket.js";
+import { currentQaRun, qaRunHeaders } from "../../scripts/loop/qa-run.mjs";
 
 export async function cardHost(page, request, tool) {
-  const { resources } = await rpc(request, "resources/list", {});
-  const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
+  const run = currentQaRun(), headers = qaRunHeaders(run);
+  const { resources } = await rpc(request, "resources/list", {}, headers);
+  const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri }, headers);
   const script = "A yellow sail crossed the quiet harbor.";
   const result = await rpc(request, "tools/call", tool === "voice"
     ? { name: "read_aloud", arguments: { text: script, voice: "af_nova" } }
-    : { name: "open_tool", arguments: { tool_id: tool } });
-  const ticket = await issueTicket("ab".repeat(32), Date.now(), "other", { audit: true });
+    : { name: "open_tool", arguments: { tool_id: tool } }, headers);
+  const ticket = await issueTicket("ab".repeat(32), Date.now(), "other", { audit: true, run });
   const html = contents[0].text.replace("<head>", '<head><meta name="td-panel-ticket" content="' + ticket + '">');
   await page.goto("/health");
   await routePublic(page);

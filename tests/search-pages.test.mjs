@@ -8,6 +8,7 @@ import worker from "../src/worker/index.js";
 import { SEARCH_PAGES, plainText } from "../src/search-pages.js";
 import { SEARCH_PATHS, searchPageTool, searchPagesFor } from "../src/search-paths.js";
 import { guides, renderGuide } from "../src/guides.js";
+import { MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES, MAX_VIDEO_MINUTES } from "../src/tools/limits.js";
 import { websiteApps } from "../src/website.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { retiredTool } from "../src/tools/tool-names.js";
@@ -96,6 +97,7 @@ test("task pages render a self-canonical page with the working tool mounted", as
     assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin");
     assert.match(res.headers.get("link"), new RegExp(`^<${origin}${page.path}>; rel="canonical"`));
     const html = await res.text();
+    assert.doesNotMatch(html, /\]\(\//, page.path + " shows an unrendered link");
 
     assert.equal(attr(html, /<title>([^<]*)<\/title>/), page.title.replaceAll("&", "&amp;"));
     assert.equal((html.match(/<title>/g) || []).length, 1);
@@ -222,6 +224,27 @@ const indexedPage = path => ["/local-model-benchmarks.html", "/local-models.html
 const links = html => [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map(m => new URL(m[1].replaceAll("&amp;", "&"), origin))
   .filter(url => url.origin === origin).map(url => url.pathname);
 
+test("guides give the limits that apply before choosing a recording or passing it to another tool", () => {
+  const music = SEARCH_PAGES.find(page => page.path === "/remove-background-music");
+  assert.match(music.lede, new RegExp(`${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones, tablets and narrow`));
+  assert.match(music.lede, new RegExp(`${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop`));
+  const video = SEARCH_PAGES.find(page => page.path === "/video-dialogue");
+  const captionStep = video.sections.find(s => s.after?.includes("](/add-captions)")).after;
+  assert.ok(captionStep.includes(`${MAX_VIDEO_MINUTES} minutes`));
+  assert.match(captionStep, /English/);
+  assert.match(captionStep, /desktop Chrome/);
+});
+
+test("keeping the full width explains how to carry the layout past the selected section", () => {
+  const task = SEARCH_PAGES.find(page => page.path === "/vertical-video-9-16");
+  const steps = task.sections.flatMap(section => section.steps ?? []).join(" ");
+  assert.match(task.lede, /Whole picture.*Apply to all/);
+  assert.match(steps, /Whole picture.*section.*Apply to all.*Save video/);
+  const guide = guides["reframe-video"];
+  assert.match(guide.steps.join(" "), /narrow window.*Framing/);
+  assert.match(guide.answer, /Whole picture.*Apply to all/);
+});
+
 // Each tool page lists its own guides, collapsed. Before that, 32 of 40 sitemap pages had no link from the site.
 test("every sitemap page can be reached by following links from the homepage", async () => {
   const xml = await (await get("/sitemap.xml")).text();
@@ -261,9 +284,12 @@ test("the shell commands in the guides work when pasted", () => {
   const dir = mkdtempSync(join(tmpdir(), "td-guides-"));
   const run = script => execFileSync("bash", ["-c", script], { cwd: dir, encoding: "utf8" });
   try {
-    writeFileSync(join(dir, "meeting.txt"), "The room is booked. I will send the file by Friday. Good. Then I'll update the budget.\n");
+    writeFileSync(join(dir, "meeting.txt"), "The room is booked. I will send the file by Friday. Good. Then I'll update the budget.\n" +
+      "A taxi will be ready. Hi William! We’ll book a room. I willfully declined. The well is full.\n");
     const promises = codeOf("/meeting-action-items").find(code => code.startsWith("grep"));
-    assert.equal(run(promises), " I will send the file by Friday.\n Then I'll update the budget.\n");
+    const matches = " I will send the file by Friday.\n Then I'll update the budget.\n We’ll book a room.\n";
+    assert.equal(run(promises), matches);
+    assert.equal(run("export LC_ALL=C\n" + promises), matches);
     // The sample list has no newline after its last card, as many editors save it.
     const [cards, loop] = codeOf("/audio-flashcards");
     writeFileSync(join(dir, "cards.csv"), cards);
@@ -305,7 +331,7 @@ test("a browser gets a small 404 page and other clients keep the short reply", a
   const unknown = await (await get("/<b>nope", { headers: { accept: "text/html" } })).text();
   assert.ok(!unknown.includes("nope") && unknown.includes("Nothing lives at this address."));
   // The whole row opens the tool, not only its name.
-  assert.match(unknown, /<li><a href="\/voice"><strong>Text to Speech<\/strong> [^<]+<\/a><\/li>/);
+  assert.match(unknown, /<li><a href="\/voice"><img src="\/art\/tools\/voice\.svg\?v=2"[^>]*><span><strong>Text to Speech<\/strong> [^<]+<\/span><\/a><\/li>/);
   for (const accept of [undefined, "*/*", "application/json"]) {
     const plain = await get("/redact", accept ? { headers: { accept } } : undefined);
     assert.equal(plain.status, 404);
@@ -335,7 +361,7 @@ test("the small image page explains all three limits before the picker", async (
 test("audio and image guides describe the checks and exports available in the browser", async () => {
   for (const [path, details] of [
     ["/remove-background-noise", ["separate noise sample", "Shorten pauses", "original timing", "48 kHz mono"]],
-    ["/free-transcription", ["Short clips may have no timestamps", "Download TXT", "play the original"]],
+    ["/free-transcription", ["Short clips may have no timestamps", "Save TXT", "play the original"]],
     ["/upscale", ["Export width", "2×", "4×", "Save PNG"]],
   ]) {
     for (const suffix of ["", ".md"]) {
@@ -387,13 +413,17 @@ test("every task guide negotiates the same Markdown it serves on .md", async () 
     assert.doesNotMatch(md, /<!doctype|<html|<script|\]\(\//i);
     assert.ok(md.includes(`](${origin}${path})`));
     assert.ok(md.includes(`](${origin}/${page.tool}.md)`));
+    const absolute = text => text.replaceAll("](/", "](" + origin + "/");
     for (const section of page.sections) {
       assert.ok(md.includes("## " + section.h));
       for (const [i, step] of (section.steps || []).entries()) {
-        assert.ok(md.includes(`${i + 1}. ${step.replaceAll("](/", "](" + origin + "/")}`), path);
+        assert.ok(md.includes(`${i + 1}. ${absolute(step)}`), path);
       }
+      for (const text of [...(section.p ?? []), ...(section.list ?? []), section.after].filter(Boolean))
+        assert.ok(md.includes(absolute(text)), path + " " + section.h);
+      if (section.code) assert.ok(md.includes("\n" + section.code + "\n"), path + " code");
     }
-    for (const { q } of page.faq) assert.ok(md.includes("### " + q));
+    for (const { q, a } of page.faq) assert.ok(md.includes("### " + q + "\n\n" + absolute(a)), path + " " + q);
     for (const related of page.related) assert.ok(md.includes(`](${origin}${related})`));
     for (const url of [path, path + ".md"]) {
       const head = await get(url, { method: "HEAD", headers: { accept: "text/markdown" } });
@@ -503,7 +533,8 @@ test("tool and task facts agree in the article, Markdown and application schema"
     const md = await (await get(path + ".md")).text();
     const ld = JSON.parse(attr(html, /<script type="application\/ld\+json">([\s\S]*?)<\/script>/));
     const app = ld["@graph"]?.[1] ?? ld;
-    const body = html.slice(html.indexOf("<body"));
+    // The page links the license file where Markdown and the schema spell out its address.
+    const body = html.slice(html.indexOf("<body")).replace(/<a href="(\/licenses\/[^"]+)"[^>]*>Full notices<\/a>/g, "Full notices are at $1");
     const facts = [...body.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/gs)].map(([, label, value]) => [readable(label), readable(value)]);
     assert.ok(facts.some(([label]) => label === "Limits"), path);
     assert.deepEqual(app.featureList, facts.map(([label, value]) => label + ": " + value), path);
@@ -526,8 +557,13 @@ test("task answers, tool link and script help are present before the app starts"
     assert.ok(article.includes('href="/' + tool + '"'), path);
     assert.match(html, /<noscript><p class="js-notice">.*href="\/support"/, path);
     const md = await (await get(path + ".md")).text();
+    const destinations = new Set();
     for (const [, href, label] of article.matchAll(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g)) {
-      assert.ok(md.includes(`[${readable(label)}](${origin}${href})`), path + " links " + href);
+      assert.ok(!destinations.has(href), path + " repeats " + href);
+      destinations.add(href);
+      // A license file is an address in the tool facts, not a Markdown link.
+      const link = href.startsWith("/licenses/") ? `${label} are at ${href}` : `[${readable(label)}](${origin}${href})`;
+      assert.ok(md.includes(link), path + " links " + href);
     }
   }
 });

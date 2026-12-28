@@ -12,6 +12,7 @@ import { cutShort } from "../src/tools/edit-video/cut-short.js";
 import { exportVideo, openVideo } from "../src/tools/edit-video/media.js";
 import { run as reframeRun } from "../src/tools/reframe-video/agent.js";
 import { openVideo as openWide } from "../src/tools/reframe-video/media.js";
+import { INCOMPLETE_AUDIO, recordingHeaderProblem, recordingProblem } from "../src/tools/wav-input.js";
 
 const RATE = 48000, BLOCK = 1024, FPS = 25;
 test("a large video index cannot force a full read before the file opens", async () => {
@@ -75,6 +76,16 @@ async function video({ times = even(8), seconds = 8, sound = seconds, webm = fal
   return Buffer.from(output.target.buffer);
 }
 const file = bytes => new File([bytes], "talk.mp4", { type: "video/mp4" });
+test("audio tools reject missing sound in an MP4 but can use a complete track when only pictures are missing", async () => {
+  const whole = await video({ sound: 3 });
+  for (const [fraction, expected] of [[1, null], [0.8, null], [0.2, INCOMPLETE_AUDIO]]) {
+    const copy = file(whole.subarray(0, Math.floor(whole.length * fraction)));
+    assert.equal(await recordingHeaderProblem(copy), expected, `header, ${fraction}`);
+    assert.equal(await recordingProblem(await copy.arrayBuffer()), expected, `full read, ${fraction}`);
+    assert.equal(await cutShort(copy), fraction < 1, `video, ${fraction}`);
+  }
+});
+
 // `length` in seconds, or what the person reads instead.
 const opened = (bytes, open = openVideo) => open(file(bytes)).then(({ input, length }) => (input.dispose(), length), error => error);
 const refused = (error, what) => {
@@ -85,6 +96,27 @@ const refused = (error, what) => {
 const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) < 0.1, `${what}: ${actual} is not ${expected}`);
 const find = (bytes, type, from = 0) => bytes.indexOf(type, from, "latin1") - 4;
 const patched = (bytes, change) => (change(bytes = Buffer.from(bytes)), bytes);
+
+test("reserving space does not make a missing compressed sample complete", async () => {
+  const whole = await video();
+  for (const from of [find(whole, "mdat") + 8, Math.floor(whole.length * 0.7)]) {
+    const pending = file(patched(whole, bytes => bytes.fill(0, from)));
+    assert.equal(pending.size, whole.length);
+    assert.equal(await cutShort(pending), true);
+    assert.equal(await recordingHeaderProblem(pending), INCOMPLETE_AUDIO);
+    assert.equal(await recordingProblem(await pending.arrayBuffer()), INCOMPLETE_AUDIO);
+  }
+  const short = await video({ sound: 2 });
+  const missingPictures = file(patched(short, bytes => bytes.fill(0, Math.floor(bytes.length * 0.8))));
+  assert.equal(await cutShort(missingPictures), true);
+  assert.equal(await recordingHeaderProblem(missingPictures), null);
+  // Uncompressed silence can be all zeroes. Never apply a compressed-frame check to PCM.
+  const pcm = patched(whole, bytes => {
+    bytes.write("sowt", bytes.indexOf("mp4a"));
+    bytes.fill(0, Math.floor(bytes.length * 0.7));
+  });
+  assert.equal(await recordingHeaderProblem(file(pcm)), null);
+});
 
 const uneven = even(8).filter((_, i) => i % 7 === 0 || i % 50 < 9);
 const WHOLE = {

@@ -16,6 +16,7 @@ function directory(t) {
     card.onclick = () => chosen.push(id);
     return card;
   });
+  grid.append(...cards); // The real directory arrives in the document in catalog order.
   grid.querySelectorAll = selector => selector === "a.tool" ? cards : [];
   grid.appendChild = fragment => grid.replaceChildren(...fragment.children);
   const before = Object.getOwnPropertyDescriptor(globalThis, "document");

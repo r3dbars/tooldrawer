@@ -214,7 +214,7 @@ test("@telemetry directory, docs and lifecycle use fixed labels and per-view seq
   verify(events,"web");
 });
 
-test("@telemetry @transcribe a transcript run after Voice reports its own CPU backend, not the last tool's", async ({ page, request }) => {
+test("@telemetry @transcribe a transcript run after Voice reports its own CPU backend, not the last tool's", { tag: "@mcp" }, async ({ page, request }) => {
   const { resources } = await rpc(request, "resources/list");
   const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
   const voice = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text: "A short line." } });

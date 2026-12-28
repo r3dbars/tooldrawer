@@ -1,10 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { localMedia } from "./fixture.mjs";
 import { cardHost } from "./coverage-card.mjs";
-import { cleanUp, savedLength, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE } from "./helpers/video.mjs";
+import { cleanUp, reopenVideoSample, savedLength, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE } from "./helpers/video.mjs";
 import { reframeReady, REFRAME_READY, REFRAME_SAVE, WIDE_CLIP } from "./helpers/reframe.mjs";
 import { readFile } from "node:fs/promises";
 import { serveModels, routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
-import { judgeCard, judgeWeb, pickTools, report, settledWeb, writeMatrix, writeScores } from "../../scripts/qa/telemetry-coverage.mjs";
+import { qaRunUrl } from "../../scripts/loop/qa-run.mjs";
+import { judgeCard, judgeWeb, pickTools, replayPage, report, settledWeb, writeMatrix, writeScores } from "../../scripts/qa/telemetry-coverage.mjs";
 
 // Telemetry coverage: open every live tool on the website in a real browser, run its own sample,
 // capture what the page sends to /api/events at the default (basic) level, and judge it against
@@ -14,7 +16,7 @@ import { judgeCard, judgeWeb, pickTools, report, settledWeb, writeMatrix, writeS
 // One test walks the tools serially in one browser context, so models downloaded for one tool
 // stay in browser storage for the next (Whisper and Kokoro). Each
 // tool gets a fresh page, so its model still loads cold in that page and reports a timeline.
-// Reports are answered locally. Nothing reaches a collector or vendor.
+// Reports are answered locally, then replayed through the Worker in memory.
 //
 //   npm run qa:coverage                       every live tool, then the CLI
 //   npm run qa:coverage -- --tools voice,cutout a few tools
@@ -33,6 +35,7 @@ const ALONE = process.env.TD_COVERAGE_ALONE === "1";
 test.describe.configure({ mode: "serial" });
 
 const panelOf = (page, id) => page.locator(`main[data-panel="${id}"]`);
+const openTool = (page, id) => page.goto(qaRunUrl(new URL("/" + id, test.info().project.use.baseURL), scope.qaRun));
 const button = (root, name) => root.getByRole("button", { name, exact: true }).first();
 async function drawerReady(root, timeout = 240_000) {
   await expect(root.locator("progress")).toBeHidden({ timeout });
@@ -50,7 +53,7 @@ const FLOWS = {
       return;
     }
     await page.addInitScript(() => { try { localStorage.setItem("tooldrawer:voice-model", "small"); } catch {} });
-    await page.goto("/voice");
+    await openTool(page, "voice");
     await expect(page.locator("#v-playBtn")).toBeEnabled();
     await page.locator("#v-examples").click();
     await page.locator('[data-sample="draft"]').click();
@@ -66,14 +69,16 @@ const FLOWS = {
     await page.waitForFunction(() => document.querySelector("[data-backend]")?.dataset.backend, null, { timeout: 240_000 });
   },
   async transcribe(page) {
-    if (!CARD) await page.goto("/transcribe");
+    if (!CARD) await openTool(page, "transcribe");
     await page.locator("#tx-sampleBtn").click();
     await expect(page.locator("#tx-output")).toContainText(/\w{4,}/, { timeout: 240_000 });
   },
   // Saving encodes the video in a second run, which must report its own start and ending.
   async "add-captions"(page) {
-    const root = await drawer(page, "add-captions", EDIT_VIDEO_READY);
-    // Sample creation may finish before the model is ready and before progress appears.
+    // The sample has prepared words. Use a video alone to exercise real transcription.
+    if (!CARD) await openTool(page, "add-captions");
+    const root = panelOf(page, "add-captions");
+    await root.locator("input[type=file]").setInputFiles("public/examples/story.mp4");
     await expect(button(root, "Save video")).toBeEnabled({ timeout: EDIT_VIDEO_READY });
     await button(root, "Save video").click();
     if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
@@ -81,6 +86,8 @@ const FLOWS = {
   },
   async "edit-video"(page) {
     const root = await drawer(page, "edit-video", EDIT_VIDEO_READY);
+    await reopenVideoSample(root);
+    await expect(root.locator(".ev-text")).toContainText(/friday/i, { timeout: EDIT_VIDEO_READY });
     await cleanUp(root);
     await button(root, "Save video").click();
     if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
@@ -88,7 +95,7 @@ const FLOWS = {
   },
   // Its sample opens without the models, so a wide clip from the site's own examples runs them.
   async "reframe-video"(page) {
-    if (!CARD) await page.goto("/reframe-video");
+    if (!CARD) await openTool(page, "reframe-video");
     const root = panelOf(page, "reframe-video");
     await root.locator("input[type=file]").setInputFiles(WIDE_CLIP);
     await reframeReady(root);
@@ -99,7 +106,7 @@ const FLOWS = {
 };
 
 async function drawer(page, id, timeout) {
-  if (!CARD) await page.goto("/" + id);
+  if (!CARD) await openTool(page, id);
   const root = panelOf(page, id);
   await expect(root).toBeVisible();
   await button(root, "Try a sample").click();
@@ -138,16 +145,23 @@ test(`@coverage every live tool sends the full basic event set on ${surface}`, a
       const t0 = Date.now();
       const ctx = await contextFor();
       const page = await ctx.newPage();
-      const events = [], seen = new Set();
+      const events = [], batches = [], seen = new Set();
+      // Panel code that loads on demand must come from this build, not the live site.
+      await page.route("https://tooldrawer.app/tool-local-*.js", route => localMedia(route) ?? route.fallback());
       await page.route(/\/api\/(?:panel-)?events$/, async route => {
         const req = route.request();
+        let size = 0;
         if (req.method() === "POST") {
           try {
             const body = req.postDataJSON();
-            for (const e of (CARD ? body.events : body)) if (e?.id && !seen.has(e.id)) { seen.add(e.id); events.push(e); }
+            const list = CARD ? body.events : body;
+            if (!Array.isArray(list) || req.headers().referer || req.headers().cookie) throw Error("Unexpected batch");
+            batches.push({ path: new URL(req.url()).pathname, type: req.headers()["content-type"], body: req.postData() });
+            size = list.length;
+            for (const e of list) if (e?.id && !seen.has(e.id)) { seen.add(e.id); events.push(e); }
           } catch { events.push({ event: "unparsed" }); }
         }
-        await route.fulfill({ status: 202, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type", "access-control-allow-methods": "POST", "x-accepted-events": "8" } });
+        await route.fulfill({ status: 202, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type", "access-control-allow-methods": "POST", "x-accepted-events": String(size) } });
       });
       let flow = "ok", target = page;
       try {
@@ -166,6 +180,16 @@ test(`@coverage every live tool sends the full basic event set on ${surface}`, a
       await page.close();
       if (ctx !== context) await ctx.close();
       const row = (CARD ? judgeCard : judgeWeb)(tool, events, scope);
+      if (tool.id === "edit-video") {
+        const starts = events.filter(e => e.tool === tool.id && e.event === "run_started");
+        if (starts.map(e => e.action).join(",") !== "sample,file,step") row.gaps.push("edit_runs");
+        const ready = events.filter(e => e.tool === tool.id && e.event === "model_load" && e.action === "ready");
+        for (const model of ["cohere", "filler"]) if (!ready.some(e => e.model_id === model)) row.gaps.push(model);
+      }
+      row.collector = await replayPage(batches, scope);
+      if (!row.collector.ok) row.gaps.push("collector");
+      const first = events.find(e => e.tool === tool.id && e.event === "ttfv");
+      if (Number.isInteger(first?.ttfv_ms)) row.firstValueMs = first.ttfv_ms;
       if (flow !== "ok") row.gaps.push("flow");
       rows[tool.id] = { ...row, flow, events: events.length, ms: Date.now() - t0 };
       writeMatrix(PORT, surface, { [tool.id]: rows[tool.id] }, { qa_run: process.env.QA_RUN });
