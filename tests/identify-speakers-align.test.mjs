@@ -19,6 +19,7 @@ import {
   formatSpeakersSrt,
   formatSpeakersTxt,
   formatSpeakersVtt,
+  parseTranscript,
   splitTranscriptAtTurns,
   summarizeSpeakers,
   wrapSubtitleLines,
@@ -266,7 +267,7 @@ test("alignTranscript matches exact quadratic reference across seeded randomized
         text: String(seg.text || "").trim(),
       };
     });
-    assigned.sort((a, b) => a.start - b.start || a.end - b.end);
+    assigned.sort((a, b) => a.start - b.start);
     const merged = [];
     for (const item of assigned) {
       const prev = merged[merged.length - 1];
@@ -877,4 +878,24 @@ test("corrected turns keep their speaker when a transcript arrives or is replace
   const cut = attachToCorrected({ detected: long, shown: long }, {}, parts);
   const moved = attachToCorrected(cut, { turnOverrides: { turn_3: "b" } }, parts);
   assert.deepEqual(heard(applySpeakerEdits(moved.shown, moved).turns), [["a", "Start here."], ["b", "Middle here."], ["b", "End here."]]);
+});
+
+test("matching timed words keep transcript order when starts tie", () => {
+  const words = [
+    { start: 1, end: 2, text: "Keep" },
+    { start: 1, end: 1.2, text: "going" },
+  ];
+  assert.deepEqual(parseTranscript({ text: "Keep going", words }), words);
+});
+
+test("edited speaker exports keep a zero-duration word after its same-start neighbor", () => {
+  const turns = [{ speakerId: "a", speaker: "Speaker 1", start: 0, end: 4 }];
+  const segments = parseTranscript([
+    { start: 2, end: 3, text: "now" },
+    { start: 1, end: 2, text: "Keep" },
+    { start: 1, end: 1, text: "going" },
+  ]);
+  const edited = applySpeakerEdits(attachTranscript({ turns }, segments), { renames: { a: "Host" } });
+  assert.equal(JSON.parse(formatSpeakersJson(edited)).turns[0].text, "Keep going now");
+  assert.equal(formatSpeakersTxt(edited), "00:01 Host: Keep going now\n");
 });

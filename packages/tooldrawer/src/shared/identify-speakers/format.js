@@ -360,7 +360,7 @@ function readJsonRows(list, requireTimedWords = false) {
     if (!Number.isFinite(end) || end < start) end = start;
     out.push({ start: cueSeconds(Math.max(0, start)), end: cueSeconds(Math.max(start, end)), text });
   }
-  return out.sort((a, b) => a.start - b.start || a.end - b.end);
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /**
@@ -399,7 +399,7 @@ export function parseTranscript(input, filename = "") {
   if (!segs.length) {
     throw new Error("Could not read timed cues from this transcript. Use JSON, SRT, or VTT.");
   }
-  return segs.sort((a, b) => a.start - b.start || a.end - b.end);
+  return segs.sort((a, b) => a.start - b.start);
 }
 
 export function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxChars = CAPTION_MAX_CHARS, depth = 0) {
@@ -704,7 +704,8 @@ export function alignTranscript(turns, transcriptSegments, options = {}) {
   const homeOf = cleanTurns ? turnFinder(sortedTurns) : () => null;
 
   // Chronological order keeps merged turn bounds monotonic and preserves every word.
-  assigned.sort((a, b) => a.start - b.start || a.end - b.end);
+  // Rounded word times can tie. Keep the original transcript order.
+  assigned.sort((a, b) => a.start - b.start);
 
   // Merge adjacent segments of the same detected turn when no other speaker intervenes.
   // Separate turns stay separate, so each one can still be given to somebody else.
@@ -780,7 +781,7 @@ export function alignTranscript(turns, transcriptSegments, options = {}) {
     }
   }
 
-  if (wordless.length) merged.push(...wordless), merged.sort((a, b) => a.start - b.start || a.end - b.end);
+  if (wordless.length) merged.push(...wordless), merged.sort((a, b) => a.start - b.start);
 
   // Finalize ids, durations, caption cues, and overlap flags between the output aligned turns themselves.
   const alignedTurns = merged.map((block, idx) => {
