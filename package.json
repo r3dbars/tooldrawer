@@ -21,6 +21,7 @@
     "test:scale": "node scripts/scale-regression.mjs",
     "test:scale:full": "node scripts/scale-regression.mjs --mode full",
     "test": "node --test --test-timeout=300000 --import=./scripts/test-end.mjs --test-global-setup=./scripts/test-temp.mjs --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs",
+    "posttest": "node --test --test-timeout=300000 --test-concurrency=1 --import=./scripts/test-end.mjs --test-global-setup=./scripts/test-temp.mjs --test-reporter=./scripts/test-reporter.mjs tests/alone/*.test.mjs",
     "check": "node scripts/check.mjs",
     "check:fast": "node scripts/check-fast.mjs",
     "ci:local": "node scripts/ci-local.mjs",

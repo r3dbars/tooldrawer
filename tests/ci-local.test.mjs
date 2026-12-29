@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evidence, hostedJobs, jobEnv, pushStarts, sameWorkflow, jobProof, staleInstall } from "../scripts/ci-local.mjs";
 import { CI_PARTS, STEPS, unitTestArgs } from "../scripts/check.mjs";
@@ -93,12 +93,18 @@ test("five initial jobs cover every gate and both test inventories before the ni
   assert.deepEqual(new Set(parts.flatMap(j => CI_PARTS[j.args[2]])), new Set(STEPS));
   for (const job of parts) {
     const count = CI_PARTS[job.args[2]].length;
-    const log = `✔ 1 passed, 0 failed, 0 skipped in 0.1s\ncheck (${job.name}) passed: ${count} of ${count} steps.`;
-    assert.equal(jobProof(job, log).problem, undefined);
+    const first = job.id === "check:unit-and-gates", line = "✔ 1 passed, 0 failed, 0 skipped in 0.1s\n";
+    const ending = `check (${job.name}) passed: ${count} of ${count} steps.`;
+    const proof = jobProof(job, line.repeat(first ? 2 : 1) + ending);
+    assert.deepEqual([proof.problem, proof.testsPassed], [undefined, first ? 2 : 1]);
+    // One run too few or too many, or a second run that failed, is not a pass.
+    for (const bad of [first ? line : line + line, first ? line + "✖ 0 passed, 1 failed, 0 skipped in 0.1s\n" : ""])
+      assert.ok(jobProof(job, bad + ending).problem);
     const pkg = job.id === "check:package", dir = pkg ? join(root, "packages/tooldrawer") : root;
     const args = unitTestArgs(job.args[4] ?? "1/1", { root: dir });
     const folder = pkg ? "test" : "tests";
-    const inventory = readdirSync(join(dir, folder), { recursive: true }).filter(f => f.endsWith(".test.mjs")).map(f => join(folder, f));
+    const inventory = readdirSync(join(dir, folder), { recursive: true }).filter(f => f.endsWith(".test.mjs")).map(f => join(folder, f))
+      .filter(f => dirname(f) !== join("tests", "alone")); // The first shard's second run (tests/toolchain.test.mjs).
     assert.deepEqual(args.filter(a => a.endsWith(".test.mjs")).sort(), inventory.sort());
     assert.ok(!args.some(a => /^--test-(only|name-pattern|skip-pattern|rerun-failures)/.test(a)));
   }
@@ -156,7 +162,7 @@ const mac = { skip: process.platform !== "darwin" && "running jobs is for a Mac"
 test("all flags missing Node versions even when each available job passes", mac, t => {
   const { run, dir, commit } = repo(t, `
     const part = process.argv[3], shard = process.argv[5], count = { "unit-and-gates": 15, unit: 2, package: 1 }[part];
-    console.log("✔ 3 passed, 0 failed, 0 skipped in 0.1s");
+    for (let i = part === "unit-and-gates" ? 2 : 1; i; i--) console.log("✔ 3 passed, 0 failed, 0 skipped in 0.1s");
     console.log("check (" + [part, shard].filter(Boolean).join(" ") + ") passed: " + count + " of " + count + " steps.");
   `);
   mkdirSync(join(dir, "tests"));

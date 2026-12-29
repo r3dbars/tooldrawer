@@ -3,6 +3,7 @@
 ## Where things are
 
 - `*.test.mjs` here and in `voice-loop/` are the unit tests, run by `npm test`. The npm package has its own in `packages/tooldrawer/test/`.
+- `alone/` is for tests that time code against limits of a few milliseconds. `npm test` runs them after the others, one at a time. The first unit test job on GitHub does the same.
 - `qa/` holds the browser tests. `npm run qa -- --list` names them all, and `npm run qa:required` runs the ones a release needs.
 - `mcp-smoke.mjs`, `mcp-client.mjs`, `directory-acceptance.mjs`, `search-smoke.mjs` and `agent-smoke.mjs` check a running Worker. `npm run check` starts one for them.
 - The folders of `<tool id>.json` files, such as `queries/`, hold search phrases for `find_tool`. `discovery-sets.mjs` lists them. Read [search measurement](../docs/search-measurement.md) before you change one.

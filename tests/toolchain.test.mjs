@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { CI_PARTS, STEPS, parseShard, runCheck, unitTestArgs } from "../scripts/check.mjs";
+import { CI_PARTS, STEPS, parseShard, runCheck, unitTestArgs, unitTests } from "../scripts/check.mjs";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 const pkg = JSON.parse(read("package.json"));
@@ -276,6 +276,35 @@ test("sharded unit tests place --test-shard before sorted file paths and partiti
   assert.equal(ran1.length, 1, "shard 1/2 runs exactly one file");
   assert.equal(ran2.length, 1, "shard 2/2 runs exactly one file");
   assert.deepEqual([...ran1, ...ran2].sort(), ["RAN:A", "RAN:B"], "shards cover all files without overlap");
+});
+
+test("every unit test file runs once, and tests/alone/ runs by itself after the others", async t => {
+  const onDisk = readdirSync(new URL(".", import.meta.url), { recursive: true }).filter(f => f.endsWith(".test.mjs")).map(f => join("tests", f)).sort();
+  const alone = onDisk.filter(f => f.startsWith(join("tests", "alone")));
+  assert.deepEqual(alone, [join("tests", "alone", "scale-regression.test.mjs")]);
+  assert.deepEqual([...unitTestArgs("1/2").filter(a => a.endsWith(".test.mjs")), ...alone].sort(), onDisk);
+
+  const calls = async (shard, failing) => {
+    const seen = [];
+    const run = async (cmd, ...args) => { seen.push(cmd === "npm" ? args.join(" ") : "shard"); if (seen.length === failing) throw Error("failed"); };
+    const failed = await unitTests(run, shard).then(() => false, () => true);
+    return [seen, failed];
+  };
+  assert.deepEqual(await calls(), [["test"], false]);
+  assert.deepEqual(await calls("1/2"), [["shard", "run posttest"], false]);
+  assert.deepEqual(await calls("2/2"), [["shard"], false]);
+  assert.deepEqual(await calls("1/2", 1), [["shard"], true]);
+  assert.deepEqual(await calls("1/2", 2), [["shard", "run posttest"], true]);
+
+  // npm itself starts posttest after test, and either one can fail the command.
+  const dir = mkdtempSync(join(tmpdir(), "td-posttest-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [main, last, ran, ok] of [[0, 0, "main alone", true], [1, 0, "main", false], [0, 1, "main alone", false]]) {
+    const say = (word, code) => `node -e "console.log('RAN:${word}');process.exitCode=${code}"`;
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { test: say("main", main), posttest: say("alone", last) } }));
+    const r = spawnSync("npm test", { cwd: dir, encoding: "utf8", shell: true });
+    assert.deepEqual([[...r.stdout.matchAll(/^RAN:(\w+)/gm)].map(m => m[1]).join(" "), r.status === 0], [ran, ok], r.stderr);
+  }
 });
 
 test("runCheck validates --part/--shard strictly and never saves partial scores", async () => {
