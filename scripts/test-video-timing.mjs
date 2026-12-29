@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 import { run } from "node:test";
 import { fileURLToPath } from "node:url";
-import { isMain } from "./args.mjs";
+import { isMain, readArgs } from "./args.mjs";
 import brief from "./test-reporter.mjs";
 
 const folder = new URL("../packages/tooldrawer/test/", import.meta.url);
@@ -27,6 +27,7 @@ export function notRun({ name, nesting, skip, todo }) {
 }
 
 if (isMain(import.meta)) {
+  readArgs(null, import.meta);
   for (const tool of ["ffmpeg", "ffprobe"]) console.log(execFileSync(tool, ["-version"], { encoding: "utf8" }).split("\n")[0]);
   const bad = [];
   let passed = 0, failed = 0;
