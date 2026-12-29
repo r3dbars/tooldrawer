@@ -58,6 +58,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
+          test "$VERSION" = "0.12.0" || {
+            echo "::error::This workflow accepts only 0.12.0. See docs/distribution.md#publishing-hold."
+            exit 1
+          }
           test "$COMMIT" = "$GITHUB_SHA"
           [[ "$DIST_TAG" =~ ^(latest|beta|next)$ ]] || exit 1
           if [[ "$PUBLISH" == true || -n "$EXPECTED" ]]; then

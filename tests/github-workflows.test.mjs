@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 
@@ -16,6 +17,25 @@ test("npm publication requires a manual request for the exact public main commit
   assert.ok(yml.includes('test "$COMMIT" = "$GITHUB_SHA"'));
   assert.ok(yml.includes('repos/$GITHUB_REPOSITORY/commits/main'));
   assert.match(yml, /^ {4}environment: npm-publish$/m);
+});
+
+test("the npm workflow accepts version 0.12.0 and nothing else", async () => {
+  const npm = await read("workflows/publish-npm.yml");
+  const steps = npm.split("\n    steps:\n")[1];
+  const script = steps.match(/^ {8}run: \|\n((?: {10}.*\n)+)/m)[1].replace(/^ {10}/gm, "");
+  const guard = script.match(/^test "\$VERSION"[\s\S]*?^\}$/m)[0];
+  assert.ok(script.indexOf(guard) < script.indexOf("gh api"), "refuse before doing anything else");
+  // Rehearsals and publications share this first step, and nothing before the guard lets a rehearsal past it.
+  assert.equal(script.slice(0, script.indexOf(guard)).trim(), "set -eu");
+  assert.doesNotMatch(guard, /PUBLISH/);
+  assert.doesNotMatch(steps.slice(0, steps.indexOf("run: |")), /^ +if:/m);
+  assert.match(npm.split("\n  publish:\n")[1], /^ {4}needs: verify$/m);
+  const status = VERSION => spawnSync("bash", ["-c", guard], { env: { PATH: process.env.PATH, VERSION } }).status;
+  assert.equal(status("0.12.0"), 0);
+  for (const version of ["", "0.11.1", "0.12.1", "0.12.0-beta.1", "00.12.0", "1.12.0"]) assert.equal(status(version), 1, version);
+  // The website stops on its own switch. The registry workflow skips its job in this repository.
+  assert.match(await readFile(new URL("../scripts/release.mjs", import.meta.url), "utf8"), /^const PUBLIC_RELEASE_HOLD = true;$/m);
+  assert.doesNotMatch(await read("workflows/publish-mcp.yml"), /'r3dbars\/tooldrawer'/);
 });
 
 test("only the isolated publish job gets an identity, and it must use the checked tarball", async () => {

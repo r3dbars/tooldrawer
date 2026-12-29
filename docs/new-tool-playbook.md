@@ -206,6 +206,6 @@ Use the [quality checklist](tool-quality.md). Add a [sample and export check](sa
 
 ### 10. Release
 
-- [ ] **Stop at review while the [publishing hold](distribution.md#publishing-hold) applies.** No publishing workflows, manual releases or rehearsals. Keep research, previews and reports private. A development push is public. Review the full diff and commit messages before any authorized push.
+- [ ] **Stop at review while the [publishing hold](distribution.md#publishing-hold) applies.** Its one exception is for npm 0.12.0, once the owner asks. For a new tool: no publishing workflows, manual releases or rehearsals. Keep research, previews and reports private. A development push is public. Review the full diff and commit messages before any authorized push.
 - [ ] **After the owner lifts the hold**, follow the [release order](distribution.md#order-for-a-combined-release) and [repository rules](../AGENTS.md#development-and-releases). Get explicit owner approval for the exact commit and each destination. A merge into `dev` grants no release approval. If the commit changes, recheck the candidate and approval.
 - [ ] **After an authorized release**, verify each approved destination. Use audit traffic for live checks. Run the sample, reopen the saved result and report the released revision, tag where applicable and outstanding [signed-in host checks](host-acceptance.md).

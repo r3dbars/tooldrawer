@@ -10,11 +10,13 @@ Compare [health](https://tooldrawer.app/health), the [server card](https://toold
 
 ### Publishing hold
 
-**Do not publish from this repository yet.** The website release script and the npm and MCP Registry workflows were written for an earlier setup with a private development repository. They have not been migrated to a single public repository.
+**Only one release can go out from this repository: the npm package `tooldrawer` 0.12.0, once the owner explicitly asks for it.** This page, a merged pull request and a passing check are not that request. Until the owner asks, do not rehearse or publish it. Both go through `publish-npm.yml`, from one exact `main` commit whose Check passed. The workflow refuses every other version, in a rehearsal too. A fix released as 0.12.1 would need its own reviewed change here and in the workflow.
 
-Until the owner lifts this hold, do not run `npm run release -- --publish`, dispatch `publish-npm.yml` or `publish-mcp.yml`, or publish by hand. This includes rehearsals. The site release command refuses the public origin. The npm workflow still exists on the released branch. Do not dispatch it during migration.
+On December 28, 2026, the owner confirmed on npm that the package trusts only that workflow, in the `npm-publish` environment. That environment accepts only `main` and waits for the owner's approval before each publication. An agent never gives that approval or works around it. If either setting changes before 0.12.0 is published, stop and ask the owner.
 
-The owner can lift the hold after a separate, reviewed change that:
+**Everything else stays on hold:** the website, the MCP Registry and every other npm version. The website release script and the registry workflow were written for an earlier setup with a private development repository and have not been migrated. Do not run `npm run release -- --publish`, dispatch `publish-mcp.yml` or publish by hand. This includes rehearsals. The site release command refuses the public origin.
+
+The owner can lift the rest of the hold after a separate, reviewed change that:
 
 - updates the release script, the publishing workflows and their tests for one repository
 - confirms that `main` and `dev` are protected, and that the release script still works with those protections
@@ -23,7 +25,7 @@ The owner can lift the hold after a separate, reviewed change that:
 
 ### Order for a combined release
 
-This is the intended order once the hold is lifted. The owner approves npm, the website and the registry separately or together, for one exact commit. Merging a pull request approves none of them.
+This is the intended order once the whole hold is lifted. The owner approves npm, the website and the registry separately or together, for one exact commit. Merging a pull request approves none of them.
 
 1. Finish QA and any requested preview. Qualify the clean, pushed `dev` commit that contains `origin/main`. Check the version, the results of `npm run score:candidate` and the package verifier. Record the full commit ID and the SHA-512 integrity from `npm pack --json` in `packages/tooldrawer`. Recheck the candidate if it changes.
 2. For a new package version, [publish to npm](#publish-the-cli-from-an-agent) and verify the installed files against the candidate. The site must not advertise a version people can't install.
@@ -66,13 +68,13 @@ Treat a pull request from a fork as untrusted code until someone has read it.
 
 ### Publishing workflows
 
-Publishing is [on hold](#publishing-hold). `publish-npm.yml` and `publish-mcp.yml` start only by hand. No push or merge should ever start one. `publish-mcp.yml` still expects the earlier private repository and skips its job here.
+Publishing is [on hold](#publishing-hold). The npm workflow accepts only 0.12.0, once the owner asks for it. `publish-npm.yml` and `publish-mcp.yml` start only by hand. No push or merge should ever start one. `publish-mcp.yml` still expects the earlier private repository and skips its job here.
 
 #### Publish the CLI from an agent
 
-An agent may publish only after the hold is lifted and the owner has asked for that exact version and commit. Holding a GitHub or npm login is not approval. A site release, an npm publication and a registry entry each need the owner's instruction.
+An agent may publish only the version named in [the hold](#publishing-hold), and only after the owner has explicitly asked for it. The commit must be the exact `main` commit that was reviewed. Holding a GitHub or npm login is not approval. A site release, an npm publication and a registry entry each need the owner's instruction.
 
-When the workflow is migrated, keep these protections:
+Keep these protections:
 
 - Restrict the GitHub environment `npm-publish` to `main` and require the owner's approval for each deployment.
 - Trust exactly one GitHub Actions workflow in the npm package settings. Check the existing trusted publishers first. npm binds a publisher to the repository ID, so a replacement repository needs its own connection and a first publish within [two days](https://docs.npmjs.com/trusted-publishers/#trusted-publisher-configuration-expiry).
@@ -101,7 +103,7 @@ The registry stores metadata only. It checks that the publisher controls the `io
 
 `.github/workflows/publish-mcp.yml` publishes on manual dispatch from `main`. It checks that `/health` reports the workflow's commit, that `/mcp/server-card` matches `server.json` and that npm has the version with the right `mcpName`. It downloads `mcp-publisher` 1.8.36 with a pinned SHA-256, which matches the official checksum file. It signs in with GitHub OIDC and publishes with `--skip-existing`.
 
-This is part of [the publishing hold](#publishing-hold). Once it is lifted and the owner approves the entry:
+This is still part of [the publishing hold](#publishing-hold), and publishing npm 0.12.0 does not change that. Once the registry's hold is lifted and the owner approves the entry:
 
 1. Verify the approved version has been published to npm and the site release is live. The workflow refuses to run until the live server card matches `server.json`.
 2. Dispatch the migrated [registry workflow](../.github/workflows/publish-mcp.yml) on `main` after the release. The workflow checks the public registry after publishing. If verification fails, check the listing before retrying. A retry skips a version that already exists.
