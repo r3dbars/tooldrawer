@@ -152,7 +152,7 @@ export function renderChunkRecovery(
   msg.textContent = offline
     ? "Check your connection, then reload to try again."
     : switching
-      ? `ToolDrawer may have updated. Reload to open ${toolLabel || "this tool"} \u2014 unsaved work in this tab will be cleared.`
+      ? `ToolDrawer may have updated. Reload to open ${toolLabel || "this tool"}. Unsaved work in this tab will be lost.`
       : embedded && !canReload
         ? "This tool couldn\u2019t finish loading. Try again, or reopen the panel."
         : "ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";

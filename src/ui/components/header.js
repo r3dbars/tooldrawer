@@ -1,8 +1,7 @@
 // Render at build time so the tool name is available before JavaScript starts.
 export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch" data-td-control="extras.tool_switch" aria-haspopup="dialog" aria-controls="toolDrawer" aria-expanded="false" aria-label="Switch tool. Text to Speech is open.">
       <span class="sw-ico" id="toolSwitchIcon" aria-hidden="true"></span>
-      <span class="sw-name" id="toolSwitchName">Text to Speech</span>
-      <span class="sw-end" aria-hidden="true">
+      <span class="sw-title"><span class="sw-name" id="toolSwitchName">Text to Speech</span><span class="sw-end" aria-hidden="true">
         <span class="kbd sw-kbd" id="toolSwitchKbd"></span>
         <svg class="sw-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g class="sw-tray" stroke="none" shape-rendering="crispEdges">
           <path fill="#1b22c4" d="M2 6h20v15H2z"/>
@@ -12,7 +11,7 @@ export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch
           <path fill="#1b22c4" d="M18 17h2v2h-2zM20 15h2v2h-2zM14 17h2v2h-2z"/>
         </g>
         <path d="M8 12l4 4 4-4"/></svg>
-      </span>
+      </span></span>
     </button>`;
 
 // The one sound effects button. setupSound in sfx.js finds it by id, sets

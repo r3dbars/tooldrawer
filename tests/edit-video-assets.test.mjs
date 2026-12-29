@@ -40,7 +40,7 @@ function fixture(t, reply) {
     options.signal.throwIfAborted();
     return reply(requests.length, options, url);
   });
-  return { saved, opened, requests };
+  return { saved, opened, requests, store };
 }
 
 const pieces = (bytes, size, end) => new ReadableStream({
@@ -126,6 +126,100 @@ test("a checked file is saved once and opens without a connection", async t => {
   assert.equal(requests.length, 1);
   assert.deepEqual([...saved.keys()], [asset("silero.onnx").url]);
   assert.deepEqual([...opened], ["td-edit-video-v1"]);
+});
+
+// Use the real encoder's cache layout with a tiny stand-in for its pinned bytes.
+function encoderCache(t) {
+  const path = "nano/onnx/encoder_model_q4.onnx_data";
+  pin(t, "cohere-transcribe-2.0-nano-ONNX", path.slice(5), small);
+  const { saved, requests, store } = fixture(t, () => new Response(small));
+  const { url } = asset(path);
+  const notes = [], writes = [];
+  store.put = async (key, response) => {
+    const bytes = await response.arrayBuffer();
+    writes.push(key);
+    if (bytes.byteLength > small.length / 2) throw new DOMException("Entry too large", "UnknownError");
+    saved.set(key, new Response(bytes, { headers: response.headers }));
+  };
+  const load = signal => fetchVideoAsset(path, signal, undefined, n => notes.push(n));
+  return { load, saved, requests, store, url, notes, writes };
+}
+
+test("an encoder rejected as one cache entry is reused and checked on the next visit", async t => {
+  const { load, saved, requests, url, notes, writes } = encoderCache(t);
+  const first = await load();
+  assert.deepEqual(first, small);
+  first.fill(0);
+  assert.deepEqual(await load(), small);
+  assert.equal(requests.length, 1);
+  assert.ok(saved.size > 1);
+  assert.equal(writes.at(-1), url);
+  assert.deepEqual(notes.map(n => n.stage), ["cache_miss", "cache_hit"]);
+  const tail = [...saved.keys()].find(key => key !== url);
+  const damaged = new Uint8Array(await saved.get(tail).clone().arrayBuffer());
+  damaged[0] ^= 1;
+  saved.set(tail, new Response(damaged, { headers: saved.get(tail).headers }));
+  assert.deepEqual(await load(), small);
+  assert.ok(notes.some(n => n.err?.code === "hash_mismatch"));
+  assert.equal(requests.length, 2);
+  saved.delete(tail);
+  assert.deepEqual(await load(), small);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(await load(), small);
+  assert.equal(requests.length, 3);
+});
+
+test("a full cache never retries a whole file or leaves an incomplete encoder", async t => {
+  const { load, saved, requests, store, notes, writes } = encoderCache(t);
+  const put = store.put;
+  const full = () => { throw new DOMException("Full", "QuotaExceededError"); };
+  store.put = async (...args) => writes.length === 2 ? full() : put(...args);
+  assert.deepEqual(await load(), small);
+  assert.equal(writes.length, 2); // whole file rejected, one part stored before the quota ran out
+  assert.equal(saved.size, 0);
+  store.put = t.mock.fn(full);
+  assert.deepEqual(await load(), small);
+  assert.equal(store.put.mock.callCount(), 1);
+  assert.equal(saved.size, 0);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(notes.filter(n => n.err).map(n => n.err.code), ["quota_exceeded", "quota_exceeded"]);
+});
+
+test("cancelling a split save leaves nothing ready and cancelling a read preserves the copy", async t => {
+  const { load, saved, store, url, requests } = encoderCache(t);
+  const put = store.put, match = store.match;
+  const writer = new AbortController(), reader = new AbortController();
+  store.put = async (...args) => { await put(...args); writer.abort(); };
+  await assert.rejects(load(writer.signal), { name: "AbortError" });
+  assert.equal(saved.size, 0);
+  store.put = put;
+  assert.deepEqual(await load(), small);
+  store.match = async key => { if (key !== url) reader.abort(); return match(key); };
+  await assert.rejects(load(reader.signal), { name: "AbortError" });
+  store.match = match;
+  assert.deepEqual(await load(), small);
+  assert.equal(requests.length, 2);
+});
+
+test("a browser accepting the whole encoder keeps the original single entry", async t => {
+  const { load, saved, requests, store, url } = encoderCache(t);
+  store.put = async (key, response) => saved.set(key, response);
+  assert.deepEqual(await load(), small);
+  assert.deepEqual(await load(), small);
+  assert.deepEqual([...saved.keys()], [url]);
+  assert.equal(requests.length, 1);
+});
+
+test("an interrupted split write cannot strand parts after a whole file succeeds", async t => {
+  const { load, saved, requests, store, url } = encoderCache(t);
+  await load();
+  saved.delete(url); // Only the later parts made it to storage before the worker closed.
+  const other = "https://example.com/other";
+  saved.set(other, new Response("keep"));
+  store.put = async (key, response) => saved.set(key, response);
+  assert.deepEqual(await load(), small);
+  assert.deepEqual([...saved.keys()], [other, url]);
+  assert.equal(requests.length, 2);
 });
 
 test("a damaged saved copy is replaced", async t => {

@@ -26,6 +26,7 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
   expect(all.structuredContent.readyNow.map(t => t.id).sort()).toEqual([...directoryIds].sort());
   for (const tool of TOOL_REGISTRY) {
     const denied = !directoryIds.includes(tool.id);
+    expect((await request.get("/claude/" + tool.id)).status(), tool.id).toBe(denied ? 404 : 200);
     const direct = await invoke(tool.mcpToolName, tool.id === "voice" ? { text: "A short line." } : {}, denied);
     const routed = await invoke("open_tool", { tool_id: tool.id });
     if (denied) {
@@ -52,7 +53,7 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
   }
   await invoke("open_tool", { tool_id: "home", text: "private" }, true);
   await rpc("resources/read", { uri: "ui://tooldrawer/app-old.html" }, true);
-  expect((await request.get("/claude/voice")).status()).toBe(200);
+  expect((await request.get("/claude/home")).status()).toBe(200);
   expect((await request.get("/claude/audiobook")).status()).toBe(404);
   const support = await request.get("/support");
   expect(await support.text()).toContain("mailto:hello@tooldrawer.app");
@@ -64,7 +65,7 @@ for (const focused of [true, false]) {
     const result = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "home" } });
     const { contents: [ui] } = await rpc("resources/read", { uri: result._meta.ui.resourceUri });
     await page.goto("/health");
-    await page.route("https://tooldrawer.app/art/**", route => localMedia(route) ?? route.abort());
+    await page.route("https://tooldrawer.app/**", route => localMedia(route, { examples: true }) ?? route.abort());
     await page.setContent('<style>body{margin:0}iframe{border:none;width:100%;height:100vh}</style><iframe></iframe>');
     await page.evaluate(({ html, result }) => {
       const frame = document.querySelector("iframe");
@@ -85,15 +86,22 @@ for (const focused of [true, false]) {
     }, { html: ui.text, result });
     const app = page.frameLocator("iframe"), main = app.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", "home");
-    const featured = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"];
+    const featured = focused ? ["transcribe"] : [
+      "voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video",
+      "find-moments", "identify-speakers", "remove-music",
+    ];
+    const available = await rpc("tools/call", { name: "find_tool", arguments: {} });
+    expect(available.structuredContent.readyNow.map(t => t.id).sort()).toEqual([...featured].sort());
     await expect(main.locator(".lib-open")).toHaveCount(featured.length);
     const icon = main.locator(".lib-open img").first();
-    await expect(icon).toHaveAttribute("src", /\/art\/flat\/[^/]+\.svg$/);
-    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
-    await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(1);
-    await expect(main.locator(".lib-open strong").nth(0)).toHaveText("Make a voiceover from a script");
-    await expect(main.locator(".lib-open strong").nth(1)).toHaveText("Turn a recording into text");
-    await expect(main.locator(".lib-open strong").nth(2)).toHaveText("Remove a photo background");
+    await expect(icon).toHaveAttribute("src", /\/art\/tools\/[^/]+\.svg$/);
+    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(220);
+    await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(focused ? 0 : 1);
+    await expect(main.locator(".lib-open strong").nth(focused ? 0 : 1)).toHaveText("Turn a recording into text");
+    if (!focused) {
+      await expect(main.locator(".lib-open strong").nth(0)).toHaveText("Make a voiceover from a script");
+      await expect(main.locator(".lib-open strong").nth(2)).toHaveText("Remove a photo background");
+    }
     await expect(main).toContainText("No extra subscription");
     // The active filter's underline is a straight line, not an arc under "All".
     expect(await main.locator(".lib-filters button").evaluateAll(tabs => tabs.map(tab => {
@@ -106,6 +114,7 @@ for (const focused of [true, false]) {
       await page.screenshot({ path: test.info().outputPath("library-" + width + ".png") });
     }
     const search = main.getByRole("searchbox");
+    await expect(search).toHaveAttribute("placeholder", focused ? "Search tools" : "Search all " + featured.length + " tools");
     expect(await main.locator(".lib-star").evaluateAll(items => items.map(b => b.dataset.pin))).toEqual(featured);
     // A job no tool does gets a plain answer above the full list, and Enter opens nothing.
     await search.fill("translate this pdf into french");
@@ -115,7 +124,15 @@ for (const focused of [true, false]) {
     await expect(main).toHaveAttribute("data-panel", "home");
     await page.screenshot({ path: test.info().outputPath("library-no-tool.png") });
     await search.fill("make a voiceover");
-    await expect(main.locator(".lib-open").first()).toContainText("English voices · WAV");
+    if (focused) {
+      await expect(main.locator(".lib-results h3")).toHaveText("No clear match for this request.");
+      await expect(main.locator(".lib-open")).toHaveCount(1);
+      await expect(main.locator(".lib-open")).toContainText("Speech to Text");
+      await search.press("Enter");
+      await expect(main).toHaveAttribute("data-panel", "home");
+    } else {
+      await expect(main.locator(".lib-open").first()).toContainText("English voices · WAV");
+    }
     await search.fill("voice memo");
     await main.getByRole("button", { name: "Favorite Speech to Text" }).click();
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
@@ -124,7 +141,7 @@ for (const focused of [true, false]) {
     await expect(main.locator(".lib-open")).toHaveCount(1);
     await main.locator(".lib-open").click();
     await expect(main).toHaveAttribute("data-panel", "transcribe");
-    await expect(main.locator("#tx-readBtn")).toHaveCount(1);
+    await expect(main.locator("#tx-readBtn")).toHaveCount(focused ? 0 : 1);
     await main.locator("#tx-sampleBtn").click();
     const transcript = main.locator("#tx-output");
     await expect(transcript).toContainText(/my fellow americans/i, { timeout: 120000 });
@@ -153,7 +170,12 @@ test("@mcp directory browser fallback filters deep links and switcher", async ({
   await page.locator("#toolSwitch").click();
   await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);
   await page.locator("#drawerSearch").fill("read aloud");
+  await expect(page.locator("#drawerList h3")).toHaveText("No clear match for this request.");
   await expect(page.locator(".dr-item")).toHaveCount(0);
+  await page.locator("#drawerSearch").press("Enter");
+  await expect(page.locator("#toolDrawer")).toBeVisible();
+  await page.locator("#drawerClear").click();
+  await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);
   await page.locator("#drawerSearch").fill("speech to text");
   await expect(page.locator(".dr-item").first()).toHaveAttribute("data-tool", "transcribe");
   await expect(page.locator(".dr-item")).toHaveCount(1);

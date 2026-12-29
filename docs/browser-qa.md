@@ -43,6 +43,8 @@ Run `npm run qa:coverage` in a [heavy-job slot](agent-loop.md#heavy-job-slots) t
 
 ## Embedded browser regressions
 
+Playwright uses its pinned browser builds by default. For a local run with a compatible cached Playwright build, set `QA_WEBKIT_PATH` or `QA_FIREFOX_PATH` to its executable. Record the actual build with the result. The WebKit script-error proof also uses `QA_WEBKIT_PATH`.
+
 With a cross-browser Playwright configuration, run `embedded.spec.mjs` with `--grep 'open accessible panels|auto-sized chat panels|Grok Bot iPhone preserves|@host-output @(transcribe|clean-audio|cutout|upscale) '`. Keep the build fixed during the run. Changing the Worker bundle also changes the resource URI that the simulated host verified at startup.
 
 If several Linux WebKit tools reject the same recording before inference, check the media stack before investigating file delivery. Run `gst-inspect-1.0` for each of `qtdemux`, `avdec_aac`, `deinterleave`, `wavparse` and `id3demux` in the runner environment. The M1 lab uses the GStreamer Good and libav plug-ins. Verify that WebKit can decode `public/examples/street.m4a` and `public/examples/story.mp4` and rerun the actual export checks. Decoding alone does not confirm a successful export.
@@ -52,6 +54,8 @@ If several Linux WebKit tools reject the same recording before inference, check 
 Run `npm run qa -- tests/qa/start.spec.mjs tests/qa/field/onboarding.spec.mjs tests/qa/telemetry.spec.mjs` after changing the homepage or setup. Setup tests use a mock destination, so actual client installation and physical phone interaction stay unverified.
 
 Run `npm run qa -- tests/qa/e2e-images.spec.mjs` after changing Cutout or Upscale, or their reports. Each tool runs on the website and in a simulated ChatGPT card with synthetic pictures. The spec presses every control in its catalog, checks the saved file, and replays the reports through the Worker in memory. It covers basic, detailed and off on both surfaces, Global Privacy Control and Do Not Track, and one blocked model download per tool. With `E2E_PROD=1` the website and card flows run against production as `X-ToolDrawer-Probe: audit`, and `E2E_OUT=<file>` lists the event IDs to look up in PostHog.
+
+For an offline comparison of the preview and the saved pixels, export [`RUNTIME_CACHE`](#replay-cached-runtimes-in-local-chrome) and run `QA_MODEL_CACHE=1 npm run qa -- image-preview.spec.mjs image-export-proof.spec.mjs` in a slot. These two tests read pinned files directly because the installed video runtime differs from the upscaler's. Both check the website and a simulated panel.
 
 ## Image Generator
 
@@ -84,13 +88,17 @@ npm run loop:slot -- run --owner "local runtime replay" -- \
   npm run qa -- botanical-example.spec.mjs --grep "macaw.webp saves a 4x PNG"
 ```
 
-The helper checks every file before starting the command. Both `cdn.jsdelivr.net` and `fastly.jsdelivr.net` use the same checked bytes on loopback. Chrome gets a temporary launcher and trusts only the additional key generated for this run by Node and OpenSSL. Other nonlocal hostnames fail resolution. Neither a system certificate nor a browser preference is installed.
+The helper checks every file before starting the command. Both `cdn.jsdelivr.net` and `fastly.jsdelivr.net` use the same checked bytes on loopback. On the first CPU retry in a chat card, the Kokoro and Transformers 4.3.2 imports with `?session=1` use the same checked files. Other query strings are refused. Chrome gets a temporary launcher and trusts only the additional key generated for this run by Node and OpenSSL. Other nonlocal hostnames fail resolution. Neither a system certificate nor a browser preference is installed.
 
 Match the printed `qa_run` to the Playwright report. Check the counts for each host and inspect the saved output. A denied request, zero runtime GETs or a failed command fails the replay. The counts alone cannot prove inference or a successful export. Keep release and real delivery tests on their usual path without replay.
 
-## Photo Upscaler
+<a id="photo-upscaler"></a>
+
+## Image Upscaler
 
 Run `npm run qa -- --grep '@upscale|@embedded'` for real local models and the simulated host. Add `QA_DESIGN=1` to capture sample editors at phone and desktop widths. The 320 px file tests check both tile boundaries, transparency and the actual exported pixels. The host tests verify that neither a download nor an updated chat context is sent before the user chooses it.
+
+On a computer with hardware WebGPU, run `npm run qa -- upscale-gpu.spec.mjs --grep 'GPU restart after'` in a slot. It restarts the isolated test browser's GPU process after the preview appears. It checks both sides of the comparison and reopens the full-size and resized downloads. A blank PNG can still have the right dimensions.
 
 ## Repeat inference tests with fewer downloads
 

@@ -13,10 +13,13 @@ import { PHONON_VOICES } from "../src/tools/phonon-voices.js";
 import { CLARITY_BYTES, CLARITY_URL } from "../src/tools/edit-video/clarity.js";
 import { VIDEO_ASSETS, VIDEO_CACHE } from "../src/tools/edit-video/assets.js";
 import { DOWNLOAD_SIZE, DRAWERS } from "../src/tools/drawers.js";
-import { models, showModelNote } from "../src/ui/model-note.js";
+import { models, showModelNote, refreshModelNote } from "../src/ui/model-note.js";
 
 globalThis.__SITE_BUILD__ = true;
 const files = new Map([...VIDEO_ASSETS.map(file => [file.url, file.bytes]), [CLARITY_URL, CLARITY_BYTES]]);
+
+let answer = true;
+const asked = [];
 
 class Element extends EventTarget {
   constructor(tag) {
@@ -35,6 +38,13 @@ class Element extends EventTarget {
   closest() { return this.app; }
   remove() {}
   focus() {}
+  // The Delete question: press one of its two keys, or Escape.
+  showModal() {
+    asked.push(this.textContent);
+    if (answer === "escape") this.close("");
+    else this.children[2].children[answer ? 1 : 0].onclick();
+  }
+  close(value) { this.returnValue = value; this.dispatchEvent(new Event("close")); }
 }
 
 function page(t, saved, tool = {}, id = "edit-video", engine) {
@@ -62,8 +72,8 @@ function page(t, saved, tool = {}, id = "edit-video", engine) {
     delete: async name => buckets.delete(name),
   };
   const globals = {
-    document: Object.assign(new EventTarget(), { createElement: tag => new Element(tag), hidden: true, getElementById: () => ({ dataset: { engine } }) }),
-    window: Object.assign(new EventTarget(), { confirm: () => true }),
+    document: Object.assign(new EventTarget(), { createElement: tag => new Element(tag), hidden: true, body: new Element("body"), getElementById: () => ({ dataset: { engine } }) }),
+    window: new EventTarget(),
     location: new URL("https://tooldrawer.app/" + id),
     navigator: { onLine: true },
     MutationObserver: class { observe() {} disconnect() {} },
@@ -100,7 +110,7 @@ test("the stated size covers every pinned file", () => {
 test("nothing saved shows the size and no Delete button", async t => {
   const { note, remove } = page(t);
   await new Promise(r => setTimeout(r, 20));
-  assert.equal(note.textContent, "Cohere Transcribe 2 Nano · 580 MB on first use");
+  assert.equal(note.textContent, "Cohere Transcribe 2 Nano 580 MB download");
   assert.equal(remove.hidden, true);
 });
 
@@ -108,7 +118,7 @@ test("every file tool with a model has a line that says its size", async t => {
   // The drawer itself says the size only for a tool that downloadMB does not list.
   for (const { id } of DRAWERS.filter(tool => tool.id in downloadMB)) {
     const { note } = page(t, null, {}, id);
-    assert.match(note?.textContent ?? "", / MB on (?:open|first use)$/, id + ": add its model to models in src/ui/model-note.js");
+    assert.match(note?.textContent ?? "", / MB download$/, id + ": add its model to models in src/ui/model-note.js");
   }
   await new Promise(r => setTimeout(r, 20));
 });
@@ -172,6 +182,37 @@ test("a model saved by a job reads as ready without the two files the job never 
   }
 });
 
+test("Delete asks first, and Keep it or Escape keeps the files", async t => {
+  t.after(() => { answer = true; });
+  let released = 0;
+  const { buckets, note, remove } = page(t, [...files.keys()], { releaseModel: async () => { released++; } });
+  await until(() => /Ready on this device/.test(note.textContent));
+  for (answer of [false, "escape"]) {
+    asked.length = 0;
+    await remove.onclick();
+    assert.deepEqual(asked, ["Delete Cohere Transcribe 2 Nano?It will download again when you need it.Keep itDelete"]);
+    assert.equal(released, 0);
+    assert.equal(buckets.get(videoBucket).size, files.size);
+    assert.equal(remove.hidden, false);
+  }
+});
+
+test("captions needs all encoder parts and Delete clears those parts without touching detectors", async t => {
+  const { url, cacheParts: { urls } } = VIDEO_ASSETS.find(f => f.cacheParts);
+  const detector = VIDEO_ASSETS.find(f => f.path === "silero.onnx").url;
+  const speech = VIDEO_ASSETS.filter(f => f.path.startsWith("nano/")).map(f => f.url);
+  const { buckets, note, remove } = page(t, [...speech, detector, ...urls.slice(1, -1)], {}, "add-captions");
+  const entries = buckets.get(videoBucket);
+  entries.set(url, new Response("", { headers: { "x-tooldrawer-parts": String(urls.length) } }));
+  await until(() => !remove.hidden);
+  assert.doesNotMatch(note.textContent, /Ready/);
+  entries.set(urls.at(-1), new Response(""));
+  const complete = mount("add-captions");
+  await until(() => complete.note.textContent.includes("Ready on this device"));
+  await complete.remove.onclick();
+  assert.deepEqual([...entries.keys()], [detector]);
+});
+
 test("Delete removes older revisions too, and only this tool's files", async t => {
   let released = 0;
   const { buckets, note, remove } = page(t, [...files.keys(), "https://example.com/older-revision.onnx"],
@@ -182,7 +223,7 @@ test("Delete removes older revisions too, and only this tool's files", async t =
   assert.equal(released, 1);
   assert.deepEqual([...buckets.keys()], [compactBucket]);
   assert.equal(remove.hidden, true);
-  assert.match(note.textContent, /580 MB on first use/);
+  assert.match(note.textContent, /580 MB download/);
 });
 
 // Every pinned file of the tools whose files are listed by hand in src/ui/model-note.js.
@@ -221,7 +262,7 @@ test("the file list is never part of a page's first load", () => {
   }
 });
 
-test("Reframe Video footer renders all 5 Hugging Face model links and 23 MB on first use", async t => {
+test("Reframe Video footer renders all 5 Hugging Face model links and the 23 MB download", async t => {
   const { note, remove } = page(t, null, {}, "reframe-video");
   await new Promise(r => setTimeout(r, 20));
   const links = note.children.filter(c => typeof c === "object" && c.tag === "a");
@@ -240,6 +281,16 @@ test("Reframe Video footer renders all 5 Hugging Face model links and 23 MB on f
     assert.equal(a.rel, "noopener noreferrer");
     assert.match(a.title, /on Hugging Face$/);
   }
-  assert.equal(note.textContent, "LeanScene, YuNet, D-FINE Nano, LR-ASD, Silero VAD · 23 MB on first use");
+  assert.equal(note.textContent, "LeanScene, YuNet, D-FINE Nano, LR-ASD, Silero VAD 23 MB download");
   assert.equal(remove.hidden, true);
+});
+
+test("a finished job clears the download size, even when a file could not be saved", async t => {
+  const { note, remove } = page(t, [...files.keys()].slice(1));
+  await until(() => !remove.hidden);
+  assert.match(note.textContent, /580 MB download/);
+  refreshModelNote("edit-video");
+  await until(() => !/580/.test(note.textContent));
+  refreshModelNote("cleared");
+  await until(() => /580 MB download/.test(note.textContent));
 });

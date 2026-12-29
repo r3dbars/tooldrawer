@@ -155,7 +155,7 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, t
   };
   const ort = {
     env: { wasm: {}, webgpu: { device: Promise.resolve(device) } },
-    Tensor: class { constructor() { hold(this); } dispose() {} },
+    Tensor: class { constructor(type, data) { hold(this); gpu.inspect?.(data); } dispose() {} },
     InferenceSession: { create: async (model, given) => {
       if (given.executionProviders[0] === "wasm") return secondSession(model);
       sessions++;
@@ -174,7 +174,14 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, t
     constructor(w, h) { Object.assign(this, { width: w, height: h }); canvases.push(this); }
     getContext() {
       const data = this.data = new Uint8ClampedArray(this.width * this.height * 4);
-      return { fillRect() {}, drawImage: from => { if (from.data?.length === data.length) data.set(from.data); },
+      return { fillRect() { data[3] = 255; }, drawImage: from => {
+        if (from.data?.length === data.length) data.set(from.data);
+        // One source pixel, drawn over either clear space or opaque black.
+        if (from.pixel) {
+          const [r, g, b, a] = from.pixel, scale = data[3] ? a / 255 : 1;
+          data.set([r * scale, g * scale, b * scale, data[3] || a]);
+        }
+      },
         putImageData: f => { self.mask = f.data; data.set(f.data); }, getImageData: () => ({ data: data.slice() }) };
     }
     transferToImageBitmap() { return { width: this.width, height: this.height }; }
@@ -253,6 +260,15 @@ test("the mask makes nearly solid and nearly clear pixels exact", async () => {
   // A photo of the mask's own size, so no pixel moves.
   await w.send({ input: { ...photo(), width: SIDE, height: SIDE } });
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(i => w.self.mask[i * 4 + 3]), [0, 0, 5, 128, 250, 255, 255]);
+});
+
+test("the GPU model sees the color of a translucent edge before its alpha is applied", async () => {
+  const w = worker();
+  await w.send({ preload: true });
+  let rgb;
+  w.gpu.inspect = data => { rgb = [0, AREA, 2 * AREA].map(i => Math.round(data[i] * 255)); };
+  await w.send({ input: { ...photo(), pixel: [255, 170, 85, 51] } });
+  assert.deepEqual(rgb, [255, 170, 85]);
 });
 
 test("a load from saved files stops when there are none, and the first photo downloads", async () => {
@@ -372,6 +388,18 @@ test("a hole the second model sees as subject is filled, and a real gap stays op
   assert.equal(w.posted.filter(m => m.second).length, 2);
 });
 
+test("a half-clear patch around a filled hole comes out solid, not as a blotch", async () => {
+  // A dog's nose: the first hole is the lowest spot of an 80 px patch at half alpha.
+  const nose = holed();
+  for (let y = 672; y < 752; y++) for (let x = 412; x < 492; x++) if (nose[y * SIDE + x]) nose[y * SIDE + x] *= 0.6;
+  const o = opinion(), w = worker(o.options);
+  w.gpu.answers = [figure(), nose];
+  await w.send({ input: large() });
+  assert.deepEqual([w.posted.at(-1).holes, w.posted.at(-1).filled], [2, 1]);
+  assert.deepEqual([w.self.mask[at(450, 710)], w.self.mask[at(416, 676)], w.self.mask[at(488, 748)]], [255, 255, 255]);
+  assert.equal(w.self.mask[at(570, 710)], 0, "the real gap stays open");
+});
+
 test("a photo without holes never loads the second model", async () => {
   const o = opinion(), w = worker(o.options);
   await w.send({ input: large() });
@@ -391,6 +419,43 @@ test("the second model is read from its saved copy, and a damaged copy is replac
     }
     assert.deepEqual(o.given, ["second model", "second model"], "a session only ever gets verified bytes");
   }
+});
+
+test("a late second-model read keeps another tab's verified replacement", async () => {
+  for (const marked of [false, true]) {
+    const o = opinion({ damaged: true, marked }), { url, decoded } = o.options.second;
+    const saved = new Response("second model", { headers: marked ? { "x-tooldrawer-decoded": decoded } : {} });
+    const cache = await o.options.caches.open();
+    const match = cache.match;
+    cache.match = async key => {
+      const previous = await match(key);
+      cache.match = match;
+      o.store.set(url, saved);
+      return previous;
+    };
+    o.options.caches.open = async () => cache;
+    const w = worker(o.options);
+    w.gpu.answers = [figure(), holed()];
+    await w.send({ input: large() });
+    assert.deepEqual(o.fetched, []);
+    assert.equal(o.store.get(url), saved);
+    assert.deepEqual(o.given, ["second model"]);
+    assert.equal(w.posted.at(-1).filled, 1);
+  }
+});
+
+test("the second model can still check a photo when opening storage throws", async () => {
+  const o = opinion();
+  o.options.caches.open = () => { throw new DOMException("Blocked", "SecurityError"); };
+  const w = worker(o.options);
+  w.gpu.answers = [figure(), holed()];
+  await w.send({ input: large() });
+  assert.equal(o.fetched.length, 1);
+  assert.deepEqual(o.given, ["second model"]);
+  assert.deepEqual(w.posted.filter(m => m.recovered).map(m => m.recovered), [
+    { stage: "model_cache", name: "SecurityError", code: "cache_unavailable" },
+  ]);
+  assert.equal(w.posted.at(-1).filled, 1);
 });
 
 test("when the second model cannot run, the photo keeps the first mask and still saves", async () => {
@@ -541,7 +606,7 @@ test("a GPU failure sends the photo to the CPU and the page stays there", async 
 function canvases(t) {
   const made = [], old = { document: globalThis.document, OffscreenCanvas: globalThis.OffscreenCanvas };
   class Node extends EventTarget {
-    constructor(tag) { super(); Object.assign(this, { tag, style: {}, dataset: {}, children: [], width: 0, height: 0 }); this.clear(); if (tag === "canvas") made.push(this); }
+    constructor(tag) { super(); Object.assign(this, { tag, style: { setProperty() {} }, classList: { add() {}, remove() {}, toggle() {} }, dataset: {}, children: [], width: 0, height: 0 }); this.clear(); if (tag === "canvas") made.push(this); }
     append(...nodes) { this.children.push(...nodes); }
     remove() {}
     setAttribute() {}
@@ -576,7 +641,7 @@ test("a GPU restart never leaves a blank picture on the page or in a saved file"
   t.after(() => { URL.createObjectURL = create; });
   let shown;
   await cutout({ ...context(), activation: 1, cleanup() {}, show(...nodes) { shown = nodes; } }, new Blob(["photo"]));
-  const pic = shown[0].children[0], [, , white] = shown[2].children, color = shown[3].children[1];
+  const pic = shown[0].frame.children[1].children[0], [, , white] = shown[1].children, color = shown[2].children[1];
   assert.equal(pic.holds, "picture");
   for (const canvas of made) canvas.clear();
   white.onclick();

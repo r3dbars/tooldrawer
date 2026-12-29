@@ -15,6 +15,22 @@ async function digest(bytes) {
   return btoa(String.fromCharCode(...new Uint8Array(hash)));
 }
 
+// A reader can ignore its signal. Stop waiting so repair's finally block
+// closes the file and the next tab can recover the verified prefix.
+async function waitForPart(source, signal) {
+  if (!signal) return source;
+  let stop;
+  try {
+    return await Promise.race([source, new Promise((_, reject) => {
+      stop = () => reject(signal.reason);
+      if (signal.aborted) stop();
+      else signal.addEventListener("abort", stop, { once: true });
+    })]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 // Complete receipts match public/flux/engine.js. A partial receipt binds the
 // gaps as well as the pins. Neither substitutes for reading the actual blocks.
 async function receipt(model, name, file, state) {
@@ -132,7 +148,7 @@ export function createLocalModelCache(entry, { opfs, locks } = {}) {
       for (const index of missing) {
         signal?.throwIfAborted();
         const part = localModelPart(model, name, index);
-        const source = await readPart({ name, index, ...part }, signal);
+        const source = await waitForPart(readPart({ name, index, ...part }, signal), signal);
         signal?.throwIfAborted();
         if (!(source instanceof Uint8Array) || source.length !== part.bytes) fail("integrity");
         const bytes = new Uint8Array(source);

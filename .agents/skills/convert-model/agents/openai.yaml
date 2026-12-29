@@ -1,0 +1,3 @@
+interface:
+  display_name: "Convert Model"
+  short_description: "Turn a model into a checked browser file"

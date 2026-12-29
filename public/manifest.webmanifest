@@ -4,8 +4,8 @@
   "description": "Free AI tools powered by open-weight models and your own device.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#17171a",
+  "background_color": "#050506",
+  "theme_color": "#050506",
   "icons": [
     {
       "src": "/favicon.png",

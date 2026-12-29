@@ -23,7 +23,8 @@ registerHooks({
   },
 });
 const { mountDrawer } = await import("../src/tools/studio.js");
-const { finishedFiles } = await import("../src/tools/edit-video.js");
+const { editedTimings, finishedFiles, holdVideo } = await import("../src/tools/edit-video.js");
+const { runCaptions } = await import("../src/tools/edit-video/captions.js");
 const { actionsFor } = await import("../src/ui/craft/actions.js");
 const { colorSaveLabel } = await import("../src/tools/local-vision.js");
 const { onDiagnostic } = await import("../src/ui/metrics.js");
@@ -108,8 +109,9 @@ test("Start over asks once about unsaved edits, and keeping them keeps Undo", as
   assert.equal(leaving(), true);
   const editor = container.querySelector(".ev");
   button("Start over").click();
-  assert.match(dialog().textContent, /^Start over and lose your edits\? Save the video first to keep them\./);
+  assert.match(dialog().textContent, /^Start over and lose your edits\? Save first to keep them\./);
   assert.equal(dialog().querySelector("button").textContent, "Keep editing", "the safe answer comes first");
+  assert.match(dialog().querySelector("button").className, /\bprimary\b/, "the safe answer is the main key");
   button("Start over").click();
   assert.equal(globalThis.document.body.querySelectorAll("dialog").length, 1);
   answer("Keep editing");
@@ -405,6 +407,23 @@ test("the hint says the start and end stay, only when there is something there",
   }
 });
 
+test("the two halves of Clean up video show only when there are both to clean up", async t => {
+  const { load, container } = await open(t);
+  const shown = () => [...container.querySelector(".ev-helpers").children].filter(node => !node.hidden).map(node => node.textContent);
+  const um = { text: "Um,", filler: true, start: 0, end: 1 }, words = [{ text: "hello", start: 1, end: 2 }, { text: "there.", start: 4, end: 6 }],
+    gap = { text: "", pause: true, start: 2, end: 4 };
+  for (const [pieces, keys] of [
+    [[um, words[0], gap, words[1]], ["Clean up video", "Remove fillers", "Shorten pauses"]],
+    [[um, ...words], ["Clean up video"]],
+    [[words[0], gap, words[1]], ["Clean up video"]],
+    [words, []],
+  ]) {
+    fake.analyze = async () => ({ pieces: structuredClone(pieces), held: 0 });
+    await load("one.mp4");
+    assert.deepEqual(shown(), keys);
+  }
+});
+
 test("opening the tool with nothing left behind loads no editor", async t => {
   const { drawer, cleared, pass } = await open(t);
   drawer.onActivate();
@@ -456,7 +475,7 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
   t.after(onDiagnostic(({ event, action, fields }) => { if (event === "error") reports.push([fields.tool, action, fields.err_code, fields.err_site]); }));
   const { openVideo } = fake, broken = "This file could not be opened.";
   const refusals = [
-    ["unsupported_format", "Could not open this video. Choose an MP4, MOV or WebM file.", async () => { throw Object.assign(new Error(broken), { plain: true, code: "unsupported_format" }); }],
+    ["unsupported_format", "Could not open one.mp4. Choose an MP4, MOV or WebM file.", async () => { throw Object.assign(new Error(broken), { plain: true, code: "unsupported_format" }); }],
     ["too_large", `Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, async () => ({ ...await openVideo(), length: MAX_VIDEO_MINUTES * 60 + 1 })],
   ];
   // Add Captions also takes a video together with its timed words.
@@ -466,7 +485,7 @@ for (const id of ["edit-video", "add-captions"]) test(id + " reports a video it 
     drawer.acceptFiles([clip("one.mp4"), ...words]);
     await until(() => reports.length);
     await settle();
-    assert.equal(container.querySelector(".note").textContent, message);
+    assert.equal(container.querySelector(".note").textContent, words.length ? message.replace("one.mp4", "this video") : message);
     assert.deepEqual(reports.splice(0), [[id, "input_decode", code, "video_read"]]);
   }
 
@@ -505,6 +524,10 @@ test("an unchanged video opens Add captions on the original file, without export
   assert.equal(opened[0].file.type, "video/mp4");
   assert.equal(opened[1].id, "reframe-video");
   assert.equal(opened[1].file, opened[0].file);
+  const original = opened[0].file;
+  assert.deepEqual(editedTimings(original).map(({ text, start, end }) => [text, start, end]),
+    [["Um,", 0, 1], ["hello", 1, 3], ["there.", 3, 6]]);
+  assert.equal(editedTimings(new File([original], original.name, { type: original.type })), undefined);
 });
 
 test("a cut video is exported once for Add captions, without a download, and empty edits cannot go next", async t => {
@@ -528,6 +551,9 @@ test("a cut video is exported once for Add captions, without a download, and emp
   assert.equal(exports.length, 1, "the same cut is not exported again");
   assert.equal(opened[1].id, "add-captions");
   assert.equal(opened[1].file.name, "one-edited.mp4");
+  assert.equal(editedTimings(opened[0].file), undefined);
+  assert.deepEqual(editedTimings(opened[1].file).map(({ text, start, end }) => [text, start, end]),
+    [["hello", 0, 2], ["there.", 2, 5]]);
 
   fake.on.onCut(0, 2);
   await settle();
@@ -536,6 +562,92 @@ test("a cut video is exported once for Add captions, without a download, and emp
   button("Add captions").click();
   await settle();
   assert.equal(opened.length, 2);
+});
+
+test("the caption reader keeps an edit alive after its source closes and releases it on cancellation", async t => {
+  let file;
+  const { button, load, drawer, pass, cleared } = await open(t, [], "edit-video", {
+    openLocal: (_, result) => { file = result; },
+  });
+  await load("one.mp4");
+  button("Remove fillers").click();
+  button("Add captions").click();
+  await until(() => file);
+  const opening = Promise.withResolvers(), controller = new AbortController(), cleanup = [];
+  fake.openVideo = () => opening.promise;
+  const pending = runCaptions({ status() {}, signal: controller.signal, cleanup: f => cleanup.push(f) }, [file]);
+  drawer.dispose();
+  await pass(120000);
+  assert.deepEqual(cleared, [], "the other tool is still reading this file");
+  controller.abort();
+  for (const release of cleanup) release();
+  opening.resolve({ input: { dispose() {} }, length: 5 });
+  await assert.rejects(pending, { name: "AbortError" });
+  await settle();
+  assert.deepEqual(cleared, ["file-1"]);
+});
+
+test("an unopened transfer does not keep a private file forever", async t => {
+  let file;
+  const { button, load, drawer, pass, cleared } = await open(t, [], "edit-video", {
+    openLocal: (_, result) => { file = result; },
+  });
+  await load("one.mp4");
+  button("Remove fillers").click();
+  button("Add captions").click();
+  await until(() => file);
+  drawer.dispose();
+  await pass(59000);
+  assert.deepEqual(cleared, []);
+  await pass(2000);
+  assert.deepEqual(cleared, ["file-1"]);
+});
+
+test("a late reader and a second destination each keep the same export until done", async t => {
+  let first, second;
+  const { button, load, drawer, pass, cleared } = await open(t, [], "edit-video", {
+    openLocal: (id, file) => { if (id === "reframe-video") first = file; else second = file; },
+  });
+  await load("one.mp4");
+  button("Remove fillers").click();
+  button("Reframe").click();
+  await until(() => first);
+  button("Add captions").click();
+  await until(() => second);
+  drawer.dispose();
+  await pass(30000);
+  const release = [];
+  for (const file of [first, second]) holdVideo({ cleanup: f => release.push(f) }, file);
+  assert.equal(release.length, 2);
+  await pass(60000);
+  assert.deepEqual(cleared, [], "both readers started after the original editor closed");
+  release[1]();
+  await settle();
+  assert.deepEqual(cleared, [], "the first tool still needs the file");
+  release[0]();
+  await settle();
+  assert.deepEqual(cleared, ["file-1"]);
+});
+
+test("an incomplete word clock falls back to analyzing the transferred file", async t => {
+  let transferred;
+  const { button, load } = await open(t, [], "edit-video", {
+    openLocal: (id, file) => { transferred = file; },
+  });
+  fake.analyze = async () => ({ pieces: [
+    { text: "Hi", start: 0.5, end: 0.5 }, { text: "there.", start: 2, end: 3 },
+  ] });
+  await load("one.mp4");
+  button("Add captions").click();
+  await until(() => transferred);
+  assert.equal(editedTimings(transferred), undefined);
+  const analyzing = new Error("Fresh analysis started");
+  fake.analyze = async (_pcm, _post, _signal, options) => {
+    assert.equal(options.wordsOnly, true);
+    throw analyzing;
+  };
+  const ctx = { status() {}, signal: new AbortController().signal };
+  await assert.rejects(runCaptions(ctx, [transferred]), error => error === analyzing);
 });
 
 test("Save and the next tool share one export", async t => {
@@ -577,4 +689,47 @@ test("cancelling the export leaves the next tool unopened", async t => {
   await settle();
   await until(() => !container.querySelector(".output").inert);
   assert.deepEqual(opened, []);
+});
+
+test("a cancelled handoff can be retried before the first export finishes", async t => {
+  const opened = [], attempts = [];
+  const { button, load, cleared } = await open(t, [], "edit-video", {
+    openLocal: id => opened.push(id),
+  });
+  await load("one.mp4");
+  button("Remove fillers").click();
+  fake.hold = () => new Promise(done => attempts.push(done));
+  button("Add captions").click();
+  await until(() => attempts.length === 1);
+  button("Cancel").click();
+  assert.equal(button("Reframe").disabled, false);
+  button("Reframe").click();
+  await until(() => attempts.length === 2);
+  attempts[0]();
+  await settle();
+  assert.deepEqual(cleared, ["file-1"]);
+  assert.deepEqual(opened, []);
+  assert.equal(button("Add captions").disabled, true, "the old export cannot unlock the current one");
+  attempts[1]();
+  await until(() => opened.length > 0);
+  assert.deepEqual(opened, ["reframe-video"]);
+});
+
+test("a late host reply after a cancelled replacement leaves the video edits protected", async t => {
+  const { button, load, leaving, drawer, answer, name } = await open(t);
+  const reply = Promise.withResolvers();
+  const offer = t.mock.fn(() => reply.promise);
+  setHostSave(offer);
+  t.after(() => setHostSave(undefined));
+  await load("one.mp4");
+  button("Remove fillers").click();
+  button("Save video").click();
+  await until(() => offer.mock.callCount());
+  drawer.acceptFiles([clip("two.mp4")], { via: "drop" });
+  answer("Discard edits");
+  button("Cancel").click();
+  assert.equal(name(), "one.mp4");
+  reply.resolve(true);
+  await settle();
+  assert.equal(leaving(), true);
 });

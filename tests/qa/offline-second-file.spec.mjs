@@ -1,12 +1,15 @@
 // A tool that finished one file keeps working when the connection goes. These tools end
 // their worker after each file, so the next one opens the worker and its libraries again.
 // Playwright turns the browser's HTTP cache off while a route is set, and that cache is what
-// this checks. So this uses a context of its own, with no routes.
+// the disconnected runs check. Give each one its own context with no routes.
 import { createReadStream, readFileSync } from "node:fs";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { expect, test } from "@playwright/test";
 import { qaRunUrl } from "../../scripts/loop/qa-run.mjs";
+import { VIDEO_ASSETS } from "../../src/tools/edit-video/assets.js";
+import { validEvent } from "../../src/worker/event-schema.js";
+import { intercepted } from "./capture-metrics.mjs";
+import { expect, test } from "./fixture.mjs";
 import { savedModels } from "./helpers/media-inference.mjs";
 
 // A trace would keep a copy of every model.
@@ -17,8 +20,6 @@ for (const [id, bucket, first, second, save] of [
   ["identify-speakers", "td-identify-speakers-v1", "jfk.wav", "podcast.mp3", "Save JSON"],
   ["remove-music", "td-remove-music-v1", "jfk.wav", "podcast.mp3", "Save voice WAV"],
   ["reframe-video", "td-reframe-video-v1", "story.mp4", "story.mp4", "Save video"],
-  // Not Add Captions or Remove Fillers & Pauses. Their 423 MB model file does not fit in
-  // the Cache Storage of a test's private context, so check them in a real profile.
 ]) test(`@${id} @site a second file finishes and saves with the connection gone`, async ({ browser, baseURL }) => {
   expect(new URL(baseURL).hostname).toBe("127.0.0.1");
   // Reframe Video's models are kept by a run with QA_MODEL_CACHE=1.
@@ -82,4 +83,43 @@ for (const [id, bucket, first, second, save] of [
     server.closeAllConnections();
     server.close();
   }
+});
+
+// The shared speech encoder can exceed a private context's single-entry limit.
+// Let the real worker save it. Each navigation discards the previous worker
+// and any bytes it managed to keep in memory.
+test("@add-captions @edit-video @site switching tools reuses the saved speech model", async ({ page, baseURL, modelOrigin }) => {
+  test.skip(!modelOrigin, "Set QA_MODEL_CACHE=1 to replay the pinned speech and editing models");
+  const encoder = VIDEO_ASSETS.find(f => f.path === "nano/onnx/encoder_model_q4.onnx_data");
+  const speech = new Set(VIDEO_ASSETS.filter(f => f.path.startsWith("nano/")).map(f => f.url));
+  const requests = [], events = [];
+  await page.route(new URL("/api/events", baseURL).href, route => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.fallback();
+    const batch = req.postDataJSON();
+    intercepted.add(req);
+    events.push(...batch);
+    return route.fulfill({ status: 202, headers: { "x-accepted-events": String(batch.length) } });
+  });
+  page.context().on("request", request => {
+    if (request.method() === "GET" && speech.has(request.url())) requests.push(request.url());
+  });
+  const run = async id => {
+    await page.goto(qaRunUrl(new URL("/" + id, baseURL)));
+    const panel = page.locator(`main[data-panel="${id}"]`);
+    // The samples are already timed, so only a real file reads the speech model.
+    await panel.locator('input[type="file"]').setInputFiles("public/examples/story.mp4");
+    if (id === "edit-video") await expect(panel.locator(".ev-text")).toContainText(/kite/i, { timeout: 60_000 });
+    else await expect(panel.getByRole("button", { name: "Save video" })).toBeEnabled({ timeout: 60_000 });
+    await expect(page.locator(".model-note")).toContainText("Ready on this device");
+  };
+  await run("add-captions");
+  expect(requests.filter(url => url === encoder.url)).toHaveLength(1);
+  requests.length = 0;
+  await run("edit-video");
+  await run("add-captions");
+  expect(requests).toEqual([]);
+  expect(events.length).toBeGreaterThan(0);
+  expect(events.every(({ probe, qa_run, ...event }) => probe === "audit" && qa_run === process.env.QA_RUN &&
+    event.basic && event.surface === "web" && validEvent(event))).toBe(true);
 });

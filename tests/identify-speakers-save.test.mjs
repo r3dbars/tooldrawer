@@ -20,8 +20,108 @@ installIdentifySpeakersHooks();
 const { setHostSave } = await import("../src/tools/controls.js");
 const { checkReports } = await import("./reports.mjs");
 
+async function attach(h, file) {
+  const input = h.container.querySelector(".is-toolbar-actions input");
+  input.files = [file];
+  await input.onchange();
+}
+
 test("identify-speakers save and unsaved-edit protection", async (suite) => {
   checkReports(suite, "identify-speakers");
+
+  await suite.test("undoing a rename preserves the previous reassignment until the next Undo", async t => {
+    const h = await openHarness(t);
+    await h.load("dialogue.wav");
+    h.reassignFirstTurn("speaker_2");
+    h.renameFirst("Host");
+    const undo = h.findBtn("Undo");
+    assert.equal(undo.hidden, false);
+    assert.equal(undo.attributes["aria-label"], "Undo last rename");
+    undo.click();
+    assert.equal(h.container.querySelector(".is-chip-name").value, "Speaker 1");
+    assert.equal(h.container.querySelector(".is-turn").dataset.speakerId, "speaker_2");
+    assert.equal(undo.attributes["aria-label"], "Undo last reassignment");
+    h.assertProtected("reassignment remains unsaved after undoing the rename");
+    undo.click();
+    assert.equal(h.container.querySelector(".is-turn").dataset.speakerId, "speaker_1");
+    assert.equal(undo.hidden, true);
+    h.assertNotProtected("both edits were undone");
+  });
+
+  await suite.test("a last line that ends just after the recording is kept, and ends with it", async t => {
+    const { timingIssue, endInside } = await import("../src/tools/identify-speakers/view.js");
+    const line = end => [{ start: 8, end, text: "Bye." }];
+    for (const end of [12, 12.005, 12.5]) {
+      assert.equal(timingIssue(line(end), 12), "");
+      assert.equal(endInside(line(end), 12)[0].end, 12);
+    }
+    assert.equal(endInside(line(11), 12)[0].end, 11);
+    assert.match(timingIssue(line(12.6), 12), /past the end/);
+    assert.match(timingIssue([{ start: 12, end: 12.2, text: "Bye." }], 12), /past the end/);
+  });
+
+  await suite.test("out-of-range timestamps keep the detected turns, transcript and unsaved corrections", async t => {
+    const h = await openHarness(t);
+    const cue = (start, end, text) => new File([JSON.stringify({ chunks: [{ timestamp: [start, end], text }] })], "words.json");
+    await h.load("interview.wav", [cue(660, 690, "Unrelated cue.")]);
+    assert.match(h.inlineNote().textContent, /past the end of this recording/);
+    const root = h.container.querySelector(".is-root");
+    assert.ok(root.firstChild === h.inlineNote(), "show the initial warning before long speaker lists");
+    assert.doesNotMatch(h.container.textContent, /Unrelated cue|Transcript aligned/);
+    assert.equal(h.container.querySelectorAll(".is-turn").length, 3);
+    await attach(h, cue(8, 12, "A line that fits."));
+    assert.match(h.container.textContent, /A line that fits/);
+    h.renameFirst("Host");
+    const turns = h.container.querySelector(".is-turns").textContent;
+    await attach(h, cue(9, 20, "Also unrelated."));
+    assert.match(h.inlineNote().textContent, /past the end of this recording/);
+    assert.ok(root.firstChild !== h.inlineNote(), "subsequent warnings belong by the attachment control");
+    assert.equal(h.container.querySelector(".is-turns").textContent, turns);
+    assert.equal(h.container.querySelector(".is-chip-name").value, "Host");
+    h.assertProtected("rejected replacement keeps the edited alignment");
+    h.findBtn("Undo").click();
+    assert.equal(h.container.querySelector(".is-chip-name").value, "Speaker 1");
+    assert.doesNotMatch(JSON.stringify(h.entries), /Unrelated cue|Also unrelated|A line that fits/);
+  });
+
+  await suite.test("unplayable transcript lines cannot replace detected turns or an edited transcript", async t => {
+    const h = await openHarness(t);
+    const file = (...segments) => new File([JSON.stringify({ segments })], "lines.json");
+    const valid = { start: 2, end: 4, text: "Earlier line." };
+    const reversed = { start: 4, end: 3, text: "Reversed line." };
+    await h.load("dialogue.wav", [file(reversed)]);
+    assert.match(h.inlineNote().textContent, /end time after its start/);
+    assert.doesNotMatch(h.container.textContent, /Reversed line|Transcript aligned/);
+    assert.equal(h.container.querySelectorAll(".is-turn").length, 3);
+    await attach(h, file(valid));
+    const aligned = h.container.querySelectorAll(".is-turn");
+    assert.equal(aligned.length, 2, "valid line spans two speakers");
+    assert.match(aligned[0].textContent, /Earlier/);
+    assert.match(aligned[1].textContent, /line\./);
+    h.renameFirst("Host");
+    const turns = h.container.querySelector(".is-turns").textContent;
+    for (const [start, end] of [[1, 1], [-8, -3], [7, undefined], [6, 5]]) {
+      await attach(h, file(valid, { start, end, text: "Broken line." }));
+      assert.match(h.inlineNote().textContent, /end time after its start/);
+      assert.equal(h.container.querySelector(".is-turns").textContent, turns);
+      assert.equal(h.container.querySelector(".is-chip-name").value, "Host");
+      h.assertProtected("rejected changes cannot discard a correction");
+    }
+    h.findBtn("Undo").click();
+    assert.equal(h.container.querySelector(".is-chip-name").value, "Speaker 1");
+  });
+
+  await suite.test("a transcript cannot manufacture speaker turns over silence", async t => {
+    const h = await openHarness(t);
+    fake.runDiarizationInWorker = async () => ({ durationSec: 5, speakerCount: 0, turns: [], speakers: [], transcriptAligned: false });
+    await h.load("silence.wav", [new File(["1\n00:00:00,100 --> 00:00:01,500\nA line.\n"], "words.srt")]);
+    assert.match(h.container.textContent, /No speech detected/);
+    assert.doesNotMatch(h.container.textContent, /Transcript aligned|A line\./);
+    assert.equal(h.container.querySelector(".is-exports").hidden, true);
+    assert.equal(h.findBtn("Save JSON").disabled, true);
+    assert.equal(h.findBtn("Attach transcript").hidden, true);
+    h.assertNotProtected("no turns or edits to lose");
+  });
 
   await suite.test("legitimate browser save clears unsaved guard synchronously, updates saveNotice, and keeps telemetry private", async (t) => {
     const h = await openHarness(t, { standalone: true });
@@ -47,6 +147,20 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     const serialized = JSON.stringify(h.entries);
     assert.ok(!serialized.includes("SecretSpeaker99"), "renamed speaker text leaked into telemetry");
     assert.ok(!serialized.includes("private-interview-42"), "filename leaked into telemetry");
+  });
+
+  await suite.test("a transcript error clears after a rename, merge or reassignment", async (t) => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("note-clip.wav");
+    for (const edit of [() => h.renameFirst("Host"), () => h.reassignFirstTurn(), () => h.mergeSecondIntoFirst()]) {
+      const input = h.container.querySelector(".is-toolbar-actions input");
+      input.files = [new File(["not a transcript"], "notes.json", { type: "application/json" })];
+      await input.onchange();
+      assert.notEqual(h.inlineNote().textContent, "");
+      edit();
+      assert.equal(h.inlineNote().textContent, "");
+      assert.equal(h.inlineNote().hidden, true);
+    }
   });
 
   await suite.test("Undo after confirmed save protects changed state; Undo back to saved or initial state is clean", async (t) => {
@@ -96,6 +210,68 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
 
     h.findBtn("Save JSON").click();
     h.assertNotProtected("saving aligned transcript clears guard");
+  });
+
+  await suite.test("an attachment that finishes after switching tools cannot replace the timeline or clear Undo", async t => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("interview.wav");
+    h.mergeSecondIntoFirst();
+    const read = Promise.withResolvers();
+    const picker = h.container.querySelector(".is-toolbar-actions input");
+    picker.files = [{ name: "late.srt", arrayBuffer: () => read.promise }];
+    const pending = picker.onchange();
+    h.drawer.onDeactivate();
+    h.drawer.onActivate();
+    read.resolve(new TextEncoder().encode("1\n00:00:00,200 --> 00:00:03,000\nLate words.\n").buffer);
+    await pending;
+    assert.doesNotMatch(h.container.textContent, /Late words/);
+    assert.equal(h.findBtn("Undo").hidden, false);
+    h.findBtn("Undo").click();
+    h.assertNotProtected("undoing the only edit restores the original timeline");
+  });
+
+  await suite.test("a transcript picker from an earlier visit cannot deliver a new selection", async t => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load();
+    const picker = h.container.querySelector(".is-toolbar-actions input");
+    h.drawer.onDeactivate();
+    h.drawer.onActivate();
+    assert.equal(picker.onchange, null);
+    const fresh = h.container.querySelector(".is-toolbar-actions input");
+    fresh.files = [new File(["1\n00:00:00,100 --> 00:00:02,000\nNew words.\n"], "notes.srt")];
+    await fresh.onchange();
+    assert.match(h.container.textContent, /New words/);
+  });
+
+  await suite.test("edits made during a slow transcript read keep their Undo history", async t => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load();
+    const read = Promise.withResolvers();
+    const picker = h.container.querySelector(".is-toolbar-actions input");
+    picker.files = [{ name: "slow.srt", arrayBuffer: () => read.promise }];
+    const pending = picker.onchange();
+    h.mergeSecondIntoFirst();
+    read.resolve(new TextEncoder().encode("1\n00:00:00,100 --> 00:00:02,000\nOlder text.\n").buffer);
+    await pending;
+    assert.doesNotMatch(h.container.textContent, /Older text/);
+    h.findBtn("Undo").click();
+    h.assertNotProtected("undoing the newer edit restores the original timeline");
+  });
+
+  await suite.test("initial UTF-16 subtitles and unsaved speaker edits survive a damaged replacement", async t => {
+    const h = await openHarness(t, { standalone: true });
+    const cue = "1\r\n00:00:00,500 --> 00:00:01,500\r\nCafé & tea 2 < 5.";
+    await h.load("clip.wav", [new File([Buffer.from("\uFEFF" + cue, "utf16le")], "original.srt")]);
+    assert.match(h.container.textContent, /Café & tea 2 < 5\./);
+    h.renameFirst("Host");
+    const picker = h.container.querySelector(".is-toolbar-actions input");
+    picker.files = [new File([Buffer.from(cue.replace("tea", "secret"), "latin1")], "replacement.srt")];
+    await picker.onchange();
+    assert.match(h.container.textContent, /UTF-8/);
+    assert.match(h.container.textContent, /Café & tea 2 < 5\./);
+    assert.equal(h.container.querySelector(".is-chip-name").value, "Host");
+    h.assertProtected("the failed replacement must preserve the pending rename");
+    assert.doesNotMatch(JSON.stringify(h.entries), /secret|Café|replacement\.srt/);
   });
 
   await suite.test("browser save failure preserves unsaved edits, shows inline note, and reports export error once", async (t) => {

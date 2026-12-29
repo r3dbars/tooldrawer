@@ -330,6 +330,39 @@ test("@cutout holes inside the subject are double-checked by a second model and 
   expect(a.corner, "backdrop removed").toBe(0);
 });
 
+test("@cutout reopening with a saved CPU model still repairs the next photo's eyes", async ({ page }) => {
+  test.setTimeout(400_000);
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined });
+    // The badge can appear as soon as the browser finds a saved copy, before
+    // the worker has actually loaded it. Observe that reply without a delay.
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (job, ...args) {
+      if (job?.cached && job.preload) this.addEventListener("message", ({ data }) => {
+        if (data.loaded && data.cache) window.openedSavedModel = true;
+      });
+      return send.call(this, job, ...args);
+    };
+  });
+  const requests = secondModelRequests(page);
+  await page.goto("/cutout");
+  const main = page.getByRole("main").filter({ visible: true });
+  const save = main.getByRole("button", { name: "Save transparent PNG", exact: true });
+  await main.locator('input[type="file"]').setInputFiles(await studioShot(page, 640, 480));
+  await expect(save).toBeEnabled({ timeout: 150_000 });
+  await page.reload();
+  await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device", { timeout: 60_000 });
+  await page.waitForFunction(() => window.openedSavedModel, null, { timeout: 60_000 });
+  expect(requests, "opening a saved model does not fetch IS-Net").toEqual([]);
+  await main.locator('input[type="file"]').setInputFiles(await darkEyedDog(page));
+  await expect(save).toBeEnabled({ timeout: 180_000 });
+  const a = await eyes(page, await download(page, save, /-cutout\.png$/));
+  expect(a.left, "left eye kept after reopening").toBeGreaterThanOrEqual(128);
+  expect(a.right, "right eye kept after reopening").toBeGreaterThanOrEqual(128);
+  expect(a.corner).toBe(0);
+  expect(requests.length, "IS-Net loaded for the photo").toBeGreaterThan(0);
+});
+
 test("@cutout when the second model cannot load, the cutout keeps the first model's mask", async ({ page }) => {
   test.setTimeout(400_000);
   await page.context().route(ISNET, route => route.abort());

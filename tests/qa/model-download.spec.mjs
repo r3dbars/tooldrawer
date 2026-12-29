@@ -23,9 +23,9 @@ test("@site @upscale cancel stops automatic loading across reloads", async ({ pa
   await expect.poll(() => requests).toBe(1);
   await page.getByRole("button", { name: "Cancel model download" }).click();
   resume();
-  await expect(page.locator(".model-note")).toContainText("on first use");
+  await expect(page.locator(".model-note")).toContainText("MB download");
   await page.reload();
-  await expect(page.locator(".model-note")).toContainText("on first use");
+  await expect(page.locator(".model-note")).toContainText("MB download");
   await expect(page.locator(".open-download")).toBeHidden();
   expect(requests).toBe(1);
 });
@@ -33,7 +33,7 @@ test("@site @upscale cancel stops automatic loading across reloads", async ({ pa
 test("@site @clean-audio Data Saver waits for an explicit action", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   await page.goto("/clean-audio");
-  await expect(page.locator(".model-note")).toContainText("on first use");
+  await expect(page.locator(".model-note")).toContainText("MB download");
   await page.getByRole("button", { name: "Try a sample" }).click();
   await expect(page.getByRole("button", { name: "Save clean WAV" })).toBeVisible({ timeout: 60000 });
   await expect(page.locator(".model-note .ready")).toBeVisible();

@@ -6,31 +6,32 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050506">
 <title>Free MCP server for text to speech and transcription | ToolDrawer</title>
 <meta name="description" content="Transcribe a voice memo in ChatGPT or Claude, or save a voiceover and subtitles from your terminal. ToolDrawer runs on your device for free with no ToolDrawer account.">
 <link rel="canonical" href="https://tooldrawer.app/install">
-<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=7">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v=7">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=7">
 <link rel="alternate" type="text/markdown" href="/install.md">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tooldrawer.app/install">
 <meta property="og:title" content="Free MCP server for text to speech and transcription">
 <meta property="og:description" content="Transcribe a voice memo in ChatGPT or Claude, or save a voiceover and subtitles from your terminal. ToolDrawer runs on your device for free with no ToolDrawer account.">
-<meta property="og:image" content="https://tooldrawer.app/art/minimal/share.jpg?v=6">
-<meta property="og:image:alt" content="ToolDrawer. Give your AI a tool drawer. An open drawer holds photo, headphone and microphone tools.">
+<meta property="og:image" content="https://tooldrawer.app/art/minimal/share.jpg?v=7">
+<meta property="og:image:alt" content="ToolDrawer. Give your AI a tool drawer. AI tools for the computer you already own.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://tooldrawer.app/art/minimal/share.jpg?v=6">
+<meta name="twitter:image" content="https://tooldrawer.app/art/minimal/share.jpg?v=7">
 <link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/page/page.css">
 <link rel="stylesheet" href="/install/install.css">
 <link rel="modulepreload" href="/install/logic.js">
 <!-- Draw the page once its tabs are set, or every client shows first and then jumps away. -->
 <script type="module" src="/install/install.js" blocking="render"></script>
 </head>
 <body>
-<header>
-  <a class="brand" href="/" aria-label="ToolDrawer home"><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="td-wordmark" viewBox="0 -2 1336 170" fill="currentColor"><g class="initial" transform="translate(84 0)"><path d="M-75 0H75Q82 0 82 7V32Q82 39 75 39H23V157Q23 164 16 164H-16Q-23 164 -23 157V39H-75Q-82 39 -82 32V7Q-82 0 -75 0Z"/><path class="td-handle" fill="#ff5428" stroke="#ff5428" stroke-width="2" d="M-18 15H18a5 5 0 0 1 0 10H-18a5 5 0 0 1 0-10Z"/></g><g class="spelling"><path d="M202 167q-21 0-36.5-8T142 136.5t-8-33.5 8-33.5T165.5 47t36.5-8q22 0 37 8t23 22.5 8 33.5-8 33.5-23 22.5-37 8m0-33q7 0 11.5-4t6.5-11 2-16q0-10-2-17t-6.5-10.5T202 72q-6 0-10.5 3.5t-7 10.5-2.5 17q0 9 2.5 16t7 11 10.5 4"/><path d="M347 167q-22 0-37-8t-23-22.5-8-33.5 8-33.5T310 47t37-8q21 0 36 8t23 22.5 8 33.5-8 33.5-23 22.5-36 8m0-33q6 0 10.5-4t7-11 2.5-16q0-10-2.5-17t-7-10.5T347 72q-7 0-11.5 3.5t-7 10.5-2.5 17q0 9 2.5 16t7 11 11.5 4"/><path d="M433 0H465Q472 0 472 7V157Q472 164 465 164H433Q426 164 426 157V7Q426 0 433 0Z"/><path d="M493 0H553Q580 0 600 10T630.5 38.5T641 82Q641 108 630.5 126.5T600 154T553 164H493Q486 164 486 157V7Q486 0 493 0ZM533 37V127H551Q564 127 573.5 123T588 109T593 82Q593 65 588 55T573.5 41T550 37Z"/><path d="M652 157V48q0-7 7-7h32q7 0 7 7v17h1q4-14 11.5-20t18.5-6q4 0 7 .6q5 1 5 7v25q0 7-7 5.5q-5-1.1-10-1.1q-7 0-13 3t-9 8.5-3 12.5v57q0 7-7 7h-33q-7 0-7-7Z"/><path d="M789 166q-13 0-22.5-4t-15-11.5T746 130q0-10 3.5-17t10.5-11.5 15.5-7T794 91q12-1 18.5-2t9.5-3 3-6q0-3-2-5.5t-5-3.5-8-1q-12 0-16 7q-2 4-7 3.5L757 78Q749 77 752 70C759 51 779 39 811 39q13 0 24.5 3.5t19.5 9T867.5 64t4.5 16V157Q872 164 865 164H835Q828 164 828 157V147H827q-4 7-9.5 11t-12.5 6-16 2Zm15-27q6 0 10.5-2.5t7.5-6.5 3-9v-11q-1 1-3.5 1.5l-5 1-5 1q-2.5.5-5.5 1.5-5 1-8.5 2.5t-5.5 4-2 6.5q0 3 2 5.5t5 4 7 1.5Z"/><path d="M924 164Q918 164 916 158L883 49Q880.5 41 889 41H924Q930 41 931 47L938 80Q943 104 947 128Q952 102 957 80L965 47Q966 41 972 41H1002Q1008 41 1009 47L1017 80Q1022 102 1027 128Q1031 104 1036 80L1043 47Q1044 41 1050 41H1085Q1093.5 41 1091 49L1058 158Q1056 164 1050 164H1013Q1007 164 1005 158L994 123Q990 109 987 93Q984 109 980 123L969 158Q967 164 961 164Z"/><path d="M1166 167q-21 0-36.5-8t-23.5-22-8-34q0-19 8-33.5t23-22.5 35-8q15 0 27 4.5t21 13 13.5 20 4.5 26.5V106Q1230 113 1223 113H1143Q1144 137 1167 137Q1178 137 1185 129Q1188 125 1193 126L1221 130Q1229 131 1226 138Q1220 152 1204 159.5T1166 167ZM1143 89H1187Q1186 70 1165 70Q1146 70 1143 89Z"/><path d="M1240 157V48q0-7 7-7h32q7 0 7 7v17h1q4-14 11.5-20t18.5-6q4 0 7 .6q5 1 5 7v25q0 7-7 5.5q-5-1.1-10-1.1q-7 0-13 3t-9 8.5-3 12.5v57q0 7-7 7h-33q-7 0-7-7Z"/></g></svg></a>
-</header>
+<header class="top"><nav aria-label="Primary"><a href="/" aria-label="ToolDrawer home"><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="td-wordmark" viewBox="0 -2 1336 170" fill="currentColor"><g class="initial" transform="translate(84 0)"><path d="M-75 0H75Q82 0 82 7V32Q82 39 75 39H23V157Q23 164 16 164H-16Q-23 164 -23 157V39H-75Q-82 39 -82 32V7Q-82 0 -75 0Z"/><path class="td-handle" fill="#ff5428" stroke="#ff5428" stroke-width="2" d="M-18 15H18a5 5 0 0 1 0 10H-18a5 5 0 0 1 0-10Z"/></g><g class="spelling"><path d="M202 167q-21 0-36.5-8T142 136.5t-8-33.5 8-33.5T165.5 47t36.5-8q22 0 37 8t23 22.5 8 33.5-8 33.5-23 22.5-37 8m0-33q7 0 11.5-4t6.5-11 2-16q0-10-2-17t-6.5-10.5T202 72q-6 0-10.5 3.5t-7 10.5-2.5 17q0 9 2.5 16t7 11 10.5 4"/><path d="M347 167q-22 0-37-8t-23-22.5-8-33.5 8-33.5T310 47t37-8q21 0 36 8t23 22.5 8 33.5-8 33.5-23 22.5-36 8m0-33q6 0 10.5-4t7-11 2.5-16q0-10-2.5-17t-7-10.5T347 72q-7 0-11.5 3.5t-7 10.5-2.5 17q0 9 2.5 16t7 11 11.5 4"/><path d="M433 0H465Q472 0 472 7V157Q472 164 465 164H433Q426 164 426 157V7Q426 0 433 0Z"/><path d="M493 0H553Q580 0 600 10T630.5 38.5T641 82Q641 108 630.5 126.5T600 154T553 164H493Q486 164 486 157V7Q486 0 493 0ZM533 37V127H551Q564 127 573.5 123T588 109T593 82Q593 65 588 55T573.5 41T550 37Z"/><path d="M652 157V48q0-7 7-7h32q7 0 7 7v17h1q4-14 11.5-20t18.5-6q4 0 7 .6q5 1 5 7v25q0 7-7 5.5q-5-1.1-10-1.1q-7 0-13 3t-9 8.5-3 12.5v57q0 7-7 7h-33q-7 0-7-7Z"/><path d="M789 166q-13 0-22.5-4t-15-11.5T746 130q0-10 3.5-17t10.5-11.5 15.5-7T794 91q12-1 18.5-2t9.5-3 3-6q0-3-2-5.5t-5-3.5-8-1q-12 0-16 7q-2 4-7 3.5L757 78Q749 77 752 70C759 51 779 39 811 39q13 0 24.5 3.5t19.5 9T867.5 64t4.5 16V157Q872 164 865 164H835Q828 164 828 157V147H827q-4 7-9.5 11t-12.5 6-16 2Zm15-27q6 0 10.5-2.5t7.5-6.5 3-9v-11q-1 1-3.5 1.5l-5 1-5 1q-2.5.5-5.5 1.5-5 1-8.5 2.5t-5.5 4-2 6.5q0 3 2 5.5t5 4 7 1.5Z"/><path d="M924 164Q918 164 916 158L883 49Q880.5 41 889 41H924Q930 41 931 47L938 80Q943 104 947 128Q952 102 957 80L965 47Q966 41 972 41H1002Q1008 41 1009 47L1017 80Q1022 102 1027 128Q1031 104 1036 80L1043 47Q1044 41 1050 41H1085Q1093.5 41 1091 49L1058 158Q1056 164 1050 164H1013Q1007 164 1005 158L994 123Q990 109 987 93Q984 109 980 123L969 158Q967 164 961 164Z"/><path d="M1166 167q-21 0-36.5-8t-23.5-22-8-34q0-19 8-33.5t23-22.5 35-8q15 0 27 4.5t21 13 13.5 20 4.5 26.5V106Q1230 113 1223 113H1143Q1144 137 1167 137Q1178 137 1185 129Q1188 125 1193 126L1221 130Q1229 131 1226 138Q1220 152 1204 159.5T1166 167ZM1143 89H1187Q1186 70 1165 70Q1146 70 1143 89Z"/><path d="M1240 157V48q0-7 7-7h32q7 0 7 7v17h1q4-14 11.5-20t18.5-6q4 0 7 .6q5 1 5 7v25q0 7-7 5.5q-5-1.1-10-1.1q-7 0-13 3t-9 8.5-3 12.5v57q0 7-7 7h-33q-7 0-7-7Z"/></g></svg></a><a class="github" href="https://github.com/r3dbars/tooldrawer" target="_blank" rel="noopener" aria-label="ToolDrawer on GitHub" title="ToolDrawer on GitHub"><img src="/art/apps/github-white.svg" width="22" height="22" alt=""></a>
+<a class="feedback-link" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback" title="I’d love to hear what you think">Feedback</a><a class="add-ai" href="/install">Add to AI</a></nav></header>
 <main>
   <h1>Add ToolDrawer to your AI</h1>
   <p class="lede">Give your AI text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing, video reframing, scene search, speaker labels and music removal. Free on your device. No ToolDrawer account or API key required.</p>
@@ -43,7 +44,7 @@
 
   <section id="chatgpt" data-client="ChatGPT">
     <h2>ChatGPT</h2>
-    <a class="primary" id="open-chatgpt" href="https://chatgpt.com/plugins" target="_blank" rel="noopener">Open ChatGPT</a>
+    <a class="primary key" id="open-chatgpt" href="https://chatgpt.com/plugins" target="_blank" rel="noopener">Open ChatGPT</a>
     <p class="hint">In Plugins, choose <b>+ → Add custom MCP server</b>.</p>
     <details id="chat-steps" open>
       <summary>Finish setup</summary>
@@ -58,7 +59,7 @@
 
   <section id="claude" data-client="Claude">
     <h2>Claude</h2>
-    <a class="primary" href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=ToolDrawer&amp;connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp" target="_blank" rel="noopener">Open in Claude</a>
+    <a class="primary key" href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=ToolDrawer&amp;connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp" target="_blank" rel="noopener">Open in Claude</a>
     <p class="hint">Sign in to Claude and check that the form says ToolDrawer. Choose Continue. Keep No sign-in, then choose Add.</p>
     <p>In a chat, select + → Connectors and turn on ToolDrawer.</p>
     <p class="note">Claude Free allows one custom connector. On Team and Enterprise plans, an Owner adds it under Organization settings → Connectors.</p>
@@ -94,7 +95,7 @@
     </label>
     <section class="panel" id="any" data-client="Any coding agent" aria-labelledby="h-any">
       <h3 id="h-any">Any coding agent</h3>
-      <button class="primary" id="copy-prompt" type="button" hidden>Copy setup prompt</button>
+      <button class="primary key" id="copy-prompt" type="button" hidden>Copy setup prompt</button>
       <p class="hint">Paste this into your coding agent to add tooldrawer-local and check its tools. The first download is about 160 MB.</p>
       <details id="prompt-details" open>
         <summary>Read the prompt</summary>
@@ -113,7 +114,7 @@ npx -y --ignore-scripts tooldrawer@latest --version
       <p>Paste this into your terminal. The first line downloads about 160 MB once.</p>
       <div class="code"><pre id="cmd-claude-code"><code>npx -y --ignore-scripts tooldrawer@latest --version
 claude mcp add --scope user tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp</code></pre></div>
-      <details><summary>Check the connection</summary><p class="check">Run <code>claude mcp list</code>. Look for <code>tooldrawer-local … ✔ Connected</code>. If it says disconnected or timed out, wait a minute and check again.</p></details>
+      <details><summary>Check the connection</summary><p class="check">Run <code>claude mcp list</code>. Look for <code>tooldrawer-local … ✔ Connected</code>. If Claude Code says “Not checked” because the folder is untrusted, run <code>claude mcp list</code> in a project you already trust. If it says disconnected or timed out, wait a minute and check again.</p></details>
     </section>
     <section class="panel" id="codex" data-client="Codex" aria-labelledby="h-codex">
       <h3 id="h-codex">Codex CLI</h3>
@@ -124,7 +125,7 @@ codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tool
     </section>
     <section class="panel" id="cursor" data-client="Cursor" aria-labelledby="h-cursor">
       <h3 id="h-cursor">Cursor</h3>
-      <a class="primary" href="https://cursor.com/install-mcp?name=tooldrawer-local&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIi0taWdub3JlLXNjcmlwdHMiLCItLWZldGNoLXJldHJpZXM9MCIsInRvb2xkcmF3ZXJAbGF0ZXN0IiwibWNwIl19" target="_blank" rel="noopener">Add to Cursor</a>
+      <a class="primary key" href="https://cursor.com/install-mcp?name=tooldrawer-local&amp;config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIi0taWdub3JlLXNjcmlwdHMiLCItLWZldGNoLXJldHJpZXM9MCIsInRvb2xkcmF3ZXJAbGF0ZXN0IiwibWNwIl19" target="_blank" rel="noopener">Add to Cursor</a>
       <p class="hint">Cursor shows the server and asks before adding it. The first start downloads about 160 MB. If it fails, wait a minute and start the server again.</p>
       <details><summary>Add it by hand</summary>
       <p>Add this to <code>~/.cursor/mcp.json</code> for every project, or to <code>.cursor/mcp.json</code> in one project. Merge it into <code>mcpServers</code> if the file already has servers.</p>
@@ -141,7 +142,7 @@ codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tool
     </section>
     <section class="panel" id="vscode" data-client="VS Code" aria-labelledby="h-vscode">
       <h3 id="h-vscode">VS Code with Copilot</h3>
-      <a class="primary" href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522--ignore-scripts%2522%252C%2522--fetch-retries%253D0%2522%252C%2522tooldrawer%2540latest%2522%252C%2522mcp%2522%255D%257D" target="_blank" rel="noopener">Add to VS Code</a>
+      <a class="primary key" href="https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522--ignore-scripts%2522%252C%2522--fetch-retries%253D0%2522%252C%2522tooldrawer%2540latest%2522%252C%2522mcp%2522%255D%257D" target="_blank" rel="noopener">Add to VS Code</a>
       <p class="hint">VS Code shows the server and asks before adding it. The first start downloads about 160 MB. If it fails, wait a minute and start the server again.</p>
       <details><summary>Add it by hand</summary>
       <p>Add this to <code>~/.copilot/mcp-config.json</code> for every workspace, or to <code>.mcp.json</code> at the root of one workspace. Merge it into <code>mcpServers</code> if the file already has servers.</p>
@@ -212,9 +213,18 @@ openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts 
       <h3 id="h-terminal">Terminal</h3>
       <p>In an empty folder, make an English voiceover. The first run downloads about 160 MB for the package, then a voice model.</p>
       <div class="code"><pre id="cmd-cli"><code>npx -y --ignore-scripts tooldrawer@latest speak "The red kite sailed over the dunes." -o kite.wav</code></pre></div>
-      <p>Play <code>kite.wav</code>. To make subtitles, run this in the same folder. The first transcription downloads a second model.</p>
+      <p>Play <code>kite.wav</code>. Only continue if the first command saved the new recording. Run this in the same folder to make subtitles. The first transcription downloads a second model.</p>
       <div class="code"><pre id="cmd-subtitles"><code>npx -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt</code></pre></div>
       <p>Open <code>kite.srt</code> as text. Compare the cue times with the recording and check all seven words. Correct any punctuation before sharing.</p>
+      <details>
+        <summary>Work offline or retry a download</summary>
+        <p>While connected, run both lines to save the package and the two models.</p>
+        <div class="code"><pre id="cmd-prepare"><code>npx -y --ignore-scripts tooldrawer@latest cache prepare speak --voice af_heart
+npx -y --ignore-scripts tooldrawer@latest cache prepare transcribe</code></pre></div>
+        <p>To stay offline, add <code>--offline</code> just after <code>npx</code> and again at the end of each voiceover or subtitle command. The first flag keeps npm offline. The second keeps ToolDrawer offline.</p>
+        <p>If npm says <code>ENOTCACHED</code>, reconnect and run both preparation lines. If only the subtitle model is missing, prepare <code>transcribe</code>. Keep the WAV and retry just the subtitle step offline.</p>
+        <div class="code"><pre id="cmd-retry"><code>npx --offline -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt --offline</code></pre></div>
+      </details>
       <p class="note">To see every command, run <code>npx -y --ignore-scripts tooldrawer@latest list</code>.</p>
     </section>
     <div class="agent-only">
@@ -244,22 +254,22 @@ openclaw mcp add tooldrawer-local --command npx --arg -y --arg --ignore-scripts 
         <tr><th scope="row"><a href="/edit-video">Remove Fillers & Pauses</a> <span>Video without the ums and long pauses</span></th><td><code>edit_video</code></td><td><code>edit_video</code></td></tr>
         <tr><th scope="row"><a href="/add-captions">Add Captions</a> <span>Video with permanent captions</span></th><td><code>add_captions</code></td><td><code>add_captions</code></td></tr>
         <tr><th scope="row"><a href="/reframe-video">Reframe Video</a> <span>Vertical video that follows the speaker</span></th><td><code>reframe_video</code></td><td><code>reframe_video</code></td></tr>
-        <tr><th scope="row"><a href="/find-moments">Find Video Moments</a> <span>Ranked video timestamps, thumbnails and optional clips</span></th><td><code>find_moments</code></td><td>No local command</td></tr>
-        <tr><th scope="row"><a href="/identify-speakers">Identify Speakers</a> <span>Speaker-labeled turns as JSON, SRT, VTT or TXT</span></th><td><code>identify_speakers</code></td><td>No local command</td></tr>
-        <tr><th scope="row"><a href="/remove-music">Remove Background Music</a> <span>Voice-only WAV or video without background music</span></th><td><code>remove_music</code></td><td>No local command</td></tr>
+        <tr><th scope="row"><a href="/find-moments">Find Video Moments</a> <span>Ranked video timestamps, thumbnails and optional clips</span></th><td><code>find_moments</code></td><td><code>find_moments</code></td></tr>
+        <tr><th scope="row"><a href="/identify-speakers">Identify Speakers</a> <span>Speaker-labeled turns as JSON, SRT, VTT or TXT</span></th><td><code>identify_speakers</code></td><td><code>identify_speakers</code></td></tr>
+        <tr><th scope="row"><a href="/remove-music">Remove Background Music</a> <span>Voice-only WAV or video without background music</span></th><td><code>remove_music</code></td><td><code>remove_music</code></td></tr>
       </tbody>
     </table>
     <p class="note">In chat, the server at <code>https://tooldrawer.app/mcp</code> opens a panel where you choose the file. On your computer, the npm package runs a local server that lets your agent work on your files.</p>
-    <p class="note">Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses and downloads about 580 MB on first use. Use a Mac or Windows computer. In version 0.12.0 or later it also cuts chosen words by number. To pick words on screen, open it in chat or on the website. Reframe Video needs the same setup. Its local command needs version 0.9.0 or later and downloads about 23 MB on first use.</p>
-    <p class="note">For many files or several steps, your agent can call <code>run_batch</code>, or you can run <code>npx -y tooldrawer batch</code>. Both need version 0.9.0 or later.</p>
+    <p class="note">Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses and downloads about 580 MB on first use. Use a Mac or Windows computer. Cutting chosen words by number needs a newer command-line version that isn’t published yet. To pick words on screen, open it in chat or on the website. Reframe Video needs the same setup. Its local command needs version 0.9.0 or later and downloads about 23 MB on first use.</p>
+    <p class="note">Find Video Moments, Identify Speakers and Remove Background Music need version 0.11.0 or later to run locally.</p>
+    <p class="note">For many files or several steps, your agent can call <code>run_batch</code>. For terminal examples, run <code>npx -y --ignore-scripts tooldrawer@latest batch --help</code>. Both batch options need version 0.9.0 or later.</p>
   </section>
-</main>
-
-<footer class="foot">
-  <details><summary>Project links</summary>
+  <details id="listed"><summary>Project links</summary>
   <p>Listed on <a href="https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer" rel="noopener">Glama</a>, the <a href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.r3dbars%2Ftooldrawer/versions/latest" rel="noopener">MCP Registry</a> and <a href="https://www.npmjs.com/package/tooldrawer" rel="noopener">npm</a>. MIT license.</p>
   </details>
-</footer>
+</main>
+
+<footer class="foot"><div class="foot-links"><a href="/">Home</a><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a></div></footer>
 <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
 </body>
 </html>

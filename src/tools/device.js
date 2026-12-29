@@ -15,3 +15,7 @@ export const limitedDevice = (n = navigator) => handheld(n) || n.maxTouchPoints 
 // Data saver, or 3G and slower. Safari and Firefox do not tell.
 export const slowConnection = (connection = navigator.connection) =>
   !!connection?.saveData || /^(slow-2g|2g|3g)$/.test(connection?.effectiveType);
+
+// Remove Background Music takes shorter recordings here: a phone, a tablet, a touch screen or a narrow window.
+export const shortRecordings = () => handheld() || !!globalThis.matchMedia?.("(pointer: coarse)").matches ||
+  (globalThis.innerWidth > 0 && globalThis.innerWidth < 640);

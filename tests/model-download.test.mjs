@@ -29,7 +29,7 @@ test("a large model needs approval before use and again after removal", t => {
   assert.equal(allowDownload("test"), false);
 });
 
-const ON_FIRST_USE = ["edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"];
+const ON_FIRST_USE = ["add-captions", "edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"];
 
 test("Video tools download only once someone starts a job, without a second question", () => {
   for (const key of ON_FIRST_USE) {

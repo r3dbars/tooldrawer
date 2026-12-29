@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evidence, hostedJobs, jobEnv, pushStarts, sameWorkflow, jobProof, staleInstall } from "../scripts/ci-local.mjs";
 import { CI_PARTS, STEPS, unitTestArgs } from "../scripts/check.mjs";
+import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = path => readFileSync(join(root, path), "utf8");
@@ -64,6 +65,7 @@ test("the path filter decides whether Local package starts", () => {
   assert.equal(pushStarts(local, []), false);
   assert.equal(pushStarts(local, ["docs/README.md", "packages/tooldrawer.md"]), false);
   for (const file of ["packages/tooldrawer/src/cli.mjs", "LICENSE", "package.json"]) assert.equal(pushStarts(local, [file]), true, file);
+  for (const [source] of SHARED_FILES) assert.equal(pushStarts(local, [source]), true, source);
   assert.throws(() => pushStarts(local.replaceAll('"LICENSE"', '"*.md"'), []), /path filter/);
 });
 
@@ -80,7 +82,7 @@ test("installed packages must match the lockfile", () => {
 
 test("jobs get no tokens", () => {
   const env = jobEnv({ HOME: "/h", PATH: "/bin", GH_TOKEN: "t", NPM_TOKEN: "t", NODE_OPTIONS: "--import=x", npm_config_registry: "x" }, "/n/bin", "run");
-  assert.deepEqual(Object.keys(env).sort(), ["HOME", "PATH", "TOOLDRAWER_DIAGNOSTICS", "TOOLDRAWER_QA_RUN", "WRANGLER_SEND_METRICS", "npm_config_userconfig"]);
+  assert.deepEqual(Object.keys(env).sort(), ["HOME", "PATH", "QA_RUN", "TOOLDRAWER_DIAGNOSTICS", "TOOLDRAWER_QA_RUN", "WRANGLER_SEND_METRICS", "npm_config_userconfig"]);
   assert.deepEqual([env.PATH.split(":")[0], env.TOOLDRAWER_DIAGNOSTICS], ["/n/bin", "audit"]);
 });
 
@@ -127,11 +129,11 @@ const good = 'console.log("✔ 3 passed, 0 failed, 0 skipped in 0.1s\\ncheck (pa
 function repo(t, body = good) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "td-ci-local-")));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const file of [".github/workflows/check.yml", ".github/workflows/local-package.yml", "scripts/ci-local.mjs", "scripts/args.mjs"])
+  for (const file of [".github/workflows/check.yml", ".github/workflows/local-package.yml", "scripts/ci-local.mjs", "scripts/args.mjs", "src/telemetry/qa-run.js"])
     cpSync(join(root, file), join(dir, file), { recursive: true });
   for (const at of ["", "packages/tooldrawer/"]) {
     mkdirSync(join(dir, at, "node_modules"), { recursive: true });
-    writeFileSync(join(dir, at, "package.json"), JSON.stringify({ engines: { node: ">=20.12.0" } }));
+    writeFileSync(join(dir, at, "package.json"), JSON.stringify({ type: "module", engines: { node: ">=20.12.0" } }));
     for (const lock of ["package-lock.json", "node_modules/.package-lock.json"]) writeFileSync(join(dir, at, lock), '{"packages":{}}');
   }
   writeFileSync(join(dir, ".bun-version"), "1.2.3\n");
@@ -182,6 +184,21 @@ test("a passing run writes a receipt for this commit that leaves Linux to GitHub
   const receipt = JSON.parse(stdout);
   assert.deepEqual([receipt.commit, receipt.passed, receipt.hosted.length, receipt.results[0].skipped], [head, true, 14, 0]);
   assert.deepEqual(receipt.hosted.filter(job => job.local !== "not run").map(job => [job.name, job.local, job.evidence]), [["package", "passed", "partial"]]);
+});
+
+test("the local CI receipt identifies both package and web probes in a child job", mac, t => {
+  const cli = new URL("../packages/tooldrawer/src/core/diagnostics.mjs", import.meta.url);
+  const web = new URL("../scripts/loop/qa-run.mjs", import.meta.url);
+  const { run, dir } = repo(t, `import { writeFileSync } from "node:fs";
+    import { qaHeaders } from ${JSON.stringify(cli)};
+    import { qaRunHeaders } from ${JSON.stringify(web)};
+    writeFileSync("dist/probes.json", JSON.stringify([qaHeaders(), qaRunHeaders()]));
+    ${good}`);
+  const { status, stdout, stderr } = run(["--run", "check:package", "--json"]);
+  assert.equal(status, 0, stderr);
+  const { qaRun } = JSON.parse(stdout);
+  const expected = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": qaRun };
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "dist/probes.json"), "utf8")), [expected, expected]);
 });
 
 test("the steps run on the Node the receipt names, whatever its file is called", mac, t => {

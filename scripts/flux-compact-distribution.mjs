@@ -1,6 +1,11 @@
 // Prepare the private FLUX packages offline. Never downloads, uploads or changes pins.
 // node scripts/flux-compact-distribution.mjs --q4-package DIR --q8-package DIR [--encoder DIR] (--plan | --out NEW_DIR)
 // node scripts/flux-compact-distribution.mjs --verify DIR --pin SHA256 [--rollback DIR --rollback-pin SHA256]
+// node scripts/flux-compact-distribution.mjs --check-q4 --q4-package DIR --encoder DIR
+// --check-q4 reads generation and editing files in place. Include LICENSE.txt
+// (complete Apache 2.0) and NOTICE.txt in the Q4 folder. Name Black Forest Labs,
+// FLUX.2 [klein] 4B, the revision, Q4 quantization and the editing encoder.
+// Exit 1 for failed checks. Notice checks do not grant release clearance.
 // --plan checks source manifests, layout, sizes and tokenizer only. --out also
 // verifies and stages every block outside Git. Keep the returned index digest
 // separately. --rollback checks a retained distribution without switching it.
@@ -68,10 +73,10 @@ function layout(id, manifest, pack, stock, shapesSha256) {
   return { pin: pack.pin, bytes: total, files };
 }
 
-async function sourceLayout(dirs, config) {
+async function sourceLayout(dirs, config, selected = ids(dirs.encoder)) {
   const { packs, shapes, original: stock } = config;
   const shapesSha256 = digest(shapes), packages = {}, manifests = {};
-  for (const id of ids(dirs.encoder)) {
+  for (const id of selected) {
     const pack = packs[id];
     const raw = await checked(join(dirs[id], "manifest.json"), pack.pin, 16 * 1024 ** 2);
     const index = JSON.parse(raw);
@@ -80,7 +85,7 @@ async function sourceLayout(dirs, config) {
     const files = {}, manifest = new Blob([raw]);
     for (const [name, pin] of Object.entries(index.files)) {
       const path = join(dirs[id], name), info = await lstat(path);
-      if (!info.isFile() || info.size !== pin.bytes) throw Error("Invalid source file");
+      if (!info.isFile() || info.size !== pin.bytes) throw Object.assign(Error("Invalid source file"), { file: name });
       files[name] = await openAsBlob(path);
     }
     if (id === "encoder")
@@ -109,7 +114,7 @@ function summary(index, verified) {
 
 // Match tensor boundaries as well as transport boundaries, even when they
 // split each other. Only one transport block needs to be resident at a time.
-async function verifyFile(objects, name, file, tensors) {
+async function verifyFile(name, file, tensors, load) {
   const full = createHash("sha256");
   let at = 0, data = Buffer.alloc(0), cursor = 0;
   async function consume(length, tensor) {
@@ -118,7 +123,7 @@ async function verifyFile(objects, name, file, tensors) {
       if (cursor === data.length) {
         const part = file.parts[at++];
         if (!part) throw Error("Incomplete file");
-        data = await checked(join(objects, objectName(part.sha256)), part.sha256, part.bytes);
+        data = await load(part, at - 1);
         if (data.length !== part.bytes) throw Error("Short part");
         full.update(data);
         cursor = 0;
@@ -149,6 +154,69 @@ async function verifyFile(objects, name, file, tensors) {
   if (offset !== file.bytes || full.digest("hex") !== file.sha256) throw Error("Bad file hash or length");
 }
 
+// Keep the report independent of local paths and untrusted file contents.
+async function checkSource(id, dir, config) {
+  const problems = [];
+  for (const name of ["manifest.json", ...(id === "encoder" ? ["encoder.bin"] : baseFiles)]) {
+    try {
+      if (!(await lstat(join(dir, name))).isFile()) problems.push({ name, reason: "invalid file" });
+    } catch (error) {
+      problems.push({ name, reason: error.code === "ENOENT" ? "missing" : "unreadable" });
+    }
+  }
+  if (problems.length) return { verified: false, problems };
+  let source;
+  try {
+    source = await sourceLayout({ [id]: dir }, config, [id]);
+  } catch (error) {
+    if (error.file) problems.push({ name: error.file, reason: "invalid size or file type" });
+    else if (error.message === "Wrong tokenizer") problems.push({ name: "tokenizer.json", reason: "digest mismatch" });
+    else problems.push({ name: "manifest.json", reason: "invalid manifest or package layout" });
+    return { verified: false, problems };
+  }
+  const manifest = JSON.parse(source.manifests[id]), pack = source.index.packages[id];
+  for (const [name, file] of Object.entries(pack.files)) {
+    try {
+      await verifyFile(name, file, manifest.tensors, (part, index) =>
+        readPart(join(dir, name), manifest.files[name], { index, start: part.offset, size: part.bytes }));
+    } catch {
+      problems.push({ name, reason: "unreadable or corrupt payload" });
+    }
+  }
+  return { verified: !problems.length, pin: pack.pin, bytes: pack.bytes, problems };
+}
+
+async function notice(dir, name, matches) {
+  const path = join(dir, name);
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > 1024 ** 2) return "invalid";
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path));
+    return matches(text) ? "matched" : "invalid";
+  } catch (error) {
+    return error.code === "ENOENT" ? "missing" : "unreadable";
+  }
+}
+
+export async function checkQ4(dirs, config) {
+  config ??= await defaults();
+  const q4 = await checkSource("q4", dirs.q4, config);
+  const encoder = await checkSource("encoder", dirs.encoder, config);
+  // The repository already carries the complete Apache text, including the appendix.
+  const normalize = text => text.trim().replace(/\s+/g, " ");
+  const apache = await readFile(new URL("../public/licenses/kokoro.txt", import.meta.url), "utf8");
+  const notices = {
+    "LICENSE.txt": await notice(dirs.q4, "LICENSE.txt", text => normalize(text) === normalize(apache)),
+    "NOTICE.txt": await notice(dirs.q4, "NOTICE.txt", text => {
+      const line = normalize(text).toLowerCase();
+      return ["black forest labs", "flux.2 [klein] 4b", config.original.revision, "encoder"]
+        .every(term => line.includes(term)) && /\bq4\b/.test(line) && /\bquanti[sz](ed|ation)\b/.test(line);
+    }),
+  };
+  const verified = q4.verified && encoder.verified && Object.values(notices).every(status => status === "matched");
+  return { verified, q4, encoder, notices };
+}
+
 async function verifyCopy(dir, pin, config, { previous = false, filename = indexName } = {}) {
   if (!valid(pin)) throw Error("Expected an independent index digest");
   const raw = await checked(join(dir, filename), pin, 16 * 1024 ** 2);
@@ -171,7 +239,8 @@ async function verifyCopy(dir, pin, config, { previous = false, filename = index
   for (const [id, pack] of Object.entries(index.packages)) {
     for (const [name, file] of Object.entries(pack.files)) {
       for (const part of file.parts) expected.add(objectName(part.sha256));
-      await verifyFile(objects, name, file, manifests[id].tensors);
+      await verifyFile(name, file, manifests[id].tensors, part =>
+        checked(join(objects, objectName(part.sha256)), part.sha256, part.bytes));
     }
   }
   if (!isDeepStrictEqual(new Set(await readdir(objects)), expected) ||
@@ -248,12 +317,18 @@ if (isMain(import.meta)) {
   const string = { type: "string" };
   const flags = readArgs(null, import.meta, {
     "q4-package": string, "q8-package": string, encoder: string, plan: { type: "boolean" }, out: string,
-    verify: string, pin: string, rollback: string, "rollback-pin": string,
+    "check-q4": { type: "boolean" }, verify: string, pin: string, rollback: string, "rollback-pin": string,
   });
   const dirs = { q4: flags["q4-package"], q8: flags["q8-package"], encoder: flags.encoder };
   const rollback = flags.rollback || flags["rollback-pin"] ? { dir: flags.rollback, pin: flags["rollback-pin"] } : null;
   try {
-    if (flags.verify) {
+    if (flags["check-q4"]) {
+      if (!dirs.q4 || !dirs.encoder || dirs.q8 || flags.verify || flags.pin || flags.plan || flags.out || rollback)
+        refuse("Use --check-q4 with only --q4-package and --encoder.", import.meta);
+      const report = await checkQ4(dirs);
+      console.log(JSON.stringify(report));
+      if (!report.verified) process.exitCode = 1;
+    } else if (flags.verify) {
       if (!flags.pin || flags.out || flags.plan || dirs.q4 || dirs.q8 || dirs.encoder)
         refuse("Use --verify with --pin and optionally both rollback flags.", import.meta);
       console.log(JSON.stringify(await verifyDistribution(flags.verify, flags.pin, rollback)));

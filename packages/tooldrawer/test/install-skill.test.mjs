@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
+import { UPSCALE_SCALE } from "../src/shared/real-upscale.js";
 import { renderSkill, skillRoots } from "../src/install-skill.mjs";
 
 const YAML_UNSAFE = /:(?:\s|$)|(?:^|\s)#/;
@@ -28,7 +29,7 @@ describe("installed personal skill", () => {
     assert.equal(LOCAL_TOOLS.length, 11);
     const examples = [...guide.matchAll(/^    tooldrawer (\S+) /gm)].map((match) => match[1]);
     const groups = [...guide.matchAll(/^- (?:Audio|Images|Video|Text|Other) — (.+)$/gm)].flatMap((match) => match[1].split(" "));
-    const others = guide.match(/^Other commands\n(.+)$/m)?.[1].split(" ") ?? [];
+    const others = guide.match(/^Other\n(.+)$/m)?.[1].split(" ") ?? [];
     assert.deepEqual([...examples, ...groups, ...others].sort(), CLI_NAMES);
     assert.match(guide, /reframe-video .* -o tall.mp4.*\n +tooldrawer add-captions tall.mp4/);
     for (const family of [
@@ -42,17 +43,22 @@ describe("installed personal skill", () => {
       /9:16 reframe/i,
       /highlights/i,
       /transparent PNG cutouts/i,
-      /3x upscale/i,
     ]) {
       assert.match(description, family);
     }
+  });
+
+  it("advertises the default enlargement used by the local upscaler", () => {
+    const advertised = description.match(/\b(\d+)x upscale\b/i);
+    assert.ok(advertised, description);
+    assert.equal(Number(advertised[1]), UPSCALE_SCALE);
   });
 
   it("tells agents to call MCP on a local file instead of writing scripts", () => {
     assert.match(guide, /Prefer MCP/);
     assert.match(guide, /Do not write ffmpeg scripts/);
     assert.match(guide, /--offline.*--json/);
-    assert.match(guide, /tooldrawer schema <command>/);
+    assert.match(guide, /tooldrawer schema transcribe/);
     assert.doesNotMatch(description, /Local offline media CLI/i);
   });
 

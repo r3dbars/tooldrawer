@@ -4,5 +4,5 @@ export const websiteArt = (id, { lazy = true } = {}) =>
   `<img alt="" width="60" height="42"${lazy ? ' loading="lazy"' : ""} decoding="async" src="/art/tools/${id}.svg">`;
 
 export function websiteIcon(id) {
-  return `/art/flat/${id}.svg`;
+  return `/art/tools/${id}.svg`;
 }

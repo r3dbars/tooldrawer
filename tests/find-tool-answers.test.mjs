@@ -292,7 +292,7 @@ test("open_tool accepts the other names people use for a tool", async () => {
       }
     }
   }
-  // The published package has the eight released tools and still lacks the three development-only commands.
+  // Every tool without a published CLI example must be marked as such on the install page.
   assert.deepEqual(ALL.filter((id) => !LOCAL_CLI_EXAMPLES[id]).sort(), [...NOT_ON_NPM].sort());
   for (const id of Object.keys(names)) assert.ok(ALL.includes(id), id);
   for (const { id, name, mcpToolName } of TOOLS_CATALOG) {

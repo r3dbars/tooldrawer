@@ -1,14 +1,15 @@
 // FFmpeg probing, frame/audio streaming, index cache, clip export and
 // thumbnail export helpers for Find Video Moments.
 import { execFile, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { getCacheDir } from "../core/assets.mjs";
-import { inputError, unsupportedError } from "../core/errors.mjs";
-import { assertOutputPathAllowed, atomicWriteFile, writeOutputFile } from "../core/io.mjs";
+import { checkVideoCopy, unreadableVideo, VIDEO_HINT } from "../core/video-input.mjs";
+import { inputError, ToolError, unsupportedError } from "../core/errors.mjs";
+import { assertOutputPathAllowed, atomicWriteFile, temporaryOutputPath, writeOutputFile } from "../core/io.mjs";
 import { AUDIO_RMS_RATE, CLIP_SIZE, audioRmsSampleWindows } from "../shared/find-moments/core.js";
 
 const execFileAsync = promisify(execFile);
@@ -30,16 +31,15 @@ export function emitProgress(onProgress, event) {
   if (typeof onProgress === "function") onProgress(event);
 }
 
-function ffmpegMissingError(cause) {
+function ffmpegMissingError() {
   return unsupportedError(
     "Find Video Moments requires ffmpeg on PATH.",
     "Install ffmpeg (for example `brew install ffmpeg` on macOS) and try again.",
-    cause ? { cause: cause.message } : undefined,
   );
 }
 
 export async function checkAndProbeVideo(inputPath, signal) {
-  signal?.throwIfAborted();
+  await checkVideoCopy(inputPath, signal);
   let stderr = "";
   try {
     await execFileAsync("ffmpeg", ["-hide_banner", "-i", inputPath], {
@@ -48,29 +48,20 @@ export async function checkAndProbeVideo(inputPath, signal) {
     });
   } catch (err) {
     if (signal?.aborted) throw signal.reason;
-    if (err?.code === "ENOENT") throw ffmpegMissingError(err);
+    if (err?.code === "ENOENT" || err?.code === "EACCES") throw ffmpegMissingError();
     stderr = String(err?.stderr ?? "");
   }
 
-  const hasVideo = /Stream\s+#\d+:\d+.*:\s+Video:/i.test(stderr);
-  if (!hasVideo) {
-    throw inputError(
-      `No readable video stream found in ${inputPath}.`,
-      "Pass a playable video file such as MP4, M4V, MOV, MKV, or WebM.",
-      { inputPath },
-    );
-  }
+  const hasVideo = stderr.split("\n").some(line =>
+    /^\s*Stream\s+#\d+:\d+.*:\s+Video:/i.test(line) && !/\(attached pic\)/i.test(line));
+  if (!hasVideo) throw inputError("No readable video track found.", "Choose a playable MP4, MOV, MKV or WebM with a picture.");
   const hasAudio = /Stream\s+#\d+:\d+.*:\s+Audio:/i.test(stderr);
   const durMatch = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
   const durationSec = durMatch
     ? Number(durMatch[1]) * 3600 + Number(durMatch[2]) * 60 + Number(durMatch[3])
     : null;
   if (!(Number.isFinite(durationSec) && durationSec > 0)) {
-    throw inputError(
-      `Could not determine duration for ${inputPath}.`,
-      "Check that the video file is complete and playable.",
-      { inputPath },
-    );
+    throw inputError("Could not determine the video duration.", VIDEO_HINT);
   }
   return { durationSec, hasAudio };
 }
@@ -104,13 +95,9 @@ export async function streamEncodeVideoFrames(
     "pipe:1",
   );
 
-  const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
-  let errText = "";
+  const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "ignore"] });
   let spawnErr = null;
   let exitCode = null;
-  child.stderr.on("data", (chunk) => {
-    if (errText.length < 4096) errText += chunk.toString("utf8");
-  });
 
   const exitPromise = new Promise((resolve) => {
     child.once("error", (err) => {
@@ -181,15 +168,8 @@ export async function streamEncodeVideoFrames(
     await exitPromise;
     signal?.throwIfAborted();
 
-    if (spawnErr) {
-      throw spawnErr?.code === "ENOENT" ? ffmpegMissingError(spawnErr) : spawnErr;
-    }
-    if (exitCode !== 0) {
-      throw inputError(
-        `Could not decode video frames from ${inputPath}.`,
-        errText.trim() || "Check that the file is a valid playable video.",
-      );
-    }
+    if (spawnErr) throw ffmpegMissingError();
+    if (exitCode !== 0) throw unreadableVideo();
     return { embeddings, dim };
   } catch (err) {
     if (child.exitCode === null && !child.killed) {
@@ -378,6 +358,9 @@ export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, star
       JSON.stringify({
         v: INDEX_CACHE_VERSION,
         engine,
+        // Older browser scans could score the previous picture or miss a delayed start.
+        // Native indexes use a separate decoder and can keep their existing keys.
+        browserClock: engine === "browser" ? 2 : undefined,
         model: modelSha256,
         file: filePath,
         size,
@@ -486,11 +469,11 @@ export async function exportFrameTimes(inputPath, times, signal) {
   return { seeks, last };
 }
 
-export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal, stage, seek = startSec, hasAudio }) {
-  const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths: [inputPath] });
+export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal, stage, inputPaths = [inputPath], seek = startSec, hasAudio }) {
+  const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths });
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp.mp4`);
+  const tmp = temporaryOutputPath(target, ".tmp.mp4");
   const start = Math.round(startSec * 1e6);
   const end = Math.round(endSec * 1e6);
   const duration = end - start;
@@ -552,7 +535,11 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     tmp,
   ];
   try {
-    const { stdout } = await execFileAsync("ffmpeg", args, { signal, maxBuffer: 4 * 1024 * 1024 });
+    const { stdout } = await execFileAsync("ffmpeg", args, { signal, maxBuffer: 4 * 1024 * 1024 }).catch(err => {
+      signal?.throwIfAborted();
+      if (err.code === "ENOENT") throw ffmpegMissingError();
+      throw new ToolError("Could not save the clip.", { hint: "Check the video and available disk space, then try a shorter clip." });
+    });
     signal?.throwIfAborted();
     // An optional audio track can be empty for this interval. Require a
     // video frame before publishing, even if FFmpeg wrote audio or headers.
@@ -560,6 +547,7 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
       throw inputError("No video frames in this clip.", "Choose a range that contains a picture.");
     }
     const info = await stat(tmp);
+    await assertOutputPathAllowed(target, { overwrite, inputPaths });
     await stage(tmp, target);
     return { path: target, bytes: info.size };
   } catch (err) {
@@ -568,8 +556,8 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
   }
 }
 
-export async function exportMomentThumbnail(inputPath, outPath, peakSec, { overwrite, signal, stage }) {
-  const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths: [inputPath] });
+export async function exportMomentThumbnail(inputPath, outPath, peakSec, { overwrite, signal, stage, inputPaths = [inputPath] }) {
+  const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths });
   const { stdout } = await execFileAsync(
     "ffmpeg",
     [
@@ -589,11 +577,16 @@ export async function exportMomentThumbnail(inputPath, outPath, peakSec, { overw
       "pipe:1",
     ],
     { signal, encoding: "buffer", maxBuffer: 25 * 1024 * 1024 },
-  );
+  ).catch(err => {
+    signal?.throwIfAborted();
+    if (err.code === "ENOENT") throw ffmpegMissingError();
+    throw unreadableVideo();
+  });
+  if (!stdout.length) throw inputError("No picture found at this time.", "Choose a time inside the video.");
   const jpeg = await sharp(stdout)
     .resize({ width: 640, withoutEnlargement: true })
     .jpeg({ quality: 84 })
     .toBuffer();
-  await writeOutputFile(target, jpeg, { overwrite, inputPaths: [inputPath], signal, stage });
+  await writeOutputFile(target, jpeg, { overwrite, inputPaths, signal, stage });
   return { path: target, bytes: jpeg.length };
 }

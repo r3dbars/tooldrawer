@@ -6,26 +6,33 @@
 <title>Find a Local AI Model by Job, Size or License | ToolDrawer</title>
 <meta name="description" content="Find an open speech, image or language model to run on your own device. Filter over 200 ONNX files by job and license, then check the size and source.">
 <link rel="canonical" href="https://tooldrawer.app/local-models.html">
+<meta name="theme-color" content="#050506">
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=7"><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=7"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=7">
+<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/page/page.css">
 <style>
-*{box-sizing:border-box}body{margin:0;background:#faf9f6;color:#22221e;font:16px/1.5 system-ui,sans-serif}
-main{max-width:990px;margin:auto;padding:28px 5% 70px}header,nav,form{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-header{justify-content:space-between;border-bottom:1px solid #cdc8bc;padding-bottom:16px;font-size:14px}
-h1{font:normal clamp(36px,6vw,58px)/1.1 Georgia,serif;letter-spacing:-.04em;margin:42px 0 12px}
-a{color:inherit;text-decoration-color:#996922;text-underline-offset:4px}p{max-width:75ch}
-nav a{background:#f3e6c7;padding:8px 13px;border-radius:8px;text-decoration:none;font-size:14px}
-form{margin:32px 0 8px}input,select{font:inherit;background:white;color:inherit;padding:12px;border:1px solid #aaa494;border-radius:8px;width:100%;min-width:0}
-label{font-size:14px;flex:1 1 175px;min-width:0}label:first-child{flex:2 1 260px}
-small,output{display:block;color:#605b50;font-size:14px}output{margin-bottom:18px}
-article{padding:18px 0;display:grid;grid-template-columns:2fr 1fr;gap:8px;border-top:1px solid #d5d1c5;overflow-wrap:anywhere}
-article div:last-child{text-align:right}article strong{font-weight:600}small{margin-top:6px}
+*{box-sizing:border-box}main{width:min(100%,var(--page));margin:auto;padding:var(--top) var(--pad) 0;overflow-wrap:anywhere}
+main a{color:inherit;text-decoration-color:var(--pale);text-decoration-thickness:1px;text-underline-offset:3px}main a:hover{text-decoration-thickness:2px}
+h1{margin:18px 0 14px;font-size:clamp(28px,6vw,34px);line-height:1.15;letter-spacing:-.035em;font-weight:560;text-wrap:balance}p{text-wrap:pretty}
+main nav,form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+main nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:12px;background:var(--hover);text-decoration:none;font-size:14px;font-weight:510}
+@media(hover:hover){main nav a:hover{background:var(--raised)}}
+form{margin:32px 0 14px;gap:12px}label{font-size:14px;flex:1 1 150px;min-width:0;color:var(--dim)}label:first-child{flex:2 1 240px}
+input,select{display:block;width:100%;min-width:0;min-height:48px;margin-top:4px;padding:0 14px;font:16px/1.3 Inter,system-ui,sans-serif;letter-spacing:inherit;color:var(--fg);background-color:var(--panel);border:1px solid var(--edge);border-radius:12px;appearance:none}
+input::placeholder{color:var(--dim)}input:focus-visible{outline-offset:0}
+select{padding-right:36px;text-overflow:ellipsis;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a9b9ff' stroke-width='1.8'%3E%3Cpath d='m1 1 5 5 5-5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
+small,output{display:block;color:var(--dim);font-size:14px;line-height:1.5}output{margin-bottom:14px;color:var(--mid)}
+article[hidden]{display:none}article{content-visibility:auto;contain-intrinsic-block-size:auto 95px;padding:18px 0;display:grid;grid-template-columns:2fr 1fr;gap:8px;border-top:1px solid var(--line)}
+article div:last-child{text-align:right}article strong{font-weight:560}small{margin-top:6px}
 @media(max-width:560px){article{display:block}article div:last-child{text-align:left;margin-top:10px}}
 </style>
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"CollectionPage","name":"Local model directory","url":"https://tooldrawer.app/local-models.html","publisher":{"@id":"https://tooldrawer.app/#organization"}}
 </script>
 </head>
-<body><main>
-<header><a href="/">ToolDrawer</a><a href="/local-model-benchmarks.html">Browser benchmarks</a></header>
+<body><header class="top"><nav aria-label="Primary"><a href="/" aria-label="ToolDrawer home"><svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="td-wordmark" viewBox="0 -2 1336 170" fill="currentColor"><g class="initial" transform="translate(84 0)"><path d="M-75 0H75Q82 0 82 7V32Q82 39 75 39H23V157Q23 164 16 164H-16Q-23 164 -23 157V39H-75Q-82 39 -82 32V7Q-82 0 -75 0Z"/><path class="td-handle" fill="#ff5428" stroke="#ff5428" stroke-width="2" d="M-18 15H18a5 5 0 0 1 0 10H-18a5 5 0 0 1 0-10Z"/></g><g class="spelling"><path d="M202 167q-21 0-36.5-8T142 136.5t-8-33.5 8-33.5T165.5 47t36.5-8q22 0 37 8t23 22.5 8 33.5-8 33.5-23 22.5-37 8m0-33q7 0 11.5-4t6.5-11 2-16q0-10-2-17t-6.5-10.5T202 72q-6 0-10.5 3.5t-7 10.5-2.5 17q0 9 2.5 16t7 11 10.5 4"/><path d="M347 167q-22 0-37-8t-23-22.5-8-33.5 8-33.5T310 47t37-8q21 0 36 8t23 22.5 8 33.5-8 33.5-23 22.5-36 8m0-33q6 0 10.5-4t7-11 2.5-16q0-10-2.5-17t-7-10.5T347 72q-7 0-11.5 3.5t-7 10.5-2.5 17q0 9 2.5 16t7 11 11.5 4"/><path d="M433 0H465Q472 0 472 7V157Q472 164 465 164H433Q426 164 426 157V7Q426 0 433 0Z"/><path d="M493 0H553Q580 0 600 10T630.5 38.5T641 82Q641 108 630.5 126.5T600 154T553 164H493Q486 164 486 157V7Q486 0 493 0ZM533 37V127H551Q564 127 573.5 123T588 109T593 82Q593 65 588 55T573.5 41T550 37Z"/><path d="M652 157V48q0-7 7-7h32q7 0 7 7v17h1q4-14 11.5-20t18.5-6q4 0 7 .6q5 1 5 7v25q0 7-7 5.5q-5-1.1-10-1.1q-7 0-13 3t-9 8.5-3 12.5v57q0 7-7 7h-33q-7 0-7-7Z"/><path d="M789 166q-13 0-22.5-4t-15-11.5T746 130q0-10 3.5-17t10.5-11.5 15.5-7T794 91q12-1 18.5-2t9.5-3 3-6q0-3-2-5.5t-5-3.5-8-1q-12 0-16 7q-2 4-7 3.5L757 78Q749 77 752 70C759 51 779 39 811 39q13 0 24.5 3.5t19.5 9T867.5 64t4.5 16V157Q872 164 865 164H835Q828 164 828 157V147H827q-4 7-9.5 11t-12.5 6-16 2Zm15-27q6 0 10.5-2.5t7.5-6.5 3-9v-11q-1 1-3.5 1.5l-5 1-5 1q-2.5.5-5.5 1.5-5 1-8.5 2.5t-5.5 4-2 6.5q0 3 2 5.5t5 4 7 1.5Z"/><path d="M924 164Q918 164 916 158L883 49Q880.5 41 889 41H924Q930 41 931 47L938 80Q943 104 947 128Q952 102 957 80L965 47Q966 41 972 41H1002Q1008 41 1009 47L1017 80Q1022 102 1027 128Q1031 104 1036 80L1043 47Q1044 41 1050 41H1085Q1093.5 41 1091 49L1058 158Q1056 164 1050 164H1013Q1007 164 1005 158L994 123Q990 109 987 93Q984 109 980 123L969 158Q967 164 961 164Z"/><path d="M1166 167q-21 0-36.5-8t-23.5-22-8-34q0-19 8-33.5t23-22.5 35-8q15 0 27 4.5t21 13 13.5 20 4.5 26.5V106Q1230 113 1223 113H1143Q1144 137 1167 137Q1178 137 1185 129Q1188 125 1193 126L1221 130Q1229 131 1226 138Q1220 152 1204 159.5T1166 167ZM1143 89H1187Q1186 70 1165 70Q1146 70 1143 89Z"/><path d="M1240 157V48q0-7 7-7h32q7 0 7 7v17h1q4-14 11.5-20t18.5-6q4 0 7 .6q5 1 5 7v25q0 7-7 5.5q-5-1.1-10-1.1q-7 0-13 3t-9 8.5-3 12.5v57q0 7-7 7h-33q-7 0-7-7Z"/></g></svg></a><a class="github" href="https://github.com/r3dbars/tooldrawer" target="_blank" rel="noopener" aria-label="ToolDrawer on GitHub" title="ToolDrawer on GitHub"><img src="/art/apps/github-white.svg" width="22" height="22" alt=""></a>
+<a class="feedback-link" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback" title="I’d love to hear what you think">Feedback</a><a class="add-ai" href="/install">Add to AI</a></nav></header>
+<main>
 <h1>Find a local model</h1>
 <p>Pick a task and a license, then compare file sizes. Each link opens the exact file in the <a href="https://huggingface.co/onnx-community">ONNX community</a> collection on Hugging Face. To hear or see a model work first, open one of these free tools:</p>
 <nav aria-label="Working examples"><a href="/voice#example">Text to Speech</a><a href="/transcribe#example">Speech to Text</a><a href="/clean-audio#example">Clean Up Audio</a><a href="/cutout#example">Background Remover</a><a href="/upscale#example">Image Upscaler</a></nav>
@@ -37,7 +44,9 @@ article div:last-child{text-align:right}article strong{font-weight:600}small{mar
 <output aria-live="polite">Loading models…</output>
 <noscript><p>The search needs JavaScript. You can read <a href="/local-models.json">the full list as JSON</a>.</p></noscript>
 <small>December 2026 snapshot · Each size covers one ONNX graph. Extra weights, tokenizers and runtime files can make the full download much larger. Check the source terms before commercial use. A Transformers.js tag comes from the publisher and does not establish browser compatibility.</small>
-<p><small>Mac measurements use ToolDrawer’s tested variants, which may differ from the linked graphs. Memory figures are changes in renderer RSS. Windows, phone performance and all other models remain unmeasured here. <a href="/local-models.json">Get the data</a></small></p>
+<p><small>Mac measurements use ToolDrawer’s tested variants, which may differ from the linked graphs. <a href="/local-model-benchmarks.html">See how the models did in our tests</a>. Memory figures are changes in renderer RSS. Windows, phone performance and all other models remain unmeasured here. <a href="/local-models.json">Get the data</a></small></p>
 <section aria-label="Models"></section>
 <script type="module" src="/local-models.js"></script>
-</main></body></html>
+</main>
+<footer class="foot"><div class="foot-links"><a href="/">Home</a><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a></div></footer>
+</body></html>

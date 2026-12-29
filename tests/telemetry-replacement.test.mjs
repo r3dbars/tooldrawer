@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { begin, firstValue, inputGiven, onDiagnostic, outcome, reportError } from "../src/ui/metrics.js";
+import { begin, firstValue, inputGiven, onDiagnostic, opened, outcome, reportError } from "../src/ui/metrics.js";
+import { save, setHostSave } from "../src/tools/controls.js";
 import { checkReports } from "./reports.mjs";
+import { privateError, setupStudio, stubNeed, until } from "./studio-page.mjs";
 
 const tool = "upscale";
 
@@ -58,3 +60,53 @@ test("a late failure cannot redirect Retry away from the file that just failed",
     assert.equal(e.workflow, second.run);
   }
 });
+
+for (const end of ["cancelled", "failed"]) {
+  test(`saving the retained result after a ${end} replacement leaves the new input's clock for Retry`, async t => {
+    let original, attempts = 0;
+    stubNeed(t, tool, async (ctx, [file]) => {
+      if (file.name === "first.png") original = ctx;
+      else if (++attempts === 1) {
+        if (end === "failed") throw privateError({ stage: "worker", code: "worker_crashed" });
+        await new Promise((_, reject) => ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason)));
+      }
+      ctx.show(document.createElement("button"));
+    });
+    const { drawer, studio, body, retry } = setupStudio(t);
+    t.after(() => drawer.dispose());
+    opened(tool, "route");
+    const rows = [];
+    t.after(onDiagnostic(({ event, action, fields }) => rows.push({ event, action, ...fields })));
+    setHostSave(async (_file, _name, report, info) => {
+      report("requested", info);
+      report("host_confirmed", { ms: 1 });
+      return true;
+    });
+    t.after(() => setHostSave(undefined));
+    const file = name => new File(["pixels"], name, { type: "image/png" });
+    drawer.acceptFiles([file("first.png")]);
+    await until(() => original && !body.inert);
+    await original.run(async job => job.exportReady());
+    drawer.acceptFiles([file("next.png")], { via: "drop" });
+    await until(() => attempts === 1);
+    if (end === "cancelled") studio.querySelectorAll("button").find(b => b.textContent === "Cancel").click();
+    await until(() => !body.inert);
+    await save(file("saved.png"), "saved.png");
+
+    const starts = () => rows.filter(e => e.event === "run_started");
+    const [first, step, replacement] = starts();
+    assert.equal(rows.find(e => e.event === "run_finished" && e.run === replacement.run).action, end);
+    assert.deepEqual(rows.filter(e => e.event === "ttfv").map(e => e.run), [first.run]);
+    assert.deepEqual(rows.filter(e => e.event === "export").map(e => [e.run, e.workflow]), [
+      [step.run, first.run], [step.run, first.run],
+    ]);
+    retry.click();
+    await until(() => attempts === 2 && !body.inert);
+    const again = starts().at(-1);
+    assert.equal(again.retry_of, end === "failed" ? replacement.run : undefined);
+    assert.equal(again.workflow, end === "failed" ? replacement.run : again.run);
+    assert.deepEqual(rows.filter(e => e.event === "ttfv").map(e => [e.run, e.input_kind]), [
+      [first.run, "file"], [again.run, "drop"],
+    ]);
+  });
+}

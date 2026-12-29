@@ -111,10 +111,8 @@ test("@e2e @voice website: dismissing Clear cache keeps the take, its WAV and th
 
   await page.getByRole("button", { name: "How it works" }).click();
   const clear = page.locator("#clearCacheBtn");
-  let message;
-  page.once("dialog", dialog => { message = dialog.message(); dialog.dismiss(); });
   await clear.click();
-  expect(message).toContain("discard Text to Speech audio");
+  await page.getByRole("dialog", { name: "discard Text to Speech audio" }).getByRole("button", { name: "Keep them" }).click();
   await expect(clear).toBeEnabled();
   await expect(clear).toHaveText("Clear cache");
   await page.getByRole("dialog", { name: "How it works" }).getByRole("button", { name: "Close" }).click();

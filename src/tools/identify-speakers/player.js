@@ -4,8 +4,10 @@
 // No default exports.
 import { assetBase } from "../asset-base.js";
 import { nextTask } from "../controls.js";
-import { mixInSteps, resampleMono } from "../mono.js";
-import { audioFallback } from "../mp4-audio.js";
+import { resampleMono } from "../mono.js";
+import { invertedStereo, mixRecording } from "../stereo-pair.js";
+import { recordingProblem } from "../wav-input.js";
+import { audioFallback, mayBeMp4 } from "../mp4-audio.js";
 import { videoWorker } from "../video-worker.js";
 import { workerLoad } from "../worker-load.js";
 import { SAMPLE_RATE, formatClock, formatSpeakersTxt, resamplePcmLinear } from "./core.js";
@@ -33,6 +35,7 @@ export function isTranscriptFile(file) {
 
 export function formatDurationShort(seconds) {
   const s = Math.max(0, Math.round(Number.isFinite(seconds) ? seconds : 0));
+  if (!s && seconds > 0) return "Under 1s";
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
   const rem = s % 60;
@@ -105,7 +108,8 @@ const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 
 function readWavSample(view, at, bits, isFloat) {
   if (isFloat) {
-    return bits === 64 ? (view.getFloat64(at, true) || 0) : (view.getFloat32(at, true) || 0);
+    const sample = bits === 64 ? view.getFloat64(at, true) : view.getFloat32(at, true);
+    return Number.isFinite(sample) ? sample : 0;
   }
   if (bits === 16) return view.getInt16(at, true) / 32768;
   if (bits === 8) return (view.getUint8(at) - 128) / 128;
@@ -119,10 +123,10 @@ function readWavSample(view, at, bits, isFloat) {
 
 /**
  * Directly decode a complete uncompressed PCM or IEEE-float WAV buffer at any
- * sample rate into 16 kHz mono Float32Array using the exact same sample scaling,
- * channel averaging, and streaming Blackman-windowed sinc resampler as
+ * sample rate into 16 kHz mono Float32Array using the same sample scaling
+ * and streaming Blackman-windowed sinc resampler as
  * packages/tooldrawer/src/core/audio.mjs. Returns null for non-WAV, compressed,
- * or incomplete WAV inputs so Web Audio decodeAudioData handles them.
+ * or incomplete WAV inputs. Reject incomplete copies before browser fallback.
  */
 export async function decodeWavTo16k(buffer, signal) {
   if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 44) return null;
@@ -168,30 +172,7 @@ export async function decodeWavTo16k(buffer, signal) {
   const frames = Math.floor(data.bytes / frameBytes);
   if (!frames) return null;
 
-  const { channels, bits, sampleRate: fromRate } = fmt;
-  if (fromRate === SAMPLE_RATE) {
-    if (frames > MAX_WAV_OUT_SAMPLES) {
-      throw Object.assign(
-        new Error(`This recording is longer than ${MAX_WAV_HOURS} hours.`),
-        { code: "too_large" },
-      );
-    }
-    const mono = new Float32Array(frames);
-    for (let f = 0; f < frames; f++) {
-      if (f && (f & (WAV_STEP_FRAMES - 1)) === 0) {
-        await nextTask();
-        signal?.throwIfAborted();
-      }
-      let sum = 0;
-      const base = data.start + f * frameBytes;
-      for (let c = 0; c < channels; c++) {
-        sum += readWavSample(view, base + c * sampleBytes, bits, isFloat);
-      }
-      mono[f] = Math.max(-1, Math.min(1, sum / channels));
-    }
-    return mono;
-  }
-
+  const { bits, sampleRate: fromRate } = fmt;
   const divisor = gcd(fromRate, SAMPLE_RATE);
   const up = SAMPLE_RATE / divisor;
   const down = fromRate / divisor;
@@ -201,6 +182,28 @@ export async function decodeWavTo16k(buffer, signal) {
       new Error(`This recording is longer than ${MAX_WAV_HOURS} hours.`),
       { code: "too_large" },
     );
+  }
+  const pause = async () => {
+    await nextTask();
+    signal?.throwIfAborted();
+  };
+  let channels = fmt.channels;
+  if (channels === 2 && await invertedStereo(frames, (i, c) =>
+    readWavSample(view, data.start + i * frameBytes + c * sampleBytes, bits, isFloat), pause)) channels = 1;
+  if (fromRate === SAMPLE_RATE) {
+    const mono = new Float32Array(frames);
+    for (let f = 0; f < frames; f++) {
+      if (f && (f & (WAV_STEP_FRAMES - 1)) === 0) {
+        await pause();
+      }
+      let sum = 0;
+      const base = data.start + f * frameBytes;
+      for (let c = 0; c < channels; c++) {
+        sum += readWavSample(view, base + c * sampleBytes, bits, isFloat);
+      }
+      mono[f] = Math.max(-1, Math.min(1, sum / channels));
+    }
+    return mono;
   }
 
   // Match packages/tooldrawer/src/core/audio.mjs windowed-sinc polyphase resampler
@@ -271,8 +274,7 @@ export async function decodeWavTo16k(buffer, signal) {
     if (done < frames) {
       const now = typeof performance !== "undefined" ? performance.now() : 0;
       if (!lastYield || now - lastYield > 8) {
-        await nextTask();
-        signal?.throwIfAborted();
+        await pause();
         lastYield = typeof performance !== "undefined" ? performance.now() : 0;
       }
     }
@@ -302,7 +304,7 @@ function createDecoderContext() {
  * (with mp4-audio ADTS fallback for MP4/MOV) so inputs are never upsampled to the
  * hardware sample rate and resampled back down.
  */
-export async function decodeMediaTo16k(file, signal) {
+export async function decodeMediaTo16k(file, signal, status) {
   signal?.throwIfAborted();
   if (Number.isFinite(file?.size) && file.size > MAX_MEDIA_FILE_BYTES) {
     throw Object.assign(
@@ -312,7 +314,10 @@ export async function decodeMediaTo16k(file, signal) {
   }
   let buffer = await file.arrayBuffer();
   signal?.throwIfAborted();
-
+  // Web Audio may happily decode the available prefix of a partial copy.
+  const problem = await recordingProblem(buffer, undefined, { signal, status });
+  signal?.throwIfAborted();
+  if (problem) throw new DOMException(problem, "EncodingError");
   const directWav = await decodeWavTo16k(buffer, signal);
   if (directWav) {
     buffer = null;
@@ -321,13 +326,14 @@ export async function decodeMediaTo16k(file, signal) {
   signal?.throwIfAborted();
 
   const decoder = createDecoderContext();
+  const canRetry = mayBeMp4(buffer);
   let decoded;
   try {
     try {
       decoded = await decoder.decodeAudioData(buffer);
     } catch (firstErr) {
       signal?.throwIfAborted();
-      const retry = await file.arrayBuffer().catch(() => null);
+      const retry = canRetry ? await file.arrayBuffer().catch(() => null) : null;
       signal?.throwIfAborted();
       const adts = retry ? audioFallback(retry) : null;
       if (!adts) {
@@ -349,7 +355,11 @@ export async function decodeMediaTo16k(file, signal) {
   }
 
   signal?.throwIfAborted();
-  const mono = await mixInSteps(decoded, nextTask);
+  if (!decoded?.length || !decoded.numberOfChannels) throw new DOMException("No readable audio.", "EncodingError");
+  const mono = await mixRecording(decoded, async () => {
+    await nextTask();
+    signal?.throwIfAborted();
+  });
   signal?.throwIfAborted();
   if (decoded.sampleRate === SAMPLE_RATE) return mono;
   if (typeof globalThis.OfflineAudioContext === "function") {

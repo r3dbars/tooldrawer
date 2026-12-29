@@ -11,6 +11,8 @@ import { makeLight } from './light.js';
 import { makeLook } from './look.js';
 import { standing } from './tools.js';
 
+// These tools have no shape of their own yet, so the nearest one in the kit stands up for them.
+const STANDS_IN = { music: 'clean', speakers: 'transcribe', moments: 'fillers' };
 const DROP = .5; // Somebody's own request is answered, and this many seconds later the file for it drops in.
 
 export default (S, c) => {
@@ -29,7 +31,8 @@ export default (S, c) => {
       const now = film(q, box.letters); if (now.over || now.answer) return false;
       clock.play(q); return true;
     },
-    reply({ tool }) {
+    reply({ tool: named }) {
+      const tool = STANDS_IN[named] ?? named;
       opened = true; S.sound.ui('tick', { v: .5 }); if (lid.x < .5) S.sound.ui('open', { v: .4 });
       if (tool) { S.sound.ui('tok', { v: .35, delay: .24 }); S.sound.ui('paper', { v: .4, pan: tools.all[tool].file.dx < 0 ? -.3 : .3, delay: DROP + .45 }); }
     },
@@ -64,7 +67,7 @@ export default (S, c) => {
     /* ---------- the tools that stand in it, and their files ---------- */
     // edge: where the drawer cuts off what stands in it. z: how far back things stand. room: how high they can be.
     const edge = chest.lip(lid.x, b.y + b.h, eye.y, S.D), z = chest.middle(lid.x), room = (edge - h2.y - h2.h * scale - (tall ? 3.4 : 1) * v) * (tall ? .92 : 1), near = tall ? .8 : 1, lean = f.lean * .05, place = { x: b.cx, y: edge, z, room, near, lean };
-    const comes = mine ? own.tool : box.turns[now.turn].tool, goes = mine || now.old < 0 ? '' : box.turns[now.old].tool, fall = !mine ? now.file : still ? 1 : span(own.since, DROP, DROP + .62);
+    const comes = mine ? STANDS_IN[own.tool] ?? own.tool : box.turns[now.turn].tool, goes = mine || now.old < 0 ? '' : box.turns[now.old].tool, fall = !mine ? now.file : still ? 1 : span(own.since, DROP, DROP + .62);
     let stands = 0;
     for (const id of tools.ids) {
       const k = follow(up[id], gone ? 0 : id === comes ? (mine ? 1 : now.up) : id === goes ? now.oldUp : 0);

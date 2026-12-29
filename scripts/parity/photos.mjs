@@ -93,8 +93,8 @@ export function checkPhotoPair(tool, photos, a, b, fields) {
   fields.reference_size_equal = Number(both.every(out => out?.sizeMatch));
   fields.reference_pixels_equal = Number(both.every(out => out?.pixelMatch));
   if (web) {
-    // A 960×720 picture and a 720×540 picture have no shared pixel grid.
-    // Keep hash_equal and both native sizes visible even when both match their reference.
+    // Both native sizes are checked against their pins. All four 4× outputs
+    // share a pixel grid, so keep the measured pixel difference as well.
     delete fields.size_equal;
     return "shipped-models";
   }

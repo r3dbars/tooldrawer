@@ -59,6 +59,7 @@ export default (S, c) => {
   cabinet.shape(cell);
   stage.add(cabinet.g, bulb.o, scissors.o);
   c.group.add(stage);
+  stage.visible = false; // until there is a wall
 
   /* ---------- a wall or a list ---------- */
   const asks = title.words.textContent;

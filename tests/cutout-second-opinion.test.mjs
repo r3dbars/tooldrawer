@@ -81,13 +81,13 @@ test("a hole fills where the second model's mean alpha is at least half, with it
 
 test("a filled hole takes its soft rim too, up to 3 px, so no half-clear ring is left", () => {
   const mask = maskWith([[20, 20, 6]]), holes = cutoutHoles(mask, W, W);
-  // A soft rim 5 px wide around the hole (alpha 200), and one soft pixel the rim never reaches.
-  for (let y = 15; y < 31; y++) for (let x = 15; x < 31; x++) if (mask[y * W + x] === 255) mask[y * W + x] = 200;
+  // A nearly solid rim 5 px wide around the hole (alpha 230), and one soft pixel the rim never reaches.
+  for (let y = 15; y < 31; y++) for (let x = 15; x < 31; x++) if (mask[y * W + x] === 255) mask[y * W + x] = 230;
   mask[40 * W + 40] = 200;
   const second = new Uint8Array(N).fill(250);
   assert.equal(fillHoles(mask, second, holes, W), 1);
   for (const d of [1, 2, 3]) assert.equal(mask[(20 - d) * W + 22], 250, `rim pixel ${d} px out`);
-  assert.equal(mask[(20 - 4) * W + 22], 200, "4 px out is past the rim");
+  assert.equal(mask[(20 - 4) * W + 22], 230, "4 px out is past the rim");
   assert.equal(mask[40 * W + 40], 200);
   // The rim never spreads through solid subject: a 1 px solid wall keeps the soft pixels beyond it.
   const walled = maskWith([[20, 20, 6]]), h = cutoutHoles(walled, W, W);
@@ -96,6 +96,50 @@ test("a filled hole takes its soft rim too, up to 3 px, so no half-clear ring is
   assert.equal(walled[19 * W + 22], 255, "the wall stays solid");
   assert.equal(walled[18 * W + 22], 200, "a soft pixel past the wall is not part of the hole's rim");
   assert.equal(walled.filter(v => v === 250).length, 36);
+});
+
+test("a hole inside a larger half-clear patch fills with the patch, so no hard blotch is left", () => {
+  // A dog's nose: 20 x 20 at alpha 150 with a 6 x 6 dip that counts as the hole.
+  const nose = () => {
+    const m = maskWith([[24, 24, 6]]);
+    for (let y = 18; y < 38; y++) for (let x = 18; x < 38; x++) m[y * W + x] = m[y * W + x] ? 150 : 100;
+    m[34 * W + 24] = m[34 * W + 25] = 90; // A clear speck, too small to be a hole of its own.
+    return m;
+  };
+  const inNose = (x, y) => x >= 18 && x < 38 && y >= 18 && y < 38;
+  const mask = nose(), solid = new Uint8Array(N).fill(250);
+  assert.equal(fillHoles(mask, solid, cutoutHoles(mask, W, W), W), 1);
+  for (let i = 0; i < N; i++) if (inNose(i % W, i / W | 0)) assert.equal(mask[i], 250);
+  assert.equal(mask[10 * W + 10], 255, "solid subject keeps its alpha");
+  // Where the second model is no more solid than the first, the patch stays as it was.
+  const half = nose(), second = new Uint8Array(N).fill(250);
+  for (let i = 0; i < N; i++) if (i % W >= 34) second[i] = 140;
+  fillHoles(half, second, cutoutHoles(half, W, W), W);
+  assert.equal(half[20 * W + 33], 250);
+  assert.equal(half[20 * W + 34], 150);
+  // A patch with no filled hole in it is left alone.
+  const alone = maskWith([]);
+  for (let y = 18; y < 38; y++) for (let x = 18; x < 38; x++) alone[y * W + x] = 150;
+  assert.equal(fillHoles(alone, solid, cutoutHoles(alone, W, W), W), 0);
+  assert.equal(alone[20 * W + 20], 150);
+});
+
+test("the soft patch fill leaves the subject's outline and its real gaps as they were", () => {
+  // The whole subject is half clear, with one false hole and one real gap over the 2% cap.
+  const mask = maskWith([[14, 24, 6], [36, 20, 12]]);
+  for (let i = 0; i < N; i++) if (mask[i]) mask[i] = 150;
+  const was = mask.slice(), solid = new Uint8Array(N).fill(250);
+  assert.equal(fillHoles(mask, solid, cutoutHoles(mask, W, W), W), 1);
+  const clear = i => was[i] < 128 && !(i % W >= 14 && i % W < 20 && (i / W | 0) >= 24 && (i / W | 0) < 30);
+  let kept = 0, raised = 0;
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (clear(i)) { assert.equal(mask[i], was[i], `clear at ${x},${y}`); continue; }
+    let near = false;
+    for (let v = Math.max(0, y - 3); v <= Math.min(W - 1, y + 3); v++) for (let u = Math.max(0, x - 3); u <= Math.min(W - 1, x + 3); u++) near ||= clear(v * W + u);
+    if (near) { assert.equal(mask[i], was[i], `outline at ${x},${y}`); kept++; } else if (mask[i] === 250) raised++;
+  }
+  assert.ok(kept > 500 && raised > 500, `${kept} kept, ${raised} raised`);
 });
 
 test("IS-Net's input and output scaling", () => {
@@ -292,6 +336,24 @@ test("no hole inside the subject: the second model is never loaded", async () =>
   assert.ok(!statuses(w).some(s => /second model/.test(s)));
   assert.deepEqual([...result(w).result.alpha], [...first]);
   assert.equal(result(w).holes, undefined);
+});
+
+test("a cached CPU preload does not block a later photo's first second opinion", async () => {
+  const first = maskWith(EYES), isnet = isnetFixture();
+  const w = worker({ first, second: isnetOutput(first, [3, 2]), isnet, serve: serveAll(isnet) });
+  await w.sandbox.onmessage({ data: { type: "cutout", preload: true, cached: true } });
+  assert.ok(w.posted.some(m => m.loaded && m.cache));
+  assert.deepEqual(w.loads, [], "preloading never asks for the second model");
+  assert.deepEqual(w.fetched, [], "no download while opening a saved model");
+  await w.run();
+  assert.deepEqual([result(w).holes, result(w).filled], [2, 2]);
+  assert.deepEqual(w.posted.filter(m => m.second).map(m => m.second), ["start", "ready"]);
+  assert.equal(w.fetched.length, 1);
+  assert.ok(w.fetched[0].includes(isnet.entry.files["onnx/model.onnx"].compact.sha256));
+  const { alpha } = result(w).result;
+  assert.equal(alpha[16 * W + 16], 255);
+  assert.equal(alpha[16 * W + 36], 170);
+  assert.equal(alpha[0], 0);
 });
 
 test("holes inside the subject: IS-Net loads from its compact copy and fills the ones it sees as subject", async () => {

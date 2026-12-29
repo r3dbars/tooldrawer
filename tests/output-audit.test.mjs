@@ -10,6 +10,8 @@ import { auditFailure, auditManifest, auditRun, outputRequirements, saveFailure 
 import { PARITY_CASES, VARIANTS, pairsOf } from "../scripts/parity/cases.mjs";
 import { compareCase } from "../scripts/parity/compare.mjs";
 import { surfaceMatrix, surfacesOf } from "../scripts/parity/inventory.mjs";
+import { checkPhotoPair, pngDiff } from "../scripts/parity/photos.mjs";
+import reference from "../scripts/parity/upscale-reference.json" with { type: "json" };
 
 const expected = { commit: "a".repeat(40), runId: "audit12345" };
 const reportFor = (...cases) => ({ partial: false, dirty: false, at: "2026-01-01T00:00:00.000Z",
@@ -101,6 +103,32 @@ test("missing, duplicate, skipped and contradictory rows fail for their own reas
     mutate(broken.cases[0], broken.cases);
     assert.ok(issues(broken).includes(issue), issue);
   }
+});
+
+test("upscale audits require pixel error on every shared 4× grid and still enforce each reference", () => {
+  const c = PARITY_CASES.upscale;
+  const outputs = Object.fromEntries(c.surfaces.map(s => [s, {
+    ...(reference[s] ?? reference.package), sizeMatch: true, pixelMatch: true,
+  }]));
+  const photos = { outputs, webDefault: { ...reference.web, backend: "wasm", size_equal: 1, pixel_mae: 0, ok: true } };
+  const pixel = { width: 1, height: 1, rgba: Uint8Array.of(0, 0, 0, 255) };
+  const pairs = pairsOf(c.surfaces).map(pair => {
+    const [a, b] = pair.split(":");
+    const fields = { hash_equal: 0, ...pngDiff(pixel, pixel) };
+    const basis = checkPhotoPair(c.tool, photos, a, b, fields);
+    return { pair, basis, fields, match: 1, failing: [] };
+  });
+  const report = reportFor({ tool: c.tool, id: c.id, variant: c.variant, surfaces: c.surfaces, ran: c.surfaces, photos, pairs });
+  assert.deepEqual(issues(report).filter(s => s.startsWith("upscale ")), []);
+  for (const { pair, fields } of pairs) {
+    delete fields.pixel_mae;
+    assert.ok(issues(report).includes(`upscale ${pair} field missing pixel_mae`));
+    fields.pixel_mae = 0.01;
+    assert.ok(issues(report).includes(`upscale ${pair} invalid pixel_mae`));
+    fields.pixel_mae = 0;
+  }
+  photos.outputs.web.sha256 = "0".repeat(64);
+  assert.ok(issues(report).includes("upscale invalid photo web"));
 });
 
 test("reported success cannot hide missing extra saves or a metric beyond its own runtime limit", () => {

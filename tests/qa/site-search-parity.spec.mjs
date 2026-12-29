@@ -132,3 +132,69 @@ test("@site editing after Enter cancels navigation even when the query is restor
   await expect(page).toHaveURL(/\/transcribe$/);
   await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "transcribe");
 });
+
+test.describe("opening the drawer with a slow catalog", () => {
+  test.use({ viewport: { width: 1280, height: 900 }, hasTouch: false });
+
+  test("@site @keyboard Shift+Tab from search reaches the current tool once it arrives", async ({ page }) => {
+    const search = await openDuringLoad(page, "catalog", async input => {
+      await expect(input).toBeFocused();
+      await input.press("Shift+Tab");
+    });
+    await expect(page.locator('#drawerList [data-tool="voice"]')).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(search).toBeFocused();
+  });
+
+  test("@site a stalled catalog keeps the status honest while typing", async ({ page }) => {
+    const list = page.locator("#drawerList");
+    const count = page.locator("#drawerCount");
+    await openDuringLoad(page, "catalog", async input => {
+      await expect(list).toHaveAttribute("aria-busy", "true");
+      await expect(count).toHaveText("Loading tools");
+      await expect(list.locator(".dr-wait").first()).toBeInViewport();
+      await input.fill("transcribe");
+      await expect(count).toHaveText("Loading tools");
+      await expect(list.locator("button")).toHaveCount(0);
+    });
+    await expect(list).not.toHaveAttribute("aria-busy", "true");
+    await expect(count).toHaveText("1 matching tool");
+    await expect(list.locator(".kb")).toHaveAttribute("data-tool", "transcribe");
+  });
+
+  test("@site @keyboard the first arrow still selects the next tool after loading", async ({ page }) => {
+    const search = await openDuringLoad(page, "catalog", async input => {
+      await input.press("ArrowDown");
+    });
+    await expect(page.locator("button.dr-item.kb")).toHaveAttribute("data-tool", "transcribe");
+    await expect(search).toBeFocused();
+    await search.press("Enter");
+    await expect(page).toHaveURL("/transcribe");
+  });
+
+  for (const key of ["Enter", "ArrowDown", "Shift+Tab"]) {
+    test(`@site @keyboard leaving and returning to search cancels a delayed ${key}`, async ({ page }) => {
+      const search = await openDuringLoad(page, "catalog", async input => {
+        if (key === "Enter") await input.fill("transcribe");
+        await input.press(key);
+        await page.keyboard.press("Tab");
+        await expect(input).not.toBeFocused();
+        await page.keyboard.press("Shift+Tab");
+        await expect(input).toBeFocused();
+      });
+      await expect(page.locator("button.dr-item.kb")).toHaveAttribute("data-tool", key === "Enter" ? "transcribe" : "voice");
+      await expect(search).toBeFocused();
+      await expect(page).toHaveURL("/voice");
+    });
+  }
+
+  test("@site @keyboard closing a loading drawer cancels pending focus", async ({ page }) => {
+    await openDuringLoad(page, "catalog", async input => {
+      await input.press("Shift+Tab");
+      await page.keyboard.press("Escape");
+    });
+    await expect(page.locator("#toolDrawer")).toBeHidden();
+    await expect(page.locator("#toolSwitch")).toBeFocused();
+    await expect(page).toHaveURL("/voice");
+  });
+});

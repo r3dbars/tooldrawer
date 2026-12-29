@@ -1,4 +1,12 @@
 /* Shared frame for the standalone website tools. */
+#app #hostStatus.opening:not(.sr-only) {
+  position: absolute;
+  top: 50%;
+  inset-inline: var(--pad);
+  text-align: center;
+  color: var(--soft);
+  font: 500 14px/1.5 var(--sans);
+}
 body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   --page-width: 648px;
   :is(#allToolsLink, #toolSwitchKbd, .sb-add) {
@@ -11,8 +19,11 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   #app {
     --pad: clamp(16px, 4vw, 28px);
     max-width: var(--page-width);
-    background: light-dark(white, #171718);
-    border: 1px solid var(--td-line);
+    /* The homepage's panel. Boxes inside it are a step darker, so they stay visible. */
+    --field: light-dark(#fafafa, #050506);
+    --hair: light-dark(#e5e5e8, #1d1e24);
+    background: light-dark(white, #0f1014);
+    border: 1px solid var(--hair);
     border-radius: 18px;
     box-shadow: 0 2px 4px #00000004, 0 8px 28px light-dark(#15152108, #0002);
   }
@@ -26,7 +37,24 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
     letter-spacing: -.035em;
   }
   #intro { padding: 0; flex: 1; min-width: 0 }
-  #intro #toolSwitchIcon { display: flex; flex: none; width: 60px; height: 44px; background: none }
+  /* The pictures have an empty edge, a different one each. Leave it out, so the art
+     starts where the text below it starts and ends 12px before the name. */
+  #intro #toolSwitch { gap: 12px }
+  #intro #toolSwitchIcon {
+    --size: 44px;
+    display: flex; flex: none; width: var(--size); height: 44px; background: none;
+    margin: 0 calc(var(--size) * var(--right, -.15)) 0 calc(var(--size) * var(--left, -.15));
+    &:has([src*="/voice."]) { --left: -.159; --right: -.159 }
+    &:has([src*="/transcribe."]) { --left: -.25; --right: -.25 }
+    &:has([src*="/cutout."]) { --left: -.195; --right: -.195 }
+    &:has([src*="/upscale."]) { --left: -.195; --right: -.214 }
+    &:has([src*="/clean-audio."]) { --left: -.159; --right: -.141 }
+    &:has([src*="/remove-music."]) { --left: -.105; --right: -.141 }
+    &:has([src*="/edit-video."], [src*="/add-captions."]) { --left: -.141; --right: -.141 }
+    &:has([src*="/find-moments."]) { --left: -.123; --right: -.123 }
+    &:has([src*="/identify-speakers."]) { --left: -.214; --right: -.268 }
+    &:has([src*="/reframe-video."]) { --left: -.195; --right: -.195 }
+  }
   #intro #toolSwitchIcon img { position: static; width: 100%; height: 100%; object-fit: contain; filter: none }
   #intro #toolSwitchName { white-space: normal; text-align: left; line-height: 1.15 }
   #intro p:not(:empty), #tx-formats, #app .clean-line {
@@ -36,16 +64,15 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   /* The line says what the tool does. It goes once a file is open. */
   #app:has(main:not([hidden]) .intake[hidden]) #intro p:not(:empty) { display: none }
   #app .studio .pick:has(strong) {
-    display: flex; flex-direction: column; gap: 10px; padding: 5px;
+    display: flex; flex-direction: column; gap: 10px; padding: 0;
     background: transparent; border: none; min-height: 0; height: auto;
   }
-  #app .studio .pick strong { width: 100%; min-height: 60px; justify-content: center; border-radius: 12px }
-  #app .studio .pick:hover strong { background:var(--action-hover) }
-  #app .studio .pick strong { font-weight: 600; font-size: 16px }
+  /* The key is as wide as everything else on the panel. */
+  #app .studio .pick strong { margin-block: 5px; padding: 0 0 var(--drop); border-radius: 12px; background: none }
+  #app .studio .pick:focus-visible strong { outline-offset: 2px }
 
   @media (max-width: 480px) {
-    #intro #toolSwitchIcon { width: 42px }
-    #intro #toolSwitch { gap: 7px }
+    #intro #toolSwitchIcon { --size: 42px }
     #app .hd { gap: 2px }
   }
   #sound { margin-right: -10px }
@@ -61,12 +88,29 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   #td-actions kbd { display:none }
   /* Leave room for Safari's floating bar without shrinking the script or the buttons. */
   @media (max-width: 640px) {
+    /* The same start for every tool, so nothing hops on a switch. */
+    #topbar { margin-bottom: 6px }
+    #app .hd { padding-top: 10px }
+    #intro p:not(:empty) { margin-top: 10px }
+    &:has([data-panel="voice"]:not([hidden])) #standaloneBar { margin-top: 2px }
+  }
+  /* A phone on its side: one line for the title and what the tool does, so the voice row stays clear of the keys. */
+  @media (max-height: 600px) and (min-width: 561px) {
     &:has([data-panel="voice"]:not([hidden])) {
-      #topbar { margin-bottom: 6px }
-      #app .hd { padding-top: 10px }
-      #intro p:not(:empty) { margin-top: 10px }
-      #standaloneBar { margin-top: 2px }
+      #topbar { margin-bottom: 8px }
+      #app .hd { padding-block: 14px 0 }
+      #intro { display: flex; align-items: center; gap: 16px; padding-block: 0 }
+      #intro :is(h1, h2) { flex: none }
+      #intro p:not(:empty) { margin: 0 0 0 auto; clear: none; text-align: right }
+      #app [data-panel="voice"] .stage { padding-block: 12px 0 }
     }
+  }
+}
+
+/* On the dark panel a sunken box needs a darker floor. */
+@media screen {
+  body.standalone #tool-panels {
+    :is(.td-keys, .tx-status-deck, [data-panel="voice"] .deck) { background: light-dark(#f5f5f5, #050506) }
   }
 }
 
@@ -111,6 +155,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
     font: 400 13px/1.4 var(--sans);
     letter-spacing: -.01em;
   }
+  #tx-sampleBtn { margin: -4px -12px -4px auto; padding-inline: 12px }
   .tx-foot span { display: inline-flex; gap: 6px; align-items: center }
   .tx-foot svg { width: 15px; height: 15px }
   .tx:has(#tx-result:not([hidden])) .tx-foot { display: none }
@@ -143,7 +188,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
     border: 5px solid transparent;
     background-clip: padding-box;
   }
-  .td-listen:hover { --face: var(--action-hover) }
+  @media (hover: hover) { .td-listen:hover { --face: var(--action-hover) } }
   .td-listen:active svg { transform: scale(.9) }
   .td-listen svg { width: 16px }
   .td-review span {
@@ -154,8 +199,6 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   }
   .td-review .tx-seek canvas {
     height: 26px;
-    filter: none;
-    color: var(--gold);
   }
   .tx-seek input {
     inset: -9px 0;
@@ -186,8 +229,8 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   gap: 2px;
   overflow: hidden;
 }
-.standalone #app.recording .meter i { background: var(--gold); max-height: 22px }
-.standalone #app.recording #tx-cancel { color: var(--soft) }
+.standalone #app.recording .meter i { background: var(--pale); max-height: 22px }
+.standalone #app.recording #tx-cancel { color: var(--soft); padding-bottom: 12px }
 
 @media (max-width: 380px) {
   .standalone [data-panel="transcribe"] .tx-foot { font-size: 12px }
@@ -205,18 +248,18 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   box-shadow: 0 16px 60px #0003;
 }
 #tx-help::backdrop { background: #0006 }
-#tx-help form { float: right; margin: -12px -12px 0 0 }
-#tx-help form button {
-  width: 44px;
-  height: 44px;
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-  color: var(--td-quiet);
-  background: transparent;
-  font-size: 24px;
+#tx-help form { position: sticky; z-index: 3; top: -12px; float: right; margin: -12px -12px 0 0 }
+#tx-help.scrolled form::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: -12px;
+  right: -12px;
+  width: min(440px, 94vw);
+  height: 68px;
+  background: var(--td-paper);
+  border-bottom: 1px solid var(--td-line);
 }
-#tx-help form button:hover { background: var(--td-soft) }
 #tx-help #tool-guide { margin: 0; padding: 0; border: none; font: inherit; color: var(--soft) }
 #tx-help #tool-guide :is(details:not(.guide-links), nav) { display: none }
 #tx-help #tool-guide h2 { font-size: 20px; margin-bottom: 8px }
@@ -231,9 +274,17 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   font-size: 13px;
 }
 .standalone .sb-left .saved-models[open] { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere }
-.standalone .saved-models summary { cursor: pointer; line-height: 44px; font-weight: 500 }
-.standalone .saved-models ul { padding: 0; list-style: none }
-.standalone .saved-models li { margin-block: 12px }
+.standalone .saved-models summary { justify-content: flex-start; line-height: 44px; font-weight: 500 }
+.standalone .saved-models .studio { padding: 0 }
+.standalone .saved-models .note { margin: 0 0 8px; font-size: 13px }
+.standalone .saved-models .routine { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%) }
+.standalone .saved-models ul { margin: 14px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--td-line) }
+.standalone .saved-models ul:empty { display: none }
+.standalone .saved-models li { margin: 0; padding: 14px 0 0; border: 0 }
+.standalone .saved-models li strong { display: block; margin-bottom: 3px; font-weight: 600 }
+.standalone .saved-models li .note { margin: 0 0 2px }
+.standalone .saved-models .rail { display: flex; gap: 8px; margin-top: 12px }
+.standalone .saved-models .rail button { flex: 1; margin: 0 }
 .standalone .saved-models progress { max-width: 100% }
 #tx-help #clearCacheBtn { min-height: 44px; font-size: inherit }
 #tx-help :focus-visible { outline: 2px solid var(--td-ring); outline-offset: 2px }
@@ -251,11 +302,12 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   margin-top: 12px;
 }
 .standalone .tx-deck-acts.td-exports {
-  .act { flex: auto }
+  .act { flex: 1 1 0 }
   .td-copy { color: var(--td-paper); background: var(--td-ink); border-color: transparent }
-  .td-copy:hover { background: var(--action-hover) }
-  .td-download { background: none }
-  .td-download:hover { background: var(--hover) }
+  @media (hover: hover) {
+    .td-copy:hover { background: var(--action-hover) }
+    .td-download:hover { background: var(--well) }
+  }
 }
 
 /* Transcribe: calm reading, clear edit focus, steady reveal. */
@@ -282,11 +334,8 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   outline: 2px solid var(--td-ring);
   outline-offset: 2px;
 }
-:where(body.standalone) #tx-editor:focus {
-  border-color: var(--td-gold);
-}
 :where(body.standalone) .tx-deck-acts .act.done {
-  color: var(--td-accent);
+  color: var(--td-ink);
 }
 @media (prefers-reduced-motion: no-preference) {
   :where(body.standalone) #tx-result:not([hidden]) {

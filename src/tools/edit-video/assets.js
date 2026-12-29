@@ -2,9 +2,12 @@
 // public release, is checked against origins.json and is kept in Cache Storage.
 // Pin files with: npm run add-model -- <repo> ... --manifest src/tools/edit-video/origins.json
 import { cachedModel } from "../cached-model.js";
+import { modelCacheParts } from "../model-cache-parts.js";
 import { buildTargetPlan, originUrlOf } from "../delivery-policy.js";
 import { CLARITY_BYTES, CLARITY_URL, loadClarity } from "./clarity.js";
 import { download, fault } from "./download.js";
+import { borrowedAsset } from "../origin-assets.js";
+import { reframeBucket } from "../model-storage.js";
 import origins from "./origins.json" with { type: "json" };
 export { default as clarityOrigin } from "./clarity-origin.json" with { type: "json" };
 // The website repairs saved files from the same pins.
@@ -53,7 +56,8 @@ const OPTIONAL = ["nano/special_tokens_map.json", "nano/chat_template.jinja"];
 export const VIDEO_ASSETS = [
   ...Object.entries(SOURCES).map(([path, source]) => {
     const { url, file } = locate(source);
-    return { path, url, bytes: file.bytes, ...OPTIONAL.includes(path) && { optional: true } };
+    const cacheParts = modelCacheParts(url, file.bytes);
+    return { path, url, bytes: file.bytes, ...cacheParts && { cacheParts }, ...OPTIONAL.includes(path) && { optional: true } };
   }),
   { path: "clarity.onnx", url: CLARITY_URL, bytes: CLARITY_BYTES },
 ];
@@ -75,7 +79,9 @@ export async function fetchVideoAsset(path, signal, progress, note) {
   const integrity = "sha256-" + btoa(String.fromCharCode(...file.sha256.match(/../g).map(x => parseInt(x, 16))));
   // Checks a saved copy, and deletes and replaces a damaged one.
   const bytes = await cachedModel(url, integrity, file.bytes, signal,
-    () => download(targets, file, signal, fraction => report(fraction * 0.99)), VIDEO_CACHE, note);
+    async () => (path === "silero.onnx" && await borrowedAsset(reframeBucket, url, file)) ||
+      download(targets, file, signal, fraction => report(fraction * 0.99)), VIDEO_CACHE, note,
+    VIDEO_ASSETS.find(asset => asset.path === path).cacheParts);
   signal?.throwIfAborted();
   const result = member ? await unzip(bytes, member) : bytes;
   signal?.throwIfAborted();

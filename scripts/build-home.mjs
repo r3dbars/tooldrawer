@@ -36,20 +36,28 @@ export async function buildHome() {
     return replace(markup, folder).replaceAll("<img ", '<img loading="lazy" ');
   }));
 
-  const tour = await build({
+  const bundle = async animated => build({
     entryPoints: [join(root, "main.js")], bundle: true, write: false, format: "esm", minify: true, target: "es2022",
-    banner: { js: "/*!\n" + readFileSync("node_modules/three/LICENSE", "utf8") + "*/" },
+    banner: animated ? { js: "/*!\n" + readFileSync("node_modules/three/LICENSE", "utf8") + "*/" } : {},
     plugins: [{ name: "home", setup(b) {
       b.onLoad({ filter: /\.(mp3|png|webp)$/ }, ({ path }) => ({ contents: asset(path), loader: "text" }));
       b.onResolve({ filter: /^chapters$/ }, () => ({ path: "chapters", namespace: "tour" }));
       b.onLoad({ filter: /.*/, namespace: "tour" }, () => ({
         resolveDir: root,
-        contents: order.map(id => `import ${id}Chapter from "./chapters/${id}/index.js";`).join("\n") +
-          `export default {${order.map(id => id + ":" + id + "Chapter").join(",")}};
-           export const styles = ${JSON.stringify(extraCss)};
+        // Both editions have the same navigation, text, illustrations and setup drawers.
+        // Keep the renderer and all of its dependencies out of the plain edition.
+        contents: (animated
+          ? order.map(id => `import ${id}Chapter from "./chapters/${id}/index.js";`).join("\n") +
+            `export default {${order.map(id => id + ":" + id + "Chapter").join(",")}};
+             export { createStage } from "./engine/stage.js";
+             export { introScore } from "./chapters/open/intro.js";
+             export { showScore } from "./chapters/open/show.js";`
+          : "export default {}; export const createStage = null, introScore = null, showScore = null;") +
+          `export const styles = ${JSON.stringify(extraCss)};
            export const sections = ${JSON.stringify(sections.join("\n"))};`,
       }));
     } }],
   });
-  return { styles, header, opening, footer, gate, tour: tour.outputFiles[0].text, files };
+  const [tour, plain] = await Promise.all([bundle(true), bundle(false)]);
+  return { styles, header, opening, footer, gate, tour: tour.outputFiles[0].text, plain: plain.outputFiles[0].text, files };
 }

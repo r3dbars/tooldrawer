@@ -11,14 +11,15 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, open, readFile, rename, rm, stat, unlink, utimes } from "node:fs/promises";
 import { hostname } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { planBatch } from "./batch-plan.mjs";
 import { noteFirstFailure } from "./diagnostics.mjs";
-import { ToolError, inputError, serializeError } from "./errors.mjs";
-import { assertOutputFolder, atomicWriteFile, ensureReadableFile, hashFile, localPath } from "./io.mjs";
+import { ToolError, batchStorageHint, inputError, serializeError } from "./errors.mjs";
+import { assertOutputFolder, atomicWriteFile, ensureReadableFile, hashFile, localPath, publishNew, unsupportedLink } from "./io.mjs";
 import { BATCH_REASONS, batchItemReceipt } from "./receipt.mjs";
 import { shortSpeechWarning, SPELLING_NOTE } from "./speech-warning.mjs";
+import { step as stage } from "./stage.mjs";
 
 export const MANIFEST_NAME = "tooldrawer-batch.json";
 const LOCK_NAME = ".tooldrawer-batch.lock";
@@ -36,13 +37,25 @@ const MAX_ERROR_TEXT = 500;
 
 const locksHeld = new Set();
 
-const statOrNull = (path) => lstat(path).catch((err) => {
+const statOrNull = (path) => lstat(path, { bigint: true }).catch((err) => {
   if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return null;
   throw err;
 });
 
-const sameVersion = (a, b) =>
-  a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
+const sameVersion = (a, b) => a === b || Boolean(a && b &&
+  a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs);
+
+const versionOf = path => stat(path, { bigint: true });
+
+async function checkSource(path, before) {
+  const current = await versionOf(path).catch(err => {
+    if (err?.code !== "ENOENT" && err?.code !== "ENOTDIR") throw err;
+  });
+  if (!sameVersion(before, current)) {
+    throw inputError("The input changed while it was being processed.",
+      "Run the batch again once the file is complete.", { path, reason: "input_changed" });
+  }
+}
 
 // ---------------------------------------------------------------- the lock
 
@@ -53,13 +66,22 @@ const batchRunning = (outputDir) => inputError(
 );
 
 async function readLock(path) {
-  const [text, info] = await Promise.all([
-    readFile(path, "utf8").catch(() => null), statOrNull(path),
-  ]);
+  const info = await statOrNull(path);
   if (!info) return null;
+  if (!info.isFile() || info.size > 4096n) throw inTheWay(path);
+  let text;
+  try { text = await readFile(path, "utf8"); } catch (err) {
+    if (err?.code === "ENOENT") return null;
+    throw err;
+  }
   let owner = null;
   try { owner = JSON.parse(text); } catch { /* cut short while it was written */ }
-  return { text, owner, mtimeMs: info.mtimeMs, age: Date.now() - info.mtimeMs };
+  // A partial write begins like our own lock. Preserve unrelated entries.
+  const start = '{"token":"';
+  const valid = typeof owner?.token === "string" && Number.isInteger(owner.pid) && owner.pid > 0 && typeof owner.host === "string";
+  const partial = !owner && (start.startsWith(text) || text.startsWith(start));
+  if (!valid && !partial) throw inTheWay(path);
+  return { text, owner, mtimeMs: info.mtimeMs, age: Date.now() - Number(info.mtimeMs) };
 }
 
 async function isAbandoned(path, lock) {
@@ -86,6 +108,14 @@ async function isAbandoned(path, lock) {
   return (await readLock(path))?.mtimeMs === current.mtimeMs;
 }
 
+// Check the same ownership rules as a run. Never acquire, clear or refresh a
+// lock during preview, even if a previous process left one behind.
+async function checkPreviewLock(root) {
+  const path = join(root, LOCK_NAME);
+  const lock = await readLock(path);
+  if (lock && !await isAbandoned(path, lock)) throw batchRunning(root);
+}
+
 async function createLockFile(path, payload, token) {
   const tmp = `${path}.${token}.tmp`;
   try {
@@ -99,7 +129,7 @@ async function createLockFile(path, payload, token) {
       await link(tmp, path);
       return;
     } catch (err) {
-      if (err?.code === "EEXIST") throw err;
+      if (!unsupportedLink(err)) throw err;
       // Filesystems without hard links: fall back to direct exclusive create.
       const direct = await open(path, "wx", 0o600);
       try {
@@ -150,7 +180,8 @@ async function takeLock(outputDir) {
   }
 
   const mine = async () => (await readLock(path))?.owner?.token === token;
-  const heartbeat = setInterval(() => {
+  const heartbeat = setInterval(async () => {
+    if (!await mine().catch(() => false)) return;
     const now = new Date();
     utimes(path, now, now).catch(() => {});
   }, HEARTBEAT_MS);
@@ -174,27 +205,39 @@ async function takeLock(outputDir) {
 async function checkManifestPath(path) {
   const info = await statOrNull(path);
   if (info && !info.isFile()) throw inTheWay(path);
+  return info;
 }
 
 async function readManifest(path) {
-  await checkManifestPath(path);
-  let text;
-  try {
-    text = await readFile(path, "utf8");
-  } catch (err) {
-    if (err?.code === "ENOENT") return null;
-    throw err;
-  }
+  const version = await checkManifestPath(path);
+  if (!version) return { saved: null, version };
+  const text = await readFile(path, "utf8");
   let saved = null;
   try { saved = JSON.parse(text); } catch { /* reported below */ }
-  if (saved?.kind !== KIND || saved.version !== VERSION || !saved.checkpoints || typeof saved.checkpoints !== "object") {
+  if (saved?.kind !== KIND || saved.version !== VERSION || !saved.checkpoints ||
+      typeof saved.checkpoints !== "object" || Array.isArray(saved.checkpoints)) {
     throw inputError(
       `This file is in the way and is not a batch record this version can read: ${path}`,
       "Choose another output folder, or move that file.",
       { path },
     );
   }
-  return saved;
+  // Earlier records lack lastStep. A running item lists the outputs preceding
+  // the pending publication. Recover its role before a longer retry rewrites
+  // the step list. Only compare saved paths here, never open them.
+  if (saved.state === "running" && Array.isArray(saved.steps) && Array.isArray(saved.items)) {
+    const active = saved.items.find(item => item?.status === "pending" && item.startedAt && !item.finishedAt);
+    if (Array.isArray(active?.outputs) && active.outputs.length === saved.steps.length - 1) {
+      const source = active.outputs.at(-1)?.path ?? active.inputPath;
+      for (const record of Object.values(saved.checkpoints)) {
+        if (record?.itemDone === false && record.lastStep === undefined &&
+            record.tool === saved.steps.at(-1) && record.input?.path === source) {
+          record.lastStep = true;
+        }
+      }
+    }
+  }
+  return { saved, version };
 }
 
 // ---------------------------------------------------------------- the plan
@@ -206,6 +249,7 @@ function checkPlan(plan, outputDir, reserved) {
   const inputs = new Set(plan.map((item) => item.inputPath));
   const outputs = new Set();
   const folded = new Set([...reserved].map((path) => path.toLowerCase()));
+  for (const input of inputs) if (folded.has(input.toLowerCase())) throw inTheWay(input);
   for (const { inputPath, steps } of plan) {
     if (!isAbsolute(inputPath ?? "") || !Array.isArray(steps) || !steps.length) {
       throw new ToolError("The batch plan is not valid.");
@@ -239,7 +283,7 @@ const inTheWay = (path) => inputError(
 );
 
 const inputChanged = (path) => inputError(
-  `The input changed after this result was saved: ${path}`,
+  "The input changed after this result was saved.",
   "The earlier result was kept. Move it, or choose another output folder, then run the batch again.",
   { path, reason: "input_changed" },
 );
@@ -257,14 +301,7 @@ async function publish(staged, target, replacing, signal) {
     }
   }
   signal?.throwIfAborted();
-  try {
-    await link(staged, target);
-  } catch (err) {
-    // Drives without hard links: check, then rename.
-    if (err?.code === "EEXIST" || await statOrNull(target)) throw inTheWay(target);
-    signal?.throwIfAborted();
-    await rename(staged, target);
-  }
+  await publishNew(staged, target, signal, inTheWay);
 }
 
 function reasonFromError(err, fallback) {
@@ -281,7 +318,8 @@ function reasonFromError(err, fallback) {
   }
   if (/The input changed/i.test(message)) return "input_changed";
   if (/without saving a result|missing or incomplete|saved file is missing/i.test(message)) return "incomplete_output";
-  if (/File not found|not accessible|Cannot stat/i.test(message)) return "missing_input";
+  if (/not readable|not accessible/i.test(message)) return "unreadable_input";
+  if (/File not found|Cannot stat/i.test(message)) return "missing_input";
   if (/This file is empty/i.test(message)) return "empty_input";
   if (/cannot open this file|Path is not a regular file|Expected a file/i.test(message)) return "unsupported_type";
   if (/not a UTF-8|Could not read|missing fmt|decode/i.test(message)) return "corrupt_input";
@@ -296,7 +334,18 @@ function describeError(err, tool, stagedDir, target, reason) {
     const shown = stagedDir ? String(text).replaceAll(stagedDir, dirname(target)) : String(text);
     return shown.length > MAX_ERROR_TEXT ? `${shown.slice(0, MAX_ERROR_TEXT - 1)}…` : shown;
   };
-  return { step: tool, code, reason, message: tidy(message), hint: tidy(hint) };
+  return { step: tool, code, reason, message: tidy(message), hint: tidy(hint ?? batchStorageHint(code)) };
+}
+
+// The output drive can fill up before the first manifest even exists.
+function saveProgress(write) {
+  return stage("output", async () => {
+    try { return await write(); } catch (err) {
+      const hint = batchStorageHint(err?.code);
+      if (!hint) throw err;
+      throw new ToolError("Could not save batch progress.", { code: err.code, hint, cause: err });
+    }
+  });
 }
 
 // Persist a short, typed set of facts, never raw replies, scripts or transcripts.
@@ -313,6 +362,212 @@ function outputFacts(reply, step) {
   return Object.keys(facts).length ? facts : undefined;
 }
 
+// Inspect the entire chain before deciding whether the first new step can run.
+// Execution does this under lock. A preview is only a snapshot.
+async function inspectItem({ inputPath, steps: planned, issue }, checkpoints, keyOf, signal, select) {
+  // Look at every output first: no slow work for a result that cannot be saved.
+  const found = [];
+  for (const current of planned) {
+    select(current);
+    const info = await statOrNull(current.outputPath);
+    const record = checkpoints.get(keyOf(current.outputPath));
+    // Planning happens before the lock. Even an unfinished checkpoint
+    // may only be replaced by the tool and format that created it.
+    if (record && (record.tool !== current.tool || record.format !== (current.format ?? null))) {
+      throw inTheWay(current.outputPath);
+    }
+    if (!info) { found.push(null); continue; }
+    if (!info.isFile() || !record?.output?.sha256) throw inTheWay(current.outputPath);
+    const now = await hashFile(current.outputPath, signal);
+    // The process may have stopped between saving the replacement hash
+    // and publishing its bytes. The previous file is still ours to redo.
+    if (now.sha256 === record.output.sha256) {
+      delete record.replaces;
+      found.push({ record, output: now, version: info });
+    } else if (record.itemDone === false && now.sha256 === record.replaces) {
+      found.push({ record, output: now, retry: true });
+    } else throw inTheWay(current.outputPath);
+  }
+  select(planned[0]);
+  if (issue === "missing_input") {
+    throw inputError("File not found.", "Check the path and try again.", { reason: issue });
+  }
+  if (issue === "unreadable_input") {
+    throw inputError("File is not accessible.", "Check file permissions and try again.", { reason: issue });
+  }
+  if (issue === "unsupported_type") {
+    throw inputError(
+      "The first step cannot open this file.",
+      "Use a file type the first step can open, or leave this file out of the batch.",
+      { reason: issue },
+    );
+  }
+  // Check finished work for changed inputs before rejecting an empty replacement.
+  await ensureReadableFile(inputPath, { allowEmpty: true });
+  // Taken before the hash, so a file still being copied here is noticed.
+  const original = await versionOf(inputPath);
+  let source = inputPath, before = original, input = await hashFile(source, signal);
+  await checkSource(inputPath, original);
+  for (const [i, file] of found.entries()) {
+    if (!file?.version) continue;
+    const step = planned[i];
+    if (!sameVersion(file.version, await statOrNull(step.outputPath))) {
+      select(step);
+      throw inTheWay(step.outputPath);
+    }
+  }
+  // Check the chain to the last finished result before filling a gap.
+  // Rebuilding a discarded intermediate could hide a changed input if
+  // it produces identical bytes, even when adding steps to the plan.
+  const gap = found.indexOf(null);
+  // Publication can beat the last itemDone save. A verified final file already
+  // belongs to the previous input, even if the process died in that interval.
+  // An earlier final step can also be the start of a longer recipe on retry.
+  const lastDone = found.findLastIndex((file, i) => file && !file.retry &&
+    (file.record.itemDone || file.record.lastStep || i === planned.length - 1));
+  const published = found[lastDone]?.record.itemDone === false;
+  let resumeAt = 0;
+  if (published || (gap >= 0 && lastDone > gap)) {
+    const prefix = planned.slice(0, lastDone + 1);
+    let previous = input.sha256;
+    const intact = prefix.every((step, index) => {
+      const record = checkpoints.get(keyOf(step.outputPath));
+      if (!record || found[index]?.retry || (!published && !record.itemDone) ||
+          record.input?.sha256 !== previous || !record.output?.sha256) return false;
+      previous = record.output.sha256;
+      return true;
+    });
+    if (!intact) {
+      select(planned[lastDone]);
+      throw inputChanged(planned[lastDone].outputPath);
+    }
+    resumeAt = prefix.length;
+    source = planned[lastDone].outputPath;
+    before = found[lastDone].version;
+    input = found[lastDone].output;
+  }
+  return { found, resumeAt, source, before, input, original };
+}
+
+function canReuse(file, input, step, at, before, inputPath) {
+  const { record, output: kept } = file ?? {};
+  if (kept && !file.retry && record.input?.sha256 === input.sha256) return true;
+  // Finished work stays. Only an unfinished item's own leftovers are redone.
+  if (kept && record.itemDone !== false) throw inputChanged(step.outputPath);
+  if (at === 0 && !before.size) {
+    throw inputError(
+      `This file is empty: ${inputPath}`,
+      "Give the file contents, then run the same batch again.",
+      { path: inputPath, reason: "empty_input" },
+    );
+  }
+  return false;
+}
+
+// A short narration can supply subtitle text. Spelling out a word keeps it
+// in the script. Skipping it or discarding the script requires recognition.
+function canCaptionFromScript(steps, at, available, warning) {
+  return steps[at - 1]?.tool === "speak" && ["srt", "vtt"].includes(steps[at].format)
+    && available && (!warning || warning === SPELLING_NOTE);
+}
+
+async function previewBatch(plan, priorOutputs, omitted, failFast, signal, keyOf) {
+  const checkpoints = new Map(Object.entries(priorOutputs ?? {}));
+  const items = [], needed = new Map();
+  let wouldRun = 0, skipped = 0, blocked = 0, pending = 0, collisions = 0, unsupported = 0;
+  for (const entry of plan) {
+    signal?.throwIfAborted();
+    const { inputPath, steps } = entry;
+    // The caller can match an item by position without sharing a filename.
+    const item = { index: items.length + 1 };
+    items.push(item);
+    if (failFast && blocked) {
+      item.reason = "fail_fast";
+      pending++;
+      continue;
+    }
+    let current = steps[0];
+    try {
+      const state = await inspectItem(entry, checkpoints, keyOf, signal, step => { current = step; });
+      let { input, resumeAt } = state;
+      while (resumeAt < steps.length) {
+        current = steps[resumeAt];
+        const file = state.found[resumeAt];
+        if (!canReuse(file, input, current, resumeAt, state.before, inputPath)) break;
+        input = file.output;
+        resumeAt++;
+      }
+      // Beyond the first new output its hash is unknowable. Budget the remaining steps.
+      if (resumeAt === steps.length) {
+        item.reason = "already_done";
+        skipped++;
+      } else {
+        item.reason = "would_run";
+        item.nextStep = resumeAt + 1;
+        wouldRun++;
+        for (let at = resumeAt; at < steps.length; at++) {
+          const { tool, voice, solidBackground } = steps[at];
+          const source = at ? steps[at - 1].outputPath : inputPath;
+          let request = needed.get(tool);
+          if (!request) {
+            request = { tool, voice, solidBackground, inputTypes: new Set() };
+            needed.set(tool, request);
+          }
+          request.inputTypes.add(extname(source).toLowerCase());
+          if (tool === "transcribe") {
+            // Only suggest trying without the model when every remaining
+            // transcription could use a script. Duration is not yet known.
+            const available = at > resumeAt || at === 1 || Boolean(state.found[at - 2]);
+            const warning = at === resumeAt && state.found[at - 1]?.record.warning;
+            request.scriptCaptions = request.scriptCaptions !== false && canCaptionFromScript(steps, at, available, warning);
+          }
+        }
+      }
+    } catch (err) {
+      signal?.throwIfAborted();
+      item.reason = reasonFromError(err, entry.issue);
+      if (["output_conflict", "input_changed"].includes(item.reason)) {
+        item.conflictStep = steps.indexOf(current) + 1;
+        collisions++;
+      }
+      if (item.reason === "unsupported_type") unsupported++;
+      blocked++;
+    }
+  }
+  // A resumed item might start later than the next one. Preserve recipe order.
+  const order = new Set(plan[0].steps.map(step => step.tool));
+  const requests = [...order].filter(tool => needed.has(tool)).map(tool => {
+    const request = needed.get(tool);
+    return { ...request, inputTypes: [...request.inputTypes] };
+  });
+  const { inspectBatchReadiness } = await import("./doctor.mjs");
+  const checks = await inspectBatchReadiness(requests, { signal });
+  return {
+    ok: true, dryRun: true, total: plan.length, wouldRun, skipped, blocked, pending,
+    collisions, unsupported, omitted, ...checks, items,
+  };
+}
+
+// The execution errors can contain absolute paths, system messages or raw
+// settings. A preview exposes only a fixed explanation and a recovery action.
+const FOLDER_ADVICE = new Set(["Cannot save in this folder.", "The output path is too long.", "Could not follow the output link."]);
+function previewError(err) {
+  if (err?.details?.path) {
+    // These errors come from the path checks in planBatch and readManifest.
+    // Keep the actionable hint, never the path or the original error object.
+    const suffix = ": " + err.details.path;
+    const message = err.message.endsWith(suffix) ? err.message.slice(0, -suffix.length) + "."
+      : "A planned output would replace an input.";
+    return inputError(message, err.hint);
+  }
+  if (FOLDER_ADVICE.has(err?.message)) return inputError(err.message, err.hint);
+  if (err?.details?.voice !== undefined) return inputError("Choose a supported voice.", "Try a preset such as Emma.");
+  if (err?.code === "invalid_input") {
+    return inputError("Cannot plan this batch.", "Check the file types, step order, options and output folder.");
+  }
+  return new ToolError("Cannot inspect this batch.", { hint: "Check local file permissions and try again." });
+}
+
 // --------------------------------------------------------------- the batch
 
 /**
@@ -327,8 +582,18 @@ function outputFacts(reply, step) {
  * also request the verified output list for a separate resource, never the
  * full manifest. `skipped` counts the successes that needed no work this time.
  */
-export async function runBatch({
-  inputs, steps, outputDir, format, offline = false, failFast = false,
+export async function runBatch(options = {}) {
+  if (!options.dryRun) return processBatch(options);
+  try {
+    return await processBatch(options);
+  } catch (err) {
+    options.signal?.throwIfAborted();
+    throw previewError(err);
+  }
+}
+
+async function processBatch({
+  inputs, steps, outputDir, format, offline = false, failFast = false, dryRun = false,
   signal, onProgress, execute, includeOutputIndex = false, ...settings
 } = {}) {
   signal?.throwIfAborted();
@@ -337,20 +602,26 @@ export async function runBatch({
   }
   const root = resolve(localPath(outputDir));
   const manifestPath = join(root, MANIFEST_NAME);
+  if (dryRun) await checkPreviewLock(root);
   const omitted = { files: 0, folders: 0 };
-  // Only existing subtitle jobs may have legacy filenames. Under the lock
-  // below, always reread and verify the actual checkpoints before reuse.
-  const priorOutputs = format === "srt" || format === "vtt" ? (await readManifest(manifestPath))?.checkpoints : undefined;
+  // Use one snapshot for a preview. Execution only needs the old manifest
+  // here for subtitle names, then it rechecks the checkpoints under the lock.
+  const priorOutputs = dryRun || format === "srt" || format === "vtt" ? (await readManifest(manifestPath)).saved?.checkpoints : undefined;
   const plan = await planBatch({ inputs, steps, outputDir: root, format, ...settings }, omitted, priorOutputs);
   checkPlan(plan, root, new Set([manifestPath, join(root, LOCK_NAME)]));
+  const keyOf = path => relative(root, path).split(sep).join("/");
+  if (dryRun) return previewBatch(plan, priorOutputs, omitted, failFast, signal, keyOf);
   const run = execute ?? (await import("./batch-execute.mjs")).executeStep;
 
   await assertOutputFolder(root);
-  await mkdir(root, { recursive: true });
-  const lock = await takeLock(root);
+  const lock = await saveProgress(async () => {
+    await mkdir(root, { recursive: true });
+    return takeLock(root);
+  });
   let workDir;
   try {
-    const saved = await readManifest(manifestPath);
+    const { saved, version } = await readManifest(manifestPath);
+    let manifestVersion = version;
     // Files left by a run that was killed. The manifest names the folder, so
     // nothing else is ever deleted.
     if (WORK_NAME.test(saved?.workDir ?? "")) await rm(join(root, saved.workDir), { recursive: true, force: true });
@@ -371,18 +642,24 @@ export async function runBatch({
         ...(pending ? { pending } : {}),
       };
     };
-    const save = async (state) => {
+    const save = state => saveProgress(async () => {
       await lock.check();
       await atomicWriteFile(manifestPath, `${JSON.stringify({
         kind: KIND, version: VERSION, state, startedAt, updatedAt: new Date().toISOString(),
         steps, format: format ?? null, ...settings, workDir: state === "running" ? workName : null,
         summary: count(), items, checkpoints: Object.fromEntries(checkpoints),
-      }, null, 2)}\n`, { beforeCommit: () => checkManifestPath(manifestPath) });
-    };
-    const keyOf = (path) => relative(root, path).split(sep).join("/");
+      }, null, 2)}\n`, {
+        beforeCommit: async () => {
+          if (!sameVersion(await checkManifestPath(manifestPath), manifestVersion)) throw inTheWay(manifestPath);
+        },
+        publish: manifestVersion ? rename : (tmp, target) => publishNew(tmp, target, undefined, inTheWay),
+      });
+      manifestVersion = await checkManifestPath(manifestPath);
+      if (!manifestVersion) throw inTheWay(manifestPath);
+    });
 
     // Runs one step and returns the saved file's facts.
-    async function runStep(step, { inputPath, input, before, replacing, tell, script }) {
+    async function runStep(step, { inputPath, input, before, originalPath, original, replacing, tell, script, lastStep }) {
       const stagedDir = join(workDir, randomUUID());
       const staged = join(stagedDir, basename(step.outputPath));
       await mkdir(stagedDir, { recursive: true });
@@ -390,9 +667,6 @@ export async function runBatch({
         const reply = await run({ ...step, outputPath: staged }, { inputPath, offline, signal, onProgress: tell, script });
         if (reply?.ok === false) {
           throw new ToolError(reply.error?.message ?? `${step.tool} did not finish.`, reply.error);
-        }
-        if (!sameVersion(before, await stat(inputPath))) {
-          throw inputError(`The input changed while it was being processed: ${inputPath}`, "Run the batch again once the file is complete.");
         }
         const made = await statOrNull(staged);
         // Only a recording without speech may give an empty file.
@@ -402,17 +676,20 @@ export async function runBatch({
             details: { reason: "incomplete_output" },
           });
         }
-        const output = await hashFile(staged);
+        const output = await hashFile(staged, signal);
         const key = keyOf(step.outputPath), earlier = checkpoints.get(key);
         checkpoints.set(key, {
           tool: step.tool, format: step.format ?? null, input: { path: inputPath, ...input }, output, itemDone: false,
+          ...(lastStep && { lastStep: true }),
           facts: outputFacts(reply, step),
           ...(replacing && { replaces: replacing }),
           ...(reply?.warning && { warning: shortSpeechWarning(reply.warning) }),
         });
         await saveOrStop("running");
         try {
-          await publish(staged, step.outputPath, replacing, signal);
+          await checkSource(inputPath, before);
+          if (originalPath !== inputPath) await checkSource(originalPath, original);
+          await stage("output", () => publish(staged, step.outputPath, replacing, signal));
           delete checkpoints.get(key).replaces;
         } catch (err) {
           if (earlier) checkpoints.set(key, earlier);
@@ -447,88 +724,19 @@ export async function runBatch({
       const started = performance.now();
       item.startedAt = new Date().toISOString();
       try {
-        // Look at every output first: no slow work for a result that cannot be saved.
-        const found = [];
-        for (current of planned) {
-          const info = await statOrNull(current.outputPath);
-          const record = checkpoints.get(keyOf(current.outputPath));
-          // Planning happens before the lock. Even an unfinished checkpoint
-          // may only be replaced by the tool and format that created it.
-          if (record && (record.tool !== current.tool || record.format !== (current.format ?? null))) {
-            throw inTheWay(current.outputPath);
-          }
-          if (!info) { found.push(null); continue; }
-          if (!info.isFile() || !record?.output?.sha256) throw inTheWay(current.outputPath);
-          const now = await hashFile(current.outputPath, signal);
-          // The process may have stopped between saving the replacement hash
-          // and publishing its bytes. The previous file is still ours to redo.
-          if (now.sha256 === record.output.sha256) {
-            delete record.replaces;
-            found.push({ record, output: now });
-          } else if (record.itemDone === false && now.sha256 === record.replaces) {
-            found.push({ record, output: now, retry: true });
-          } else throw inTheWay(current.outputPath);
-        }
-        current = planned[0];
-        if (issue === "missing_input") {
-          throw inputError(`File not found: ${inputPath}`, "Check the path and try again.", { path: inputPath, reason: issue });
-        }
-        if (issue === "unreadable_input") {
-          throw inputError(`File is not accessible: ${inputPath}`, "Check file permissions and try again.", { path: inputPath, reason: issue });
-        }
-        if (issue === "unsupported_type") {
-          throw inputError(
-            `The first step cannot open this file: ${inputPath}`,
-            "Use a file type the first step can open, or leave this file out of the batch.",
-            { path: inputPath, reason: issue },
-          );
-        }
-        await ensureReadableFile(inputPath);
-        // Taken before the hash, so a file still being copied here is noticed.
-        let source = inputPath, before = await stat(source), input = await hashFile(source, signal);
-        // Check the chain to the last finished result before filling a gap.
-        // Rebuilding a discarded intermediate could hide a changed input if
-        // it produces identical bytes, even when adding steps to the plan.
-        const gap = found.indexOf(null);
-        const lastDone = found.findLastIndex(file => file?.record.itemDone);
-        let resumeAt = 0;
-        if (gap >= 0 && lastDone > gap) {
-          const prefix = planned.slice(0, lastDone + 1);
-          let previous = input.sha256;
-          const intact = prefix.every(step => {
-            const record = checkpoints.get(keyOf(step.outputPath));
-            if (!record?.itemDone || record.input?.sha256 !== previous || !record.output?.sha256) return false;
-            previous = record.output.sha256;
-            return true;
-          });
-          if (!intact) {
-            current = planned[lastDone];
-            throw inputChanged(current.outputPath);
-          }
-          item.outputs = prefix.flatMap((step, i) => found[i] ?
-            [describeOutput(step, found[i].output)] : []);
-          resumeAt = prefix.length;
-          source = planned[lastDone].outputPath;
-          before = await stat(source);
-          input = found[lastDone].output;
-        }
+        const state = await inspectItem(plan[index], checkpoints, keyOf, signal, step => { current = step; });
+        const { found, resumeAt } = state;
+        let { source, before, input } = state;
+        item.outputs = planned.slice(0, resumeAt).flatMap((step, i) => found[i] ?
+          [describeOutput(step, found[i].output)] : []);
         for (let at = resumeAt; at < planned.length; at++) {
           const step = planned[at];
           current = step;
           signal?.throwIfAborted();
-          const { record, output: kept } = found[at] ?? {};
-          const matches = kept && !found[at].retry && record.input?.sha256 === input.sha256;
+          const kept = found[at]?.output;
+          const matches = canReuse(found[at], input, step, at, before, inputPath);
           let output = kept;
           if (!matches) {
-            // Finished work stays. Only an unfinished item's own leftovers are redone.
-            if (kept && record.itemDone !== false) throw inputChanged(step.outputPath);
-            if (at === 0 && source === inputPath && !before.size) {
-              throw inputError(
-                `This file is empty: ${inputPath}`,
-                "Give the file contents, then run the same batch again.",
-                { path: inputPath, reason: "empty_input" },
-              );
-            }
             const batch = { item: index + 1, total, step: at + 1, steps: planned.length, tool: step.tool };
             const label = `[${index + 1}/${total}] ${basename(inputPath)}`;
             const tell = (event) => {
@@ -543,19 +751,20 @@ export async function runBatch({
             // Only the verified preceding speak step can supply a script. Use
             // the plan's path (never an arbitrary path from a saved manifest).
             let script;
-            if (at && planned[at - 1].tool === "speak" && ["srt", "vtt"].includes(step.format)) {
+            if (step.tool === "transcribe" && at) {
               const speech = checkpoints.get(keyOf(source));
-              // A discarded transcript cannot supply words for new captions.
               const path = at === 1 ? inputPath : planned[at - 2].outputPath;
               const available = at === 1 || item.outputs.at(-2)?.path === path;
-              // Spelling out a name keeps the word in the script. Skipping it does not.
-              if (available && (!speech.warning || speech.warning === SPELLING_NOTE)) script = { path, sha256: speech.input.sha256 };
+              if (canCaptionFromScript(planned, at, available, speech.warning)) script = { path, sha256: speech.input.sha256 };
             }
-            output = await runStep(step, { inputPath: source, input, before, replacing: kept?.sha256, tell, script });
+            output = await runStep(step, {
+              inputPath: source, input, before, originalPath: inputPath, original: state.original, replacing: kept?.sha256, tell, script,
+              lastStep: at === planned.length - 1,
+            });
           }
           item.outputs.push(describeOutput(step, output));
           source = step.outputPath;
-          before = await stat(source);
+          if (at + 1 < planned.length) before = matches ? found[at].version : await versionOf(source);
           input = output;
         }
         for (const step of planned) checkpoints.get(keyOf(step.outputPath)).itemDone = true;
@@ -580,7 +789,7 @@ export async function runBatch({
 
     await save("running");
     workDir = join(root, workName);
-    await mkdir(workDir, { mode: 0o700 });
+    await saveProgress(() => mkdir(workDir, { mode: 0o700 }));
     try {
       for (let index = 0; index < plan.length; index += 1) {
         signal?.throwIfAborted();

@@ -260,6 +260,25 @@ test("an unsupported host reports once while the browser fallback is still open"
   assert.equal(host.exports().length, 2);
 });
 
+for (const available of [true, false]) test(`a large WAV offers only available save options when the local link ${available ? "works" : "fails"}`, async t => {
+  const host = setup(t);
+  const file = wav();
+  // Exercise the size gate without allocating a real 201 MiB recording.
+  Object.defineProperty(file, "size", { value: 201 * 1024 * 1024 });
+  if (!available) t.mock.method(URL, "createObjectURL", () => { throw new Error("No local link"); });
+  const saved = save(file, NAME);
+  assert.match(host.message(), /WAV is too large/);
+  assert.equal(host.message().includes("Download directly"), available);
+  assert.deepEqual(host.controls(), available ? ["Close", "Download directly", "Open tool"] : ["Open tool", "Close"]);
+  assert.equal(host.link().className, "studio-btn primary");
+  assert.equal(document.activeElement.textContent, "Close");
+  assert.deepEqual(host.reads, []);
+  assert.deepEqual(host.calls, []);
+  host.click("Close");
+  assert.equal(await saved, false);
+  assert.deepEqual(host.exports().map(e => e.action), ["requested", "unsupported"]);
+});
+
 test("a host rejection without an error object still reports one failure before close", async t => {
   const host = setup(t, call => call.reject(null));
   const saved = save(wav(), NAME);
@@ -355,4 +374,37 @@ test("duplicate saves and clicks while pending never stack dialogs or resend", a
   assert.deepEqual(host.exports().map(e => e.action), [...submitted, "host_confirmed", "requested", "dialog_opened", "declined"]);
   assert.equal(host.calls.length, 1);
   assert.deepEqual(host.dialogs(), []);
+});
+
+test("a second save just after Close gets its own consent before the first close event", async t => {
+  const host = setup(t);
+  const first = save(wav(), NAME);
+  host.click("Close");
+  const second = save(wav(), "new-take.wav");
+  assert.equal(await first, false);
+  assert.equal(host.dialogs().length, 1);
+  assert.match(host.message(), /new-take\.wav/);
+  assert.equal(await save(wav(), NAME), false, "the first close did not unlock the second dialog");
+  assert.deepEqual(host.reads, []);
+  assert.deepEqual(host.calls, []);
+  host.click("Close");
+  assert.equal(await second, false);
+  assert.equal(host.dialogs().length, 0);
+  assert.equal(host.exports().filter(e => e.action === "declined").length, 2);
+});
+
+test("closing a copy-only save releases the dialog before a slow text read completes", async t => {
+  const host = setup(t, undefined, false);
+  const text = Promise.withResolvers();
+  const file = new Blob(["example"], { type: "text/plain" });
+  const read = t.mock.method(file, "text", () => text.promise);
+  const saving = save(file, "notes.txt");
+  assert.equal(read.mock.callCount(), 1);
+  host.click("Close");
+  await new Promise(setImmediate);
+  assert.equal(host.dialogs().length, 0);
+  assert.equal(await saving, false);
+  text.reject(new Error("The old file went away"));
+  await new Promise(setImmediate);
+  assert.deepEqual(host.calls, []);
 });

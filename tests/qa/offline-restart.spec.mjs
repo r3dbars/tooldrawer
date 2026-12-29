@@ -127,7 +127,7 @@ test("@find-moments @site a ready tool opens and saves after a browser restart w
     let page = await start();
     // Looking around keeps nothing.
     await page.goto(url);
-    await expect(page.locator(".model-note")).toContainText("on first use");
+    await expect(page.locator(".model-note")).toContainText("MB download");
     await page.waitForTimeout(1500);
     expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
     expect((await offlineCopy(page)).urls).toEqual([]);

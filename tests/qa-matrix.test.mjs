@@ -54,6 +54,24 @@ test("a partial browser report cannot pass the full web and panel matrix",()=>{
   assert(!rows.some(r=>r.qa_surface==="panel" && r.qa_case==="capture"));
 });
 
+test("required cases use declared tools and surfaces even when titles mention another tool", () => {
+  const make = (id, tags) => ({ ...spec(id, "expected", CONTROLS[0]), tags,
+    title: "website instructions mention cutout in a card" });
+  const panel = make("a", ["@required", "read_aloud", "directory-acceptance"]);
+  const web = make("b", ["required", "clean_audio"]);
+  const shared = make("c", ["required", "site"]);
+  const plan = { specs: [panel, web, shared] };
+  const { rows } = fullMatrix({ specs: [web, shared] }, plan);
+  const summary = id => {
+    const row = rows.find(r => r.qa_id === id);
+    return [row.tool, row.qa_surface, row.qa_status];
+  };
+  assert.deepEqual(summary(panel.id), ["voice", "panel", "blocked"]);
+  assert.deepEqual(summary(web.id), ["clean-audio", "web", "passed"]);
+  assert.deepEqual(summary(shared.id), ["shell", "web", "passed"]);
+  assert.ok(rows.some(r => r.tool === "cutout" && r.qa_case === "missing" && r.qa_surface === "web"));
+});
+
 test("a skipped journey or a privacy suppression check cannot fill a tool slot", () => {
   const skipped = spec("a","skipped",CONTROLS[0]);
   const off = spec("b","expected",CONTROLS[1]);
@@ -65,8 +83,22 @@ test("a skipped journey or a privacy suppression check cannot fill a tool slot",
   assert.equal(rows.find(r => r.qa_id === failed.id).qa_status, "failed");
   assert.equal(rows.find(r => r.qa_id === off.id).qa_case, "off");
   assert(rows.some(r => r.tool === "voice" && r.qa_surface === "panel" && r.qa_case === "missing"));
+  off.title = "@voice card stays silent with card switch through a sample and a save";
+  assert.equal(browserMatrix({ specs: [off] }).rows[0].qa_case, "off");
   off.title = "@voice card: saves through the host with basic diagnostics, then the off switch stops them";
   assert(!fullMatrix(report, report).rows.some(r => r.tool === "voice" && r.qa_surface === "panel" && r.qa_case === "missing"));
+});
+
+test("a page load cannot replace a scheduled job that never saved a result", () => {
+  const job = { ...spec("a", "skipped", CONTROLS[0]), tags: ["@required", "@voice", "@site"] };
+  const load = { ...spec("b", "expected", CONTROLS[1]), tags: ["@site", "@atelier", "@voice"],
+    title: "@site @atelier /voice loads standalone in dark" };
+  const plan = { suites: [{ specs: [job, load] }] };
+  const missing = () => fullMatrix(plan, plan).rows.some(row =>
+    row.tool === "voice" && row.qa_surface === "web" && row.qa_case === "missing");
+  assert.ok(missing());
+  job.tests[0].status = "expected";
+  assert.ok(!missing());
 });
 test("QA receipts reuse the runner's QA run id so they join its audit events",()=>{
   const data=browserMatrix({specs:[spec("a","expected",CONTROLS[0])]});
@@ -91,19 +123,23 @@ test("hosted tools require website, panel, protocol and local stdio checks", () 
 test("stdio receipts track the current package tests and reject duplicate results", () => {
   const source = readFileSync(new URL("../packages/tooldrawer/test/mcp-stdio.test.mjs", import.meta.url), "utf8");
   const names = [...source.matchAll(/^ {2}it\("([^"]+)"/gm)].map(([, name]) => name);
-  for (const extra of [
-    "runs find_moments on a synthetic video",
-    "runs identify_speakers on a synthetic WAV",
-    "runs remove_music on a synthetic WAV",
-  ]) {
-    if (!names.some(n => n.startsWith(extra.split(" on ")[0]))) names.push(extra);
-  }
   const tap = names.map((name, i) => `    ok ${i + 1} - ${name}`);
   const rows = stdioMatrix(tap.join("\n")).rows;
   assert.deepEqual(rows.map(r => r.tool).sort(), LOCAL_TOOLS.map(t => t.mcpName).sort());
   assert(rows.every(r => r.qa_status === "passed"));
   const duplicate = stdioMatrix([...tap, tap.find(line => line.includes(" - upscales "))].join("\n")).rows;
   assert.equal(duplicate.find(r => r.tool === "upscale").qa_status, "blocked");
+  for (const tool of ["reframe_video", "find_moments", "identify_speakers", "remove_music"]) {
+    const line = tap.find(l => l.includes(" - runs " + tool + " "));
+    const remaining = tap.filter(l => l !== line);
+    const status = lines => stdioMatrix(lines.join("\n")).rows.find(r => r.tool === tool).qa_status;
+    assert.equal(status(remaining), "blocked");
+    assert.equal(status([...remaining, line + " - canceled before saving"]), "blocked");
+    assert.equal(status([...remaining, line + " with invalid input"]), "blocked");
+    assert.equal(status([...remaining, line + " # SKIP no cached model"]), "skipped");
+    assert.equal(status([...remaining, line + " # TODO export"]), "skipped");
+    assert.equal(status([...remaining, line.replace("ok ", "not ok ")]), "failed");
+  }
 });
 
 test("the nightly report lists every control, seen or not", () => {

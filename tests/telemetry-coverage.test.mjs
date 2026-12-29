@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { validEvent } from "../src/worker/event-schema.js";
 import { validLocalEvent } from "../src/worker/local-events.js";
+import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import * as coverage from "../scripts/qa/telemetry-coverage.mjs";
@@ -44,6 +45,59 @@ test("a complete run has no gaps, and every required item is judged", () => {
   assert.deepEqual(row.gaps, []);
   assert.deepEqual(Object.keys(row.items).sort(), [...WEB_ITEMS].sort());
   assert.ok(Object.values(row.items).every(v => v === "ok"));
+});
+
+test("basic website coverage cannot be satisfied by a detailed visit or an unknown model backend", () => {
+  const events = complete();
+  const detailed = events.map(({ basic, ...event }) => event);
+  assert.equal(judgeWeb(transcribe, detailed).items.valid, "invalid");
+  events.find(e => e.event === "model_load").backend = "other";
+  assert.equal(judgeWeb(transcribe, events).items.backend, "missing");
+});
+
+test("one load cannot report two terminal stages, even when another load succeeded", () => {
+  const events = complete(), ready = events.find(e => e.event === "model_load" && e.action === "ready");
+  for (const surface of ["web", "panel"]) {
+    const judge = surface === "web" ? judgeWeb : coverage.judgeCard;
+    const check = extra => judge(transcribe, [...events, extra].map(e => ({ ...e, surface }))).items.model_load;
+    assert.equal(check({ ...ready }), "ok", "redelivery");
+    for (const action of ["ready", "failed", "cancelled"]) {
+      assert.equal(check({ ...ready, action, id: randomUUID(), seq: ++seq }), "invalid");
+    }
+  }
+});
+
+test("coverage replays the exact browser envelope and requires every stored event in this audit run", async () => {
+  const qaRun = "current123";
+  const page = complete().map(e => ({ ...e, probe: "audit", qa_run: qaRun }));
+  const web = events => ({ path: "/api/events", type: "application/json", body: JSON.stringify(events) });
+  const card = async run => ({
+    path: "/api/panel-events", type: "text/plain",
+    body: JSON.stringify({
+      ticket: await issueTicket("ab".repeat(32), Date.now(), "other", { audit: true, run }),
+      events: complete().map(e => ({ ...e, surface: "panel", client: "other" })),
+    }),
+  });
+  const check = (batch, surface = "web") => coverage.replayPage([batch], { surface, qaRun });
+  const expected = { sent: 8, accepted: 8, matched: 8, adoption: 0, ok: true };
+  assert.deepEqual(await check(web(page)), expected);
+  assert.deepEqual(await check(await card(qaRun), "panel"), expected);
+  for (const run of [undefined, "earlier123"]) {
+    const result = await check(await card(run), "panel");
+    assert.equal(result.accepted, 8);
+    assert.equal(result.ok, false, "a signed ticket alone cannot identify the current run");
+  }
+  assert.deepEqual(await check(web(complete())), { sent: 8, accepted: 8, matched: 0, adoption: 8, ok: false });
+  assert.equal((await check(web(page.map((e, i) => i ? e : { ...e, qa_run: "earlier123" })))).ok, false);
+  assert.equal((await check(web(page.map((e, i) => i ? e : { ...e, id: null })))).ok, false);
+  assert.equal((await check({ ...web(page), type: "text/plain" })).ok, false);
+  assert.equal((await check(web(page), "panel")).ok, false);
+  assert.equal((await check(web([]))).ok, false);
+  assert.equal((await check({ ...web(page), body: "{" })).ok, false);
+  assert.equal((await check(web([null]))).ok, false);
+  const repeated = event => coverage.replayPage([web(page), web([event])], { surface: "web", qaRun });
+  assert.equal((await repeated(page[6])).ok, true);
+  assert.equal((await repeated({ ...page[6], ttfv_ms: 7 })).ok, false, "the same ID cannot describe two results");
 });
 
 test("each missing piece is its own gap", () => {
@@ -107,6 +161,27 @@ test("events the collector would reject make the set invalid, not quietly trimme
   const row = judgeWeb(transcribe, events);
   assert.equal(row.items.valid, "invalid");
   assert.deepEqual(row.detail.valid, ["ttfv/first_words"]);
+});
+
+test("rejected website, card and CLI evidence cannot copy arbitrary values into a coverage report", () => {
+  const privateValue = "private-example.mp4";
+  const invalid = [
+    ev(privateValue, privateValue),
+    ev("model_load", "start", { model_id: privateValue, tool: privateValue, load: randomUUID() }),
+    ev("run_started", privateValue, { run: randomUUID() }),
+  ];
+  for (const [surface, judge] of [["web", judgeWeb], ["panel", coverage.judgeCard]]) {
+    const events = [...complete(), ...invalid].map(e => ({ ...e, surface }));
+    events[7].backend = privateValue;
+    const verdict = judge(transcribe, events);
+    assert.equal(verdict.items.valid, "invalid");
+    assert.doesNotMatch(JSON.stringify(verdict), /private-example/);
+    assert.equal(judge(transcribe, [...events, null]).items.valid, "invalid");
+  }
+  const row = { tool: privateValue, err_code: privateValue, ok: privateValue };
+  const result = judgeCli("speak", { rows: [row], valid: false, status: 400, exit: 1, model: true });
+  assert.equal(result.items.valid, "invalid");
+  assert.doesNotMatch(JSON.stringify(result), /private-example/);
 });
 
 test("a model load that names another tool is invalid", () => {

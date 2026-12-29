@@ -24,6 +24,13 @@ export function installDirectory() {
   const moreBtn = moreEl?.querySelector("[data-dir-show-all]");
   if (!grid || !search) return;
 
+  const controls = document.getElementById("dirControls");
+  if (controls && typeof IntersectionObserver === "function") {
+    // One pixel past the top edge is out of view only while the search is stuck there.
+    new IntersectionObserver(([entry]) => controls.classList.toggle("is-stuck", entry.intersectionRatio < 1),
+      { rootMargin: "-1px 0px 0px", threshold: 1 }).observe(controls);
+  }
+
   const cards = [...grid.querySelectorAll("a.tool")];
   const catalog = cards.map((el, index) => ({
     el,
@@ -42,6 +49,7 @@ export function installDirectory() {
   const catButtons = catsEl ? [...catsEl.querySelectorAll("button[data-dir-cat]")] : [];
   const baseCounts = new Map(categoriesFor(catalog).map((c) => [c.id, c.count]));
 
+  let order = catalog;
   let activeCat = "all";
   let showAll = false;
   let intentMod = null;
@@ -49,6 +57,7 @@ export function installDirectory() {
   let lastMatched = catalog.length;
   let lastClearMatch = null;
   let lastQuery = "";
+  let enterRevision = 0;
 
   function loadIntent() {
     if (intentMod || intentPending) return intentPending;
@@ -112,7 +121,11 @@ export function installDirectory() {
 
   function matches(query) {
     if (!query) return { tools: catalog, matched: catalog.length, message: "" };
-    if (aliases.size && query.length <= 512) {
+    // Reversed titles like Text to Speech and Speech to Text share every word.
+    // Match the actual title before the temporary keyword ranking.
+    if (query.length <= 512) {
+      const exact = catalog.find(item => item.name.toLowerCase() === query.toLowerCase());
+      if (exact) return { tools: [exact, ...catalog.filter(t => t !== exact)], matched: 1, message: "" };
       const hit = aliases.get(query.toLowerCase().replace(/[-_\s]+/g, " "));
       if (hit) return { tools: [hit, ...catalog.filter(t => t !== hit)], matched: 1, message: "" };
     }
@@ -144,21 +157,24 @@ export function installDirectory() {
     const ordered = hasClearMatches
       ? [...matchedInCat, ...inCat.filter((t) => !matchedInCat.includes(t))]
       : inCat;
-    const hiddenItems = catalog.filter((t) => !visibleSet.has(t));
-
-    const frag = document.createDocumentFragment();
-    for (const item of ordered) {
-      const show = visibleSet.has(item);
-      item.el.hidden = !show;
+    // Hiding or moving a focused link blurs it. The ranker can finish after
+    // someone has already moved into the quick results.
+    const focused = cards.includes(document.activeElement) ? document.activeElement : null;
+    const next = [...ordered.filter(item => visibleSet.has(item)), ...catalog.filter(item => !visibleSet.has(item))];
+    for (const item of catalog) {
+      const hidden = !visibleSet.has(item);
+      if (item.el.hidden !== hidden) item.el.hidden = hidden;
       item.el.classList.toggle("is-top", hasClearMatches && item === matchedInCat[0]);
-      if (show) frag.appendChild(item.el);
     }
-    for (const item of hiddenItems) {
-      item.el.hidden = true;
-      item.el.classList.remove("is-top");
-      frag.appendChild(item.el);
+    // The initial server order is already correct. Repeated keystrokes that
+    // keep the same ranking shouldn't detach images or disturb keyboard focus.
+    if (next.some((item, index) => item !== order[index])) {
+      const frag = document.createDocumentFragment();
+      for (const { el } of next) frag.appendChild(el);
+      grid.appendChild(frag);
+      order = next;
     }
-    grid.appendChild(frag);
+    if (focused && (focused.hidden || document.activeElement !== focused)) (focused.hidden ? visibleCards()[0] || search : focused).focus();
 
     // Honest notes & one-tap recovery when searching.
     if (query && !hasClearMatches) {
@@ -209,7 +225,7 @@ export function installDirectory() {
       : activeCat === "all"
         ? (shown === 1 ? "1 tool" : `${shown} tools`)
         : `${shown} ${categoryLabel(activeCat)} ${shown === 1 ? "tool" : "tools"}`;
-    if (totalEl) totalEl.textContent = summary;
+    if (totalEl && totalEl.textContent !== summary) totalEl.textContent = summary;
     if (statusEl) {
       statusEl.textContent = [query && !hasClearMatches ? (found.message || "") : "", summary].filter(Boolean).join(" ");
     }
@@ -227,7 +243,9 @@ export function installDirectory() {
     return cols;
   }
 
+  search.addEventListener("blur", () => { enterRevision++; });
   search.addEventListener("input", () => {
+    enterRevision++;
     showAll = false;
     loadIntent();
     render();
@@ -249,9 +267,9 @@ export function installDirectory() {
       if (lastClearMatch) {
         lastClearMatch.el.click();
       } else if (intentPending && search.value.trim()) {
-        const pendingQuery = search.value;
+        const revision = ++enterRevision;
         intentPending.then(() => {
-          if (search.value === pendingQuery && lastClearMatch) lastClearMatch.el.click();
+          if (revision === enterRevision && lastClearMatch) lastClearMatch.el.click();
         });
       }
       return;
@@ -290,6 +308,7 @@ export function installDirectory() {
   moreBtn?.addEventListener("click", () => {
     showAll = true;
     render();
+    visibleCards()[lastMatched]?.focus();
   });
 
   catsEl?.addEventListener("click", (e) => {
@@ -319,6 +338,12 @@ export function installDirectory() {
     render();
     target.focus({ preventScroll: true });
     target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  });
+
+  // Firefox may focus a partly visible card without clearing the sticky bar.
+  // Honor the card's scroll margin for both Tab and the arrow keys.
+  grid.addEventListener("focusin", ({ target }) => {
+    if (target.matches("a.tool:focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 
   grid.addEventListener("keydown", (e) => {
@@ -361,6 +386,10 @@ export function installDirectory() {
     const link = e.target.closest("a.tool");
     // Directory-only tools have no accepted tool label in the collector.
     if (!link || link.dataset.dirBeta) return;
+    if (!e.defaultPrevented && !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      // Back may recreate the document. Remember only the public destination.
+      try { history.replaceState({ ...history.state, tdReturnTool: link.dataset.tool }, ""); } catch {}
+    }
     const vis = visibleCards();
     const rank = vis.indexOf(link) + 1;
     const extra = lastQuery ? { tool: link.dataset.tool, rank, intent: classifyIntent(lastQuery) } : { tool: link.dataset.tool, rank };
@@ -368,4 +397,11 @@ export function installDirectory() {
   });
 
   render();
+  document.defaultView?.addEventListener("pageshow", () => {
+    const chosen = history.state?.tdReturnTool;
+    if (!chosen || performance.getEntriesByType("navigation")[0]?.type === "reload") return;
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) cards.find(card => card.dataset.tool === chosen)?.focus();
+    });
+  });
 }

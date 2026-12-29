@@ -120,7 +120,7 @@ for (const paused of [true, false]) test("@find-moments @site Clear cache surviv
     await expect.poll(left).toEqual([[], 0]);
     if (paused) {
       await second.evaluate(() => window.resumeLookup());
-      await expect(second.locator(".model-note")).toContainText("on first use");
+      await expect(second.locator(".model-note")).toContainText("MB download");
       expect(await left()).toEqual([[], 0]);
     } else {
       // Opening Voice can create an empty cache. Even a partial new model in

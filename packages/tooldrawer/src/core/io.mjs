@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, fstatSync, statSync } from "node:fs";
+import { createReadStream, fstatSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { access, constants, link, lstat, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, parse, resolve } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { inputError, ToolError } from "./errors.mjs";
@@ -41,14 +41,19 @@ class IntegrityError extends Error {
   code = "hash_mismatch";
 }
 
+// Stage beside the destination for an atomic rename. Including the destination
+// name here can exceed the directory's limit even when the final name fits.
+export const temporaryOutputPath = (target, ending = ".tmp") =>
+  join(dirname(target), `.tooldrawer.${process.pid}.${randomUUID()}${ending}`);
+
 export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMode = false, signal, beforeCommit, publish = rename, digest, sync = false } = {}) {
   const target = resolve(filePath);
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+  const tmp = temporaryOutputPath(target);
+  const file = await open(tmp, "wx", preserveMode ? 0o600 : mode);
   let handedOff = false;
   try {
-    const file = await open(tmp, "wx", preserveMode ? 0o600 : mode);
     try {
       await file.writeFile(data);
       // Creation applies the umask. Restore existing permissions before publishing the replacement.
@@ -76,24 +81,58 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
   }
 }
 
+// On POSIX, the filesystem follows the link before walking up a directory.
+// path.resolve would erase both components and could pick a different file.
+function checkParentTraversal(path) {
+  if (process.platform === "win32") return;
+  for (const { index } of path.matchAll(/\/\.\.(?=\/|$)/g)) {
+    if (!index) continue;
+    const parent = resolve(path.slice(0, index));
+    const entry = lstatSync(parent, { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink()) {
+      throw inputError("The path goes up from a symbolic link.", "Use the direct path to the file or folder.");
+    }
+    if (entry && !entry.isDirectory()) {
+      throw inputError("The path goes up from a file.", "Use the direct path to the file or folder.");
+    }
+  }
+}
+
 /** A path as people and agents write it: relative, from the home folder (~/), or a file:// link. */
 export function localPath(value) {
-  if (/^~[\\/]/.test(value)) return join(homedir(), value.slice(2));
+  // Filesystem APIs turn lone UTF-16 surrogates into a real U+FFFD filename.
+  if (typeof value !== "string" || !value.isWellFormed() || value.includes("\0")) {
+    throw inputError("Invalid file path.", "Copy the path from the file manager and try again.");
+  }
   if (!/^file:\/\//i.test(value)) {
+    // A single letter can be a Windows drive. Other URL schemes would
+    // silently become folders such as "https:" under the current directory.
+    if (/^[a-z][a-z\d+.-]+:\/\//i.test(value)) {
+      throw inputError("This tool needs a local file path.", "Pass a path on this computer or a file:// link.");
+    }
     // A long-lived agent can outlive the folder it launched us from. Never
     // guess a replacement directory, which might contain a different file.
     try {
-      return resolve(value);
+      const path = /^~[\\/]/.test(value) ? homedir() + "/" + value.slice(2) : value;
+      checkParentTraversal(path);
+      return resolve(path);
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
       throw inputError("The start folder is no longer available.", "Use an absolute path or restart ToolDrawer in the new folder.");
     }
   }
-  try {
-    return fileURLToPath(value);
-  } catch {
-    throw inputError(`Not a link to a file on this computer: ${value}`, "Pass the path itself, such as /home/you/photo.jpg.");
+  // The URL parser silently discards these parts. Never let an ambiguous
+  // link select a different file, particularly when overwrite is enabled.
+  if (/[?#\\\t\r\n]|[\x00-\x20]$/.test(value)) {
+    throw inputError("Part of the file link would be ignored.", "Pass the path itself, or encode special characters in the file link.");
   }
+  try {
+    const path = fileURLToPath(value);
+    if (!path.includes("\0")) return path;
+  } catch {
+    throw inputError("Not a link to a file on this computer.", "Pass the local file path instead.");
+  }
+  throw inputError("Not a link to a file on this computer.", "Pass the path itself, such as /home/you/photo.jpg.");
 }
 
 async function statOrNull(filePath, inspect = stat) {
@@ -109,28 +148,42 @@ function sameFileStats(a, b) {
   return Boolean(a && b && a.dev === b.dev && a.ino === b.ino);
 }
 
-const folderAsFileError = (target) =>
-  inputError(`Output path is a directory: ${target}`, "Pass a file path, not a directory.", { path: target });
+// A default output name can include the original file name and its folder.
+// Keep both out of errors, including the structured details returned to agents.
+const folderAsFileError = () =>
+  inputError("Output path is a directory.", "Pass a file path, not a directory.");
 
-function outputExistsError(target) {
+// Spaces in a relative filename are literal. A trailing space could change
+// extension inference or disappear on another filesystem, so refuse it.
+export function outputFilePath(value) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw inputError("An output filename is required.", "Choose a filename or omit the output path.");
+  }
+  const path = localPath(value);
+  if (/\s$/.test(path)) {
+    throw inputError("The output filename ends in whitespace.", "Choose a filename without trailing whitespace.");
+  }
+  if (/[\\/](?:\.{1,2})?$/.test(value) || /[\\/]$/.test(path)) throw folderAsFileError();
+  return path;
+}
+
+function outputExistsError() {
   return inputError(
-    `Output file already exists: ${target}`,
+    "Output file already exists.",
     "Choose a new output path, or pass --overwrite (CLI) / overwrite: true (MCP) to replace it.",
-    { path: target },
   );
 }
 
 async function checkOutputTarget(target, { overwrite, inputPaths }) {
   const targetStat = await statOrNull(target);
   if (!targetStat) return null;
-  if (targetStat.isDirectory()) throw folderAsFileError(target);
+  if (targetStat.isDirectory()) throw folderAsFileError();
   for (const input of [inputPaths].flat()) {
     if (typeof input !== "string" || !input.trim()) continue;
-    if (sameFileStats(targetStat, await statOrNull(resolve(input)))) {
+    if (sameFileStats(targetStat, await statOrNull(localPath(input)))) {
       throw inputError(
         "The output path is the input file.",
         "Write to a new path so the original stays as it was until you have checked the copy.",
-        { path: target },
       );
     }
   }
@@ -138,20 +191,32 @@ async function checkOutputTarget(target, { overwrite, inputPaths }) {
 }
 
 const FOLDER_CODES = new Set(["EACCES", "EPERM", "EROFS", "ENOENT", "ENOTDIR", "EEXIST"]);
-// Name the folder when `err` says it cannot be written; keep any other error.
-const folderError = (err, dir) => FOLDER_CODES.has(err?.code)
-  ? inputError(`Cannot save in this folder: ${dir}`, "Choose an output path in a folder you can write to.", { path: dir })
-  : err;
+function folderError(err) {
+  if (err?.code === "ENAMETOOLONG") return inputError("The output path is too long.", "Use a shorter file name or a folder closer to the top level.");
+  if (err?.code === "ELOOP") return inputError("Could not follow the output link.", "Choose an output file in a different folder.");
+  return FOLDER_CODES.has(err?.code)
+    ? inputError("Cannot save in this folder.", "Choose an output path in a folder you can write to.")
+    : err;
+}
 
-// The output folder may not exist yet, so check the nearest one that does.
+// A new folder can be created under an existing directory. A dangling link
+// occupies its name, so do not climb past it as if it were a missing folder.
+export async function nearestFolder(dir, fs = { lstat, stat }) {
+  let nearest = dir, found;
+  while (!(found = await statOrNull(nearest, fs.lstat ?? fs.stat)) && dirname(nearest) !== nearest) {
+    nearest = dirname(nearest);
+  }
+  if (found?.isSymbolicLink?.()) found = await statOrNull(nearest, fs.stat);
+  if (!found?.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+  return nearest;
+}
+
 export async function assertOutputFolder(dir) {
   try {
-    let nearest = dir, found;
-    while (!(found = await statOrNull(nearest)) && dirname(nearest) !== nearest) nearest = dirname(nearest);
-    if (!found?.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
+    const nearest = await nearestFolder(dir);
     await access(nearest, constants.W_OK | constants.X_OK);
   } catch (err) {
-    throw folderError(err, dir);
+    throw folderError(err);
   }
 }
 
@@ -162,11 +227,11 @@ export async function assertOutputFolder(dir) {
  * Returns the resolved target path.
  */
 export async function assertOutputPathAllowed(filePath, { overwrite = false, inputPaths = [] } = {}) {
-  const target = localPath(filePath);
+  const target = outputFilePath(filePath);
   try {
-    if (await checkOutputTarget(target, { overwrite, inputPaths })) throw outputExistsError(target);
+    if (await checkOutputTarget(target, { overwrite, inputPaths })) throw outputExistsError();
   } catch (err) {
-    throw folderError(err, dirname(target));
+    throw folderError(err);
   }
   await assertOutputFolder(dirname(target));
   return target;
@@ -182,16 +247,16 @@ export function writeOutputFile(filePath, data, { overwrite = false, inputPaths 
       const publish = stage ?? (overwrite ? rename : (tmp, to) => publishNew(tmp, to, signal));
       return await atomicWriteFile(target, data, { mode, signal, beforeCommit, publish });
     } catch (err) {
-      throw folderError(err, dirname(target));
+      throw folderError(err);
     }
   });
 }
 
-const unsupportedLink = err => ["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err?.code);
+export const unsupportedLink = err => ["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(err?.code);
 const entry = path => lstat(path, { bigint: true });
 const sameVersion = (a, b) => sameFileStats(a, b) && a.size === b.size &&
   a.mtimeNs === b.mtimeNs && a.mode === b.mode;
-const changedOutput = target => inputError(`The output changed while saving: ${target}`,
+const changedOutput = () => inputError("The output changed while saving.",
   "Check the changed file and choose a different output path before retrying.");
 
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -243,12 +308,12 @@ async function copyExclusive(from, to, original, signal, preserve) {
   let opened = false, version;
   try {
     try {
-      if (!sameVersion(original, await source.stat({ bigint: true }))) throw changedOutput(from);
+      if (!sameVersion(original, await source.stat({ bigint: true }))) throw changedOutput();
       const copy = await open(to, "wx", 0o600);
       opened = true;
       try {
         try {
-          if ((await copy.stat({ bigint: true })).size !== 0n) throw changedOutput(to);
+          if ((await copy.stat({ bigint: true })).size !== 0n) throw changedOutput();
         } catch (err) {
           // A path lookup alone could mistake another writer's empty file for ours.
           const initial = fstatSync(copy.fd, { bigint: true });
@@ -262,7 +327,7 @@ async function copyExclusive(from, to, original, signal, preserve) {
           const written = await copy.stat({ bigint: true });
           if (written.size <= original.size && (preserve || await matchesPrefix(source, to, written))) version = written;
         }
-        if (!version) throw changedOutput(to);
+        if (!version) throw changedOutput();
         if (version.size !== original.size) throw new ToolError(preserve ?
           "Could not make a complete backup of the previous export." : "Could not save the complete file.");
         signal?.throwIfAborted();
@@ -274,15 +339,15 @@ async function copyExclusive(from, to, original, signal, preserve) {
     } finally {
       await source.close();
     }
-    if (!sameVersion(original, await entry(from))) throw changedOutput(from);
-    if (!sameVersion(version, await entry(to))) throw changedOutput(to);
+    if (!sameVersion(original, await entry(from))) throw changedOutput();
+    if (!sameVersion(version, await entry(to))) throw changedOutput();
     return version;
   } catch (err) {
     if (opened) {
       try {
         const current = await statOrNull(to, entry);
         if (current) {
-          if (!sameVersion(version, current)) throw changedOutput(to);
+          if (!sameVersion(version, current)) throw changedOutput();
           await rm(to, { force: true });
         }
       } catch {
@@ -296,7 +361,7 @@ async function copyExclusive(from, to, original, signal, preserve) {
   }
 }
 
-async function publishNew(tmp, target, signal, conflict = outputExistsError) {
+export async function publishNew(tmp, target, signal, conflict = outputExistsError) {
   let copied;
   try {
     await link(tmp, target);
@@ -351,7 +416,7 @@ export function withOutputGroup({ overwrite, signal }, write) {
         const { tmp, target, original } = file;
         signal?.throwIfAborted();
         if (original) {
-          if (!sameVersion(original, await statOrNull(target, entry))) throw changedOutput(target);
+          if (!sameVersion(original, await statOrNull(target, entry))) throw changedOutput();
           signal?.throwIfAborted();
           await rename(tmp, target);
         } else {
@@ -366,7 +431,7 @@ export function withOutputGroup({ overwrite, signal }, write) {
       for (const file of files.reverse()) {
         if (!file.published) continue;
         try {
-          if (!sameVersion(file.identity, await entry(file.target))) throw changedOutput(file.target);
+          if (!sameVersion(file.identity, await entry(file.target))) throw changedOutput();
           if (file.backup) await rename(file.backup, file.target);
           else await rm(file.target);
         } catch {
@@ -391,53 +456,36 @@ export function withOutputGroup({ overwrite, signal }, write) {
 }
 
 // A failure here reports stage `input_read` in diagnostics (stage.mjs).
-export function ensureReadableFile(filePath) {
-  return step("input_read", () => readableFile(filePath));
+export function ensureReadableFile(filePath, { allowEmpty = false } = {}) {
+  return step("input_read", () => readableFile(filePath, allowEmpty));
 }
 
-async function readableFile(filePath) {
+async function readableFile(filePath, allowEmpty) {
   if (typeof filePath !== "string" || !filePath.trim()) {
     throw inputError("Input file path is required.", "Provide a path to an existing file.");
   }
   const absPath = localPath(filePath);
+  // System errors can include the full path. The caller already has it.
   let info;
   try {
     info = await stat(absPath);
+    await access(absPath, constants.R_OK);
   } catch (err) {
-    if (err?.code === "ENOENT") {
-      throw inputError(`File not found: ${filePath}`, "Check the file path and try again.", {
-        path: absPath,
-      });
+    if (err?.code === "ENOENT" || err?.code === "ENOTDIR") {
+      throw inputError("File not found.", "Check the file path and try again.");
     }
-    if (err?.code === "EACCES" || err?.code === "EPERM") {
-      throw inputError(`File is not accessible: ${filePath}`, "Check file permissions and try again.", {
-        path: absPath,
-      });
-    }
-    throw inputError(`Cannot stat file: ${filePath} (${err?.message || err})`, "Check the path and permissions.", {
-      path: absPath,
-    });
+    throw inputError("File is not accessible.", "Check the file path and permissions, then try again.");
   }
 
   if (info.isDirectory()) {
-    throw inputError(`Expected a file, got a directory: ${filePath}`, "Provide a path to a regular file.", {
-      path: absPath,
-    });
+    throw inputError("Expected a file, got a directory.", "Choose a file inside the folder.");
   }
   if (!info.isFile()) {
-    throw inputError(`Path is not a regular file: ${filePath}`, "Provide a path to a regular file.", {
-      path: absPath,
-    });
+    throw inputError("Path is not a regular file.", "Provide a path to a regular file.");
   }
-
-  try {
-    await access(absPath, constants.R_OK);
-  } catch {
-    throw inputError(`File is not readable: ${filePath}`, "Check file permissions and try again.", {
-      path: absPath,
-    });
+  if (!allowEmpty && !info.size) {
+    throw inputError("This file is empty.", "Wait for the file to finish saving or copying, then choose a complete copy.");
   }
-
   return absPath;
 }
 
@@ -452,26 +500,47 @@ const isFolder = (path) => {
 /** The file type a path ends in, or undefined. "v1.2" and "3 p.m" are names, not file types. */
 export const fileType = (path) => /\.([a-z][a-z0-9]{1,4})$/i.exec(path)?.[1].toLowerCase();
 
+// Only shorten a generated name if the actual filesystem rejects it.
+// Some volumes count bytes and others count characters. Keep the suffix,
+// whole graphemes and a stable identifier for inputs with a shared prefix.
+export function defaultOutputPath(inputPath, ending, folder = dirname(inputPath)) {
+  const input = parse(inputPath);
+  if (Buffer.byteLength(input.name + ending) <= 255) return join(folder, input.name + ending);
+  // Two spellings of the same input can straddle a volume's name limit.
+  // Decide using the stored name. Keep named links and distinct files distinct.
+  const { name, base } = lstatSync(inputPath, { throwIfNoEntry: false })?.isFile()
+    ? parse(realpathSync.native(inputPath)) : input;
+  const target = join(folder, name + ending);
+  try {
+    statSync(target, { throwIfNoEntry: false });
+    return target;
+  } catch (err) {
+    if (err.code !== "ENAMETOOLONG") return target;
+  }
+  const tail = "-" + sha256(base).slice(0, 12) + ending;
+  let prefix = "";
+  for (const { segment } of new Intl.Segmenter().segment(name)) {
+    if (Buffer.byteLength(prefix + segment + tail) > 255) break;
+    prefix += segment;
+  }
+  return join(folder, (prefix || "file") + tail);
+}
+
 /**
  * Where a tool saves its one file type: the path asked for, or
  * <input name><suffix>.<ext> beside the input. A path without a file type gets
- * the right one; another file type is an error that names the path to use.
+ * the right one. For a different type, name the extension to use.
  */
 export function resolveOutputPath(inputPath, outputPath, ext, suffix = "") {
-  const asked = typeof outputPath === "string" ? outputPath.trim() : "";
-  if (!asked) {
-    const { dir, name } = parse(inputPath);
-    return join(dir, `${name}${suffix}.${ext}`);
-  }
-  const target = localPath(asked);
-  if (isFolder(target) || /[\\/]$/.test(asked)) throw folderAsFileError(target);
+  if (outputPath == null) return defaultOutputPath(inputPath, `${suffix}.${ext}`);
+  const target = outputFilePath(outputPath);
+  if (isFolder(target)) throw folderAsFileError();
   const type = fileType(target);
   if (!type) return `${target}.${ext}`;
   if (type === ext) return target;
   throw inputError(
     `This tool saves ${ext.toUpperCase()} files, not ${type.toUpperCase()}.`,
-    `Use ${asked.slice(0, -type.length)}${ext} as the output path.`,
-    { path: target },
+    `Use an output path ending in .${ext}.`,
   );
 }
 

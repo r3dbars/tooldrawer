@@ -533,6 +533,23 @@ test("cosineSim and l2Normalize stay finite for zero, NaN, and infinite vectors"
   );
 });
 
+test("a search without padding keeps the last matching picture inside a multi-frame clip", () => {
+  const frames = [
+    { t: 6.5, embedding: [0.98, 0.2] },
+    { t: 7.5, embedding: [0.99, 0.1] },
+    { t: 8.5, embedding: [1, 0] },
+  ];
+  for (const padSec of [0, 0.001]) {
+    const [hit] = rankQueryMoments(frames, [1, 0], { padSec, durationSec: 9.07 });
+    assert.equal(hit.start, 6.5);
+    assert.equal(hit.peakSec, 8.5);
+    assert.ok(hit.end > hit.peakSec, "the saved interval excludes its end");
+    assert.equal(hit.end, 9);
+  }
+  assert.deepEqual(padMomentWindow(6.5, 8.5, 0, 8.61), { start: 6.5, end: 8.61 });
+  assert.deepEqual(padMomentWindow(6.5, 8.5, 0.25, 9.07), { start: 6.25, end: 8.75 });
+});
+
 test("padMomentWindow clamps to the file, respects min duration, and never rounds past EOF", () => {
   assert.equal(MIN_MOMENT_SEC, 0.5);
   assert.deepEqual(padMomentWindow(9.9, 9.9, 2, 10.006), { start: 7.9, end: 10.006 });
@@ -818,6 +835,72 @@ test("core.js is byte-for-byte synced with packages/tooldrawer and no default ex
     const src = readFileSync(path.join(REPO_ROOT, rel), "utf8");
     assert.equal(/\bexport\s+default\b/.test(src), false, `${rel} must not contain a default export`);
   }
+});
+
+test("a stalled or rejected seek never passes the previous picture to the video search", async t => {
+  const { seekVideo } = await import("../src/tools/find-moments/scan.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stalled = { duration: 8, currentTime: 1, readyState: 4 };
+  const pending = assert.rejects(seekVideo(stalled, 5), { code: "decode_failed" });
+  t.mock.timers.tick(6000);
+  await pending;
+  assert.equal(stalled.onseeked, null);
+  assert.equal(stalled.onerror, null);
+  await assert.rejects(seekVideo({
+    duration: 8,
+    get currentTime() { return 1; },
+    set currentTime(_) { throw new Error("seek refused"); },
+  }, 5), { code: "decode_failed" });
+});
+
+test("the video clock starts with the first picture even when Chrome reveals the end on a later seek", async () => {
+  const { loadVideoMetadata, seekVideo } = await import("../src/tools/find-moments/scan.js");
+  const video = {
+    videoWidth: 640, videoHeight: 360,
+    load() {
+      this.first = this.src === "late" ? 1.5 : 0;
+      this.duration = 5;
+      this.time = 0;
+      this.readyState = 1;
+      this.onloadedmetadata();
+    },
+    get currentTime() { return this.time; },
+    set currentTime(t) {
+      this.time = Math.max(this.first, Math.min(t, this.duration));
+      if (this.time >= 4.9) this.duration = this.first + 5;
+      this.readyState = 4;
+      queueMicrotask(() => this.onseeked());
+    },
+  };
+  const late = await loadVideoMetadata(video, "late");
+  assert.equal(late.start, 1.5);
+  assert.equal(late.duration, 5);
+  await seekVideo(video, 0.5);
+  assert.equal(video.currentTime, 2);
+  await seekVideo(video, 4.5);
+  assert.equal(video.currentTime, 6);
+  assert.equal((await loadVideoMetadata(video, "normal")).start, 0);
+  await seekVideo(video, 0.5);
+  assert.equal(video.currentTime, 0.5);
+});
+
+test("a seek into the last frame stays there even on a two-frame 60 fps clip", async () => {
+  const { seekVideo } = await import("../src/tools/find-moments/scan.js");
+  const video = {
+    duration: 2 / 60,
+    readyState: 4,
+    get currentTime() { return this.time ?? 0; },
+    set currentTime(t) {
+      this.time = t;
+      queueMicrotask(() => this.onseeked());
+    },
+  };
+  const [sample] = sampleTimestamps(video.duration, 1);
+  assert.equal(sample, 0.02);
+  await seekVideo(video, sample);
+  assert.equal(video.currentTime, sample);
+  await seekVideo(video, video.duration);
+  assert.ok(video.currentTime >= 1 / 60 && video.currentTime < video.duration);
 });
 
 test("shared scan keeps frame centers, full-frame high-quality pixels and the partial final TinyCLIP batch", async (t) => {

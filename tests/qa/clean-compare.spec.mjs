@@ -233,7 +233,10 @@ test("@clean-audio a sample result survives a stray file, and Start over cleans 
   const next = recording(2.5, 0xc1ea);
   const pick = studio.locator('input[type="file"]');
   await pick.setInputFiles({ name: "porch-call.wav", mimeType: "audio/wav", buffer: next.buffer });
-  await expect(studio.getByRole("status").filter({ hasText: "Start over" })).toBeVisible();
+  const ask = page.getByRole("dialog", { name: "Replace recording" });
+  await expect(ask).toContainText("Replace this recording?");
+  await ask.getByRole("button", { name: "Keep this one" }).click();
+  await expect(ask).toHaveCount(0);
   await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
   await expect(get("Save original WAV")).toBeVisible();
   expect(await digest(originalBytes.subarray(44))).toEqual(await previewDigest(audio, "original"));
@@ -448,6 +451,15 @@ test("@clean-audio the first Original while playing continues from the same mome
   await get("Play").click();
   await expect.poll(time).toBeGreaterThan(1);
   // The comparison is built on this tap. Playback keeps going from the heard moment.
+  await audio.evaluate(a => {
+    const seek = a.closest(".playback").querySelector(".scrub");
+    const positions = window.switchPositions = [];
+    for (const type of ["emptied", "play", "loadedmetadata", "seeked"]) {
+      a.addEventListener(type, () => positions.push({
+        type, position: seek.valueAsNumber, time: seek.getAttribute("aria-valuetext"),
+      }));
+    }
+  });
   const before = await time();
   await get("Original").click();
   await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
@@ -461,6 +473,12 @@ test("@clean-audio the first Original while playing continues from the same mome
   const after = await time();
   expect(after).toBeGreaterThanOrEqual(before - 0.05);
   expect(after - before).toBeLessThan(1.5);
+  const positions = await page.evaluate(() => window.switchPositions);
+  expect(positions.some(p => p.type === "loadedmetadata")).toBe(true);
+  for (const entry of positions) {
+    expect(entry.position, entry.type).toBeGreaterThan(0);
+    expect(entry.time, entry.type).not.toBe("0:00 of 0:00");
+  }
   await get("Cleaned").click();
   await expect.poll(level).toBeCloseTo(0.107, 2);
 });

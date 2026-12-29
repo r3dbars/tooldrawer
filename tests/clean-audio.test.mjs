@@ -1,7 +1,7 @@
 // Unit tests for Clean Audio fixes in src/tools/sound.js:
 // 1. Pre-read 200 MB file size guard and iPhone/Safari .mov/.mp4 AAC ADTS fallback.
 // 2. Equal-loudness A/B gain matching across voiced speech frames with safe peak ceiling.
-// 3. seekTo() readyState race fix, superseded Blob URL revocation, and result note syncing.
+// 3. comparison seek during a source swap, superseded Blob URL revocation, and result note syncing.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -60,7 +60,7 @@ class FakeNode {
       tagName: tag.toUpperCase(),
       children: [],
       parentNode: null,
-      style: {},
+      style: { setProperty() {} },
       dataset: {},
       textContent: "",
       paused: true,
@@ -126,6 +126,29 @@ const { mono, compareGain, soundTool, MAX_AUDIO_FILE_BYTES } = await import("../
 const { keepVoice } = await import("../src/tools/voice-mix.js");
 
 const cameraClip = readFileSync(new URL("./fixtures/camera-clip.mov", import.meta.url));
+
+test("mono preserves speech from an inverted stereo pair without discarding ordinary stereo", async t => {
+  const previous = globalThis.OfflineAudioContext;
+  t.after(() => { globalThis.OfflineAudioContext = previous; });
+  const left = Float32Array.of(0, 0.25, -0.5, 0.75, -0.25);
+  let right;
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData() {
+      const channels = [left.slice(), right];
+      return { length: left.length, numberOfChannels: 2, getChannelData: ch => channels[ch] };
+    }
+  };
+  const file = new File(["stereo"], "stereo.wav");
+  right = left.map(value => -value);
+  assert.deepEqual(await mono(file, 48000), left);
+  // A real decoder can round negative 16-bit PCM differently from positive.
+  right = left.map(value => -value + value / 32768);
+  assert.deepEqual(await mono(file, 48000), left);
+  // Even a short independent passage means the channels are different tracks.
+  right = left.map(value => -value);
+  right[4] = 0.5;
+  assert.deepEqual(await mono(file, 48000), Float32Array.of(0, 0, 0, 0, 0.125));
+});
 
 test("mono rejects files over 200 MB before reading file bytes", async () => {
   assert.equal(MAX_AUDIO_FILE_BYTES, 200 * 1024 * 1024);
@@ -229,7 +252,7 @@ test("compareGain matches voiced speech RMS, ignores noisy pauses, and clamps sa
   assert.ok(hotGain * 0.6 <= 0.991, `boosted peak would clip: ${hotGain * 0.6}`);
 });
 
-test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, revokes old URL, and syncs result note", async (t) => {
+test("Clean Audio applies equal-loudness gain, keeps the clock steady during a source swap, revokes old URL, and syncs result note", async (t) => {
   const origAudioCtx = globalThis.AudioContext;
   const origRevoke = URL.revokeObjectURL;
   const revoked = [];
@@ -297,7 +320,13 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
   // Simulate already-loaded mono clean preview paused at 1.75 s (readyState = 4).
   player.readyState = 4;
   player.currentTime = 1.75;
+  player.duration = 4;
   player.paused = true;
+  player.dispatch("seeked");
+  const readout = deck.children[1].children.find(c => c.className === "timecode");
+  const seek = deck.children[0].children.find(c => c.className === "scrub");
+  assert.equal(readout.textContent, "0:01 / 0:04");
+  assert.equal(Number(seek.value), 438);
 
   // Switching to Original builds comparison, revokes old clean.src, attaches
   // onloadedmetadata BEFORE swapping src, and applies equal-loudness gain.
@@ -308,16 +337,24 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
   assert.equal(swap.hasMetadataHandler, true, "onloadedmetadata attached before swapping src");
   // Simulate async reload resetting currentTime to 0, then loadedmetadata firing.
   player.currentTime = 0;
+  player.duration = NaN;
+  player.readyState = 0;
+  player.dispatch("pause");
+  assert.equal(readout.textContent, "0:01 / 0:04");
+  assert.equal(Number(seek.value), 438);
+  player.duration = 4;
+  player.readyState = 1;
   player.onloadedmetadata();
+  player.dispatch("loadedmetadata");
   assert.equal(player.currentTime, 1.75, "seek position restored after metadata loads");
 
   // Equal-loudness gain: clean is ~0.6 of original (0.5 + 0.1 keepVoice), not raw 1.0.
   assert.equal(gains[0].gain.value, 0);
   assert.ok(gains[1].gain.value > 0.5 && gains[1].gain.value < 0.7, `expected matched gain ~0.6, got ${gains[1].gain.value}`);
 
-  // Shorten pauses shows "X.X s saved", then clears it on Cleaned/Original and restores on Shortened.
+  // Shorten pauses shows "X.X s shorter", then clears it on Cleaned/Original and restores on Shortened.
   await editBtn.onclick();
-  assert.match(resultNote.textContent, /\d+\.\d s saved/);
+  assert.match(resultNote.textContent, /^\d+\.\d s shorter\.$/);
   const savedText = resultNote.textContent;
   const shorterBtn = compare.children[2];
   afterBtn.onclick();
@@ -345,6 +382,31 @@ test("Clean Audio applies equal-loudness gain, fixes seekTo readyState race, rev
   await silentEditBtn.onclick();
   assert.match(silentNote.textContent, /cleaned track sounds silent/, "silent warning is preserved when no long pauses found");
   assert.match(silentNote.textContent, /No long pauses found/);
+});
+
+test("Clean Up Audio rejects silent and partial examples but allows the same recordings as uploads", async t => {
+  const { checkReports } = await import("./reports.mjs");
+  checkReports(t, "clean-audio");
+  const previous = globalThis.OfflineAudioContext;
+  t.after(() => { globalThis.OfflineAudioContext = previous; });
+  let shown = 0, samples;
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData() {
+      return { numberOfChannels: 1, length: samples.length, getChannelData: () => samples };
+    }
+  };
+  const ctx = {
+    signal: new AbortController().signal, tool: { id: "clean-audio" },
+    show() { shown++; }, status() {}, cleanup() {}, url() { return "blob:demo"; },
+  };
+  const file = new File(["sample"], "street.m4a");
+  for (samples of [new Float32Array(6 * 48000), new Float32Array(48000).fill(0.1)]) {
+    await assert.rejects(soundTool({ ...ctx, isSample: true }, file), { name: "EncodingError" });
+    await soundTool(ctx, file);
+  }
+  samples = new Float32Array(6 * 48000).fill(0.125);
+  await soundTool({ ...ctx, isSample: true }, file);
+  assert.equal(shown, 3);
 });
 
 test("streamed cleanup passes the stored WAV, never the display peaks or an oversized file", async t => {
@@ -418,7 +480,7 @@ function job(pcm) {
     openLocal() {},
     cleanup() {},
   };
-  return { controller, files, shown, done: soundTool(ctx, new File([new Uint8Array(16)], "fictional-porch.wav")) };
+  return { ctx, controller, files, shown, done: soundTool(ctx, new File([new Uint8Array(16)], "fictional-porch.wav")) };
 }
 const wavBytes = async file => Buffer.from(await file.arrayBuffer());
 
@@ -445,6 +507,25 @@ function slowClock(t, onTurn) {
   t.after(restore);
   return restore;
 }
+
+test("a WAV prepared after changing panels is abandoned and a fresh save still works", async t => {
+  const { checkReports } = await import("./reports.mjs");
+  const { setHostSave } = await import("../src/tools/controls.js");
+  checkReports(t, "clean-audio");
+  const saved = [];
+  setHostSave(async file => { saved.push(file); return true; });
+  t.after(() => setHostSave(undefined));
+  const run = job(speechWithHum(3));
+  await run.done;
+  const save = run.shown[0][2].firstChild.listeners.click[0];
+  const pending = save();
+  run.ctx.activation = 1;
+  await pending;
+  assert.deepEqual(saved, []);
+  await save();
+  assert.equal(saved.length, 1);
+  assert.ok((await wavBytes(saved[0])).equals(await wavBytes(run.files[0])));
+});
 
 test("the finishing passes give the page turns and write the same WAV as one long pass", async (t) => {
   let turns = 0, mixing = false;
@@ -601,8 +682,89 @@ test("Music only playback still hands the full voice to cleanup and the clean WA
   result.voiceL = result.voiceR = new Float32Array(44100);
   result.metrics = { voicePeak: 0, lowVoiceWarning: true };
   await runRemoveMusic(ctx, [input]);
-  assert.ok(!shown[3].children[1].children.some(node => node.className === "tx-next"));
+  assert.equal(shown.length, 3, "a silent voice offers no other tool, so there is no More options");
   dispose.splice(0).forEach(fn => fn());
   result.voiceR = voice.subarray(1);
   await assert.rejects(runRemoveMusic(ctx, [input]), /incomplete/);
+});
+
+test("cancelling Clean Up Audio during a failed decode prevents an extra read and AAC retry", async t => {
+  const controller = new AbortController();
+  const previous = globalThis.OfflineAudioContext;
+  t.after(() => { globalThis.OfflineAudioContext = previous; });
+  let reads = 0, decodes = 0;
+  globalThis.OfflineAudioContext = class {
+    async decodeAudioData() {
+      decodes++;
+      controller.abort();
+      throw new DOMException("Unreadable container", "EncodingError");
+    }
+  };
+  const file = new File([cameraClip], "clip.mov");
+  t.mock.method(file, "arrayBuffer", () => {
+    reads++;
+    return Blob.prototype.arrayBuffer.call(file);
+  });
+  const ctx = { tool: { id: "clean-audio" }, signal: controller.signal, status() {} };
+  const error = await soundTool(ctx, file).catch(e => e);
+  assert.equal(reads, 1);
+  assert.equal(decodes, 1);
+  assert.equal(error, controller.signal.reason);
+});
+
+test("leaving during Shorten pauses keeps the previous recording selected and allows a retry", async () => {
+  const pcm = speechWithHum(4);
+  pcm.fill(0, 48000, 3 * 48000);
+  const run = job(pcm);
+  const interrupts = [];
+  run.ctx.onInterrupt = fn => interrupts.push(fn);
+  await run.done;
+  const [tabs, , , more] = run.shown[0];
+  const edit = more.children[1].children[0];
+  const pending = edit.onclick();
+  run.ctx.activation = 1;
+  interrupts.forEach(fn => fn());
+  await pending;
+  assert.equal(edit.textContent, "Shorten pauses");
+  assert.equal(tabs.children.length, 2);
+  await edit.onclick();
+  assert.equal(tabs.children[2].ariaPressed, "true");
+});
+
+test("changing recordings releases Transcribe immediately and abandons the first handoff even after switching back", async () => {
+  const opened = [], run = job(speechWithHum(3));
+  run.ctx.openLocal = (id, file) => opened.push(file.name);
+  await run.done;
+  const [tabs, , , more] = run.shown[0];
+  const send = more.children[1].children[1];
+  const pending = send.onclick();
+  assert.equal(send.disabled, true);
+  tabs.children[0].onclick();
+  const blocked = send.disabled;
+  tabs.children[1].onclick();
+  await pending;
+  assert.deepEqual({ blocked, opened }, { blocked: false, opened: [] });
+  await send.onclick();
+  assert.deepEqual(opened, ["fictional-porch-clean.wav"]);
+});
+
+test("switching away and back while preparing a WAV cancels its download", async t => {
+  const { checkReports } = await import("./reports.mjs");
+  const { setHostSave } = await import("../src/tools/controls.js");
+  checkReports(t, "clean-audio");
+  const saved = [];
+  setHostSave(async file => { saved.push(file); return true; });
+  t.after(() => setHostSave(undefined));
+  const run = job(speechWithHum(3));
+  await run.done;
+  const [tabs, , keys] = run.shown[0];
+  const save = keys.firstChild.listeners.click[0];
+  const pending = save();
+  tabs.children[0].onclick();
+  tabs.children[1].onclick();
+  await pending;
+  assert.equal(saved.length, 0);
+  await save();
+  assert.equal(saved.length, 1);
+  assert.ok((await wavBytes(saved[0])).equals(await wavBytes(run.files[0])));
 });

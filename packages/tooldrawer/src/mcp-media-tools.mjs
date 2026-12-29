@@ -3,6 +3,7 @@
 // calls stay in ./mcp-server.mjs so scripts/parity/inventory.mjs sees every
 // registered local tool name directly.
 import { z } from "zod";
+import { LOCAL_PATH, OUTPUT_FILE } from "./mcp-paths.mjs";
 import { basename, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { compositionFor, formatList, recordingFormats, FIND_MOMENTS_VIDEO, MAX_SPEAKERS } from "./core/composition.mjs";
@@ -58,13 +59,13 @@ export function createMediaTools({
           "Requires FFmpeg and an ~89 MB model download. Video is never uploaded. " +
           "Returns ranked moments, scores and any clip paths. Pass outputPath to save JSON with chapters (only replaces if overwrite is true) and full=true for per-query lists.",
         inputSchema: z.strictObject({
-          inputPath: z.string().trim().min(1).optional()
+          inputPath: LOCAL_PATH.optional()
             .describe(`Absolute path to a local video file, e.g. demo.mp4 (${formatList(FIND_MOMENTS_VIDEO)}; requires ffmpeg).`),
           query: z.string().trim().min(1).max(500).optional()
             .describe('Plain-English visual description to search for, e.g. "whiteboard diagram" (up to 500 chars). Omit for highlights.'),
           queries: z.array(z.string().trim().min(1).max(500)).min(1).max(25).optional()
             .describe("List of 1 to 25 plain-English visual queries (up to 500 chars each) to rank against the same indexed video."),
-          imagePath: z.string().trim().min(1).optional()
+          imagePath: LOCAL_PATH.optional()
             .describe("Optional absolute path to a local reference photo to match visually across the video."),
           highlights: z.boolean().optional()
             .describe("Discover standout visual and audio highlight moments automatically (default false unless no query or imagePath is passed)."),
@@ -80,11 +81,11 @@ export function createMediaTools({
             .describe("Optional search window start time in seconds (default 0)."),
           endSec: z.number().gt(0).optional()
             .describe("Optional search window end time in seconds, greater than startSec."),
-          exportClipsDir: z.string().trim().min(1).optional()
+          exportClipsDir: LOCAL_PATH.optional()
             .describe("Optional absolute folder path to export each matched moment as an MP4 clip."),
-          thumbnailsDir: z.string().trim().min(1).optional()
+          thumbnailsDir: LOCAL_PATH.optional()
             .describe("Optional absolute folder path to save a JPEG thumbnail at each moment's peak frame."),
-          outputPath: z.string().trim().min(1).optional()
+          outputPath: OUTPUT_FILE.optional()
             .describe("Optional absolute destination JSON path to save moments and chapters. Omit to return JSON only."),
           overwrite: z.boolean().optional()
             .describe("Replace existing output, clip or thumbnail files (default false: refuse). Never replaces the input file."),
@@ -128,13 +129,13 @@ export function createMediaTools({
           "Use FFmpeg for non-WAV formats. The first run downloads ~83 MB. Audio is never uploaded. " +
           "Replaces a file only when overwrite is true and returns path, speakers, speakerCount and turnCount (set full=true for all turns).",
         inputSchema: z.strictObject({
-          inputPath: z.string().trim().min(1).optional()
+          inputPath: LOCAL_PATH.optional()
             .describe(`Absolute path to a local audio or video file, e.g. interview.wav (${recordingFormats()}).`),
-          outputPath: z.string().trim().min(1).optional()
+          outputPath: OUTPUT_FILE.optional()
             .describe("Optional absolute destination path. Default: <name>-speakers.<format> beside the input. Refuses an existing file unless overwrite is true."),
           format: z.enum(["json", "srt", "vtt", "txt", "text"]).optional()
             .describe("Output format: one of json, srt, vtt or txt (text is accepted as an alias for txt). Default: inferred from outputPath extension, otherwise json."),
-          transcriptPath: z.string().trim().min(1).optional()
+          transcriptPath: LOCAL_PATH.optional()
             .describe("Optional absolute path to a ToolDrawer JSON, SRT or VTT transcript to align with detected speakers."),
           speakerNames: z.array(z.string().trim().min(1)).max(MAX_SPEAKERS).optional()
             .describe(`Optional custom names for speakers in order of appearance, up to ${MAX_SPEAKERS} names, e.g. ["Host", "Guest"].`),
@@ -178,13 +179,13 @@ export function createMediaTools({
           "Use FFmpeg for non-WAV formats. The model downloads ~43 MB once. Files are never uploaded. " +
           "Replaces a file only when overwrite is true. Returns path, durationSec, musicRemovedDb and voiceRatio. Returns musicPath only for a separate music WAV.",
         inputSchema: z.strictObject({
-          inputPath: z.string().trim().min(1).optional()
+          inputPath: LOCAL_PATH.optional()
             .describe(`Absolute path to a local audio or video file, e.g. vlog.mp4 (${recordingFormats()}).`),
-          outputPath: z.string().trim().min(1).optional()
+          outputPath: OUTPUT_FILE.optional()
             .describe("Optional absolute destination path (.wav, .mp4, .m4v, .mov, .mkv or .webm). Default saves beside the input."),
           stem: z.enum(["voice", "music", "both"]).optional()
             .describe('Which separated stem to export: "voice" (default), "music" or "both". Melodic lead instruments without vocals can partially appear in the voice stem.'),
-          musicOutputPath: z.string().trim().min(1).optional()
+          musicOutputPath: OUTPUT_FILE.optional()
             .describe("Optional absolute .wav path for the separated music stem when stem is both or you also want the music track."),
           keepVideo: z.boolean().optional()
             .describe("For video inputs, copy the video stream with the separated audio (default true unless outputPath ends with .wav)."),

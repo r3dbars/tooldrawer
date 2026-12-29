@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canRead, readable, splitSentences, unreadableNote, voiceParts } from "../src/tools/voice-sentences.js";
+import { canRead, readable, speechText, splitSentences, unreadableNote, voiceParts } from "../src/tools/voice-sentences.js";
 import { phonemes } from "../src/tools/kokoro-js/english.js";
 
 test("English as people type it is never flagged", () => {
@@ -47,9 +47,20 @@ test("a panel keeps unreadable sentences beside readable ones and changes nothin
   assert.deepEqual(voiceParts(english), splitSentences(english));
 });
 
-test("length cuts keep units and dollar scales with the numbers they change", () => {
+test("euro prices are spoken in English without changing the displayed script", () => {
+  const script = "The café 咖啡店 opens at nine for €5.";
+  assert.equal(speechText(script), "The café opens at nine for 5 euros.");
+  assert.deepEqual(voiceParts(script), [script]);
+  assert.equal(unreadableNote(script), "This voice reads English text only. It skips 咖啡店.");
+  assert.equal(speechText("€1, €0.01, €0.50 and € 1,250.75."), "1 euro, 1 cent, 50 cents and 1,250 euros and 75 cents.");
+  assert.equal(speechText("€0.00, €3,50, €1.5 and €5.01."), "0 euros, 3 euros and 50 cents, 1 euro and 50 cents and 5 euros and 1 cent.");
+  const other = "€1.234,56 €5K €1.2.3 € $5 £3 ¥900 ₹20";
+  assert.equal(speechText(other), other);
+});
+
+test("length cuts keep units and currency scales with the numbers they change", () => {
   // An empty dictionary spells each word, so the comparison checks the exact expansion.
-  const say = text => phonemes(readable(text).text, {});
+  const say = text => phonemes(speechText(text), {});
   for (const [quantity, words] of [
     ["100 %", "one hundred percent"],
     ["20 ℃", "twenty degrees Celsius"],
@@ -62,6 +73,10 @@ test("length cuts keep units and dollar scales with the numbers they change", ()
     ["$1,250.25 Billion", "one thousand two hundred fifty point two five billion dollars"],
     ["$5 thousand", "five thousand dollars"],
     ["$2 trillion", "two trillion dollars"],
+    ["€ 5", "five euros"],
+    ["€2 million", "two million euros"],
+    ["€3.50 million", "three point five zero million euros"],
+    ["€ 1,250.25 Billion", "one thousand two hundred fifty point two five billion euros"],
   ]) {
     for (let start = 219 - quantity.length; start <= 221; start++) {
       const prefix = "read ".repeat(39) + "x".repeat(start - 196) + " ";

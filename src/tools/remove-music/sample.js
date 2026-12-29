@@ -1,7 +1,5 @@
-// Builds an ~8 s stereo 44.1 kHz WAV sample for "Try a sample": mixes real
-// speech from /examples/speech/v1/af_heart-draft.mp3 over a stereo musical bed
-// in the browser, falling back cleanly to procedural formant speech when
-// offline or in unit tests without fetch/OfflineAudioContext.
+// Mix the bundled draft over a stereo backing track. Let the drawer offer
+// Retry if the speech cannot be loaded or decoded.
 import { assetBase } from "../asset-base.js";
 import { encodeStereoWav, SCNET_SAMPLE_RATE } from "./core.js";
 
@@ -122,6 +120,7 @@ export function synthesizeMusicBedStereo(sampleRate = SCNET_SAMPLE_RATE, duratio
   return { mixL, mixR, sampleRate };
 }
 
+// Synthetic test fixture, never substituted for the draft in the drawer.
 export function synthesizeSampleStereo(sampleRate = SCNET_SAMPLE_RATE, durationSec = SAMPLE_DURATION_SEC, musicBed = synthesizeMusicBedStereo) {
   const { mixL, mixR } = musicBed(sampleRate, durationSec);
   const n = mixL.length;
@@ -154,56 +153,50 @@ export function synthesizeSampleStereo(sampleRate = SCNET_SAMPLE_RATE, durationS
   return { mixL, mixR, sampleRate };
 }
 
-async function tryLoadSpeechMono(sampleRate, maxSec, signal) {
+async function tryLoadSpeechMono(sampleRate, maxSec, signal, cache) {
   const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
   if (typeof fetch !== "function" || typeof Offline !== "function") return null;
-  try {
-    const res = await fetch(assetBase + SPEECH_SAMPLE_PATH, { signal });
-    if (!res?.ok) return null;
-    const bytes = await res.arrayBuffer();
-    signal?.throwIfAborted();
-    const decoded = await new Offline(1, 1, sampleRate).decodeAudioData(bytes);
-    signal?.throwIfAborted();
-    const speechSec = Math.min(decoded.duration, maxSec);
-    const targetLen = Math.max(1, Math.round(speechSec * sampleRate));
-    if (decoded.sampleRate === sampleRate && decoded.numberOfChannels === 1) {
-      return decoded.getChannelData(0).subarray(0, targetLen);
-    }
-    const offline = new Offline(1, targetLen, sampleRate);
-    const src = offline.createBufferSource();
-    src.buffer = decoded;
-    src.connect(offline.destination);
-    src.start(0);
-    const rendered = await offline.startRendering();
-    signal?.throwIfAborted();
-    return rendered.getChannelData(0).subarray(0, targetLen);
-  } catch (err) {
-    if (signal?.aborted) throw err;
-    return null;
+  const res = await fetch(assetBase + SPEECH_SAMPLE_PATH, { signal, cache });
+  if (!res.ok) throw Object.assign(new Error("Sample voice unavailable"), { status: res.status });
+  const bytes = await res.arrayBuffer();
+  signal?.throwIfAborted();
+  const decoded = await new Offline(1, 1, sampleRate).decodeAudioData(bytes);
+  signal?.throwIfAborted();
+  if (decoded.duration < maxSec) throw new Error("Sample voice unavailable");
+  const targetLen = Math.round(maxSec * sampleRate);
+  if (decoded.sampleRate === sampleRate && decoded.numberOfChannels === 1) {
+    return decoded.getChannelData(0).subarray(0, targetLen);
   }
+  const offline = new Offline(1, targetLen, sampleRate);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start(0);
+  const rendered = await offline.startRendering();
+  signal?.throwIfAborted();
+  return rendered.getChannelData(0).subarray(0, targetLen);
 }
 
 export async function removeMusicSample(ctx, {
   musicBed = synthesizeMusicBedStereo,
-  fallback = synthesizeSampleStereo,
+  fallback,
 } = {}) {
   ctx?.signal?.throwIfAborted();
-  const speech = await tryLoadSpeechMono(SCNET_SAMPLE_RATE, SPEECH_END_SEC, ctx?.signal);
+  const speech = await tryLoadSpeechMono(SCNET_SAMPLE_RATE, SPEECH_END_SEC, ctx?.signal, ctx?.sampleCache);
   ctx?.signal?.throwIfAborted();
 
   let mixL;
   let mixR;
   if (speech && speech.length > 0) {
-    const bed = musicBed(SCNET_SAMPLE_RATE, SAMPLE_DURATION_SEC);
-    mixL = bed.mixL;
-    mixR = bed.mixR;
     // Normalize real speech peak to ~0.62 so voice and stereo music sit naturally together.
     let speechPeak = 0;
     for (let i = 0; i < speech.length; i++) {
       const a = Math.abs(speech[i]);
       if (Number.isFinite(a) && a > speechPeak) speechPeak = a;
     }
-    const voiceGain = speechPeak > 1e-4 ? 0.62 / speechPeak : 0;
+    if (speechPeak <= 1e-4) throw new Error("Sample voice unavailable");
+    const voiceGain = 0.62 / speechPeak;
+    ({ mixL, mixR } = musicBed(SCNET_SAMPLE_RATE, SAMPLE_DURATION_SEC));
     const start = Math.round(SPEECH_OFFSET_SEC * SCNET_SAMPLE_RATE);
     const len = Math.min(speech.length, mixL.length - start);
     const fade = Math.min(Math.round(SPEECH_FADE_SEC * SCNET_SAMPLE_RATE), Math.floor(len / 4));
@@ -218,8 +211,10 @@ export async function removeMusicSample(ctx, {
       mixL[idx] = Math.max(-0.94, Math.min(0.94, mixL[idx] * bedGain + v));
       mixR[idx] = Math.max(-0.94, Math.min(0.94, mixR[idx] * bedGain + v));
     }
-  } else {
+  } else if (fallback) {
     ({ mixL, mixR } = fallback(SCNET_SAMPLE_RATE, SAMPLE_DURATION_SEC));
+  } else {
+    throw new Error("Sample voice unavailable");
   }
 
   ctx?.signal?.throwIfAborted();

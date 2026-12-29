@@ -17,12 +17,15 @@
 .hero{min-height:560px}.name{top:25%;aspect-ratio:852/366}.name svg{display:none}.name .stack{display:block}
 .pitch{gap:14px;bottom:auto;top:calc(25% + (100vw - 2*var(--gut))*.43 + clamp(44px,9svh,92px))}.pitch h1{font-size:clamp(28px,8.200vw,36px)}.pitch .row{margin-top:20px}.pitch .btn{flex:1}
 .rows{padding-top:72px;scroll-margin-top:16px}.rows h2{width:fit-content}
-.rows ul{margin-top:32px}.rows a{min-height:150px;gap:14px}.rows li:nth-child(even) a{flex-direction:row}.rows li:nth-child(even) span{text-align:left}.rows .obj{width:112px;height:120px}.rows em{margin-top:6px;font-size:15.500px;text-wrap:balance}
+.rows ul{margin-top:32px}.rows a{min-height:150px;gap:14px}.rows a:not(.catalog){padding-block:16px}.rows li:nth-child(even) a{flex-direction:row}.rows li:nth-child(even) span{text-align:left}.rows .obj{width:112px;height:120px}.rows em{margin-top:6px;font-size:15.500px;text-wrap:balance}
 }
 /* An upright tablet gets the name on two lines, like a phone. */
 @media(min-width:700px) and (max-aspect-ratio:1/1){.hero{max-height:none}.name{top:17%;aspect-ratio:852/366}.name svg{display:none}.name .stack{display:block}.pitch{bottom:auto;top:calc(17% + (100vw - 2*var(--gut))*.43 + 7svh);gap:22px}.pitch h1{font-size:6.400vw}.pitch p{font-size:2.500vw;line-height:1.450}.pitch .more{max-width:25em;font-size:2.500vw}}
 /* A tablet can't run the three video tools either. */
-@media(min-width:700px) and (min-height:520px) and (hover:none) and (pointer:coarse){.rows .on-phone{display:inline}.rows em{text-wrap:balance}.rows li:nth-child(even) strong{margin-left:auto}}
+@media(min-width:700px) and (min-height:520px) and (hover:none) and (pointer:coarse){.rows .on-phone{display:inline}.rows em{text-wrap:balance}}
+/* Every other row stands at the right, so its name does too. */
+@media(min-width:700px){.rows li:nth-child(even) strong{margin-left:auto}}
+@media(min-width:2000px){.pitch p{font-size:24px}}
 /* Low phones, narrow phones, and a phone on its side. */
 @media(max-width:699px) and (max-height:680px) and (max-aspect-ratio:1/1),(max-width:699px) and (min-height:561px) and (max-height:680px){.hero .name{top:88px}.hero .pitch{top:calc(88px + (100vw - 2*var(--gut))*.43 + 30px)}.hero .pitch .row{margin-top:16px}}
 @media(max-width:379px){.pitch .btn{padding:0 8px;font-size:15px}.pitch .row{gap:8px}}

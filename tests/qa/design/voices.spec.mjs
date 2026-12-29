@@ -8,7 +8,7 @@ test("@voice @mobile at 320px all names fit and samples, voices and rates defer 
   const downloads = [];
   await context.route(url =>
     /(^|\.)(models\.tooldrawer\.app|huggingface\.co|hf\.co)$/i.test(url.hostname) ||
-    /kokoro-js@|\.(onnx(?:_data)?|bin|safetensors|wasm)$/i.test(url.pathname),
+    /(?:kokoro-js|onnxruntime-web|phonemizer)@|\.(onnx(?:_data)?|bin|safetensors|wasm)$/i.test(url.pathname),
   route => {
     downloads.push(route.request().url());
     return route.abort();
@@ -62,4 +62,8 @@ test("@voice @mobile at 320px all names fit and samples, voices and rates defer 
   await page.locator("#v-editor").press("Escape");
   await page.locator("#v-playBtn").tap();
   await expect.poll(() => downloads.length).toBeGreaterThan(0);
+  // Explicit Play on Bruno's custom text needs both Quick code and weights.
+  await expect.poll(() => downloads.some(url => url.includes("onnxruntime-web@"))).toBe(true);
+  await expect.poll(() => downloads.some(url => url.includes("phonemizer@"))).toBe(true);
+  await expect.poll(() => downloads.some(url => url.endsWith(".onnx"))).toBe(true);
 });

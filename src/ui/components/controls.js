@@ -3,9 +3,9 @@ export const glyph = (path, cls = "i-idle") =>
   `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
 
 const escapeLabel = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
-const check = glyph("m4 12 5 5L20 6", "i-done");
-const download = glyph("M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4");
-const copy = glyph("M11 9h8q2 0 2 2v8q0 2-2 2h-8q-2 0-2-2v-8q0-2 2-2ZM5 15q-2 0-2-2V5q0-2 2-2h8q2 0 2 2");
+export const check = glyph("m4 12 5 5L20 6", "i-done");
+export const download = glyph("M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4");
+export const copy = glyph("M11 9h8q2 0 2 2v8q0 2-2 2h-8q-2 0-2-2v-8q0-2 2-2ZM5 15q-2 0-2-2V5q0-2 2-2h8q2 0 2 2");
 
 function feedback(icon, label, done) {
   return `${icon}${check}<span class="l-idle">${escapeLabel(label)}</span><span class="l-done">${done}</span>`;
@@ -46,10 +46,10 @@ export function inputKeys(prefix, label) {
   </div>`;
 }
 
-export function textExports(prefix, label = "Download TXT", { share = false, compact = false } = {}) {
+export function textExports(prefix, label = "Save TXT", { share = false, compact = false } = {}) {
   return `<div class="tx-deck-acts${compact ? "" : " td-exports"}">
     <button type="button" class="act td-copy" id="${prefix}-copyBtn">${feedback(copy, "Copy", "Copied")}</button>
-    <button type="button" class="act td-download" id="${prefix}-txtBtn" title="Download transcript as a .txt file">${feedback(download, label, "Saved")}</button>
+    <button type="button" class="act td-download" id="${prefix}-txtBtn" title="Save transcript as a .txt file">${feedback(download, label, "Saved")}</button>
     ${share ? sendText(prefix) : ""}
   </div>`;
 }

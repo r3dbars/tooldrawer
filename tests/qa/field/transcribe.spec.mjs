@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { test, expect, download } from "../fixture.mjs";
+import { test, expect, download, blockNextDownload } from "../fixture.mjs";
 import { wavFile } from "../helpers/audio.mjs";
 import { DOWNLOAD_SIZE } from "../../../src/tools/drawers.js";
+import { sampleBucket } from "../../../src/tools/model-storage.js";
 
 test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the transcript", async ({ page }) => {
   await page.goto("/voice");
@@ -37,7 +38,7 @@ test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the t
   expect(txt.toString("utf8")).toBe(transcript + "\n");
 });
 
-test("@transcribe replay and seek alongside Copy and Download TXT", async ({ page }) => {
+test("@transcribe replay and seek alongside Copy and Save TXT", async ({ page }) => {
   await page.goto("/transcribe");
   const record = page.locator("#tx-recBtn");
   await page.evaluate(() => document.fonts.ready);
@@ -51,7 +52,7 @@ test("@transcribe replay and seek alongside Copy and Download TXT", async ({ pag
   const seek = result.getByRole("slider", { name: "Recording position" });
   await expect(audio).toHaveJSProperty("paused", true);
   await expect(play).toHaveAccessibleName("Play recording");
-  await expect(result.locator(".tx-deck-acts button")).toHaveText(["Copy", "Download TXT"], { useInnerText: true });
+  await expect(result.locator(".tx-deck-acts button")).toHaveText(["Copy", "Save TXT"], { useInnerText: true });
   await expect(result.getByRole("textbox")).toHaveCount(0);
   await expect(result.locator("details, .tx-next")).toHaveCount(0);
   await play.tap();
@@ -77,6 +78,20 @@ test("@transcribe replay and seek alongside Copy and Download TXT", async ({ pag
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(text);
   const txt = await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/);
   expect(txt.toString()).toBe(text + "\n");
+  await expect(play).toHaveAccessibleName("Play recording");
+  await audio.evaluate(el => {
+    el.play = async () => {
+      delete el.play;
+      throw new DOMException("Blocked", "NotAllowedError");
+    };
+  });
+  await play.tap();
+  await expect(page.locator("#tx-err")).toContainText("Could not play");
+  await play.tap();
+  await expect(play).toHaveAccessibleName("Pause recording");
+  await expect.poll(time).toBeGreaterThan(.1);
+  await expect(page.locator("#tx-err")).toBeHidden();
+  await play.tap();
 });
 
 test("@transcribe @mobile file and mic come before the sample and help", async ({ page }) => {
@@ -170,6 +185,101 @@ test("@transcribe @keyboard a paragraph's time plays the recording from there an
   const shown = await output.innerText();
   expect(shown).toMatch(/^\[00:00\] [\s\S]+\n\n\[00:2\d\] /);
   expect((await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/)).toString()).toBe(shown + "\n");
+});
+
+test("@transcribe @mic replay started during a permission prompt stops before capture", async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
+      window.grant = () => {
+        window.source = new AudioContext().createMediaStreamDestination();
+        resolve(source.stream);
+      };
+    });
+  });
+  await page.goto("/transcribe");
+  await page.locator("#tx-file").setInputFiles("public/examples/story.mp4");
+  await expect(page.locator("#tx-output")).toContainText(/red kite/i, { timeout: 120_000 });
+  const record = page.locator("#tx-recBtn"), audio = page.locator("#tx-original");
+  await record.click();
+  await expect(page.locator("#tx-progLabel")).toContainText("Waiting for microphone");
+  await page.locator("#tx-play").click();
+  await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(.1);
+  await page.evaluate(() => grant());
+  await expect(record).toHaveAccessibleName("Stop recording");
+  expect(await audio.evaluate(el => el.paused)).toBe(true);
+  await page.locator("#tx-cancel").click();
+  await expect(page.locator("#tx-output")).toContainText(/red kite/i);
+  expect(await page.evaluate(() => source.stream.getTracks()[0].readyState)).toBe("ended");
+  await page.evaluate(() => source.context.close());
+});
+
+test("@transcribe an upload keeps its filename and a blocked TXT download can be retried", async ({ page }) => {
+  await page.goto("/transcribe");
+  const buffer = await readFile(new URL("../../../public/examples/speech/v1/af_heart-draft.mp3", import.meta.url));
+  await page.locator("#tx-file").setInputFiles({ name: "podcast-sample.mp3", mimeType: "audio/mpeg", buffer });
+  await expect(page.locator("#tx-output")).toContainText(/Friday/i, { timeout: 120_000 });
+  expect.soft(await page.locator("#tx-meta").innerText()).toContain("podcast-sample.mp3");
+  await page.locator("#tx-edit").click();
+  const edit = page.locator("#tx-editor");
+  const text = (await edit.inputValue()).replace(/Friday/i, "Thursday");
+  await edit.fill(text);
+  await edit.press("Control+Enter");
+  await blockNextDownload(page);
+  const txt = page.locator("#tx-txtBtn");
+  await txt.click();
+  await expect(page.locator("#tx-err")).toContainText("Saving is blocked");
+  const bytes = await download(page, txt, /^podcast-sample-transcript\.txt$/);
+  expect(bytes.toString()).toBe(text + "\n");
+  await expect(page.locator("#tx-err")).toBeHidden();
+});
+
+test("@transcribe Edit text opens a long transcript at its first line, by pointer and by keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.goto("/transcribe");
+  const buffer = await readFile(new URL("../../../public/examples/speech/v1/af_heart-draft.mp3", import.meta.url));
+  await page.locator("#tx-file").setInputFiles({ name: "long-note.mp3", mimeType: "audio/mpeg", buffer });
+  const edit = page.locator("#tx-edit"), editor = page.locator("#tx-editor");
+  await expect(page.locator("#tx-output")).toContainText(/Friday/i, { timeout: 120_000 });
+  // Save a transcript far longer than the box, whatever the model heard.
+  await edit.click();
+  await editor.fill("The ferry leaves at noon. ".repeat(40).trim());
+  await edit.click();
+  const place = () => editor.evaluate(el => ({ overflows: el.scrollHeight > el.clientHeight + 20, top: el.scrollTop, caret: el.selectionStart }));
+  for (const open of [() => edit.click(), () => edit.press("Enter")]) {
+    // Editing opens at the words on screen, so show the first line.
+    await page.locator("#tx-output").evaluate(el => { el.scrollTop = 0; });
+    await open();
+    await expect(editor).toBeFocused();
+    expect(await place()).toEqual({ overflows: true, top: 0, caret: 0 });
+    await editor.hover();
+    await page.mouse.wheel(0, 400);
+    await expect.poll(async () => (await place()).top).toBeGreaterThan(0);
+    await page.locator("#tx-edit-cancel").click();
+  }
+});
+
+test("@transcribe @error Retry replaces a broken cached sample and the next visit reuses it", async ({ page }) => {
+  let requests = 0;
+  await page.route("**/examples/jfk.wav", route => ++requests === 1 ? route.continue() : route.abort());
+  await page.goto("/transcribe");
+  await page.evaluate(async bucket => {
+    const cache = await caches.open(bucket);
+    await cache.put("/examples/jfk.wav", new Response("damaged"));
+  }, sampleBucket);
+  const sample = page.locator("#tx-sampleBtn"), output = page.locator("#tx-output");
+  await sample.click();
+  await expect(page.locator("#tx-err")).toContainText("Could not read");
+  expect(requests).toBe(0);
+  await page.locator("#tx-recovery").getByRole("button", { name: "Retry" }).click();
+  await expect(output).toContainText(/your country/i, { timeout: 90_000 });
+  await expect(page.locator("#tx-recovery")).toBeHidden();
+  expect(requests).toBe(1);
+  await page.reload();
+  await sample.click();
+  await expect(output).toContainText(/your country/i, { timeout: 90_000 });
+  await page.locator("#tx-play").click();
+  await expect.poll(() => page.locator("#tx-original").evaluate(el => el.currentTime)).toBeGreaterThan(.1);
+  expect(requests).toBe(1);
 });
 
 test("@transcribe @mic recording loads the speech model before Stop", async ({ page }) => {

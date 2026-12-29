@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCacheDir } from "../src/core/cache-dir.mjs";
+import { findCachedOrigin } from "../src/core/origin-assets.mjs";
 import { browserIndex } from "../src/tools/find-moments-browser.mjs";
 import {
   findMoments,
@@ -75,6 +77,18 @@ test("findMomentsCacheStatus and prepareFindMomentsModels honor offline mode on 
 test("a native fallback index cannot override browser highlight scores", () => {
   const input = { modelSha256: "a", filePath: "/tmp/scenes.mp4", size: 100, mtimeMs: 1000, fps: 1, startSec: 0, endSec: null };
   assert.notEqual(indexCachePath(input), indexCachePath({ ...input, engine: "browser" }));
+});
+
+test("browser indexes made before the seek correction expire without evicting native indexes", () => {
+  const filePath = "/tmp/late-start.mp4";
+  const timing = { size: 100, mtimeMs: 1000, fps: 1, startSec: 0, endSec: null };
+  const input = { modelSha256: "a", filePath, ...timing };
+  const previousPath = engine => {
+    const key = JSON.stringify({ v: 3, engine, model: "a", file: filePath, ...timing });
+    return join(getCacheDir(), "find-moments-index", createHash("sha256").update(key).digest("hex") + ".json");
+  };
+  assert.equal(indexCachePath(input), previousPath());
+  assert.notEqual(indexCachePath({ ...input, engine: "browser" }), previousPath("browser"));
 });
 
 test("findMoments index cache uses v3 format and ignores stale v1/v2 entries", async () => {
@@ -261,6 +275,55 @@ test("findMoments preserves configurable top, fps, padSec and start/end while al
   }
 });
 
+async function mockIndexBrowser(t, context) {
+  const { chromium } = await import("playwright-core");
+  const old = process.env.TOOLDRAWER_CHROME_PATH;
+  // Run on hosts without a Chrome installation. The launch below is mocked.
+  process.env.TOOLDRAWER_CHROME_PATH = process.execPath;
+  t.after(() => {
+    if (old === undefined) delete process.env.TOOLDRAWER_CHROME_PATH;
+    else process.env.TOOLDRAWER_CHROME_PATH = old;
+  });
+  t.mock.method(chromium, "launchPersistentContext", async () => ({
+    async route() {},
+    async close() {},
+    ...context,
+  }));
+}
+
+test("a Chrome crash before the first page can fall back even if close never settles", { timeout: 5000 }, async t => {
+  let closing;
+  const started = new Promise(resolve => { closing = resolve; });
+  await mockIndexBrowser(t, {
+    async newPage() { throw Error("Target page, context or browser has been closed"); },
+    close() { closing(); return new Promise(() => {}); },
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const index = browserIndex("clip.mp4", { allowNativeFallback: true });
+  await started;
+  t.mock.timers.tick(6000);
+  assert.equal(await index, null);
+});
+
+test("a failed index after startup still reports the error", async t => {
+  const failure = Error("Could not read the input");
+  await mockIndexBrowser(t, { async newPage() {
+    return { async goto() {}, locator: () => ({ async setInputFiles() { throw failure; } }) };
+  } });
+  await assert.rejects(browserIndex("clip.mp4", {}), { errCode: "worker_failed" });
+});
+
+test("cancellation while opening the index page stops both engines", async t => {
+  const controller = new AbortController();
+  let closes = 0;
+  await mockIndexBrowser(t, {
+    async newPage() { controller.abort(); throw Error("Page closed"); },
+    async close() { closes++; },
+  });
+  await assert.rejects(browserIndex("clip.mp4", { signal: controller.signal }), { name: "AbortError" });
+  assert.equal(closes, 1);
+});
+
 test("the local index page is isolated and works after its saved models are removed", async (t) => {
   if (!(await findMomentsCacheStatus()).ready) return t.skip("needs cached TinyCLIP; run npm run models -- --cache first");
   const { chromium } = await import("playwright-core");
@@ -270,15 +333,19 @@ test("the local index page is isolated and works after its saved models are remo
   t.mock.method(chromium, "launchPersistentContext", async function (...args) {
     const context = await launch.apply(this, args);
     launched = true;
-    context.on("page", (page) => page.on("domcontentloaded", () => {
+    const observe = (page) => page.on("domcontentloaded", () => {
       isolated.push(page.evaluate(() => crossOriginIsolated));
-    }));
+    });
+    context.pages().forEach(observe);
+    context.on("page", observe);
     return context;
   });
   // A running server keeps verified models in memory, so their files may already be gone.
   const models = new Map();
   for (const pin of await findMomentsModels()) {
-    const bytes = await readFile(join(getCacheDir(), "find-moments", pin.sha256 + ".bin"));
+    const cached = await findCachedOrigin("find-moments", pin);
+    assert.ok(cached, `Missing cached ${pin.file}`);
+    const bytes = await readFile(cached.path);
     models.set(pin.file, { path: "/nonexistent/" + pin.sha256, bytes });
   }
   const input = fileURLToPath(new URL("../../../public/examples/story.mp4", import.meta.url));

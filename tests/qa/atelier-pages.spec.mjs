@@ -16,11 +16,9 @@ for (const scheme of ["light", "dark"]) {
       await expect(home).toHaveCount(1);
       await expect(home).toBeVisible();
       expect(await home.evaluate(a => new URL(a.href).pathname)).toBe("/");
-      const name = home.locator(".atelier-name");
+      const name = home.locator("svg.td-wordmark");
       await expect(name).toHaveCount(1);
       await expect(name).toBeVisible();
-      await expect(name).toHaveText("ToolDrawer");
-      await expect(name.locator("> svg")).toBeVisible();
       const box = await name.boundingBox();
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(360);
@@ -35,10 +33,10 @@ for (const scheme of ["light", "dark"]) {
 test("@site @mobile @atelier help links reach the policies and diagnostics at 320px", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 680 });
   await page.goto("/support");
-  const links = page.getByRole("navigation", { name: "Primary" }).getByRole("link");
-  await expect(links).toHaveText(["Help", "Privacy", "Terms"]);
+  const links = page.locator("footer").getByRole("link");
+  await expect(links).toHaveText(["Home", "Help", "Privacy", "Terms"]);
   for (const [i, id] of ["help", "privacy", "terms"].entries()) {
-    await links.nth(i).click();
+    await links.nth(i + 1).click();
     await expect(page.locator(`#${id}`)).toBeInViewport();
   }
   await page.goto("/support#usage");

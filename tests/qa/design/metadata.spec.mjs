@@ -56,9 +56,11 @@ test("@design @desktop Voice metadata and guide follow the drawer and browser Ba
   await expect(page).toHaveURL("/transcribe");
   await checkRoute(page, "transcribe", transcribe);
 
+  await page.locator("#tx-pickBtn").focus();
   await page.goBack();
   await expect(page).toHaveURL(url => url.pathname === "/voice");
   await checkRoute(page, "voice", voice);
+  await expect(page.locator("#toolSwitch")).toBeFocused();
 });
 
 test("@design @desktop leaving for a guide or another tool preserves a draft", async ({ page }) => {
@@ -86,4 +88,81 @@ test("@design @desktop leaving for a guide or another tool preserves a draft", a
   await page.goBack();
   await expect(page).toHaveURL("/voice");
   await expect(page.locator("#v-reader")).toHaveText(marker);
+});
+
+async function switchTo(page, id) {
+  await page.locator("#toolSwitch").press("Enter");
+  await page.locator(`#toolDrawer button.dr-item[data-tool="${id}"]`).first().press("Enter");
+  await expect(page.locator(`main[data-panel="${id}"]`)).toBeVisible();
+}
+
+test("@design task history restores the whole head, help, and exactly one heading", async ({ page }) => {
+  const task = "/free-text-to-speech";
+  const transcribe = await directMetadata(page, "/transcribe");
+  const voice = await directMetadata(page, "/voice");
+  await page.goto(task);
+  const help = page.getByRole("button", { name: "How it works" });
+  await help.click();
+  await expect(page.locator("#tool-guide ol")).toBeVisible();
+  await expect(page.locator(`#tool-guide a[href="${task}"]`)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const initial = await page.evaluate(routeMetadata, { marker });
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toHaveCount(1);
+  await switchTo(page, "transcribe");
+  await checkRoute(page, "transcribe", transcribe);
+  await expect(heading).toHaveCount(1);
+  await expect(page.locator('meta[name="twitter:title"]')).toHaveCount(0);
+  await help.click();
+  await page.goBack();
+  await expect(page.locator("#tx-help")).toBeHidden();
+  await checkRoute(page, "voice", initial);
+  await expect(heading).toHaveCount(1);
+  await expect(page.locator("#search-hero")).toBeVisible();
+  await page.goForward();
+  await checkRoute(page, "transcribe", transcribe);
+  await switchTo(page, "voice");
+  await checkRoute(page, "voice", voice);
+  await expect(page.locator("#search-hero")).toBeHidden();
+  await expect(page.locator("#search-page")).toBeHidden();
+  await expect(heading).toHaveCount(1);
+  await page.locator("#td-actions").press("Enter");
+  await expect(page.locator("#td-commands")).toBeVisible();
+  await page.goBack();
+  await expect(page.locator("#td-commands")).toBeHidden();
+  await checkRoute(page, "transcribe", transcribe);
+});
+
+test("@design a late guide cannot overwrite help or metadata after Back", async ({ page }) => {
+  const voice = await directMetadata(page, "/voice");
+  await page.goto("/voice");
+  const held = Promise.withResolvers();
+  await page.route("**/guides/transcribe.json", route => held.resolve(route));
+  await switchTo(page, "transcribe");
+  const route = await held.promise;
+  await page.goBack();
+  await checkRoute(page, "voice", voice);
+  const finished = page.waitForResponse(route.request().url());
+  await route.continue();
+  await (await finished).finished();
+  await page.getByRole("button", { name: "How it works" }).click();
+  await expect(page.locator("#tool-guide ol")).toBeVisible();
+  await checkRoute(page, "voice", voice);
+});
+
+test("@design a missing guide leaves the right address and a way to reopen help", async ({ page }) => {
+  const voice = await directMetadata(page, "/voice");
+  await page.goto("/voice");
+  await page.route("**/guides/transcribe.json", route => route.fulfill({ status: 503 }));
+  await switchTo(page, "transcribe");
+  await page.getByRole("button", { name: "How it works" }).click();
+  const fallback = page.locator('#tool-guide a[href="/transcribe"]');
+  await expect(fallback).toBeVisible();
+  await expect(fallback).toHaveAttribute("target", "_blank");
+  await expect(page).toHaveTitle(/Speech to Text/);
+  const address = new URL("/transcribe", page.url()).href;
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", address);
+  await expect(page.locator('link[type="text/markdown"]')).toHaveAttribute("href", address + ".md");
+  await page.goBack();
+  await checkRoute(page, "voice", voice);
 });

@@ -5,7 +5,7 @@ import { SAVED_NAME } from "./helpers/video.mjs";
 // Editing, previewing and saving in Edit Video, with a stand-in for the speech models so a run
 // downloads nothing. The video is made in the page: every word is its own tone and the picture
 // changes brightness at known times, so the saved file shows exactly which moments survived.
-// The real models run in e2e-video.spec.mjs and `npm run bench:models -- --run edit-video`.
+// The real models run in edit-video-sample.spec.mjs and `npm run bench:models -- --run edit-video`.
 const WORDS = [
   ["Welcome", 0, 1, 400], ["um,", 1, 1.6, 600], ["back", 1.6, 3, 800],
   ["everybody", 5, 6.5, 1000], ["today.", 6.5, 8, 1200], ["Goodbye.", 9.5, 11, 1400],
@@ -29,7 +29,7 @@ self.onmessage = ({ data: { pcm } }) => {
   else self.postMessage({ result: { pieces: ${JSON.stringify(PIECES)}, held: 1 } });
 };`;
 const silentWorker = `self.onmessage = () => self.postMessage({ message: { type: "words", words: [], fraction: 0.5 } });`;
-const failing = `self.onmessage = () => self.postMessage({ failure: { message: "The words could not be read. Try again.", name: "Error", stage: "words", code: "inference_failed" } });`;
+const failing = `self.onmessage = () => self.postMessage({ failure: { message: "The words could not be read. Try again.", name: "Error", stage: "model_infer", code: "inference_failed" } });`;
 
 const RUNTIME = /\/edit-video-runtime\/worker\.js(?:\?|$)/;
 const script = (body) => (route) => route.fulfill({ contentType: "text/javascript", body, headers: { "cross-origin-resource-policy": "cross-origin", "cross-origin-embedder-policy": "require-corp" } });
@@ -148,7 +148,7 @@ test("@edit-video cuts the filler and the still pause, and the saved file holds 
 
   // Kept: 0 to 1, 1.6 to 3.15 and 4.85 to 11. The picture changes at 2, 6 and 8.75 in the original.
   const bytes = await download(page, button("Save video"), SAVED_NAME);
-  await expect(note).toHaveText(/^Garden-tour-edited\.(mp4|webm) is 0:08\.7 long\.$/);
+  await expect(note).toHaveText("Saved. Your video is 0:08.7 long.");
   const saved = await inspect(page, bytes, [0.5, 1.3, 1.5, 3.6, 3.8, 6.35, 6.55, 8.5]);
   expect(Math.abs(saved.duration - 8.7)).toBeLessThan(0.1);
   expectSound(saved.heard, [[400, 1], [800, 1.4], [0, 0.3], [1000, 1.5], [1200, 1.5], [0, 1.5], [1400, 1.5]]);
@@ -206,7 +206,7 @@ test("@edit-video @keyboard Clean up video does both cleanups in one step at 320
 
   // The same moments as Remove fillers and Shorten pauses: 0 to 1, 1.6 to 3.15 and 4.85 to 11.
   const bytes = await download(page, button("Save video"), SAVED_NAME);
-  await expect(note).toHaveText(/^Garden-tour-edited\.(mp4|webm) is 0:08\.7 long\.$/);
+  await expect(note).toHaveText("Saved. Your video is 0:08.7 long.");
   const saved = await inspect(page, bytes, []);
   expect(Math.abs(saved.duration - 8.7)).toBeLessThan(0.1);
   expectSound(saved.heard, [[400, 1], [800, 1.4], [0, 0.3], [1000, 1.5], [1200, 1.5], [0, 1.5], [1400, 1.5]]);
@@ -373,12 +373,12 @@ test("@edit-video @error a cancelled or failed analysis can be tried again", asy
   await page.context().unroute(RUNTIME);
   await page.context().route(RUNTIME, script(failing));
   await choose();
-  await expect(panel.getByText("The words could not be read. Try again.")).toBeVisible();
+  await expect(panel.getByText("The model stopped. Choose Retry to use the same file.")).toBeVisible();
   await expect(panel.locator(".ev")).toHaveCount(0);
 
   await page.context().unroute(RUNTIME);
   await page.context().route(RUNTIME, script(answer));
-  await choose();
+  await button("Retry").click();
   await expect(note).toHaveText("Found 1 filler and 1 long pause.");
 });
 
@@ -437,6 +437,58 @@ test("@edit-video @site @mobile a finished edit opens Add captions without a dow
   if (await cancel.isVisible()) await cancel.click();
 });
 
+test("@edit-video @add-captions keeps just the spoken words on the edited clock without transcribing twice", async ({ page }) => {
+  const workers = [];
+  page.context().on("request", req => { if (RUNTIME.test(req.url())) workers.push(req.url()); });
+  const { panel, button, note } = await open(page);
+  await expect(note).toHaveText("Found 1 filler and 1 long pause.");
+  // The input container already includes AAC padding. Measure the actual
+  // change in duration against the same clock a person sees on the player.
+  const original = panel.locator(".ev-stage video").first();
+  await expect.poll(() => original.evaluate(v => v.duration)).toBeGreaterThan(0);
+  const before = await original.evaluate(v => v.duration);
+  await button("Clean up video").click();
+  await expect(panel.locator(".ev-text .cut")).toHaveText(["um,", "1.7s"]);
+  await button("Add captions").click();
+  const captions = page.locator('main[data-panel="add-captions"]');
+  await captions.getByRole("button", { name: "Edit text" }).click();
+  const fields = captions.locator(".cc-transcript textarea");
+  expect(await fields.evaluateAll(items => items.map(field => field.value).join(" ")))
+    .toBe("Welcome back everybody today. Goodbye.");
+  await fields.last().press("End");
+  // Goodbye starts at 9.5 s, after a 0.6 s filler and 1.7 s of silence were cut.
+  const video = captions.locator("video");
+  await expect.poll(() => video.evaluate(v => v.currentTime)).toBeCloseTo(7.24, 2);
+  expect(before - await video.evaluate(v => v.duration)).toBeCloseTo(2.3, 1);
+  expect(workers).toHaveLength(1);
+});
+
+test("@edit-video @add-captions an open caption edit still saves after the source is cleared", async ({ page }) => {
+  await page.clock.install();
+  const { button, note } = await open(page);
+  await expect(note).toHaveText("Found 1 filler and 1 long pause.");
+  await button("Clean up video").click();
+  await button("Add captions").click();
+  const captions = page.locator('main[data-panel="add-captions"]');
+  await captions.getByRole("button", { name: "Edit text" }).click();
+  const field = captions.locator(".cc-transcript textarea").first();
+  await field.fill("Welcome back everyone today.");
+
+  await page.goBack();
+  await button("Start over").click();
+  await page.getByRole("button", { name: "Discard edits" }).click();
+  await expect(button("Try a sample")).toBeVisible();
+  // Outlive the grace period for copying a download. The caption editor
+  // reads the original file again when it burns in these corrections.
+  await page.clock.fastForward(120000);
+  await page.goForward();
+  await expect(field).toHaveValue("Welcome back everyone today.");
+  const bytes = await download(page, captions.getByRole("button", { name: "Save video", exact: true }), /-edited-captioned\.(mp4|webm)$/);
+  const saved = await inspect(page, bytes, []);
+  expect(Math.abs(saved.duration - 8.7)).toBeLessThan(0.1);
+  expectSound(saved.heard, [[400, 1], [800, 1.4], [0, 0.3], [1000, 1.5], [1200, 1.5], [0, 1.5], [1400, 1.5]]);
+});
+
 test("@edit-video @mobile short-screen progress leaves the picker clear and Cancel steady", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   // Hold each real meter state until the page has measured it, even on a slow machine.
@@ -451,7 +503,23 @@ test("@edit-video @mobile short-screen progress leaves the picker clear and Canc
   const sample = panel.getByRole("button", { name: "Try a sample" });
   const cancel = panel.getByRole("button", { name: "Cancel", exact: true });
   await expect(sample).toBeInViewport({ ratio: 1 });
-  await sample.tap();
+  const release = Promise.withResolvers();
+  await page.route("**/examples/speech/v1/af_heart-draft.mp3", async route => {
+    await release.promise;
+    await route.fallback();
+  }, { times: 1 });
+  try {
+    await sample.tap();
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    await cancel.tap();
+    await expect(sample).toBeVisible();
+  } finally {
+    release.resolve();
+  }
+  // The sample has prepared words. Choose a video to start the speech worker.
+  const picker = page.waitForEvent("filechooser");
+  await panel.getByRole("button", { name: "Choose a video", exact: true }).tap();
+  await (await picker).setFiles("public/examples/story.mp4");
   const meter = panel.locator(".td-meter");
   await expect(meter).toContainText("Loading the speech model", { timeout: 60_000 });
   const boxes = [];

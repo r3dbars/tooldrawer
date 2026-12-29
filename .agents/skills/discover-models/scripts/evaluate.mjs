@@ -1,13 +1,15 @@
 // Screen, unify, score and classify raw multi-source discovery samples against ToolDrawer rules.
 // Follows license rules from .agents/skills/new-tool/scripts/intake.mjs and docs/open-model-strategy.md.
 import { detectOverlap } from "./inventory.mjs";
+import { DECLARED_NC_DATASET_PATTERNS, isUnsettledLabel, matchNcDatasets, matchUseRestrictions } from "../../new-tool/scripts/rights-text.mjs";
+import { classifyFeasibility, inspectBytes } from "./bundle.mjs";
+export { classifyFeasibility, inspectBytes };
 
-const MIB = 1024 * 1024;
 // Exact standard permissive set from .agents/skills/new-tool/scripts/intake.mjs so both screens agree.
 const STANDARD_PERMISSIVE = new Set(["mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "cc0-1.0"]);
 const COPYLEFT_LICENSES = /\b(?:agpl|gpl|lgpl|cc-by-sa)\b/i;
 const REVIEW_LICENSES = /openmdw|rail|llama|gpl|agpl|lgpl|cc-by-sa|mpl|geo-restricted|other|unknown/i;
-const BLOCKED_LICENSES = /(?:^|[^a-z])nc(?:[^a-z]|$)|non[\s_-]?commercial|cc-by-nc|proprietary|geo[\s_-]?restricted|all-rights-reserved|research[\s_-]?only|academic[\s_-]?only/i;
+const BLOCKED_LICENSES = /(?:^|[^a-z])nc(?:[^a-z]|$)|non[\s_-]?commercial|proprietary|geo[\s_-]?restricted|all[\s_-]+rights[\s_-]+reserved|(?:research|academic|enterprise|commercial)[\s_-]?only|no[\s_-]+redistribution/i;
 
 // Commodity or non-ToolDrawer categories rejected as poor fit for single-job local tools.
 const COMMODITY_PATTERNS = [
@@ -19,9 +21,69 @@ const COMMODITY_PATTERNS = [
 // Obscure, concrete single-job patterns that map cleanly to a verifiable file outcome + agent handoff.
 export const OBSCURE_JOB_CATALOG = [
   {
+    id: "document-moire",
+    pattern: /\b(?:document moir[eé] (?:detect\w*|classif\w*)|moir[eé] detection\b.*\bdocument (?:analysis|quality))\b/i,
+    job: "Flag scans that may need retaking because of interference patterns.",
+    input: "a scanned page or photograph of a document",
+    want: "a shortlist of pages to check for moiré",
+    check: "comparing scores to interference visible at full size, including clean pages with fine print",
+    leave: "a JSON file with a score for each page",
+    pairTool: "upscale",
+    pairPrompt: "Flag scans with interference patterns and enlarge only the clean pages.",
+    modality: "document", fileIn: "png", fileOut: "json",
+  },
+  {
+    id: "line-segments",
+    pattern: /\b(?:line segment detection|scalelsd|mlsd)\b/i,
+    job: "Find straight line segments in a photo and export their endpoints.",
+    input: "a photo of a building or object",
+    want: "coordinates I can reuse to trace perspective lines",
+    check: "overlaying segments and checking endpoints at corners and gaps",
+    leave: "a JSON list of start and end coordinates in original pixels",
+    pairTool: "upscale",
+    pairPrompt: "Enlarge this facade photo and find the straight lines in the enlarged copy.",
+    modality: "vision", fileIn: "png", fileOut: "json",
+  },
+  {
+    id: "image-edges",
+    pattern: /\b(?:edge detection|dexined)\b/i,
+    job: "Extract an edge map for tracing an object in a photo.",
+    input: "a photo of an object",
+    want: "a clean guide to the visible contours",
+    check: "overlaying the edge map on the original and looking for double outlines and lost details",
+    leave: "a grayscale PNG edge map",
+    pairTool: "cutout",
+    pairPrompt: "Isolate the object and extract its edges for tracing.",
+    modality: "vision", fileIn: "png", fileOut: "png",
+  },
+  {
+    id: "photo-dehaze",
+    pattern: /\b(?:dehaze(?:former)?|dehazing|haze removal)\b/i,
+    job: "Reduce atmospheric haze in an outdoor photo.",
+    input: "a hazy landscape photo",
+    want: "clearer distant details with natural color",
+    check: "confirming the graph returns pixels or reconstructing them from curves, then checking sky colors and halos",
+    leave: "a restored PNG with the original dimensions",
+    pairTool: "upscale",
+    pairPrompt: "Reduce the haze in this landscape, then enlarge it for printing.",
+    modality: "vision", fileIn: "png", fileOut: "png",
+  },
+  {
+    id: "beat-markers",
+    pattern: /\b(?:downbeat tracking|beat tracking|tempo estimation)\b/i,
+    job: "Mark beats and downbeats in a recording for timing edits.",
+    input: "a recording with a rhythmic pulse",
+    want: "editable timing markers derived from beat scores",
+    check: "listening at the predicted timestamps, including tempo changes and silent sections",
+    leave: "a JSON list of beat and downbeat times in seconds",
+    pairTool: "remove-music",
+    pairPrompt: "Separate the backing track and mark its beats for my video cuts.",
+    modality: "audio", fileIn: "wav", fileOut: "json",
+  },
+  {
     id: "document-layout",
     pattern: /\b(?:document layout|doc layout|doclayout|layout detection|layout analysis|page layout|pp doclayout|docling|surya layout)\b/i,
-    job: "Detect headings, paragraphs, figures and tables on a scanned page or PDF image and export structured regions JSON/annotated PNG.",
+    job: "Find the headings, paragraphs, figures and tables on a scanned page and save them as JSON or a marked PNG.",
     input: "a scanned page, receipt or document image (PNG/JPG/WebP)",
     want: "structured regions (text blocks, tables, figures, headers) without uploading the document",
     check: "inspecting color-coded bounding boxes over the original page and verifying the JSON region list",
@@ -76,7 +138,7 @@ export const OBSCURE_JOB_CATALOG = [
   },
   {
     id: "audio-dereverb",
-    pattern: /\b(?:dereverb|de-reverb|reverberation|room echo|echo removal|wpe|bandwidth extension|audio super[- ]?resolution|speech restoration)\b/i,
+    pattern: /\b(?:dereverb(?:eration)?|de reverb|room echo|echo removal|wpe)\b/i,
     job: "Remove hollow room echo and reverberation from a voice recording and save a dry WAV.",
     input: "a reverberant voice memo, interview or lecture recording (WAV/MP3/M4A)",
     want: "a dry, close-mic sounding voice recording without room echo",
@@ -90,7 +152,8 @@ export const OBSCURE_JOB_CATALOG = [
   },
   {
     id: "audio-events",
-    pattern: /\b(?:sound event|audio tagging|audioset|ced-|beats|panns|ast-finetuned|acoustic event|environmental sound|bird|cough|clap)\b/i,
+    pattern: /\b(?:sound event|audio tagging|audioset|beats|panns|ast finetuned|acoustic event|environmental sound|bird|cough|clap)\b/i,
+    needsSound: true,
     job: "Detect and timestamp specific non-speech sounds (applause, sirens, dogs, music, clicks) in an audio or video file.",
     input: "an audio or video recording (WAV/MP3/M4A/MP4)",
     want: "a timestamped list of detected sound events with confidence scores",
@@ -104,7 +167,7 @@ export const OBSCURE_JOB_CATALOG = [
   },
   {
     id: "pitch-midi",
-    pattern: /\b(?:audio[- ]to[- ]midi|basic[- ]pitch|pitch detection|pitch estimation|f0|crepe|rmvpe|fcpe|music transcription|chord recognition|beat tracking|tempo)\b/i,
+    pattern: /\b(?:audio[- ]to[- ]midi|basic[- ]pitch|pitch detection|pitch estimation|f0|crepe|rmvpe|fcpe|music transcription|chord recognition)\b/i,
     job: "Extract musical notes, pitch contour or chords from a solo instrument or vocal recording as MIDI or JSON.",
     input: "a solo vocal, hummed melody or instrument recording (WAV/MP3/M4A)",
     want: "editable MIDI notes or timed pitch/chord annotations",
@@ -147,7 +210,7 @@ export const OBSCURE_JOB_CATALOG = [
   },
   {
     id: "image-deblur",
-    pattern: /\b(?:deblur\w*|motion blur|defocus|nafnet|restormer|fftformer|stripformer)\b/i,
+    pattern: /\b(?:deblur\w*|motion blur|defocus|nafnet|fftformer|stripformer)\b/i,
     job: "Sharpen motion-blurred or out-of-focus photos locally and save a restored PNG.",
     input: "a blurry handheld photo (JPG/PNG/WebP)",
     want: "a sharper restored image without uploading personal photos",
@@ -161,9 +224,9 @@ export const OBSCURE_JOB_CATALOG = [
   },
   {
     id: "low-light-enhance",
-    pattern: /\b(?:low[- ]?light|night photo|illumination enhance|zero[- ]dce|retinex|cidnet|llie|underexposed|dehaze|derain)\b/i,
-    job: "Brighten dark, underexposed or hazy photos without blowing out highlights.",
-    input: "a dark, backlit or hazy photo (JPG/PNG/WebP)",
+    pattern: /\b(?:low[- ]?light|night photo|illumination enhance|zero[- ]dce|retinex|cidnet|llie|underexposed)\b/i,
+    job: "Brighten dark or underexposed photos without blowing out highlights.",
+    input: "a dark or backlit photo (JPG/PNG/WebP)",
     want: "a balanced, clear photo with recovered shadow detail",
     check: "comparing Original and Enhanced side-by-side with a divider slider",
     leave: "an enhanced PNG image",
@@ -191,7 +254,7 @@ export const OBSCURE_JOB_CATALOG = [
   {
     id: "depth-map",
     pattern: /\b(?:depth anything|monocular depth|depth estimation|depth map|depth npu|bts depth|normal estimation|surface normal|midas|depth pro)\b/i,
-    job: "Generate an accurate depth map (16-bit grayscale or colorized) from any single photo for 3D blur, parallax or CNC relief.",
+    job: "Make a depth map, grayscale or colored, from one photo for 3D blur, parallax or CNC relief.",
     input: "a single photo (JPG/PNG/WebP)",
     want: "a depth map PNG I can use for lens blur, 3D parallax or relief carving",
     check: "comparing the depth map beside the source photo and checking near/far ordering",
@@ -247,7 +310,7 @@ export const OBSCURE_JOB_CATALOG = [
   },
 ];
 
-const SOUND_WORDS = /\b(?:audio|speech|voice|sound|music|wav2vec2)\b/i;
+const SOUND_WORDS = /\b(?:audio|speech|voice|sound|music|wav2vec2|audioset|acoustic)\b/i;
 
 // What the model takes in, from its pipeline tag, or from plain words when the card has no tag.
 export function inputDomain(record) {
@@ -269,7 +332,7 @@ function jobConflict(job, domain, text) {
   if (job.needsSound && !domain && !SOUND_WORDS.test(text)) {
     return `Its words match "${job.id}", but nothing on the card says it takes sound.`;
   }
-  if (job.photosOnly && /\b(?:manga|anime|comic|cartoon)\b/i.test(text)) {
+  if (job.photosOnly && /\b(?:manga|anime|comic|cartoon|line art)\b/i.test(text)) {
     return `Its words match "${job.id}", but it is made for drawings, not photos.`;
   }
   return null;
@@ -293,12 +356,37 @@ function findJob(text, domain) {
   return { job: null, conflict };
 }
 
-// Mirror the license screening semantics of .agents/skills/new-tool/scripts/intake.mjs.
-export function screenLicense({ hf = null, github = null }) {
+const strings = (...items) => [...new Set(items.flat().filter(x => typeof x === "string").map(x => x.trim()).filter(Boolean))];
+
+// Keep independent declarations, including evidence that disagrees with the card.
+// A benchmark mention alone does not establish use as training data.
+function rightsEvidence(hf) {
+  const card = hf?.cardData ?? {};
+  const tags = strings(hf?.tags, card.tags);
+  const tagged = prefix => tags.filter(t => t.toLowerCase().startsWith(prefix)).map(t => t.slice(prefix.length));
+  const evaluation = [];
+  for (const entry of Array.isArray(card["model-index"]) ? card["model-index"] : []) {
+    for (const row of Array.isArray(entry?.results) ? entry.results : []) {
+      evaluation.push(row?.dataset?.name, row?.dataset?.type);
+    }
+  }
+  return {
+    labels: [...new Set(strings(card.license, hf?.license, tagged("license:")).map(s => s.toLowerCase()))],
+    baseModels: strings(card.base_model, tagged("base_model:").map(t => t.split(":").at(-1))),
+    datasets: strings(card.datasets, tagged("dataset:")),
+    evaluationDatasets: strings(evaluation),
+    licenseName: card.license_name ?? null,
+    licenseLink: card.license_link ?? null,
+    redistribution: "unverified",
+  };
+}
+
+export function screenLicense({ hf = null, github = null, repositories = github ? [github] : [] }) {
   const blocked = [];
   const review = [];
   let rawLicense = null;
   const notices = [];
+  const rights = rightsEvidence(hf);
 
   if (hf) {
     if (hf.private !== false || hf.gated !== false || hf.disabled) {
@@ -307,9 +395,18 @@ export function screenLicense({ hf = null, github = null }) {
     rawLicense = hf.cardData?.license ?? null;
     const labels = [rawLicense].flat().filter(Boolean).map(x => String(x).trim().toLowerCase());
     const { license_name, license_link, base_model, datasets } = hf.cardData ?? {};
-    const checkList = [...labels, license_name, license_link].filter(Boolean);
-    if (checkList.some(x => BLOCKED_LICENSES.test(String(x)))) {
+    const checkList = [...rights.labels, license_name, license_link].filter(Boolean);
+    if (checkList.some(x => BLOCKED_LICENSES.test(String(x)) || matchUseRestrictions(x).length)) {
       blocked.push(`Non-commercial or otherwise restricted terms (${checkList.join(", ")}).`);
+    }
+    if (rights.labels.some(x => !labels.includes(x))) review.push("Reconcile differing card and metadata license declarations.");
+    if (rights.baseModels.length && base_model == null) review.push("Review base_model from metadata tags.");
+    if (rights.datasets.length && datasets == null) review.push("Review datasets from metadata tags.");
+    if (rights.evaluationDatasets.length) review.push("Check dataset roles in the model evaluation metadata.");
+    const training = rights.datasets.join(" ");
+    if (matchNcDatasets(training).length || DECLARED_NC_DATASET_PATTERNS.some(p => p.re.test(training)) ||
+        /\b(?:cc[\s_-]?)?by[\s_-]?nc\b|non[\s_-]?commercial/i.test(training)) {
+      blocked.push("Declared dataset metadata indicates restricted use. Verify the training source before considering this model.");
     }
     if (labels.length !== 1 || !STANDARD_PERMISSIVE.has(labels[0])) {
       review.push(`Missing, multiple or non-standard HF license (${labels.join(", ") || "none"}).`);
@@ -322,15 +419,17 @@ export function screenLicense({ hf = null, github = null }) {
     }
   }
 
-  if (github) {
-    const spdx = github.licenseSpdx ? github.licenseSpdx.toLowerCase() : null;
+  rights.code = repositories.map(r => ({ repo: r.fullName ?? null, label: r.licenseSpdx ?? r.licenseName ?? null }));
+  if (repositories.length > 1) review.push("Confirm which linked repositories supply runtime code and which terms apply.");
+  for (const repo of repositories) {
+    const spdx = repo.licenseSpdx ? repo.licenseSpdx.toLowerCase() : null;
     if (!hf) review.push("GitHub code terms do not establish rights to redistribute weights.");
-    if ([spdx, github.licenseName].some(x => x && BLOCKED_LICENSES.test(x))) {
-      blocked.push(`Restrictive GitHub license (${github.licenseSpdx ?? github.licenseName}).`);
+    if ([spdx, repo.licenseName].some(x => x && (BLOCKED_LICENSES.test(x) || matchUseRestrictions(x).length))) {
+      blocked.push(`Restrictive GitHub license (${repo.licenseSpdx ?? repo.licenseName}).`);
     } else if (!spdx || !STANDARD_PERMISSIVE.has(spdx)) {
-      review.push(`GitHub license needs verification (${github.licenseSpdx ?? github.licenseName ?? "unspecified"}).`);
+      review.push(`GitHub license needs verification (${repo.licenseSpdx ?? repo.licenseName ?? "unspecified"}).`);
     }
-    if (github.archived) review.push("GitHub repository is archived.");
+    if (repo.archived) review.push("GitHub repository is archived.");
   }
 
   if (!hf && !github) {
@@ -340,13 +439,14 @@ export function screenLicense({ hf = null, github = null }) {
   const primaryNotices = [];
   const otherNotices = [];
   for (const f of hf?.siblings ?? []) {
-    if (/(?:^|\/)(?:licen[cs]e|notice|copying)(?:$|[._-])/i.test(f.rfilename)) {
+    if (/(?:^|\/)(?:(?:model|weights|data|code|third[_-]?party)[._-])?(?:licen[cs]e|notice|copying|attributions?)(?:$|[._-])/i.test(f.rfilename)
+        && !/\.(?:onnx|safetensors|pt|bin|pkl|gguf|zip|py)$/i.test(f.rfilename)) {
       primaryNotices.push(f.rfilename);
     } else if (/^readme(?:$|[._-])/i.test(f.rfilename)) {
       otherNotices.push(f.rfilename);
     }
   }
-  notices.push(...[...new Set([...primaryNotices, ...otherNotices])].slice(0, 10));
+  notices.push(...new Set([...primaryNotices, ...otherNotices]));
 
   const label = Array.isArray(rawLicense)
     ? rawLicense.join(" + ")
@@ -358,7 +458,7 @@ export function screenLicense({ hf = null, github = null }) {
   if (yolo) {
     review.push(`"${yolo}" points to a YOLO family usually released under AGPL-3.0 or GPL-3.0. A permissive label on the copy does not change that. Trace the training code and weights.`);
   }
-  const isCopyleft = Boolean(yolo) || COPYLEFT_LICENSES.test(lowerLabel) || COPYLEFT_LICENSES.test(github?.licenseSpdx ?? "");
+  const isCopyleft = Boolean(yolo) || [...rights.labels, ...rights.code.map(c => c.label)].some(x => COPYLEFT_LICENSES.test(x));
   if (isCopyleft) {
     review.push("Strong copyleft license requires legal/distribution compatibility check before shipping in ToolDrawer.");
   }
@@ -372,7 +472,9 @@ export function screenLicense({ hf = null, github = null }) {
         : review.length
           ? "permissive-review"
           : "clean";
-  return { label, codeLabel: github?.licenseSpdx ?? github?.licenseName ?? null, status, blocked, review: [...new Set(review)], notices };
+  if (blocked.length) rights.redistribution = "blocked";
+  const codeLabel = strings(rights.code.map(c => c.label)).join(" + ") || null;
+  return { label, codeLabel, status, blocked, review: [...new Set(review)], notices, rights };
 }
 
 // YOLOX and similarly named permissive projects have no version number here, so they do not match.
@@ -381,285 +483,11 @@ function copyleftYolo(hf) {
   return /\b(?:ultralytics|yolo ?v?(?:5|7|8|9|10|11|12|26)[nsmlx]?)\b/i.exec(words)?.[0] ?? null;
 }
 
-// The stage a graph plays in a multi-graph model, or null for a graph that may stand alone.
-function graphRole(file) {
-  const path = file.toLowerCase().replace(/\.onnx$/, "");
-  if (/encoder/.test(path) && /decoder/.test(path) && !/vae|text|vision|audio/.test(path)) return null;
-  const coder = /(?:(vision|audio|text|image|prompt|vae|speech|mask)[_-]?)?(encoder|decoder)/.exec(path);
-  if (coder) return [coder[1], coder[2]].filter(Boolean).join("-");
-  return /(?:^|[^a-z])(embed_tokens|audio_model|text_model|vision_model|unet|backbone|neck|head|vocoder|denoiser|joiner)(?:[^a-z]|$)/.exec(path)?.[1] ?? null;
-}
-
-// Name without folder or precision, so q4 and fp16 copies of one graph compare equal.
-function graphStem(file) {
-  return file.toLowerCase().split("/").pop().replace(/\.onnx$/, "")
-    .split(/[_.-]+/).filter(x => !/^(?:fp?\d+s?|u?q?int\d+|q\d+\w*|w\d+\w*|bnb\d+|quantized|op(?:set)?\d+|\d+k|best)$/.test(x)).join("-");
-}
-
-// Compute exact asset bytes without double-counting mutually exclusive ONNX variants.
-export function inspectBytes({ hf = null, github = null }) {
-  const notes = [];
-  if (hf && Array.isArray(hf.siblings) && hf.siblings.length) {
-    const asset = f => ({ file: f.rfilename, bytes: f.size ?? null, ...(f.sha256 ? { sha256: f.sha256 } : {}) });
-    const external = hf.siblings.filter(f => /(?:\.onnx[_.-]data|\.data)(?:[_.-]\d+)?$/i.test(f.rfilename)).map(asset);
-    const onnxGraphs = hf.siblings.filter(f => /\.onnx$/i.test(f.rfilename)).map(f => {
-      const graph = asset(f);
-      const tensors = external.filter(t => t.file.startsWith(graph.file) && /^[_.-]data(?:[_.-]\d+)?$/i.test(t.file.slice(graph.file.length)));
-      const sizes = [graph, ...tensors].map(t => t.bytes);
-      const graphBytes = sizes.every(n => Number.isSafeInteger(n) && n > 0) ? sizes.reduce((a, b) => a + b, 0) : null;
-      const archSpecific = /(?:^|[_.-])(?:arm64|aarch64|avx\w*|x86_64|neon)(?:[_.-]|$)/i.test(graph.file);
-      const quantized = /(?:^|[_.-])(?:q4|q4f16|q8|int8|uint8|quantized|bnb4)(?:[_.-]|$)/i.test(graph.file);
-      return { ...graph, tensors, graphBytes, archSpecific, quantized };
-    });
-    const support = hf.siblings
-      .filter(f => /(?:^|\/)(?:tokenizer(?:_config)?|vocab|(?:preprocessor_|processor_|generation_)?config|merges|special_tokens_map|added_tokens|sentencepiece(?:[.]bpe)?|spiece)[.]/i.test(f.rfilename))
-      .map(asset);
-    const supportBytes = support.reduce((sum, f) => sum + (Number.isSafeInteger(f.bytes) ? f.bytes : 0), 0);
-
-    // Group ONNX graphs by stem role (e.g., encoder + decoder vs single model variants).
-    const portableGraphs = onnxGraphs.filter(g => !g.archSpecific && Number.isSafeInteger(g.graphBytes) && g.graphBytes > 0);
-    const nonExperimental = portableGraphs.filter(g => !/^(?:experiments|legacy|archive|training|runs)\//i.test(g.file));
-    const validGraphs = nonExperimental.length
-      ? nonExperimental
-      : portableGraphs.length
-        ? portableGraphs
-        : onnxGraphs.filter(g => Number.isSafeInteger(g.graphBytes) && g.graphBytes > 0);
-
-    if (validGraphs.length) {
-      // Every stage of a multi-graph model has to load, so count the smallest copy of each one.
-      const stages = new Map();
-      for (const g of validGraphs) {
-        const role = graphRole(g.file);
-        if (role && !(stages.get(role)?.graphBytes <= g.graphBytes)) stages.set(role, g);
-      }
-      const gaps = [];
-      let selected = [];
-      if (stages.size > 1) {
-        selected = [...stages.values()];
-        if (validGraphs.some(g => !graphRole(g.file))) gaps.push("Verify which graphs run together.");
-        notes.push(`Multi-graph ONNX (${[...stages.keys()].join(" + ")}): counted the smallest portable copy of each stage.`);
-      } else {
-        // Prefer quantized portable variant when available, otherwise smallest portable ONNX graph.
-        const sorted = [...validGraphs].sort((a, b) => a.graphBytes - b.graphBytes);
-        selected = [sorted[0]];
-        if (validGraphs.length > 1) notes.push(`Found ${validGraphs.length} ONNX variants; counted smallest portable variant (${sorted[0].file}) without double-counting alternates.`);
-        const names = new Set(validGraphs.map(g => graphStem(g.file)));
-        if (names.size > 1) {
-          gaps.push("Verify which graphs run together.");
-          notes.push(`Graph names differ beyond precision (${[...names].slice(0, 4).join(", ")}). If they are separate stages, the real download is larger. Check the card.`);
-        }
-      }
-      const selectedBytes = selected.reduce((sum, g) => sum + g.graphBytes, 0);
-      const totalBytes = selectedBytes + supportBytes;
-      const selectedFiles = [...selected.flatMap(g => [{ file: g.file, bytes: g.bytes, sha256: g.sha256 ?? null }, ...g.tensors]), ...support];
-      if (selected.some(g => g.archSpecific)) gaps.push("Find a portable graph without CPU-specific instructions.");
-      if (support.some(f => !Number.isSafeInteger(f.bytes) || f.bytes < 0) || onnxGraphs.some(g => g.graphBytes == null)) {
-        gaps.push("Resolve missing graph, tensor or support file sizes.");
-      }
-      if (external.some(t => !onnxGraphs.some(g => g.tensors.includes(t)))) gaps.push("Identify unassigned external tensors.");
-      if (selectedFiles.some(f => f.bytes > 25 * MIB)) {
-        notes.push("Exceeds Cloudflare 25 MiB single-asset cap; requires models.tooldrawer.app chunked/mirrored delivery.");
-      }
-      if (selected.some(g => g.tensors.length > 0)) {
-        notes.push("Uses external tensor sidecar (.onnx_data); must pin graph and data together.");
-      }
-      return {
-        format: "onnx",
-        known: true,
-        totalBytes,
-        modelBytes: selectedBytes,
-        supportBytes,
-        selectedFiles,
-        gaps,
-        variantCount: onnxGraphs.length,
-        hasPickleOnly: false,
-        notes,
-      };
-    }
-
-    if (onnxGraphs.length) {
-      return { format: "onnx", known: false, totalBytes: null, modelBytes: null, supportBytes,
-        selectedFiles: [], variantCount: onnxGraphs.length, hasPickleOnly: false,
-        notes: ["Incomplete ONNX graph or tensor sizes."] };
-    }
-    // No ONNX graph: inspect safetensors / tflite / gguf / wasm / pickle weights.
-    const safetensors = hf.siblings.filter(f => /\.safetensors$/i.test(f.rfilename)).map(asset);
-    const safeBytes = safetensors.every(f => Number.isSafeInteger(f.bytes)) && safetensors.length
-      ? safetensors.reduce((s, f) => s + f.bytes, 0) : null;
-    const altRuntime = hf.siblings.filter(f => /\.(?:tflite|wasm|gguf)$/i.test(f.rfilename)).map(asset);
-    const pickle = hf.siblings.filter(f => /\.(?:pkl|pt|pth|ckpt|bin)$/i.test(f.rfilename)).map(asset);
-    if (safeBytes && safeBytes > 0) {
-      notes.push("No ONNX graph yet; counted safetensors weights + support files (conversion to ONNX required).");
-      return {
-        format: "safetensors",
-        known: true,
-        totalBytes: safeBytes + supportBytes,
-        modelBytes: safeBytes,
-        supportBytes,
-        selectedFiles: safetensors.slice(0, 6),
-        variantCount: safetensors.length,
-        hasPickleOnly: false,
-        notes,
-      };
-    }
-    if (altRuntime.length && altRuntime.some(f => Number.isSafeInteger(f.bytes) && f.bytes > 0)) {
-      const smallest = [...altRuntime].filter(f => Number.isSafeInteger(f.bytes) && f.bytes > 0).sort((a, b) => a.bytes - b.bytes)[0];
-      notes.push(`Alternative edge format detected (${smallest.file}); check browser WASM/ONNX compatibility.`);
-      return {
-        format: smallest.file.split(".").pop().toLowerCase(),
-        known: true,
-        totalBytes: smallest.bytes + supportBytes,
-        modelBytes: smallest.bytes,
-        supportBytes,
-        selectedFiles: [smallest],
-        variantCount: altRuntime.length,
-        hasPickleOnly: false,
-        notes,
-      };
-    }
-    if (pickle.length) {
-      const pBytes = pickle.every(f => Number.isSafeInteger(f.bytes)) ? pickle.reduce((s, f) => s + f.bytes, 0) : null;
-      notes.push("Only pickle/PyTorch checkpoint files (.pt/.pth/.bin/.ckpt); unsafe to deserialize directly without safe export review.");
-      return {
-        format: "pickle-checkpoint",
-        known: Number.isSafeInteger(pBytes) && pBytes > 0,
-        totalBytes: pBytes,
-        modelBytes: pBytes,
-        supportBytes,
-        selectedFiles: pickle.slice(0, 4),
-        variantCount: pickle.length,
-        hasPickleOnly: true,
-        notes,
-      };
-    }
-  }
-
-  // Fallback: inspect GitHub release assets for ONNX/weights.
-  if (github?.releaseAssets?.length) {
-    const onnxAssets = github.releaseAssets.filter(a => /\.onnx(?:\.gz|\.zip)?$/i.test(a.name) && Number.isSafeInteger(a.bytes));
-    if (onnxAssets.length) {
-      const smallest = [...onnxAssets].sort((a, b) => a.bytes - b.bytes)[0];
-      notes.push(`Measured from GitHub release asset ${smallest.name} (needs HF/content-addressed pin before shipping).`);
-      return {
-        format: "onnx-github-release",
-        known: true,
-        totalBytes: smallest.bytes,
-        modelBytes: smallest.bytes,
-        supportBytes: 0,
-        selectedFiles: [{ file: smallest.name, bytes: smallest.bytes, sha256: null }],
-        variantCount: onnxAssets.length,
-        hasPickleOnly: false,
-        notes,
-      };
-    }
-  }
-
-  notes.push("No weight files found in public API metadata (paper-only, code-only or weights hosted externally).");
-  return {
-    format: "none",
-    known: false,
-    totalBytes: null,
-    modelBytes: null,
-    supportBytes: 0,
-    selectedFiles: [],
-    variantCount: 0,
-    hasPickleOnly: false,
-    notes,
-  };
-}
-
-export function classifyFeasibility({ bytes, license, hf = null, github = null }) {
-  if (license.status === "blocked") {
-    return { tier: "blocked", localViable: false, phoneRisk: "blocked", reason: license.blocked.join(" ") };
-  }
-  if (!bytes.known && bytes.format === "onnx") {
-    return { tier: "bundle-review", localViable: true, phoneRisk: "unknown", reason: "Resolve missing ONNX graph or tensor sizes." };
-  }
-  if (!bytes.known || bytes.format === "none") {
-    const reason = hf
-      ? "HF repo contains no ONNX, safetensors, tflite or wasm weights in public file metadata (custom or unsupported archive format)."
-      : github
-        ? "Code repo with no measurable ONNX/safetensors weights in metadata or latest release."
-        : "Paper-only entry with no released weights linked.";
-    return { tier: "unverified-no-weights", localViable: false, phoneRisk: "unknown", reason };
-  }
-  if (bytes.gaps?.length || bytes.format === "onnx-github-release") {
-    return { tier: "bundle-review", localViable: true, phoneRisk: "unknown",
-      reason: bytes.gaps?.join(" ") || "Release asset size alone cannot establish a complete portable bundle." };
-  }
-  const mb = bytes.totalBytes / MIB;
-  const customCode = Boolean(hf?.config?.auto_map || (hf?.siblings ?? []).some(f => /\.py$/i.test(f.rfilename)));
-  if (bytes.hasPickleOnly) {
-    return {
-      tier: "blocked-pickle",
-      localViable: false,
-      phoneRisk: "unknown",
-      reason: "Weights are pickle-based (.pt/.pth/.bin) with no ONNX/safetensors export; requires safe upstream export.",
-    };
-  }
-  if (mb > 900) {
-    return {
-      tier: "pro-or-too-large",
-      localViable: false,
-      phoneRisk: "exceeds-jetsam",
-      reason: `Estimated weights (${mb.toFixed(1)} MiB) exceed Free Local browser/device budget; candidate for Pro or major distillation only.`,
-    };
-  }
-  if (bytes.format === "onnx" || bytes.format === "onnx-github-release") {
-    if (mb <= 80) {
-      return {
-        tier: "size-fit-phone",
-        localViable: true,
-        phoneRisk: customCode ? "review-custom-code" : "low",
-        reason: `ONNX artifact is ${mb.toFixed(1)} MiB (estimate from download size only; working memory is unmeasured and a physical phone test is still required).`,
-      };
-    }
-    if (mb <= 350) {
-      return {
-        tier: "size-fit-desktop",
-        localViable: true,
-        phoneRisk: "medium-shrink-recommended",
-        reason: `ONNX artifact is ${mb.toFixed(1)} MiB (test desktop CPU/WASM and CLI first, then measure on a physical phone).`,
-      };
-    }
-    return {
-      tier: "cli-or-shrink-first",
-      localViable: true,
-      phoneRisk: "high-jetsam-risk",
-      reason: `ONNX artifact is ${mb.toFixed(1)} MiB (likely heavy for mobile Safari; check desktop CLI or lossless delivery first).`,
-    };
-  }
-  if (bytes.format === "safetensors" || bytes.format === "tflite" || bytes.format === "wasm") {
-    if (mb <= 350) {
-      return {
-        tier: "conversion-needed",
-        localViable: true,
-        phoneRisk: mb <= 80 ? "low-after-onnx" : "medium-after-onnx",
-        reason: `${bytes.format} weights are ${mb.toFixed(1)} MiB; fits local size envelope once exported and verified in ONNX Runtime CPU/WASM.`,
-      };
-    }
-    return {
-      tier: "cli-or-shrink-first",
-      localViable: false,
-      phoneRisk: "high-jetsam-risk",
-      reason: `${bytes.format} weights are ${mb.toFixed(1)} MiB and lack ONNX export; needs conversion and quantization before browser trial.`,
-    };
-  }
-  return {
-    tier: "conversion-needed",
-    localViable: mb <= 350,
-    phoneRisk: "unknown",
-    reason: `Format ${bytes.format} (${mb.toFixed(1)} MiB) requires runtime/ONNX compatibility check.`,
-  };
-}
-
 // Merge HF models, GitHub repos and papers into unified deduplicated candidate records.
 export function unifyRawSample(sample) {
   const byKey = new Map();
-  const hfById = new Map((sample.hfModels ?? []).map(m => [m.id.toLowerCase(), m]));
-  const ghById = new Map((sample.githubRepos ?? []).map(r => [r.fullName.toLowerCase(), r]));
-  const usedHf = new Set();
   const usedGh = new Set();
+  const usedPapers = new Set();
 
   const addRecord = (key, rec) => {
     if (!byKey.has(key)) byKey.set(key, rec);
@@ -667,16 +495,15 @@ export function unifyRawSample(sample) {
 
   // Start with HF models (strongest metadata for exact revisions and byte counts).
   for (const hf of sample.hfModels ?? []) {
-    const matchingPaper = (sample.papers ?? []).find(p =>
-      (p.hfModel && p.hfModel.toLowerCase() === hf.id.toLowerCase()) ||
-      (hf.arxivId && p.arxivId === hf.arxivId)
-    ) ?? null;
-    const matchingGh = (sample.githubRepos ?? []).find(r =>
+    const papers = (sample.papers ?? []).filter(p => p.hfModel
+      ? p.hfModel.toLowerCase() === hf.id.toLowerCase()
+      : hf.arxivId && p.arxivId === hf.arxivId);
+    const repositories = (sample.githubRepos ?? []).filter(r =>
       (r.linkedHfModels ?? []).some(id => id.toLowerCase() === hf.id.toLowerCase()) ||
-      (matchingPaper?.githubRepo && r.fullName.toLowerCase() === matchingPaper.githubRepo.toLowerCase())
-    ) ?? null;
-    if (matchingGh) usedGh.add(matchingGh.fullName.toLowerCase());
-    usedHf.add(hf.id.toLowerCase());
+      papers.some(p => r.fullName.toLowerCase() === p.githubRepo?.toLowerCase()));
+    for (const p of papers) usedPapers.add(p.arxivId);
+    for (const r of repositories) usedGh.add(r.fullName.toLowerCase());
+    const matchingPaper = papers[0], matchingGh = repositories[0];
     addRecord(`hf:${hf.id.toLowerCase()}`, {
       key: `hf:${hf.id.toLowerCase()}`,
       primarySource: "huggingface",
@@ -690,56 +517,57 @@ export function unifyRawSample(sample) {
       topics: matchingGh?.topics ?? [],
       hf,
       github: matchingGh,
+      repositories,
+      paperIds: strings(hf.arxivId, papers.map(p => p.arxivId)),
       paper: matchingPaper ?? (hf.arxivId ? { arxivId: hf.arxivId, paperUrl: `https://arxiv.org/abs/${hf.arxivId}`, title: null, summary: "" } : null),
-      discoveredBy: [...new Set([...(hf.discoveredBy ?? []), ...(matchingGh?.discoveredBy ?? []), ...(matchingPaper?.discoveredBy ?? [])])],
+      discoveredBy: strings(hf.discoveredBy, ...repositories.map(r => r.discoveredBy), ...papers.map(p => p.discoveredBy)),
     });
   }
 
   // Remaining GitHub repos not already linked to an HF model.
   for (const gh of sample.githubRepos ?? []) {
     if (usedGh.has(gh.fullName.toLowerCase())) continue;
-    const matchingPaper = (sample.papers ?? []).find(p =>
+    const papers = (sample.papers ?? []).filter(p =>
       (p.githubRepo && p.githubRepo.toLowerCase() === gh.fullName.toLowerCase()) ||
       (gh.linkedArxivIds ?? []).includes(p.arxivId)
-    ) ?? null;
-    const linkedHf = (gh.linkedHfModels ?? []).map(id => hfById.get(id.toLowerCase())).find(Boolean) ?? null;
+    );
+    for (const p of papers) usedPapers.add(p.arxivId);
+    const matchingPaper = papers[0];
     addRecord(`gh:${gh.fullName.toLowerCase()}`, {
       key: `gh:${gh.fullName.toLowerCase()}`,
       primarySource: "github",
-      sources: ["github", ...(linkedHf ? ["huggingface"] : []), ...(matchingPaper ? ["papers"] : [])],
+      sources: ["github", ...(matchingPaper ? ["papers"] : [])],
       id: gh.fullName,
-      hfId: linkedHf?.id ?? null,
+      hfId: null,
       title: gh.fullName,
       task: null,
       summary: [gh.description, matchingPaper?.title].filter(Boolean).join(" — "),
       tags: [],
       topics: gh.topics ?? [],
-      hf: linkedHf,
+      hf: null,
       github: gh,
       paper: matchingPaper,
-      discoveredBy: [...new Set([...(gh.discoveredBy ?? []), ...(matchingPaper?.discoveredBy ?? [])])],
+      paperIds: papers.map(p => p.arxivId),
+      discoveredBy: strings(gh.discoveredBy, ...papers.map(p => p.discoveredBy)),
     });
   }
 
   // Remaining papers not already attached to an HF model or GitHub repo.
   for (const paper of sample.papers ?? []) {
-    const alreadyLinked = [...byKey.values()].some(r => r.paper?.arxivId === paper.arxivId);
-    if (alreadyLinked) continue;
-    const linkedHf = paper.hfModel ? hfById.get(paper.hfModel.toLowerCase()) ?? null : null;
-    const linkedGh = paper.githubRepo ? ghById.get(paper.githubRepo.toLowerCase()) ?? null : null;
+    if (usedPapers.has(paper.arxivId)) continue;
     addRecord(`paper:${paper.arxivId}`, {
       key: `paper:${paper.arxivId}`,
       primarySource: "papers",
-      sources: ["papers", ...(linkedGh ? ["github"] : []), ...(linkedHf ? ["huggingface"] : [])],
+      sources: ["papers"],
       id: `arxiv:${paper.arxivId}`,
-      hfId: linkedHf?.id ?? null,
+      hfId: null,
       title: paper.title,
       task: null,
       summary: paper.summary?.slice(0, 400) ?? "",
       tags: paper.categories ?? [],
-      topics: linkedGh?.topics ?? [],
-      hf: linkedHf,
-      github: linkedGh,
+      topics: [],
+      hf: null,
+      github: null,
       paper,
       discoveredBy: paper.discoveredBy ?? ["papers"],
     });
@@ -750,11 +578,16 @@ export function unifyRawSample(sample) {
 
 // Plausible task families only. A tag cannot establish file formats or preprocessing.
 const PIPELINES = {
+  "document-moire": ["image-classification"],
+  "image-edges": ["image-to-image", "image-segmentation"],
+  "line-segments": ["image-feature-extraction", "object-detection"],
+  "photo-dehaze": ["image-to-image"],
+  "beat-markers": ["audio-classification"],
   "audio-dereverb": ["audio-to-audio"],
   "audio-events": ["audio-classification"],
   "pitch-midi": ["audio-to-audio", "audio-classification"],
   "audio-spoof-check": ["audio-classification"],
-  "voice-activity-segments": ["audio-classification"],
+  "voice-activity-segments": ["audio-classification", "voice-activity-detection"],
   "document-layout": ["object-detection", "image-segmentation"],
   "table-structure": ["object-detection", "image-to-text"],
   "formula-recognition": ["image-to-text"],
@@ -778,8 +611,10 @@ export function evaluateCandidate(record, inventory) {
     ...(record.topics ?? []),
   ].filter(Boolean).join(" ");
 
-  const { job: jobMatch, conflict, matchedTerms } = findJob(fullText, inputDomain(record));
-  const license = screenLicense({ hf: record.hf, github: record.github });
+  const domain = inputDomain(record);
+  const direct = record.hf && findJob([record.id, record.task, ...(record.tags ?? [])].join(" "), domain);
+  const { job: jobMatch, conflict, matchedTerms } = direct?.job ? direct : findJob(fullText, domain);
+  const license = screenLicense({ hf: record.hf, github: record.github, repositories: record.repositories });
   const bytes = inspectBytes({ hf: record.hf, github: record.github });
   const feasibility = classifyFeasibility({ bytes, license, hf: record.hf, github: record.github });
   const overlap = detectOverlap({ ...record, inferredJob: jobMatch?.job ?? "" }, inventory);
@@ -789,6 +624,11 @@ export function evaluateCandidate(record, inventory) {
     if (c.re.test(fullText)) rejectReasons.push(c.reason);
   }
   if (license.status === "blocked") rejectReasons.push(...license.blocked);
+  // new-tool holds these for a person, and nothing in a trial can clear the hold. Offering
+  // one would only stop the build hours later.
+  else if (license.status === "copyleft-review" || (license.label !== "unspecified" && isUnsettledLabel(license.label))) {
+    rejectReasons.push(`License "${license.label}" needs a person's decision before a build can start.`);
+  }
   if (overlap.status === "existing-overlap") {
     rejectReasons.push(overlap.note);
   }
@@ -853,16 +693,17 @@ export function evaluateCandidate(record, inventory) {
   // A popularity score cannot clear missing evidence.
   const pipeline = record.hf?.pipeline_tag || null;
   const holds = [...license.review, ...(bytes.gaps ?? [])];
+  if (record.hf && jobMatch && !direct.job) holds.push("The proposed job comes only from a linked source. Check the model card.");
   if (license.status !== "clean" && !license.review.length) holds.push("Verify weight license terms.");
   const revision = /^[a-f0-9]{40}$/.test(record.hf?.sha) ? record.hf.sha : null;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(record.hfId ?? "")) holds.push("Confirm the weight repository identity.");
+  if (!/^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(record.hfId ?? "")) holds.push("Confirm the weight repository identity.");
   if (!revision) holds.push("Pin the weight repository to an immutable revision.");
   if (!pipeline) holds.push("Confirm input modality from the model card.");
   else if (jobMatch && !PIPELINES[jobMatch.id]?.includes(pipeline)) {
     holds.push(`Confirm that ${pipeline} produces the proposed result, including any missing stages.`);
   }
   if (feasibility.tier === "bundle-review" && !bytes.gaps?.length) holds.push(feasibility.reason);
-  if (bytes.format !== "onnx") holds.push("Locate a portable ONNX export and measure its full bundle.");
+  if (bytes.format !== "onnx") holds.push("Locate a portable ONNX export, or make one with convert-model, and measure its full bundle.");
   if (feasibility.tier === "cli-or-shrink-first") holds.push("Measure a smaller local delivery or desktop baseline.");
   if (record.hf?.config?.auto_map || record.hf?.siblings?.some(f => /\.py$/i.test(f.rfilename))) {
     holds.push("Check whether inference requires custom code without running it.");
@@ -877,6 +718,9 @@ export function evaluateCandidate(record, inventory) {
     proposedOutput: jobMatch?.fileOut ?? null,
     supportedInputs: "unverified",
     browser: "untested",
+    cpu: "untested",
+    operators: "unverified",
+    peakMemoryBytes: null,
     reasons: verdict === "rejected" ? [...new Set(rejectReasons)] : holds,
     next: verdict === "candidate"
       ? "Verify pinned weight terms, input limits and actual output before a CPU/WASM trial."
@@ -891,6 +735,7 @@ export function evaluateCandidate(record, inventory) {
     huggingfaceApi: record.hf?.apiUrl ?? null,
     github: record.github?.htmlUrl ?? (record.paper?.githubRepo ? `https://github.com/${record.paper.githubRepo}` : null),
     paper: record.paper?.paperUrl ?? null,
+    paperIds: record.paperIds ?? strings(record.paper?.arxivId),
     hfPaper: record.paper?.hfPaperUrl ?? null,
   };
 
@@ -930,9 +775,10 @@ export function evaluateCandidate(record, inventory) {
 export function evaluateSample(sample, inventory, { topN = 3 } = {}) {
   const unified = unifyRawSample(sample);
   const evaluated = unified.map(r => evaluateCandidate(r, inventory));
+  const byKey = (a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
   const shortlist = evaluated
     .filter(c => c.verdict !== "rejected")
-    .sort((a, b) => b.score - a.score || (a.bytes.totalBytes ?? Infinity) - (b.bytes.totalBytes ?? Infinity));
+    .sort((a, b) => b.score - a.score || (a.bytes.totalBytes ?? Infinity) - (b.bytes.totalBytes ?? Infinity) || byKey(a, b));
 
   const accepted = shortlist.filter(c => c.verdict === "candidate");
   // Enforce job-category diversity in the top N so top 3 surfaces distinct obscure jobs when available.
@@ -951,7 +797,7 @@ export function evaluateSample(sample, inventory, { topN = 3 } = {}) {
 
   const rejected = evaluated
     .filter(c => c.verdict === "rejected")
-    .sort((a, b) => b.sources.length - a.sources.length || b.score - a.score);
+    .sort((a, b) => b.sources.length - a.sources.length || b.score - a.score || byKey(a, b));
 
   return {
     capturedAt: sample.capturedAt,

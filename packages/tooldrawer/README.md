@@ -4,20 +4,57 @@ Make a WAV from a sentence, turn a recording into subtitles, reduce background n
 
 ## Make a recording and check it
 
-Run these in a new folder. On first use, ToolDrawer downloads the models it needs.
+Start in an empty folder. The first command downloads the package and a voice model.
 
 ```sh
-npx -y tooldrawer speak "The red kite sailed over the dunes." -o kite.wav
-npx -y tooldrawer transcribe kite.wav
+npx -y --ignore-scripts tooldrawer@latest speak "The red kite sailed over the dunes." -o kite.wav --json
 ```
 
-Play `kite.wav`. Compare the words you hear with the transcript in your terminal. For subtitles, run `npx -y tooldrawer transcribe kite.wav -o kite.srt`.
+Only continue if the command returns `ok: true` and saves the new WAV. Run this in the same folder. The first transcription downloads a second model.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt --json
+```
+
+Play `kite.wav` and open `kite.srt` as text. Check all seven words, the punctuation and the cue times.
+
+While connected, run both lines to save the package and the two models.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest cache prepare speak --voice af_heart
+npx -y --ignore-scripts tooldrawer@latest cache prepare transcribe
+```
+
+To stay offline, add `--offline` just after `npx` for npm and again at the end of each command for ToolDrawer. If npm reports `ENOTCACHED`, reconnect and run both preparation lines. If only the transcription model is missing, keep the WAV, prepare `transcribe` and repeat just the subtitle command.
+
+When you launch the installer through `npx --offline`, the server check uses the same npm cache offline. The client needs access to that cache when it starts the server. Its own startup settings still apply. If the check reports `ENOTCACHED` after saving setup, run `npx -y --ignore-scripts tooldrawer@latest --version` when connected and repeat setup.
+
+## Make a PNG offline
+
+In a new project folder, install once while connected. For photos, prepare the model before disconnecting.
+
+```sh
+npm install --ignore-scripts tooldrawer
+./node_modules/.bin/tooldrawer cache prepare cutout
+```
+
+A local package tarball still needs npm dependencies. If you already have them cached, you can install with `npm install --offline --ignore-scripts ./tooldrawer.tgz` using the actual tarball name. If npm reports `ENOTCACHED`, finish the install while connected. ToolDrawer’s model cache is separate.
+
+For a logo with a closed outline on a solid background and matching corners, skip model preparation. Run the installed command directly to avoid an npm lookup.
+
+```sh
+./node_modules/.bin/tooldrawer cutout logo.png --solid-background --offline -o sticker.png
+```
+
+Open `sticker.png` over a dark background. The outside should be transparent and the enclosed colors should stay intact. For a photo, omit `--solid-background` and use the prepared model.
 
 ## Pick a command
 
-This package includes eleven local tools. Run `tooldrawer list` to see which commands your installation has. For inputs, outputs and examples, run `tooldrawer schema` followed by a command name, such as `tooldrawer schema add-captions`. To work through a folder, use [`batch`](#run-the-same-steps-on-many-files).
+This package includes eleven local tools. Running the example through `npx` leaves your shell's PATH unchanged. If your shell cannot find `tooldrawer`, replace it in the examples below with `npx -y --ignore-scripts tooldrawer@latest`.
 
-If you have an older installation, `edit-video` needs 0.8.0 or later, `reframe-video` needs 0.9.0 or later and `add-captions` needs 0.10.0 or later. For commands removed after 0.6.0 (`ocr`, `redact`, `convert-image`, `image-info` and `youtube`), run the old command with ToolDrawer, such as `tooldrawer ocr`, to see how to use that release.
+Run `tooldrawer list` to see which commands your installation has. For inputs, outputs and examples, run `tooldrawer schema` followed by a command name, such as `tooldrawer schema add-captions`. To work through a folder, use [`batch`](#run-the-same-steps-on-many-files).
+
+If you have an older installation, `edit-video` needs 0.8.0 or later, `reframe-video` needs 0.9.0 or later and `add-captions` needs 0.10.0 or later. Version 0.11.0 adds `find-moments`, `identify-speakers` and `remove-music`. For commands removed after 0.6.0 (`ocr`, `redact`, `convert-image`, `image-info` and `youtube`), run the old command with ToolDrawer, such as `tooldrawer ocr`, to see how to use that release.
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -136,6 +173,8 @@ tooldrawer batch recordings/ extra.mp4 --steps edit-video,transcribe -o finished
 
 This edits each video and makes subtitles that match the edit. It has the same [Chrome and ffmpeg needs](#clean-up-a-video) as the single commands. `--format` sets the final transcript to `text`, `srt`, `vtt` or `json`. Folders are read one level deep, and the output folder can't be one of the input folders.
 
+**To check a batch first**, add `--dry-run` or pass `dryRun: true` to local MCP. The preview works offline, writes nothing and identifies files by number without exposing paths. Check `blocked` for file problems and `readiness.tools` for missing models or runtime fixes. It checks only the steps still needed, including your chosen voice. Shared downloads count once. A preview can succeed even when files are blocked or tools need attention. Remove the preview flag to run. Add `--offline` or `offline: true` to prevent downloads during the run.
+
 **To resume or retry, run the same command again.** Finished files are skipped. Failed and unfinished files run again. Name existing input paths. An unreadable recording fails on its own. Check `omitted` for counts of unsupported files and subfolders left out of a folder scan. Hidden entries are ignored. If a final result still verifies, a discarded intermediate file stays deleted.
 
 Set one option for the whole folder with `--voice Emma`, `--width 720`, `--keep-pauses` or `--solid-background` when the matching step is in the job. The MCP fields are `voice`, `width`, `keepPauses` and `solidBackground`. The solid background option removes the outer color around a closed outline with matching corners. Use ordinary cutout for photos.
@@ -177,16 +216,22 @@ Both interfaces can start with `speak` on UTF-8 `.txt` files.
 Run this on the machine with the files:
 
 ```sh
-npx -y tooldrawer@latest install
+npx -y --ignore-scripts tooldrawer@latest install
 ```
 
-It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
+It finds Claude Code, Codex, Gemini CLI, Cursor, VS Code and Claude Desktop, shows each change and asks before making it. Then it starts the server once to check it. It saves a backup of any file it edits and keeps your other servers. Name one client to set up only that one, such as `npx -y --ignore-scripts tooldrawer@latest install cursor`. Add `--dry-run` to see the changes first. Scripts and agents need `--yes`.
+
+To set up one separate profile from a local installation, run `tooldrawer install cursor --config ./mcp.json` or `tooldrawer install codex --config ./config.toml`. Review the preview and confirm, or use `--dry-run` to see it without writing. Scripts can use `--yes --json`. The installer checks this copy over stdio, skips app discovery and skills, and backs up the file before an edit. Keep this installation and Node in place because the client will use their full paths. See [supported profiles](https://github.com/r3dbars/tooldrawer/blob/dev/docs/agent-cli.md).
 
 Since version 0.10.0, `tooldrawer install` also adds a short personal skill. Restart the agent and start a new conversation so it can discover the guide. The agent decides when to use it. Run the installer again to add it to an existing server setup or refresh an unmodified copy. Personal edits are kept. Use `--no-skill` for server setup alone. Installing the npm package by itself leaves agent settings untouched.
 
+To update existing guides alone, preview with `tooldrawer install --refresh-skill --dry-run --json`. Remove `--dry-run --json` to confirm in a terminal. This backs up and refreshes only unedited installer copies, including guides shared by several agents. It leaves missing guides and client settings alone and starts no server.
+
 Some agents use an image generator for edits unless you explicitly choose another tool. Attach a photo the agent can read locally, then ask “Use ToolDrawer locally to remove the background from this photo. Keep the original subject and save a transparent PNG.” Check the edges and any faces against the original. Installing the skill leaves the agent’s image editing defaults alone.
 
-Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Codex also writes `$CODEX_HOME/skills` (default `~/.codex`). Gemini CLI also writes `~/.gemini/skills`. Cursor also writes `~/.cursor/skills`, which can sync to Cloud Agents. Codex, Gemini CLI, Cursor and VS Code still share `~/.agents/skills/tooldrawer/SKILL.md`, which other compatible agents may also discover. Custom Claude, Gemini and Copilot configuration roots use their own skills directories. Claude Desktop gets the MCP server only. The installed guide and local MCP instructions tell agents to call local MCP tools on files they already have, and not to use ToolDrawer for PDFs, Office, translation, writing, GIFs, trim-to-time, compress, pitch-shift or generating images or music. Use `install --dry-run --json` to see exact paths in `skills[]`. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
+Check `skills[]` in the `install --dry-run --json` reply for the exact files your version will write. With default settings, versions 0.11.0 and 0.11.1 put the skill for Codex, Gemini CLI, Cursor and VS Code in `~/.agents/skills/tooldrawer/SKILL.md`. This checkout also writes native copies under `~/.codex/skills`, `~/.gemini/skills` and `~/.cursor/skills` for the corresponding client. Cursor can sync its copy to Cloud Agents. Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Claude Desktop gets the MCP server only.
+
+The installed guide and local MCP instructions tell agents to call local MCP tools on files they already have, and not to use ToolDrawer for PDFs, Office, translation, writing, GIFs, trim-to-time, compress, pitch-shift or generating images or music. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
 You can also set up a client by hand. The client starts `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp`. Verify that the client lists the names in the MCP column. `run_batch` appears there too in 0.9.0 or later. If you want a panel where a person chooses the file, [use the hosted connector](https://tooldrawer.app/install).
 
@@ -282,18 +327,20 @@ ToolDrawer processes the input on your machine. An agent that calls a tool recei
 ToolDrawer verifies downloaded models against pinned hashes and stores them under `~/.cache/tooldrawer` by default. Set `TOOLDRAWER_CACHE_DIR` to use another folder. The speech server uses `~/Downloads/ToolDrawer` by default. Set `TD_SPEECH_DIR` to change it.
 
 ```sh
-npx -y tooldrawer cache prepare speak --voice af_heart
-npx -y tooldrawer cache prepare transcribe
-npx -y tooldrawer cache status --json
-npx -y tooldrawer doctor --offline
-npx -y tooldrawer doctor --offline --json
+npx -y --ignore-scripts tooldrawer@latest cache prepare speak --voice af_heart
+npx -y --ignore-scripts tooldrawer@latest cache prepare transcribe
+npx --offline -y --ignore-scripts tooldrawer@latest cache status --json
+npx --offline -y --ignore-scripts tooldrawer@latest doctor --offline
+npx --offline -y --ignore-scripts tooldrawer@latest doctor --offline --json
 ```
 
 `doctor --json` lists each of the 11 tools as `ready`, `needs-model-download`, `degraded` or `unavailable`, with a `fix`. `labels` is counts and fixed enums for diagnostics: it never includes a cache path or file name.
 
 An MCP client may stop waiting while the first call downloads a model. Call again and the download continues where it stopped, or run `cache prepare` for each tool before the first call. The server sends progress about once a second to clients that ask for it.
 
-Prepare the models and install the package before going offline. Add `--offline` to stop a command from fetching missing files. Without it, `doctor` checks the model host, the site and the latest version on npm. The `npx` launcher can also contact npm.
+For a private check, run `tooldrawer doctor --read-only --json` with the installed CLI or read `tooldrawer://doctor` from the local MCP server. Both use local files only, hide paths and skip writes, downloads and program launches. Check the selected tool’s `status` and `fix` before starting a batch. A successful check can still list unavailable tools.
+
+Run the two preparation commands while connected. After that, `npx --offline` uses npm’s cached package. Add `--offline` to a command to stop it from fetching missing files. The separate `doctor --offline` flag skips checks of the model host, site and latest version on npm.
 
 ### Optional usage reports
 

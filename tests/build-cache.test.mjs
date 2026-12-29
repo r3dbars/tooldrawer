@@ -122,7 +122,7 @@ function makeBuildSandbox(t) {
   }
   fs.mkdirSync(path.join(dir, "public/art"), { recursive: true });
   fs.cpSync(path.join(REPO_ROOT, "public/art/apps"), path.join(dir, "public/art/apps"), { recursive: true });
-  fs.cpSync(path.join(REPO_ROOT, "public/fonts"), path.join(dir, "public/fonts"), { recursive: true });
+  for (const name of ["public/fonts", "public/page"]) fs.cpSync(path.join(REPO_ROOT, name), path.join(dir, name), { recursive: true });
   fs.writeFileSync(path.join(dir, "public/favicon.svg"), "<svg/>");
   fs.symlinkSync(NODE_MODULES_DIR, path.join(dir, "node_modules"));
   return dir;
@@ -809,11 +809,11 @@ test("end-to-end parallel builds serialize cleanly and startup/ABA mid-build edi
   assert.deepEqual(snapshotBuildOutputs(dir), coldSnap);
 
   // 3. Synchronized parallel --force + waiter: waiter starts ONLY after force acquires lock and MUST finish after force.
-  let forceDone = false;
-  const forceProc = runBuildAsync(dir, { args: ["--force"] }).then(r => { forceDone = true; return r; });
+  const forceProc = runBuildAsync(dir, { args: ["--force"] });
   assert.equal(await waitForFile(lockPath), true, "force build must acquire lock");
   const waiterRes = await runBuildAsync(dir);
-  assert.equal(forceDone, true, "waiter must not return before --force finishes");
+  // The forced build lets go of the lock when its files are done, a moment before its process ends.
+  assert.equal(fs.existsSync(lockPath), false, "waiter must not return before --force finishes");
   const forceRes = await forceProc;
   assert.equal(forceRes.status, 0, forceRes.stderr);
   assert.equal(waiterRes.status, 0, waiterRes.stderr);

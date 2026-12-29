@@ -10,10 +10,6 @@ import { stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 // starts. Before the page sends anything it looks for the permission again, so
 // nothing leaves the test.
 const store = { getItem: key => key === "td-metrics-v1" ? "on" : null, setItem() {}, removeItem() {} };
-const browser = {
-  window: new EventTarget(), self: {}, document: undefined, localStorage: store, sessionStorage: store, innerWidth: 420,
-  location: new URL("https://tooldrawer.app/"), navigator: { userAgent: "", hardwareConcurrency: 8, maxTouchPoints: 0 },
-};
 
 /** `tool` is the id of the panel that the test opens. */
 export function checkReports(t, tool) {
@@ -26,6 +22,11 @@ export function checkReports(t, tool) {
     stop();
     assert.deepEqual([...refused], [], "The collector refuses these reports. Add what is new to src/worker/event-schema.js or src/telemetry/.");
   });
+  // startMetrics registers lifecycle listeners for the lifetime of one page.
+  const browser = {
+    window: new EventTarget(), self: {}, document: undefined, localStorage: store, sessionStorage: store, innerWidth: 420,
+    location: new URL("https://tooldrawer.app/"), navigator: { userAgent: "", hardwareConcurrency: 8, maxTouchPoints: 0 },
+  };
   const before = Object.keys(browser).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
   for (const name in browser) Object.defineProperty(globalThis, name, { configurable: true, value: browser[name] });
   startMetrics("app");

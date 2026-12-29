@@ -3,6 +3,7 @@ import { connectHost } from "./host-input.js";
 import { reportHostError } from "./host-error.js";
 import { App } from "./directory-app.js";
 import { boot } from "./boot.js";
+import { state } from "./app.js";
 
 import { installHostDownloads } from "./host-download.js";
 import { watchPanel } from "./panel-app.js";
@@ -16,7 +17,7 @@ const app = new App({ name: "tooldrawer", version: VERSION }, {});
 // watchPanel is the only source of td_panel mount, mode and handshake events
 // and of the handshake error report in every panel build.
 watchPanel(app, { panelEvent, reportError, reportHostError, onDiagnostic, diagnosticSummary, hostApp, canCompile });
-if (self !== top) installHostDownloads(app);
+if (self !== top) installHostDownloads(app, state);
 
 const grokVoice = {
   localWorker, nativeQueue, hintVoice, spelledNote,

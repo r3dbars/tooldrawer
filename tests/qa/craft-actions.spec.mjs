@@ -6,6 +6,19 @@ import { test, expect } from "./fixture.mjs";
 
 const SECRET = "quiet lantern 7319";
 
+test("@craft Actions has a full touch target on the smallest screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/voice");
+  const actions = page.locator("#td-actions");
+  await expect(actions).toBeVisible();
+  const { width, height } = await actions.boundingBox();
+  expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+  await actions.press("Enter");
+  await expect(page.locator("#td-commands input")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(actions).toBeFocused();
+});
+
 test("@craft actions menu opens by keyboard and Escape restores focus", async ({ page }) => {
   await page.goto("/voice");
   const menu = page.locator("#td-commands");

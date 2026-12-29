@@ -1,21 +1,9 @@
-import { installSkip } from "./skip.js";
-import { installFeedback } from "./feedback.js";
+import "./info.js";
 import { installDirectory } from "./directory.js";
+import { control, startMetrics } from "../metrics.js";
 
-installSkip();
-if (location.pathname !== "/") {
-  installFeedback(document.querySelector("footer .foot-links") || document.querySelector("footer"));
-}
-
-import { control, metric, startMetrics } from "../metrics.js";
 const page = location.pathname.slice(1).replace(/\/$/, "");
-if (["tools","docs","support","terms","privacy","pro"].includes(page)) {
-  startMetrics(page);
-  if (page === "tools") installDirectory();
-  if (page === "docs") document.addEventListener("docs-copy", e => {
-    metric("action_taken",e.detail ? "copied" : "copy_failed", {target:e.target.matches(".command") ? "code" : "mcp"});
-  });
-}
+if (page === "tools") installDirectory();
 
 if (page === "") {
   startMetrics("home");

@@ -3,11 +3,12 @@
 // scenes and faces, planner.js decides the framing, edits.js holds what the person
 // changed, and compositor.js paints both the preview and the saved file.
 import { el, button, outputName, save } from "./controls.js";
-import { nextSteps, resultFile } from "./next-steps.js";
+import { nextSteps } from "./next-steps.js";
 import { mediaError, playFailed } from "./transport.js";
-import { finishedFiles } from "./edit-video.js";
+import { finishedFiles, holdVideo } from "./edit-video.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
 import { formatTime } from "../ui/components/clock.js";
+import { formatClipTime } from "../ui/components/clip-clock.js";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { control, reportError } from "../ui/metrics.js";
 import { cameraAt, cutMarks, facesAt, planMoves, planVideo, summarizePlan } from "./reframe-video/planner.js";
@@ -71,6 +72,7 @@ export function keepAwake(signals = [], { nav = globalThis.navigator, doc = glob
 
 export async function runReframe(ctx, files) {
   const file = files[0], { signal } = ctx, known = file._reframeAnalysis;
+  holdVideo(ctx, file);
   ctx.status("Opening your video…");
   const media = await import("./reframe-video/media.js");
   signal.throwIfAborted();
@@ -515,7 +517,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     if (!framing) return;
     const hasFaces = facesAt(analysis, player.time).length > 0;
     if (!movable()) say(hasFaces ? "The whole picture is in view. Tap a face to follow." : "No face found here. The whole picture is in view.");
-    else say(hasFaces ? "Drag the gold box to move the frame, or tap a face to follow." : "No face found here. Drag the gold box to adjust.");
+    else say(hasFaces ? "Drag the blue box to move the frame, or tap a face to follow." : "No face found here. Drag the blue box to adjust.");
   }
   const previewBtn = button("Preview", () => setFraming(false)), framingBtn = button("Framing", () => setFraming(true));
   previewBtn.setAttribute("aria-pressed", "true");
@@ -547,7 +549,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     node.classList.add("rf-chip");
     const dot = el("span", "rf-dot");
     dot.setAttribute("aria-hidden", "true");
-    dot.hidden = true;
+    dot.hidden = !audioHeard;
     const label = el("span", "rf-chip-label");
     node.append(dot, label);
     chips.append(node);
@@ -569,7 +571,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
       if (item.label.textContent !== text) item.label.textContent = text;
       if (item.node.getAttribute("aria-label") !== aria) item.node.setAttribute("aria-label", aria);
       if (item.node.getAttribute("aria-pressed") !== active) item.node.setAttribute("aria-pressed", active);
-      item.dot.hidden = !face.speaking;
+      item.dot.toggleAttribute("data-speaking", !!face.speaking);
       item.node.classList.toggle("is-speaking", !!face.speaking);
       if (face.speaking) {
         item.node.title = "Heard speaking";
@@ -639,7 +641,8 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     const segment = here(), split = segment.layout === "split", now = LAYOUTS[segment.layout] ?? "follow";
     if (!split) panel = 0;
     secName.textContent = `Section ${sectionNumber(segment)} of ${edits.segments.length}`;
-    secTime.textContent = `${formatTime(segment.start)}–${formatTime(segment.end)}`;
+    const span = segment.end - segment.start;
+    secTime.textContent = `${formatClipTime(segment.start, span)}–${formatClipTime(segment.end, span)}`;
     editedBadge.hidden = !segment.edited;
     // These stay pressable, so a tap can say why nothing happens. A phone has no hover.
     for (const [value, node] of layouts) {
@@ -690,12 +693,15 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
 
   // ---- Saving ----
   // The last finished file, so saving or handing off the same framing again is instant.
-  let made = null, saved = "", savingNow = false, work = null, waiting = false, exportJob = null;
+  let made = null, saved = "", savingNow = null, work = null, exportJob = null;
   const files = finishedFiles(media.clearSaved);
   async function finishExport() {
     const wanted = edits.version;
     if (made?.version === wanted) return made;
-    if (exportJob) return exportJob;
+    // A cancelled encoder can still be flushing. A retry gets its own job
+    // immediately, so leaving the tool can stop that job too.
+    if (exportJob && !work?.aborted) return exportJob;
+    const activation = ctx.activation;
     const pending = exportJob = (async () => {
       files.drop(made);
       made = null;
@@ -703,8 +709,16 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
       let result, broke = false, failMsg = "", runSignal;
       await ctx.run(async job => {
         work = runSignal = job.signal;
+        // The note says it stopped, so the drawer does not say it again.
+        job.ownStop?.();
+        job.signal.addEventListener("abort", () => {
+          if (broke || life.signal.aborted || activation !== ctx.activation) return;
+          mark("cancel");
+          say("Stopped. Your framing is still here.");
+        }, { once: true });
         job.status("Saving your video…", 0);
         const { createWork } = await import("./reframe-video/analyze.js");
+        job.signal.throwIfAborted();
         const rest = keepAwake([job.signal, life.signal]), pace = createWork();
         result = await media.exportReframed(file, t => cameraAt(plan, t), {
           size: format.width,
@@ -719,18 +733,17 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
         job.signal.throwIfAborted();
       });
       // Cancel can land after the file is finished. Nobody will download it.
-      if (runSignal?.aborted || life.signal.aborted) {
+      if (life.signal.aborted || activation !== ctx.activation || work !== runSignal) {
+        files.drop(result);
+        return null;
+      }
+      if (runSignal?.aborted) {
         files.drop(result);
         result = null;
       }
-      if (life.signal.aborted) return null;
       // Cancelled or failed. Say so in view, and keep the framing intact.
       if (!result) {
         if (broke) say(failMsg ? `${failMsg} Your framing is still here.` : "The video wasn't saved. Your framing is still here. Press Save video to try again.");
-        else if (runSignal?.aborted) {
-          mark("cancel");
-          say("Stopped. Your framing is still here.");
-        }
         return null;
       }
       made = {
@@ -747,26 +760,24 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     try {
       return await pending;
     } finally {
-      if (exportJob === pending) exportJob = null;
+      if (exportJob === pending) exportJob = work = null;
     }
   }
   const next = nextSteps(ctx, [{ id: "add-captions", label: "Add captions" }], async () => {
     player.pause();
     const out = await finishExport();
     if (!out || life.signal.aborted) return null;
-    files.reading(out, Promise.resolve());
-    return resultFile(out.blob, out.name, out.type);
+    return files.handoff(out);
   });
-  keep.addEventListener("click", async function press() {
-    // Cancel gives the keys back before the stopped save has wound down. A press in
-    // between counts, and starts when it has.
-    if (savingNow) return void (waiting = !!work?.aborted);
-    savingNow = true;
+  keep.addEventListener("click", async () => {
+    if (savingNow && savingNow.activation === ctx.activation) return;
+    const attempt = savingNow = { activation: ctx.activation };
+    const stale = () => life.signal.aborted || attempt.activation !== ctx.activation;
     try {
       player.pause();
       mark("save");
       const out = await finishExport();
-      if (life.signal.aborted) return;
+      if (stale()) return;
       if (document.activeElement === document.body || document.activeElement === play) keep.focus({ preventScroll: true });
       if (!out) return;
       const { blob, name } = out;
@@ -774,17 +785,15 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
         const saving = (async () => save(blob, name))();
         files.reading(out, saving);
         const ok = await saving;
-        if (life.signal.aborted) return;
+        if (stale()) return;
         if (ok) saved = out.version;
-        say(ok ? `${name} is ${formatTime(out.length ?? length)} long.${frozenText(out.frozen)}` : "Not saved yet. Press Save video to try again.");
+        say(ok ? `${name} is ${formatClipTime(out.length ?? length)} long.${frozenText(out.frozen)}` : "Not saved yet. Press Save video to try again.");
       } catch {
         // save() has already reported why.
-        if (!life.signal.aborted) say("The download was blocked. Press Save video to try again.");
+        if (!stale()) say("The download was blocked. Press Save video to try again.");
       }
     } finally {
-      savingNow = false;
-      if (waiting && !life.signal.aborted) press();
-      waiting = false;
+      if (savingNow === attempt) savingNow = null;
     }
   });
   // Finding the scenes can take minutes, so the result counts as work before the

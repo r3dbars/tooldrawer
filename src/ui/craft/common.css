@@ -58,10 +58,14 @@ button.td-sound {
     display: none;
   }
   body.standalone #app [data-panel="voice"] .stage {
-    padding-block: 6px;
+    padding-block: 6px 0;
   }
   body.standalone #app [data-panel="voice"] :is(.voices, .deck, .transport) {
     margin-block: 10px;
+  }
+  /* The row under the keys brings its own space. */
+  body.standalone #app [data-panel="voice"] .transport {
+    margin-bottom: 0;
   }
   body.standalone #tool-guide[data-tool="voice"] {
     margin-top: 4px;

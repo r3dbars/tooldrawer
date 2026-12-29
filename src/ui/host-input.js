@@ -4,6 +4,7 @@ import { remember } from "./recent-tools.js";
 import { resolveTool, toolById, loadTool } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 import { watchNavigation } from "../tools/controls.js";
+import { handoffQuery } from "../telemetry/qa-run.js";
 
 const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function callRef(meta) {
@@ -17,7 +18,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (!state.connected) return;
     const url = drawerBrowse.href;
     const showAddress = () => {
-      drawerBrowse.textContent = url;
+      drawerBrowse.textContent = drawerBrowse.href;
       drawerBrowse.style.webkitUserSelect = drawerBrowse.style.userSelect = "all";
     };
     navigation?.abort();
@@ -76,6 +77,27 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     hostNotice("Couldn’t open that tool. Use Switch tool to choose another.", true);
     return true;
   }
+  // A link may have mounted before the host delivered its result. Only copy the
+  // audit fields from an accepted result, never its origin, draft or voice.
+  function updateBrowserLinks(payload) {
+    if (typeof payload?.webUrl !== "string") return;
+    let query;
+    try { query = handoffQuery(new URL(payload.webUrl).search); } catch { return; }
+    if ((state.browserQuery || "") === query) return;
+    state.browserQuery = query;
+    const fields = new URLSearchParams(query);
+    for (const link of document.querySelectorAll?.("[data-td-browser], #drawerBrowse[href]") ?? []) {
+      const previous = link.href || link.dataset?.tdBrowser;
+      if (!previous?.startsWith("https://tooldrawer.app/")) continue;
+      const target = new URL(previous);
+      target.searchParams.delete("td_probe");
+      target.searchParams.delete("td_qa_run");
+      for (const [key, value] of fields) target.searchParams.set(key, value);
+      if (link.textContent === previous) link.textContent = target.href;
+      if (link.dataset?.tdBrowser === previous) link.dataset.tdBrowser = target.href;
+      if (link.href) link.href = target.href;
+    }
+  }
   // `fromResult`: a result whose tool had to load first, applied again once it
   // has. It binds its call like the result itself would have.
   function applyToolPayload(payload, fallback, source, call_id, fromResult = source === "result") {
@@ -95,6 +117,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
           if (item.stale || item.revision !== state.panelRevision) return true;
         }
       }
+      if (fromResult) updateBrowserLinks(payload);
       if (lastPrefill?.id !== "home" || source === "input") {
         lastPrefill = { id: "home" };
         setActiveTab("home");
@@ -117,6 +140,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (source) metric("host", source, {tool:id, call_id, ...(text ? { chars: text.length } : {})});
     const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id
       : id === "voice" && text ? KOKORO_VOICES[0].id : undefined;
+    let matched = false;
     if (source === "input") {
       track({ id, text, voice });
     } else if (source === "result") {
@@ -132,6 +156,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
           unlinkCall("stale");
           return true;
         }
+        matched = true;
       }
     }
     if (state.activeTab !== id && state.mountedTools.get(state.activeTab)?.isRecording) {
@@ -143,14 +168,22 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     const prev = lastPrefill?.id === id ? lastPrefill : null;
     // Attribute later runs only to a result that was accepted and applied. Before
     // the panel's first opt-in, metrics can hold only a Voice script's call.
-    const bind = () => { if (fromResult && call_id) bindCall(id, call_id, id === "voice" && !!text); };
+    const bind = () => {
+      if (!fromResult) return;
+      updateBrowserLinks(payload);
+      if (call_id) bindCall(id, call_id, id === "voice" && !!text);
+    };
     if (prev && (!text || text === prev.text) && (!voice || voice === prev.voice)) {
       if (source) metric("host", "unchanged", {tool:id, call_id});
       // An edit or run since that prefill spent its link. A late copy cannot restore it.
-      if (state.activeTab === id && prev.revision === state.panelRevision &&
-          prev.changes === state.mountedTools.get(id)?.changes) bind();
-      else if (fromResult && call_id)
-        unlinkCall(state.activeTab !== id ? "other_tool" : prev.revision !== state.panelRevision ? "stale" : "edited");
+      const active = state.activeTab === id && prev.revision === state.panelRevision;
+      if (active && prev.changes === state.mountedTools.get(id)?.changes) bind();
+      else if (fromResult) {
+        // Play or an edit spent the call ID. Its matching reply still tells
+        // us whether to mark a browser handoff from this same panel.
+        if (active && matched) updateBrowserLinks(payload);
+        if (call_id) unlinkCall(state.activeTab !== id ? "other_tool" : prev.revision !== state.panelRevision ? "stale" : "edited");
+      }
       return true;
     }
     // A new request must restore both supplied fields, even after local edits.
@@ -259,17 +292,21 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   }
   function legacyCall(globals) {
     const { refs, ref } = legacyRef(globals);
+    const latest = window.openai && legacyRef(window.openai).ref;
     let input = legacyInput;
     if (globals.toolInput !== undefined) try { input = JSON.stringify(globals.toolInput); } catch { input = {}; }
     // The same result without a new request keeps its link but cannot renew it.
     const replay = !!globals.toolOutput && !!ref && ref === legacyResult && input === legacyInput;
-    const current = !window.openai || legacyRef(window.openai).ref === ref;
+    const current = !window.openai || latest === ref;
     const call = ref && current && !legacyCalls.has(ref) ? ref : undefined;
     for (const seen of refs) {
       legacyCalls.delete(seen);
       legacyCalls.add(seen);
     }
     while (legacyCalls.size > 32) legacyCalls.delete(legacyCalls.values().next().value);
+    // The widget updates its globals before dispatching events. Remember an
+    // older call as seen without replacing the current draft or its ticket.
+    if (ref && latest && ref !== latest && window.openai.toolOutput) return;
     legacyInput = input;
     if (globals.toolOutput) legacyResult = ref;
     return { call, replay };
@@ -280,7 +317,9 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (!globals) return;
     applyHostContext({ theme: globals.theme, safeAreaInsets: globals.safeArea?.insets });
     const { toolOutput, toolInput } = globals;
-    const { call, replay } = legacyCall(globals);
+    const pendingCall = legacyCall(globals);
+    if (!pendingCall) return;
+    const { call, replay } = pendingCall;
     if (toolOutput?.isError) return launchFailed();
     // Accept the ticket after the tool opens (see handleToolResult).
     const ticket = toolOutput && (toolOutput._meta?.["tooldrawer/report"] ?? globals.toolResponseMetadata?.["tooldrawer/report"]);
@@ -361,6 +400,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     for (const name of ["dragover", "drop"]) window.removeEventListener(name, onWindowDrag);
     app.ontoolinput = app.ontoolresult = app.onhostcontextchanged = undefined;
     pending.length = 0;
+    state.browserQuery = "";
     lastPrefill = null;
     document.querySelector("dialog.host-save[open]")?.close();
     stopFallback();

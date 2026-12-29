@@ -51,7 +51,7 @@ Start with a **bundled module worker and its own pin file**. Remove Fillers & Pa
 | `core.js` | Preparing the input and reading the output, shared with the CLI |
 | `worker.js` | The session and its messages. It imports the other files as usual, and the build bundles it. |
 
-It downloads from the pinned source, checks every block and the whole file, keeps one copy and checks that copy on each read. The generated `fetchAsset` reads only a saved copy until the job passes [`allowDownload: true`](#downloading-a-pinned-file-in-a-bundled-worker). Nothing needs an upload unless you set `"mirror": true`. `tests/worker-reuse.test.mjs` bundles these files for a made-up tool, runs them in a worker and lists exactly what the bundle contains.
+It downloads from the pinned source, checks every block and the whole file, keeps one copy and checks that copy on each read. The generated `fetchAsset` reads only a saved copy until the job passes [`allowDownload: true`](#downloading-a-pinned-file-in-a-bundled-worker). Nothing needs an upload unless you set `"mirror": true`, or the file is one we converted. `npm run add-model -- --converted` pins that one with the mirror as its only address and its hash as its name. `tests/worker-reuse.test.mjs` bundles these files for a made-up tool, runs them in a worker and lists exactly what the bundle contains.
 
 The other two paths belong to the tools that already use them. Extend them only for those tools:
 

@@ -7,6 +7,10 @@ import { fileURLToPath } from "node:url";
 import { test, expect, rpc, localMedia } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
 import { webUpscaler } from "../../src/tools/real-upscale.js";
+import { qaRunHeaders } from "../../scripts/loop/qa-run.mjs";
+import { routeImageRuntime } from "./helpers/image-preview.mjs";
+
+test.use({ extraHTTPHeaders: qaRunHeaders() });
 
 // Reopens actual exported PNG files from both the local website and a simulated
 // MCP chat panel for Background Remover and Image Upscaler, using saved
@@ -403,6 +407,8 @@ async function setupLocalAuditRouting(page, { allowExamples = false } = {}) {
     if (["localhost", "127.0.0.1"].includes(url.hostname)) return route.fallback();
     const media = localMedia(route, { examples: allowExamples });
     if (media) return media;
+    // The chat card shows the tool's own icon.
+    if (/^\/art\/tools\/[a-z-]+\.svg$/.test(url.pathname)) return route.fulfill({ path: join(ROOT, "public", url.pathname), headers });
     if (url.hostname === "cdn.jsdelivr.net") {
       // The bundled library defaults to a directory string. The panel expects
       // separate module and WASM paths when choosing a runtime mirror.
@@ -434,6 +440,7 @@ async function setupLocalAuditRouting(page, { allowExamples = false } = {}) {
     liveSiteBlocked.push(url.origin + url.pathname);
     return route.abort("blockedbyclient");
   });
+  await routeImageRuntime(page);
 
   // Intercept every telemetry event batch locally; nothing leaves the machine.
   await page.route(/\/api\/(panel-)?events$/, async (route) => {
@@ -549,7 +556,7 @@ for (const surface of ["web", "panel"]) {
   const web = surface === "web";
   for (const tool of ["cutout", "upscale"]) {
     const cutout = tool === "cutout";
-    const scale = web ? 4 : 3;
+    const scale = 4;
     const inputs = cutout ? ["daisy", "studio"] : ["butterfly", "macaw"];
     test(`${web ? "@site website" : "@mcp simulated panel"} @${tool} reopens both ${cutout ? "transparent cutouts" : scale + "x upscales"} and rejects stale exports`, async ({ page, request }) => {
       test.setTimeout(300_000);

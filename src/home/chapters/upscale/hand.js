@@ -74,7 +74,9 @@ export const makeHand = (S, c) => {
   toy.addEventListener('pointercancel', lift);
 
   const say = () => slider.setAttribute('aria-valuetext', SEEN[Math.round(slider.value / 100 * (SEEN.length - 1))]);
-  slider.addEventListener('focus', () => { if (slider.matches(':focus-visible')) give('keys'); });
+  const focus = () => { if (slider.matches(':focus-visible')) give('keys'); };
+  slider.addEventListener('focus', focus);
+  focus(); // The keyboard may have reached the slider before the lens was drawn.
   slider.addEventListener('blur', () => { if (who === 'keys') give(''); });
   slider.addEventListener('input', () => { say(); give('keys'); });
   say();

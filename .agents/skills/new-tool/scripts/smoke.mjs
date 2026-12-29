@@ -1,8 +1,9 @@
 // node .agents/skills/new-tool/scripts/smoke.mjs <external evidence directory>
 // Exercise the real generator and package with an offline stand-in, never weights.
 import { fingerprint } from "./evidence.mjs";
+import { copyFixture } from "./fixture.mjs";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve, join, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -33,11 +34,7 @@ console.log(cwd);
 const local = name => join(cwd, name);
 const read = name => readFileSync(local(name), "utf8");
 const write = (name, content) => writeFileSync(local(name), content);
-for (const name of ["LICENSE", "AGENTS.md", "src", "tests", "scripts/check-fast.mjs", "scripts/edit-video-runtime.mjs", "scripts/sync-cli-shared.mjs", "scripts/model-labels.mjs", "scripts/args.mjs", "scripts/bench/tool-metrics.mjs",
-  "README.md", "public/install.html", "public/.well-known/agent-skills", ".github/workflows/local-package.yml", "scripts/build-agent-skills.mjs",
-  "scripts/qa-matrix.mjs", "scripts/qa/telemetry-coverage-cli.mjs", "scripts/connector-acceptance.mjs", "packages/tooldrawer/bin",
-  "packages/tooldrawer/src", "packages/tooldrawer/test", "packages/tooldrawer/package.json", "packages/tooldrawer/LICENSE", "package.json"]) cpSync(name, local(name), { recursive: true });
-symlinkSync(resolve("packages/tooldrawer/node_modules"), local("packages/tooldrawer/node_modules"), "dir");
+copyFixture(process.cwd(), cwd);
 const audit = () => ({ ...process.env, TOOLDRAWER_CACHE_DIR: local("cache"), TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: randomUUID().replaceAll("-", "").slice(0,10) });
 function run(script, args, ok = true) {
   const result = spawnSync(process.execPath, [script, ...args], { cwd, env: audit(), encoding: "utf8", timeout: 30000 });

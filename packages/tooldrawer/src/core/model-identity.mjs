@@ -46,15 +46,16 @@ export const RUNTIMES = Object.freeze({
   videoChecks: "ort-1-31-1",
 });
 
-// The video tools' models run in a browser page. Edit Video's transcriber is by
-// far its largest, so it names the run. For Reframe Video that is the finder of
-// people. Both pin the same speech detector.
+// Edit Video's transcriber and Reframe Video's person detector are their
+// largest files. Reframe can use the same verified weights in Chrome or
+// in onnxruntime-node. The caller knows which one is running, even on fallback.
 const videoModels = { ...reframeOrigins, ...videoOrigins, ...clarityOrigin };
 const nativeOriginModels = { ...findMomentsOrigins, ...identifySpeakersOrigins, ...removeMusicOrigins };
 const VIDEO_VARIANTS = { "cohere-transcribe-2.0-nano-ONNX": "q4", "ced-tiny": "q8" };
-const videoLabels = (key) => ({
+const videoLabels = (key, engine) => ({
   model_variant: VIDEO_VARIANTS[key] ?? "fp32",
-  runtime: key === "cohere-transcribe-2.0-nano-ONNX" ? RUNTIMES.videoSpeech : RUNTIMES.videoChecks,
+  runtime: key === "cohere-transcribe-2.0-nano-ONNX" ? RUNTIMES.videoSpeech
+    : engine === "node" ? RUNTIMES.onnx : RUNTIMES.videoChecks,
 });
 
 const entryFor = (key) => manifest[key] ?? originModels[key] ?? nativeOriginModels[key] ?? videoModels[key];
@@ -72,14 +73,17 @@ export function revLabel(key) {
 // The labels for one verified model file. `source` is where it came from
 // (cache, compact-cache, compact or network). `bytes` lets a command that reads
 // several files (weights, tokenizer, voice) name its largest one.
-export function modelIdentity(key, fileName, source) {
+export function modelIdentity(key, fileName, source, engine) {
   const entry = entryFor(key);
   const file = entry?.files?.[fileName];
   if (!file) return undefined;
-  if (Object.hasOwn(videoModels, key)) return clean({ model_rev: revLabel(key), ...videoLabels(key), bytes: Number(file.bytes) || 0 });
+  if (Object.hasOwn(videoModels, key)) return clean({ model_rev: revLabel(key), ...videoLabels(key, engine), bytes: Number(file.bytes) || 0 });
   const compact = source === "compact" || source === "compact-cache";
-  const model_variant = compact ? "compact" : /quantized/.test(fileName) ? "q8" : /_q4\./.test(fileName) ? "q4" : "fp32";
-  const runtime = RUNTIMES.onnx;
+  // A converted file is named by its hash, so its key ends in -int8, -q4 or -fp16 instead.
+  const model_variant = compact ? "compact" : /quantized/.test(fileName) || /-int8$/.test(key) ? "q8"
+    : /_q4\./.test(fileName) || /-q4$/.test(key) ? "q4" : /-fp16$/.test(key) ? "fp16" : "fp32";
+  // TinyCLIP can index in a browser or in Node. A cache hit alone tells us neither.
+  const runtime = Object.hasOwn(findMomentsOrigins, key) ? undefined : RUNTIMES.onnx;
   return clean({ model_rev: revLabel(key), model_variant, runtime, bytes: Number(file.bytes) || 0 });
 }
 

@@ -11,7 +11,7 @@ const watch = (selector, change, rootMargin = '0px') => {
 };
 
 // Something in the bar that comes and goes in dots. It can turn round on its way.
-const inDots = (el, dissolve, ms = 260) => {
+const inDots = (el, dissolve, still, ms = 260) => {
   let k = 0, to = 0, last = 0;
   const step = now => {
     const by = (now - last) / ms;
@@ -25,15 +25,16 @@ const inDots = (el, dissolve, ms = 260) => {
     if (on === (to === 1)) return;
     const resting = k === to;
     to = on ? 1 : 0;
+    if (still) { dissolve(el, k = to); return; }
     if (resting) { last = performance.now(); requestAnimationFrame(step); }
   };
 };
 
 // What the page itself shows in big letters, the header doesn't say as well. Call what this returns when the drawer opens or shuts:
 // `open`, and whether the tray is `deep`, with more than one row.
-export const suitPage = (hd, dissolve) => {
+export const suitPage = (hd, dissolve, still) => {
   const NAME = '.name', OFFER = '#open .btn[href="#ask"]', there = selector => document.querySelector(selector) !== null;
-  const logo = inDots(hd.querySelector('.mark'), dissolve), link = inDots(hd.querySelector('.wide'), dissolve);
+  const logo = inDots(hd.querySelector('.mark'), dissolve, still), link = inDots(hd.querySelector('.wide'), dissolve, still);
   const now = { named: there(NAME), offered: there(OFFER), open: false, deep: false }; // in view, until the browser has looked
   const update = news => {
     Object.assign(now, news);

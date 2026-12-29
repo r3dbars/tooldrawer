@@ -917,6 +917,48 @@ async function main() {
     });
   }
 
+  // ---------------------------------------------------------------- 7b. upscale's faster routes
+  // A faster route that fails hands over to the CPU without a word, so the saved picture alone cannot show which one ran.
+  await modelCheck("upscale's faster routes match the CPU, and a failed one falls back to it", async () => {
+    const from = (file) => JSON.stringify(pathToFileURL(path.join(installedDir, "src", file)).href);
+    const script = `
+      import { cpus } from "node:os";
+      const { fetchAsset } = await import(${from("core/assets.mjs")}), { PREPARE_TARGETS } = await import(${from("core/prepare.mjs")});
+      const { fastRoutes, openFast } = await import(${from("core/upscale-fast.mjs")}), { enlargeDetail } = await import(${from("tools/upscale.mjs")});
+      const { bytes } = await fetchAsset(...PREPARE_TARGETS.upscale, { offline: true });
+      const width = 400, height = 300, rgb = new Uint8Array(width * height * 4).fill(255);
+      for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4)
+        for (let c = 0; c < 3; c++) rgb[i + c] = 128 + 60 * Math.sin(x / (9 + c)) + 60 * Math.cos(y * (x + 40) / 900);
+      const enlarge = async (routes, openRoute) => {
+        const start = performance.now(), data = await enlargeDetail({ width, height, rgb }, bytes, { routes, openRoute });
+        return { data, ms: Math.round(performance.now() - start) };
+      };
+      const furthest = (a, b) => a.reduce((most, level, i) => Math.max(most, Math.abs(level - b[i])), 0);
+      const cpu = await enlarge([]), routes = {};
+      for (const route of fastRoutes()) {
+        let trouble = null;
+        const fast = await enlarge([route], async (...args) => {
+          const session = await openFast(...args).catch((error) => { trouble = error.message; throw error; }), { run } = session;
+          session.run = (feeds) => run(feeds).catch((error) => { trouble = error.message; throw error; });
+          return session;
+        });
+        routes[route] = { ms: fast.ms, furthest: furthest(fast.data, cpu.data), trouble };
+      }
+      const failed = await enlarge(["coreml"], async () => { throw Error("No session"); });
+      console.log(JSON.stringify({ computer: cpus()[0]?.model, cpuMs: cpu.ms, routes, afterFailure: furthest(failed.data, cpu.data) }));`;
+    const result = await run(process.execPath, ["--input-type=module", "-e", script], { cwd: dirs.project, env: envFor("block"), timeoutMs: 300_000 });
+    if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
+    const found = JSON.parse(result.stdout);
+    log(`    ${JSON.stringify(found)}`);
+    if (process.platform === "darwin" && process.arch === "arm64" && !found.routes.coreml) throw new Error("This Mac offers no Core ML route.");
+    for (const [route, { furthest, trouble }] of Object.entries(found.routes)) {
+      if (trouble) throw new Error(`${route} fell back to the CPU: ${trouble}`);
+      if (furthest > 2) throw new Error(`${route} is ${furthest} of 255 away from the CPU's picture.`);
+    }
+    if (found.afterFailure !== 0) throw new Error("The CPU's picture after a failed route is not the usual one.");
+    return found;
+  });
+
   // ---------------------------------------------------------------- 8. clear
   {
     if (withModels) log("\n8. Cache clear");

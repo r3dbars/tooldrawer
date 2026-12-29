@@ -41,11 +41,29 @@ Read the private `comparison-*/report.json` beside the request. Compare `fileSho
 
 Compare body bytes, decode time, CLI latency through export, child process time including startup and validation, and peak RSS. Node supplies the HTTP decoder so additional runtime transfer is zero for this installed CLI. Include any added decoder assets on other hosts. Check warm offline reuse, empty offline rejection, poisoned cache replacement, first and last decoded byte corruption with raw retry, and wrong decoded pin rejection across all three sources. All network responses are loopback simulations. Use repeated measurements before claiming a speed improvement.
 
+## Any converted model
+
+Use this path for a model that came through convert-model. It needs the owner's yes to change weights, in their own words, once per model. Asking for a smaller download is that yes only when they also said the weights may change.
+
+```sh
+S=.agents/skills/shrink-model/scripts
+"$LAB/env/bin/python" "$S/variants.py" "$trial/convert/model.onnx" "$trial/small" --approved "their exact words"
+npm run loop:slot -- run --owner shrink-model -- node "$S/shrink.mjs" --variants "$trial/small/variants.json" --cases "$trial/convert/cases" --scorer "$trial/score.mjs" --out "$trial/shrink.json"
+```
+
+`variants.py` writes a 16-bit copy, an 8-bit copy, an 8-bit copy with the first and last weights kept, and a 4-bit copy for models made of matrix products. `shrink.mjs` runs each one through match-model against the original's answers and picks the smallest download that still does the job on the processor. It wants at least a tenth off, or it keeps the full file.
+
+- Write the scorer first, before you look at any result. It reads the outputs the way the tool will. For words, numbers and names, ask for the same text. Without a scorer no changed copy can win.
+- Look at the `holdout` cases on their own. A copy that passes only the ones you tuned on has not passed.
+- When every copy fails, keep the layers that break: `--keep NAME`, one at a time, most sensitive first. Then try 16-bit for computers alone.
+- An 8-bit file downloads small and unpacks to its full size, so memory on a phone hardly drops. `budget.mjs` counts both. Only a smaller model or smaller tiles help memory.
+- Decide what a person downloads before the first result, not only the file. Load a second model, a language or a voice when it is asked for.
+
 ## Optional weight research
 
 Only after the user separately authorizes changing model weights, set both `sweep: true` and `allowWeightChanges: true` in the request. Never infer consent from a download target. Use `calibration` for training, `fixtures` with `targets` and `alphaChecks` for selection, and separate `confirmation` images with `confirmationTargets` for the locked trial. Each is an array of absolute PNG paths except the probes. Keep related crops and near duplicates out of other splits. The runner rejects repeated decoded RGB pixels even after re-encoding, records input and target hashes and locks one winner's model and transfer pins before confirmation. A failed confirmation blocks the run. Do not try a runner-up on that set.
 
-The included weight builder targets the pinned OR-MBG Q8 graph. Other models get the three lossless trials. For a different model implement the matching graph transform, training input and task scorer before claiming full coverage. Report unsupported methods as pending. Never pass a different graph through the OR-MBG builder.
+The included weight builder targets the pinned OR-MBG Q8 graph. Other models get the three lossless trials here and the copies from `variants.py` above. For a different model implement the matching graph transform, training input and task scorer before claiming full coverage. Report unsupported methods as pending. Never pass a different graph through the OR-MBG builder.
 
 Use a private Python 3.12 environment and Node dependencies from the repo setup. Allow about 1 GB scratch space per run and several GB RAM. Run sequentially in a shared heavy-job slot. Use representative independent examples.
 

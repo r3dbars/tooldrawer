@@ -1,7 +1,5 @@
 /* Reframe Video. Only what the shared drawer styles do not already cover. */
 .studio .rf {
-  --gold: light-dark(#a77a08, #f5cc58);
-  --gold-tint: light-dark(rgba(167, 122, 8, 0.12), rgba(245, 204, 88, 0.16));
   /* The shape of the vertical video. Save stays on screen under it. */
   --stage: clamp(190px, min(54svh, 100svh - 360px), 480px);
   position: relative;
@@ -69,7 +67,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
    sliver of itself because the video inside it must stay in the layout. */
 .rf.framing .rf-stage { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none }
 
-/* Sideways drags move the gold box when movable. Up and down still scroll the page. */
+/* Sideways drags move the crop box when movable. Up and down still scroll the page. */
 .rf-people { position: absolute; inset: 0; touch-action: pan-y; cursor: default }
 .rf-wide.movable .rf-people { cursor: ew-resize }
 .rf-wide.dragging .rf-people,
@@ -113,6 +111,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
 .rf-strip { min-width: 0 }
 .rf-tape {
   position: relative;
+  overflow-x: clip; /* The moving playhead layer extends past the tape. Keep its needle over the bar below. */
   padding-top: 4px; /* room for playhead cap */
 }
 /* Many short sections: the strip scrolls and the bar under it stays the whole video. */
@@ -134,7 +133,6 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   margin-inline: calc(var(--thumb) / 2);
   border-radius: 10px;
   background: var(--card-2);
-  box-shadow: inset 0 0 0 1px var(--line);
   touch-action: pan-y;
   cursor: pointer;
 }
@@ -143,10 +141,9 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
 }
 
 .rf-seg {
-  /* Per-kind quiet Atelier palette (all text/icon pairs >= 6.9:1 light & >= 8.1:1 dark). */
-  --seg-bg: light-dark(#f2f2f5, #1e1e21);
-  --seg-border: light-dark(#d6d6dc, #38383d);
-  --seg-ink: var(--soft);
+  --seg-bg: light-dark(#f2f2f5, #191a20);
+  --seg-border: light-dark(#d6d6dc, #33343d);
+  --seg-ink: light-dark(#4b4c55, #d0d0d3);
 
   position: absolute;
   top: 0;
@@ -177,42 +174,16 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
 /* Tiny sections sit slightly above standard borders so they never vanish. */
 .rf-seg[data-tiny="true"] { z-index: 1; padding-inline: 0 }
 
-/* Quiet editorial tint per framing choice. */
-.rf-seg[data-kind="single-left"] {
-  --seg-bg: light-dark(#eef4f3, #192423);
-  --seg-border: light-dark(#c7dad7, #2e4542);
-  --seg-ink: light-dark(#244744, #b7dbd6);
-}
-.rf-seg[data-kind="single-right"] {
-  --seg-bg: light-dark(#f5f1ec, #231f1a);
-  --seg-border: light-dark(#dfd2c3, #453c31);
-  --seg-ink: light-dark(#4d3d2b, #dfd0be);
-}
-.rf-seg[data-kind="split"] {
-  --seg-bg: light-dark(#f0eef7, #201d2b);
-  --seg-border: light-dark(#d2cce6, #3d3654);
-  --seg-ink: light-dark(#3b3161, #ccc2ec);
-}
-.rf-seg[data-kind="slides"] {
-  --seg-bg: light-dark(#eef2f8, #1b212b);
-  --seg-border: light-dark(#cad6e8, #334054);
-  --seg-ink: light-dark(#2a4160, #bccfe8);
-}
-.rf-seg[data-kind="fit"] {
-  --seg-bg: light-dark(#f4f4f5, #1a1a1c);
-  --seg-border: light-dark(#d2d2d7, #3a3a3f);
-  --seg-ink: light-dark(#525259, #b2b2b8);
-  border-style: dashed;
-}
+/* The icon and word say which framing a section has. Whole picture is also dashed. */
+.rf-seg[data-kind="fit"] { border-style: dashed }
 
-/* Active / selected section: unmistakable ToolDrawer gold highlight. */
+/* Active / selected section: blue, like every other choice. */
 .rf-seg[aria-selected="true"] {
   z-index: 2;
-  background: light-dark(#fdf6df, #2d2511);
+  background: #3f55ff;
   border-style: solid;
-  border-color: var(--gold);
-  color: light-dark(#5c4100, #fde6a2);
-  box-shadow: inset 0 0 0 1px var(--gold), 0 1px 3px light-dark(#a77a0826, #00000055);
+  border-color: #3f55ff;
+  color: #fff;
 }
 
 @media (hover: hover) {
@@ -223,7 +194,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
 
 .studio .rf-seg:focus-visible {
   z-index: 3;
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--pale);
   outline-offset: 2px;
 }
 
@@ -240,7 +211,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   pointer-events: none;
 }
 .rf-seg[data-cut="shot"][aria-selected="true"]::before {
-  background: var(--gold);
+  background: var(--pale);
 }
 
 /* Crisp edited-by-hand indicator dot. */
@@ -252,13 +223,13 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--gold);
+  background: var(--pale);
   box-shadow: 0 0 0 1.5px var(--seg-bg);
   pointer-events: none;
 }
 .rf-seg[data-edited="true"][aria-selected="true"]::after {
-  background: light-dark(#7c5800, #ffd86b);
-  box-shadow: 0 0 0 1.5px light-dark(#fdf6df, #2d2511);
+  background: #fff;
+  box-shadow: none;
 }
 
 .rf-seg-ico {
@@ -274,6 +245,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   height: 14px;
 }
 .rf-seg-label {
+  line-height: 1.35; /* room for the tail of a g */
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -321,7 +293,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   width: 100%;
   transform-origin: left center;
   transform: scaleX(0);
-  background: var(--gold);
+  background: #3f55ff;
   border-radius: 99px;
 }
 
@@ -357,7 +329,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   box-shadow: 0 0 0 1px var(--line-strong);
 }
 
-/* ---- Unified gold playhead needle ---- */
+/* ---- Playhead needle ---- */
 .rf-playhead-stage {
   position: absolute;
   top: 0;
@@ -379,7 +351,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   width: 7px;
   height: 5px;
   translate: -50% 0;
-  background: var(--gold);
+  background: var(--pale);
   clip-path: polygon(0 0, 100% 0, 50% 100%);
 }
 .rf-needle {
@@ -389,7 +361,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   left: 0;
   width: 2px;
   translate: -50% 0;
-  background: var(--gold);
+  background: var(--pale);
   box-shadow: 0 0 0 1px var(--card);
   border-radius: 1px;
 }
@@ -478,12 +450,6 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   box-shadow: none;
   white-space: nowrap;
 }
-.studio .rf .rf-group .studio-btn[aria-pressed="true"] {
-  border-color: var(--line-strong);
-  background: var(--card);
-  color: var(--text);
-  box-shadow: 0 1px 2px light-dark(#00000012, #00000044);
-}
 .studio .rf [aria-disabled="true"] { opacity: .55; cursor: default }
 .studio .rf .rf-group:has([aria-pressed]) .studio-btn:not([aria-pressed="true"]) { color: var(--soft) }
 
@@ -533,10 +499,10 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border: 1px solid var(--gold);
+  border: 1px solid var(--pale);
   border-radius: 99px;
-  background: var(--gold-tint);
-  color: light-dark(#6c4d00, #fde6a2);
+  background: color-mix(in srgb, var(--blue) 18%, transparent);
+  color: light-dark(#1b22c4, #a9b9ff);
   font: 600 11.5px/1.2 var(--sans);
   white-space: nowrap;
 }
@@ -550,6 +516,8 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 }
 
 .rf-sec-layout {
+  /* Beside a tall preview this row is narrow however wide the tool is. */
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -578,7 +546,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 8px;
   min-width: 0;
 }
 .rf-sec-detail[hidden] { display: none }
@@ -607,10 +575,10 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 11px;
+  padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--card);
@@ -620,19 +588,17 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   white-space: nowrap;
 }
 .studio .rf .rf-chips .rf-chip[hidden] { display: none }
-.studio .rf .rf-chips .rf-chip[aria-pressed="true"] {
-  border-color: var(--gold);
-  background: var(--gold-tint);
-  color: light-dark(#5c4100, #fde6a2);
-  box-shadow: inset 0 0 0 1px var(--gold);
-}
 .rf-dot {
   flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--gold);
+  background: light-dark(#b9bac4, #5a5b66);
 }
+/* Always there, so a key never changes width while the video plays. */
+.rf-dot[data-speaking] { background: var(--pale) }
+.rf-chip[aria-pressed="true"] .rf-dot { background: #ffffff59 }
+.rf-chip[aria-pressed="true"] .rf-dot[data-speaking] { background: #fff }
 .rf-dot[hidden] { display: none }
 
 .rf-nudge { flex: 0 0 auto }
@@ -663,28 +629,34 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 
 /* Compact phones & narrow chat cards */
 @container (max-width: 480px) {
-  .rf-rest { display: none }
   .rf-frame-row { margin-left: 0 }
+}
+/* These two measure the row of layout keys, not the tool. */
+@container (max-width: 420px) {
+  .rf-rest { display: none }
   .rf-sec-layout .rf-group { flex-basis: 180px }
+}
+@container (max-width: 300px) {
+  .studio .rf .rf-apply-all { flex: 1 0 100% }
 }
 @container (max-width: 380px) {
   .rf-cuts { gap: 4px 6px }
   .rf-badge-word { display: none }
 }
-/* Too narrow for the words beside the keys, so they go above. "Edited" appears on the
-   keys' own row, where there is room, and moves nothing. */
+/* The name and the time take two lines beside the keys. "Edited" shrinks to a dot after
+   the time, still read out, so an edit moves nothing. */
 @container (max-width: 340px) {
-  .rf-sec-head { display: grid; grid-template-columns: auto minmax(0, 1fr) }
-  .rf-sec-meta { display: contents }
-  .rf-history, .rf-edited-badge { grid-row: 2 }
-  .rf-history { grid-column: 1 / -1; justify-self: end }
-  .rf-edited-badge { grid-column: 1; justify-self: start }
+  .rf-sec-head, .rf-sec-meta { gap: 3px 6px }
+  .rf-sec-name { flex: 1 0 100%; white-space: normal }
+  .rf-history { gap: 3px }
+  .rf-edited-badge { width: 7px; height: 7px; padding: 0; border: 0; overflow: hidden; background: var(--pale); font-size: 0 }
 }
 
 /* Room for both pictures side by side. The chat panel stays on the phone layout until here too. */
 @container (min-width: 760px) {
   .studio .rf {
-    --stage: clamp(320px, 100svh - 368px, 600px);
+    /* As tall as the column beside it, so choosing Whole picture never moves the timeline. */
+    --stage: clamp(506px, 100svh - 368px, 600px);
     grid-template:
       "stage wide" auto
       "stage inspector" auto

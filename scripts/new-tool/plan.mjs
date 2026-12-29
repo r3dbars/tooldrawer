@@ -43,7 +43,8 @@ export function plan(o) {
   for (const set of Object.keys(DISCOVERY_SETS).filter(s => s !== "queries"))
     files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, set), why: `${set} phrases (starter)` });
 
-  const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
+  const draft = o.file && t.fileGuide(o.file);
+  const [accept, pick, formats] = draft ? [draft.accept, draft.pick, draft.formats] : DRAWER_ACCEPTS[o.accepts];
   // wireSize comes from scaffold.mjs --origins, which measures the pinned files and
   // writes downloadMB and the model note itself.
   const downloadSize = o.noDownload
@@ -87,14 +88,23 @@ export function plan(o) {
     open: async (ctx, files) => (await import("./${o.id}.js")).run(ctx, files),${video ? `\n    supported: canEditVideo, verb: "edit", leftovers: [${q(o.id)}, async () => {}],` : ""}
   },
 `, "needs");
-  const sample = borrowed
+  const sample = draft
+    ? `  // ${todo}: provide a tested sample that meets the file contract.\n  if (id === ${q(o.id)}) throw Error(${q("Sample pending. " + pick + ".")});\n`
+    : borrowed
     ? `  // ${todo}: give the tool its own sample that shows the real result.\n  if (id === ${q(o.id)}) return examples(${q(borrowed)}, ctx);\n`
     : `  // ${todo}: give the tool its own sample that shows the real result.\n  if (id === ${q(o.id)}) return [new File([${q(sampleText)}], "Example.txt", { type: "text/plain" })];\n`;
   add("src/tools/examples.js", "after", "export async function examples(id, ctx) {\n", sample, "built-in sample");
   if (o.license) {
     add("src/guides.js", "after", "const LICENSES = {\n", `  ${q(o.id)}: ${q(o.license)},\n`, "model license");
   }
-  add("src/guides.js", "after", "export const guides = {\n",
+  if (draft) {
+    const related = { audio: ["clean-audio", "transcribe"], video: ["edit-video", "add-captions"],
+      image: ["cutout", "upscale"] }[o.accepts] ?? ["transcribe", "voice"];
+    const guide = { ...draft.guide, related };
+    const lines = Object.entries(guide).map(([name, value]) => `    ${name}: ${q(value)},`);
+    add("src/guides.js", "after", "export const guides = {\n",
+      `  // ${todo}: verify the search draft against the reopened export.\n  ${q(o.id)}: {\n${lines.join("\n")}\n  },\n`, "guide entry");
+  } else add("src/guides.js", "after", "export const guides = {\n",
     `  // ${todo}: write the guide from the person's sentence: input, result, how to check it, what they keep.${o.license ? "" : " Add the model's license to LICENSES above."}
   ${q(o.id)}: {
     summary: ${q(o.does + " No account, and your file stays on your device.")},
@@ -116,7 +126,7 @@ export function plan(o) {
   },
 `, "guide entry");
   add("src/examples.js", "after", "export const examples = {\n",
-    `  ${q(o.id)}: ${q(o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
+    `  ${q(o.id)}: ${q(draft ? o.example : o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
   add("src/worker/mcp.js", "before", "];\n\n// Every call tools/call accepts.",
     `  // ${todo}: verify sibling pointers with npm run tools:grade -- -v and refine limits once the real model is wired.
   ${t.mcpDrawerTool(o)}

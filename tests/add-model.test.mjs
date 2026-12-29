@@ -9,7 +9,8 @@ import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { installDelivery } from "../src/tools/delivery.js";
-import { BLOCK, GZIP_MIN_SAVING, MANIFEST, checkManifest, fileEntry, gzipWorthIt, hashFile, main } from "../scripts/add-model.mjs";
+import { MIRROR_PREFIX } from "../src/tools/delivery-policy.js";
+import { BLOCK, GZIP_MIN_SAVING, MANIFEST, MIRROR, checkManifest, fileEntry, gzipWorthIt, hashFile, main } from "../scripts/add-model.mjs";
 import { pinFiles } from "../scripts/pin-files.mjs";
 
 const fixture = fileURLToPath(new URL("./fixtures/add-model/config.json", import.meta.url));
@@ -380,4 +381,20 @@ test("--check allows optional boolean mirror flag and rejects non-boolean values
   assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: false, files: { f: file } } }), []);
   assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: true, files: { f: file } } }), []);
   assert.deepEqual(checkManifest({ m: { revision: COMMIT, mirror: "yes", files: { f: file } } }), ["m: mirror must be true or false"]);
+});
+
+test("--converted pins a file we made by its hash, with the mirror as its only address", async t => {
+  assert.equal(MIRROR, MIRROR_PREFIX, "the converted pin and the delivery code must name the same mirror");
+  const { dir, out } = await sandbox(t), io = quiet();
+  const from = path.join(dir, "made"), manifest = path.join(dir, "origins.json");
+  await mkdir(from);
+  const data = randomBytes(5000);
+  await writeFile(path.join(from, "model.onnx"), data);
+  const args = ["--converted", "--from", from, "--files", "model.onnx", "--key", "find-pitch-int8", "--manifest", manifest, "--out", out];
+  assert.equal(await main(args, io), 0, io.out.join("\n"));
+  const pin = JSON.parse(await readFile(manifest, "utf8"))["find-pitch-int8"], entry = reference(data);
+  assert.deepEqual(pin, { base: MIRROR, mirror: true, files: { [entry.sha256 + ".bin"]: entry } });
+
+  assert.notEqual(await main([...args, "--revision", COMMIT], quiet()), 0, "a converted file has no upstream revision");
+  assert.notEqual(await main(args.filter(a => a !== "--manifest" && a !== manifest), quiet()), 0, "a tool keeps its own pins");
 });

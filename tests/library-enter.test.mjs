@@ -69,3 +69,33 @@ test("typing and navigation keep the library open until Enter on a match or brow
   key("Enter");
   assert.deepEqual(chosen, ["upscale", startingTools[0].id]);
 });
+
+test("the clear button shows only with a search and brings every tool back", t => {
+  const { panel, type } = openLibrary(t);
+  const actions = [];
+  t.after(onDiagnostic(({ action }) => actions.push(action)));
+  const clear = panel.querySelector(".dr-clear"), input = panel.querySelector("input");
+  input.focus = () => {};
+  assert.equal(clear.hidden, true);
+  type("captions");
+  assert.equal(clear.hidden, false);
+  clear.onclick();
+  assert.equal(input.value, "");
+  assert.equal(clear.hidden, true);
+  assert.equal(panel.querySelector("h3").textContent, "Start here");
+  assert.ok(actions.includes("library.search_clear"));
+});
+
+test("an empty list says whether the search or the list is empty", t => {
+  const { panel, type } = openLibrary(t);
+  const tab = name => panel.querySelector(".lib-filters").children.find(b => b.textContent === name).onclick();
+  const line = () => panel.querySelector(".lib-results").textContent;
+  tab("Recent");
+  assert.equal(line(), "Tools you open will appear here.");
+  type("captions");
+  assert.equal(line(), "No recent tools match.");
+  tab("Favorites");
+  assert.match(line(), /^Select the star/);
+  type("captions");
+  assert.equal(line(), "No favorites match.");
+});

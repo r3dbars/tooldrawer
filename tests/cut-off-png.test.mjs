@@ -1,8 +1,14 @@
+import { createRequire } from "node:module";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cutOffPng, cutout } from "../src/tools/local-vision.js";
+import { cutOffPng } from "../src/tools/image-copy.js";
+import { cutout, raster } from "../src/tools/local-vision.js";
 import { upscale } from "../src/tools/photos.js";
 import { diagnosticLog } from "../src/ui/metrics.js";
+
+const sharp = createRequire(new URL("../packages/tooldrawer/package.json", import.meta.url))("sharp");
+// A real photo, for the checks that read its checksums.
+const photo = () => sharp({ create: { width: 64, height: 48, channels: 4, background: "teal" } }).png().toBuffer();
 
 // Only the layout matters here, so chunk contents and checksums are filler.
 function chunk(type, length = 0) {
@@ -35,6 +41,41 @@ test("a PNG that stops before its end is cut off", async () => {
     assert.equal(await cutOffPng(whole.slice(0, at)), true, "cut at byte " + at);
   // Some copies reserve the full size first and fill it in.
   assert.equal(await cutOffPng(new Blob([whole.slice(0, 9000), new Uint8Array(whole.size - 9000)])), true);
+});
+
+test("a fallback image can load its header and still fail to decode its pixels", async t => {
+  const bitmap = globalThis.createImageBitmap, page = globalThis.document;
+  let drawn = false, decoded = false;
+  globalThis.createImageBitmap = async () => { throw new DOMException("bad image", "InvalidStateError"); };
+  globalThis.document = { createElement: tag => tag === "img" ? {
+    naturalWidth: 64, naturalHeight: 48,
+    set src(value) { this.onload(); },
+    async decode() { decoded = true; throw new DOMException("private-name.png", "EncodingError"); },
+  } : { getContext: () => ({ drawImage() { drawn = true; } }) } };
+  t.after(() => { globalThis.createImageBitmap = bitmap; globalThis.document = page; });
+  await assert.rejects(raster(new Blob([await photo()])), { code: "decode_failed", message: /^Could not open this photo\. Try a JPG/ });
+  assert.equal(decoded, true);
+  assert.equal(drawn, false);
+});
+
+test("a PNG with damaged pixels is refused even when an <img> would draw it", async t => {
+  const bitmap = globalThis.createImageBitmap, page = globalThis.document;
+  let drawn = 0;
+  globalThis.createImageBitmap = async () => { throw new DOMException("bad image", "InvalidStateError"); };
+  globalThis.document = { createElement: tag => tag === "img" ? {
+    naturalWidth: 64, naturalHeight: 48,
+    set src(value) { this.onload(); },
+    async decode() {},
+  } : { getContext: () => ({ drawImage() { drawn++; } }) } };
+  t.after(() => { globalThis.createImageBitmap = bitmap; globalThis.document = page; });
+  const good = await photo();
+  const bad = Buffer.from(good), at = bad.indexOf("IDAT");
+  bad.fill(0, at + 4, at + 4 + bad.readUInt32BE(at - 4));
+  await assert.rejects(raster(new Blob([bad])), { code: "decode_failed", message: /^Could not open this photo\. Try a JPG/ });
+  assert.equal(drawn, 0);
+  // A browser that cannot make a bitmap from a sound photo still uses the <img>.
+  await raster(new Blob([good]));
+  assert.equal(drawn, 1);
 });
 
 test("other files are left to the decoder", async () => {

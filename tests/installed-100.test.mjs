@@ -21,7 +21,7 @@ const FAMILY = {
   transcribe: /transcripts? or subtitles/i,
   clean_audio: /hiss or fan noise/i,
   cutout: /transparent PNG cutouts/i,
-  upscale: /3x upscale/i,
+  upscale: /4x upscale/i,
 };
 
 test("the installed skill covers organic-100 families, prefers MCP, and refuses the 20 controls", () => {

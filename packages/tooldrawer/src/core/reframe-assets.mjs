@@ -49,8 +49,8 @@ export async function prepareReframeModels({ offline = false, signal, onProgress
   return prepareOriginModels(REFRAME_FOLDER, "Reframe Video", pins, { offline, offlineHint: OFFLINE_HINT, signal, onProgress, waits });
 }
 
-/** What is saved, by size only. Loading a file always checks its hash. */
-export async function reframeCacheStatus({ origins } = {}) {
+/** Check cached copies against the pinned sizes and hashes without writing. */
+export async function reframeCacheStatus({ origins, signal } = {}) {
   const pins = origins ?? await (pinned ??= readPins().catch(error => { pinned = undefined; throw error; }));
-  return originCacheStatus(REFRAME_FOLDER, pins);
+  return originCacheStatus(REFRAME_FOLDER, pins, { signal });
 }

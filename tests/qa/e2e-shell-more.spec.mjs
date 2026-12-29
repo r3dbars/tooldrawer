@@ -58,7 +58,7 @@ test("@e2e website: recover from an unreadable paste by dropping a photo and sav
     clipboardData.items.add(new File(["broken"], "synthetic-cedar.png", {type:"image/png"}));
     document.body.dispatchEvent(new ClipboardEvent("paste", {clipboardData, bubbles:true, cancelable:true}));
   });
-  await expect(studio.getByRole("status")).toContainText("Could not open this photo");
+  await expect(studio.getByRole("status")).toContainText("Could not open ");
   await page.evaluate(async () => {
     const dataTransfer = new DataTransfer();
     const image = await (await fetch("/art/drawer.webp")).blob();

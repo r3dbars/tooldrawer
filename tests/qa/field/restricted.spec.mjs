@@ -1,4 +1,5 @@
 import { test, expect, rpc, localMedia, wav } from "../fixture.mjs";
+import { currentQaRun } from "../../../scripts/loop/qa-run.mjs";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -86,6 +87,42 @@ test("@mobile @mcp a chat that cannot save files points to the website and sends
   expect(offset).toBeLessThan(2);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
+  expect(await requested(page)).toEqual([]);
+});
+
+test("@mobile @mcp saving again right after Close asks for fresh consent", async ({ page, request }) => {
+  const { save, dialog, confirm } = await readyToSave(page, request, true);
+  await save.click();
+  await expect(confirm).toBeVisible();
+  // Save stays off until the first dialog has closed.
+  await save.evaluate(() => document.querySelector("dialog[open]").close());
+  await save.click();
+  await expect(dialog).toHaveCount(1);
+  await expect(confirm).toBeVisible();
+  expect(await requested(page)).toEqual([]);
+  await page.evaluate(() => { window.allowDownload = true; });
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  expect(await requested(page)).toEqual(["ui/download-file"]);
+  const blob = await page.evaluate(() => window.exportsToHost[0].params.contents[0].resource.blob);
+  expect(wav(Buffer.from(blob, "base64"))).toBeGreaterThan(1);
+});
+
+test("@mobile @mcp a refused browser handoff keeps the audit label without sending the draft or file", async ({ page, request }) => {
+  const marker = "?td_probe=audit&td_qa_run=" + currentQaRun();
+  const audit = { post: (path, options) => request.post(path + marker + "&ignored=example", options) };
+  const { app, save, dialog } = await readyToSave(page, audit, false);
+  await save.click();
+  const open = dialog.getByRole("link", { name: "Open tool" });
+  const href = "https://tooldrawer.app/voice" + marker;
+  await expect(open).toHaveAttribute("href", href);
+  expect(await page.evaluate(() => window.opened)).toBeUndefined();
+  await open.click();
+  await expect(dialog).toContainText("Copy this address into your browser. " + href);
+  expect(await page.evaluate(() => window.opened)).toBe(href);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await app.locator("#toolSwitch").click();
+  await expect(app.locator("#drawerBrowse")).toHaveAttribute("href", "https://tooldrawer.app/" + marker);
   expect(await requested(page)).toEqual([]);
 });
 

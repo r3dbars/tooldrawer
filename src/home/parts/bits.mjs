@@ -46,7 +46,8 @@ export const slot = ({ id, label, inside, open = false }) => `<div class="slot${
 // One line to copy: a command or an address. `say` names it for people who can't see it.
 export const cmd = (text, say) => `<div class="cmd"><code>${text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</code><button data-copy="${text.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}" aria-label="Copy ${say}">${icon.copy}<span class="label">Copy</span></button></div>`;
 // "computer" on a wide screen, "phone" on a phone. Use it wherever the copy names the thing in your hands.
-export const device = (computer = 'computer', phone = 'phone') => `<span class="on-computer">${computer}</span><span class="on-phone">${phone}</span>`;
+// A tablet reads the first word, unless you give it its own.
+export const device = (computer = 'computer', phone = 'phone', tablet = '') => `<span class="on-computer${tablet && ' not-tablet'}">${computer}</span><span class="on-phone">${phone}</span>${tablet && `<span class="on-tablet">${tablet}</span>`}`;
 // The one link each tool chapter ends on.
 export const openTool = id => { const t = TOOLS.find(t => t.id === id); return `<a class="go" href="${SITE}/${t.path}">Open ${t.name.replace('&', '&amp;')}</a>`; };
 // How every tool chapter ends: one line of small print, the link, and what the toy needs at the right.

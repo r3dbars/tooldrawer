@@ -5,6 +5,7 @@ export const SEARCH_PATHS = Object.freeze({
   "/free-text-to-speech": ["voice", "Free text to speech with WAV download"],
   "/ai-voiceover": ["voice", "Make a voiceover for a video"],
   "/free-transcription": ["transcribe", "Transcribe without uploading"],
+  "/transcribe-audio-in-claude": ["transcribe", "Transcribe a recording inside Claude"],
   "/remove-background": ["cutout", "Remove a background without uploading"],
   "/remove-background-noise": ["clean-audio", "Remove background noise from a recording"],
   "/upscale-small-image": ["upscale", "Enlarge a small image up to 4×"],

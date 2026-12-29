@@ -83,10 +83,11 @@ prove delivery.
 ## Turning a public beta off
 
 Publish the next release without `--flux-beta`. If a beta release fails its
-checks, use the exact rollback command it prints. It names a version whose beta
-was off. Never run a rollback without a version ID: after two beta uploads,
-Cloudflare's default is the first beta. A beta release stops before deploying
-if it can't confirm a version to go back to.
+checks, follow the [recovery checklist](../scripts/release-recovery/README.md)
+to find a version whose beta was off. Never run a rollback without a version ID:
+after two beta uploads, Cloudflare's default is the first beta. A beta release
+stops before deploying if it can't find an earlier full-traffic version with the
+beta off.
 
 People keep their saved model after the page closes. **Clear cache** on any
 tool page deletes it after they confirm, and leaves it alone while a picture

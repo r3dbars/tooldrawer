@@ -4,10 +4,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { setHostSave } from "../src/tools/controls.js";
+import { executionBlocked } from "../src/tools/inference.js";
 import { upscale } from "../src/tools/photos.js";
+import { drawerRecovery } from "../src/tools/studio-recovery.js";
+import { wasReported } from "../src/telemetry/reported.js";
 
 const W = 8, H = 6;
 class El {
+  dispatchEvent() {}
   constructor(tag) {
     Object.assign(this, { tagName: tag.toUpperCase(), children: [], style: { setProperty() {} }, attributes: {}, listeners: {},
       value: "", disabled: false, classList: { toggle() { return false; } } });
@@ -29,9 +33,15 @@ class El {
     // A photo with a see-through column.
     const filled = (w, h) => Uint8ClampedArray.from({ length: w * h * 4 }, (_, i) => i % 4 < 3 ? (i * 7) % 256 : (i >> 2) % w === 3 ? 90 : 255);
     return {
-      drawImage() {},
+      drawImage: source => {
+        if (source.pixels) this.pixels = source.pixels.slice();
+        this.draws = (this.draws || 0) + 1;
+      },
       getImageData: (x, y, width, height) => ({ width, height, data: filled(width, height) }),
-      createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+      createImageData: (width, height) => {
+        this.extraPixels = (this.extraPixels || 0) + width * height;
+        return { width, height, data: new Uint8ClampedArray(width * height * 4) };
+      },
       putImageData: (image) => { this.pixels = image.data.slice(); this.puts = (this.puts || 0) + 1; },
     };
   }
@@ -73,12 +83,12 @@ async function mount(t, { site, result }) {
   let now = 0;
   performance.now = () => (now += 10);
 
-  let shown;
+  let shown, cleanup;
   const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal, status() {}, measure() {},
     exportReady() { steps.push("ready"); },
-    show(...nodes) { shown = nodes; }, run: (work) => work(ctx), cleanup() {} };
+    show(...nodes) { shown = nodes; }, run: (work) => work(ctx), cleanup(fn) { cleanup = fn; } };
   await upscale(ctx, { size: 500, name: "kite.png" });
-  return { shown, file: () => file, steps, fields: inputs(shown) };
+  return { shown, file: () => file, steps, fields: inputs(shown), cleanup };
 }
 
 const rgb = Uint8ClampedArray.from({ length: W * H * 48 }, (_, i) => (i * 13) % 256);
@@ -104,9 +114,11 @@ test("the website upscaler has Export width and no Detail slider, and Save write
   assert.deepEqual(fields.map((n) => n.type), ["number"], "Export width is the only field: no Detail slider");
   assert.equal(widthField.type, "number");
   assert.equal(Number(widthField.value), W * 4);
-  assert.match(note.textContent, /^Zoom in to check small text\.$/);
-  assert.doesNotMatch(note.textContent, /Detail/);
+  assert.equal(note.hidden, true, "no note repeats the zoom buttons");
+  assert.equal(note.textContent, "");
   assert.deepEqual(photo.pixels, full, "opens at the Real-ESRGAN result");
+  assert.equal(photo.extraPixels ?? 0, 0, "the website can blend in place");
+  assert.equal(photo.puts, 1, "paint the initial enlargement once");
 
   widthField.value = "0";
   widthField.oninput();
@@ -132,9 +144,111 @@ test("the website upscaler has Export width and no Detail slider, and Save write
   widthField.listeners.change();
 });
 
+test("a blocked PNG download keeps the enlargement ready to save again", async t => {
+  const { shown, steps } = await mount(t, { site: true, result: rgb });
+  const save = shown[3].children[0], blocked = new DOMException("Blocked by the browser", "SecurityError");
+  let attempts = 0, bytes;
+  setHostSave(async blob => {
+    if (!attempts++) throw blocked;
+    bytes = new Uint8ClampedArray(await blob.arrayBuffer());
+    return true;
+  });
+  await assert.rejects(save.onclick(), err => {
+    assert.equal(executionBlocked(err), false);
+    assert.equal(wasReported(err), true);
+    assert.equal(drawerRecovery(err, { id: "upscale", source: "step" }).message, "Could not save this PNG. Try again.");
+    return true;
+  });
+  assert.equal(save.disabled, false);
+  await save.onclick();
+  assert.equal(attempts, 2);
+  assert.deepEqual(steps, ["ready", "ready"]);
+  assert.deepEqual(bytes, shown[0].children[0].children[1].children[0].pixels);
+});
+
+test("a website PNG survives a restart, and a late restore cannot redraw a closed preview", async t => {
+  const { shown, file, cleanup } = await mount(t, { site: true, result: rgb });
+  const photo = shown[0].children[0].children[1].children[0], save = shown[3].children[0];
+  const expected = photo.pixels.slice();
+  await new Promise(setImmediate);
+  photo.listeners.contextlost?.();
+  photo.pixels.fill(0);
+  await save.onclick();
+  assert.deepEqual(file(), ["kite-upscaled.png", expected], "Save still works before the canvas is restored");
+  const resume = Promise.withResolvers();
+  globalThis.createImageBitmap = async blob => {
+    await resume.promise;
+    return { width: W * 4, height: H * 4, pixels: new Uint8ClampedArray(await blob.arrayBuffer()) };
+  };
+  const draws = photo.draws;
+  const restoring = photo.listeners.contextrestored();
+  cleanup();
+  resume.resolve();
+  await restoring;
+  assert.equal(photo.draws, draws);
+  assert.equal(photo.width, 0);
+  await assert.rejects(save.onclick(), /no longer available/);
+});
+
+test("a failed automatic PNG encode can be retried, but a cleared canvas never replaces it", async t => {
+  const encode = El.prototype.toBlob;
+  let attempts = 0;
+  t.mock.method(El.prototype, "toBlob", function (done) {
+    if (!attempts++) return done(null);
+    encode.call(this, done);
+  });
+  const { shown, file } = await mount(t, { site: true, result: rgb });
+  const photo = shown[0].children[0].children[1].children[0], save = shown[3].children[0];
+  await new Promise(setImmediate);
+  await save.onclick();
+  const expected = photo.pixels.slice();
+  assert.deepEqual(file(), ["kite-upscaled.png", expected]);
+  photo.listeners.contextlost();
+  photo.pixels.fill(0);
+  await save.onclick();
+  assert.deepEqual(file(), ["kite-upscaled.png", expected]);
+  assert.equal(attempts, 2);
+});
+
+test("losing the preview after a failed snapshot cannot produce an empty download", async t => {
+  t.mock.method(El.prototype, "toBlob", done => done(null));
+  const { shown, file, steps } = await mount(t, { site: true, result: rgb });
+  const photo = shown[0].children[0].children[1].children[0];
+  await new Promise(setImmediate);
+  photo.listeners.contextlost();
+  photo.pixels.fill(0);
+  await assert.rejects(shown[3].children[0].onclick(), /no longer available/);
+  assert.equal(file(), undefined);
+  assert.deepEqual(steps, []);
+});
+
+test("chat restores the chosen view and saves the last Detail setting while the canvas is clear", async t => {
+  const { shown, file } = await mount(t, { site: false, result: rgb });
+  const [views, viewport, detail, , , saves] = shown;
+  const photo = viewport.children[0], [before, after] = views.children;
+  detail.children[0].value = "35";
+  await detail.children[0].oninput();
+  const enhanced = photo.pixels.slice();
+  photo.listeners.contextlost?.();
+  photo.pixels.fill(0);
+  await saves.children[1].onclick();
+  assert.deepEqual(file(), ["kite-upscaled.png", enhanced]);
+  await photo.listeners.contextrestored();
+  assert.deepEqual(photo.pixels, enhanced);
+  before.onclick();
+  const original = photo.pixels.slice();
+  assert.notDeepEqual(original, enhanced);
+  photo.listeners.contextlost();
+  photo.pixels.fill(0);
+  await photo.listeners.contextrestored();
+  assert.deepEqual(photo.pixels, original);
+  after.onclick();
+  assert.deepEqual(photo.pixels, enhanced);
+});
+
 test("comparison hands keyboard focus to the divider when zoom disables the pressed button", async t => {
   const { shown: [comparison] } = await mount(t, { site: true, result: rgb });
-  const [frame, toolbar] = comparison.children;
+  const [frame, , toolbar] = comparison.children;
   const divider = frame.children.at(-1);
   const [minus, , plus, fit] = toolbar.children;
   document.hasFocus = () => true;

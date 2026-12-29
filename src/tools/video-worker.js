@@ -1,4 +1,4 @@
-import { codeReport } from "./offline-code.js";
+import { codeReport } from "./code-report.js";
 
 // Some chat panels allow blob workers but list our origin only in script-src.
 // A static worker import can be blocked there. Wait for the first request,

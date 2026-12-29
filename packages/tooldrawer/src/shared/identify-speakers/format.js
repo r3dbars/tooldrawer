@@ -3,7 +3,7 @@
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
-import { subtitleBlocks, subtitleText } from "../formats.js";
+import { decodeTranscript, isWebVtt, subtitleBlocks, subtitleText } from "../formats.js";
 import {
   assignSegmentsToSpeakers,
   buildInterveneIndex,
@@ -270,6 +270,7 @@ function parseTimestampToken(raw) {
 
 function parseSrtOrVtt(text) {
   const segments = [];
+  const vtt = isWebVtt(text);
 
   for (const lines of subtitleBlocks(text)) {
     const timeIdx = lines.findIndex((l) => l.includes("-->"));
@@ -280,7 +281,7 @@ function parseSrtOrVtt(text) {
     const start = parseTimestampToken(match[1]);
     const end = parseTimestampToken(match[2]);
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    const body = subtitleText(lines.slice(timeIdx + 1));
+    const body = subtitleText(lines.slice(timeIdx + 1), vtt);
     if (!body) continue;
     segments.push({
       start: round3(Math.max(0, start)),
@@ -358,6 +359,7 @@ function readJsonRows(list, requireTimedWords = false) {
  * Parse a transcript from ToolDrawer transcribe JSON ({ segments | chunks | words }), SRT, or WebVTT.
  */
 export function parseTranscript(input, filename = "") {
+  if (input instanceof ArrayBuffer || input instanceof Uint8Array) input = decodeTranscript(input);
   if (input && typeof input === "object") {
     const segs = extractJsonSegments(input);
     if (!segs?.length) throw new Error("Transcript JSON does not contain timed segments.");
@@ -460,13 +462,19 @@ export function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxCha
 
 function uniqueInteriorCuts(start, end, turns) {
   const cuts = [];
+  let firstTurn, changesSpeaker = false;
   for (let i = 0; i < turns.length; i++) {
     const ts = turns[i].start;
     const te = turns[i].end;
+    if (!(ts < end && te > start && ts < te)) continue;
+    firstTurn ??= turns[i];
+    if (turns[i].speakerId !== firstTurn.speakerId) changesSpeaker = true;
     if (ts > start && ts < end) cuts.push(ts);
     if (te > start && te < end) cuts.push(te);
   }
-  if (!cuts.length) return null;
+  // A pause or a little silence at the end of a supplied cue can otherwise
+  // turn the last word into a separate, fraction-of-a-second subtitle.
+  if (!changesSpeaker || !cuts.length) return null;
   cuts.sort((a, b) => a - b);
   const uniq = [start];
   for (let i = 0; i < cuts.length; i++) {

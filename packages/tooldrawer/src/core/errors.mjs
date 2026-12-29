@@ -47,19 +47,29 @@ export class ToolError extends Error {
 export const inputError = (message, hint, details) =>
   new ToolError(message, { code: "invalid_input", hint, details });
 
+// Batch receipts use this label even if the wording of the fix changes.
+export const corruptInput = (message, hint) => inputError(message, hint, { reason: "corrupt_input" });
+
 export const networkError = (message, hint, details) =>
   new ToolError(message, { code: "network_error", hint, details });
 
 export const unsupportedError = (message, hint, details) =>
   new ToolError(message, { code: "unsupported", hint, details });
 
+export function batchStorageHint(code) {
+  if (code === "ENOSPC" || code === "EDQUOT") return "Free up space on the output drive, then run the same batch again.";
+  if (["EACCES", "EPERM", "EROFS"].includes(code)) return "Check file and folder permissions, then run the same batch again.";
+  if (code === "EIO") return "Check that the drive is working, then run the same batch again.";
+}
+
 // Some files of a batch are left. The CLI and MCP replies carry it beside the counts.
 // Partial success (at least one file done) exits 5. Nothing done exits 1.
-export const batchError = ({ total, failed, succeeded = 0, manifestPath }) => {
+export const batchError = ({ total, failed, succeeded = 0, manifestPath, firstFailure }) => {
   const noneDone = failed > 0 && succeeded === 0;
+  const correction = batchStorageHint(firstFailure?.code) ?? "Fix the failed inputs or output conflicts, then run the same batch again.";
   return new ToolError(failed > 0 ? `${failed} of ${total} files failed.` : "The batch did not finish.", {
     code: noneDone ? "batch_failed" : "batch_incomplete",
-    hint: `Check ${manifestPath} for details. Fix the failed inputs or output conflicts, then run the same batch again.`,
+    hint: `Check ${manifestPath} for details. ${correction}`,
   });
 };
 

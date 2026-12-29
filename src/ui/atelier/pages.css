@@ -1,54 +1,21 @@
-/* Shared information pages use the homepage palette in both system themes. */
+/* The help, docs, Pro and not-found pages. Colors, header, footer, fold-outs
+   and the main key come from public/page/page.css, which loads first. */
 :root {
-  color-scheme: dark;
-  --bg: #0b0b0c;
-  --fg: #f5f4f0;
-  --mid: #c0c0c5;
-  --dim: #aaaab0;
-  --line: #252527;
-  --panel: #1c1c1e;
-  --hover: #29292c;
-  --gold: #f3c443;
-  --highlight: #ffcf3940;
-  --page: 700px;
-  --pad: 32px;
   --gutter: var(--pad);
   /* The diagnostics viewer reads the names the tool pages use. */
   --mute: var(--dim);
   --sans: Inter, system-ui, sans-serif;
 }
 html {
-  background: var(--bg);
   scroll-padding-top: 24px;
 }
-body {
-  background: var(--bg);
-  color: var(--fg);
-  font:
-    400 16px/1.6 Inter,
-    system-ui,
-    sans-serif;
-  letter-spacing: -0.018em;
-  -webkit-font-smoothing: antialiased;
-}
-::selection {
-  color: var(--fg);
-  background: var(--highlight);
-}
-:focus-visible,
-.topbar :focus-visible {
-  outline: 2px solid var(--mid);
-  outline-offset: 3px;
-  border-radius: 4px;
-}
-
 /* Links */
 a {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-thickness: 1px;
-  text-decoration-color: color-mix(in srgb, var(--mid) 50%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--pale) 70%, transparent);
   transition:
     color 0.15s,
     background 0.15s,
@@ -57,7 +24,7 @@ a {
 a:hover {
   color: inherit;
   text-decoration-thickness: 1px;
-  text-decoration-color: color-mix(in srgb, var(--mid) 50%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--pale) 70%, transparent);
 }
 .skip {
   background: var(--bg);
@@ -68,51 +35,10 @@ a:hover {
   box-shadow: 0 6px 25px #0001;
 }
 
-/* Header */
-.topbar {
-  position: static;
-  background: none;
-  color: var(--fg);
-  border: 0;
-  box-shadow: none;
-}
-.topbar-inner,
-.content,
-.foot-inner {
-  width: min(100%, var(--page));
-  padding-inline: max(var(--pad), env(safe-area-inset-left)) max(var(--pad), env(safe-area-inset-right));
-}
-.topbar-inner {
-  padding-block: 56px 0;
-  gap: 8px 24px;
-}
-.brand,
-.brand:hover {
-  color: var(--fg);
-  font-weight: 540;
-  letter-spacing: -0.018em;
-  font-feature-settings: normal;
-  text-decoration: none;
-  background: none;
-}
-.brand .atelier-name {
-  font-size: clamp(24px, 7.5vw, 30px);
-}
-.nav {
-  gap: 0 18px;
-  margin-right: 0;
-}
-.nav a,
-.nav a:hover {
-  color: var(--dim);
-  font-size: 14px;
-  font-weight: 500;
-  text-decoration: none;
-}
-
 /* Content */
 .content {
-  padding-block: 28px 0;
+  width: min(100%, var(--page));
+  padding: var(--top) max(var(--pad), env(safe-area-inset-right)) 0 max(var(--pad), env(safe-area-inset-left));
 }
 .eyebrow,
 .meta {
@@ -130,7 +56,7 @@ a:hover {
 .eyebrow::before {
   width: 14px;
   height: 1.5px;
-  background: var(--gold);
+  background: var(--pale);
 }
 h1,
 h2,
@@ -193,36 +119,26 @@ code {
   margin-top: 22px;
 }
 .btn,
-.btn:hover,
-.btn:active {
-  min-height: 36px;
-  padding: 0 13px;
-  gap: 7px;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  font: 510 14px/1.3 Inter, system-ui, sans-serif;
-  letter-spacing: -0.012em;
+.btn:hover {
+  min-height: 50px;
+  padding: 0 23px;
+  border: 0;
+  border-radius: 14px;
+  font: 560 16px/1.3 Inter, system-ui, sans-serif;
+  letter-spacing: -0.018em;
   text-decoration: none;
-  color: var(--bg);
+  color: #0a0a0c;
   background: var(--fg);
-  box-shadow: none;
-  filter: none;
-  transform: none;
   transition:
     background 0.15s,
-    color 0.15s,
     scale 0.15s;
 }
 .btn.secondary,
-.btn.secondary:hover,
-.btn.secondary:active {
+.btn.secondary:hover {
   color: var(--fg);
-  background: transparent;
-  border-color: var(--line);
-  box-shadow: none;
+  background: var(--hover);
 }
-.btn:active,
-.btn.secondary:active {
+.btn:active {
   scale: 0.97;
 }
 
@@ -285,128 +201,42 @@ code {
   color: var(--mid);
 }
 
-/* Footer */
-.foot {
-  margin-top: 54px;
-  padding: 0 0 env(safe-area-inset-bottom);
-  border: 0;
-  background: none;
-  overflow: hidden;
-}
-.foot-inner {
-  padding-block: 0;
-  gap: 8px 18px;
-  font-size: 13px;
-  color: var(--dim);
-}
-.foot-brand svg {
-  display: none;
-}
-.foot-links {
-  gap: 0 18px;
-}
-.foot-links a,
-.foot-links a:hover {
-  min-height: 32px;
-  color: var(--dim);
-  text-decoration: none;
-}
-
 @media (hover: hover) {
-  .content a:hover {
-    background: var(--highlight);
-    text-decoration-color: transparent;
+  .content a:not(.btn, .pro-pick):hover {
+    text-decoration-color: var(--pale);
   }
   .content .btn:hover {
-    background: var(--mid);
+    background: #fff;
   }
-  .content .btn.secondary:hover,
+  .content .btn.secondary:hover {
+    background: var(--raised);
+  }
   .card:hover {
     background: var(--panel);
   }
   .card h3 a:hover {
     background: none;
-    text-decoration: underline 1px var(--gold);
+    text-decoration: underline 1px var(--pale);
     text-underline-offset: 3px;
-  }
-  .nav a:hover,
-  .foot-links a:hover {
-    color: var(--fg);
-    text-decoration: underline 1px;
-    text-underline-offset: 6px;
-  }
-  .foot-links a:hover {
-    text-underline-offset: 3px;
-  }
-}
-@media (max-width: 720px) {
-  .topbar-inner {
-    padding-block: 32px 0;
-  }
-  .nav,
-  .foot-links {
-    width: auto;
-    justify-content: flex-start;
-    gap: 0 16px;
-  }
-  .nav a {
-    font-size: 14px;
   }
 }
 @media (max-width: 639px) {
-  :root {
-    --pad: 20px;
-  }
-  .content {
-    padding-top: 20px;
-  }
   h2 {
     margin-top: 34px;
     padding-top: 18px;
   }
-  .foot {
-    margin-top: 44px;
-  }
-}
-@media (max-width: 639px), (pointer: coarse) and (max-height: 520px) {
-  html {
-    scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom));
-  }
-  .foot {
-    padding-bottom: calc(112px + env(safe-area-inset-bottom));
-  }
-}
-@media (max-width: 545px) {
-  .btn {
-    min-height: 44px;
-  }
-  .foot-links {
-    gap: 0 11px;
-  }
 }
 @media (max-width: 420px) {
   .btn {
-    flex: 0 1 auto;
-    font-size: 14px;
-    padding-inline: 13px;
+    padding-inline: 18px;
   }
   .card {
     padding: 14px 16px;
   }
 }
 @media (max-width: 380px) {
-  .topbar-inner { column-gap: 10px; }
-  .nav {
-    gap: 0 12px;
-  }
-  .nav a, .nav a:hover {
-    font-size: 13px;
-  }
   .lead {
     font-size: 16px;
-  }
-  .foot-inner {
-    font-size: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -427,22 +257,17 @@ p code {
 
 /* Keep the help index short. Native disclosures also open on fragment links. */
 .topic {border-bottom:1px solid var(--line)}
-.topic summary {cursor:pointer;padding:18px 0;font-size:17px;line-height:1.4;font-weight:540;letter-spacing:-.02em}
-.topic summary::marker {color:var(--gold)}
+.topic summary {padding:18px 0;font-size:17px;line-height:1.4;font-weight:540;letter-spacing:-.02em}
+.cta-row + .topic {margin-top:26px}
 .topic[open] {padding-bottom:18px}
-.topic summary:focus-visible {outline:2px solid var(--gold)}
 
 .content { overflow-wrap: anywhere; }
 .content > h2:is(#privacy, #terms) { font-size: 26px; border: 0; padding: 0; }
-.nav a, .foot-links a { display: inline-flex; align-items: center; min-height: 44px; }
-.topic :target { color: var(--gold); }
+.topic :target { color: var(--pale); }
 .topic label { display: flex; align-items: center; gap: 12px; min-height: 44px; }
-.content .topic label, .topic #usage-state {
-  --pv-bg: var(--bg);
-  --pv-fg: var(--fg);
-  --pv-mid: var(--mid);
-  --pv-dim: var(--dim);
-  --pv-line: var(--line);
-  --pv-panel: var(--panel);
-  --pv-hover: var(--hover);
+
+/* On paper: black on white, without the header and footer. */
+@media print {
+  :root { color-scheme: light; --bg: #fff; --fg: #111; --mid: #333; --dim: #555; --line: #ccc; --edge: #ccc; --panel: #f3f3f3; --hover: #f3f3f3; --pale: #555; --page: 100%; }
+  .top, .foot, .skip, .content .copy, summary::after { display: none; }
 }

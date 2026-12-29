@@ -5,6 +5,7 @@
 // in posters.js; and in style.css how far above the line .hang starts, so that the band touches the letters.
 //
 // Places are in photo units: 0 to 1, x to the right, y down.
+import { decoded } from '../../parts/decoded.js';
 
 export const N = 412;                                     // the mask is read at this size, which is still finer than the pattern on screen
 // The narrow place between the cups. The scissors go straight across it, from cup to cup.
@@ -63,7 +64,7 @@ const lineRound = shape => soften(soften(walk(shape)));
 
 const pixelsOf = async img => {
   // The browser makes the picture small on a thread of its own, so nothing on the page stops for it.
-  await img.decode();
+  await decoded(img);
   const small = await createImageBitmap(img, { resizeWidth: N, resizeHeight: N, resizeQuality: 'high' });
   const board = document.createElement('canvas');
   board.width = board.height = N;

@@ -80,3 +80,14 @@ test("@site @desktop docs copy the local agent commands and link the Glama listi
   expect(card.name).toBe("io.github.r3dbars/tooldrawer");
   await expect(page.locator("#listings ~ p code").first()).toHaveText(card.name);
 });
+
+test("printing opens every topic, then closes the ones it opened", async ({ page }) => {
+  await page.goto("/support#privacy");
+  const closed = page.locator("details:not([open])");
+  const before = await closed.count();
+  expect(before).toBeGreaterThan(5);
+  await page.evaluate(() => dispatchEvent(new Event("beforeprint")));
+  await expect(closed).toHaveCount(0);
+  await page.evaluate(() => dispatchEvent(new Event("afterprint")));
+  await expect(closed).toHaveCount(before);
+});

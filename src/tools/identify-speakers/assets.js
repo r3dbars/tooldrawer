@@ -1,12 +1,10 @@
 // Pinned model assets for Identify Speakers (Nemotron-3-Diarization ONNX Q4).
 // Pin files with: npm run add-model -- <repo> ... --manifest src/tools/identify-speakers/origins.json
 import { fetchOriginAsset, listOriginAssets } from "../origin-assets.js";
-import { modelLabels } from "../../telemetry/vocab.js";
 import origins from "./origins.json" with { type: "json" };
 // The website repairs saved files from the same pins.
 export { origins as speakersOrigins };
-
-export const IDENTIFY_SPEAKERS_MODEL_LABELS = modelLabels("onnx-community/Nemotron-3-Diarization-ONNX", "q4", "onnxruntime-web@1.31.1");
+export { IDENTIFY_SPEAKERS_MODEL_LABELS } from "../media-model-labels.js";
 
 export const IDENTIFY_SPEAKERS_CACHE = "td-identify-speakers-v1";
 export const IDENTIFY_SPEAKERS_MODEL_KEY = "Nemotron-3-Diarization-ONNX";

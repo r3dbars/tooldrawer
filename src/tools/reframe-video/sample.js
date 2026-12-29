@@ -181,9 +181,9 @@ function draw(g, pcm, t) {
   }
 }
 
-export async function reframeSampleVideo({ signal, status = () => {} } = {}) {
+export async function reframeSampleVideo({ signal, sampleCache, status = () => {} } = {}) {
   const recordings = await Promise.all(Object.values(VOICES).map(async ({ file, size }) => {
-    const res = await fetch(assetBase + SPEECH + file, { signal });
+    const res = await fetch(assetBase + SPEECH + file, { signal, cache: sampleCache });
     if (!res.ok) throw failed(undefined, res.status);
     const sound = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await res.arrayBuffer());
     return trimmed(sound.getChannelData(0), size);
@@ -217,7 +217,7 @@ export async function reframeSampleVideo({ signal, status = () => {} } = {}) {
           signal?.throwIfAborted();
           draw(g, pcm, i / FPS);
           await video.add(i / FPS, 1 / FPS);
-          if (i % FPS === 0) status("Opening example…", i / frames);
+          if (i % FPS === 0) status("Opening sample…", i / frames);
         }
         video.close();
       })(),

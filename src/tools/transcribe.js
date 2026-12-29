@@ -4,13 +4,13 @@ import { processingMeter, showTransfer } from "../ui/components/model-progress.j
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon, revealSendError } from "../ui/components/controls.js";
 import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
-import { copyResult, editGuard } from "./controls.js";
-import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
+import { copyResult, editGuard, fadeMore, focusIfLost } from "./controls.js";
+import { begin, fileRejected, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixInSteps } from "./mono.js";
-import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
+import { CHECKING, UNCHECKED } from "./check-text.js";
 import { assetBase } from "./asset-base.js";
 import { exampleLanding } from "../search-paths.js";
 import { DOWNLOAD_SIZE } from "./drawers.js";
@@ -74,6 +74,10 @@ async function decodeTo16kMono(arrayBuffer, blob) {
   }
   return mixInSteps(decoded, breathe);
 }
+
+// Asked for when the tool opens. One failed request can be a passing drop, so try twice.
+const loadWavInput = () => import("./wav-input.js");
+const wavInput = () => loadWavInput().catch(loadWavInput).catch(() => { throw Error(UNCHECKED); });
 
 export function createTranscribeTool({
   container,
@@ -159,9 +163,11 @@ export function createTranscribeTool({
           </div>
         </div>
         ${reviewPlayer("tx")}
-        <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
-        <div class="tx-out" id="tx-output" tabindex="0"></div>
-        ${textExports("tx", site ? "Download TXT" : "TXT", { share: !site, compact: !site })}
+        <div class="tx-read">
+          <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
+          <div class="tx-out" id="tx-output" tabindex="0"></div>
+        </div>
+        ${textExports("tx", site ? "Save TXT" : "TXT", { share: !site, compact: !site })}
       </div>
 
       <div class="err" role="alert" id="tx-err" hidden></div>
@@ -198,7 +204,7 @@ export function createTranscribeTool({
   const cancelBtn = $("#tx-cancel");
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
-  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), showError, site);
+  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), msg => showError(msg, "alert", "replay"), site);
   // Fixed labels for the capture and replay controls a person used. No text,
   // names or positions.
   const control = action => metric("audio_control", action, { tool: "transcribe" });
@@ -211,6 +217,7 @@ export function createTranscribeTool({
     audio.pause();
   };
   audio.addEventListener("play", () => {
+    if (errorSource === "replay") showError("");
     autoPause = false;
     listening = true;
     replay?.("play");
@@ -235,6 +242,7 @@ export function createTranscribeTool({
   });
   const draft = $("#tx-draft");
   const outputEl = $("#tx-output");
+  fadeMore(outputEl);
   // Each paragraph's time plays the original from there, so a name or number
   // can be checked by ear. The text, Copy and TXT stay the same.
   function showTranscript(text) {
@@ -257,18 +265,30 @@ export function createTranscribeTool({
   const edit = $("#tx-edit"), editor = $("#tx-editor");
   const cancelEdit = $("#tx-edit-cancel");
   function editing(on) {
+    // Stay at the words on screen. The two boxes differ a little in height, so keep the share of the way down.
+    const [from, to] = on ? [outputEl, editor] : [editor, outputEl];
+    const place = from.scrollTop / Math.max(1, from.scrollHeight - from.clientHeight) || 0;
+    // Same height, so nothing below moves.
+    if (on) editor.style.height = outputEl.offsetHeight + "px";
     editor.hidden = cancelEdit.hidden = !on;
     outputEl.hidden = on;
     edit.textContent = on ? "Save edits" : "Edit text";
     if (on) {
       editor.value = lastTranscript;
-      editor.focus();
+      // The caret goes to the start of a word near the top of the view.
+      const at = Math.round(place * editor.value.length), caret = place ? editor.value.lastIndexOf(" ", at) + 1 : 0;
+      editor.setSelectionRange?.(caret, caret);
+      editor.focus({ preventScroll: true });
+      // A short frame may expose only the first line with the caret.
+      if (globalThis.innerHeight < 420) editor.scrollIntoView?.({ block: "nearest" });
     } else editor.value = "";
+    to.scrollTop = place * Math.max(0, to.scrollHeight - to.clientHeight);
   }
   function closeEditor() {
     editing(false);
     updateMeta();
     edit.focus();
+    edit.scrollIntoView?.({ block: "nearest", behavior: "instant" });
   }
   edit.onclick = () => {
     if (editor.hidden) {
@@ -307,9 +327,18 @@ export function createTranscribeTool({
     exportRevision++;
     copyBtn.disabled = txtBtn.disabled = actionsDisabled;
   }
-  function updateMeta(label = lastLabel || SAMPLES[lastFilename]?.meta || lastFilename) {
+  // A long name is cut short. The word count never is.
+  function showMeta(name, count = "") {
+    metaEl.replaceChildren(...[name, count].map(text => {
+      const part = document.createElement("span");
+      part.textContent = text;
+      return part;
+    }));
+    metaEl.title = name;
+  }
+  function updateMeta() {
     const count = lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
-    metaEl.textContent = `${label} · ${count} ${count === 1 ? "word" : "words"}`;
+    showMeta(lastLabel, ` · ${count} ${count === 1 ? "word" : "words"}`);
     actionsDisabled = !count || !editor.hidden;
     resetExports();
     for (const button of nextTools.children) button.disabled = actionsDisabled;
@@ -377,11 +406,18 @@ export function createTranscribeTool({
     }
   }
 
-  function showError(msg, role = "alert") {
+  let errorSource;
+  function showError(msg, role = "alert", source) {
+    errorSource = source;
     if (!msg) {
       errEl.hidden = true;
       errEl.textContent = "";
       errEl.setAttribute("role", "alert");
+      // Send and Copy errors belong beside the transcript again.
+      if (!site && recoveryPanel.nextElementSibling === resultWrap) {
+        resultWrap.after(errEl);
+        errEl.after(recoveryPanel);
+      }
     } else {
       announce("");
       errEl.setAttribute("role", role);
@@ -512,6 +548,12 @@ export function createTranscribeTool({
 
   const ask = editGuard("transcribe");
   function replacementError(message) {
+    // Restoring a long transcript can push the explanation and Retry off
+    // the bottom of the card. Keep them by Choose audio on a failed import.
+    if (!site && hasTranscript) {
+      resultWrap.before(errEl);
+      resultWrap.before(recoveryPanel);
+    }
     showError(hasTranscript ? message + " Your previous transcript is still here." : message);
   }
   // via: how a file arrived when the caller knows (drop, other). Never sent as text.
@@ -543,6 +585,8 @@ export function createTranscribeTool({
     // times the speech model load and reports its own failures.
     let reported = false;
     const fromSample = !source;
+    const sampleInfo = fromSample ? SAMPLES[filename] : null;
+    let cacheToRepair;
     const take = kind ? { blob: source, name: filename, kind } : null;
     const again = { blob: source, name: filename, via };
     const current = job = Object.assign(new AbortController(), { take }), mine = helpers = [];
@@ -558,16 +602,13 @@ export function createTranscribeTool({
     heard = null;
     let pcm, done = false;
     setBusy(true);
-    // The person chose this audio. Load the model while it is read and decoded.
-    // A take's own load began with the recording; its failure is this run's.
-    engine.preload(kind !== "mic" || !!extra?.retry);
     showError("");
     resetExports();
     resultWrap.hidden = true;
     let failure = source ? "Could not read the file. Try choosing it again." :
       "Could not load the sample. Check your connection or choose a file.";
     // A stuck read or decode ends with an honest error instead of spinning forever.
-    const timeout = setTimeout(() => {
+    const expire = () => {
       if (job !== current) return;
       reportError(stats.stage === "decode" ? "input_decode" : fromSample ? "network" : "input_read",
         Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId, backend });
@@ -575,15 +616,35 @@ export function createTranscribeTool({
       cancelJob();
       keepTake(take ?? (fromSample ? again : null));
       replacementError(failure);
-    }, 45000 + (source?.size || 0) / 2000); // Reading and decoding are local: give a large file 0.5 s more per MB.
+    }, limit = 45000 + (source?.size || 0) / 2000; // Reading and decoding are local: give a large file 0.5 s more per MB.
+    let timeout = setTimeout(expire, limit);
     try {
-      setProgress(3, source ? "Reading audio…" : "Fetching sample…");
+      setProgress(3, !source ? "Fetching sample…" : kind ? "Reading audio…" : CHECKING);
+      if (source && !kind) {
+        // The check may still have to download. Then reading gets its full time.
+        const reading = failure;
+        failure = UNCHECKED;
+        const problem = await (await wavInput()).recordingHeaderProblem(source);
+        if (job !== current) return;
+        failure = reading;
+        clearTimeout(timeout);
+        timeout = setTimeout(expire, limit);
+        setProgress(3, "Reading audio…");
+        if (problem) {
+          stats.stage = "decode";
+          failure = problem;
+          throw new DOMException(problem, "EncodingError");
+        }
+      }
+      // Load while reading and decoding. A take's load began with the recording.
+      engine.preload(kind !== "mic" || !!extra?.retry);
       let sampleCache, sampleCopy;
-      const sampleUrl = SAMPLES[filename]?.url;
+      const sampleUrl = sampleInfo?.url;
       if (!source) {
         try {
           sampleCache = await caches.open(sampleBucket);
           source = await sampleCache.match(sampleUrl);
+          if (source) cacheToRepair = sampleCache;
         } catch (err) {
           // Storage is optional.
           reportError("storage", err, { tool: toolId, err_site: "sample_cache" });
@@ -634,8 +695,11 @@ export function createTranscribeTool({
         }
         if (shown < totalChunks) {
           if (segments.length) {
+            // Follow the newest words, unless someone has scrolled back to read.
+            const atEnd = draft.hidden || draft.scrollHeight - draft.scrollTop - draft.clientHeight < 8;
             draft.hidden = false;
             draft.textContent = segments.join("\n\n");
+            if (atEnd) draft.scrollTop = draft.scrollHeight;
             firstWords();
           }
           if (engine.ready) processing();
@@ -783,8 +847,10 @@ export function createTranscribeTool({
       failure = "Could not read that file as audio. Try MP3, WAV, M4A, MP4, MOV or WebM.";
       processing();
       stats.stage = "decode";
-      if (incompleteWav(buffer)) {
-        failure = INCOMPLETE_WAV;
+      const problem = (await wavInput())?.wavProblem(buffer);
+      if (job !== current) return;
+      if (problem) {
+        failure = problem;
         throw new DOMException(failure, "EncodingError");
       }
       const decoding = decodeTo16kMono(buffer, source);
@@ -843,9 +909,9 @@ export function createTranscribeTool({
       hasTranscript = true;
       lastFilename = filename;
       lastTranscript = segments.join("\n\n");
-      lastLabel = site && kind === "mic" ? "Recording" : SAMPLES[filename]?.meta || filename;
-      const words = updateMeta(lastLabel);
-      if (!words) metaEl.textContent = lastLabel;
+      lastLabel = site && kind === "mic" ? "Recording" : sampleInfo?.meta || filename;
+      const words = updateMeta();
+      if (!words) showMeta(lastLabel);
       if (site) $(".tx-deck-acts").hidden = !words;
       edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
@@ -866,12 +932,18 @@ export function createTranscribeTool({
       if (job !== current) return;
       // The model can fail while the file still decodes. Its own message fits then.
       if (reported) failure = null;
-      else if (err?.message === NO_AUDIO_TRACK) failure = NO_AUDIO_TRACK;
+      else if ([NO_AUDIO_TRACK, UNCHECKED].includes(err?.message)) failure = err.message;
+      // Retry should fetch a new copy only when the saved audio itself failed.
+      if (failure && cacheToRepair) cacheToRepair.delete(sampleInfo.url).catch(error =>
+        reportError("storage", error, { tool: toolId, err_site: "sample_cache" }));
       // Report the original error before it becomes a message. Model and
       // chunk failures were reported where they happened.
+      let cause = err;
       if (!reported) {
-        if (stats.stage === "decode") reportError("input_decode", decodeFailure(err), { tool: toolId, backend });
-        else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId, backend });
+        if (stats.stage === "decode") {
+          cause = decodeFailure(err);
+          reportError("input_decode", cause, { tool: toolId, backend });
+        } else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId, backend });
         else reportError("run", err, speech);
       }
       // Audio that could not be read or decoded needs no model. Stop its early
@@ -879,8 +951,8 @@ export function createTranscribeTool({
       if (failure) engine.cancel();
       setProgress(null);
       // With a `failure` of its own, the file could not be read or decoded.
-      keepTake(take ?? (fromSample || !failure ? again : null));
-      finish("failed",stats,err);
+      keepTake(take ?? (fromSample || !failure || failure === UNCHECKED ? again : null));
+      finish("failed",stats,cause);
       if (!failure) recordBlock("transcribe", "model-run");
       replacementError(failure || modelError(err, isStandalone() || "linked"));
       if (!failure && !isStandalone()) errEl.append(" Open ", browserLink(), " to try in a browser.");
@@ -901,10 +973,7 @@ export function createTranscribeTool({
         job = null;
         setBusy(false);
         onStatus?.("Your recording stays on this device");
-        // The pressed button was disabled while this ran, so nothing has the
-        // keyboard. Give it to the transcript, unless the person moved on.
-        if (done && !container.hidden && document.hasFocus() && document.activeElement === document.body)
-          outputEl.focus({ preventScroll: true });
+        if (!container.hidden) focusIfLost(done ? outputEl : !recoveryPanel.hidden && retryBtn);
       }
     }
   }
@@ -915,10 +984,19 @@ export function createTranscribeTool({
       showError(busyNote);
       return;
     }
+    // Refuse a known bad selection before clearing a result or loading speech.
+    if (file.size === 0) {
+      fileRejected(toolId, "empty_input");
+      return replacementError("Empty file. Choose another copy.");
+    }
     if (!looksLikeMedia(file)) {
+      fileRejected(toolId, "unsupported_format");
       control("file_unsupported");
-      showError("Choose an audio file such as MP3, WAV, M4A or WebM.");
-      return;
+      return replacementError("Choose an audio or video file such as MP3, WAV, M4A, MP4, MOV or WebM.");
+    }
+    if (file.size > MAX_FILE_MB * 2 ** 20) {
+      fileRejected(toolId, "too_large");
+      return replacementError(`This file is over ${MAX_FILE_MB} MB. Choose a shorter recording or an audio-only copy.`);
     }
     return transcribe(file, file.name, undefined, undefined, via);
   }
@@ -1064,6 +1142,8 @@ export function createTranscribeTool({
         // Say why the take ended. Transcribe has cleared old notes by now; a failure replaces this one.
         if (capped) showError(`Recording stopped at ${MAX_RECORDING_MINUTES} minutes. Transcribing what you recorded.`);
       };
+      // Replay can start again while the microphone prompt is open.
+      pauseReplay();
       recorder.start();
       // Recording commits to a transcript. Load the model while the person speaks.
       engine.preload();
@@ -1223,17 +1303,23 @@ export function createTranscribeTool({
   async function exportTranscript(button) {
     if (!lastTranscript || resultWrap.hidden || button.disabled) return;
     const revision = exportRevision;
+    const start = document.activeElement, foreground = document.hasFocus();
+    const focused = start === button;
+    // Some frames never report focus. Hold back only if it moved after the press.
+    const canSelect = () => revision === exportRevision && (!foreground || document.hasFocus()) &&
+      [document.body, button, start].includes(document.activeElement);
     button.disabled = true;
     button.classList.remove("done");
     try {
       if (button === copyBtn) {
         showError("");
-        await copyResult(lastTranscript);
+        await copyResult(lastTranscript, "result", canSelect);
       } else {
         const blob = new Blob([lastTranscript + "\n"], { type: "text/plain;charset=utf-8" });
         if (!await save(blob, outputName(lastFilename, "transcript.txt"))) return;
       }
       if (revision !== exportRevision) return;
+      if (button === txtBtn && errorSource === "download") showError("");
       edited = false;
       flashDone(button);
     } catch (err) {
@@ -1241,12 +1327,17 @@ export function createTranscribeTool({
       if (button === txtBtn) reportError("export", err, { tool: toolId });
       if (revision !== exportRevision) return;
       if (button === copyBtn) {
-        outputEl.focus({ preventScroll: true });
-        window.getSelection()?.selectAllChildren(outputEl);
+        if (canSelect()) {
+          outputEl.focus();
+          window.getSelection()?.selectAllChildren(outputEl);
+        }
         showError("Clipboard blocked. Use your device’s Copy command on the transcript.");
-      } else showError("Download blocked here. Use Copy instead.");
+      } else showError("Saving is blocked here. Use Copy instead.", "alert", "download");
     } finally {
-      if (revision === exportRevision) button.disabled = false;
+      if (revision === exportRevision) {
+        button.disabled = false;
+        if (focused) focusIfLost(button);
+      }
     }
   }
   copyBtn.addEventListener("click", () => exportTranscript(copyBtn));
@@ -1303,6 +1394,7 @@ export function createTranscribeTool({
       if (typeof __SITE_BUILD__ === "undefined") void engine.warm();
       sourceStatus();
       syncHostButton();
+      loadWavInput().then(m => m.warmRecordingCheck(), () => {});
     },
     onDeactivate() {
       resetExports();

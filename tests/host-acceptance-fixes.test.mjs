@@ -56,6 +56,60 @@ test("Claude ui.domain hashes the exact MCP URL including query parameters on /m
   assert.equal(openaiAudit.result.resources[0]._meta.ui.domain, SITE);
 });
 
+test("registered audit connectors keep only the probe and valid run on browser handoffs", async () => {
+  const call = async (endpoint, name, args = {}) => {
+    const { result } = await rpc(endpoint, "tools/call", { name, arguments: args });
+    assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+    return result.structuredContent;
+  };
+  const marks = "?td_probe=audit&td_qa_run=abc123def4";
+  for (const path of ["/mcp", "/mcp/claude"]) {
+    const bare = SITE + path;
+    const audit = bare + marks + "&td_parts=1&other=ignored";
+    const route = path === "/mcp" ? SITE : SITE + "/claude";
+    const home = path === "/mcp" ? SITE + "/tools" : route + "/home";
+    const ordinary = await call(bare, "transcribe_audio");
+    assert.equal(ordinary.webUrl, route + "/transcribe");
+    const tagged = await call(audit, "transcribe_audio");
+    assert.deepEqual(tagged, { ...ordinary, webUrl: ordinary.webUrl + marks });
+    assert.equal((await call(audit, "open_tool", { tool_id: "transcribe" })).webUrl, tagged.webUrl);
+    assert.equal((await call(audit, "open_tool", { tool_id: "home" })).webUrl, home + marks);
+    assert.equal((await call(audit, "open_tool", { tool_id: "missing" })).drawerUrl,
+      path === "/mcp" ? SITE + "/" + marks + "#drawer" : home + marks);
+    for (const args of [{}, { query: "transcribe a recording" }]) {
+      const { readyNow } = await call(audit, "find_tool", args);
+      assert.ok(readyNow.length);
+      for (const t of readyNow) assert.equal(t.webUrl, route + "/" + t.id + marks);
+      for (const t of (await call(bare, "find_tool", args)).readyNow) assert.equal(t.webUrl, route + "/" + t.id);
+    }
+    const missing = await call(audit, "find_tool", { query: "unrecognizedxyz" });
+    assert.ok(missing.note.includes(path === "/mcp" ? SITE + "/" + marks + "#drawer" : home + marks));
+    const next = bare + "?td_probe=audit&td_qa_run=not-a-run";
+    assert.equal((await call(next, "transcribe_audio")).webUrl, ordinary.webUrl + "?td_probe=audit");
+    assert.deepEqual(await call(bare + "?td_qa_run=abc123def4", "transcribe_audio"), ordinary);
+    assert.deepEqual(await call(bare, "transcribe_audio"), ordinary);
+  }
+  const endpoint = SITE + "/mcp" + marks;
+  const text = "North pier & station";
+  for (const name of ["read_aloud", "open_tool"]) {
+    const args = { text, voice: "bm_george", ...(name === "open_tool" && { tool_id: "voice" }) };
+    const result = await call(endpoint, name, args);
+    const link = new URL(result.webUrl);
+    assert.equal(link.search, "?voice=bm_george&" + marks.slice(1));
+    assert.equal(new URLSearchParams(link.hash.slice(1)).get("text"), text);
+    assert.equal(result.text, text);
+    // The query counts toward the 2,048-character ceiling too.
+    const nearLimit = { ...args, text: "é".repeat(331) };
+    assert.ok(new URL((await call(SITE + "/mcp", name, nearLimit)).webUrl).hash);
+    const marked = await call(endpoint, name, nearLimit);
+    assert.equal(new URL(marked.webUrl).hash, "");
+    assert.match(marked.note, /Paste the script again/);
+    const long = await call(endpoint, name, { ...args, text: "A".repeat(1201) });
+    assert.equal(new URL(long.webUrl).hash, "");
+    assert.match(long.note, /Paste the script again/);
+  }
+});
+
 test("cutout passes Blobs rather than blob: URLs to infer()", () => {
   const vision = readFileSync(new URL("../src/tools/local-vision.js", import.meta.url), "utf8");
   assert.doesNotMatch(vision, /infer\(ctx,\s*"cutout",\s*url\)/);
@@ -78,7 +132,7 @@ test("copyResult falls back to execCommand when async clipboard is blocked and t
       return {
         tagName: tag.toUpperCase(),
         value: "",
-        style: {},
+        style: { setProperty() {} },
         attrs: {},
         removed: false,
         setAttribute(k, v) { this.attrs[k] = v; },
@@ -152,7 +206,7 @@ test("Clean Audio falls back to Web Audio PCM playback when CSP blocks blob: med
   class FakeNode {
     constructor(tag) {
       Object.assign(this, {
-        tagName: tag.toUpperCase(), children: [], parentNode: null, style: {}, dataset: {},
+        tagName: tag.toUpperCase(), children: [], parentNode: null, style: { setProperty() {} }, dataset: {},
         attributes: {}, textContent: "", paused: true, ended: false, currentTime: 0,
         duration: NaN, playbackRate: 1, readyState: 0, error: null, isConnected: true, listeners: {},
       });

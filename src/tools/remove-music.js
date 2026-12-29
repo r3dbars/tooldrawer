@@ -3,9 +3,10 @@
 // background music on-device via SCNet in a dedicated Web Worker, and offers
 // instant zero-glitch 3-way A/B/C playback (Voice only / Original / Music only)
 // plus one-click stereo WAV export.
+import { finiteSample } from "./mono.js";
 import { assetBase } from "./asset-base.js";
 import { button, el, line, nextTask, outputName, save } from "./controls.js";
-import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
+import { audioFallback, mayBeMp4, NO_AUDIO_TRACK } from "./mp4-audio.js";
 import { nextSteps, resultFile } from "./next-steps.js";
 import {
   encodeStereoWav,
@@ -23,9 +24,11 @@ import {
 import { transport, waveform } from "./transport.js";
 import { workerLoad } from "./worker-load.js";
 import { videoWorker } from "./video-worker.js";
-import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
+import { INCOMPLETE_WAV, AUDIO_ADVICE, recordingProblem } from "./wav-input.js";
 import { actionKey } from "../ui/components/controls.js";
 import { firstValue, outcome, reportError } from "../ui/metrics.js";
+import { shortRecordings } from "./device.js";
+import { drawerDiagnostic } from "../telemetry/vocab.js";
 import { MAX_BROWSER_AUDIO_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES } from "./limits.js";
 
 const TOOL_ID = "remove-music";
@@ -42,15 +45,6 @@ function markReported(err) {
     }
   } catch {}
   return err;
-}
-
-function isSmallDevice() {
-  const nav = globalThis.navigator;
-  const ua = String(nav?.userAgent || "");
-  if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
-  if (nav?.platform === "MacIntel" && (nav?.maxTouchPoints || 0) > 1) return true;
-  if (globalThis.matchMedia?.("(pointer: coarse)").matches) return true;
-  return typeof globalThis.innerWidth === "number" && globalThis.innerWidth > 0 && globalThis.innerWidth < 640;
 }
 
 function bindGroupArrows(group) {
@@ -92,17 +86,17 @@ export function downmixMultichannelToStereo(buffer) {
     // L, R, C
     const c = buffer.getChannelData(2);
     for (let i = 0; i < len; i++) {
-      const cv = SQRT1_2 * c[i];
-      srcL[i] = ch0[i] + cv;
-      srcR[i] = ch1[i] + cv;
+      const cv = SQRT1_2 * finiteSample(c[i]);
+      srcL[i] = finiteSample(ch0[i]) + cv;
+      srcR[i] = finiteSample(ch1[i]) + cv;
     }
   } else if (ch === 4) {
     // Quad: L, R, Ls, Rs
     const ls = buffer.getChannelData(2);
     const rs = buffer.getChannelData(3);
     for (let i = 0; i < len; i++) {
-      srcL[i] = ch0[i] + SQRT1_2 * ls[i];
-      srcR[i] = ch1[i] + SQRT1_2 * rs[i];
+      srcL[i] = finiteSample(ch0[i]) + SQRT1_2 * finiteSample(ls[i]);
+      srcR[i] = finiteSample(ch1[i]) + SQRT1_2 * finiteSample(rs[i]);
     }
   } else if (ch === 5) {
     // 5.0: L, R, C, Ls, Rs
@@ -110,21 +104,23 @@ export function downmixMultichannelToStereo(buffer) {
     const ls = buffer.getChannelData(3);
     const rs = buffer.getChannelData(4);
     for (let i = 0; i < len; i++) {
-      const cv = SQRT1_2 * c[i];
-      srcL[i] = ch0[i] + cv + SQRT1_2 * ls[i];
-      srcR[i] = ch1[i] + cv + SQRT1_2 * rs[i];
+      const cv = SQRT1_2 * finiteSample(c[i]);
+      srcL[i] = finiteSample(ch0[i]) + cv + SQRT1_2 * finiteSample(ls[i]);
+      srcR[i] = finiteSample(ch1[i]) + cv + SQRT1_2 * finiteSample(rs[i]);
     }
   } else {
-    // ITU-R 5.1 (L, R, C, LFE, Ls, Rs) and 7.1 (+ Bl, Br)
+    // 5.1 and 7.1 have paired surrounds. In 6.1 the back center comes
+    // before the side pair. Keep dialogue and surrounds, omit the LFE.
     const c = buffer.getChannelData(2);
-    const ls = buffer.getChannelData(4);
-    const rs = buffer.getChannelData(5);
+    const back = ch === 7 ? buffer.getChannelData(4) : null;
+    const ls = buffer.getChannelData(ch === 7 ? 5 : 4);
+    const rs = buffer.getChannelData(ch === 7 ? 6 : 5);
     const bl = ch >= 8 ? buffer.getChannelData(6) : null;
     const br = ch >= 8 ? buffer.getChannelData(7) : null;
     for (let i = 0; i < len; i++) {
-      const cv = SQRT1_2 * c[i];
-      srcL[i] = ch0[i] + cv + SQRT1_2 * ls[i] + (bl ? SQRT1_2 * bl[i] : 0);
-      srcR[i] = ch1[i] + cv + SQRT1_2 * rs[i] + (br ? SQRT1_2 * br[i] : 0);
+      const cv = SQRT1_2 * finiteSample(c[i]) + (back ? 0.5 * finiteSample(back[i]) : 0);
+      srcL[i] = finiteSample(ch0[i]) + cv + SQRT1_2 * finiteSample(ls[i]) + (bl ? SQRT1_2 * finiteSample(bl[i]) : 0);
+      srcR[i] = finiteSample(ch1[i]) + cv + SQRT1_2 * finiteSample(rs[i]) + (br ? SQRT1_2 * finiteSample(br[i]) : 0);
     }
   }
 
@@ -159,8 +155,32 @@ export async function resampleBufferToStereo(buffer, targetRate, options) {
   signal?.throwIfAborted();
 
   const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  // Web Audio has speaker downmix rules for quad and 5.1. With other
+  // multichannel layouts it can silently discard everything past L and R.
+  const channels = buffer.numberOfChannels;
+  const explicitMix = channels > 2 && channels !== 4 && channels !== 6;
+  const nativeMix = channels > 2 && !explicitMix && typeof Offline === "function";
   const canUseSinc = buffer.sampleRate === targetRate ||
     sincFilterFloatCount(buffer.sampleRate, targetRate) <= maxFilterFloats;
+
+  // Web Audio spreads an invalid center sample to both speakers. Repair
+  // only the damaged channel in the decoder's private buffer, before mixing.
+  if (nativeMix) {
+    let lastYield = performance.now();
+    const step = 1 << 18;
+    for (let c = 0; c < channels; c++) {
+      const samples = buffer.getChannelData(c);
+      for (let start = 0; start < samples.length; start += step) {
+        const end = Math.min(samples.length, start + step);
+        for (let i = start; i < end; i++) if (!Number.isFinite(samples[i])) samples[i] = 0;
+        if (yieldTask && performance.now() - lastYield >= yieldIntervalMs) {
+          await yieldTask();
+          signal?.throwIfAborted();
+          lastYield = performance.now();
+        }
+      }
+    }
+  }
 
   // When the sinc filter table would exceed the memory cap (extreme sample-rate
   // ratios), fall back to Web Audio OfflineAudioContext resampling off-thread.
@@ -174,7 +194,15 @@ export async function resampleBufferToStereo(buffer, targetRate, options) {
     const outLen = resampledLength(buffer.length, buffer.sampleRate, targetRate);
     const offline = new Offline(2, outLen, targetRate);
     const src = offline.createBufferSource();
-    src.buffer = buffer;
+    if (explicitMix) {
+      const { srcL, srcR } = downmixMultichannelToStereo(buffer);
+      const stereo = offline.createBuffer(2, buffer.length, buffer.sampleRate);
+      stereo.copyToChannel(srcL, 0);
+      stereo.copyToChannel(srcR, 1);
+      src.buffer = stereo;
+    } else {
+      src.buffer = buffer;
+    }
     src.connect(offline.destination);
     src.start(0);
     const rendered = await offline.startRendering();
@@ -182,10 +210,9 @@ export async function resampleBufferToStereo(buffer, targetRate, options) {
     return rendered;
   }
 
-  // For multichannel (>2ch) inputs, prefer OfflineAudioContext's stereo downmix
-  // when available (e.g. ITU-R 5.1/7.1), then resample with the shared sinc filter.
+  // Let the browser mix its supported layouts, then apply the shared sinc filter.
   let stereo = buffer;
-  if (buffer.numberOfChannels > 2 && typeof Offline === "function") {
+  if (nativeMix) {
     try {
       const offline = new Offline(2, buffer.length, buffer.sampleRate);
       const src = offline.createBufferSource();
@@ -228,6 +255,7 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal, optio
     yieldTask = nextTask,
     yieldIntervalMs = 8,
     blockFrames,
+    status,
   } = options;
   signal?.throwIfAborted();
   if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
@@ -238,7 +266,8 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal, optio
   try {
     data = await file.arrayBuffer();
     signal?.throwIfAborted();
-    if (incompleteWav(data)) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
+    const problem = await recordingProblem(data, undefined, { signal, status });
+    if (problem) throw new DOMException(problem, "EncodingError");
 
     // Decode 1-2 channel uncompressed PCM/IEEE-float WAVs directly with the same
     // parser and Blackman-windowed-sinc resampler as the CLI/MCP so browser and
@@ -271,10 +300,12 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal, optio
       throw Object.assign(new Error("This browser cannot decode audio files."), { code: "not_supported" });
     }
     const decoder = new Offline(2, 1, SCNET_SAMPLE_RATE);
+    const canRetry = mayBeMp4(data);
     try {
       buffer = await decoder.decodeAudioData(data);
     } catch (decodeError) {
       signal?.throwIfAborted();
+      if (!canRetry) throw decodeError;
       // WebKit rejects some iPhone .mov/.mp4 containers in decodeAudioData but
       // decodes their AAC track as standalone ADTS.
       const retry = await file.arrayBuffer().catch(() => null);
@@ -283,10 +314,11 @@ export async function decodeStereoAudio(file, maxSeconds, tooLong, signal, optio
       if (!adts) throw decodeError;
       buffer = await new Offline(2, 1, SCNET_SAMPLE_RATE).decodeAudioData(adts);
     }
+    if (!buffer.length || !buffer.numberOfChannels) throw new DOMException("No audio", "EncodingError");
   } catch (error) {
     if (signal?.aborted || error?.code === "too_large" || error?.code === "not_supported") throw error;
-    reportError(data ? "input_decode" : "input_read", error, { tool: TOOL_ID });
-    if (error?.message === INCOMPLETE_WAV || error?.message === NO_AUDIO_TRACK) throw markReported(error);
+    reportError(data ? "input_decode" : "input_read", drawerDiagnostic(error), { tool: TOOL_ID });
+    if (AUDIO_ADVICE.includes(error?.message) || error?.message === NO_AUDIO_TRACK) throw markReported(error);
     throw markReported(
       new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"),
     );
@@ -703,7 +735,7 @@ function runWorkerSeparation(ctx, load, { mixL, mixR, sampleRate, small }) {
 
 export async function runRemoveMusic(ctx, files) {
   const file = files[0];
-  const small = isSmallDevice();
+  const small = shortRecordings();
   const maxSeconds = small ? MAX_SECONDS_SMALL : MAX_SECONDS_DESKTOP;
   const maxMinutes = Math.round(maxSeconds / 60);
 
@@ -713,6 +745,7 @@ export async function runRemoveMusic(ctx, files) {
     maxSeconds,
     `Choose a recording under ${maxMinutes} minutes to separate on this device.`,
     ctx.signal,
+    { status: ctx.status },
   );
   ctx.signal.throwIfAborted();
   const { sampleRate } = decoded;
@@ -895,15 +928,14 @@ export async function runRemoveMusic(ctx, files) {
     }
   });
 
-  const statsLine = el("p", "rm-stats", "Both files are 44.1 kHz stereo WAV.");
-
-  const moreBody = el("div", "rm-more-body");
-  if (next) moreBody.append(el("p", "rm-stats", "Continue with Voice only"), next);
-  moreBody.append(statsLine);
-
-  const more = el("details", "more");
-  more.ontoggle = () => { if (more.open) report("more_opened"); };
-  more.append(el("summary", "", "More options"), moreBody);
+  // Nothing to open without another tool to continue in.
+  const more = next && el("details", "more");
+  if (more) {
+    const moreBody = el("div", "rm-more-body");
+    moreBody.append(el("p", "rm-stats", "Continue with Voice only"), next);
+    more.ontoggle = () => { if (more.open) report("more_opened"); };
+    more.append(el("summary", "", "More options"), moreBody);
+  }
 
   function selectTab(next) {
     if (activeTab === next) return;
@@ -920,7 +952,7 @@ export async function runRemoveMusic(ctx, files) {
     engine.select(next);
   }
 
-  ctx.show(tabs, deck, keys, more);
+  ctx.show(tabs, deck, keys, ...(more ? [more] : []));
   engine.ready();
 
   if (warningText) {

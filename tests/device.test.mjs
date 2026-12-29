@@ -1,7 +1,7 @@
 // How each kind of device is treated, by every rule that asks what device it is.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handheld, limitedDevice, slowConnection } from "../src/tools/device.js";
+import { handheld, limitedDevice, shortRecordings, slowConnection } from "../src/tools/device.js";
 import { loadsEarly } from "../src/tools/capabilities.js";
 import { helperCount } from "../src/tools/engine.js";
 import { cutoutThreads, upscaleThreads } from "../src/tools/inference.js";
@@ -38,4 +38,23 @@ test("data saver, 2G and 3G count as slow, and a browser that does not tell does
     assert.equal(loadsEarly({ ...windows, connection }), false, JSON.stringify(connection));
   }
   for (const connection of [undefined, {}, { effectiveType: "4g", downlink: 1.65 }]) assert.equal(slowConnection(connection), false, JSON.stringify(connection));
+});
+
+test("Remove Background Music promises and applies the shorter limit on phones, tablets, touch screens and narrow windows", t => {
+  const set = (name, value) => {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    t.after(() => before ? Object.defineProperty(globalThis, name, before) : delete globalThis[name]);
+  };
+  const asks = (navigator, width, coarse) => {
+    set("navigator", navigator);
+    set("innerWidth", width);
+    set("matchMedia", query => ({ matches: coarse && query === "(pointer: coarse)" }));
+    return shortRecordings();
+  };
+  assert.equal(asks(mac, 1280, false), false);
+  assert.equal(asks(mac, 500, false), true);
+  assert.equal(asks(windows, 1280, true), true);
+  assert.equal(asks(devices["iPad"], 1180, false), true);
+  assert.equal(asks(devices["Android phone"], 844, false), true);
 });

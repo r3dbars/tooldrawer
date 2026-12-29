@@ -9,11 +9,12 @@
 import { test, expect } from "@playwright/test";
 import { appendScores, score } from "../../scripts/loop/contracts.mjs";
 
-test.use({ browserName: "webkit", channel: "", launchOptions: {}, bypassCSP: true, hasTouch: true });
+test.use({ browserName: "webkit", channel: "", bypassCSP: true, hasTouch: true,
+  launchOptions: { executablePath: process.env.QA_WEBKIT_PATH || undefined } });
 
 const FOREIGN = "https://injected.example/content.js";
 
-test("@telemetry @voice WebKit: a muted cross-origin script error is not reported as our failure", async ({ page }) => {
+test("@telemetry @voice WebKit: a muted cross-origin script error is not reported as our failure", { tag: "@webkit" }, async ({ page }) => {
   const events = [];
   // Every event, basic ones included: production saw this on basic website reports.
   await page.route(/\/api\/(panel-)?events$/, async route => {

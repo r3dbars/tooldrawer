@@ -192,26 +192,27 @@ test("@site @desktop Clear cache deletes a saved image model after a beta ends, 
   await page.getByRole("button", { name: "How it works" }).click();
   const clear = page.locator("#clearCacheBtn"), line = page.locator("#cacheInfo");
   const press = async answer => {
-    const asked = page.waitForEvent("dialog").then(async dialog => { await dialog[answer](); return dialog.message(); });
     await clear.click();
-    expect(await asked).toContain("including the image model");
+    const box = page.getByRole("dialog", { name: "including the image model" });
+    await box.getByRole("button", { name: answer, exact: true }).click();
+    await expect(box).toHaveCount(0);
     await expect(clear).toBeEnabled({ timeout: 15_000 });
     await expect(clear).toHaveText("Clear cache");
   };
 
-  await press("dismiss");
+  await press("Keep them");
   expect(await folders()).toEqual(all);
 
   // Another tab is drawing or downloading.
   const tab = await context.newPage();
   await tab.goto("/upscale");
   await tab.evaluate(() => new Promise(taken => navigator.locks.request("td-klein", () => new Promise(free => { window.free = free; taken(); }))));
-  await press("accept");
+  await press("Clear");
   await expect(line).toContainText("The image model is in use");
   expect(await folders()).toEqual(all);
   await tab.close();
 
-  await press("accept");
+  await press("Clear");
   await expect(line).toContainText("Local cache");
   expect(await folders()).toEqual(others);
 });

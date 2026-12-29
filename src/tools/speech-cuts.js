@@ -47,9 +47,21 @@ export function speechSpan(pcm, rate) {
   const sorted = level.slice().sort(), floor = sorted[Math.floor(frames * .1)], peak = sorted[Math.floor(frames * .99)];
   if (!(peak > -80 && peak - floor >= 12)) return null;
   const quiet = Math.max(-80, peak - 40, Math.min(peak - 12, floor + .35 * (peak - floor)));
-  let first = 0, last = frames;
-  while (level[first] <= quiet) first++;
-  while (level[last - 1] <= quiet) last--;
-  const from = Math.max(0, first * hop - pad), to = Math.min(pcm.length, last * hop + pad);
-  return from || to < pcm.length ? [from, to] : null;
+  const padded = (first, last) => {
+    const from = Math.max(0, first * hop - pad), to = Math.min(pcm.length, (last + 1) * hop + pad);
+    return from || to < pcm.length ? [from, to] : null;
+  };
+  const loud = db => db > quiet;
+  const span = padded(level.findIndex(loud), level.findLastIndex(loud));
+  if (span) return span;
+
+  // Clicks can pin both edges, leaving nothing to trim. Only then look
+  // for three active frames in 120 ms (one click can touch two). Listen
+  // down to 3 dB above the room so a quiet first speaker stays in range.
+  const audible = Math.min(quiet, Math.max(-80, floor + 3));
+  const active = [];
+  for (let f = 0; f < frames; f++) if (level[f] > audible) active.push(f);
+  const first = active.find((f, i) => active[i + 2] - f < 6);
+  if (first === undefined) return null;
+  return padded(first, active.findLast((f, i) => f - active[i - 2] < 6));
 }

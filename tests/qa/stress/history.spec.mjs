@@ -18,7 +18,11 @@ async function editVoice(page) {
 
 test("@site Back and Forward revisit each tool with drafts intact", async ({ page }) => {
   await page.goto("/#drawer");
-  await page.locator('.dr-item[data-tool="voice"]').click();
+  await expect(page.locator("#pull")).toHaveAttribute("aria-expanded", "true");
+  const voice = page.locator("#drawer").getByRole("link", { name: "Text to Speech", exact: true });
+  await expect(voice).toHaveAttribute("href", "/voice");
+  await voice.click();
+  await expect(page).toHaveURL("/voice");
   await editVoice(page);
   await switchTool(page, "transcribe");
   await switchTool(page, "cutout");

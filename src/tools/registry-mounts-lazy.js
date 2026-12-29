@@ -15,7 +15,8 @@ export function loadTool(id) {
   const key = id === "voice" || id === "transcribe" ? id : "tool:" + id;
   if (!loads.has(key)) {
     const p = (async () => {
-      if (!toolById(id) && !catalogReady()) await ensureCatalog();
+      // A directory row names the destination but cannot mount a panel.
+      if ((!existing || existing.directoryOnly) && !catalogReady()) await ensureCatalog();
       const def = toolById(id);
       if (!def || def.mount) return;
       if (((typeof __FLUX_DEV__ !== "undefined" && __FLUX_DEV__) ||

@@ -113,6 +113,25 @@ describe("saved results", () => {
   const assertMatchesSchema = (name, body) =>
     assert.equal(new AjvJsonSchemaValidator().getValidator(findTool(name).jsonSchema.output)(body).errorMessage, undefined, name);
 
+  it("cancels every CLI job and removes its signal handlers", async t => {
+    const signals = ["SIGINT", "SIGTERM"];
+    const handlers = () => signals.map(name => process.listeners(name));
+    const before = handlers();
+    t.mock.method(globalThis, "standIn", (_name, { signal }) => {
+      assert.ok(signal instanceof AbortSignal);
+      const added = handlers()[0].filter(handler => !before[0].includes(handler));
+      assert.equal(added.length, 1);
+      added[0]("SIGINT", 2);
+      signal.throwIfAborted();
+    });
+    for (const [name, args] of Object.entries(saved)) {
+      const { code, body } = await json([...args, "--offline", "--json"]);
+      assert.equal(code, 1, name);
+      assert.equal(body.error.code, "aborted", name);
+      assert.deepEqual(handlers(), before, name);
+    }
+  });
+
   for (const { cliName: name } of LOCAL_TOOLS) {
     it(`${name} --json is a short receipt with the path, and --full has every field`, async () => {
       const args = saved[name];
@@ -216,6 +235,27 @@ describe("batch", () => {
     const io = { runBatch: async () => ({ ...summary, warning: "Check the manifest." }) }, args = ["batch", "a.txt", "--steps", "speak", "-o", "/out"];
     assert.match((await run(args, io)).stdout, /100 of 100 done · Check the manifest\./);
     assert.deepEqual(await run([...args, "--quiet"], io), { code: 0, stdout: "/out\n", stderr: "Check the manifest.\n" });
+  });
+
+  it("lists the blocker once and keeps every pending item in the JSON preview", async () => {
+    const items = [
+      { index: 1, reason: "missing_input" },
+      ...Array.from({ length: 100 }, (_, i) => ({ index: i + 2, reason: "fail_fast" })),
+    ];
+    const preview = {
+      ok: true, dryRun: true, total: items.length, wouldRun: 0, skipped: 0, blocked: 1, pending: 100,
+      collisions: 0, unsupported: 0, omitted: { files: 1, folders: 1 }, estimatedDownloadBytes: 0,
+      readiness: { status: "no-work", missingBytes: 0, tools: [] }, items,
+    };
+    const args = ["batch", "/in", "--steps", "transcribe", "-o", "/out", "--dry-run", "--fail-fast", "--offline"];
+    const io = { runBatch: async () => preview };
+    const { stdout, code } = await run(args, io);
+    assert.equal(code, 0);
+    assert.match(stdout, /1 blocked · 100 pending/);
+    assert.match(stdout, /Item 1 · missing input/);
+    assert.doesNotMatch(stdout, /fail.fast|Item 2/);
+    assert.match(stdout, /excluded files 1 · excluded subfolders 1/);
+    assert.deepEqual((await json([...args, "--json"], io)).body, preview);
   });
 
   it("accepts CLI and MCP batch steps and passes canonical names to the planner", async () => {

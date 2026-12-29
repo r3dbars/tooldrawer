@@ -34,6 +34,17 @@ export async function sha256Hex(bytes) {
   return Array.from(hash, b => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Edit and Reframe pin the same speech detector. Check the other bucket
+// inside cachedModel's lock, leaving its owner's copy untouched.
+export async function borrowedAsset(bucket, url, pin) {
+  try {
+    const hit = await globalThis.caches?.match(url, { cacheName: bucket });
+    if (hit?.status !== 200) return;
+    const bytes = new Uint8Array(await hit.arrayBuffer());
+    if (bytes.length === pin.bytes && await sha256Hex(bytes) === pin.sha256) return bytes;
+  } catch { /* A blocked or damaged copy must not prevent a normal download. */ }
+}
+
 function integrityOf(hex) {
   return "sha256-" + btoa(String.fromCharCode(...hex.match(/../g).map(x => parseInt(x, 16))));
 }

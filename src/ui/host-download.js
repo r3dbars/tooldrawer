@@ -1,6 +1,6 @@
 // Only installed in the MCP frame. A host save shares file contents, even
 // when it posts no chat message. Never retry it without another confirmation.
-import { el, button, line, setHostSave, browserLink, revokeAfterDownload } from "../tools/controls.js";
+import { el, button, line, setHostSave, browserLink, browserAddress, revokeAfterDownload } from "../tools/controls.js";
 import { reportError } from "./metrics.js";
 
 // A failure with no thrown error (host refusal, missing capability) still
@@ -52,10 +52,12 @@ async function base64(blob, signal) {
   return encoded;
 }
 
-export function installHostDownloads(app) {
+export function installHostDownloads(app, state = {}) {
   let pending;
   setHostSave(async (blob, name, report, info) => {
-    if (pending) return false;
+    // close() clears open immediately, but its close event runs in a later task.
+    if (pending?.open) return false;
+    pending?.remove();
     const start = performance.now();
     report("requested", info);
     let closeAction = "declined", encode_ms;
@@ -133,21 +135,29 @@ export function installHostDownloads(app) {
         try {
           area.value = await blob.text();
         } catch (error) {
+          if (!dialog.open) return;
           failed(error);
           throw error;
         }
         if (!dialog.open) return;
         content.insertBefore(area, actions);
       } else {
-        message.append(directOnly ? "If the download is blocked, open the tool in a browser and run it there to save a copy." : "Open the tool in a browser and run it there to save a copy.");
+        // Keep the existing file in reach before suggesting a second run.
+        if (local) {
+          message.append("Choose Download directly to save this file. If that’s blocked, open the tool in a browser and run it again.");
+          local.className = "studio-btn primary";
+        } else {
+          message.append("Open the tool in a browser and run it there to save a copy.");
+        }
         const id = document.querySelector("main:not([hidden])").dataset.panel;
-        const link = browserLink(app, id);
-        link.className = "studio-btn primary";
+        const link = browserLink(app, id, state.browserQuery);
+        link.className = local ? "studio-btn" : "studio-btn primary";
         link.textContent = "Open tool";
         link.setAttribute("data-td-control", "delivery.open_in_browser");
-        actions.prepend(link);
+        if (local) actions.append(link);
+        else actions.prepend(link);
         if (!app.getHostCapabilities()?.openLinks) {
-          message.append(" ", link.href);
+          message.append(" ", browserAddress(link));
           message.style.userSelect = "text";
         }
       }
@@ -196,14 +206,14 @@ export function installHostDownloads(app) {
       dialog.showModal();
       close.focus({ preventScroll: true });
       if (directOnly) {
-        await fallback("unsupported", "This " + (isVideo ? "video" : "WAV") + " is too large to send through chat. Choose Download directly to keep it on this device.");
+        await fallback("unsupported", "This " + (isVideo ? "video" : "WAV") + " is too large to send through chat.");
       } else if (app.getHostCapabilities()?.downloadFile) {
         message.textContent = "Allow this chat app to receive the contents of " + name + " for download? ToolDrawer won’t add it to the assistant’s context.";
         // The host protocol still requires a single base64 string. Warn
         // before allocating that copy and offer a low-memory alternative.
         if (!isText && blob.size >= 32 * 1024 * 1024) {
           message.append(" This " + Math.ceil(blob.size / 1048576) + " MiB file needs extra memory. To save outside chat, rerun in ");
-          const large = browserLink(app, document.querySelector("main:not([hidden])").dataset.panel);
+          const large = browserLink(app, document.querySelector("main:not([hidden])").dataset.panel, state.browserQuery);
           large.setAttribute("data-td-control", "delivery.large_file_browser");
           message.append(large, ".");
         }
@@ -212,7 +222,7 @@ export function installHostDownloads(app) {
         finish("dialog_opened");
       } else {
         failed(reason("host_unsupported", "Host cannot download files"));
-        await fallback("unsupported", "This chat cannot save files.");
+        await Promise.race([closed, fallback("unsupported", "This chat cannot save files.")]);
       }
       await closed;
       if (closeAction) finish(dialog.returnValue === "saved" ? "host_confirmed" : closeAction);
@@ -224,7 +234,7 @@ export function installHostDownloads(app) {
       }
       controller.abort();
       dialog.remove();
-      pending = null;
+      if (pending === dialog) pending = null;
     }
   });
 }

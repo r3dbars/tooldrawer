@@ -1,6 +1,7 @@
 // Correcting captions a sentence at a time, checking the words on the video, then saving them.
 // Timed words stand in for the transcriber, so nothing here downloads a model.
 import { readFile } from "node:fs/promises";
+import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { test, expect, download } from "./fixture.mjs";
 import { videoStats } from "./helpers/video.mjs";
 
@@ -111,7 +112,7 @@ for (const [device, use] of [
     await expect.poll(time).toBeGreaterThan(2);
     expect(await time()).toBeLessThan(4);
     await expect(cc.locator(".cc-stage video")).toHaveJSProperty("paused", true);
-    await expect(cc.locator(".cc-stage")).toBeInViewport({ ratio: 0.5 });
+    await expect(cc.locator(".cc-stage")).toBeInViewport({ ratio: 0.45 }); // with the page scrolled to its end on a laptop
     await press(first);
     await expect.poll(time).toBeLessThan(1.7);
 
@@ -174,6 +175,42 @@ test("@add-captions replay stops on the chosen line and normal playback continue
   expect(await time()).toBeLessThan(2.1);
   await button("Play").click();
   await expect.poll(time).toBeGreaterThan(2.1);
+});
+
+test("@add-captions a silent clip needs timed words and saves captions without an audio track", async ({ page }) => {
+  const buffer = await readFile("public/examples/story.mp4");
+  // Remove the audio track without shifting the picture's byte offsets.
+  const track = buffer.lastIndexOf("trak", buffer.indexOf("soun"));
+  expect(track).toBeGreaterThan(0);
+  buffer.write("free", track);
+  const clip = { name: "silent.mp4", mimeType: "video/mp4", buffer };
+  const times = { name: "words.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ words: WORDS })) };
+  const workers = [];
+  page.context().on("request", req => {
+    if (/edit-video-runtime\/worker\.js/.test(req.url())) workers.push(req.url());
+  });
+  await page.goto("/add-captions");
+  const panel = page.locator('main[data-panel="add-captions"]'), pick = panel.locator('input[type="file"]');
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await pick.setInputFiles(clip);
+  await expect(panel.locator(".readout")).toContainText("This video has no audio track");
+  await pick.setInputFiles([times, clip]);
+  await expect(button("Save video")).toBeEnabled();
+  await button("Start over").click();
+  await pick.setInputFiles([clip, times]);
+  await button("Classic").click();
+  const bytes = await download(page, button("Save video"), /silent-captioned\.(mp4|webm)$/);
+  const saved = new Input({ source: new BufferSource(bytes), formats: ALL_FORMATS });
+  try {
+    expect(await saved.getPrimaryAudioTrack()).toBeNull();
+    expect(await saved.computeDuration()).toBeCloseTo(4.75, 1);
+  } finally {
+    saved.dispose();
+  }
+  const [talking, after] = await darkBelow(page, bytes, [1.2, 4.5]);
+  expect(talking).toBeGreaterThan(0.05);
+  expect(after).toBeLessThan(0.01);
+  expect(workers).toEqual([]);
 });
 
 test("@add-captions the saved video has the corrected sentences", async ({ page }) => {

@@ -55,8 +55,11 @@ export function kittenRuntime(persist = false, report) {
       try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); }
       catch (error) { cachePromise = null; storageNote(error); }
       try {
-        const hit = await cache?.match(url);
-        if (hit) {
+        // A second tab may have replaced the response while we hashed it.
+        // Recheck once on damage. Only a verified download replaces the key.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const hit = await cache?.match(url);
+          if (!hit) break;
           const data = await hit.arrayBuffer();
           if (await valid(data, digest)) {
             marks?.("cache_hit", now() - began);
@@ -64,7 +67,6 @@ export function kittenRuntime(persist = false, report) {
             return data;
           }
           storageNote(null, "hash_mismatch", "model_verify");
-          await cache.delete(url);
         }
       } catch (error) { storageNote(error); }
       if (cache) marks?.("cache_miss", now() - began);

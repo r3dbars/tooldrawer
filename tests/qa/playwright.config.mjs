@@ -9,7 +9,12 @@ const port = Number(process.env.QA_PORT || 8937);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const host = "127.0.0.1:" + port;
 const baseURL = "http://" + host;
-const out = root + "dist/qa" + (process.env.QA_PORT ? "-" + port : "");
+// A proof uses its own temporary directory, even if a prior QA run used this port.
+// Accept only a mkdtemp basename because the Worker path goes into a shell command.
+const proofDir = process.env.TD_QA_PROOF_DIR;
+if (proofDir && !/^qa-proof-[a-zA-Z0-9]{6}$/.test(proofDir)) throw Error("Invalid proof directory");
+const out = root + "dist/" + (proofDir || "qa" + (process.env.QA_PORT ? "-" + port : ""));
+const worker = proofDir ? proofDir + "/worker" : "qa-worker-" + port;
 // One QA run id per invocation (or the runner's QA_RUN). Workers inherit it, audit
 // requests carry it, and the JSON report keeps it in config.metadata.qa_run so the
 // results and the run's events can be joined. See docs/browser-qa.md.
@@ -29,7 +34,7 @@ export default defineConfig({
   webServer: {
     command: "npm run dev -- --local --ip 127.0.0.1 --port " + port +
       " --inspector-port 0 --local-upstream " + host +
-      " --persist-to dist/qa-worker-" + port + " --show-interactive-dev-session=false",
+      " --persist-to dist/" + worker + " --show-interactive-dev-session=false",
     cwd: root, url: baseURL + "/health", reuseExistingServer: false,
   },
   use: {

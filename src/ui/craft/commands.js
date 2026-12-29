@@ -4,6 +4,8 @@ import { shortcutsFor, ariaKeys } from "./shortcuts.js";
 import { installFeedback } from "./feedback.js";
 import { installSkip } from "./skip.js";
 import { control } from "../metrics.js";
+import { sheetOpened } from "../sheet-back.js";
+import { cross, openHelp } from "./guide.js";
 export { layoutGuide } from "./guide.js";
 
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
@@ -34,7 +36,7 @@ export function install() {
   dialog.innerHTML = `<div class="td-filter"><span></span>
     <input autofocus type="search" placeholder="Find an action…" autocomplete="off" spellcheck="false"
       role="combobox" aria-label="Find an action" aria-autocomplete="list" aria-expanded="true" aria-controls="td-list">
-    <button aria-label="Close actions" data-close>${touch ? "Close" : "Esc"}</button></div>
+    <button aria-label="Close actions" data-close${touch ? ` class="x-btn">${cross}` : ">Esc"}</button></div>
     <div id="td-list" role="listbox" aria-label="Available actions"></div>
     <p role="status" hidden>No matching actions</p>
     <details><summary>Keyboard shortcuts</summary><div></div></details>`;
@@ -44,7 +46,7 @@ export function install() {
   const tips = dialog.querySelector("details");
   tips.hidden = touch;
   const switcher = document.getElementById("toolSwitch");
-  let items, filtered, current, source;
+  let items, filtered, current, source, closed;
   // Which tool's menu, by its fixed panel id. Never the action names or the filter text.
   const tool = () => source?.dataset.panel;
   const close = () => {
@@ -131,7 +133,7 @@ export function install() {
         name: "How to use this tool",
         run() {
           const help = guide.closest("dialog");
-          if (help) return help.showModal();
+          if (help) return openHelp();
           const details = guide.querySelector(":scope > details");
           if (details) details.open = true;
           const title = guide.querySelector("summary,h2") || guide;
@@ -153,6 +155,7 @@ export function install() {
     );
     input.value = "";
     dialog.showModal();
+    closed = sheetOpened(close);
     filter();
     input.focus();
   }
@@ -167,6 +170,7 @@ export function install() {
   dialog.addEventListener("cancel", () => control("atelier.actions_close", { tool: tool() }));
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    closed?.();
     input.value = "";
     source = items = filtered = null;
   });

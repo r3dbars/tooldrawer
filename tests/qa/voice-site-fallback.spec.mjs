@@ -24,8 +24,18 @@ async function restricted(page, reopened = false) {
   const frame = page.frameLocator("#restricted"), panel = frame.locator("main");
   await panel.evaluate(async (container, path) => {
     WebAssembly.Module = class { constructor() { throw new WebAssembly.CompileError(); } };
-    window.attempts = window.listeners = 0;
-    document.addEventListener("securitypolicyviolation", e => { if (e.effectiveDirective === "frame-src") window.attempts++; });
+    window.attempts = window.listeners = window.engines = 0;
+    // An offline srcdoc inherits the site's frame restriction too. Count
+    // denials from the policy we installed and check actual frames separately.
+    const policy = document.querySelector("meta[http-equiv=Content-Security-Policy]").content;
+    document.addEventListener("securitypolicyviolation", e => {
+      if (e.effectiveDirective === "frame-src" && e.originalPolicy === policy) window.attempts++;
+    });
+    new MutationObserver(changes => {
+      for (const change of changes) for (const node of change.addedNodes) {
+        if (node.nodeName === "IFRAME") window.engines++;
+      }
+    }).observe(document.body, { childList: true });
     window.spoken = [];
     const synth = {
       getVoices: () => [{ name: "Online", localService: false, lang: "en" }, { name: "Local", localService: true, lang: "en" }],
@@ -242,8 +252,10 @@ test("@voice site device preview reopens from the offline build", async ({ baseU
     expect((await source).fromServiceWorker()).toBe(true);
     await alt.locator(".preview").click();
     expect(await panel.evaluate(() => window.spoken)).toEqual([["Local", "A red kite."]]);
+    const attempts = () => panel.evaluate(() => [window.attempts, window.engines]);
+    await expect.poll(attempts).toEqual([1, 1]);
     await alt.locator(".retry").click();
-    await expect.poll(() => panel.evaluate(() => window.attempts)).toBe(2);
+    await expect.poll(attempts).toEqual([2, 2]);
   } finally {
     await context?.close();
     rmSync(profile, { recursive: true, force: true });

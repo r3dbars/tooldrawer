@@ -229,3 +229,150 @@ test("@site mid-session tool switch chunk 404 preserves active tool and offers d
   await expect(page.locator("#toolSwitchName")).toHaveText("Speech to Text");
   await expect(page).toHaveURL(/\/transcribe$/);
 });
+
+async function chooseTool(page, id) {
+  await page.locator("#toolSwitch").press("Enter");
+  await page.locator(`#toolDrawer .dr-item[data-tool="${id}"]`).first().press("Enter");
+}
+
+test("@site a missing catalog still offers named destinations and keeps the draft", async ({ page }) => {
+  const draft = "The lantern is on the porch.";
+  await page.goto("/voice");
+  await page.locator("#v-editBtn").click();
+  await page.locator("#v-editor").fill(draft);
+  await page.keyboard.press("Escape");
+  // Neither the catalog nor the selected tool can be imported after this point.
+  let directoryLoads = 0;
+  page.on("request", req => {
+    if (new URL(req.url()).pathname === "/tools") directoryLoads++;
+  });
+  await page.route("**/chunk-*.js", route => route.fulfill({ status: 404 }));
+  for (const [id, name] of [["transcribe", "Speech to Text"], ["cutout", "Background Remover"]]) {
+    await chooseTool(page, id);
+    const recovery = page.locator(".td-boot-recovery");
+    await expect(recovery).toContainText("Couldn’t load " + name);
+    await recovery.getByRole("button", { name: "Stay here" }).click();
+    await expect(page.locator("#toolSwitch")).toBeFocused();
+    await expect(page.locator("#v-reader")).toHaveText(draft);
+    await expect(page).toHaveURL("/voice");
+  }
+  expect(directoryLoads).toBe(1);
+});
+
+test("@site the drawer explains a missing directory and retries when reopened", async ({ page }) => {
+  await page.goto("/voice");
+  await expect(page.locator("#v-playBtn")).toBeVisible();
+  await page.route("**/chunk-*.js", route => route.fulfill({ status: 404 }));
+  await page.route("**/tools", route => route.fulfill({ status: 503 }));
+  const toggle = page.locator("#toolSwitch");
+  const list = page.locator("#drawerList");
+  const failed = page.locator("#drawerSheet .dr-failed");
+  await toggle.press("Enter");
+  await expect(failed).toContainText("The other tools didn’t load.");
+  await expect(failed).toBeInViewport();
+  await expect(list.locator(".dr-item")).toHaveCount(1);
+  await expect(page.locator("#drawerSearch")).toHaveAttribute("placeholder", "Search tools");
+  await page.keyboard.press("Escape");
+  await page.unroute("**/tools");
+  await toggle.press("Enter");
+  await expect(list.locator('[data-tool="transcribe"]')).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await expect(list).not.toHaveAttribute("aria-busy", "true");
+});
+
+async function holdTranscribe(page) {
+  const chunk = [...TRANSCRIBE_CHUNKS].find(path => !SITE_TOOL_CHUNKS.voice.includes(path));
+  expect(chunk).toBeTruthy();
+  const held = Promise.withResolvers();
+  await page.route(url => url.pathname === chunk, route => held.resolve(route), { times: 1 });
+  return held;
+}
+
+for (const direct of [true, false]) {
+  test(`@site delayed panel gives loading feedback on ${direct ? "first visit" : "switch"}`, async ({ page }) => {
+    if (!direct) {
+      await page.goto("/voice");
+      await expect(page.locator("#v-playBtn")).toBeVisible();
+    }
+    const toggle = page.locator("#toolSwitch");
+    const width = !direct && (await toggle.boundingBox()).width;
+    const held = await holdTranscribe(page);
+    if (direct) await page.goto("/transcribe", { waitUntil: "domcontentloaded" });
+    else await chooseTool(page, "transcribe");
+    const route = await held.promise;
+    const loading = page.getByRole("status").filter({ hasText: /Opening Speech to Text/ });
+    try {
+      await expect(page.locator("#tool-panels")).toHaveAttribute("aria-busy", "true");
+      // On a switch the name replaces the current label in its existing slot.
+      // The live region always announces the destination, including on phones.
+      await expect(loading).toHaveText("Opening Speech to Text…");
+      const cue = direct ? loading : page.locator("#toolSwitchName");
+      await expect(cue).toHaveText(direct ? "Opening Speech to Text…" : "Opening…");
+      await expect(cue).toBeVisible();
+      await expect(cue).toBeInViewport();
+      if (!direct) expect((await toggle.boundingBox()).width).toBeCloseTo(width, 0);
+    } finally {
+      await route.continue();
+    }
+    await expect(page.locator("#tx-pickBtn")).toBeVisible();
+    await expect(page.locator("#tool-panels")).not.toHaveAttribute("aria-busy", "true");
+    await expect(loading).toHaveCount(0);
+  });
+}
+
+for (const failed of [false, true]) {
+  test(`@site superseded panel ${failed ? "failure" : "success"} leaves the chosen tool alone`, async ({ page }) => {
+    await page.goto("/voice");
+    await expect(page.locator("#v-playBtn")).toBeVisible();
+    const held = await holdTranscribe(page);
+    await chooseTool(page, "transcribe");
+    const route = await held.promise;
+    const selected = failed ? "cutout" : "voice";
+    await chooseTool(page, selected);
+    await expect(page.locator(`main[data-panel="${selected}"]`)).toBeVisible();
+    const finished = page.waitForResponse(route.request().url());
+    if (failed) await route.fulfill({ status: 404, contentType: "text/plain", body: "Not found" });
+    else await route.continue();
+    expect((await finished).status()).toBe(failed ? 404 : 200);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(page.locator("#toolSwitch")).toBeFocused();
+    await expect(page.locator(`main[data-panel="${selected}"]`)).toBeVisible();
+    await expect(page).toHaveURL("/" + selected);
+    await expect(page.locator(".td-boot-recovery")).toHaveCount(0);
+    await expect(page.locator("#tool-panels")).not.toHaveAttribute("aria-busy", "true");
+  });
+}
+
+test("@site a recording started during a slow switch stays live", async ({ page }) => {
+  // The person can still use the open panel while another tool loads.
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = new AudioContext().createMediaStreamDestination().stream;
+      window.testTrack = stream.getAudioTracks()[0];
+      return stream;
+    };
+  });
+  await page.route(/^https:\/\//, route => route.abort());
+  await page.goto("/transcribe");
+  const record = page.locator("#tx-recBtn");
+  await expect(record).toBeVisible();
+  const chunk = SITE_TOOL_CHUNKS.voice.find(path => !TRANSCRIBE_CHUNKS.has(path));
+  const held = Promise.withResolvers();
+  await page.route(url => url.pathname === chunk, route => held.resolve(route), { times: 1 });
+  await chooseTool(page, "voice");
+  const route = await held.promise;
+  try {
+    await record.click();
+    await expect(record).toHaveAccessibleName("Stop recording");
+  } finally {
+    await route.continue();
+  }
+  await expect(page.locator("#hostStatus")).toHaveText("Finish recording before switching tools.");
+  await expect(page).toHaveURL("/transcribe");
+  await expect(record).toHaveAccessibleName("Stop recording");
+  expect(await page.evaluate(() => testTrack.readyState)).toBe("live");
+  await page.locator("#tx-cancel").click();
+  await expect.poll(() => page.evaluate(() => testTrack.readyState)).toBe("ended");
+  await chooseTool(page, "voice");
+  await expect(page.locator("#v-playBtn")).toBeVisible();
+});

@@ -130,6 +130,9 @@ test("a trial hold stops pack, prove, both reviews and scaffold before any outpu
       const result = run(scaffold, ...args, ...options);
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /Rights hold/);
+      const fromBrief = run(scaffold, intake, "--brief", join(dir, "missing-brief.json"), ...options);
+      assert.notEqual(fromBrief.status, 0);
+      assert.match(fromBrief.stderr, /Rights hold/);
     }
   }
 });

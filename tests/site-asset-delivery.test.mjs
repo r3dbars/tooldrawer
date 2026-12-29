@@ -1,6 +1,7 @@
 // Regression tests for site script delivery, Brotli-11 wire savings,
 // deploy-transition resilience under max-age=300 HTML, and cold/warm tool prefetch.
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -88,7 +89,7 @@ test(
     const fetchWorker = (urlPath, headers = {}) =>
       worker.fetch(new Request(ORIGIN + urlPath, { headers }), env, ctx);
 
-    for (const ver of [DESIGN.startVersion, DESIGN.tourVersion, DESIGN.pagesJsVersion]) {
+    for (const ver of [DESIGN.startVersion, DESIGN.tourVersion, DESIGN.plainVersion, DESIGN.infoVersion, DESIGN.pagesJsVersion]) {
       assert.match(ver || "", /^[0-9a-f]{12}$/);
     }
 
@@ -111,10 +112,11 @@ test(
     const startSrc = homeHtml.match(/<script\b[^>]*type="module"[^>]*\ssrc="([^"]+)"/)?.[1];
     const tourSrc = homeHtml.match(/id="tour"[^>]*data-module="([^"]+)"/)?.[1];
     assert.equal(startSrc, `/start.js?v=${DESIGN.startVersion}`);
+    assert.ok(homeHtml.includes(`data-plain="/plain.js?v=${DESIGN.plainVersion}"`));
     assert.equal(tourSrc, `/tour.js?v=${DESIGN.tourVersion}`);
     assert.match(tourSrc, /\/tour\.js\?/, "must keep query format matched by tests/qa/start.spec.mjs");
 
-    // 2. Directory and info pages cache HTML for 300s, preserve exact canonicals, and link Worker-routed /pages.js?v=.
+    // 2. Directory and info pages cache HTML for 300s, preserve exact canonicals, and use versioned scripts.
     const infoPages = [
       ["/tools", "/tools"],
       ["/docs", "/docs"],
@@ -141,14 +143,14 @@ test(
       assert.ok(html.includes('<meta property="og:image"'), `${route} og:image`);
       assert.ok(html.includes('<meta name="twitter:card"'), `${route} twitter:card`);
       const pagesSrc = html.match(/<script\b[^>]*type="module"[^>]*\ssrc="([^"]+)"/)?.[1];
-      assert.equal(pagesSrc, `/pages.js?v=${DESIGN.pagesJsVersion}`, route);
+      assert.equal(pagesSrc, route === "/tools" ? `/pages.js?v=${DESIGN.pagesJsVersion}` : `/info.js?v=${DESIGN.infoVersion}`, route);
     }
 
     // 3. Cold Brotli-11 delivery beats edge on-the-fly Brotli-4, warm ETag returns 304,
     //    and stale ?v= survives deploy transitions where old /static/<oldVer>/ is gone.
     const staleVer = "000000000000";
-    const brChecked = new Set(["/start.js", "/tour.js", "/pages.js", "/tools.js", "/tools.css"]);
-    for (const route of ["/start.js", "/tour.js", "/pages.js", "/tools.js", "/tools.css", "/guides.js"]) {
+    const brChecked = new Set(["/start.js", "/tour.js", "/plain.js", "/info.js", "/pages.js", "/tools.js", "/tools.css"]);
+    for (const route of ["/start.js", "/tour.js", "/plain.js", "/info.js", "/pages.js", "/tools.js", "/tools.css", "/guides.js"]) {
       const { version, file } = STATIC_ASSETS[route];
       const raw = readFileSync(path.join(PUBLIC_DIR, file));
 
@@ -169,7 +171,7 @@ test(
 
       // Verify site bundle import hygiene: start.js/pages.js use root-relative /chunk-* imports (no ./),
       // and tour.js stays self-contained with zero external module imports.
-      if (route === "/start.js" || route === "/pages.js") {
+      if (route === "/start.js" || route === "/pages.js" || route === "/info.js") {
         const text = raw.toString("utf8");
         const relativeImports = [...text.matchAll(/(?:from|import\s*\(?)\s*["'](\.{1,2}\/[^"']+)["']/g)].map(m => m[1]);
         assert.deepEqual(relativeImports, [], `${route} must not emit relative module imports`);
@@ -182,10 +184,10 @@ test(
           assert.ok(existsSync(full) && statSync(full).size > 0, `${route} missing imported chunk ${chunkPath}`);
           assert.equal(headersForStaticPath(rules, chunkPath).get("cache-control"), "public, max-age=31536000, immutable");
         }
-      } else if (route === "/tour.js") {
+      } else if (route === "/tour.js" || route === "/plain.js") {
         const text = raw.toString("utf8");
         const externalImports = [...text.matchAll(/(?:from|import\s*\(?)\s*["']((?:\/|\.{1,2}\/)[^"']+\.js)["']/g)].map(m => m[1]);
-        assert.deepEqual(externalImports, [], "/tour.js should stay self-contained");
+        assert.deepEqual(externalImports, [], route + " should stay self-contained");
       }
 
       // Warm conditional request returns 304 with empty body.
@@ -220,7 +222,7 @@ test(
 );
 
 test(
-  "cold and warm toolPrefetch and tool modulepreloads cover every website tool without misses",
+  "only the intended tool is warmed, with no misses, duplicate downloads or metered prefetch",
   { skip: !HAS_GENERATED && "run npm run build:ui first" },
   async () => {
     const { default: worker } = await import("../src/worker/index.js");
@@ -267,25 +269,45 @@ test(
       assert.equal(spec.prefetch?.[0]?.eagerness, "moderate");
       assert.deepEqual(spec.prefetch?.[0]?.where?.href_matches, websiteCatalog.map(t => t.path));
 
-      // Post-load prefetch respects saveData/2g/3g, runs at low priority, and drains bodies into HTTP cache.
-      const prefetchScript = html.match(/<script>addEventListener\("load",[\s\S]*?<\/script>/)?.[0];
-      assert.ok(prefetchScript, `${landingPath} missing load prefetch script`);
-      assert.ok(prefetchScript.includes("saveData"), `${landingPath} must guard saveData`);
-      assert.ok(prefetchScript.includes("/2g|3g/"), `${landingPath} must guard 2g/3g`);
-      assert.ok(prefetchScript.includes('priority:"low"'), `${landingPath} must fetch at low priority`);
-      assert.ok(prefetchScript.includes(".blob()"), `${landingPath} must consume response body to populate cache`);
-
-      const saved = JSON.parse(prefetchScript.match(/for\(const u of (\[[^\]]+\])\)fetch/)[1]);
-      const savedSet = new Set(saved);
-      assert.equal(saved.length, savedSet.size, `${landingPath} prefetch list must not contain duplicates`);
-      assert.deepEqual([...savedSet].sort(), [...allNeeded].sort(), `${landingPath} prefetch list`);
-
-      // Zero cold subresource misses when navigating from landingPath to any tool after 1s prefetch.
-      for (const [toolPath, needed] of perToolNeeded) {
-        const misses = needed.filter(u => !savedSet.has(u));
-        assert.deepEqual(misses, [], `${landingPath} -> ${toolPath} should have 0 cold preload misses`);
+      // Run the inline script with real Worker URLs. No visitor intention, no requests.
+      const script = html.match(/<script>\(\(\) => \{[\s\S]*?<\/script>/)?.[0].slice(8, -9);
+      assert.ok(script);
+      const boot = connection => {
+        const listeners = {}, saved = [];
+        runInNewContext(script, {
+          document: { addEventListener: (type, fn) => { listeners[type] = fn; } },
+          location: { origin: ORIGIN }, navigator: { connection },
+          fetch: async (url, options) => {
+            saved.push(url);
+            assert.equal(options.priority, "low");
+            return { blob: () => {} };
+          },
+        });
+        assert.deepEqual(saved, []);
+        return { saved, hit(path, event = "pointerdown", key) {
+          listeners[event]({ key, target: { closest: () => new URL(path, ORIGIN) } });
+        } };
+      };
+      for (const connection of [{ saveData: true }, { effectiveType: "3g" }, { effectiveType: "slow-2g" }]) {
+        const run = boot(connection);
+        run.hit("/voice");
+        assert.deepEqual(run.saved, []);
       }
-      verifiedPrefetchUrls ??= saved;
+      const combined = boot();
+      combined.hit("/install");
+      combined.hit("https://other.example/voice");
+      assert.deepEqual(combined.saved, []);
+      for (const [toolPath, needed] of perToolNeeded) {
+        const run = boot();
+        run.hit(toolPath, "keydown", "Tab");
+        assert.deepEqual(run.saved, []);
+        run.hit(toolPath, "keydown", "Enter");
+        run.hit(toolPath);
+        assert.deepEqual(run.saved.sort(), [...new Set(needed)].sort(), landingPath + " -> " + toolPath);
+        combined.hit(toolPath);
+      }
+      assert.deepEqual(combined.saved.sort(), [...allNeeded].sort());
+      verifiedPrefetchUrls ??= combined.saved;
     }
 
     // Every prefetched URL resolves cleanly and is immutable for warm repeat visits.

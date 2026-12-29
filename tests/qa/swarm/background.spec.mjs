@@ -25,7 +25,7 @@ test("@cutout White and Dark export the cutout even with the original fully reve
 
   const reveal = studio.getByLabel("Reveal original photo");
   await reveal.press("End");
-  await expect(reveal).toHaveValue("100");
+  await expect(reveal).toHaveAttribute("aria-valuenow", "100");
 
   const flattened = {}, transparent = [await download(page, primary, /\.png$/i)];
   for (const [name, { css }] of Object.entries(COLORS)) {

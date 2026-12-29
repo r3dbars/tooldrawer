@@ -53,7 +53,7 @@ Use the [registry manifest](../server.json) for the short description and [plugi
 - Never force push `dev` or `main`, and never move or reuse a release tag.
 - Repository settings, branch rules, access and secrets belong to the owner. Don't loosen a rule to get a push through.
 
-The private development repository remains separate and writable. Its commits have different IDs. Never add it as a remote of a public checkout or push its branches, tags or commits here. To bring over an outstanding patch, apply the reviewed diff to a new branch from `dev`. Scan it with `gitleaks dir --redact .` and check for private names with a list kept outside Git. Investigate every match before you commit. Use a GitHub no-reply address.
+The earlier private development repository is being retired. Its commits have different IDs. Never add it as a remote of a public checkout or push its branches, tags or commits here. To bring over an outstanding patch, apply the reviewed diff to a new branch from `dev`. Scan it with `gitleaks dir --redact .` and check for private names with a list kept outside Git. Investigate every match before you commit. Use a GitHub no-reply address.
 
 ### Outside pull requests
 

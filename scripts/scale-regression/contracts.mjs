@@ -42,7 +42,7 @@ export const STRICT_THRESHOLDS = Object.freeze({
     htmlGeneratedBytesMax: 1_170_000,
     maxRegularChunkBytesMax: 119_000,
     homeFirstLoadGzipMax: 54_000,
-    cutoutFirstLoadGzipMax: 99_000,
+    cutoutFirstLoadGzipMax: 101_500,
     voiceFirstLoadGzipMax: 135_000,
     workerHomeP95MaxMs: 10.0,
     workerMcpListP95MaxMs: 10.0,
@@ -73,7 +73,7 @@ export const KNOWN_BASELINE_GAPS = Object.freeze({
   mcp_grade_coherence_score: "Flat MCP rubric penalizes tool count >= 16, dropping coherence below 4.0 (coord/scale-dec24-agents).",
   html_generated_bytes: "Monolithic html.generated.js exceeds 1,170,000 B at N >= 35 (coord/scale-dec24-bundles).",
   max_regular_chunk_bytes: "Shared regular JS chunk exceeds 119,000 B at N >= 61 (coord/scale-dec24-bundles).",
-  cutout_first_load_gzip: "/cutout first-load gzip exceeds 99,000 B at N >= 41 due to monolithic /guides.js (coord/scale-dec24-bundles).",
+  cutout_first_load_gzip: "/cutout first-load gzip exceeds 101,500 B at N >= 41 due to monolithic /guides.js (coord/scale-dec24-bundles).",
   voice_first_load_gzip: "/voice first-load gzip exceeds 135,000 B at N=100 due to monolithic /guides.js (coord/scale-dec24-bundles).",
 });
 

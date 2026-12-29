@@ -23,8 +23,8 @@ if (PROD) test.use({ baseURL: PROD_BASE });
 const CANARY = "canary-private-7731";
 
 // ---- Synthetic pictures, drawn in the browser. No people, no real photos.
-async function picture(page, kind, w, h) {
-  const base64 = await page.evaluate(async ({ kind, w, h }) => {
+async function picture(page, kind, w, h, type = "image/png") {
+  const base64 = await page.evaluate(async ({ kind, w, h, type }) => {
     const c = new OffscreenCanvas(w, h), g = c.getContext("2d");
     const oval = (x, y, rx, ry, color) => {
       g.fillStyle = color;
@@ -56,10 +56,10 @@ async function picture(page, kind, w, h) {
         [0.5, 0.45, 0.22, "#a8713f"], [0.5, 0.52, 0.09, "#e8c9a0"], [0.42, 0.4, 0.03, "#1d1209"], [0.58, 0.4, 0.03, "#1d1209"]])
         oval(x * w, y * h, r * Math.min(w, h), r * Math.min(w, h), color);
     }
-    const blob = await c.convertToBlob({ type: "image/png" });
+    const blob = await c.convertToBlob({ type });
     return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), (b) => String.fromCharCode(b)).join(""));
-  }, { kind, w, h });
-  return { name: CANARY + "-" + kind + ".png", mimeType: "image/png", buffer: Buffer.from(base64, "base64") };
+  }, { kind, w, h, type });
+  return { name: CANARY + "-" + kind + (type === "image/jpeg" ? ".jpg" : ".png"), mimeType: type, buffer: Buffer.from(base64, "base64") };
 }
 
 // Decode a PNG in the browser to RGBA.
@@ -443,7 +443,6 @@ const TOOLS = {
       if (surface === "web") {
         await expect(root.getByRole("slider", { name: "Detail" })).toHaveCount(0);
         await expect(root.getByText(/Lower Detail/)).toHaveCount(0);
-        await expect(root.getByText("Zoom in to check small text.")).toBeVisible();
         const compare = root.getByRole("slider", { name: "Compare original and enhanced" });
         await compare.press("End");
         await expect(compare).toHaveAttribute("aria-valuenow", "100");
@@ -453,6 +452,7 @@ const TOOLS = {
         await expect(root.getByLabel("Zoom level")).toHaveText("2×");
       } else {
         const detail = root.getByRole("slider", { name: "Detail" });
+        await expect(detail).toHaveValue("50");
         await nudge(detail, ["ArrowLeft", "ArrowLeft"]);
         const box = await detail.boundingBox();
         await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
@@ -692,7 +692,7 @@ for (const id of Object.keys(TOOLS)) {
   });
 
   // Production volume stays small: the privacy signals and failures run locally only.
-  test(`@e2e @${id} Global Privacy Control on the website and Do Not Track in a card send nothing`, async ({ page, request }) => {
+  test(`@e2e @${id} Global Privacy Control on the website and Do Not Track in a card send nothing`, { tag: ["@site", "@embedded"] }, async ({ page, request }) => {
     test.skip(PROD, "local only");
     test.setTimeout(300_000);
     await page.addInitScript(() => {
@@ -756,28 +756,92 @@ for (const id of Object.keys(TOOLS)) {
     leaks(surf.log.reports.map((r) => r.raw));
   });
 
-  test(`@e2e @${id} @error a PNG that is still copying is refused, and Retry takes the finished file`, async ({ page, request }) => {
+  test(`@e2e @${id} @error a PNG with damaged pixels and a complete header offers no result`, { tag: ["@site", "@embedded"] }, async ({ page, request }) => {
+    test.skip(PROD, "local only");
+    const [whole] = await tool.files(page);
+    const buffer = Buffer.from(whole.buffer);
+    const at = buffer.indexOf("IDAT");
+    expect(at).toBeGreaterThan(8);
+    const length = buffer.readUInt32BE(at - 4);
+    expect(length).toBeGreaterThan(0);
+    buffer.fill(0, at + 4, at + 4 + length); // preserve the header, total length and IEND
+    for (const open of [() => website(page, id), () => card(page, request, id, tool.mcp)]) {
+      const surface = await open();
+      const root = await surface.open();
+      await root.locator('input[type="file"]').setInputFiles({ ...whole, buffer });
+      await expect(root.locator(".readout")).toContainText("Could not open");
+      await expect(root.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+      await expect(btn(root, "Choose another")).toBeVisible();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+
+  test(`@e2e @${id} @error a blocked PNG download keeps the preview and the next save works`, { tag: "@site" }, async ({ page }) => {
+    test.skip(PROD, "local only");
+    const web = await website(page, id);
+    const root = await web.open();
+    await root.locator('input[type="file"]').setInputFiles(await tool.files(page));
+    await ready(root);
+    const cutout = id === "cutout";
+    const save = btn(root, cutout ? "Save transparent PNG" : "Save PNG");
+    const preview = root.locator(cutout ? ".checker canvas" : ".compare-side canvas").last();
+    const before = await preview.evaluate(c => c.toDataURL());
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await page.evaluate(() => {
+      const create = URL.createObjectURL;
+      URL.createObjectURL = blob => {
+        if (blob.type !== "image/png") return create.call(URL, blob);
+        URL.createObjectURL = create;
+        throw new DOMException("Blocked by the browser", "SecurityError");
+      };
+    });
+    await save.click();
+    const message = root.getByText("Could not save this PNG. Try again.", { exact: true });
+    await expect(message).toBeVisible();
+    expect(downloads).toBe(0);
+    expect(await preview.evaluate(c => c.toDataURL()) === before, "unchanged preview").toBe(true);
+    const saved = await pixels(page, await web.save(save, /\.png$/));
+    expect(downloads).toBe(1);
+    expect([saved.width, saved.height]).toEqual(cutout ? [360, 270] : [640, 480]);
+    expect(saved.at(0, 0)[3]).toBe(cutout ? 0 : 255);
+    expect(saved.at(saved.width / 2, saved.height / 2)[3]).toBeGreaterThan(240);
+    await expect(message).toBeHidden();
+    await web.log.settle(ev => ev.some(e => e.event === "export" && e.action === "browser_started"), "second save");
+    const errors = web.log.events().filter(e => e.event === "error");
+    expect(errors.map(e => [e.tool, e.action, e.err_code])).toEqual([[id, "export", "security_error"]]);
+    leaks(web.log.reports.map(r => r.raw));
+  });
+
+  for (const format of ["PNG", "JPEG"]) test(`@e2e @${id} @error a ${format} that is still copying is refused, and Choose another takes the finished file`, { tag: ["@site", "@embedded"] }, async ({ page, request }) => {
     test.skip(PROD, "local only");
     test.setTimeout(300_000);
-    const [whole] = await tool.files(page);
+    const whole = format === "JPEG" ? await picture(page, "subject", 360, 270, "image/jpeg") : (await tool.files(page))[0];
     const half = { ...whole, buffer: whole.buffer.subarray(0, whole.buffer.length >> 1) };
     // Offer half the file, read the message, and come back with the file picker open.
     const refused = async (surf) => {
       const root = await surf.open();
       await root.locator('input[type="file"]').setInputFiles(half);
-      await expect(root.locator(".readout")).toContainText("This PNG is incomplete");
+      await expect(root.locator(".readout")).toHaveText("This " + format + " is incomplete. If it is still copying or downloading, wait for it to finish, then choose it again.");
       await expect(root.getByRole("button", { name: /^Save/ })).toHaveCount(0);
       const chooser = page.waitForEvent("filechooser");
-      await btn(root, "Retry").click();
+      await btn(root, "Choose another").click();
       return { root, chooser: await chooser };
     };
     const web = await website(page, id);
     const { root, chooser } = await refused(web);
     await chooser.setFiles(whole);
     await ready(root);
-    const { width, height } = pngSize(whole.buffer), scale = id === "upscale" ? 4 : 1;
+    const { width, height } = format === "JPEG" ? { width: 360, height: 270 } : pngSize(whole.buffer);
+    const scale = id === "upscale" ? 4 : 1;
     const saved = await web.save(root.getByRole("button", { name: /^Save (transparent )?PNG$/ }), /\.png$/);
     expect(pngSize(saved)).toEqual({ width: width * scale, height: height * scale });
+    if (format === "JPEG") {
+      const recovered = await pixels(page, saved);
+      const [r, g, , a] = recovered.at(180 * scale, 177 * scale);
+      expect(a, "the lower half of the orange subject is present").toBeGreaterThan(230);
+      expect(r - g).toBeGreaterThan(60);
+    }
     await web.log.settle((ev) => ev.some((e) => e.event === "error"), "error report");
     const errors = web.log.events().filter((e) => e.event === "error");
     expect(errors.map((e) => [e.tool, e.action, e.err_code])).toEqual([[id, "input_decode", "truncated"]]);

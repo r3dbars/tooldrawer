@@ -50,6 +50,24 @@ export const startingTools = seededTool && seed.websiteApp ? [seededTool] : [];
 let fullCatalog = null;
 let catalogPromise = null;
 
+// A stale shared chunk can break both a tool and the drawer's catalog. The
+// server-rendered directory still has the public names and routes. These rows
+// let someone choose a destination for recovery without discarding a draft.
+async function recoverDirectory() {
+  if (!seed || startingTools.length >= seed.total) return;
+  const response = await fetch("/tools");
+  if (!response.ok) return;
+  const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+  for (const link of doc.querySelectorAll("#tools a.tool:not([data-dir-beta])")) {
+    const { tool: id, category } = link.dataset;
+    const label = link.querySelector("h2")?.textContent.trim();
+    if (!label || !/^[a-z0-9-]+$/.test(id) || link.getAttribute("href") !== "/" + id || toolById(id)) continue;
+    const row = { id, label, category, path: "/" + id, directoryOnly: true };
+    startingTools.push(row);
+    TOOL_REGISTRY.push(row);
+  }
+}
+
 export function ensureCatalog() {
   if (fullCatalog) return Promise.resolve();
   if (!catalogPromise) {
@@ -61,7 +79,8 @@ export function ensureCatalog() {
       }
       startingTools.splice(0, startingTools.length, ...mod.startingTools);
       fullCatalog = mod;
-    }, (err) => {
+    }, async (err) => {
+      await recoverDirectory().catch(() => {});
       catalogPromise = null;
       throw err;
     });

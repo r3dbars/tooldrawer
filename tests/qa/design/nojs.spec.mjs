@@ -29,7 +29,7 @@ for (const { id, path } of TOOL_REGISTRY) {
     const guide = page.locator("#tool-guide");
     await expect(guide).toBeVisible();
     await expect(guide.locator("p:visible").first()).toHaveText(/\w+\s+\w+/);
-    await expect(guide.locator("dd")).toHaveText(guideFacts(id).map(([, value]) => value));
+    await expect(guide.locator("dd")).toHaveText(guideFacts(id).map(([, value]) => value.replace(/(Full notices) are at \S+/, "$1")));
     await guide.locator("summary", { hasText: "Example" }).click();
     await expect(guide.locator("details p:visible")).toHaveText([examples[id]]);
     await guide.locator("summary", { hasText: "Guides" }).click();

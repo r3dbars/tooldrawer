@@ -4,6 +4,7 @@
 // Generic on purpose: outside services never need to know which project is looking.
 const USER_AGENT = "model-metadata-reader/1.0";
 const DEFAULT_TIMEOUT_MS = 18000;
+const REPOSITORY = /^[\w-][\w.-]*\/[\w-][\w.-]*$/;
 
 export const QUERY_PACKS = {
   all: {
@@ -109,19 +110,52 @@ export const QUERY_PACKS = {
   },
 };
 
+QUERY_PACKS.daily = {
+  hf: ["low-light", "moire", "dereverb", "line-detection", "coloriz", "dehaze", "edge-detection", "deblur", "beat", "vad"]
+    .map(search => ({ label: "hf-recent-" + search, params: { filter: "onnx", search, sort: "lastModified", direction: "-1", limit: "16" } })),
+  github: [
+    { label: "gh-recent-photo", q: '"low light" onnx stars:1..4000 archived:false' },
+    { label: "gh-recent-geometry", q: '"line detection" onnx stars:1..4000 archived:false' },
+    { label: "gh-recent-speech", q: '"voice activity" onnx stars:1..4000 archived:false' },
+  ],
+  arxiv: QUERY_PACKS.all.arxiv,
+};
+
+function failure(error) {
+  return error?.status ? "HTTP " + error.status : error?.name === "TimeoutError" ? "timeout" : "metadata unavailable";
+}
+
+async function inGroups(items, read) {
+  const results = [];
+  for (let i = 0; i < items.length; i += 3) {
+    results.push(...await Promise.allSettled(items.slice(i, i + 3).map(read)));
+  }
+  return results;
+}
+
+function diversify(items, group) {
+  const groups = Map.groupBy(items, group);
+  const order = [];
+  for (let i = 0; order.length < items.length; i++) {
+    for (const group of groups.values()) if (group[i]) order.push(group[i]);
+  }
+  return order;
+}
+
+function freshFirst(items, isRepeat, order) {
+  const groups = Map.groupBy(items, isRepeat);
+  return [...order(groups.get(false) ?? []), ...order(groups.get(true) ?? [])];
+}
+
 function ghHeaders() {
-  const headers = {
-    "User-Agent": USER_AGENT,
-    Accept: "application/vnd.github+json",
-  };
-  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-  return headers;
+  // Even if a local client is authenticated, search only the public catalog.
+  return { Accept: "application/vnd.github+json" };
 }
 
 async function fetchJson(url, { headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = fetch } = {}) {
   const response = await fetchImpl(url, {
     headers: { "User-Agent": USER_AGENT, ...headers },
-    redirect: "follow",
+    redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
   });
   const rateRemaining = response.headers?.get?.("x-ratelimit-remaining");
@@ -137,10 +171,10 @@ async function fetchJson(url, { headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS, fe
 async function fetchText(url, { headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = fetch } = {}) {
   const response = await fetchImpl(url, {
     headers: { "User-Agent": USER_AGENT, ...headers },
-    redirect: "follow",
+    redirect: "error",
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${url}`);
+  if (!response.ok) throw Object.assign(new Error("Metadata request failed"), { status: response.status });
   return response.text();
 }
 
@@ -202,12 +236,13 @@ export function parseArxivAtom(xml) {
 
 export async function inspectHfModel(modelId, { fetchImpl = fetch } = {}) {
   const clean = String(modelId ?? "").trim().replace(/^https?:\/\/huggingface\.co\//i, "").replace(/\/tree\/.*$/, "").replace(/\/+$/, "");
-  if (!/^[\w.-]+\/[\w.-]+$/.test(clean) || /^(datasets|spaces|papers|api|models)\//i.test(clean)) return null;
+  if (!REPOSITORY.test(clean) || /^(datasets|spaces|papers|api|models)\//i.test(clean)) return null;
   const url = `https://huggingface.co/api/models/${clean}?blobs=true`;
   const { data } = await fetchJson(url, { fetchImpl });
+  if (data?.id?.toLowerCase() !== clean.toLowerCase()) throw new Error("Model identity mismatch.");
   const siblings = (data.siblings ?? []).map(f => ({
     rfilename: f.rfilename,
-    size: f.size ?? f.lfs?.size ?? null,
+    size: f.size != null && f.lfs?.size != null && f.size !== f.lfs.size ? null : f.size ?? f.lfs?.size ?? null,
     sha256: f.lfs?.sha256 ?? null,
   }));
   const tags = Array.isArray(data.tags) ? data.tags : [];
@@ -224,6 +259,7 @@ export async function inspectHfModel(modelId, { fetchImpl = fetch } = {}) {
     pipeline_tag: data.pipeline_tag ?? null,
     library_name: data.library_name ?? null,
     tags,
+    license: data.license ?? null,
     cardData: data.cardData ?? null,
     config: data.config ? { auto_map: data.config.auto_map ?? null, model_type: data.config.model_type ?? null } : null,
     siblings,
@@ -233,10 +269,11 @@ export async function inspectHfModel(modelId, { fetchImpl = fetch } = {}) {
   };
 }
 
-export async function inspectGitHubRepo(fullName, { fetchImpl = fetch, includeReleases = true } = {}) {
+export async function inspectGitHubRepo(fullName, { fetchImpl = fetch, includeReleases = true, warnings = [] } = {}) {
   const clean = String(fullName ?? "").trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "").replace(/\/+$/, "");
-  if (!/^[\w.-]+\/[\w.-]+$/.test(clean)) return null;
+  if (!REPOSITORY.test(clean)) return null;
   const { data: repo, rateRemaining } = await fetchJson(`https://api.github.com/repos/${clean}`, { headers: ghHeaders(), fetchImpl });
+  if (repo.private || repo.full_name?.toLowerCase() !== clean.toLowerCase()) throw new Error("Public repository identity mismatch.");
   let releaseAssets = [];
   if (includeReleases && (rateRemaining == null || Number(rateRemaining) > 5)) {
     try {
@@ -246,8 +283,8 @@ export async function inspectGitHubRepo(fullName, { fetchImpl = fetch, includeRe
         bytes: a.size ?? null,
         downloadUrl: a.browser_download_url ?? null,
       }));
-    } catch {
-      // No published release is common; keep empty array.
+    } catch (err) {
+      if (err.status !== 404) warnings.push(`GitHub release ${clean} failed: ${failure(err)}`);
     }
   }
   const textLinks = extractLinksFromText(`${repo.description ?? ""} ${repo.homepage ?? ""}`);
@@ -280,65 +317,57 @@ export async function harvestSources({
   ghDetailLimit = 10,
   paperLimit = 16,
   fetchImpl = fetch,
+  history = new Map(),
+  excluded = new Set(),
+  capturedAt = new Date().toISOString(),
 } = {}) {
-  const pack = QUERY_PACKS[focus] ?? QUERY_PACKS.all;
+  if (!Object.hasOwn(QUERY_PACKS, focus)) throw Error("Unknown --focus.");
+  const pack = QUERY_PACKS[focus];
   const warnings = [];
   const stats = { hfQueries: 0, hfHits: 0, hfInspected: 0, ghQueries: 0, ghHits: 0, ghInspected: 0, papersDaily: 0, papersArxiv: 0 };
 
-  // 1. Hugging Face Hub search -> deduplicate -> inspect top candidates with ?blobs=true.
-  const hfQueries = customQuery
+  // Fetch independent Hub metadata requests in small groups, preserving query
+  // order for repeatable ties. Keep rate-limited GitHub and arXiv reads serial.
+  const searchesForFocus = customQuery
     ? [{ label: "hf-custom", params: { filter: "onnx", search: customQuery, sort: "downloads", direction: "-1", limit: "16" } },
        { label: "hf-custom-any", params: { search: customQuery, sort: "likes", direction: "-1", limit: "10" } }]
     : pack.hf;
+  const hfQueries = history.size ? searchesForFocus.map(q => ({ ...q, params: { ...q.params, "expand[]": "sha" } })) : searchesForFocus;
   const hfSeen = new Map();
-  for (const q of hfQueries) {
-    stats.hfQueries++;
-    try {
-      const qs = new URLSearchParams(q.params).toString();
-      const { data } = await fetchJson(`https://huggingface.co/api/models?${qs}`, { fetchImpl });
-      for (const item of Array.isArray(data) ? data : []) {
-        if (!item?.id || hfSeen.has(item.id)) continue;
-        hfSeen.set(item.id, { ...item, _query: q.label });
-      }
-    } catch (err) {
-      warnings.push(`HF query ${q.label} failed: ${err.message}`);
+  const searches = await inGroups(hfQueries, q => fetchJson(`https://huggingface.co/api/models?${new URLSearchParams(q.params)}`, { fetchImpl }));
+  stats.hfQueries = searches.length;
+  for (const [i, response] of searches.entries()) {
+    const { label } = hfQueries[i];
+    if (response.status === "rejected" || !Array.isArray(response.value.data)) {
+      warnings.push(`HF query ${label} failed: ${failure(response.reason)}`);
+      continue;
+    }
+    for (const item of response.value.data) {
+      if (!REPOSITORY.test(item?.id)) continue;
+      const key = "hf:" + item.id.toLowerCase();
+      const hit = hfSeen.get(key) ?? { id: item.id, key, sha: item.sha, queries: new Set() };
+      hit.queries.add(label);
+      hfSeen.set(key, hit);
     }
   }
   stats.hfHits = hfSeen.size;
-
-  // Diversify across queries before detail inspection so one query does not monopolize the cap.
-  const byQuery = new Map();
-  for (const item of hfSeen.values()) {
-    const arr = byQuery.get(item._query) ?? [];
-    arr.push(item);
-    byQuery.set(item._query, arr);
-  }
-  const pickedHf = [];
-  let round = 0;
-  while (pickedHf.length < hfDetailLimit) {
-    let added = 0;
-    for (const arr of byQuery.values()) {
-      if (arr[round] && pickedHf.length < hfDetailLimit) {
-        pickedHf.push(arr[round]);
-        added++;
-      }
-    }
-    if (!added) break;
-    round++;
-  }
-
+  const eligible = [...hfSeen.values()].filter(hit => !excluded.has(hit.key));
+  stats.hfExcluded = hfSeen.size - eligible.length;
+  // Recheck old listings if there is capacity. Access and labels can change
+  // independently of file revisions.
+  const pickedHf = freshFirst(eligible, hit => {
+    const previous = history.get(hit.key);
+    return !!previous && (!hit.sha || hit.sha === previous.revision);
+  }, rows => diversify(rows, item => item.queries.values().next().value)).slice(0, hfDetailLimit);
+  const details = await inGroups(pickedHf, item => inspectHfModel(item.id, { fetchImpl }));
   const hfModels = [];
-  for (const item of pickedHf) {
-    try {
-      const detail = await inspectHfModel(item.id, { fetchImpl });
-      if (detail) {
-        detail.discoveredBy = [item._query];
-        hfModels.push(detail);
-        stats.hfInspected++;
-      }
-    } catch (err) {
-      warnings.push(`HF inspect ${item.id} failed: ${err.message}`);
+  for (const [i, result] of details.entries()) {
+    const item = pickedHf[i];
+    if (result.status === "rejected" || !result.value) {
+      warnings.push(`HF inspect ${item.id} failed: ${failure(result.reason)}`);
+      continue;
     }
+    hfModels.push({ ...result.value, discoveredBy: [...item.queries] });
   }
 
   // 2. GitHub Search (polite with unauthenticated 10 req/min limit).
@@ -352,9 +381,15 @@ export async function harvestSources({
       const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(q.q)}&sort=updated&order=desc&per_page=10`;
       const { data, rateRemaining } = await fetchJson(url, { headers: ghHeaders(), fetchImpl });
       for (const repo of data.items ?? []) {
-        if (!repo?.full_name || ghSeen.has(repo.full_name)) continue;
+        if (repo?.private || !REPOSITORY.test(repo?.full_name)) continue;
+        const key = "gh:" + repo.full_name.toLowerCase();
+        if (excluded.has(key)) continue;
+        if (ghSeen.has(key)) {
+          ghSeen.get(key).discoveredBy.push(q.label);
+          continue;
+        }
         const links = extractLinksFromText(`${repo.description ?? ""} ${repo.homepage ?? ""}`);
-        ghSeen.set(repo.full_name, {
+        ghSeen.set(key, {
           fullName: repo.full_name,
           htmlUrl: repo.html_url,
           description: repo.description ?? "",
@@ -381,12 +416,14 @@ export async function harvestSources({
         break;
       }
     } catch (err) {
-      warnings.push(`GitHub query ${q.label} failed: ${err.message}`);
+      warnings.push(`GitHub query ${q.label} failed: ${failure(err)}`);
+      if (err.status === 429 || err.status === 403) break;
     }
   }
   stats.ghHits = ghSeen.size;
 
-  const githubRepos = [...ghSeen.values()].slice(0, ghDetailLimit);
+  const githubRepos = freshFirst([...ghSeen.values()], r => history.has("gh:" + r.fullName.toLowerCase()),
+    rows => diversify(rows, r => r.discoveredBy[0])).slice(0, ghDetailLimit);
   for (const repo of githubRepos) {
     try {
       const { data: rel } = await fetchJson(`https://api.github.com/repos/${repo.fullName}/releases/latest`, { headers: ghHeaders(), fetchImpl });
@@ -396,8 +433,10 @@ export async function harvestSources({
         downloadUrl: a.browser_download_url ?? null,
       }));
       stats.ghInspected++;
-    } catch {
-      // No release or rate limited; keep metadata from search.
+    } catch (err) {
+      if (err.status === 404) stats.ghInspected++;
+      if (err.status !== 404) warnings.push(`GitHub release ${repo.fullName} failed: ${failure(err)}`);
+      if (err.status === 429 || err.status === 403) break;
     }
   }
 
@@ -407,11 +446,11 @@ export async function harvestSources({
     const { data } = await fetchJson(`https://huggingface.co/api/daily_papers?limit=${Math.min(40, paperLimit * 2)}`, { fetchImpl });
     for (const row of Array.isArray(data) ? data : []) {
       const p = row.paper ?? row;
-      const arxivId = p.id ?? null;
+      const arxivId = /^(\d{4}\.\d{4,5})(?:v\d+)?$/.exec(p.id)?.[1];
       if (!arxivId || paperSeen.has(arxivId)) continue;
       const summary = p.summary ?? row.summary ?? "";
       const textLinks = extractLinksFromText(`${summary} ${p.projectPage ?? ""} ${p.githubRepo ?? ""}`);
-      const ghSlug = p.githubRepo
+      const ghSlug = typeof p.githubRepo === "string" && p.githubRepo
         ? p.githubRepo.replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "")
         : (textLinks.githubRepos[0] ?? null);
       paperSeen.set(arxivId, {
@@ -423,7 +462,7 @@ export async function harvestSources({
         paperUrl: `https://arxiv.org/abs/${arxivId}`,
         hfPaperUrl: `https://huggingface.co/papers/${arxivId}`,
         projectPage: p.projectPage ?? null,
-        githubRepo: ghSlug,
+        githubRepo: REPOSITORY.test(ghSlug) ? ghSlug : null,
         githubStars: p.githubStars ?? null,
         hfModel: textLinks.hfModels[0] ?? null,
         discoveredBy: ["hf-daily-papers"],
@@ -431,7 +470,7 @@ export async function harvestSources({
       stats.papersDaily++;
     }
   } catch (err) {
-    warnings.push(`HF Daily Papers failed: ${err.message}`);
+    warnings.push(`HF Daily Papers failed: ${failure(err)}`);
   }
 
   const arxivQueries = customQuery
@@ -450,69 +489,59 @@ export async function harvestSources({
         stats.papersArxiv++;
       }
     } catch (err) {
-      warnings.push(`arXiv query ${q.label} failed: ${err.message}`);
+      warnings.push(`arXiv query ${q.label} failed: ${failure(err)}`);
+      if (err.status === 429 || err.status === 403) break;
     }
   }
 
-  // Cross-link: enrich up to 6 linked HF models or GitHub repos referenced by papers/GitHub.
-  const hfMap = new Map(hfModels.map(m => [m.id.toLowerCase(), m]));
-  const ghMap = new Map(githubRepos.map(r => [r.fullName.toLowerCase(), r]));
-  let crossEnriched = 0;
+  // Keep targeted papers even when the daily feed fills its own limit.
+  const papers = [...paperSeen.values()].filter(p => !excluded.has("paper:" + p.arxivId));
+  const targetQuery = p => p.discoveredBy.find(q => q.startsWith("arxiv-"));
+  const selectedPapers = freshFirst(papers, p => history.has("paper:" + p.arxivId), rows => {
+    const targeted = diversify(rows.filter(targetQuery), targetQuery);
+    const daily = rows.filter(p => !targetQuery(p));
+    return diversify([...targeted, ...daily], p => Boolean(targetQuery(p)));
+  }).slice(0, paperLimit);
 
-  for (const repo of githubRepos) {
-    for (const linkedHf of repo.linkedHfModels ?? []) {
-      if (crossEnriched >= 6 || hfMap.has(linkedHf.toLowerCase())) continue;
-      try {
-        const detail = await inspectHfModel(linkedHf, { fetchImpl });
-        if (detail) {
-          detail.discoveredBy = ["crosslink-from-github"];
-          hfModels.push(detail);
-          hfMap.set(detail.id.toLowerCase(), detail);
-          crossEnriched++;
-        }
-      } catch {
-        // Ignore broken card link.
-      }
+  // Attempt each cross-link once, including broken links. Cross-links use the
+  // same detail budgets as direct searches.
+  const hfTried = new Set(pickedHf.map(item => item.key));
+  const ghTried = new Set(githubRepos.map(r => "gh:" + r.fullName.toLowerCase()));
+  const linked = [
+    ...githubRepos.flatMap(r => r.linkedHfModels.map(id => [id, "github"])),
+    ...selectedPapers.filter(p => p.hfModel).map(p => [p.hfModel, "paper"]),
+  ];
+  for (const [id, source] of linked) {
+    if (hfTried.size >= hfDetailLimit || hfTried.size - pickedHf.length >= 6) break;
+    const key = "hf:" + id.toLowerCase();
+    if (hfTried.has(key) || excluded.has(key)) continue;
+    hfTried.add(key);
+    try {
+      const detail = await inspectHfModel(id, { fetchImpl });
+      if (detail) hfModels.push({ ...detail, discoveredBy: ["crosslink-from-" + source] });
+    } catch (err) {
+      warnings.push(`HF link ${id} failed: ${failure(err)}`);
     }
   }
-
-  for (const paper of paperSeen.values()) {
-    if (paper.hfModel && crossEnriched < 6 && !hfMap.has(paper.hfModel.toLowerCase())) {
-      try {
-        const detail = await inspectHfModel(paper.hfModel, { fetchImpl });
-        if (detail) {
-          detail.discoveredBy = ["crosslink-from-paper"];
-          hfModels.push(detail);
-          hfMap.set(detail.id.toLowerCase(), detail);
-          crossEnriched++;
-        }
-      } catch {
-        // Ignore broken paper link.
-      }
-    }
-    if (paper.githubRepo && crossEnriched < 8 && !ghMap.has(paper.githubRepo.toLowerCase())) {
-      try {
-        const detail = await inspectGitHubRepo(paper.githubRepo, { fetchImpl, includeReleases: true });
-        if (detail) {
-          detail.discoveredBy = ["crosslink-from-paper"];
-          githubRepos.push(detail);
-          ghMap.set(detail.fullName.toLowerCase(), detail);
-          crossEnriched++;
-        }
-      } catch {
-        // Ignore rate-limit or dead paper repo link.
-      }
+  const ghSearchCount = ghTried.size;
+  for (const { githubRepo: id } of selectedPapers) {
+    if (ghTried.size >= ghDetailLimit || ghTried.size - ghSearchCount >= 6) break;
+    if (!REPOSITORY.test(id)) continue;
+    const key = "gh:" + id.toLowerCase();
+    if (ghTried.has(key) || excluded.has(key)) continue;
+    ghTried.add(key);
+    try {
+      const detail = await inspectGitHubRepo(id, { fetchImpl, warnings });
+      if (detail) githubRepos.push({ ...detail, discoveredBy: ["crosslink-from-paper"] });
+    } catch (err) {
+      warnings.push(`GitHub link ${id} failed: ${failure(err)}`);
     }
   }
-
+  stats.hfInspected = hfModels.length;
+  stats.papersSelected = selectedPapers.length;
   return {
-    capturedAt: new Date().toISOString(),
-    focus,
-    customQuery,
-    stats,
-    warnings,
-    hfModels,
-    githubRepos,
-    papers: [...paperSeen.values()].slice(0, paperLimit * 2),
+    capturedAt, focus, customQuery,
+    plan: { hf: hfQueries, github: ghQueries, arxiv: arxivQueries, hfDetailLimit, ghDetailLimit, paperLimit },
+    stats, warnings, hfModels, githubRepos, papers: selectedPapers,
   };
 }

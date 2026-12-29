@@ -468,12 +468,12 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     });
     expect(emptyLayout.issues, "after empty file at 320px").toEqual([]);
 
-    // 2. Corrupt image shows a plain message, hides Save, and keeps Retry reachable.
+    // 2. Corrupt image shows a plain message, hides Save, and offers another file.
     await input.setInputFiles({ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("not a valid png") });
-    await expect(status).toContainText("Could not open this photo");
+    await expect(status).toContainText("Could not open ");
     await expect(btn("Save transparent PNG")).toBeHidden();
-    await expect(btn("Retry")).toBeVisible();
-    await expect(btn("Retry")).toBeEnabled();
+    await expect(btn("Choose another")).toBeVisible();
+    await expect(btn("Choose another")).toBeEnabled();
     const corruptText = await studio.innerText();
     expect(corruptText).not.toMatch(/https?:\/\/|\.m?js\b|stack/i);
     const corruptLayout = await measureLayoutAndTargets(main, ".studio button", {
@@ -489,7 +489,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await btn("Try a sample").tap();
     await expect(btn("Retry")).toBeVisible({ timeout: 15_000 });
     expect(sampleAttempts).toBe(1);
-    await expect(status).toHaveText(/failed to fetch|sample unavailable|network error|load failed/i);
+    await expect(status).toHaveText(/could not open the example/i);
     await expect(btn("Save transparent PNG")).toBeHidden();
     const fetchFailLayout = await measureLayoutAndTargets(main, ".studio button", {
       maxWidth: 320,
@@ -666,9 +666,9 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await expect(studio.locator(".pick")).toBeVisible();
     const input = studio.locator('input[type="file"]');
     await input.setInputFiles({ name: "broken-card.png", mimeType: "image/png", buffer: Buffer.from("corrupt bytes") });
-    await expect(studio.getByRole("status")).toContainText("Could not open this photo");
+    await expect(studio.getByRole("status")).toContainText("Could not open ");
     await expect(btn("Save transparent PNG")).toBeHidden();
-    await expect(btn("Retry")).toBeVisible();
+    await expect(btn("Choose another")).toBeVisible();
     const cardRecoveryLayout = await measureLayoutAndTargets(main, ".studio button", {
       maxWidth: 390,
       minTarget: MIN_PRIMARY_TARGET,
@@ -708,6 +708,9 @@ for (const surface of ["web", "panel"]) {
     for (const path of [MACAW_PATH, DAISY_PATH, MACAW_PATH]) {
       await main.locator('.studio input[type="file"]').setInputFiles(path);
       await expect(main.locator(".filename")).toHaveText(path.split("/").pop());
+      // A replacement leaves the previous save button enabled inside an inert result.
+      await expect(main.locator(".studio progress")).toBeHidden({ timeout: 150_000 });
+      await expect(main.locator(".studio .readout .note").first()).toHaveText("");
       await expect(save).toBeEnabled({ timeout: 150_000 });
       const suffix = path === MACAW_PATH ? /macaw-cutout\.png$/ : /daisy-cutout\.png$/;
       const png = panel ? (await card.saveViaHost(save, suffix)).bytes : await download(page, save, suffix);

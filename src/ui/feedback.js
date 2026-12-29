@@ -92,6 +92,7 @@ export function createAuditions(assetBase, pause, showError) {
     listening = button;
     clip.onplaying = () => {
       if (sampleAudio !== clip) return;
+      showError("");
       button.setAttribute("aria-pressed", "true");
       if (!button.querySelector("svg")) button.innerHTML = '<i></i><i></i><i></i><i></i><i></i>';
     };

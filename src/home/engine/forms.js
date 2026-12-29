@@ -45,7 +45,7 @@ export const extrude = (shape, depth, bevel = 1.6, curve = 14) => {
 export const shapesOf = d => {
   const flip = pts => pts.map(p => new V2(p.x, -p.y)), out = [];
   const svg = new SVGLoader().parse(`<svg xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" d="${d}"/></svg>`);
-  for (const path of svg.paths) for (const s of SVGLoader.createShapes(path)) {
+  for (const path of svg.paths) for (const s of path.toShapes()) {
     const { shape, holes } = s.extractPoints(14), n = new THREE.Shape(flip(shape));
     n.holes = holes.map(h => new THREE.Path(flip(h))); out.push(n);
   }

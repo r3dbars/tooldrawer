@@ -39,7 +39,8 @@ last cues against the recording. Their times are estimates.
 
 Start with a finished wide English clip up to 30 minutes long. These commands
 use FFmpeg and ffprobe on PATH with H.264 and AAC support. Keep each side
-at or below 4096 pixels. Word timing can download about 547 MB.
+at or below 4096 pixels. Word timing can download about 547 MB. In version 0.11.1,
+`--word-timestamps` fails on Node.js 20, so use Node.js 22 or newer.
 
 ```sh
 TOOLDRAWER_VIDEO_ENGINE=ffmpeg tooldrawer reframe-video talk.mp4 --mode fit --size 720 -o vertical.mp4 --json
@@ -64,10 +65,11 @@ TOOLDRAWER_VIDEO_ENGINE=ffmpeg tooldrawer add-captions vertical.mp4 --transcript
 > finished, failed or were left out and where to find each result.
 
 Use a folder of small opaque product shots, for example 512 × 512 JPEGs.
-For this target, each image must be at least 375 pixels wide because enlargement
-stops at 4×. The cutout sent to the upscaler must fit within 12 MB, 1024 pixels
-per side and 600,000 pixels total. For larger photos, run just `--steps cutout`
-without `--width` in a separate destination.
+For this target, each image must be at least 500 pixels wide with version 0.11.1,
+which stops at 3×. This checkout goes to 4×, so 375 pixels is enough. The cutout
+sent to the upscaler must fit within 12 MB, 1024 pixels per side and 600,000
+pixels total. For larger photos, run just `--steps cutout` without `--width` in a
+separate destination.
 
 ```sh
 tooldrawer batch photos/ --steps cutout,upscale --width 1500 -o listing --json

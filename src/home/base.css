@@ -65,15 +65,20 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 .print{position:absolute;left:0;top:0;transform-origin:0 0;backface-visibility:hidden}
 /* The foot of a tool chapter: the limit that matters, the link to the tool, and what the toy needs at the right. Markup from foot() in parts/bits.mjs. */
 .foot{position:absolute;left:var(--edge);right:var(--edge);bottom:clamp(20px,5.200svh,64px);display:flex;align-items:flex-end;justify-content:space-between;gap:18px 40px}.foot .small{max-width:27em}.foot .go{padding-bottom:0}.foot .go::after{bottom:-1px}
+/* The ring for the keyboard is drawn a little lower than elsewhere, so that it stays off the line above the link. */
+.ch .foot .go:focus-visible{outline:0}.ch .foot .go:focus-visible::before{content:"";position:absolute;inset:var(--ring,6px) -8px var(--ring-low,-6px);outline:2px solid var(--hot);border-radius:6px}
 /* Words that depend on what you're holding: "your computer" on a wide screen, "your phone" on a phone. */
-.on-phone{display:none}
+.on-phone,.on-tablet{display:none}
 /* Buttons and toys that need the stage. They go away when it can't start. */
+.flat .slot>.tray{transition:none!important}
 .flat [data-live],html:not(.js) [data-live]{display:none!important}.flat .ch:has(>.pin){height:auto}html:not(.js) .mark{opacity:1!important;visibility:visible!important;translate:0 0!important}
 /* Header */
 .skip{position:absolute;left:var(--gut);top:-60px;z-index:20;background:var(--ink);color:#050506;padding:10px 16px;border-radius:0 0 12px 12px}.skip:focus{top:0}
-/* The header's words sit above everything. The shade under them is part of the page, so tools can fly over it. */
+/* The header's words sit above everything. The shade under them is part of the page, so tools can fly over it.
+   What lies in front of everything for longer, like the magnifying glass, gets the shade of the header instead (.over), or nobody could read the words. */
 .hd{position:fixed;left:0;right:0;top:0;z-index:7}.hd .in{display:flex;align-items:center;justify-content:space-between;height:76px;position:relative}
 #page::before{content:"";position:fixed;inset:0 0 auto;height:102px;z-index:5;background:linear-gradient(var(--bg) 52%,transparent);opacity:0;transition:opacity .3s;pointer-events:none}body:has(.hd:is(.on,.under)) #page::before{opacity:1}
+.hd::before{content:"";position:absolute;inset:0 0 auto;height:102px;background:linear-gradient(var(--bg) 52%,transparent);opacity:0;transition:opacity .3s;pointer-events:none}.hd.over:is(.on,.under)::before{opacity:1}
 .mark{opacity:0;translate:0 8px;transition:opacity .25s,translate .25s;pointer-events:none}.on .mark{opacity:1;translate:0 0;pointer-events:auto}.mark svg{width:146px;height:auto;overflow:visible}
 .hd nav{display:flex;align-items:center;gap:26px;margin-left:auto;font-size:15px;color:#b9bbc6}.hd nav a:hover,.hd nav button:hover{color:#fff}.hd .ic svg{width:20px;height:20px}.hd .ic{position:relative}.hd .ic::after{content:"";position:absolute;inset:-12px}
 .hd .pill{min-height:38px;padding:0 17px;font-size:15px;border-radius:11px}.hd nav .pill:hover{color:#0a0a0c}
@@ -90,8 +95,29 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-aspect-ratio:1/1){:root{--v:min(1vw,.462svh)}}
 @media(max-width:1099px){:root{--cell:2px}}@media(min-width:2000px){:root{--cell:4px}}
-@media(max-width:699px){.on-phone{display:inline}.on-computer{display:none}.front{min-height:64px;padding:10px 18px}.slot>.tray .body{padding:40px 18px 22px}.hd .in{height:64px}#page::before{height:90px}.foot{flex-direction:column-reverse;align-items:stretch}.hd nav{gap:20px}.hd .wide{display:none}.mark svg{width:128px}.btn{min-height:52px;padding:0 16px}.ft .in{flex-direction:column}.gx{right:14px;bottom:14px}}
+@media(max-width:699px){.on-phone{display:inline}.on-computer{display:none}.front{min-height:64px;padding:10px 18px}.slot>.tray .body{padding:40px 18px 22px}.hd .in{height:64px}#page::before,.hd::before{height:90px}.foot{flex-direction:column-reverse;align-items:stretch}.hd nav{gap:20px}.hd .wide{display:none}.mark svg{width:128px}.btn{min-height:52px;padding:0 16px}.ft .in{flex-direction:column}.gx{right:14px;bottom:14px}}
 @media(max-height:519px) and (min-aspect-ratio:1/1) and (hover:none){.on-phone{display:inline}.on-computer{display:none}}
+@media(min-width:700px) and (min-height:520px) and (hover:none) and (pointer:coarse){.on-tablet{display:inline}.on-computer.not-tablet{display:none}}
+/* On a very wide screen the small words and the buttons grow with the big ones. */
+@media(min-width:2000px){.small{font-size:19px}.btn,.go{font-size:21px}.btn{min-height:64px;padding:0 30px;border-radius:18px}.btn svg{width:22px;height:22px}#hint{font-size:19px}.hd nav{font-size:18px;gap:32px}.hd .pill{min-height:46px;padding:0 21px;font-size:18px;border-radius:13px}.hd .ic svg{width:24px;height:24px}}
 /* A phone on its side is lower than a part. What you press comes up to where you can see it. */
 @media(max-height:519px) and (min-aspect-ratio:1/1){.ch>.pin>.foot,.ch>.pin>.in>.foot{translate:0 calc(100svh - 520px)}:is(.voice,.upscale) .foot .small{display:none}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.ch:has(>.pin){height:auto}.ch>.pin{position:relative;height:auto;min-height:100svh}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.hd:is(.on,.under)::before{opacity:1}.ch:has(>.pin){height:auto}.ch>.pin{position:relative;height:auto;min-height:100svh}}
+/* On a phone on its side these three hold what doesn't fit, so without movement they need more than a screen. They come later in the page's CSS, hence the extra name. */
+@media(prefers-reduced-motion:reduce) and (max-height:519px){.ch.device>.pin,.ch.free>.pin{min-height:100svh}.ch.ask>.pin{min-height:520px}}
+
+/* A zoomed window can be as short as a landscape phone but much narrower.
+   Phones keep their own layout. In a zoomed window, leave room to scroll through the poster and stack the controls under it. */
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (hover:hover) and (pointer:fine){
+  .js:not(.flat) .ch:is(.device,.ask)>.pin{min-height:520px}
+}
+@media(max-width:519px) and (max-height:519px) and (min-aspect-ratio:1/1){
+  .js:not(.flat) .ch:is(.voice,.transcribe,.clean,.cutout,.upscale,.end)>.pin{min-height:520px}
+  .js:not(.flat) .ch:is(.voice,.transcribe,.clean,.cutout,.upscale)>.pin>.foot{translate:none;bottom:18px}
+  .ch:is(.voice,.transcribe,.clean)>.pin>.foot{display:flex;flex-direction:column-reverse;align-items:stretch;gap:8px}
+  .ch.voice .booth{justify-content:space-between}
+  .ch.voice .cast{grid-template-columns:repeat(3,auto)}
+  .ch.voice .line{height:auto}
+  .ch.transcribe .play{align-self:flex-start}
+  .ch.clean .talk{width:calc(100vw - 2 * var(--edge));line-height:1.4}
+}

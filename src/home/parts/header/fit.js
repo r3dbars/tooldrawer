@@ -51,7 +51,7 @@ export const layOut = (hd, drawer, links) => {
   // First everything is read and then the tools are moved, or the browser would lay the page out eight times.
   const slots = links.map(a => ({ box: a.getBoundingClientRect(), top: a.offsetTop }));
   const size = {
-    cell, cols, rows, bar, deep: drawer.getBoundingClientRect().height, // the last two in px
+    sheet, cell, cols, rows, bar, deep: drawer.getBoundingClientRect().height, // the last two in px
     wide: sheet.wide * cell, // a picture, in px
     scrolls: drawer.scrollHeight > drawer.clientHeight + 1, // in a very low window the tray is deeper than the room there is
     lamps: slots.map(({ box, top }) => ({ x: (box.left + box.width / 2) / cell, y: top / cell - 10 })), // where the lamp hangs over each slot, in cells

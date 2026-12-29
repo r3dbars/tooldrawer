@@ -592,7 +592,9 @@ function checkSnapshot(root, id) {
     });
   }
   const snapRaw = readText(snapPath);
-  if (snapRaw) {
+  if (!snapRaw) {
+    details.push({ severity: "blocked", file: "tests/fixtures/mcp-responses.json", message: "MCP snapshot is missing or empty.", fix: "Restore or regenerate tests/fixtures/mcp-responses.json." });
+  } else {
     try {
       const snap = JSON.parse(snapRaw);
       const hasCall = Object.hasOwn(snap, `off /mcp call ${snake} {}`);
@@ -668,7 +670,7 @@ async function checkImplementation(root, id) {
     details.push({
       severity: "action_required",
       file: `tests/qa/${id}.spec.mjs`,
-      message: "Browser QA spec still asserts placeholder output.",
+      message: spec.includes("Placeholder result for ") ? "Browser QA spec still asserts placeholder output." : "Browser QA spec still needs a repeatable fixture and result checks.",
       fix: `Update tests/qa/${id}.spec.mjs to verify real output and exported file contents, and register in family e2e spec + @required.`,
     });
   }

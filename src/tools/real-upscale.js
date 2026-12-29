@@ -1,20 +1,7 @@
-import models from "./upscale-model.json" with { type: "json" };
-
-// Real-ESRGAN general v3, 4× RGB. The website, chat panels and CLI share this
-// pin and the tiling below (scripts/sync-cli-shared.mjs copies both files).
+// Real-ESRGAN general v3, 4× RGB. The website, chat panels and CLI share the
+// pin and the tiling below (scripts/sync-cli-shared.mjs copies these files).
+export { webUpscaler } from "./upscale-pin.js";
 export const UPSCALE_SCALE = 4;
-const pin = models["realesr-general-x4v3-onnx"];
-const file = "realesr-general-x4v3.onnx";
-const { bytes, sha256 } = pin.files[file];
-export const webUpscaler = {
-  repo: pin.repo,
-  url: `https://huggingface.co/${pin.repo}/resolve/${pin.revision}/${file}`,
-  // The copy on our server. Its gzip twin has .gz added.
-  object: `https://models.tooldrawer.app/v1/${sha256}.bin`,
-  bytes,
-  integrity: "sha256-" + btoa(String.fromCharCode(...sha256.match(/../g).map(hex => parseInt(hex, 16)))),
-  runtimeBytes: 11905541,
-};
 
 // Cut one side of a photo into tiles of equal length. The network sees 34 px
 // around each pixel, so neighbors share that much on both sides and each keeps

@@ -38,7 +38,7 @@ import {
   decodeMediaTo16k,
   installPcmFallbackPlayer,
 } from "../src/tools/identify-speakers.js";
-import { decodeWavTo16k } from "../src/tools/identify-speakers/player.js";
+import { decodeWavTo16k, formatDurationShort } from "../src/tools/identify-speakers/player.js";
 import { wavHeader } from "../src/tools/encode-wav.js";
 import { resample as cliResample } from "../packages/tooldrawer/src/core/audio.mjs";
 import {
@@ -496,6 +496,7 @@ test("SPEAKER_PALETTE uses Okabe-Ito 8-color palette and CSS preserves focus rin
   assert.doesNotMatch(css, /\.is-chip-name:focus\s*\{[^}]*outline:\s*none/s);
   assert.match(css, /@media\s*\(max-width:\s*640px\),\s*\(pointer:\s*coarse\)/);
   assert.match(css, /font-size:\s*16px/);
+  for (let i = 1; i <= SPEAKER_PALETTE.length; i++) assert.match(css, new RegExp(`--is-speaker-${i}:`), `speaker ${i} needs a colour`);
 });
 
 test("extractTurns maxSpeakers=2 on a 3-speaker timeline reassigns speech instead of punching silent holes", () => {
@@ -750,6 +751,11 @@ test("decodeWavTo16k matches Node WAV scaling, stereo averaging, windowed-sinc r
   const trunc = Buffer.concat([Buffer.from(wavHeader(32, SAMPLE_RATE, 1)), Buffer.alloc(8)]);
   assert.equal(await decodeWavTo16k(trunc.buffer.slice(trunc.byteOffset, trunc.byteOffset + trunc.byteLength)), null);
 
+  // The full path must not hand the same bytes to a more permissive decoder.
+  await assert.rejects(decodeMediaTo16k(new File([trunc], "copy.wav")), {
+    name: "EncodingError", message: /WAV file is incomplete/,
+  });
+
   // Pathological low-rate WAV whose resampled length would exceed the 12-hour memory cap fails cleanly.
   const hugeFrames = 50000;
   const lowRateHeader = Buffer.from(wavHeader(hugeFrames, 1, 1));
@@ -838,6 +844,13 @@ test("decodeMediaTo16k decodes 16 kHz and 48 kHz WAV directly and uses 16 kHz Of
     if (prevAudio === undefined) delete globalThis.AudioContext;
     else globalThis.AudioContext = prevAudio;
   }
+});
+
+test("a very short speaker is said to talk for under a second, never 0s", () => {
+  assert.equal(formatDurationShort(0.3), "Under 1s");
+  assert.equal(formatDurationShort(0), "0s");
+  assert.equal(formatDurationShort(0.6), "1s");
+  assert.equal(formatDurationShort(112), "1m 52s");
 });
 
 test("buildChatContextPayload caps turns at 40 and summarizes long meetings", () => {

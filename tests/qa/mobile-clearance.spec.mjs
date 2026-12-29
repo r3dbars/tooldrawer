@@ -119,7 +119,7 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
           ["/", "footer", "footer nav"],
           ["/tools", "footer", "footer a"],
           ["/docs", "footer.foot", "footer.foot .foot-links"],
-          ["/install", "footer.foot", "footer.foot summary"],
+          ["/install", "footer.foot", "footer.foot .foot-links"],
           ["/privacy", "footer.foot", "footer.foot .foot-links"],
           ["/terms", "footer.foot", "footer.foot .foot-links"],
           ["/support", "footer.foot", "footer.foot .foot-links"],

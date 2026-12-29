@@ -6,7 +6,7 @@
       "description": "Use for English text to speech and downloadable narration, voice memo or interview transcription, speaker diarization (who spoke when), speech noise reduction, background music removal, pause shortening, photo background removal, transparent PNG cutouts, AI enlargement of small images, searching local videos for moments or highlights, adding permanent video captions, cutting ums and long pauses, or chosen words, out of an English video, and making a wide video vertical (9:16) so it follows the speaker. Covers both doing the work on a chosen file and explaining how to start without sharing the file. Free local processing via a connected ToolDrawer server, browser panel or npx -y tooldrawer. No ToolDrawer account or API key. Excludes voice cloning, translation, music creation, other video editing, and office document conversion.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:b8a098ee2ec161ef764f3219d4e320c779888fecd82c1cacb93695a0186cdf5c"
+      "digest": "sha256:603f8ca341e903bd3c323b33c39fc016db4db13458c300af257b329011275850"
     },
     {
       "name": "audio-cleanup",
@@ -20,7 +20,7 @@
       "description": "Run background removal, enlargement or both over a folder of product images locally with one command. Keep a PNG for every original, skip finished files on a rerun and identify failed items.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/batch-image-processing/SKILL.md",
-      "digest": "sha256:5c28b784bb4807b7de9898d08b34e29819c2a9c5ed5b8c335b10b5c2f3b855bb"
+      "digest": "sha256:1f87d6cbe0afb4bdb9e693c5c26fe497c1bd8f667e630f5a4c1498c1a2fb40cf"
     },
     {
       "name": "free-text-to-speech",
@@ -62,7 +62,7 @@
       "description": "Cut the ums, long pauses, false starts or chosen sentences out of an English talking-head video on this computer, or clean up a whole folder, save new MP4s, and make matching subtitles or transcripts when asked. Use for updates, lessons and interviews up to 30 minutes each.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/talking-head-video/SKILL.md",
-      "digest": "sha256:19661e1e902dcab2f111670ee8838a226c2449fc1ab717efd037312c7109405b"
+      "digest": "sha256:3d9d6c861f4dcc5055709483363fb8329c3d67f0387f87e0731915952ec1f0e5"
     }
   ]
 }

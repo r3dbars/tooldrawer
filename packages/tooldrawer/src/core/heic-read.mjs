@@ -3,18 +3,16 @@ import sharp from "sharp";
 import { annexB, sizeAfter } from "../shared/heif.js";
 import { inputError, unsupportedError } from "./errors.mjs";
 
-export function ffmpegHevcError(err, path) {
+export function ffmpegHevcError(err) {
   if (err?.code === "ENOENT") {
     return unsupportedError(
       "HEIC photos need ffmpeg on this machine.",
       "Install ffmpeg (for example `brew install ffmpeg` on macOS) and try again.",
-      { path },
     );
   }
   return inputError(
     "Could not decode this HEIC photo.",
     "Export it as JPEG, or check that ffmpeg on this machine can decode HEVC.",
-    { path },
   );
 }
 
@@ -39,38 +37,44 @@ function hevcToPng(annex, signal) {
   });
 }
 
-export async function readHeicRgba(still, { path, signal, limitInputPixels } = {}) {
+export async function readHeicRgba(still, { signal, limitInputPixels } = {}) {
   const shown = sizeAfter(still.width, still.height, still.transforms);
   if (limitInputPixels && shown.width * shown.height > limitInputPixels) {
-    throw inputError(`This image is ${shown.width} × ${shown.height} px.`, "Choose a smaller photo.", { path });
+    throw inputError(`This image is ${shown.width} × ${shown.height} px.`, "Choose a smaller photo.");
   }
-  if (shown.width * shown.height > 100e6) {
-    throw inputError("This HEIC photo is too large to open.", "Export a smaller JPEG.", { path });
-  }
-  if (still.tiles.length > 64) {
-    throw inputError("This HEIC photo has too many tiles to open.", "Export it as JPEG.", { path });
+  // The complete grid must fit in memory before its clean aperture is cut out.
+  if (still.width * still.height > 100e6 || shown.width * shown.height > 100e6) {
+    throw inputError("This HEIC photo is too large to open.", "Export a smaller JPEG.");
   }
   const layers = [];
   for (const tile of still.tiles) {
     const raw = annexB(tile.hvcC, tile.sample);
-    if (!raw?.length) throw inputError("Could not decode this HEIC photo.", "Export it as JPEG.", { path });
+    if (!raw?.length) throw inputError("Could not decode this HEIC photo.", "Export it as JPEG.");
     let png;
     try {
       png = await hevcToPng(raw, signal);
     } catch (err) {
-      throw ffmpegHevcError(err, path);
+      signal?.throwIfAborted();
+      throw ffmpegHevcError(err);
     }
     layers.push({ input: png, left: tile.x, top: tile.y });
   }
-  let image = still.tiles.length === 1 && still.tiles[0].x === 0 && still.tiles[0].y === 0
+  const pixels = (image) => image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let out = await pixels(still.tiles.length === 1 && still.tiles[0].x === 0 && still.tiles[0].y === 0
     ? sharp(layers[0].input)
     : sharp({
       create: { width: still.width, height: still.height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } },
-    }).composite(layers);
+    }).composite(layers));
+  // sharp turns and flips a picture before it adds the tiles, whatever order they
+  // are called in, so each step starts from the finished pixels of the last one.
   for (const t of still.transforms) {
-    if (t.type === "irot" && t.value) image = image.rotate((360 - t.value) % 360);
-    if (t.type === "imir") image = t.value ? image.flip() : image.flop();
+    if (t.type === "irot" && !t.value) continue;
+    signal?.throwIfAborted();
+    const { width, height, channels } = out.info;
+    const image = sharp(out.data, { raw: { width, height, channels } });
+    out = await pixels(t.type === "clap" ? image.extract({ left: t.left, top: t.top, width: t.width, height: t.height })
+      : t.type === "irot" ? image.rotate((360 - t.value) % 360) : t.value ? image.flop() : image.flip());
   }
-  const { data, info } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = out;
   return { data, width: info.width, height: info.height, info };
 }

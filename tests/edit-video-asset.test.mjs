@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { withBuildFiles } from "./build-output.mjs";
+import { directoryIds } from "../src/edition.js";
 import { ENTRIES, exportsOf } from "../scripts/edit-video-asset.mjs";
 import { measurePage, workerFetcher } from "../scripts/loop/page-bytes.mjs";
 
@@ -40,15 +41,16 @@ test("the editor and the media library stay out of every page and both chat docu
   }
 });
 
-test("the website and both chat documents name the same editor file and digest", { skip }, async () => {
+test("the website and the full chat document pin the same editor, and the speech-only document omits it", { skip }, async () => {
   const gen = await load();
   const [name] = editorOf(gen), sha256 = crypto.createHash("sha256").update(gen.CHUNKS[name]).digest("hex");
   assert.equal(name, `/edit-video-local-${sha256.slice(0, 12)}.js`);
   const stubs = Object.entries(gen.CHUNKS).filter(([, code]) => code.includes(`import("${name}")`));
   assert.equal(stubs.length, 1, "one website chunk imports the editor on demand");
-  for (const html of [gen.UI_HTML, gen.DIRECTORY_HTML]) {
-    assert.ok(html.includes("https://tooldrawer.app" + name) && html.includes(sha256), "chat checks the pinned digest");
-  }
+  assert.ok(gen.UI_HTML.includes("https://tooldrawer.app" + name) && gen.UI_HTML.includes(sha256), "chat checks the pinned digest");
+  // The directory edition offers speech to text only, so it has no way into the editor.
+  assert.deepEqual(directoryIds, ["transcribe"]);
+  assert.ok(!gen.DIRECTORY_HTML.includes("edit-video-local-") && !gen.DIRECTORY_HTML.includes(sha256), "the speech-only document names the editor");
 });
 
 test("opening the Edit Video page does not download the editor", { skip }, async () => {

@@ -20,17 +20,18 @@
 // checkout with your user's rights: it is no sandbox.
 // Exit codes: 0 every chosen job passed without skips, 1 failed, stopped or incomplete, 2 refused before starting.
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statfsSync, symlinkSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { newQaRun } from "../src/telemetry/qa-run.js";
 import { isMain, readArgs, refuse } from "./args.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const WORKFLOWS = [".github/workflows/check.yml", ".github/workflows/local-package.yml"];
 // What each workflow does, as last compared with this file. Comments and action versions may change freely.
-const REVIEWED = { ".github/workflows/check.yml": "40a8d00239f317e4", ".github/workflows/local-package.yml": "f1a1641f3f07014a" };
+const REVIEWED = { ".github/workflows/check.yml": "40a8d00239f317e4", ".github/workflows/local-package.yml": "05ffea9a9b5090b7" };
 const STOP_GRACE_MS = 5000; // A heavy-job slot kills this command 10 seconds after a stop, so its job must be gone before.
 const MIN_FREE_GIB = 6; // verify-local-package leaves about 2.5 GiB of models behind when it fails.
 
@@ -128,7 +129,8 @@ export function jobEnv(env, bin, run) {
   const keep = ["HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "TOOLDRAWER_CACHE_DIR", "TOOLDRAWER_LOOP_HOME", "QA_PORT", "QA_MODEL_CACHE"];
   return { ...Object.fromEntries(keep.filter(name => env[name]).map(name => [name, env[name]])),
     PATH: [bin, env.PATH].filter(Boolean).join(delimiter),
-    npm_config_userconfig: "/dev/null", WRANGLER_SEND_METRICS: "false", TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: run };
+    npm_config_userconfig: "/dev/null", WRANGLER_SEND_METRICS: "false", TOOLDRAWER_DIAGNOSTICS: "audit",
+    QA_RUN: run, TOOLDRAWER_QA_RUN: run };
 }
 
 // The Check reporter emits one test summary, then runCheck names the partition and counts its steps.
@@ -283,7 +285,7 @@ async function main() {
   const disk = statfsSync(root), free = disk.bavail * disk.bsize / 2 ** 30;
   if (free < MIN_FREE_GIB) no(`Only ${free.toFixed(1)} GiB is free. This needs ${MIN_FREE_GIB}.`);
 
-  const run = randomUUID(), at = new Date().toISOString();
+  const run = newQaRun(), at = new Date().toISOString();
   const dir = join(root, "dist/ci-local", start.commit, at.replace(/[:.]/g, "-"));
   mkdirSync(dir, { recursive: true });
   const active = { child: null, stopped: null };

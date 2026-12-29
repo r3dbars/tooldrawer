@@ -2,17 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { modelProgress, workProgress, estimatedProgress } from "../src/ui/components/model-progress.js";
 
-test("counts match actual bytes and distinguish expansion from transfer", () => {
+test("a download shows a percentage, never a second size", () => {
   const meter = modelProgress({ received: 5200000, total: 31900000, unpacking: true });
-  assert.equal(meter.text, "5.2 / 31.9 MB unpacked");
+  assert.equal(meter.text, "16%");
   assert.equal(meter.fraction, 52 / 319);
-  assert.equal(modelProgress({ received: 512, total: 4870921 }).text, "<0.1 / 4.9 MB");
+  assert.equal(modelProgress({ received: 512, total: 4870921 }).text, "0%");
 });
 
 test("engine and model stages only show completion after the last byte", () => {
   const total = 14848852;
   const loading = modelProgress({ received: total - 1, total, runtime: true });
-  assert.equal(loading.text, "14.7 / 14.8 MB");
+  assert.equal(loading.text, "99%");
   assert.equal(loading.title, "Loading engine");
   const complete = modelProgress({ received: total, total, runtime: true });
   assert.equal(complete.title, "Preparing model");

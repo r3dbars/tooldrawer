@@ -845,15 +845,15 @@ export function planVideo(analysis, edits = {}) {
       const k = joint ? S.lock(kind, ids, dst, zoom, line) : { x: null, y: null, zoom }, r = S.solve(ids, dst, k.zoom, line, s.from, s.to, offset), t0 = time(s.from);
       const least = (area.x + r.w / 2) / r.w, most = (area.x + area.w - r.w / 2) / r.w, px = (knots, u) => knots.map(([t, v]) => [t, v * u]);
       let x = solveAxis(r.X, { half: r.half, t0, lockAt: k.x === null ? null : clamp(k.x + offset, least, most) });
-      // A close-up can have less clearance than the tripod dead zone.
-      // Follow the face centre without look room when a hold would clip it.
+      // A close-up's box can stop at the cheeks. Leave room for a head as wide as the face is tall.
       if (kind === "single" && !offset && r.half > 0.5 - 2 * K.DZ_X && byId.get(ids[0]).hasFace) {
         const face = byId.get(ids[0]).x.slice(s.from, s.to).map(v => clamp(v / r.w, least, most));
-        const error = (knots, round) => worstPath(face, knots, t0, round), room = 0.5 - r.half - K.EDGE;
-        if (x.lost || error(x.knots, ROUND) > room) {
+        const room = 0.5 - r.half - K.EDGE, headRoom = Math.max(K.EDGE, 0.5 - r.fh / (2 * r.w));
+        const current = x.lost ? Infinity : worstPath(face, x.knots, t0, ROUND);
+        if (current > Math.min(room, headRoom)) {
           const gear = K.GEARS.at(-1), round = 2 * K.MEDIAN_N * K.DT;
-          const knots = toKnots(slopeLimit(medianFilter(face, K.MEDIAN_N), K.V * gear), t0), worst = error(knots, round);
-          if (worst <= Math.max(K.DZ_X, room)) x = { knots, kind: knots.length === 1 ? "lock" : "pan", gear, worst, round };
+          const knots = toKnots(slopeLimit(medianFilter(face, K.MEDIAN_N), K.V * gear), t0), worst = worstPath(face, knots, t0, round);
+          if (worst <= Math.max(K.DZ_X, room) && worst < current) x = { knots, kind: knots.length === 1 ? "lock" : "pan", gear, worst, round };
         }
       }
       const y = r.h >= area.h - 1e-6 ? { knots: [[t0, (area.y + area.h / 2) / r.h]] } : solveAxis(r.Y, { dz: K.DZ_Y, half: 0.2, t0, lockAt: k.y });

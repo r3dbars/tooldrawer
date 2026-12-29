@@ -57,25 +57,16 @@ const RETRY_DOWNLOAD = new Set(["fetch_failed", "connection_reset", "truncated"]
 export { gpuVendor };
 let vendor;
 let webgpuNoted = false;
-// A device that could use WebGPU but cannot. Record the expected CPU/WASM
-// fallback once per page as `model_load:fallback` (never `td_error`, so
-// capability fallbacks do not alert Sentry), relayed outward from the speech
-// frame when running inside one. `who` names the tool and model that asked.
-function noteWebGPU(code, message, raw, sink, who = {}) {
-  if (webgpuNoted) return;
-  webgpuNoted = true;
+// Probing the adapter does not load a model. Keep only the bounded reason
+// until a real Kokoro CPU load can report it on its own timeline.
+function cpuFallback(code, message, raw) {
   const err = raw ?? { name: "NotSupportedError", message, code };
-  const fields = {
-    model_id: MODEL_IDS.includes(who.model_id) ? who.model_id : "other",
-    backend: "wasm",
+  return {
     fallback: true,
     err_name: errorName(err),
     err_code: failureCode(err),
     ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }),
   };
-  safe(() => sink
-    ? sink(fields)
-    : metric("model_load", "fallback", { ...(who.tool && { tool: who.tool }), ...fields }));
 }
 
 // Extra workers for the rest of a long clip. Desktop-class
@@ -94,21 +85,20 @@ function voiceBackend(allowIPhoneGPU, sink, who) {
   const policy = cpuPolicyReason(n, { allowIPhoneGPU });
   if (!gpu) {
     vendor ??= "none";
-    if (!policy) noteWebGPU("webgpu_unavailable", "WebGPU unavailable", null, sink?.fallback, who);
-    return Promise.resolve({ gpu: false, reason: policy || "no_webgpu" });
+    return Promise.resolve({ gpu: false, reason: policy || "no_webgpu",
+      fallback: !policy && cpuFallback("webgpu_unavailable", "WebGPU unavailable") });
   }
   if (policy) return Promise.resolve({ gpu: false, reason: policy });
   return gpuCache.get(gpu) ?? gpuCache.set(gpu, (async () => {
     try {
-      const { adapter, probe } = await requestAdapterOnce(gpu, { ...who, sink: sink?.capability });
+      const { adapter, probe } = await requestAdapterOnce(gpu, { ...who, sink });
       const software = softwareAdapter(adapter);
       if (adapter) vendor = safe(() => gpuVendor(adapter.info)) || "other";
-      if (!adapter || software) noteWebGPU("webgpu_no_adapter",
-        software ? "Only a fallback WebGPU adapter" : probe === "null" ? "No WebGPU adapter" : "WebGPU adapter request timed out", null, sink?.fallback, who);
-      return !!adapter && !software ? { gpu: true } : { gpu: false, reason: "no_adapter" };
+      if (adapter && !software) return { gpu: true };
+      return { gpu: false, reason: "no_adapter", fallback: cpuFallback("webgpu_no_adapter",
+        software ? "Only a fallback WebGPU adapter" : probe === "null" ? "No WebGPU adapter" : "WebGPU adapter request timed out") };
     } catch (error) {
-      noteWebGPU(null, null, error, sink?.fallback, who);
-      return { gpu: false, reason: "no_adapter" };
+      return { gpu: false, reason: "no_adapter", fallback: cpuFallback(null, null, error) };
     }
   })()).get(gpu);
 }
@@ -242,12 +232,14 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     if (!relay) {
       const t = modelTimer(model_id, { backend, attempt, ...labels });
       return { mark: (stage, extra) => t.mark(stage, withTool(extra)), done: extra => t.done(withTool(extra)),
+        fallback: extra => metric("model_load", "fallback", withTool({ model_id, backend, load: t.load, ...labels, ...extra })),
         fail: (error, stage, extra) => t.fail(error, stage, withTool(extra)) };
     }
     // The outer page cannot see this frame's adapter: send its vendor bucket along.
     const base = withTool({ model_id, backend, attempt, ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }) });
     const mark = (stage, extra) => note({ type: "td", kind: "model_load", stage, fields: { ...base, ...extra } });
-    return { mark, done: extra => mark("ready", extra), fail: (error, stage, extra) => report(stage, error, { ...base, ...extra }) };
+    return { mark, done: extra => mark("ready", extra), fallback: extra => mark("fallback", extra),
+      fail: (error, stage, extra) => report(stage, error, { ...base, ...extra }) };
   }
   function beginLoad(input, gpu, attemptNo, timed) {
     safe(() => {
@@ -258,7 +250,12 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       loadReady = false;
       phase = "model_fetch";
       started = !frame && !input?.quick && !input?.phonon;
-      if (started) load.mark("start");
+      if (!started) return;
+      load.mark("start");
+      if (voice && !gpu && fallbackNote && !webgpuNoted) {
+        webgpuNoted = true;
+        load.fallback(fallbackNote);
+      }
     });
   }
   function loaded(extra) {
@@ -331,14 +328,13 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
           return void (started = true);
         }
         if (data.stage === "fallback" && ERROR_CODES.includes(f.err_code)) {
-          metric("model_load", "fallback", withTool({
-            model_id: MODEL_IDS.includes(f.model_id) ? f.model_id : modelOf(input),
-            backend: typeof f.backend === "string" ? f.backend : backendOf(gpu, input),
+          load?.fallback({
+            backend: backendOf(f.backend === "webgpu", input), ...labelsOf(input, f.backend === "webgpu"),
             fallback: true,
             ...(ERROR_NAMES.includes(f.err_name) && { err_name: f.err_name }),
             err_code: f.err_code,
             ...(GPU_VENDORS.includes(f.gpu_vendor) && { gpu_vendor: f.gpu_vendor }),
-          }));
+          });
           return;
         }
         if (data.stage !== "failed") return void load?.mark(data.stage, extra);
@@ -388,8 +384,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     // sandboxed card runs the model in the page by design. Record that as a
     // fallback with its fixed name and code, not as an error.
     if (!relay && !frame && globalThis.origin === "null")
-      return safe(() => metric("model_load", "fallback", withTool({ ...fields, execution: "main",
-        err_name: errorName(reason), err_code: failureCode(reason) })));
+      return safe(() => load?.fallback({ ...fields, execution: "main",
+        err_name: errorName(reason), err_code: failureCode(reason) }));
     report("worker", reason, fields);
   }
 
@@ -562,7 +558,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   }
 
   let generation = 0;
-  let capability, decision, cpuWhy, smallChosen = false;
+  let capability, cpuWhy, fallbackNote, smallChosen = false;
   // A load started by preload() before its job's audio was ready. run() takes
   // over its progress, including the ready event if the load already finished.
   let listener, lastTransfer, loadedEvent, preloadError, speculative = false;
@@ -571,14 +567,11 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   // its own and never as an error or failure of the load in progress.
   // Its adapter summary and backend choice travel as capability notes.
   const capabilityNote = stage => fields => note({ type: "td", kind: "capability", stage, fields });
-  const decide = () => decision ??= voice
-    ? voiceBackend(allowIPhoneGPU && !frame, relay ? {
-      fallback: fields => note({ type: "td", kind: "model_load", stage: "fallback", fields }),
-      capability: capabilityNote("adapter"),
-    } : undefined, withTool({ model_id: modelOf() }))
+  const decide = () => voice
+    ? voiceBackend(allowIPhoneGPU && !frame, relay ? capabilityNote("adapter") : undefined, withTool({ model_id: modelOf() }))
     // Q8 Moonshine measured faster on WASM, so speech never asks for a GPU.
     : Promise.resolve({ gpu: false, reason: "cpu_only" });
-  const canAccelerate = () => capability ??= decide().then(d => { cpuWhy = d.reason; return d.gpu; });
+  const canAccelerate = () => capability ??= decide().then(d => { cpuWhy = d.reason; fallbackNote = d.fallback; return d.gpu; });
   // Record where this run's model goes and why the CPU when it does, once
   // per tool, model and backend per page. A frame reports its own choice.
   function chosen(input, gpuFailed = false) {
@@ -783,7 +776,9 @@ function retriesOnCpu(e) {
 // shown as the reference, never the raw message.
 // A page already open in the browser (the website) cannot be sent to the browser.
 // "linked": a chat panel that appends its own link to the browser after the message.
-export function modelError(err, inBrowser = false) {
+// `noun` names the model in the website's words, which never show the code. The
+// report has it.
+export function modelError(err, inBrowser = false, noun = "model") {
   const m = String(err?.message ?? "");
   if (/stalled|local engine stopped/i.test(m)) return m;
   const code = failureCode(err);
@@ -791,14 +786,22 @@ export function modelError(err, inBrowser = false) {
   if (FRAME_ERRORS.has(err?.name)) return localMsg("model stopped." + retry);
   if (err?.name === QUOTA || code === "quota_exceeded" || /quota|storage full|not enough (disk )?space/i.test(m))
     return "There isn’t enough browser storage for the model. Free up space and try again.";
+  if (inBrowser === true) {
+    const press = noun === "voice" ? "press Play again." : "try again.";
+    if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved " + noun + " was damaged. Reconnect, then " + press;
+    if (CONNECTION.has(code) || code === "truncated" || code === "module_load_failed")
+      return "The " + noun + " couldn’t download. Check your connection, then " + press;
+    if (/^http_4/.test(code)) return "The " + noun + " couldn’t download. Try again later.";
+    if (BLOCKED.has(code)) return "The " + noun + " download was blocked. Allow it in your content blocker or network settings, then " + press;
+    if (code === "hash_mismatch" || code === "size_mismatch") return "The " + noun + " download was damaged. Try again.";
+    return "The " + noun + " stopped. Try again.";
+  }
   const ref = " (Code: " + code + ")";
   if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved model was damaged. Reconnect and try again." + ref;
   if (CONNECTION.has(code)) return connMsg("Could not download the local model.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;
-  if (BLOCKED.has(code)) return (inBrowser === true
-    ? "The model download was blocked. Allow it in your content blocker or network settings, then try again."
-    : "This view blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.")) + ref;
+  if (BLOCKED.has(code)) return "This view blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.") + ref;
   if (code === "module_load_failed") return "Could not load the model code." + retry + ref;
   if (code === "hash_mismatch" || code === "size_mismatch") return "The model download was damaged. Try again." + ref;
   return localMsg("model stopped." + retry) + (code === "unknown" ? "" : ref);

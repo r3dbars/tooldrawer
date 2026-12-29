@@ -1,3 +1,5 @@
+export const endsPhrase = text => /[.!?…]["'”’)\]]*$/.test(text);
+
 export function phrases(words) {
   const out = [];
   for (const word of words) {
@@ -7,7 +9,7 @@ export function phrases(words) {
       word.start - last.end > 0.65 ||
       word.end - last.start > 4 ||
       last.text.length + word.text.length >= 40 ||
-      /[.!?]$/.test(last.text)
+      endsPhrase(last.text)
     )
       out.push({ ...word });
     else {
@@ -33,10 +35,35 @@ export function timestamp(seconds, sep = ".") {
   );
 }
 
+export const TRANSCRIPT_ENCODING_ADVICE = "Save this file as UTF-8 or as UTF-16 with a byte order mark.";
+
+// Decoding with File.text() or readFile(..., "utf8") silently replaces damaged
+// characters, which can then be permanently painted into a video.
+export function decodeTranscript(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const encoding = data[0] === 0xff && data[1] === 0xfe ? "utf-16le"
+    : data[0] === 0xfe && data[1] === 0xff ? "utf-16be" : "utf-8";
+  try {
+    const text = new TextDecoder(encoding, { fatal: true }).decode(data);
+    if (!text.includes("\0")) return text;
+  } catch {
+    // Keep the advice independent of the decoder's error and the file contents.
+  }
+  throw new Error(TRANSCRIPT_ENCODING_ADVICE);
+}
+
+const srtTiming = /^\d+:\d{2}:\d{2}[.,]\d{1,3}\s+-->\s+\d+:\d{2}:\d{2}[.,]\d{1,3}(?:\s|$)/;
+const vttHeader = /^WEBVTT(?:[ \t]|$)/;
+
+export function isWebVtt(source) {
+  // Even the first SRT cue can have the identifier WEBVTT.
+  const [first, second] = String(source ?? "").trimStart().split(/\r\n?|\n/, 2);
+  return vttHeader.test(first) && !srtTiming.test(second);
+}
+
 // Share cue boundaries and plain text, leaving clock validation to each reader.
 export function* subtitleBlocks(source) {
   const normalized = String(source ?? "").replace(/^\uFEFF/, "").trim().replace(/\r\n?/g, "\n");
-  const srtTiming = /^\d+:\d{2}:\d{2}[.,]\d{1,3}\s+-->\s+\d+:\d{2}:\d{2}[.,]\d{1,3}(?:\s|$)/;
   let webVtt = false;
   for (const block of normalized.split(/\n(?:[^\S\n]*\n)+/)) {
     if (!block.trim()) continue;
@@ -44,7 +71,7 @@ export function* subtitleBlocks(source) {
     const lines = block.replace(/^\n+/, "").split("\n");
     const first = lines[0].trim();
     // NOTE can introduce a comment after a space or tab. NOTE-1 is a cue ID.
-    const header = /^WEBVTT(?:[ \t]|$)/.test(first);
+    const header = vttHeader.test(first);
     if (header || /^NOTE(?:[ \t]|$)/.test(first) || /^(?:STYLE|REGION)$/.test(first)) {
       // Headerless SRT can use even a reserved word as the ID before a clock.
       if (webVtt) continue;
@@ -57,15 +84,22 @@ export function* subtitleBlocks(source) {
   }
 }
 
-export function subtitleText(lines) {
+const vttEscapes = { amp: "&", lt: "<", gt: ">", nbsp: " ", lrm: "\u200e", rlm: "\u200f" };
+
+export function subtitleText(lines, vtt = false) {
   // Only remove subtitle markup. A literal comparison can span multiple words.
-  return lines.join(" ")
+  const text = lines.join(" ")
     .replace(/<br\s*\/?>/gi, " ")
     .replace(/<\/?(?:b|i|u|s|c|ruby|rt)(?:\.[^\s<>]+)?\s*>/gi, "")
     .replace(/<\/?(?:v|lang|font)(?:\.[^\s<>]+)?(?:\s[^<>]*)?>/gi, "")
-    .replace(/<(?:\d+:)?\d{2}:\d{2}\.\d{3}>/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/<(?:\d+:)?\d{2}:\d{2}\.\d{3}>/g, "");
+  // Decode once, after removing tags, so escaped markup stays readable.
+  const plain = vtt ? text.replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, (_, name) => vttEscapes[name]) : text;
+  return plain.replace(/\s+/g, " ").trim();
+}
+
+export function escapeVttPayload(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 export function subtitles(rows, vtt = false) {
@@ -83,7 +117,7 @@ export function subtitles(rows, vtt = false) {
           " --> " +
           timestamp(r.end, sep) +
           "\n" +
-          r.text.trim() +
+          (vtt ? escapeVttPayload(r.text.trim()) : r.text.trim()) +
           "\n",
       )
       .join("\n")

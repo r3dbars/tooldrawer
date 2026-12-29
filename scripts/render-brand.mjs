@@ -1,9 +1,9 @@
 // Use the shared vector artwork for the app icons and the static share card.
 // Run from the repository root with node scripts/render-brand.mjs and Chrome installed.
-import { execFileSync } from "node:child_process";
 import { chromium } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
-import { appIconSvg, appIconDarkSvg, iconBackground, purple, cream, wordmarkSvg, tagline } from "../src/brand.js";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appIconSvg, appIconDarkSvg, iconBackground, wordmarkSvg } from "../src/brand.js";
+import { websiteCatalog } from "../src/worker/site-tools.js";
 import { readArgs } from "./args.mjs";
 
 readArgs(null, import.meta);
@@ -61,24 +61,28 @@ try {
   writeFileSync("public/favicon.ico", wrapPngAsIco(await renderPng(32, appIconSvg, false), 32));
 
   const font = readFileSync("public/fonts/inter.woff2").toString("base64");
-  const script = execFileSync("bun", ["build", "scripts/brand-drawer.mjs", "--target=browser", "--minify"]);
   await page.setContent(`<!doctype html><meta charset="utf-8"><style>
     @font-face{font-family:Inter;src:url(data:font/woff2;base64,${font});font-weight:100 900}
-    body{margin:0;text-align:center;color:${cream};background:${purple};overflow:hidden}
-    .td-wordmark{display:block;width:800px;margin:62px auto 23px}
-    p{margin:0;font:600 48px/1.15 Inter;letter-spacing:-.055em}
-    canvas{position:absolute;left:50%;top:103px;transform:translateX(-50%);filter:drop-shadow(0 24px 18px #23006052)}
+    body{margin:0;height:630px;box-sizing:border-box;padding:150px 54px 0;color:#f7f7f8;background:${iconBackground};overflow:hidden;font-family:Inter;-webkit-font-smoothing:antialiased}
+    .td-wordmark{display:block;width:1092px;height:auto}
+    div{display:flex;justify-content:space-between;align-items:flex-start;margin-top:74px}
+    b{width:440px;font-size:46px;line-height:1.06;font-weight:560;letter-spacing:-.045em}
+    p{width:470px;margin:4px 0 0;font-size:23px;line-height:1.45;letter-spacing:-.015em;color:#9092a0}
+    span{color:#f7f7f8}
   </style>
   ${wordmarkSvg}
-  <p>${tagline}</p>
-  <canvas></canvas>`);
-  await page.evaluate(async url => {
-    const { drawBrandDrawer } = await import(url);
-    const draw = drawBrandDrawer(document.querySelector("canvas").getContext("2d"), 855);
-    draw({ size: 4.33, open: 1, stem: 0, time: 1334, angle: 1, flat: 0 });
-    await document.fonts.ready;
-  }, "data:text/javascript;base64," + script.toString("base64"));
-  await page.screenshot({ path: "public/art/minimal/share.jpg", type: "jpeg", quality: 85 });
+  <div><b>AI tools for the computer you already own.</b><p><span>Turn a script into a voiceover. Type up a recording. Cut out a photo.</span> Free, with no account. Your files stay on your device.</p></div>`);
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: "public/art/minimal/share.jpg", type: "jpeg", quality: 80 });
+
+  // Each tool's link preview: its pixel icon, large, on the page's black.
+  mkdirSync("public/art/share", { recursive: true });
+  // Only published tools: a file here is public.
+  for (const { id } of websiteCatalog) {
+    const svg = readFileSync(`public/art/tools/${id}.svg`, "utf8").replace(/ width="\d+" height="\d+"/, ' width="504" height="504"');
+    await page.setContent(`<body style="margin:0;height:630px;display:grid;place-items:center;background:${iconBackground}">${svg}`);
+    await page.screenshot({ path: `public/art/share/${id}.png` });
+  }
 } finally {
   await browser.close();
 }

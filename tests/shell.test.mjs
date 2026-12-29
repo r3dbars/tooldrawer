@@ -160,7 +160,12 @@ test("Clear cache asks before deleting the saved image model, and says when it c
     assert.deepEqual([name, options], ["td-klein", { ifAvailable: true }]);
     return run(held ? null : {});
   } };
-  window.confirm = text => { asked.push(text); return answer; };
+  // The app's own box: read the question, then press one of its two keys.
+  Object.getPrototypeOf(button).showModal = function () {
+    asked.push(this.children.slice(0, 2).map(el => el.textContent).join(" "));
+    this.children[2].children[answer ? 1 : 0].onclick();
+  };
+  Object.getPrototypeOf(button).close = function (value) { this.returnValue = value; this.dispatchEvent({ type: "close" }); };
   state.mountedTools.set("generate-image", { modelRemoved() { told++; } });
   t.after(() => {
     state.mountedTools.clear();
@@ -206,4 +211,22 @@ test("Clear cache asks before deleting the saved image model, and says when it c
   delete navigator.storage.getDirectory;
   assert.equal(await clearDownloads(button), "Cleared. Models download again when needed.");
   assert.equal(line.textContent, "Local cache: empty");
+});
+
+test("the cache line reserves empty for a measured zero", async t => {
+  await openShell(t);
+  const { refreshCacheInfo } = await import("../src/ui/app.js?cache-size");
+  const line = document.getElementById("cacheInfo");
+  for (const [usage, label] of [
+    [0, "Local cache: empty"],
+    [18, "Local cache: <1 MB"],
+    [999_999, "Local cache: <1 MB"],
+    [1_000_000, "Local cache: 1 MB"],
+    [1_000_000_000, "Local cache: 1.0 GB"],
+    [undefined, "Local cache"],
+  ]) {
+    navigator.storage = { estimate: async () => ({ usage }) };
+    await refreshCacheInfo();
+    assert.equal(line.textContent, label, "Storage estimate " + usage);
+  }
 });

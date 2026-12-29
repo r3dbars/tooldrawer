@@ -4,7 +4,7 @@ import {
   momentsBucket, speakersBucket, musicBucket,
 } from "./model-storage.js";
 import { models } from "./model-manifest.js";
-import { webUpscaler } from "./real-upscale.js";
+import { webUpscaler } from "./upscale-pin.js";
 import { kittenRuntime } from "./kitten.js";
 import { phononRuntime } from "./phonon.js";
 import { VIDEO_ASSETS } from "./edit-video/assets.js";
@@ -53,15 +53,16 @@ function catalog(origin) {
 
 // CacheStorage.match with an explicit bucket never creates a cache. Don't
 // enumerate unrelated keys, read bodies, repair stale copies or forward errors.
-export async function inspectModelEntry(storage, bucket, url) {
+export async function inspectModelEntry(storage, bucket, url, parts) {
   if (!url || !storage) return { state: "unknown" };
   try {
     const hit = await storage.match(url, { cacheName: bucket });
     if (!hit) return { state: "missing" };
     const length = hit.headers.get("content-length");
     const bytes = /^\d+$/.test(length) ? Number(length) : NaN;
-    if (!Number.isSafeInteger(bytes)) return { state: "unchecked" };
-    return { state: hit.status === 200 ? "present" : "unchecked", bytes };
+    const split = parts?.split(hit);
+    if (!Number.isSafeInteger(bytes)) return { state: "unchecked", split };
+    return { state: hit.status === 200 ? "present" : "unchecked", bytes, split };
   } catch {
     return { state: "unknown" };
   }
@@ -115,12 +116,22 @@ export async function readModelInventory({
   }
   const reads = new Map();
   async function summarize(bucket, files) {
-    const unique = [...new Map(files.map(file => [file.url, file])).values()];
-    const hits = await Promise.all(unique.map(({ url }) => {
+    function read({ url, cacheParts }) {
       const key = bucket + "\n" + url;
-      if (!reads.has(key)) reads.set(key, inspectModelEntry(storage, bucket, url));
+      if (!reads.has(key)) reads.set(key, inspectModelEntry(storage, bucket, url, cacheParts));
       return reads.get(key);
-    }));
+    }
+    // Snapshot physical keys so removal rechecks the same entries. An
+    // interrupted save may have written only the tail, without the first key.
+    const pins = [...new Map(files.map(file => [file.url, file])).values()];
+    const unique = (await Promise.all(pins.map(async file => {
+      const parts = file.cacheParts;
+      if (!parts) return file;
+      const hit = await read(file);
+      if (!hit.split && hit.state !== "missing") return file;
+      return parts.urls.map((url, i) => ({ url, bytes: parts.sizes[i] }));
+    }))).flat();
+    const hits = await Promise.all(unique.map(read));
     const total = unique.every(file => file.bytes) ? unique.reduce((sum, file) => sum + file.bytes, 0) : 0;
     const stored = hits.reduce((sum, hit) => sum + (hit.bytes ?? 0), 0);
     let state = "ready";

@@ -29,14 +29,14 @@ import { getCacheDir, isInsideDir, sweepCacheDebris } from "./cache-dir.mjs";
 import { ToolError, inputError, networkError } from "./errors.mjs";
 import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
 import { withModelLock } from "./model-lock.mjs";
-import { atomicWriteFile, formatBytes, sha256, stderrLog } from "./io.mjs";
+import { atomicWriteFile, formatBytes, hashFile, sha256, stderrLog } from "./io.mjs";
 
 export { getCacheDir, isInsideDir, sweepCacheDebris };
 
 // Some browser models are pinned upstream and have no ToolDrawer mirror.
 const videoModels = { ...videoOrigins, ...clarityOrigin };
 const upstreamModel = key => originModels[key] ?? videoModels[key];
-const modelFor = key => upstreamModel(key) ?? manifest[key];
+export const modelFor = key => upstreamModel(key) ?? manifest[key];
 
 // Model files each tool needs, by manifest key. `tooldrawer doctor` checks the same list.
 // The video tools use several models, listed in video-assets.mjs and reframe-assets.mjs.
@@ -506,12 +506,30 @@ export async function findCachedAsset(modelKey, fileName, { preferCompact = fals
   return found ? { path: found.path, sha256: found.sha256, source: found.source } : null;
 }
 
-// Read-only integrity verdict for `tooldrawer doctor`. Never returns a path or
-// file name: those are local and must stay out of diagnostics. `verified` is a
-// matching SHA-256, `found` is a matching size (hash skipped for large files),
-// `corrupt` is a file at the pinned digest with the wrong size or hash, and
-// `missing` is no such file.
-export async function inspectCachedAsset(modelKey, fileName, { preferCompact = false, sizeOnly = false } = {}) {
+// Inspect without repairing a damaged copy or filling the primary cache from
+// a fallback. Keep only a chunk of the file in memory, even for video models.
+export async function inspectCachedCopies(copies, { sizeOnly = false, signal } = {}) {
+  let reason;
+  for (const { path, bytes, sha256 } of copies) {
+    signal?.throwIfAborted();
+    const info = await stat(path).catch(() => null);
+    if (!info?.isFile()) continue;
+    if (bytes !== undefined && info.size !== bytes) {
+      reason = "size_mismatch";
+      continue;
+    }
+    // A decoded compact file has a digest but no pinned size.
+    if (sizeOnly && bytes !== undefined) return { status: "found" };
+    const digest = await hashFile(path, signal).catch(() => null);
+    signal?.throwIfAborted();
+    if (digest?.sha256 === sha256) return { status: "verified" };
+    reason = "hash_mismatch";
+  }
+  return reason ? { status: "corrupt", reason } : { status: "missing" };
+}
+
+// Only return the verdict. Cache paths and model filenames stay local.
+export async function inspectCachedAsset(modelKey, fileName, { preferCompact = false, ...options } = {}) {
   const file = modelFor(modelKey)?.files?.[fileName];
   if (!file) {
     throw inputError(
@@ -520,30 +538,15 @@ export async function inspectCachedAsset(modelKey, fileName, { preferCompact = f
       { modelKey, fileName },
     );
   }
-  let reason = null;
+  const copies = [];
   for (const dir of getSearchDirs()) {
-    const standard = join(dir, `${file.sha256}.bin`);
-    const info = await stat(standard).catch(() => null);
-    if (info?.isFile()) {
-      if (info.size === file.bytes) {
-        if (sizeOnly) return { status: "found" };
-        const bytes = await readFile(standard).catch(() => null);
-        if (bytes && sha256(bytes) === file.sha256) return { status: "verified" };
-        reason = "hash_mismatch";
-      } else {
-        reason = "size_mismatch";
-      }
+    const { sha256, bytes } = file;
+    copies.push({ path: join(dir, `${sha256}.bin`), sha256, bytes });
+    if (preferCompact && file.compact?.decoded) {
+      copies.push({ path: join(dir, `${file.compact.decoded}.bin`), sha256: file.compact.decoded });
     }
-    if (!preferCompact || !file.compact?.decoded) continue;
-    const compact = join(dir, `${file.compact.decoded}.bin`);
-    const compactInfo = await stat(compact).catch(() => null);
-    if (!compactInfo?.isFile()) continue;
-    if (sizeOnly) return { status: "found" };
-    const compactBytes = await readFile(compact).catch(() => null);
-    if (compactBytes && sha256(compactBytes) === file.compact.decoded) return { status: "verified" };
-    reason = "hash_mismatch";
   }
-  return reason ? { status: "corrupt", reason } : { status: "missing" };
+  return inspectCachedCopies(copies, options);
 }
 
 export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, { key: args[0], file: args[1] }); }
@@ -577,9 +580,12 @@ async function fetchAssetImpl(
     // The caller resolves voice names and descriptions to a supported ID.
     const voice = tool === "speak" && voiceId ? ` --voice ${voiceId}` : "";
     const full = tool === "speak" && !preferCompact ? " --no-compact" : "";
+    const fallback = tool === "cutout"
+      ? " For artwork with a closed outline and matching solid corners, try cutout with --solid-background offline."
+      : "";
     throw coded(networkError(
       "This tool's model is not on this computer yet, and offline mode is on.",
-      tool ? `While online, run \`tooldrawer cache prepare ${tool}${voice}${full}\`, then try again offline.`
+      tool ? `While online, run \`tooldrawer cache prepare ${tool}${voice}${full}\`, then try again offline.` + fallback
         : "Run it once with offline mode off.",
       { modelKey, fileName, sha256: file.sha256 },
     ), "offline");

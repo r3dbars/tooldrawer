@@ -449,7 +449,7 @@ test("telemetry: initial-drop transcript read and parse failures report input_re
     name: "CanaryInitialReadFail.srt",
     size: 64,
     type: "application/x-subrip",
-    text: () => Promise.reject(new DOMException("Permission denied on CanaryInitialReadFail.srt", "NotReadableError")),
+    arrayBuffer: () => Promise.reject(new DOMException("Permission denied on CanaryInitialReadFail.srt", "NotReadableError")),
   };
   h.drawer.acceptFiles([audioClip("meeting.wav"), unreadableInitial]);
   await until(() => h.entries.some((e) => e.event === "run_finished" && e.action === "failed"), "initial read failure");
@@ -506,7 +506,7 @@ test("telemetry: post-load attachTranscriptFile read and parse failures report i
   // 2. Attach unreadable transcript -> reports input_read once.
   const unreadableTx = {
     name: "CanaryUnreadable.srt",
-    text: () => Promise.reject(new DOMException("Permission denied on CanaryUnreadable.srt", "NotReadableError")),
+    arrayBuffer: () => Promise.reject(new DOMException("Permission denied on CanaryUnreadable.srt", "NotReadableError")),
   };
   const txInput2 = h.container.querySelector(".is-toolbar-actions input");
   txInput2.files = [unreadableTx];

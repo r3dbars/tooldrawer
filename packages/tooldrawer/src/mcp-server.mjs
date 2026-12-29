@@ -5,29 +5,29 @@ import { measure } from "./core/diagnostics.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { LOCAL_PATH, OUTPUT_FILE } from "./mcp-paths.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { EXIT_CODES, batchError, inputError, serializeError } from "./core/errors.mjs";
-import { MANIFEST_NAME } from "./core/batch.mjs";
-import { localPath, resolveOutputPath } from "./core/io.mjs";
+import { inputError } from "./core/errors.mjs";
+import { runBatchCall } from "./mcp-batch.mjs";
+import { resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor, formatList, recordingFormats, IMAGES, EDIT_VIDEO } from "./core/composition.mjs";
 import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_CUTS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { createMediaTools } from "./mcp-media-tools.mjs";
-import { enableTwoStageDiscovery, MAX_DIRECT_LOCAL_TOOLS, TWO_STAGE_LOCAL_INSTRUCTIONS } from "./mcp-discovery.mjs";
+import { failedCall } from "./mcp-errors.mjs";
+import { discoveryProfile, enableTwoStageDiscovery, MAX_DIRECT_LOCAL_TOOLS, TWO_STAGE_LOCAL_INSTRUCTIONS } from "./mcp-discovery.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
 import { VERSION as DEFAULT_VERSION } from "./version.mjs";
 
 const MAX_TAKES = 32;
 const BATCH_STEPS = BATCH.jsonSchema.input.properties.steps.items.enum;
-// Trimming a path can select a different file or folder.
-const INPUT_PATH = z.string().min(1).refine(value => /\S/.test(value), "Provide a nonblank input path.");
 // CLI `--format txt` is an alias for `text`. Map it before the catalog enum so MCP matches.
 const aliasTxtAsText = (schema) => z.preprocess(
   (value) => (typeof value === "string" && value.trim().toLowerCase() === "txt" ? "text" : value),
@@ -108,42 +108,6 @@ async function toolReply(cliName, rawResult, mimeType, { full = false, size: kno
   return { structuredContent: structured, content };
 }
 
-// Counts, paths and the next step. The manifest on disk has one entry per file.
-function batchReply({ ok, total, succeeded, failed, skipped, pending, manifestPath, outputDir, omitted, warning, firstFailure, outputIndex }, indexes) {
-  const { error } = ok ? {} : serializeError(batchError({ total, failed, succeeded, manifestPath }));
-  const structured = withoutBytes({
-    tool: "run_batch", ok, total, succeeded, failed, skipped, ...(pending ? { pending } : {}),
-    manifestPath, outputDir, omitted, warning, firstFailure, error,
-  });
-  const content = [{ type: "text", text: JSON.stringify(structured) }];
-  if (manifestPath) {
-    const uri = pathToFileURL(resolve(manifestPath)).href;
-    // Only this session can read its last four result lists.
-    indexes.delete(uri);
-    if (outputIndex) {
-      if (indexes.size >= 4) indexes.delete(indexes.keys().next().value);
-      indexes.set(uri, outputIndex);
-    }
-    const description = outputIndex
-      ? "Read this resource for saved output paths, sizes and hashes. The full manifest is on disk."
-      : "This result list is too large for MCP. Read the manifest on disk.";
-    content.push({ type: "resource_link", uri, name: basename(manifestPath), mimeType: "application/json", description });
-  }
-  // Some files done is a result with ok: false. None done is a failed call.
-  return { structuredContent: structured, content, ...(failed > 0 && !succeeded && !skipped && { isError: true }) };
-}
-
-// The CLI's error object, and the same in words for clients that show only text.
-function failedCall(err) {
-  const { ok, error } = serializeError(err);
-  if (error.exitCode === EXIT_CODES.INPUT) error.hint ??= "Check this tool's inputSchema in tools/list.";
-  return {
-    isError: true,
-    structuredContent: { ok, error },
-    content: [{ type: "text", text: error.hint ? `${error.message} Hint: ${error.hint}` : error.message }],
-  };
-}
-
 const PROGRESS_MS = 1000;
 
 // Run a job and tell the client it is alive: one notification a second while it
@@ -206,12 +170,12 @@ function unknownToolError(name) {
     : `This server's tools are ${[...LOCAL_TOOLS, BATCH].map((tool) => tool.mcpName).join(", ")}.`);
 }
 
-function wrapHandler(fn) {
+function wrapHandler(fn, fail) {
   return async (args, extra) => {
     try {
       return await fn(args, extra ?? {});
     } catch (err) {
-      return failedCall(err);
+      return fail(err);
     }
   };
 }
@@ -254,25 +218,42 @@ export function createMcpServer({
   });
   // Models live in a child process that ends when it has been idle for a while.
   server.server.onclose = jobs.stop;
+  const fail = err => failedCall(err, discoveryProfile(server)
+    ? "Check tools/list for listed calls or use find_tool with a job ID to get its inputSchema."
+    : undefined);
   // The SDK answers an unknown name or refused arguments with this message and nothing else.
   server.createToolError = (message) => {
     const name = /: Tool (.+) not found$/.exec(message)?.[1];
-    return failedCall(name ? unknownToolError(name) : inputError(message));
+    return fail(name ? unknownToolError(name) : inputError(message));
   };
+  // Bundled workflow guides assume the full catalog, including CLI fallbacks.
+  // Exclude them and the all-tool report from a restricted server. Its own
+  // batch indexes remain readable.
+  const restricted = () => discoveryProfile(server)?.restricted;
+  const guides = () => restricted() ? { ...skillList, skills: [] } : skillList;
   const readSkill = uri => {
-    const entry = skillByUri.get(uri);
+    const entry = !restricted() && skillByUri.get(uri);
     if (!entry) throw new McpError(ErrorCode.InvalidParams, "Unknown skill.");
     return entry;
   };
-  server.server.setRequestHandler(z.object({ method: z.literal("skills/list") }), () => skillList);
+  server.server.setRequestHandler(z.object({ method: z.literal("skills/list") }), guides);
   server.server.setRequestHandler(z.object({
     method: z.literal("skills/get"), params: z.object({ uri: z.string() }),
   }), ({params}) => ({ resultType: "complete", skill: readSkill(params.uri).skill }));
+  const doctor = {
+    uri: "tooldrawer://doctor", name: "Offline readiness", mimeType: "application/json",
+    description: "Check installed runtimes, cache permissions, free space and next steps per tool without writes, downloads or local paths.",
+  };
   server.server.setRequestHandler(ListResourcesRequestSchema, () => ({
-    resources: skillList.skills.map(({uri, frontmatter}) => ({uri, ...frontmatter, mimeType: "text/markdown"})),
+    resources: [...guides().skills.map(({uri, frontmatter}) => ({uri, ...frontmatter, mimeType: "text/markdown"})), ...(restricted() ? [] : [doctor])],
   }));
   const batchIndexes = new Map();
-  server.server.setRequestHandler(ReadResourceRequestSchema, ({ params: { uri } }) => {
+  server.server.setRequestHandler(ReadResourceRequestSchema, async ({ params: { uri } }) => {
+    if (uri === doctor.uri && !restricted()) {
+      const { runDoctor } = await import("./core/doctor.mjs");
+      const report = await runDoctor({ readOnly: true, version });
+      return { contents: [{ uri, mimeType: doctor.mimeType, text: JSON.stringify(report) }] };
+    }
     // Never open a user-supplied path, including a previously returned one.
     if (batchIndexes.has(uri)) return { contents: [{ uri, mimeType: "application/json", text: batchIndexes.get(uri) }] };
     if (uri.startsWith("file:")) throw new McpError(ErrorCode.InvalidParams,
@@ -308,9 +289,9 @@ export function createMcpServer({
       if (tool === "speak" && !args.text && !args.takeId) throw inputError("Supply English text or a previous takeId, or pass {} for the browser link.");
       if (tool !== "speak" && !args.inputPath) throw inputError("Provide inputPath to process a local file, or pass {} for the browser link.");
     }
-    return measure(tool, version, server.server.getClientVersion()?.name || "other", args.offline,
+    return measure(tool, version, server.server.getClientVersion()?.name || "other", args.offline || args.dryRun,
       () => withProgress(extra, (onProgress) => fn(args, { signal: extra.signal, onProgress })));
-  });
+  }, fail);
   const takes = new Map();
 
   function lookupTake(takeId) {
@@ -375,11 +356,7 @@ export function createMcpServer({
           .max(2.0)
           .optional()
           .describe("Speech rate baked into the WAV. Default 1.0 (recommended 0.75–1.5)."),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        outputPath: OUTPUT_FILE.optional()
           .describe("Optional absolute output WAV path. Defaults to a unique file in TD_SPEECH_DIR or ~/Downloads/ToolDrawer."),
         overwrite: z
           .boolean()
@@ -505,17 +482,9 @@ export function createMcpServer({
         "Use FFmpeg for non-WAV formats. Moonshine downloads ~21 MB for up to 12 hours. With wordTimestamps=true, Cohere downloads ~547 MB for up to 30 minutes. Audio is never uploaded. " +
         "Without outputPath it returns text, timed segments, SRT, WebVTT and durationSec. Replaces a file only when overwrite is true.",
       inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        inputPath: LOCAL_PATH.optional()
           .describe(`Absolute path to a local audio file up to 12 hours long (${recordingFormats()}).`),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        outputPath: OUTPUT_FILE.optional()
           .describe("Optional absolute path for the transcript in the chosen format. Refuses an existing file unless overwrite is true. Omit to only return the transcript."),
         overwrite: z
           .boolean()
@@ -567,17 +536,9 @@ export function createMcpServer({
         "The default model downloads ~30 MB, plus ~39 MB once if a hole needs checking. Use solidBackground=true for a uniform border without a model. The image is never uploaded. " +
         "Writes <name>-cutout.png beside the input, or outputPath, replacing an existing file only when overwrite is true, and returns path, width and height. To enlarge a small cutout pass path to upscale.",
       inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        inputPath: LOCAL_PATH.optional()
           .describe(`Absolute path to a local image file (${formatList(IMAGES)}). HEIC needs ffmpeg.`),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        outputPath: OUTPUT_FILE.optional()
           .describe("Optional absolute destination PNG path. Default: <name>-cutout.png beside the input. Refuses an existing file unless overwrite is true."),
         overwrite: z
           .boolean()
@@ -632,13 +593,9 @@ export function createMcpServer({
         "Audio is never uploaded. Pass offline=true to skip diagnostics. No model download is needed. Use FFmpeg for non-WAV formats. " +
         "Writes a 48 kHz mono WAV to <name>-clean.wav or outputPath (only replaces if overwrite is true) and returns path, durations and pause cuts.",
       inputSchema: z.strictObject({
-        inputPath: INPUT_PATH.optional()
+        inputPath: LOCAL_PATH.optional()
           .describe(`Absolute path to a local voice recording to clean, up to 12 hours long, e.g. memo.wav (${recordingFormats()}).`),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        outputPath: OUTPUT_FILE.optional()
           .describe("Optional absolute destination WAV path. Default: <name>-clean.wav beside the input. Refuses an existing file unless overwrite is true."),
         overwrite: z
           .boolean()
@@ -693,17 +650,9 @@ export function createMcpServer({
         "For timeouts use `tooldrawer edit-video` in a terminal. Large frames may shrink and HDR becomes SDR. " +
         "Writes <name>-edited.mp4 or outputPath (only replaces if overwrite is true) and returns path and cut counts. Pass path to transcribe.",
       inputSchema: z.strictObject({
-        inputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        inputPath: LOCAL_PATH.optional()
           .describe(`Absolute path to a local English video up to 30 minutes long, e.g. update.mp4 (${formatList(EDIT_VIDEO)}).`),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
+        outputPath: OUTPUT_FILE.optional()
           .describe("Optional absolute destination MP4 path. Default: <name>-edited.mp4 beside the input. Refuses an existing file unless overwrite is true."),
         overwrite: z
           .boolean()
@@ -758,9 +707,9 @@ export function createMcpServer({
         "The video is processed locally and never uploaded. Not for separate subtitles (use transcribe). To shorten pauses use edit_video. For vertical framing use reframe_video. Pass {} for a browser link. " +
         "Writes <name>-captioned.mp4 beside the input, or outputPath (only replaces if overwrite is true), and returns path, duration and word count. Full results include the spoken words.",
       inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).optional().describe(`Local ${formatList(EDIT_VIDEO)} path.`),
-        outputPath: z.string().trim().min(1).optional().describe("Default path is <name>-captioned.mp4."),
-        layoutPath: z.string().trim().min(1).optional().describe("Optional path to full Reframe Video JSON to center captions between stacked speakers."),
+        inputPath: LOCAL_PATH.optional().describe(`Local ${formatList(EDIT_VIDEO)} path.`),
+        outputPath: OUTPUT_FILE.optional().describe("Default path is <name>-captioned.mp4."),
+        layoutPath: LOCAL_PATH.optional().describe("Optional path to full Reframe Video JSON to center captions between stacked speakers."),
         previewStart: z.number().min(0).max(1800).optional().describe("Preview start in seconds, with previewDuration."),
         previewDuration: z.number().min(0.01).max(1800).optional().describe("Render this many seconds with FFmpeg."),
         font: z.string().max(64).optional().describe("Installed font family, for example Arial. Defaults to the preset font."),
@@ -772,7 +721,7 @@ export function createMcpServer({
         highlightColor: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional().describe("Accent hex color such as #FFD700. Overrides color."),
         position: z.enum(["auto", "top", "center", "bottom"]).optional().describe("Default auto uses supplied scenes or looks for stacked panels in portrait video with FFmpeg."),
         cache: z.boolean().optional().describe("Reuse locally cached words with FFmpeg. Set false to skip reading and saving them."),
-        wordsPath: z.string().trim().min(1).optional().describe("Timed words JSON or SRT/VTT with estimated word times from the same timeline."),
+        wordsPath: LOCAL_PATH.optional().describe("Timed words JSON or SRT/VTT with estimated word times from the same timeline."),
         style: z.enum(["highlight", "karaoke", "classic", "stack", "editorial", "solo"]).optional().describe("Caption appearance (default highlight)."),
         color: z.enum(["gold", "mint", "pink", "sky", "white"]).optional().describe("Accent color (default gold)."),
         overwrite: z.boolean().optional().describe("Allow replacing an existing output file (default false)."),
@@ -819,9 +768,9 @@ export function createMcpServer({
         "Review the video because the choice of speaker can be wrong. " +
         "Writes <name>-vertical.mp4 or outputPath (only replaces if overwrite is true) and returns path, size, counts, bytes and sha256. Use full=true for scenes with an export or analyzeOnly=true for scenes alone.",
       inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).optional()
+        inputPath: LOCAL_PATH.optional()
           .describe(`Absolute path to a local wide video up to 30 minutes long, e.g. interview.mp4 (${formatList(EDIT_VIDEO)}).`),
-        outputPath: z.string().trim().min(1).optional()
+        outputPath: OUTPUT_FILE.optional()
           .describe("Optional absolute destination MP4 path. Default: <name>-vertical.mp4 beside the input. Omit with analyzeOnly=true."),
         mode: z.enum(["auto", "split", "fit"]).optional()
           .describe("Whole-video layout: auto follows the speaker (default), split stacks two people, fit keeps the whole picture over a blurred copy."),
@@ -870,20 +819,22 @@ export function createMcpServer({
   server.registerTool("identify_speakers", mediaTools.identify_speakers.config, mediaTools.identify_speakers.handler);
   server.registerTool("remove_music", mediaTools.remove_music.config, mediaTools.remove_music.handler);
 
-  // run_batch (one plan over many files, in the same worker and queue)
+  // run_batch (one plan over many files)
   server.registerTool(
     "run_batch",
     {
       title: "Run a Batch",
       description:
-        "Run a sequence of local tools over files or folders and save each step in outputDir. " +
-        "Use it for 100 recordings or to edit videos and then transcribe the edits for subtitles. " +
-        "Not for different settings per file. SRT and VTT match the preceding media filename. For a single task use transcribe or edit_video. " +
-        "Models download once and ToolDrawer runs on this computer. Files are never uploaded. Supply existing file or folder paths. Retry a timeout once with the same outputDir, then use tooldrawer batch in a terminal if stalled. " +
-        "Returns counts and manifestPath. Read the linked resource for output paths. Skips count as successes. Check omitted for excluded entries and firstFailure before retrying.",
+        "Run one sequence of local tools on files or folders and save each step in outputDir. " +
+        "Use it for 100 recordings or to edit videos and transcribe the edits for subtitles. " +
+        "Not for different settings per file. SRT and VTT match the preceding media filename. " +
+        (twoStage ? "For a single task use run_tool. " : "For a single task use transcribe or edit_video. ") +
+        "Pass dryRun=true to check blocked and readiness.tools offline without writing files or returning paths. " +
+        "Files are never uploaded. Pass offline=true to prevent model downloads during execution. " +
+        "Execution returns counts and manifestPath. Read the linked resource for output paths. Skips count as successes. Check omitted and firstFailure. Retry a timeout once with the same outputDir, then use tooldrawer batch in a terminal.",
       inputSchema: z.strictObject({
         inputs: z
-          .array(INPUT_PATH)
+          .array(LOCAL_PATH)
           .min(1)
           .describe('Absolute file or folder paths the user supplied, e.g. ["/recordings"]. A folder adds only the supported files directly inside it.'),
         steps: z
@@ -904,6 +855,7 @@ export function createMcpServer({
             .optional()
             .describe("Output format: text, srt, vtt or json (default text for transcribe, json for identify-speakers). txt is accepted as an alias for text. Only when transcribe or identify-speakers is the last step."),
         ),
+        dryRun: z.boolean().optional().describe("Set true to preview conflicts, remaining tools and estimated downloads offline (default false). Writes nothing and omits paths."),
         failFast: z
           .boolean()
           .optional()
@@ -912,28 +864,19 @@ export function createMcpServer({
           .boolean()
           .optional()
           .describe("Fail instead of downloading missing model assets (default false)."),
+      }, {
+        // Validation runs before the handler. Zod normally echoes unknown keys.
+        error: issue => issue.input?.dryRun === true
+          ? "Invalid batch preview arguments. Check the run_batch input schema." : undefined,
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("batch", (args, { signal, onProgress }) =>
-      enqueueInference(async () => {
-        const uri = pathToFileURL(join(localPath(args.outputDir), MANIFEST_NAME)).href;
-        const result = await jobs.run("batch", { ...args, includeOutputIndex: true }, {
-          signal,
-          onProgress(event) {
-            // Each step announces itself before it can replace an unfinished
-            // result. A stopped job may never send a new index. A refused
-            // plan starts no steps and leaves the previous list valid.
-            if (event.batch) batchIndexes.delete(uri);
-            onProgress(event);
-          },
-        });
-        return batchReply(result, batchIndexes);
-      }, signal)),
+      enqueueInference(() => runBatchCall(args, { jobs, batchIndexes, signal, onProgress }), signal)),
   );
 
   if (twoStage) {
-    enableTwoStageDiscovery(server, { tools: LOCAL_TOOLS, failedCall });
+    enableTwoStageDiscovery(server);
   }
 
   return server;

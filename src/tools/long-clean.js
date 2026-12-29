@@ -1,6 +1,8 @@
 import { Input, BlobSource, ALL_FORMATS, AudioBufferSink, EncodedPacketSink } from "mediabunny";
 import { mixMono, resampleMono } from "./mono.js";
+import { audibleMicSample, invertedStereo } from "./stereo-pair.js";
 import { encodeWav } from "./encode-wav.js";
+import { wavFileProblem } from "./wav-input.js";
 import { keepVoice } from "./voice-mix.js";
 import { MAX_CLEAN_AUDIO_HOURS } from "./limits.js";
 
@@ -27,28 +29,70 @@ async function* timedBuffers(track) {
   }
 }
 
+// Ordinary recordings go straight through. If the first audible packet
+// cancels, check the rest before choosing a channel. Replay only that rare
+// case so we never hold a long recording in memory or switch mid-sentence.
+async function* recordingBuffers(track, signal, pause) {
+  const packets = timedBuffers(track);
+  let checking = false, useLeft = false, lastYield = performance.now();
+  for await (const packet of packets) {
+    signal.throwIfAborted();
+    const { buffer } = packet;
+    if (buffer.numberOfChannels === 2) {
+      const pair = [buffer.getChannelData(0), buffer.getChannelData(1)];
+      if (!checking && !pair[0].some(Boolean) && !pair[1].some(Boolean)) {
+        yield packet;
+        continue;
+      }
+      // A packet of low-level mic noise can precede the first spoken word.
+      // Check polarity per packet, but require audible signal somewhere.
+      if (await invertedStereo(buffer.length, (i, c) => pair[c][i], pause, true)) {
+        checking = true;
+        useLeft ||= pair[0].some(audibleMicSample);
+        if (performance.now() - lastYield > 8) {
+          await pause();
+          lastYield = performance.now();
+        }
+        continue;
+      }
+    }
+    if (!checking) {
+      yield packet;
+      yield* packets;
+      return;
+    }
+    useLeft = false;
+    break;
+  }
+  if (checking) {
+    // The timestamp overlap check below skips any leading silence already sent.
+    for await (const packet of timedBuffers(track)) yield { ...packet, useLeft };
+  }
+}
+
 // Group packets before resampling. Whole-second blocks avoid accumulating
 // fractional sample errors, even for a two-hour 44.1 kHz recording.
-async function* blocks(track, signal, limit, padding) {
+async function* blocks(track, signal, limit, padding, nextTask) {
   let block, rate, origin, used = 0, total = 0;
   async function convert() {
     if (rate === RATE) return block.subarray(0, used);
     return (await resampleMono(block.subarray(0, used), rate, RATE)).getChannelData(0);
   }
-  for await (const { buffer, timestamp } of timedBuffers(track)) {
+  const pause = async () => { await nextTask(); signal.throwIfAborted(); };
+  for await (const { buffer, timestamp, useLeft } of recordingBuffers(track, signal, pause)) {
     signal.throwIfAborted();
     if (!block) {
       rate = buffer.sampleRate;
       origin = Math.max(0, timestamp);
       block = new Float32Array(rate * SECONDS);
     }
-    if (buffer.sampleRate !== rate) throw new Error("The sample rate changed. Try a WAV copy.");
+    if (buffer.sampleRate !== rate) throw Object.assign(new Error("The sample rate changed. Try a WAV copy."), { code: "unsupported_format" });
     // Missing packets leave gaps in a recording. Preserve their silence
     // and trim overlapping samples (including negative encoder preroll).
     const start = Math.round((timestamp - origin) * rate);
     const end = start + buffer.length;
     if (end > (limit + padding) * rate) throw tooLong();
-    const mono = mixMono(buffer);
+    const mono = useLeft ? buffer.getChannelData(0) : mixMono(buffer);
     while (total < Math.min(end, limit * rate)) {
       signal.throwIfAborted();
       const gap = total < start;
@@ -64,7 +108,7 @@ async function* blocks(track, signal, limit, padding) {
     }
   }
   if (used) yield await convert();
-  if (!total) throw new Error("No readable audio. Try a WAV copy.");
+  if (!total) throw Object.assign(new Error("No readable audio. Try a WAV copy."), { code: "unsupported_format" });
 }
 
 // Blob parts let the browser spool large recordings to temporary storage.
@@ -106,6 +150,8 @@ export async function fitsInMemory(file, limit) {
 }
 
 export async function longClean(ctx, file, model, limit, nextTask, markFirst, compareGain) {
+  const problem = await wavFileProblem(file, ctx.signal);
+  if (problem) throw new DOMException(problem, "EncodingError");
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
   let state;
   try {
@@ -147,7 +193,7 @@ export async function longClean(ctx, file, model, limit, nextTask, markFirst, co
         }
         if (i % (size * 300) === 0) {
           const fraction = Math.min(1, (processed + i) / (seconds * RATE || 1));
-          ctx.status("Quieting background noise… Keep this tab open.", fraction);
+          ctx.status(typeof __SITE_BUILD__ !== "undefined" ? "Reducing noise\nKeep this tab open" : "Quieting background noise… Keep this tab open.", fraction);
         }
         if (performance.now() - slice > 8) {
           await nextTask();
@@ -164,7 +210,7 @@ export async function longClean(ctx, file, model, limit, nextTask, markFirst, co
       original.append(raw);
       clean.append(out);
     }
-    for await (const block of blocks(track, ctx.signal, limit, padding)) {
+    for await (const block of blocks(track, ctx.signal, limit, padding, nextTask)) {
       // Only the final block can be shorter than 20 seconds.
       await process(block, block.length < SECONDS * RATE);
     }

@@ -6,10 +6,11 @@ import { DEV_FAULT } from "./dev-fault.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
 import { observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
+import { handoffQuery } from "../telemetry/qa-run.js";
 import { MAX_DIRECT_LIST_TOOLS, directoryIds } from "../edition.js";
 import { LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH } from "./html.generated.js";
-import { TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById } from "./catalog.js";
+import { TOOLS_CATALOG, NO_TOOL, searchCatalog, getToolById, wantsCaptionedVideo } from "./catalog.js";
 import { searchTools, toolResults, wantsSubtitles } from "./find-tool-search.js";
 import { imageBetaNote } from "./flux-handoff.js";
 import { searchFilenames } from "../tools/search-filenames.js";
@@ -130,6 +131,7 @@ function callFirst(text) {
 const TEXT_CAPABLE_TOOL_IDS = new Set();
 const OPEN_TOOL_TEXT_DESCRIPTION =
   "Optional text already in chat for Text to Speech. Omit for private scripts so the user can paste them in the local panel.";
+const SCRIPT_NOTICE = "Text passed here reaches the server. The webUrl may include that text.";
 
 const DRAWER_TOOLS = [
   drawerTool(
@@ -176,7 +178,7 @@ const CALLABLE_TOOLS = [
     name: "read_aloud",
     title: getToolById("read_aloud").name,
     description:
-      `Speak a script or draft aloud in ${VOICE_IDS.length} English voices and save a WAV voiceover. This call opens a player panel and returns its webUrl; speech is generated on the device, and nothing saves until the user downloads it. Pass only the words to speak as text, and voice only if chosen. Use it for text to speech, not audio files. To turn speech into text use transcribe_audio. For private text call open_tool with tool_id voice. Long scripts run slower on CPU.`,
+      `Speak a script or draft aloud in ${VOICE_IDS.length} English voices and save a WAV voiceover. This call opens a player panel and returns its webUrl. Speech is generated on the device and saved only on download. Pass only words already in chat as text. Omit voice unless chosen. ${SCRIPT_NOTICE} For private scripts use open_tool with tool_id voice and omit text. For speech to text use transcribe_audio. Long scripts run slower on CPU.`,
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -231,7 +233,7 @@ const CALLABLE_TOOLS = [
     name: "open_tool",
     title: "Open a ToolDrawer Tool",
     description:
-      "Open any ToolDrawer tool panel by tool_id (such as voice, transcribe, cutout or any ID from find_tool), or the library with home, and return its webUrl. Use it for tools found via find_tool, to browse, or with voice for a private script; not when a direct call fits. For a script in chat use read_aloud. To search by task or check an unknown ID use find_tool. Nothing runs until the user acts in the panel. Files stay on the device. Text passed here reaches the server.",
+      `Open a ToolDrawer panel by tool_id or the library with home and return its webUrl. Use an ID from find_tool when no direct call fits. For private scripts pass tool_id voice and omit text so the user can paste locally. For a script in chat use read_aloud. To check an unknown ID use find_tool. Nothing runs until the user acts in the panel. Files stay on the device. ${SCRIPT_NOTICE}`,
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -322,7 +324,7 @@ for (const tool of CALLABLE_TOOLS) {
     const extra = {
       ...(tool.name === "read_aloud" ? { text: TEXT_OUT, voice: outStr("Voice ID.") } : {}),
       ...(TEXT_CAPABLE_TOOL_IDS.has(id) ? { text: TEXT_OUT } : {}),
-      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: id === "edit-video" ? outStr("Terminal command for the automatic cuts. Add --analyze-only, then --cut, to choose words in 0.12.0 or later.") : CLI_OUT } : {}),
+      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: id === "edit-video" ? outStr("Terminal command for the automatic cuts. Choosing words to cut needs the panel or website: no published command-line version does it yet.") : CLI_OUT } : {}),
     };
     tool.outputSchema = Object.keys(extra).length ? panelOutput(extra) : PANEL_OUTPUT;
   }
@@ -642,6 +644,7 @@ function getDefaultLaunchEntry(origin, focused, tool) {
   };
   const noCallJson = JSON.stringify(resultObj);
   const entry = {
+    payload,
     tailBytes: UTF8_ENCODER.encode(',"result":' + noCallJson + "}"),
     prefixWithCall: noCallJson.slice(0, -2) + ',"tooldrawer/call":',
   };
@@ -650,7 +653,7 @@ function getDefaultLaunchEntry(origin, focused, tool) {
 }
 
 // What the call that opens a tool's panel answers.
-function panelPayload(tool, args, origin, focused) {
+function panelPayload(tool, args, origin, focused, audit = "") {
   const { id } = tool;
   const text = typeof args.text === "string" ? args.text : "";
   const hasText = text.trim().length > 0;
@@ -659,14 +662,14 @@ function panelPayload(tool, args, origin, focused) {
   const end = RUN_OUTCOME_NOTE + (cli ? LOCAL_CLI_NOTE : "");
   if (id === "voice") {
     const voice = normalizeVoice(args.voice);
-    const webUrl = focused ? origin + "/claude/voice" : buildVoiceWebUrl(origin, text, voice);
+    const webUrl = focused ? origin + "/claude/voice" + audit : buildVoiceWebUrl(origin, text, voice, { audit });
     const handoff = !hasText || webUrl.includes("#") ? ""
       : focused ? " Paste the script again in the browser and select the voice."
       : " Paste the script again in the browser.";
     const note = `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${handoff}`;
     return { tab: id, text, voice, webUrl, ...localCli, note: note + end };
   }
-  const payload = { tab: id, webUrl: focused ? origin + "/claude/" + id : toolWebUrl(tool, origin), ...localCli };
+  const payload = { tab: id, webUrl: (focused ? origin + "/claude/" + id : toolWebUrl(tool, origin)) + audit, ...localCli };
   let note = TOOL_STATIC_NOTE.get(id);
   if (text && TEXT_CAPABLE_TOOL_IDS.has(id)) {
     payload.text = text;
@@ -771,7 +774,9 @@ function findInEdition(input, query, focused) {
   if (firstAvailable && steps.length < 2) return scoped;
   // "And" can join two objects of one action. Unless the user names a
   // sequence, check that the whole request supports both readings.
-  const requireBoth = firstAvailable && !/\bthen\b/i.test(query);
+  // An explicit transcript can hide the separate request for words on the video.
+  const separateCaptions = first?.id === "transcribe" && !DIRECTORY_ID_SET.has("add-captions") && steps.some(wantsCaptionedVideo);
+  const requireBoth = firstAvailable && !separateCaptions && !/\bthen\b/i.test(query);
   if (requireBoth && full.liveMatches.every(t => DIRECTORY_ID_SET.has(t.id))) return scoped;
 
   const winners = new Set();
@@ -780,6 +785,9 @@ function findInEdition(input, query, focused) {
     const match = searchTools(step);
     const winner = match.liveMatches[0];
     if (!winner || match.liveMatches.length === match.totalLive) continue;
+    // Words on screen alone are not a request for a separate text file.
+    if (winner.id === "transcribe" && first.id === "add-captions" && wantsCaptionedVideo(query) &&
+        !full.liveMatches.some(t => t.id === "transcribe")) continue;
     if (requireBoth && !full.liveMatches.some(t => t.id === winner.id)) continue;
     winners.add(winner.id);
   }
@@ -791,14 +799,14 @@ function findInEdition(input, query, focused) {
   return { ...scoped, liveMatches, partial: true };
 }
 
-function buildFindToolPayload(input, origin, focused) {
+function buildFindToolPayload(input, origin, focused, audit) {
   // Interpret steps and hints inside the same masked window used by the ranker.
   const query = searchFilenames(input.slice(0, 512), input.length > 512);
   const result = findInEdition(input, query, focused);
   const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
   const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : LIVE_TOOLS.length;
   const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : CATALOG_LIST.length;
-  const drawerLink = focused ? origin + "/claude/home" : origin + "/#drawer";
+  const drawerLink = focused ? origin + "/claude/home" + audit : origin + "/" + audit + "#drawer";
 
   // A job no tool can finish, such as PDF to Word. readyNow stays empty so a
   // model cannot present a loosely related tool as the answer.
@@ -841,7 +849,7 @@ function buildFindToolPayload(input, origin, focused) {
     const multiMatch = shownMatches.length > 1;
     const cliTarget = multiMatch ? "localCli on Speech to Text (transcribe)" : "localCli";
     const panelTarget = multiMatch ? "the Speech to Text panel" : "the panel";
-    note = `${captionLead}The Speech to Text panel saves plain text. For an SRT file run ${cliTarget} in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles shows the steps. Open ${panelTarget} only if plain text is enough.${truncatedNote}`;
+    note = `${captionLead}The Speech to Text panel saves plain text. For an SRT file run ${cliTarget} in a terminal, or use --format vtt for VTT. ${origin}/local-subtitles${audit} shows the steps. Open ${panelTarget} only if plain text is enough.${truncatedNote}`;
   } else if (boundary?.id === "import-subtitles") {
     note = "The hosted panels can't burn an existing SRT or VTT file into a video. Don't open a panel for this request.";
     if (!focused) note += " If a local add_captions tool is available, check its wordsPath input for SRT or VTT support. The subtitles must match the video's timeline.";
@@ -883,10 +891,10 @@ function buildFindToolPayload(input, origin, focused) {
 // The local server and saved prompts use other names for the same tools. Say
 // which call works here. Never repeats the caller's text.
 function unknownCallMessage(name, focused) {
-  if (name === localBatch.call.name) return `Unknown tool. ${name} is on the local server only, in tooldrawer ${BATCH_SINCE} or later. To process many files in a terminal, run ${localBatch.cliCommand}`;
   const tool = getToolById(name);
   if (focused && DIRECTORY_SCOPE && (!tool || !DIRECTORY_ID_SET.has(tool.id)))
     return "Unknown tool. Call find_tool to search this directory.";
+  if (name === localBatch.call.name) return `Unknown tool. ${name} is on the local server only, in tooldrawer ${BATCH_SINCE} or later. To process many files in a terminal, run ${localBatch.cliCommand}`;
   if (!tool) return `Unknown tool. ${retiredTool(name)?.message ?? "Call tools/list for the tool names."}`;
   return `Unknown tool. On this server the call is ${tool.mcpToolName}.${tool.id === "voice" ? "" : " " + fileHelp(tool)}`;
 }
@@ -896,6 +904,8 @@ function fileHelp(tool) {
   return "It takes no file path: the user picks the file in its panel." + (localCli ? ` To process a local file in a terminal, run ${localCli}` : "");
 }
 
+const panelFileHelp = tool => `open_tool takes only tool_id for ${tool.id}. ${fileHelp(tool)}`;
+
 // What a call does accept, for a caller that sent something else.
 function argumentHelp(name, props) {
   const keys = Object.keys(props);
@@ -904,13 +914,13 @@ function argumentHelp(name, props) {
 const VOICE_HELP = `voice must be one of ${VOICE_IDS.join(", ")}. Omit it for ${DEFAULT_VOICE}.`;
 
 // open_tool with an ID this server does not serve. Names what to open instead, and never repeats the ID.
-function unknownToolPayload(toolId, origin, focused) {
+function unknownToolPayload(toolId, origin, focused, audit) {
   // Retirement notes can recommend a replacement outside this directory.
   if (focused && DIRECTORY_SCOPE && (getToolById(toolId) || retiredTool(toolId))) {
     return {
       status: "not_found",
       message: "This tool is unavailable here. Call find_tool to search this directory.",
-      suggestions: [], comingSoon: [], drawerUrl: origin + "/claude/home",
+      suggestions: [], comingSoon: [], drawerUrl: origin + "/claude/home" + audit,
     };
   }
   const retired = retiredTool(toolId);
@@ -923,7 +933,7 @@ function unknownToolPayload(toolId, origin, focused) {
       : `${toolId ? "This server has no tool with that ID" : "open_tool needs a tool_id"}. Call open_tool again with one of the suggested IDs, or call find_tool to search.`,
     suggestions: suggestions.map(t => ({ id: t.id, mcpToolName: t.mcpToolName })),
     comingSoon: [],
-    drawerUrl: focused ? origin + "/claude/home" : origin + "/#drawer",
+    drawerUrl: focused ? origin + "/claude/home" + audit : origin + "/" + audit + "#drawer",
   };
 }
 
@@ -993,6 +1003,8 @@ function concatBytes(chunks) {
   return out;
 }
 
+const fullPanelTools = new Intl.ListFormat("en", { type: "disjunction" }).format(LIVE_TOOLS.map(tool => tool.name));
+
 async function getResourceEntry(origin, pathname, host, focused, search = "") {
   const effectiveSearch = host === "claude" ? search : "";
   const cache = effectiveSearch ? searchResourceMetaCache : resourceMetaCache;
@@ -1011,7 +1023,7 @@ async function getResourceEntry(origin, pathname, host, focused, search = "") {
         name: "ToolDrawer Interactive App",
         description: focused
           ? "ToolDrawer Speech to Text. Choose a recording in the panel; processing stays on the device."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, Background Remover, Clean Up Audio, Remove Fillers & Pauses, Add Captions, Reframe Video and Image Upscaler).",
+          : `Run ${fullPanelTools} on your device.`,
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },
@@ -1154,8 +1166,12 @@ function rpcMethodLabel(method) {
 // Exceptions inside an MCP call that the RPC metrics already recorded.
 export const observedRpcErrors = new WeakSet();
 
-function replyCachedLaunch(id, origin, focused, tool, callId) {
+function replyCachedLaunch(id, origin, focused, tool, callId, audit) {
   const entry = getDefaultLaunchEntry(origin, focused, tool);
+  if (audit) {
+    const payload = { ...entry.payload, webUrl: entry.payload.webUrl + audit };
+    return jsonRpcOkPayload(id, payload, true, focused, callId);
+  }
   if (!callId) {
     return noteToolResult(jsonRpcOkTail(id, entry.tailBytes, PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
   }
@@ -1165,13 +1181,13 @@ function replyCachedLaunch(id, origin, focused, tool, callId) {
 async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, search, imageBeta) {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return invalidRequest();
   const { id, method, params } = msg;
-  // Only a missing id marks a notification. A null id is a malformed request.
-  if (id === undefined) {
-    return new Response(null, CORS_202_INIT);
-  }
-  if ((typeof id !== "string" && typeof id !== "number") || msg.jsonrpc !== "2.0" || typeof method !== "string") {
-    return invalidRequest();
-  }
+  if (msg.jsonrpc !== "2.0" || typeof method !== "string") return invalidRequest();
+  const badParams = params !== undefined && (!params || typeof params !== "object" || Array.isArray(params));
+  // Only a well-formed message without an id is a notification.
+  if (id === undefined) return badParams ? invalidRequest() : new Response(null, CORS_202_INIT);
+  // Large integers can round to a different request's id. Clients can send them as strings.
+  if (typeof id !== "string" && !(typeof id === "number" && Math.abs(id) <= Number.MAX_SAFE_INTEGER)) return invalidRequest();
+  if (badParams) return jsonRpcError(id, -32602, "Expected an object of parameters.");
 
   switch (method) {
     case "initialize": {
@@ -1224,62 +1240,70 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
           if (key === "hint" && (name === "transcribe_audio" || name === "open_tool")) continue;
           if (key === "youtube_url" && name === "transcribe_audio")
             return jsonRpcError(id, -32602, "transcribe_audio takes no arguments. Choose a recording in the panel.", "unsupported_key");
+          if (name === "open_tool" && typeof args.tool_id === "string") {
+            const tool = getToolById(args.tool_id.trim().toLowerCase());
+            const direct = tool && toolMap.get(tool.mcpToolName);
+            if (direct && !Object.keys(direct.inputSchema.properties).length)
+              return jsonRpcError(id, -32602, panelFileHelp(tool), "unsupported_key");
+          }
           return jsonRpcError(id, -32602, argumentHelp(name, props));
         }
         argCount++;
         if (typeof args[key] !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
       }
 
+      const audit = handoffQuery(search);
       const drawerToolEntry = DRAWER_TOOL_MAP.get(name);
       if (drawerToolEntry) {
         if (argCount === 0 || !args.text) {
-          return replyCachedLaunch(id, origin, focused, drawerToolEntry, callId);
+          return replyCachedLaunch(id, origin, focused, drawerToolEntry, callId, audit);
         }
-        return jsonRpcOkPayload(id, panelPayload(drawerToolEntry, args, origin, focused), true, focused, callId);
+        return jsonRpcOkPayload(id, panelPayload(drawerToolEntry, args, origin, focused, audit), true, focused, callId);
       }
 
       if (name === "read_aloud") {
         if (!normalizeVoice(args.voice)) return jsonRpcError(id, -32602, VOICE_HELP);
-        return jsonRpcOkPayload(id, panelPayload(VOICE_TOOL, args, origin, focused), true, focused, callId);
+        return jsonRpcOkPayload(id, panelPayload(VOICE_TOOL, args, origin, focused, audit), true, focused, callId);
       }
 
       // transcribe_audio declares no inputs, so any argument was rejected above.
-      if (name === "transcribe_audio") return replyCachedLaunch(id, origin, focused, TRANSCRIBE_TOOL, callId);
+      if (name === "transcribe_audio") return replyCachedLaunch(id, origin, focused, TRANSCRIBE_TOOL, callId, audit);
 
       if (name === "find_tool") {
         const input = typeof args.query === "string" ? args.query : "";
         // Preserve the original 512-character window and the ranker's truncation flag.
         const query = input.length > 512 ? input : input.trim();
-        if (!query.slice(0, 512).trim()) {
-          const cached = getFindAllCached(origin, focused);
-          return noteToolResult(jsonRpcOkTail(id, cached.tailBytes, cached.tagValue), TOOL_RESULT_DATA);
-        }
-        const note = imageBeta && imageBetaNote(query, origin, imageBeta.audit);
+        const cached = !query.slice(0, 512).trim() && getFindAllCached(origin, focused);
+        if (cached && !audit) return noteToolResult(jsonRpcOkTail(id, cached.tailBytes, cached.tagValue), TOOL_RESULT_DATA);
+        const note = !cached && imageBeta && imageBetaNote(query, origin, imageBeta.audit);
         if (note) {
           return jsonRpcOkPayload(id, {
             query: "generate image", readyNow: [], comingSoon: [], unsupported: NO_TOOL.id,
             totalLive: LIVE_TOOLS.length, totalCatalog: CATALOG_LIST.length, note,
           }, false, focused, callId);
         }
-        return jsonRpcOkPayload(id, buildFindToolPayload(query, origin, focused), false, focused, callId);
+        const payload = cached ? cached.tagValue.structuredContent : buildFindToolPayload(query, origin, focused, audit);
+        // Both browse and search reuse cached tool summaries across clients.
+        const result = audit ? { ...payload, readyNow: payload.readyNow.map(t => ({ ...t, webUrl: t.webUrl + audit })) } : payload;
+        return jsonRpcOkPayload(id, result, false, focused, callId);
       }
 
       if (name === "open_tool") {
         const normalizedId = args.tool_id.trim().toLowerCase();
         if (normalizedId === "home") {
           if (argCount !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.", "unsupported_key");
-          return replyCachedLaunch(id, origin, focused, HOME_TOOL, callId);
+          return replyCachedLaunch(id, origin, focused, HOME_TOOL, callId, audit);
         }
         const tool = getToolById(normalizedId);
         // An ID this server does not serve opens no panel.
         const direct = tool && toolMap.get(tool.mcpToolName);
-        if (!direct) return jsonRpcOkPayload(id, unknownToolPayload(normalizedId, origin, focused), false, focused, callId);
-        if (argCount === 1) return replyCachedLaunch(id, origin, focused, tool, callId);
+        if (!direct) return jsonRpcOkPayload(id, unknownToolPayload(normalizedId, origin, focused, audit), false, focused, callId);
+        if (argCount === 1) return replyCachedLaunch(id, origin, focused, tool, callId, audit);
         const inputs = direct.inputSchema.properties;
         if (Object.keys(props).some((key) => key !== "tool_id" && Object.hasOwn(args, key) && !Object.hasOwn(inputs, key)))
-          return jsonRpcError(id, -32602, `open_tool takes only tool_id for ${tool.id}. ${fileHelp(tool)}`, "unsupported_key");
+          return jsonRpcError(id, -32602, panelFileHelp(tool), "unsupported_key");
         if (!normalizeVoice(args.voice)) return jsonRpcError(id, -32602, VOICE_HELP);
-        return jsonRpcOkPayload(id, panelPayload(tool, args, origin, focused), true, focused, callId);
+        return jsonRpcOkPayload(id, panelPayload(tool, args, origin, focused, audit), true, focused, callId);
       }
 
       return jsonRpcError(id, -32602, `Unknown tool: ${name}`);

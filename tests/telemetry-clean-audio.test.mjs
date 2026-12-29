@@ -38,7 +38,7 @@ registerHooks({
 // Just enough DOM for Clean Audio to build and press its controls.
 class Node {
   constructor(tag) {
-    Object.assign(this, { tagName: tag.toUpperCase(), children: [], parentNode: null, style: {}, dataset: {},
+    Object.assign(this, { tagName: tag.toUpperCase(), children: [], parentNode: null, style: { setProperty() {} }, dataset: {},
       textContent: "", paused: true, currentTime: 0, duration: NaN, readyState: 0, listeners: {} });
     this.classList = { add() {}, remove() {} };
   }
@@ -183,14 +183,16 @@ test("a fresh denoiser load marks ready and first inference once; a warm run add
 });
 
 test("unreadable and undecodable files report the browser's error and keep the readable message", async () => {
-  decodeAs(null, new DOMException("Unable to decode audio data", "EncodingError"));
+  decodeAs(null, new DOMException("Unable to decode audio data from canary-payload", "EncodingError"));
   let entries = await logged(() => assert.rejects(mono(new File([new Uint8Array(4)], "fictional.m4a"), 48000),
     /No readable audio track/));
   assert.equal(find(entries, "error", "input_decode")[0].fields.err_name, "EncodingError");
+  assert.doesNotMatch(JSON.stringify(entries), /canary-payload|err_msg/);
 
-  const unreadable = { arrayBuffer: () => Promise.reject(new DOMException("The file could not be read", "NotReadableError")) };
+  const unreadable = { arrayBuffer: () => Promise.reject(new DOMException("The file canary-payload could not be read", "NotReadableError")) };
   entries = await logged(() => assert.rejects(mono(unreadable, 48000), /No readable audio track/));
   assert.equal(find(entries, "error", "input_read")[0].fields.err_name, "NotReadableError");
+  assert.doesNotMatch(JSON.stringify(entries), /canary-payload|err_msg/);
 
   decodeAs(new Float32Array(0));
   globalThis.OfflineAudioContext = class {
@@ -219,6 +221,7 @@ test("decode failures are marked reported so the drawer does not report the repl
   };
   const empty = await mono(new File([], "fictional-empty.wav"), 48000).then(() => null, (e) => e);
   assert.equal(empty[REPORTED], true);
+  assert.equal(empty.name, "EncodingError", "ask for a replacement instead of retrying an empty decode");
 });
 
 test("a blocked play in sound.js uses the shared player classification", async () => {

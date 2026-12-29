@@ -3,6 +3,7 @@ import { link, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/p
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 import { BATCH } from "../src/catalog.mjs";
 import { planBatch } from "../src/core/batch-plan.mjs";
 
@@ -107,7 +108,7 @@ describe("batch plan", () => {
       voice: ["a.txt", "speak", "Emma"], width: ["a.png", "upscale", 720], keepPauses: ["a.mp4", "edit-video", true],
       solidBackground: ["a.png", "cutout", true], format: ["a.wav", "transcribe", "srt"],
     };
-    const settings = Object.keys(BATCH.jsonSchema.input.properties).filter((name) => !["inputs", "steps", "outputDir", "offline", "failFast"].includes(name));
+    const settings = Object.keys(BATCH.jsonSchema.input.properties).filter((name) => !["inputs", "steps", "outputDir", "offline", "failFast", "dryRun"].includes(name));
     assert.deepEqual(Object.keys(samples).sort(), settings.sort(), "Add a new setting to SETTINGS in core/batch-plan.mjs, and here.");
     for (const [name, [file, tool, value]] of Object.entries(samples)) {
       const job = { inputs: [await add(file)], steps: [tool] };
@@ -129,6 +130,35 @@ describe("batch plan", () => {
     await symlink(input, path.join(dir, "alias.wav"));
     const result = await plan({ inputs: [media, input, path.join(dir, "alias.wav")], steps: ["transcribe"] });
     assert.equal(result.length, 1);
+  });
+
+  it("deduplicates Unicode aliases only when they name the same file and keeps matching stems distinct", async () => {
+    const stem = "Café 🎙️ " + "海".repeat(30);
+    const first = await add(path.join("one", stem + ".wav"));
+    const second = await add(path.join("two", stem + ".wav"));
+    const alternate = first.normalize("NFD");
+    const distinct = await writeFile(alternate, "another", { flag: "wx" }).then(() => true, err => {
+      if (err.code !== "EEXIST") throw err;
+      return false;
+    });
+    const inputs = [first, alternate, pathToFileURL(first).href, second];
+    const outputs = async files => (await plan({ inputs: files, steps: ["clean-audio"] })).map(last);
+    const names = await outputs(inputs);
+    assert.equal(names.length, distinct ? 3 : 2);
+    assert.equal(new Set(names).size, names.length);
+    assert.deepEqual((await outputs(inputs.reverse())).sort(), names.sort());
+  });
+
+  it("counts exclusions only once when a folder and its aliases are repeated", async () => {
+    const input = await add("a.wav");
+    await add("notes.csv");
+    await add("nested/b.wav");
+    const alias = path.join(dir, "alias");
+    await symlink(media, alias, "junction");
+    const omitted = { files: 0, folders: 0 };
+    const result = await planBatch({ inputs: [media, alias, media, input], outputDir, steps: ["clean-audio"] }, omitted);
+    assert.deepEqual(result.map(item => item.inputPath), [input]);
+    assert.deepEqual(omitted, { files: 1, folders: 1 });
   });
 
   it("leaves a broken file in a folder for its own run to report", async () => {
