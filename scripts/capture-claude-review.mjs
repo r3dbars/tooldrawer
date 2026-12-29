@@ -16,7 +16,8 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { TOOL_REGISTRY } from "../src/tools/registry.js";
-import { shotTool } from "./claude-review-shots.mjs";
+import { clippedReviewContent, shotTool } from "./claude-review-shots.mjs";
+import { qaRunHeaders, qaRunUrl } from "./loop/qa-run.mjs";
 import { guardArgs, refuse } from "./args.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -24,9 +25,9 @@ const port = Number(process.env.QA_PORT || 8965);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;
 const out = root + "dist/claude-review/";
-// The transcript box scrolls past 220 CSS px, so the memo stops before the last two
-// sentences and its whole transcript stays in view.
-const memo = root + "dist/claude-review/memo/harbor-street-memo.wav";
+// The editor fits fewer lines than the transcript. Use the same short excerpt in both
+// views, with a distinct file name so an earlier, longer memo is never reused.
+const memo = root + "dist/claude-review/memo/harbor-street.wav";
 // 680 CSS px is about the width Claude gives a panel on desktop. At 2x the PNG is 1360 px wide.
 const WIDTH = 680, SCALE = 2;
 
@@ -69,7 +70,9 @@ const STEPS = {
   async "transcribe-edit"(panel) {
     await STEPS.transcribe(panel);
     await button(panel, "Edit text").click();
-    await panel.locator("#tx-editor").waitFor();
+    const editor = panel.locator("#tx-editor");
+    await editor.waitFor();
+    if (!/Harbor Street/i.test(await editor.inputValue())) throw Error("The editor is missing the memo.");
   },
   async voice(panel) {
     await panel.locator("#v-playBtn").click();
@@ -136,7 +139,7 @@ async function startWorker() {
 
 async function rpc(method, params = {}) {
   const res = await fetch(origin + "/mcp/claude", {
-    method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "user-agent": "Claude-directory-capture" },
+    method: "POST", headers: { ...qaRunHeaders(), "content-type": "application/json", accept: "application/json, text/event-stream", "user-agent": "Claude-directory-capture" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   const body = await res.json();
@@ -180,7 +183,7 @@ async function mount(page, resource) {
   const problems = [];
   page.on("console", msg => { if (/Content Security Policy/i.test(msg.text())) problems.push(msg.text()); });
   page.on("pageerror", err => problems.push("page error: " + err.message));
-  await page.goto(origin + "/health");
+  await page.goto(qaRunUrl(origin + "/health"));
   await page.route("https://tooldrawer.app/**", localArt);
   // A panel loads Edit Video's code from tooldrawer.app. Serve this build's copy
   // from the local Worker, so a capture never shows what production has.
@@ -226,10 +229,10 @@ async function makeMemo(browser) {
   if (existsSync(memo)) return;
   mkdirSync(root + "dist/claude-review/memo", { recursive: true });
   const script = readFileSync(root + "docs/demos/files/voice-memo-script.txt", "utf8").split("\n").slice(2).join(" ")
-    .replace(/\s+/g, " ").replace(/ Call the plumber.*$/, "").trim();
-  if (!/fifty dollars\.$/.test(script)) throw Error("Unexpected voice memo script");
+    .replace(/\s+/g, " ").replace(/ I said yes,.*$/, "").trim();
+  if (!/January twelfth\.$/.test(script)) throw Error("Unexpected voice memo script");
   const page = await browser.newPage({ acceptDownloads: true });
-  await page.goto(origin + "/voice?voice=am_michael#text=" + encodeURIComponent(script));
+  await page.goto(qaRunUrl(origin + "/voice?voice=am_michael#text=" + encodeURIComponent(script)));
   const download = page.waitForEvent("download", { timeout: 600_000 });
   await page.getByRole("button", { name: /^Save/ }).first().click();
   await (await download).saveAs(memo);
@@ -267,10 +270,7 @@ try {
       await page.setViewportSize({ width: WIDTH, height: Math.max(height, 400) });
       await page.waitForTimeout(400);
       // A screenshot must not cut text off inside a scroll box.
-      const clipped = await panel.evaluate(main => [main, ...main.querySelectorAll("*")].filter(el => {
-        const style = getComputedStyle(el);
-        return el.checkVisibility() && el.clientHeight > 1 && el.scrollHeight > el.clientHeight + 2 && /auto|scroll|hidden/.test(style.overflowY) && el.textContent.trim();
-      }).map(el => `${el.tagName.toLowerCase()}#${el.id}.${[...el.classList].join(".")} ${el.clientHeight}/${el.scrollHeight}`));
+      const clipped = await panel.evaluate(clippedReviewContent);
       if (clipped.length) throw Error("clipped content: " + clipped.join(", "));
       const sent = await page.evaluate(() => window.sent.length);
       if (sent) throw Error("the panel shared with chat before Send to chat");

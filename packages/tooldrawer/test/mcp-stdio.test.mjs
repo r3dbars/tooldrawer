@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -12,6 +13,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 import sharp from "sharp";
 import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
+import { findCachedAsset } from "../src/core/assets.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -128,6 +130,13 @@ async function createMugPng(filePath) {
     <rect x="180" y="176" width="20" height="172" rx="10" fill="#9ca3af" opacity="0.28"/>
   </svg>`;
   await sharp(Buffer.from(svg)).png().toFile(filePath);
+}
+
+async function hasMediaInputs(t, status, model) {
+  if (!(await status()).ready) t.skip("needs cached " + model + " weights");
+  else if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) t.skip("needs ffmpeg to build the synthetic sample");
+  else return true;
+  return false;
 }
 
 async function callToolOk(client, name, args) {
@@ -484,7 +493,6 @@ describe("tooldrawer stdio MCP server", () => {
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
     if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
-    const { spawnSync } = await import("node:child_process");
     if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Caption sample.mp4");
@@ -514,7 +522,6 @@ describe("tooldrawer stdio MCP server", () => {
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
     if (!existsSync(new URL("../src/video-runtime/agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
-    const { spawnSync } = await import("node:child_process");
     if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Team update.mp4");
@@ -542,7 +549,6 @@ describe("tooldrawer stdio MCP server", () => {
     if (blocker) return t.skip(blocker.reason);
     const { existsSync } = await import("node:fs");
     if (!existsSync(new URL("../src/video-runtime/reframe-agent.js", import.meta.url))) return t.skip("needs npm run build:video-cli first");
-    const { spawnSync } = await import("node:child_process");
     if (spawnSync("ffmpeg", ["-version"], { stdio: "ignore" }).status !== 0) return t.skip("needs ffmpeg on PATH to build the video sample");
     const { makeEditVideo } = await import("../../../tests/local-package/make-edit-video.mjs");
     const inputPath = path.join(tmpDir, "Wide talk.mp4");
@@ -597,10 +603,76 @@ describe("tooldrawer stdio MCP server", () => {
     assert.equal(sha256Hex(await readFile(inputPath)), original);
   });
 
+  async function savedMedia(name, args, mimeType, check) {
+    const { result, data } = await callToolOk(client, name, { ...args, offline: true });
+    assert.equal(data.path, args.outputPath);
+    assert.deepEqual(result.content.find(item => item.type === "resource_link"), {
+      type: "resource_link", uri: pathToFileURL(data.path).href, name: path.basename(data.path),
+      mimeType, size: data.bytes,
+    });
+    assert.deepEqual(await check(data.path, data), []);
+    return data;
+  }
+
+  it("runs find_moments on a synthetic video", async t => {
+    const { findMomentsCacheStatus } = await import("../src/tools/find-moments.mjs");
+    if (!await hasMediaInputs(t, findMomentsCacheStatus, "TinyCLIP")) return;
+    const { buildInputs } = await import("../../../scripts/parity/inputs.mjs");
+    const { findMomentsProblems } = await import("../../../scripts/parity/media.mjs");
+    const inputs = await buildInputs(["find-moments.mp4"], tmpDir);
+    const outputPath = path.join(tmpDir, "Saved highlights.json");
+    const data = await savedMedia("find_moments", {
+      inputPath: inputs["find-moments.mp4"].path, outputPath, highlights: true, noIndexCache: true,
+    }, "application/json", findMomentsProblems);
+    const saved = JSON.parse(await readFile(outputPath, "utf8"));
+    assert.equal(data.matchCount, saved.moments.length);
+    assert.ok(Math.abs(saved.durationSec - 9) < 0.1);
+  });
+
+  it("runs identify_speakers on a synthetic WAV", async t => {
+    const { identifySpeakersCacheStatus } = await import("../src/tools/identify-speakers.mjs");
+    if (!await hasMediaInputs(t, identifySpeakersCacheStatus, "Nemotron Q4")) return;
+    const { twoSpeakerSample } = await import("./fixtures/speech-drafts.mjs");
+    const { identifySpeakersProblems } = await import("../../../scripts/parity/media.mjs");
+    const inputPath = path.join(tmpDir, "Two speakers.wav"), outputPath = path.join(tmpDir, "Saved turns.json");
+    await writeFile(inputPath, twoSpeakerSample());
+    const data = await savedMedia("identify_speakers", { inputPath, outputPath },
+      "application/json", identifySpeakersProblems);
+    const saved = JSON.parse(await readFile(outputPath, "utf8"));
+    assert.equal(data.speakerCount, 2);
+    assert.equal(data.turnCount, saved.turns.length);
+    assert.ok(data.turnCount >= 4);
+    assert.equal(new Set(saved.turns.map(t => t.speakerId)).size, 2);
+  });
+
+  it("runs remove_music on a synthetic WAV", async t => {
+    const { removeMusicCacheStatus } = await import("../src/tools/remove-music.mjs");
+    if (!await hasMediaInputs(t, removeMusicCacheStatus, "SCNet")) return;
+    const { draft } = await import("./fixtures/speech-drafts.mjs");
+    const { removeMusicProblems, readWav } = await import("../../../scripts/parity/media.mjs");
+    const { synthesizeMusicBedStereo } = await import("../../../src/tools/remove-music/sample.js");
+    const { encodeStereoWav } = await import("../src/shared/remove-music/core.js");
+    const inputPath = path.join(tmpDir, "Voice and music.wav"), outputPath = path.join(tmpDir, "Isolated voice.wav");
+    const voice = draft("af_heart", 44100);
+    const { mixL, mixR } = synthesizeMusicBedStereo(44100, 4);
+    for (let i = 0; i < mixL.length; i++) {
+      mixL[i] += voice[i];
+      mixR[i] += voice[i];
+    }
+    const mix = Buffer.from(encodeStereoWav(mixL, mixR, 44100));
+    await writeFile(inputPath, mix);
+    await savedMedia("remove_music", { inputPath, outputPath }, "audio/wav", removeMusicProblems);
+    const before = readWav(mix).samples, after = readWav(await readFile(outputPath)).samples;
+    assert.equal(after.length, before.length);
+    const error = samples => samples.reduce((sum, value, i) => sum + (value / 32768 - voice[i >> 1]) ** 2, 0);
+    assert.ok(error(after) < error(before), "the saved voice must be closer to the clean speech than the input mix");
+  });
+
   it("runs cutout on a synthetic PNG", async () => {
     const mugPath = path.join(tmpDir, "mcp-mug.png");
     const outPath = path.join(tmpDir, "mcp-mug-cutout.png");
     await createMugPng(mugPath);
+    const cachedBefore = Boolean(await findCachedAsset("ormbg-ONNX", "onnx/model_quantized.onnx"));
 
     const { data } = await callToolOk(client, "cutout", {
       inputPath: mugPath,
@@ -608,7 +680,14 @@ describe("tooldrawer stdio MCP server", () => {
     });
 
     assert.equal(data.tool, "cutout");
-    assertReceipt(data, (await callToolOk(client, "cutout", { inputPath: mugPath, outputPath: outPath, overwrite: true, full: true })).data);
+    const { data: full } = await callToolOk(client, "cutout", { inputPath: mugPath, outputPath: outPath, overwrite: true, full: true });
+    // Each reply says whether its own request found the model here. On a clean
+    // install the first one downloads it, so the two replies rightly differ.
+    // Another test file can save the model between the check and the call.
+    assert.equal(typeof data.cachedModel, "boolean");
+    if (cachedBefore) assert.equal(data.cachedModel, true);
+    assert.equal(full.cachedModel, true);
+    assertReceipt({ ...data, cachedModel: true }, full);
     assert.equal(path.resolve(data.path), path.resolve(outPath));
     assert.equal(data.width, 512);
     assert.equal(data.height, 512);

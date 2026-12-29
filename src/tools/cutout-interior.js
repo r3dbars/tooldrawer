@@ -1,3 +1,24 @@
+// Black artwork on transparency can look completely black to an RGB model.
+// When it finds nothing, trust an existing outline only if all visible
+// pixels share one color. Fully transparent pixels can store any RGB.
+export function isAlphaSilhouette(blocks) {
+  let color = -1, clear = false, solid = false;
+  for (const px of blocks) {
+    for (let i = 0; i < px.length; i += 4) {
+      const alpha = px[i + 3];
+      if (!alpha) {
+        clear = true;
+        continue;
+      }
+      const rgb = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+      if (color < 0) color = rgb;
+      else if (color !== rgb) return false;
+      if (alpha === 255) solid = true;
+    }
+  }
+  return clear && solid;
+}
+
 // A close crop can leave even the interior translucent. Only intervene
 // when two clear corners and the model's background agree on a flat,
 // saturated backdrop. Keep the inferred feather along the silhouette.

@@ -1,11 +1,12 @@
 // Segmented scene timeline + docked scrub bar for Reframe Video.
 // Proportional section blocks show where each scene begins, which framing it uses,
 // and which ones were edited by hand. Tapping a block jumps straight to it; dragging
-// across the track or scrub rail scrubs continuously with a unified gold playhead.
+// across the track or scrub rail scrubs continuously with one playhead.
 import { el, button, scrollSafe } from "../controls.js";
 import { trackScrub } from "../transport.js";
 import { glyph } from "../../ui/components/controls.js";
 import { formatTime } from "../../ui/components/clock.js";
+import { formatClipTime } from "../../ui/components/clip-clock.js";
 import { control } from "../../ui/metrics.js";
 import { K, median } from "./planner.js";
 
@@ -128,7 +129,7 @@ export function describeSegment(segment, index, total, facesAtFn) {
     }
   }
 
-  const from = formatTime(start), to = formatTime(end);
+  const from = formatClipTime(start, end - start), to = formatClipTime(end, end - start);
   const num = (index ?? 0) + 1, count = total ?? 1;
   const ariaLabel = `Section ${num} of ${count}: ${phrase}, ${from} to ${to}${edited ? ", edited" : ""}`;
   const title = `Section ${num} of ${count}: ${phrase} (${from}–${to}${edited ? ", edited" : ""})`;
@@ -431,7 +432,7 @@ export function createTimeline({
       const idx = segmentIndexAt(segments, now);
       if (idx !== activeIndex) setActive(idx);
     }
-    const at = formatTime(now), end = formatTime(length), text = at + " / " + end;
+    const at = formatClipTime(now, length), end = formatClipTime(length), text = at + " / " + end;
     if (text !== lastClock) {
       lastClock = text;
       clock.textContent = text;

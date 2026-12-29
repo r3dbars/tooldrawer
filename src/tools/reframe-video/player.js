@@ -8,6 +8,8 @@ import { previewLead } from "./support.js";
 // Firefox reports currentTime as a frame's time, and WebKit has been seen far
 // off after an edit list, so a frame's own time is only believed within TRUST.
 const TRUST = 0.25, TAP = 44, SLOP = 6, WIDEST = 720, TALLEST = 1280;
+// The corner radius of .rf-wide, in CSS pixels.
+const CORNER = 12;
 const mid = box => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
 
 /** The time to frame for: the frame's own while playing, the asked-for time on a still. */
@@ -38,7 +40,7 @@ export function faceAt(faces, x, y, least = TAP) {
 /**
  * planAt(t) is cameraAt for the current plan and facesAt(t) lists faces left to right.
  * `faceButtonsHost` lies exactly over `guide`. onDragStart(t, panel) may return false to
- * refuse. onDrag(shift) is how far the gold box moved, in box widths, right positive.
+ * refuse. onDrag(shift) is how far the crop box moved, in box widths, right positive.
  * `start` and `total` are the start and length from openVideo(). Every time that goes in
  * or out here counts from `start`, like the plan and the saved file.
  */
@@ -98,6 +100,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
         dragging: !!drag?.live,
         draggingPanel: drag?.live ? drag.panel : -1,
         showFaceLabels: true,
+        corner: CORNER * guide.width / (guide.getBoundingClientRect().width || guide.width),
       });
       place(cam, targets);
     } else {
@@ -287,7 +290,7 @@ export function createReframePlayer({ video, output, guide, faceButtonsHost, pla
   watch?.observe(output);
   watch?.observe(guide);
 
-  // ---- The gold box ----
+  // ---- The crop box ----
   const point = event => {
     const box = guide.getBoundingClientRect();
     return { x: event.clientX - box.left, y: event.clientY - box.top, w: box.width, h: box.height };

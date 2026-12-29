@@ -62,7 +62,12 @@ export const makeSlide = ({ still, show, frame, rest }) => {
     },
     // The three things a hand does with the pull. `at` is where it is in the window.
     take(at) { hand = { grab: at - y, y, far: 0 }; move = null; wake(); },
-    drag(at) { if (hand) { hand.y = at - hand.grab; hand.far = Math.max(hand.far, Math.abs(hand.y - deep)); } },
+    drag(at) {
+      if (!hand) return;
+      hand.y = at - hand.grab;
+      hand.far = Math.max(hand.far, Math.abs(hand.y - deep));
+      if (still) { advance(0); show(y); }
+    },
     // Returns whether the drawer has to shut: the pull was only pressed, or pushed far enough, or fast enough. If not, it goes all the way out again.
     drop() {
       if (!hand) return false;

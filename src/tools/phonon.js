@@ -108,17 +108,27 @@ export function phononRuntime(persist = false, report, decode) {
       }
     }
   }
-  async function verified(url, digest, expected) {
-    const cache = await store();
+  // Only a damaged response needs a second read. Another tab may have
+  // repaired it during verification. Never delete a key based on a snapshot.
+  async function saved(cache, { url, sha256, bytes, compact }) {
     try {
-      const hit = await cache?.match(url);
-      if (hit) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const hit = await cache?.match(url);
+        if (!hit) break;
         const data = new Uint8Array(await hit.arrayBuffer());
-        if ((!expected || data.byteLength === expected) && await sha(data) === digest) return data;
+        if (!bytes || data.byteLength === bytes) {
+          const got = await sha(data);
+          if (got === sha256) return { bytes: data, compact: "off" };
+          if (typeof decode === "function" && got === compact?.decoded) return { bytes: data, compact: "cached" };
+        }
         storageNote(null, "hash_mismatch", "model_verify");
-        await cache.delete(url);
       }
     } catch (e) { storageNote(e); }
+  }
+  async function verified(url, digest, expected) {
+    const cache = await store();
+    const hit = await saved(cache, { url, sha256: digest, bytes: expected });
+    if (hit) return hit.bytes;
     const data = await pull(url, expected);
     if (await sha(data) !== digest) throw tag(coded(new Error("Corrupt model download: checksum mismatch"), "hash_mismatch"), "model_verify");
     await cache?.put(url, new Response(data)).catch(storageNote);
@@ -128,22 +138,12 @@ export function phononRuntime(persist = false, report, decode) {
     const cache = await store(), began = now();
     marks("fetch_start");
     if (cache) {
-      try {
-        const hit = await cache.match(spec.url);
-        if (hit) {
-          const data = new Uint8Array(await hit.arrayBuffer());
-          if (data.byteLength === spec.bytes) {
-            const got = await sha(data);
-            if (got === spec.sha256 || (typeof decode === "function" && got === spec.compact?.decoded)) {
-              marks("cache_hit", now() - began);
-              marks("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: true });
-              return { bytes: data, compact: got === spec.sha256 ? "off" : "cached" };
-            }
-          }
-          storageNote(null, "hash_mismatch", "model_verify");
-          await cache.delete(spec.url);
-        }
-      } catch (e) { storageNote(e); }
+      const hit = await saved(cache, spec);
+      if (hit) {
+        marks("cache_hit", now() - began);
+        marks("fetch_done", now() - began, { bytes_mb: hit.bytes.byteLength / 1e6, cache: true });
+        return hit;
+      }
       marks("cache_miss", now() - began);
     }
     const onBytes = (loaded, total) => progress?.({ phase: "download", mb: loaded / 1e6, totalMb: total / 1e6, gpu: false });

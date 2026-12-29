@@ -110,7 +110,9 @@ test("an offline miss suggests a command that prepares the requested tool, voice
   )));
   await assert.rejects(prepareCache("speak", { offline: true, voice: "Bella", compact: false }),
     { ...empty, hint: /tooldrawer cache prepare speak --voice af_bella --no-compact`/ });
-  for (const tool of ["transcribe", "upscale", "cutout"]) {
+  await assert.rejects(prepareCache("cutout", { offline: true }),
+    { ...empty, hint: /tooldrawer cache prepare cutout`.*closed outline.*--solid-background/ });
+  for (const tool of ["transcribe", "upscale"]) {
     await assert.rejects(prepareCache(tool, { offline: true }), { ...empty, hint: new RegExp("tooldrawer cache prepare " + tool + "`") });
   }
   for (const tool of ["find-moments", "identify-speakers", "remove-music", "all"]) {

@@ -10,8 +10,7 @@
   z-index: -1;
   border-radius: inherit;
   padding: 18px;
-  background: radial-gradient(circle, var(--td-gold) 1px, #0000 1.5px) 0 0/8px 8px;
-  opacity: 0.45;
+  background: radial-gradient(circle, var(--td-blue) 1.2px, #0000 1.7px) 4px 4px/8px 8px;
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);

@@ -7,7 +7,9 @@ import { join } from "node:path";
 import { decodeAudioToMono, MAX_AUDIO_HOURS, openAudio, resample, SampleQueue } from "../src/core/audio.mjs";
 import { cleanAudio, createDenoiser, denoiseSamples48k, openTake } from "../src/tools/clean-audio.mjs";
 import { transcribe } from "../src/tools/transcribe.mjs";
-import { incompleteAudio } from "../src/core/incomplete-audio.mjs";
+import { openStereo44kStream } from "../src/tools/remove-music-io.mjs";
+import { incompleteAudio } from "../src/shared/audio-copy.js";
+import { subtitleWords } from "../src/core/subtitle-input.mjs";
 import { transcriptFormat } from "../src/core/transcript-format.mjs";
 import { encodeWav, wavHeader } from "../src/shared/encode-wav.js";
 import { joinPiece, pauseMeter, shortenPauses } from "../src/shared/pauses.js";
@@ -111,7 +113,16 @@ test("a recording over the limit is refused with the limit", async (t) => {
   await save(seconds);
   assert.equal(await count(), seconds);
   await save(seconds + 1);
-  await assert.rejects(count(), (error) => error.exitCode === 2 && /longer than 12 hours/.test(error.message) && /Split/.test(error.hint));
+  // A known size must fail at open, before reading 12 hours or loading a model.
+  await assert.rejects(openAudio(path, 1), (error) => error.exitCode === 2 && /longer than 12 hours/.test(error.message) && /Split/.test(error.hint));
+  // The music separator writes 44.1 kHz, 16-bit stereo, even from mono input.
+  const lastSecond = Math.floor((0xffffffff - 36) / (44100 * 4));
+  await save(lastSecond);
+  const stereo = await openStereo44kStream(path, null);
+  assert.equal(stereo.durationSec, lastSecond);
+  await stereo.close();
+  await save(lastSecond + 1);
+  await assert.rejects(openStereo44kStream(path, null), { code: "invalid_input", message: /4 GB/, hint: /Split/ });
 });
 
 // A WAV chunk, with the pad byte an odd length needs. `stated` overrides the size field.
@@ -139,6 +150,16 @@ const fmtChunk = ({ encoding = 1, channels = 1, rate = 8000, bits = 16 } = {}) =
 const LIST = chunk("LIST", Buffer.from("INFOISFT\x05\0\0\0Lavf\0", "latin1"));
 const cutShort = (error) => error.exitCode === 2 && error.code === "invalid_input" &&
   /WAV file is incomplete/.test(error.message) && /still copying/.test(error.hint);
+
+test("both readers reject a damaged PCM block size before allocating a sample buffer", async t => {
+  const path = join(await folder(t), "damaged.wav");
+  const bytes = wavFile(fmtChunk(), chunk("data", Buffer.alloc(65536)));
+  bytes.writeUInt16LE(65535, 32);
+  await writeFile(path, bytes);
+  const damaged = { code: "invalid_input", message: /sample size/, hint: /export a new PCM WAV/ };
+  await assert.rejects(openAudio(path, 16000), damaged);
+  await assert.rejects(openStereo44kStream(path, null), damaged);
+});
 
 test("a WAV that ends inside its sound is refused, wherever it was cut", async (t) => {
   const dir = await folder(t), path = join(dir, "call.wav");
@@ -220,7 +241,7 @@ test("a streamed WAV that never learned its length still opens", async (t) => {
 
 const incomplete = (error) => error.exitCode === 2 && error.code === "invalid_input" &&
   /^This (?:MP3|FLAC|Ogg|AIFF|W64|WAV)? ?file is incomplete\. The end of its sound is missing\.$/.test(error.message) &&
-  /still copying/.test(error.hint) && error.details === undefined;
+  /still copying/.test(error.hint) && error.details?.reason === "corrupt_input" && Object.keys(error.details).length === 1;
 // Sound that is quiet, then a tone, then quiet again, so silence never reads as an ending.
 const QUIET_ENDS = ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=4", "-af", "adelay=2000:all=1,apad=pad_dur=4"];
 
@@ -290,6 +311,9 @@ test("a video longer than its sound opens, and is refused only when sound is mis
   await writeFile(path, whole.subarray(0, Math.floor(whole.length * 0.85)));
   assert.ok(Math.abs(await seconds() - 4) < 0.1, "only pictures are missing");
   await writeFile(path, whole.subarray(0, Math.floor(whole.length * 0.2)));
+  // Both readers must refuse the missing samples before a model sees a prefix.
+  await assert.rejects(openAudio(path, 16000), incomplete);
+  await assert.rejects(openStereo44kStream(path, null), incomplete);
   await assert.rejects(seconds(), incomplete);
 });
 
@@ -402,6 +426,27 @@ test("pauses measured block by block are cut the same as in the whole take", () 
   assert.ok(same(Float32Array.from(pieces.flatMap((p) => [...p])), whole.audio));
 });
 
+test("SRT and VTT keep repeated words on the recording clock through clicks and silence", async (t) => {
+  const dir = await folder(t), inputPath = join(dir, "padded.wav"), rate = 16000;
+  const pcm = new Float32Array(6 * rate);
+  // Enough silence to trim the recognition window before the first click.
+  pcm.fill(0.005, 0.8 * rate, 0.81 * rate);
+  pcm.set(sine(220, rate, 1.5), 1.5 * rate);
+  pcm.fill(0.05, 3.6 * rate, 3.61 * rate);
+  pcm.set(sine(330, rate, 1.5), 4.2 * rate);
+  await writeFile(inputPath, await wavOf(pcm, rate));
+
+  const captionScript = "Go now, go now. Bring both bags.";
+  for (const [ext, sep] of [["srt", ","], ["vtt", "."]]) {
+    const outputPath = join(dir, `padded.${ext}`);
+    const result = await transcribe({ inputPath, outputPath, captionScript, offline: true });
+    const saved = await readFile(outputPath, "utf8");
+    assert.deepEqual(result.segments.map(c => c.start), [1.5, 4.2]);
+    assert.ok(saved.includes(`00:00:01${sep}500 --> `) && saved.includes(`00:00:04${sep}200 --> `), saved);
+    assert.equal(subtitleWords(saved).map(word => word.text).join(" "), captionScript);
+  }
+});
+
 test("saved subtitles round the last sample to milliseconds and keep the final line", async (t) => {
   const dir = await folder(t);
   const captionScript = "The lights are on across the harbor and the last ferry is here.";
@@ -430,7 +475,7 @@ test("the transcript format is the one asked for, then the file name's, then tex
   assert.equal(transcriptFormat("txt", "a.json"), "text");
   assert.equal(transcriptFormat("TXT", "a.vtt"), "text");
   for (const format of [undefined, "text"]) {
-    assert.throws(() => transcriptFormat(format, "notes.docx"), { code: "invalid_input", message: /TXT, SRT, VTT and JSON files, not DOCX/, hint: /^Use notes\.txt / });
+    assert.throws(() => transcriptFormat(format, "notes.docx"), { code: "invalid_input", message: /TXT, SRT, VTT and JSON files, not DOCX/, hint: /ending in \.txt, \.srt, \.vtt or \.json/ });
   }
   assert.throws(() => transcriptFormat("docx", "a.srt"), /Unsupported output format/);
 });

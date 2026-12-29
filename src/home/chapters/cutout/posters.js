@@ -23,6 +23,9 @@ export const WIDE = {
   show: { z: -1.25, tilt: .38, turn: -.25 },              // it hangs on the headline, so sheet.js finds the place
 };
 
+// A phone on its side. The photo is small and stands high, so the scissors wait further down, clear of the words.
+export const LOW = { ...WIDE, rest: { x: -.018, y: .725, turn: -.82 } };
+
 export const TALL = {
   hook: [.5, .06],
   low: .43,

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { MCP_ERROR_MESSAGES, mcpAnalytics, mcpErrorMessage } from "../src/worker/mcp-analytics.js";
 import { tagReply } from "../src/worker/observability.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { skills } from "../packages/tooldrawer/src/skills.mjs";
 
 const live = TOOLS_CATALOG.find((t) => t.status === "live" && t.mcpToolName);
 const env = {
@@ -334,6 +335,20 @@ test("protocol envelope fields, request metadata and signed session headers neve
   assert.equal(followRun.events[0].event, "$mcp_resource_read");
   assert.equal(followRun.events[0].properties.$mcp_resource_name, "tool_panel");
   assertNoCanaries(followRun.raw, canaries);
+});
+
+test("reading a skill is distinct from fetching a panel and never records the URI", async () => {
+  const { uri } = skills[0];
+  const canary = "canary_private_resource";
+  const read = (id, uri) => ({ jsonrpc: "2.0", id, method: "resources/read", params: { uri } });
+  const { raw, events } = await runOffline([
+    [read(1, uri), ok({})],
+    [read(2, "ui://tooldrawer/app.html"), ok({})],
+    [read(3, "skill://tooldrawer/" + canary), rejected()],
+    [read(4, uri), rejected()],
+  ], { batch: true, headers: { "x-tooldrawer-probe": "audit" } });
+  assert.deepEqual(events.map(e => e.properties.$mcp_resource_name), ["skill", "tool_panel", "unknown", "unknown"]);
+  assertNoCanaries(raw, [uri, canary, "ui://tooldrawer/"]);
 });
 
 test("$mcp_error_message is always a fixed label or a JSON-RPC code", async () => {

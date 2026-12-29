@@ -1,13 +1,23 @@
 /* Identify Speakers. Scoped to .studio .is-root, light + dark, 320px to desktop + chat. */
 .studio .is-root {
-  --is-gold: var(--gold, light-dark(#a77a08, #f5cc58));
-  --is-gold-tint: light-dark(rgba(167, 122, 8, 0.12), rgba(245, 204, 88, 0.16));
+  --is-accent: var(--pale);
+  --is-tint: color-mix(in srgb, var(--blue) 18%, transparent);
   --is-surface: var(--card, light-dark(#ffffff, #1b1a22));
   --is-surface-2: var(--card-2, light-dark(#f5f4f8, #24222e));
   --is-border: var(--line, light-dark(rgba(21, 16, 42, 0.11), rgba(255, 255, 255, 0.12)));
   --is-border-strong: var(--line-strong, light-dark(rgba(21, 16, 42, 0.2), rgba(255, 255, 255, 0.22)));
+  /* Told apart by people with each kind of colour blindness, and 3:1 on the panels. */
+  --is-speaker-1: #3f55ff;
+  --is-speaker-2: light-dark(#e0451d, #ff5428);
+  --is-speaker-3: light-dark(#0c1070, #a9b9ff);
+  --is-speaker-4: light-dark(#17171c, #f7f7f8);
+  --is-speaker-5: #8a8d9c;
+  --is-speaker-6: light-dark(#8a2508, #ffc9b8);
+  --is-speaker-7: #6b6e7c;
+  --is-speaker-8: light-dark(#4a4d5a, #ff9c7d);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  container: is-view / inline-size;
   gap: 12px;
   min-width: 0;
   border-radius: 16px;
@@ -21,6 +31,7 @@
 
 /* ---- Player + color-coded speaker lane timeline ---- */
 .studio .is-player-card {
+  --is-lane-label-w: 84px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
@@ -31,8 +42,14 @@
   min-width: 0;
 }
 
+/* A long name gets more room. The wave below moves with the timeline. */
+@media (min-width: 641px) {
+  .studio .is-player-card {
+    --is-lane-label-w: clamp(84px, calc(var(--is-name-length, 9) * 6.4px + 26px), 150px);
+  }
+}
+
 .studio .is-lanes-wrap {
-  --is-lane-label-w: 84px;
   position: relative;
   display: grid;
   gap: 4px;
@@ -46,7 +63,7 @@
 
 .studio .is-lane {
   display: grid;
-  grid-template-columns: var(--is-lane-label-w, 84px) minmax(0, 1fr);
+  grid-template-columns: var(--is-lane-label-w) minmax(0, 1fr);
   align-items: center;
   gap: 6px;
   min-height: 24px;
@@ -110,14 +127,14 @@
     -45deg,
     transparent,
     transparent 4px,
-    rgba(255, 255, 255, 0.28) 4px,
-    rgba(255, 255, 255, 0.28) 7px
+    color-mix(in srgb, var(--is-surface-2) 45%, transparent) 4px,
+    color-mix(in srgb, var(--is-surface-2) 45%, transparent) 7px
   );
 }
 
 .studio .is-lane-block.is-active {
   opacity: 1;
-  box-shadow: 0 0 0 2px var(--is-surface), 0 0 0 3.5px var(--is-gold);
+  box-shadow: 0 0 0 2px var(--is-surface), 0 0 0 3.5px var(--is-accent);
   z-index: 2;
 }
 
@@ -125,7 +142,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: calc(var(--is-lane-label-w, 84px) + 6px);
+  left: calc(var(--is-lane-label-w) + 6px);
   right: 8px;
   pointer-events: none;
   z-index: 3;
@@ -143,13 +160,30 @@
   bottom: 0;
   left: 0;
   width: 2px;
-  background: var(--is-gold);
+  background: var(--is-accent);
   box-shadow: 0 0 0 1px var(--is-surface);
 }
 
+/* The wave starts where the timeline above it starts, so both playheads stand at the same moment.
+   Play and the time sit under the speakers' names. */
 .studio .is-player-card .playback {
-  gap: 8px;
+  position: relative;
+  display: block;
 }
+.studio .is-player-card .plot { margin: 0 9px 0 calc(var(--is-lane-label-w) + 7px) }
+.studio .is-player-card .rail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--is-lane-label-w) - 2px);
+  display: flex;
+  flex-flow: column nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+/* A time over an hour takes a second line. */
+.studio .is-player-card .timecode { margin: 0; max-width: 78px; font-family: var(--sans); font-size: 11px; line-height: 1.3; text-align: center; white-space: normal }
+.studio .is-player-card .round { width: 44px; height: 44px }
 
 /* ---- Speaker chips bar ---- */
 .studio .is-speakers {
@@ -174,8 +208,8 @@
 }
 
 .studio .is-chip.is-speaking {
-  border-color: var(--is-gold);
-  box-shadow: 0 0 0 1px var(--is-gold-tint);
+  border-color: var(--is-accent);
+  box-shadow: 0 0 0 1px var(--is-tint);
 }
 
 .studio .is-chip-dot {
@@ -198,6 +232,7 @@
   color: var(--text);
   font: 620 14px/1.2 var(--sans);
   letter-spacing: -0.01em;
+  text-overflow: ellipsis;
   transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
@@ -212,7 +247,7 @@
 }
 
 .studio .is-chip-name:focus-visible {
-  outline: 2px solid var(--purple, #6d3ff3);
+  outline: 2px solid var(--pale);
   outline-offset: 2px;
 }
 
@@ -238,10 +273,15 @@
   color: var(--spk-color, var(--purple));
 }
 
+.studio .is-chip-sample[aria-pressed="true"] .is-mark-play,
+.studio .is-chip-sample:not([aria-pressed="true"]) .is-mark-stop {
+  display: none;
+}
+
 .studio .is-chip-sample[aria-pressed="true"] {
-  background: var(--is-gold-tint);
-  border-color: var(--is-gold);
-  color: var(--is-gold);
+  background: var(--is-tint);
+  border-color: var(--is-accent);
+  color: var(--is-accent);
 }
 
 .studio .is-chip-meta {
@@ -255,15 +295,17 @@
 }
 
 .studio .is-chip-stats {
-  font: 500 12px/1.2 var(--mono);
+  font: 500 12px/1.2 var(--sans);
   color: var(--mute);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
-.studio .is-chip-merge {
-  appearance: none;
-  max-width: 130px;
+.studio .is-chip-merge-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
   height: 28px;
   padding: 0 22px 0 8px;
   border-radius: 8px;
@@ -273,14 +315,29 @@
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E")
     right 6px center / 10px 10px no-repeat;
   color: var(--soft);
-  font: 500 12px/1 var(--sans);
-  cursor: pointer;
-  text-overflow: ellipsis;
+  font: 500 12px/1.35 var(--sans);
+  white-space: nowrap;
 }
 
-.studio .is-chip-merge:hover {
+.studio .is-chip-merge-box:hover {
   border-color: var(--is-border-strong);
   color: var(--text);
+}
+
+.studio .is-chip-merge-box:has(:focus-visible) {
+  outline: 2px solid var(--is-accent);
+  outline-offset: 2px;
+}
+
+.studio .is-chip-merge {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
 }
 
 /* ---- Summary & Transcript Toolbar ---- */
@@ -332,6 +389,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 2px;
+  margin-inline: -2px;
   scrollbar-width: thin;
   scrollbar-color: var(--is-border-strong) transparent;
 }
@@ -359,12 +417,14 @@ body:not(.standalone) .studio .is-turns {
 }
 
 .studio .is-turn.is-active {
-  background: var(--is-gold-tint);
-  border-color: var(--is-gold);
+  background: var(--is-tint);
+  border-color: var(--is-accent);
 }
 
 .studio .is-turn-badge {
   appearance: none;
+  width: calc(var(--is-name-length, 9) * 1ch + 34px);
+  min-width: 0;
   max-width: 140px;
   height: 30px;
   padding: 0 22px 0 9px;
@@ -375,9 +435,15 @@ body:not(.standalone) .studio .is-turns {
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E")
     right 7px center / 10px 10px no-repeat;
   color: var(--text);
-  font: 600 12.5px/1 var(--sans);
+  font: 600 12.5px/1.35 var(--sans);
   cursor: pointer;
   text-overflow: ellipsis;
+}
+@supports (field-sizing: content) {
+  .studio .is-turn-badge {
+    width: auto;
+    field-sizing: content;
+  }
 }
 
 .studio .is-turn-content {
@@ -400,6 +466,7 @@ body:not(.standalone) .studio .is-turns {
   display: inline-flex;
   align-items: center;
   justify-self: start;
+  min-height: 30px;
   max-width: 100%;
   border-radius: 6px;
 }
@@ -417,13 +484,14 @@ body:not(.standalone) .studio .is-turns {
 }
 
 .studio .is-turn-time {
-  font: 550 13px/1.2 var(--mono);
+  white-space: nowrap;
+  font: 550 13px/1.2 var(--sans);
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .studio .is-turn-dur {
-  font: 500 12px/1.2 var(--mono);
+  font: 500 12px/1.2 var(--sans);
   color: var(--mute);
   font-variant-numeric: tabular-nums;
 }
@@ -434,8 +502,8 @@ body:not(.standalone) .studio .is-turns {
   height: 20px;
   padding: 0 7px;
   border-radius: 999px;
-  background: var(--is-gold-tint);
-  color: var(--is-gold);
+  background: var(--is-tint);
+  color: var(--is-accent);
   font: 600 11px/1 var(--sans);
   letter-spacing: 0.01em;
 }
@@ -461,14 +529,49 @@ body:not(.standalone) .studio .is-turns {
 
 /* ---- Export bar ---- */
 .studio .is-exports {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .studio .is-exports .studio-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 44px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.studio .is-exports :is(.primary, [data-share]) {
+  grid-column: 1 / -1;
+}
+
+.studio .is-key-mark {
+  display: inline-flex;
+  flex: none;
+}
+.studio .is-key-mark svg {
+  width: 16px;
+  height: 16px;
+}
+.studio .is-exports .studio-btn:not(.done) .i-done,
+.studio .is-exports .studio-btn.done .i-idle {
+  display: none;
+}
+
+@container is-view (min-width: 560px) {
+  .studio .is-exports {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: start;
+  }
+  .studio .is-exports .studio-btn {
+    height: 47px;
+  }
+  .studio .is-exports .primary {
+    grid-column: auto;
+  }
 }
 
 /* ---- Touch & mobile targets (>= 44px, 16px inputs to prevent iOS Safari zoom) ---- */
@@ -499,11 +602,9 @@ body:not(.standalone) .studio .is-turns {
     min-height: 44px;
   }
 
-  .studio .is-chip-merge {
-    min-height: 44px;
-    height: auto;
-    max-width: 170px;
-    font-size: 16px;
+  .studio .is-chip-merge-box {
+    height: 44px;
+    font-size: 14px;
   }
 
   .studio .is-attach-btn,
@@ -533,27 +634,28 @@ body:not(.standalone) .studio .is-turns {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* The speaker and the time share a line, with the words across both. A long name shrinks first. */
   .studio .is-turn {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-
-  .studio .is-turn-badge {
-    justify-self: start;
-    max-width: 100%;
-  }
-
-  /* Without a transcript a turn is only a name and a time, so one line holds both. */
-  .studio .is-turn:not(:has(.is-turn-text)) {
-    grid-template-columns: minmax(0, auto) auto;
-    justify-content: start;
+    grid-template-columns: minmax(0, max-content) minmax(max-content, 1fr);
     align-items: center;
     gap: 6px 10px;
   }
+  .studio .is-turn:has(.is-overlap-pill) {
+    grid-template-columns: minmax(0, max-content) minmax(min-content, 1fr);
+  }
 
-  .studio .is-exports .studio-btn {
-    flex: 1 1 auto;
-    min-width: 96px;
+  .studio .is-turn-content {
+    display: contents;
+  }
+
+  .studio .is-turn-text {
+    grid-column: 1 / -1;
+    width: 0;
+    min-width: 100%;
+  }
+
+  .studio .is-turn-badge {
+    max-width: 100%;
   }
 }
 

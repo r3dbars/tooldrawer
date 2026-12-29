@@ -1,3 +1,4 @@
+import { qaRunHeaders } from "../../scripts/loop/qa-run.mjs";
 import { test, expect, download, wav } from "./fixture.mjs";
 
 // A link can open a standalone tool with #example. The page
@@ -40,6 +41,28 @@ for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
     await idle(page, id)(requests);
   });
 }
+
+test("@example @search-pages video and recording guides offer the sample on the right tool", async ({ page, baseURL }) => {
+  await page.setExtraHTTPHeaders(qaRunHeaders());
+  for (const [from, id] of [
+    ["/remove-filler-words", "edit-video"],
+    ["/horizontal-to-vertical-video", "reframe-video"],
+    ["/word-by-word-captions", "add-captions"],
+    ["/find-video-moments", "find-moments"],
+    ["/who-is-speaking", "identify-speakers"],
+    ["/remove-background-music", "remove-music"],
+  ]) {
+    await page.goto(from + "?td_probe=audit");
+    const href = `/${id}#example`;
+    await page.locator(`#search-page a[href="${href}"]`).press("Enter");
+    await expect(page).toHaveURL(href);
+    const panel = page.locator(`main[data-panel="${id}"]:visible`);
+    const sample = panel.getByRole("button", { name: "Try a sample", exact: true });
+    await expect(sample).toBeVisible();
+    await expect(sample).toBeEnabled();
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", baseURL + "/" + id);
+  }
+});
 
 test("@example @clean-audio the homepage clip produces a playable cleaned WAV", { tag: "@required" }, async ({ page }) => {
   await page.goto("/clean-audio#example");

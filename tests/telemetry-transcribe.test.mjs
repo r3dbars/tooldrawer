@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { EMPTY_WAV, INCOMPLETE_AUDIO, INCOMPLETE_WAV, INVALID_WAV } from "../src/tools/wav-input.js";
+import { NO_AUDIO_TRACK } from "../src/tools/mp4-audio.js";
 import { decodeFailure } from "../src/tools/transcribe-chunks.js";
 import { errorFields } from "../src/telemetry/vocab.js";
 import transcribeControls from "../src/telemetry/controls/transcribe.js";
@@ -13,6 +15,11 @@ test("unreadable audio keeps the browser error name and a decode reason", () => 
   const cases = [
     [named("EncodingError", "Unable to decode audio data"), "EncodingError", "decode_failed"],
     [named("EncodingError", "Decoding failed"), "EncodingError", "decode_failed"],
+    [named("EncodingError", EMPTY_WAV), "EncodingError", "empty_input"],
+    [named("EncodingError", INCOMPLETE_WAV), "EncodingError", "truncated"],
+    [named("EncodingError", INCOMPLETE_AUDIO), "EncodingError", "truncated"],
+    [named("EncodingError", INVALID_WAV), "EncodingError", "decode_failed"],
+    [named("EncodingError", NO_AUDIO_TRACK), "EncodingError", "empty_input"],
     [new Error("The buffer passed to decodeAudioData contains an unknown content type."), "Error", "decode_failed"],
     [named("NotSupportedError", "The operation is not supported."), "NotSupportedError", "unsupported_format"],
     [new Error("Unsupported format"), "Error", "unsupported_format"],

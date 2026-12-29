@@ -94,6 +94,11 @@ test("@transcribe protect corrections when changing recordings and restore repla
   const corrected = "The garden opens at seven.";
   await page.locator("#tx-edit").click();
   await editor.fill(corrected);
+  await file.setInputFiles({ name: "empty.wav", mimeType: "audio/wav", buffer: Buffer.alloc(0) });
+  await expect(page.locator("#tx-err")).toContainText("Empty file. Choose another copy. Your previous transcript is still here.");
+  await expect(dialog).toBeHidden();
+  await expect(editor).toHaveValue(corrected);
+  await expect(page.locator("#tx-original")).toHaveAttribute("src", original);
   await file.setInputFiles("public/examples/story.mp4");
   await expect(dialog.getByRole("button", { name: "Keep editing" })).toBeFocused();
   await page.keyboard.press("Escape");

@@ -416,13 +416,13 @@ test("@clean-audio @transcribe @retry Clean Up Audio proves real WAV exports, de
 
   // 1. Retry recovery from a real non-audio saved fixture (podcast.txt) -> saved noisy speech fixture (street.m4a).
   await studio.locator('input[type="file"]').setInputFiles(FIXTURES.podcastText);
-  await expect(studio.getByRole("status")).toContainText("No readable audio track");
+  await expect(studio.getByRole("status")).toContainText("No readable audio in ");
   await expect(studio.locator(".output")).toBeEmpty();
   await expect(button("Save clean WAV")).toBeHidden();
-  await expect(button("Retry")).toBeVisible();
+  await expect(button("Choose another")).toBeVisible();
 
   const retryChooser = page.waitForEvent("filechooser");
-  await button("Retry").click();
+  await button("Choose another").click();
   await (await retryChooser).setFiles(FIXTURES.street);
   await expect(button("Cleaned")).toHaveAttribute("aria-pressed", "true", { timeout: 120_000 });
   await expect(studio.locator(".filename")).toHaveText("street.m4a");

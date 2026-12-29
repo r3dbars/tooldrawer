@@ -237,6 +237,11 @@ describe("Edit Video on this computer", () => {
       const refused = fixture.blocker("no_mp4", {});
       assert.equal(fallback.fallback, true);
       assert.equal(refused.fallback, false);
+      assert.equal(fallback.runs, true, "FFmpeg can save here, so the exports must be tested");
+      assert.equal(refused.runs, false);
+      assert.equal(fixture.blocker("missing", { native }).runs, true);
+      assert.equal(fixture.blocker("missing", {}).runs, false, "a missing FFmpeg is still a gap");
+      for (const part of ["ffprobe", "h264", "aac"]) assert.equal(fixture.blocker("no_mp4", { native: { ...native, [part]: false, captions: false } }).runs, false, part);
       assert.equal(fixture.blocker("no_mp4", { native: { ...native, captions: false } }).fallback, name === "edit-video");
       const check = (blocker, error) => fixture.refusal({
         dir, state: { updateMp4: path.join(dir, "update.mp4") },
@@ -265,6 +270,10 @@ describe("Edit Video on this computer", () => {
     assert.equal(fit.blocker("no_mp4", { canReframeAac: true }), null, "the test clip already has AAC sound");
     assert.ok(cut.blocker("no_mp4", { canReframeAac: true }));
     assert.ok(fit.blocker("no_mp4", {}));
+    assert.equal(fit.blocker("no_mp4", {}).runs, false);
+    assert.equal(fit.blocker("missing", {}).runs, false);
+    assert.equal(fit.blocker("missing", { native: { speakerTracking: true } }).runs, true);
+    assert.equal(fit.blocker("ready", {}), null);
     assert.equal(videoBlocker("ready"), null);
     assert.throws(() => videoBlocker("failed"), /Could not determine/);
     assert.throws(() => videoBlocker(undefined), /Could not determine/);

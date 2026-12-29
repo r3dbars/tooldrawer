@@ -62,6 +62,34 @@ test("shared speech and optional files survive removal from either tool", async 
   assert.deepEqual([...f.stores.get(videoBucket).keys()], [speech.url, optional.url]);
 });
 
+test("editing files can be removed while the shared speech encoder is saved in parts", async () => {
+  const f = fixture();
+  const { url, cacheParts: { urls, sizes } } = VIDEO_ASSETS.find(file => file.cacheParts);
+  urls.forEach((url, i) => f.put(videoBucket, { url, bytes: sizes[i] }));
+  const files = f.stores.get(videoBucket);
+  files.get(url).headers.set("x-tooldrawer-parts", String(urls.length));
+  f.put(videoBucket, extras[0]);
+  await f.listLocalModels();
+  await f.removeModel("edit-video");
+  assert.deepEqual([...files.keys()], urls);
+  assert.deepEqual(f.deleted, [[videoBucket, extras[0].url]]);
+});
+
+test("swapping two equally sized partial encoder entries invalidates removal", async () => {
+  const f = fixture();
+  const { urls, sizes } = VIDEO_ASSETS.find(file => file.cacheParts).cacheParts;
+  f.put(videoBucket, extras[0]);
+  f.put(videoBucket, { url: urls[1], bytes: sizes[1] });
+  await f.listLocalModels();
+  f.stores.get(videoBucket).delete(urls[1]);
+  f.put(videoBucket, { url: urls[2], bytes: sizes[1] });
+  await assert.rejects(f.removeModel("edit-video"), code("stale"));
+  assert.deepEqual(f.deleted, []);
+  await f.listLocalModels();
+  await f.removeModel("edit-video");
+  assert.deepEqual([...f.stores.get(videoBucket).keys()], [urls[2]]);
+});
+
 test("changed partial sets, sizes and vanished buckets invalidate the listing before any deletion", async () => {
   const f = fixture();
   f.put(videoBucket, extras[0]);

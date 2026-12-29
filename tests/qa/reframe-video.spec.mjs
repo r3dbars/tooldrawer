@@ -811,11 +811,13 @@ test("@reframe-video @error a cancelled analysis can be replaced by another vide
 });
 
 test("@reframe-video @error a cancelled save keeps the framing and can be saved again", async ({ page }) => {
-  // Holds the encoder's last step, so there is always time to cancel.
+  // Wait for a real encoder flush. Cancelling earlier can hide a retry
+  // that won't start until the cancelled encoder finishes.
   await page.addInitScript(() => {
     const flush = VideoEncoder.prototype.flush;
+    window.heldSaves = [];
     VideoEncoder.prototype.flush = async function () {
-      if (window.holdSave) await new Promise(() => {});
+      if (window.holdSave) await new Promise(done => window.heldSaves.push(done));
       return flush.call(this);
     };
   });
@@ -824,12 +826,16 @@ test("@reframe-video @error a cancelled save keeps the framing and can be saved 
   await page.evaluate(() => { window.holdSave = true; });
   await button("Save video").click();
   await expect(panel.locator(".readout")).toContainText("Saving your video");
+  await page.waitForFunction(() => window.heldSaves.length === 1, null, { timeout: 60_000 });
   await button("Cancel").click();
   await expect(button("Cancel")).toBeHidden();
   await expect(button("Undo")).toBeEnabled();
   await expect(panel.locator(".rf-note")).toHaveText("Stopped. Your framing is still here.");
+  await expect(panel.locator(".activity"), "said once, not twice").toBeHidden();
   await button("Save video").click();
   await expect(panel.locator(".readout")).toContainText("Saving your video");
+  await page.waitForFunction(() => window.heldSaves.length === 2, null, { timeout: 60_000 });
+  await expect(button("Cancel")).toBeVisible();
   // Save pressed in the same moment as Cancel, before the first save has wound down.
   const pending = page.waitForEvent("download", { timeout: 60_000 });
   await panel.evaluate(node => {
@@ -837,6 +843,7 @@ test("@reframe-video @error a cancelled save keeps the framing and can be saved 
     press("Cancel");
     window.holdSave = false;
     press("Save video");
+    for (const release of window.heldSaves.splice(0)) release();
   });
   const file = await pending;
   expect(file.suggestedFilename().toLowerCase()).toMatch(VERTICAL_NAME);

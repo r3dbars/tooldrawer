@@ -6,11 +6,11 @@ import { makeHand } from './hand.js';
 import { makeLine } from './line.js';
 import { isOn, readPicture } from './outline.js';
 import { makeMarks, makePath } from './path.js';
-import { TALL, WIDE } from './posters.js';
+import { LOW, TALL, WIDE } from './posters.js';
 import { makePrint } from './print.js';
 import { makeSheet, pullAt } from './sheet.js';
 import { makeSwing } from './swing.js';
-import { ASIDE, BACK, COLOUR, CUT, DROP, LAND, OPEN, READY } from './timeline.js';
+import { ASIDE, BACK, CLEAR, COLOUR, CUT, DROP, LAND, OPEN, READY } from './timeline.js';
 import url from './assets/headphones.webp';
 
 const DASH_WIDTH = .8;                                    // half of it, in pixels of the pattern
@@ -23,11 +23,11 @@ export default (S, c) => {
   S.toFront(all);
 
   /* ---------- the picture, and the path through it ---------- */
-  const upright = matchMedia('(max-aspect-ratio: 1/1)');  // the same question style.css asks
+  const upright = matchMedia('(max-aspect-ratio: 1/1)'), low = matchMedia('(max-height: 519px) and (min-aspect-ratio: 3/2)');  // the same questions style.css asks
   let picture = null, line = null, poster = null, path = null, marks = null;
   // A phone starts the cut somewhere else, so turning the screen makes a new path.
   const prepare = () => {
-    const want = upright.matches ? TALL : WIDE;
+    const want = upright.matches ? TALL : low.matches ? LOW : WIDE;
     if (!picture || poster === want) return;
     path = makePath(picture.round, want.way);
     marks = makeMarks(picture, path);
@@ -95,8 +95,8 @@ export default (S, c) => {
     line.bend(f, tall, [{ x: b.x + hx * w, down: swing.sag }, pull]);
 
     // On a wide screen the finished picture waits under the ink until the ink lets go of it. On a phone the words are in front of the headphones,
-    // so once they hang their ink goes behind the page, and the picture appears over it.
-    const gone = span(now, ...COLOUR), behind = tall && loaded;
+    // so once the sheet is off them their ink goes behind the page, and the picture appears over it.
+    const gone = span(now, ...COLOUR), behind = tall && now >= CLEAR[0];
     S.dissolve(img, tall ? gone : +(gone > 0));
     if (front === behind) { front = !behind; S.toFront(print.hook, front); }
     dial.gone.value = tall ? 0 : gone;
@@ -106,7 +106,11 @@ export default (S, c) => {
   };
 
   // The words round the picture. On a phone the sheet hangs in front of the small print, so that goes away for a moment. A link somebody has tabbed to stays.
+  // Until then the headline stands a little higher, or the headphones would cut the tail off its g.
+  const title = c.$('h2'); let raised = 0;
   const moveWords = tall => {
+    const up = tall && !S.still ? Math.round((c.f.phone ? 25 : 28) * (1 - smooth(span(now, ...CLEAR)))) : 0;
+    if (up !== raised) title.style.translate = (raised = up) ? `0 ${-up}px` : '';
     const there = tall ? 1 - span(now, ...ASIDE[0]) + span(now, ...ASIDE[1]) : 1;
     S.dissolve(small, there);
     S.dissolve(link, document.activeElement === link ? 1 : there);

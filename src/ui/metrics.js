@@ -992,7 +992,10 @@ function recoverRuns() {
 export function inputGiven(id, kind, { keep = false } = {}) {
   try {
     id = toolLabel(id);
-    if (keep && armed.has(id)) return;
+    if (keep && armed.has(id)) {
+      armed.get(id).paused = false;
+      return;
+    }
     armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0 });
   } catch {}
 }
@@ -1005,7 +1008,7 @@ export function firstValue(id, stage, extra = {}) {
   try {
     id = toolLabel(id);
     const entry = armed.get(id);
-    if (!entry) return;
+    if (!entry || entry.paused) return;
     const elapsed = () => Math.min(86400000, Math.max(0, Math.round(now() - entry.t)));
     armed.delete(id);
     noteRun(id, { stage: "output" });
@@ -1182,7 +1185,10 @@ function diagnosticsDisclosure(parent) {
       if (!details.open || mounted) return;
       mounted = import("./diagnostics-view.js")
         .then(m => m.mountDiagnostics(body, { diagnosticLog, onDiagnostic, diagnosticSummary }))
-        .catch(() => { mounted = undefined; });
+        .catch(() => {
+          mounted = undefined;
+          body.textContent = "Couldn’t load the log. Check your connection, then close and open this again.";
+        });
     });
     // Sit under the page's footer bar and take its type: body itself has no font.
     const bar = parent.querySelector?.("footer.standalone-bar") ?? parent.querySelector?.("main");
@@ -1306,7 +1312,19 @@ export function connected(name, caps) {
   showDiagnostics();
 }
 
-export function begin(id, action, data = {}) {
+// A file rejected at selection never enters the runner. Let a chat panel
+// and diagnostics see the same failed outcome without passing the file.
+export function fileRejected(id, code) {
+  const finish = begin(id, "file");
+  const error = { code };
+  reportError("input_read", error, { tool: id });
+  finish("failed", { stage: "read" }, error);
+}
+
+export function begin(id, action, data = {}, { keepResult = false } = {}) {
+  // A drawer can keep showing an earlier result after an unsuccessful
+  // replacement or step. Its next save belongs to that result.
+  const previous = keepResult && { run: runs.get(id), workflow: workflows.get(id), input: armed.get(id) };
   // Any run spends a held result, so a run before opt-in never links later.
   const age = held && Date.now() - held.time;
   const late = !basic && held && !binding && id === "voice" && tool === id && age >= 0 && age < callLifetime && held.call;
@@ -1318,6 +1336,8 @@ export function begin(id, action, data = {}) {
   const tell = (result, info, err) => {
     if (ended) return;
     ended = true;
+    // Keep the unfinished clock for Retry, away from saves of the old file.
+    if (previous?.input && result !== "step_complete" && result !== "ready") previous.input.paused = true;
     // The person's choice also stops the outcome: Card diagnostics turned off, or GPC or DNT.
     // Whether reporting is running (a ticket, metrics on) doesn't matter: nothing goes to ToolDrawer.
     if (outcomesBlocked()) return;
@@ -1335,7 +1355,7 @@ export function begin(id, action, data = {}) {
   if (firstRunHook && snapshotVisit !== visit) try { firstRunHook(); } catch {}
   const stop = watchPressure();
   observers.add(stop);
-  const retry_of = data.retry ? failed.get(id) : undefined;
+  const retry = data.retry ? failed.get(id) : undefined;
   failed.delete(id);
   const call_id = late || (binding?.id === id ? binding.call : undefined);
   // Why this card run has, or lacks, the call ID. Cards only.
@@ -1347,8 +1367,9 @@ export function begin(id, action, data = {}) {
     if (runCalls.size >= 64) runCalls.delete(runCalls.keys().next().value);
     runCalls.set(run, call_id);
   }
-  if ((!retry_of && action !== "step") || !workflows.has(id)) workflows.set(id, run);
-  data = { ...data, retry_of, call_id, call_link: undefined, workflow: workflows.get(id) };
+  if (retry) workflows.set(id, retry.workflow);
+  else if (action !== "step" || !workflows.has(id)) workflows.set(id, run);
+  data = { ...data, retry_of: retry?.run, call_id, call_link: undefined, workflow: workflows.get(id) };
   activeRuns.set(id, {run, workflow:data.workflow});
   const start = performance.now();
   live.set(id, { run, start, stage: "work" });
@@ -1358,8 +1379,8 @@ export function begin(id, action, data = {}) {
   metric("run_started", action, { ...data, call_link, tool: id, run });
   let done = false;
   return (result, info = {}, err) => {
-    tell(result, info, err);
-    if (done || active !== visit) return;
+    if (done) return;
+    if (active !== visit) return tell(result, info, err);
     done = true;
     if (activeRuns.get(id)?.run === run) activeRuns.delete(id);
     // A run with no model load of its own and no backend known for its tool
@@ -1370,7 +1391,16 @@ export function begin(id, action, data = {}) {
     if (note) live.delete(id);
     markers.finish(id, run);
     observers.delete(stop);
-    if (runs.get(id) === run && ["failed", "timeout", "blocked"].includes(result)) failed.set(id, run);
+    if (runs.get(id) === run) {
+      const failure = ["failed", "timeout", "blocked"].includes(result);
+      if (failure) failed.set(id, { run, workflow: data.workflow });
+      if (previous && (failure || result === "cancelled")) {
+        if (previous.run) runs.set(id, previous.run);
+        else runs.delete(id);
+        if (previous.workflow) workflows.set(id, previous.workflow);
+        else workflows.delete(id);
+      }
+    }
     const problem =
       !err ? undefined :
       ({
@@ -1398,6 +1428,9 @@ export function begin(id, action, data = {}) {
         err_code = !err || (code && (last === err || wasReported(err))) ? code : classifyError(err);
     } catch {}
     runErrors.delete(run);
+    // A decoder can report a specific reason and throw a generic error.
+    // Give the host the same fixed code as the completed run.
+    tell(result, info, err_code ? { code: err_code } : err);
     metric("run_finished", result, {
       ...data,
       ...info,

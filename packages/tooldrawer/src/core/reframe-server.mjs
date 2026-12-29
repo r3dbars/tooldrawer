@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { ToolError } from "./errors.mjs";
 import { coded } from "./reasons.mjs";
-import { IN_CHECKOUT, prepareReframeModels, reframeModel, reframeModels } from "./reframe-assets.mjs";
+import { IN_CHECKOUT, reframeModel, reframeModels } from "./reframe-assets.mjs";
 
 const HOST = "127.0.0.1";
 const CHUNK = 2 ** 20;
@@ -148,7 +148,8 @@ export async function startReframeServer({
   const needed = analyze ? Object.keys(RUNTIME) : [AGENT];
   const dir = await findRuntime(needed, runtimeDirs);
   const forCard = analyze ? await findGpuRuntime(dir) : [], served = [...needed, ...forCard];
-  if (analyze && offline) await prepareReframeModels({ offline, signal, onProgress, origins });
+  // The page checks the video before asking for models. Keep that order
+  // offline too, so a bad input never sends someone to fill the cache.
   const files = new Map((analyze ? await reframeModels(origins) : []).map(model => [model.name, model]));
   const workerCode = analyze ? await readFile(join(dir, WORKER), "utf8") : "";
 

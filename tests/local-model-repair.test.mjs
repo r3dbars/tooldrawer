@@ -126,6 +126,23 @@ test("cancel, stale listing or a refill during download cannot replace another j
   assert.deepEqual(f.writes, []);
 });
 
+test("cancelling the last repair write keeps all completed files for the next check", async t => {
+  const f = fixture(t);
+  const stop = new AbortController();
+  const last = f.urls.at(-1), first = f.saved.get(f.urls[0]);
+  f.saved.delete(last);
+  const put = f.cache.put;
+  f.cache.put = (...args) => { put(...args); stop.abort(); };
+  await f.listLocalModels();
+  await assert.rejects(f.repairModel("transcribe", { signal: stop.signal }), failure("cancelled"));
+  assert.equal(f.saved.get(f.urls[0]), first);
+  assert.equal(await f.saved.get(last).clone().text(), f.data.at(-1));
+  await f.listLocalModels();
+  assert.deepEqual(await f.repairModel("transcribe"), { checked: 3, repaired: 0 });
+  assert.deepEqual(f.writes, [last]);
+  assert.equal(f.requests.length, 1);
+});
+
 test("shared-only rows have no removal and a repair never checks or writes shared bytes", async t => {
   const f = fixture(t);
   const speech = VIDEO_ASSETS.find(file => file.path.startsWith("nano/"));

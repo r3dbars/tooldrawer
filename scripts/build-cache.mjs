@@ -100,6 +100,8 @@ const EXTRA_INPUT_DIRS = Object.freeze([
   { relDir: "public/art/apps", excludeUiExts: false },
   // The service worker carries each font's hash.
   { relDir: "public/fonts", excludeUiExts: false },
+  // The styles the static pages link and the Worker pages carry inline.
+  { relDir: "public/page", excludeUiExts: false },
 ]);
 
 // Additional build:ui inputs checked by scripts/check-fast.mjs staleBuild() (mtime sync only, not in fingerprint).

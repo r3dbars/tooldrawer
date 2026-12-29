@@ -111,6 +111,14 @@ export function unitTestArgs(shard, { root = cwd } = {}) {
   return endOfOptions >= 0 ? [...flags, ...files, "--", ...afterArgs] : [...flags, ...files];
 }
 
+// npm runs posttest, the tests in tests/alone/ that need the machine to themselves, once npm test has
+// passed. A sharded run calls node itself, so its first shard starts them.
+export async function unitTests(run, shard) {
+  if (!shard) return run("npm", "test");
+  await run(process.execPath, ...unitTestArgs(shard));
+  if (parseShard(shard).index === 1) await run("npm", "run", "posttest");
+}
+
 async function runSteps(steps, { only, shard } = {}) {
   // Never blocks this process: a check that does not see Ctrl-C saves the step it cut short as failed.
   const run = async (cmd, ...args) => {
@@ -147,7 +155,7 @@ async function runSteps(steps, { only, shard } = {}) {
   // Build first: tests read the generated bundle and must see this checkout's output.
   if (wants("build-ui")) await step("build-ui", () => run("npm", "run", "build:ui"));
   if (wants("unit-tests")) {
-    await step("unit-tests", () => shard ? run(process.execPath, ...unitTestArgs(shard)) : run("npm", "test"));
+    await step("unit-tests", () => unitTests(run, shard));
   }
   if (wants("add-model")) await step("add-model", () => run("node", "scripts/add-model.mjs", "--check"));
   if (wants("sync-cli")) await step("sync-cli", () => run("node", "scripts/sync-cli-shared.mjs", "--check"));

@@ -32,6 +32,69 @@ test("a second try keeps the sound that stands out from the room, with a little 
   assert.equal(speechSpan(new Float32Array(0), rate), null);
 });
 
+test("isolated clicks cannot prevent a second try on speech after a quiet lead-in", () => {
+  for (const background of [0, .002]) {
+    const pcm = hiss(8, background);
+    // The opening click straddles two 20 ms frames. A tap at the other
+    // edge would leave the whole recording in the retry window.
+    pcm.fill(.04, .015 * rate, .025 * rate);
+    pcm.fill(.04, pcm.length - .01 * rate);
+    pcm.fill(.2, 2 * rate, 6 * rate);
+    // Keep the soft beginning and ending close to the main sound.
+    pcm.fill(.02, 1.86 * rate, 1.88 * rate);
+    pcm.fill(.02, 6.14 * rate, 6.16 * rate);
+    assert.deepEqual(speechSpan(pcm, rate), [1.7 * rate, 6.3 * rate]);
+    // A chunk may already end shortly after the last word.
+    const clipped = pcm.slice(0, 6.2 * rate);
+    assert.deepEqual(speechSpan(clipped, rate), [1.7 * rate, clipped.length]);
+  }
+  const taps = new Float32Array(2 * rate);
+  taps.fill(.04, .015 * rate, .025 * rate);
+  taps.fill(.04, 1.975 * rate, 1.985 * rate);
+  assert.equal(speechSpan(taps, rate), null);
+});
+
+test("the retry keeps a brief answer before a long pause and the only sound in a short clip", () => {
+  const pcm = new Float32Array(6 * rate);
+  pcm.fill(.1, .8 * rate, .9 * rate);
+  pcm.fill(.2, 4 * rate, 5 * rate);
+  assert.deepEqual(speechSpan(pcm, rate), [.5 * rate, 5.3 * rate]);
+
+  const brief = new Float32Array(2 * rate);
+  brief.fill(.1, rate, 1.02 * rate);
+  assert.deepEqual(speechSpan(brief, rate), [.7 * rate, 1.32 * rate]);
+});
+
+test("a click never narrows an existing retry or cuts a quiet first speaker out of a new one", () => {
+  const pcm = new Float32Array(8 * rate);
+  pcm.fill(.04, 0, .01 * rate);
+  pcm.fill(.0008, rate, 2 * rate);
+  pcm.fill(.2, 4 * rate, 6 * rate);
+  // The old retry can already remove trailing silence. Keep all its words.
+  assert.deepEqual(speechSpan(pcm, rate), [0, 6.3 * rate]);
+  // With a click at each end there was no retry. Keep the much softer
+  // voice even though it falls below the usual threshold for the room.
+  pcm.fill(.04, pcm.length - .01 * rate);
+  assert.deepEqual(speechSpan(pcm, rate), [.7 * rate, 6.3 * rate]);
+});
+
+// Two seconds of faint music with a click at each edge, then a voice: what taking
+// the music out of a recording can leave behind.
+test("a stricter try finds a voice behind faint music with a click at each edge", () => {
+  const pcm = Float32Array.from({ length: 7 * rate }, (_, i) => .0002 * (.6 + .4 * Math.sin(i / 1273)) * (Math.sin(i / 11.6) + Math.sin(i / 7.7)));
+  pcm.fill(.01, 0, .04 * rate);
+  pcm.fill(.003, pcm.length - .02 * rate);
+  pcm.fill(.2, 2.3 * rate, 6 * rate);
+  assert.equal(speechSpan(pcm, rate), null, "the usual try has nothing to leave out");
+  assert.deepEqual(speechSpan(pcm, rate, .6), [2 * rate, 6.3 * rate]);
+  // Still nothing to try when no sound stands out.
+  for (const part of [.6, .85]) {
+    assert.equal(speechSpan(hiss(10, .005), rate, part), null);
+    assert.equal(speechSpan(new Float32Array(10 * rate), rate, part), null);
+    assert.equal(speechSpan(new Float32Array(0), rate, part), null);
+  }
+});
+
 test("a long opening chunk previews up to its quietest point between 4 and 8 seconds", () => {
   const pcm = new Float32Array(30 * rate).fill(.5);
   pcm.fill(0, 6.5 * rate - 2400, 6.5 * rate + 2400);

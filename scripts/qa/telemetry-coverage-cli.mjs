@@ -28,7 +28,8 @@ import moments from "../../packages/tooldrawer/src/shared/find-moments-origins.j
 import speakers from "../../packages/tooldrawer/src/shared/identify-speakers-origins.json" with { type: "json" };
 import music from "../../packages/tooldrawer/src/shared/remove-music-origins.json" with { type: "json" };
 import { validLocalEvent } from "../../src/worker/local-events.js";
-import { judgeCli, report, writeMatrix, writeScores } from "./telemetry-coverage.mjs";
+import { isAuditTraffic, isTestTraffic } from "../posthog-scope.mjs";
+import { judgeCli, replayReport, report, writeMatrix, writeScores } from "./telemetry-coverage.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BIN = join(ROOT, "packages/tooldrawer/bin/tooldrawer.mjs");
@@ -116,32 +117,8 @@ function argsFor(command, out) {
 function run(args, env) {
   return new Promise(resolve => {
     execFile(process.execPath, ["--import", PRELOAD, BIN, ...args], { cwd: ROOT, env, timeout: 300_000, maxBuffer: 64 << 20 },
-      (error, stdout, stderr) => resolve({ exit: error ? (typeof error.code === "number" ? error.code : 1) : 0, stderr: String(stderr) }));
+      error => resolve(error ? (typeof error.code === "number" ? error.code : 1) : 0));
   });
-}
-
-// The real Worker, in this process: routing, probe headers and /api/local-events validation as
-// in production, with vendor rows kept in memory.
-async function replay(captured) {
-  const { default: worker } = await import("../../src/worker/index.js");
-  const env = { RELEASE_SHA: "a".repeat(40), APP_METRICS: "on", POSTHOG_REGION: "us", POSTHOG_PROJECT_TOKEN: "synthetic",
-    EVENT_LIMIT: { limit: async () => ({ success: true }) } };
-  const rows = [], jobs = [], previous = globalThis.fetch;
-  globalThis.fetch = async (url, init) => {
-    if (url !== "https://us.i.posthog.com/batch/") throw Error("Unexpected sink");
-    rows.push(...JSON.parse(init.body).batch);
-    return new Response();
-  };
-  try {
-    const res = await worker.fetch(new Request("https://tooldrawer.app/api/local-events", {
-      method: captured.method, body: captured.body,
-      headers: { ...captured.headers, "content-length": String(Buffer.byteLength(captured.body)) } }), env,
-    { waitUntil: job => jobs.push(job) });
-    await Promise.all(jobs);
-    return { status: res.status, stored: rows.filter(r => r.event === "tooldrawer_local_run") };
-  } finally {
-    globalThis.fetch = previous;
-  }
 }
 
 if (isMain(import.meta)) {
@@ -176,25 +153,25 @@ if (isMain(import.meta)) {
       }
       const env = { ...process.env, TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: qaRun, TD_COVERAGE_CAPTURE: capture,
         TOOLDRAWER_CACHE_DIR: cache, QA_MODEL_DIR: dir };
-      delete env.DO_NOT_TRACK;
       delete env.XDG_CACHE_HOME;
-      const { exit, stderr } = await run(argsFor(command, out), env);
+      const exit = await run(argsFor(command, out), env);
       const captured = existsSync(capture) ? readFileSync(capture, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l)) : [];
       const parsed = captured.map(c => { try { return JSON.parse(c.body); } catch { return null; } }).filter(Boolean);
       let status, stored = [];
-      if (captured.length === 1) ({ status, stored } = await replay(captured[0]));
+      if (captured.length === 1) ({ status, stored } = await replayReport("/api/local-events", captured[0]));
       const row = judgeCli(command, { rows: parsed, valid: parsed.length === 1 && validLocalEvent(parsed[0]), status,
         exit, model: Boolean(LOCAL_TOOLS.find(t => t.cliName === command).model) });
       // What PostHog would store: the same row, marked as this QA run.
       const kept = stored[0]?.properties ?? {};
-      if (status === 204 && !(stored.length === 1 && kept.qa_run === qaRun && kept.tool === command &&
+      if (status === 204 && !(stored.length === 1 && stored[0].event === "tooldrawer_local_run" &&
+          isAuditTraffic(kept) && isTestTraffic(kept) && kept.qa_run === qaRun && kept.tool === command && kept.surface === "cli" &&
           ["model_rev", "runtime"].every(k => kept[k] !== "other"))) {
         row.items.accepted = "invalid";
         row.detail.accepted = ["stored:" + stored.length];
         if (!row.gaps.includes("accepted")) row.gaps.push("accepted");
       }
-      rows[command] = { ...row, exit, ms: Date.now() - t0, fields: parsed[0] ? Object.keys(parsed[0]).sort() : [] };
-      if (exit !== 0) console.log(`[coverage] cli.${command} exited ${exit}: ${stderr.split("\n").filter(Boolean).slice(-1)[0]?.slice(0, 160) ?? ""}`);
+      rows[command] = { ...row, exit, ms: Date.now() - t0, fields: row.items.valid === "ok" ? Object.keys(parsed[0]).sort() : [] };
+      if (exit !== 0) console.log(`[coverage] cli.${command} exited ${exit}`);
       console.log("[coverage] " + report("cli", { [command]: rows[command] }) + ` (${Math.round((Date.now() - t0) / 1000)} s)`);
     }
   } finally {

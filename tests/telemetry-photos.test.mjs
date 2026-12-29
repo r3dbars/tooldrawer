@@ -37,7 +37,7 @@ test("an oversized photo reports input_read with the tool and the original messa
   const n = fresh();
   const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal };
   await assert.rejects(upscale(ctx, { size: 13e6, name: "Holiday Beach Party.png" }), (err) => {
-    assert.match(err.message, /under 12 MB/);
+    assert.equal(err.message, "Choose an image up to 12 MB.");
     // Marked so the shared run handler does not report it a second time.
     assert.equal(err[Symbol.for("td.reported")], true);
     return true;

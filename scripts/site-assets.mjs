@@ -1,5 +1,6 @@
 import { buildHome } from "./build-home.mjs";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { minify } from "terser";
@@ -15,8 +16,13 @@ export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
   const base = craft("tokens", "common", "skip");
 
   const build = await Bun.build({
-    entrypoints: ["home/start.js", "ui/craft/pages.js"].map(p => path.join(root, "src", p)),
+    entrypoints: ["home/start.js", "ui/craft/pages.js", "ui/craft/info.js"].map(p => path.join(root, "src", p)),
     plugins: chunkOf ? [{ name: "shared-chunks", setup(builder) {
+      // Use the same versioned client for the directory and information pages.
+      // The directory-only module imports the metrics instance that client starts.
+      builder.onResolve({ filter: /\/(info|metrics)\.js$/ }, ({ importer }) => {
+        if (/\/craft\/(pages|directory)\.js$/.test(importer)) return { path: "/info.js?v=SITE_INFO_VERSION", external: true };
+      });
       builder.onResolve({ filter: /\/diagnostics-view\.js$/ }, () => ({ path: chunkOf("src/ui/diagnostics-view.js"), external: true }));
       builder.onResolve({ filter: /\/tools\/intent\.js$/ }, () => ({ path: chunkOf("src/tools/intent.js"), external: true }));
     } }] : [],
@@ -32,23 +38,27 @@ export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
     return code.length < raw.length ? code : raw;
   };
   const start = await compact("start.js");
-  const { files, tour, ...home } = await buildHome();
-  const tourVersion = sha12(tour);
-  const pagesClient = await compact("pages.js");
+  const { files, tour, plain, ...home } = await buildHome();
+  const tourVersion = sha12(tour), plainVersion = sha12(plain);
+  const info = await compact("info.js"), infoVersion = sha12(info);
+  const pagesClient = (await compact("pages.js")).replaceAll("SITE_INFO_VERSION", infoVersion);
   const startVersion = sha12(start), pagesJsVersion = sha12(pagesClient);
 
-  const name = css("mark");
+  // The static pages link this file, and the Worker pages carry it inline.
+  const page = minifyCss(fs.readFileSync(path.join(root, "public/page/page.css"), "utf8"));
 
   return {
-    home, files, tourVersion, startVersion, name,
+    home, files, tourVersion, plainVersion, infoVersion, startVersion,
     pagesClient, pagesJsVersion,
     assets: {
+      "/plain.js": { version: plainVersion, data: plain, type: "js" },
+      "/info.js": { version: infoVersion, data: info, type: "js" },
       "/tour.js": { version: tourVersion, data: tour, type: "js" },
       "/start.js": { version: startVersion, data: start, type: "js" },
       "/pages.js": { version: pagesJsVersion, data: pagesClient, type: "js" },
     },
     toolStyles: base + craft("buttons", "options", "fields", "drop", "progress", "drawer", "guide", "voice", "transcript", "commands") + css("project"),
-    pages: name + css("pages", "docs", "privacy") + base,
-    directory: name + css("directory") + base + css("project"),
+    pages: base + page + css("pages", "docs", "privacy"),
+    directory: base + page + css("directory"),
   };
 }

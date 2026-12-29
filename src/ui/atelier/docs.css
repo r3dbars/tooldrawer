@@ -1,37 +1,13 @@
 /* Docs code examples and copy buttons. Loaded after the inline page styles. */
-.content {
-  --doc-bg: #fff;
-  --doc-fg: #272729;
-  --doc-mid: #545457;
-  --doc-dim: #6b6b70;
-  --doc-line: #e7e7e8;
-  --doc-panel: #f6f6f7;
-  --doc-hover: #ededee;
-  --doc-gold: #b78c0f;
-  --doc-glow: #f2cf3b65;
-  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  .content {
-    --doc-bg: #101011;
-    --doc-fg: #eeeef0;
-    --doc-mid: #c0c0c5;
-    --doc-dim: #a3a3a8;
-    --doc-line: #303035;
-    --doc-panel: #1c1c1e;
-    --doc-hover: #2b2b2f;
-    --doc-gold: #efc95e;
-    --doc-glow: #ffcf3940;
-  }
-}
+.content { --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 
 /* Inline code */
 .content :not(.codebox) > code {
   font: 450 0.86em/1.5 var(--doc-mono);
   letter-spacing: 0;
-  color: var(--doc-fg);
-  background: var(--doc-panel);
-  border: 1px solid var(--doc-line);
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--edge);
   border-radius: 5px;
   padding: 1px 5px;
   overflow-wrap: anywhere;
@@ -45,60 +21,39 @@
   gap: 8px 12px;
   margin-top: 14px;
   padding: 6px 6px 6px 14px;
-  border: 1px solid var(--doc-line);
+  border: 1px solid var(--edge);
   border-radius: 10px;
-  background: var(--doc-panel);
+  background: var(--panel);
   box-shadow: none;
   transition: border-color 0.2s;
 }
-/* Fine gold rule on the leading edge */
-.content .codebox::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  top: 10px;
-  bottom: 10px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--doc-gold);
-  opacity: 0.55;
-  transition: opacity 0.2s;
-}
-.content .codebox:hover::before,
-.content .codebox:focus-within::before {
-  opacity: 1;
-}
 .content .codebox:focus-within {
-  border-color: color-mix(in srgb, var(--doc-gold) 45%, var(--doc-line));
+  border-color: color-mix(in srgb, var(--pale) 45%, var(--edge));
 }
 .content .codebox code {
   min-width: 0;
   padding: 6px 0;
   font: 450 13px/1.55 var(--doc-mono);
   letter-spacing: 0;
-  color: var(--doc-fg);
+  color: var(--fg);
   background: none;
   border: 0;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.content .codebox code::selection {
-  color: var(--doc-fg);
-  background: var(--doc-glow);
-}
 
-/* Copy button: quiet outline, gold flash that fades after the press */
+/* Copy button: a dark key with an outline that lights up for a moment when pressed */
 .content .copy {
   flex: none;
   min-width: 0;
-  min-height: 36px;
+  min-height: 40px;
   height: auto;
   padding: 0 13px;
   gap: 7px;
-  border: 1px solid var(--doc-line);
-  border-radius: 8px;
-  background: var(--doc-bg);
-  color: var(--doc-fg);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--fg);
   box-shadow: 0 0 0 0 transparent;
   filter: none;
   font: 510 14px/1.2 Inter, system-ui, sans-serif;
@@ -121,28 +76,27 @@
   flex: none;
   border: 1.5px solid currentColor;
   border-radius: 3px;
-  box-shadow: 2.5px -2.5px 0 -1px var(--doc-bg), 2.5px -2.5px 0 0.5px currentColor;
+  box-shadow: 2.5px -2.5px 0 -1px var(--hover), 2.5px -2.5px 0 0.5px currentColor;
   opacity: 0.7;
 }
 @media (hover: hover) {
   .content .copy:hover {
-    background: var(--doc-hover);
-    border-color: var(--doc-line);
-    color: var(--doc-fg);
+    background: var(--raised);
+    color: var(--fg);
   }
   .content .copy:hover::before {
-    box-shadow: 2.5px -2.5px 0 -1px var(--doc-hover), 2.5px -2.5px 0 0.5px currentColor;
+    box-shadow: 2.5px -2.5px 0 -1px var(--raised), 2.5px -2.5px 0 0.5px currentColor;
   }
 }
 .content .copy:active {
   scale: 0.96;
   transform: none;
-  border-color: var(--doc-gold);
-  box-shadow: 0 0 0 3px var(--doc-glow);
+  border-color: var(--pale);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pale) 30%, transparent);
   transition-duration: 0.15s, 0.05s, 0.15s, 0.1s, 0s;
 }
 .content .copy:focus-visible {
-  outline: 2px solid var(--doc-mid);
+  outline: 2px solid var(--mid);
   outline-offset: 2px;
 }
 
@@ -150,7 +104,7 @@
 .content .copy-status {
   margin: 6px 0 0;
   font-size: 13px;
-  color: var(--doc-dim);
+  color: var(--dim);
 }
 .content .copy-status:not(:empty)::before {
   content: "";
@@ -159,7 +113,7 @@
   height: 5px;
   margin: 0 8px 2px 2px;
   border-radius: 50%;
-  background: var(--doc-gold);
+  background: var(--pale);
 }
 .content .copy-status:empty {
   margin: 0;
@@ -176,11 +130,6 @@
     padding: 10px;
     gap: 8px;
   }
-  .content .codebox::before {
-    top: 14px;
-    bottom: auto;
-    height: 18px;
-  }
   .content .codebox code {
     font-size: 12px;
   }
@@ -190,7 +139,6 @@
 }
 
 @media (forced-colors: active) {
-  .content .codebox::before,
   .content .copy-status:not(:empty)::before {
     background: CanvasText;
   }
@@ -204,3 +152,6 @@
     scale: none;
   }
 }
+
+/* One part of a command. The copy script marks them. */
+.content .word { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }

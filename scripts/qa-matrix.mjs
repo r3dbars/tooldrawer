@@ -10,8 +10,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { guardArgs, isMain, refuse } from "./args.mjs";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { specLabels, specsIn, toolIndexFrom } from "./qa/flows.mjs";
 
-const tools = new Set(TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id));
+const live = TOOLS_CATALOG.filter(t => t.status === "live");
+const tools = new Set(live.map(t => t.id));
+const toolIndex = toolIndexFrom(live);
 const statusOf = (spec, test) => {
   if (test.status === "flaky") return "flaky";
   if (test.status === "skipped") return "skipped";
@@ -26,20 +29,33 @@ function scenario(title) {
   if (/globalPrivacyControl|Global Privacy Control/.test(title)) return "gpc";
   if (/@error\b|forced failure|blocked model|unreadable/.test(title) && !/every control/.test(title)) return "error";
   if (/every control|every .*control/.test(title)) return "controls";
-  if (/privacy page keeps|card switch stops|(?:website|web|card|telemetry the) off switch (?:stops|sends)/i.test(title)) return "off";
+  if (/privacy page keeps|card switch stops|stays silent with card switch|(?:website|web|card|telemetry the) off switch (?:stops|sends)/i.test(title)) return "off";
   if (/basic/.test(title)) return "basic";
   if (/export|WAV|TXT|save/.test(title)) return "export";
   return "journey";
+}
+function attribution(spec) {
+  const { tags, toolSet, surfaces } = specLabels(spec, toolIndex);
+  const required = tags.includes("required");
+  const declared = required || tags.includes("site") || surfaces.has("panel");
+  // A shared prerequisite cannot earn a tool a pass just by mentioning it.
+  // Older journeys without tags still name their tool or surface in the title.
+  let tool = toolSet.size === 1 ? [...toolSet][0] : "shell";
+  if (!required && !toolSet.size && !/shell-/.test(spec.file))
+    tool = spec.title.toLowerCase().split(/[^a-z0-9-]+/).find(label => tools.has(label)) || "shell";
+  if (declared) return { tool, web: surfaces.has("web"), panel: surfaces.has("panel") };
+  return {
+    tool,
+    web: /\b(web|website|site)\b/i.test(spec.title) || /shell-web|audio-controls|telemetry-basic/.test(spec.file),
+    panel: /\b(card|panel|mcp|simulated)\b/i.test(spec.title) || /shell-panel|directory-acceptance/.test(spec.file),
+  };
 }
 export function browserMatrix(report, collectControls=true) {
   const rows=[], observed = new Map(), cases = new Set();
   function visit(group) {
     for (const spec of group.specs || []) for (const t of spec.tests) {
       const name = spec.title;
-      const tokens = name.toLowerCase().split(/[^a-z0-9-]+/);
-      const tool = /shell-/.test(spec.file) ? "shell" : tokens.find(label=>tools.has(label)) || "shell";
-      const web = /\b(web|website|site)\b/i.test(name) || /shell-web|audio-controls|telemetry-basic/.test(spec.file);
-      const panel = /\b(card|panel|mcp|simulated)\b/i.test(name) || /shell-panel|directory-acceptance/.test(spec.file);
+      const { tool, web, panel } = attribution(spec);
       const host = hosts.find(([pattern])=>name.includes(pattern))?.[1];
       const result = t.results?.at(-1);
       const qa_status = statusOf(spec,t);
@@ -72,11 +88,17 @@ export function fullMatrix(report, plan) {
   const matrix=browserMatrix(report);
   const ids=new Set(matrix.rows.map(row=>row.qa_id));
   const expected=browserMatrix(plan,false).rows;
+  // The scheduled plan names the jobs that prove each surface with @required.
+  // A route load or a controls check cannot stand in for one of those jobs.
+  const jobs = new Set(specsIn({ suites: [plan] })
+    .filter(({ spec }) => specLabels(spec, toolIndex).tags.includes("required"))
+    .map(({ spec }) => spec.id));
   for (const row of expected) {
     if (!ids.has(row.qa_id)) matrix.rows.push({...row,qa_status:"blocked"});
   }
   for (const tool of tools) for (const qa_surface of ["web","panel"]) {
     if (!matrix.rows.some(row=>row.tool===tool && [qa_surface,"both"].includes(row.qa_surface)
+      && (!jobs.size || jobs.has(row.qa_id))
       && row.qa_status==="passed" && !["dnt","gpc","off","error"].includes(row.qa_case))) {
       matrix.rows.push({tool,qa_case:"missing",qa_status:"blocked",qa_surface});
     }
@@ -99,21 +121,25 @@ export function protocolMatrix(log) {
 }
 export function stdioMatrix(log) {
   const checks={
-    speak:"runs speak and supports takeId revision",transcribe:"runs transcribe on the generated WAV",
-    clean_audio:"runs clean_audio on a synthetic noisy WAV",cutout:"runs cutout on a synthetic PNG",
+    speak:"runs speak and supports takeId revision at a different speed",
+    transcribe:"runs transcribe on the generated WAV",
+    clean_audio:"runs clean_audio on a synthetic noisy WAV with pause shortening",
+    cutout:"runs cutout on a synthetic PNG",
     add_captions:"runs add_captions and reuses timed words",
     edit_video:"runs edit_video and transcribes its saved MP4",
-    reframe_video:"runs reframe_video",
+    reframe_video:"runs reframe_video analyzeOnly, then re-exports from local cache with size and overrides",
     find_moments:"runs find_moments on a synthetic video",
     identify_speakers:"runs identify_speakers on a synthetic WAV",
     remove_music:"runs remove_music on a synthetic WAV",
     upscale:"upscales a transparent image with the requested width and detail",
   };
-  const lines=log.split("\n").map(line=>line.trim());
+  // A negative test can start with the same words as the successful export.
+  const results = log.split("\n").map(line =>
+    line.trim().match(/^(?<failed>not )?ok \d+ - (?<title>.+?)(?: # (?<skip>SKIP|TODO)\b.*)?$/i)?.groups).filter(Boolean);
   const rows=Object.entries(checks).map(([tool,name])=>{
-    const matches=lines.filter(line=>/^(not )?ok \d+ - /.test(line) && line.split(" - ")[1]?.startsWith(name));
-    const qa_status=matches.length!==1?"blocked":/# (SKIP|TODO)/i.test(matches[0])?"skipped":
-      matches[0].startsWith("ok ")?"passed":"failed";
+    const matches = results.filter(result => result.title === name);
+    const qa_status = matches.length !== 1 ? "blocked" : matches[0].skip ? "skipped" :
+      matches[0].failed ? "failed" : "passed";
     return {tool,qa_case:tool,qa_surface:"stdio",qa_status};
   });
   return {rows};

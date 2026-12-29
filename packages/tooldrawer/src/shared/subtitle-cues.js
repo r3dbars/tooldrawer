@@ -3,6 +3,7 @@
 // punctuation is matched to the pauses, and the words in between are spread
 // over the sound by length. Shared with packages/tooldrawer
 // (scripts/sync-cli-shared.mjs); measured in docs/parity.md.
+import { endsPhrase, phrases } from "./formats.js";
 import { continuesSentence } from "./voice-boundary.js";
 
 // Two lines of 42 characters, on screen for at most seconds enough to read them.
@@ -12,11 +13,16 @@ const LINGER = 0.25, SHORTEST = 1;
 // full stop. In one cue they would be on screen before they are said.
 const LONG_PAUSE = 1;
 const FRAME = 100; // per second
+const MIN_SOUND = 4; // 40 ms of sound can stand alone
+
+// Compare times at subtitle precision. Subtracting fractional seconds can
+// otherwise put a full second just below the threshold for a new cue.
+const roundTime = seconds => Math.round(seconds * 1000) / 1000;
+
 // Splitting right after one of these leaves it hanging at the end of a cue.
 const HANGING = /^(?:an?|and|as|at|but|by|for|from|her|his|if|in|is|its|my|of|on|or|our|so|that|the|their|this|to|was|were|will|with|your)$/i;
 
-// Sound and pauses, in seconds. `sound[f]` counts the frames that hold sound
-// before frame f, so a position in the sound maps back to a time.
+// Map each frame of sound back to its position in the original recording.
 function listen(pcm, rate) {
   const hop = Math.round(rate / FRAME), frames = Math.max(1, Math.ceil(pcm.length / hop));
   const level = new Float32Array(frames);
@@ -27,55 +33,73 @@ function listen(pcm, rate) {
     level[f] = 10 * Math.log10(sum / hop + 1e-12);
   }
   const sorted = level.slice().sort();
-  const floor = sorted[Math.floor(frames * 0.1)], peak = sorted[Math.floor(frames * 0.99)];
-  // Steady noise near the level of the voice hides the pauses. Count it all as sound.
-  const quiet = peak - floor < 12 ? -Infinity
+  const floor = sorted[Math.floor(frames * 0.1)];
+  let peak = sorted[Math.floor(frames * 0.99)];
+  // A brief reply can occupy less than 1% of a long recording. Look for
+  // enough louder frames to hold it without trusting a single peak.
+  if (peak - floor < 12) peak = Math.max(peak, sorted.at(-MIN_SOUND) ?? peak);
+  // When the levels are still too close, exclude only clear silence.
+  const quiet = peak - floor < 12 ? peak - 40
     : Math.max(peak - 40, Math.min(peak - 12, floor + 0.35 * (peak - floor)));
-  const sound = new Float64Array(frames + 1), pauses = [];
-  let run = 0;
-  const close = f => {
-    // Gaps inside words are shorter than this.
-    if (run < 12) for (let i = f - run; i < f; i++) sound[i + 1] = sound[i] + 1;
-    else {
-      for (let i = f - run; i < f; i++) sound[i + 1] = sound[i];
-      pauses.push({ from: (f - run) / FRAME, to: f / FRAME, at: sound[f] });
-    }
-    run = 0;
-  };
-  for (let f = 0; f < frames; f++) {
-    if (level[f] <= quiet) { run++; continue; }
-    if (run) close(f);
-    sound[f + 1] = sound[f] + 1;
+  // Zero samples measure -120 dB with the offset in the level calculation.
+  const threshold = quiet > -120 ? 10 ** (quiet / 20) : 0;
+  const time = sample => Math.round(sample * 1000 / rate) / 1000;
+  const spans = [];
+  for (let f = 0; f < frames; ) {
+    if (level[f] <= quiet) { f++; continue; }
+    let start = f++ * hop;
+    while (f < frames && level[f] > quiet) f++;
+    let end = Math.min(pcm.length, f * hop);
+    // Count partial frames at both edges or a full second of silence
+    // between them can look like 990 ms.
+    while (start < end && Math.abs(pcm[start]) < threshold) start++;
+    while (end > start && Math.abs(pcm[end - 1]) < threshold) end--;
+
+    // Keep a brief consonant close to its vowel. Two clicks with silence
+    // between them still don't make a sustained sound.
+    const sustained = time(end - start) >= MIN_SOUND / FRAME;
+    const last = spans.at(-1);
+    const gap = last ? time(start - last.end) : Infinity;
+    if (gap < 0.08 || (gap < 0.12 && (!sustained || !last.sustained))) {
+      last.end = end;
+      last.sustained ||= sustained;
+    } else spans.push({ start, end, sustained });
   }
-  if (run) close(frames);
-  const total = sound[frames];
-  return { total, pauses: pauses.filter(p => p.at > 0 && p.at < total),
-    // The first time the sound reaches `at`, or the last time before it goes on.
-    time(at, after) {
-      at += after ? 1e-6 : -1e-6;
-      let lo = 0, hi = frames;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (after ? sound[mid + 1] > at : sound[mid] >= at) hi = mid;
-        else lo = mid + 1;
-      }
-      return lo / FRAME;
-    } };
+  // Skip isolated bursts, including clicks left by noise removal. If the
+  // entire clip is brief, keep what we heard.
+  const speech = spans.filter(span => span.sustained);
+  const sound = [], pauses = [];
+  // A sound confined to the final sample still needs one subtitle tick.
+  const latestStart = Math.max(0, time(pcm.length) - 0.001);
+  for (const { start, end } of speech.length ? speech : spans) {
+    if (sound.length) pauses.push({ at: sound.length, duration: roundTime(time(start) - sound.at(-1).end) });
+    for (let i = Math.floor(start / hop) * hop; i < end; i += hop) {
+      const at = Math.min(time(Math.max(start, i)), latestStart);
+      sound.push({ start: at, end: time(Math.min(end, i + hop)) });
+    }
+  }
+  return { sound, pauses };
 }
 
 // Give every word a start and an end.
-function timeWords(words, heard) {
+function timeWords(words, { sound, pauses }) {
   // Digits are read out, so they take longer than a letter.
   const spoken = [0];
   for (const { text } of words) spoken.push(spoken.at(-1) + 1 + text.replace(/\d/g, "0000").length);
-  const pace = heard.total / spoken.at(-1);
+  const pace = sound.length / spoken.at(-1);
   // Match word boundaries to pauses, in order. A match scores for punctuation
   // and a long pause, and costs for a pace far from this recording's own.
   const nodes = [{ word: 0, at: 0, score: 0 }];
-  for (const pause of heard.pauses) for (let k = 1; k < words.length; k++) {
-    nodes.push({ word: k, at: pause.at, pause, gain: [0, 1, 2][words[k - 1].stop] + Math.min(1, 2 * (pause.to - pause.from)) - 0.4 });
+  for (const pause of pauses) {
+    // A long pause is stronger evidence for a full stop than a hesitation
+    // inside a word. An unpunctuated break still gets the pause alone.
+    const weight = Math.min(1, 2 * pause.duration);
+    for (let k = 1; k < words.length; k++) {
+      const stop = words[k - 1].stop;
+      nodes.push({ word: k, at: pause.at, gain: stop + (1 + stop) * weight - 0.4 });
+    }
   }
-  nodes.push({ word: words.length, at: heard.total, gain: 0 });
+  nodes.push({ word: words.length, at: sound.length, gain: 0 });
   for (const node of nodes.slice(1)) {
     node.score = -Infinity;
     for (const from of nodes) {
@@ -86,15 +110,17 @@ function timeWords(words, heard) {
       if (score > node.score) Object.assign(node, { score, from });
     }
   }
-  const breaks = heard.pauses.filter(p => p.to - p.from >= LONG_PAUSE);
+  const breaks = pauses.filter(p => p.duration >= LONG_PAUSE);
   for (let node = nodes.at(-1); node.from; node = node.from) {
     const { from } = node, share = (node.at - from.at) / (spoken[node.word] - spoken[from.word]);
     for (let k = from.word; k < node.word; k++) {
       let a = from.at + (spoken[k] - spoken[from.word]) * share, b = from.at + (spoken[k + 1] - spoken[from.word]) * share;
       // Nobody stops this long inside a word. Keep the side that holds more of it.
       for (const { at } of breaks) if (a < at && at < b) at - a < b - at ? a = at : b = at;
-      words[k].start = heard.time(a, true);
-      words[k].end = heard.time(b, false);
+      // Start on the first frame after a pause and end just past the last
+      // frame before it, allowing for roundoff in the word shares.
+      words[k].start = sound[Math.floor(a + 1e-6)].start;
+      words[k].end = sound[Math.ceil(b - 1e-6) - 1].end;
     }
   }
 }
@@ -134,21 +160,22 @@ export function subtitleCues(text, pcm, rate) {
   }
   if (!words.length || !pcm.length) return [];
   timeWords(words, listen(pcm, rate));
-  const groups = [];
+  const groups = [], seconds = pcm.length / rate;
   let from = 0;
   for (let k = 0; k < words.length; k++) {
     const next = words[k + 1];
-    if (next && words[k].stop !== 2 && next.start - words[k].end < LONG_PAUSE) continue;
+    if (next && words[k].stop !== 2 && roundTime(next.start - words[k].end) < LONG_PAUSE) continue;
     for (const part of split(words.slice(from, k + 1))) {
-      // Do not flash a one-word answer on its own.
+      // A short answer can stay on screen during the silence after it.
+      // Join it only if it would flash before the next cue or the file ends.
       const last = groups.at(-1);
-      const brief = last && [last, part].some(g => g.at(-1).end - g[0].start < SHORTEST);
-      if (brief && part[0].start - last.at(-1).end < SHORTEST && fits([...last, ...part])) last.push(...part);
+      const brief = last && (roundTime(part[0].start - last[0].start) < SHORTEST
+        || (part.at(-1) === words.at(-1) && roundTime(seconds - part[0].start) < SHORTEST));
+      if (brief && roundTime(part[0].start - last.at(-1).end) < LONG_PAUSE && fits([...last, ...part])) last.push(...part);
       else groups.push(part);
     }
     from = k + 1;
   }
-  const seconds = pcm.length / rate;
   return groups.map((group, i) => {
     const start = group[0].start, next = groups[i + 1]?.[0].start ?? seconds;
     const end = Math.min(Math.max(group.at(-1).end + LINGER, start + SHORTEST), start + MAX_CUE_SECONDS, next);
@@ -164,4 +191,20 @@ export function captionLines(text) {
     if (Math.abs(i - text.length / 2) < Math.abs(cut - text.length / 2)) cut = i;
   }
   return cut < 0 ? text : text.slice(0, cut) + "\n" + text.slice(cut + 1);
+}
+
+// The recognizer supplies start and end times for every word. A line-length
+// cut can leave just the last word flashing on screen. Keep it with the
+// preceding phrase if both fit on two lines and there was no pause.
+export function timedSubtitleCues(words) {
+  const cues = [];
+  for (const cue of phrases(words)) {
+    const last = cues.at(-1);
+    if (last && cue.end - cue.start < SHORTEST && !/\s/.test(cue.text) &&
+        cue.start - last.end <= LINGER && !endsPhrase(last.text) && fits([last, cue])) {
+      last.text += " " + cue.text;
+      last.end = cue.end;
+    } else cues.push(cue);
+  }
+  return cues;
 }

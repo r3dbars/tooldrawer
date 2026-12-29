@@ -201,14 +201,22 @@ export function cutoutGpu(file, loadCached, toFloat, second) {
   // The second model's file, checked on every read. Its saved copy can be the
   // original or the decoded compact one, which a header marks, as on the CPU path.
   async function secondGraph() {
-    const mark = "x-tooldrawer-decoded", cache = await caches.open("transformers-cache").catch(() => null);
-    const hit = await cache?.match(second.url).catch(() => null);
-    if (hit) {
-      const bytes = new Uint8Array(await hit.arrayBuffer());
-      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-      if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") === (hit.headers.has(mark) ? second.decoded : second.sha256)) return bytes;
-      self.postMessage({ recovered: { stage: "model_verify", name: "Error", code: "hash_mismatch" } });
-      await cache.delete(second.url).catch(() => {});
+    const mark = "x-tooldrawer-decoded";
+    let cache;
+    try {
+      cache = await caches.open("transformers-cache");
+      // A CPU worker can replace a bad copy during the hash check.
+      // Reread once on damage. A verified download replaces the key.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const hit = await cache.match(second.url);
+        if (!hit) break;
+        const bytes = new Uint8Array(await hit.arrayBuffer());
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") === (hit.headers.has(mark) ? second.decoded : second.sha256)) return bytes;
+        if (!attempt) self.postMessage({ recovered: { stage: "model_verify", name: "Error", code: "hash_mismatch" } });
+      }
+    } catch (error) {
+      self.postMessage({ recovered: { stage: "model_cache", name: typeof error?.name === "string" ? error.name.slice(0, 40) : "Error", code: "cache_unavailable" } });
     }
     // Delivery verifies what it downloads.
     const response = await fetch(second.url);
@@ -262,9 +270,9 @@ export function cutoutGpu(file, loadCached, toFloat, second) {
     const { width, height } = photo;
     const { c: small, g } = canvas(SIDE, SIDE, { willReadFrequently: true });
     try {
-      // The model saw transparent areas as black.
-      g.fillStyle = "#000";
-      g.fillRect(0, 0, SIDE, SIDE);
+      // On a clear canvas, getImageData keeps the color of translucent
+      // edges. Drawing over black would darken them before inference.
+      // The original alpha is applied once below, with source-in.
       g.drawImage(photo, 0, 0, SIDE, SIDE);
       const frame = g.getImageData(0, 0, SIDE, SIDE), px = frame.data, pixels = new Float32Array(3 * AREA);
       for (let i = 0; i < AREA; i++) {

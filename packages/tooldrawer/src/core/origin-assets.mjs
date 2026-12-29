@@ -8,7 +8,7 @@
 // mirror_gzip (.bin.gz with Content-Encoding or gunzipSync fallback + gzip-drop
 // Range resume) -> mirror (.bin) -> pinned origin with zero tool code changes.
 import { createHash } from "node:crypto";
-import { readFile, stat, unlink } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { gunzipSync } from "node:zlib";
@@ -22,7 +22,7 @@ import {
   originUrlOf,
   resolveTransferAccounting,
 } from "../shared/delivery-policy.js";
-import { fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, isInsideDir, readVerifiedCacheFile, saveModel, sweepCacheDebris } from "./assets.mjs";
+import { fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, inspectCachedCopies, isInsideDir, readVerifiedCacheFile, saveModel, sweepCacheDebris } from "./assets.mjs";
 import { assetLookup, download as measureDownload } from "./diagnostics.mjs";
 import { networkError, ToolError } from "./errors.mjs";
 import { atomicWriteFile, sha256, stderrLog } from "./io.mjs";
@@ -353,7 +353,7 @@ export function fetchOriginModel(folder, toolTitle, model, options = {}) {
         code: "cache_error", hint: "Set TOOLDRAWER_CACHE_DIR to a folder you can write to.", cause: error,
       }), nodeErrorCode(error));
     }
-  }, [], { key: modelKey, file: fileName });
+  }, [], { key: modelKey, file: fileName, engine: options.engine });
 }
 
 export async function prepareOriginModels(folder, toolTitle, pins, options = {}) {
@@ -365,20 +365,13 @@ export async function prepareOriginModels(folder, toolTitle, pins, options = {})
   return { cacheDir: originCacheDir(folder), files };
 }
 
-export async function originCacheStatus(folder, pins) {
-  const files = await Promise.all(expandOriginModels(pins).map(async model => {
-    const cached = Boolean(await findSaved(folder, model));
-    let corrupt = false;
-    if (!cached) {
-      for (const path of places(folder, model)) {
-        if ((await stat(path).catch(() => null))?.isFile()) {
-          corrupt = true;
-          break;
-        }
-      }
-    }
-    return { name: model.name, bytes: model.bytes, cached, ...(corrupt ? { corrupt } : {}) };
-  }));
+export async function originCacheStatus(folder, pins, { signal } = {}) {
+  const files = [];
+  for (const model of expandOriginModels(pins)) {
+    const copies = places(folder, model).map(path => ({ path, bytes: model.bytes, sha256: model.sha256 }));
+    const { status } = await inspectCachedCopies(copies, { signal });
+    files.push({ name: model.name, bytes: model.bytes, cached: status === "verified", ...(status === "corrupt" && { corrupt: true }) });
+  }
   const missingBytes = files.reduce((sum, file) => sum + (file.cached ? 0 : file.bytes), 0);
   return { cacheDir: originCacheDir(folder), ready: !missingBytes, missingBytes, files };
 }

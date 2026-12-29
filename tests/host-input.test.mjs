@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { connectHost } from "../src/ui/host-input.js";
+import { browserAddress } from "../src/tools/controls.js";
 import { startMetrics, offerPanelMetrics, begin, opened, bindCall } from "../src/ui/metrics.js";
 import { createTranscribeTool } from "../src/tools/transcribe.js";
 import { createVoiceHarness } from "./voice-harness.mjs";
@@ -18,7 +19,7 @@ Object.assign(globalThis, {
   fetch: async (_, init) => { posted.push(...JSON.parse(init.body)); },
 });
 
-function simulate(t) {
+function simulate(t, drawerBrowse) {
   globalThis.window = new EventTarget();
   globalThis.document = { querySelector: () => null };
   const app = Object.assign(new EventTarget(), {
@@ -31,7 +32,7 @@ function simulate(t) {
     state.mountedTools.set(id, { applyInput: input => inputs.push({ id, ...input }) });
   }
   connectHost(app, {
-    state,
+    state, drawerBrowse,
     setActiveTab: id => { state.activeTab = id; },
     hostNotice: text => notices.push(text),
     stopActiveTool() {},
@@ -43,6 +44,57 @@ function simulate(t) {
   });
   return { app, state, inputs, notices };
 }
+
+test("a delayed drawer refusal offers the current address", async t => {
+  const browse = Object.assign(new EventTarget(), {
+    href: "https://tooldrawer.app/", textContent: "All tools", style: {},
+  });
+  const { app, state } = simulate(t, browse);
+  state.connected = true;
+  document.querySelectorAll = () => [browse];
+  app.getHostCapabilities = () => ({ openLinks: {} });
+  const refused = Promise.withResolvers();
+  app.openLink = () => refused.promise;
+  browse.dispatchEvent(new Event("click", { cancelable: true }));
+  app.ontoolresult({ structuredContent: {
+    tab: "voice", webUrl: "https://tooldrawer.app/voice?td_probe=audit&unrelated=example#text=Draft",
+  } });
+  assert.equal(browse.href, "https://tooldrawer.app/?td_probe=audit");
+  refused.resolve({ isError: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(browse.textContent, browse.href);
+});
+
+test("only an accepted result updates a panel's audit links, never a stale request or its draft", t => {
+  const { app, state } = simulate(t);
+  const link = { href: "https://tooldrawer.app/voice?voice=bm_george" };
+  const external = { href: "https://example.invalid/other" };
+  const tool = { href: "https://tooldrawer.app/cutout", dataset: { tdBrowser: "https://tooldrawer.app/cutout" } };
+  const copy = { href: "https://tooldrawer.app/", textContent: "https://tooldrawer.app/" };
+  document.createElement = () => ({ dataset: {}, style: {} });
+  const address = browserAddress(tool);
+  document.querySelectorAll = () => [link, external, tool, copy, address, {}];
+  const marker = "?td_probe=audit&td_qa_run=abc123def4";
+  const result = (text, query) => app.ontoolresult({ structuredContent: {
+    tab: "voice", text, webUrl: "https://tooldrawer.app/voice" + query,
+  } });
+  app.ontoolinput({ arguments: { text: "Before" } });
+  app.ontoolinput({ arguments: { text: "After" } });
+  result("After", marker + "&ignored=example#text=After");
+  assert.equal(state.browserQuery, marker);
+  assert.equal(link.href, "https://tooldrawer.app/voice?voice=bm_george&" + marker.slice(1));
+  assert.equal(external.href, "https://example.invalid/other");
+  assert.equal(tool.dataset.tdBrowser, "https://tooldrawer.app/cutout" + marker);
+  assert.equal(address.textContent, tool.href);
+  assert.equal(copy.textContent, "https://tooldrawer.app/" + marker);
+  result("Before", "?td_probe=audit&td_qa_run=old1234567");
+  assert.equal(state.browserQuery, marker);
+  assert.equal(address.textContent, "https://tooldrawer.app/cutout" + marker);
+  result("New session", "?voice=af_heart#text=New");
+  assert.equal(state.browserQuery, "");
+  assert.equal(link.href, "https://tooldrawer.app/voice?voice=bm_george");
+  assert.equal(address.textContent, "https://tooldrawer.app/cutout");
+});
 
 // A fresh panel starts opted out. `consent(true)` is the panel checkbox.
 function panelMetrics(t) {
@@ -235,16 +287,25 @@ test("legacy metadata delivered after revoking consent stays unlinked after opti
   assert.deepEqual(inputs.map(item => item.text), ["Before consent", "After consent"]);
 });
 
-test("a buffered legacy event for an older call cannot take the link", t => {
+test("a buffered legacy event for an older call cannot replace the current script or take its link", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  simulate(t);
+  const { inputs } = simulate(t);
   const { consent, started } = panelMetrics(t);
   consent(true);
   // The older event waits for the handshake while window.openai moves on.
   announce(readAloud("Older script", CALL_A));
   window.openai = readAloud("Current script", CALL_B);
   t.mock.timers.tick(2500);
-  assert.notEqual(started("voice"), CALL_A);
+  assert.deepEqual(inputs.map(item => item.text), ["Current script"]);
+  assert.equal(started("voice"), CALL_B);
+  announce(readAloud("Older script", CALL_A));
+  assert.deepEqual(inputs.map(item => item.text), ["Current script"]);
+  assert.equal(started("voice"), undefined);
+  publish(readAloud("Next script", CALL_C));
+  assert.deepEqual(inputs.map(item => item.text), ["Current script", "Next script"]);
+  assert.equal(started("voice"), CALL_C);
+  publish(readAloud("Older script", CALL_A));
+  assert.equal(started("voice"), undefined, "a discarded call cannot renew its link");
 });
 
 test("a new legacy request beside the previous output drops its link", t => {
@@ -284,13 +345,19 @@ test("an edit or run after a prefill spends its link, even for a late copy of th
   const voice = Object.assign(state.mountedTools.get("voice"), { changes: 0 });
   const input = text => app.ontoolinput({ arguments: { text, voice: "af_heart" } });
   const output = (text, call) => app.ontoolresult({
-    structuredContent: { tab: "voice", text, voice: "af_heart" },
+    structuredContent: { tab: "voice", text, voice: "af_heart", webUrl: "https://tooldrawer.app/voice?td_probe=audit" },
     _meta: { "tooldrawer/call": call },
   });
   input("Edited script");
   voice.changes++;
   bindCall();
   output("Edited script", CALL_A);
+  assert.equal(state.browserQuery, "?td_probe=audit");
+  // A replay with no matching input must not undo the marker after editing.
+  app.ontoolresult({ structuredContent: {
+    tab: "voice", text: "Edited script", voice: "af_heart", webUrl: "https://tooldrawer.app/voice",
+  } });
+  assert.equal(state.browserQuery, "?td_probe=audit");
   assert.equal(started("voice"), undefined);
   input("Played script");
   voice.changes++;

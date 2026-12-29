@@ -13,10 +13,13 @@
 //      the way agents and MCP clients start it
 //   5. every tool through the CLI and through a real stdio MCP connection,
 //      with the network blocked, checking the output files themselves. The
-//      video tools need Google Chrome on a Mac or Windows computer. Anywhere
-//      else this checks that they say so. A saved file must answer with a short
+//      video tools need Google Chrome on a Mac or Windows computer, or FFmpeg
+//      with the right parts. Anywhere else this checks that they say so. A saved file must answer with a short
 //      receipt, and a batch must survive a bad file and resume.
 //   6. timings against budgets
+//   7b. upscale's faster routes match the CPU, and a failed one falls back to it
+//   7c. ONNX Runtime's own usage reports stay off: no report files or device ID
+//      after CLI and MCP runs, while the bare library does leave them
 //
 // Usage:
 //   node scripts/verify-local-package.mjs [options]
@@ -25,6 +28,7 @@
 //   --tarball <file>          Verify this .tgz instead of packing packages/tooldrawer
 //   --package-dir <dir>       Package to pack (default: packages/tooldrawer)
 //   --release                 Strict: version mismatches fail instead of warning
+//                             and Reframe Video must also save a six-minute video
 //   --skip-models             Skip downloads and model-backed scenarios (quick check)
 //   --perf <fail|warn>        What an over-budget timing does (default: fail)
 //   --perf-scale <n>          Multiply every budget, for slow runners (default: 1,
@@ -32,8 +36,8 @@
 //   --allow-host <host>       Extra host model downloads may contact (repeatable)
 //   --allow-missing-fixtures  Warn instead of failing when a tool has no fixture
 //   --allow-unsupported-video Warn instead of failing when this computer cannot run
-//                             the video tools: no Google Chrome, or Linux, where Chrome
-//                             cannot save an MP4. Their scenarios are then skipped.
+//                             a video tool: Chrome cannot save an MP4 and FFmpeg lacks a
+//                             part. Only that tool's scenarios are then skipped.
 //   --npm-cache <dir>         npm cache for the install (use an empty dir for a cold install)
 //   --work-dir <dir>          Scratch directory (default: a new temp directory)
 //   --keep                    Keep the scratch directory (it is kept on failure)
@@ -67,6 +71,7 @@ import {
 } from "../tests/local-package/checks.mjs";
 import { FIXTURES, REQUIRED_TOOLS } from "../tests/local-package/fixtures.mjs";
 import { readArgs, refuse } from "./args.mjs";
+import { CONTROL, personEnv, reportTraces } from "../tests/local-package/runtime-reports.mjs";
 import { StdioMcpClient } from "../tests/local-package/stdio-client.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -621,6 +626,12 @@ async function main() {
   for (const [name, blocker] of blockers) {
     const fixture = fixtures.find((f) => f.cliName === name);
     await check("offline", `${name} ${blocker.fallback ? "uses FFmpeg" : "says what is missing"} (${blocker.reason})`, () => fixture.refusal(ctx, blocker));
+    if (blocker.runs) {
+      // FFmpeg does the work here, so the real exports below are required, with or without --allow-unsupported-video.
+      blockers.delete(name);
+      log(`    ${name} runs through FFmpeg here (${blocker.reason}), so its exports are tested.`);
+      continue;
+    }
     if (withModels && !options["allow-unsupported-video"]) {
       await check("offline", `${name} can run on this computer`, () => {
         throw new Error(`${blocker.reason}, so ${name} was not tested. Run this on a Mac or Windows computer with Google Chrome, or accept the gap with --allow-unsupported-video.`);
@@ -785,6 +796,8 @@ async function main() {
       continue;
     }
     await check("tools", `${fixture.cliName} CLI output is correct`, () => fixture.cli(ctx));
+    // Minutes of work on a small runner, so only before a release.
+    if (options.release && fixture.long) await check("tools", `${fixture.cliName} saves all of a six-minute video`, () => fixture.long(ctx));
   }
 
   // Clean Audio needs no download, so a batch runs even with --skip-models.
@@ -916,6 +929,82 @@ async function main() {
       return exit;
     });
   }
+
+  // ---------------------------------------------------------------- 7b. upscale's faster routes
+  // A faster route that fails hands over to the CPU without a word, so the saved picture alone cannot show which one ran.
+  await modelCheck("upscale's faster routes match the CPU, and a failed one falls back to it", async () => {
+    const from = (file) => JSON.stringify(pathToFileURL(path.join(installedDir, "src", file)).href);
+    const script = `
+      import { cpus } from "node:os";
+      const { fetchAsset } = await import(${from("core/assets.mjs")}), { PREPARE_TARGETS } = await import(${from("core/prepare.mjs")});
+      const { fastRoutes, openFast } = await import(${from("core/upscale-fast.mjs")}), { enlargeDetail } = await import(${from("tools/upscale.mjs")});
+      const { bytes } = await fetchAsset(...PREPARE_TARGETS.upscale, { offline: true });
+      const width = 400, height = 300, rgb = new Uint8Array(width * height * 4).fill(255);
+      for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i += 4)
+        for (let c = 0; c < 3; c++) rgb[i + c] = 128 + 60 * Math.sin(x / (9 + c)) + 60 * Math.cos(y * (x + 40) / 900);
+      const enlarge = async (routes, openRoute) => {
+        const start = performance.now(), data = await enlargeDetail({ width, height, rgb }, bytes, { routes, openRoute });
+        return { data, ms: Math.round(performance.now() - start) };
+      };
+      const furthest = (a, b) => a.reduce((most, level, i) => Math.max(most, Math.abs(level - b[i])), 0);
+      const cpu = await enlarge([]), routes = {};
+      for (const route of fastRoutes()) {
+        let trouble = null;
+        const fast = await enlarge([route], async (...args) => {
+          const session = await openFast(...args).catch((error) => { trouble = error.message; throw error; }), { run } = session;
+          session.run = (feeds) => run(feeds).catch((error) => { trouble = error.message; throw error; });
+          return session;
+        });
+        routes[route] = { ms: fast.ms, furthest: furthest(fast.data, cpu.data), trouble };
+      }
+      const failed = await enlarge(["coreml"], async () => { throw Error("No session"); });
+      console.log(JSON.stringify({ computer: cpus()[0]?.model, cpuMs: cpu.ms, routes, afterFailure: furthest(failed.data, cpu.data) }));`;
+    const result = await run(process.execPath, ["--input-type=module", "-e", script], { cwd: dirs.project, env: envFor("block"), timeoutMs: 300_000 });
+    if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
+    const found = JSON.parse(result.stdout);
+    log(`    ${JSON.stringify(found)}`);
+    if (process.platform === "darwin" && process.arch === "arm64" && !found.routes.coreml) throw new Error("This Mac offers no Core ML route.");
+    for (const [route, { furthest, trouble }] of Object.entries(found.routes)) {
+      if (trouble) throw new Error(`${route} fell back to the CPU: ${trouble}`);
+      if (furthest > 2) throw new Error(`${route} is ${furthest} of 255 away from the CPU's picture.`);
+    }
+    if (found.afterFailure !== 0) throw new Error("The CPU's picture after a failed route is not the usual one.");
+    return found;
+  });
+
+  // ---------------------------------------------------------------- 7c. ONNX Runtime reports
+  if (withModels) log("\n7c. ONNX Runtime's own reports stay off");
+  await modelCheck("no ONNX Runtime report files or device ID on a person's computer", async () => {
+    const home = path.join(work, "person"), controlHome = path.join(work, "control");
+    for (const dir of [home, controlHome]) for (const sub of ["AppData/Local", "AppData/Roaming"]) await mkdir(path.join(dir, sub), { recursive: true });
+    const earlier = reportTraces(home);
+    if (earlier.length) throw new Error(`This computer already has ${earlier.join(", ")}, so the check cannot tell who left it.`);
+    const env = personEnv(envFor("block"), home);
+    const wav = path.join(home, "said.wav");
+    for (const args of [["speak", "The red kite sailed over the dunes.", "-o", wav], ["transcribe", wav, "--full"]]) {
+      const { code, stdout, stderr } = await run(process.execPath, [bin, ...args, "--offline", "--json"], { cwd: dirs.run, env });
+      if (code !== 0) throw new Error(`${args[0]} exited ${code}: ${stdout.slice(0, 1000)} ${stderr.slice(-1000)}`);
+      if (args[0] === "transcribe" && !/red kite/i.test(JSON.parse(stdout).text)) throw new Error(`Heard ${JSON.parse(stdout).text}`);
+    }
+    // The MCP server runs jobs in a child process.
+    const server = new StdioMcpClient({ command: process.execPath, args: [bin, "mcp"], cwd: dirs.run, env });
+    server.start();
+    try {
+      await server.initialize({ timeoutMs: 30_000 });
+      const reply = await server.callTool("transcribe", { inputPath: wav, offline: true }, { timeoutMs: 300_000 });
+      if (reply.isError || !/red kite/i.test(reply.structuredContent?.text)) throw new Error(`MCP replied ${JSON.stringify(reply).slice(0, 1000)}`);
+    } finally {
+      await server.close({ timeoutMs: 10_000 });
+    }
+    const left = reportTraces(home);
+    if (left.length) throw new Error(`Left ${left.join(", ")}.`);
+    // Without this, a library that hides its files elsewhere would look clean.
+    const control = await run(process.execPath, ["-e", CONTROL], { cwd: dirs.project, env: personEnv(baseEnv, controlHome) });
+    if (control.code !== 0 || !control.stdout.includes("opened")) throw new Error(`The control exited ${control.code}: ${control.stderr.slice(-1000)}`);
+    const seen = reportTraces(controlHome);
+    if (!seen.length) throw new Error("The bare library left nothing either, so this check proves nothing. Find where it keeps reports now.");
+    return { left: 0, control: seen };
+  });
 
   // ---------------------------------------------------------------- 8. clear
   {

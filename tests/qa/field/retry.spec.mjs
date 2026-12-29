@@ -29,7 +29,8 @@ test("@retry @clean-audio interrupted sample retries the asset and exports a cle
   await button("Try a sample").click();
   await expect(retry).toBeVisible();
   expect(attempts).toBe(1);
-  await expect(status).toHaveText(/failed to fetch|sample unavailable|network error/i);
+  await expect(status).toHaveText("Could not open the example. Check your connection, then choose Retry.");
+  await expect(retry).toBeFocused();
   await expect(studio.locator("progress")).toBeHidden();
   await expect(save).toBeHidden();
 
@@ -44,11 +45,12 @@ test("@retry @clean-audio interrupted sample retries the asset and exports a cle
 });
 
 test("@retry @clean-audio unsupported input produces no output and can be discarded", async ({ page }) => {
-  const { studio, status, retry, save } = await cleanAudio(page);
+  const { studio, button, status, save } = await cleanAudio(page);
+  const retry = button("Choose another");
   const input = studio.locator('input[type="file"]');
   const name = "<b>notes.txt";
   await input.setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("No audio here.") });
-  await expect(status).toContainText("No readable audio track. Try WAV, MP3 or a video with AAC audio.");
+  await expect(status).toContainText("No readable audio in " + name + ". Try WAV, MP3 or a video with AAC audio.");
   await expect(studio.locator(".filename")).toHaveText(name);
   await expect(studio.locator(".filename *")).toHaveCount(0);
   await expect(studio.locator(".output")).toBeEmpty();

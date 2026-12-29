@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { test, expect } from "../fixture.mjs";
+import { websiteApps } from "../../../src/website.js";
 
 // Five synthetic requests for each of 50 scenarios. Measures whether the
 // intended live tool comes first, independently of successful use.
 const cases = JSON.parse(readFileSync(new URL("../../fixtures/search-phrases.json", import.meta.url)));
-const live = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "edit-video", "add-captions", "reframe-video"];
+const live = Object.keys(websiteApps);
 
 const items = "#drawerList button[data-tool]";
 
@@ -13,6 +14,7 @@ test("@site the switcher puts the asked-for tool first and restores the original
   await page.locator("#toolSwitch").click();
   const search = page.getByRole("searchbox", { name: "Search tools" });
   const visible = () => page.locator(items).evaluateAll(els => els.filter(el => el.checkVisibility()).map(el => el.dataset.tool));
+  await expect(page.locator(items).first()).toBeVisible(); // the list can still be loading
   const initial = await visible();
   expect(initial).toEqual(live);
   await search.fill("How do I get my iPhone to read directions I copied at half speed?");
@@ -25,11 +27,18 @@ test("@site the switcher puts the asked-for tool first and restores the original
     input.value = query;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     const matches = Array.from(document.querySelectorAll(items)).filter(el => el.checkVisibility()).map(el => el.dataset.tool);
-    return { expected, query, matches, note: document.querySelector("#drawerList h3")?.textContent ?? "" };
+    const others = Number(document.querySelector("#drawerList [data-show-all]")?.textContent.match(/^Show (\d+) other tools?$/)?.[1] ?? 0);
+    return { expected, query, matches, others, note: document.querySelector("#drawerList h3")?.textContent ?? "" };
   }), { cases, items });
-  // A search reorders the tools and never hides one.
+  // A search lists likely tools first and keeps every other one a press away.
   expect(results).toHaveLength(250);
-  for (const row of results) expect([...row.matches].sort(), row.query).toEqual([...live].sort());
+  for (const row of results) {
+    expect(new Set(row.matches).size, row.query).toBe(row.matches.length);
+    expect(row.matches.length + row.others, row.query).toBe(live.length);
+  }
+  await search.fill("Extract spoken words from a video");
+  await page.locator("#drawerList [data-show-all]").click();
+  expect((await visible()).sort()).toEqual([...live].sort());
   const featuredRows = results.filter(r => live.includes(r.expected));
   expect(featuredRows).toHaveLength(100);
   const first = featuredRows.filter(row => row.matches[0] === row.expected).length;

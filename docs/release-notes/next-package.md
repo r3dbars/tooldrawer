@@ -2,7 +2,7 @@
 
 - **Installed skill prefers MCP.** `tooldrawer install` writes a compact personal skill whose description names all 11 local jobs and the jobs this catalog does not do. When the local server is connected, agents should call the matching MCP tool on the file they already have instead of writing ffmpeg scripts. Codex, Gemini CLI and Cursor also get a copy in each host's own skills folder, plus the shared `~/.agents` guide.
 
-- **iPhone HEIC photos in Background Remover and Image Upscaler.** The website uses the browser's own decoder first (Safari on iPhone and Mac, no extra download). If that fails, it parses the HEIF file and decodes HEVC through WebCodecs using the OS codec. The CLI and local MCP do the same parse and hand the HEVC bitstream to ffmpeg. PNG exports strip location metadata. A browser without HEVC says to open the page in Safari or export JPEG. Convert-HEIC-to-JPG stays out of scope.
+- **iPhone HEIC photos in Background Remover, Image Upscaler and the reference photo in Find Video Moments.** The website uses the browser's own decoder first (Safari on iPhone and Mac, no extra download). If that fails, it parses the HEIF file and decodes HEVC through WebCodecs using the OS codec. The CLI and local MCP do the same parse and hand the HEVC bitstream to ffmpeg. PNG exports strip location metadata. A browser without HEVC says to open the page in Safari or export JPEG. 48 megapixel photos and panoramas open, mirrored selfies stay upright, the command line turns a sideways photo as one picture, and colors match the photo on iPhones that name Display P3 only in the color profile. Convert-HEIC-to-JPG stays out of scope.
 
 ## For agents and scripts
 
@@ -19,6 +19,9 @@
 - **Imported subtitles keep their names and turns.** Named SRT cues, comparisons and speaker changes inside a phrase survive when word timings are incomplete. Contradictory transcripts are rejected. Speaker sidecar files stay separate from ordinary subtitles in a batch.
 - **Caption timing holds at the edges.** Consecutive cues that touch no longer flash a blank frame. Punctuation that reaches the timed-word limit is kept. Previews that sit entirely after the audio still show the words. Early captions draw over black until the first picture.
 - **Saved clips start on a real frame.** Find Video Moments exports and thumbnails use the first picture and keep speech across edit-list seeks. Native Reframe Video keeps first-picture timing, validates a saved plan before copy, and can show both people for a brief closing reply when speech resumes and the second face takes the lead.
+- **Slides that stay on screen for long are found and saved whole.** Some videos store the next slide early. Find Video Moments could then return the wrong times, cut part of a slide or fail to save it. With the default padding, the slide videos we tested now come out right in Chrome and with FFmpeg only.
+- **Clips stop with the video when a WebM or MKV starts late.** One limit remains. If such a file leaves the late start out of its stated length and ends on a still picture with no sound, a clip at the end can stop early. In a test file whose length we changed by hand, the clip lost 1.5 seconds of still, silent picture.
+- **Know how often Find Video Moments looks.** It looks at about one picture a second in a short video, one every 2 seconds once a video passes 5 minutes, and one every 4 seconds once it passes 20. A clip can miss the edge of a scene, above all in long videos or with `--pad 0`. Use `--fps 1` to look more often.
 - **M4V files keep their clocks.** Transcription of M4V video follows the media timeline, including delayed audio tracks. Compact CLI summaries list video inputs and M4V.
 
 ## Files, cancellation and small screens

@@ -57,6 +57,25 @@ test("nextSteps is absent without openLocal, and a press opens the File it was g
   assert.equal(opened[0].payload, file);
 });
 
+test("a delayed handoff cannot reopen a tool after leaving or replacing the source", async t => {
+  page(t);
+  const opened = [], controller = new AbortController();
+  const ctx = { activation: 0, signal: controller.signal, openLocal: id => opened.push(id) };
+  const file = new File(["video"], "short.mp4", { type: "video/mp4" });
+  const row = nextSteps(ctx, [{ id: "add-captions", label: "Add captions" }], () => file);
+  const button = row.children[0];
+  const first = button.onclick();
+  ctx.activation++;
+  await first;
+  assert.deepEqual(opened, []);
+  await button.onclick();
+  assert.deepEqual(opened, ["add-captions"]);
+  const last = button.onclick();
+  controller.abort();
+  await last;
+  assert.deepEqual(opened, ["add-captions"]);
+});
+
 test("a missing, failed or in-flight result does not open another tool", async t => {
   page(t);
   const opened = [];
@@ -85,4 +104,44 @@ test("a missing, failed or in-flight result does not open another tool", async t
   row.children[0].click();
   await settle();
   assert.equal(opened.length, 1);
+});
+
+test("a delayed tool load honors the last choice and the source that made the file", async t => {
+  const { createVoiceHarness, flush } = await import("./voice-harness.mjs");
+  t.mock.method(globalThis, "fetch", async () => new Response(""));
+  createVoiceHarness(t, { search: "?td_probe=audit" });
+  await flush();
+  const nodes = new Map();
+  document.getElementById = id => {
+    if (id === "toolSwitch") return null;
+    if (!nodes.has(id)) nodes.set(id, document.createElement("div"));
+    return nodes.get(id);
+  };
+  const { state, withToolCode } = await import("../src/ui/app.js");
+  const { toolById } = await import("../src/tools/registry.js");
+  const target = toolById("upscale"), mount = target.mount;
+  t.after(() => { target.mount = mount; });
+  // In the single-file test build loadTool resolves in the next microtask.
+  target.mount = null;
+  const source = { changes: 0 }, calls = [];
+  state.activeTab = "cutout";
+  state.mountedTools.set("cutout", source);
+  const send = file => withToolCode(target.id, () => calls.push(file), "panel");
+  send("first.png");
+  source.changes++;
+  await flush();
+  assert.deepEqual(calls, [], "the source was replaced");
+  send("second.png");
+  state.panelRevision++;
+  await flush();
+  assert.deepEqual(calls, [], "the person picked a different panel");
+  let selected = true;
+  withToolCode(target.id, () => calls.push("previous.wav"), "panel", () => selected);
+  selected = false;
+  await flush();
+  assert.deepEqual(calls, [], "the recording changed during the load");
+  send("third.png");
+  send("latest.png");
+  await flush();
+  assert.deepEqual(calls, ["latest.png"]);
 });

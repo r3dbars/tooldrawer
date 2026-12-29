@@ -6,11 +6,9 @@
 // received, reduced to labels, fixed sentences, method names and counts. This proof reads those
 // attachments from the JSON report and checks them itself, against its own copy of the outcome
 // contract, so a change to the panel's builder cannot also change what counts as correct.
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { check } from "../contract.mjs";
+import { runBrowser } from "../browser.mjs";
 
 // The contract, restated from docs/mcp-tools.md#run-outcomes.
 const KEYS = ["tool", "status", "err_code", "stage", "ms_band", "output_kind", "saved"];
@@ -49,15 +47,6 @@ function flaw(o, canaries, allowedKeys) {
   return hit ? "carries a word from the script" : null;
 }
 
-async function freePort(preferred) {
-  const ports = preferred ? [Number(preferred)] : [9351, 9352, 9353, 9354, 9355, 9356, 9357, 9358, 9359];
-  for (const port of ports) {
-    const ok = await new Promise(res => { const s = createServer().once("error", () => res(false)).listen(port, "127.0.0.1", () => s.close(() => res(true))); });
-    if (ok) return port;
-  }
-  throw Error("No free QA_PORT in " + ports.join(", "));
-}
-
 // Every test in the JSON report with its status and the evidence it attached.
 function readCases(report) {
   const out = [];
@@ -90,24 +79,9 @@ export const proof = {
       patch: [{ file: "src/ui/run-outcome.js", find: "const outcome = { tool, status };", replace: "const outcome = { tool, status, ...info };" }] },
   ],
   async run(ctx) {
-    const port = await freePort(ctx.env.PROOF_QA_PORT);
-    const out = join(ctx.root, "dist", "qa-" + port);
-    const results = join(out, "results.json");
-    rmSync(out, { recursive: true, force: true });
-    let code = 0;
-    try {
-      // The QA config's JSON reporter writes dist/qa-<QA_PORT>/results.json.
-      execFileSync("node", ["scripts/qa/run.mjs", "tests/qa/run-outcome.spec.mjs"], {
-        cwd: ctx.root, stdio: ["ignore", "ignore", "pipe"], timeout: 20 * 60000, maxBuffer: 1 << 26,
-        env: { ...ctx.env, QA_PORT: String(port) },
-      });
-    } catch (err) { code = err.status ?? 1; }
-    if (!existsSync(results)) throw Error("Playwright wrote no JSON report (exit " + code + ")");
-    copyFileSync(results, join(ctx.outDir, "results.json"));
-    const cases = readCases(JSON.parse(readFileSync(results, "utf8")));
-    // Keep what this run made out of the checkout: the report copy is in ctx.outDir.
-    rmSync(out, { recursive: true, force: true });
-    rmSync(join(ctx.root, "dist", "qa-worker-" + port), { recursive: true, force: true });
+    const { port, run, code, report } = await runBrowser(ctx, "tests/qa/run-outcome.spec.mjs",
+      [9351, 9352, 9353, 9354, 9355, 9356, 9357, 9358, 9359]);
+    const cases = readCases(report);
 
     const checks = [];
     const byCase = Object.fromEntries(cases.filter(c => c.ev).map(c => [c.ev.case, c]));
@@ -156,7 +130,7 @@ export const proof = {
       "1 or more outcomes, first ok", diag ? d.on_outcomes + " outcomes, first " + (d.on_status ?? "none") : "no evidence"));
 
     return { checks, evidence: {
-      qa_port: port, playwright_exit: code, report: join(ctx.outDir, "results.json"),
+      qa_port: port, qa_run: run, playwright_exit: code, report: join(ctx.outDir, "results.json"),
       cases: Object.fromEntries(CASES.map(id => [id, { status: byCase[id]?.status ?? "missing", outcomes: host(id)?.outcomes?.length ?? null,
         labels: (host(id)?.outcomes || []).map(o => o.run && [o.run.tool, o.run.status, o.run.output_kind || o.run.err_code || "-", o.run.saved].join(" ")) }])),
     } };

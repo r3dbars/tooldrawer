@@ -346,6 +346,22 @@ describe("tooldrawer end-to-end verification", () => {
     assert.match((await runCliJson(["transcribe", file, "--json"])).text, /ask not what your country can do for you/i);
   });
 
+  it("2c. transcribe hears speech behind the faint music a separation leaves, with a click at each edge", async () => {
+    const { samples } = await decodeAudioToMono(path.join(REPO_ROOT, "public/examples/jfk.wav"));
+    // The recognizer answers nothing to this whole clip, and the click hides where the voice starts.
+    const lead = 3 * 16000, clip = new Float32Array(lead + samples.length);
+    clip.set(samples, lead);
+    for (let i = 0; i < clip.length; i++) {
+      const w = 2 * Math.PI * i / 16000;
+      clip[i] += 0.0002 * (0.6 + 0.4 * Math.sin(2 * w)) * (Math.sin(220 * w) + Math.sin(277 * w) + Math.sin(330 * w) + Math.sin(440 * w));
+    }
+    clip.fill(0.02, 0, 960);
+    clip.fill(0.02, clip.length - 160);
+    const file = path.join(tmpDir, "after-music.wav");
+    await writeMonoWav(file, [clip], clip.length, 16000);
+    assert.match((await runCliJson(["transcribe", file, "--json"])).text, /ask not what your country can do for you/i);
+  });
+
   it("3. clean-audio (RNNoise WASM): denoises with zero lag and shortens long pauses", async () => {
     assert.ok(kiteWavParsed, "speak test must produce kite.wav first");
 
@@ -664,5 +680,85 @@ describe("tooldrawer end-to-end verification", () => {
     };
     assert.equal(await stages(mugPath), false, "no second model without a hole");
     assert.equal(await stages(dogPath), true, "the second model runs for the eye holes");
+  });
+
+  it("4c. cutout ignores RGB hidden under fully transparent pixels at the model's native size", async () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+      <ellipse cx="256" cy="247" rx="145" ry="175" fill="#f36f3a"/>
+      <path fill="#395067" d="M245 401h22v75h-22Z"/>
+      <ellipse cx="260" cy="247" rx="175" ry="194" fill="none" stroke="#207df2" opacity=".45" stroke-width="24"/>
+      <path d="M160 187q5 -58 74 -79" stroke="white" fill="none" stroke-width="12"/></svg>`;
+    const { data, info } = await sharp(Buffer.from(svg)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const run = async hidden => {
+      for (let i = 0; i < data.length; i += 4) if (!data[i + 3]) data.set(hidden, i);
+      const input = path.join(tmpDir, `globe-${hidden[0]}.png`);
+      await sharp(data, { raw: info }).png().toFile(input);
+      const corner = await sharp(input).extract({ left: 0, top: 0, width: 1, height: 1 }).raw().toBuffer();
+      assert.deepEqual([...corner], [...hidden, 0], "the PNG stores the hidden color");
+      const { path: output } = await runCliJson(["cutout", input, "--offline", "--json"]);
+      return sharp(output).ensureAlpha().raw().toBuffer();
+    };
+    const black = await run([0, 0, 0]);
+    const white = await run([255, 255, 255]);
+    assert.ok(black.equals(white), "identical visible inputs must produce the same cutout");
+    const alphaAt = (x, y) => white[(y * 1024 + x) * 4 + 3];
+    assert.equal(alphaAt(512, 512), 255, "solid center");
+    assert.ok(alphaAt(380, 264) > 240, "a white highlight must not turn into a hole");
+    assert.ok(alphaAt(520, 106) > 100, "keep the translucent blue rim");
+    let raised = 0;
+    for (let i = 3; i < black.length; i += 4) {
+      if (black[i] > data[i]) raised++;
+    }
+    assert.equal(raised, 0, "never fill an opening or make a translucent pixel more opaque");
+  });
+
+  it("4d. cutout keeps fine hair and glasses frames while clearing the lens openings", async () => {
+    // Draw on transparency for the reference, then give the model only the flattened image.
+    const hair = [0, 1, 2, 3].map(i =>
+      `<path d="M178 100 Q${54 - i * 12} 122 ${95 - i * 13} 226 T${46 - i * 9} 359" stroke-width="${i + 1}"/>`);
+    const subjects = {
+      hair: `<ellipse cx="256" cy="245" rx="140" ry="181" fill="#4c2530"/>
+        <ellipse cx="256" cy="261" rx="102" ry="123" fill="#e69c68"/>
+        <path d="M196 239h28m64 0h28m-89 70q29 25 58 0" stroke-width="9"/>${hair.join("")}`,
+      glasses: `<circle cx="152" cy="256" r="84"/><circle cx="360" cy="256" r="84"/>
+        <path d="M236 256q20 -22 40 0M68 245l-26 -12M444 245l26 -12"/>`,
+    };
+    for (const [name, subject] of Object.entries(subjects)) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512">
+        <g stroke="#442031" stroke-width="6" stroke-linecap="round" fill="none">${subject}</g></svg>`;
+      const image = sharp(Buffer.from(svg));
+      const ref = await image.clone().extractChannel("alpha").raw().toBuffer();
+      const input = path.join(tmpDir, `${name}.png`);
+      await image.flatten({ background: "#f1f5fa" }).png().toFile(input);
+      const { path: output } = await runCliJson(["cutout", input, "--offline", "--json"]);
+      const alpha = await sharp(output).extractChannel("alpha").raw().toBuffer();
+      let detail = 0, kept = 0, background = 0, clear = 0;
+      for (let i = 0; i < ref.length; i++) {
+        const x = i % 512, y = Math.floor(i / 512);
+        if (name === "hair" && x >= 110) continue; // Exclude the solid head.
+        if (ref[i] >= 128) {
+          detail++;
+          if (alpha[i] >= 128) kept++;
+        } else if (ref[i] === 0 && (name === "hair" || Math.hypot(x - (x < 256 ? 152 : 360), y - 256) < 72)) {
+          background++;
+          if (alpha[i] < 5) clear++;
+        }
+      }
+      assert.ok(kept / detail > 0.8, `${name} kept ${kept}/${detail} detail pixels`);
+      assert.ok(clear / background > 0.9, `${name} cleared ${clear}/${background} background pixels`);
+    }
+  });
+
+  it("4e. cutout keeps black wire glasses already outlined by transparency", async () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="256">
+      <g fill="none" stroke="black" stroke-width="5">
+        <circle cx="152" cy="128" r="84"/><circle cx="360" cy="128" r="84"/>
+        <path d="M236 128q20 -22 40 0M68 117l-26 -12M444 117l26 -12"/>
+      </g></svg>`;
+    const input = path.join(tmpDir, "wire.png");
+    await sharp(Buffer.from(svg)).png().toFile(input);
+    const { path: output } = await runCliJson(["cutout", input, "--offline", "--json"]);
+    const alpha = file => sharp(file).extractChannel("alpha").raw().toBuffer();
+    assert.ok((await alpha(output)).equals(await alpha(input)), "preserve both the rims and the clear lenses");
   });
 });

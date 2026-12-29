@@ -1,5 +1,5 @@
 import os from "node:os";
-import * as ort from "onnxruntime-node";
+import * as ort from "../core/ort.mjs";
 import { step as stageStep } from "../core/stage.mjs";
 import { fetchAsset } from "../core/assets.mjs";
 import { clock, openAudio, SampleQueue } from "../core/audio.mjs";
@@ -8,9 +8,9 @@ import { inputError } from "../core/errors.mjs";
 import { finishedPieces } from "../core/finished.mjs";
 import { SPEECH_CPU } from "../core/speech-cpu.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
-import { phrases, subtitles } from "../shared/formats.js";
+import { subtitles } from "../shared/formats.js";
 import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
-import { captionLines, subtitleCues } from "../shared/subtitle-cues.js";
+import { captionLines, subtitleCues, timedSubtitleCues } from "../shared/subtitle-cues.js";
 
 const MODEL_KEY = "moonshine-tiny-ONNX";
 const CONFIG_FILE = "config.json";
@@ -504,7 +504,7 @@ export async function transcribe({
   const savedFormat = transcriptFormat(format, outputPath);
   const clampedChunkSec = normalizeChunkSec(chunkSec);
 
-  const hasOutputPath = outputPath !== undefined && outputPath !== null && outputPath !== "";
+  const hasOutputPath = outputPath != null;
   if (hasOutputPath && (typeof outputPath !== "string" || !outputPath.trim())) {
     throw inputError(
       "outputPath must be a non-empty file path string.",
@@ -512,9 +512,8 @@ export async function transcribe({
     );
   }
 
-  if (hasOutputPath) outputPath = outputPath.trim();
   const absInput = await ensureReadableFile(inputPath);
-  if (hasOutputPath) await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [absInput] });
+  if (hasOutputPath) outputPath = await assertOutputPathAllowed(outputPath, { overwrite, inputPaths: [absInput] });
   signal?.throwIfAborted();
 
   onProgress({ stage: "decode", message: "Decoding audio to 16 kHz mono", progress: 0 });
@@ -545,7 +544,7 @@ export async function transcribe({
       if (!samples) throw inputError("Choose a recording with speech.");
       const { words, analysisCached } = await timedSpeech(pcm, samples / SAMPLE_RATE,
         { offline, signal, onProgress, cache });
-      return { texts: words.map(w => w.text), segments: phrases(words), words, analysisCached };
+      return { texts: words.map(w => w.text), segments: timedSubtitleCues(words), words, analysisCached };
     } finally {
       await queue.close();
     }
@@ -574,8 +573,11 @@ export async function transcribe({
         if (text === undefined) {
           runtime ??= await loadMoonshine({ offline, signal, onProgress });
           text = await decodeChunk(runtime, chunk.samples, { signal });
-          const span = !text && speechSpan(chunk.samples, SAMPLE_RATE);
-          if (span) text = await decodeChunk(runtime, chunk.samples.slice(...span), { signal });
+          // Nothing was heard. Listen again to the part that stands out, a stricter part each time.
+          for (let part = .35; part < 1 && !text; part += .25) {
+            const span = speechSpan(chunk.samples, SAMPLE_RATE, part);
+            if (span) text = await decodeChunk(runtime, chunk.samples.slice(...span), { signal });
+          }
           heard.add(key, text, 2 * text.length + key.length);
         }
         if (!text) continue;

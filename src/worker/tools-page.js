@@ -1,5 +1,5 @@
-import { iconLinks, shareImage, shareImageAlt, wordmarkSvg } from "../brand.js";
-import { projectLinks } from "../project-links.js";
+import { iconLinks, shareImage, shareImageAlt } from "../brand.js";
+import { siteFooter, siteHeader } from "../site-shell.js";
 import { categoriesFor } from "../tools/categories.js";
 import { desktopBeta } from "../website.js";
 import { siteTools as publishedTools, toolIllustration } from "./site-tools.js";
@@ -13,7 +13,7 @@ function directory(siteTools) {
   ).join("");
   const cards = siteTools.map((t, i) => {
     const aliases = t === desktopBeta ? ` data-dir-beta="${escape(t.aliases)}"` : "";
-    return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}"${aliases}>${toolIllustration(t.id, { lazy: i >= 8 })}<div><h2>${escape(t.name)}</h2><p>${escape(t.tagline)}</p></div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>`;
+    return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}"${aliases}>${toolIllustration(t.id, { lazy: i >= 8 })}<div><h2>${escape(t.name)}</h2><p>${escape(t.tagline)}</p></div></a>`;
   }).join("");
   return { siteTools, cards, categoryChips };
 }
@@ -30,6 +30,7 @@ export function renderToolsPage(origin, beta = true) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
+<meta name="theme-color" content="#050506">
 <title>${escape(TOOLS_TITLE)}</title>
 <meta name="description" content="${escape(TOOLS_DESCRIPTION)}">
 <link rel="canonical" href="${escape(origin)}/tools">
@@ -45,11 +46,11 @@ export function renderToolsPage(origin, beta = true) {
 <meta name="twitter:description" content="${escape(TOOLS_DESCRIPTION)}">
 <meta name="twitter:image" content="${escape(origin)}${shareImage}">
 ${iconLinks}
-${toolPrefetch()}<style>@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0}a{text-decoration:none}nav,main,footer{margin:auto}nav,footer,.title{display:flex;align-items:center;justify-content:space-between;gap:16px}nav a{display:flex;align-items:center;min-height:44px}.td-wordmark{height:auto}h1,h2,p{margin:0}button{letter-spacing:inherit}.grid{display:grid}.tool{position:relative;display:flex;align-items:center}h2{text-wrap:balance}.tool p{text-wrap:pretty}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}</style>
+${toolPrefetch()}<style>*{box-sizing:border-box}[hidden]{display:none!important}a{text-decoration:none}main{margin:auto}.title{display:flex;align-items:center;justify-content:space-between;gap:16px}h1,h2,p{margin:0}button{letter-spacing:inherit}.grid{display:grid}.tool{position:relative;display:flex;align-items:center}h2{text-wrap:balance}.tool p{text-wrap:pretty}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}</style>
 <noscript><style>.dir-controls{display:none!important}</style></noscript>
 </head>
 <body id="top">
-<header><nav aria-label="Primary"><a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a>${projectLinks}<a class="add-ai" href="/install">Add to AI</a></nav></header>
+${siteHeader}
 <main>
 <div class="title"><h1>All tools</h1><span class="dir-total" id="dirTotal">${siteTools.length} tools</span></div>
 <div class="dir-controls" id="dirControls">
@@ -66,6 +67,6 @@ ${siteTools.length >= 25 ? `<div class="dir-cats" id="dirCats" role="group" aria
 <div id="tools" class="grid">${cards}</div>
 <div class="dir-more" id="dirMore" hidden><button type="button" class="dir-more-btn" data-dir-show-all></button></div>
 </main>
-<footer><a href="/">← Home</a><a href="/support">Help</a><a href="#top">Back to top ↑</a></footer>
+${siteFooter}
 </body></html>`;
 }

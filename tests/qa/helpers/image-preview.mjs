@@ -1,13 +1,33 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { readRuntime } from "../../../scripts/qa/runtime-replay.mjs";
+import runtimePins from "../../../scripts/qa/runtime-pins.json" with { type: "json" };
 import { webUpscaler } from "../../../src/tools/real-upscale.js";
 import { capture } from "../capture-metrics.mjs";
 import { download, expect, localMedia, test } from "../fixture.mjs";
 import { openPanel } from "./media-inference.mjs";
 
+// The installed video runtime differs from the upscaler's. In offline mode,
+// serve only the exact verified versions requested by the photo workers.
+export async function routeImageRuntime(page) {
+  const folder = process.env.RUNTIME_CACHE;
+  if (!folder) return;
+  await page.route(/^https:\/\/(?:cdn|fastly)\.jsdelivr\.net\//, route => {
+    const url = new URL(route.request().url());
+    const pin = runtimePins.find(p => p.path === url.pathname);
+    expect(pin, "Unpinned photo runtime " + url.pathname).toBeDefined();
+    return route.fulfill({
+      body: readRuntime(folder, pin),
+      headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" },
+      contentType: pin.path.endsWith(".wasm") ? "application/wasm" : "text/javascript",
+    });
+  });
+}
+
 export async function imageTool(page, request, tool, panel) {
   // Exercise the tiled CPU implementations even on WebGPU-capable desktops.
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined }));
   await capture(page);
+  await routeImageRuntime(page);
   const headers = { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" };
   await page.route("https://tooldrawer.app/art/**", route => localMedia(route) ?? route.abort());
   // The panel upscaler uses the same mirrored Real-ESRGAN file as the website.

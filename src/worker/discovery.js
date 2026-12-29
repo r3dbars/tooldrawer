@@ -1,7 +1,7 @@
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import { guides, guideFacts, guideLinkText } from "../guides.js";
 import { examples } from "../examples.js";
-import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND } from "../connectors.js";
+import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES, LOCAL_MCP_COMMAND, LOCAL_NPX } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { bytesEtag, cachedPage } from "./etag.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
@@ -31,15 +31,18 @@ const factLines = id => guideFacts(id).map(([label, value]) => `- ${label}: ${va
 const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
 // People can have an older copy. Name the first release with each command.
 export const BATCH_SINCE = "0.9.0"; // minimum release
-export const CLI_SINCE = { upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0", "add-captions": "0.10.0" }; // minimum release
+export const CLI_SINCE = {
+  upscale: "0.6.0", "edit-video": "0.8.0", "reframe-video": "0.9.0", "add-captions": "0.10.0",
+  "find-moments": "0.11.0", "identify-speakers": "0.11.0", "remove-music": "0.11.0",
+};
+const cliCommand = id => LOCAL_CLI_EXAMPLES[id].replace(LOCAL_NPX + " ", "").replace("npx -y tooldrawer ", "");
 const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
-  .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later.`).join(" ") + " Check with `npx -y tooldrawer --version`. If a command is missing, use `npx -y tooldrawer@latest` in place of `npx -y tooldrawer`.";
-// The editor cuts any words a person picks. The local command can too, by number, from 0.12.0.
-export const VIDEO_CLI_SCOPE = "The local command cuts ums and long pauses. In tooldrawer 0.12.0 or later it also cuts chosen words by number. To pick words on screen, use the panel or the browser.";
+  .map(([id, version]) => `\`${cliCommand(id).split(" ")[0]}\` needs tooldrawer ${version} or later.`).join(" ") + " Check with `npx -y tooldrawer --version`. If a command is missing, use `npx -y tooldrawer@latest` in place of `npx -y tooldrawer`.";
+// The editor cuts any words a person picks. The local command can too, by number, in the next npm release.
+export const VIDEO_CLI_SCOPE = "The local command cuts ums and long pauses. Cutting chosen words by number needs tooldrawer 0.12.0 or later. To pick words on screen, use the panel or the browser.";
 const VIDEO_CLI_NEEDS = "It needs Google Chrome, normally on a Mac or Windows computer, and downloads about 580 MB once.";
 export const REFRAME_CLI_NEEDS = `The local command needs tooldrawer ${CLI_SINCE["reframe-video"]} or later and Google Chrome, normally on a Mac or Windows computer. It downloads about 23 MB once.`;
 const CLI_NOTES = { "edit-video": `${VIDEO_CLI_SCOPE} ${VIDEO_CLI_NEEDS}`, "reframe-video": REFRAME_CLI_NEEDS };
-const cliCommand = id => LOCAL_CLI_EXAMPLES[id].replace("npx -y tooldrawer ", "");
 
 // Only stdio reads local files. Hosted calls open panels with different arguments.
 export const localRecipes = {
@@ -61,7 +64,7 @@ export const localRecipes = {
   },
   upscale: {
     call: { name: "upscale", arguments: { inputPath: "./photo.png", outputPath: "enlarged.png" } },
-    check: "Check that each PNG dimension tripled and inspect fine edges at full size.",
+    check: "Check the saved dimensions against this version’s upscale limit and inspect fine edges at full size.",
   },
   "edit-video": {
     call: { name: "edit_video", arguments: { inputPath: "./talk.mp4", outputPath: "talk-edited.mp4" } },
@@ -74,6 +77,18 @@ export const localRecipes = {
   "reframe-video": {
     call: { name: "reframe_video", arguments: { inputPath: "./talk.mp4", outputPath: "talk-vertical.mp4" } },
     check: "Play the MP4 and check that the frame follows the right person in each scene. It should be as long as the original.",
+  },
+  "find-moments": {
+    call: { name: "find_moments", arguments: { inputPath: "./demo.mp4", highlights: true, outputPath: "moments.json" } },
+    check: "Open the JSON and play the source video at the suggested times to check each highlight.",
+  },
+  "identify-speakers": {
+    call: { name: "identify_speakers", arguments: { inputPath: "./interview.wav", outputPath: "speakers.json" } },
+    check: "Compare the speaker changes in the JSON with the recording, especially where voices overlap.",
+  },
+  "remove-music": {
+    call: { name: "remove_music", arguments: { inputPath: "./vlog.mp4", outputPath: "vlog-voice.mp4" } },
+    check: "Play the saved MP4. Listen for missing words and check that the voice stays in sync with the picture.",
   },
 };
 
@@ -102,16 +117,14 @@ const QUICK_JOBS = [
   ["upscale", "Enlarge a small image up to 4×"],
 ];
 const DEV_CLI_COMMANDS = {
-  "find-moments": "find-moments ./demo.mp4 --highlights -o moments.json --json",
-  "identify-speakers": "identify-speakers ./interview.wav -o speakers.json --json",
-  "remove-music": "remove-music ./vlog.mp4 -o vlog-voice.mp4 --json",
+  // The new-tool scaffold adds examples here until the package ships them.
 };
 function quickRow(site, [id, job]) {
   const t = catalogToolById.get(id);
   const cli = LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "";
   const devCli = DEV_CLI_COMMANDS[id] || "";
   const local = cli
-    ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; chosen words need 0.12.0" : ""})` : "")
+    ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later${id === "edit-video" ? "; cutting chosen words needs 0.12.0" : ""})` : "") + (id === "upscale" ? " (up to 4×, or 3× before 0.12.0)" : "")
     : devCli
       ? "`" + devCli + "` (development build)"
       : "Hosted or browser only";
@@ -120,14 +133,14 @@ function quickRow(site, [id, job]) {
 const quickStart = site => `## Three ways to use it
 
 1. **Hosted MCP, for chat apps.** Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). Each call opens a panel where the person picks files, which stay on their device. In a host without panels, each call returns a browser link.
-2. **Local CLI and stdio MCP, for files on this computer.** \`${LOCAL_MCP_COMMAND}\` starts a local MCP server. \`npx -y tooldrawer <command> --json\` runs one job and prints JSON. Needs Node.js 20.12 or later. Models download once.
+2. **Local CLI and stdio MCP, for files on this computer.** \`${LOCAL_MCP_COMMAND}\` starts a local MCP server. Run \`${LOCAL_NPX} list --json\` to find commands. Add \`--json\` to a tool run for a receipt. Needs Node.js 20.12 or later. Models download once.
 3. **Browser link, nothing to install.** Send the person to a tool page such as ${site}/voice.
 
 [Local stdio calls and output checks](${site}/tools.json). Use \`localRecipe.call\` where provided as example parameters for \`tools/call\` on the local server only.
 
 ## Which tool to call
 
-| Job | Hosted MCP call | Local command, after \`npx -y tooldrawer\` | Browser |
+| Job | Hosted MCP call | Local command, after \`${LOCAL_NPX}\` | Browser |
 | --- | --- | --- | --- |
 ${QUICK_JOBS.map(job => quickRow(site, job)).join("\n")}
 
@@ -177,9 +190,9 @@ ${localBatch.check} Finished files are skipped. To cut ums and pauses first, use
 
 ### Checking results and connecting steps
 
-In ${BATCH_SINCE} or later, saving a file returns its \`path\` and a short summary. Add \`--full\` in the CLI or \`"full": true\` in MCP to get every field.
+In ${BATCH_SINCE} or later, saving a file returns its \`path\` and a short summary. With CLI JSON, pass the path on only when \`ok\` is true. With local MCP, stop on \`isError: true\` and take \`structuredContent.path\` from a successful save. Add \`--full\` in the CLI or \`"full": true\` in MCP to get every field.
 
-Run \`npx -y tooldrawer schema <command>\` to check the \`composition\` section. It lists the file types the tool \`accepts\` and \`produces\` and suggests a useful \`next\` tool.`;
+Run \`${LOCAL_NPX} schema transcribe\` to check the \`composition\` section. It lists the file types the tool \`accepts\` and \`produces\` and suggests a useful \`next\` tool.`;
 
 // Links an agent can write when nothing is connected. The page reads them in applyQueryPrefill
 // (src/ui/boot.js). buildVoiceWebUrl writes the same voice link for the hosted connector.

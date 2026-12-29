@@ -193,6 +193,22 @@ test("a long video is read in overlapping windows without losing a cut at the se
   assert.equal(ort.log.open, 0);
 });
 
+// The page and the command send 25 pictures at a time, which does not divide into the steps of 8.
+// Ten minutes at 30 pictures a second fills the window four times.
+test("a video of any length is read 25 pictures at a time", async () => {
+  const ort = fakeOrt(shotModels()), finder = await createShotDetector(ort, [1], [2], {}), total = 18000;
+  const red = [255, 0, 0], blue = [0, 0, 255], cuts = [4096, 8192, 8256, 12300, 17990];
+  const isBlue = i => cuts.filter(c => c <= i).length % 2 === 1, same = [red, blue].map(c => atlas(Array(25).fill(c)));
+  for (let from = 0; from < total; from += 25) {
+    const at = range(25, i => (from + i) / 30), blues = at.map((_, i) => isBlue(from + i));
+    const picture = blues.every(b => b === blues[0]) ? same[+blues[0]] : atlas(blues.map(b => b ? blue : red));
+    await finder.push(picture, at);
+  }
+  const shots = await finder.finish(total / 30);
+  assert.deepEqual(shots.map(s => s.start), [0, ...cuts.map(c => c / 30)]);
+  await finder.release();
+});
+
 // ---- Boxes ----
 
 function faceOutput(padW, padH, faces) {

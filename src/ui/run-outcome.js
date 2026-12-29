@@ -91,6 +91,7 @@ let known = null;
 let latest = null;
 let sentKey = "";
 let timer = null;
+let pendingShares = 0;
 const DELAY = 250;
 
 export function setOutcomeSink(fn, { isTool } = {}) {
@@ -100,11 +101,21 @@ export function setOutcomeSink(fn, { isTool } = {}) {
 
 function deliver() {
   timer = null;
-  if (!sink || !latest) return;
+  if (!sink || !latest || pendingShares) return;
   const key = JSON.stringify(latest);
   if (key === sentKey) return;
   sentKey = key;
   try { Promise.resolve(sink(latest)).catch(() => {}); } catch {}
+}
+
+// The host keeps one context per panel. A save or another run can finish
+// before Send does. Wait for the host's decision before replacing its context.
+export function holdOutcomes() {
+  pendingShares++;
+  return () => {
+    pendingShares--;
+    if (!pendingShares && !timer) deliver();
+  };
 }
 
 function schedule() {
@@ -148,6 +159,7 @@ export function cancelOutcomes() {
 // Tests only.
 export function resetOutcomes() {
   cancelOutcomes();
+  pendingShares = 0;
   sink = null;
   known = null;
 }

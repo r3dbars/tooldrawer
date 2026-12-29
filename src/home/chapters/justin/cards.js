@@ -7,18 +7,37 @@ import { drawScene, Paper } from './scenes.js';
 // His entrance, in seconds: the question is typed out, he peeks over the edge to read it, and then he jumps up and knocks it away.
 const PEEK = 1.15, JUMP = 2.15, HELLO = 2.4, DONE = 3.2;
 
-export function mountCards(root, mascot, sound) {
+export function mountCards(root, mascot, sound, still) {
   const $ = q => root.querySelector(q), frame = $('.frame'), scene = $('.scene'), him = $('#mascot'), asked = $('.asked'), letters = [...asked.querySelectorAll('i')], go = $('.try'), cards = [...root.querySelectorAll('.card')], n = cards.length;
   const cell = () => innerWidth < 1100 ? 2 : 3;
   // Lays the real button over the drawn one.
   const label = (el, b, c) => { el.style.transform = `translate(${b.x * c}px,${b.y * c}px)`; el.style.width = b.w * c + 'px'; el.style.height = b.h * c + 'px'; el.style.fontSize = b.h * c * .42 + 'px'; };
 
   // Without movement every card is simply there, under a still picture.
-  if (matchMedia('(prefers-reduced-motion:reduce)').matches) {
+  if (still) {
     root.classList.add('calm');
     const papers = cards.map((card, i) => { const c = scene.cloneNode(); card.prepend(c); if (i === n - 1) card.append(go); return new Paper(c); });
-    const paint = () => papers.forEach((p, i) => { const c = cell(), w = Math.round(p.canvas.clientWidth / c), h = Math.round(p.canvas.clientHeight / c); if (!w || !h) return; p.size(w, h); drawScene(p, i, { s: {}, t: 2.45, dt: 0, p: .9, area: [0, h * .06, w, h * .88] }); p.show(); if (p.button) label(go, p.button, p.canvas.clientWidth / w); });
-    paint(); addEventListener('resize', paint); return;
+    // Each static picture is independent. Leave offscreen canvases empty,
+    // and skip paints when a phone's address bar changes only the viewport.
+    const paint = (p, i) => {
+      const c = cell(), width = p.canvas.clientWidth, w = Math.round(width / c), h = Math.round(p.canvas.clientHeight / c);
+      if (!w || !h || (w === p.w && h === p.h)) return;
+      p.size(w, h);
+      drawScene(p, i, { s: {}, t: i === n - 1 ? 1 : 2.45, dt: 0, p: .9, area: [0, h * .06, w, h * .88] });
+      p.show();
+      if (p.button) label(go, p.button, width / w);
+    };
+    const visible = new Set();
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const i = papers.findIndex(p => p.canvas === entry.target);
+        if (entry.isIntersecting) { visible.add(i); paint(papers[i], i); }
+        else visible.delete(i);
+      }
+    }, { rootMargin: '400px 0px' });
+    for (const p of papers) observer.observe(p.canvas);
+    addEventListener('resize', () => { for (const i of visible) paint(papers[i], i); });
+    return;
   }
 
   const paper = new Paper(scene), shown = cards.map(() => 0), states = cards.map(() => ({}));
@@ -85,12 +104,12 @@ export function mountCards(root, mascot, sound) {
     const px = h.width / 240 / c, hx = (h.left - box.left) / c, hy = (h.top - box.top) / c, stand = { x: hx + 118 * px, y: hy + 139 * px, s: 13 * px, box: [hx, hy, hx + 240 * px, hy + 222 * px] };
     drawScene(paper, drawn, { s: states[drawn], t, dt, him: stand, p: clamp(f - drawn), hit, at, held, tap, say: (name, o) => sound.ui(name, o), area: [left, top, right - left, Math.max(20, floor - top)] });
     paper.fade(top * .8, floor, paper.h * (drawn === 1 || drawn === 2 ? .015 : .1)); paper.clearing((h.left - box.left + h.width * .46) / c, (h.top - box.top + h.height * .36) / c, h.width * .36 / c); paper.show(smooth(level) * light);
-    const b = drawn === now && paper.button; go.classList.toggle('off', !b || level < .9); if (b) label(go, b, c);
+    const b = drawn === now && paper.button; go.classList.toggle('off', !b || level < .15); if (b) label(go, b, c);
     const over = !held && at && under(at); frame.style.cursor = held?.id >= 0 && paper.drags ? 'grabbing' : over ? paper.drags ? 'grab' : 'pointer' : '';
     // He does what the picture asks of him, and only while it is on.
     const { at: spot, aim, cube, caught, ...rest } = drawn === now && level > .5 ? paper.act : {}, eyes = [hx + 114 * px, hy + 80 * px];
     if (caught) mascot?.caught();
-    mascot?.act({ ...rest, aim: aim ? clamp(Math.atan2(hx + 60 * px - aim[0], hy + 150 * px - aim[1]), .06, .5) : null, cube: cube ? { x: (cube.x - hx) / px - 14, y: (cube.y - hy) / px - 12, s: cube.s / px, light: level } : null });
+    mascot?.act({ ...rest, aim: aim ? clamp(Math.atan2(hx + 60 * px - aim[0], hy + 150 * px - aim[1]), .06, .24) : null, cube: cube ? { x: (cube.x - hx) / px - 14, y: (cube.y - hy) / px - 12, s: cube.s / px, light: level } : null });
     // He looks at a pointer that is moving, or else at whatever is going on in the picture.
     if (intro < JUMP) mascot?.look(innerWidth < 850 ? 0 : -.6, -.9);
     else if (spot && !(at && t - moved < 1)) { const dx = spot[0] - eyes[0], dy = spot[1] - eyes[1], far = Math.max(Math.hypot(dx, dy), 30 * px); mascot?.look(dx / far, dy / far); }

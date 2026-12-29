@@ -1,4 +1,5 @@
 import { test, expect, rpc, download, wav } from "./fixture.mjs";
+import { wavHeader } from "../../src/tools/encode-wav.js";
 
 const STUB_WORKER = `
 self.onmessage = (event) => {
@@ -115,6 +116,35 @@ test("Remove Background Music runs the sample, switches A/B/C tracks and fits mo
   }
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(2);
+});
+
+test("@remove-music a center-only recording survives in the two saved stereo stems", async ({ page }) => {
+  await routeMusicWorker(page);
+  await page.goto("/remove-music");
+  const panel = page.locator('main[data-panel="remove-music"]');
+  const frames = 44100, samples = new Int16Array(frames * 3);
+  for (let i = 0; i < frames; i++) samples[3 * i + 2] = Math.round(4000 * Math.sin(i / 23));
+  const buffer = Buffer.concat([Buffer.from(wavHeader(samples.byteLength, frames, 3)), Buffer.from(samples.buffer)]);
+  await panel.locator("input[type=file]").setInputFiles({ name: "center.wav", mimeType: "audio/wav", buffer });
+  const save = name => panel.getByRole("button", { name, exact: true });
+  await expect(save("Save voice WAV")).toBeEnabled({ timeout: 30000 });
+  const voice = await download(page, save("Save voice WAV"), /center-voice\.wav$/);
+  const music = await download(page, save("Save music WAV"), /center-music\.wav$/);
+  for (const stem of [voice, music]) {
+    expect(stem.readUInt16LE(22)).toBe(2);
+    expect(stem.readUInt32LE(24)).toBe(44100);
+    expect(stem.length).toBe(44 + frames * 4);
+  }
+  // Whichever stem receives the tone, their sum must retain the center in both channels.
+  for (const channel of [0, 1]) {
+    let error = 0;
+    for (let i = 0; i < frames; i++) {
+      const offset = 44 + i * 4 + channel * 2;
+      const mixed = voice.readInt16LE(offset) + music.readInt16LE(offset);
+      error += (mixed - samples[i * 3 + 2] * Math.SQRT1_2) ** 2;
+    }
+    expect(Math.sqrt(error / frames)).toBeLessThan(2);
+  }
 });
 
 test("Voice goes through cleanup to a checked transcript without cutting pauses", {

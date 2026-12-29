@@ -2,11 +2,45 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { audioFallback, mp4AudioToAdts } from "../src/tools/mp4-audio.js";
+import { mono } from "../src/tools/sound.js";
+import { decodeMediaTo16k } from "../src/tools/identify-speakers/player.js";
+import { decodeStereoAudio } from "../src/tools/remove-music.js";
 
 // A 2 s QuickTime clip with a video track and mono 16 kHz AAC, like the file an
 // iPhone capture screen returns. WebKit's decodeAudioData rejects the .mov
 // (EncodingError) but decodes the ADTS stream built here.
 const clip = readFileSync(new URL("./fixtures/camera-clip.mov", import.meta.url));
+
+for (const [tool, decode] of [
+  ["Clean Up Audio", file => mono(file, 48000)],
+  ["Identify Speakers", file => decodeMediaTo16k(file)],
+  ["Remove Background Music", file => decodeStereoAudio(file, 60)],
+]) {
+  test(tool + " only reads again for a possible MP4 audio fallback", async t => {
+    const previous = globalThis.OfflineAudioContext;
+    t.after(() => {
+      if (previous === undefined) delete globalThis.OfflineAudioContext;
+      else globalThis.OfflineAudioContext = previous;
+    });
+    globalThis.OfflineAudioContext = class {
+      constructor(channels, frames, rate) { this.rate = rate; }
+      async decodeAudioData(data) {
+        const first = new Uint8Array(data)[0];
+        structuredClone(data, { transfer: [data] });
+        if (first !== 0xff) throw new DOMException("Bad container", "EncodingError");
+        return { numberOfChannels: 1, sampleRate: this.rate, length: 10, getChannelData: () => new Float32Array(10) };
+      }
+    };
+    for (const bytes of [clip, "RIFF....WAVEbad data", "ID3 corrupt mp3", "bad"]) {
+      // The extension may be wrong. Decide from the bytes before the decoder detaches them.
+      const file = new File([bytes], "recording.bin");
+      const read = t.mock.method(file, "arrayBuffer");
+      if (bytes === clip) await decode(file);
+      else await assert.rejects(decode(file), { name: "EncodingError" });
+      assert.equal(read.mock.callCount(), bytes === clip ? 2 : 1);
+    }
+  });
+}
 
 test("the AAC track of a camera .mov becomes a valid ADTS stream", () => {
   const out = new Uint8Array(mp4AudioToAdts(clip));

@@ -188,7 +188,7 @@ for (const host of HOSTS) {
     await main.getByText("Clear downloads").click();
     await expect(main).toContainText(/Cleared|Nothing to clear|Site storage/);
     await main.getByText("Device & privacy").click();
-    // Voice has no brand button, so open the second row (not Voice).
+    // Open the second row, not Text to Speech, which the host call opens below.
     await main.locator(".lib-open").nth(1).click();
     await expect(main).not.toHaveAttribute("data-panel", "home");
     await expect(main).not.toHaveAttribute("data-panel", "voice");

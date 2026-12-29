@@ -1,6 +1,6 @@
 import { imageCompare } from "../ui/components/image-compare.js";
 import { el, button, line, nextTask, outputName, save, scrollSafe } from "./controls.js";
-import { raster, png, release, UPSCALE_LIMIT } from "./local-vision.js";
+import { raster, png, pngAndRelease, release, UPSCALE_LIMIT } from "./local-vision.js";
 import { nextSteps, resultFile } from "./next-steps.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
 import { enlargePhoto } from "./inference.js";
@@ -93,19 +93,21 @@ export async function upscale(ctx, file) {
 }
 async function enlarge(ctx, file, step) {
   if (file.size > MAX_UPSCALE_MB * 1e6)
-    throw Object.assign(new Error(`Choose a small image under ${MAX_UPSCALE_MB} MB.`), { code: "too_large" });
+    throw Object.assign(new Error(`Choose an image up to ${MAX_UPSCALE_MB} MB.`), { code: "too_large" });
   step("input_decode");
-  const source = await raster(file, (width, height) => {
+  let source = await raster(file, (width, height) => {
     if (Math.max(width, height) > MAX_UPSCALE_SIDE || width * height > MAX_UPSCALE_PIXELS)
       throw Object.assign(
         new Error(`This photo is ${width} × ${height} px. Try a smaller crop ${UPSCALE_LIMIT}.`),
-        { code: "too_large" },
+        { code: "too_large", pixels: [width, height] },
       );
-  }, { maxPixels: MAX_UPSCALE_PIXELS });
+  }, { maxPixels: MAX_UPSCALE_PIXELS, job: ctx });
   const { width, height } = source;
   let photo, disposed = false, retained = false;
   try {
-    const rgba = pixels(source).data;
+    const input = pixels(source), rgba = input.data;
+    let sourceLost = false;
+    source.addEventListener("contextlost", () => { sourceLost = true; });
     // Check for transparency before the pixels go to the model worker.
     let alpha = false;
     for (let i = 3; i < rgba.length && !alpha; i += 4) alpha = rgba[i] < 255;
@@ -113,21 +115,30 @@ async function enlarge(ctx, file, step) {
     const web = typeof __SITE_BUILD__ !== "undefined";
     const scale = 4;
     const expected = width * height * 48;
-    const enhanced = await enlargePhoto(ctx, { width, height, rgb: rgba });
+    let enhanced = await enlargePhoto(ctx, { width, height, rgb: rgba });
     ctx.signal.throwIfAborted();
     step("output");
     ctx.measure?.("upscale_invalid_detail", 1, enhanced?.length === expected ? 0 : 1);
     if (!enhanced || typeof enhanced.length !== "number" || enhanced.length < expected) {
       throw Object.assign(new Error("Could not upscale this photo. Try again."), { code: "inference_failed" });
     }
+    // The GPU can restart while the model is working. The worker received a
+    // copy, so the original pixels are still here even if the canvas is gone.
+    if (sourceLost || context2d(source).isContextLost?.()) {
+      release(source);
+      source = canvas(width, height);
+      source.className = "";
+      context2d(source).putImageData(input, 0, 0);
+    }
     photo = canvas(width * scale, height * scale);
     photo.className = "";
     const g = context2d(photo, { willReadFrequently: true });
     g.imageSmoothingQuality = "high";
     g.drawImage(source, 0, 0, photo.width, photo.height);
-    const base = pixels(photo);
-    const adjusted = g.createImageData(photo.width, photo.height);
-    const p = base.data, q = adjusted.data;
+    let base = pixels(photo);
+    // The website compares against the source canvas. Only chat needs the
+    // unmodified 4× pixels for a later Detail change or the Original button.
+    let adjusted = web ? base : g.createImageData(photo.width, photo.height);
     const viewport = el("div", alpha ? "enlargement alpha" : "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
@@ -147,6 +158,53 @@ async function enlarge(ctx, file, step) {
     });
     // Written out, not `web`, so the build can leave the view out of chat panels.
     const comparison = typeof __SITE_BUILD__ !== "undefined" && imageCompare(source, photo, alpha, on => tap(ctx, "photos.upscale_zoom", { on }));
+    const note = el("div", "note", web ? "" :
+      width + " × " + height + " → " + photo.width + " × " + photo.height + " px. Check fine edges and lettering at full size. Lower Detail if letters change.");
+    note.hidden = web;
+    // A GPU restart silently clears even a software-backed page canvas.
+    // The website has one finished PNG. Chat can redraw any Detail setting.
+    let saved, cleared = false;
+    const apart = typeof OffscreenCanvas === "function";
+    const lost = () => cleared || g.isContextLost?.();
+    const unavailable = () => Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
+    function fromPixels() {
+      if (!adjusted) throw unavailable();
+      const copy = apart ? new OffscreenCanvas(photo.width, photo.height) : canvas(photo.width, photo.height);
+      context2d(copy, { willReadFrequently: true }).putImageData(adjusted, 0, 0);
+      return copy;
+    }
+    async function fromPng() {
+      if (!saved) throw unavailable();
+      return raster(await saved, undefined, { maxSide: MAX_UPSCALE_SIDE * scale, apart });
+    }
+    async function restore(target, read) {
+      if (disposed) return;
+      let copy;
+      try {
+        copy = await read();
+        if (!disposed) {
+          const dest = context2d(target);
+          dest.globalCompositeOperation = "copy";
+          dest.drawImage(copy, 0, 0);
+          if (target === photo) cleared = !!dest.isContextLost?.();
+        }
+      } catch {
+        if (disposed) return;
+        note.textContent = "This picture was cleared. Choose the photo again.";
+        note.hidden = false;
+      } finally {
+        release(copy);
+      }
+    }
+    if (web) source.addEventListener("contextrestored", () => restore(source, () => raster(file, undefined, { apart, maxPixels: MAX_UPSCALE_PIXELS })));
+    photo.addEventListener("contextlost", () => { cleared = true; });
+    photo.addEventListener("contextrestored", () => {
+      if (disposed) return;
+      if (adjusted) {
+        g.putImageData(original ? base : adjusted, 0, 0);
+        cleared = false;
+      } else return restore(photo, fromPng);
+    });
     const dimensions = el("label", "photo-range", "Export width");
     const widthField = el("input");
     widthField.type = "number";
@@ -156,37 +214,50 @@ async function enlarge(ctx, file, step) {
     const heightLabel = el("span");
     dimensions.append(widthField, heightLabel);
     const outputHeight = () => Math.max(1, Math.round(widthField.valueAsNumber * photo.height / photo.width));
+    // Keep the same size and pixels through an asynchronous restore. Free
+    // temporary canvases before the host opens its save dialog.
+    async function render(job, w, h) {
+      if (w === photo.width && saved) return saved;
+      let resized, copy;
+      try {
+        if (lost()) copy = web ? await fromPng() : fromPixels();
+        job.signal.throwIfAborted();
+        if (w !== photo.width) {
+          resized = canvas(w, h);
+          const context = context2d(resized);
+          context.imageSmoothingQuality = "high";
+          context.drawImage(copy ?? photo, 0, 0, w, h);
+        }
+        const result = await png(resized ?? copy ?? photo);
+        if (web && !resized && !disposed) saved = Promise.resolve(result);
+        return result;
+      } finally {
+        release(resized);
+        release(copy);
+      }
+    }
     // Hand off exactly what Save PNG would produce, including the chosen width.
     async function exportPng(job, handoff = false) {
-      let resized;
       try {
-        if (disposed || !photo || !(photo.width > 0 && photo.height > 0)) {
-          throw Object.assign(new Error("Image is no longer available. Open the photo again."), { code: "invalid_state" });
-        }
+        if (disposed || !photo || !(photo.width > 0 && photo.height > 0)) throw unavailable();
         job.status?.(handoff ? "Preparing PNG…" : "Saving PNG...");
         // Save the pixels on screen, including a Detail move that is still drawing.
         await redrawing;
         job.signal.throwIfAborted();
         const w = widthField.valueAsNumber;
-        let result;
-        if (w === photo.width) result = await png(photo);
-        else {
-          resized = canvas(w, outputHeight());
-          const context = context2d(resized);
-          context.imageSmoothingQuality = "high";
-          context.drawImage(photo, 0, 0, w, resized.height);
-          result = await png(resized);
-          release(resized);
-          resized = null;
-        }
+        const result = await render(job, w, outputHeight());
         job.signal.throwIfAborted();
+        if (disposed) throw unavailable();
         const name = outputName(file.name, "upscaled.png", w === photo.width ? `enlarged-${scale}x.png` : "resized.png");
         if (handoff) return resultFile(result, name, "image/png");
         job.exportReady();
         await save(result, name);
       } catch (err) {
-        if (resized) release(resized);
         failed(job, "export", err);
+        // A denied download is a save failure. Passing the SecurityError to
+        // the studio would tell the person local inference was blocked.
+        if (!handoff && err?.name === "SecurityError")
+          throw markReported(new Error("Could not save this PNG. Try again.", { cause: err }));
         throw err;
       }
     }
@@ -215,6 +286,7 @@ async function enlarge(ctx, file, step) {
     };
     let original = false, drawn, redrawing;
     function show(next) {
+      const changed = original !== next;
       original = next;
       before.setAttribute("aria-pressed", original);
       after.setAttribute("aria-pressed", !original);
@@ -222,11 +294,12 @@ async function enlarge(ctx, file, step) {
       if (detail) detail.field.disabled = original;
       widthField.oninput();
       // A redraw in progress paints the enhanced photo when it is whole.
-      if (original || !redrawing) g.putImageData(original ? base : adjusted, 0, 0);
+      if (changed && (original || !redrawing)) g.putImageData(original ? base : adjusted, 0, 0);
     }
     // A whole photo takes longer than a frame, several on a phone, so work in slices of a few
     // milliseconds and let the thumb move between them. Positions passed meanwhile are skipped.
     async function redraw() {
+      const p = base.data, q = adjusted.data;
       const position = () => detail?.field.value ?? "100";
       while (!disposed && drawn !== position()) {
         drawn = position();
@@ -250,13 +323,20 @@ async function enlarge(ctx, file, step) {
     await draw();
     ctx.signal.throwIfAborted();
     show(false);
+    // Snapshot before showing Save. Don't hold up the preview while encoding
+    // or keep up to 67 MB of scratch pixels. Save retries a failed encoding.
+    if (web) {
+      saved = lost() ? pngAndRelease(fromPixels()) : png(photo);
+      saved.catch(() => { saved = null; });
+      base = adjusted = enhanced = null;
+    }
     ctx.show(...(web ? [comparison] : [line(before, after), viewport, detail.wrap]),
-      // The website shows the labelled divider and the export size right here.
-      el("div", "note", web ? "Zoom in to check small text." :
-        width + " × " + height + " → " + photo.width + " × " + photo.height + " px. Check fine edges and lettering at full size. Lower Detail if letters change."),
-      dimensions, web ? line(saveButton) : line(zoom, saveButton), ...(next ? [next] : []));
+      // The website shows the labelled divider, zoom and export size, so its note
+      // stays hidden unless a cleared picture needs explaining.
+      note, dimensions, web ? line(saveButton) : line(zoom, saveButton), ...(next ? [next] : []));
     ctx.cleanup(() => {
       disposed = true;
+      saved = null;
       if (web) release(source);
       release(photo);
     });

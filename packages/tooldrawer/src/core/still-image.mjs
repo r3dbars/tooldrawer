@@ -1,32 +1,37 @@
-import { open, readFile } from "node:fs/promises";
+import { openAsBlob } from "node:fs";
+import { readFile } from "node:fs/promises";
 import sharp from "sharp";
 import { parseHevcStill, shouldDecodeHevc } from "../shared/heif.js";
+import { incompleteImage } from "../shared/image-copy.js";
+import { corruptInput } from "./errors.mjs";
 import { imageError } from "./image-error.mjs";
 import { readHeicRgba } from "./heic-read.mjs";
 
-export async function readFileHead(path, n = 64) {
-  const fh = await open(path, "r");
+export async function readImageHeader(path, n = 64) {
   try {
-    const buf = Buffer.alloc(n);
-    const { bytesRead } = await fh.read(buf, 0, n, 0);
-    return buf.subarray(0, bytesRead);
-  } finally {
-    await fh.close();
+    const file = await openAsBlob(path);
+    const bytes = await file.slice(0, n).arrayBuffer();
+    const kind = await incompleteImage(file, new DataView(bytes, 0, Math.min(12, bytes.byteLength)));
+    if (kind) throw corruptInput(`This ${kind} is incomplete.`, "Wait for the copy or download to finish, then use the complete file.");
+    return Buffer.from(bytes);
+  } catch (err) {
+    throw imageError(err);
   }
 }
 
 export async function openStillRgba(path, { failOn = "error", limitInputPixels, autoOrient = true, signal } = {}) {
-  const peek = await readFileHead(path);
-  if (shouldDecodeHevc(peek, { name: path })) {
-    const still = parseHevcStill(await readFile(path));
-    if (still) return readHeicRgba(still, { path, signal, limitInputPixels });
-  }
   try {
+    const peek = await readImageHeader(path);
+    if (shouldDecodeHevc(peek, { name: path })) {
+      const still = parseHevcStill(await readFile(path));
+      if (still) return await readHeicRgba(still, { signal, limitInputPixels });
+    }
     let image = sharp(path, { failOn, limitInputPixels });
     if (autoOrient) image = image.rotate();
     const decoded = await image.toColorspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
     return { data: decoded.data, width: decoded.info.width, height: decoded.info.height, info: decoded.info };
   } catch (err) {
-    throw imageError(err, path);
+    signal?.throwIfAborted();
+    throw imageError(err);
   }
 }

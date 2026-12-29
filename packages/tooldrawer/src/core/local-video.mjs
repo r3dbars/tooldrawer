@@ -11,13 +11,17 @@ import { keptFromCuts, tidyRanges } from "../shared/cut-ranges.js";
 import { precisePieces } from "../shared/cuts.js";
 import { applyEdits, createEdits } from "../shared/edits.js";
 import { splitScenes } from "./split-scenes.mjs";
+import { step } from "./stage.mjs";
+import { layoutError, timingError } from "./subtitle-input.mjs";
+import { checkVideoSize, missingFFmpeg, probeVideo, source, videoTrack } from "./video-input.mjs";
 import { VIDEO_AUDIO_FILTER } from "./audio.mjs";
 import { captionWords } from "./caption-cache.mjs";
 import { saveMp4 } from "./video-output.mjs";
 import { CAPTION_FILES, VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 
+export { source };
+
 const execute = promisify(execFile);
-export const source = path => ["-protocol_whitelist", "file", "-f", /[.](?:webm|mkv)$/i.test(path) ? "matroska" : "mov", "-i", path];
 const failed = () => new ToolError("Local video processing failed.", {
   hint: "Check the video, temporary space, FFmpeg and ffprobe. FFmpeg needs libx264 and AAC.",
 });
@@ -59,14 +63,14 @@ export async function videoPcm(path, signal) {
       "-vn", "-map", "0:a:0", "-af", VIDEO_AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], {
       signal, encoding: "buffer", maxBuffer: (limit + 16000) * 4,
     });
-    if (stdout.length > (limit + 1600) * 4) throw inputError("Word timing supports up to 30 minutes of audio.");
+    if (stdout.length > (limit + 1600) * 4) throw inputError("Word timing supports up to 30 minutes of audio.", "Trim the video to 30 minutes or less.");
     return new Float32Array(stdout.buffer, stdout.byteOffset, stdout.length / 4);
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof ToolError) throw error;
     if (error.code === "ENOENT") throw unsupportedError("Install FFmpeg to read the video.");
-    if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw inputError("Word timing supports up to 30 minutes of audio.");
-    throw inputError("Could not decode the audio. Choose a video with speech.");
+    if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw inputError("Word timing supports up to 30 minutes of audio.", "Trim the video to 30 minutes or less.");
+    throw inputError("Could not decode the audio.", "Choose a video with speech or export a new MP4 with sound.");
   }
 }
 
@@ -155,33 +159,33 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
   const output = join(dir, "out.mp4");
   const run = async (cmd, args, maxBuffer = 1048576) =>
     (await execute(cmd, ["-v", "error", ...args], { cwd: dir, signal, encoding: "buffer", maxBuffer })).stdout;
-  const probe = async path => JSON.parse(await run("ffprobe", ["-show_entries", "stream=codec_type,codec_name,width,height,nb_frames,sample_rate,start_time,duration:stream_side_data=rotation:format=duration,start_time", "-of", "json", ...source(path)]));
   try {
     tell({ stage: "start", message: tool === "reframe-video" ? "Using FFmpeg to fit the whole picture without speaker tracking" : "Using local speech analysis and FFmpeg" });
-    const info = await probe(inputPath);
+    const info = await probeVideo(inputPath, signal);
     const duration = Number(info.format.duration);
-    const video = info.streams.find(s => s.codec_type === "video");
-    const maxMinutes = tool === "edit-video" ? 5 : 30;
-    if (!video || !(duration > 0 && duration <= maxMinutes * 60) || video.width > 4096 || video.height > 4096) {
-      throw inputError("For FFmpeg, choose a video up to " + maxMinutes + " minutes and 4096 pixels per side.");
-    }
+    const video = videoTrack(info.streams);
     const audioStream = info.streams.find(s => s.codec_type === "audio");
     // FFmpeg rebases both streams to the container start, which can be nonzero.
     const firstPicture = captions && Number(audioStream?.start_time) < Number(video.start_time)
       ? Number(video.start_time) - Number(info.format.start_time) : 0;
-    if (firstPicture > duration) throw inputError("The first picture starts after the video ends.");
     if (Math.abs(video.side_data_list?.find(s => s.rotation)?.rotation) % 180 === 90) {
       [video.width, video.height] = [video.height, video.width];
     }
-    if (captions?.scenes?.at(-1)?.end > duration + 0.1) throw inputError("The layout extends past this video.");
-    if (captions?.previewStart >= duration) throw inputError("Preview starts after the video ends.");
-    let reviewed;
-    if (captions?.timings) {
-      try { reviewed = readWordTimes(captions.timings, duration); }
-      catch { throw inputError("Choose ordered timed words that fit this video."); }
-    }
+    const reviewed = await step("input_read", () => {
+      checkVideoSize(video, duration, tool === "edit-video" ? 5 : 30);
+      if (firstPicture > duration) throw inputError("The first picture starts after the video ends.");
+      if (captions?.scenes?.at(-1)?.end > duration + 0.1) throw layoutError("The layout extends past this video.");
+      if (captions?.previewStart >= duration) throw inputError("Preview starts after the video ends.");
+      if (captions?.timings) {
+        try { return readWordTimes(captions.timings, duration); }
+        catch { throw timingError(); }
+      }
+      if (tool !== "reframe-video" && !analysis && !audioStream) {
+        throw inputError("This video has no audio track.",
+          captions ? "Choose a video with speech or supply timed words." : "Choose a video with speech.");
+      }
+    });
     if (captions?.dryRun) {
-      if (!reviewed && !info.streams.some(s => s.codec_type === "audio")) throw inputError("Choose a video with speech or supply timed words.");
       return { tool, dryRun: true, engine: "ffmpeg", plannedOutput: outPath, durationSec: duration,
         width: video.width, height: video.height, needsRecognition: !reviewed };
     }
@@ -203,7 +207,6 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     } else {
       let pcm;
       if (!captions?.timings && !analysis) {
-        if (!info.streams.some(s => s.codec_type === "audio")) throw inputError("Choose a video with speech or supply timed words.");
         if (captions) pcm = await videoPcm(inputPath, signal);
         else {
           const audio = await run("ffmpeg", [...args, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], 20000000);
@@ -288,7 +291,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
     if (copyAudio) args.push("-movie_timescale", audioStream.sample_rate);
     await run("ffmpeg", [...args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a",
       copyAudio ? "copy" : "aac", "-movflags", "+faststart", output]);
-    const check = await probe(output);
+    const check = await probeVideo(output, signal, true);
     const durationSec = Number(check.format.duration);
     if (!(durationSec > 0) || !check.streams.some(s => s.codec_type === "video") ||
         (audioStream && tail !== "silent" && !check.streams.some(s => s.codec_type === "audio"))) throw failed();
@@ -306,8 +309,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
   } catch (error) {
     signal.throwIfAborted();
     if (error.code === "ENOENT" && ["ffmpeg", "ffprobe"].includes(error.path)) {
-      throw unsupportedError("Video processing needs FFmpeg and ffprobe or Google Chrome.",
-        "Install FFmpeg with ffprobe for short MP4 clips, or get Google Chrome from https://www.google.com/chrome.");
+      throw missingFFmpeg();
     }
     throw error instanceof ToolError ? error : failed();
   } finally {

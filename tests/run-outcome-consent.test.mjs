@@ -52,6 +52,7 @@ test("a card tells the chat how a run ended, until the person turns Card diagnos
 
   // Later runs after opt-out also send nothing.
   metrics.begin("voice", "script")("failed");
+  metrics.fileRejected("transcribe", "empty_input");
   await settle();
   assert.equal(sent.length, 1, "no outcome after Card diagnostics is turned off");
 
@@ -90,9 +91,19 @@ test("a card tells the chat how a run ended, until the person turns Card diagnos
   try {
     metrics.begin("voice", "script")("ready");
     metrics.outcome("export", "voice")("browser_started", { format: "audio" });
+    metrics.fileRejected("transcribe", "unsupported_format");
     await settle();
     assert.equal(sent.length, 2, "GPC blocks both runEnded and resultSaved");
   } finally {
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: prevNav });
   }
+
+  // A rejected file never starts inference, but the chat can still see why it failed.
+  metrics.opened("transcribe", "route");
+  metrics.fileRejected("transcribe", "empty_input");
+  await settle();
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent.at(-1), {
+    tool: "transcribe", status: "failed", err_code: "empty_input", stage: "read", ms_band: "under_1s", saved: "no",
+  });
 });

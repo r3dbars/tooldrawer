@@ -10,11 +10,13 @@ import {
   REMOVE_MUSIC_FOLDER,
   fetchAsset,
   findCachedAsset,
+  inspectCachedAsset,
+  modelFor,
   getCacheDir,
   saveModel,
 } from "./assets.mjs";
 import { ToolError, inputError } from "./errors.mjs";
-import { prepareOriginModels } from "./origin-assets.mjs";
+import { originCacheStatus, prepareOriginModels } from "./origin-assets.mjs";
 import { prepareReframeModels, reframeCacheStatus } from "./reframe-assets.mjs";
 import { CAPTION_FILES, VIDEO_FILES, fetchVideoFile } from "./video-assets.mjs";
 import { resolveVoice } from "../tools/voices.mjs";
@@ -45,6 +47,84 @@ const isSaved = {
   "edit-video": async () => (await Promise.all(VIDEO_FILES.map(([model, file]) => findCachedAsset(model, file, { sizeOnly: true })))).every(Boolean),
   "reframe-video": async () => (await reframeCacheStatus()).ready,
 };
+
+function assetsFor(tool, voice) {
+  const video = tool === "edit-video" || tool === "add-captions";
+  const [key, ...names] = video ? [] : PREPARE_TARGETS[tool];
+  const files = tool === "add-captions" ? CAPTION_FILES : video ? VIDEO_FILES : names.map(name => [key, name]);
+  const voiceId = tool === "speak" ? resolveVoice(voice) : undefined;
+  if (voiceId) files.push([key, `voices/${voiceId}.bin`]);
+  return { files, voiceId };
+}
+
+async function inspectOrigin(tool, check, signal) {
+  if (check) return check();
+  if (tool === "reframe-video") return reframeCacheStatus({ signal });
+  const [folder, , pins] = ORIGIN_PREPARE_TARGETS[tool];
+  return originCacheStatus(folder, pins, { signal });
+}
+
+// Doctor and batch previews use the same pins as cache prepare. The full
+// doctor can skip hashing large video files. A batch verifies every requested
+// copy and checks just the selected speech preset.
+async function inspectPins({ tool, voice, solidBackground }, { inspectAsset, inspected, statuses, sizeOnlyVideo, signal }) {
+  if (tool === "clean-audio" || (tool === "cutout" && solidBackground)) return { files: [] };
+  if (tool === "reframe-video" || Object.hasOwn(ORIGIN_PREPARE_TARGETS, tool)) {
+    return inspectOrigin(tool, statuses[tool], signal);
+  }
+  const { files, voiceId } = assetsFor(tool, voice);
+  const model = PREPARE_TARGETS[tool]?.[0] ?? null;
+  const preferCompact = tool === "speak";
+  const pins = [];
+  for (const [key, name] of files) {
+    signal?.throwIfAborted();
+    const pin = modelFor(key).files[name];
+    const shared = inspected.has(pin.sha256);
+    if (!shared) {
+      const verdict = await inspectAsset(key, name, { preferCompact, sizeOnly: !model && sizeOnlyVideo, signal });
+      inspected.set(pin.sha256, verdict.status);
+    }
+    const status = inspected.get(pin.sha256);
+    pins.push({
+      bytes: pin.bytes, transfer: preferCompact && pin.compact ? pin.compact.bytes : pin.bytes,
+      cached: status === "verified" || status === "found", corrupt: status === "corrupt", shared,
+    });
+  }
+  return { files: pins, model, voiceId };
+}
+
+export async function inspectModels(steps, {
+  inspectAsset = inspectCachedAsset, statuses = {}, sizeOnlyVideo = false, signal,
+} = {}) {
+  const size = list => list.reduce((n, file) => n + file.bytes, 0);
+  const options = { inspectAsset, inspected: new Map(), statuses, sizeOnlyVideo, signal };
+  const inventory = [], downloads = [];
+  let missingBytes = 0, estimatedDownloadBytes = 0;
+  for (const step of steps) {
+    signal?.throwIfAborted();
+    const { files, model = null, voiceId } = await inspectPins(step, options);
+    const missing = files.filter(file => !file.cached);
+    const found = files.length - missing.length;
+    const corrupt = missing.filter(file => file.corrupt).length;
+    const status = !files.length ? "bundled" : corrupt ? "corrupt" : missing.length ? "missing" : "ready";
+    const row = {
+      tool: step.tool, model, status, files: files.length,
+      ...(model || !files.length || !sizeOnlyVideo ? { verified: found } : { verified: null, found }),
+      ...(corrupt && { corrupt }),
+    };
+    inventory.push({ row, missingBytes: size(missing), totalBytes: size(files), voiceId });
+
+    // Shared assets count toward each tool's requirements but only once in
+    // the batch. Compact transfers can be smaller than the installed files.
+    const unique = missing.filter(file => !file.shared);
+    missingBytes += size(unique);
+    const bytes = unique.reduce((n, file) => n + (file.transfer ?? file.bytes), 0);
+    if (bytes) downloads.push({ tool: step.tool, bytes });
+    estimatedDownloadBytes += bytes;
+  }
+  signal?.throwIfAborted();
+  return { inventory, missingBytes, downloads, estimatedDownloadBytes };
+}
 
 // Check for a usable video engine before downloading models.
 async function checkBeforeDownload(tool, checkVideo, { offline, signal }) {
@@ -111,10 +191,7 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   if (!video && !Object.hasOwn(PREPARE_TARGETS, tool)) {
     throw inputError(`Choose one of: ${LOCAL_TOOLS.map((item) => item.cliName).join(", ")}, or all.`);
   }
-  const [key, ...names] = video ? [] : PREPARE_TARGETS[tool];
-  const files = tool === "add-captions" ? CAPTION_FILES : video ? VIDEO_FILES : names.map(name => [key, name]);
-  const voiceId = tool === "speak" ? resolveVoice(voice) : undefined;
-  if (voiceId) files.push([key, `voices/${voiceId}.bin`]);
+  const { files, voiceId } = assetsFor(tool, voice);
   if (video) await checkBeforeDownload(tool, checkVideo, options);
   const hashes = [];
   for (const [model, file] of files) {

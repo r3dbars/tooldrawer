@@ -14,12 +14,26 @@ const tasks = [
   ["when does the red bicycle appear in my video", "find-moments"],
   ["show me where the dog jumps in this footage", "find-moments"],
   ["find the parts of the video where the cat appears", "find-moments"],
+  ["find the red car in this video", "find-moments"],
+  ["locate a striped umbrella in my footage", "find-moments"],
+  ["spot the dog in the clip", "find-moments"],
+  ["find an orange traffic cone in my footage", "find-moments"],
   ["keep the person talking centered in my phone video", "reframe-video"],
   ["take out the dead air in my podcast", "clean-audio"],
   ["tighten up the long silences in my video", "edit-video"],
   ["make the words appear as they are spoken on this video", "add-captions"],
   ["make this tiny photo twice the size", "upscale"],
 ];
+
+test("searches for words, audio or metadata do not become visual searches", () => {
+  for (const query of [
+    "find the word red in this video", "locate the song in my footage",
+    "find a speaker by name in the clip", "find the frame rate in the video",
+    "locate an email address in the footage",
+  ]) {
+    assert.ok(!searchLocalTools(query).matches.some(tool => tool.cliName === "find-moments"), query);
+  }
+});
 
 const unsupported = [
   "split each speaker into a separate wav", "save each speaker as a separate audio file",
@@ -82,4 +96,27 @@ test("a restricted catalog blocks excluded direct calls, guesses and mixed batch
   await call("run_tool", { tool_id: "clean-audio" });
   await call("run_batch", { steps: ["clean_audio"] });
   assert.deepEqual(dispatched, ["clean_audio", "clean_audio", "run_batch"]);
+});
+
+test("a running server keeps the jobs and schemas enabled at setup", async (t) => {
+  const server = createMcpServer({ discoveryMode: "direct" });
+  t.after(() => server.close());
+  const captions = LOCAL_TOOLS.find(tool => tool.id === "add-captions");
+  // A defineTool entry can carry a function alongside its catalog metadata.
+  const tools = [{ ...structuredClone(captions), run() { assert.fail("discovery ran a job"); } }];
+  enableTwoStageDiscovery(server, { tools });
+  const handlers = server.server._requestHandlers;
+  const call = (name, args) => handlers.get("tools/call")({ method: "tools/call", params: { name, arguments: args } }, {});
+
+  // The host reuses its catalog to configure another session.
+  tools[0].jsonSchema.input.properties = {};
+  Object.assign(tools[0], LOCAL_TOOLS.find(tool => tool.id === "transcribe"));
+  const browse = await call("find_tool", { includeSchema: true });
+  assert.deepEqual(browse.structuredContent.matches.map(row => row.tool_id), ["add-captions"]);
+  assert.deepEqual(browse.structuredContent.matches[0].inputSchema, captions.jsonSchema.input);
+  const listed = await handlers.get("tools/list")({ method: "tools/list", params: {} }, {});
+  const steps = listed.tools.find(tool => tool.name === "run_batch").inputSchema.properties.steps;
+  assert.deepEqual(steps.items.enum, ["add-captions", "add_captions"]);
+  assert.equal((await call("run_tool", { tool_id: "transcribe" })).isError, true);
+  assert.equal((await call("run_tool", { tool_id: "add-captions" })).structuredContent.status, "awaiting_input");
 });

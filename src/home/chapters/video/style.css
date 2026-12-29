@@ -79,7 +79,9 @@
 @media(min-width:2000px){.video:where(html:not(.js) *,.flat *) .clip{--dot:4px}}
 /* Without motion, but with the stage, the tools lie next to what they did: the magnet beside the heading, the stamp at the corner of the clip.
    These boxes say where. The frame needs none, it is around the clip. */
-@media(prefers-reduced-motion:reduce){.video:where(.js:not(.flat) *){
+/* A short, narrow window has no room to pin the heading, clip and controls
+   together. Let the person scroll through the same layout as reduced motion. */
+@media(prefers-reduced-motion:reduce), (max-width:519px) and (max-height:519px){.video:where(.js:not(.flat) *){
   .lie{display:block}
   .cap,.tag span{visibility:visible} /* index.js decides which one is there */
   .magnet{grid-column:2;grid-row:1;place-self:end;width:clamp(150px,14vw,280px);height:clamp(190px,18vw,360px);margin-right:4px}
@@ -91,12 +93,10 @@
 }}
 
 /* ---------- held, with three acts ---------- */
-@media(prefers-reduced-motion:no-preference){.video.video:where(.js:not(.flat) *){
+@media(prefers-reduced-motion:no-preference) and ((min-width:520px) or (min-height:520px)){.video.video:where(.js:not(.flat) *){
   /* Where the heading begins, its size, and where it ends. The size of the host's words. Where the tall clip begins. */
   --top:max(98px,calc(7.200*var(--v)));--big:max(40px,calc(6.100*var(--v)));--below:calc(var(--top) + .98*var(--big));
   --word:calc(3.150*var(--v));--clip:max(100px,calc(50svh - 22.300*var(--v)));--low:clamp(20px,5.200svh,64px);
-  /* On a screen of more than 2560 by 1400 the page's own margins would push the heading into the clip. The two need 89v. */
-  --edge:max(var(--gut),min(calc((100vw - var(--wide))/2 + var(--gut)),calc((100vw - 89*var(--v))/2)));
   height:calc(100vh + var(--hold)*100vh);height:calc(100svh + var(--hold)*100svh);
   >.pin{display:block;position:sticky;height:100vh;height:100svh;min-height:520px;padding:0}
   .start{top:calc(var(--at)*var(--hold)*100svh)}
@@ -128,6 +128,9 @@
   .grab:not(.away){pointer-events:auto}
   .tag{position:absolute;width:calc(60*var(--v));max-width:none;margin:0;right:var(--edge);top:calc(var(--clip) + 47.500*var(--v));font-size:calc(2*var(--v));letter-spacing:-.03em}
   .tag span{visibility:visible}
+
+  /* On a very large screen the page's margins would push the heading into the clip. The two need 89v, so everything here is a little smaller. index.js does the same. */
+  @media(min-width:2201px) and (min-aspect-ratio:1/1){--v:min(1vw,max(1.600svh,8.320px),calc((100vw - 2*var(--edge))/89))}
 
   .foot{position:absolute;display:flex;bottom:var(--low);pointer-events:none}
   .foot:not(.away)>*{pointer-events:auto} /* the empty space between them lies on the host, on the big button and on the clip */
@@ -161,6 +164,8 @@
     .foot{gap:14px}
     .side{flex-flow:row;gap:10px}
     .side .play{flex:none}
+    .act:last-child .side{width:100%;justify-content:center}
+    .act:last-child .side .play{min-width:15.600em}
   }
   @media(max-width:379px){
     .side .btn{font-size:15px;padding:0 11px;min-width:0}
@@ -201,7 +206,7 @@
     .wide{width:var(--broad);height:calc(var(--broad)*9/16);top:calc(var(--clip) + (var(--tall) - var(--broad)*9/16)/2)}
     .clip{--h:var(--tall);--w:calc(var(--tall)*9/16);--l:calc(100% - var(--edge) - 30*var(--v) - var(--tall)*9/32)}
     .tag{left:var(--edge);right:auto;width:max-content;text-align:left;top:calc(var(--below) + 36px);font-size:18px}
-    .foot{translate:0 calc(100svh - 520px);justify-content:flex-start;gap:28px} /* the stamp works at the right */
+    .foot{translate:0 calc(100svh - 520px);justify-content:flex-start;gap:28px;width:fit-content} /* keep the link clear of the play button */
     .listen{bottom:calc(var(--low) + 520px - 100svh)}
     .near{width:calc(38*var(--v));left:calc(100% - var(--edge) - 35*var(--v));top:66px}
     .foot .small{display:none}

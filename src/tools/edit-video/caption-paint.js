@@ -4,7 +4,7 @@ import { remapWords } from "./cut-ranges.js";
 
 export function readWordTimes(json, length) {
   const list = Array.isArray(json) ? json : json?.words;
-  const invalid = () => { throw Object.assign(new Error("Choose timed words for this video, or choose the video alone to transcribe it."), { plain: true, code: "unsupported_format" }); };
+  const invalid = () => { throw Object.assign(new Error("Choose timed words for this video. Check that each word has text, start and end times in seconds."), { plain: true, code: "unsupported_format" }); };
   if (!Array.isArray(list) || !list.length || list.length > 30000) invalid();
   return list.map((item, i) => {
     const { text, start, end } = item ?? {};

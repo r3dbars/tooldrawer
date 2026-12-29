@@ -123,6 +123,43 @@ test("@upscale the GPU and the CPU save the same picture", async ({ page, contex
   expect(result.mean).toBeLessThan(0.01);
 });
 
+test("@upscale a GPU restart after the preview keeps both pictures and both export widths", async ({ page, context }) => {
+  test.setTimeout(240_000);
+  const events = await reports(page);
+  await page.goto("/upscale");
+  test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
+  const studio = page.locator("main:not([hidden]) .studio");
+  const save = studio.getByRole("button", { name: "Save PNG", exact: true });
+  await studio.locator('input[type="file"]').setInputFiles(await photo(page));
+  await expect(save).toBeEnabled({ timeout: 150_000 });
+  await expect.poll(() => events.find(e => e.event === "run_finished")?.backend).toBe("webgpu");
+
+  // Don't read the canvases or save a copy before the restart. A cleared
+  // canvas still produces a valid PNG with precisely the right dimensions.
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Browser.crashGpuProcess");
+  await expect.poll(() => page.evaluate(async () => !!(await navigator.gpu?.requestAdapter())), { timeout: 20_000 }).toBe(true);
+  for (const [width, height] of [[2400, 1680], [300, 210]]) {
+    if (width === 300) await studio.getByRole("spinbutton", { name: /Export width/ }).fill(String(width));
+    const bytes = await download(page, save, /\.png$/);
+    const saved = await page.evaluate(async base64 => {
+      const bitmap = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
+      const { width, height } = bitmap;
+      const g = new OffscreenCanvas(width, height).getContext("2d");
+      g.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const [r, green, b, a] = g.getImageData(width * 0.525, height / 2, 1, 1).data;
+      return { width, height, clear: g.getImageData(1, 1, 1, 1).data[3], red: r > 120 && green < 110 && b < 100 && a === 255 };
+    }, bytes.toString("base64"));
+    expect.soft(saved).toEqual({ width, height, clear: 0, red: true });
+  }
+  await expect.poll(() => studio.locator(".compare-side canvas").evaluateAll(nodes => nodes.map(c => {
+    const g = c.getContext("2d");
+    const [r, green, b, a] = g.getImageData(c.width * 0.525, c.height / 2, 1, 1).data;
+    return g.getImageData(1, 1, 1, 1).data[3] === 0 && r > 120 && green < 110 && b < 100 && a === 255;
+  }))).toEqual([true, true]);
+});
+
 const device = "webgpu: { device: { lost: new Promise(() => {}), pushErrorScope() {}, popErrorScope: async () => null } }";
 const failures = {
   "cannot start": "export const env = { wasm: {} }; export const InferenceSession = { create: async () => { throw Error('Failed to create a WebGPU device'); } };",

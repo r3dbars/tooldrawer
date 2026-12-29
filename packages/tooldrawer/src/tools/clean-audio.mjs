@@ -2,6 +2,7 @@ import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Rnnoise } from "@shiguredo/rnnoise-wasm";
+import { noteInference } from "../core/stage.mjs";
 import { noteModel } from "../core/diagnostics.mjs";
 import { bundledRnnoise } from "../core/model-identity.mjs";
 import { clock, openAudio, SampleQueue, toPcm16, writeMonoWav } from "../core/audio.mjs";
@@ -124,6 +125,7 @@ export async function createDenoiser(signal) {
           const sample = block[i + j];
           frame[j] = (Number.isFinite(sample) ? sample : 0) * 32768;
         }
+        if (framesProcessed === 1) noteInference();
         const heard = state.processFrame(frame);
         const at = i + tail.length - DELAY_SAMPLES;
         if (at < 0 || at >= length) continue;

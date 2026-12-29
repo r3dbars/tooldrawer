@@ -33,11 +33,13 @@ function sourceLinksInline(links) {
 
 function decisionLines(c) {
   const d = c.decision;
+  const rights = c.license.rights;
   return [
     `- **Proposed result** — ${c.job} Check by ${c.jobSpec.check}.`,
     `- **Input evidence** — pipeline \`${d.pipeline ?? "unknown"}\`, matched “${d.matchedTerms}”. Card languages: ${d.declaredLanguages.join(", ") || "unspecified"}. Proposed ${d.proposedInput} → ${d.proposedOutput}. Supported formats and limits remain ${d.supportedInputs}.`,
-    `- **Rights** — weight label ${c.license.label}, code label ${c.license.codeLabel ?? "unknown"}. Full terms unverified.`,
-    `- **Browser** — ${d.browser}. ${d.next}`,
+    `- **Rights** — weight label ${c.license.label}, code label ${c.license.codeLabel ?? "unknown"}, redistribution ${rights.redistribution}. Full terms and training permissions need review.`,
+    `- **Provenance** — base models ${rights.baseModels.join(", ") || "unspecified"}, declared datasets ${rights.datasets.join(", ") || "unspecified"}. See the pinned file listing for notices.`,
+    `- **Portability** — browser ${d.browser}, CPU ${d.cpu}, operators ${d.operators}, peak memory unmeasured. ${d.next}`,
     `- **Fallback to prove** — ${d.fallback}`,
   ];
 }
@@ -124,23 +126,43 @@ ${handoffCommand}
 `;
 }
 
-export function renderDiscoveryReport(result, { briefFiles = [] } = {}) {
+export function renderDiscoveryReport(result, { briefFiles = [], queue = null } = {}) {
   const lines = [];
   lines.push("# ToolDrawer On-Demand Model Discovery Report");
   lines.push("");
   lines.push(`- **Captured at:** ${result.capturedAt}`);
   lines.push(`- **Focus:** \`${result.focus}\`${result.customQuery ? ` (custom query: \`${result.customQuery}\`)` : ""}`);
-  lines.push(`- **Sample counts:** HF queries=${result.stats.hfQueries} (${result.stats.hfHits} raw hits, ${result.stats.hfInspected} inspected with \`?blobs=true\`), GitHub queries=${result.stats.ghQueries} (${result.stats.ghHits} raw hits, ${result.stats.ghInspected} release-checked), Papers=${result.stats.papersDaily} HF Daily + ${result.stats.papersArxiv} arXiv`);
+  const s = result.stats;
+  if (s.hfQueries != null) {
+    lines.push(`- **Sample counts** — HF ${s.hfQueries} queries, ${s.hfHits} hits, ${s.hfExcluded ?? 0} excluded before details, ${s.hfInspected} inspected. GitHub ${s.ghQueries} queries, ${s.ghHits} hits, ${s.ghInspected} release checks. Papers ${s.papersDaily} daily and ${s.papersArxiv} arXiv, ${s.papersSelected ?? "unknown"} selected.`);
+  }
   lines.push(`- **Evaluated unified candidates:** ${result.stats.unifiedCount} total → **Candidates ${result.stats.acceptedCount}**, **Held ${result.stats.reviewCount}**, **Rejected ${result.stats.rejectedCount}**, **Top picks ${result.stats.topCount}**`);
   if (result.warnings.length) {
     lines.push(`- **Harvest warnings:** ${result.warnings.join(" | ")}`);
+  }
+  if (result.daily) {
+    const d = result.daily;
+    lines.push("", "## Daily review", "");
+    lines.push(`**${d.jobs} jobs in queue.json** · ${d.new} new records · ${d.updated} updated · ${d.unchanged} unchanged · ${d.duplicate} same graph sets · ${d.excluded} excluded`);
+    lines.push("Each job has one lead. Check alternatives and holds before any trial. Sizes come from metadata. Device support and redistribution remain unverified.", "");
+    for (const item of queue?.items ?? []) {
+      const n = item.alternatives.length;
+      lines.push(`- **${item.jobCategory}** · \`${item.id}\` (${sourceLinksInline(item.sources)}) · ${item.change} · ${item.verdict} · ${n} alternative${n === 1 ? "" : "s"} · ${formatBytes(item.selectedBytes)} · ${item.weightLabel} · ${item.feasibility}`);
+    }
+    for (const c of [...result.shortlist, ...result.rejected]) {
+      if (c.discovery.change === "updated") {
+        const copy = c.discovery.duplicateOf ? " Matches " + c.discovery.duplicateOf + "." : "";
+        lines.push(`- Updated \`${c.id}\` since ${c.discovery.previousDay} — ${c.verdict}.${copy} ${c.decision.reasons.join(" ")}`);
+      }
+    }
+    lines.push("", "The sections below cover new and updated records. See candidates.json for all evidence, including repeats and exclusions.");
   }
   lines.push("");
   lines.push("## Top Candidates");
   lines.push("");
 
   if (!result.top.length) {
-    lines.push("No candidates cleared the metadata screen.");
+    lines.push(result.daily ? "No new or updated jobs qualified for a brief." : "No candidates cleared the metadata screen.");
   } else {
     lines.push("| Rank | Candidate | Obscure Job | Sources | License | Uncompressed Bytes | Feasibility | Overlap | Score |");
     lines.push("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
@@ -165,19 +187,22 @@ export function renderDiscoveryReport(result, { briefFiles = [] } = {}) {
     });
   }
 
-  lines.push("## Held for review", "");
-  for (const c of result.shortlist.filter(c => c.verdict === "review")) {
-    lines.push(`- \`${c.id}\` (${sourceLinksInline(c.links)}) — ${c.decision.reasons.join(" ")}`);
+  const changed = c => !result.daily || ["new", "updated"].includes(c.discovery.change);
+  const held = result.shortlist.filter(c => c.verdict === "review" && changed(c));
+  const rejected = result.rejected.filter(changed);
+  lines.push("", "## Held for review", "");
+  for (const c of held) {
+    lines.push(`- \`${c.id}\` (${sourceLinksInline(c.links)}) — ${c.jobCategory}, ${formatBytes(c.bytes.totalBytes)} selected, ${c.feasibility.tier}. Weight label ${c.license.label}, code label ${c.license.codeLabel ?? "unknown"}, redistribution ${c.license.rights.redistribution}. ${c.decision.reasons.join(" ")}`);
   }
-  if (!result.stats.reviewCount) lines.push("None.");
+  if (!held.length) lines.push("None.");
   lines.push("", "## Rejected Candidates (With Reasons)");
   lines.push("");
-  if (!result.rejected.length) {
-    lines.push("No candidates were rejected in this sample.");
+  if (!rejected.length) {
+    lines.push("None.");
   } else {
     lines.push("| Candidate | Source(s) | License | Bytes | Overlap | Rejection Reason(s) |");
     lines.push("| --- | --- | --- | --- | --- | --- |");
-    for (const r of result.rejected) {
+    for (const r of rejected) {
       const reasons = r.rejectReasons.join(" ").replaceAll("|", "\\|");
       lines.push(`| \`${r.id}\` | ${sourceLinksInline(r.links)} | \`${r.license.label}\` (${r.license.status}) | ${formatBytes(r.bytes.totalBytes)} | \`${r.overlap.status}\` | ${reasons} |`);
     }

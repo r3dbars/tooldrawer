@@ -132,6 +132,40 @@ test("a step after then can dominate the ranking even when the first job is miss
   assert.match(reply.note, /part of the request/);
 });
 
+test("words on the picture and a saved copy can describe one video, not a transcript", async () => {
+  const { find } = await directoryWithout(...directoryIds.filter(id => id !== "transcribe"));
+  for (const query of [
+    "Can you put the words on screen as I say them and save a captioned copy of my tutorial video?",
+    "Put the words on screen as I say them and save my video with burned in captions",
+  ]) {
+    assert.equal((await find(query, "/mcp")).readyNow[0].id, "add-captions");
+    const answer = await find(query);
+    assert.deepEqual(answer.readyNow, [], query);
+    assert.equal(answer.unsupported, "no-tool", query);
+  }
+  for (const query of [
+    "Turn speech into text and put captions on the video",
+    "Transcribe the recording and add captions to my video",
+    "Put captions on my video and send me a transcript",
+  ]) {
+    const answer = await find(query);
+    assert.deepEqual(idsOf(answer.readyNow), ["transcribe"], query);
+    assert.match(answer.note, /part of the request/, query);
+  }
+  const srt = await find("Save my video's captions as a separate SRT file");
+  assert.deepEqual(idsOf(srt.readyNow), ["transcribe"]);
+  assert.doesNotMatch(srt.note, /part of the request/);
+});
+
+test("local batch help stays within the tools the endpoint offers", async () => {
+  const { call } = await directoryWithout("clean-audio");
+  const denied = await call("run_batch");
+  assert.equal(denied.code, -32602);
+  assert.match(denied.message, /find_tool/);
+  assert.doesNotMatch(denied.message, /clean-audio/);
+  assert.match((await call("run_batch", {}, "/mcp")).message, /local server only/);
+});
+
 test("an input description or two parts of one edit do not imply an unavailable step", async () => {
   for (const [hidden, query, job] of [
     ["transcribe", "I have a transcript and I want it read aloud", "voice"],

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   buildOutcome, outcomeText, outcomeContext, msBand, runEnded, resultSaved, setOutcomeSink, resetOutcomes,
+  holdOutcomes, cancelOutcomes,
   latestOutcome, OUTCOME_STATUSES, MS_BANDS, OUTPUT_KINDS, OUTCOME_STAGES, OUTCOME_KEY, OUTCOME_META,
 } from "../src/ui/run-outcome.js";
 import { ERROR_CODES, ERROR_STAGES, RUN_MARK_STAGES } from "../src/telemetry/vocab.js";
@@ -154,6 +155,30 @@ test("the tracker coalesces a finish and a save into one delivery and skips repe
   setOutcomeSink(() => { throw new Error("host gone"); });
   runEnded("voice", "ready", { ms: 10 });
   await new Promise(r => setTimeout(r, 400));
+  resetOutcomes();
+});
+
+test("pending shares keep only the latest outcome and respect a diagnostics opt-out", async () => {
+  resetOutcomes();
+  const got = [];
+  setOutcomeSink(o => got.push(o));
+  const first = holdOutcomes();
+  const second = holdOutcomes();
+  runEnded("voice", "ready", { ms: 300 });
+  runEnded("transcribe", "ready", { ms: 1400 });
+  resultSaved("transcribe", "text");
+  await new Promise(r => setTimeout(r, 400));
+  second();
+  assert.deepEqual(got, []);
+  first();
+  assert.deepEqual(got, [{ tool: "transcribe", status: "ok", ms_band: "1_5s", output_kind: "text", saved: "yes" }]);
+
+  const finish = holdOutcomes();
+  runEnded("voice", "ready", { ms: 300 });
+  await new Promise(r => setTimeout(r, 400));
+  cancelOutcomes();
+  finish();
+  assert.equal(got.length, 1);
   resetOutcomes();
 });
 

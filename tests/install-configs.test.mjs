@@ -233,9 +233,12 @@ test("README, package README, llms-install.md, docs and /install match the catal
   }
 });
 
-test("setup offers the commands npm has and none it lacks", () => {
-  // 0.8.0 added edit-video. 0.9.0 added reframe-video and batch. 0.10.0 added captions. Newer dev tools are not on npm yet.
-  assert.deepEqual(NOT_ON_NPM.slice(0, 3), ["find-moments", "identify-speakers", "remove-music"]);
+test("setup offers the commands npm has and none it lacks", async () => {
+  // These calls are present in both npm 0.11.0 and 0.11.1.
+  for (const id of ["find-moments", "identify-speakers", "remove-music"]) {
+    assert.equal(INSTALL_TOOLS.find(tool => tool.path === "/" + id).local, id.replaceAll("-", "_"));
+    assert.ok(LOCAL_CLI_EXAMPLES[id]?.startsWith(LOCAL_PREFETCH.replace("--version", id + " ")));
+  }
   for (const { id, cliName } of LOCAL_TOOLS) {
     const page = id === "speak" ? "voice" : id;
     assert.equal(NOT_ON_NPM.includes(page), !Object.hasOwn(LOCAL_CLI_EXAMPLES, page), `${cliName} is offered through npx or listed in NOT_ON_NPM, never both`);
@@ -263,6 +266,11 @@ test("setup offers the commands npm has and none it lacks", () => {
   const page = installMarkdown("https://tooldrawer.app");
   assert.ok(page.includes(VIDEO_NOTE) && read("public/install.html").includes(VIDEO_NOTE));
   assert.ok(page.includes(BATCH_NOTE) && decodeHtml(read("public/install.html")).includes(BATCH_NOTE.replaceAll("`", "")));
+  const help = BATCH_NOTE.match(/`npx -y --ignore-scripts tooldrawer@latest ([^`]+)`/)?.[1];
+  assert.equal(help, "batch --help");
+  let usage = "";
+  assert.equal(await runCli(help.split(" "), { stdout: { write: text => { usage += text; } } }), 0);
+  assert.match(usage, /--steps/);
   assert.match(VIDEO_NOTE, /Reframe Video needs the same setup\. Its local command needs version 0\.9\.0 or later/);
   // Check capabilities by name. A newer server can list extra tools.
   const published = new Set([...INSTALL_TOOLS.map(tool => tool.local), "run_batch"]);
@@ -273,7 +281,7 @@ test("setup offers the commands npm has and none it lacks", () => {
   assert.match(SETUP_PROMPT, /0\.10\.0 or later/);
   const install = read("llms-install.md");
   for (const name of [...LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName), "run_batch"]) assert.ok(install.includes("`" + name + "`"), `llms-install.md: ${name}`);
-  assert.match(VIDEO_NOTE, /0\.12\.0 or later it also cuts chosen words by number\. To pick words on screen, open it in chat or on the website/);
+  assert.match(VIDEO_NOTE, /Cutting chosen words by number needs tooldrawer 0\.12\.0 or later\. To pick words on screen, open it in chat or on the website/);
   // It ships inside the package and can be read beside an older copy, so it says how to check.
   const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];
   for (const [title, command] of [["Clean up a video", "list"], ["Make a wide video vertical", "list"], ["Run the same steps on many files", "batch --help"]]) {

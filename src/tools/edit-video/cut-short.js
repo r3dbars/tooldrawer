@@ -60,44 +60,78 @@ function boxesIn(view) {
 }
 const inside = (view, type) => boxesIn(view).find(box => box.type === type)?.view;
 
-async function mp4Cut(read, size) {
+// Audio tools can still use a whole recording when only the pictures after
+// it are missing. Require proof from the sound track's own chunk offsets.
+// The caller may have the entire file, or just a prefix and a range reader.
+export async function missingMp4Audio(bytes, size = bytes.length, read) {
+  const type = String.fromCharCode(...bytes.subarray(4, 8));
+  if (!["ftyp", "moov", "wide", "free", "mdat"].includes(type)) return false;
+  try {
+    return await mp4Cut(async (at, count) => {
+      const part = at + count <= bytes.length || !read ? bytes.subarray(at, at + count) : await read(at, count);
+      return new DataView(part.buffer, part.byteOffset, part.byteLength);
+    }, size, true);
+  } catch {
+    return false; // An unreadable or unfamiliar index is for the decoder.
+  }
+}
+
+async function mp4Cut(read, size, audioOnly = false) {
   for (let at = 0; at + 8 <= size;) {
     const { type, head, length } = boxAt(await read(at, 16), 0, size - at), end = at + length;
     // An index at the front can be whole when the video after it is not. Without
     // one yet, or between fragments, the box that was cut is the proof.
-    if (end > size) return type === "mdat" || type === "moof" || type === "moov";
+    if (end > size) return !audioOnly && (type === "mdat" || type === "moof" || type === "moov");
     if (type === "moov" && length - head <= MAX_INDEX) {
       const index = await read(at + head, length - head);
-      if (boxesIn(index).some(box => box.type === "trak" && mediaEnd(box.view) > size)) return true;
-      if (!inside(index, "mvex")) return false;
+      for (const box of boxesIn(index)) {
+        if (box.type === "trak" && await missingSamples(box.view, audioOnly, read, size)) return true;
+      }
+      if (audioOnly || !inside(index, "mvex")) return false;
     }
-    if (type === "sidx" && length - head <= MAX_INDEX && end + listedBytes(await read(at + head, length - head)) > size) return true;
+    if (!audioOnly && type === "sidx" && length - head <= MAX_INDEX && end + listedBytes(await read(at + head, length - head)) > size) return true;
     at = end;
   }
   return false;
 }
 
-// Where the last byte of a picture or sound track belongs in the file.
-function mediaEnd(trak) {
+// Locate the last complete sample the track says should be in the file.
+async function missingSamples(trak, audioOnly, read, size) {
   const mdia = inside(trak, "mdia"), kind = inside(mdia, "hdlr").getUint32(8);
-  if (kind !== 0x76696465 && kind !== 0x736f756e) return 0; // "vide", "soun"
+  if (kind !== 0x736f756e && (audioOnly || kind !== 0x76696465)) return false; // "soun", "vide"
   const table = inside(inside(mdia, "minf"), "stbl"), sizes = inside(table, "stsz"), runs = inside(table, "stsc");
   const short = inside(table, "stco"), offsets = short ?? inside(table, "co64");
-  if (!sizes || !runs || !offsets) return 0;
+  if (!sizes || !runs || !offsets) return false;
   const same = sizes.getUint32(4), count = sizes.getUint32(8), last = runs.getUint32(4) - 1;
   const chunks = offsets.getUint32(4);
-  if (chunks > (offsets.byteLength - 8) / (short ? 4 : 8)) return 0;
-  let end = 0, sample = 0, run = 0;
+  if (chunks > (offsets.byteLength - 8) / (short ? 4 : 8)) return false;
+  let end = 0, lastBytes = 0, sample = 0, run = 0;
   for (let chunk = 0; chunk < chunks && sample < count; chunk++) {
     while (run < last && runs.getUint32(8 + (run + 1) * 12) <= chunk + 1) run++;
     const until = Math.min(count, sample + runs.getUint32(12 + run * 12));
-    if (until <= sample) return 0;
+    if (until <= sample) return false;
     let bytes = same * (until - sample);
     if (!same) for (let i = sample; i < until; i++) bytes += sizes.getUint32(12 + i * 4);
     sample = until;
-    if (bytes) end = Math.max(end, bytes + (short ? short.getUint32(8 + chunk * 4) : Number(offsets.getBigUint64(8 + chunk * 8))));
+    if (!bytes) continue;
+    const stop = bytes + (short ? short.getUint32(8 + chunk * 4) : Number(offsets.getBigUint64(8 + chunk * 8)));
+    if (stop > size) return true;
+    if (stop > end) {
+      end = stop;
+      lastBytes = same || sizes.getUint32(8 + sample * 4);
+    }
   }
-  return end;
+  // A copier can reserve the full size before writing the packets. Require
+  // a whole compressed packet and at least 1 KiB of zeroes at its position.
+  // Raw PCM silence, trailing file padding and unknown codecs do not count.
+  const length = Math.max(1024, lastBytes);
+  if (!lastBytes || length > WINDOW || length > end) return false;
+  const formats = inside(table, "stsd");
+  if (!formats || formats.byteLength < 16 || formats.getUint32(4) !== 1) return false;
+  const { type } = boxAt(formats, 8, formats.byteLength - 8);
+  if (!["avc1", "avc3", "hvc1", "hev1", "mp4a"].includes(type)) return false;
+  const tail = await read(end - length, length);
+  return tail.byteLength === length && new Uint8Array(tail.buffer, tail.byteOffset, length).every(byte => byte === 0);
 }
 
 // How far past itself a list of fragments says they reach.

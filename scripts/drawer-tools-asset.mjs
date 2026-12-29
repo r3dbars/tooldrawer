@@ -283,7 +283,7 @@ export function buildGuidePayloads() {
       title: data.title,
       description: data.description,
       path: "/" + id,
-      imagePath: "/art/" + id + ".webp",
+      imagePath: id === "generate-image" ? "/art/tools/generate-image.svg" : `/art/share/${id}.png`,
       schema: JSON.stringify(data.schema).replaceAll("<", "\\u003c"),
       html: renderGuide(id),
     });

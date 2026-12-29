@@ -1,5 +1,56 @@
+import { createHash } from "node:crypto";
 import { test, expect } from "../fixture.mjs";
+import { qaRunUrl } from "../../../scripts/loop/qa-run.mjs";
+import { cachedModel } from "../../../src/tools/cached-model.js";
 import models from "../../../src/tools/model-files.json" with { type: "json" };
+import { VIDEO_ASSETS } from "../../../src/tools/edit-video/assets.js";
+import { videoBucket } from "../../../src/tools/model-storage.js";
+
+test("@site a late cache read leaves another tab's completed repair usable offline", async ({ page, context, baseURL }) => {
+  const other = await context.newPage();
+  const data = [2, 5, 11, 23];
+  const file = {
+    key: new URL("/synthetic.bin", baseURL).href,
+    integrity: "sha256-" + createHash("sha256").update(Uint8Array.from(data)).digest("base64"),
+    data,
+  };
+  try {
+    // The same self-contained function that runs in the model workers.
+    await context.addInitScript({ content: `window.loadModel = ${cachedModel.toString()};` });
+    const url = qaRunUrl(new URL("/health", baseURL));
+    await Promise.all([page.goto(url), other.goto(url)]);
+    await page.evaluate(async ({ key, integrity, data }) => {
+      const cache = await caches.open("tooldrawer-compact-v1");
+      await cache.put(key, new Response(new Uint8Array(data.length)));
+      const match = Cache.prototype.match;
+      const reading = Promise.withResolvers(), resume = Promise.withResolvers();
+      Cache.prototype.match = async function (...args) {
+        const snapshot = await match.apply(this, args);
+        Cache.prototype.match = match;
+        reading.resolve();
+        await resume.promise;
+        return snapshot;
+      };
+      window.resumeRead = resume.resolve;
+      window.pendingRead = window.loadModel(key, integrity, data.length, undefined, () => {
+        throw Error("No connection");
+      });
+      await reading.promise;
+    }, file);
+    await other.evaluate(({ key, integrity, data }) =>
+      window.loadModel(key, integrity, data.length, undefined, () => Uint8Array.from(data)), file);
+    expect(await page.evaluate(async () => {
+      window.resumeRead();
+      return [...await window.pendingRead];
+    })).toEqual(data);
+    expect(await other.evaluate(async key => {
+      const saved = await (await caches.open("tooldrawer-compact-v1")).match(key);
+      return [...new Uint8Array(await saved.arrayBuffer())];
+    }, file.key)).toEqual(data);
+  } finally {
+    await other.close();
+  }
+});
 
 test("Clear cache removes local models and voices while preserving unrelated data", async ({ page }) => {
   await page.goto("/voice");
@@ -79,4 +130,23 @@ test("@voice clearing cached GPU weights respects the saved choice on the next P
   await expect.poll(() => page.evaluate(() => window.usedGpu)).toBe(false);
   await page.locator("#v-cancel").click();
   expect(await page.evaluate(() => localStorage.getItem("tooldrawer:voice-model"))).toBe("small");
+});
+
+test("@site a partial download under one megabyte is visible in both cache summaries", async ({ page }) => {
+  // Seed one small response in a multi-file model. Browser estimates can
+  // include overhead and unrelated storage, so make the estimate deterministic.
+  const file = VIDEO_ASSETS.find(f => !f.optional && f.path.startsWith("nano/"));
+  await page.goto("/support");
+  await page.evaluate(async ({ bucket, url }) => {
+    const cache = await caches.open(bucket);
+    await cache.put(url, new Response(new Uint8Array(18), { headers: { "content-length": "18" } }));
+  }, { bucket: videoBucket, url: file.url });
+  await page.addInitScript(() => { navigator.storage.estimate = async () => ({ usage: 18 }); });
+  await page.goto("/find-moments");
+  await page.getByRole("button", { name: "How it works" }).click();
+  const saved = page.locator(".saved-models");
+  await saved.locator("summary").click();
+  await expect(saved).toContainText("18 B saved for the models shown.");
+  await expect(saved).toContainText("Partly downloaded");
+  await expect(page.locator("#cacheInfo")).toHaveText("Local cache: <1 MB");
 });

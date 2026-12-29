@@ -71,25 +71,186 @@ describe("output path safety", () => {
     assert.throws(() => localPath("file://elsewhere.example/clip.wav"), { code: "invalid_input" });
   });
 
+  it("refuses to collapse a symlink followed by .. into a different folder", {
+    skip: process.platform === "win32" && "Windows resolves .. before traversing links",
+  }, async () => {
+    const cwd = await mkdtemp(path.join(dir, "parent-"));
+    const actual = path.join(cwd, "nested");
+    await mkdir(path.join(actual, "child"), { recursive: true });
+    await symlink(path.join(actual, "child"), path.join(cwd, "linked"), "dir");
+    const neighbor = path.join(cwd, "out.wav");
+    const intended = path.join(actual, "out.wav");
+    await writeFile(neighbor, "keep neighbor");
+    await writeFile(intended, "keep original");
+    const { code, json } = await runCli(["clean-audio", clip, "-o", "linked/../out.wav", "--overwrite", "--offline"], { cwd });
+    assert.equal(code, 2);
+    assert.match(json.error.message, /symbolic link/);
+    assert.equal(await readFile(neighbor, "utf8"), "keep neighbor");
+    assert.equal(await readFile(intended, "utf8"), "keep original");
+    assert.equal(localPath(cwd + "/nested/child/../out.wav"), intended);
+    assert.equal(localPath(cwd + "/linked/new.wav"), path.join(cwd, "linked", "new.wav"));
+  });
+
+  it("rejects remote URLs without making a local folder out of the scheme", async () => {
+    const cwd = await mkdtemp(path.join(dir, "local-only-"));
+    for (const url of ["https://example.com/private.wav", "s3://bucket.example/private.wav"]) {
+      const { code, json } = await runCli(["clean-audio", clip, "-o", url, "--offline"], { cwd });
+      assert.equal(code, 2);
+      assert.equal(json.error.code, "invalid_input");
+      assert.doesNotMatch(JSON.stringify(json.error), /private|example/);
+      assert.throws(() => localPath(url), { code: "invalid_input" });
+    }
+    assert.deepEqual(await readdir(cwd), []);
+    assert.equal(localPath("C://music/take.wav"), path.resolve("C://music/take.wav"));
+    assert.equal(localPath("a:b.wav"), path.resolve("a:b.wav"));
+  });
+
+  for (const command of ["upscale", "cutout"]) {
+    it(`${command} keeps damaged picture names and contents out of decoder errors`, async () => {
+      const input = path.join(dir, "private-name 旅.png");
+      await writeFile(input, "private-content");
+      const { code, json } = await runCli([command, input, "--offline"]);
+      assert.equal(code, 2);
+      assert.match(json.error.hint, /PNG/);
+      assert.doesNotMatch(JSON.stringify(json.error), /private-name|private-content/);
+    });
+  }
+
   it("saves under the file type a tool makes", async () => {
     const at = (name) => resolveOutputPath(clip, name && path.join(dir, name), "wav", "-clean");
     assert.equal(at(), path.join(dir, "clip-clean.wav"));
     assert.equal(at("done.WAV"), path.join(dir, "done.WAV"));
-    assert.equal(at("done.wav "), path.join(dir, "done.wav"), "a stray space is not part of the type");
+    assert.throws(() => at("done.wav "), { code: "invalid_input", message: /whitespace/ });
+    assert.equal(resolveOutputPath(clip, " done.wav", "wav"), path.resolve(" done.wav"));
     assert.equal(at("done"), path.join(dir, "done.wav"));
     assert.equal(at("take v1.2"), path.join(dir, "take v1.2.wav"));
     assert.throws(() => at("done.mp3"), (err) =>
-      err.code === "invalid_input" && /saves WAV files, not MP3/.test(err.message) && err.hint.includes(path.join(dir, "done.wav")));
+      err.code === "invalid_input" && /saves WAV files, not MP3/.test(err.message) && err.hint.includes(".wav") && !JSON.stringify(err).includes("done"));
     assert.throws(() => resolveOutputPath(clip, dir, "wav"), /is a directory/);
     assert.throws(() => resolveOutputPath(clip, "new-folder/", "wav"), /is a directory/);
   });
 
-  it("transcribe ignores a stray space around the output path", async () => {
+  it("a destination that cannot be resolved gets a private, actionable error", {
+    skip: process.platform === "win32" && "requires POSIX file name limits and symlinks",
+  }, async () => {
+    const loop = path.join(dir, "private-loop.wav");
+    await symlink(loop, loop);
+    for (const [target, fix] of [[loop, /different folder/], [path.join(dir, "private-" + "x".repeat(260) + ".wav"), /shorter file name/]]) {
+      const { code, json } = await runCli(["clean-audio", clip, "-o", target, "--offline"]);
+      assert.equal(code, 2);
+      assert.match(json.error.hint, fix);
+      assert.doesNotMatch(JSON.stringify(json), /private-/);
+    }
+  });
+
+  it("transcribe never replaces the trimmed sibling of an ambiguous output", async () => {
     const { transcribe } = await import("../src/tools/transcribe.mjs");
     const taken = path.join(dir, "taken.srt");
     await writeFile(taken, "kept");
-    await assert.rejects(transcribe({ inputPath: clip, offline: true, outputPath: `${taken} ` }), /already exists/);
+    for (const outputPath of [taken + " ", pathToFileURL(taken).href + "%20"]) {
+      await assert.rejects(transcribe({ inputPath: clip, offline: true, outputPath, overwrite: true }),
+        { code: "invalid_input", message: /whitespace/ });
+    }
+    await assert.rejects(transcribe({ inputPath: clip, offline: true, outputPath: "" }), { code: "invalid_input" });
     assert.equal(await readFile(taken, "utf8"), "kept");
+  });
+
+  it("CLI overwrite uses the exact name, even beside a similar file", async () => {
+    const cwd = await fs.realpath(await mkdtemp(path.join(dir, "Café 雪 ☃-")));
+    const taken = path.join(cwd, "take.wav");
+    const url = pathToFileURL(taken).href;
+    const save = out => runCli(["clean-audio", clip, "-o", out, "--offline", "--overwrite"], { cwd });
+    await writeFile(taken, "keep");
+    for (const out of ["take.wav ", "take.wav\u3000", " ", "", "take.wav/.",
+      ...(process.platform === "win32" ? [] : ["take.wav/../take.wav"]),
+      url + "%20", url + "#2.wav", url + "?copy.wav", url + "/."]) {
+      const { code, json } = await save(out);
+      assert.equal(code, 2, out);
+      assert.equal(json.error.code, "invalid_input");
+      assert.ok(json.error.hint);
+      assert.equal(await readFile(taken, "utf8"), "keep");
+    }
+    const { code, json } = await save(" take.wav");
+    assert.equal(code, 0);
+    assert.equal(json.path, path.join(cwd, " take.wav"));
+    assert.equal((await readFile(json.path)).toString("ascii", 0, 4), "RIFF");
+    assert.equal(await readFile(taken, "utf8"), "keep");
+    await assert.rejects(writeOutputFile(taken, "wrong", { overwrite: true, inputPaths: [url] }), /input file/);
+    assert.equal(await readFile(taken, "utf8"), "keep");
+  });
+
+  it("keeps a legal long output name intact and gives a usable error beyond the limit", async () => {
+    const cwd = await fs.realpath(await mkdtemp(path.join(dir, "long-")));
+    const target = path.join(cwd, "🌊" + "a".repeat(240) + ".wav");
+    const out = await runCli(["clean-audio", clip, "-o", pathToFileURL(target).href, "--offline"]);
+    assert.equal(out.code, 0, JSON.stringify(out.json));
+    assert.equal(out.json.path, target);
+    const bytes = await readFile(target);
+    assert.equal(bytes.length, out.json.bytes);
+    const invalid = await runCli(["clean-audio", clip, "-o", path.join(cwd, "b".repeat(300) + ".wav"), "--offline"]);
+    assert.equal(invalid.code, 2);
+    assert.match(invalid.json.error.hint, /shorter/i);
+    assert.deepEqual(await readdir(cwd), [path.basename(target)]);
+    assert.deepEqual(await readFile(target), bytes);
+  });
+
+  it("shortens only generated names that would exceed the file system limit", async () => {
+    const cwd = await mkdtemp(path.join(dir, "derived-"));
+    const common = "🎤Café" + "a".repeat(240);
+    const names = [];
+    for (const tail of ["a", "b"]) {
+      const input = path.join(cwd, common + tail + ".wav");
+      await writeFile(input, WAV_BYTES);
+      const target = resolveOutputPath(input, undefined, "wav", "-clean");
+      assert.equal(resolveOutputPath(input, undefined, "wav", "-clean"), target);
+      assert.match(path.basename(target).normalize("NFC"), /^🎤Caféa+-[0-9a-f]{12}-clean\.wav$/);
+      assert.ok(Buffer.byteLength(path.basename(target)) <= 255);
+      for (const alias of [input.normalize("NFD"), input.replace("Café", "café")]) {
+        if (await fs.realpath(alias).catch(() => null) === await fs.realpath(input)) {
+          assert.equal(resolveOutputPath(alias, undefined, "wav", "-clean"), target);
+        }
+      }
+      await writeOutputFile(target, WAV_BYTES, { inputPaths: [input] });
+      assert.deepEqual(await readFile(target), WAV_BYTES);
+      await assert.rejects(writeOutputFile(target, "other"), /already exists/);
+      names.push(target);
+    }
+    assert.notEqual(names[0], names[1]);
+  });
+
+  it("chooses one export when two spellings of a source straddle the filename limit", async () => {
+    for (const form of ["NFC", "NFD"]) {
+      const cwd = await mkdtemp(path.join(dir, "boundary-"));
+      const stem = "Café" + "a".repeat(241);
+      const source = path.join(cwd, stem.normalize(form) + ".wav");
+      const other = path.join(cwd, stem.normalize(form === "NFD" ? "NFC" : "NFD") + ".wav");
+      await writeFile(source, WAV_BYTES);
+      const same = await fs.realpath(other).catch(() => null) === await fs.realpath(source);
+      if (!same) await writeFile(other, WAV_BYTES, { flag: "wx" });
+      const saveAs = file => resolveOutputPath(file, undefined, "wav", "-clean");
+      assert.equal(saveAs(source) === saveAs(other), same);
+    }
+  });
+
+  it("speak protects --text-file and its aliases before looking for a model", async () => {
+    const script = path.join(dir, "Café 旅.wav");
+    const text = "Keep this script.";
+    await writeFile(script, text);
+    const targets = [script, path.join(dir, "hard link.wav")];
+    await link(script, targets[1]);
+    if (process.platform !== "win32") {
+      targets.push(path.join(dir, "symbolic link.wav"));
+      await symlink(script, targets.at(-1));
+    }
+    for (const target of targets) {
+      const { code, json } = await runCli([
+        "speak", "--text-file", pathToFileURL(script).href, "-o", target, "--overwrite", "--offline",
+      ], { env: { ...ENV, TOOLDRAWER_CACHE_DIR: path.join(dir, "empty"), QA_MODEL_DIR: path.join(dir, "no-fallback") } });
+      assert.equal(code, 2, JSON.stringify(json));
+      assert.match(json.error.message, /input file/);
+      assert.equal(await readFile(target, "utf8"), text);
+      assert.equal(await readFile(script, "utf8"), text);
+    }
   });
 
   it("speak without a path checks the current folder first", {
@@ -110,7 +271,7 @@ describe("output path safety", () => {
     if (process.getuid?.() !== 0 && process.platform !== "win32") folders.push(locked, path.join(locked, "new"));
     for (const folder of folders) {
       await assert.rejects(assertOutputPathAllowed(path.join(folder, "x.wav")), (err) =>
-        err.code === "invalid_input" && err.message.includes(folder) && Boolean(err.hint));
+        err.code === "invalid_input" && /Cannot save in this folder/.test(err.message) && !JSON.stringify(err).includes(folder) && Boolean(err.hint));
       const { code, json } = await runCli(["speak", "hi", "-o", path.join(folder, "x.wav")]);
       assert.equal(code, 2);
       assert.match(json.error.message, /Cannot save in this folder/);
@@ -454,6 +615,53 @@ describe("output path safety", () => {
     });
   }
 
+  it("protects the reference picture from a moments report, clip or thumbnail", async () => {
+    const { exportMomentClip, exportMomentThumbnail } = await import("../src/tools/find-moments-media.mjs");
+    const folder = await mkdtemp(path.join(dir, "moments-inputs-"));
+    const picture = path.join(folder, "reference 旅.jpg");
+    const report = path.join(folder, "matches.json");
+    const video = path.join(folder, "matches.mp4");
+    await writeFile(picture, "keep this picture");
+    await link(picture, report);
+    await link(picture, video);
+    const { code, json } = await runCli([
+      "find-moments", clip, "--image", pathToFileURL(picture).href, "-o", report, "--overwrite", "--offline",
+    ], { env: { ...ENV, TOOLDRAWER_CACHE_DIR: path.join(folder, "empty"), QA_MODEL_DIR: path.join(folder, "unused") } });
+    assert.equal(code, 2);
+    assert.match(json.error.message, /output path is the input file/);
+    const options = { overwrite: true, inputPaths: [clip, picture] };
+    await assert.rejects(exportMomentClip(clip, video, 0, 1, { ...options, seek: { frame: 0, from: 0 } }), /output path is the input file/);
+    await assert.rejects(exportMomentThumbnail(clip, picture, { frame: 0, from: 0 }, options), /output path is the input file/);
+    for (const file of [picture, report, video]) assert.equal(await readFile(file, "utf8"), "keep this picture");
+  });
+
+  it("protects the reframe analysis and overrides from either output", async () => {
+    const { videoSource, writeExternalAnalysis } = await import("../src/core/reframe-analysis-cache.mjs");
+    const folder = await mkdtemp(path.join(dir, "reframe-inputs-"));
+    const video = path.join(folder, "talk.mp4");
+    const analysis = path.join(folder, "分析.json");
+    const overrides = path.join(folder, "changes to keep.json");
+    await writeFile(video, "never decoded");
+    await writeFile(overrides, "[]");
+    await writeExternalAnalysis(analysis, {
+      width: 1920, height: 1080, duration: 4, shots: [{ id: 0, start: 0, end: 4 }], tracks: [],
+    }, await videoSource(video));
+    const args = ["reframe-video", video, "--analysis-in", pathToFileURL(analysis).href,
+      "--overrides-file", pathToFileURL(overrides).href, "--overwrite", "--offline"];
+    for (const original of [analysis, overrides]) {
+      const before = await readFile(original);
+      const linked = original + ".mp4";
+      await link(original, linked);
+      for (const options of [["--analyze-only", "--analysis-out", original], ["-o", linked]]) {
+        const { code, json } = await runCli([...args, ...options]);
+        assert.equal(code, 2);
+        assert.match(json.error.message, /input file/);
+        assert.deepEqual(await readFile(original), before);
+        assert.deepEqual(await readFile(linked), before);
+      }
+    }
+  });
+
   it("keeps the older analysis file when a scenes-only run is cancelled", async () => {
     const { reframeVideo } = await import("../src/tools/reframe-video.mjs");
     const { videoSource, writeExternalAnalysis } = await import("../src/core/reframe-analysis-cache.mjs");
@@ -546,11 +754,13 @@ describe("output path safety", () => {
       for (const [name, reason] of [[out, /already exists/], [`${out}.docx`, /This tool saves .* files, not DOCX\./]]) {
         const { code, json } = await runCli([cliName, input, "-o", name, "--offline"]);
         assert.match(json.error?.message ?? "it ran", reason);
+        assert.ok(!JSON.stringify(json).includes(folder));
         assert.equal(code, 2);
       }
       if (accepts.includes(produces[0])) {
         const self = await runCli([cliName, out, "-o", out, "--overwrite", "--offline"]);
         assert.match(self.json.error?.message ?? "it ran", /output path is the input file/i);
+        assert.ok(!JSON.stringify(self.json).includes(folder));
       }
       assert.equal(await readFile(out, "utf8"), "keep me\n");
     });
@@ -576,11 +786,13 @@ describe("output path safety", () => {
       await writeFile(out, "keep me\n");
       const blocked = await client.callTool({ name: "clean_audio", arguments: { inputPath: clip, outputPath: out } });
       assert.equal(blocked.isError, true);
+      assert.ok(!JSON.stringify(blocked).includes("mcp-clean.wav"));
       assert.match(blocked.content[0].text, /already exists.*overwrite: true/);
       assert.equal(await readFile(out, "utf8"), "keep me\n");
 
       const self = await client.callTool({ name: "clean_audio", arguments: { inputPath: clip, outputPath: clip, overwrite: true } });
       assert.equal(self.isError, true);
+      assert.ok(!JSON.stringify(self).includes(path.basename(clip)));
       assert.deepEqual(await readFile(clip), WAV_BYTES);
 
       const ok = await client.callTool({ name: "clean_audio", arguments: { inputPath: clip, outputPath: out, overwrite: true } });

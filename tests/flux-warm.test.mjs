@@ -563,7 +563,7 @@ test("packed downloads separate received bytes from unpacked progress and remain
   now = 5000;
   sample(1.5e9, 900e6);
   const [meter, detail] = transfer.children;
-  assert.equal(meter.children[1].textContent, "1500.0 / 16000.0 MB unpacked");
+  assert.equal(meter.children[1].textContent, "9%");
   assert.equal(detail.textContent, "900 MB received this time · About 3 min left to download and unpack");
   t.mock.timers.tick(16000);
   assert.equal(detail.textContent, "900 MB received this time");

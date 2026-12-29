@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { splitSentences } from "../src/tools/voice-sentences.js";
+import { speechText, splitSentences, voiceParts } from "../src/tools/voice-sentences.js";
 import { KOKORO_VOICES } from "../src/tools/kokoro-voices.js";
 import { engineScript } from "../src/tools/engine-runtime.js";
 import { voicePassage, speakable, numberWords, yearWords, ordinalWords } from "../scripts/bench/references-legacy.mjs";
@@ -25,12 +25,12 @@ test("Text to Speech: the bench runs the engine worker engine.js starts, on the 
   const script = engineScript(null);
   assert.ok(script.includes("decodeKokoroCompact") || script.includes("TDK1"), "the program carries the compact decoder");
   has(run, 'import { engineScript } from "../../src/tools/engine-runtime.js";', "engine: engineScript(null)");
-  has(bench, "engine.postMessage({ kind, gpu: false, input }", 'engineRun("voice")', "for (const sentence of splitSentences(text)) parts.push(unpack(await run({ text: sentence, voice })));");
+  has(bench, "engine.postMessage({ kind, gpu: false, input }", 'engineRun("voice")', "for (const sentence of voiceParts(text)) parts.push(unpack(await run({ text: speechText(sentence), voice })));");
   // voice-sentences.js: the panel splits the script the same way, and plays each sentence with
   // the selected voice; the bench's voices are the panel's first and a featured second one.
-  has("src/tools/voice.js", 'from "./voice-sentences.js"', 'createEngine("voice"', "voiceParts(raw)", "{ text } = readable(sentences[i])", "{ text, voice: voice.id }",
+  has("src/tools/voice.js", 'from "./voice-sentences.js"', 'createEngine("voice"', "voiceParts(raw)", "text = speechText(sentences[i])", "text: speechText(texts[i])", "{ text, voice: voice.id }",
     'const featured = ["af_heart", "af_nova", "bm_george"]', "let curVoice = voices[0]");
-  has(bench, 'import { splitSentences } from "/voice-sentences.js"', "export const DEFAULT_VOICE = KOKORO_VOICES[0].id;", 'SECOND_VOICE = "bm_george"');
+  has(bench, 'import { speechText, voiceParts } from "/voice-sentences.js"', "export const DEFAULT_VOICE = KOKORO_VOICES[0].id;", 'SECOND_VOICE = "bm_george"');
   assert.equal(KOKORO_VOICES[0].id, "af_heart");
   assert.ok(KOKORO_VOICES.some((v) => v.id === "bm_george"));
   // The hard passage reaches the engine in the pieces the panel makes: abbreviations such as
@@ -38,6 +38,8 @@ test("Text to Speech: the bench runs the engine worker engine.js starts, on the 
   const hard = voicePassage(612, "hard");
   assert.ok(splitSentences(hard).length >= 3);
   assert.deepEqual(splitSentences(hard).join(" "), hard);
+  assert.deepEqual(voiceParts(hard).map(speechText), splitSentences(hard));
+  assert.deepEqual(voiceParts("Tea is €1. Coffee costs €2.50.").map(speechText), ["Tea is 1 euro.", "Coffee costs 2 euros and 50 cents."]);
 });
 
 test("Transcribe: the bench runs the panel's cuts and the same engine worker for Moonshine", () => {

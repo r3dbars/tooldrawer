@@ -3,7 +3,6 @@
 // calls the same property with the same receiver. Private
 // fields and serialized worker functions keep their source text. No eval,
 // external scripts or changes to the MCP wire vocabulary.
-import fs from "node:fs";
 import path from "node:path";
 import { parse } from "acorn";
 import { deepStrictEqual } from "node:assert";
@@ -110,35 +109,10 @@ export function packChatWebsiteModule(chatAppOrder, drawerIds, drawersImport) {
   );
 }
 
-// worker-load.js only imports telemetry label constants from media-tool asset
-// modules. Extracting the exact export keeps origins.json and listOriginAssets
-// inside the lazy /media-tools-local bundle instead of every chat panel.
-export function extractModelLabelModule(src, file, exportName, vocabImport) {
-  const re = new RegExp(`^export const ${exportName} = modelLabels\\([^;\\n]+\\);$`, "m");
-  const match = src.match(re);
-  if (!match) {
-    throw Error(`compact-chat: ${file} no longer exports ${exportName} = modelLabels(...). Update scripts/build-html.mjs.`);
-  }
-  return `import { modelLabels } from ${JSON.stringify(vocabImport)};\n${match[0]}\n`;
-}
-
-export const CHAT_MEDIA_LABEL_SWAPS = Object.freeze([
-  ["./find-moments/assets.js", "src/tools/find-moments/assets.js", "FIND_MOMENTS_MODEL_LABELS"],
-  ["./identify-speakers/assets.js", "src/tools/identify-speakers/assets.js", "IDENTIFY_SPEAKERS_MODEL_LABELS"],
-  ["./remove-music/assets.js", "src/tools/remove-music/assets.js", "REMOVE_MUSIC_MODEL_LABELS"],
-]);
-
 // Prune website-only UI and metadata from chat resources.
 export function createChatPrunePlugin({ root, chatAppOrder, drawerIds, searchPaths, sameEdition, focused, swapImport, swapped }) {
   const chatWebsiteCode = packChatWebsiteModule(chatAppOrder, drawerIds, path.join(root, "src/tools/drawers.js"));
   const chatSearchPathsCode = packSearchPathsModule(searchPaths);
-  const vocabPath = path.join(root, "src/telemetry/vocab.js");
-  const mediaLabelModules = new Map(
-    CHAT_MEDIA_LABEL_SWAPS.map(([spec, rel, exportName]) => [
-      spec,
-      extractModelLabelModule(fs.readFileSync(path.join(root, rel), "utf8"), rel, exportName, vocabPath),
-    ])
-  );
   const editionPath = path.join(root, "src/edition.js");
   return {
     name: "chat-site-prune",
@@ -155,12 +129,6 @@ export function createChatPrunePlugin({ root, chatAppOrder, drawerIds, searchPat
         if (importer.replaceAll("\\", "/").endsWith("/src/ui/boot.js")) {
           swapped.add("chat search paths");
           return { path: "chat-search-paths", namespace: "chat-prune" };
-        }
-      });
-      build.onResolve({ filter: /^\.\/(?:find-moments|identify-speakers|remove-music)\/assets\.js$/ }, ({ path: spec, importer }) => {
-        if (importer.replaceAll("\\", "/").endsWith("/src/tools/worker-load.js") && mediaLabelModules.has(spec)) {
-          swapped.add("chat media labels " + spec);
-          return { path: "media-labels:" + spec, namespace: "chat-prune" };
         }
       });
       if (sameEdition || !focused) {
@@ -180,7 +148,6 @@ export function createChatPrunePlugin({ root, chatAppOrder, drawerIds, searchPat
             loader: "js",
           };
         }
-        if (id.startsWith("media-labels:")) return { contents: mediaLabelModules.get(id.slice("media-labels:".length)), loader: "js" };
       });
     },
   };

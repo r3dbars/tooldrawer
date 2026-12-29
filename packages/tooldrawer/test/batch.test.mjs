@@ -85,6 +85,30 @@ function assertCounts(summary, expected) {
 
 const cancelled = (run) => assert.rejects(run, { name: "AbortError" });
 
+it("budgets just the unfinished suffix, restoring recipe order when a new input joins", async t => {
+  const box = await sandbox(t);
+  const first = await put(box.at("one.txt"), "The kite is blue.");
+  const second = await put(box.at("two.txt"), "The sky is clear.");
+  const settings = { steps: ["speak", "clean-audio", "transcribe"], voice: "Emma", outputDir: box.outputDir, offline: true };
+  const stop = fakeExecutor(call => { if (call.tool === "transcribe") throw Error("stopped"); });
+  const partial = await runBatch({ ...settings, inputs: [first], execute: stop.execute });
+  assert.equal(partial.failed, 1);
+  const before = await snapshot(box.outputDir);
+  const preview = inputs => runBatch({ ...settings, inputs, dryRun: true, execute: assert.fail });
+  const resumed = await preview([first]);
+  assert.deepEqual(resumed.readiness.tools.map(t => t.tool), ["transcribe"]);
+  assert.deepEqual(resumed.items, [{ index: 1, reason: "would_run", nextStep: 3 }]);
+  const mixed = await preview([first, second]);
+  assert.deepEqual(mixed.readiness.tools.map(t => t.tool), settings.steps);
+  assert.equal(mixed.readiness.tools[0].voice, "bf_emma");
+  assert.deepEqual(mixed.items.map(i => i.nextStep), [3, 1]);
+  assert.deepEqual(await snapshot(box.outputDir), before);
+  const finish = fakeExecutor();
+  await runBatch({ ...settings, inputs: [first, second], execute: finish.execute });
+  assert.deepEqual(finish.calls.map(c => c.tool), ["transcribe", ...settings.steps]);
+  assert.equal((await preview([first, second])).readiness.status, "no-work");
+});
+
 describe("one plan over 100 mixed files", () => {
   it("saves 99, names the unreadable one, then redoes only that one", async (t) => {
     const box = await sandbox(t);
@@ -358,6 +382,37 @@ describe("what counts as done", () => {
       assert.deepEqual(retry.calls.map(call => call.tool), ["transcribe"]);
       assert.equal(retry.calls[0].options.script, undefined);
       assert.deepEqual(JSON.parse(result.outputIndex).outputs, [audio, captions]);
+    });
+  }
+
+  for (const legacy of [false, true]) {
+    it(`keeps an interrupted final export on a longer retry with ${legacy ? "an old" : "a current"} manifest`, async (t) => {
+      const box = await sandbox(t);
+      const source = await put(box.at("Café 🎤.wav"), "first");
+      const plan = { inputs: [source], steps: ["clean-audio"], outputDir: box.outputDir };
+      const first = await runBatch({ ...plan, execute: fakeExecutor().execute });
+      const saved = JSON.parse(await readFile(first.manifestPath, "utf8"));
+      const [record] = Object.values(saved.checkpoints);
+      const target = saved.items[0].outputs[0].path;
+      // The final file is visible. The process died before marking it done.
+      assert.equal(record.lastStep, true);
+      if (legacy) delete record.lastStep;
+      record.itemDone = false;
+      saved.state = "running";
+      saved.items = [{ inputPath: source, status: "pending", startedAt: saved.startedAt, outputs: [] }];
+      await writeFile(first.manifestPath, JSON.stringify(saved));
+      await put(source, "second");
+      const retry = fakeExecutor();
+      const longer = { ...plan, steps: ["clean-audio", "clean-audio"], execute: retry.execute };
+      for (const steps of [longer.steps, plan.steps]) {
+        const result = await runBatch({ ...longer, steps });
+        assert.equal(result.items[0].reason, "input_changed");
+        assert.equal(await readFile(target, "utf8"), "clean-audio<first>");
+        assert.equal(retry.calls.length, 0);
+      }
+      await put(source, "first");
+      assert.equal((await runBatch(longer)).succeeded, 1);
+      assert.deepEqual(retry.calls.map(call => call.source), ["clean-audio<first>"]);
     });
   }
 

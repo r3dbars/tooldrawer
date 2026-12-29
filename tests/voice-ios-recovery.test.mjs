@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { SpeechQueue } from "../src/tools/voice-stream.mjs";
 import { diagnosticLog, onDiagnostic } from "../src/ui/metrics.js";
 import { validEvent } from "../src/worker/event-schema.js";
+import { modelLabels } from "../src/telemetry/vocab.js";
 
 const voice = { text: "Hello.", voice: "af_heart" };
 const errorsSince = n => diagnosticLog().slice(n).filter(e => e.event === "error");
@@ -155,12 +156,21 @@ for (const [label, nav, expectedCode, expectedVendor] of [
     const { createEngine } = await import("../src/tools/engine.js?case=" + encodeURIComponent(label) + "-" + Math.random());
     const engine = createEngine("voice");
     assert.equal(await engine.canAccelerate(), false);
+    assert.deepEqual(log.loads(), [], "probing the adapter alone does not load a model");
+    engine.setSmallModel(true);
     assert.equal(await engine.run(voice), "cpu-ok");
     assert.equal(engine.backend, "WASM");
 
     assert.equal(log.errors().length, 0, "expected WebGPU capability fallback must never emit td_error");
     const fallback = log.loads().find(e => e.action === "fallback");
     assert.ok(fallback, "model_load fallback event must be emitted for observability");
+    assert.deepEqual(log.loads().map(e => e.action), ["start", "fallback", "ready", "first_infer"]);
+    const labels = modelLabels("Kokoro-82M-v1.0-ONNX", "q8", "kokoro-js@1.2.1");
+    for (const { fields } of log.loads()) {
+      assert.ok(fields.load);
+      assert.equal(fields.load, fallback.fields.load);
+      for (const [key, value] of Object.entries(labels)) assert.equal(fields[key], value);
+    }
     assert.equal(fallback.fields.tool, "voice");
     assert.equal(fallback.fields.model_id, "kokoro");
     assert.equal(fallback.fields.backend, "wasm");
@@ -176,5 +186,58 @@ for (const [label, nav, expectedCode, expectedVendor] of [
     };
     assert.equal(validEvent(envelope), true, "detailed schema accepts fallback event");
     assert.equal(validEvent({ ...envelope, basic: true }), true, "basic schema accepts fallback event");
+    engine.clear();
+    await engine.run(voice);
+    assert.equal(log.loads().filter(e => e.action === "fallback").length, 1, "once per page");
+    assert.notEqual(log.loads().at(-1).fields.load, fallback.fields.load);
   });
 }
+
+test("Voice with a working adapter keeps its GPU load free of fallback notes", async t => {
+  const log = capture(t);
+  swap(t, "navigator", { deviceMemory: 16, gpu: { requestAdapter: async () => ({ info: { vendor: "Apple" } }) } });
+  fakeWorker(t, (w, request) => w.onmessage({ data: { result: request.gpu } }));
+  const { createEngine } = await import("../src/tools/engine.js?working-adapter");
+  const engine = createEngine("voice");
+  assert.equal(await engine.run(voice), true);
+  assert.deepEqual(log.loads().map(e => e.action), ["start", "ready", "first_infer"]);
+  const labels = modelLabels("Kokoro-82M-v1.0-ONNX", "fp32", "kokoro-js@1.2.1");
+  for (const { fields } of log.loads()) {
+    assert.equal(fields.backend, "webgpu");
+    for (const [key, value] of Object.entries(labels)) assert.equal(fields[key], value);
+  }
+  assert.equal(log.errors().length, 0);
+});
+
+test("Voice relays a bounded CPU fallback on the outer card's load", async t => {
+  const log = capture(t), notes = [];
+  swap(t, "navigator", { deviceMemory: 16, gpu: null });
+  fakeWorker(t, w => w.onmessage({ data: { result: "ok" } }));
+  const { createEngine } = await import("../src/tools/engine.js?adapter-relay");
+  const inner = createEngine("voice", { relay: note => notes.push(note) });
+  await inner.run(voice);
+  assert.deepEqual(log.loads(), []);
+  const frame = async () => {
+    const port = {
+      postMessage() {
+        for (const note of notes) port.onmessage({ data: note });
+        port.onmessage({ data: { result: "ok" } });
+      },
+      terminate() {},
+    };
+    setTimeout(() => port.onmessage({ data: { started: true } }), 0);
+    return port;
+  };
+  const outer = createEngine("voice", { frame });
+  outer.setSmallModel(true);
+  assert.equal(await outer.run(voice), "ok");
+  assert.deepEqual(log.loads().map(e => e.action), ["start", "fallback", "ready", "first_infer"]);
+  const [start, fallback] = log.loads();
+  assert.equal(fallback.fields.err_code, "webgpu_unavailable");
+  assert.equal(fallback.fields.backend, "wasm");
+  for (const key of ["load", "model_rev", "model_variant", "runtime"]) {
+    assert.ok(start.fields[key]);
+    assert.equal(fallback.fields[key], start.fields[key]);
+  }
+  assert.equal(log.errors().length, 0);
+});

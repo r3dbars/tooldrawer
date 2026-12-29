@@ -1,4 +1,6 @@
-import { test, expect } from "../fixture.mjs";
+import { test, expect, download } from "../fixture.mjs";
+import { inspectWav } from "../../../scripts/voice-wav.mjs";
+import { sampleBucket } from "../../../src/tools/model-storage.js";
 
 test("@voice switching to another tool and back keeps the script", async ({ page }) => {
   // Switch with the tool switcher, as a visitor would.
@@ -79,6 +81,30 @@ test("@voice opening starts one script-free load, editing preserves it and Play 
   await page.locator("#v-cancel").click();
 });
 
+test("@voice a damaged cached MP3 recovers on Play and works offline on the next visit", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+  const path = "/examples/speech/v1/af_heart-radio.mp3";
+  let requests = 0;
+  await page.route("**" + path, route => ++requests === 1 ? route.continue() : route.abort());
+  await page.goto("/voice");
+  await page.evaluate(async ({ bucket, path }) => {
+    const cache = await caches.open(bucket);
+    await cache.put(path, new Response("damaged"));
+  }, { bucket: sampleBucket, path });
+  const play = async () => {
+    await page.locator("#v-playBtn").click();
+    await expect.poll(() => page.evaluate(() => player.currentTime)).toBeGreaterThan(.05);
+    const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
+    expect(inspectWav(bytes).failed).toEqual([]);
+    return bytes;
+  };
+  const repaired = await play();
+  expect(requests).toBe(1);
+  await page.route("**/examples/speech/**", route => route.abort());
+  await page.reload();
+  expect((await play()).equals(repaired)).toBe(true);
+});
+
 test("@voice all 48 built-in takes play while inference is stalled and survive reload", async ({ page }) => {
   await page.addInitScript(() => {
     window.jobs = [];
@@ -120,6 +146,19 @@ test("@voice all 48 built-in takes play while inference is stalled and survive r
       }));
       expect(result[1]).toBeCloseTo(timing[key].reduce((a, b) => a + b) / 24000, 2);
       timings.push(result[0]);
+      // These MP3s used to clip or cut to silence abruptly in the exported WAV.
+      if (["quick_bruno-story", "quick_jasper-pitch", "quick_jasper-story"].includes(key)) {
+        const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
+        const check = inspectWav(bytes);
+        expect(check.format.frames).toBe(timing[key].reduce((a, b) => a + b, 0));
+        expect(check.failed, key).toEqual([]);
+        if (key === "quick_bruno-story") {
+          // Lowering the gain alone leaves six identical samples at the peak.
+          const pcm = new Int16Array(bytes.buffer, bytes.byteOffset + 44, check.format.frames);
+          const peak = pcm.reduce((p, s) => Math.max(p, s), 0);
+          expect(pcm[pcm.indexOf(peak) + 1]).toBeLessThan(peak);
+        }
+      }
     }
   }
   expect(timings).toHaveLength(48);
@@ -220,4 +259,32 @@ test("@voice preloads the selected example and plays it offline with a labelled 
     await play.click();
   }
   await expect(play).toHaveAccessibleName("Play");
+});
+
+test("@voice a partial recording and broken timing data are both repaired before playback", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+  await page.goto("/voice");
+  const path = "/examples/speech/v1/af_heart-radio.mp3", timing = "/examples/speech/v1/timing.json";
+  const expected = await page.evaluate(async ({ path, timing, bucket }) => {
+    const cache = await caches.open(bucket);
+    const mp3 = await (await fetch(path)).arrayBuffer();
+    const partial = mp3.slice(0, mp3.byteLength / 2);
+    await cache.put(path, new Response(partial));
+    await cache.put(timing, new Response("{"));
+    // This recording decodes without an error, but the last sentence is missing.
+    const audio = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(partial);
+    const frames = (await (await fetch(timing)).json())["af_heart-radio"];
+    return { partial: audio.length, total: frames.reduce((a, b) => a + b) };
+  }, { path, timing, bucket: sampleBucket });
+  expect(expected.partial).toBeLessThan(expected.total - 1200);
+  const requested = [];
+  await page.route("**/examples/speech/**", route => {
+    requested.push(new URL(route.request().url()).pathname);
+    return route.continue();
+  });
+  await page.locator("#v-playBtn").click();
+  await expect.poll(() => page.evaluate(() => player.currentTime)).toBeGreaterThan(.05);
+  expect(requested).toEqual([timing, path]);
+  const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
+  expect(inspectWav(bytes).format.frames).toBe(expected.total);
 });

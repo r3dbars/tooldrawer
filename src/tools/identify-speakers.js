@@ -5,6 +5,7 @@ import {
   button,
   copyResult,
   el,
+  fadeMore,
   followWords,
   outputName,
   resetPicker,
@@ -13,13 +14,14 @@ import {
 import { transcriptAdvice } from "./studio-recovery.js";
 import { playFailed, transport, waveform } from "./transport.js";
 import { control, reportError } from "../ui/metrics.js";
+import { formatTime } from "../ui/components/clock.js";
+import { copy, download } from "../ui/components/controls.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
 import { drawerDiagnostic } from "../telemetry/vocab.js";
 import {
   SAMPLE_RATE,
   applySpeakerEdits,
   attachTranscript,
-  formatClock,
   formatSpeakersJson,
   formatSpeakersSrt,
   formatSpeakersTxt,
@@ -37,6 +39,7 @@ import {
   runDiarizationInWorker,
   splitDroppedFiles,
 } from "./identify-speakers/player.js";
+import { SAMPLE_MARK, endInside, exportKey, readTranscript, shownLength, speakerColor, timingIssue } from "./identify-speakers/view.js";
 
 export {
   MAX_MEDIA_FILE_BYTES,
@@ -61,7 +64,11 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   const root = el("div", "is-root");
   const edits = { renames: {}, merges: {}, turnOverrides: {} };
   const undoStack = [];
-  let transcriptSegments = initialTranscript || null;
+  // An unrelated transcript must not replace detected turns with unplayable
+  // timestamps, or turn silence into a speaker-labeled result.
+  const hasSpeech = rawResult.turns.length > 0;
+  const initialIssue = hasSpeech && initialTranscript ? timingIssue(initialTranscript, rawResult.durationSec) : "";
+  let transcriptSegments = hasSpeech && !initialIssue ? initialTranscript && endInside(initialTranscript, rawResult.durationSec) : null;
   let nextRevision = 0;
   let stateRevision = 0;
   let savedRevision = 0;
@@ -137,6 +144,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   turnsContainer.setAttribute("role", "list");
   turnsContainer.setAttribute("aria-label", "Speaker turns");
   const followTurn = followWords(turnsContainer);
+  fadeMore(turnsContainer);
 
   // ---- Speaker chips bar (created before transport() invokes syncPlayhead) ----
   const speakersBar = el("div", "is-speakers");
@@ -147,7 +155,6 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     for (const btn of speakersBar.querySelectorAll(".is-chip-sample")) {
       const playing = Boolean(activeSample && activeSample.speakerId === btn.dataset.speakerId && !media.paused);
       btn.setAttribute("aria-pressed", String(playing));
-      btn.textContent = playing ? "■" : "▶";
       btn.setAttribute(
         "aria-label",
         playing ? `Stop ${btn.dataset.label} sample` : `Play 3-second voice sample of ${btn.dataset.label}`,
@@ -286,39 +293,52 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     rerender();
   });
   undoBtn.classList.add("is-undo-btn");
-  undoBtn.hidden = true;
+  const syncUndo = () => {
+    const lastUndo = undoStack[undoStack.length - 1];
+    undoBtn.hidden = !lastUndo;
+    if (lastUndo) {
+      undoBtn.title = `Undo last ${lastUndo.action}`;
+      undoBtn.setAttribute("aria-label", `Undo last ${lastUndo.action}`);
+    }
+  };
 
   const attachBtn = button(transcriptSegments ? "Replace transcript" : "Attach transcript", () => {
     transcriptInput.click();
   });
   attachBtn.classList.add("is-attach-btn");
+  attachBtn.hidden = !hasSpeech;
 
   const inlineNote = el("p", "is-inline-note");
   inlineNote.hidden = true;
   inlineNote.setAttribute("role", "status");
 
   const showInlineNote = (msg) => {
+    if (root.firstChild === inlineNote) toolbar.after(inlineNote);
     inlineNote.textContent = msg;
     inlineNote.hidden = !msg;
   };
+  if (initialIssue) showInlineNote(initialIssue);
 
   const attachTranscriptFile = async (picked) => {
-    if (!picked || disposed) return;
+    if (!picked || disposed || !hasSpeech) return;
     const myGen = ++transcriptLoadGen;
-    let text;
+    const editsAtStart = mutationCount;
+    const stale = () => disposed || myGen !== transcriptLoadGen || editsAtStart !== mutationCount;
+    let bytes;
     try {
-      text = await picked.text();
+      bytes = await picked.arrayBuffer();
     } catch (err) {
-      if (disposed || myGen !== transcriptLoadGen) return;
+      if (stale()) return;
       reportError("input_read", drawerDiagnostic(err), { tool: ctx.tool?.id });
       showInlineNote("Could not read that transcript file. Use JSON, SRT, or VTT.");
       return;
     }
-    if (disposed || myGen !== transcriptLoadGen) return;
+    if (stale()) return;
     try {
-      const parsed = parseTranscript(text, picked.name);
-      if (disposed || myGen !== transcriptLoadGen) return;
-      transcriptSegments = parsed;
+      const parsed = parseTranscript(bytes, picked.name);
+      const issue = timingIssue(parsed, rawResult.durationSec);
+      if (issue) return showInlineNote(issue);
+      transcriptSegments = endInside(parsed, rawResult.durationSec);
       edits.turnOverrides = {};
       undoStack.length = 0;
       stateRevision = ++nextRevision;
@@ -327,13 +347,13 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
       showInlineNote("");
       rerender();
     } catch (err) {
-      if (disposed || myGen !== transcriptLoadGen) return;
+      if (stale()) return;
       reportError(
         "input_decode",
         Object.assign(new Error("Could not parse transcript"), { name: err?.name || "Error", code: "bad_format" }),
         { tool: ctx.tool?.id },
       );
-      showInlineNote(transcriptAdvice);
+      showInlineNote(transcriptAdvice(err?.message));
     }
   };
 
@@ -342,6 +362,10 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     transcriptInput = resetPicker(transcriptInput);
     await attachTranscriptFile(picked);
   };
+  ctx.onInterrupt?.(() => {
+    transcriptLoadGen++;
+    transcriptInput = resetPicker(transcriptInput);
+  });
 
   toolbarActions.append(undoBtn, attachBtn, transcriptInput);
   toolbar.append(summary, toolbarActions);
@@ -377,6 +401,10 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     if (dropped.length && dropped.every(isTranscriptFile)) {
       e.preventDefault();
       e.stopPropagation();
+      if (dropped.length > 1) {
+        transcriptLoadGen++;
+        return showInlineNote("Choose one transcript at a time.");
+      }
       attachTranscriptFile(dropped[0]);
     }
   });
@@ -389,10 +417,11 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   const resetCopy = () => {
     copyAttempt++;
     clearTimeout(copyTimer);
-    copyBtn.textContent = "Copy";
+    copyBtn.classList.remove("done");
+    copyLabel.textContent = "Copy";
   };
 
-  const copyBtn = button("Copy", async () => {
+  const copyBtn = exportKey(copy, "Copy", async () => {
     resetCopy();
     const attempt = copyAttempt;
     const text = formatSpeakersTxt(current);
@@ -401,13 +430,15 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
       await copyResult(text, "result");
       if (attempt !== copyAttempt || disposed) return;
       showInlineNote("");
-      copyBtn.textContent = "Copied";
+      copyBtn.classList.add("done");
+      copyLabel.textContent = "Copied";
     } catch {
       if (attempt !== copyAttempt || disposed) return;
-      copyBtn.textContent = "Copy failed";
+      copyLabel.textContent = "Copy failed";
     }
     copyTimer = setTimeout(resetCopy, 1800);
   }, true);
+  const copyLabel = copyBtn.querySelector(".is-key-label");
   copyBtn.setAttribute("data-focus-result", "");
 
   let nextSaveSeq = 0;
@@ -475,10 +506,10 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     return finishSave(result, saveSeq, saveRevision, saveMutation, saveActivation);
   };
 
-  const saveJsonBtn = button("Save JSON", () => doSave("json", "application/json", formatSpeakersJson));
-  const saveSrtBtn = button("Save SRT", () => doSave("srt", "application/x-subrip", formatSpeakersSrt));
-  const saveVttBtn = button("Save VTT", () => doSave("vtt", "text/vtt", formatSpeakersVtt));
-  const saveTxtBtn = button("Save TXT", () => doSave("txt", "text/plain", formatSpeakersTxt));
+  const saveJsonBtn = exportKey(download, "Save JSON", () => doSave("json", "application/json", formatSpeakersJson));
+  const saveSrtBtn = exportKey(download, "Save SRT", () => doSave("srt", "application/x-subrip", formatSpeakersSrt));
+  const saveVttBtn = exportKey(download, "Save VTT", () => doSave("vtt", "text/vtt", formatSpeakersVtt));
+  const saveTxtBtn = exportKey(download, "Save TXT", () => doSave("txt", "text/plain", formatSpeakersTxt));
 
   exportBar.append(copyBtn, saveTxtBtn, saveSrtBtn, saveVttBtn, saveJsonBtn);
 
@@ -524,6 +555,15 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     activeSample = null;
   });
 
+  // Tell the stylesheet how long each name is, so labels take the room they need.
+  const fitNames = () => {
+    playerCard.style.setProperty("--is-name-length", Math.max(0, ...current.speakers.map((s) => s.label.length)));
+    for (const row of turnsContainer.querySelectorAll(".is-turn")) {
+      const label = current.speakers.find((s) => s.id === row.dataset.speakerId)?.label || "Unknown";
+      row.style.setProperty("--is-name-length", label.length);
+    }
+  };
+
   // Update labels in place on speaker rename so DOM, scroll position, and focus stay completely undisturbed.
   const updateSpeakerLabelInPlace = (speakerId, nextLabel) => {
     current = computeCurrent();
@@ -557,7 +597,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
         const sampleBtn = chip.querySelector(".is-chip-sample");
         if (sampleBtn && spk) {
           sampleBtn.dataset.label = label;
-          sampleBtn.title = `Hear ${label} (${formatClock(spk.sampleStartSec)}–${formatClock(spk.sampleEndSec)})`;
+          sampleBtn.title = `Hear ${label} (${formatTime(spk.sampleStartSec)}–${formatTime(spk.sampleEndSec)})`;
         }
         const mergeSel = chip.querySelector(".is-chip-merge");
         if (mergeSel) {
@@ -590,6 +630,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
       }
     }
 
+    fitNames();
     resetCopy();
     resetSend();
   };
@@ -656,7 +697,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
       for (const spk of current.speakers) {
         const lane = el("div", "is-lane");
         lane.dataset.speakerId = spk.id;
-        lane.style.setProperty("--spk-color", spk.color);
+        lane.style.setProperty("--spk-color", speakerColor(spk.color));
         lane.setAttribute("aria-label", spk.label);
 
         const laneLabel = el("span", "is-lane-label");
@@ -672,14 +713,14 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
           const block = el("button", "is-lane-block");
           block.type = "button";
           block.dataset.turnId = t.id;
-          block.style.setProperty("--spk-color", spk.color);
+          block.style.setProperty("--spk-color", speakerColor(spk.color));
           const leftPct = (t.start / dur) * 100;
           const widthPct = Math.max(0.5, ((t.end - t.start) / dur) * 100);
           block.style.left = `${leftPct.toFixed(3)}%`;
           block.style.width = `${widthPct.toFixed(3)}%`;
           if (t.overlap) block.classList.add("is-overlap");
           if (t.id === activeTurnId) block.classList.add("is-active");
-          const rangeText = `${formatClock(t.start)} – ${formatClock(t.end)}`;
+          const rangeText = `${formatTime(t.start)} – ${formatTime(t.end)}`;
           block.dataset.rangeText = rangeText;
           block.title = `${spk.label} · ${rangeText}`;
           block.setAttribute("aria-label", `Play ${spk.label} from ${rangeText}`);
@@ -698,7 +739,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     for (const spk of current.speakers) {
       const chip = el("div", "is-chip");
       chip.dataset.speakerId = spk.id;
-      chip.style.setProperty("--spk-color", spk.color);
+      chip.style.setProperty("--spk-color", speakerColor(spk.color));
 
       const dot = el("span", "is-chip-dot");
       dot.setAttribute("aria-hidden", "true");
@@ -717,10 +758,13 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
           return;
         }
         if (next !== curLabel) {
+          pushUndo("rename");
           edits.renames[spk.id] = next;
           stateRevision = ++nextRevision;
           mutationCount++;
+          showInlineNote("");
           updateSpeakerLabelInPlace(spk.id, next);
+          syncUndo();
         }
       };
       nameInput.addEventListener("blur", commitRename);
@@ -736,11 +780,12 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
         }
       });
 
-      const sampleBtn = el("button", "is-chip-sample", "▶");
+      const sampleBtn = el("button", "is-chip-sample");
+      sampleBtn.innerHTML = SAMPLE_MARK;
       sampleBtn.type = "button";
       sampleBtn.dataset.speakerId = spk.id;
       sampleBtn.dataset.label = spk.label;
-      sampleBtn.title = `Hear ${spk.label} (${formatClock(spk.sampleStartSec)}–${formatClock(spk.sampleEndSec)})`;
+      sampleBtn.title = `Hear ${spk.label} (${formatTime(spk.sampleStartSec)}–${formatTime(spk.sampleEndSec)})`;
       sampleBtn.onclick = () => {
         if (activeSample?.speakerId === spk.id && !media.paused) {
           stopSample();
@@ -768,9 +813,16 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
           edits.merges[spk.id] = targetId;
           stateRevision = ++nextRevision;
           mutationCount++;
+          showInlineNote("");
           rerender(targetId);
         };
-        meta.append(mergeSel);
+        // The words are drawn beside the menu, so the menu can keep the 16px text that stops
+        // a phone zooming in. It lies over them, unseen, and takes the tap.
+        const mergeBox = el("span", "is-chip-merge-box");
+        const mergeText = el("span", "", "Merge into…");
+        mergeText.setAttribute("aria-hidden", "true");
+        mergeBox.append(mergeText, mergeSel);
+        meta.append(mergeBox);
       }
 
       chip.append(dot, nameInput, sampleBtn, meta);
@@ -782,14 +834,9 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     const spkWord = current.speakerCount === 1 ? "speaker" : "speakers";
     const turnWord = current.turns.length === 1 ? "turn" : "turns";
     const alignedTag = current.transcriptAligned ? " · Transcript aligned" : "";
-    summary.textContent = `${current.speakerCount} ${spkWord} · ${current.turns.length} ${turnWord} · ${formatClock(current.durationSec)}${alignedTag}`;
+    summary.textContent = `${current.speakerCount} ${spkWord} · ${current.turns.length} ${turnWord} · ${formatTime(current.durationSec)}${alignedTag}`;
 
-    const lastUndo = undoStack[undoStack.length - 1];
-    undoBtn.hidden = !lastUndo;
-    if (lastUndo) {
-      undoBtn.title = `Undo last ${lastUndo.action}`;
-      undoBtn.setAttribute("aria-label", `Undo last ${lastUndo.action}`);
-    }
+    syncUndo();
 
     // 4. Turn list (separate play button from plain selectable <p class="is-turn-text">)
     turnsContainer.replaceChildren();
@@ -803,13 +850,12 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
         row.setAttribute("role", "listitem");
         row.dataset.turnId = turn.id;
         row.dataset.speakerId = turn.speakerId || "";
-        const color = colorById.get(turn.speakerId) || "#64748B";
-        row.style.setProperty("--spk-color", color);
+        row.style.setProperty("--spk-color", speakerColor(colorById.get(turn.speakerId)));
         if (turn.id === activeTurnId) row.classList.add("is-active");
 
         // Clickable speaker badge select for single-turn reassignment.
         const badge = el("select", "is-turn-badge");
-        badge.setAttribute("aria-label", `Speaker for turn at ${formatClock(turn.start)}`);
+        badge.setAttribute("aria-label", `Speaker for turn at ${formatTime(turn.start)}`);
         if (!turn.speakerId) badge.add(new Option("Unknown", ""));
         for (const spk of current.speakers) {
           badge.add(new Option(spk.label, spk.id));
@@ -822,11 +868,12 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
           edits.turnOverrides[turn.id] = nextId;
           stateRevision = ++nextRevision;
           mutationCount++;
+          showInlineNote("");
           rerender();
         };
 
         const content = el("div", "is-turn-content");
-        const startClock = formatClock(turn.start);
+        const startClock = formatTime(turn.start);
         const playBtn = el("button", "is-turn-play");
         playBtn.type = "button";
         playBtn.dataset.startClock = startClock;
@@ -835,8 +882,8 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
 
         const head = el("span", "is-turn-head");
         head.append(
-          el("span", "is-turn-time", `${startClock} – ${formatClock(turn.end)}`),
-          el("span", "is-turn-dur", formatDurationShort(turn.durationSec)),
+          el("span", "is-turn-time", `${startClock} – ${formatTime(turn.end)}`),
+          el("span", "is-turn-dur", shownLength(turn)),
         );
         if (turn.overlap) head.append(el("span", "is-overlap-pill", "Overlap"));
         playBtn.append(head);
@@ -858,6 +905,8 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
       }
     }
 
+    fitNames();
+
     // 5. Export button availability
     for (const btn of [saveJsonBtn, copyBtn, saveSrtBtn, saveVttBtn, saveTxtBtn]) {
       btn.disabled = !hasTurns;
@@ -873,7 +922,12 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
 
   rerender();
 
-  root.append(playerCard, speakersBar, toolbar, inlineNote, turnsContainer, exportBar);
+  // Explain a rejected initial transcript before the player fills the phone
+  // screen. Later messages appear beside Attach and the export controls.
+  if (initialIssue) root.append(inlineNote);
+  root.append(playerCard, speakersBar, toolbar);
+  if (!initialIssue) root.append(inlineNote);
+  root.append(turnsContainer, exportBar);
   return root;
 }
 
@@ -891,35 +945,17 @@ export async function runIdentifySpeakers(ctx, files) {
       { code: "unsupported_format" },
     );
   }
+  if (files.length > (transcriptFile ? 2 : 1)) {
+    throw Object.assign(new Error("Choose one recording on its own or with one transcript."), { code: "unsupported_format" });
+  }
 
   let initialTranscript = null;
   if (transcriptFile) {
-    ctx.status("Reading transcript…");
-    let text;
-    try {
-      text = await transcriptFile.text();
-    } catch (err) {
-      signal.throwIfAborted();
-      reportError("input_read", drawerDiagnostic(err), { tool: ctx.tool?.id });
-      throw markReported(err);
-    }
-    signal.throwIfAborted();
-    try {
-      initialTranscript = parseTranscript(text, transcriptFile.name);
-    } catch (err) {
-      signal.throwIfAborted();
-      reportError(
-        "input_decode",
-        Object.assign(new Error("Could not parse transcript"), { name: err?.name || "Error", code: "bad_format" }),
-        { tool: ctx.tool?.id },
-      );
-      // JSON parser messages can quote the person's transcript.
-      throw markReported(Object.assign(new Error(transcriptAdvice), { code: "bad_format" }));
-    }
+    initialTranscript = await readTranscript(ctx, transcriptFile);
   }
 
   ctx.status("Decoding audio…");
-  const pcm16k = await decodeMediaTo16k(mediaFile, signal);
+  const pcm16k = await decodeMediaTo16k(mediaFile, signal, ctx.status);
   signal.throwIfAborted();
 
   ctx.status("Loading speaker model…", 0.02);

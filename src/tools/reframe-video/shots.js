@@ -135,8 +135,9 @@ export async function createShotDetector(ort, featuresBytes, headBytes, sessionO
   let head;
   try { head = await ort.InferenceSession.create(headBytes, sessionOpts); } catch (error) { await picture.release(); throw error; }
   // The second network runs as soon as a window is full, so a long video never
-  // holds more than one window of features.
-  const room = WINDOW + 2 * CONTEXT, times = [], blocks = createBlocks(), probs = [];
+  // holds more than one window of features. A full window is only read after a whole
+  // step, so up to one step of pictures can run past its end.
+  const room = WINDOW + 2 * CONTEXT + BATCH, times = [], blocks = createBlocks(), probs = [];
   let features = new Float32Array(0), base = 0, next = 0, planar = new Float32Array(BATCH * 3 * PX);
 
   const grow = frames => {

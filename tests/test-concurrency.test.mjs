@@ -315,9 +315,8 @@ test("npmTestInvocation rewrites standard node --test scripts with --test-concur
     "test/a.test.mjs", "test/a.test.mjs", "test/b.test.mjs",
   ]);
 
-  const rootInv = npmTestInvocation(ROOT, { env: { [CONCURRENCY_ENV]: "6" } });
-  assert.ok(rootInv && rootInv.args[0] === "--test" && rootInv.args[1] === "--test-concurrency=6");
-  assert.ok(rootInv.args.includes("tests/test-concurrency.test.mjs"));
+  // The repo's posttest runs tests/alone/, so its tests always go through npm.
+  assert.equal(npmTestInvocation(ROOT, { env: { [CONCURRENCY_ENV]: "6" } }), null);
   const pkgInv = npmTestInvocation(path.join(ROOT, "packages/tooldrawer"), { env: { [CONCURRENCY_ENV]: "6" } });
   assert.ok(pkgInv && pkgInv.args[0] === "--test" && pkgInv.args[1] === "--test-concurrency=6");
   assert.ok(pkgInv.args.some(a => a.startsWith("test/") && a.endsWith(".test.mjs")));

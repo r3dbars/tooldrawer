@@ -37,9 +37,12 @@ body:not(.standalone) .studio {
 }
 .studio :focus-visible,
 .studio .plot:has(:focus-visible) {
-  outline: 3px solid var(--purple);
+  outline: 2px solid var(--pale);
   outline-offset: 2px;
 }
+/* The ring hugs the key, not the file types below it. */
+.studio .pick:has(strong):focus-visible { outline: none }
+.studio .pick:focus-visible strong { outline: 2px solid var(--pale); outline-offset: 0 }
 /* One file control, including the supporting text and the drop area. */
 .studio .pick {
   appearance: none;
@@ -59,23 +62,37 @@ body:not(.standalone) .studio {
   transition: border-color .2s, background-color .2s;
 }
 .studio .pick:disabled { cursor: wait; opacity: .6 }
-.studio .pick strong, #hostPanel .primary {
-  display: inline-flex;
+/* The main key. Its face stands on an orange edge and sinks into it when pressed. */
+.studio {--drop: 8px}
+body:not(.standalone) .studio {--drop: 4px}
+.studio .pick strong {
+  display: block;
+  width: 100%;
+  padding: 5px 5px calc(5px + var(--drop));
+  border-radius: 17px;
+  background: light-dark(#f5f5f5, #0f1014);
+}
+.studio .pick strong .cap, #hostPanel .primary {
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: 9px;
-  min-height: 48px;
-  padding: 12px 20px;
+  min-height: 52px;
+  padding: 8px 14px;
   border: 0;
-  border-radius: 99px;
-  background: var(--purple);
-  color: var(--on-purple);
-  box-shadow: inset 0 1px 0 #fff4, 0 3px 0 color-mix(in srgb,var(--purple) 72%,#180340), 0 7px 14px -7px #4924ba6b;
-  font: 660 16px/1.2 var(--sans);
-  letter-spacing: -.025em;
+  border-radius: 12px;
+  background: var(--text);
+  color: var(--card);
+  font: 600 16px/1.2 var(--sans);
+  letter-spacing: -.015em;
   text-wrap: balance;
 }
-.pick strong::before, .clean-intake .pick .cap::before {
+.studio .pick strong .cap, .studio .studio-btn.primary:not(.round) {
+  box-shadow: 0 var(--drop) #ff5428;
+}
+#hostPanel .primary { box-shadow: 0 4px #ff5428 }
+#hostPanel .primary:active { transform: translateY(4px); box-shadow: none }
+.pick .cap::before {
   content: "";
   flex: none;
   width: 20px;
@@ -99,21 +116,16 @@ body:not(.standalone) .studio {
   gap: 8px;
   .td-keys { margin: 0 }
   .clean-intake { gap: 10px }
-  .clean-line { margin: 0 0 4px; font: 400 16px/1.45 var(--sans); color: var(--soft); text-wrap: pretty }
+  .clean-line { margin: 0 0 4px; font: 400 16px/1.45 var(--sans); color: var(--soft); text-wrap: balance }
   .pick[data-key] { min-height: 44px }
   .pick .cap { gap: 8px; font-size: 16px }
   .example { margin: 0 }
-  .filename + button { color: var(--soft); background: transparent; padding-inline: 8px }
   .output { gap: 12px }
   .output > [role=group] { flex-wrap: nowrap; padding: 4px; gap: 3px; background: var(--card-2); border-radius: 14px }
   .output > [role=group] button {
     min-width: 0; padding-inline: 2px; border: 1px solid transparent;
     font: 550 clamp(13px, 4vw, 15px) var(--sans);
     background: transparent; color: var(--mute); box-shadow: none;
-  }
-  .output > [role=group] button[aria-pressed=true] {
-    color: var(--text); background: var(--card); border-color: var(--line);
-    box-shadow: 0 1px 3px #0001;
   }
   .playback { padding: 8px 12px; background: var(--card-2); border-radius: 16px; gap: 6px }
   /* Invert ink and paper together when the system theme changes. */
@@ -123,7 +135,7 @@ body:not(.standalone) .studio {
   .plot .scrub { touch-action: pan-y }
   .timecode { font: 500 13px var(--sans); font-variant-numeric: tabular-nums }
   .playback .note:empty { display: none }
-  .more summary { font: 500 14px/20px var(--sans); text-align: center; color: var(--soft) }
+  .more summary { font: 500 14px/20px var(--sans); color: var(--soft) }
   .more button { flex: 1; padding-inline: 6px }
 }
 @media (hover: hover) {
@@ -174,20 +186,23 @@ body:not(.standalone) .studio {
   color: var(--mute);
 }
 .studio .filename + button {
-  background: var(--card-2);
-  color: var(--purple-ink);
+  background: none;
+  color: var(--soft);
   box-shadow: none;
   border-color: transparent;
+  padding-inline: 8px;
+  /* The word lines up with the right edge of what is below it. */
+  margin-right: -9px;
 }
 .studio .studio-btn {
   max-width: 100%;
   min-width: 44px;
   min-height: 44px;
   padding: 10px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--hair, var(--line));
   color: var(--text);
   box-shadow: var(--raise);
-  background: var(--card);
+  background: var(--card-2);
   font: 600 14px/1.3 var(--sans);
   letter-spacing: -0.015em;
   transition:
@@ -198,13 +213,22 @@ body:not(.standalone) .studio {
   background: var(--purple);
   border-color: var(--purple);
   color: var(--on-purple);
-  box-shadow: none;
+}
+.studio .studio-btn.primary:not(.round) {
+  --drop: 5px;
+  min-height: 47px;
+  margin-bottom: var(--drop);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .studio :is(.pick:active:enabled strong .cap, .studio-btn.primary:not(.round):active:enabled) {
+    box-shadow: 0 2px #ff5428;
+  }
 }
 .studio .studio-btn[aria-pressed="true"]:not(.primary) {
-  background: var(--purple-tint);
-  border-color: var(--purple);
-  color: var(--purple-ink);
-  box-shadow: inset 0 0 0 .5px var(--purple), var(--raise);
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+  box-shadow: none;
 }
 .studio .studio-btn:disabled {
   cursor: default;
@@ -212,10 +236,15 @@ body:not(.standalone) .studio {
   box-shadow: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .pick:active strong,
-  .studio .studio-btn:active:enabled {
+  .studio .studio-btn:active:enabled:not(.primary) {
     transform: translateY(2px);
     box-shadow: none;
+  }
+  .studio :is(.pick strong .cap, .studio-btn.primary:not(.round)) {
+    transition: transform .155s cubic-bezier(.3,.06,.28,1), box-shadow .155s cubic-bezier(.3,.06,.28,1);
+  }
+  .studio :is(.pick:active:enabled strong .cap, .studio-btn.primary:not(.round):active:enabled) {
+    transform: translateY(calc(var(--drop) - 2px));
   }
 }
 /* WebKit otherwise draws the native menu at 25px even with a 44px minimum.
@@ -291,6 +320,11 @@ body:not(.standalone) .studio {
   z-index:3;
   box-shadow:0 6px 18px -9px #21104a55;
 }
+/* Nothing here answers until the job is done, so it looks that way. A job that ends at once doesn't blink. */
+.studio > :is(.intake, .output) { transition: opacity .15s }
+.studio > :is(.intake, .output)[inert] { opacity: .45; transition-delay: .3s }
+.studio.replacing > .output { order: 1; opacity: .3; transition-delay: 0s }
+.studio.replacing > .activity:has(progress:not([hidden])) { position: static; box-shadow: none }
 .studio .readout {flex:1 0 55%;min-width:0;gap:6px}
 .studio .activity button {flex:auto}
 #saveNotice:not(:empty) {
@@ -301,12 +335,38 @@ body:not(.standalone) .studio {
   transform:translateX(-50%);
   border-radius:99px;
   padding:12px 18px;
-  color:var(--on-purple);
-  background:var(--purple);
-  font:620 14px var(--sans);
+  color:var(--text);
+  background:var(--card-2);
+  border:1px solid var(--line-strong);
+  font:550 14px var(--sans);
   white-space:nowrap;
-  box-shadow:0 5px 16px #26106b33;
+  box-shadow:0 5px 16px #0003;
   pointer-events:none;
+}
+/* The pressed button says it, so this is for screen readers only. */
+#saveNotice.on-button:not(:empty) {
+  width:1px;
+  height:1px;
+  padding:0;
+  border:0;
+  overflow:hidden;
+  clip-path:inset(50%);
+}
+.studio button[data-saved] { position:relative; color:transparent!important }
+.studio button[data-saved]::after {
+  content:"✓\2002" attr(data-saved);
+  /* Empty for screen readers: the button keeps its name and #saveNotice speaks. */
+  content:"✓\2002" attr(data-saved) / "";
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-items:center;
+  color:var(--saved-ink);
+  white-space:nowrap;
+}
+html body #saveNotice.above:not(:empty) {
+  top: max(8px, var(--safe-top, 0px));
+  bottom: auto;
 }
 .studio .readout a {
   color: var(--purple-ink);
@@ -318,8 +378,8 @@ body:not(.standalone) .studio {
   border-radius: 13px;
 }
 /* A see-through result shows transparency as a checkerboard: Cutout, and Upscale when the input has alpha. */
-.studio :is(.checker, .enlargement.alpha) {
-  background: repeating-conic-gradient(color-mix(in srgb,var(--purple) 14%,var(--card)) 0 25%,var(--field) 0 50%) 0 / 24px 24px;
+.studio :is(.checker, .compare-frame.alpha, .enlargement.alpha) {
+  background: repeating-conic-gradient(color-mix(in srgb,var(--purple) 14%,var(--card)) 0 25%,var(--field) 0 50%) 0 / 24px 24px border-box;
 }
 .studio .checker canvas {
   display: block;
@@ -343,10 +403,14 @@ body:not(.standalone) .studio {
   display: block;
   width: 100%;
   height: 76px;
-  stroke: var(--purple);
+  stroke: light-dark(#a4a5b0, #8b8d9a);
   stroke-width: 2.5;
   stroke-linecap: round;
   background: var(--field);
+}
+.studio .signal .played {
+  stroke: var(--blue);
+  clip-path: inset(-9px calc(100% - var(--played, 0%)) -9px 0);
 }
 .studio input[type="number"] {
   flex: 1;
@@ -355,7 +419,6 @@ body:not(.standalone) .studio {
 }
 @media (max-width: 560px) {
   .studio .pick { min-height: 152px; padding: 20px 10px }
-  .studio .pick strong { padding-inline:16px }
   .studio .studio-btn {
     padding-inline: 10px;
   }
@@ -393,9 +456,9 @@ body:not(.standalone) .studio {
 .studio .playback > .note {font-size:14px;color:var(--mute);text-wrap:balance;text-align:center}
 .studio .playback .timecode:has(+ button) {margin-left:0}
 .studio .playback .timecode {
-  font: 13px var(--mono);
+  font: 13px var(--sans);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  letter-spacing: -0.02em;
 }
 .studio .playback .plot {
   position: relative;
@@ -406,9 +469,8 @@ body:not(.standalone) .studio {
 .studio .plot .needle {
   position: absolute;
   inset: 0 auto 0 0;
-  background: var(--gold, light-dark(#a77a08, #f5cc58));
+  background: var(--pale);
   width: 2px;
-  box-shadow: 0 0 0 1px var(--card);
 }
 .studio .plot .scrub {
   appearance: none;
@@ -468,6 +530,12 @@ body:not(.standalone) .studio {
 .host-save .studio { padding: 16px }
 .host-save textarea.paper { min-height: 76px }
 .host-save .rail { gap: 8px }
+.host-save[aria-describedby$="-unsaved"] .rail > .studio-btn { flex: 1; min-width: max-content; margin: 0; padding-inline: 6px }
+/* Leave room for the refusal and the focused Close button in short frames. */
+@media (max-height: 300px) {
+  .host-save .studio { padding: 10px; gap: 8px }
+  .host-save .studio textarea.paper[readonly] { min-height: 48px; max-height: max(48px, 100dvh - 148px) }
+}
 .studio a.studio-btn {
   display: inline-flex;
   justify-content: center;
@@ -475,7 +543,30 @@ body:not(.standalone) .studio {
   text-align: center;
   text-decoration: none;
 }
+/* Lose your edits? The safe key is the white one. */
+.edit-guard { background: var(--field) }
+.edit-guard .studio .rail > .studio-btn { flex: none; margin: 0; min-height: 44px }
+.edit-guard .studio .rail > .primary { box-shadow: none; transform: none }
 .host-save .rail .note { flex-basis: 100%; text-align: left }
+
+/* A short yes or no question, from components/ask.js. */
+.host-save.ask { box-sizing: border-box; background: light-dark(#fff, #0f1014); padding: 20px; border-radius: 18px; font: 400 15px/1.45 var(--sans) }
+.host-save.ask::backdrop { background: #11111488 }
+.ask h2 { margin: 0 0 6px; font: 560 18px/1.3 var(--sans); text-wrap: balance }
+.ask p { margin: 0 0 18px; color: var(--mute) }
+.ask div { display: flex; gap: 8px }
+.ask button {
+  flex: 1;
+  min-height: 46px;
+  border: 0;
+  border-radius: 12px;
+  font: 600 15px var(--sans);
+  background: var(--card-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.ask button:last-child { background: var(--text); color: var(--card); box-shadow: inset 0 -3px #ff5428 }
+.ask button:focus-visible { outline: 2px solid light-dark(#1b22c4, #a9b9ff); outline-offset: 2px }
 
 /* Speech to Text. Keep a quote next to its source. */
 .quote-review {
@@ -484,8 +575,7 @@ body:not(.standalone) .studio {
   color: var(--text);
   font: 500 15px/1.45 var(--sans);
 }
-.quote-review summary { cursor: pointer; min-height: 44px; padding-block: 12px; font-weight: 600 }
-.quote-review summary::marker { color: var(--purple) }
+.quote-review summary { min-height: 44px; padding-block: 12px; font-weight: 600 }
 .quote-review small { display: block; color: var(--mute); font-size: 13px }
 .quote-review textarea.paper {
   display: block;
@@ -502,7 +592,7 @@ body:not(.standalone) .studio {
   user-select: text;
   -webkit-user-select: text;
 }
-.quote-review :focus-visible { outline: 2px solid var(--purple); outline-offset: 2px }
+.quote-review :focus-visible { outline: 2px solid var(--pale); outline-offset: 2px }
 .quote-result { display: block; font-weight: 650 }
 .quote-context { margin: 6px 0; color: var(--soft); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text }
 .quote-context mark { background: #ffd9a8; color: #1a1426; border-radius: 3px }
@@ -528,12 +618,12 @@ body:not(.standalone) .studio {
 .library h2 {margin:0}
 .library p,.library small,.library summary {color:var(--mute);line-height:1.45}
 .library input {font:inherit;font-size:16px;width:100%;border:1px solid var(--line-strong);color:var(--text)}
-.library button,.library summary,.hd button.brand {cursor:pointer}
+.library button,.hd button.brand {cursor:pointer}
 .library button {background:none;border:0;padding:0;box-shadow:none;min-height:42px;color:var(--text)}
 .lib-filters {display:flex;gap:18px;border-bottom:1px solid var(--line)}
 .lib-filters button {font-weight:600;font-size:13px;color:var(--mute);border-radius:0;border-bottom:2px solid transparent}
 .lib-filters button[aria-pressed=true] {border-color:var(--purple);color:var(--purple-ink)}
-.lib-results {max-height:326px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.lib-results {max-height:374px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .library h3 {font-size:12px;color:var(--dim);margin:15px 0 3px}
 .lib-row {display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
 .library .lib-open {display:flex;align-items:center;flex:1;min-width:0;text-align:left;line-height:1.35}
@@ -541,7 +631,7 @@ body:not(.standalone) .studio {
 .lib-open small {margin-top:2px;font-size:12px}
 .library .lib-size {color:var(--mute);font-size:11px}
 .library .lib-star {width:42px;font-size:19px;color:var(--dim)}
-.library :focus-visible {outline:2px solid var(--purple);outline-offset:-2px}
+.library :focus-visible {outline:2px solid var(--pale);outline-offset:-2px}
 .library summary {padding-top:14px;font-size:13px}
 .library pre {white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--mono);user-select:text}
 .library details button {margin-right:16px;font-size:13px;text-decoration:underline}

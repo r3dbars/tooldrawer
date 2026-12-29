@@ -19,7 +19,7 @@ registerHooks({
 
 class Node {
   constructor(tag) {
-    Object.assign(this, { tagName: tag.toUpperCase(), children: [], parentNode: null, style: {}, dataset: {},
+    Object.assign(this, { tagName: tag.toUpperCase(), children: [], parentNode: null, style: { setProperty() {} }, dataset: {},
       textContent: "", paused: true, currentTime: 0, duration: NaN, readyState: 0 });
     this.classList = { add() {}, remove() {}, toggle() {} };
   }

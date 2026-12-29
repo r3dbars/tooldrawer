@@ -8,11 +8,12 @@ test.use({
   extraHTTPHeaders: qaRunHeaders(),
   launchOptions: {
     executablePath: process.env.QA_CHROME_PATH || undefined,
-    args: ["--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE cdn.jsdelivr.net"],
+    args: ["--mute-audio", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" +
+      (process.env.RUNTIME_CACHE ? "" : ", EXCLUDE cdn.jsdelivr.net")],
   },
 });
 
-// Both sides exceed the 388 px web and 214 px panel CPU tile limits.
+// Both sides exceed the 388 px CPU tile limit on the website and in chat.
 // Only the alpha of the central patch changes. Name and dimensions stay fixed.
 async function variants(page, upscale) {
   const source = await readFile("public/examples/daisy.png");
@@ -39,7 +40,7 @@ for (const panel of [false, true]) {
   for (const tool of ["cutout", "upscale"]) {
     test(`@${tool} ${panel ? "@mcp simulated panel" : "@site website"} saved PNG matches the preview through same-name replacements`, async ({ page, request }) => {
       const upscale = tool === "upscale";
-      const scale = upscale ? (panel ? 3 : 4) : 1;
+      const scale = upscale ? 4 : 1;
       const { root, button, save } = await imageTool(page, request, tool, panel);
       const preview = upscale ? root.locator(panel ? ".enlargement canvas" : ".compare-side canvas").last()
         : root.getByRole("img", { name: "Transparent cutout" });
@@ -58,9 +59,13 @@ for (const panel of [false, true]) {
           for (const [name, color] of [["White", "rgb(255, 255, 255)"], ["Dark", "rgb(34, 34, 34)"]]) {
             await button(name).click();
             await expect(root.locator(".checker")).toHaveCSS("background-color", color);
+            await expect(button("Save transparent PNG")).toBeHidden();
             const suffix = name.toLowerCase();
             await matchPreview(preview, () => save(`Save with ${suffix} background`, `flower-cutout-${suffix}.png`), { background: color });
           }
+          await button("Transparent").click();
+          await expect(button("Transparent")).toHaveAttribute("aria-pressed", "true");
+          await expect(root.locator(".checker")).toHaveCSS("background-image", /conic-gradient/);
         }
         const full = await matchPreview(preview, () => upscale
           ? save("Save PNG", "flower-upscaled.png")

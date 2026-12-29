@@ -82,7 +82,7 @@ export function playFailed(err, report = reportError) {
 }
 
 export function waveform(data, bars = 120) {
-  // One path keeps the bars crisp on a phone. CSS handles host theme changes.
+  // One path per colour keeps the bars crisp on a phone. CSS handles host theme changes.
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   const path = document.createElementNS(svg.namespaceURI, "path");
   svg.setAttribute("class", "signal");
@@ -100,12 +100,16 @@ export function waveform(data, bars = 120) {
     segments += `M${i * 4 + 2} ${50 - y}v${2 * y}`;
   }
   path.setAttribute("d", segments);
-  svg.append(path);
+  // The same bars again in the played colour. --played shows them up to the needle.
+  const played = document.createElementNS(svg.namespaceURI, "path");
+  played.setAttribute("d", segments);
+  played.setAttribute("class", "played");
+  svg.append(path, played);
   return svg;
 }
 
 // Use the same media element as the audio clock for seeking and playback.
-export function transport(media, plot = el("div", "plot"), { onTime, onControl } = {}) {
+export function transport(media, plot = el("div", "plot"), { onTime, onControl, holdClock } = {}) {
   media.controls = false;
   watchPlayback(media);
   const deck = el("div", "playback"),
@@ -144,12 +148,15 @@ export function transport(media, plot = el("div", "plot"), { onTime, onControl }
   });
   let lastFraction, lastSecond, lastDuration;
   const time = () => {
+    // A comparison may be replacing the source at this same moment.
+    if (holdClock?.()) return;
     const at = media.currentTime,
       length = media.duration,
       duration = Number.isFinite(length) ? length : 0;
     const f = duration ? at / duration : 0;
     if (marker && f !== lastFraction) {
       marker.style.transform = `translateX(${f * 100}%)`;
+      plot.style.setProperty("--played", `${f * 100}%`);
       lastFraction = f;
     }
     onTime?.(media.paused ? null : at);
@@ -195,7 +202,8 @@ export function transport(media, plot = el("div", "plot"), { onTime, onControl }
   const bar = line(play, readout);
   if (marker) {
     // Translate by a percentage of the plot width without measuring it on resize.
-    marker.style.cssText = "position:absolute;inset:0;pointer-events:none";
+    // The box stops short by the needle's own 2px, so the needle still shows at the end.
+    marker.style.cssText = "position:absolute;inset:0 2px 0 0;pointer-events:none";
     marker.append(el("i", "needle"));
     plot.append(marker, seek);
   } else bar.insertBefore(seek, readout);

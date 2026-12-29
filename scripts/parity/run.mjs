@@ -34,7 +34,7 @@ import { compareCase, parityScores } from "./compare.mjs";
 import { photosPass } from "./photos.mjs";
 import { writeGateScores } from "../loop/gate-scores.mjs";
 import { gitState } from "../loop/contracts.mjs";
-import { newQaRun } from "../../src/telemetry/qa-run.js";
+import { currentQaRun } from "../loop/qa-run.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BROWSER = ["web", "panel", "directory"], PACKAGE = ["cli", "local-mcp"];
@@ -69,8 +69,9 @@ function playwright(dir, port, grep, runId, log) {
 
 export async function main(argv = process.argv.slice(2), { log = s => process.stderr.write(s), write = writeGateScores, run = runSurfaces,
   scratch = join(ROOT, "dist"), archive = join(homedir(), ".local/share/tooldrawer-loop/parity-failures") } = {}) {
-  let opts;
+  let opts, run_id;
   try {
+    run_id = currentQaRun({ ...process.env });
     ({ values: opts } = parseArgs({ args: argv, options: {
       port: { type: "string", default: process.env.QA_PORT }, tools: { type: "string" }, surfaces: { type: "string" }, variants: { type: "string" },
       "retain-external": { type: "boolean" }, keep: { type: "boolean" }, "compare-only": { type: "boolean" }, "no-scores": { type: "boolean" }, json: { type: "boolean" } } }));
@@ -82,7 +83,7 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
   if (tools?.some(t => !PARITY_CASES[t])) { log("Unknown tool in --tools. Known: " + Object.keys(PARITY_CASES).join(", ") + "\n"); return 2; }
   if (surfaces?.some(s => ![...BROWSER, ...PACKAGE].includes(s))) { log("--surfaces takes " + [...BROWSER, ...PACKAGE].join(", ") + "\n"); return 2; }
 
-  const git = gitState(ROOT), run_id = newQaRun(), at = new Date().toISOString();
+  const git = gitState(ROOT), at = new Date().toISOString();
   const dir = join(scratch, "parity-" + port);
   const p = await plan({ tools, surfaces, variants });
   // A run of nothing must not read as every pair matching.
@@ -192,7 +193,7 @@ async function runSurfaces(p, { dir, port, tools, run_id, log, problems: failedC
   // 3. CLI and local stdio MCP, on the same input files.
   const packageCases = p.cases.filter(c => c.surfaces.some(s => PACKAGE.includes(s)));
   if (packageCases.length) {
-    const env = { ...process.env, TD_SPEECH_DIR: join(dir, "speech") };
+    const env = { ...process.env, QA_RUN: run_id, TOOLDRAWER_QA_RUN: run_id, TD_SPEECH_DIR: join(dir, "speech") };
     const mcp = packageCases.some(c => c.surfaces.includes("local-mcp")) ? await stdioClient(env) : null;
     try {
       for (const c of packageCases) for (const s of c.surfaces.filter(x => PACKAGE.includes(x))) {

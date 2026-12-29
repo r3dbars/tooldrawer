@@ -96,9 +96,8 @@ describe("a repeated call continues", () => {
 // one runs, so reuse is counted and not guessed from how long two scripts took.
 const watchModels = (log) => `
   import { appendFileSync } from "node:fs";
-  import { createRequire } from "node:module";
   if (process.argv[1]?.endsWith("job-worker.mjs")) {
-    const { InferenceSession } = createRequire(${JSON.stringify(import.meta.url)})("onnxruntime-node");
+    const { InferenceSession } = await import(${JSON.stringify(new URL("../src/core/ort.mjs", import.meta.url).href)});
     const note = (row) => appendFileSync(${JSON.stringify(log)}, JSON.stringify({ pid: process.pid, ...row }) + "\\n");
     const create = InferenceSession.create;
     let opened = 0;

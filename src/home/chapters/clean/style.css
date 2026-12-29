@@ -38,10 +38,8 @@
 .clean .switch .pick{background:none;padding:0 20px;transition:translate .24s var(--ease),box-shadow .24s var(--ease)}
 .clean .switch .pick[aria-pressed=true]{background:var(--ink)}
 
-/* The link is 35px tall. This makes the part you can press 47px. Its focus ring stays clear of the line above. */
+/* The link is 35px tall. This makes the part you can press 47px. */
 .clean .go::before{content:"";position:absolute;inset:-6px 0}
-.clean .go:focus-visible{outline:0}
-.clean .go:focus-visible::before{inset:6px -8px -6px;outline:2px solid var(--hot);border-radius:6px}
 
 /* A tall screen: half as many bars, twice as wide, and what he says gets two lines of its own under the labels. */
 @media(max-aspect-ratio:1/1){
@@ -54,6 +52,7 @@
   .clean .said{font-size:clamp(17px,2.700vw,26px);line-height:1.350;min-height:2.700em}.clean .said li{text-wrap:balance}.clean .tip{line-height:1.350}
 }
 @media(min-width:700px){.clean .foot>:first-child{flex:1}.clean .foot .small{max-width:none;text-wrap:balance}.clean .hear{flex:none}}
+@media(min-width:2000px){.clean .switch{border-radius:19px}.clean .switch .pick{font-size:21px;min-height:64px;padding-inline:26px;border-radius:18px}}
 @media(max-width:699px){.clean .hear{flex-direction:row;justify-content:flex-start;gap:12px}.clean .foot .small{max-width:none}}
 /* The smallest phones: everything a little closer together, and the wave gets the room of the small print. */
 @media(max-width:349px){.clean :is(.tags,.tip){font-size:13px}.clean .hear{gap:8px}.clean .hear .btn{min-width:7em;padding:0 12px}.clean .switch .pick{padding:0 13px}}

@@ -8,10 +8,10 @@ const rgb = locator => locator.evaluate(el => {
 });
 const channels = color => color.match(/[\d.]+/g).slice(0, 3).map(Number);
 const neutral = color => { const c = channels(color); return Math.max(...c) - Math.min(...c) <= 4; };
-const gold = color => { const [r, g, b] = channels(color); return r > g && g > b && r - b >= 120 && g - b >= 80; };
+const blue = color => { const [r, g, b] = channels(color); return b === 255 && b - r >= 80 && b > g; };
 const light = color => channels(color).reduce((a, b) => a + b) / 3 > 128;
 
-test("@transcribe @design Speech to Text progress stays neutral with a gold fill on the dark website", async ({ page }) => {
+test("@transcribe @design Speech to Text progress stays neutral with a blue fill on the dark website", async ({ page }) => {
   let held;
   await page.route("**/examples/jfk.wav", route => { held = route; });
   await page.goto("/transcribe");
@@ -27,7 +27,7 @@ test("@transcribe @design Speech to Text progress stays neutral with a gold fill
   expect(progress.y + progress.height).toBeLessThanOrEqual(row.y + row.height);
 
   // The website is dark whatever the device prefers. Only chat panels follow a theme.
-  const want = { bg: "rgb(15, 16, 20)", ink: "rgb(247, 247, 248)", track: "rgb(64, 64, 68)", fill: "rgb(245, 204, 88)" };
+  const want = { bg: "rgb(5, 5, 6)", ink: "rgb(247, 247, 248)", track: "rgb(42, 43, 51)", fill: "rgb(63, 85, 255)" };
   for (const scheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme: scheme });
     await expect(deck).toHaveCSS("background-color", want.bg);
@@ -45,7 +45,7 @@ test("@transcribe @design Speech to Text progress stays neutral with a gold fill
   await held?.abort().catch(() => {});
 });
 
-test("@clean-audio @design Clean Up Audio sample player keeps a neutral Play key and a gold needle on the dark website", async ({ page }) => {
+test("@clean-audio @design Clean Up Audio sample player keeps a neutral Play key and a blue needle on the dark website", async ({ page }) => {
   // Pass-through noise model: the colors under test do not depend on the real one.
   await standInRnnoise(page, "export const Rnnoise = { load: async () => ({ frameSize: 480, createDenoiseState: () => ({ processFrame() {}, destroy() {} }) }) };");
   await page.setViewportSize({ width: 900, height: 720 });
@@ -69,6 +69,6 @@ test("@clean-audio @design Clean Up Audio sample player keeps a neutral Play key
     expect(neutral(key.fill) && neutral(key.ink), `${scheme} Play ${key.ink} on ${key.fill}`).toBe(true);
     expect(light(key.ink), `${scheme} Play ink`).toBe(false);
     const mark = (await rgb(needle)).fill;
-    expect(gold(mark), `${scheme} needle ${mark}`).toBe(true);
+    expect(blue(mark), `${scheme} needle ${mark}`).toBe(true);
   }
 });

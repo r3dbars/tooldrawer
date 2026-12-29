@@ -2,13 +2,12 @@
 // incremental WAV output writer, video remuxing, and output path planning for
 // Remove Background Music.
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, open, rm } from "node:fs/promises";
-import { basename, dirname, extname, join, parse } from "node:path";
+import { dirname, extname } from "node:path";
 import { inputError, ToolError, unsupportedError } from "../core/errors.mjs";
 import { defaultRemoveMusicOutputExt, FIND_MOMENTS_VIDEO } from "../core/composition.mjs";
-import { assertOutputPathAllowed, hashFile, localPath, withOutputGroup } from "../core/io.mjs";
-import { missingWavFrames } from "../shared/encode-wav.js";
+import { assertOutputPathAllowed, defaultOutputPath, fileType, hashFile, outputFilePath, temporaryOutputPath, withOutputGroup } from "../core/io.mjs";
+import { cutShort, inspectAudio, noSamples, unreadableAudio } from "../core/audio.mjs";
 import {
   buildStereoWavHeader,
   createSincResampler,
@@ -20,6 +19,10 @@ import {
 
 const WAV_READ_FRAMES = 65536;
 const WAV_MAX_DATA_BYTES = 0xffffffff - 36;
+const tooLong = () => inputError(
+  "Separated audio exceeds the 4 GB WAV file size limit.",
+  "Split the recording into parts of 6 hours or less.",
+);
 const STANDALONE_WAV_MODE = 0o644;
 export const VIDEO_EXTS = new Set(FIND_MOMENTS_VIDEO);
 const VIDEO_EXT_HINT = FIND_MOMENTS_VIDEO.join(", ");
@@ -45,7 +48,7 @@ export async function probeMediaStreams(filePath, signal) {
     const child = spawn(
       "ffprobe",
       ["-v", "error", "-show_streams", "-show_format", "-of", "json", filePath],
-      { stdio: ["ignore", "pipe", "pipe"], signal },
+      { stdio: ["ignore", "pipe", "ignore"], signal },
     );
     let out = "";
     child.stdout.setEncoding("utf8").on("data", (chunk) => {
@@ -98,79 +101,15 @@ export async function probeMediaStreams(filePath, signal) {
 // for multichannel >2ch WAVs so ffmpeg `-ac 2` performs ITU-R 5.1 downmix!).
 async function openNativeWavStereoStream(filePath, signal) {
   const file = await open(filePath, "r");
-  const readSlice = async (offset, length) => {
-    const buf = Buffer.alloc(length);
-    const { bytesRead } = await file.read(buf, 0, length, offset);
-    return buf.subarray(0, bytesRead);
-  };
-
-  let fmt = null;
-  let data = null;
-  let frames = 0;
-  let sampleBytes = 0;
-  let frameBytes = 0;
-  let isFloat = false;
-  let handoff = false;
-
+  let fmt, handoff = false;
   try {
-    const { size } = await file.stat();
-    const riff = await readSlice(0, 12);
-    if (
-      riff.length < 12 ||
-      riff.toString("latin1", 0, 4) !== "RIFF" ||
-      riff.toString("latin1", 8, 12) !== "WAVE"
-    ) {
-      return null;
-    }
-
-    for (let offset = 12; offset + 8 <= size; ) {
-      const head = await readSlice(offset, 8);
-      if (head.length < 8) break;
-      const id = head.toString("latin1", 0, 4);
-      const length = head.readUInt32LE(4);
-      const start = offset + 8;
-      if (id === "fmt ") {
-        const bytes = await readSlice(start, Math.min(length, size - start, 40));
-        if (bytes.length < 16) throw inputError("Invalid WAV file: truncated fmt chunk.");
-        fmt = {
-          encoding: bytes.readUInt16LE(0),
-          channels: bytes.readUInt16LE(2),
-          sampleRate: bytes.readUInt32LE(4),
-          blockAlign: bytes.readUInt16LE(12),
-          bits: bytes.readUInt16LE(14),
-        };
-        if (fmt.encoding === 0xfffe) {
-          if (bytes.length < 40) throw inputError("Invalid WAV file: truncated WAVE_FORMAT_EXTENSIBLE fmt chunk.");
-          fmt.encoding = bytes.readUInt16LE(24);
-        }
-      } else if (id === "data") {
-        data = { start, bytes: Math.min(length, size - start), stated: length };
-      }
-      if (length === 0xffffffff) break;
-      offset = start + length + (length & 1);
-    }
-
-    if (!fmt) throw inputError("Invalid WAV file: missing fmt chunk.");
-    if (!data) throw inputError("Invalid WAV file: missing data chunk.");
-    if (fmt.channels < 1 || fmt.sampleRate < 1 || fmt.sampleRate > 768000) {
-      throw inputError("Invalid WAV file: invalid channels or sample rate.");
-    }
-    sampleBytes = fmt.bits / 8;
-    frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels, 1);
-    if (missingWavFrames(data.stated, data.bytes, frameBytes)) {
-      throw inputError("This WAV file is incomplete. The end of its sound is missing.");
-    }
-    frames = Math.floor(data.bytes / frameBytes);
-    if (frames <= 0) {
-      throw inputError("Input audio contains no readable samples.");
-    }
-    // Hand off multichannel (>2ch, e.g. 5.1/7.1) WAVs to ffmpeg (`-ac 2`) so
-    // Center dialogue and surround channels are properly ITU-R downmixed.
+    fmt = await inspectAudio(file);
+    if (!fmt || fmt.unsupported) return null;
+    // A known PCM length predicts the size of the stereo 16-bit WAV, including
+    // the temporary WAV used to remux video. Compressed streams check as they go.
+    if (Math.floor(fmt.frames * SCNET_SAMPLE_RATE / fmt.sampleRate) * 4 > WAV_MAX_DATA_BYTES) throw tooLong();
+    // ffmpeg downmixes multichannel surround sound to stereo.
     if (fmt.channels > 2) return null;
-
-    const isPcm = fmt.encoding === 1 && [8, 16, 24, 32].includes(fmt.bits);
-    isFloat = fmt.encoding === 3 && [32, 64].includes(fmt.bits);
-    if (!isPcm && !isFloat) return null; // Let ffmpeg handle compressed WAV encodings.
     if (
       fmt.sampleRate !== SCNET_SAMPLE_RATE &&
       sincFilterFloatCount(fmt.sampleRate, SCNET_SAMPLE_RATE) > MAX_RESAMPLE_FILTER_FLOATS
@@ -185,7 +124,8 @@ async function openNativeWavStereoStream(filePath, signal) {
     }
   }
 
-  const reader = (isFloat ? FLOAT_READERS : PCM_READERS)[fmt.bits];
+  const { frames, sampleBytes, frameBytes } = fmt;
+  const reader = (fmt.float ? FLOAT_READERS : PCM_READERS)[fmt.bits];
   const durationSec = frames / fmt.sampleRate;
 
   // A generator that never started won't run its finally block. The caller
@@ -199,10 +139,10 @@ async function openNativeWavStereoStream(filePath, signal) {
         signal?.throwIfAborted();
         const wantFrames = Math.min(WAV_READ_FRAMES, frames - done);
         const wantBytes = wantFrames * frameBytes;
-        const { bytesRead } = await file.read(raw, 0, wantBytes, data.start + done * frameBytes);
+        const { bytesRead } = await file.read(raw, 0, wantBytes, fmt.start + done * frameBytes);
         const gotFrames = Math.floor(bytesRead / frameBytes);
         if (gotFrames <= 0) {
-          throw inputError("This WAV file is incomplete. The end of its sound is missing.");
+          throw cutShort("WAV file");
         }
         const left = new Float32Array(gotFrames);
         const right = new Float32Array(gotFrames);
@@ -271,10 +211,32 @@ async function openNativeWavStereoStream(filePath, signal) {
   return { durationSec, blocks, close };
 }
 
+// True when the sound ffmpeg picks from this file has one channel. It opens the file
+// and decodes nothing. Anything unclear is false, and decoding reports the problem.
+function hasOneChannel(filePath, signal) {
+  return new Promise((resolve) => {
+    const child = spawn("ffmpeg", ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "info", "-i", filePath, "-vn", "-t", "0", "-f", "null", "-"],
+      { stdio: ["ignore", "ignore", "pipe"], signal });
+    let text = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      if (text.length < 65536) text += chunk;
+    });
+    child.on("error", () => resolve(false));
+    child.on("close", () => {
+      const [, picked = ""] = /Output #0[\s\S]*?Stream #0:0[^\n]*?: Audio: ([^\n]*)/.exec(text) ?? [];
+      resolve(/, (mono|1 channels)\b/.test(picked));
+    });
+  });
+}
+
 // Stream-decode any audio/video/multichannel input via ffmpeg into bounded-memory
 // 44.1 kHz stereo Float32 blocks (no full-file Buffer.concat!).
 function openFfmpegStereoStream(filePath, { durationSec = null, signal } = {}) {
   async function* blocks() {
+    signal?.throwIfAborted();
+    // `-ac 2` turns one channel down 3 dB on each side. Copy it unchanged, as the
+    // WAV reader does. More than two channels still need ffmpeg's own mix.
+    const toStereo = await hasOneChannel(filePath, signal) ? ["-af", "pan=stereo|c0=c0|c1=c0"] : ["-ac", "2"];
     signal?.throwIfAborted();
     const child = spawn(
       "ffmpeg",
@@ -293,8 +255,7 @@ function openFfmpegStereoStream(filePath, { durationSec = null, signal } = {}) {
         "+bitexact",
         "-ar",
         String(SCNET_SAMPLE_RATE),
-        "-ac",
-        "2",
+        ...toStereo,
         "-f",
         "f32le",
         "-acodec",
@@ -364,7 +325,7 @@ function openFfmpegStereoStream(filePath, { durationSec = null, signal } = {}) {
             "Install ffmpeg, or convert the input to a PCM WAV file.",
           );
         }
-        throw inputError(`Could not run ffmpeg to decode input: ${spawnErr.message || spawnErr}`);
+        throw unsupportedError("Could not start ffmpeg.", "Check that ffmpeg can run, or use a PCM WAV file.");
       }
       if (/Output file .*does not contain any stream/i.test(errText)) {
         throw inputError(
@@ -373,11 +334,10 @@ function openFfmpegStereoStream(filePath, { durationSec = null, signal } = {}) {
         );
       }
       if (exitCode !== 0) {
-        const reason = errText.trim().split("\n").pop() || `exit code ${exitCode}`;
-        throw inputError(`Could not decode audio with ffmpeg: ${reason}`);
+        throw unreadableAudio();
       }
       if (totalFrames <= 0) {
-        throw inputError("Input audio contains no readable samples.");
+        throw noSamples();
       }
     } catch (err) {
       if (spawnErr?.code === "ENOENT") {
@@ -515,9 +475,7 @@ export async function createStreamingWavWriter(
     : await assertOutputPathAllowed(targetPath, { overwrite, inputPaths });
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
-  const stagePath = tempOnly
-    ? target
-    : join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+  const stagePath = tempOnly ? target : temporaryOutputPath(target);
   const mode = tempOnly ? 0o600 : STANDALONE_WAV_MODE;
 
   const fh = await open(stagePath, "wx", mode);
@@ -540,10 +498,7 @@ export async function createStreamingWavWriter(
       if (left.length === 0) return;
       const pcm = encodeStereoPcm16(left, right, { softLimit: true });
       if (dataBytes + pcm.byteLength > WAV_MAX_DATA_BYTES) {
-        throw inputError(
-          "Separated audio exceeds the 4 GB WAV file size limit.",
-          "Split recordings longer than ~6.7 hours into smaller segments.",
-        );
+        throw tooLong();
       }
       await writeAll(fh, pcm, 44 + dataBytes);
       dataBytes += pcm.byteLength;
@@ -590,7 +545,7 @@ export async function remuxVideoWithAudio({
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
   const ext = extname(target).toLowerCase();
-  const tmpOut = join(dir, `.${basename(target)}.${process.pid}.${randomUUID()}${ext || ".mp4"}`);
+  const tmpOut = temporaryOutputPath(target, ext || ".mp4");
 
   const args = [
     "-nostdin",
@@ -646,7 +601,7 @@ export async function remuxVideoWithAudio({
             ),
           );
         } else {
-          reject(new ToolError(`Could not run ffmpeg to remux video: ${err.message || err}`));
+          reject(unsupportedError("Could not start ffmpeg.", "Check that ffmpeg can run, or save the audio as a WAV."));
         }
       });
       child.on("close", (code) => {
@@ -659,8 +614,9 @@ export async function remuxVideoWithAudio({
           return;
         }
         if (code !== 0) {
-          const reason = errText.trim().split("\n").pop() || `exit code ${code}`;
-          reject(new ToolError(`ffmpeg failed to remux video: ${reason}`));
+          reject(new ToolError("Could not add the separated audio to the video.", {
+            hint: "Try an MP4 video or save just the audio as a WAV.",
+          }));
           return;
         }
         resolve();
@@ -688,8 +644,7 @@ export function planOutputPaths({
   keepVideo,
   hasVideoStream,
 }) {
-  const parsedInput = parse(absInput);
-  const inputExt = parsedInput.ext.toLowerCase();
+  const inputExt = extname(absInput).toLowerCase();
   const inputIsVideo = hasVideoStream !== undefined ? hasVideoStream : VIDEO_EXTS.has(inputExt);
   // Preserve .webm and .mkv; other video containers become MP4 (including MOV and M4V).
   const planned = defaultRemoveMusicOutputExt(inputExt);
@@ -698,16 +653,14 @@ export function planOutputPaths({
   let copyVideo;
   let primaryTarget;
 
-  const asked = typeof outputPath === "string" ? outputPath.trim() : "";
-  if (asked) {
-    const resolved = localPath(asked);
+  if (outputPath != null) {
+    const resolved = outputFilePath(outputPath);
     const outExt = extname(resolved).toLowerCase();
     if (outExt === ".wav") {
       if (keepVideo === true) {
         throw inputError(
           "Cannot keep video when outputPath ends with .wav.",
           `Use a video output path (${VIDEO_EXT_HINT}) or omit keepVideo.`,
-          { path: resolved },
         );
       }
       copyVideo = false;
@@ -717,14 +670,12 @@ export function planOutputPaths({
         throw inputError(
           `Cannot write a ${outExt.slice(1).toUpperCase()} video from an audio-only input.`,
           "Use a .wav output path.",
-          { path: resolved },
         );
       }
       if (keepVideo === false) {
         throw inputError(
           "keepVideo is false, but outputPath is a video file.",
           "Use a .wav output path or enable keepVideo.",
-          { path: resolved },
         );
       }
       copyVideo = true;
@@ -733,10 +684,10 @@ export function planOutputPaths({
       copyVideo = inputIsVideo && keepVideo !== false;
       primaryTarget = `${resolved}${copyVideo ? defaultVideoExt : ".wav"}`;
     } else {
+      const type = fileType(resolved);
       throw inputError(
-        `This tool saves WAV or video files, not ${outExt.slice(1).toUpperCase()}.`,
+        type ? `This tool saves WAV or video files, not ${type.toUpperCase()}.` : "This tool saves WAV or video files.",
         `Save as .wav (audio) or ${VIDEO_EXT_HINT} (for video inputs).`,
-        { path: resolved },
       );
     }
   } else {
@@ -747,20 +698,14 @@ export function planOutputPaths({
       );
     }
     copyVideo = inputIsVideo && keepVideo !== false;
-    if (copyVideo) {
-      const suffix = stem === "music" ? "-music" : "-no-music";
-      primaryTarget = join(parsedInput.dir, `${parsedInput.name}${suffix}${defaultVideoExt}`);
-    } else {
-      const suffix = stem === "music" ? "-music" : "-voice";
-      primaryTarget = join(parsedInput.dir, `${parsedInput.name}${suffix}.wav`);
-    }
+    const suffix = stem === "music" ? "-music" : copyVideo ? "-no-music" : "-voice";
+    primaryTarget = defaultOutputPath(absInput, suffix + (copyVideo ? defaultVideoExt : ".wav"));
   }
 
   let musicTarget = null;
-  const askedMusic = typeof musicOutputPath === "string" ? musicOutputPath.trim() : "";
-  if (stem === "both" || askedMusic) {
-    if (askedMusic) {
-      const resolvedMusic = localPath(askedMusic);
+  if (stem === "both" || musicOutputPath != null) {
+    if (musicOutputPath != null) {
+      const resolvedMusic = outputFilePath(musicOutputPath);
       const ext = extname(resolvedMusic).toLowerCase();
       if (!ext) {
         musicTarget = `${resolvedMusic}.wav`;
@@ -768,13 +713,12 @@ export function planOutputPaths({
         musicTarget = resolvedMusic;
       } else {
         throw inputError(
-          `musicOutputPath must be a .wav file, got ${ext}.`,
+          "musicOutputPath must be a .wav file.",
           "Pass a .wav path for musicOutputPath.",
-          { path: resolvedMusic },
         );
       }
     } else {
-      musicTarget = join(dirname(primaryTarget), `${parsedInput.name}-music.wav`);
+      musicTarget = defaultOutputPath(absInput, "-music.wav", dirname(primaryTarget));
     }
     if (musicTarget === primaryTarget) {
       throw inputError(

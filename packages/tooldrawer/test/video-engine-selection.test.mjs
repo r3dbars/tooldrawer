@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { linkSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,8 @@ import { nativeSupport } from "../src/core/native-support.mjs";
 import { receiptFor } from "../src/core/receipt.mjs";
 import { videoSource, writeExternalAnalysis } from "../src/core/reframe-analysis-cache.mjs";
 import { checkVideoSupport } from "../src/core/video-support.mjs";
-import { addCaptions } from "../src/tools/edit-video.mjs";
+import { addCaptions, editVideo } from "../src/tools/edit-video.mjs";
+import { checkAndProbeVideo } from "../src/tools/find-moments-media.mjs";
 import { reframeVideo } from "../src/tools/reframe-video.mjs";
 
 const run = promisify(execFile);
@@ -42,6 +44,101 @@ async function scratch(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test("fit mode rechecks the overrides file before publishing a video", async t => {
+  const { ffmpeg, ffprobe, h264 } = await nativeSupport();
+  if (!ffmpeg || !ffprobe || !h264) return t.skip("needs FFmpeg with H.264 and ffprobe");
+  const dir = await scratch(t);
+  const inputPath = join(dir, "short.mp4");
+  const outputPath = join(dir, "portrait.mp4");
+  const overridesPath = join(dir, "layout.json");
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=48x32:r=1:d=1", "-c:v", "libx264", inputPath]);
+  await writeFile(overridesPath, "[]");
+  withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" });
+  await assert.rejects(reframeVideo({
+    inputPath, outputPath, overridesPath, mode: "fit", offline: true, overwrite: true,
+    onProgress({ stage }) {
+      if (stage === "start") linkSync(overridesPath, outputPath);
+    },
+  }), { code: "invalid_input", message: /output path is the input file/ });
+  assert.equal(await readFile(outputPath, "utf8"), "[]");
+});
+
+test("damaged videos get a private input correction before native processing", async t => {
+  const { ffmpeg, ffprobe, speakerTracking } = await nativeSupport();
+  if (!ffmpeg || !ffprobe || !speakerTracking) return t.skip("needs FFmpeg, ffprobe and the built video runtime");
+  const dir = await scratch(t);
+  const inputPath = join(dir, "private-name 旅.mp4");
+  await writeFile(inputPath, "private-content");
+  withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" });
+  for (const run of [editVideo, addCaptions, reframeVideo, () => checkAndProbeVideo(inputPath)]) {
+    await assert.rejects(run({ inputPath, offline: true, useAnalysisCache: false }), (error) => {
+      assert.equal(error.code, "invalid_input");
+      assert.equal(error.exitCode, 2);
+      assert.match(error.hint, /MP4/);
+      assert.doesNotMatch(JSON.stringify([error.message, error.hint, error.details]), /private-name|private-content|Command failed/);
+      return true;
+    });
+  }
+});
+
+test("album art is not a video track for captions, edits, framing or search", async t => {
+  const { ffmpeg, ffprobe, speakerTracking } = await nativeSupport();
+  if (!ffmpeg || !ffprobe || !speakerTracking) return t.skip("needs FFmpeg, ffprobe and the built video runtime");
+  const dir = await scratch(t);
+  const inputPath = join(dir, "album 旅.m4a");
+  await run("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-t", "1", "-i", "anullsrc=r=24000:cl=mono",
+    "-f", "lavfi", "-i", "color=red:s=48x32:r=1:d=1",
+    "-c:a", "aac", "-c:v", "png", "-threads:v", "1", "-frames:v", "1", "-disposition:v", "attached_pic", inputPath,
+  ]);
+  const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries",
+    "stream_disposition=attached_pic", "-of", "json", inputPath]);
+  assert.equal(JSON.parse(stdout).streams[0].disposition.attached_pic, 1);
+  withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "ffmpeg", TOOLDRAWER_CACHE_DIR: dir, QA_MODEL_DIR: dir });
+  const options = { inputPath, offline: true, useAnalysisCache: false };
+  for (const check of [
+    () => addCaptions({ ...options, dryRun: true }),
+    () => editVideo({ ...options, analyzeOnly: true }),
+    () => reframeVideo({ ...options, analyzeOnly: true }),
+    () => reframeVideo({ ...options, mode: "fit" }),
+    () => checkAndProbeVideo(inputPath),
+  ]) {
+    await assert.rejects(check, { code: "invalid_input", message: /video (stream|track)/i, exitCode: 2 });
+  }
+});
+
+test("silent video only suggests supplying timed words for captions", async t => {
+  const { ffmpeg, ffprobe, h264 } = await nativeSupport();
+  if (!ffmpeg || !ffprobe || !h264) return t.skip("needs FFmpeg with H.264 and ffprobe");
+  const dir = await scratch(t);
+  const inputPath = join(dir, "silent.mp4");
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=48x32:r=2:d=1", "-c:v", "libx264", inputPath]);
+  withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" });
+  await assert.rejects(editVideo({ inputPath, offline: true }), { code: "invalid_input", message: "This video has no audio track.", hint: "Choose a video with speech." });
+  for (const dryRun of [true, false]) {
+    await assert.rejects(addCaptions({ inputPath, offline: true, dryRun }), { code: "invalid_input", message: "This video has no audio track.", hint: /supply timed words/ });
+  }
+});
+
+test("fit mode rechecks the overrides file before publishing a video", async t => {
+  const { ffmpeg, ffprobe, h264 } = await nativeSupport();
+  if (!ffmpeg || !ffprobe || !h264) return t.skip("needs FFmpeg with H.264 and ffprobe");
+  const dir = await scratch(t);
+  const inputPath = join(dir, "short.mp4");
+  const outputPath = join(dir, "portrait.mp4");
+  const overridesPath = join(dir, "layout.json");
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=48x32:r=1:d=1", "-c:v", "libx264", inputPath]);
+  await writeFile(overridesPath, "[]");
+  withEnv(t, { TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" });
+  await assert.rejects(reframeVideo({
+    inputPath, outputPath, overridesPath, mode: "fit", offline: true, overwrite: true,
+    onProgress({ stage }) {
+      if (stage === "start") linkSync(overridesPath, outputPath);
+    },
+  }), { code: "invalid_input", message: /output path is the input file/ });
+  assert.equal(await readFile(outputPath, "utf8"), "[]");
+});
 
 async function makeClip(t) {
   const dir = await scratch(t);

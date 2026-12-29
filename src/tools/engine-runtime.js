@@ -1,7 +1,7 @@
 import { cachedKokoroQ8 } from "./kokoro-patch.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
 import { packVoice } from "./voice-pcm.js";
-import { codeReport } from "./offline-code.js";
+import { codeReport } from "./code-report.js";
 import { dropDamaged } from "./cached-model.js";
 import { installDelivery } from "./delivery.js";
 import modelFiles from "./model-files.json" with { type: "json" };
@@ -43,11 +43,30 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     try {
       const cache = await caches.open("kokoro-voices");
       const url = kokoroUrl + path;
-      const response = await cache.match(url);
-      if (response) {
+      // Kokoro consumes this key directly. Confirm the cached voice is
+      // still damaged before removing it, in case another tab replaced it.
+      const damaged = async () => {
+        const response = await cache.match(url);
+        if (!response) return false;
         const bytes = await response.arrayBuffer();
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-        if (btoa(String.fromCharCode(...hash)) !== expected.parts[0]) await cache.delete(url);
+        return btoa(String.fromCharCode(...hash)) !== expected.parts[0];
+      };
+      if (await damaged()) {
+        // The JavaScript loader saves these single-block voices under
+        // cachedModel's integrity lock. Let a pending repair finish first.
+        let entered = false;
+        const remove = async () => {
+          entered = true;
+          if (await damaged()) await cache.delete(url);
+        };
+        try {
+          const locks = navigator.locks;
+          if (locks) await locks.request("tooldrawer:sha256-" + expected.parts[0], { signal: AbortSignal.timeout(30000) }, remove);
+        } catch (error) {
+          if (entered) throw error;
+        }
+        if (!entered) await remove();
       }
     } catch (error) {
       if (note) storageNote(note, error, "cache_unavailable");

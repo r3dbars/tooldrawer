@@ -27,6 +27,8 @@ test("run_batch resumes only the requested folder through a literal path or enco
     execute: ({ tool, outputPath }) => writeFile(outputPath, tool === "edit-video" ? "edit" : text, { flag: "wx" }),
   });
   const sibling = await seed(shorter, "other");
+  // A preview of the wrong sibling would now report a conflict.
+  await writeFile(sibling.items[0].outputs[1].path, "changed");
   const before = await readFile(sibling.manifestPath);
   const wanted = await seed(literal, "wanted");
   await client.connect(new StdioClientTransport({
@@ -40,7 +42,8 @@ test("run_batch resumes only the requested folder through a literal path or enco
     assert.equal(reply.structuredContent.error.code, "invalid_input");
     assert.match(reply.structuredContent.error.message, /outputDir/);
   }
-  for (const outputDir of [literal, pathToFileURL(literal).href]) {
+  // Node 20.12 strips the final space in pathToFileURL(literal).
+  for (const outputDir of [literal, pathToFileURL(shorter).href + "%20"]) {
     const reply = await call(outputDir);
     assert.equal(reply.structuredContent.outputDir, literal);
     assert.equal(reply.structuredContent.skipped, 1);
@@ -48,6 +51,11 @@ test("run_batch resumes only the requested folder through a literal path or enco
     const { uri } = reply.content.find(part => part.type === "resource_link");
     assert.equal(uri, pathToFileURL(wanted.manifestPath).href);
     const { contents } = await client.readResource({ uri });
+    const preview = await client.callTool({ name: "run_batch", arguments: { ...args, outputDir, dryRun: true } });
+    assert.equal(preview.structuredContent.readiness.status, "no-work");
+    assert.deepEqual(preview.structuredContent.items, [{ index: 1, reason: "already_done" }]);
+    assert.doesNotMatch(JSON.stringify(preview), /td-mcp-output-|cuts|talk\.mp4|file:\/\//);
+    assert.deepEqual((await client.readResource({ uri })).contents, contents);
     const [, result] = JSON.parse(contents[0].text).outputs;
     assert.equal(result.tool, "identify-speakers");
     assert.equal(await readFile(result.path, "utf8"), "wanted");

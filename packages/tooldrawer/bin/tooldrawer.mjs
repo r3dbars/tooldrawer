@@ -16,12 +16,6 @@ if (compareVersions(process.versions.node, MIN_NODE) < 0) {
   const { releaseModelLocks } = await import("../src/core/model-lock.mjs");
   // Let the next run start its download at once if this one is stopped.
   process.once("exit", releaseModelLocks);
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.once(signal, () => {
-      releaseModelLocks();
-      process.kill(process.pid, signal);
-    });
-  }
   // Whoever reads the output can stop early, as in `2>&1 | head`. The job still has to finish and save.
   for (const stream of [process.stdout, process.stderr]) {
     stream.on("error", (err) => {

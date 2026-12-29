@@ -34,7 +34,9 @@ const shortHash = (text) => sha256(text).slice(0, 12);
 const acceptsExt = (accepts, ext) => accepts.includes("*") || accepts.includes(ext);
 const formatAccepts = (accepts) => (accepts.includes("*") ? "any regular file" : accepts.join(", "));
 
-function planChain(steps, format, settings) {
+// Keep the starting extension through every handoff. A WAV and an MP4 can
+// both go through remove-music, but only one can then go to reframe-video.
+export function planChain(steps, format, settings = {}) {
   if (!Array.isArray(steps) || !steps.length) {
     throw inputError("steps must be a list of tool names.", ANY_TOOL);
   }
@@ -94,23 +96,19 @@ function planChain(steps, format, settings) {
     }
     return { tool, ...Object.fromEntries(own), label, ext: compositionFor(tool).produces[0] };
   });
-  let possible = new Set(compositionFor(chain[0].tool).accepts);
-  for (let i = 0; i < chain.length; i += 1) {
-    const produced = new Set([...possible].map((ext) => stepOutputExt(chain[i], ext)));
-    if (i + 1 < chain.length) {
-      const { accepts } = compositionFor(chain[i + 1].tool);
-      const nextPossible = new Set([...produced].filter((ext) => acceptsExt(accepts, ext)));
-      if (!nextPossible.size) {
-        const sampleExt = [...produced][0];
-        throw inputError(
-          `${chain[i + 1].tool} cannot open the ${sampleExt} file from ${chain[i].tool}.`,
-          `${chain[i + 1].tool} opens ${formatAccepts(accepts)}. Change the order of the steps.`,
-        );
-      }
-      possible = nextPossible;
+  let possible = compositionFor(chain[0].tool).accepts.map(ext => [ext, ext]);
+  for (let i = 0; i + 1 < chain.length; i += 1) {
+    const { accepts } = compositionFor(chain[i + 1].tool);
+    const produced = possible.map(([start, ext]) => [start, stepOutputExt(chain[i], ext)]);
+    possible = produced.filter(([, ext]) => acceptsExt(accepts, ext));
+    if (!possible.length) {
+      throw inputError(
+        `${chain[i + 1].tool} cannot open the ${produced[0][1]} file from ${chain[i].tool}.`,
+        `${chain[i + 1].tool} opens ${formatAccepts(accepts)}. Change the order of the steps.`,
+      );
     }
   }
-  return chain;
+  return { chain, accepts: possible.map(([start]) => start) };
 }
 
 async function listFolder(folder, accepts, omitted) {
@@ -147,7 +145,7 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
   if (!Array.isArray(inputs) || !inputs.length || !inputs.every(isText)) {
     throw inputError("inputs must be a list of file or folder paths.", "Pass at least one path.");
   }
-  const found = new Map();
+  const found = new Map(), scanned = new Set();
   for (const input of inputs) {
     const path = localPath(input);
     let info;
@@ -160,13 +158,17 @@ async function collectInputs(inputs, accepts, outputInfo, omitted) {
       continue;
     }
     if (info.isDirectory()) {
-      if (outputInfo && fileId(info) === fileId(outputInfo)) {
+      const id = fileId(info);
+      if (outputInfo && id === fileId(outputInfo)) {
         throw inputError(
           `The output folder is also an input folder: ${path}`,
           "Choose a separate output folder, so a second run does not pick up its own results.",
           { path },
         );
       }
+      // A second spelling of a folder must not multiply its exclusions.
+      if (scanned.has(id)) continue;
+      scanned.add(id);
       for (const item of await listFolder(path, accepts, omitted)) {
         rememberInput(found, await realpath(item).catch(() => item), item);
       }
@@ -204,21 +206,13 @@ function outputName(real, tools, ext) {
  * absolute paths. Each step after the first reads the outputPath of the step before it.
  */
 export async function planBatch({ inputs, steps, outputDir, format, ...settings } = {}, omitted = { files: 0, folders: 0 }, previous = {}) {
-  const chain = planChain(steps, format, settings);
+  const { chain, accepts } = planChain(steps, format, settings);
   const labels = chain.map((step) => step.label);
   if (!isText(outputDir)) throw inputError("outputDir must be a folder path.", "Pass the folder to save results in.");
   const folder = localPath(outputDir);
   await assertOutputFolder(folder);
 
-  const firstAccepts = compositionFor(chain[0].tool).accepts.filter((inputExt) => {
-    let cur = inputExt;
-    for (let i = 0; i < chain.length; i += 1) {
-      cur = stepOutputExt(chain[i], cur);
-      if (i + 1 < chain.length && !acceptsExt(compositionFor(chain[i + 1].tool).accepts, cur)) return false;
-    }
-    return true;
-  });
-  const found = await collectInputs(inputs, firstAccepts, await statOrNull(folder), omitted);
+  const found = await collectInputs(inputs, accepts, await statOrNull(folder), omitted);
   const plan = [...found].map(([real, { inputPath, issue }]) => {
     let prevExt = extname(inputPath).toLowerCase();
     return {

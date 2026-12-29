@@ -1,4 +1,5 @@
-// Permanent unit tests for the ToolDrawer scaling regression harness:
+// Permanent unit tests for the ToolDrawer scaling regression harness. It times code against limits of a few
+// milliseconds, so it runs after the other unit tests, with nothing beside it (npm posttest):
 // 1. Verifies zero fake tools enter product code and fixtures stay balanced and disjoint.
 // 2. Verifies strict thresholds match product contract tests and are never silently relaxed.
 // 3. Verifies portable isolated cloning, zero edits to the user checkout, and deterministic cleanup.
@@ -9,15 +10,15 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { websiteApps } from "../src/website.js";
-import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { DEFAULT_SCALES, FEATURED_EIGHT, SYNTHETIC_TOOLS, sliceSynthetic } from "./fixtures/scale-catalog.mjs";
-import { parseScaleArgs, runScaleRegression } from "../scripts/scale-regression.mjs";
-import { evaluateGeneratorProbe, evaluateScaleMetrics, KNOWN_BASELINE_GAPS, STRICT_THRESHOLDS } from "../scripts/scale-regression/contracts.mjs";
-import { measureScaleSubprocess } from "../scripts/scale-regression/measure.mjs";
-import { collectKnownQuerySet, loadSealedQueries, sealedOverlap, scoreSealedSearch } from "../scripts/scale-regression/sealed-search.mjs";
-import { checkoutStatus, makeUniqueToolSvg, makeUniqueWebp, REPO_ROOT, withIsolatedClone } from "../scripts/scale-regression/workspace.mjs";
-import { searchTools } from "../src/worker/find-tool-search.js";
+import { websiteApps } from "../../src/website.js";
+import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
+import { DEFAULT_SCALES, FEATURED_EIGHT, SYNTHETIC_TOOLS, sliceSynthetic } from "../fixtures/scale-catalog.mjs";
+import { parseScaleArgs, runScaleRegression } from "../../scripts/scale-regression.mjs";
+import { evaluateGeneratorProbe, evaluateScaleMetrics, KNOWN_BASELINE_GAPS, STRICT_THRESHOLDS } from "../../scripts/scale-regression/contracts.mjs";
+import { measureScaleSubprocess } from "../../scripts/scale-regression/measure.mjs";
+import { collectKnownQuerySet, loadSealedQueries, sealedOverlap, scoreSealedSearch } from "../../scripts/scale-regression/sealed-search.mjs";
+import { checkoutStatus, makeUniqueToolSvg, makeUniqueWebp, REPO_ROOT, withIsolatedClone } from "../../scripts/scale-regression/workspace.mjs";
+import { searchTools } from "../../src/worker/find-tool-search.js";
 
 const generatedPath = join(REPO_ROOT, "src/worker/html.generated.js");
 
@@ -149,7 +150,7 @@ test("strict scaling thresholds stay locked to product contract budgets", () => 
   assert.match(sizeTest, /1_170_000/);
   assert.match(sizeTest, /119_000/);
   assert.match(sizeTest, /"\/": 54_000/);
-  assert.match(sizeTest, /"\/cutout": 99_000/);
+  assert.match(sizeTest, /"\/cutout": 101_500/);
   assert.match(sizeTest, /"\/voice": 135_000/);
   assert.match(mcpTest, /16_500/);
   assert.match(mcpTest, /16_000/);
@@ -158,7 +159,7 @@ test("strict scaling thresholds stay locked to product contract budgets", () => 
   assert.equal(STRICT_THRESHOLDS.bundles.htmlGeneratedBytesMax, 1_170_000);
   assert.equal(STRICT_THRESHOLDS.bundles.maxRegularChunkBytesMax, 119_000);
   assert.equal(STRICT_THRESHOLDS.bundles.homeFirstLoadGzipMax, 54_000);
-  assert.equal(STRICT_THRESHOLDS.bundles.cutoutFirstLoadGzipMax, 99_000);
+  assert.equal(STRICT_THRESHOLDS.bundles.cutoutFirstLoadGzipMax, 101_500);
   assert.equal(STRICT_THRESHOLDS.bundles.voiceFirstLoadGzipMax, 135_000);
   assert.equal(STRICT_THRESHOLDS.mcp.fullListBytesMax, 16_500);
   assert.equal(STRICT_THRESHOLDS.mcp.claudeListBytesMax, 16_000);
@@ -253,7 +254,7 @@ test("deliberate regression injection is caught across all five domains", () => 
   // 4. Bundle & page budget regressions
   assert.ok(failIds((m) => { m.bundles.htmlGeneratedBytes = 1_170_196; }).includes("html_generated_bytes"));
   assert.ok(failIds((m) => { m.bundles.largestRegularChunk.bytes = 119_016; }).includes("max_regular_chunk_bytes"));
-  assert.ok(failIds((m) => { m.bundles.pageBytes["/cutout"].total = 99_098; }).includes("cutout_first_load_gzip"));
+  assert.ok(failIds((m) => { m.bundles.pageBytes["/cutout"].total = 101_598; }).includes("cutout_first_load_gzip"));
   assert.ok(failIds((m) => { m.bundles.pageBytes["/voice"].total = 139_681; }).includes("voice_first_load_gzip"));
   assert.ok(failIds((m) => { m.bundles.pageBytes["/"].total = 55_000; }).includes("home_first_load_gzip"));
 

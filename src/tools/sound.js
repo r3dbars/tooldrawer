@@ -1,15 +1,15 @@
-import { mixMono } from "./mono.js";
-import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
+import { mixRecording } from "./stereo-pair.js";
+import { audioFallback, mayBeMp4, NO_AUDIO_TRACK } from "./mp4-audio.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { encodeWav } from "./encode-wav.js";
-import { incompleteWav, INCOMPLETE_WAV } from "./wav-input.js";
+import { AUDIO_ADVICE, recordingHeaderProblem, wavProblem } from "./wav-input.js";
 import { resultFile } from "./next-steps.js";
 import { el, line, button, nextTask, outputName, save } from "./controls.js";
 import { fallbackFields, wordLoadFailure } from "./inference.js";
 import { joinPiece, pauseMeter } from "./pauses.js";
 import { voiceMix } from "./voice-mix.js";
 import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/metrics.js";
-import { modelLabels } from "../telemetry/vocab.js";
+import { drawerDiagnostic, modelLabels } from "../telemetry/vocab.js";
 import { markReported } from "../telemetry/reported.js";
 import { actionKey } from "../ui/components/controls.js";
 import { deliveredImport, forgetImport } from "./verified-import.js";
@@ -28,21 +28,6 @@ function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
     target.focus();
     target.click();
   };
-}
-function seekTo(media, time, afterLoad = false) {
-  // Some mobile players discard seeks made before metadata loads.
-  // When swapping src, readyState can still reflect the previous source until
-  // the async load starts, so attach loadedmetadata before swapping src.
-  if (afterLoad || media.readyState < 1) {
-    media.onloadedmetadata = () => {
-      media.onloadedmetadata = null;
-      media.currentTime = time;
-    };
-    if (!afterLoad) media.currentTime = time;
-  } else {
-    media.onloadedmetadata = null;
-    media.currentTime = time;
-  }
 }
 function play(media) {
   media.play().catch((e) => {
@@ -79,9 +64,10 @@ async function pcm16(...channels) {
   return out;
 }
 // The same edit as shortenPauses in pauses.js.
-async function shorten(pcm, rate) {
+async function shorten(pcm, rate, signal) {
   const meter = pauseMeter(rate);
-  await inSlices(pcm.length, rate, (from, to) => meter.push(pcm.subarray(from, to)));
+  await inSlices(pcm.length, rate, (from, to) => meter.push(pcm.subarray(from, to)), signal);
+  signal.throwIfAborted();
   const { pieces, length, cuts } = meter.plan();
   if (!cuts) return { cuts };
   const audio = new Float32Array(length);
@@ -90,7 +76,7 @@ async function shorten(pcm, rate) {
     const { from, to, into } = pieces[n];
     audio.set(joinPiece(pieces[n], pcm.subarray(from, to), into && pcm.subarray(into, into + to - from)), write);
     write += to - from;
-  });
+  }, signal);
   return { audio, cuts, removedSeconds: (pcm.length - length) / rate };
 }
 
@@ -465,7 +451,8 @@ function comparison(ctx, player, clean, original, originalGain = 1) {
 export const MAX_AUDIO_FILE_BYTES = MAX_BROWSER_AUDIO_MB * 1024 * 1024;
 // A decoded recording longer than maxSeconds is refused before it is mixed, so a long file never
 // holds a second full-length copy. The person sees `tooLong`; the drawer reports it as too_large.
-export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
+export async function mono(file, rate, maxSeconds = Infinity, tooLong, signal) {
+  signal?.throwIfAborted();
   if (Number.isFinite(file?.size) && file.size > MAX_AUDIO_FILE_BYTES) {
     throw Object.assign(new Error(`Choose a file under ${MAX_BROWSER_AUDIO_MB} MB to open on this device.`), { code: "too_large" });
   }
@@ -473,30 +460,43 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
   let buffer, data;
   try {
     data = await file.arrayBuffer();
-    if (incompleteWav(data)) throw new DOMException(INCOMPLETE_WAV, "EncodingError");
+    signal?.throwIfAborted();
+    const problem = wavProblem(data);
+    if (problem) throw new DOMException(problem, "EncodingError");
+    const canRetry = mayBeMp4(data);
     try {
       buffer = await decoder.decodeAudioData(data);
     } catch (decodeError) {
+      signal?.throwIfAborted();
+      if (!canRetry) throw decodeError;
       // WebKit rejects some iPhone .mov/.mp4 containers in decodeAudioData but
       // decodes their AAC track as standalone ADTS. Re-read only on failure so
       // normal decoding never doubles the file buffer in memory.
       const retry = await file.arrayBuffer().catch(() => null);
+      signal?.throwIfAborted();
       const adts = retry ? audioFallback(retry) : null;
       if (!adts) throw decodeError;
       buffer = await new OfflineAudioContext(1, 1, rate).decodeAudioData(adts);
     }
   } catch (error) {
-    // Report the browser's own error before replacing it with the readable one.
-    reportError(data ? "input_decode" : "input_read", error);
-    if (error?.message === INCOMPLETE_WAV || error?.message === NO_AUDIO_TRACK) throw markReported(error);
+    signal?.throwIfAborted();
+    // Browser messages can include the name of the recording.
+    reportError(data ? "input_decode" : "input_read", drawerDiagnostic(error));
+    if (AUDIO_ADVICE.includes(error?.message) || error?.message === NO_AUDIO_TRACK) throw markReported(error);
     throw markReported(new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"));
   }
   data = null;
+  signal?.throwIfAborted();
   if (buffer.length > rate * maxSeconds) throw Object.assign(new Error(tooLong), { code: "too_large" });
   try {
-    return mixMono(buffer);
+    return await mixRecording(buffer, async () => {
+      await nextTask();
+      signal?.throwIfAborted();
+    });
   } catch (error) {
-    reportError("input_decode", error);
+    signal?.throwIfAborted();
+    reportError("input_decode", drawerDiagnostic(error));
+    if (!buffer.length || !buffer.numberOfChannels) throw markReported(new DOMException("No audio", "EncodingError"));
     throw markReported(error);
   }
 }
@@ -660,7 +660,13 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   // While a new source loads, the element can report 0 s and paused.
   // Keep the listener's moment until the new source has its metadata.
   let pending = null;
-  player.addEventListener("loadedmetadata", () => (pending = null));
+  // Register before transport so a mobile player that ignored the early
+  // seek gets its position back before the clock reads the new duration.
+  player.onloadedmetadata = () => {
+    const time = pending?.time;
+    pending = null;
+    if (time && Math.abs(player.currentTime - time) > 1 / 48000) player.currentTime = time;
+  };
   player.addEventListener("play", () => pending && (pending.playing = true));
   player.addEventListener("pause", () => pending && player.paused && (pending.playing = false));
   const download = actionKey(clean.label, { primary: true });
@@ -670,14 +676,25 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   function failedNote(message) {
     if (!gone) result.textContent = message;
   }
+  // Switching back to the same recording must not revive an old save or handoff.
+  let selection = 0;
+  function currentSelection() {
+    const version = selection, activation = ctx.activation;
+    return () => !gone && !ctx.signal.aborted && version === selection && activation === ctx.activation;
+  }
   download.addEventListener("click", async () => {
-    const chosen = selected;
+    const chosen = selected, current = currentSelection();
     let file;
     syncResult(chosen);
-    try { file = await chosen.file(); } catch { return failedNote("Could not prepare this WAV. Try again."); }
-    if (gone) return;
+    try { file = await chosen.file(); } catch {
+      if (current()) failedNote("Could not prepare this WAV. Try again.");
+      return;
+    }
+    if (!current()) return;
     report("save_" + chosen.name, chosen.timing());
-    try { await save(file, chosen.filename); } catch { failedNote("Could not save this WAV. Try again."); }
+    try { await save(file, chosen.filename); } catch {
+      if (current()) failedNote("Could not save this WAV. Try again.");
+    }
   });
   const keys = el("div", "transport td-keys");
   keys.append(download);
@@ -696,15 +713,16 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   const result = el("span", "note", hint);
   result.setAttribute("aria-live", "polite");
   function syncResult(next) {
-    transcribe.disabled = transferring || (silent && next !== original);
+    transcribe.disabled = !!transfer || (silent && next !== original);
     if (next === shortened && shortened?.summary) {
-      result.textContent = hint ? `${shortened.summary}. ${hint}` : shortened.summary;
+      result.textContent = hint ? `${shortened.summary} ${hint}` : shortened.summary;
     } else {
       result.textContent = hint;
     }
   }
   function choose(next) {
     if (selected === next) return;
+    stopEdit();
     report("compare_" + next.name);
     show(next);
     if (!fallback?.select(next.name, next.samples)) return follow(next).catch(() => {
@@ -715,6 +733,8 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     });
   }
   function show(next) {
+    selection++;
+    transfer = null;
     selected = next;
     display.replaceChildren(next.plot);
     download.firstChild.textContent = next.label;
@@ -742,12 +762,12 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
       const from = pending ?? { time: player.currentTime, playing: !player.paused };
       const time = loaded === shortened || next === shortened ? 0 : from.time;
       pending = { time, playing: from.playing };
-      // Attach loadedmetadata before swapping src so readyState from the old
-      // source cannot skip the pending seek.
-      if (time) seekTo(player, time, true);
-      else player.onloadedmetadata = null;
       if (stored) player.volume = next === original ? Math.min(1, originalGain) : Math.min(1, 1 / originalGain);
       player.src = next.src;
+      // Start at the held moment even when playback begins before metadata.
+      if (time) {
+        try { player.currentTime = time; } catch { /* restored at loadedmetadata */ }
+      }
       if (from.playing) play(player);
       // The comparison replaces the cleaned preview it was built from.
       if (![clean, original, shortened].some((v) => v?.src === held)) URL.revokeObjectURL(held);
@@ -755,7 +775,12 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     loaded = next;
     mix?.select(next === original ? 1 : 0);
   }
-  let editing = false;
+  let editing;
+  function stopEdit() {
+    editing?.abort();
+    editing = null;
+  }
+  ctx.cleanup?.(stopEdit);
   const edit = button("Shorten pauses", async () => {
     if (editing) return;
     if (shorter.parentNode) {
@@ -769,16 +794,17 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
     if (!shortened) {
       const start = performance.now();
       let edited;
-      editing = true;
+      const attempt = editing = new AbortController();
       try {
-        edited = await shorten(out, 48000);
+        edited = await shorten(out, 48000, attempt.signal);
       } catch (error) {
+        if (attempt.signal.aborted) return;
         reportError("output", error, { tool: CLEAN });
         return failedNote("Could not shorten the pauses. Try again.");
       } finally {
-        editing = false;
+        if (editing === attempt) editing = null;
       }
-      if (gone) return;
+      if (gone || attempt.signal.aborted) return;
       const { audio, cuts, removedSeconds } = edited;
       report("shorten", { count: cuts, ms: since(start) });
       if (!cuts) {
@@ -787,7 +813,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
         return;
       }
       shortened = version(audio, "shortened");
-      shortened.summary = removedSeconds.toFixed(1) + " s saved. Transcript times follow this edit";
+      shortened.summary = removedSeconds.toFixed(1) + " s shorter.";
     } else report("shorten");
     compare.append(shorter);
     choose(shortened);
@@ -797,6 +823,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   const plot = el("div", "plot");
   plot.append(display);
   const deck = transport(player, plot, {
+    holdClock: () => !!pending,
     onControl(action) {
       // Safari needs resume inside the tap, before the asynchronous play event.
       if (action === "play") mix?.resume();
@@ -810,25 +837,34 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   more.ontoggle = () => { if (more.open) report("more_opened"); };
   // Streamed results already have a complete WAV. Never re-encode the
   // waveform peaks or send a shortened edit in place of the selected track.
-  let transferring = false;
+  let transfer;
+  function resetTransfer() {
+    transfer = null;
+    transcribe.disabled = silent && selected !== original;
+  }
   const transcribe = button("Transcribe", async () => {
     if (gone || ctx.signal.aborted || transcribe.disabled) return;
-    const chosen = selected, activation = ctx.activation;
-    transferring = transcribe.disabled = true;
+    const chosen = selected, current = currentSelection();
+    const attempt = transfer = {};
+    transcribe.disabled = true;
     try {
       const file = resultFile(await chosen.file(), chosen.filename);
-      if (gone || ctx.signal.aborted || activation !== ctx.activation || selected !== chosen) return;
+      if (!current()) return;
       if (!file) throw new Error("Missing recording");
       report("transcribe_" + chosen.name, chosen.timing());
-      ctx.openLocal("transcribe", file);
+      ctx.openLocal("transcribe", file, current);
     } catch {
-      if (!gone && selected === chosen) result.textContent = "Couldn’t open the recording. Try again or save the WAV.";
+      if (current()) result.textContent = "Couldn’t open the recording. Try again or save the WAV.";
     } finally {
-      transferring = false;
-      transcribe.disabled = silent && selected !== original;
+      if (transfer === attempt) resetTransfer();
     }
   });
   transcribe.disabled = silent;
+  ctx.onInterrupt?.(() => {
+    stopEdit();
+    if (pending) pending.playing = false;
+    resetTransfer();
+  });
   const actions = stored ? [] : [edit];
   if (typeof ctx.openLocal === "function" && !tooLarge) actions.push(transcribe);
   if (actions.length) more.append(el("summary", "", "More options"), line(...actions));
@@ -879,17 +915,28 @@ async function needsStreaming(file, signal) {
 }
 
 export async function soundTool(ctx, file) {
+  const problem = await recordingHeaderProblem(file, ctx);
+  ctx.signal.throwIfAborted();
+  if (problem) throw new DOMException(problem, "EncodingError");
   // RNNoise runs in Wasm on every path, cold or with the model already loaded,
   // so the run names its backend either way.
   setBackend("wasm", undefined, CLEAN);
   const [pcm, model] = await Promise.all([
     (async () => {
-      if (typeof HTMLMediaElement !== "undefined" && await needsStreaming(file, ctx.signal)) return null;
+      // Both bundled examples are short. Skip their separate duration probe.
+      if (!ctx.isSample && typeof HTMLMediaElement !== "undefined" && await needsStreaming(file, ctx.signal)) return null;
       ctx.signal.throwIfAborted();
       try {
-        return await mono(file, 48000, CLEAN_MAX_SECONDS, `Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`);
+        const samples = await mono(file, 48000, CLEAN_MAX_SECONDS, `Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`, ctx.signal);
+        // A truncated MP3 can still decode. Even the shorter example has
+        // over 4.5 seconds of audio. A person's own file may be short or quiet.
+        if (ctx.isSample && (samples.length < 4.5 * 48000 || !samples.some(v => Number.isFinite(v) && Math.abs(v) > 1e-4))) {
+          throw new DOMException("Sample unavailable", "EncodingError");
+        }
+        return samples;
       } catch (error) {
         // Variable-rate files can report a duration shorter than the decoded track.
+        if (ctx.isSample && error.code === "too_large") throw new DOMException("Sample unavailable", "EncodingError");
         if (typeof HTMLMediaElement !== "undefined" && error.code === "too_large") return null;
         throw error;
       }

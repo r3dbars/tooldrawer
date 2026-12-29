@@ -7,6 +7,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { Worker } from "node:worker_threads";
+import { noSamples } from "../core/audio.mjs";
 import { inputError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, withOutputGroup } from "../core/io.mjs";
 import {
@@ -230,11 +231,16 @@ export async function removeMusic({
   let saved;
 
   onProgress({ stage: "decode", message: "Opening 44.1 kHz stereo audio stream", progress: 0 });
-  const audioStream = await stageStep("input_decode", () =>
+  const audioStream = await stageStep("input_read", () =>
     openStereo44kStream(absInput, probeInfo, signal),
   );
   const queue = new StereoSampleQueue(audioStream.blocks);
   try {
+    // ffmpeg decodes lazily. Keep the first block for inference, and let a
+    // bad file fail before looking for the model or creating any outputs.
+    await stageStep("input_read", async () => {
+      if (!await queue.fill(1)) throw noSamples();
+    });
     signal?.throwIfAborted();
 
     onProgress({ stage: "model", message: "Loading SCNet music separation model", progress: 0.05 });
@@ -309,13 +315,8 @@ export async function removeMusic({
 
     for (;;) {
       signal?.throwIfAborted();
-      await stageStep("input_decode", () => queue.fill(segSamples + 1));
-      if (queue.length === 0) {
-        if (chunkIdx === 0) {
-          throw inputError("Input audio contains no readable samples.");
-        }
-        break;
-      }
+      await stageStep("input_read", () => queue.fill(segSamples + 1));
+      if (queue.length === 0) break;
 
       const actualLen = Math.min(queue.length, segSamples);
       const isLast = queue.length <= segSamples;

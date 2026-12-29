@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
-import { missingWavFrames, wavHeader } from "../shared/encode-wav.js";
-import { inputError, unsupportedError } from "./errors.mjs";
+import { invalidWavFrame, missingWavFrames, wavHeader } from "../shared/encode-wav.js";
+import { corruptInput, inputError, unsupportedError } from "./errors.mjs";
 import { ensureReadableFile, writeOutputFile } from "./io.mjs";
 import { step } from "./stage.mjs";
-import { incompleteAudio } from "./incomplete-audio.mjs";
+import { incompleteAudio } from "../shared/audio-copy.js";
 
 // The longest recording one command reads. A 48 kHz mono WAV of 12 hours is
 // the last whole hour that fits the format's 4 GB size field.
@@ -14,28 +14,42 @@ export const MAX_AUDIO_HOURS = 12;
 const WAV_READ_FRAMES = 65536;
 
 const CUT_HINT = "If it is still copying or downloading, run this again when that finishes. If the rest is lost, open the file in an audio app, save it as a new WAV and use that.";
-const cutShort = (kind) => inputError(`This ${kind} is incomplete. The end of its sound is missing.`, CUT_HINT);
+export const cutShort = (kind) => corruptInput(`This ${kind} is incomplete. The end of its sound is missing.`, CUT_HINT);
 
-// Walk a WAV file's chunks without reading its samples. Returns null for any
-// other file, after checking that it was not cut short.
-async function wavFormat(path) {
-  const file = await open(path, "r");
+const invalidWav = (reason) => corruptInput(
+  `Invalid WAV file: ${reason}.`,
+  "Wait for the recording to finish saving, or export a new PCM WAV from the original.",
+);
+export const noSamples = () => inputError(
+  "Input audio contains no readable samples.",
+  "Wait for the recording to finish saving, then choose a copy with sound.",
+  { reason: "empty_input" },
+);
+export const unreadableAudio = () => inputError(
+  "Could not read the audio in this file.",
+  "Check that the file has finished copying and plays on this computer, or export it as a WAV.",
+);
+const tooLong = () => inputError(
+  `This recording is longer than ${MAX_AUDIO_HOURS} hours.`,
+  `Split it into parts of ${MAX_AUDIO_HOURS} hours or less.`,
+  { maxHours: MAX_AUDIO_HOURS },
+);
+
+// Both mono and stereo readers check the same file before starting a model.
+// Leave the handle open for the caller. Other formats go to ffmpeg.
+export async function inspectAudio(file) {
   const read = async (offset, length) => {
     const bytes = Buffer.alloc(length);
     const { bytesRead } = await file.read(bytes, 0, length, offset);
     return bytes.subarray(0, bytesRead);
   };
-  try {
-    const { size } = await file.stat();
-    const wav = await wavChunks(read, size);
-    if (!wav) {
-      const kind = await incompleteAudio(read, size);
-      if (kind) throw cutShort(kind);
-    }
-    return wav;
-  } finally {
-    await file.close();
+  const { size } = await file.stat();
+  const wav = await wavChunks(read, size);
+  if (!wav) {
+    const kind = await incompleteAudio(read, size);
+    if (kind) throw cutShort(kind);
   }
+  return wav;
 }
 
 async function wavChunks(read, size) {
@@ -50,7 +64,7 @@ async function wavChunks(read, size) {
     const id = head.toString("latin1", 0, 4), length = head.readUInt32LE(4), start = offset + 8;
     if (id === "fmt ") {
       const bytes = await read(start, Math.min(length, size - start, 40));
-      if (bytes.length < 16) throw inputError("Invalid WAV file: truncated fmt chunk.");
+      if (bytes.length < 16) throw invalidWav("truncated fmt chunk");
       fmt = {
         encoding: bytes.readUInt16LE(0),
         channels: bytes.readUInt16LE(2),
@@ -59,7 +73,7 @@ async function wavChunks(read, size) {
         bits: bytes.readUInt16LE(14),
       };
       if (fmt.encoding === 0xfffe) {
-        if (bytes.length < 40) throw inputError("Invalid WAV file: truncated WAVE_FORMAT_EXTENSIBLE fmt chunk.");
+        if (bytes.length < 40) throw invalidWav("truncated WAVE_FORMAT_EXTENSIBLE fmt chunk");
         fmt.encoding = bytes.readUInt16LE(24);
       }
     } else if (id === "data") {
@@ -70,10 +84,13 @@ async function wavChunks(read, size) {
     offset = start + length + (length & 1);
   }
 
-  if (!fmt) throw inputError("Invalid WAV file: missing fmt chunk.");
-  if (!data) throw inputError("Invalid WAV file: missing data chunk.");
+  if (!fmt) throw invalidWav("missing fmt chunk");
+  if (!data) throw invalidWav("missing data chunk");
   if (fmt.channels < 1 || fmt.sampleRate < 1 || fmt.sampleRate > 768000) {
-    throw inputError("Invalid WAV file: invalid channels or sample rate.");
+    throw invalidWav("invalid channels or sample rate");
+  }
+  if (invalidWavFrame(fmt.encoding, fmt.channels, fmt.bits, fmt.blockAlign)) {
+    throw invalidWav("the sample size does not match the number of channels");
   }
   const sampleBytes = fmt.bits / 8;
   const frameBytes = Math.max(fmt.blockAlign, sampleBytes * fmt.channels, 1);
@@ -81,14 +98,12 @@ async function wavChunks(read, size) {
   // A copy or download that stopped early. What is there would play, so nothing
   // later could tell that the end of the recording is missing.
   if (missingWavFrames(data.stated, data.bytes, frameBytes)) {
-    throw inputError(
+    throw corruptInput(
       `This WAV file is incomplete. It has ${data.bytes} of the ${data.stated} bytes of sound it should.`,
       CUT_HINT,
     );
   }
-  if (!data.stated) {
-    throw inputError("Input audio contains no readable samples.", "If the recording is still saving or copying, wait for it to finish and try again.");
-  }
+  if (!data.bytes) throw noSamples();
   const pcm = fmt.encoding === 1 && [8, 16, 24, 32].includes(fmt.bits);
   const float = fmt.encoding === 3 && [32, 64].includes(fmt.bits);
   // Phone and voicemail systems save WAV files in other encodings, which ffmpeg reads.
@@ -96,6 +111,7 @@ async function wavChunks(read, size) {
     `Unsupported WAV encoding (format=${fmt.encoding}, bits=${fmt.bits}).`,
     "Install ffmpeg, or convert the WAV file to 8/16/24/32-bit PCM or 32-bit IEEE float.",
   ) };
+  if (!frames) throw noSamples();
   return { ...fmt, float, sampleBytes, frameBytes, start: data.start, frames };
 }
 
@@ -112,11 +128,13 @@ const FLOAT_READERS = {
 
 async function* wavBlocks(path, wav) {
   const sample = (wav.float ? FLOAT_READERS : READERS)[wav.bits];
-  const bytes = Buffer.alloc(WAV_READ_FRAMES * wav.frameBytes);
+  // Keep the same memory budget even for unusually wide multichannel audio.
+  const blockFrames = Math.min(WAV_READ_FRAMES, Math.floor(2 ** 20 / wav.frameBytes));
+  const bytes = Buffer.alloc(blockFrames * wav.frameBytes);
   const file = await open(path, "r");
   try {
     for (let done = 0; done < wav.frames; ) {
-      const want = Math.min(WAV_READ_FRAMES, wav.frames - done) * wav.frameBytes;
+      const want = Math.min(blockFrames, wav.frames - done) * wav.frameBytes;
       const { bytesRead } = await file.read(bytes, 0, want, wav.start + done * wav.frameBytes);
       const frames = Math.floor(bytesRead / wav.frameBytes);
       if (!frames) throw cutShort("WAV file");
@@ -274,10 +292,7 @@ async function* ffmpegBlocks(audio, path, rate, signal, unsupported, videoClock)
   if (partial || failure) await step("input_read", () => {
     if (partial) throw cutShort("file");
     if (noAudio) throw inputError("This file has no audio track.", "Choose a video with sound or an audio file.");
-    throw inputError(
-      "Could not read the audio in this file.",
-      "Check that the file has finished copying and plays on this computer, or export it as a WAV.",
-    );
+    throw unreadableAudio();
   });
 }
 
@@ -287,11 +302,7 @@ async function* limited(blocks, rate, signal) {
   for await (const block of blocks) {
     signal?.throwIfAborted();
     if ((left -= block.length) < 0) {
-      throw inputError(
-        `This recording is longer than ${MAX_AUDIO_HOURS} hours.`,
-        `Split it into parts of ${MAX_AUDIO_HOURS} hours or less.`,
-        { maxHours: MAX_AUDIO_HOURS },
-      );
+      throw tooLong();
     }
     yield block;
   }
@@ -300,7 +311,7 @@ async function* limited(blocks, rate, signal) {
   signal?.throwIfAborted();
   if (left === limit) {
     await step("input_read", () => {
-      throw inputError("Input audio contains no readable samples.", "Check that the recording has finished saving and contains an audio track.");
+      throw noSamples();
     });
   }
 }
@@ -311,7 +322,16 @@ async function* limited(blocks, rate, signal) {
 export async function openAudio(inputPath, rate, { signal, videoClock = false } = {}) {
   const path = await ensureReadableFile(inputPath);
   signal?.throwIfAborted();
-  const wav = await step("input_read", () => wavFormat(path));
+  const wav = await step("input_read", async () => {
+    const file = await open(path, "r");
+    try {
+      const format = await inspectAudio(file);
+      if (format && format.frames > MAX_AUDIO_HOURS * 3600 * format.sampleRate) throw tooLong();
+      return format;
+    } finally {
+      await file.close();
+    }
+  });
   const audio = { seconds: wav?.frames ? wav.frames / wav.sampleRate : null };
   audio.blocks = limited(
     wav?.frames !== undefined

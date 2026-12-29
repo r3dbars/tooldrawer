@@ -2,9 +2,13 @@
 import { browserIndex } from "./find-moments-browser.mjs";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import ort from "onnxruntime-node";
+import ort from "../core/ort.mjs";
 import sharp from "sharp";
+import { noteModel } from "../core/diagnostics.mjs";
+import { imageError } from "../core/image-error.mjs";
+import { readImageHeader } from "../core/still-image.mjs";
 import { inputError, ToolError } from "../core/errors.mjs";
+import { modelIdentity, RUNTIMES } from "../core/model-identity.mjs";
 import {
   assertOutputFolder,
   assertOutputPathAllowed,
@@ -22,7 +26,7 @@ import {
   prepareOriginModels,
   readOriginPins,
 } from "../core/origin-assets.mjs";
-import { step as stageStep } from "../core/stage.mjs";
+import { noteInference, step as stageStep } from "../core/stage.mjs";
 import {
   CLIP_SIZE,
   DEFAULT_TOP,
@@ -136,10 +140,13 @@ async function loadRuntime({ offline = false, signal, onProgress, origins } = {}
 
     // Keep the native session lazy. A browser highlight run only needs the verified bytes.
     let native;
+    const identity = modelIdentity(modelDef.key, modelDef.file, modelAsset.source);
     return {
       modelSha256: modelDef.sha256,
+      identity,
       assets: new Map([[MODEL_FILE, modelAsset], [TOKENIZER_FILE, tokAsset]]),
       native() {
+        if (identity) noteModel({ ...identity, runtime: RUNTIMES.onnx });
         native ??= nativeRuntime(modelAsset, tokAsset).catch(error => {
           native = null;
           throw error;
@@ -276,18 +283,21 @@ async function encodeTextQueries(runtime, queries, signal) {
   }
 }
 
-async function encodeReferenceImage(runtime, imagePath, signal) {
-  signal?.throwIfAborted();
-  const resolved = await ensureReadableFile(imagePath);
+async function readReferenceImage(resolved) {
+  await readImageHeader(resolved);
   // Full-frame resize to 224x224 (fit: fill), never center-crop.
   const { data } = await sharp(resolved)
     .rotate()
     .removeAlpha()
     .resize(CLIP_SIZE, CLIP_SIZE, { fit: "fill", kernel: "mitchell" })
     .raw()
-    .toBuffer({ resolveWithObject: true });
+    .toBuffer({ resolveWithObject: true })
+    .catch(err => { throw imageError(err); });
+  return rgbToClipTensor(data, CLIP_SIZE, CLIP_SIZE);
+}
 
-  const pixels = rgbToClipTensor(data, CLIP_SIZE, CLIP_SIZE);
+async function encodeReferenceImage(runtime, pixels, signal) {
+  signal?.throwIfAborted();
   const pixelTensor = new ort.Tensor("float32", pixels, [1, 3, CLIP_SIZE, CLIP_SIZE]);
   const feeds = {
     pixel_values: pixelTensor,
@@ -372,14 +382,14 @@ export async function findMoments({
     : [];
   const trimmedQuery = typeof query === "string" ? query.trim() : "";
   if (trimmedQuery.length > 500) {
-    throw inputError("query is too long.", "Use at most 500 characters.", { query });
+    throw inputError("query is too long.", "Use at most 500 characters.");
   }
   if (normalizedQueries.length > 25) {
-    throw inputError("Too many queries.", "Pass between 1 and 25 queries.", { queries });
+    throw inputError("Too many queries.", "Pass between 1 and 25 queries.");
   }
   for (const item of normalizedQueries) {
     if (item.length > 500) {
-      throw inputError("A query is too long.", "Use at most 500 characters per query.", { queries });
+      throw inputError("A query is too long.", "Use at most 500 characters per query.");
     }
   }
 
@@ -405,6 +415,7 @@ export async function findMoments({
   }
 
   const resolvedImagePath = imagePath ? await ensureReadableFile(imagePath) : null;
+  const inputPaths = resolvedImagePath ? [input, resolvedImagePath] : [input];
 
   let mode = "highlights";
   if (resolvedImagePath) mode = "image";
@@ -413,18 +424,19 @@ export async function findMoments({
   else if (highlights) mode = "highlights";
 
   const jsonOutputPath = outputPath
-    ? await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "json", "-moments"), { overwrite, inputPaths: [input] })
+    ? await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "json", "-moments"), { overwrite, inputPaths })
     : null;
   const clipsDir = exportClipsDir ? localPath(exportClipsDir) : null;
   if (clipsDir) await assertOutputFolder(clipsDir);
   const thumbsDir = thumbnailsDir ? localPath(thumbnailsDir) : null;
   if (thumbsDir) await assertOutputFolder(thumbsDir);
 
-  const [inputInfo, probe, runtime] = await Promise.all([
+  // Validate the media before a missing model can mask an input error.
+  const [inputInfo, probe, pixels] = await stageStep("input_read", () => Promise.all([
     stat(input),
     checkAndProbeVideo(input, signal),
-    loadRuntime({ offline, signal, onProgress, origins }),
-  ]);
+    resolvedImagePath ? readReferenceImage(resolvedImagePath) : null,
+  ]));
   signal?.throwIfAborted();
 
   const durationSec = probe.durationSec;
@@ -439,6 +451,8 @@ export async function findMoments({
   const resolvedFps = fps !== undefined && fps !== null ? Number(fps) : adaptiveFps(windowDur);
   const stepSec = 1 / resolvedFps;
 
+  const runtime = await loadRuntime({ offline, signal, onProgress, origins });
+  signal?.throwIfAborted();
   const cacheKey = {
     modelSha256: runtime.modelSha256,
     filePath: input,
@@ -450,6 +464,9 @@ export async function findMoments({
   };
   let cacheFile = indexCachePath({ ...cacheKey, engine: "browser" });
 
+  // A warm server can reuse the model without another file lookup. Reading
+  // cached highlights needs no inference, so leave the runtime unset then.
+  noteModel(runtime.identity);
   let indexCached = false;
   let frames = null;
 
@@ -473,12 +490,16 @@ export async function findMoments({
       endSec: effectiveEnd,
     });
     frames = await browserIndex(input, {
+      allowNativeFallback: true,
       timestamps: expectedTimestamps, stepSec, signal, assets: runtime.assets,
       onProgress: fraction => emitProgress(onProgress, {
         stage: "index", message: "Indexing video frames", progress: 0.36 + 0.49 * fraction,
       }),
     });
-    if (!frames) {
+    if (frames) {
+      noteInference();
+      if (runtime.identity) noteModel({ ...runtime.identity, runtime: RUNTIMES.videoChecks });
+    } else {
       cacheFile = indexCachePath(cacheKey);
       if (!noIndexCache) {
         frames = (await readIndexCache(cacheFile))?.frames;
@@ -492,7 +513,6 @@ export async function findMoments({
   }
 
   async function nativeIndex(native, expectedTimestamps) {
-    const estimatedFrames = Math.max(1, expectedTimestamps.length);
     const audioPromise = probe.hasAudio
       ? extractAudioRmsStreaming(input, stepSec, {
           timestamps: expectedTimestamps,
@@ -506,9 +526,7 @@ export async function findMoments({
       streamEncodeVideoFrames(input, {
         fps: resolvedFps,
         startSec: rangeStart,
-        endSec: effectiveEnd,
-        estimatedFrames,
-        maxFrames: expectedTimestamps.length,
+        frameCount: expectedTimestamps.length,
         encodeBatch: (rgbBatch, batchSignal) => encodeImageBatch(native, rgbBatch, batchSignal),
         signal,
         onProgress,
@@ -583,7 +601,7 @@ export async function findMoments({
     }
     rankedMoments = interleaved.map((m, i) => ({ ...m, rank: i + 1 }));
   } else if (mode === "image") {
-    const imgEmb = await encodeReferenceImage(await runtime.native(), resolvedImagePath, signal);
+    const imgEmb = await encodeReferenceImage(await runtime.native(), pixels, signal);
     const imgFloor = explicitMinScore ?? 0.35;
     rankedMoments = rankQueryMoments(frames, imgEmb, {
       top: topN,
@@ -610,13 +628,13 @@ export async function findMoments({
     if (clipsDir || thumbsDir || m.peakSec >= round2(durationSec)) times.push(m.peakSec);
   }
   const { seeks, last } = await exportFrameTimes(input, times, signal);
+  // Any earlier time plays, however long the last picture stays on screen.
+  const playable = sec => sec >= round2(durationSec) ? Math.min(sec, last) : sec;
   function outputMoment({ frameIndex: _unused, ...moment }) {
-    moment.start = Math.min(moment.start, last);
-    moment.peakSec = Math.min(moment.peakSec, last);
-    return moment;
+    return { ...moment, start: playable(moment.start), peakSec: playable(moment.peakSec) };
   }
   const moments = rankedMoments.map(outputMoment);
-  if ((clipsDir || thumbsDir) && moments.some(m => !seeks.has(m.peakSec))) {
+  if ((clipsDir || thumbsDir) && moments.some(m => seeks.get(m.peakSec).frame >= m.end)) {
     throw inputError("The selected moment precedes the first picture.", "Choose a later start time.");
   }
 
@@ -635,7 +653,7 @@ export async function findMoments({
           progress: 0.9 + 0.06 * ((i + 1) / moments.length),
         });
         const saved = await exportMomentClip(input, clipOut, m.start, m.end, {
-          overwrite, signal, stage, seek: seeks.get(m.start), hasAudio: probe.hasAudio,
+          overwrite, signal, stage, inputPaths, seek: seeks.get(m.start), hasAudio: probe.hasAudio,
         });
         m.clipPath = saved.path;
         exportedClips.push({ rank: m.rank, path: saved.path, start: m.start, end: m.end, bytes: saved.bytes });
@@ -650,7 +668,7 @@ export async function findMoments({
         const m = moments[i];
         const name = `moment-${String(m.rank).padStart(2, "0")}_${formatFileStamp(m.peakSec)}.jpg`;
         const thumbOut = join(thumbsDir, name);
-        const saved = await exportMomentThumbnail(input, thumbOut, seeks.get(m.peakSec), { overwrite, signal, stage });
+        const saved = await exportMomentThumbnail(input, thumbOut, seeks.get(m.peakSec), { overwrite, signal, stage, inputPaths });
         m.thumbnailPath = saved.path;
         thumbnails.push({ rank: m.rank, path: saved.path, peakSec: m.peakSec, bytes: saved.bytes });
       }
@@ -680,7 +698,7 @@ export async function findMoments({
     let writtenFileFields = {};
     if (jsonOutputPath) {
       const jsonBuffer = Buffer.from(JSON.stringify({ ...receiptBase, chapters }, null, 2) + "\n", "utf8");
-      await writeOutputFile(jsonOutputPath, jsonBuffer, { overwrite, inputPaths: [input], signal, stage });
+      await writeOutputFile(jsonOutputPath, jsonBuffer, { overwrite, inputPaths, signal, stage });
       writtenFileFields = {
         bytes: jsonBuffer.length,
         sha256: sha256(jsonBuffer),

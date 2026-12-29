@@ -3,6 +3,25 @@ import { test, expect, download } from "./fixture.mjs";
 test.use({ viewport: { width: 320, height: 680 }, hasTouch: true });
 
 test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha", async ({ page }) => {
+  // Keep only weak references. Saving and zooming should use the finished
+  // canvas, without retaining the model's RGB or the intermediate RGBA copy.
+  await page.addInitScript(() => {
+    const refs = window.enlargementBuffers = [];
+    const context = CanvasRenderingContext2D.prototype, read = context.getImageData;
+    context.getImageData = function (...args) {
+      const image = read.apply(this, args);
+      if (image.width === 948 && image.height === 876) refs.push(new WeakRef(image.data.buffer));
+      return image;
+    };
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", ({ data }) => {
+          if (data?.result?.byteLength === 948 * 876 * 3) refs.push(new WeakRef(data.result.buffer));
+        });
+      }
+    };
+  });
   await page.goto("/upscale");
   const panel = page.getByRole("main");
   // Cross both tile boundaries. Keep a transparent margin, two contrasting
@@ -23,6 +42,14 @@ test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha"
   });
   const save = panel.getByText("Save PNG", { exact: true });
   await expect(save).toBeVisible({ timeout: 115000 });
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("HeapProfiler.collectGarbage");
+    const held = await page.evaluate(() => window.enlargementBuffers.map(ref => ref.deref()?.byteLength ?? 0));
+    expect(held, "both scratch buffers are collectable while the preview is open").toEqual([0, 0]);
+  } finally {
+    await session.detach();
+  }
   const viewport = panel.locator(".compare-frame");
   // A transparent input previews on a checkerboard so people can see the alpha survive.
   await expect(viewport).toHaveClass(/\balpha\b/);
@@ -77,7 +104,7 @@ test("@upscale @error an oversized image never starts the model or silently shri
   await panel.locator('input[type="file"]').setInputFiles({
     name: "banner.png", mimeType: "image/png", buffer: Buffer.from(data, "base64"),
   });
-  await expect(panel.locator(".readout")).toContainText("Try a smaller crop");
+  await expect(panel.locator(".readout")).toContainText("too large to upscale. Crop it to");
   await expect(panel.getByText("Save PNG")).toHaveCount(0);
   expect(models).toEqual([]);
 });

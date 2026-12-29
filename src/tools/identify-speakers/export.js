@@ -2,6 +2,7 @@
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
+import { escapeVttPayload } from "../formats.js";
 import { CAPTION_MAX_LINE, splitToCaptionCues } from "./format.js";
 
 /**
@@ -105,6 +106,7 @@ function sanitizePlainLine(value, fallback = "") {
 }
 
 export function wrapSubtitleLines(text, maxLine = CAPTION_MAX_LINE) {
+  if (!Number.isInteger(maxLine) || maxLine < 1) throw new RangeError("Expected a positive line length.");
   const raw = String(text ?? "").replace(/\s+/g, " ").trim();
   if (!raw || raw.length <= maxLine) return raw;
   const words = raw.split(" ");
@@ -117,8 +119,11 @@ export function wrapSubtitleLines(text, maxLine = CAPTION_MAX_LINE) {
         lines.push(cur);
         cur = "";
       }
-      lines.push(w.slice(0, maxLine));
-      w = w.slice(maxLine);
+      // A line break between surrogate halves would write two U+FFFDs.
+      let end = maxLine;
+      if (w.codePointAt(end - 1) > 0xffff) end = end === 1 ? 2 : end - 1;
+      lines.push(w.slice(0, end));
+      w = w.slice(end);
     }
     if (!w) continue;
     const next = cur ? `${cur} ${w}` : w;
@@ -131,10 +136,6 @@ export function wrapSubtitleLines(text, maxLine = CAPTION_MAX_LINE) {
   }
   if (cur) lines.push(cur);
   return lines.join("\n");
-}
-
-function escapeVttPayload(text) {
-  return String(text ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
 }
 
 function ensureCueTimes(start, end) {
@@ -192,7 +193,8 @@ export function formatSpeakersSrt(result) {
   if (!cues.length) return "";
   return cues
     .map((c, i) => {
-      const text = c.text.replace(/[<>]/g, "");
+      // Keep comparisons like "2 < 5" while neutralizing actual tags.
+      const text = c.text.replace(/<([/!]?[a-z][^<>]*)>/gi, "$1");
       const line = text ? `${c.speaker}: ${text}` : c.speaker;
       return `${i + 1}\n${formatSrtTime(c.start)} --> ${formatSrtTime(c.end)}\n${wrapSubtitleLines(line)}\n`;
     })
@@ -204,13 +206,9 @@ export function formatSpeakersVtt(result) {
   if (!cues.length) return "WEBVTT\n";
   const body = cues
     .map((c, i) => {
-      const wrapped = wrapSubtitleLines(c.text)
-        .split("\n")
-        .map((line) => escapeVttPayload(line))
-        .join("\n");
-      const line = wrapped
-        ? `<v ${escapeVttPayload(c.speaker)}>${wrapped}`
-        : wrapSubtitleLines(escapeVttPayload(c.speaker));
+      const line = c.text
+        ? `<v ${escapeVttPayload(c.speaker)}>${escapeVttPayload(wrapSubtitleLines(c.text))}`
+        : escapeVttPayload(wrapSubtitleLines(c.speaker));
       return `${i + 1}\n${formatVttTime(c.start)} --> ${formatVttTime(c.end)}\n${line}\n`;
     })
     .join("\n");

@@ -386,9 +386,9 @@ export function videoSource(absInput, signal) {
   return step("input_read", async () => {
     try {
       return await hashFile(absInput, signal);
-    } catch (err) {
+    } catch {
       signal?.throwIfAborted();
-      throw inputError("Could not read the whole video.", "Check that the file is complete and still there, then try again.", { cause: err });
+      throw inputError("Could not read the whole video.", "Check that the file is complete and still there, then try again.");
     }
   });
 }
@@ -404,9 +404,10 @@ export async function readExternalAnalysis(filePath, absInput, { signal } = {}) 
   const absPath = await ensureReadableFile(filePath);
   let raw;
   try {
-    raw = await readFile(absPath);
-  } catch (err) {
-    throw inputError(`Could not read analysis file: ${filePath}`, "Check file permissions and try again.", { cause: err });
+    raw = await readFile(absPath, { signal });
+  } catch {
+    signal?.throwIfAborted();
+    throw inputError("Could not read analysis file.", "Check file permissions and try again.");
   }
   let parsed;
   try {
@@ -416,18 +417,18 @@ export async function readExternalAnalysis(filePath, absInput, { signal } = {}) 
     if (parsed?.v === 1 && parsed.analysis) parsed = parsed.analysis;
     parsed = unpackAnalysis(parsed);
   } catch {
-    throw inputError(`Analysis file is not valid JSON: ${filePath}`, NEW_ANALYSIS_HINT);
+    throw inputError("Analysis file is not valid JSON.", NEW_ANALYSIS_HINT);
   }
   if (!validateAnalysisObject(parsed)) {
-    throw inputError(`Not a valid analysis file: ${filePath}`, NEW_ANALYSIS_HINT);
+    throw inputError("Not a valid analysis file.", NEW_ANALYSIS_HINT);
   }
   const { source: madeFrom, ...analysis } = parsed;
   if (!validSource(madeFrom)) {
-    throw inputError(`This analysis file does not say which video it was made from: ${filePath}`, NEW_ANALYSIS_HINT);
+    throw inputError("This analysis file does not say which video it was made from.", NEW_ANALYSIS_HINT);
   }
   const source = await videoSource(absInput, signal);
   if (madeFrom.bytes !== source.bytes || madeFrom.sha256 !== source.sha256) {
-    throw inputError(`This analysis file was made from a different video: ${filePath}`, NEW_ANALYSIS_HINT);
+    throw inputError("This analysis file was made from a different video.", NEW_ANALYSIS_HINT);
   }
   return { path: absPath, analysis, source };
 }

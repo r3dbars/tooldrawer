@@ -4,7 +4,7 @@
 //   npm run test:mcp -- [origin]   default TOOLDRAWER_URL, else http://127.0.0.1:8787
 import { fluxBetaEnabled } from "../scripts/build-cache.mjs";
 import { websiteApps } from "../src/website.js";
-import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
+import { wordmarkSvg, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
 import { VERSION } from "../src/version.js";
 import { deepStrictEqual } from "node:assert";
@@ -208,7 +208,7 @@ for (const tab of TABS) {
 for (const path of ["/llms-full.txt", "/tools.json"]) {
   assert(llmsLinks.includes(ORIGIN + path), `/llms.txt missing Markdown link to ${ORIGIN}${path}`);
 }
-console.log("llms.txt OK:", llmsRes.text.length, "bytes");
+console.log("llms.txt OK:", Buffer.byteLength(llmsRes.text), "bytes");
 
 // 3a. Landing page at /
 const landingStart = Date.now();
@@ -360,7 +360,7 @@ for (const tab of TABS) {
   assert(!js.includes("ui/notifications/tool-input") && bytes < 245_000, `${route} HTML and JS should omit the chat SDK and stay under 245000 bytes, got ${bytes}`);
   assert(style.includes(".td-theme") && page.text.includes(wordmarkSvg) && page.text.includes(iconSvg), route + " missing shared brand artwork");
   appRoutePages[route] = page.text;
-  console.log(`App route ${route} OK (${page.text.length} bytes)`);
+  console.log(`App route ${route} OK (${Buffer.byteLength(page.text)} bytes)`);
 }
 assert(landing.text !== appRoutePages["/voice"], "/ must serve the landing page, not the app shell");
 
@@ -375,7 +375,7 @@ for (const [route, marker] of [
   assert(page.text.includes('href="/"'), `${route} missing link back to /`);
   assert(!page.text.includes("\u2014"), `${route} must not contain em dashes`);
   assert(page.text.includes('<footer class="foot">'), `${route} should render the footer`);
-  assert(page.text.includes(siteName) && page.text.includes(iconSvg), `${route} should render the ToolDrawer brand icon`);
+  assert(page.text.includes(wordmarkSvg), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
@@ -388,7 +388,7 @@ for (const [route, marker] of [
     const findCard = page.text.split('class="card"').find(card => card.includes(">find_tool<"));
     assert(/<p class="prompt">[^<]*\?/i.test(findCard), "/docs missing find_tool example prompt");
   }
-  console.log(`Static page ${route} OK (${page.text.length} bytes)`);
+  console.log(`Static page ${route} OK (${Buffer.byteLength(page.text)} bytes)`);
 }
 
 // 4. OpenAI domain challenge route
@@ -521,7 +521,7 @@ assert(uiUri === `ui://tooldrawer/app-${hash}.html`, "UI resource URI must match
 assert(currentHtml.includes("ui/notifications/tool-result"), "Missing embedded MCP App tool-result handler");
 assertNoUnpkg(current._meta.ui.csp.connectDomains, "resources/read connectDomains");
 assertNoUnpkg(current._meta.ui.csp.resourceDomains, "resources/read resourceDomains");
-console.log("Current resources/read OK:", uiUri, currentHtml.length, "bytes");
+console.log("Current resources/read OK:", uiUri, Buffer.byteLength(currentHtml), "bytes");
 
 const old = await rpc("resources/read", { uri: "ui://tooldrawer/app-deadbeef.html" }, 47);
 assert(old.contents[0].text === currentHtml, "Old resource failed to refresh on reread");

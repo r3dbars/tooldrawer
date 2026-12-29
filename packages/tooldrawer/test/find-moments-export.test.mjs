@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "../src/core/io.mjs";
 import { sampleTimestamps } from "../src/shared/find-moments/core.js";
-import { indexCachePath, writeIndexCache } from "../src/tools/find-moments-media.mjs";
+import { checkAndProbeVideo, indexCachePath, streamEncodeVideoFrames, writeIndexCache } from "../src/tools/find-moments-media.mjs";
 import { findMoments } from "../src/tools/find-moments.mjs";
 
 function pixel(path) {
@@ -49,7 +49,7 @@ test("cached highlights export the ranked frames, including the last displayed f
       modelSha256: pin.sha256, filePath: inputPath, size, mtimeMs, fps, startSec, endSec, engine: "browser",
     });
     await writeIndexCache(cache, { durationSec, fps, frames, dim: 2 });
-    const folder = join(dir, String(startSec));
+    const folder = join(dir, basename(inputPath) + startSec);
     const result = await findMoments({
       inputPath, startSec, endSec, padSec, fps, origins, offline: true, full: true,
       exportClipsDir: clips ? folder : undefined, thumbnailsDir: thumbnails ? folder : undefined,
@@ -195,5 +195,124 @@ test("cached highlights export the ranked frames, including the last displayed f
     assert.equal(basename(clip.path), "moment-01_00m03s.mp4");
     assert.equal(basename(thumb.path), "moment-01_00m03s.jpg");
     for (const file of [m.clipPath, m.thumbnailPath]) assert.ok(pixel(file)[2] > 200);
+  });
+
+  // Slides as many editors save them: a few pictures at each change, stored out of order, so the
+  // next slide's key frame is stored long before it is shown. The sound outlasts the last picture.
+  const COLORS = ["red", "lime", "blue"], SLIDE = [0, 3.3, 6.3], TOTAL = 40;
+  function slides(name, late = 0) {
+    const path = join(dir, name);
+    execFileSync("ffmpeg", [
+      "-v", "error", ...COLORS.flatMap(c => ["-f", "lavfi", "-i", `color=${c}:s=64x64:r=30:d=0.2`]),
+      "-f", "lavfi", "-i", `sine=f=300:r=48000:d=${TOTAL}`,
+      "-filter_complex", "[0][1][2]concat=n=3,settb=1/30000,setpts='" +
+        `(mod(N,6)/30+if(lt(N,6),${late},if(lt(N,12),3.3,6.3)))/TB'[v]`,
+      "-map", "[v]", "-map", "3:a", "-fps_mode", "passthrough", "-enc_time_base", "1:30000",
+      "-c:v", "libx264", "-bf", "2", "-force_key_frames", "3.3,6.3", "-c:a", "aac", path,
+    ]);
+    return path;
+  }
+  const slideOf = rgb => rgb.indexOf(Math.max(...rgb));
+  // Which slide each picture of a file shows, one every 0.1 s.
+  function shown(path) {
+    const rgb = execFileSync("ffmpeg", [
+      "-v", "error", "-i", path, "-vf", "fps=10:start_time=0,scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
+    ]);
+    return Array.from({ length: rgb.length / 3 }, (_, i) => rgb.subarray(i * 3, i * 3 + 3))
+      .map(slideOf);
+  }
+  const slideAt = sec => SLIDE.findLastIndex(s => s <= sec + 0.001);
+
+  for (const late of [0, 0.7]) await t.test(`slides that stay on screen are saved whole, first picture at ${late} s`, async t => {
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("needs ffprobe on PATH for packets");
+    const inputPath = slides(`slides-${late}.mp4`, late);
+    // The fault needs this order. Fail here if the encoder ever stops making it.
+    const keys = execFileSync("ffprobe", [
+      "-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time,dts_time,flags", "-of", "csv=p=0", inputPath,
+    ], { encoding: "utf8" }).split("\n").filter(l => l.includes("K")).map(l => l.split(",").map(Number));
+    assert.equal(keys.length, 3);
+    assert.ok(keys.slice(1).every(([pts, dts]) => pts - dts > 2), "each later key frame is stored long before it is shown");
+
+    for (const [at, pad] of [[1, 0], [2.8, 2], [3.5, 0], [5, 2], [6.1, 0], [8, 2], [20, 2], [39, 0]]) {
+      const { moments: [m] } = await run(at - 0.01, pad, { inputPath, durationSec: TOTAL, endSec: at + 0.01 });
+      assert.equal(m.peakSec, at);
+      assert.ok(m.start <= at && m.start >= at - pad - 0.5, `${m.start} is the start asked for, not the last stored picture`);
+      const seen = shown(m.clipPath);
+      assert.ok(seen.length >= 1);
+      seen.forEach((slide, i) => {
+        const time = m.start + i / 10;
+        if (SLIDE.every(s => Math.abs(s - time) > 0.11)) assert.equal(slide, slideAt(time), `clip of ${at} s, at ${time} s`);
+      });
+      assert.equal(slideOf(pixel(m.thumbnailPath)), slideAt(at), `picture of ${at} s`);
+      const [video, audio] = JSON.parse(execFileSync("ffprobe", [
+        "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", m.clipPath,
+      ])).streams.map(s => Number(s.duration));
+      for (const length of [video, audio]) assert.ok(Math.abs(length - (m.end - m.start)) < 0.03, `${length} s of ${m.end - m.start}`);
+    }
+  });
+
+  await t.test("a match just before a late first picture saves that picture", async () => {
+    const inputPath = join(dir, "slides-0.7.mp4");
+    const { moments: [m] } = await run(0.49, 2, { inputPath, durationSec: TOTAL, endSec: 0.51 });
+    assert.deepEqual([m.start, m.peakSec, m.end], [0, 0.5, 2.5]);
+    assert.ok(shown(m.clipPath).every(slide => slide === 0));
+    assert.equal(slideOf(pixel(m.thumbnailPath)), 0);
+  });
+
+  await t.test("the FFmpeg scan gives every sample the slide on screen", async () => {
+    for (const late of [0, 0.7]) for (const [startSec, endSec] of [[0, TOTAL], [1.5, 9], [5, 8], [27, TOTAL]]) {
+      const times = sampleTimestamps(TOTAL, 2, { startSec, endSec });
+      const { embeddings } = await streamEncodeVideoFrames(join(dir, `slides-${late}.mp4`), {
+        fps: 2, startSec, frameCount: times.length,
+        encodeBatch: async batch => ({ dim: 3, embeddings: batch.map(rgb => rgb.subarray(0, 3)) }),
+      });
+      assert.deepEqual(embeddings.map(slideOf), times.map(slideAt), `${late}: ${startSec} to ${endSec} s`);
+    }
+  });
+
+  await t.test("a clip at the end stops with the video when a WebM or MKV starts late", async t => {
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("needs ffprobe on PATH for streams");
+    // Red, then blue from 2 s. Sound and picture each start at their own time.
+    async function late(name, videoAt, audioAt, { picture = 4, sound = 4, held = false } = {}) {
+      const path = join(dir, name);
+      execFileSync("ffmpeg", [
+        "-v", "error", "-itsoffset", String(videoAt), "-f", "lavfi", "-i", `color=red:s=64x64:r=10:d=${picture}`,
+        ...(sound ? ["-itsoffset", String(audioAt), "-f", "lavfi", "-i", `sine=f=300:r=48000:d=${sound}`] : []),
+        "-vf", `drawbox=color=blue:t=fill:enable='gte(t,${videoAt + 2})'${held ? `,select='lt(t,${videoAt + 2.35})'` : ""}`,
+        "-fps_mode", "passthrough", "-c:v", "libx264", "-c:a", "libopus", path,
+      ]);
+      return path;
+    }
+    // A length that leaves out the late start, as some programs write it.
+    async function shorter(path, by) {
+      const bytes = await readFile(path), at = bytes.indexOf(Buffer.from([0x44, 0x89, 0x88]));
+      assert.ok(at > 0);
+      bytes.writeDoubleBE(bytes.readDoubleBE(at + 3) - by * 1000, at + 3);
+      const copy = path.replace(".mkv", "-short.mkv");
+      await writeFile(copy, bytes);
+      return copy;
+    }
+    const both = await late("both.mkv", 1.5, 1.5);
+    const cases = [
+      ["both 1.5 s late", both, 4, 4, 4],
+      ["on time", await late("on-time.mkv", 0, 0), 4, 4, 4],
+      ["picture later than sound", await late("picture-later.mkv", 2, 0.5), 5.5, 5.5, 4],
+      ["sound later than picture", await late("sound-later.mkv", 0.5, 2), 5.5, 5.5, 5.5],
+      ["last picture held while the sound goes on", await late("held.mkv", 1.5, 1.5, { sound: 9, held: true }), 9, 9, 9],
+      ["length without the late start", await shorter(both, 1.5), 4, 4, 4],
+    ];
+    for (const [name, inputPath, end, pictureEnd, soundEnd] of cases) await t.test(name, async () => {
+      const { durationSec } = await checkAndProbeVideo(inputPath);
+      assert.ok(Math.abs(durationSec - end) < 0.03, `${durationSec} s, not ${end} s`);
+      const { moments: [m] } = await run(end - 0.51, 2, { inputPath, durationSec: end });
+      assert.ok(Math.abs(m.end - end) < 0.03, `ends at ${m.end} s, not ${end} s`);
+      const { streams } = JSON.parse(execFileSync("ffprobe", [
+        "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", m.clipPath,
+      ]));
+      for (const [i, stop] of [pictureEnd, soundEnd].entries()) {
+        assert.ok(Math.abs(m.start + Number(streams[i].duration) - stop) < 0.05, `${streams[i].codec_type} stops at ${stop} s`);
+      }
+      assert.ok(shown(m.clipPath).at(-1) === 2, "it ends on the last picture");
+    });
   });
 });

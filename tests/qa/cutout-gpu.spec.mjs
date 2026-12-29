@@ -134,15 +134,41 @@ test("@cutout a GPU lost in the middle of a photo moves that photo to the CPU", 
   await expect.poll(() => events.find(e => e.event === "run_finished")).toEqual(expect.objectContaining({ action: "step_complete", backend: "wasm" }));
 });
 
-for (const [when, status] of [["while the model loads", /Loading|Preparing/], ["once the picture is up", null]]) {
-  test(`@cutout a GPU restart ${when} never leaves a blank picture`, async ({ page, context }) => {
+// A local model can finish before the studio even shows progress. Hold the
+// first GPU import so the action really lands inside the load, then let the
+// real runtime continue. The website starts loading before a file is chosen.
+async function duringLoad(page, file, action) {
+  const release = Promise.withResolvers();
+  let requested = false;
+  await page.context().route(RUNTIME, async route => {
+    requested = true;
+    await release.promise;
+    await route.fallback();
+  }, { times: 1 });
+  try {
     await page.goto("/cutout");
     test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
+    await choose(page, file);
+    await expect.poll(() => requested).toBe(true);
+    await expect(studioOf(page).getByRole("status").first()).toContainText(/Loading|Preparing/, { timeout: 150_000 });
+    await action();
+  } finally {
+    release.resolve();
+  }
+}
+
+for (const when of ["while the model loads", "once the picture is up"]) {
+  test(`@cutout a GPU restart ${when} never leaves a blank picture`, async ({ page, context }) => {
     const cdp = await context.newCDPSession(page), studio = studioOf(page);
-    await choose(page);
-    if (status) await expect(studio.getByRole("status").first()).toContainText(status, { timeout: 150_000 });
-    else await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
-    await cdp.send("Browser.crashGpuProcess");
+    const restart = () => cdp.send("Browser.crashGpuProcess");
+    if (when === "while the model loads") await duringLoad(page, undefined, restart);
+    else {
+      await page.goto("/cutout");
+      test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
+      await choose(page);
+      await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
+      await restart();
+    }
     await checked(page);
     // The colored copy is made from the picture on the page.
     await studio.getByRole("button", { name: "White", exact: true }).click();
@@ -157,8 +183,6 @@ for (const [when, status] of [["while the model loads", /Loading|Preparing/], ["
 }
 
 test("@cutout another photo in the middle of a job, and Cancel, leave the next one right", async ({ page }) => {
-  await page.goto("/cutout");
-  test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
   const studio = studioOf(page), blank = await page.evaluate(() => {
     const c = document.createElement("canvas");
     c.width = c.height = 300;
@@ -166,13 +190,27 @@ test("@cutout another photo in the middle of a job, and Cancel, leave the next o
     return c.toDataURL().split(",")[1];
   });
   const other = { name: "black.png", mimeType: "image/png", buffer: Buffer.from(blank, "base64") };
-  await choose(page, other);
-  await studio.getByRole("button", { name: "Cancel", exact: true }).click();
+  const cancel = studio.getByRole("button", { name: "Cancel", exact: true });
+  await duringLoad(page, other, () => cancel.click());
+  await expect(cancel).toBeHidden();
   await cutOut(page);
   await studio.getByRole("button", { name: "Start over" }).click();
+  // With the model ready, hold only the second black photo's decode. Its
+  // late completion after Cancel must not overwrite the next picture.
+  await page.evaluate(() => {
+    const decode = window.createImageBitmap, release = Promise.withResolvers();
+    window.resumeDecode = release.resolve;
+    window.createImageBitmap = async (...args) => {
+      if (args[0]?.name === "black.png") await release.promise;
+      return decode(...args);
+    };
+  });
   await choose(page, other);
-  await studio.getByRole("button", { name: "Cancel", exact: true }).click({ timeout: 2000 }).catch(() => {});
-  await cutOut(page);
+  await cancel.click();
+  await expect(cancel).toBeHidden();
+  await choose(page);
+  await page.evaluate(() => window.resumeDecode());
+  await checked(page);
 });
 
 test("@cutout a sideways photo comes out upright", async ({ page }) => {
@@ -193,6 +231,43 @@ test("@cutout a sideways photo comes out upright", async ({ page }) => {
     g.drawImage(bitmap, 0, 0);
     return [bitmap.width, bitmap.height, ...[[300, 450], [300, 60], [540, 800]].map(([x, y]) => g.getImageData(x, y, 1, 1).data[3])];
   }, bytes.toString("base64"))).toEqual([600, 900, 255, 0, 0]);
+});
+
+test("@cutout black wire glasses on transparency keep their rims and clear lenses", async ({ page }) => {
+  await page.goto("/cutout");
+  const source = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 256;
+    const g = c.getContext("2d");
+    g.lineWidth = 5;
+    for (const x of [152, 360]) {
+      g.beginPath();
+      g.arc(x, 128, 84, 0, 2 * Math.PI);
+      g.stroke();
+    }
+    g.beginPath();
+    g.moveTo(236, 128);
+    g.quadraticCurveTo(256, 106, 276, 128);
+    g.stroke();
+    return c.toDataURL().split(",")[1];
+  });
+  await choose(page, { name: "wire.png", mimeType: "image/png", buffer: Buffer.from(source, "base64") });
+  const studio = studioOf(page);
+  const save = studio.getByRole("button", { name: "Save transparent PNG", exact: true });
+  await expect(save).toBeVisible({ timeout: 150_000 });
+  await expect(studio.getByText("No clear subject found.")).toHaveCount(0);
+  const bytes = await download(page, save, /-cutout\.png$/);
+  expect(await page.evaluate(async images => {
+    const [original, saved] = await Promise.all(images.map(async src => {
+      const img = await createImageBitmap(await (await fetch("data:image/png;base64," + src)).blob());
+      const g = new OffscreenCanvas(img.width, img.height).getContext("2d");
+      g.drawImage(img, 0, 0);
+      return g.getImageData(0, 0, img.width, img.height);
+    }));
+    return original.width === saved.width && original.height === saved.height &&
+      original.data.every((value, i) => value === saved.data[i]);
+  }, [source, bytes.toString("base64")])).toBe(true);
 });
 
 test("@cutout a photo with nothing in it says so", async ({ page }) => {

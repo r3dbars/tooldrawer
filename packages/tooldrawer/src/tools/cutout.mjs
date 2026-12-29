@@ -1,12 +1,10 @@
-import { restoreInterior } from "../shared/cutout-interior.js";
-import ort from "onnxruntime-node";
+import { isAlphaSilhouette, restoreInterior } from "../shared/cutout-interior.js";
+import ort from "../core/ort.mjs";
 import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
-import { imageError } from "../core/image-error.mjs";
-import { openStillRgba, readFileHead } from "../core/still-image.mjs";
-import { shouldDecodeHevc } from "../shared/heif.js";
+import { openStillRgba } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { cutoutHoles, fillHoles, secondInput, secondMask } from "../shared/cutout-holes.js";
 
@@ -207,12 +205,15 @@ async function secondOpinion(mask1024, pixels, { offline, signal, onProgress }) 
   }
 }
 
-function buildInputTensor(rgb1024) {
+function buildInputTensor(rgba1024) {
   const tensorData = new Float32Array(3 * PLANE_SIZE);
-  for (let i = 0, p = 0; i < PLANE_SIZE; i++, p += 3) {
-    tensorData[i] = rgb1024[p] * INV_255;
-    tensorData[PLANE_SIZE + i] = rgb1024[p + 1] * INV_255;
-    tensorData[2 * PLANE_SIZE + i] = rgb1024[p + 2] * INV_255;
+  for (let i = 0, p = 0; i < PLANE_SIZE; i++, p += 4) {
+    // A native-size PNG skips resampling, so hidden RGB can survive decoding.
+    // Leave clear pixels black for both models and keep soft edges in color.
+    if (rgba1024[p + 3] === 0) continue;
+    tensorData[i] = rgba1024[p] * INV_255;
+    tensorData[PLANE_SIZE + i] = rgba1024[p + 1] * INV_255;
+    tensorData[2 * PLANE_SIZE + i] = rgba1024[p + 2] * INV_255;
   }
   return new ort.Tensor("float32", tensorData, [1, 3, MODEL_SIZE, MODEL_SIZE]);
 }
@@ -268,10 +269,9 @@ function outerMask(rgba, width, height) {
 }
 
 async function subjectMask(origRgba, width, height, { offline, signal, onProgress }) {
-  const [{ session, cachedModel }, rgb1024] = await Promise.all([
+  const [{ session, cachedModel }, rgba1024] = await Promise.all([
     getSession({ offline, signal, onProgress }),
     sharp(origRgba, { raw: { width, height, channels: 4 } })
-      .removeAlpha()
       .resize(MODEL_SIZE, MODEL_SIZE, { fit: "fill", kernel: "cubic" })
       .raw()
       .toBuffer(),
@@ -286,7 +286,7 @@ async function subjectMask(origRgba, width, height, { offline, signal, onProgres
 
   const inputName = session.inputNames[0] || "pixel_values";
   const outputName = session.outputNames[0] || "alphas";
-  const inputTensor = buildInputTensor(rgb1024);
+  const inputTensor = buildInputTensor(rgba1024);
   const outputs = await stageStep("model_infer", () => session.run({ [inputName]: inputTensor }));
   signal?.throwIfAborted();
 
@@ -344,37 +344,11 @@ export async function cutout({
     progress: 0.05,
   });
 
-  let origRgba;
-  let width;
-  let height;
-  try {
-    const peek = await readFileHead(absInput);
-    if (shouldDecodeHevc(peek, { name: absInput })) {
-      const decoded = await openStillRgba(absInput, { failOn: "error", signal });
-      origRgba = decoded.data;
-      width = decoded.width;
-      height = decoded.height;
-    } else {
-      const decoded = await sharp(absInput, { failOn: "error" })
-        .rotate()
-        .toColorspace("srgb")
-        .ensureAlpha()
-        .raw()
-        .toBuffer({ resolveWithObject: true });
-      origRgba = decoded.data;
-      width = decoded.info.width;
-      height = decoded.info.height;
-    }
-  } catch (err) {
-    if (signal?.aborted) throw err;
-    throw err?.code ? err : imageError(err, absInput);
-  }
+  const { data: origRgba, width, height } = await stageStep("input_read", () => openStillRgba(absInput, { signal }));
   signal?.throwIfAborted();
 
   if (!(width > 0 && height > 0)) {
-    throw inputError("Input image has empty dimensions.", "Provide a non-empty image file.", {
-      path: absInput,
-    });
+    throw inputError("Input image has empty dimensions.", "Provide a non-empty image file.");
   }
 
   const { maskFull, cachedModel, holes = 0, filled = 0 } = solidBackground
@@ -389,6 +363,9 @@ export async function cutout({
   });
 
   const totalPixels = width * height;
+  if (!solidBackground && isAlphaSilhouette([origRgba]) && !maskFull.some(a => a >= 128)) {
+    maskFull.fill(255);
+  }
   // Keep the background RGB available until the same interior check as
   // the CPU worker has run. Source transparency always takes precedence.
   let opaque = true;

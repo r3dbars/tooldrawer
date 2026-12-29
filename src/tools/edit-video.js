@@ -6,14 +6,18 @@ import { el, button, line, followWords, outputName, save, scrollSafe } from "./c
 import { nextSteps, resultFile } from "./next-steps.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
-import { formatTenths, formatTime } from "../ui/components/clock.js";
+import { formatTime } from "../ui/components/clock.js";
+import { formatTenths } from "../ui/components/clip-clock.js";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { control, reportError } from "../ui/metrics.js";
 import { markReported, wasReported } from "../telemetry/reported.js";
-import { precisePieces, keptLength } from "./edit-video/cuts.js";
+import { precisePieces, keptLength, remapWords } from "./edit-video/cuts.js";
+import { finishCaption } from "./edit-video/caption-text.js";
+import { sampleTimings } from "./edit-video/sample.js";
 import { createPlayer } from "./edit-video/player.js";
 import { createEdits } from "./edit-video/edits.js";
 import { createTranscript } from "./edit-video/transcript.js";
+import { videoLine } from "./edit-video/timeline.js";
 import { MAX_VIDEO_MINUTES } from "./limits.js";
 
 const RATE = 16000, LIMIT = MAX_VIDEO_MINUTES * 60;
@@ -33,7 +37,7 @@ const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
 
 // The sound as 16 kHz mono, which is what the speech models read.
 export async function readSound({ openVideo, speech }, file, ctx) {
-  const { input, audio, length } = await openVideo(file);
+  const { input, video, audio, length } = await openVideo(file);
   try {
     if (length > LIMIT) throw tooLong();
     let pcm = new Float32Array(Math.ceil((length + 1) * RATE)), total = 0;
@@ -50,7 +54,9 @@ export async function readSound({ openVideo, speech }, file, ctx) {
       total = end;
       ctx.status("Reading the sound…", 0.04 * Math.min(1, total / (length * RATE)));
     }
-    return { pcm: pcm.subarray(0, total), length };
+    // The player takes this shape before the picture has loaded.
+    const ratio = video ? await video.getDisplayWidth() / await video.getDisplayHeight() : 0;
+    return { pcm: pcm.subarray(0, total), length, ratio };
   } finally {
     input.dispose();
   }
@@ -59,24 +65,30 @@ export async function readSound({ openVideo, speech }, file, ctx) {
 export async function run(ctx, files) {
   const file = files[0], { signal } = ctx;
   ctx.status("Opening your video…", 0);
-  const [media, { analyze }] = await Promise.all([import("./edit-video/media.js"), import("./edit-video/analyze.js")]);
+  const media = await import("./edit-video/media.js");
   signal.throwIfAborted();
-  const { pcm, length } = await readSound(media, file, ctx).catch(failedAt("input_decode", { err_site: "video_read" }, signal));
-  const { pieces: found, held = 0 } = await analyze(pcm, data => {
-    // A late message from cancelled work must not touch the page.
-    if (signal.aborted) return;
-    if (data.type === "words") ctx.status("Reading the words…", data.fraction);
-    if (data.type === "progress") ctx.status(data.label, data.fraction, data.transfer);
-  }, signal);
-  signal.throwIfAborted();
-  if (!found.some(piece => !piece.pause)) throw fail("No speech found. Try a video with a clear voice.", "empty_input");
-  ctx.status("Checking the picture during pauses…", 0.95);
-  // Marks pauses where the picture changes, so the bulk action leaves them.
-  await media.protectScenes(file, found, signal);
+  const { pcm, length, ratio } = await readSound(media, file, ctx).catch(failedAt("input_decode", { err_site: "video_read" }, signal));
+  let found = sampleTimings(file), held = 0;
+  if (!found) {
+    const { analyze } = await import("./edit-video/analyze.js");
+    const result = await analyze(pcm, data => {
+      // A late message from cancelled work must not touch the page.
+      if (signal.aborted) return;
+      if (data.type === "words") ctx.status("Reading the words…", data.fraction);
+      if (data.type === "progress") ctx.status(data.label, data.fraction, data.transfer);
+    }, signal);
+    signal.throwIfAborted();
+    found = result.pieces;
+    held = result.held ?? 0;
+    if (!found.some(piece => !piece.pause)) throw fail("No speech found. Try a video with a clear voice.", "empty_input");
+    ctx.status("Checking the picture during pauses…", 0.95);
+    // Marks pauses where the picture changes, so the bulk action leaves them.
+    await media.protectScenes(file, found, signal);
+  }
   signal.throwIfAborted();
   const pieces = precisePieces(found, length, pcm);
   ctx.measure?.("edit_video_results", pieces.filter(piece => !piece.pause).length, held);
-  ctx.show(videoEditor(ctx, { file, media, pieces, length, held }));
+  ctx.show(videoEditor(ctx, { file, media, pieces, length, held, ratio, timings: finishCaption(found, pcm) }));
 }
 
 // Deletes finished videos that a closed or crashed page left in private
@@ -89,19 +101,46 @@ export async function clearLeftovers() {
 // editor closes. A download reads it after save() returns, so it stays for the
 // minute save() keeps its address alive, plus time to copy a large one.
 const readTime = blob => 60000 + blob.size / 5000;
+// A File wrapping a private export still needs the underlying file, even if
+// the preview has already loaded. An editor may read it again hours later.
+const readers = new WeakMap();
+export function holdVideo(ctx, file) {
+  const wait = readers.get(file);
+  if (wait) wait(new Promise(done => ctx.cleanup(done)));
+}
+
 export function finishedFiles(clear) {
   const reading = new Map();
+  function waitFor(scratch, wait) {
+    const prev = reading.get(scratch);
+    reading.set(scratch, prev ? Promise.all([prev, wait]) : wait);
+  }
   return {
     // `saving` is the promise for one save. It can end in no download at all.
     reading({ scratch, blob }, saving) {
       if (!scratch) return;
       const wait = saving.catch(() => {}).then(() => new Promise(done => setTimeout(done, readTime(blob))));
-      const prev = reading.get(scratch);
-      reading.set(scratch, prev ? Promise.all([prev, wait]) : wait);
+      waitFor(scratch, wait);
+    },
+    handoff(out) {
+      const { blob, name, type, scratch } = out;
+      const file = resultFile(blob, name, type);
+      if (file && scratch) {
+        // Allow time for the next tool to open. Only keep it longer if that
+        // tool actually takes the file (a person can decline a replacement).
+        this.reading(out, Promise.resolve());
+        readers.set(file, until => waitFor(scratch, until));
+      }
+      return file;
     },
     async drop(file) {
       if (!file?.scratch) return;
-      await reading.get(file.scratch);
+      // The other tool may accept its copy while we're waiting.
+      let wait;
+      do {
+        wait = reading.get(file.scratch);
+        await wait;
+      } while (reading.get(file.scratch) !== wait);
       reading.delete(file.scratch);
       await clear(file.scratch);
     },
@@ -134,7 +173,12 @@ const PLAY = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor
 // iPhones and iPads play one video at a time, so the preview seeks there.
 const oneVideo = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
 
-export function videoEditor(ctx, { file, media, pieces, length, held }) {
+// Word times belong to this handoff only. A later upload gets its own
+// analysis even when the name and every byte of the video are the same.
+const handoffs = new WeakMap();
+export const editedTimings = file => handoffs.get(file);
+
+export function videoEditor(ctx, { file, media, pieces, length, held, ratio, timings }) {
   const edits = createEdits(pieces, length), life = new AbortController();
   const root = el("div", "ev"), stage = el("div", "ev-stage"), note = el("p", "ev-note"),
     words = el("div", "ev-text"), hint = el("p", "note ev-hint");
@@ -148,6 +192,7 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
     else video.setAttribute("aria-label", "Your edited video");
     return video;
   });
+  if (ratio) stage.style.setProperty("--ratio", ratio);
   stage.append(...videos);
   note.setAttribute("role", "status");
   hint.id = "ev-hint";
@@ -165,13 +210,14 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   speed.classList.add("ev-speed");
   Object.assign(seek, { type: "range", min: 0, max: 1000, step: "any", value: 0 });
   seek.setAttribute("aria-label", "Seek playback");
-  const follow = followWords(words);
+  const follow = followWords(words), fill = videoLine(seek);
   let broken = false, position = 0;
   const player = createPlayer(videos, {
     single: oneVideo(),
     onTime({ source, edited, total }) {
       position = edited;
       seek.value = total ? 1000 * edited / total : 0;
+      fill(edited / total);
       const time = formatTime(edited), end = formatTime(total);
       seek.setAttribute("aria-valuetext", time + " of " + end);
       if (clock.textContent !== time + " / " + end) clock.textContent = time + " / " + end;
@@ -290,8 +336,10 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
     back.disabled = !edits.canUndo;
     again.disabled = !edits.canRedo;
     const ums = edits.fillers(), gaps = edits.pauses();
+    // With only one kind to clean up, Clean up video already does it all.
+    const both = ums.length && gaps.length;
     for (const [node, list] of [[clean, [...ums, ...gaps]], [fillers, ums], [pauses, gaps]]) {
-      node.hidden = !list.length;
+      node.hidden = !(node === clean ? list.length : both);
       node.disabled = list.every(piece => piece.cut);
     }
     keep.disabled = edits.empty;
@@ -352,24 +400,36 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
       if (exportJob === pending) exportJob = null;
     }
   }
+  let uncut;
   next = nextSteps(ctx, [
     { id: "add-captions", label: "Add captions" },
     { id: "reframe-video", label: "Reframe" },
-  ], async () => {
+  ], async ({ id }) => {
     player.pause();
     if (edits.empty) return null;
-    if (!edits.changed) return resultFile(file, file.name || "video.mp4");
-    const out = await finishExport();
-    if (!out || life.signal.aborted) return null;
-    // The next tool reads these bytes after this editor closes. drop() waits
-    // the usual download window so the scratch file is still there.
-    files.reading(out, Promise.resolve());
-    return resultFile(out.blob, out.name, out.type);
+    let result;
+    if (!edits.changed) {
+      result = uncut ??= new File([file], file.name || "video.mp4", { type: file.type });
+    } else {
+      const out = await finishExport();
+      if (!out || life.signal.aborted || out.version !== version()) return null;
+      result = files.handoff(out);
+    }
+    if (result && id === "add-captions" && timings?.length === pieces.length) {
+      // Use speech boundaries, not the continuous intervals used to select
+      // text. A deleted word can overlap a cut edge by a few milliseconds.
+      const words = timings.filter((word, i) => !word.pause && !pieces[i].cut);
+      const timed = remapWords(words, edits.kept, length);
+      if (timed.length && timed.length === words.length) handoffs.set(result, timed);
+    }
+    return result;
   });
   keep.addEventListener("click", async () => {
+    const activation = ctx.activation;
+    const stale = () => life.signal.aborted || activation !== ctx.activation;
     player.pause();
     const out = await finishExport();
-    if (life.signal.aborted) return;
+    if (stale()) return;
     if (document.activeElement === document.body || document.activeElement === play) keep.focus({ preventScroll: true });
     // Cancelled or failed. The drawer says which, and the cuts are still here.
     if (!out) return;
@@ -378,12 +438,12 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
       const saving = (async () => save(blob, name))();
       files.reading(out, saving);
       const ok = await saving;
-      if (life.signal.aborted) return;
+      if (stale()) return;
       if (ok) saved = out.version;
-      say(ok ? `${name} is ${formatTenths(keptLength(JSON.parse(out.version)))} long.` : "Not saved yet. Press Save video to try again.");
+      say(ok ? `Saved. Your video is ${formatTenths(keptLength(JSON.parse(out.version)))} long.` : "Not saved yet. Press Save video to try again.");
     } catch {
       // save() has already reported why.
-      if (!life.signal.aborted) say("The download was blocked. Press Save video to try again.");
+      if (!stale()) say("The download was blocked. Press Save video to try again.");
     }
   });
   const unsaved = () => edits.changed && version() !== saved;
@@ -403,7 +463,8 @@ export function videoEditor(ctx, { file, media, pieces, length, held }) {
   tools.setAttribute("role", "toolbar");
   tools.setAttribute("aria-label", "Edit");
   tools.append(remove, back, again, keys);
-  root.append(stage, deck, helpers, note, words, tools, ...(next ? [next] : []), hint);
+  if (sampleTimings(file)) root.append(el("p", "note", "This sample is already timed. Your own video is analyzed on this device."));
+  root.append(stage, deck, helpers, note, words, hint, tools, ...(next ? [next] : []));
   // Say so only when there is a second or more somebody might expect to go.
   const ends = pieces[0]?.cutStart >= 1 || length - pieces.at(-1)?.cutEnd >= 1;
   hint.textContent = hintLine(pieces.filter(piece => piece.manual).length, held) +

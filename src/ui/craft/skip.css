@@ -4,14 +4,12 @@
   top: 10px;
   left: 10px;
   z-index: 2147483000;
-  padding: 8px 14px;
-  border: 1px solid var(--td-line);
+  padding: 12px 16px;
+  border: 1px solid transparent;
   border-radius: var(--td-radius);
-  background: var(--td-paper);
+  background: var(--td-soft);
   color: var(--td-ink);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.2;
+  font: 600 14px/1.2 Inter, system-ui, sans-serif;
   text-decoration: none;
   box-shadow: 0 6px 24px #0002;
   clip-path: inset(50%);
@@ -22,8 +20,8 @@
   clip-path: none;
   opacity: 1;
   pointer-events: auto;
-  outline: 2px solid var(--td-ring);
-  outline-offset: 2px;
+  outline: 2px solid var(--td-accent);
+  outline-offset: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   .td-skip:focus {

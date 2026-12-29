@@ -2,6 +2,43 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { subtitleWords } from "../src/core/subtitle-input.mjs";
 import { parseTranscript } from "../src/shared/identify-speakers/format.js";
+import { subtitles } from "../src/shared/formats.js";
+import { formatSpeakersVtt, formatSpeakersSrt } from "../src/shared/identify-speakers/export.js";
+
+test("caption and speaker readers preserve Unicode and decode WebVTT escapes once, after tags", () => {
+  const text = "Café & tea < 5 > 1. <i> &lt; 海";
+  const cue = { text, start: 0.5, end: 1.75 };
+  const spoken = formatSpeakersVtt({ turns: [{ ...cue, speaker: "Host" }] });
+  for (const source of [spoken, subtitles([cue], true)]) {
+    assert.match(source, /Café &amp; tea &lt; 5 &gt; 1\. &lt;i&gt; &amp;lt; 海/);
+    assert.equal(subtitleWords(source).map(w => w.text).join(" "), text);
+    assert.deepEqual(parseTranscript(source), [cue]);
+  }
+  const srt = "1\n00:00:00,500 --> 00:00:01,750\nA &amp; B";
+  for (const source of [srt, srt.replace(/^1/, "WEBVTT")]) {
+    assert.equal(subtitleWords(source)[1].text, "&amp;");
+    assert.equal(parseTranscript(source)[0].text, "A &amp; B");
+  }
+});
+
+test("wrapping speaker subtitles never cuts an emoji into replacement characters", () => {
+  const text = "a".repeat(41) + "🟢x";
+  for (const write of [formatSpeakersSrt, formatSpeakersVtt]) {
+    const bytes = Buffer.from(write({ turns: [{ text, start: 1, end: 2, speaker: "Host" }] }));
+    assert.ok(bytes.toString().replaceAll("\n", "").includes(text));
+  }
+});
+
+test("transcript bytes need clean UTF-8 or marked UTF-16, with either byte order", () => {
+  const srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\nCafé 🟢";
+  const le = Buffer.from("\uFEFF" + srt, "utf16le");
+  for (const bytes of [Buffer.from(srt), Buffer.from("\uFEFF" + srt), le, Buffer.from(le).swap16()]) {
+    assert.deepEqual(parseTranscript(bytes, "line.srt"), [{ start: 1, end: 2, text: "Café 🟢" }]);
+  }
+  for (const bytes of [le.subarray(0, -1), le.subarray(2), Buffer.from(srt, "latin1"), Buffer.from(srt + "\0")]) {
+    assert.throws(() => parseTranscript(bytes, "line.srt"), /UTF-8/);
+  }
+});
 
 test("subtitle readers distinguish named cues from WebVTT metadata and comments", () => {
   const source = [

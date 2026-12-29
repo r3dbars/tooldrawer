@@ -27,9 +27,9 @@ export const makeCard = ({ still, dissolve }) => {
     card.style.setProperty('--cell', cell + 'px');
   };
   const place = () => {
-    const k = easeOut(t / FLIGHT, 2.6), sharp = t >= FLIGHT && at >= LIFT, best = sharp ? BIG : FLYING;
+    const k = easeOut(t / FLIGHT, 2.6), sharp = !still && t >= FLIGHT && at >= LIFT, best = still ? from.sheet : sharp ? BIG : FLYING;
     if (sheet !== best) use(card, sheet = best);
-    const cell = sharp ? to.cell : snap(mix(from.cell, to.cell * BIG.wide / FLYING.wide, k)), column = sharp ? Math.ceil(at) - LIFT : picture(at);
+    const cell = sharp ? to.cell : snap(mix(from.cell, to.cell * BIG.wide / best.wide, k)), column = sharp ? Math.ceil(at) - LIFT : picture(at);
     tool.style.setProperty('--cell', cell + 'px');
     tool.style.backgroundPositionX = -column * sheet.wide * cell + 'px';
     tool.style.translate = `${snap(mix(from.x, to.x, k) - sheet.wide * cell / 2)}px ${snap(mix(from.y, to.y, k) - sheet.high * cell / 2)}px`;
@@ -69,7 +69,7 @@ export const makeCard = ({ still, dissolve }) => {
       timer = setTimeout(drop, LONG);
       t = gone = rest = 0;
       at = start.at;
-      from = { x: start.x, y: start.y, cell: start.wide / FLYING.wide };
+      from = { sheet: start.sheet, x: start.x, y: start.y, cell: start.wide / FLYING.wide };
       aim();
       text.firstElementChild.textContent = name;
       tool.style.setProperty('--n', n);

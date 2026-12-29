@@ -1,11 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
-import ort from "onnxruntime-node";
+import ort from "../core/ort.mjs";
 import { clock, openAudio, SampleQueue } from "../core/audio.mjs";
 import { inputError } from "../core/errors.mjs";
 import {
   assertOutputPathAllowed,
   ensureReadableFile,
+  outputFilePath,
   resolveOutputPath,
   sha256,
   writeOutputFile,
@@ -18,6 +19,7 @@ import {
   readOriginPins,
 } from "../core/origin-assets.mjs";
 import { step as stageStep } from "../core/stage.mjs";
+import { TRANSCRIPT_ENCODING_ADVICE } from "../shared/formats.js";
 import {
   HIDDEN_DIM,
   HISTORY_SAMPLES,
@@ -97,7 +99,7 @@ function normalizeFormat(format, outputPath) {
       { format },
     );
   }
-  const ext = typeof outputPath === "string" && outputPath.trim() ? extname(outputPath.trim()).toLowerCase() : "";
+  const ext = outputPath == null ? "" : extname(outputFilePath(outputPath)).toLowerCase();
   const inferred = EXT_TO_FORMAT[ext] || null;
   if (normalizedFmt && inferred && normalizedFmt !== inferred) {
     throw inputError(
@@ -265,16 +267,19 @@ export async function identifySpeakers({
   if (transcriptPath !== undefined && transcriptPath !== null && String(transcriptPath).trim() !== "") {
     absTranscript = await ensureReadableFile(transcriptPath);
     inputPaths.push(absTranscript);
-    const rawTranscript = await readFile(absTranscript, "utf8");
-    try {
-      parsedTranscript = parseTranscript(rawTranscript, absTranscript);
-    } catch (error) {
-      throw inputError(
-        `Could not read transcript file: ${error.message}`,
-        "Pass a ToolDrawer JSON, SRT, or VTT transcript with timestamps.",
-        { path: absTranscript },
-      );
-    }
+    parsedTranscript = await stageStep("input_read", async () => {
+      try {
+        return parseTranscript(await readFile(absTranscript, { signal }), absTranscript);
+      } catch (error) {
+        signal?.throwIfAborted();
+        // Other parser messages can quote the transcript.
+        throw inputError(
+          "Could not read transcript file.",
+          error?.message === TRANSCRIPT_ENCODING_ADVICE ? TRANSCRIPT_ENCODING_ADVICE
+            : "Choose a JSON, SRT or VTT transcript with timestamps, or use just the recording.",
+        );
+      }
+    });
   }
 
   const targetPath = resolveOutputPath(absInput, outputPath, resolvedFormat, "-speakers");

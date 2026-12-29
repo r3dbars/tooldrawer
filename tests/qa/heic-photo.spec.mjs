@@ -1,7 +1,8 @@
 import { devices } from "@playwright/test";
-import { test, expect } from "./fixture.mjs";
+import { test, expect, download } from "./fixture.mjs";
 import { HEIC_RED } from "../fixtures/heic-red.mjs";
-import { withIrot } from "../heif-build.mjs";
+import { heifWithIdat, withIrot } from "../heif-build.mjs";
+import { parseHevcStill } from "../../src/tools/heif.js";
 
 test.use(devices["Pixel 7"]);
 
@@ -20,27 +21,44 @@ async function chooseHeic(page, id, file) {
   return panel;
 }
 
-async function heicOutcome(panel) {
-  return expect.poll(async () => {
-    const note = (await panel.locator(".note").textContent()) || "";
-    const canvas = await panel.locator("canvas").count();
-    if (canvas > 0) return "preview";
-    if (/Safari/i.test(note) && /JPEG/i.test(note)) return "safari";
-    if (/Could not load this tool/i.test(note)) return "decoded";
+async function heicOutcome(page, panel, id, dimensions) {
+  const label = id === "cutout" ? "Save transparent PNG" : "Save PNG";
+  const save = panel.getByRole("button", { name: label, exact: true });
+  // The result and the status can both contain notes. Read only the status.
+  let preview;
+  await expect.poll(async () => {
+    preview = await save.isVisible();
+    if (preview) return "preview";
+    const note = await panel.locator(".readout").innerText();
+    if (/Safari|can’t open HEIC/i.test(note) && /JPEG/i.test(note)) return "unsupported";
+    if (!process.env.QA_MODEL_CACHE && /Could not load this tool/i.test(note)) return "decoded";
     return note.trim() || "waiting";
-  }, { timeout: 15_000 }).toMatch(/preview|safari|decoded/);
+  }, { timeout: 15_000 }).toMatch(/^(preview|unsupported|decoded)$/);
+  if (preview) {
+    await expect(panel.locator("canvas").first()).toBeVisible();
+    const bytes = await download(page, save, /\.png$/);
+    expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual(dimensions);
+  }
 }
 
 for (const id of ["cutout", "upscale"]) {
-  test(`@${id} @web website names HEIC and opens an iPhone still or explains Safari`, async ({ page }) => {
+  test(`@${id} @web website names HEIC and opens an iPhone still or explains Safari`, async ({ page }, info) => {
     const panel = await chooseHeic(page, id, heicFile("photo.heic", HEIC_RED));
-    await heicOutcome(panel);
-    await page.screenshot({ path: `/opt/cursor/artifacts/${id}-heic.png`, fullPage: true });
+    await heicOutcome(page, panel, id, id === "upscale" ? [1200, 800] : [300, 200]);
+    await page.screenshot({ path: info.outputPath(`${id}-heic.png`), fullPage: true });
+  });
+
+  test(`@${id} @web an odd-sized HEIC keeps its visible dimensions after rotation`, async ({ page }) => {
+    const [tile] = parseHevcStill(HEIC_RED).tiles;
+    const bytes = heifWithIdat({ ...tile, rotation: 90, clap: [299, 1, 199, 1, -1, 2, -1, 2] });
+    const panel = await chooseHeic(page, id, heicFile("odd.heic", bytes));
+    await heicOutcome(page, panel, id, id === "upscale" ? [796, 1196] : [199, 299]);
   });
 }
 
-test("@cutout @web a rotated HEIC still is opened or explained", async ({ page }) => {
+test("@cutout @web a rotated HEIC still is opened or explained", async ({ page }, info) => {
   const panel = await chooseHeic(page, "cutout", heicFile("turned.heic", withIrot(HEIC_RED, 1)));
-  await heicOutcome(panel);
-  await page.screenshot({ path: "/opt/cursor/artifacts/cutout-heic-rotated.png", fullPage: true });
+  await heicOutcome(page, panel, "cutout", [200, 300]);
+  await page.screenshot({ path: info.outputPath("cutout-heic-rotated.png"), fullPage: true });
 });

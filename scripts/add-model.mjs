@@ -7,6 +7,10 @@
 //   node scripts/add-model.mjs --npm <package@exact version> --files <path,...> --key <manifest key>
 //        [--from <local dir>] [--update] [--dry-run]
 //        (a runtime module the app loads from jsDelivr, mirrored the same way)
+//   node scripts/add-model.mjs --converted --from <dir> --files <path,...> --key <manifest key>
+//        --manifest src/tools/<id>/origins.json [--update] [--dry-run]
+//        (a file we converted or shrank, which exists nowhere else. It is named by its hash and
+//        must be uploaded to the mirror, with the owner's OK, before a release)
 //   node scripts/add-model.mjs --check
 //
 // --manifest <file> and --out <dir> point at other files (tests use them). A
@@ -38,6 +42,8 @@ const COMMIT = /^[a-f0-9]{40}$/;
 const NPM_PIN = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*@\d+\.\d+\.\d+(-[\w.]+)?$/;
 const JSDELIVR = "https://cdn.jsdelivr.net/npm/";
 const BASE64_SHA256 = /^[A-Za-z0-9+/]{43}=$/;
+// The same as MIRROR_PREFIX in src/tools/delivery-policy.js. tests/add-model.test.mjs compares them.
+export const MIRROR = "https://models.tooldrawer.app/v1/";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 
 class UsageError extends Error {}
@@ -226,6 +232,7 @@ function parseArgs(argv) {
     if (arg === "--update") opts.update = true;
     else if (arg === "--dry-run") opts.dryRun = true;
     else if (arg === "--check") opts.check = true;
+    else if (arg === "--converted") opts.converted = true;
     else if (flags[arg]) {
       const value = argv[++i];
       if (value === undefined || value.startsWith("--")) throw new UsageError(`${arg} needs a value`);
@@ -310,6 +317,9 @@ async function runAdd(opts, log) {
     if (opts.repo || opts.revision) throw new UsageError("--npm replaces the repo and --revision.");
     if (!NPM_PIN.test(opts.npm)) throw new UsageError(`--npm must name an exact version, like pkg@1.2.3, not "${opts.npm}". Tags and ranges move.`);
     if (!opts.key) throw new UsageError("--npm needs --key <manifest key>.");
+  } else if (opts.converted) {
+    if (opts.repo || opts.revision) throw new UsageError("--converted takes no repo or --revision: this file is not in one. Keep the source in the trial's receipt.");
+    if (!opts.from || !opts.key || !opts.manifest) throw new UsageError("--converted needs --from, --key and --manifest.");
   } else {
     if (!opts.repo || !/^[\w.-]+\/[\w.-]+$/.test(opts.repo)) throw new UsageError("Give the Hugging Face repo as owner/name.");
     if (!opts.revision) throw new UsageError("--revision is required.");
@@ -346,7 +356,8 @@ async function runAdd(opts, log) {
     }
   }
   if (manifest[key] && !opts.update) throw new UsageError(`"${key}" is already in the manifest. Pass --update to replace its files.`);
-  assertUpdateCompleteness(manifest[key], key, { revision: opts.revision, repo: opts.repo, npm: opts.npm }, opts.files);
+  if (opts.converted && manifest[key] && manifest[key].base !== MIRROR) throw new UsageError(`"${key}" is pinned to its source. Give the converted copy a key of its own.`);
+  if (!opts.converted) assertUpdateCompleteness(manifest[key], key, { revision: opts.revision, repo: opts.repo, npm: opts.npm }, opts.files);
   if (opts.from) {
     for (const name of opts.files) {
       const local = path.resolve(opts.from, name);
@@ -391,14 +402,15 @@ async function runAdd(opts, log) {
     }
     const note = entry.gzip ? `gzip ${entry.gzip} (saves ${saved} when mirrored; raw ${entry.bytes} direct)` : `no gzip (saves ${Math.max(saved, 0)} < ${GZIP_MIN_SAVING})`;
     log.log(`  ${name}: ${entry.bytes} bytes, ${entry.parts.length} part${entry.parts.length > 1 ? "s" : ""}, ${note}`);
-    files[name] = entry;
+    files[opts.converted ? entry.sha256 + ".bin" : name] = entry;
     const type = contentType(name);
     uploads.push({ key: `v1/${entry.sha256}.bin`, file: local, bytes: entry.bytes, type });
     if (entry.gzip) uploads.push({ key: `v1/${entry.sha256}.bin.gz`, file: gzipFile ?? "(not written in --dry-run)", bytes: entry.gzip, gzip: true, type });
   }
 
   const pin = opts.npm ? { npm: opts.npm, files } : { revision: opts.revision, repo: opts.repo, files };
-  const next = mergeEntry(manifest, key, pin, { update: opts.update });
+  // mirror: true makes the release check look for the object. A plain base would pass unseen.
+  const next = opts.converted ? { ...manifest, [key]: { base: MIRROR, mirror: true, files } } : mergeEntry(manifest, key, pin, { update: opts.update });
   const problems = checkManifest(next);
   if (problems.length) throw new Error("The new entry fails the manifest check:\n  - " + problems.join("\n  - "));
   const nextLabels = labels ? labels.render(next) : null;

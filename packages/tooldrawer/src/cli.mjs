@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { addAbortSignal } from "node:stream";
 import { parseArgs } from "node:util";
 import { EXIT_CODES, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
 import { aboutTool } from "./cli-list.mjs";
@@ -7,10 +8,11 @@ import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { MAX_AUDIO_HOURS, MAX_SPEAKERS, MAX_VIDEO_MINUTES } from "./core/composition.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
-import { LOCAL_NAME } from "./shared/connectors.js";
-import { VOICES } from "./tools/voices.mjs";
+import { LOCAL_NAME, LOCAL_NPX } from "./shared/connectors.js";
+import { getVoice, VOICES } from "./tools/voices.mjs";
 
 const TOOL_NAMES = LOCAL_TOOLS.map((tool) => tool.cliName).join(", ");
+const viaNpx = () => process.env.npm_command === "exec" && process.env.npm_lifecycle_event === "npx";
 // The names the MCP server uses work as commands too, and so do the usual flags.
 const COMMAND_ALIASES = new Map([
   ...[...LOCAL_TOOLS, BATCH].map((tool) => [tool.mcpName, tool.cliName]),
@@ -116,30 +118,47 @@ function normalizeFormat(raw, flagName = "--format") {
 }
 
 // An agent's shell can hold stdin open without sending anything. Say so, and keep waiting.
-async function readStreamText(stream, onWait) {
+async function readStreamText(stream, signal, onWait) {
+  const { checkScriptSize, decodeScript } = await import("./core/speech-input.mjs");
+  signal?.throwIfAborted();
+  if (signal && typeof stream.destroy === "function") addAbortSignal(signal, stream);
   const chunks = [];
+  let size = 0;
   const timer = setTimeout(onWait, 2000);
   try {
     for await (const chunk of stream) {
       clearTimeout(timer);
-      chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+      const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      size += bytes.length;
+      checkScriptSize(size);
+      chunks.push(bytes);
     }
   } finally {
     clearTimeout(timer);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return decodeScript(Buffer.concat(chunks));
 }
 
-// Stopping a video edit also has to close its browser, so the first Ctrl-C or
-// SIGTERM cancels the job and lets it clean up. A later one ends the process.
-async function cancelOnSignal(run) {
+// The first signal lets a job close files, release locks and report cancellation.
+// A second signal forces an exit even if a job is stuck. One Ctrl-C under npx
+// arrives twice, from the terminal and from npm, so an echo of the first one
+// does not count.
+const SIGNAL_ECHO_MS = 500;
+async function cancelOnSignal(run, reportStopped) {
   const controller = new AbortController();
-  let first = 0;
+  let first, leaving = false;
   const stop = (_name, number) => {
-    // bin/tooldrawer.mjs sends the first signal a second time, at once.
-    if (first && performance.now() - first > 500) process.exit(128 + number);
-    first ||= performance.now();
-    controller.abort();
+    if (!controller.signal.aborted) {
+      first = performance.now();
+      controller.abort();
+      return;
+    }
+    if (performance.now() - first < SIGNAL_ECHO_MS) return;
+    const leave = () => process.exit(128 + number);
+    const report = !leaving && reportStopped();
+    leaving = true;
+    if (report) void report.finally(leave);
+    else leave();
   };
   for (const name of ["SIGINT", "SIGTERM"]) process.on(name, stop);
   try {
@@ -549,6 +568,7 @@ const COMMAND_HELP = {
     "  --solid-background   Cut out only the flat background touching the border",
     "  --format <fmt>       Output format for transcribe or identify-speakers: text | json | srt | vtt",
     "                       (txt is an alias for text; identify-speakers also accepts txt as canonical)",
+    "  --dry-run            Check files, conflicts and tool readiness offline without writing or showing paths",
     "  --fail-fast          Stop after the first file that fails; the rest stay pending",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit counts, per-file receipts and the manifest path as JSON only to stdout",
@@ -559,6 +579,8 @@ const COMMAND_HELP = {
     "SRT and VTT files share the preceding media file's name. Check the",
     "manifest for exact paths. Review captions against the source script.",
     "Skipped files are included in succeeded. Fix failures before retrying.",
+    "For a preview, check blocked and readiness.tools before running. A successful",
+    "preview can still find missing models. Item and step numbers start at 1.",
     "",
     "Examples:",
     "  tooldrawer batch scripts/ --steps speak,transcribe --format vtt -o narrated",
@@ -580,21 +602,36 @@ const COMMAND_HELP = {
     "Clients: claude-code, codex, gemini, cursor, vscode, claude-desktop",
     "You can also use the names VS Code, Gemini CLI and Codex CLI.",
     "",
+    "For a separate profile, use a local copy of ToolDrawer that will stay in place.",
+    "  tooldrawer install cursor --config ./mcp.json --dry-run",
+    "  tooldrawer install cursor --config ./mcp.json --yes",
+    "This checks the current copy without npx and writes only the named settings",
+    "file and its backup. It skips app discovery, client commands and skills.",
+    "",
     "Options:",
-    "  --no-skill    Set up only the MCP server",
-    "  --dry-run     Show the changes and make none",
-    "  -y, --yes     Make the changes without asking (needed outside a terminal)",
-    "  --json        Emit the result as JSON only to stdout; needs --yes or --dry-run",
+    "  --config <file>  One Codex .toml file or a .json file for claude-code,",
+    "                   claude-desktop, gemini, cursor, vscode, windsurf, lmstudio,",
+    "                   cline or zed",
+    "  --no-skill       Set up only the MCP server",
+    "  --refresh-skill  Update existing, unedited guides only. Without a client,",
+    "                   check all supported skill folders. Leave MCP settings alone.",
+    "                   Use separately from --config.",
+    "  --dry-run        Show the changes and make none",
+    "  -y, --yes        Make the changes without asking (needed outside a terminal)",
+    "  --json           Print only JSON. Use with --yes or --dry-run",
     "",
     REMOVE_SERVER,
     REMOVE_GLOBAL,
   ].join("\n"),
 
   mcp: [
-    "Usage: tooldrawer mcp",
+    "Usage: tooldrawer mcp [--two-stage]",
     "",
     `Start ToolDrawer's stdio MCP server exposing ${LOCAL_TOOLS.length} local tools plus run_batch:`,
     "  " + LOCAL_TOOLS.map(t => t.mcpName).join(", "),
+    "",
+    "  --two-stage  List only find_tool, run_tool and run_batch. Known jobs",
+    "               still work by name. Query find_tool for a job's schema.",
   ].join("\n"),
 
   list: [
@@ -626,7 +663,7 @@ const COMMAND_HELP = {
   ].join("\n"),
 
   doctor: [
-    "Usage: tooldrawer doctor [--json] [--offline] [--site <url>]",
+    "Usage: tooldrawer doctor [--json] [--read-only] [--offline] [--site <url>]",
     "",
     "Check that this machine can run the local tools: Node version, OS and CPU,",
     "a writable model cache, free disk, FFmpeg (encoders, ffprobe, canvas), Chrome",
@@ -634,10 +671,11 @@ const COMMAND_HELP = {
     "/ degraded / unavailable status for each of the 11 tools with a next step.",
     "With --json, read `tools[]` (and `summary`) for agents; `labels` is counts and",
     "fixed enums only, never a cache path or file name.",
-    "Read-only: it never downloads models or reads your files.",
+    "Use --read-only for a private check without writes, network access or program launches.",
     "",
     "Options:",
-    "  --offline     Skip the model host and site checks",
+    "  --read-only   Hide paths and inspect permissions and installed runtimes offline",
+    "  --offline     Skip network checks but test cache writes and video encoders",
     "  --site <url>  Site to compare with (default: TOOLDRAWER_SITE or https://tooldrawer.app)",
     "  --json        Emit the report as JSON only to stdout",
     "",
@@ -660,6 +698,27 @@ const COMMAND_HELP = {
 
 const toolContract = (tool) => ({ ...aboutTool(tool), ...tool.jsonSchema });
 
+function formatBatchPreview(result, formatBytes) {
+  const { total, wouldRun, skipped, blocked, pending, collisions, unsupported, omitted, estimatedDownloadBytes, readiness } = result;
+  const lines = [
+    `Dry run · ${total} file${total === 1 ? "" : "s"} · ${wouldRun} to process · ${skipped} already done · ${blocked} blocked · ${pending} pending`,
+    `Output conflicts ${collisions} · unsupported inputs ${unsupported} · excluded files ${omitted.files} · excluded subfolders ${omitted.folders}`,
+  ];
+  if (readiness.fix) lines.push(readiness.fix);
+  for (const row of readiness.tools) {
+    const tool = row.voice ? `${row.tool} (${getVoice(row.voice).name})` : row.tool;
+    const status = row.warnings.includes("script_captions_possible") ? "may need a model download"
+      : row.status === "needs-model-download" ? "needs a model download" : row.status;
+    lines.push(`${tool} · ${status}${row.fix ? ". " + row.fix : ""}`);
+  }
+  lines.push(`Estimated model downloads: ${formatBytes(estimatedDownloadBytes)}. No files written or downloaded.`);
+  for (const item of result.items) {
+    if (["would_run", "already_done", "fail_fast"].includes(item.reason)) continue;
+    lines.push(`Item ${item.index}${item.conflictStep ? ", step " + item.conflictStep : ""} · ${item.reason.replaceAll("_", " ")}`);
+  }
+  return lines.join("\n");
+}
+
 function formatHumanList() {
   const lines = [`ToolDrawer local tools (v${VERSION})`, ""];
   for (const tool of [...LOCAL_TOOLS, BATCH]) {
@@ -672,10 +731,12 @@ function formatHumanList() {
   return lines.join("\n").trimEnd();
 }
 
-// For a command that only prints. --quiet is global, and there is no progress to hide.
-const PRINT_OPTIONS = { json: { type: "boolean" }, quiet: { type: "boolean", short: "q" }, help: { type: "boolean", short: "h" } };
-// Some callers add the other global options to every call. They change nothing in help and the version.
-const HELP_OPTIONS = { ...PRINT_OPTIONS, offline: { type: "boolean" }, full: { type: "boolean" } };
+// Agents can keep --offline and --quiet on when looking up the next command.
+const PRINT_OPTIONS = {
+  json: { type: "boolean" }, quiet: { type: "boolean", short: "q" },
+  offline: { type: "boolean" }, help: { type: "boolean", short: "h" },
+};
+const HELP_OPTIONS = { ...PRINT_OPTIONS, full: { type: "boolean" } };
 
 // Global options work before the command too: tooldrawer --json speak "Hi".
 function commandFirst(argv) {
@@ -697,13 +758,24 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 
   const runtime = await import("./cli-runtime.mjs");
   const tool = LOCAL_TOOLS.find(t => t.cliName === first);
-  const skip = (!tool && first !== "batch") || argv.some(x => ["--help","-h","--offline"].includes(x));
-  const run = () => runtime.trackDelivery(() => executeCli(argv, io, runtime));
-  return skip ? run() : runtime.measure(tool?.cliName ?? "batch", VERSION, null, false, run);
+  // Only quiet can precede help in a short option group. For find-moments
+  // -q takes a query instead, so -qh searches for the literal "h".
+  const helpGroup = first === "find-moments" ? /^-h/ : /^-q*h/;
+  const end = argv.indexOf("--");
+  const options = end < 0 ? argv : argv.slice(0, end);
+  const skip = (!tool && first !== "batch") || (first === "batch" && options.includes("--dry-run")) ||
+    options.some(arg => arg === "--offline" || arg === "--help" || helpGroup.test(arg));
+  const execute = (job) => runtime.trackDelivery(() => executeCli(argv, job, runtime));
+  const run = (job) => skip ? execute(job)
+    : runtime.measure(tool?.cliName ?? "batch", VERSION, null, false, () => execute(job));
+  const prepares = first === "cache" && argv.some(arg => arg.toLowerCase() === "prepare");
+  if (io.signal || (!tool && first !== "batch" && !prepares)) return run(io);
+  // The report goes out while signals are still handled, or an echo would cut it off.
+  return cancelOnSignal(signal => run({ ...io, signal }), runtime.reportStopped);
 }
 
 async function executeCli(args, io, runtime = {}) {
-  const { createProgressLogger, deliveryFields, formatBytes, localPath, noteFailure, receiptFor, batchItemReceipt, withoutBytes } = runtime;
+  const { createProgressLogger, deliveryFields, ensureReadableFile, formatBytes, noteFailure, receiptFor, batchItemReceipt, withoutBytes } = runtime;
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -735,6 +807,8 @@ async function executeCli(args, io, runtime = {}) {
   const command = COMMAND_ALIASES.get(rawCommand) ?? rawCommand;
   const rest = args.slice(1);
   const wantsJson = hasFlagBeforeDoubleDash(args, "--json");
+  const preview = command === "batch" && hasFlagBeforeDoubleDash(rest, "--dry-run");
+  let previewStarted = false;
   let jsonMode = command === "schema" || wantsJson;
   const schema = (command === "batch" ? BATCH : findTool(command))?.jsonSchema.input.properties;
 
@@ -980,6 +1054,7 @@ async function executeCli(args, io, runtime = {}) {
           options: {
             offline: { type: "boolean" },
             site: { type: "string" },
+            "read-only": { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
@@ -992,9 +1067,10 @@ async function executeCli(args, io, runtime = {}) {
         jsonMode = Boolean(values.json);
         const { runDoctor, formatDoctor, resolveSite } = await import("./core/doctor.mjs");
         const { checkVideoSupport } = await import("./core/video-support.mjs");
-        const site = resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
+        const readOnly = Boolean(values["read-only"]);
+        const site = readOnly ? undefined : resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
         const { nativeSupport } = await import("./core/native-support.mjs");
-        const report = await runDoctor({ checkNative: nativeSupport, checkVideo: checkVideoSupport, ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
+        const report = await runDoctor({ checkNative: nativeSupport, checkVideo: checkVideoSupport, ...io.doctor, readOnly, offline: Boolean(values.offline), site, version: VERSION });
         writeOut(jsonMode ? JSON.stringify(report) : formatDoctor(report));
         return report.exitCode;
       }
@@ -1005,7 +1081,9 @@ async function executeCli(args, io, runtime = {}) {
           strict: true,
           allowPositionals: true,
           options: {
+            config: { type: "string", multiple: true },
             "no-skill": { type: "boolean" },
+            "refresh-skill": { type: "boolean" },
             "dry-run": { type: "boolean" },
             yes: { type: "boolean", short: "y" },
             json: { type: "boolean" },
@@ -1018,10 +1096,14 @@ async function executeCli(args, io, runtime = {}) {
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
+        if (values.config?.length > 1) throw inputError("Choose one settings file.", "Pass --config only once.");
         const { install } = await import("./install.mjs");
         const result = await install({
-          client: positionals.join(" "),
+          client: positionals.length ? positionals.join(" ") : undefined,
+          configFile: values.config?.[0],
+          viaNpx: viaNpx(),
           skill: !values["no-skill"],
+          refreshSkill: Boolean(values["refresh-skill"]),
           dryRun: Boolean(values["dry-run"]),
           yes: Boolean(values.yes),
           say: jsonMode ? undefined : writeOut,
@@ -1067,6 +1149,7 @@ async function executeCli(args, io, runtime = {}) {
             "solid-background": { type: "boolean" },
             out: { type: "string", short: "o" },
             format: { type: "string" },
+            "dry-run": { type: "boolean" },
             "fail-fast": { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
@@ -1094,22 +1177,26 @@ async function executeCli(args, io, runtime = {}) {
         const quiet = Boolean(values.quiet);
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
-        const work = async (cancelled) => {
-          const runBatch = io.runBatch ?? (await import("./core/batch.mjs")).runBatch;
-          return runBatch({
-            ...(values.voice !== undefined && { voice: values.voice }),
-            ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", schema.width) }),
-            ...(values["keep-pauses"] && { keepPauses: true }),
-            ...(values["solid-background"] && { solidBackground: true }),
-            ...(values["fail-fast"] && { failFast: true }),
-            inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
-            signal: cancelled, onProgress,
-          });
+        const runBatch = io.runBatch ?? (await import("./core/batch.mjs")).runBatch;
+        const options = {
+          ...(values.voice !== undefined && { voice: values.voice }),
+          ...(values.width !== undefined && { width: parseFiniteNumber(values.width, "--width", schema.width) }),
+          ...(values["keep-pauses"] && { keepPauses: true }),
+          ...(values["solid-background"] && { solidBackground: true }),
+          ...(values["dry-run"] && { dryRun: true }),
+          ...(values["fail-fast"] && { failFast: true }),
+          inputs: positionals, steps, outputDir: values.out, format, offline: Boolean(values.offline),
+          signal, onProgress,
         };
-        const { ok, total, succeeded, failed, skipped, pending, manifestPath, outputDir, omitted, warning, firstFailure, items } =
-          await (signal ? work(signal) : cancelOnSignal(work));
+        previewStarted = preview;
+        const result = await runBatch(options);
+        if (result.dryRun) {
+          writeOut(jsonMode ? JSON.stringify(result) : formatBatchPreview(result, formatBytes));
+          return EXIT_CODES.OK;
+        }
+        const { ok, total, succeeded, failed, skipped, pending, manifestPath, outputDir, omitted, warning, firstFailure, items } = result;
         const done = Boolean(ok) && failed === 0 && !pending;
-        const { error } = done ? {} : serializeError(batchError({ total, failed, succeeded, manifestPath }));
+        const { error } = done ? {} : serializeError(batchError(result));
         const compactItems = Array.isArray(items) && batchItemReceipt ? items.map(batchItemReceipt) : undefined;
 
         if (jsonMode) {
@@ -1124,7 +1211,10 @@ async function executeCli(args, io, runtime = {}) {
             `${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`,
             failed > 0 && `${failed} failed`, pending > 0 && `${pending} not started`,
           ];
-          if (omitted) meta.push(`${omitted.files} unsupported files and ${omitted.folders} subfolders left out`);
+          if (omitted) {
+            const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+            meta.push(`${count(omitted.files, "unsupported file")} and ${count(omitted.folders, "subfolder")} left out`);
+          }
           if (warning && !quiet) meta.push(warning);
           writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
           if (warning && quiet) writeErr(warning);
@@ -1160,27 +1250,29 @@ async function executeCli(args, io, runtime = {}) {
         jsonMode = Boolean(values.json);
         const quiet = Boolean(values.quiet);
 
-        if (values["text-file"] && positionals.length > 0) {
+        if (values["text-file"] !== undefined && positionals.length > 0) {
           throw inputError("Provide either inline text or --text-file, not both.");
         }
 
-        let text;
-        if (values["text-file"]) {
-          try {
-            text = await readFile(localPath(values["text-file"]), "utf8");
-          } catch (err) {
-            throw inputError(
-              `Could not read --text-file "${values["text-file"]}": ${err?.message || err}`,
-              "Check that the text file exists and is readable.",
-            );
-          }
+        let text, scriptPath;
+        if (values["text-file"] !== undefined) {
+          const { readScript } = await import("./core/speech-input.mjs");
+          const script = await readScript(values["text-file"], {
+            signal,
+            onReadError() {
+              signal?.throwIfAborted();
+              throw inputError("Could not read --text-file.", "Pass the absolute path to an existing, readable text file.");
+            },
+          });
+          scriptPath = script.path;
+          text = script.text;
         } else if (positionals.length > 0) {
           text = positionals.join(" ");
           if (positionals.length === 1 && /\.(txt|md|markdown)$/i.test(text.trim()) && existsSync(text.trim())) {
             writeErr(`Note: speaking the words "${text.trim()}". To read that file aloud, use --text-file ${text.trim()}`, quiet);
           }
         } else if (!stdin.isTTY) {
-          text = await readStreamText(stdin, () => writeErr("Waiting for text on stdin. Pass the text as an argument or use --text-file."));
+          text = await readStreamText(stdin, signal, () => writeErr("Waiting for text on stdin. Pass the text as an argument or use --text-file."));
         } else {
           throw inputError(
             "Missing text to speak.",
@@ -1199,6 +1291,7 @@ async function executeCli(args, io, runtime = {}) {
         const { speak } = await import("./tools/speak.mjs");
         const result = await speak({
           text,
+          scriptPath,
           voice: values.voice,
           speed,
           outputPath: values.out,
@@ -1530,7 +1623,7 @@ async function executeCli(args, io, runtime = {}) {
         const margin = values["safe-margin"];
         if (margin !== undefined && !/^(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)%?$/.test(margin)) throw inputError("Use a margin such as 0.1 or 10%.");
 
-        const caption = cancelled => addCaptions({
+        const result = withoutBytes(await addCaptions({
           inputPath: positionals[0], outputPath: values.out, style: values.style, color: values.color,
           dryRun: values["dry-run"], configPath: values.config,
           previewStart: parseFiniteNumber(values["preview-start"], "--preview-start", captionProps.previewStart),
@@ -1542,9 +1635,8 @@ async function executeCli(args, io, runtime = {}) {
           safeMargin: margin?.endsWith("%") ? Number(margin.slice(0, -1)) / 100 : parseFiniteNumber(margin, "--safe-margin", captionProps.safeMargin),
           position: values.position, cache: !values["no-cache"], wordsPath: values.words ?? values.transcript,
           layoutPath: values["layout-file"], offline: Boolean(values.offline), overwrite: Boolean(values.overwrite), full: jsonMode && Boolean(values.full),
-          signal: cancelled, onProgress: values["progress-json"] ? event => writeErr(JSON.stringify(event), values.quiet) : createProgressLogger(msg => writeErr(msg, values.quiet), values.quiet),
-        });
-        const result = withoutBytes(await (signal ? caption(signal) : cancelOnSignal(caption)));
+          signal, onProgress: values["progress-json"] ? event => writeErr(JSON.stringify(event), values.quiet) : createProgressLogger(msg => writeErr(msg, values.quiet), values.quiet),
+        }));
         if (values["dry-run"]) writeOut(JSON.stringify({ ok: true, ...result }));
         else if (jsonMode) writeSaved("add-captions", result, values.full);
         else writeOut(result.path);
@@ -1593,22 +1685,19 @@ async function executeCli(args, io, runtime = {}) {
         }
 
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
-        const edit = async (cancelled) => {
-          const { editVideo } = await import("./tools/edit-video.mjs");
-          return editVideo({
-            inputPath: positionals[0],
-            outputPath: values.out,
-            overwrite: Boolean(values.overwrite),
-            removeFillers: !values["keep-fillers"],
-            shortenPauses: !values["keep-pauses"],
-            ...(values["analyze-only"] && { analyzeOnly: true }),
-            ...(cuts && { cuts }),
-            offline: Boolean(values.offline),
-            signal: cancelled,
-            onProgress,
-          });
-        };
-        const cleaned = withoutBytes(await (signal ? edit(signal) : cancelOnSignal(edit)));
+        const { editVideo } = await import("./tools/edit-video.mjs");
+        const cleaned = withoutBytes(await editVideo({
+          inputPath: positionals[0],
+          outputPath: values.out,
+          overwrite: Boolean(values.overwrite),
+          removeFillers: !values["keep-fillers"],
+          shortenPauses: !values["keep-pauses"],
+          ...(values["analyze-only"] && { analyzeOnly: true }),
+          ...(cuts && { cuts }),
+          offline: Boolean(values.offline),
+          signal,
+          onProgress,
+        }));
 
         if (cleaned.analyzedOnly) {
           writeOut(jsonMode ? JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }) : cleaned.transcript);
@@ -1685,31 +1774,33 @@ async function executeCli(args, io, runtime = {}) {
             "Pass inline JSON with --overrides or a JSON file path with --overrides-file.",
           );
         }
-        let overrides;
+        let overrides, overridesPath;
         if (values.overrides !== undefined) {
           try {
             overrides = JSON.parse(values.overrides);
-          } catch (err) {
+          } catch {
             throw inputError(
-              `Invalid JSON for --overrides: ${err?.message || err}`,
+              "Invalid JSON for --overrides.",
               'Pass a JSON array of override objects, e.g. \'[{"scene":2,"speaker":"right"}]\'.',
             );
           }
         } else if (values["overrides-file"] !== undefined) {
           let rawOverrides;
           try {
-            rawOverrides = await readFile(localPath(values["overrides-file"]), "utf8");
-          } catch (err) {
+            overridesPath = await ensureReadableFile(values["overrides-file"]);
+            rawOverrides = await readFile(overridesPath, { encoding: "utf8", signal });
+          } catch {
+            signal?.throwIfAborted();
             throw inputError(
-              `Could not read --overrides-file "${values["overrides-file"]}": ${err?.message || err}`,
+              "Could not read --overrides-file.",
               "Check that the overrides file exists and is readable.",
             );
           }
           try {
             overrides = JSON.parse(rawOverrides.replace(/^\uFEFF/, ""));
-          } catch (err) {
+          } catch {
             throw inputError(
-              `Invalid JSON in --overrides-file "${values["overrides-file"]}": ${err?.message || err}`,
+              "Invalid JSON in --overrides-file.",
               "The overrides file must contain a JSON array of override objects.",
             );
           }
@@ -1717,25 +1808,23 @@ async function executeCli(args, io, runtime = {}) {
 
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
         const { reframeVideo, resultNotice } = await import("./tools/reframe-video.mjs");
-        const reframe = async (cancelled) => {
-          return reframeVideo({
-            inputPath: positionals[0],
-            outputPath: values.out,
-            mode: values.mode,
-            size,
-            autoSplit: !values["no-auto-split"],
-            analyzeOnly: Boolean(values["analyze-only"]),
-            overrides,
-            analysisIn: values["analysis-in"],
-            analysisOut: values["analysis-out"],
-            useAnalysisCache: !values["no-analysis-cache"],
-            overwrite: Boolean(values.overwrite),
-            offline: Boolean(values.offline),
-            signal: cancelled,
-            onProgress,
-          });
-        };
-        const made = withoutBytes(await (signal ? reframe(signal) : cancelOnSignal(reframe)));
+        const made = withoutBytes(await reframeVideo({
+          inputPath: positionals[0],
+          outputPath: values.out,
+          mode: values.mode,
+          size,
+          autoSplit: !values["no-auto-split"],
+          analyzeOnly: Boolean(values["analyze-only"]),
+          overrides,
+          overridesPath,
+          analysisIn: values["analysis-in"],
+          analysisOut: values["analysis-out"],
+          useAnalysisCache: !values["no-analysis-cache"],
+          overwrite: Boolean(values.overwrite),
+          offline: Boolean(values.offline),
+          signal,
+          onProgress,
+        }));
         // The video is finished but may follow the wrong person or stand still for a while.
         // --quiet hides progress, not this.
         const notice = resultNotice(made, { supplied: Boolean(values["analysis-in"]) });
@@ -1833,32 +1922,29 @@ async function executeCli(args, io, runtime = {}) {
         const queries = rawQueries.length > 1 ? rawQueries : undefined;
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
-        const run = async (cancelled) => {
-          const { findMoments } = await import("./tools/find-moments.mjs");
-          return findMoments({
-            inputPath: positionals[0],
-            query,
-            queries,
-            imagePath: values.image,
-            highlights: Boolean(values.highlights),
-            top,
-            fps,
-            padSec,
-            minScore,
-            startSec,
-            endSec,
-            exportClipsDir: values["export-clips"],
-            thumbnailsDir: values.thumbnails,
-            outputPath: values.out ?? values.output,
-            overwrite: Boolean(values.overwrite),
-            offline: Boolean(values.offline),
-            noIndexCache: Boolean(values["no-index-cache"]),
-            full: Boolean(values.full),
-            signal: cancelled,
-            onProgress,
-          });
-        };
-        const result = await (signal ? run(signal) : cancelOnSignal(run));
+        const { findMoments } = await import("./tools/find-moments.mjs");
+        const result = await findMoments({
+          inputPath: positionals[0],
+          query,
+          queries,
+          imagePath: values.image,
+          highlights: Boolean(values.highlights),
+          top,
+          fps,
+          padSec,
+          minScore,
+          startSec,
+          endSec,
+          exportClipsDir: values["export-clips"],
+          thumbnailsDir: values.thumbnails,
+          outputPath: values.out ?? values.output,
+          overwrite: Boolean(values.overwrite),
+          offline: Boolean(values.offline),
+          noIndexCache: Boolean(values["no-index-cache"]),
+          full: Boolean(values.full),
+          signal,
+          onProgress,
+        });
 
         const cleaned = withoutBytes(result);
         if (jsonMode) {
@@ -1941,24 +2027,21 @@ async function executeCli(args, io, runtime = {}) {
         const speakerNames = speakerNamesList.length > 0 ? speakerNamesList : undefined;
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
-        const run = async (cancelled) => {
-          const { identifySpeakers } = await import("./tools/identify-speakers.mjs");
-          return identifySpeakers({
-            inputPath: positionals[0],
-            outputPath: values.out ?? values.output,
-            format: values.format,
-            transcriptPath: values.transcript,
-            speakerNames,
-            maxSpeakers,
-            minTurnSec,
-            overwrite: Boolean(values.overwrite),
-            offline: Boolean(values.offline),
-            full: Boolean(values.full),
-            signal: cancelled,
-            onProgress,
-          });
-        };
-        const result = await (signal ? run(signal) : cancelOnSignal(run));
+        const { identifySpeakers } = await import("./tools/identify-speakers.mjs");
+        const result = await identifySpeakers({
+          inputPath: positionals[0],
+          outputPath: values.out ?? values.output,
+          format: values.format,
+          transcriptPath: values.transcript,
+          speakerNames,
+          maxSpeakers,
+          minTurnSec,
+          overwrite: Boolean(values.overwrite),
+          offline: Boolean(values.offline),
+          full: Boolean(values.full),
+          signal,
+          onProgress,
+        });
 
         const cleaned = withoutBytes(result);
         if (jsonMode) {
@@ -2023,22 +2106,19 @@ async function executeCli(args, io, runtime = {}) {
         const keepVideo = values["keep-video"] ? true : values["audio-only"] ? false : undefined;
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
-        const run = async (cancelled) => {
-          const { removeMusic } = await import("./tools/remove-music.mjs");
-          return removeMusic({
-            inputPath: positionals[0],
-            outputPath: values.out ?? values.output,
-            stem: values.stem,
-            musicOutputPath: values["music-output"],
-            keepVideo,
-            overwrite: Boolean(values.overwrite),
-            offline: Boolean(values.offline),
-            full: Boolean(values.full),
-            signal: cancelled,
-            onProgress,
-          });
-        };
-        const result = await (signal ? run(signal) : cancelOnSignal(run));
+        const { removeMusic } = await import("./tools/remove-music.mjs");
+        const result = await removeMusic({
+          inputPath: positionals[0],
+          outputPath: values.out ?? values.output,
+          stem: values.stem,
+          musicOutputPath: values["music-output"],
+          keepVideo,
+          overwrite: Boolean(values.overwrite),
+          offline: Boolean(values.offline),
+          full: Boolean(values.full),
+          signal,
+          onProgress,
+        });
 
         const cleaned = withoutBytes(result);
         if (jsonMode) {
@@ -2067,11 +2147,17 @@ async function executeCli(args, io, runtime = {}) {
         throw unknownCommandError(first);
     }
   } catch (err) {
-    const normalizedErr =
-      typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_") ? inputError(err.message) : err;
+    // Argument parser errors can echo an option value, including a private path.
+    const normalizedErr = preview && !previewStarted
+      ? inputError("Check the batch arguments.", "Use files or folders, --steps and --out. Run `tooldrawer batch --help` for options.")
+      : typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_") ? inputError(err.message) : err;
 
     const serialized = serializeError(normalizedErr);
     noteFailure?.(normalizedErr);
+    // npx only puts the executable on PATH for the duration of this command.
+    if (normalizedErr?.errCode === "offline" && viaNpx() && serialized.error.hint) {
+      serialized.error.hint = serialized.error.hint.replace("`tooldrawer cache prepare ", "`" + LOCAL_NPX + " cache prepare ");
+    }
     if (command === "batch" && serialized.error.code === "aborted") {
       serialized.error.hint = "Finished files were kept. Run the same command again to continue.";
     }

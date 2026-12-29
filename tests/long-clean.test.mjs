@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { pcm16, scaledSamples, syntheticRecording } from "./clean-audio-fixtures.mjs";
+import { wavHeader } from "../src/tools/encode-wav.js";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -26,15 +27,16 @@ registerHooks({
       }
       export class AudioBufferSink {
         async *buffers() {
-          const { pcm, packet, log } = source();
+          const { pcm, right, packet, log } = source();
           try {
             for (let at = 0; at < pcm.length; at += packet) {
               if (source().disposed) throw new Error("Input disposed");
               if (at >= source().failAt) throw new Error("Broken packet");
               await new Promise(resolve => setImmediate(resolve));
-              const samples = pcm.slice(at, at + packet);
-              log.push(["decoded", (at + samples.length) / 48000]);
-              yield { timestamp: at / 48000, buffer: { numberOfChannels: 1, length: samples.length, sampleRate: 48000, getChannelData: () => samples } };
+              const channels = (right ? [pcm, right] : [pcm]).map(samples => samples.slice(at, at + packet));
+              const length = channels[0].length;
+              log.push(["decoded", (at + length) / 48000]);
+              yield { timestamp: at / 48000, buffer: { numberOfChannels: channels.length, length, sampleRate: 48000, getChannelData: c => channels[c] } };
             }
           } finally { source().closed = true; }
         }
@@ -78,10 +80,89 @@ function start(pcm, extra = {}) {
   const log = [], controller = new AbortController(), source = globalThis.__recording = { pcm, packet: 4096, log, failAt: Infinity, ...extra };
   const denoiser = model(log), progress = [];
   const ctx = { signal: controller.signal, status(_, fraction) { controller.signal.throwIfAborted(); progress.push(fraction); } };
-  const done = longClean(ctx, new File([new Uint8Array(8)], "fictional-lecture.wav"), denoiser, 7200, nextTask, null, () => 1);
+  const file = extra.file ?? new File([new Uint8Array(8)], "fictional-lecture.wav");
+  const done = longClean(ctx, file, denoiser, 7200, nextTask, null, () => 1);
   return { log, controller, source, denoiser, progress, done };
 }
 const samples = async file => Buffer.from(await file.slice(44).arrayBuffer());
+
+test("streaming checks WAV length past large metadata without loading the entire file", async () => {
+  const pcm = recording(3);
+  const wav = new Uint8Array(wavHeader(pcm.length * 2, 48000));
+  const junk = new Uint8Array(128 * 1024 + 8);
+  junk.set(new TextEncoder().encode("JUNK"));
+  new DataView(junk.buffer).setUint32(4, junk.length - 8, true);
+  new DataView(wav.buffer).setUint32(4, 36 + junk.length + pcm.length * 2, true);
+  for (const missing of [2, 0]) {
+    const data = new Uint8Array(pcm.length * 2 - missing);
+    const file = new File([wav.slice(0, 36), junk, wav.slice(36), data], "session.wav");
+    let read = 0;
+    file.arrayBuffer = () => assert.fail("read the whole recording");
+    file.slice = (...args) => {
+      const part = Blob.prototype.slice.apply(file, args);
+      read += part.size;
+      return part;
+    };
+    const run = start(pcm, { file });
+    if (missing) {
+      await assert.rejects(run.done, { name: "EncodingError", message: /WAV file is incomplete/ });
+      assert.equal(run.log.length, 0);
+    } else {
+      assert.ok(!(await run.done).silent);
+    }
+    assert.ok(read > 0 && read <= 128 * 1024);
+    assert.equal(run.denoiser.states, 0);
+  }
+});
+
+test("an empty stream requires another recording, not a run over the same unreadable bytes", async () => {
+  const run = start(new Float32Array());
+  await assert.rejects(run.done, { code: "unsupported_format", message: /No readable audio/ });
+  assert.ok(run.source.disposed);
+  assert.equal(run.denoiser.states, 0);
+});
+
+test("streamed cleanup rescues only mic pairs that cancel for the entire recording", async () => {
+  const pcm = recording(22.3);
+  pcm.fill(0, 0, 8192);
+  pcm.fill(0, 86016, 98304);
+  const right = pcm.map(v => -v);
+  const inverse = await start(pcm, { right }).done;
+  const mono = await start(pcm).done;
+  for (const key of ["original", "clean"]) {
+    assert.ok((await samples(inverse[key].file)).equals(await samples(mono[key].file)), key);
+  }
+  right[right.length - 1] = 0.8;
+  const distinct = await start(pcm, { right }).done;
+  const mixed = pcm.map((v, i) => (v + right[i]) / 2);
+  assert.ok((await samples(distinct.original.file)).equals(pcm16(mixed)), "a late difference keeps the original stereo mix");
+  const normal = start(pcm, { right: pcm });
+  await normal.done;
+  assert.equal(normal.log.filter(([phase]) => phase === "decoded").length, Math.ceil(pcm.length / normal.source.packet), "ordinary stereo is decoded once");
+});
+
+test("a quiet lead-in cannot hide a reversed mic pair or qualify as speech on its own", async () => {
+  const pcm = recording(1);
+  pcm.fill(4 / 32768, 0, 8192);
+  const reversed = () => start(pcm, { right: pcm.map(v => -v) }).done;
+  const dialogue = await reversed();
+  assert.ok((await samples(dialogue.original.file)).equals(pcm16(pcm)));
+  pcm.fill(4 / 32768);
+  const noise = await reversed();
+  assert.ok((await samples(noise.original.file)).every(b => b === 0));
+  assert.ok(noise.silent);
+});
+
+test("Cancel during the polarity scan stops decoding before cleanup starts", async () => {
+  const pcm = recording(8);
+  const run = start(pcm, { right: pcm.map(v => -v) });
+  while (run.log.length < 3 && !run.source.closed) await nextTask();
+  run.controller.abort();
+  await assert.rejects(run.done, { name: "AbortError" });
+  assert.ok(run.source.disposed && run.source.closed);
+  assert.deepEqual(run.progress, []);
+  assert.equal(run.denoiser.states, 0);
+});
 
 test("blocks join into the whole recording, sample for sample", async () => {
   // Three full 20-second blocks and a short last one.

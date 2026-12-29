@@ -9,13 +9,13 @@ const whole = async () => ({ name: "Garden tour.mp4", mimeType: "video/mp4", buf
 const waiting = "self.onmessage = () => {};";
 const MISSING = "The end of this video is missing. Copy or download it again, then use the new copy.";
 
-for (const tool of ["edit-video", "add-captions", "reframe-video"]) {
+for (const tool of ["edit-video", "add-captions", "reframe-video", "find-moments"]) {
   test(`@${tool} @error a video whose copy stopped early is refused, and the whole one opens next`, async ({ page }) => {
     await page.addInitScript(id => localStorage.setItem("td-manual-model-" + id, "1"), tool);
     const workers = [], reports = [];
     page.on("request", req => { if (/\/api\/events$/.test(req.url()) && req.method() === "POST") reports.push(...JSON.parse(req.postData())); });
     await page.context().route(/huggingface\.co|models\.tooldrawer\.app/, route => route.abort());
-    await page.context().route(/\/edit-video-runtime\/(?:reframe-)?worker\.js/, route => {
+    await page.context().route(/\/edit-video-runtime\/(?:reframe-|moments-)?worker\.js/, route => {
       workers.push(route.request().url());
       return route.fulfill({ contentType: "text/javascript", body: waiting, headers: { "cross-origin-resource-policy": "cross-origin", "cross-origin-embedder-policy": "require-corp" } });
     });
@@ -31,7 +31,7 @@ for (const tool of ["edit-video", "add-captions", "reframe-video"]) {
       await expect(button("Retry")).toBeHidden();
       await expect(button("Choose a video")).toBeVisible();
     }
-    expect(workers, "the speech and face models never start").toEqual([]);
+    expect(workers, "no model starts for a partial video").toEqual([]);
     await expect.poll(() => reports.filter(e => e.tool === tool && e.event === "error").map(e => `${e.action} ${e.err_code}`), { timeout: 30_000 }).toContain("input_decode unsupported_format");
     expect(JSON.stringify(reports)).not.toMatch(/garden|missing\. Copy/i);
 

@@ -7,34 +7,93 @@ import { installModelStorage } from "./model-storage-entry.js";
 import { watchCode } from "./offline.js";
 // Help and keyboard actions share a deferred bundle, separate from model code.
 const enhancements = import("./craft/commands.js").catch(() => null);
-let active;
-// A task page keeps its own title, headline and notes only while its tool is open.
-const taskTitle = document.querySelector("#search-hero") && document.title;
-const taskPath = location.pathname;
+const entryPath = location.pathname;
+const guide = document.getElementById("tool-guide");
+const task = document.getElementById("search-hero");
+const entryTool = guide?.dataset.tool;
+const fields = 'title,link[rel=canonical],link[type="text/markdown"],meta[name=description],meta[property^="og:"],meta[name^="twitter:"],script[type="application/ld+json"]';
+let current, entry;
 
-// The first guide is server-rendered. Fetch other guides only on a switch.
+// Save the actual server response on the first switch. Back must restore a
+// task's own URL, description and schema even if another guide failed to load.
+function showEntry(atEntry, name) {
+  if (!atEntry && !entry) {
+    entry = {
+      head: [...document.head.querySelectorAll(fields)].map(el => el.cloneNode(true)),
+      body: task && !current?.ready ? [] : [...guide.childNodes],
+    };
+  } else if (atEntry && entry) {
+    document.head.querySelectorAll(fields).forEach(el => el.remove());
+    document.head.append(...entry.head);
+    guide.replaceChildren(...entry.body);
+    entry = null;
+  }
+  if (!task) return;
+  for (const part of document.querySelectorAll("[data-search-page]")) part.hidden = !atEntry;
+  const old = document.querySelector("#intro h1, #intro h2");
+  const level = atEntry ? "h2" : "h1";
+  if (old.localName === level) return;
+  const heading = document.createElement(level);
+  heading.setAttribute("aria-label", name);
+  const focused = old.contains(document.activeElement) && document.activeElement;
+  heading.append(...old.childNodes);
+  old.replaceWith(heading);
+  if (focused) focused.focus({ preventScroll: true });
+}
+
 async function syncPage(id, name) {
-  active = id;
-  const guide = document.getElementById("tool-guide");
-  if (!guide) return;
+  if (!guide || (current?.id === id && current.path === location.pathname)) return;
+  if (current) {
+    const dialog = document.querySelector("#td-commands[open], #tx-help[open]");
+    dialog?.close();
+    if (dialog) document.getElementById("toolSwitch").focus({ preventScroll: true });
+  }
+  const atEntry = id === entryTool && location.pathname === entryPath;
+  showEntry(atEntry, name);
+  const visit = current = { id, path: location.pathname, ready: atEntry && !!guide.firstElementChild };
+  guide.dataset.tool = id;
   guide.hidden = true;
-  if (guide.dataset.tool !== id) {
-    const src = "/guides.js?v=__GUIDE_VERSION__";
-    const module = await import(src).catch(() => null);
-    if (active !== id) return;
-    const ok = module && await Promise.resolve(module.updateGuide(guide, id, name)).then(() => true, () => false);
-    if (active !== id) return;
-    if (!ok) document.title = id + " | ToolDrawer";
+  guide.dataset.ready = "";
+  const needsHelp = !visit.ready;
+  if (needsHelp) guide.innerHTML = '<p role="status">Loading steps…</p>';
+  const load = async () => {
+    try {
+      const src = "/guides.js?v=__GUIDE_VERSION__";
+      const module = await import(src);
+      const data = await module.loadGuide(id);
+      if (current !== visit) return;
+      guide.innerHTML = data.html;
+      visit.ready = true;
+      if (atEntry) guide.querySelector(`li a[href="${entryPath}"]`)?.closest("li").remove();
+      else module.updateHead(data, name);
+    } catch {
+      if (current !== visit) return;
+      const link = document.createElement("a");
+      link.href = "/" + id;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Open " + name + " in a new tab";
+      guide.replaceChildren("Couldn’t load the steps. ", link);
+    }
+  };
+  if (!atEntry) {
+    // Never offer the previous tool's address or details while offline.
+    const canonical = document.querySelector("link[rel=canonical]");
+    const url = canonical.href = new URL("/" + id, canonical.href).href;
+    const markdown = document.querySelector('link[type="text/markdown"]');
+    if (markdown) markdown.href = url + ".md";
+    document.title = name + " | ToolDrawer";
+    document.querySelector('meta[property="og:url"]').content = url;
+    document.querySelector('meta[property="og:title"]').content = document.title;
+    document.querySelectorAll('meta[name="twitter:title"], meta[name="twitter:description"]').forEach(el => el.remove());
+    document.querySelectorAll('meta[name=description], meta[property="og:description"], meta[property^="og:image"]').forEach(el => el.content = "");
+    document.querySelector('script[type="application/ld+json"]').textContent = "{}";
+    load();
   }
   const controls = await enhancements;
-  if (active !== id) return;
-  for (const part of document.querySelectorAll("[data-search-page]")) part.hidden = part.dataset.searchPage !== id;
-  if (taskTitle && location.pathname === taskPath && guide.dataset.tool === id) {
-    document.title = taskTitle;
-    guide.querySelector(`li a[href="${taskPath}"]`)?.closest("li").remove();
-  }
-  guide.hidden = guide.dataset.tool !== id;
-  controls?.layoutGuide(id, guide);
+  if (current !== visit) return;
+  guide.hidden = !controls && atEntry && needsHelp;
+  controls?.layoutGuide(id, guide, atEntry && needsHelp ? load : null);
 }
 
 // Most visits only use a tool. Load the connection instructions and their

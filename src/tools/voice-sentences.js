@@ -44,6 +44,21 @@ export function readable(text) {
   return { text: words.join(" "), skipped };
 }
 
+// The browser reads "€5" as "euros five" and the local dictionary drops
+// the sign. Expand only the spoken sentence, keeping the person's script intact.
+const EURO_PRICE = /€ ?(\d{1,3}(?:,\d{3})+|\d+)(?:[.,](\d{1,2}))?(?![\da-z]|[.,]\d)(?: (thousand|million|billion|trillion)\b)?/gi;
+export function speechText(sentence) {
+  const { text } = readable(sentence);
+  if (!text.includes("€")) return text;
+  return text.replace(EURO_PRICE, (_, whole, fraction, scale) => {
+    if (scale) return whole + (fraction ? "." + fraction : "") + " " + scale + " euros";
+    const amount = whole + (whole === "1" ? " euro" : " euros");
+    const cents = fraction ? Number(fraction.padEnd(2, "0")) : 0;
+    if (!cents) return amount;
+    return (whole === "0" ? "" : amount + " and ") + cents + (cents === 1 ? " cent" : " cents");
+  });
+}
+
 // What to tell the person, or nothing when every word can be read.
 export function unreadableNote(text) {
   const words = [...new Set(readable(text).skipped)];
@@ -63,10 +78,11 @@ function splitsQuantity(text, from, cut) {
   // Match compatibility forms like ℃ the same way the reader does.
   const next = text.slice(cut + 1, cut + 10).normalize("NFKD");
   if (text[cut - 1] === "°") return /^[CF]\b/.test(next);
+  if (text[cut - 1] === "€") return /^\d/.test(next);
   const left = text.slice(from, cut).normalize("NFKD");
   if (/^[%°]/.test(next)) return /\d$/.test(left);
   return /^(?:[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion)(?![A-Za-z])/.test(next) &&
-    /\$(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/.test(left);
+    /(?:\$|€ ?)(?:\d{1,3}(?:,\d{3})+|\d+)(?:[.,]\d+)?$/.test(left);
 }
 
 // Bound long unpunctuated text before Kokoro's tokenizer truncates it.

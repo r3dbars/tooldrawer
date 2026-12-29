@@ -68,7 +68,10 @@ test("only real network codes ask the person to check their connection", () => {
   // A website page is already in the browser: never send the person there.
   for (const error of [new TypeError("Importing a module script failed."), new Error("Refused to load because it violates the Content Security Policy"), new Error("Something odd")])
     assert.doesNotMatch(modelError(error, true), /in your browser/i);
-  assert.doesNotMatch(modelError(new TypeError("Importing a module script failed."), true), connection);
+  // The website never shows a code, and names what did not arrive.
+  assert.equal(modelError(new TypeError("Importing a module script failed."), true, "voice"),
+    "The voice couldn’t download. Check your connection, then press Play again.");
+  assert.doesNotMatch(modelError(Object.assign(new Error("Model download failed with HTTP 403"), { status: 403 }), true), /Code:|connection/);
   // A chat panel that appends its own browser link names the browser only once.
   for (const error of [new TypeError("Importing a module script failed."), new Error("Refused to load because it violates the Content Security Policy"), new Error("Something odd")])
     assert.doesNotMatch(modelError(error, "linked"), /in your browser|content blocker/i);
@@ -306,7 +309,7 @@ test("cachedModel notes a miss, a damaged entry and a failed write without chang
   const integrity = "sha256-" + btoa(String.fromCharCode(...hash));
   const store = new Map([["k", new Response(new Uint8Array([9, 9, 9]))]]);
   const cache = {
-    match: async key => store.get(key),
+    match: async key => store.get(key)?.clone(),
     delete: async key => store.delete(key),
     put: async () => { throw new DOMException("Quota", "QuotaExceededError"); },
   };
@@ -377,6 +380,11 @@ test("an opaque card's refused module worker is a recorded fallback, not an erro
     const error = log.errors().find(e => e.action === "worker");
     if (opaque) {
       assert.equal(error, undefined);
+      const start = log.entries.find(e => e.event === "model_load" && e.action === "start");
+      for (const key of ["load", "model_rev", "model_variant", "runtime"]) {
+        assert.ok(start.fields[key]);
+        assert.equal(fallback.fields[key], start.fields[key]);
+      }
       assert.deepEqual([fallback.fields.err_code, fallback.fields.err_name, fallback.fields.execution, fallback.fields.fallback],
         ["worker_failed", "ErrorEvent", "main", true]);
     } else {

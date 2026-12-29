@@ -285,6 +285,16 @@ describe("doctor checks", () => {
       { id: "new-model", field: "missing_in_cli" },
     ]);
     assert.match(formatDoctor(report), /pins different models/);
+    // The website often moves ahead of the package. The newest copy must not say to update.
+    assert.equal(report.checks.release.status, "ok");
+    assert.equal(report.problems.length, 1);
+    assert.match(report.problems[0].hint, /^This does not affect local tools\./);
+    assert.doesNotMatch(formatDoctor(report), /tooldrawer@latest|current release/);
+    const down = await runDoctor(options({ fetch: fakeFetch({ body, npm: "down" }) }));
+    assert.doesNotMatch(formatDoctor(down), /tooldrawer@latest/);
+    const old = await runDoctor(options({ fetch: fakeFetch({ body, npm: "0.6.0" }) }));
+    assert.deepEqual(old.problems.map(p => p.check), ["site", "release"]);
+    assert.match(old.problems[0].hint, /tooldrawer@latest/);
   });
 
   it("an older site without /api/status is a warning", async () => {
@@ -601,5 +611,109 @@ describe("read-only cache lookups", () => {
       }
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("private offline doctor", () => {
+  const storage = (bytes = 50 * GB) => ({
+    stat: async () => ({ isDirectory: () => true }),
+    access: async () => {},
+    statfs: async () => ({ bavail: bytes, bsize: 1 }),
+  });
+  const inspect = (over = {}) => runDoctor(options({
+    readOnly: true, fs: storage(), cacheDir: "/private/example-cache",
+    runtimeCheck: async () => ({ status: "ok", missing: [], ffmpeg: true, ffprobe: true }),
+    ...over,
+  }));
+  const row = (report, tool) => report.tools.find(t => t.tool === tool);
+
+  it("checks healthy storage without writes, network or codec launches", async () => {
+    const calls = [];
+    const forbidden = () => calls.push("unexpected call");
+    const report = await inspect({
+      fs: { ...storage(), mkdir: forbidden, writeFile: forbidden, unlink: forbidden },
+      checkNative: forbidden, checkVideo: forbidden, fetch: forbidden, site: "/private/example-site",
+    });
+    assert.deepEqual(calls, []);
+    assert.equal(report.exitCode, 0);
+    assert.equal(report.summary.ready, 8);
+    assert.equal(report.summary.degraded, 3);
+    assert.deepEqual(row(report, "edit-video").warnings, ["codecs_unchecked"]);
+    assert.match(row(report, "edit-video").fix, /doctor --offline/);
+    assert.doesNotMatch(JSON.stringify(report) + formatDoctor(report), /private|example-cache|example-site/);
+  });
+
+  it("prioritizes missing dependencies and FFmpeg over downloading", async () => {
+    const report = await inspect({
+      runtimeCheck: async () => ({ status: "warn", missing: ["sharp", "music-runtime"], ffmpeg: false, ffprobe: false }),
+      findAsset: async () => null,
+    });
+    assert.deepEqual(row(report, "cutout").blockers, ["runtime"]);
+    assert.match(row(report, "cutout").fix, /sharp.*npm ci/);
+    assert.match(row(report, "remove-music").fix, /build:video-cli/);
+    assert.ok(row(report, "find-moments").blockers.includes("ffmpeg"));
+    assert.match(row(report, "clean-audio").fix, /WAV/);
+    assert.match(row(report, "speak").fix, /When online.*cache prepare speak/);
+    assert.doesNotMatch(formatDoctor(report), /cache prepare cutout/);
+  });
+
+  it("redacts access errors and refuses preparation on a read-only volume", async () => {
+    const report = await inspect({
+      fs: { ...storage(), access: async () => { throw Object.assign(Error("/private/example-cache"), { code: "EACCES" }); } },
+      findAsset: async () => null,
+    });
+    assert.equal(report.exitCode, 1);
+    assert.equal(report.checks.cache.reason, "permissions");
+    assert.equal(row(report, "clean-audio").status, "ready");
+    assert.match(row(report, "cutout").fix, /TOOLDRAWER_CACHE_DIR/);
+    assert.doesNotMatch(JSON.stringify(report) + formatDoctor(report), /private|cache prepare/);
+  });
+
+  it("compares free space with only the missing files for each tool", async () => {
+    const report = await inspect({
+      fs: storage(5e6), findAsset: async (key, file) => file === "tokenizer.json" || /ormbg|realesr/.test(key) ? null : {},
+      removeMusicStatus: originStatus(1, 43e6)(false),
+      reframeStatus: reframeStatus(false),
+    });
+    assert.equal(row(report, "speak").missingBytes, 3497);
+    assert.equal(row(report, "upscale").status, "needs-model-download");
+    for (const name of ["cutout", "remove-music", "reframe-video"]) {
+      assert.equal(row(report, name).status, "unavailable");
+      assert.ok(row(report, name).blockers.includes("disk"));
+      assert.match(row(report, name).fix, /Insufficient space/);
+    }
+    assert.doesNotMatch(formatDoctor(report), /cache prepare cutout/);
+    assert.equal(row(report, "clean-audio").status, "ready");
+  });
+
+  it("returns the same private JSON via the binary and local stdio without creating a cache", async t => {
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+    const { readdir } = await import("node:fs/promises");
+    const { promisify } = await import("node:util");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "td-private-doctor-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const cache = path.join(dir, "hidden-cache", "missing");
+    const env = {
+      PATH: dir, TOOLDRAWER_CACHE_DIR: cache, QA_MODEL_DIR: cache, TOOLDRAWER_SITE: cache,
+      TOOLDRAWER_DIAGNOSTICS: "audit", TOOLDRAWER_QA_RUN: createHash("sha256").update(dir).digest("hex").slice(0, 10),
+    };
+    const { stdout, stderr } = await promisify(execFile)(process.execPath,
+      [BIN_PATH, "doctor", "--read-only", "--json"], { cwd: dir, env });
+    assert.equal(stderr, "");
+    assert.doesNotMatch(stdout, /hidden-cache|td-private-doctor/);
+    const report = JSON.parse(stdout);
+    assert.equal(report.checks.cache.reason, "missing");
+    assert.equal(report.checks.runtime.ffmpeg, false);
+    assert.equal(report.checks.network.status, "skipped");
+    const client = new Client({ name: "doctor-test", version: "1" });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [BIN_PATH, "mcp"], cwd: dir, env }));
+    t.after(() => client.close());
+    const uri = "tooldrawer://doctor";
+    assert.ok((await client.listResources()).resources.some(r => r.uri === uri));
+    const { contents } = await client.readResource({ uri });
+    assert.deepEqual(JSON.parse(contents[0].text), report);
+    await assert.rejects(client.readResource({ uri: uri + "/extra" }));
+    assert.deepEqual(await readdir(dir), []);
   });
 });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkManifest } from "../../../../scripts/add-model.mjs";
-import { manifestWireBytes } from "../../../../src/tools/delivery-policy.js";
+import { MIRROR_PREFIX, manifestWireBytes } from "../../../../src/tools/delivery-policy.js";
 
 export function originEdits({ id, camel, title, mb }) {
   const src = "src/tools/" + id;
@@ -31,6 +31,15 @@ export function originEdits({ id, camel, title, mb }) {
   add(storage, "const onFirstUse = new Set([", `"${id}", `, true);
   add(storage, "export const ownedBuckets =", `export const ${bucket} = "td-${id}-v1";\n`);
   add(storage, "export const ownedBuckets = [", `${bucket}, `, true);
+  // The lists that show saved models, repair them and check that every pin has a user.
+  const list = "src/tools/local-model-inventory.js", repair = "src/tools/local-model-repair.js", coverage = "scripts/model-coverage.mjs";
+  add(list, "  momentsBucket, speakersBucket, musicBucket,", `  ${bucket},\n`);
+  add(list, 'import { websiteApps }', `import { assets as ${camel}Assets } from "./${id}/assets.js";\n`);
+  add(list, '    ["remove-music", "Remove Background Music",', `    ["${id}", ${JSON.stringify(title)}, ${bucket}, ${camel}Assets],\n`);
+  add(repair, 'import { musicOrigins }', `import { origins as ${origins} } from "./${id}/assets.js";\n`);
+  add(repair, "speakersOrigins, musicOrigins]", `${origins}, `);
+  add(coverage, 'import { webUpscaler }', `import { assets as ${camel}Assets } from "../src/tools/${id}/assets.js";\n`);
+  add(coverage, '    ["remove-music", REMOVE_MUSIC_ASSETS,', `    ["${id}", ${camel}Assets, ${camel}Assets.map(a => a.file)],\n`);
   const note = "src/ui/model-note.js";
   add(note, 'import { automatic,', ` ${bucket},`, true);
   add(note, '      : bucket === musicBucket', `      : bucket === ${bucket} ? import("../tools/${id}/assets.js").then(m => m.assets)\n`);
@@ -48,6 +57,21 @@ export function originEdits({ id, camel, title, mb }) {
   return edits;
 }
 
+// What a load reports about its model. The variant is a guess from the file or key name.
+function labelsFile(pins) {
+  const rows = Object.entries(pins).map(([key, pin]) => {
+    const names = [key, ...Object.keys(pin.files)].join(" ");
+    const variant = /quantized|int8|q8/i.test(names) ? "q8" : /[-_]q4\b/.test(names) ? "q4" : /fp16/.test(names) ? "fp16" : "fp32";
+    return `  ${JSON.stringify(key)}: modelLabels(${JSON.stringify(pin.base ? key : pin.repo ?? "onnx-community/" + key)}, "${variant}", "onnxruntime-web@1.31.1"),\n`;
+  });
+  return `import { modelLabels } from "../../telemetry/vocab.js";
+
+// Fixed names a load sends with its report. Correct the variant or runtime if the worker loads another.
+export const LABELS = {
+${rows.join("")}};
+`;
+}
+
 export function originFiles({ id, todo, originsText = null }) {
   const src = "src/tools/" + id;
   const shared = "packages/tooldrawer/src/shared/" + id;
@@ -57,6 +81,10 @@ export function originFiles({ id, todo, originsText = null }) {
     [src + "/worker.js"]: `// ${todo}: implement the CPU worker using assets.js and core.js.
 // videoWorker() loads this bundle from a blob wrapper, so resolve sibling runtime files
 // against import.meta.url (never self.location.href, which is a blob: URL in Chromium).
+// The site serves two builds of ONNX Runtime: the processor one, and the .jspi one for a
+// graphics card. Point ort.env.wasm.wasmPaths at the .jspi files as
+// src/tools/reframe-video/worker.js does, only where canPause() is true, and use the
+// processor build everywhere else. Its default file names are not on the site.
 const RUNTIME_BASE = new URL("./", import.meta.url).href;
 void RUNTIME_BASE;
 throw Error("Model adapter pending.");
@@ -64,6 +92,7 @@ throw Error("Model adapter pending.");
     [src + "/assets.js"]: `import { fetchOriginAsset, listOriginAssets } from "../origin-assets.js";
 import origins from "./origins.json" with { type: "json" };
 
+export { origins };
 export const assets = listOriginAssets(origins);
 // Pass { allowDownload: true, signal, progress, note } only for an authorized job.
 export const fetchAsset = ({ key, file }, options) =>
@@ -74,6 +103,7 @@ export const fetchAsset = ({ key, file }, options) =>
   if (originsText !== null) {
     files[src + "/origins.json"] = originsText;
     files[shared + "-origins.json"] = originsText;
+    files[src + "/labels.js"] = labelsFile(JSON.parse(originsText));
   }
   return files;
 }
@@ -109,8 +139,16 @@ export function registerOrigins({ origins: { text, pins, mb, size }, graphs = []
   const assets = [];
   for (const [key, pin] of Object.entries(pins)) {
     assert(/^[\w.-]+$/.test(key) && !Object.hasOwn(Object.prototype, key));
-    assert.equal(pin.repo ?? "onnx-community/" + key, model);
-    assert.equal(pin.revision, revision);
+    if (pin.base === MIRROR_PREFIX) {
+      // A file we converted has no upstream address. Its name is its hash, and the CPU
+      // receipt below ties that hash to this model and revision.
+      assert(run && Object.keys(pin.files).length, "A converted pin needs the CPU evidence");
+      for (const [name, entry] of Object.entries(pin.files)) assert.equal(name, entry.sha256 + ".bin", "Name converted files by their hash");
+      assert.equal(pin.mirror, true, "A converted file lives only on the mirror, so the release check must look there");
+    } else {
+      assert.equal(pin.repo ?? "onnx-community/" + key, model);
+      assert.equal(pin.revision, revision);
+    }
     for (const [name, entry] of Object.entries(pin.files)) {
       assert(name.split("/").every(part => /^[\w.-]+$/.test(part) && ![".", ".."].includes(part)));
       assets.push({ name, ...entry });

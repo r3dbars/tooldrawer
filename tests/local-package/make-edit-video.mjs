@@ -7,6 +7,11 @@ import { sampleTrack, trimPadding } from "../../src/tools/edit-video/sample.js";
 const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 const ffmpeg = (args, input) => execFileSync("ffmpeg", ["-v", "error", ...args], { input, maxBuffer: 2 ** 26 });
 
+// The same clip played `times` times in a row, without encoding it again.
+export function repeatVideo(input, output, times) {
+  ffmpeg(["-y", "-stream_loop", String(times - 1), "-i", input, "-c", "copy", "-movflags", "+faststart", output]);
+}
+
 export function makeEditVideo(output) {
   const raw = ffmpeg(["-i", file("../../public/examples/speech/v1/af_heart-draft.mp3"), "-ac", "1", "-ar", "24000", "-f", "f32le", "-"]);
   const { pcm, sampleRate } = sampleTrack(trimPadding(new Float32Array(new Uint8Array(raw).buffer)));

@@ -205,3 +205,10 @@ export function privateFiles() {
   };
   return { root, getDirectory: async () => root, names: () => [...items.keys()], add: (name, files) => items.set(name, folder(files)) };
 }
+
+// Return the annotated tag object, its peeled commit and the main ref as Git would.
+export function tagReceipt(cmd, arg, ref, sha, { object = "e".repeat(40), main = sha } = {}) {
+  if (cmd === "rev-parse" && arg.startsWith("refs/tags/")) return arg.endsWith("^{}") ? sha : object;
+  if (cmd === "ls-remote" && ref?.startsWith("refs/tags/"))
+    return main + "\trefs/heads/main\n" + object + "\t" + ref + "\n" + sha + "\t" + ref + "^{}";
+}

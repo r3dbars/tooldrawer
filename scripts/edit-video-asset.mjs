@@ -30,9 +30,8 @@ import { minify } from "terser";
 
 // Modules the rest of the app may import(). Each becomes a stub in the page.
 export const ENTRIES = ["src/tools/edit-video.js", "src/tools/edit-video/sample.js", "src/tools/edit-video/captions.js", "src/tools/reframe-video.js", "src/tools/reframe-video/sample.js"];
-// Small modules the page needs without an editor: the checks that run before a
-// video is chosen, and the model files that the download controls list and remove.
-export const IN_PAGE = ["src/tools/edit-video/support.js", "src/tools/edit-video/assets.js", "src/tools/edit-video/download.js", "src/tools/reframe-video/support.js", "src/tools/reframe-video/assets.js"];
+// The page checks recordings and lists model files without loading an editor.
+export const IN_PAGE = ["src/tools/edit-video/support.js", "src/tools/edit-video/assets.js", "src/tools/edit-video/download.js", "src/tools/edit-video/cut-short.js", "src/tools/reframe-video/support.js", "src/tools/reframe-video/assets.js"];
 const STYLES = ["src/tools/edit-video/editor.css", "src/tools/reframe-video/reframe.css"];
 const LENT = "globalThis.tdEditVideo";
 
@@ -141,7 +140,10 @@ ${exported.map(([file, ways]) => `export { ${ways.join(", ")} } from ${JSON.stri
   // Shorten local identifiers consistently across the three editors and their
   // shared reader. Leave property names, exports and Bun's optimizations alone.
   // Both the URL and the digest checked in chat must describe the final bytes.
-  const { code } = await minify(await result.outputs[0].text(), { module: true, ecma: 2022, compress: { passes: 1 } });
+  const { code: whole } = await minify(await result.outputs[0].text(), { module: true, ecma: 2022, compress: { passes: 1 } });
+  // The media library repeats one license notice in each of its files. Keep the first.
+  const notices = new Set();
+  const code = whole.replace(/\/\*!\n \* Copyright [^]*?\*\//g, notice => notices.has(notice) ? "" : (notices.add(notice), notice));
   const sha256 = crypto.createHash("sha256").update(code).digest("hex");
   const file = `/edit-video-local-${sha256.slice(0, 12)}.js`;
   return { path: file, code, plugin: pagePlugin({ root, file, sha256, exported, lent }) };

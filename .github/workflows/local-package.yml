@@ -29,6 +29,8 @@ on:
       - "scripts/mcp-list-tools.mjs"
       - "src/tools/cutout-interior.js"
       - "src/tools/heif.js"
+      - "src/tools/audio-copy.js"
+      - "src/tools/image-copy.js"
       - "src/tools/model-files.json"
       - "src/tools/edit-video/**"
       - "src/tools/edit-video/origins.json"
@@ -57,6 +59,7 @@ on:
       - "src/tools/kokoro-compact.js"
       - "src/tools/real-upscale.js"
       - "src/tools/upscale-model.json"
+      - "src/tools/upscale-pin.js"
       - "src/tools/cutout-holes.js"
       - "src/tools/encode-wav.js"
       - "src/tools/voice-pcm.js"
@@ -69,6 +72,11 @@ on:
       - "src/tools/voice-mix.js"
       - "src/tools/denoise-simd.js"
       - "src/tools/formats.js"
+      - "src/tools/video-intent.js"
+      - "src/tools/search-terms.js"
+      - "src/tools/one-edit.js"
+      - "src/tools/search-boundary-more.js"
+      - "src/tools/limits.js"
       - "src/tools/tool-names.js"
       - "src/connectors.js"
       - "src/client-setup.js"
@@ -87,6 +95,8 @@ on:
       - "scripts/mcp-list-tools.mjs"
       - "src/tools/cutout-interior.js"
       - "src/tools/heif.js"
+      - "src/tools/audio-copy.js"
+      - "src/tools/image-copy.js"
       - "src/tools/model-files.json"
       - "src/tools/edit-video/**"
       - "src/tools/edit-video/origins.json"
@@ -115,6 +125,7 @@ on:
       - "src/tools/kokoro-compact.js"
       - "src/tools/real-upscale.js"
       - "src/tools/upscale-model.json"
+      - "src/tools/upscale-pin.js"
       - "src/tools/cutout-holes.js"
       - "src/tools/encode-wav.js"
       - "src/tools/voice-pcm.js"
@@ -127,6 +138,11 @@ on:
       - "src/tools/voice-mix.js"
       - "src/tools/denoise-simd.js"
       - "src/tools/formats.js"
+      - "src/tools/video-intent.js"
+      - "src/tools/search-terms.js"
+      - "src/tools/one-edit.js"
+      - "src/tools/search-boundary-more.js"
+      - "src/tools/limits.js"
       - "src/tools/tool-names.js"
       - "src/connectors.js"
       - "src/client-setup.js"
@@ -171,7 +187,7 @@ jobs:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     needs: engines
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.release && 90 || 45 }} # A release also saves a six-minute video.
     strategy:
       fail-fast: false
       matrix:

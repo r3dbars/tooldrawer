@@ -307,7 +307,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     assert.ok(!existsSync(path.join(home, "xdg")), "listing tools must not create a cache");
   });
 
-  it("returns guidance only for empty calls, without processing or reporting", async () => {
+  it("answers empty calls with guidance and reports only refused ones", async () => {
     for (const { mcpName: name, cliName, mcpEmptyInput, jsonSchema } of LOCAL_TOOLS) {
       const webUrl = mcpEmptyInput?.webUrl;
       assert.deepEqual(mcpEmptyInput, { status: "awaiting_input", completed: false, webUrl }, `${name}: add mcpEmptyInput with its web page to src/catalog.mjs`);
@@ -321,9 +321,17 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       assert.match(note, /No input was processed/);
       assert.ok(note.includes(webUrl));
       assert.deepEqual(result.content, [{ type: "text", text: note }]);
+    }
+    assert.deepEqual(readdirSync(home), [], "no cache, diagnostics or files");
+    assert.ok(!client.stderr.includes(NETWORK_MARKER), client.stderr);
+    // Reporting is on in this home, so each refused call sends its one fixed-label row.
+    const call = (name, args) => client.request("tools/call", { name, arguments: args });
+    let refused = 0;
+    for (const { mcpName: name } of LOCAL_TOOLS) {
       const blank = name === "speak" ? { text: " " } : { inputPath: " " };
       for (const args of [{ outputPath: "unrequested.wav" }, blank, { overwrite: true }]) {
-        const invalid = await call(args);
+        const invalid = await call(name, args);
+        refused++;
         assert.equal(invalid.isError, true, name + " must reject an incomplete job");
         assert.equal(invalid.structuredContent.error.code, "invalid_input");
         assert.ok(invalid.structuredContent.error.hint, name + " must say what to do next");
@@ -331,12 +339,15 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
     }
     // A batch has no browser page to point to. An empty one is a mistake, not a question.
     for (const args of [{}, { inputs: [], steps: ["clean-audio"], outputDir: "out" }]) {
-      const batch = await client.request("tools/call", { name: "run_batch", arguments: args });
+      const batch = await call("run_batch", args);
+      refused++;
       assert.equal(batch.isError, true);
       assert.equal(batch.structuredContent.error.code, "invalid_input");
     }
-    assert.deepEqual(readdirSync(home), [], "no cache, diagnostics or files");
-    assert.ok(!client.stderr.includes(NETWORK_MARKER), client.stderr);
+    const attempts = client.stderr.split("\n").filter(line => line.includes(NETWORK_MARKER));
+    assert.deepEqual(attempts, Array(refused).fill(`${NETWORK_MARKER} fetch https://tooldrawer.app/api/local-events`));
+    const files = readdirSync(home, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile());
+    assert.ok(files.every(entry => /^report-day(-audit)?$/.test(entry.name)), "no models or output files");
   });
 
   it("gives every tool a distinct title and a well-formed name", () => {
@@ -416,7 +427,7 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
 
   it("describes a batch as inputs, CLI or MCP steps and one output folder", () => {
     const { properties, required } = tools.find(({ name }) => name === "run_batch").inputSchema;
-    assert.deepEqual(Object.keys(properties).sort(), ["failFast", "format", "inputs", "keepPauses", "offline", "outputDir", "solidBackground", "steps", "voice", "width"]);
+    assert.deepEqual(Object.keys(properties).sort(), ["dryRun", "failFast", "format", "inputs", "keepPauses", "offline", "outputDir", "solidBackground", "steps", "voice", "width"]);
     assert.deepEqual([...required].sort(), ["inputs", "outputDir", "steps"]);
     assert.deepEqual([properties.inputs.type, properties.inputs.items.type], ["array", "string"]);
     assert.equal(properties.steps.type, "array");

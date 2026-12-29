@@ -1,4 +1,5 @@
-import { test, expect, expectFocusRing, wav, download, fits, holdable } from "./fixture.mjs";
+import { readFile } from "node:fs/promises";
+import { test, expect, expectFocusRing, tabTo, wav, download, fits, holdable } from "./fixture.mjs";
 import { DRAWERS } from "../../src/tools/drawers.js";
 import { checkReframed, chooseRight, savedVideo, SAMPLE_NOTE, VERTICAL_NAME } from "./helpers/reframe.mjs";
 import { checkEdited, cleanUp, savedLength, videoStats, EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, SAVED_NAME } from "./helpers/video.mjs";
@@ -44,7 +45,7 @@ for (const { id, path } of DRAWERS) {
     if (id === "cutout") {
       const slider = p.getByLabel("Reveal original photo");
       await slider.press("End");
-      await expect(slider).toHaveValue("100");
+      await expect(slider).toHaveAttribute("aria-valuenow", "100");
       await slider.press("Home");
       for (const mode of ["White", "Dark", "Transparent"]) {
         await click(mode);
@@ -123,10 +124,10 @@ test("@cutout @craft only a job that takes a moment shows its progress", async (
     new MutationObserver(shown).observe(studio, { subtree: true, childList: true, attributes: true });
   });
   await p.locator('input[type="file"]').setInputFiles(file);
-  await expect(p.locator(".readout")).toContainText("Could not open this photo");
+  await expect(p.locator(".readout")).toContainText("Could not open ");
   expect(await page.evaluate(() => window.flashes)).toBe(0);
 
-  await button(p, "Start over").click();
+  await expect(button(p, "Start over")).toBeHidden();
   await page.evaluate(() => { window.__decodeDelay = 5000; });
   await p.locator('input[type="file"]').setInputFiles(file);
   await expect(cancel).toBeVisible({ timeout: 2000 });
@@ -146,22 +147,60 @@ for (const [id, file] of [["cutout", "public/examples/daisy.png"], ["upscale", "
     await expect(studio.locator(".pick")).toBeFocused();
   });
 
-test("@transcribe the keyboard moves to a finished transcript", async ({ page }) => {
+test("@transcribe @keyboard Retry, the finished transcript and a blocked TXT download keep focus", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 360 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.route("**/examples/jfk.wav", route => route.fulfill({ path: "public/examples/story.mp4" }));
+  await page.route("**/examples/jfk.wav", route => route.fulfill({ status: 503 }), { times: 1 });
   await page.goto("/transcribe");
-  await page.locator("#tx-sampleBtn").focus();
-  await page.keyboard.press("Enter");
-  await expect(page.locator("#tx-output")).toBeFocused({ timeout: 90_000 });
+  const press = key => page.keyboard.press(key);
+  const sample = page.locator("#tx-sampleBtn"), error = page.locator("#tx-err");
+  const result = page.locator("#tx-output"), txt = page.locator("#tx-txtBtn");
+  await tabTo(page, sample);
+  await press("Enter");
+  await expect(error).toHaveRole("alert");
+  await expect(error).toContainText(/sample/i);
+  await expectFocusRing(button(page, "Retry"));
+  await press("Space");
+  await expect(result).toBeFocused({ timeout: 90_000 });
+  await expect(result).toContainText(/red kite.*ocean/is);
+  await expectFocusRing(result);
+  await press("Tab");
+  await expectFocusRing(page.locator("#tx-copyBtn"));
+  await press("Tab");
+  await expectFocusRing(txt);
+
+  await page.evaluate(() => {
+    const prototype = window.HTMLAnchorElement.prototype, click = prototype.click;
+    prototype.click = function () {
+      if (!this.download) return click.call(this);
+      prototype.click = click;
+      throw new DOMException("Download refused", "SecurityError");
+    };
+  });
+  await press("Enter");
+  await expect(error).toContainText("Saving is blocked");
+  await expect(error).toBeInViewport();
+  await expectFocusRing(txt);
+  const pending = page.waitForEvent("download");
+  await press("Space");
+  const file = await pending;
+  expect(await readFile(await file.path(), "utf8")).toBe(await result.innerText() + "\n");
+  await expect(error).toBeHidden();
+  await expectFocusRing(txt);
+  await press("Shift+Tab");
+  await expectFocusRing(page.locator("#tx-copyBtn"));
 });
 
 for (const [id, message] of [
-  ["identify-speakers", "Could not decode audio"],
-  ["remove-music", "No readable audio track"],
+  ["identify-speakers", "Could not open "],
+  ["remove-music", "No readable audio in "],
 ]) {
-  test(`@${id} @keyboard @error an unreadable recording leaves Retry ready for another file`, async ({ page }) => {
+  test(`@${id} @keyboard @error an unreadable recording offers another file`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
     await page.goto("/" + id);
-    const studio = panel(page), retry = button(studio, "Retry");
+    const studio = panel(page), retry = button(studio, "Choose another");
     const press = key => page.keyboard.press(key);
     await button(studio, "Try a sample").focus();
     await press("Shift+Tab");
@@ -172,7 +211,7 @@ for (const [id, message] of [
     await expect(studio.locator(".readout")).toContainText(message);
     await expectFocusRing(retry);
     await press("Shift+Tab");
-    await expectFocusRing(button(studio, "Start over"));
+    await expectFocusRing(button(studio, "Try a sample"));
     await press("Tab");
     await expectFocusRing(retry);
     const replacement = page.waitForEvent("filechooser");

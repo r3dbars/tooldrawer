@@ -103,6 +103,17 @@ test("empty or duplicate selectors and malformed run IDs fail before writing any
   }
 });
 
+test("the coverage launcher respects Do Not Track even for its local audit capture", t => {
+  const { root } = caches(t);
+  const result = spawnSync(process.execPath, [script, "--tools", "clean-audio", "--port", "9401"],
+    { cwd: root, env: { ...process.env, DO_NOT_TRACK: "true" }, encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 1, result.stderr);
+  const { cli } = JSON.parse(readFileSync(join(root, "dist/telemetry-coverage/9401/matrix.json")));
+  assert.equal(cli["clean-audio"].exit, 0, "the command itself still produced its output");
+  assert.equal(cli["clean-audio"].items.reported, "missing");
+  assert.deepEqual(cli["clean-audio"].fields, []);
+});
+
 test("missing real TinyCLIP and SCNet pins fail the run and identify both gaps without a report", t => {
   const { root } = caches(t);
   const result = spawnSync(process.execPath, [script, "--tools", "find-moments,remove-music", "--port", "9401"],

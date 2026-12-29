@@ -40,7 +40,7 @@ Each surface gets the same input. On the website it is chosen or typed, and the 
 For Remove Background Music, use the saved `remove-music-44k.wav` from the five-second parity probe. [The input loader](../scripts/parity/inputs.mjs) checks its length, SHA-256 and stereo 44.1 kHz PCM format before copying it unchanged. It searches `TOOLDRAWER_PARITY_MEDIA_DIR` first, then `TOOLDRAWER_BENCH_MEDIA_DIR`. A missing or changed recording stops the run.
 
 ```sh
-export TOOLDRAWER_PARITY_MEDIA_DIR="$HOME/tooldrawer-lab/next-dec24/4/probe/in"
+export TOOLDRAWER_PARITY_MEDIA_DIR="$HOME/tooldrawer-media/parity"
 QA_PORT=9371 npm run loop:slot -- run --owner parity-audio -- npm run parity -- --port 9371 --tools remove-music --no-scores
 ```
 

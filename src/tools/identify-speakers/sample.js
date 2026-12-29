@@ -1,8 +1,4 @@
-// Builds a two-speaker alternating voice WAV sample in-browser for "Try a sample".
-// Primary path composes clean alternating turns from the two neural speech voices
-// already served at /examples/speech/v1/ (same source as Reframe Video's sample,
-// zero extra asset weight). Falls back to a pure-JS formant-synthesized two-speaker
-// WAV if the network or browser decoder is unavailable.
+// Use both bundled voices or let the drawer offer Retry.
 import { assetBase } from "../asset-base.js";
 import { encodeWav } from "../encode-wav.js";
 import { mixMono, resampleMono } from "../mono.js";
@@ -34,7 +30,7 @@ function toInt16Pcm(samples) {
 }
 
 /**
- * Pure-JS fallback synthesizer: generates a 12.5-second 16 kHz WAV with two
+ * Synthetic test fixture: generates a 12.5-second 16 kHz WAV with two
  * contrasting formant-filtered voice profiles (low baritone vs high soprano)
  * alternating in realistic speech phrases.
  */
@@ -175,9 +171,9 @@ async function decodeTo16kMono(arrayBuffer, signal) {
   }
 }
 
-async function buildConversationFromVoices(signal) {
+async function buildConversationFromVoices(signal, cache) {
   const fetchVoice = async (name) => {
-    const res = await fetch(assetBase + SPEECH_BASE + name, { signal });
+    const res = await fetch(assetBase + SPEECH_BASE + name, { signal, cache });
     if (!res.ok) throw Object.assign(new Error("Sample voice unavailable"), { status: res.status });
     return decodeTo16kMono(await res.arrayBuffer(), signal);
   };
@@ -186,6 +182,14 @@ async function buildConversationFromVoices(signal) {
     fetchVoice(VOICE_FILES.b),
   ]);
   signal?.throwIfAborted();
+  // Some decoders accept a partial MP3. Require audible speech in every turn.
+  for (const { voice, from, to } of CONVERSATION_TURNS) {
+    const samples = voice === "a" ? voiceA : voiceB;
+    const end = Math.round(to * SAMPLE_RATE);
+    if (samples.length < end || !samples.subarray(Math.round(from * SAMPLE_RATE), end).some(v => Math.abs(v) > 1e-4)) {
+      throw new Error("Sample voice unavailable");
+    }
+  }
   return composeTwoSpeakerConversation(voiceA, voiceB, SAMPLE_RATE);
 }
 
@@ -195,13 +199,7 @@ async function buildConversationFromVoices(signal) {
 export async function identifySpeakersSample(ctx) {
   const signal = ctx?.signal;
   signal?.throwIfAborted();
-  let pcm;
-  try {
-    pcm = await buildConversationFromVoices(signal);
-  } catch (err) {
-    if (signal?.aborted) throw err;
-    pcm = synthesizeTwoSpeakerPcm(SAMPLE_RATE);
-  }
+  const pcm = await buildConversationFromVoices(signal, ctx?.sampleCache);
   signal?.throwIfAborted();
   const blob = encodeWav([toInt16Pcm(pcm)], SAMPLE_RATE, 1);
   return new File([blob], "two-speakers-sample.wav", { type: "audio/wav" });

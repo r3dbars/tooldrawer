@@ -7,6 +7,7 @@ test("@site drawer answers unsupported jobs honestly and ranks plain requests", 
   const search = page.getByRole("searchbox", { name: "Search tools" });
   const tools = page.locator("#drawerList button[data-tool]");
   const note = page.locator("#drawerList h3");
+  await expect(tools.first()).toBeVisible(); // the list can still be loading
   const listed = await tools.count();
 
   await search.fill("clean up a voice memo");

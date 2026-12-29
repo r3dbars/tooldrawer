@@ -34,7 +34,7 @@ class Node {
     this.children = [];
     this.parentNode = null;
     this.attributes = new Map();
-    this.style = {};
+    this.style = { setProperty() {} };
     this.dataset = {};
     this.classList = { add() {}, remove() {} };
     this.textContent = "";

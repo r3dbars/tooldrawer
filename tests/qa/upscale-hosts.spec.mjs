@@ -6,12 +6,17 @@ import { once } from "node:events";
 import { capture } from "./capture-metrics.mjs";
 import { test, expect } from "./fixture.mjs";
 import { webUpscaler } from "../../src/tools/real-upscale.js";
+import { verifiedWeight } from "../../scripts/bench/mcp-perf-serve.mjs";
+import { QA_MODELS } from "../../scripts/qa/video-models.mjs";
 
 const { url: SOURCE, object: OURS, bytes: SIZE } = webUpscaler, GZIP = OURS + ".gz";
 const HOSTS = { gzip: GZIP, ours: OURS, source: SOURCE };
 let server, origin, good;
 test.beforeAll(async () => {
-  good = Buffer.from(await (await fetch(OURS)).arrayBuffer());
+  // This request runs in Node, outside the browser's cached-model routes.
+  good = process.env.QA_MODEL_CACHE === "1"
+    ? await verifiedWeight(QA_MODELS, { bytes: SIZE, sha256: OURS.match(/\/([0-9a-f]{64})\.bin$/)[1] })
+    : Buffer.from(await (await fetch(OURS)).arrayBuffer());
   expect(good.length).toBe(SIZE);
   const wrong = Buffer.from(good);
   // In the second of the file's two checked blocks.
@@ -26,7 +31,7 @@ test.beforeAll(async () => {
   await once(server, "listening");
   origin = "http://127.0.0.1:" + server.address().port + "/";
 });
-test.afterAll(() => { server.closeAllConnections(); server.close(); });
+test.afterAll(() => { server?.closeAllConnections(); server?.close(); });
 
 // `answers` maps a host to good, down, wrong, half or lost. Change it to change later answers.
 async function open(page, context, path, answers) {
@@ -78,7 +83,7 @@ for (const path of ["GPU", "CPU"]) {
     await tool.studio.getByRole("button", { name: "Try a sample" }).click();
     const retry = tool.studio.getByRole("button", { name: "Retry", exact: true });
     await expect(retry).toBeVisible({ timeout: 60_000 });
-    await expect(tool.studio.getByRole("status")).toContainText("Check your connection and try again.");
+    await expect(tool.studio.getByRole("status")).toContainText("Check your connection, then try again.");
     expect(await tool.saved()).toEqual([]);
     answers.gzip = "good";
     await retry.click();

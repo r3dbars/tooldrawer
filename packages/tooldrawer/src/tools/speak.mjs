@@ -1,5 +1,5 @@
 import os from "node:os";
-import * as ort from "onnxruntime-node";
+import * as ort from "../core/ort.mjs";
 import { step as stageStep } from "../core/stage.mjs";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { MAX_SPEECH_CHARS } from "../catalog.mjs";
@@ -17,7 +17,7 @@ import { assertOutputFolder, assertOutputPathAllowed, sha256, resolveOutputPath,
 import { inputError, ToolError } from "../core/errors.mjs";
 import { coded } from "../core/reasons.mjs";
 import { phonemes, groups } from "../shared/english.js";
-import { ENGLISH_ONLY, canRead, readable, splitSentences } from "../shared/voice-sentences.js";
+import { ENGLISH_ONLY, canRead, speechText, splitSentences } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
 import { packVoice } from "../shared/voice-pcm.js";
 import { VOICES, DEFAULT_VOICE, resolveVoice, getVoice } from "./voices.mjs";
@@ -291,7 +291,7 @@ export function voiceSessionCache(load) {
 export function speechGroups(text, voiceId, vocab, spelled) {
   return splitSentences(text)
     .filter(canRead)
-    .flatMap((sentence) => groups(phonemes(readable(sentence).text, dictionary, voiceId.startsWith("b"), spelled), vocab));
+    .flatMap((sentence) => groups(phonemes(speechText(sentence), dictionary, voiceId.startsWith("b"), spelled), vocab));
 }
 
 // Voice one group of tokens as 16-bit audio.
@@ -491,13 +491,14 @@ export async function speak(opts = {}) {
     throw inputError("Options must be an object with a non-empty text field.");
   }
 
-  const { outputPath, overwrite = false, ...synthesisOpts } = opts;
+  const { outputPath, scriptPath, overwrite = false, ...synthesisOpts } = opts;
   if (outputPath !== undefined && outputPath !== null && typeof outputPath !== "string") {
     throw inputError("outputPath must be a string.", "Provide a file path such as ./speech.wav.");
   }
-  const chosen = outputPath?.trim() ? resolveOutputPath(null, outputPath, "wav") : null;
+  const chosen = outputPath == null ? null : resolveOutputPath(null, outputPath, "wav");
 
-  if (chosen) await assertOutputPathAllowed(chosen, { overwrite });
+  const save = { overwrite, inputPaths: [scriptPath], signal: synthesisOpts.signal };
+  if (chosen) await assertOutputPathAllowed(chosen, save);
   else await assertOutputFolder(process.cwd());
   const result = await speakToBuffer(synthesisOpts);
   synthesisOpts.signal?.throwIfAborted();
@@ -506,7 +507,7 @@ export async function speak(opts = {}) {
   // Without a chosen path the name comes from the sound, so saying the same words
   // again finds the file already there.
   const saved = !chosen && await readFile(outPath).then(sha256, () => null) === result.sha256;
-  if (!saved) await writeOutputFile(outPath, result.buffer, { overwrite, signal: synthesisOpts.signal });
+  if (!saved) await writeOutputFile(outPath, result.buffer, save);
 
   return {
     tool: "speak",

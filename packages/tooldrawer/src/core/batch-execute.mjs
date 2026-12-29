@@ -1,13 +1,13 @@
 // Runs one step of a batch: one tool, one input file, one new output file.
 // It calls the same functions as the commands, with their default settings, and
 // answers with a few facts about the saved file, never with its contents.
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { extname } from "node:path";
-import { MAX_SPEECH_CHARS } from "../catalog.mjs";
 import { compositionFor } from "./composition.mjs";
 import { trackDelivery } from "./diagnostics.mjs";
 import { ToolError, inputError } from "./errors.mjs";
-import { assertOutputPathAllowed, ensureReadableFile, localPath, resolveOutputPath, sha256 } from "./io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, outputFilePath, resolveOutputPath } from "./io.mjs";
+import { readScript } from "./speech-input.mjs";
 import { step as stage } from "./stage.mjs";
 import { transcriptFormat } from "./transcript-format.mjs";
 
@@ -30,9 +30,6 @@ const FACTS = [
   "width", "height", "characters", "warning", "voice", "transparentRatio",
   "matchCount", "topScore", "speakerCount", "turnCount", "overlapCount", "musicRemovedDb", "voiceRatio", "lowVoiceWarning",
 ];
-// A character takes at most 4 bytes, and a byte order mark 3.
-const MAX_TEXT_BYTES = MAX_SPEECH_CHARS * 4 + 3;
-
 const SPEAKER_FORMATS = new Set(["json", "srt", "vtt", "txt"]);
 const REMOVE_MUSIC_EXTS = new Set(["wav", "mp4", "mov", "mkv", "webm", "m4v"]);
 
@@ -40,57 +37,38 @@ function checkOutput(tool, outputPath, format) {
   if (typeof outputPath !== "string" || !outputPath.trim()) {
     throw inputError("This step has no output path.", "Give every step a path for its new file.");
   }
-  if (tool === "transcribe") return { path: localPath(outputPath.trim()), format: transcriptFormat(format, outputPath) };
+  const path = outputFilePath(outputPath);
+  // A single tool can add its extension. The next step of a batch looks
+  // for the exact name in the plan, so tell the caller which type to add.
+  const requireExtension = type => {
+    if (resolveOutputPath(null, outputPath, type) !== path) {
+      throw inputError("The output path needs its file type.", `Use an output path ending in .${type}.`);
+    }
+  };
+  if (tool === "transcribe") return { path, format: transcriptFormat(format, path) };
   if (tool === "identify-speakers") {
-    const path = localPath(outputPath.trim());
     if (format !== undefined) {
       const raw = typeof format === "string" ? format.trim().toLowerCase() : "";
       const normalized = raw === "text" ? "txt" : raw;
       if (!SPEAKER_FORMATS.has(normalized)) {
         throw inputError(`Unsupported output format: ${String(format)}`, "Use one of: json, srt, vtt, txt.", { format });
       }
-      const saved = resolveOutputPath(null, outputPath, normalized);
-      if (saved !== path) throw inputError(`The output path needs its file type: ${path}`, `Use ${saved} as the output path.`, { path });
+      requireExtension(normalized);
       return { path, format: normalized };
     }
     const ext = extname(path).toLowerCase().slice(1);
-    const expected = SPEAKER_FORMATS.has(ext) ? ext : "json";
-    const saved = resolveOutputPath(null, outputPath, expected);
-    if (saved !== path) throw inputError(`The output path needs its file type: ${path}`, `Use ${saved} as the output path.`, { path });
+    requireExtension(SPEAKER_FORMATS.has(ext) ? ext : "json");
     return { path };
   }
   if (format !== undefined) throw inputError(`${tool} has no format option.`, "Only transcribe and identify-speakers steps take a format.");
-  const path = localPath(outputPath.trim());
   if (tool === "remove-music") {
     const ext = extname(path).toLowerCase().slice(1);
-    const expected = REMOVE_MUSIC_EXTS.has(ext) ? ext : "wav";
-    const saved = resolveOutputPath(null, outputPath, expected);
-    if (saved !== path) throw inputError(`The output path needs its file type: ${path}`, `Use ${saved} as the output path.`, { path });
+    requireExtension(REMOVE_MUSIC_EXTS.has(ext) ? ext : "wav");
     return { path };
   }
-  // The tools add a missing file type. The next step looks for the exact name.
   const [type] = compositionFor(tool).produces;
-  const saved = resolveOutputPath(null, outputPath, type.slice(1));
-  if (saved !== path) throw inputError(`The output path needs its file type: ${path}`, `Use ${saved} as the output path.`, { path });
+  requireExtension(type.slice(1));
   return { path };
-}
-
-function readScript(inputPath, signal, expectedHash) {
-  return stage("input_read", async () => {
-    const path = await ensureReadableFile(inputPath);
-    if ((await stat(path)).size > MAX_TEXT_BYTES) {
-      throw inputError("The text file is too long to read aloud.", `Split it into files of ${MAX_SPEECH_CHARS.toLocaleString("en-US")} characters or fewer.`, { path });
-    }
-    const bytes = await readFile(path, { signal });
-    if (expectedHash && sha256(bytes) !== expectedHash) {
-      throw inputError("The script changed after narration. Check the input and rerun in a new folder.");
-    }
-    try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    } catch {
-      throw inputError("The input is not a UTF-8 text file.", "Save the script as a plain UTF-8 .txt file.", { path });
-    }
-  });
 }
 
 /**
@@ -117,11 +95,11 @@ export async function executeStep(step, { inputPath, offline = false, signal, on
     // Refuse a taken path before loading anything. The tool checks again as it saves.
     await assertOutputPathAllowed(out.path, { inputPaths: [inputPath] });
     const options = { outputPath: out.path, offline, overwrite: false, signal, onProgress: onProgress ?? (() => {}) };
-    if (tool === "speak") options.text = await readScript(inputPath, signal);
+    if (tool === "speak") options.text = (await readScript(inputPath, { signal })).text;
     else options.inputPath = await ensureReadableFile(inputPath);
     if (tool === "transcribe") {
       options.format = out.format;
-      if (script) options.captionScript = await readScript(script.path, signal, script.sha256);
+      if (script) options.captionScript = (await readScript(script.path, { signal, expectedHash: script.sha256 })).text;
     }
     if (tool === "identify-speakers" && out.format) options.format = out.format;
     if (tool === "edit-video") Object.assign(options, { removeFillers: true, shortenPauses: !step.keepPauses });

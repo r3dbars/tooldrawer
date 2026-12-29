@@ -1,25 +1,20 @@
-/* Shared public navigation. Keep every action visible on small phones. */
-:is(header nav, #topbar .tb-right):has(.feedback-link) {
-  display:flex; align-items:center; gap:6px; flex-wrap:nowrap;
-}
-header nav:has(.feedback-link) a[aria-label="ToolDrawer home"] { margin-right:auto }
-:is(header nav, #topbar):has(.feedback-link) :is(.github,.feedback-link,.add-ai,.add-btn) {
+/* The bar above a tool. public/page/page.css has the same bar for the other pages. */
+#topbar .tb-right:has(.feedback-link) { display:flex; align-items:center; gap:6px; flex-wrap:nowrap }
+#topbar :is(.github,.feedback-link,.add-btn) {
   display:inline-flex; align-items:center; justify-content:center; min-height:44px;
   font-size:14px; font-weight:580; text-decoration:none; white-space:nowrap;
-  letter-spacing:-.02em; border-radius:11px;
+  letter-spacing:-.02em; border-radius:12px;
 }
-:is(header nav,#topbar) .github { width:44px }
-:is(header nav,#topbar) .feedback-link { padding:0 12px; background:#191a20; color:#f7f7f8 }
-:is(header nav,#topbar) .feedback-link:hover { background:#292a32; color:#fff }
-#topbar .td-handle { fill:#ff5428; stroke:#ff5428 }
-:is(header,#topbar):has(.feedback-link) .td-wordmark { width:152px; height:auto; display:block }
+#topbar .github { width:44px }
+#topbar .feedback-link { padding:0 12px; background:#191a20; color:#f7f7f8 }
+#topbar .feedback-link:hover { background:#292a32; color:#fff }
+#topbar .td-wordmark { width:152px; height:auto; display:block }
 #topbar .tb-brand { flex:none; width:auto }
 @media(max-width:500px) {
-  :is(header,#topbar):has(.feedback-link) .td-wordmark { width:clamp(86px,28vw,126px) }
-  :is(header nav, #topbar .tb-right):has(.feedback-link) { gap:4px }
-  :is(header nav,#topbar .tb-right):has(.feedback-link) :is(.feedback-link,.add-ai,.add-btn) {
+  #topbar { padding-inline:0 }
+  #topbar .td-wordmark { width:clamp(86px,28vw,126px) }
+  #topbar .tb-right:has(.feedback-link) { gap:4px }
+  #topbar .tb-right:has(.feedback-link) :is(.feedback-link,.add-btn) {
     font-size:clamp(12px,3.4vw,14px); padding:0 clamp(7px,2.2vw,11px);
   }
-  header nav[aria-label="Primary"]:has(.feedback-link) { padding-inline:14px }
-  #topbar:has(.feedback-link) { padding-inline:0 }
 }

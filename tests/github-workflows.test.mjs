@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SHARED_FILES } from "../scripts/sync-cli-shared.mjs";
 
 const read = name => readFile(new URL(`../.github/${name}`, import.meta.url), "utf8");
@@ -18,6 +22,79 @@ test("npm publication requires a manual request for the exact public main commit
   assert.match(yml, /^ {4}environment: npm-publish$/m);
 });
 
+test("the npm workflow accepts version 0.12.0 and nothing else", async () => {
+  const npm = await read("workflows/publish-npm.yml");
+  const steps = npm.split("\n    steps:\n")[1];
+  const script = steps.match(/^ {8}run: \|\n((?: {10}.*\n)+)/m)[1].replace(/^ {10}/gm, "");
+  const guard = script.match(/^test "\$VERSION"[\s\S]*?^\}$/m)[0];
+  assert.ok(script.indexOf(guard) < script.indexOf("gh api"), "refuse before doing anything else");
+  // Rehearsals and publications share this first step, and nothing before the guard lets a rehearsal past it.
+  assert.equal(script.slice(0, script.indexOf(guard)).trim(), "set -eu");
+  assert.doesNotMatch(guard, /PUBLISH/);
+  assert.doesNotMatch(steps.slice(0, steps.indexOf("run: |")), /^ +if:/m);
+  assert.match(npm.split("\n  publish:\n")[1], /^ {4}needs: verify$/m);
+  const status = VERSION => spawnSync("bash", ["-c", guard], { env: { PATH: process.env.PATH, VERSION } }).status;
+  assert.equal(status("0.12.0"), 0);
+  for (const version of ["", "0.11.1", "0.12.1", "0.12.0-beta.1", "00.12.0", "1.12.0"]) assert.equal(status(version), 1, version);
+  // The website stops on its own switch. The registry workflow skips its job in this repository.
+  assert.match(await readFile(new URL("../scripts/release.mjs", import.meta.url), "utf8"), /^const PUBLIC_RELEASE_HOLD = true;$/m);
+  assert.doesNotMatch(await read("workflows/publish-mcp.yml"), /'r3dbars\/tooldrawer'/);
+});
+
+const REVIEWED = "sha512-KaX11q/uvUK/DVmoUVwrDJLUCjthD/i3hT5hEPyOwLAhKmbd3rJfvTLWIMuuPZQgzm2OP5vqJASex2DhHgC93g=="; // the tooldrawer 0.12.0 archive
+const stepScript = (yml, name) => yml.split(`\n      - name: ${name}\n`)[1].match(/^ {8}run: \|\n((?: {10}.*\n|\n)+)/m)[1].replace(/^ {10}/gm, "");
+
+test("the npm workflow refuses any tag or integrity but the reviewed pair before doing anything else", async () => {
+  const yml = await read("workflows/publish-npm.yml");
+  assert.equal(yml.match(/^  APPROVED_INTEGRITY: (.+)$/m)[1], REVIEWED);
+  assert.equal(yml.split("sha512-KaX11q").length, 2, "pinned in one place");
+  assert.equal(yml.match(/^ {8}options: (.+)$/m)[1], "[latest]");
+  const script = stepScript(yml, "Check the requested release");
+  const guards = script.slice(0, script.indexOf("gh api"));
+  assert.doesNotMatch(guards, /PUBLISH|curl|npm |node /); // a rehearsal gets no exception, and nothing runs first
+  const run = (values = {}) => spawnSync("bash", ["-c", guards], { env: { PATH: process.env.PATH, VERSION: "0.12.0", DIST_TAG: "latest",
+    EXPECTED: REVIEWED, APPROVED_INTEGRITY: REVIEWED, COMMIT: "a".repeat(40), GITHUB_SHA: "a".repeat(40), ...values } }).status;
+  assert.equal(run(), 0);
+  for (const DIST_TAG of ["", "beta", "next", "Latest", "latest "]) assert.equal(run({ DIST_TAG }), 1, DIST_TAG);
+  for (const EXPECTED of ["", "sha512-", `sha512-${"A".repeat(86)}==`, REVIEWED.slice(0, -1), REVIEWED + " ", REVIEWED.toLowerCase()]) {
+    assert.equal(run({ EXPECTED }), 1, EXPECTED);
+  }
+  for (const VERSION of ["0.11.1", "0.12.1"]) assert.equal(run({ VERSION }), 1, VERSION);
+  assert.equal(run({ COMMIT: "b".repeat(40) }), 1);
+});
+
+test("packed and downloaded bytes must match the pin, whatever integrity was typed", async t => {
+  const yml = await read("workflows/publish-npm.yml");
+  const root = await mkdtemp(join(tmpdir(), "npm-pin-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "tooldrawer.tgz");
+  await writeFile(file, "synthetic archive");
+  const own = "sha512-" + createHash("sha512").update("synthetic archive").digest("base64");
+  const packed = stepScript(yml, "Pack once and check the reviewed bytes");
+  const recheck = stepScript(yml, "Recheck the archive, public main and registry");
+  const checks = {
+    rehearsal: "set -eu\n" + packed.slice(packed.indexOf("actual="), packed.indexOf("npm publish")),
+    publish: recheck.slice(0, recheck.indexOf("tar -xOf")),
+  };
+  for (const [name, script] of Object.entries(checks)) {
+    const run = (values = {}) => spawnSync("bash", ["-c", script], { cwd: root, env: { PATH: process.env.PATH, RUNNER_TEMP: root,
+      VERSION: "0.12.0", DIST_TAG: "latest", EXPECTED: own, APPROVED_INTEGRITY: own, ...values } }).status;
+    assert.equal(run(), 0, name);
+    // The typed value matches these bytes, but the pin does not.
+    assert.equal(run({ APPROVED_INTEGRITY: REVIEWED }), 1, name);
+    assert.equal(run({ APPROVED_INTEGRITY: "" }), 1, name);
+    assert.doesNotMatch(script, /EXPECTED/, name);
+    if (name === "publish") {
+      assert.equal(run({ DIST_TAG: "beta" }), 1);
+      assert.equal(run({ VERSION: "0.12.1" }), 1);
+    }
+  }
+  // Nothing is sent, or handed to the publish job, before its check. The tag is fixed.
+  assert.ok(yml.indexOf('test "$actual" = "$APPROVED_INTEGRITY"') < yml.indexOf("actions/upload-artifact@"));
+  assert.deepEqual([...yml.matchAll(/npm publish [^\n]*--tag (\S+)/g)].map(m => m[1]), ["latest", "latest"]);
+  assert.doesNotMatch(yml, /APPROVED_INTEGRITY=|GITHUB_ENV/);
+});
+
 test("only the isolated publish job gets an identity, and it must use the checked tarball", async () => {
   const yml = await read("workflows/publish-npm.yml");
   const [verify, publish] = yml.split("\n  publish:\n");
@@ -30,7 +107,7 @@ test("only the isolated publish job gets an identity, and it must use the checke
   assert.match(publish, /^    permissions:\n      contents: read\n      actions: read\n      id-token: write\n+    \S/m);
   assert.doesNotMatch(publish, /actions\/checkout|npm (ci|install)|secrets\./);
   const send = publish.indexOf("npm publish ./tooldrawer.tgz --ignore-scripts");
-  for (const check of ["openssl dgst -sha512", '"$EXPECTED"', "commits/main", "has($v)", "($v | parts) >"]) {
+  for (const check of ["openssl dgst -sha512", '"$APPROVED_INTEGRITY"', "commits/main", "has($v)", "($v | parts) >"]) {
     assert.ok(publish.includes(check) && publish.indexOf(check) < send, check);
   }
   const confirm = publish.split("\n  confirm:\n")[1];
@@ -38,7 +115,8 @@ test("only the isolated publish job gets an identity, and it must use the checke
   assert.match(confirm, /permissions: \{\}/);
   assert.doesNotMatch(confirm, /npm publish|id-token|uses:|secrets\./);
   assert.ok(publish.indexOf(".dist.integrity == $hash") > send);
-  assert.ok(publish.indexOf('."dist-tags"[$tag] == $v') > send);
+  assert.ok(confirm.includes('--arg hash "$APPROVED_INTEGRITY"'));
+  assert.ok(publish.indexOf('."dist-tags".latest == $v') > send);
   assert.match(publish, /exit 1\s*$/);
 });
 

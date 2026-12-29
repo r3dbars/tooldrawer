@@ -31,22 +31,36 @@ codex mcp add tooldrawer-local -- npx -y --ignore-scripts --fetch-retries=0 tool
 gemini mcp add -s user tooldrawer-local npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp
 ```
 
-Version 0.10.0 lists nine calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video`, `add_captions` and `run_batch`. `upscale` needs 0.6.0 or later, `edit_video` needs 0.8.0 or later, and `reframe_video` and `run_batch` need 0.9.0 or later. For all video options use Google Chrome on Mac or Windows. Short MP4 jobs can also use FFmpeg with limited options. `edit_video` cuts ums and long pauses. From 0.12.0 it also cuts chosen words: call it with `analyzeOnly`, then with `cuts`. To pick words on screen, use the [browser editor](https://tooldrawer.app/edit-video). To put captions on the picture, use [Add Captions](https://tooldrawer.app/add-captions). The local call is `add_captions` in 0.10.0 or later. `run_batch` runs the same steps over [many files](docs/agent-cli.md#many-files-in-one-command). Models download once on first use and cache in `~/.cache/tooldrawer`. ToolDrawer processes files on that computer. The client receives the tool result and may share it with its provider.
+Version 0.10.0 lists nine calls: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `edit_video`, `reframe_video`, `add_captions` and `run_batch`. `upscale` needs 0.6.0 or later, `edit_video` needs 0.8.0 or later, and `reframe_video` and `run_batch` need 0.9.0 or later. For all video options use Google Chrome on Mac or Windows. Short MP4 jobs can also use FFmpeg with limited options. `edit_video` cuts ums and long pauses. Cutting chosen words needs a newer version that isn’t published yet. To pick words on screen, use the [browser editor](https://tooldrawer.app/edit-video). To put captions on the picture, use [Add Captions](https://tooldrawer.app/add-captions). The local call is `add_captions` in 0.10.0 or later. `run_batch` runs the same steps over [many files](docs/agent-cli.md#many-files-in-one-command). Models download once on first use and cache in `~/.cache/tooldrawer`. ToolDrawer processes files on that computer. The client receives the tool result and may share it with its provider.
 
 Restart the client, open a new conversation and check `tools/list` on `tooldrawer-local` for the calls the job needs. If a call is missing, check the installed version and any client tool filters. Check that the client starts `tooldrawer@latest` as above. If the client says disconnected or timed out, the download may still be running. Wait a minute and check again. The npm package at 0.6.0 also exposes [five other calls](docs/agent-cli.md#which-tools-are-installed). A YouTube URL lookup contacts YouTube. Version 0.6.0 replaces an existing output file, and even the input file if you give the same path. Always use a new output name.
 
-The hosted server also lists `find_moments`, `identify_speakers` and `remove_music`. Those three run in a panel or the browser. They are not in the npm package yet, so this local server will not list them.
+Version 0.11.0 adds `find_moments`, `identify_speakers` and `remove_music` locally. The hosted calls with the same names open panels where the person chooses a file.
 
 ### Check a voiceover and its subtitles
 
-Use an empty folder. The first run downloads both models. In a terminal, run these commands in order.
+Start in an empty folder. The first command downloads the package and a voice model.
 
 ```sh
 npx -y --ignore-scripts tooldrawer@latest speak "The red kite sailed over the dunes." -o kite.wav --json
+```
+
+Only continue if the command returns `ok: true` and saves the new WAV. Run this in the same folder. The first transcription downloads a second model.
+
+```sh
 npx -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt --json
 ```
 
-With local MCP, call `speak` with the sentence as `text` and the full path for `kite.wav` as `outputPath`. Pass its returned `path` to `transcribe` as `inputPath`, with `format: "srt"` and the full path for `kite.srt` as `outputPath`. Check that both files open, all seven words are present and the cue fits the audio. Review punctuation. Return both paths.
+With local MCP, call `speak` with the sentence as `text` and the full path for `kite.wav` as `outputPath`. Check that `isError` is not true and `structuredContent.path` points to the new WAV. Pass this path to `transcribe` as `inputPath`, with `format: "srt"` and the full path for `kite.srt` as `outputPath`. Check that both files open, all seven words are present and the cue fits the audio. Review punctuation. Return both paths.
+
+While connected, run both lines to save the package and the two models.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest cache prepare speak --voice af_heart
+npx -y --ignore-scripts tooldrawer@latest cache prepare transcribe
+```
+
+To stay offline, add `--offline` just after `npx` for npm and again at the end of each command for ToolDrawer. If npm reports `ENOTCACHED`, reconnect and run both preparation lines. If only the transcription model is missing, keep the WAV, prepare `transcribe` and repeat just the subtitle command. For an installed local MCP server, set `offline: true` on both calls.
 
 For a folder, read the [narration](https://tooldrawer.app/.well-known/agent-skills/free-text-to-speech/SKILL.md) and [subtitle](https://tooldrawer.app/.well-known/agent-skills/subtitle-generator/SKILL.md) skills. The [agent skills guide](docs/agent-skills.md) explains how clients discover workflows.
 

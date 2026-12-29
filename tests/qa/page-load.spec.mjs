@@ -85,12 +85,28 @@ for (const [id, model, hold] of [
   ["upscale", "Real-ESRGAN", /\/ort-wasm-[^/]+\.wasm$/],
   ["transcribe", "Moonshine Tiny", mirror],
   ["cutout", "OR-MBG", mirror],
-  ["add-captions", "Cohere Transcribe 2 Nano", /huggingface\.co\/.*cohere-transcribe/],
 ]) {
   test(`@site @mobile @${id} delayed model progress stays within the small phone layout shift budget`, async ({ page }) => {
     await delayedPreload(page, id, model, hold);
   });
 }
+
+test("@site @mobile @add-captions the sample stays reachable without a model download", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await observeShifts(page);
+  const requests = [];
+  await page.context().route(/huggingface\.co|models\.tooldrawer\.app|edit-video-runtime\/worker\.js/, route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto("/add-captions");
+  await expect(page.locator(".model-note")).toContainText("MB download");
+  await page.waitForLoadState("networkidle");
+  await expectReachable(page.getByRole("button", { name: "Try a sample" }));
+  expect(requests).toEqual([]);
+  const shifts = await page.evaluate(() => window.shifts);
+  expect(shifts.reduce((sum, [value]) => sum + value, 0), JSON.stringify(shifts)).toBeLessThan(0.05);
+});
 
 // A trial click can scroll the footer and mask its shift when progress disappears.
 async function expectReachable(target) {
@@ -124,7 +140,7 @@ async function delayedPreload(page, id, model, hold) {
     // The download has the model link's place until it ends.
     for (const target of [sample, cancel, page.locator("#sound")]) await expectReachable(target);
     release.resolve();
-    await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device", { timeout: id === "add-captions" ? 90_000 : 30_000 });
+    await expect(page.locator(".model-note .ready")).toHaveText("Ready on this device", { timeout: 30_000 });
     await expect(page.locator(".open-download")).toBeHidden();
     await page.waitForTimeout(450);
     await expectReachable(link);

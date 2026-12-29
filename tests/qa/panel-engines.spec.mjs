@@ -1,11 +1,12 @@
 // What the tools run on inside a chat app: a sandboxed frame with a strict
 // policy, no cross-origin isolation, and sometimes no blob workers, no
 // WebAssembly or no storage. Every host must get the same result, and work meant
-// for the website alone (GPU cutout, downloads before a file, the 4x upscaler,
+// for the website alone (GPU cutout, downloads before a file,
 // speech before Play) must never start. The host is simulated; models and
 // results are real.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { webUpscaler } from "../../src/tools/real-upscale.js";
 import { test, expect, rpc, wav, localMedia } from "./fixture.mjs";
 import { RNNOISE_URLS } from "./rnnoise-stand-in.mjs";
 import { routeVideoRuntime } from "./helpers/video.mjs";
@@ -84,8 +85,8 @@ test("@mcp @embedded neither chat resource carries code only the website runs", 
     const call = async (method, params) => (await (await request.post(path, { data: { jsonrpc: "2.0", id: 1, method, params } })).json()).result;
     const { resources: [{ uri }] } = await call("resources/list", {});
     const { contents: [{ text }] } = await call("resources/read", { uri });
-    // GPU cutout, drag-to-compare view, processing meter and model note.
-    for (const only of ["ConvInteger", "ort.webgpu.min.mjs", "compare-divider", "td-meter", "remove-model"])
+    // GPU cutout, processing meter and model note.
+    for (const only of ["ConvInteger", "ort.webgpu.min.mjs", "td-meter", "remove-model"])
       expect(text.includes(only), path + " " + only).toBe(false);
     expect(text.includes("realesr-general-x4v3.onnx"), path + " keeps the 4x upscaler").toBe(path === "/mcp");
   }
@@ -163,7 +164,9 @@ const countThreads = page => page.addInitScript(() => {
   const prelude = "{const W=self.Worker;self.threads=0;self.Worker=class extends W{constructor(...a){super(...a);self.threads++}}}\n";
   self.Blob = class extends Blob {
     constructor(parts, options) {
-      super(String(parts?.[0]).includes("Unsupported model request") ? [prelude, ...parts] : parts, options);
+      // The worker can start with a reporting prelude in a separate blob part.
+      const upscale = Array.isArray(parts) && parts.some(part => typeof part === "string" && part.includes("Unsupported model request"));
+      super(upscale ? [prelude, ...parts] : parts, options);
     }
   };
 });
@@ -177,7 +180,12 @@ async function threads(page) {
 test("@mcp @embedded @upscale panels enlarge four times on one thread, to the same pixels", async ({ page, request, modelOrigin }) => {
   await countThreads(page);
   const models = new Set(), seen = {};
-  page.context().on("request", r => { const m = r.url().match(/[\w.-]+\.onnx$/); if (m) models.add(m[0]); });
+  // Count both the pinned mirror (including a local cache redirect) and the upstream file.
+  const pinned = new URL(webUpscaler.object).pathname.split("/").at(-1);
+  page.context().on("request", r => {
+    const file = new URL(r.url()).pathname.split("/").at(-1).replace(/\.gz$/, "");
+    if (/\.(onnx|bin)$/.test(file)) models.add(file === pinned ? new URL(webUpscaler.url).pathname.split("/").at(-1) : file);
+  });
   for (const policy of ["declared", "none"]) {
     const t = await openPanel(page, request, "upscale", { policy, modelOrigin });
     await t.sample();
@@ -282,7 +290,7 @@ test("@mcp @embedded @edit-video the video worker starts where only blob workers
   await routeVideoRuntime(page, request);
   await standInSpeech(page);
   await page.route(/\/edit-video-runtime\/worker\.js/, route => route.abort(), { times: 1 });
-  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await panel.locator("input[type=file]").setInputFiles("public/examples/story.mp4");
   const status = panel.locator(".readout");
   await expect(status.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/edit-video");
   await expect(status).toContainText("in your browser");

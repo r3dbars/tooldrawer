@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { diagnosticLog } from "../src/ui/metrics.js";
-import { localPreview, synthesisError } from "../src/tools/device-speech.js";
+import { deviceSpeech, localPreview, synthesisError } from "../src/tools/device-speech.js";
 import { voiceFrame } from "../src/tools/voice-frame.js";
 import { createEngine } from "../src/tools/engine.js";
 import { SpeechQueue } from "../src/tools/voice-stream.mjs";
@@ -35,6 +35,45 @@ test("speech synthesis error enum maps to a bounded code with a fixed message", 
   // Anything outside the enum never reaches the message.
   const odd = errorFields(synthesisError({ error: SECRET }), { detail: true });
   assert.deepEqual(odd, { err_name: "Error", err_code: "unknown", err_msg: "Speech synthesis failed: other" });
+});
+
+test("a voice handoff uses the latest audit mark for the original draft and its refused link", async t => {
+  let draft = "The ferry is here.";
+  const panel = {
+    ".preview": {}, ".instructions": {},
+    ".browser": { replaceChildren(node) { this.child = node; }, before(node) { this.copy = node; } },
+    querySelector(key) { return this[key]; },
+  };
+  let player;
+  t.after(() => player?.dispose());
+  swap(t, "window", new EventTarget());
+  swap(t, "document", { createElement: () => ({ classList: { add() {} }, dataset: {} }) });
+  let query = "", opened;
+  player = deviceSpeech(panel, {
+    draft: () => draft, chatDraft: () => draft, narrator: () => ({ id: "am_michael", name: "Michael" }),
+    browserLink: () => new URL("https://tooldrawer.app/voice" + query),
+    voiceLinkOpener: () => async url => {
+      opened = url;
+      query = "?td_probe=audit&td_qa_run=second1234";
+      return { isError: true };
+    },
+  });
+  player.reset();
+  query = "?td_probe=audit&td_qa_run=first12345";
+  await panel[".browser"].child.onclick();
+  assert.equal(opened, "https://tooldrawer.app/voice?voice=am_michael&td_probe=audit&td_qa_run=first12345#text=The+ferry+is+here.");
+  assert.equal(panel[".browser"].child.href, "https://tooldrawer.app/voice?voice=am_michael&td_probe=audit&td_qa_run=second1234");
+
+  // The draft fits until the marker arrives. Do not open an empty player.
+  opened = query = "";
+  draft = "?".repeat(662);
+  player.reset();
+  assert.equal(panel[".browser"].child.textContent, "Open with draft in browser");
+  query = "?td_probe=audit&td_qa_run=first12345";
+  await panel[".browser"].child.onclick();
+  assert.equal(opened, "");
+  assert.equal(panel[".browser"].copy.textContent, "Copy text");
+  assert.equal(panel[".browser"].child.href, "https://tooldrawer.app/voice?voice=am_michael&td_probe=audit&td_qa_run=first12345");
 });
 
 function devicePreview(t) {

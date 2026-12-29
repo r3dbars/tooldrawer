@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import * as ort from "onnxruntime-node";
+import * as ort from "../src/core/ort.mjs";
 import { trackDelivery, deliveryFields } from "../src/core/diagnostics.mjs";
 import { transcribe } from "../src/tools/transcribe.mjs";
 

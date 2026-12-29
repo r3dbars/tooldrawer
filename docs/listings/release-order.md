@@ -1,6 +1,6 @@
 # Release order
 
-Read the [publishing hold](../distribution.md#publishing-hold) before planning a release. The [combined release checklist](../distribution.md#order-for-a-combined-release) applies only after the owner lifts that hold.
+Read the [publishing hold](../distribution.md#publishing-hold) before planning a release. The [combined release checklist](../distribution.md#order-for-a-combined-release) applies only after the owner lifts the whole hold. Until then only npm 0.12.0 can be released, and only once the owner asks for it.
 
 ## Separate directory follow-up
 

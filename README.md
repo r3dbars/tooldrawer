@@ -87,16 +87,23 @@ gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
 With Node.js 20.12 or newer, try this in an empty folder. The first run downloads the package and each model as needed.
 
 ```sh
-npx -y tooldrawer speak "The red kite sailed over the dunes." -o kite.wav
-npx -y tooldrawer transcribe kite.wav --format srt -o kite.srt
+npx -y --ignore-scripts tooldrawer@latest speak "The red kite sailed over the dunes." -o kite.wav
 ```
+
+If the first command saved a new `kite.wav`, play it. Then run this in the same folder.
+
+```sh
+npx -y --ignore-scripts tooldrawer@latest transcribe kite.wav --format srt -o kite.srt
+```
+
+Open `kite.srt` as text. Check the seven words and the cue times against the recording. To run these without a connection, [prepare the models first](docs/agent-cli.md#work-offline-or-retry-a-download).
 
 [CLI guide](docs/agent-cli.md) · [npm package](https://www.npmjs.com/package/tooldrawer)
 
 <details>
 <summary>More CLI examples and local media workflows</summary>
 
-The [npm package](https://www.npmjs.com/package/tooldrawer) at 0.10.0 or later runs eight website tools. This checkout has eleven, including Find Video Moments, Identify Speakers and Remove Background Music. Reframe Video and batch jobs need 0.9.0 or later. Run `npx -y tooldrawer list` to see which tools your copy has. [Compare versions](docs/agent-cli.md#which-tools-are-installed).
+The [npm package](https://www.npmjs.com/package/tooldrawer) runs eleven website tools as of version 0.11.0, which added Find Video Moments, Identify Speakers and Remove Background Music. Reframe Video and batch jobs need 0.9.0 or later. Run `npx -y tooldrawer list` to see which tools your copy has. [Compare versions](docs/agent-cli.md#which-tools-are-installed).
 
 To cut the ums and long pauses out of an English video, use version 0.8.0 or later with Google Chrome on a Mac or Windows computer.
 
@@ -104,7 +111,7 @@ To cut the ums and long pauses out of an English video, use version 0.8.0 or lat
 npx -y tooldrawer edit-video talk.mp4 -o talk-edited.mp4
 ```
 
-The first run downloads about 580 MB. Your agent can pass the new MP4 to `transcribe` for a separate subtitle file. From version 0.12.0 your agent can also cut chosen words, such as a false start. To pick them on screen, use the [browser editor](https://tooldrawer.app/edit-video). [See the `edit-video` options](docs/agent-cli.md#remove-fillers-and-pauses-locally).
+The first run downloads about 580 MB. Your agent can pass the new MP4 to `transcribe` for a separate subtitle file. Cutting chosen words, such as a false start, needs tooldrawer 0.12.0 or later. To pick them on screen, use the [browser editor](https://tooldrawer.app/edit-video). [See the `edit-video` options](docs/agent-cli.md#remove-fillers-and-pauses-locally).
 
 With version 0.9.0 or later and the same Chrome, `reframe-video` [turns a wide video into a vertical MP4](docs/agent-cli.md#reframe-video-local) that follows the speaker:
 
@@ -154,7 +161,7 @@ The hosted server has 11 panels available through 11 tool calls. Two more calls 
 </details>
 
 <details>
-<summary>31 step-by-step guides with a working browser tool</summary>
+<summary>32 step-by-step guides with a working browser tool</summary>
 
 - [Clean a podcast and make a spoken intro](https://tooldrawer.app/podcast-intro)
 - [Clean dialogue without losing video sync](https://tooldrawer.app/video-dialogue)
@@ -163,6 +170,7 @@ The hosted server has 11 panels available through 11 tool calls. Two more calls 
 - [Check whether cleanup improves a transcript](https://tooldrawer.app/clean-before-transcribing)
 - [Clean a long interview in your browser](https://tooldrawer.app/long-interview-audio)
 - [Make a noisy voice memo easier to hear](https://tooldrawer.app/clean-voice-memo)
+- [Transcribe a recording inside Claude](https://tooldrawer.app/transcribe-audio-in-claude)
 - [Find action items in a meeting recording](https://tooldrawer.app/meeting-action-items)
 - [Check an address in a voice memo](https://tooldrawer.app/verify-voice-memo)
 - [Check an interview quote against the audio](https://tooldrawer.app/interview-quote)

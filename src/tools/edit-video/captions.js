@@ -5,46 +5,48 @@ import { transport } from "../transport.js";
 import { transcript } from "./caption-editor.js";
 import { finishCaption } from "./caption-text.js";
 import { actionKey, glyph } from "../../ui/components/controls.js";
-import { failedAt, finishedFiles, readSound, tooLong } from "../edit-video.js";
+import { editedTimings, failedAt, finishedFiles, holdVideo, readSound, tooLong } from "../edit-video.js";
 import { MAX_VIDEO_MINUTES } from "../limits.js";
 import { analyze } from "./analyze.js";
+import { videoLine } from "./timeline.js";
 import * as media from "./media.js";
 import { readWordTimes, phrases, cueAt, paint, styles, colors } from "./caption-paint.js";
 
 const fail = (message, code = "unsupported_format") => Object.assign(new Error(message), { plain: true, code });
 const timingFile = f => /\.json$/i.test(f.name) || f.type === "application/json";
 
-// Warm only the verified file cache. No inference session until a video needs it.
-export async function preloadCaptions(ctx) {
-  return analyze(null, data => ctx.status("", undefined, data.transfer), ctx.signal,
-    { wordsOnly: true, preloadOnly: true });
-}
-
 export async function runCaptions(ctx, files) {
   const { signal } = ctx;
   const file = files.find(f => !timingFile(f)), json = files.find(timingFile);
   if (!file || files.length !== (json ? 2 : 1)) throw fail("Choose one video, optionally with its timed words JSON file.");
+  holdVideo(ctx, file);
   ctx.status("Opening your video…", 0);
   const unread = failedAt("input_decode", { tool: "add-captions", err_site: "video_read" }, signal);
+  const carried = !json && editedTimings(file);
   let words, length;
-  if (json) {
-    if (json.size > 4e6) throw fail("The timing file is too large. Choose the video alone to transcribe it.", "too_large");
-    const opened = await media.openVideo(file).catch(unread);
+  if (json || carried) {
+    if (json?.size > 4e6) throw fail("Choose a timed words JSON file up to 4 MB. If the video has speech, you can choose it alone.", "too_large");
+    // Supplied timings replace transcription, including for a silent clip.
+    const opened = await media.openVideo(file, { allowSilent: true }).catch(unread);
     length = opened.length;
     opened.input.dispose();
     if (length > MAX_VIDEO_MINUTES * 60) return unread(tooLong());
-    const raw = await json.text();
+    const raw = await json?.text();
     signal.throwIfAborted();
-    try { words = readWordTimes(JSON.parse(raw), length); }
-    catch (e) { throw e.plain ? e : fail("Could not read timed words. Choose the video alone to transcribe it."); }
-  } else {
+    try { words = readWordTimes(carried || JSON.parse(raw), length); }
+    catch (e) {
+      // An edited file whose timings don't fit can still be transcribed.
+      if (json) throw e.plain ? e : fail("Could not read timed words. Choose a valid JSON file or a video with speech.");
+    }
+  }
+  if (!words) {
     const sound = await readSound(media, file, ctx).catch(unread);
     length = sound.length;
     ({ words } = await analyze(sound.pcm, data => {
       if (signal.aborted) return;
       if (data.type === "words") ctx.status("Timing the words…", 0.1 + (data.fraction - 0.08) * 1.48);
       else ctx.status(data.label, 0.04 + data.fraction * 0.75, data.transfer);
-    }, signal, { wordsOnly: true, held: ctx.takeSpeech?.() }));
+    }, signal, { wordsOnly: true }));
     words = finishCaption(words, sound.pcm);
   }
   signal.throwIfAborted();
@@ -69,11 +71,12 @@ function editor(ctx, file, words, length) {
     const timed = cues, kind = styles[style][0], color = colors[tints[style]][1];
     return (context, time) => paint(context, cueAt(timed, time, kind), time, kind, color, motion);
   }
-  let draw = painter();
+  let draw = painter(), fill;
   function preview() {
     if (disposed) return;
     g.clearRect(0, 0, layer.width, layer.height);
     draw(g, video.currentTime);
+    fill?.(video.currentTime / video.duration);
     editor?.track(cueAt(cues, video.currentTime)?.word);
   }
   function changed() {
@@ -88,6 +91,7 @@ function editor(ctx, file, words, length) {
   const play = player.querySelector(".round");
   play.setAttribute("data-focus-result", "");
   player.querySelector(".plot")?.remove();
+  fill = videoLine(player.querySelector(".scrub"));
   layer.setAttribute("aria-hidden", "true");
   const frame = el("div", "cc-frame");
   frame.append(video, layer);
@@ -101,8 +105,10 @@ function editor(ctx, file, words, length) {
     const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
     layer.width = Math.round(video.videoWidth * scale);
     layer.height = Math.round(video.videoHeight * scale);
-    // Show the first spoken word, even when a recording opens in silence.
-    video.currentTime = words[0].start;
+    // The media clock can round an exact onset down to just before the word.
+    // Seek inside it without stepping past even a very short first caption.
+    const { start, end } = words[0], until = Math.min(end, words[1]?.start ?? Infinity);
+    video.currentTime = start + Math.min(0.001, (until - start) / 2);
     preview();
   };
   video.onerror = () => {
@@ -251,9 +257,11 @@ function editor(ctx, file, words, length) {
     layer.width = layer.height = 0;
   });
   message.setAttribute("role", "status");
+  if (ctx.isSample) message.textContent = "This sample comes with timed words. Your video is transcribed on this device.";
   keep.addEventListener("click", async () => {
     video.pause();
-    const wanted = version();
+    const wanted = version(), activation = ctx.activation;
+    const stale = () => disposed || wanted !== version() || activation !== ctx.activation;
     message.textContent = "";
     if (made?.version !== wanted) {
       files.drop(made);
@@ -263,13 +271,14 @@ function editor(ctx, file, words, length) {
         signal = job.signal;
         job.status("Adding captions…", 0);
         result = await media.exportVideo(file, [[0, length]], {
-          signal, overlay: draw, onProgress: f => job.status("Adding captions…", f),
+          signal, overlay: draw, onProgress(f) { if (!signal.aborted) job.status("Adding captions…", f); },
         }).catch(failedAt("export", { tool: "add-captions", err_site: "video_save" }, signal));
         signal.throwIfAborted();
       });
-      if (!disposed && (document.activeElement === play || document.activeElement === document.body))
+      if (stale()) return files.drop(result);
+      if (document.activeElement === play || document.activeElement === document.body)
         keep.focus({ preventScroll: true });
-      if (!result || disposed || signal.aborted || wanted !== version()) return files.drop(result);
+      if (!result || signal.aborted) return files.drop(result);
       made = { ...result, version: wanted };
     }
     const name = outputName(file.name, "captioned." + (made.mp4 ? "mp4" : "webm"));
@@ -277,11 +286,11 @@ function editor(ctx, file, words, length) {
       const saving = Promise.resolve(save(made.blob, name));
       files.reading(made, saving);
       const ok = await saving;
-      if (disposed || wanted !== version()) return;
+      if (stale()) return;
       if (ok) saved = wanted;
       message.textContent = ok ? "Captioned video ready." : "Press Save video to try again.";
     } catch {
-      if (!disposed) message.textContent = "The download was blocked. Press Save video to try again.";
+      if (!stale()) message.textContent = "The download was blocked. Press Save video to try again.";
     }
   });
   keys.append(keep);

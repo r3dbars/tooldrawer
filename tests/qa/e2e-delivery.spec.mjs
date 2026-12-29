@@ -16,7 +16,7 @@ import { appendFile } from "node:fs/promises";
 import { test, expect, rpc } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
 import { liveTools } from "./live-tools.mjs";
-import { EDIT_VIDEO_READY, EDIT_VIDEO_SAVE } from "./helpers/video.mjs";
+import { EDIT_VIDEO_READY, EDIT_VIDEO_SAVE, reopenVideoSample } from "./helpers/video.mjs";
 import { WIDE_CLIP } from "./helpers/reframe.mjs";
 import { FAILURE, SUCCESS, settledWeb } from "../../scripts/qa/telemetry-coverage.mjs";
 
@@ -140,11 +140,16 @@ for (const { id } of liveTools) for (const surface of ["website", "card"]) {
       }
       if (id === "voice") await root.locator("#v-playBtn").click();
       else if (id === "transcribe") await root.locator("#tx-sampleBtn").click();
-      // Its own sample needs no model, so it cannot fail this way.
-      else if (id === "reframe-video") await root.locator("input[type=file]").setInputFiles(WIDE_CLIP);
+      // The video samples have prepared results. Only uploads need a model.
+      else if (id === "edit-video") {
+        await press(root, "Try a sample").click();
+        await expect.poll(() => ended(SUCCESS), { timeout: wait }).toBe(1);
+        await reopenVideoSample(root);
+      } else if (VIDEO.includes(id)) await root.locator("input[type=file]").setInputFiles(WIDE_CLIP);
       else await press(root, "Try a sample").click();
       await expect.poll(() => ended(FAILURE), { message: "the blocked run failed", timeout: 180_000 }).toBe(1);
 
+      const completed = ended(SUCCESS);
       if (id !== "voice") network.blocked = false;
       await press(root, id === "voice" ? /^(Try again|Play)/ : "Retry").click();
       if (id === "voice") {
@@ -157,7 +162,7 @@ for (const { id } of liveTools) for (const surface of ["website", "card"]) {
         await root.locator("#v-playBtn").click();
       }
       const failures = ended(FAILURE);
-      await expect.poll(() => ended(SUCCESS) + ended(FAILURE) - failures, { message: "the retry ended", timeout: wait }).toBeGreaterThan(0);
+      await expect.poll(() => ended(SUCCESS) + ended(FAILURE) - failures, { message: "the retry ended", timeout: wait }).toBeGreaterThan(completed);
       expect(ended(FAILURE), "the unblocked retry did not fail").toBe(failures);
 
       if (id === "edit-video") await press(root, "Remove fillers").click();

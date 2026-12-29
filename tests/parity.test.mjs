@@ -533,17 +533,24 @@ test("a second case scores beside the first: second.<pair>.<field>, with its own
 });
 
 test("a failed browser run still reports, and a run of nothing is refused", async (t) => {
-  t.after(() => rmSync(new URL("../dist/parity-9399", import.meta.url), { recursive: true, force: true }));
+  const scratch = tmp(), previous = process.env.QA_RUN;
+  process.env.QA_RUN = "qaparity12";
+  t.after(() => {
+    rmSync(scratch, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.QA_RUN;
+    else process.env.QA_RUN = previous;
+  });
   const run = async (args, runner) => {
     const said = [], records = [];
     const archive = tmp();
     t.after(() => rmSync(archive, { recursive: true, force: true }));
-    const code = await main(["--port", "9399", ...args], { archive, log: s => said.push(s), write: (_, r) => records.push(...r), run: runner });
+    const code = await main(["--port", "9399", ...args], { scratch, archive, log: s => said.push(s), write: (_, r) => records.push(...r), run: runner });
     return { code, said: said.join(""), records };
   };
   // The browser run fails before any surface saves a file.
   const failed = await run(["--tools", "cutout"], async (p, { dir }) => { mkdirSync(dir, { recursive: true }); return true; });
   assert.equal(failed.code, 1);
+  assert.equal(JSON.parse(readFileSync(join(scratch, "parity-9399/report.json"))).run_id, process.env.QA_RUN);
   assert.match(failed.said, /cutout +web:panel +FAILED \(no result from web, panel\)/);
   assert.equal(failed.records.find(r => r.metric === "pairs_failed").value, 6);
   assert.ok(failed.records.some(r => r.check === "parity.partial"), "never release evidence");

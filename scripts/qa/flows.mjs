@@ -74,7 +74,7 @@ export const OWN_CONFIG = {
   "perf/tool-latency.spec.mjs": "tests/qa/perf/latency.config.mjs",
 };
 
-// The harness itself: Chrome only, emulated viewports, a loopback Worker.
+// Harness defaults. A spec can select a different browser.
 export const HARNESS = {
   browser: "chrome",
   default_viewport: "390x844 touch",
@@ -149,6 +149,19 @@ export function toolsFor(tags, label, tools, titles = []) {
   return found;
 }
 
+// Keep the scheduled matrix and the required browser gate on the same tag rules.
+export function specLabels(spec, tools) {
+  const tags = [...new Set((spec.tags || []).map(t => t.replace(/^@/, "").toLowerCase()))].sort();
+  const label = flowLabel(spec.file);
+  const toolSet = toolsFor(tags, label, tools);
+  const panel = tags.some(t => PANEL_TAGS.has(t));
+  const surfaces = new Set();
+  if (panel) surfaces.add("panel");
+  if (tags.includes("mcp")) surfaces.add("mcp");
+  if (!panel || tags.includes("site")) surfaces.add("web");
+  return { tags, label, toolSet, surfaces };
+}
+
 // Derive one flow per test from a Playwright `--list --reporter=json` report.
 //   tools      registry tool ids found in tags, MCP names or the spec file name
 //   surfaces   telemetry surfaces: web, panel, mcp (@mcp flows call tools/call on the local server)
@@ -160,19 +173,14 @@ export function toolsFor(tags, label, tools, titles = []) {
 export function flowsFromReport(report, { tools = new Map(), env = {}, durations = new Map() } = {}) {
   const flows = [];
   for (const { spec, titles } of specsIn(report)) {
-    const tags = [...new Set((spec.tags || []).map(t => t.replace(/^@/, "").toLowerCase()))].sort();
-    const label = flowLabel(spec.file);
-    const toolSet = toolsFor(tags, label, tools);
-    const panel = tags.some(t => PANEL_TAGS.has(t));
-    const surfaces = new Set();
-    if (panel) surfaces.add("panel");
-    if (tags.includes("mcp")) surfaces.add("mcp");
-    if (!panel || tags.includes("site")) surfaces.add("web");
+    const { tags, label, toolSet, surfaces } = specLabels(spec, tools);
     const title = [...titles, spec.title].join(" ");
-    const hosts = panel ? HOST_NAMES.filter(([, re]) => re.test(title)).map(([h]) => h) : [];
+    const hosts = surfaces.has("panel") ? HOST_NAMES.filter(([, re]) => re.test(title)).map(([h]) => h) : [];
     const webgpu = tags.includes("webgpu");
     const devices = [...new Set(tags.filter(t => DEVICE_TAGS[t]).map(t => DEVICE_TAGS[t]))].sort();
     for (const test of spec.tests || []) {
+      // browsers.config.mjs runs the same untagged spec in two different engines.
+      const browser = ["webkit", "firefox"].includes(test.projectId) ? test.projectId : HARNESS.browser;
       const flowEnv = { ...env };
       const skips = [];
       for (const a of test.annotations || []) {
@@ -199,7 +207,7 @@ export function flowsFromReport(report, { tools = new Map(), env = {}, durations
         hosts,
         hosts_simulated: true,
         backends: webgpu ? ["webgpu"] : ["wasm"],
-        browsers: [HARNESS.browser],
+        browsers: [tags.includes("webkit") ? "webkit" : browser],
         devices,
         profiles: PROFILE_TAGS.filter(p => tags.includes(p)),
         emulated: true,

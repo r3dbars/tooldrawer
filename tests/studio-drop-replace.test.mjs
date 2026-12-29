@@ -77,6 +77,42 @@ test("studio keeps an existing result intact when an invalid drop arrives", (t) 
   assert.equal(body.children[0], resultNode);
 });
 
+test("a replacement interrupts outstanding actions immediately but the old result can be used again after Cancel", async t => {
+  let original, interruptions = 0, saves = 0;
+  const waiting = Promise.withResolvers();
+  stubNeed(t, "upscale", async (ctx, [file]) => {
+    if (file.name === "first.png") {
+      original = ctx;
+      ctx.onInterrupt?.(() => interruptions++);
+    } else if (file.name === "slow.png") {
+      await waiting.promise;
+    }
+    ctx.show(document.createElement("button"));
+  });
+  const { drawer, studio, body } = setupStudio(t);
+  t.after(() => drawer.dispose());
+  const load = name => drawer.acceptFiles([new File(["input"], name)]);
+  load("first.png");
+  await until(() => original && !body.inert);
+  const before = original.activation;
+  drawer.acceptFiles([new File([], "empty.png")]);
+  assert.equal(original.activation, before, "a rejected drop changes nothing");
+  load("slow.png");
+  assert.notEqual(original.activation, before);
+  assert.equal(interruptions, 1);
+  assert.equal(original.signal.aborted, false);
+  studio.querySelectorAll("button").find(b => b.textContent === "Cancel").click();
+  await original.run(() => saves++);
+  assert.equal(saves, 1);
+  load("last.png");
+  await until(() => original.signal.aborted && !body.inert);
+  waiting.resolve();
+  await original.run(() => saves++);
+  assert.equal(saves, 1, "a discarded result cannot start another export");
+  drawer.onDeactivate();
+  assert.equal(interruptions, 2, "discarded result listeners have been released");
+});
+
 test("a failed replacement restores lost focus without taking it from another control or frame", async t => {
   stubNeed(t, "upscale", async (ctx, [file]) => {
     if (file.name === "bad.png") throw new Error("Try again");
@@ -102,6 +138,30 @@ test("a failed replacement restores lost focus without taking it from another co
     assert.equal(body.children[0], result);
     assert.equal(document.activeElement, expected);
   }
+});
+
+test("a blocked download keeps the result and returns to Save after the result stops being inert", async t => {
+  const save = new MockNode("button"), preview = new MockNode("div");
+  preview.setAttribute("data-focus-result", "");
+  stubNeed(t, "upscale", async ctx => {
+    save.onclick = () => ctx.run(async step => {
+      step.exportReady();
+      throw new DOMException("Download refused", "SecurityError");
+    });
+    ctx.show(preview, save);
+  });
+  const { drawer, body, notice } = setupStudio(t);
+  t.after(() => drawer.dispose());
+  drawer.acceptFiles([new File(["ok"], "original.png")]);
+  await until(() => !body.inert);
+  document.hasFocus = () => true;
+  save.focus();
+  save.click();
+  assert.ok(body.inert);
+  document.activeElement = document.body;
+  await until(() => !body.inert);
+  assert.match(notice.textContent, /Your result is still here/);
+  assert.ok(document.activeElement === save, "retry the export in place");
 });
 
 test("failed replacement preserves completed result, filename, resources and exportability across input paths", async (t) => {
@@ -175,7 +235,7 @@ test("failed replacement preserves completed result, filename, resources and exp
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
   assert.equal(body.inert, false);
-  assert.match(notice.textContent, /previous result.*JPG.*Retry.*choose/);
+  assert.match(notice.textContent, /previous result.*Could not open bad-drop\.png.*JPG/);
   assert.deepEqual(disposals, ["run-2"]);
   assert.deepEqual(revoked, ["blob:mock-2"]);
   assert.equal(retry.hidden, false);
@@ -209,7 +269,7 @@ test("failed replacement preserves completed result, filename, resources and exp
   await flush();
   assert.equal(fileName.textContent, "good.png");
   assert.equal(body.children[0].textContent, "result-1:good.png");
-  assert.match(notice.textContent, /Reselect your file/);
+  assert.match(notice.textContent, /Choose it again/);
   retry.click();
   assert.equal(pickerClicks, 2, "Retry asks for a new file handle when the earlier one is unreadable");
   assert.deepEqual(disposals, ["run-2", "run-3", "run-4", "run-5"]);
@@ -364,14 +424,18 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
   assert.deepEqual(disposals, ["run-2", "run-3", "run-1"]);
   assert.deepEqual(revoked, ["blob:mock-2", "blob:mock-3", "blob:mock-1"]);
 
-  // Clean Audio keeps its explicit Start-over guard unchanged.
+  // Clean Up Audio asks before a dropped file replaces a finished recording.
   const cleanStudio = setupStudio(t, { id: "clean-audio", name: "Clean Up Audio" });
   t.after(() => cleanStudio.drawer.dispose());
   cleanStudio.face.hidden = true;
   const kept = new MockNode("div");
   cleanStudio.body.append(kept);
   cleanStudio.drawer.acceptFiles([new File(["wav"], "two.wav")], { via: "drop" });
-  assert.equal(cleanStudio.notice.textContent, "Choose Start over before opening another file.");
+  const dialog = document.querySelector("dialog[open]");
+  assert.match(dialog.querySelector(".note").textContent, /Replace this recording\?/);
+  assert.equal(dialog.querySelector("button").textContent, "Keep this one", "the safe answer comes first");
+  dialog.querySelector("button").click();
+  assert.equal(cleanStudio.notice.textContent, "");
   assert.equal(cleanStudio.body.children[0], kept);
 });
 

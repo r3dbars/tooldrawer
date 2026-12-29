@@ -36,7 +36,9 @@ The [browser benchmark](../scripts/bench/run.mjs) has a group for each kind of j
 
 **How to check it.** Choose a free port and use a [heavy job slot](agent-loop.md#heavy-job-slots). For example, replace GROUP in `QA_PORT=8978 npm run loop:slot -- run --owner "model trial" -- npm run bench:models -- --run GROUP`. Use `npm run bench:models` alone to list groups. Read `dist/bench-8978/results.json`. Then listen to, look at or read the output yourself.
 
-**Missing.** No quick "try any model" page.
+To compare any ONNX file with its original on the processor and the graphics card, use [match-model](../.agents/skills/match-model/SKILL.md). A model without an ONNX file goes through [convert-model](../.agents/skills/convert-model/SKILL.md) first.
+
+**Missing.** No quick "try any model" page for a person.
 
 ### 2. Decide the job
 
@@ -63,6 +65,8 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 **Command.** `npm run add-model -- <owner/repo> --revision <commit> --files <a,b>` downloads, hashes, decides gzip, writes the lock entry, syncs the CLI copy and prints the upload list. For a tool's own pins add `--manifest src/tools/<id>/origins.json`. That skips the CLI copy and the model labels, so then run `node scripts/sync-cli-shared.mjs` and `node scripts/model-labels.mjs` (the new-tool skill adds the file to both). `npm run add-model -- --check` validates every entry offline. Details in [docs/model-delivery.md](model-delivery.md#adding-a-model).
 
+For a file we converted or shrank use `--converted --from <dir> --files <a> --key <key> --manifest src/tools/<id>/origins.json`. It has no upstream copy, so the tool works for nobody until the upload.
+
 **Mirror approval.** The command prints upload instructions. Get owner approval and upload new objects before pointing the manifest at them. Never replace or delete a mirror object.
 
 ### 4. Shrink
@@ -75,7 +79,9 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 **How to check it.** [tests/model-gzip.test.mjs](../tests/model-gzip.test.mjs), [tests/kokoro-compact.test.mjs](../tests/kokoro-compact.test.mjs) and [tests/delivery.test.mjs](../tests/delivery.test.mjs). Then a browser run with a cold cache and a run with the compact file blocked. Both must give the same result.
 
-**Missing.** The compact decoder is specific to Kokoro. Gzip is the only general method.
+For any other model the [shrink-model skill](../.agents/skills/shrink-model/SKILL.md#any-converted-model) makes 16-bit, 8-bit and 4-bit copies and keeps the smallest one that still does the job. That changes weights and needs approval.
+
+**Missing.** The compact decoder reads plain 32-bit weight files packed by `scripts/compress/tdk-rows.mjs` and the Kokoro files. No tool outside speech and Background Remover is wired to it.
 
 ### 5. Run on GPU and CPU
 
@@ -104,6 +110,63 @@ ToolDrawer Pro is an unbuilt proposal. Stop at the feasibility evidence unless t
 ### 6. Build the panel from shared components
 
 Read the [component guide](component-guide.md) and [design philosophy](app-design.md). Start on a clean branch. Use the combined scaffold in the new-tool skill for model trials. It calls the base generator below and adds local wiring. Skip the separate generator run if you used the skill.
+
+#### Rehearse a file tool offline
+
+Keep one `brief.json` outside Git. Copy `model`, `revision` and the original `outcome` from the reviewed intake. Write the public copy yourself. For example, a tool for sorting notes could use these additional fields.
+
+```json
+{
+  "id": "tag-note",
+  "title": "Tag Note",
+  "accepts": "text",
+  "input": "txt,md",
+  "output": "json",
+  "sentence": "Tag a note by topic and save the label as JSON.",
+  "check": "Compare the suggested topic with the main idea in the note.",
+  "limit": "Choose one short English note."
+}
+```
+
+Use a short action for `sentence`. Name the formats the adapter will read and the file people will keep. The picker, CLI, MCP, tests and guide share these fields. For an early preview replace `revision` with the saved model API object in `metadata` and omit `--trial`. This produces a test plan only.
+
+For a rehearsal, prepare the [trial evidence](../.agents/skills/new-tool/evidence.md) and a local `origins.json` with the graph and all sidecars. Use an absolute trial path and a fresh workspace outside Git.
+
+```sh
+node scripts/new-tool/day.mjs --brief "$trial/brief.json" --trial "$trial" --workspace "$trial/rehearsal" --run
+```
+
+Omit `--run` to validate and print the plan without writing. Exit 2 requests review. Read `status.json` first. A completed rehearsal keeps `scaffold.patch`, the contract results in `tests.json`, `preflight.json` and a private `seo.json` draft. The runner discards the disposable copy. It never registers a real tool, executes a trial script or publishes anything.
+
+After an interruption replace `--run` with `--resume`. The runner checks the evidence and local pins again, then rebuilds from the first missing or damaged stage. Start a fresh workspace if the brief, trial evidence or checkout changed. A rights hold stops both modes. A contract pass still leaves the adapter, sample, real exports, device checks and human review open.
+
+Once the adapter works in the disposable copy, set `TD_TRIAL_INPUT` and `TD_TRIAL_EXPECTED` to absolute paths for a synthetic input and its independent reference. The generated stdio test reopens the saved file offline and checks the bytes and SHA-256 against the receipt. Run it with a prepared local model cache. The browser spec checks the download against the same reference. For a scored case, set `TD_TRIAL_SCORER` and `TD_TRIAL_MODEL_OFF` too, and give the browser spec a fresh `TD_TRIAL_EXPORT` path. The CLI telemetry check also uses `TD_TRIAL_INPUT`. Replace the trial paths with repeatable fixtures before handoff.
+
+#### Rehearse a tool without a model
+
+Set `modelFree` to `true`, list `dependencies` by name and omit `model` and `revision`. Run your command on synthetic files first and keep the results in one folder outside Git. The runner never starts your command. It reopens the saved files and compares them itself.
+
+For each case save `<case>.input.<ext>`, `<case>.expected.<ext>`, `<case>.output.<ext>` and the JSON receipt as `<case>.receipt.json`. Write the expected file from what a person sees in the input, before you run the command. Then describe every case in `proof.json`.
+
+```json
+{
+  "candidate": "0123456789abcdef0123456789abcdef01234567",
+  "synthetic": true,
+  "cases": {
+    "receipt": "exact",
+    "part-scan": { "gap": "Words inside a scanned page are missing." },
+    "scan-only": { "refused": "A file with only scanned pages saves nothing." }
+  }
+}
+```
+
+```sh
+node scripts/new-tool/day.mjs --brief "$proof/brief.json" --proof "$proof" --workspace "$private" --run
+```
+
+An `exact` case must match every byte. A `gap` must differ, so a disclosure goes stale as soon as the gap is fixed. A `refused` case must have no saved file. Include at least one exact and one refused case. The workspace keeps the comparison in `exports.json`, the current `preflight.json` and a private `launch.md` with the measured gaps. It calls out any gap where the receipt says `ok`. Rewrite that draft yourself before anyone reads it. Exit 2 means it is waiting for that review. To repeat after changing an export, start a fresh workspace.
+
+#### Preview the base generator alone
 
 ```sh
 npm run new-tool -- demo-tool --title "Demo Tool" --does "Read a sample file." --accepts audio --dry-run
@@ -143,6 +206,6 @@ Use the [quality checklist](tool-quality.md). Add a [sample and export check](sa
 
 ### 10. Release
 
-- [ ] **Stop at review while the [publishing hold](distribution.md#publishing-hold) applies.** No publishing workflows, manual releases or rehearsals. Keep research, previews and reports private. A development push is public. Review the full diff and commit messages before any authorized push.
+- [ ] **Stop at review while the [publishing hold](distribution.md#publishing-hold) applies.** Its one exception is for npm 0.12.0, once the owner asks. For a new tool: no publishing workflows, manual releases or rehearsals. Keep research, previews and reports private. A development push is public. Review the full diff and commit messages before any authorized push.
 - [ ] **After the owner lifts the hold**, follow the [release order](distribution.md#order-for-a-combined-release) and [repository rules](../AGENTS.md#development-and-releases). Get explicit owner approval for the exact commit and each destination. A merge into `dev` grants no release approval. If the commit changes, recheck the candidate and approval.
 - [ ] **After an authorized release**, verify each approved destination. Use audit traffic for live checks. Run the sample, reopen the saved result and report the released revision, tag where applicable and outstanding [signed-in host checks](host-acceptance.md).

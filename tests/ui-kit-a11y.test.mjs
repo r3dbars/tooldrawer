@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { formatTenths, formatTime } from "../src/ui/components/clock.js";
+import { formatTime } from "../src/ui/components/clock.js";
+import { formatTenths } from "../src/ui/components/clip-clock.js";
 import { soundButton, soundSwitch } from "../src/ui/components/header.js";
 import { ariaKeys } from "../src/ui/craft/shortcuts.js";
 
@@ -42,19 +43,19 @@ test("command menu names each shortcut the label hides", () => {
 });
 
 test("removed outlines keep a visible keyboard focus", () => {
-  assert.match(read("src/ui/atelier/privacy.css"), /#usage-choice:focus-visible \{\n  outline: 2px solid var\(--pv-fg\);/);
+  assert.match(read("src/ui/atelier/privacy.css"), /label:has\(> :is\(#basic-choice, #usage-choice\):focus-visible\) \{\n  outline: 2px solid var\(--pale\);/);
   const template = read("src/ui/template.html");
   assert.match(template, /:focus\{outline:none\}\n:focus-visible\{outline:2px solid/);
   assert.match(template, /\.editor:focus-visible[^{]*\{outline:2px solid/);
   assert.match(read("src/ui/drawer.css"), /\.dr-search:focus-within\{\n  box-shadow:var\(--inset\),inset 0 0 0 1\.5px var\(--purple\);/);
-  assert.match(read("src/ui/craft/commands.css"), /#td-commands \.td-filter:focus-within \{\n  border-color: var\(--td-gold\);/);
+  assert.match(read("src/ui/craft/commands.css"), /#td-commands \.td-filter:focus-within \{\n  border-color: var\(--td-accent\);/);
 });
 
 test("the craft colors equal the theme colors they repeat", () => {
   const value = (file, name) => read(file).match(new RegExp(name + ": (.+?);"))[1];
   // --td-paper is not one of them: on a dark device it is a shade lighter than --card.
   for (const [craft, theme] of [["--td-ink", "--text"], ["--td-quiet", "--mute"], ["--td-line", "--line"],
-    ["--td-soft", "--card-2"], ["--td-ring", "--soft"], ["--td-radius", "--control-radius"]])
+    ["--td-soft", "--card-2"], ["--td-ring", "--drawer-focus"], ["--td-radius", "--control-radius"]])
     assert.equal(value("src/ui/craft/tokens.css", craft), value("src/ui/atelier/apps.css", theme),
       `Give ${craft} in craft/tokens.css the value of ${theme} in atelier/apps.css, or the other way around.`);
 });

@@ -75,10 +75,10 @@ function ensureBaseTemplate() {
     execFileSync("git", ["add", "-A"], { cwd: dir });
     execFileSync("git", ["commit", "-q", "-m", "fixture"], { cwd: dir });
 
-    // Copy built artifacts when present so worker/snapshot tests run offline without rebuilding.
-    for (const rel of ["src/worker/html.generated.js", "dist"]) {
-      if (existsSync(join(REPO, rel))) cpSync(join(REPO, rel), join(dir, rel), { recursive: true });
-    }
+    // Snapshots need only the built Worker and public assets. Other tests create
+    // and remove scratch directories under dist while this fixture is being copied.
+    const worker = "src/worker/html.generated.js";
+    if (HAS_BUILD) cpSync(join(REPO, worker), join(dir, worker));
     cpSync(join(REPO, "public"), join(dir, "public"), { recursive: true, force: false });
     for (const mods of ["node_modules", "packages/tooldrawer/node_modules"]) {
       if (existsSync(join(REPO, mods))) symlinkSync(join(REPO, mods), join(dir, mods), "dir");
@@ -129,6 +129,12 @@ function runNode(cwd, args, env = {}, { timeout = 90_000 } = {}) {
   if (r.signal) throw new Error(`node ${args.join(" ")} terminated by ${r.signal}:\n${out}`);
   return { ...r, out };
 }
+
+test("generator fixtures keep the built Worker and leave shared scratch files behind", () => {
+  const base = ensureBaseTemplate();
+  assert.equal(existsSync(join(base, "src/worker/html.generated.js")), HAS_BUILD);
+  assert.equal(existsSync(join(base, "dist")), false);
+});
 
 test("starterWebp encodes distinct, valid, sharp-decodable 360x360 transparent VP8X WebPs", async () => {
   const sharp = createRequire(new URL("../packages/tooldrawer/package.json", import.meta.url))("sharp");

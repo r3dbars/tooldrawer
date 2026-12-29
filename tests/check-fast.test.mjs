@@ -228,8 +228,11 @@ test("the explicit table covers the non-import cases", () => {
 });
 
 test("unit test patterns match the npm test script", () => {
-  const script = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts.test;
-  assert.equal(script, `node ${TEST_FLAGS.join(" ")} --import=./scripts/test-end.mjs --test-global-setup=./scripts/test-temp.mjs --test-reporter=./scripts/test-reporter.mjs tests/*.test.mjs tests/voice-loop/*.test.mjs`);
+  const { test: main, posttest } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts;
+  const loads = "--import=./scripts/test-end.mjs --test-global-setup=./scripts/test-temp.mjs --test-reporter=./scripts/test-reporter.mjs";
+  assert.equal(main, `node ${TEST_FLAGS.join(" ")} ${loads} tests/*.test.mjs tests/voice-loop/*.test.mjs`);
+  assert.equal(posttest, `node ${TEST_FLAGS.join(" ")} --test-concurrency=1 ${loads} tests/alone/*.test.mjs`);
+  assert.ok(isUnitTest("tests/alone/scale-regression.test.mjs"));
   assert.ok(isUnitTest("tests/quote.test.mjs") && isUnitTest("tests/voice-loop/01.test.mjs"));
   assert.ok(!isUnitTest("tests/qa/e2e-audio.spec.mjs") && !isUnitTest("tests/mcp-smoke.mjs") && !isUnitTest("tests/a/b/c.test.mjs"));
 });

@@ -33,9 +33,11 @@ export function speechCuts(pcm, rate, seconds = 25) {
 
 // The recognizer can answer nothing when a chunk opens with about two seconds
 // of room noise. This is the part of a chunk that stands out from its own noise,
-// for a second try. Returns [from, to] in samples, or null when there is nothing
-// to leave out or no sound that stands out.
-export function speechSpan(pcm, rate) {
+// for another try. Returns [from, to] in samples, or null when there is nothing
+// to leave out or no sound that stands out. `part` is how far above the quiet
+// the sound must rise. Ask again with more when the first span has no words:
+// faint music before the voice, with a click at the edge, passes for sound.
+export function speechSpan(pcm, rate, part = .35) {
   const hop = Math.round(rate * .02), frames = Math.ceil(pcm.length / hop), pad = Math.round(rate * .3);
   const level = new Float32Array(frames);
   for (let f = 0; f < frames; f++) {
@@ -46,10 +48,22 @@ export function speechSpan(pcm, rate) {
   }
   const sorted = level.slice().sort(), floor = sorted[Math.floor(frames * .1)], peak = sorted[Math.floor(frames * .99)];
   if (!(peak > -80 && peak - floor >= 12)) return null;
-  const quiet = Math.max(-80, peak - 40, Math.min(peak - 12, floor + .35 * (peak - floor)));
-  let first = 0, last = frames;
-  while (level[first] <= quiet) first++;
-  while (level[last - 1] <= quiet) last--;
-  const from = Math.max(0, first * hop - pad), to = Math.min(pcm.length, last * hop + pad);
-  return from || to < pcm.length ? [from, to] : null;
+  const quiet = Math.max(-80, peak - 40, Math.min(peak - 12, floor + part * (peak - floor)));
+  const padded = (first, last) => {
+    const from = Math.max(0, first * hop - pad), to = Math.min(pcm.length, (last + 1) * hop + pad);
+    return from || to < pcm.length ? [from, to] : null;
+  };
+  const loud = db => db > quiet;
+  const span = part < .4 && padded(level.findIndex(loud), level.findLastIndex(loud));
+  if (span) return span;
+
+  // Clicks can pin both edges, leaving nothing to trim. Only then look
+  // for three active frames in 120 ms (one click can touch two). Listen
+  // down to 3 dB above the room so a quiet first speaker stays in range.
+  const audible = part < .4 ? Math.min(quiet, Math.max(-80, floor + 3)) : quiet;
+  const active = [];
+  level.forEach((db, f) => { if (db > audible) active.push(f); });
+  const first = active.find((f, i) => active[i + 2] - f < 6);
+  if (first === undefined) return null;
+  return padded(first, active.findLast((f, i) => f - active[i - 2] < 6));
 }

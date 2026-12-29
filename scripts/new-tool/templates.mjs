@@ -34,6 +34,34 @@ export const PANEL_INPUTS = {
   any: ["a file", "file"],
 };
 
+// The picker, search snippet and guide must describe the same file contract.
+// No model names, raw prompts, evidence paths or publication claims belong here.
+export function fileGuide({ input, output, sentence, check, limit }) {
+  const extensions = input.split(",");
+  const formats = input === "*" ? "Any file" : new Intl.ListFormat("en", { type: "disjunction" }).format(extensions.map(s => s.toUpperCase()));
+  const accept = input === "*" ? "*/*" : extensions.map(s => "." + s).join(",");
+  const pick = extensions.length === 1 && input !== "*" ? "Choose " + formats : "Choose a file";
+  const type = output.toUpperCase();
+  const action = sentence.replace(/\.$/, "");
+  const topic = action.replace(/ and (?:save|export|download) .+$/i, "");
+  const mentions = (text, ext) => new RegExp("\\b" + ext + "\\b", "i").test(text);
+  const title = mentions(topic, type) ? topic : topic + " (" + type + ")";
+  if ((title + " | ToolDrawer").length > 70) throw Error("Shorten the action in the brief sentence to fit the search title.");
+  const source = input !== "*" && extensions.some(ext => !mentions(sentence, ext)) ? " Choose " + formats + "." : "";
+  const result = mentions(sentence, type) ? "" : " Save the result as " + type + ".";
+  const answer = sentence + source + result;
+  if (answer.length > 160) throw Error("Shorten the brief sentence or input list to fit the search description.");
+  const question = "Will saving change the original file?";
+  const steps = [pick + (extensions.length > 1 ? " (" + formats + ")" : "") + ".", check, "Select Save " + type + "."];
+  return { accept, pick, formats, guide: {
+    title, linkText: topic, heading: "How do I " + topic[0].toLowerCase() + topic.slice(1) + "?",
+    description: (answer + " " + check).length <= 160 ? answer + " " + check : answer,
+    summary: answer + " " + limit,
+    input: formats, output: type + " file", limit, steps, question,
+    answer: "Save " + type + " gives you a separate file. Open the saved copy to check it.",
+  } };
+}
+
 const IN_PLACE = /\b(mute[sd]?|bleeps?|erase[sd]?|brush(?:es)? away|paint(?:s)? over|delete[sd]?|overwrite[sd]?|replac(?:e|es|ed|ing)|swap(?:s|ped)?|redact(?:s|ed)?|blur(?:s|red)?|mask(?:s|ed)?|cover(?:s|ed)?|trim(?:s|med)?|cut(?:s)?|remov(?:e|es|ed|ing))\b/i;
 const OUTPUT_VERB = /\b(save[sd]?|saving|export(?:s|ed)?|download(?:s|ed)?)\b/i;
 const RECONCILED = /\b(new copy|as a new file|into a new file|without changing the original)\b/i;
@@ -45,7 +73,8 @@ const cleanSentence = (s) => String(s ?? "").trim().replace(/[—–]/g, "-").re
 // when --does leads with a task verb.
 export function mcpDrawerTool(o) {
   const q = JSON.stringify;
-  const [panelInput, inputNoun] = PANEL_INPUTS[o.accepts] || ["a file", "file"];
+  const [kind, inputNoun] = PANEL_INPUTS[o.accepts] || ["a file", "file"];
+  const panelInput = o.file && o.file.input !== "*" ? "a file (" + fileGuide(o.file).formats + ")" : kind;
   const [relatedCall, defaultOther] = RELATED_CALLS[o.related] || [
     o.related.replaceAll("-", "_"),
     o.related.replaceAll("-", " "),
@@ -54,6 +83,9 @@ export function mcpDrawerTool(o) {
   // Purpose sentence: preserve user's --does, reconcile in-place verbs with a new copy,
   // and ensure >= 40 chars so mcp-tool-quality.test.mjs lead length is satisfied.
   let purpose = cleanSentence(o.does);
+  if (o.file && !new RegExp("\\b" + o.file.output + "\\b", "i").test(purpose)) {
+    purpose = purpose.replace(/\.$/, " (" + o.file.output.toUpperCase() + ").");
+  }
   if (IN_PLACE.test(purpose) && !OUTPUT_VERB.test(purpose) && !RECONCILED.test(purpose)) {
     purpose = purpose.replace(/\.$/, " and save a new copy.");
   }
@@ -76,8 +108,12 @@ export function mcpDrawerTool(o) {
   // Exact expanded panelCall(panelInput) length matches CALL_OPENS/AFTER_CALL in src/worker/mcp.js.
   const panelText = `This call opens the panel where the user does this on their own device: call with {}. The user picks ${panelInput} there; nothing runs before that, and the result stays on the device until saved or sent.`;
   const expandedLen = (u, tr, t) => `${purpose} ${panelText} ${u} ${pointer}${tr} ${t}`.length;
-  let finalUsage = usage;
+  let finalUsage = o.file ? "Use for local files, not for links." : usage;
   let finalTextRule = textRule;
+  if (o.file && expandedLen(finalUsage, finalTextRule, tail) > 500) {
+    finalUsage = "Local files only.";
+    if (expandedLen(finalUsage, finalTextRule, tail) > 500) throw Error("Shorten the brief sentence or limit to fit the hosted description.");
+  }
   if (expandedLen(finalUsage, finalTextRule, tail) > 500) {
     tail = o.limit ? cleanSentence(o.limit) : "One local file at a time; check the result first.";
   }

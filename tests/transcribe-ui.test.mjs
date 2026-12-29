@@ -4,8 +4,119 @@ import { readFileSync } from "node:fs";
 import { DOWNLOAD_SIZE } from "../src/tools/drawers.js";
 import { note, openPanel, stub } from "./transcribe-harness.mjs";
 import { flush } from "./voice-harness.mjs";
+import { fadeMore } from "../src/tools/controls.js";
 
 const transportCss = readFileSync(new URL("../src/ui/atelier/transport.css", import.meta.url), "utf8");
+
+test("retry reads fresh sample bytes after a broken cached copy and keeps the replacement for offline use", async t => {
+  const { $, heard } = openPanel(t, { site: true, decode(bytes) {
+    if (bytes.byteLength === 1) throw new DOMException("Broken sample", "EncodingError");
+  } });
+  let stored = new Response(Uint8Array.of(0));
+  const cache = {
+    match: async () => stored?.clone(),
+    delete: async () => { stored = undefined; },
+    put: async (_, response) => { stored = response; },
+  };
+  stub(t, { caches: { open: async () => cache } });
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (String(url).endsWith("/examples/jfk.wav")) requests++;
+    return new Response(new Uint8Array(64));
+  });
+  $("#tx-sampleBtn").click();
+  await flush();
+  const recovery = $("#tx-recovery");
+  assert.equal(recovery.hidden, false);
+  assert.equal(requests, 0);
+  recovery.children[1].click();
+  await flush();
+  assert.equal(requests, 1);
+  assert.equal($("#tx-output").textContent, heard);
+  assert.equal(recovery.hidden, true);
+  assert.equal((await stored.blob()).size, 64);
+});
+
+test("a model failure keeps good sample bytes for an offline retry", async t => {
+  const panel = openPanel(t, { site: true });
+  const { $, heard } = panel;
+  let deleted = false;
+  const cache = {
+    match: async () => new Response(new Uint8Array(64)),
+    delete: async () => { deleted = true; },
+  };
+  stub(t, { caches: { open: async () => cache } });
+  panel.failure = "Model unavailable";
+  $("#tx-sampleBtn").click();
+  await flush();
+  assert.equal($("#tx-recovery").hidden, false);
+  assert.equal(deleted, false);
+  panel.failure = null;
+  $("#tx-recovery").children[1].click();
+  await flush();
+  assert.equal($("#tx-output").textContent, heard);
+  assert.equal(deleted, false);
+});
+
+test("granting microphone access pauses replay started while permission was pending", async t => {
+  const { $, drop } = openPanel(t, { site: true });
+  await drop(note());
+  const permission = Promise.withResolvers();
+  navigator.mediaDevices = { getUserMedia: () => permission.promise };
+  const original = $("#tx-original");
+  original.pause = () => { original.paused = true; };
+  let pausedAtStart;
+  stub(t, { MediaRecorder: class {
+    start() { pausedAtStart = original.paused; this.state = "recording"; }
+    stop() { this.state = "inactive"; }
+  } });
+  $("#tx-recBtn").click();
+  original.paused = false;
+  permission.resolve({ getTracks: () => [], getAudioTracks: () => [] });
+  await flush();
+  assert.equal(pausedAtStart, true);
+  $("#tx-cancel").click();
+  assert.equal($("#tx-result").hidden, false);
+});
+
+test("a successful replay clears its own error without dismissing a new file warning", async t => {
+  const { $, drop } = openPanel(t, { site: true });
+  await drop(note());
+  const original = $("#tx-original"), play = $("#tx-play"), error = $("#tx-err");
+  original.play = async () => { throw new DOMException("Blocked", "NotAllowedError"); };
+  play.click();
+  await flush();
+  assert.match(error.textContent, /Could not play/);
+  original.play = async () => { original.dispatchEvent({ type: "play" }); };
+  play.click();
+  await flush();
+  assert.equal(error.hidden, true);
+  const file = new File(["words"], "draft.txt", { type: "text/plain" });
+  $("#tx-drop").dispatchEvent({ type: "drop", preventDefault() {}, dataTransfer: { files: [file] } });
+  play.click();
+  await flush();
+  assert.match(error.textContent, /Choose an audio or video file/);
+});
+
+test("an uploaded file with a sample name keeps its own label, including after edits", async t => {
+  const { $, drop } = openPanel(t, { site: true });
+  await drop(new File([note()], "podcast-sample.mp3", { type: "audio/mpeg" }));
+  assert.equal($("#tx-meta").textContent, "podcast-sample.mp3 · 5 words");
+  $("#tx-edit").click();
+  $("#tx-editor").value = "Check the map.";
+  $("#tx-edit").click();
+  assert.equal($("#tx-meta").textContent, "podcast-sample.mp3 · 3 words");
+});
+
+test("the file warning names audio and video and leaves a previous transcript available", async t => {
+  const { $, drop, heard } = openPanel(t, { site: true });
+  await drop(note());
+  const file = new File(["words"], "draft.txt", { type: "text/plain" });
+  $("#tx-drop").dispatchEvent({ type: "drop", preventDefault() {}, dataTransfer: { files: [file] } });
+  assert.match($("#tx-err").textContent, /audio or video.*MP4/);
+  assert.equal($("#tx-output").textContent, heard);
+  assert.equal($("#tx-txtBtn").disabled, false);
+});
 
 test("recording places Cancel before Stop so Stop stays in Record's column, and Cancel drops the take", async t => {
   const { $ } = openPanel(t);
@@ -101,4 +212,26 @@ test("a chat says how much the model downloads, and quietly offers a browser whe
   assert.equal(help.hidden, false);
   assert.equal(help.querySelector("a").textContent, "tooldrawer.app");
   assert.equal(help.getAttribute("role"), "status", "an alert would interrupt");
+});
+
+test("a long file name keeps its word count, and both parts are plain text", async t => {
+  const { $, drop, heard } = openPanel(t, { site: true });
+  const name = "a long recording name from the harbour planning meeting <b>.wav";
+  await drop(new File([new Uint8Array(4000)], name, { type: "audio/wav" }));
+  const [label, count] = $("#tx-meta").children;
+  assert.equal(label.textContent, name);
+  assert.equal(count.textContent, ` · ${heard.split(/\s+/).length} words`);
+  assert.equal($("#tx-meta").title, name);
+});
+
+test("a list fades at the bottom only while there is more below", () => {
+  const classes = new Map(), on = {};
+  const box = { scrollHeight: 400, clientHeight: 220, scrollTop: 0,
+    classList: { toggle: (name, yes) => classes.set(name, yes) }, addEventListener: (type, run) => { on[type] = run; } };
+  fadeMore(box);
+  on.scroll();
+  assert.equal(classes.get("has-more"), true);
+  box.scrollTop = 180;
+  on.scroll();
+  assert.equal(classes.get("has-more"), false);
 });

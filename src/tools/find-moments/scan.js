@@ -7,8 +7,13 @@ const MAX_VIDEO_SECONDS = MAX_VIDEO_MINUTES * 60;
 const MAX_AUDIO_DECODE_BYTES = 180 * 1024 * 1024;
 const BATCH_SIZE = 8;
 
-export function loadVideoMetadata(video, url, signal) {
-  return new Promise((resolve, reject) => {
+// Some MP4s start partway into the file clock. At loadedmetadata Chrome
+// still shows zero. Its first decoded picture tells us where zero really is.
+const starts = new WeakMap();
+
+export async function loadVideoMetadata(video, url, signal) {
+  starts.delete(video);
+  const meta = await new Promise((resolve, reject) => {
     const cleanup = () => {
       clearTimeout(timer);
       video.onloadedmetadata = null;
@@ -39,7 +44,7 @@ export function loadVideoMetadata(video, url, signal) {
       }
       if (!(video.videoWidth > 0 && video.videoHeight > 0)) {
         reject(Object.assign(
-          new Error("This file has no video track. Choose a video file such as MP4, MOV or WebM."),
+          new Error("There is no picture in this file. Choose a video."),
           { code: "unsupported_format" },
         ));
         return;
@@ -58,13 +63,27 @@ export function loadVideoMetadata(video, url, signal) {
     video.src = url;
     video.load();
   });
+  if (video.readyState < 2) await seekVideo(video, 0.001, signal);
+  const start = video.currentTime > 0.001 ? video.currentTime : 0;
+  if (start) starts.set(video, start);
+  return { ...meta, start };
 }
 
-export function seekVideo(video, timeSec, signal) {
+export async function seekVideo(video, timeSec, signal) {
+  const target = Math.max(0, timeSec) + (starts.get(video) || 0);
+  // Chrome can initially report the length instead of the last timestamp.
+  // Seeking near that limit makes the remaining pictures accessible.
+  if (target > video.duration && starts.has(video)) await seekFrame(video, video.duration, signal);
+  await seekFrame(video, target, signal);
+}
+
+function seekFrame(video, timeSec, signal) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const target = Math.max(0, Math.min(timeSec, Math.max(0, (video.duration || 0) - 0.02)));
-    if (Math.abs(video.currentTime - target) < 0.02 && video.readyState >= 2) {
+    // Back off only at EOF. A 20 ms guard skips the last picture at 60 fps.
+    const end = video.duration || 0;
+    const target = Math.max(0, timeSec < end ? timeSec : end - 0.001);
+    if (!video.seeking && video.currentTime === target && video.readyState >= 2) {
       resolve();
       return;
     }
@@ -78,24 +97,23 @@ export function seekVideo(video, timeSec, signal) {
       cleanup();
       reject(signal.reason || Object.assign(new Error("Cancelled"), { name: "AbortError" }));
     };
-    const timer = setTimeout(() => {
+    // A timeout or a rejected seek leaves the old frame on the canvas. Never
+    // index it at the requested time or offer it as a matching picture.
+    const failed = () => {
       cleanup();
-      resolve();
-    }, SEEK_TIMEOUT_MS);
+      reject(Object.assign(new Error("Could not decode frames from this video."), { code: "decode_failed" }));
+    };
+    const timer = setTimeout(failed, SEEK_TIMEOUT_MS);
     video.onseeked = () => {
       cleanup();
       resolve();
     };
-    video.onerror = () => {
-      cleanup();
-      reject(Object.assign(new Error("Could not decode frames from this video."), { code: "decode_failed" }));
-    };
+    video.onerror = failed;
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       video.currentTime = target;
     } catch {
-      cleanup();
-      resolve();
+      failed();
     }
   });
 }
@@ -148,7 +166,27 @@ export async function tryDecodeAudioRms(file, timestamps, stepSec, signal) {
   }
 }
 
-export async function scanFrames(file, video, timestamps, stepSec, { signal, ready, encode, thumbnail, onBatch, onFrame }) {
+/**
+ * Whether a player shows a picture from after the time it was sent to. While one picture stays on
+ * screen for long, Chrome can skip to the next one. Safari's engine shows the right picture.
+ */
+function skippedAhead(video) {
+  let shown;
+  try {
+    shown = new VideoFrame(video);
+    return shown.timestamp / 1e6 > video.currentTime + 0.005;
+  } catch {
+    return false; // Not every browser can say.
+  } finally {
+    shown?.close();
+  }
+}
+
+/**
+ * `pictureAt(t)` reads from the file the picture that belongs at a time, `{ sample, from }`, for the
+ * times the player skips. Those frames also have `at`, where the player can show that picture.
+ */
+export async function scanFrames(file, video, timestamps, stepSec, { signal, ready, encode, thumbnail, pictureAt, onBatch, onFrame }) {
   const clipCanvas = document.createElement("canvas");
   clipCanvas.width = CLIP_SIZE;
   clipCanvas.height = CLIP_SIZE;
@@ -157,6 +195,7 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, rea
   clipCtx.imageSmoothingQuality = "high";
 
   const frames = [];
+  let held;
   // Keep the full file read and audio decode out of session startup. Only
   // the browser panel may supply a pending init. CLI callers are ready.
   const decode = () => signal?.aborted ? null : tryDecodeAudioRms(file, timestamps, stepSec, signal);
@@ -169,11 +208,21 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, rea
       for (let i = 0; i < count; i++) {
         const t = timestamps[start + i];
         await seekVideo(video, t, signal);
-        signal?.throwIfAborted();
-        clipCtx.drawImage(video, 0, 0, CLIP_SIZE, CLIP_SIZE);
-        const rgba = clipCtx.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE).data;
-        pixels.set(rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE), i * stride);
-        frames.push({ t, thumb: thumbnail?.(), audioRms: null });
+        const read = skippedAhead(video) && await pictureAt?.(t);
+        try {
+          if (read && read.from !== held?.from) {
+            await seekVideo(video, read.from + 0.001, signal);
+            held = { from: read.from, at: Math.max(0, read.from + (skippedAhead(video) ? -0.001 : 0.001)) };
+          }
+          signal?.throwIfAborted();
+          const draw = (g, width, height) => read ? read.sample.draw(g, 0, 0, width, height) : g.drawImage(video, 0, 0, width, height);
+          draw(clipCtx, CLIP_SIZE, CLIP_SIZE);
+          const rgba = clipCtx.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE).data;
+          pixels.set(rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE), i * stride);
+          frames.push({ t, thumb: thumbnail?.(draw), audioRms: null, ...(read && { at: held.at }) });
+        } finally {
+          if (read) read.sample.close();
+        }
         if (i + 1 < count) await onFrame?.(frames.length / timestamps.length);
       }
       if (start === 0 && ready) {

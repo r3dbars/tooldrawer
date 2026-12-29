@@ -32,10 +32,25 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   panel.className = "library";
   const search = el("input");
   search.type = "search";
-  search.placeholder = "Search all " + startingTools.length + " tools";
+  search.placeholder = startingTools.length === 1 ? "Search tools" : "Search all " + startingTools.length + " tools";
   search.setAttribute("aria-label", "Search ToolDrawer");
+  const clearSearch = button("", () => {
+    control("library.search_clear");
+    search.value = "";
+    draw();
+    search.focus({ preventScroll: true });
+  });
+  clearSearch.className = "dr-clear";
+  clearSearch.setAttribute("aria-label", "Clear search");
+  clearSearch.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+  const searchBox = el("div", "lib-search");
+  searchBox.append(search, clearSearch);
   const filters = el("div", "lib-filters");
   const results = el("div", "lib-results");
+  const markMore = () => {
+    results.className = results.scrollTop + results.clientHeight < results.scrollHeight - 2 ? "lib-results more" : "lib-results";
+  };
+  results.onscroll = markMore;
   const heading = el("h2", "", "What would you like to do?");
   const privacy = el("p", "", "No extra subscription. Choose files here to process them on your device.");
   if (!canCompile()) privacy.textContent = "This view blocks some local models. If a tool cannot run here, open it in your browser.";
@@ -56,6 +71,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   function draw() {
     for (const tab of filters.children) tab.setAttribute("aria-pressed", String(tab.textContent === filter));
     const q = search.value.trim();
+    clearSearch.hidden = !search.value;
     const listed = filter === "All" ? startingTools : list(filter.toLowerCase()).map(toolById);
     const { tools, message } = found = rankTools(q, listed);
     results.replaceChildren();
@@ -108,6 +124,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
           const y = results.scrollTop;
           draw();
           results.scrollTop = y;
+          markMore();
           (results.querySelector('[data-pin="' + tool.id + '"]') || search).focus({ preventScroll: true });
         });
         star.className = "lib-star";
@@ -119,9 +136,11 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
       }
     }
     section(message || (q ? "Search results" : filter === "All" ? "Start here" : filter), tools);
-    if (!tools.length) results.append(el("p", "", filter === "Favorites" ? "Select the star next to a tool to keep it here." : "Tools you open will appear here."));
+    if (!tools.length) results.append(el("p", "", q ? filter === "Favorites" ? "No favorites match." : "No recent tools match." :
+      filter === "Favorites" ? "Select the star next to a tool to keep it here." : "Tools you open will appear here."));
     status.textContent = [message, tools.length === 1 ? "1 tool" : tools.length + " tools"].filter(Boolean).join(" ");
     results.scrollTop = 0;
+    markMore();
   }
   let pickRank = false;
   search.oninput = () => { pickRank = true; draw(); };
@@ -169,7 +188,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
       report.textContent = "Copy diagnostics";
     }
   };
-  panel.append(heading, privacy, search, filters, results, status, settings);
+  panel.append(heading, privacy, searchBox, filters, results, status, settings);
   return { onActivate() {
     search.value = "";
     filter = "All";

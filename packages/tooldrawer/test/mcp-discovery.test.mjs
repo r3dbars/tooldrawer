@@ -74,6 +74,18 @@ describe("scalable local discovery and two-stage stdio MCP", () => {
       assert.deepEqual(tools.map((t) => t.name).sort(), ["find_tool", "run_batch", "run_tool"]);
       const batch = tools.find(t => t.name === "run_batch");
       assert.deepEqual(batch.inputSchema.properties.steps.items.enum, BATCH.jsonSchema.input.properties.steps.items.enum);
+      assert.match(batch.description, /run_tool/);
+      assert.equal(batch.inputSchema.properties.dryRun.type, "boolean");
+      const preview = await callHandler({
+        method: "tools/call",
+        params: { name: "run_batch", arguments: {
+          inputs: [new URL("missing-preview-input.wav", import.meta.url).href],
+          steps: ["clean_audio"], outputDir: new URL("private-output/", import.meta.url).href, dryRun: true,
+        } },
+      }, {});
+      assert.doesNotMatch(JSON.stringify(preview), /file:\/\/|private-output|missing-preview-input/);
+      assert.equal(preview.structuredContent.readiness.status, "no-work");
+      assert.deepEqual(preview.structuredContent.items, [{ index: 1, reason: "missing_input" }]);
 
       const bytes = Buffer.byteLength(JSON.stringify(tools));
       assert.ok(bytes < 7_000, `two-stage tools/list should stay compact, got ${bytes} bytes`);

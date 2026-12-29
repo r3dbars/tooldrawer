@@ -23,6 +23,7 @@ test("@craft All tools supports job-first search, category filters and keyboard 
   await expect(showOther).toBeVisible();
   await showOther.click();
   await expect(visible).toHaveCount(Object.keys(websiteApps).length);
+  await expect(visible.nth(1)).toBeFocused();
 
   // Escape clears search and restores curated order.
   await search.focus();
@@ -51,7 +52,88 @@ test("@craft All tools supports job-first search, category filters and keyboard 
   await expect(visible.first()).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/clean-audio$/);
+  await page.goBack();
+  await expect(page.locator('#tools a[data-tool="clean-audio"]')).toBeFocused();
+  expect(await page.evaluate(() => JSON.stringify([location.href, history.state, localStorage, sessionStorage])))
+    .not.toContain("remove hiss");
 });
+
+test("@craft offscreen tools are named before scrolling at high zoom", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 225 });
+  await page.goto("/tools");
+  const client = await page.context().newCDPSession(page);
+  try {
+    const { nodes } = await client.send("Accessibility.getFullAXTree");
+    const links = nodes.filter(n => !n.ignored && n.role.value === "link");
+    for (const name of Object.values(websiteApps)) {
+      expect(links.some(link => link.name?.value.startsWith(name)), name).toBe(true);
+    }
+  } finally {
+    await client.detach();
+  }
+});
+
+test("@craft focus stays below the sticky search on a narrow directory", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/tools");
+  const cards = page.locator("#tools a.tool");
+  for (const key of ["ArrowUp", "Shift+Tab"]) {
+    await cards.last().focus();
+    for (let i = await cards.count() - 2; i >= 0; i--) {
+      await page.keyboard.press(key);
+      await expect(cards.nth(i)).toBeFocused();
+      expect(await cards.nth(i).evaluate(card =>
+        card.getBoundingClientRect().top >= document.getElementById("dirControls").getBoundingClientRect().bottom,
+      )).toBe(true);
+    }
+  }
+});
+
+// Delay only the ranker. Native links are usable while it is loading.
+async function delayRanking(page, type) {
+  await page.goto("/tools");
+  const held = Promise.withResolvers();
+  const intercept = async route => {
+    const response = await route.fetch();
+    if ((await response.text()).includes("rankTools")) held.resolve({ route, response });
+    else await route.fulfill({ response });
+  };
+  await page.route("**/chunk-*.js", intercept);
+  const search = page.getByRole("searchbox", { name: "Search tools" });
+  await type(search);
+  const { route, response } = await held.promise;
+  await route.fulfill({ response });
+  await page.evaluate(async url => { await import(url); }, response.url());
+  await page.unroute("**/chunk-*.js", intercept);
+}
+
+test("@craft directory keeps the focused result when ranking finishes", async ({ page }) => {
+  const first = page.locator('#tools a[data-tool="voice"]');
+  await delayRanking(page, async search => {
+    await search.fill("Text to Speech");
+    await search.press("ArrowDown");
+    await expect(first).toBeFocused();
+  });
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/voice$/);
+});
+
+for (const action of ["editing", "leaving"]) {
+  test(`@craft directory cancels a pending Enter after ${action} the search`, async ({ page }) => {
+    await delayRanking(page, async search => {
+      await search.fill("transcirbe");
+      await search.press("Enter");
+      if (action === "editing") {
+        await search.fill("photo");
+        await search.fill("transcirbe");
+      } else await search.press("Tab");
+    });
+    await expect(page.locator("#tools a.tool:visible").first()).toHaveAttribute("data-tool", "transcribe");
+    await expect(page.locator(action === "editing" ? "#dirSearch" : "#dirClear")).toBeFocused();
+    await expect(page).toHaveURL(/\/tools$/);
+  });
+}
 
 test("@craft All tools keeps direct links working with JavaScript disabled", async ({ browser, baseURL }) => {
   const ctx = await browser.newContext({ baseURL, javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
