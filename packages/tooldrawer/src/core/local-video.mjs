@@ -56,10 +56,10 @@ async function analyze(pcm, wordsOnly, offline, signal, tell) {
 
 // The video and transcript commands must use identical samples for the same
 // video. Bound the pipe even for an input with incorrect duration metadata.
-export async function videoPcm(path, signal) {
+export async function videoPcm(path, signal, clock = []) {
   const limit = 1800 * 16000;
   try {
-    const { stdout } = await execute("ffmpeg", ["-v", "error", "-nostdin", ...source(path),
+    const { stdout } = await execute("ffmpeg", ["-v", "error", "-nostdin", ...clock, ...source(path),
       "-vn", "-map", "0:a:0", "-af", VIDEO_AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], {
       signal, encoding: "buffer", maxBuffer: (limit + 16000) * 4,
     });
@@ -265,8 +265,12 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
             // -t stops new frames but a final frame can still last a whole
             // camera interval, even when the preview ends on black.
             const endUs = Math.round(expectedDuration * 1e6);
-            if (separateAudio) args.push("-af", `atrim=start=${tailStartUs}us,asetpts=PTS-round(${tailStartUs}/1000000/TB)`);
-            else if (tail !== "silent") args.push("-af", `atrim=start=${from},asetpts=PTS-STARTPTS`);
+            // FFmpeg 8 also decodes the silent padding after the last real AAC
+            // sample. End where the file says its sound does, on each clock.
+            const soundEnd = Number(audioStream?.start_time) + Number(audioStream?.duration);
+            const stop = origin => tail === "crossing" ? `:end=${Math.ceil((soundEnd - origin) * 1e6)}us` : "";
+            if (separateAudio) args.push("-af", `atrim=start=${tailStartUs}us${stop(0)},asetpts=PTS-round(${tailStartUs}/1000000/TB)`);
+            else if (tail !== "silent") args.push("-af", `atrim=start=${from}${stop(Number(info.format.start_time ?? 0))},asetpts=PTS-STARTPTS`);
             args.push("-t", String(expectedDuration),
               "-bsf:v", `setts=duration='if(gt(NEXT_PTS,PTS),NEXT_PTS,${endUs})-PTS'`);
           }

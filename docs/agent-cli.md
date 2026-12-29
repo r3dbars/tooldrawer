@@ -840,6 +840,8 @@ The command above returns a [short receipt](#short-replies-for-saved-files) with
 }
 ```
 
+`durationSec` is how long the new video plays, to the end of its picture or sound, whichever is later. With `--analyze-only` it is the original's length.
+
 A 720p source saves at 720x1280. A 1080p or larger one saves at 1080x1920, unless `--size` (`720` or `1080`) overrides it. `scenes` lists each scene with its number, timing, layout (`follow`, `split`, `slides`, `fit`), framed `speaker` side (`left`, `right`, `middle` or `null`), present `people` (`speaking` is `null` when it was not checked, for example with one face in the picture), planner reason (`why`), and `edited: true` when modified by an override. `speakerCuts` counts the times the frame moved to another person inside a shot. `wholePictureScenes` counts scenes shown whole because there was nobody to follow. `layout` is what the result used: `follow`, `split`, `fit` or `mixed`.
 
 A result can be saved and still need a look. These fields appear only then, in the short reply too:

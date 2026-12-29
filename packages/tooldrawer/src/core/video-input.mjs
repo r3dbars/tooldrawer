@@ -32,7 +32,7 @@ export async function ensureReadableVideo(inputPath, signal) {
 }
 
 const execute = promisify(execFile);
-const entries = "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,nb_frames,sample_rate,start_time,duration:stream_disposition=attached_pic:stream_side_data=rotation:format=format_name,start_time,duration";
+const entries = "stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,nb_frames,sample_rate,initial_padding,start_time,duration:stream_disposition=attached_pic:stream_side_data=rotation:format=format_name,start_time,duration";
 
 // FFmpeg also lists cover art on an audio recording as a video stream.
 export function videoTrack(streams) {
@@ -60,6 +60,23 @@ export function probeVideo(path, signal, saved = false) {
     if (saved) throw new ToolError("Could not verify the saved video.", { hint: "Check the available disk space and try saving again." });
     throw unreadableVideo();
   });
+}
+
+// When the first real sound plays, on the file's own clock. Opus starts with a
+// few milliseconds that only prepare the decoder and are never played.
+export async function firstSound(path, signal) {
+  const { stdout } = await execute("ffprobe", ["-v", "error", "-select_streams", "a:0", "-read_intervals", "%+#4",
+    "-show_entries", "frame=pts_time", "-of", "json", ...source(path)], { signal });
+  return Number(JSON.parse(stdout).frames?.[0]?.pts_time);
+}
+
+// Where a track really ends, on the file's own clock. WebM states one length for
+// the whole file, so this reads every packet without decoding any.
+export async function trackEnd(path, track, signal) {
+  const { stdout } = await execute("ffprobe", ["-v", "error", "-select_streams", track, "-show_entries", "packet=pts_time,duration_time",
+    "-of", "json", ...source(path)], { signal, maxBuffer: 64 << 20 });
+  return JSON.parse(stdout).packets.reduce((end, { pts_time: at, duration_time: lasts }) =>
+    at === undefined ? end : Math.max(end, Number(at) + (Number(lasts) || 0)), -Infinity);
 }
 
 export function checkVideoSize({ width, height }, duration, maxMinutes) {

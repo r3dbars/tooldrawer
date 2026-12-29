@@ -125,6 +125,14 @@ jobs:
       - name: Check (package tests)
         run: npm run check -- --part package
 
+      # The package tests above skip every FFmpeg test: this machine starts without it, as many people's do.
+      # Then run the picture and sound timing tests with Ubuntu's own FFmpeg. A skip fails.
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Video timing with Ubuntu's FFmpeg
+        run: node scripts/test-video-timing.mjs
+
       # Keep only immutable content-addressed <sha256>.bin weights in the shared
       # cache: strip derived analyses, report-day state, locks, partials and links.
       - name: Prune transient files before saving model cache
