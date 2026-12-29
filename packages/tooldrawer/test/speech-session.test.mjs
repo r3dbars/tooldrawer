@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import * as ort from "onnxruntime-node";
+import * as ort from "../src/core/ort.mjs";
 import { encodeWav } from "../src/shared/encode-wav.js";
 import { voiceSessionCache } from "../src/tools/speak.mjs";
 

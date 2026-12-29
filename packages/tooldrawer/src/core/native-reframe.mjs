@@ -71,7 +71,7 @@ async function* frames(path, filter, bytes, signal, seek = []) {
 }
 
 export async function trackSpeakers(path, video, { offline, signal, tell }) {
-  const ort = await import("onnxruntime-node");
+  const ort = await import("./ort.mjs");
   const models = await reframeModels(), sessions = new Set();
   const runtime = () => ({
     Tensor: ort.Tensor,

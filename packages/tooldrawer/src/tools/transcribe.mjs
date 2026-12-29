@@ -1,5 +1,5 @@
 import os from "node:os";
-import * as ort from "onnxruntime-node";
+import * as ort from "../core/ort.mjs";
 import { step as stageStep } from "../core/stage.mjs";
 import { fetchAsset } from "../core/assets.mjs";
 import { clock, openAudio, SampleQueue } from "../core/audio.mjs";

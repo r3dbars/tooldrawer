@@ -5,7 +5,7 @@
 // Any doubt about a route's answer sends the whole photo to the next one, and the
 // plain path comes last (see upscale.mjs).
 import { cpus } from "node:os";
-import ort from "onnxruntime-node";
+import ort from "./ort.mjs";
 
 // A route can stop answering without an error.
 const PATIENCE_MS = 20000;

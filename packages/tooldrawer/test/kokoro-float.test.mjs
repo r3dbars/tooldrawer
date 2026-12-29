@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import * as ort from "onnxruntime-node";
+import * as ort from "../src/core/ort.mjs";
 import { fetchAsset } from "../src/core/assets.mjs";
 import { deliveryFields, trackDelivery } from "../src/core/diagnostics.mjs";
 import { floatConvolutions } from "../src/core/kokoro-float.mjs";

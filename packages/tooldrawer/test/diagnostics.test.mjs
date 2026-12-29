@@ -237,7 +237,7 @@ test("a failed run names the step it failed in, and every row carries cohort lab
   t.mock.method(globalThis, "fetch", async (_url, options) => { rows.push(JSON.parse(options.body)); return new Response(null, {status:204}); });
   const { step, LOCAL_STAGES } = await import("../src/core/stage.mjs");
   const { ensureReadableFile, writeOutputFile } = await import("../src/core/io.mjs");
-  const ort = (await import("onnxruntime-node")).default;
+  const ort = (await import("../src/core/ort.mjs")).default;
   const fail = (tool, run) => measure(tool, "0.6.0", null, false, run).catch(() => {});
 
   // The model file arrives, then onnxruntime refuses it: model_session.

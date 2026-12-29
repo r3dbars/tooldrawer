@@ -2,7 +2,7 @@
 import { browserIndex } from "./find-moments-browser.mjs";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import ort from "onnxruntime-node";
+import ort from "../core/ort.mjs";
 import sharp from "sharp";
 import { noteModel } from "../core/diagnostics.mjs";
 import { imageError } from "../core/image-error.mjs";

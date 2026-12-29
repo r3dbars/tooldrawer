@@ -377,6 +377,10 @@ Test runners that also set `TOOLDRAWER_QA_RUN` to a ToolDrawer QA run id (ten lo
 letters or digits, optionally `-` and a host label) send their reports marked
 as audit traffic for that run, so they never count as usage.
 
+ONNX Runtime, the library that runs most models, has its own usage reports to
+Microsoft. ToolDrawer turns them off for the whole Node.js process before the
+library loads. You don't need to set anything.
+
 ## Call it from Node.js
 
 Install with `npm install tooldrawer`. Save this as `example.mjs` and run `node example.mjs`.
@@ -390,6 +394,8 @@ console.log(transcript.text);
 ```
 
 The other tools are available as `cutout`, `cleanAudio`, `upscale`, `editVideo`, `addCaptions`, `reframeVideo`, `findMoments`, `identifySpeakers` and `removeMusic`. For subtitles timed to a shorter video, pass the `path` from `editVideo` to `transcribe` as `inputPath`.
+
+To import ToolDrawer inside a `worker_threads` worker, start the parent process with `ORT_DISABLE_TELEMETRY=1`, or set `process.env.ORT_DISABLE_TELEMETRY = "1"` in its main thread first. Otherwise the import stops with an error, because a worker can't turn those reports off by itself.
 
 ## Contributing
 
