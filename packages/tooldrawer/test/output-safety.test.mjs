@@ -630,8 +630,8 @@ describe("output path safety", () => {
     assert.equal(code, 2);
     assert.match(json.error.message, /output path is the input file/);
     const options = { overwrite: true, inputPaths: [clip, picture] };
-    await assert.rejects(exportMomentClip(clip, video, 0, 1, options), /output path is the input file/);
-    await assert.rejects(exportMomentThumbnail(clip, picture, 0, options), /output path is the input file/);
+    await assert.rejects(exportMomentClip(clip, video, 0, 1, { ...options, seek: { frame: 0, from: 0 } }), /output path is the input file/);
+    await assert.rejects(exportMomentThumbnail(clip, picture, { frame: 0, from: 0 }, options), /output path is the input file/);
     for (const file of [picture, report, video]) assert.equal(await readFile(file, "utf8"), "keep this picture");
   });
 

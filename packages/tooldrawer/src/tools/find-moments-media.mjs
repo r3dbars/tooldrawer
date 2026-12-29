@@ -68,32 +68,40 @@ export async function checkAndProbeVideo(inputPath, signal) {
 
 export async function streamEncodeVideoFrames(
   inputPath,
-  { fps, startSec, endSec, estimatedFrames, maxFrames, encodeBatch, signal, onProgress },
+  { fps, startSec, frameCount, encodeBatch, signal, onProgress },
 ) {
   signal?.throwIfAborted();
-  const frameLimit = Number.isInteger(maxFrames) && maxFrames > 0 ? maxFrames : Infinity;
-  const args = ["-v", "error", "-nostdin"];
-  if (startSec > 0) args.push("-ss", String(startSec));
-  if (Number.isFinite(endSec) && endSec > startSec) args.push("-to", String(endSec));
+  // The picture on screen at the start can be stored long before it.
+  const from = startSec > 0 ? (await exportFrameTimes(inputPath, [startSec], signal)).seeks.get(startSec).from : 0;
   // Align FFmpeg's fps filter bin boundaries with browser <video>.currentTime
   // (largest pts <= target). Default round=near sends exact half-step frames
   // (idx + 0.5)/fps into the next bin, picking 1 source frame early on 24/30/60
   // fps streams. Shifting PTS by -100 us in AVTB microseconds keeps exact ties
   // in bin idx without affecting non-boundary frames.
-  args.push(
-    "-i",
-    inputPath,
+  // Count from the start even when the first picture comes later, and hold the
+  // last picture, which is stored once however long it stays on screen. The fps
+  // filter drops a last picture that ends inside its bin, so hold it before too.
+  const args = [
+    "-v",
+    "error",
+    "-nostdin",
+    ...landingInput(inputPath, from),
+    "-map",
+    "0:v:0",
     "-vf",
-    `settb=AVTB,setpts=PTS-100,fps=${fps},format=rgb24,scale=${CLIP_SIZE}:${CLIP_SIZE}:flags=area`,
-  );
-  if (Number.isFinite(frameLimit)) args.push("-frames:v", String(frameLimit));
-  args.push(
+    `settb=AVTB,setpts='max(PTS-${Math.round(startSec * 1e6)},0)-100',` +
+      `tpad=stop_duration=${1 / fps}:stop_mode=clone,fps=${fps}:start_time=0,format=rgb24,` +
+      `scale=${CLIP_SIZE}:${CLIP_SIZE}:flags=area,tpad=stop=-1:stop_mode=clone`,
+    "-frames:v",
+    String(frameCount),
+    "-fps_mode",
+    "passthrough",
     "-pix_fmt",
     "rgb24",
     "-f",
     "rawvideo",
     "pipe:1",
-  );
+  ];
 
   const child = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "ignore"] });
   let spawnErr = null;
@@ -119,10 +127,8 @@ export async function streamEncodeVideoFrames(
   const embeddings = [];
   let dim = 512;
   let batch = [];
-  let acceptedFrames = 0;
   let frameBuf = Buffer.allocUnsafe(FRAME_BYTES);
   let frameOffset = 0;
-  const estTotal = Math.max(1, Math.round(estimatedFrames || 1));
 
   async function flushBatch() {
     if (!batch.length) return;
@@ -132,11 +138,10 @@ export async function streamEncodeVideoFrames(
     dim = encoded.dim;
     for (const emb of encoded.embeddings) embeddings.push(emb);
     const done = embeddings.length;
-    const denom = Math.max(estTotal, done);
     emitProgress(onProgress, {
       stage: "index",
-      message: `Indexing video frames (${done}/${denom})`,
-      progress: 0.36 + 0.49 * Math.min(1, done / denom),
+      message: `Indexing video frames (${done}/${frameCount})`,
+      progress: 0.36 + 0.49 * Math.min(1, done / frameCount),
     });
   }
 
@@ -151,14 +156,9 @@ export async function streamEncodeVideoFrames(
         frameOffset += take;
         offset += take;
         if (frameOffset === FRAME_BYTES) {
-          if (acceptedFrames < frameLimit) {
-            acceptedFrames++;
-            batch.push(frameBuf);
-            frameBuf = Buffer.allocUnsafe(FRAME_BYTES);
-            if (batch.length >= BATCH_SIZE) {
-              await flushBatch();
-            }
-          }
+          batch.push(frameBuf);
+          frameBuf = Buffer.allocUnsafe(FRAME_BYTES);
+          if (batch.length >= BATCH_SIZE) await flushBatch();
           frameOffset = 0;
         }
       }
@@ -358,9 +358,11 @@ export function indexCachePath({ modelSha256, filePath, size, mtimeMs, fps, star
       JSON.stringify({
         v: INDEX_CACHE_VERSION,
         engine,
-        // Older browser scans could score the previous picture or miss a delayed start.
-        // Native indexes use a separate decoder and can keep their existing keys.
-        browserClock: engine === "browser" ? 2 : undefined,
+        // Older browser scans could score the previous picture, miss a delayed start, or take the
+        // next slide for one that stays on screen for long.
+        browserClock: engine === "browser" ? 3 : undefined,
+        // Older native scans could miss a long last picture, or count from a late first one.
+        nativeClock: engine === "browser" ? undefined : 2,
         model: modelSha256,
         file: filePath,
         size,
@@ -428,20 +430,36 @@ export async function writeIndexCache(cachePath, { durationSec, fps, frames, dim
   }
 }
 
-// Accurate seek skips the frame already on screen. Seek to the preceding
-// keyframe instead, then stop after the first frame beyond the requested time.
-// One keyframe interval often covers both the clip start and its thumbnail.
+// Start decoding at a proven landing, or at the beginning, on the source clock.
+function landingInput(inputPath, from) {
+  return [...(from > 0 ? ["-ss", String(from), "-noaccurate_seek"] : []), "-copyts", "-start_at_zero", "-i", inputPath];
+}
+
+// Drop what the landing decodes before the picture. Its time is in whole microseconds.
+const fromPicture = frame => `settb=1/1000000000,trim=start_pts=${Math.round(frame * 1e6) * 1000}`;
+
+/**
+ * Finds the picture on screen at each time: `frame`, when it starts, and `from`, a seek that is
+ * known to decode it. Accurate seek skips that picture, so land on a key frame before it and stop
+ * after the first picture beyond the requested time. One landing often covers a clip's start and
+ * its thumbnail.
+ *
+ * Key frames are found by the order pictures are stored in. When one stays on screen for long, the
+ * next key frame can be stored before the requested time but shown after it. Then land earlier.
+ * `last` is the last picture's time, if a requested time reached it.
+ */
 export async function exportFrameTimes(inputPath, times, signal) {
   const seeks = new Map();
   let last = Infinity;
   const pending = [...new Set(times)].sort((a, b) => a - b);
+  let back = 0;
   while (pending.length) {
     const time = pending.at(-1);
     const target = Math.round(time * 1e9);
+    const from = Math.max(0, time - back);
     // Write only frame timestamps to stdout, independent of FFmpeg log formatting.
     const { stdout } = await execFileAsync("ffmpeg", [
-      "-v", "error", "-nostdin", "-ss", String(time), "-noaccurate_seek",
-      "-copyts", "-start_at_zero", "-i", inputPath, "-map", "0:v:0",
+      "-v", "error", "-nostdin", ...landingInput(inputPath, from), "-map", "0:v:0",
       "-vf", [
         "settb=1/1000000000",
         "metadata=mode=add:key=frame:value=1",
@@ -449,27 +467,40 @@ export async function exportFrameTimes(inputPath, times, signal) {
         `select='gt(pts,${target})'`,
       ].join(","),
       "-frames:v", "1", "-fps_mode", "passthrough", "-f", "null", "-",
-    ], { signal, maxBuffer: 4 * 1024 * 1024 });
+    ], { signal, maxBuffer: 4 * 1024 * 1024 }).catch(err => {
+      signal?.throwIfAborted();
+      if (err.code === "ENOENT") throw ffmpegMissingError();
+      throw unreadableVideo();
+    });
     const frames = Array.from(stdout.matchAll(/^frame:\d+\s+pts:\s*(\d+)/gm), m => Number(m[1]));
+    if (from > 0 && !(frames[0] <= target)) {
+      back = back * 2 || 1;
+      continue;
+    }
+    back = 0;
     if (!frames.length) {
       throw inputError("Could not locate the video frame.", "Check that the video plays at the requested time.");
     }
-    // Audio may start before the first picture. Earlier times have no frame
-    // to seek to, but can still be valid padding before a visible peak.
-    if (frames[0] > target) break;
     // Floor to FFmpeg's microsecond seek precision only after comparing PTS.
-    if (frames.at(-1) <= target) last = Math.floor(frames.at(-1) / 1000) / 1e6;
+    const seconds = pts => Math.floor(pts / 1000) / 1e6;
+    // Audio may start before the first picture. Earlier times show that picture.
+    if (frames[0] > target) {
+      for (const early of pending) seeks.set(early, { frame: seconds(frames[0]), from });
+      break;
+    }
+    if (frames.at(-1) <= target) last = seconds(frames.at(-1));
     while (pending.length && Math.round(pending.at(-1) * 1e9) >= frames[0]) {
       const requested = pending.pop();
       while (frames.at(-1) > Math.round(requested * 1e9)) frames.pop();
-      const seek = Math.floor(frames.at(-1) / 1000) / 1e6;
-      seeks.set(Math.min(requested, last), seek);
+      const seek = { frame: seconds(frames.at(-1)), from };
+      seeks.set(requested, seek);
+      if (seek.frame === last) seeks.set(last, seek);
     }
   }
   return { seeks, last };
 }
 
-export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal, stage, inputPaths = [inputPath], seek = startSec, hasAudio }) {
+export async function exportMomentClip(inputPath, outPath, startSec, endSec, { overwrite, signal, stage, inputPaths = [inputPath], seek, hasAudio }) {
   const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths });
   const dir = dirname(target);
   await mkdir(dir, { recursive: true });
@@ -495,19 +526,14 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
     "-y",
     "-progress",
     "pipe:1",
-    "-ss",
-    String(seek),
-    "-copyts",
-    "-start_at_zero",
-    "-i",
-    inputPath,
+    ...landingInput(inputPath, seek.from),
     ...audioInput,
     "-map",
     "0:v:0",
     "-map",
     hasAudio ? "1:a" : "0:a?",
     "-vf",
-    `settb=1/1000000000,trim=end_pts=${end * 1000},settb=AVTB,setpts='if(eq(N,0),0,PTS-${start})'`,
+    `${fromPicture(seek.frame)}:end_pts=${end * 1000},settb=AVTB,setpts='if(eq(N,0),0,PTS-${start})'`,
     "-fps_mode",
     "passthrough",
     "-enc_time_base:v",
@@ -556,7 +582,7 @@ export async function exportMomentClip(inputPath, outPath, startSec, endSec, { o
   }
 }
 
-export async function exportMomentThumbnail(inputPath, outPath, peakSec, { overwrite, signal, stage, inputPaths = [inputPath] }) {
+export async function exportMomentThumbnail(inputPath, outPath, seek, { overwrite, signal, stage, inputPaths = [inputPath] }) {
   const target = await assertOutputPathAllowed(outPath, { overwrite, inputPaths });
   const { stdout } = await execFileAsync(
     "ffmpeg",
@@ -564,10 +590,13 @@ export async function exportMomentThumbnail(inputPath, outPath, peakSec, { overw
       "-v",
       "error",
       "-nostdin",
-      "-ss",
-      String(Math.max(0, peakSec)),
-      "-i",
-      inputPath,
+      ...landingInput(inputPath, seek.from),
+      "-map",
+      "0:v:0",
+      "-vf",
+      fromPicture(seek.frame),
+      "-fps_mode",
+      "passthrough",
       "-frames:v",
       "1",
       "-f",
