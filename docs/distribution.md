@@ -10,7 +10,7 @@ Compare [health](https://tooldrawer.app/health), the [server card](https://toold
 
 ### Publishing hold
 
-**Only one release can go out from this repository: the npm package `tooldrawer` 0.12.0, once the owner explicitly asks for it.** This page, a merged pull request and a passing check are not that request. Until the owner asks, do not rehearse or publish it. Both go through `publish-npm.yml`, from one exact `main` commit whose Check passed. The workflow refuses every other version, in a rehearsal too. A fix released as 0.12.1 would need its own reviewed change here and in the workflow.
+**Only one release can go out from this repository: the npm package `tooldrawer` 0.12.0, once the owner explicitly asks for it.** This page, a merged pull request and a passing check are not that request. Until the owner asks, do not rehearse or publish it. Both go through `publish-npm.yml`, from one exact `main` commit whose Check passed. The workflow refuses every other version, every tag except `latest` and every package file except the reviewed one, in a rehearsal too. Its SHA-512 integrity is pinned in the workflow. Any change to the package, even one that keeps the version, needs a new review and a new pin in its own reviewed change. If the packed file does not match, stop and find out why. Never copy the new value into the workflow to make it pass. A fix released as 0.12.1 would need the same, with the version changed here and in the workflow.
 
 On December 28, 2026, the owner confirmed on npm that the package trusts only that workflow, in the `npm-publish` environment. That environment accepts only `main` and waits for the owner's approval before each publication. An agent never gives that approval or works around it. If either setting changes before 0.12.0 is published, stop and ask the owner.
 
@@ -68,7 +68,7 @@ Treat a pull request from a fork as untrusted code until someone has read it.
 
 ### Publishing workflows
 
-Publishing is [on hold](#publishing-hold). The npm workflow accepts only 0.12.0, once the owner asks for it. `publish-npm.yml` and `publish-mcp.yml` start only by hand. No push or merge should ever start one. `publish-mcp.yml` still expects the earlier private repository and skips its job here.
+Publishing is [on hold](#publishing-hold). The npm workflow accepts only the reviewed 0.12.0 file with the `latest` tag, once the owner asks for it. `publish-npm.yml` and `publish-mcp.yml` start only by hand. No push or merge should ever start one. `publish-mcp.yml` still expects the earlier private repository and skips its job here.
 
 #### Publish the CLI from an agent
 
