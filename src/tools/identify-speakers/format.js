@@ -703,8 +703,7 @@ export function alignTranscript(turns, transcriptSegments, options = {}) {
   }
   const homeOf = cleanTurns ? turnFinder(sortedTurns) : () => null;
 
-  // Chronological order keeps merged turn bounds monotonic and preserves every word.
-  // Rounded word times can tie. Keep the original transcript order.
+  // Sort by start alone so words with the same rounded time keep their transcript order.
   assigned.sort((a, b) => a.start - b.start);
 
   // Merge adjacent segments of the same detected turn when no other speaker intervenes.

@@ -457,7 +457,7 @@ for (const [id, mode] of [["playBtn", "keyboard"], ["playBtn", "moved"], ["playB
     pressFocused(key, mode !== "pointer");
     if (mode === "moved") document.activeElement = other;
     await until(() => !container.querySelector("#v-err").hidden);
-    assert.match(container.querySelector("#v-err").textContent, mode === "chat" ? /Try again/ : /download/i);
+    assert.match(container.querySelector("#v-err").textContent, mode === "chat" ? /Read aloud again/ : /download/i);
     assert.equal(key.disabled, false);
     const expected = mode === "moved" ? other : mode === "pointer" ? document.body : key;
     assert.ok(expected && document.activeElement === expected, "focus after synthesis failure");
