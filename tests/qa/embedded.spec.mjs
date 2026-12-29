@@ -1388,17 +1388,26 @@ test("@mcp @transcribe @connectors @telemetry Grok Bot iPhone cancelled while st
       } });
       return;
     }
+    // Another frame here is sandboxed without storage. Only the card has any.
+    try { void caches; } catch { return; }
     const open = caches.open.bind(caches), { match } = Cache.prototype;
     window.storage = { opening: 0, opened: 0, reads: 0 };
+    const samples = new WeakSet();
     const gate = new Promise(resolve => { window.openStorage = resolve; });
     Object.defineProperty(caches, "open", { configurable: true, value: async name => {
+      // The sample recording has a store of its own. This counts the model's.
+      if (name === "tooldrawer-sample-v1") {
+        const cache = await open(name);
+        samples.add(cache);
+        return cache;
+      }
       window.storage.opening++;
       await gate;
       const cache = await open(name);
       window.storage.opened++;
       return cache;
     } });
-    Cache.prototype.match = function (...args) { window.storage.reads++; return match.apply(this, args); };
+    Cache.prototype.match = function (...args) { if (!samples.has(this)) window.storage.reads++; return match.apply(this, args); };
   });
   const { panel, calls } = await openGrokTranscribe(page, request, true);
   const events = await capture(page);

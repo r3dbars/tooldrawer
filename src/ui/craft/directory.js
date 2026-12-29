@@ -57,7 +57,7 @@ export function installDirectory() {
   let lastMatched = catalog.length;
   let lastClearMatch = null;
   let lastQuery = "";
-  let enterRevision = 0, queryRevision = 0;
+  let enterRevision = 0, queryRevision = 0, reportedRevision = -1;
 
   function loadIntent() {
     if (intentMod || intentPending) return intentPending;
@@ -244,25 +244,31 @@ export function installDirectory() {
     render();
   });
 
-  search.addEventListener("change", async () => {
+  // Enter opens the match without a change event, and leaving the field later can
+  // still send one. Both come here, so each typed query is reported once.
+  async function reportSearch() {
     const q = search.value.trim();
     if (!q) return;
+    const revision = queryRevision, category = activeCat;
     // Enter can commit a query before the lazy ranker finds its first hit.
     // A quick hit can already navigate, so report that one synchronously.
-    if (!lastMatched && intentPending) {
-      const revision = queryRevision, category = activeCat;
-      if (!await intentPending || revision !== queryRevision || category !== activeCat || lastQuery !== q) return;
-    }
+    if (!lastMatched && intentPending &&
+      (!await intentPending || revision !== queryRevision || category !== activeCat || lastQuery !== q)) return;
+    if (reportedRevision === revision) return;
+    reportedRevision = revision;
     metric("action_taken", lastMatched ? "search_hit" : "search_empty", {
       matches: lastMatched,
       intent: classifyIntent(q),
     });
-  });
+  }
+
+  search.addEventListener("change", reportSearch);
 
   search.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") {
       e.preventDefault();
+      reportSearch(); // Before the match opens, because opening leaves the page.
       if (lastClearMatch) {
         lastClearMatch.el.click();
       } else if (intentPending && search.value.trim()) {

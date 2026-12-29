@@ -9,6 +9,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test, expect, download } from "./fixture.mjs";
+import { intercepted } from "./capture-metrics.mjs";
 import { cardHost, renewCard } from "./coverage-card.mjs";
 import { newQaRun, currentQaRun } from "../../scripts/loop/qa-run.mjs";
 import { TICKET_LIFETIME_MS } from "../../src/telemetry/ticket-shape.js";
@@ -23,12 +24,14 @@ const older = path => import(pathToFileURL(join(DIR, path)).href);
 // Both versions, sharing one signing key as they do live. `undo` moves traffic to the old one.
 async function versions(page) {
   const workers = { [NEW]: (await import("../../src/worker/index.js")).default, [OLD]: (await older("src/worker/index.js")).default };
-  const state = { release: NEW, rows: [], replies: [], missing: [], undo() { state.release = OLD; } };
+  const state = { release: NEW, rows: [], replies: [], missing: [], ahead: 0, undo() { state.release = OLD; } };
   async function post(path, body, type, release = state.release) {
     const env = { RELEASE_SHA: release, APP_METRICS: "on", MCP_SESSION_KEY: SECRET, POSTHOG_REGION: "us",
       POSTHOG_PROJECT_TOKEN: "synthetic", EVENT_LIMIT: { limit: async () => ({ success: true }) } };
-    const jobs = [], previous = globalThis.fetch;
+    const jobs = [], previous = globalThis.fetch, now = Date.now;
     try {
+      // The Worker's clock agrees with the page's after a test moves the page's forward.
+      Date.now = () => now() + state.ahead;
       globalThis.fetch = async (url, options) => {
         if (url !== "https://us.i.posthog.com/batch/") throw Error("Unexpected sink");
         state.rows.push(...JSON.parse(options.body).batch.map(row => ({ ...row, by: release })));
@@ -39,7 +42,7 @@ async function versions(page) {
       }), env, { waitUntil: job => jobs.push(job) });
       await Promise.all(jobs);
       return reply;
-    } finally { globalThis.fetch = previous; }
+    } finally { globalThis.fetch = previous; Date.now = now; }
   }
   state.post = post;
   let turn = Promise.resolve();
@@ -47,6 +50,7 @@ async function versions(page) {
     const request = route.request();
     if (request.method() !== "POST") return route.fulfill({ status: 204, headers: { "access-control-allow-origin": "*",
       "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type" } });
+    intercepted.add(request);
     const release = state.release, body = request.postData();
     const reply = await post(new URL(request.url()).pathname, body, request.headers()["content-type"]);
     state.replies.push({ release, status: reply.status, body: JSON.parse(body) });
@@ -137,6 +141,7 @@ test("@transcribe @telemetry @embedded a card opened before an undo keeps its re
   // An expired ticket sends nothing, however it got there, and the tool still works.
   const count = state.replies.length, rows = state.rows.length;
   await page.clock.fastForward(TICKET_LIFETIME_MS + 1000);
+  state.ahead = TICKET_LIFETIME_MS + 1000;
   await finish(jfk, JFK);
   await save();
   const { issueTicket } = await older("src/worker/panel-ticket.js");
@@ -197,7 +202,11 @@ test("@telemetry @site the old version refuses only the reports it does not know
   const state = await versions(page);
   await page.goto("/support#usage");
   await page.locator("#usage-choice").check();
-  await expect.poll(() => state.replies.flatMap(reply => reply.body).some(e => !e.basic)).toBe(true);
+  // The choice alone sends nothing detailed. The next press on the page does.
+  await expect(async () => {
+    await page.locator("details.topic > summary").last().click();
+    await expect.poll(() => state.replies.flatMap(reply => reply.body).some(e => !e.basic), { timeout: 1500 }).toBe(true);
+  }).toPass({ timeout: 15_000 });
   const known = state.replies.flatMap(reply => reply.body).find(e => !e.basic);
   const fresh = () => ({ ...known, id: crypto.randomUUID(), event: "control", action: "studio.add_words", tool: "remove-music" });
   const send = events => state.post("/api/events", JSON.stringify(events), "application/json", OLD);

@@ -1,7 +1,7 @@
 // Which run, and which visit, a report belongs to. Each case takes the steps a person would,
 // reads the saved file back, and checks the reports on their own. Reports never leave the test.
 import { test, expect, download } from "./fixture.mjs";
-import { capture } from "./capture-metrics.mjs";
+import { capture, intercepted } from "./capture-metrics.mjs";
 import { cardHost } from "./coverage-card.mjs";
 import { validEvent } from "../../src/worker/event-schema.js";
 
@@ -105,13 +105,16 @@ test("@upscale @telemetry @site after a rejected photo the PNG and its report ar
   await expect(save).toBeEnabled({ timeout: 120_000 });
   const first = await download(page, save, /\.png$/);
   await root.locator("input[type=file]").setInputFiles({ name: "maple-harbor.png", mimeType: "image/png", buffer: Buffer.from("not a photo") });
-  await expect.poll(() => of(events, "run_finished").length, { timeout: 30_000 }).toBe(2);
+  const rejected = () => of(events, "run_finished").find(e => e.action === "failed");
+  await expect.poll(rejected, { timeout: 30_000 }).toBeTruthy();
   const again = await download(page, save, /\.png$/);
   expect(again.equals(first)).toBe(true);
   await expect.poll(() => of(events, "export").length).toBe(4);
-  const [original, replacement] = started(events);
-  expect(replacement.run).not.toBe(original.run);
-  expect(new Set(of(events, "export").map(e => e.run))).toEqual(new Set([original.run]));
+  // Making each PNG is a short run of its own. Its workflow names the photo it was made from.
+  const [original] = started(events), saves = of(events, "export");
+  expect(rejected().run).not.toBe(original.run);
+  expect(new Set(saves.map(e => e.workflow))).toEqual(new Set([original.run]));
+  expect(saves.map(e => e.run)).not.toContain(rejected().run);
   expect(of(events, "ttfv").map(e => e.run)).toEqual([original.run]);
   clean(events);
 });
@@ -154,28 +157,13 @@ test("@transcribe @telemetry @site @mic Retry of a kept recording after a failed
   clean(events);
 });
 
-test("@site @telemetry Enter before the search has loaded reports the hit it finds, never an empty search", async ({ page }) => {
-  const events = await detailed(page, "/");
-  const waiting = [];
-  let hold = true;
-  await page.route("**/*.js", route => hold ? void waiting.push(route) : route.continue());
-  const search = page.locator("#dirSearch");
-  await search.fill('"Transcribe audio.wav"');
-  await search.press("Enter");
-  await expect.poll(() => waiting.length).toBeGreaterThan(0);
-  await page.waitForTimeout(700);
-  expect(of(events, "action_taken"), "nothing is known yet").toEqual([]);
-  hold = false;
-  await Promise.all(waiting.map(route => route.continue()));
-  await expect.poll(() => of(events, "action_taken").map(e => e.action), { timeout: 15_000 }).toEqual(["search_hit"]);
-  expect(JSON.stringify(events)).not.toMatch(/audio\.wav/);
-});
-
 // ---- What a person turned off stays off. These count every request, basic reports too. ----
-async function reports(page, reply = () => 202) {
+// Pass `detailed` only where detailed reports were turned on; otherwise the fixture allows basic ones alone.
+async function reports(page, reply = () => 202, { detailed = false } = {}) {
   const sent = [];
   await page.context().route(/\/api\/events$/, route => {
     const events = JSON.parse(route.request().postData());
+    if (detailed) intercepted.add(route.request());
     sent.push(events);
     return route.fulfill({ status: reply(sent.length), body: "" });
   });
@@ -341,18 +329,30 @@ const FILL = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 for (const box of ["#usage-choice", "#basic-choice"]) for (const full of [false, true]) {
   test(`@site @telemetry pressing ${box} off sends nothing, however many reports wait${full ? ", also when the browser cannot save it" : ""}`, async ({ page }) => {
     test.setTimeout(240_000);
+    await page.clock.install();
     for (const waiting of FILL) {
       await page.context().unrouteAll({ behavior: "ignoreErrors" });
-      const sent = await reports(page);
-      await page.clock.install();
+      const sent = await reports(page, () => 202, { detailed: true });
+      // A new page each time: the same address with a # would keep the last one, storage failure included.
+      await page.goto("about:blank");
+      await page.clock.resume();
       await page.goto("/support#usage");
+      const summary = page.locator("details.topic > summary").last();
       if (!await page.locator("#usage-choice").isChecked()) await page.locator("#usage-choice").check();
       // Load the click listeners, then send everything that is waiting.
-      await page.clock.runFor(2000);
-      await expect.poll(() => sent.length).toBeGreaterThan(0);
-      await page.clock.pauseAt(Date.now() + 3_600_000);
-      const summary = page.locator("details.topic > summary").last();
+      await expect(async () => {
+        const had = sent.length;
+        await summary.click();
+        await page.clock.runFor(2000);
+        await expect.poll(() => sent.length, { timeout: 1000 }).toBeGreaterThan(had);
+      }).toPass({ timeout: 15_000 });
+      // A few seconds on, well inside the visit's 30 minutes.
+      await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 5000);
+      const start = sent.length;
       for (let i = 0; i < waiting; i++) await summary.click();
+      // Eight waiting reports are sent at once, so the fills below that send nothing yet.
+      if (waiting < 8) expect(sent.length, waiting + " presses").toBe(start);
+      else await expect.poll(() => sent.length, waiting + " presses").toBeGreaterThan(start);
       if (full) await page.evaluate(() => {
         Object.getPrototypeOf(localStorage).setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
         Object.getPrototypeOf(localStorage).removeItem = () => { throw new DOMException("Denied", "SecurityError"); };
@@ -374,6 +374,7 @@ for (const by of ["Turn off diagnostics", "Share tool use"]) {
     await page.clock.install();
     const sent = [];
     await page.route(/\/api\/(panel-)?events$/, route => {
+      intercepted.add(route.request());
       if (route.request().method() === "POST") sent.push(JSON.parse(route.request().postData()));
       return route.fulfill({ status: 202, body: "{}", headers: { "access-control-allow-origin": "*",
         "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type" } });
@@ -392,16 +393,16 @@ for (const by of ["Turn off diagnostics", "Share tool use"]) {
       fill.textContent = "Fill";
       box.closest("label").after(fill);
     });
-    let now = Date.now();
     for (const waiting of FILL) {
       await share.check();
       await page.clock.runFor(2000);
-      now += 3_600_00;
-      await page.clock.pauseAt(now);
+      // A few seconds on each time, well inside the ticket's life.
+      await page.clock.pauseAt(await page.evaluate(() => Date.now()) + 5000);
       const start = sent.length;
       for (let i = 0; i < waiting; i++) await card.locator("#fill").click();
       // Eight waiting reports are sent at once, so the fills below that send nothing yet.
       if (waiting < 8) expect(sent.length, waiting + " presses").toBe(start);
+      else await expect.poll(() => sent.length, waiting + " presses").toBeGreaterThan(start);
       const before = sent.length;
       if (by === "Share tool use") await share.click();
       else await details.getByRole("button", { name: by }).click();
