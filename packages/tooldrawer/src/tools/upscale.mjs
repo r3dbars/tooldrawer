@@ -10,7 +10,7 @@ import { heifDisplaySize, shouldDecodeHevc } from "../shared/heif.js";
 import { openStillRgba, readImageHeader } from "../core/still-image.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 import { PREPARE_TARGETS } from "../core/prepare.mjs";
-import { gpuAvailable, openGpu } from "../core/upscale-gpu.mjs";
+import { fastRoutes, openFast } from "../core/upscale-fast.mjs";
 import { realUpscale, tilePlan, UPSCALE_SCALE } from "../shared/real-upscale.js";
 
 const MAX_PIXELS = 600000;
@@ -74,13 +74,13 @@ export async function enlargeBase({ rgb, width, height }) {
   return big.subarray(0, h * rowBytes);
 }
 
-// The model's own enlargement, on the GPU where there is one to trust.
-export async function enlargeDetail(source, model, { signal, onProgress, gpu = gpuAvailable(), openGpuSession = openGpu } = {}) {
+// The model's own enlargement, by the fastest route this computer can be trusted with.
+export async function enlargeDetail(source, model, { signal, onProgress, routes = fastRoutes(), openRoute = openFast } = {}) {
   // A 512px square otherwise processes four overlapping 290px tiles.
   // Bound a single pass to 512² and retain the smaller tiles for large photos.
-  const plan = Math.max(source.width, source.height) <= 512
+  const onePass = Math.max(source.width, source.height) <= 512
     ? size => tilePlan(size, 512) : tilePlan;
-  const enlarge = async (session) => {
+  const enlarge = async (session, plan) => {
     try {
       signal?.throwIfAborted();
       return await stageStep("model_infer", () => realUpscale(source, ort, session, (tile, total) => {
@@ -91,11 +91,12 @@ export async function enlargeDetail(source, model, { signal, onProgress, gpu = g
       await session.release();
     }
   };
-  if (gpu) {
+  for (const route of routes) {
     try {
-      return await enlarge(await stageStep("model_session", () => openGpuSession(model)));
+      // Core ML is quicker with the small tiles, overlap and all.
+      return await enlarge(await stageStep("model_session", () => openRoute(route, model)), route === "coreml" ? tilePlan : onePass);
     } catch {
-      // The CPU does the whole photo again, unless the person stopped it.
+      // The next route does the whole photo again, unless the person stopped it.
       signal?.throwIfAborted();
     }
   }
@@ -107,7 +108,7 @@ export async function enlargeDetail(source, model, { signal, onProgress, gpu = g
     options.intraOpNumThreads = cores;
     options.extra = { session: { intra_op: { allow_spinning: "0" } } };
   }
-  return enlarge(await stageStep("model_session", () => ort.InferenceSession.create(model, options)));
+  return enlarge(await stageStep("model_session", () => ort.InferenceSession.create(model, options)), onePass);
 }
 
 export async function upscale({

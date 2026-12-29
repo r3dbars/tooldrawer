@@ -1,8 +1,8 @@
-// The upscaler's choice between GPU and CPU. A tiny drawn "model" stands in for
+// The upscaler's choice between the GPU, Core ML and the plain CPU path. A tiny drawn "model" stands in for
 // the real one, so this needs no download, no network and no GPU.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { drift, gpuAvailable, openGpu } from "../src/core/upscale-gpu.mjs";
+import { drift, fastRoutes, openFast } from "../src/core/upscale-fast.mjs";
 import { enlargeDetail } from "../src/tools/upscale.mjs";
 
 // Repeats each pixel 4 × 4, as a perfect model would on a flat picture.
@@ -21,25 +21,24 @@ function session({ spoil } = {}) {
   });
 }
 const levels = async () => {
-  const { checkLevels } = await import("../src/core/upscale-gpu.mjs");
+  const { checkLevels } = await import("../src/core/upscale-fast.mjs");
   return checkLevels(session());
 };
-const open = async (made, options) => openGpu(new Uint8Array(), { create: async () => made, check: await levels(), ...options });
+const open = async (made, options) => openFast("webgpu", new Uint8Array(), { create: async () => made, check: await levels(), ...options });
 const photo = () => ({ width: 8, height: 6, rgb: new Uint8Array(8 * 6 * 4).fill(180) });
 
-describe("upscale on the GPU", () => {
-  it("is for Apple silicon Macs whose runtime has it", () => {
-    const has = [{ name: "cpu" }, { name: "webgpu" }];
-    assert.equal(gpuAvailable("darwin", "arm64", has), true);
-    assert.equal(gpuAvailable("darwin", "arm64", [{ name: "cpu" }]), false);
-    assert.equal(gpuAvailable("darwin", "x64", has), false);
-    assert.equal(gpuAvailable("linux", "arm64", has), false);
-    assert.equal(gpuAvailable("win32", "x64", has), false);
+describe("upscale's faster routes on a Mac", () => {
+  it("picks the routes this computer has, fastest first", () => {
+    const backends = ["cpu", "webgpu", "coreml"].map(name => ({ name })), mac = { platform: "darwin", arch: "arm64", model: "Apple M1", backends };
+    assert.deepEqual(fastRoutes(mac), ["webgpu", "coreml"]);
+    assert.deepEqual(fastRoutes({ ...mac, model: "Apple M1 (Virtual)" }), ["coreml"], "a virtual Mac has no GPU of its own");
+    assert.deepEqual(fastRoutes({ ...mac, backends: [{ name: "cpu" }] }), []);
+    for (const other of [{ arch: "x64" }, { platform: "linux" }, { platform: "win32", arch: "x64" }]) assert.deepEqual(fastRoutes({ ...mac, ...other }), []);
   });
 
   it("enlarges with a GPU that passes the check, and lets it go", async () => {
     const made = session();
-    const rgb = await enlargeDetail(photo(), new Uint8Array(), { gpu: true, openGpuSession: () => open(made) });
+    const rgb = await enlargeDetail(photo(), new Uint8Array(), { routes: ["webgpu"], openRoute: () => open(made) });
     assert.equal(rgb.length, 8 * 6 * 48);
     assert.ok(rgb.every(level => level === 180));
     assert.equal(made.released, 1);
@@ -73,12 +72,28 @@ describe("upscale on the GPU", () => {
   it("goes to the CPU after a GPU failure, but not after a cancel", async () => {
     // These bytes are no model, so reaching the CPU shows as its load error.
     const failed = async () => { throw Error("GPU trouble"); };
-    await assert.rejects(enlargeDetail(photo(), new Uint8Array(4), { gpu: true, openGpuSession: failed }),
+    await assert.rejects(enlargeDetail(photo(), new Uint8Array(4), { routes: ["webgpu", "coreml"], openRoute: failed }),
       error => !/GPU trouble/.test(error.message) && error.name !== "AbortError");
     const stop = new AbortController();
     const cancelled = async () => { stop.abort(); throw Error("GPU trouble"); };
-    await assert.rejects(enlargeDetail(photo(), new Uint8Array(4), { gpu: true, openGpuSession: cancelled, signal: stop.signal }),
+    await assert.rejects(enlargeDetail(photo(), new Uint8Array(4), { routes: ["webgpu", "coreml"], openRoute: cancelled, signal: stop.signal }),
       { name: "AbortError" });
+  });
+
+  it("tries Core ML after the GPU fails, in small tiles", async () => {
+    const tried = [], sizes = [], made = session();
+    const { run } = made;
+    made.run = feeds => { sizes.push(feeds.input.dims.slice(2)); return run(feeds); };
+    const big = { width: 512, height: 40, rgb: new Uint8Array(512 * 40 * 4).fill(180) };
+    const rgb = await enlargeDetail(big, new Uint8Array(), { routes: ["webgpu", "coreml"], openRoute: async route => {
+      tried.push(route);
+      if (route === "webgpu") throw Error("GPU trouble");
+      return made;
+    } });
+    assert.deepEqual(tried, ["webgpu", "coreml"]);
+    assert.deepEqual(sizes, [[40, 290], [40, 290]]);
+    assert.ok(rgb.every(level => level === 180));
+    assert.equal(made.released, 1);
   });
 
   it("measures how far an enlarged picture is from the original", () => {
