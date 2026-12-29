@@ -149,7 +149,7 @@ function phaseBEdits({ id, snake, camel, title, sentence, accepts, inputSpec, ou
   const result = `Saved ${output.toUpperCase()} file`;
   const command = `${id} ./${inputSpec.sampleFile} -o result.${output} --json`;
   add("src/worker/install-md.js", "};\n// In the source but not in the npm package", `  ${q(id)}: ${q(result)},\n`);
-  add("public/install.html", '      </tbody>\n    </table>\n    <details>', `        <tr><th scope="row"><a href="/${id}">${title}</a> <span>${result}</span></th><td><code>${snake}</code></td><td>No local command</td></tr>\n`);
+  add("public/install.html", '      </tbody>\n    </table>', `        <tr><th scope="row"><a href="/${id}">${title}</a> <span>${result}</span></th><td><code>${snake}</code></td><td>No local command</td></tr>\n`);
   add("src/worker/discovery.js", "];\nconst DEV_CLI_COMMANDS", `  [${q(id)}, ${q(job)}],\n`);
   add("src/worker/discovery.js", "};\nfunction quickRow", `  ${q(id)}: ${q(command)},\n`);
   const readmeRow = `| [${title}](https://tooldrawer.app/${id}) | \`${snake}\` |\n`;
