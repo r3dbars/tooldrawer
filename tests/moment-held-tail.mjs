@@ -1,3 +1,4 @@
+// Usage: node tests/moment-held-tail.mjs
 // Run from the repository root in a heavy-job slot with QA_CHROME_PATH,
 // FFmpeg and ffprobe. No server, model or external requests.
 import assert from "node:assert/strict";
@@ -8,6 +9,9 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright";
 
+import { readArgs } from "../scripts/args.mjs";
+
+readArgs(null, import.meta);
 const dir = mkdtempSync(join(tmpdir(), "moment-tail-"));
 let browser;
 try {

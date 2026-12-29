@@ -26,6 +26,8 @@ export function subtitleMilliseconds(seconds) {
   return seconds >= (whole + 0.5) / 1000 ? whole + 1 : whole;
 }
 
+export const cueSeconds = seconds => subtitleMilliseconds(seconds) / 1000;
+
 export function timestamp(seconds, sep = ".") {
   const ms = subtitleMilliseconds(seconds);
   const pair = (n) => String(Math.floor(n)).padStart(2, "0");

@@ -3,7 +3,7 @@
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
-import { decodeTranscript, isWebVtt, subtitleBlocks, subtitleMilliseconds, subtitleText } from "../formats.js";
+import { cueSeconds, decodeTranscript, isWebVtt, subtitleBlocks, subtitleText } from "../formats.js";
 import {
   assignSegmentsToSpeakers,
   assignedSpeakerLabel,
@@ -401,8 +401,6 @@ export function parseTranscript(input, filename = "") {
   }
   return segs.sort((a, b) => a.start - b.start || a.end - b.end);
 }
-
-const cueSeconds = seconds => subtitleMilliseconds(seconds) / 1000;
 
 export function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxChars = CAPTION_MAX_CHARS, depth = 0) {
   const text = String(seg?.text || "").replace(/\s+/g, " ").trim();
