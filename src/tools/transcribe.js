@@ -302,7 +302,7 @@ export function createTranscribeTool({
       showTranscript(lastTranscript = editor.value);
       edited = true;
       for (const btn of exportButtons) btn.classList.remove("done");
-      review.refresh();
+      review?.refresh();
     }
     closeEditor();
   };
@@ -345,8 +345,9 @@ export function createTranscribeTool({
     if (sendBtn) sendBtn.disabled = actionsDisabled || sending;
     return count;
   }
-  const review = quoteReview(() => lastTranscript);
-  if (!site) $(".tx-deck-acts").after(review);
+  // Only chat shows the quote check, so the website leaves its code out.
+  const review = typeof __SITE_BUILD__ === "undefined" ? quoteReview(() => lastTranscript) : null;
+  if (review) $(".tx-deck-acts").after(review);
   const nextTools = document.createElement("div");
   nextTools.className = "tx-next";
   if (!site) {
@@ -901,8 +902,10 @@ export function createTranscribeTool({
       resetActions();
       editing(false);
       edited = false;
-      review.open = false;
-      review.querySelector("textarea").value = "";
+      if (review) {
+        review.open = false;
+        review.querySelector("textarea").value = "";
+      }
       if (source instanceof Blob) {
         load(source, durationSec);
         waveform(whole);
@@ -919,8 +922,10 @@ export function createTranscribeTool({
       edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
       if (words) firstWords();
-      review.hidden = !words;
-      review.refresh();
+      if (review) {
+        review.hidden = !words;
+        review.refresh();
+      }
       resultWrap.hidden = false;
       syncHostButton();
       // Avoid shifting the action buttons under a finger after the result appears.
