@@ -30,7 +30,7 @@ export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { slowConnection } from "./device.js";
 import { recordedSpeech } from "./voice-samples.js";
-import { followWords, save, copyResult } from "./controls.js";
+import { followWords, save, copyResult, focusIfLost } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
 
@@ -1626,6 +1626,8 @@ export function createVoiceTool({
     let unlocking = null;
     if (autoPlay && isChatGPT?.()) unlocking = queue.unlock();
     else if (autoPlay && !selected?.clips) unlockAudioGesture();
+    const retryKey = autoPlay ? playBtn : wavBtn;
+    const retryFocused = document.activeElement === retryKey && keyboardFocused(retryKey);
     setSynthesizingVisual(true);
     listenForOthers();
     // Let a look-ahead finish only the sentence it is rendering.
@@ -2005,6 +2007,7 @@ export function createVoiceTool({
       } else {
         const standalone = Boolean(isStandalone());
         showError(modelError(err, standalone || "linked", "voice"));
+        if (retryFocused && (standalone || !autoPlay)) focusIfLost(retryKey);
         if (!standalone) {
           if (browserLink) errEl.append(" Open ", browserLink(), " to try in a browser.");
           if (curSegs.length) {
@@ -2455,6 +2458,7 @@ export function createVoiceTool({
 
   bind(wavBtn, "click", async () => {
     if (isSynth || saving) return;
+    const restoreFocus = document.activeElement === wavBtn && (chat || keyboardFocused(wavBtn));
     if (isEditing) exitEdit();
     const revision = actionRevision;
     let take = activeTake;
@@ -2478,6 +2482,7 @@ export function createVoiceTool({
       if (revision === actionRevision) {
         saving = false;
         updateTime();
+        if (restoreFocus) focusIfLost(wavBtn);
       }
     }
   });

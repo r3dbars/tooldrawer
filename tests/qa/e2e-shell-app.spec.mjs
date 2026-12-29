@@ -159,17 +159,49 @@ test("@e2e @voice website: Try again brings the other tools back after the list 
   const events = await website(page, "/voice");
   await expect(page.locator("#v-playBtn")).toBeVisible();
   await page.route("**/chunk-*.js", route => route.fulfill({ status: 404 }));
-  await page.route("**/tools", route => route.fulfill({ status: 503 }));
+  let attempts = 0;
+  await page.route("**/tools", route => {
+    attempts++;
+    return route.fulfill({ status: 503, body: "synthetic-cedar" });
+  });
   await page.locator("#toolSwitch").press("Enter");
   const failed = page.locator("#drawerSheet .dr-failed"), rows = page.locator("#drawerList .dr-item[data-tool]");
   await expect(failed).toContainText("The other tools didn’t load.");
   await expect(rows).toHaveCount(1);
+  const retry = failed.getByRole("button", { name: "Try again" });
+  const retries = () => controls(events, "app.drawer_retry");
+  // Focus can warm the catalog before Enter opens the drawer.
+  const initial = attempts;
+  expect(initial).toBeGreaterThan(0);
+  expect(retries()).toEqual([]);
+  // Keep the fallback down for one deliberate retry, then let the next recover.
+  await retry.press("Enter");
+  await expect.poll(() => attempts).toBe(initial + 1);
+  await expect(retry).toBeVisible();
+  await expect.poll(retries).toEqual([expect.objectContaining({ surface: "web", tool: "voice" })]);
+  await expect(rows).toHaveCount(1);
+  expect(attempts).toBe(initial + 1);
   await page.unroute("**/tools");
-  await failed.getByRole("button", { name: "Try again" }).click();
+  await retry.press("Enter");
   await expect(page.locator('#drawerList .dr-item[data-tool="transcribe"]')).toBeVisible();
   await expect(failed).toHaveCount(0);
-  await expect.poll(() => controls(events, "app.drawer_retry").length).toBe(1);
-  clean(events);
+  await expect.poll(retries).toHaveLength(2);
+  expect(retries()[1]).toMatchObject({ surface: "web", tool: "voice" });
+  expect(retries()[1].seq).toBeGreaterThan(retries()[0].seq);
+  // Search keeps focus while arrows move the list's single Tab stop.
+  const search = page.locator("#drawerSearch");
+  const selected = page.locator('#drawerList .dr-item.kb[data-tool]');
+  await expect(selected).toHaveAttribute("data-tool", "voice");
+  await search.press("ArrowDown");
+  await expect(search).toBeFocused();
+  await expect(selected).toHaveAttribute("data-tool", await rows.nth(1).getAttribute("data-tool"));
+  await expect(page.locator('#drawerList .dr-item[data-tool][tabindex="0"]')).toHaveCount(1);
+  await expect(selected).toHaveAttribute("tabindex", "0");
+  await search.press("ArrowUp");
+  await expect(selected).toHaveAttribute("data-tool", "voice");
+  await search.press("Escape");
+  await expect(page.locator("#toolSwitch")).toBeFocused();
+  clean(events, "synthetic-cedar");
 });
 
 test("@e2e @clean-audio website: repair one damaged saved model, then remove it", async ({ page }) => {

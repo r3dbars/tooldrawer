@@ -390,3 +390,76 @@ test("stopping a pending voice preview reports one audition and one stop", async
   assert.equal(button.getAttribute("aria-pressed"), "false");
   assert.equal(page.$("#v-err").hidden, true);
 });
+
+// Model the browser dropping focus when a key becomes disabled.
+function pressFocused(key, keyboard = true) {
+  document.hasFocus = () => true;
+  let disabled = key.disabled;
+  Object.defineProperty(key, "disabled", {
+    get: () => disabled,
+    set(value) {
+      disabled = value;
+      if (disabled && document.activeElement === key) document.activeElement = document.body;
+    },
+  });
+  const matches = key.matches.bind(key);
+  key.matches = s => s === ":focus-visible" ? keyboard && document.activeElement === key : matches(s);
+  key.focus = () => { if (!key.disabled && !key.hidden) document.activeElement = key; };
+  key.focus();
+  assert.ok(document.activeElement === key);
+  key.click();
+  assert.ok(key.disabled && document.activeElement === document.body, "busy key lost focus");
+}
+
+for (const outcome of ["refusal", "confirmed", "moved", "left", "replaced", "blocked"]) {
+  test("WAV focus after " + outcome, async t => {
+    const page = open(t, { chat: outcome !== "blocked" });
+    page.tool.applyInput({ text: "The first line." });
+    await page.play();
+    const save = page.$("#v-wavBtn"), other = page.$("#v-examples");
+    const pending = Promise.withResolvers();
+    let file;
+    if (outcome === "blocked") {
+      URL.createObjectURL = blob => {
+        file = blob;
+        throw new DOMException("Blocked", "SecurityError");
+      };
+    } else {
+      setHostSave(blob => { file = blob; return pending.promise; });
+    }
+    pressFocused(save);
+    await until(() => file);
+    if (outcome === "moved") document.activeElement = other;
+    if (outcome === "left") document.hasFocus = () => false;
+    if (outcome === "replaced") page.tool.applyInput({ text: "A new line." });
+    pending.resolve(outcome === "confirmed");
+    await flush();
+    assert.equal(save.disabled, false);
+    const expected = outcome === "moved" ? other : ["left", "replaced"].includes(outcome) ? document.body : save;
+    assert.ok(expected && document.activeElement === expected, "focus after save");
+    assert.equal(save.classList.contains("done"), outcome === "confirmed");
+    if (outcome === "blocked") assert.match(page.$("#v-err").textContent, /save the WAV/);
+    if (outcome === "refusal") {
+      assert.deepEqual(await page.saved(), ["af_heart: The first line."]);
+      assert.deepEqual(await file.arrayBuffer(), await page.wav.arrayBuffer());
+    }
+  });
+}
+
+for (const [id, mode] of [["playBtn", "keyboard"], ["playBtn", "moved"], ["playBtn", "pointer"], ["wavBtn", "keyboard"], ["wavBtn", "chat"]]) {
+  test("voice failure focus on " + id + " via " + mode, async t => {
+    const { tool, container } = createVoiceHarness(t, {
+      chat: mode === "chat",
+      workerBehavior(worker) { worker.onmessage({ data: { error: "Failed to fetch" } }); },
+    });
+    tool.applyInput({ text: "The first line." });
+    const key = container.querySelector("#v-" + id), other = container.querySelector("#v-examples");
+    pressFocused(key, mode !== "pointer");
+    if (mode === "moved") document.activeElement = other;
+    await until(() => !container.querySelector("#v-err").hidden);
+    assert.match(container.querySelector("#v-err").textContent, mode === "chat" ? /Try again/ : /download/i);
+    assert.equal(key.disabled, false);
+    const expected = mode === "moved" ? other : mode === "pointer" ? document.body : key;
+    assert.ok(expected && document.activeElement === expected, "focus after synthesis failure");
+  });
+}

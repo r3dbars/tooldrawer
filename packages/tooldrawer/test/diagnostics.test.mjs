@@ -631,3 +631,58 @@ test("stopping one server leaves another server's report alone", async t => {
   assert.deepEqual(rows.map(row => [row.ok, row.err_code]), [[false, "cancelled"], [true, undefined]]);
   assert.equal(first.size + second.size, 0);
 });
+
+test("CLI offline and Do Not Track override opt-in before any report or day file", async t => {
+  const { runCli } = await import("../src/cli.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "td-redaction-"));
+  const saved = { ...process.env };
+  t.after(async () => {
+    for (const key of ["TOOLDRAWER_CACHE_DIR", "TOOLDRAWER_DIAGNOSTICS", "DO_NOT_TRACK"]) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    await rm(dir, {recursive:true, force:true});
+  });
+  process.env.TOOLDRAWER_CACHE_DIR = dir;
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push({url, headers:options.headers, body:options.body});
+    throw new Error("canary-collector-failure");
+  });
+  const args = ["transcribe", "--json", "--format", "canary-format", "canary recording.wav"];
+  const run = async argv => {
+    let output = "";
+    assert.equal(await runCli(argv, {stdout:{write(s) { output += s; }}, stderr:{write() {}}}), 2);
+    const { error } = JSON.parse(output);
+    assert.equal(error.code, "invalid_input");
+    assert.match(error.message, /canary-format/);
+  };
+  for (const mode of ["1", "audit"]) {
+    process.env.TOOLDRAWER_DIAGNOSTICS = mode;
+    delete process.env.DO_NOT_TRACK;
+    await run(["--offline", ...args]);
+    await run([...args, "--offline"]);
+    for (const dnt of ["1", "TrUe"]) {
+      process.env.DO_NOT_TRACK = dnt;
+      await run(args);
+    }
+  }
+  assert.equal(requests.length, 0);
+  assert.deepEqual(await readdir(dir), []);
+
+  delete process.env.DO_NOT_TRACK;
+  await run(args);
+  const failure = Object.assign(new Error("canary transcript"), {
+    code:"EACCES", errCode:"canary-code", path:"canary.wav", details:{url:"https://canary.example"},
+  });
+  await assert.rejects(measure("transcribe", "0.12.0", null, false, async () => { throw failure; }),
+    err => err === failure);
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(requests), /canary/i);
+  assert.deepEqual(requests.map(({body}) => JSON.parse(body).err_code), ["invalid_input", "permission_denied"]);
+  for (const {url, headers} of requests) {
+    assert.equal(url, "https://tooldrawer.app/api/local-events");
+    assert.equal(headers["X-ToolDrawer-Probe"], "audit");
+  }
+  assert.deepEqual(await readdir(dir), ["report-day-audit"]);
+});

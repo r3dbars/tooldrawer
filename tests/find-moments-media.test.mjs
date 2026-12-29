@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AudioSample, Conversion, EncodedPacketSink, Input, InputVideoTrack, VideoSample } from "mediabunny";
+import { AudioSample, Conversion, EncodedPacketSink, Input, InputAudioTrack, InputVideoTrack, VideoSample } from "mediabunny";
 import { captureFramePng, trimMomentClip } from "../src/tools/find-moments/media.js";
 
 test("a delayed track excludes the picture exactly on the cut, without rounding nearby cuts", async t => {
@@ -229,4 +229,32 @@ test("a picture that stays on in a clip is written again every quarter second, e
   packets.splice(0, 9, ...Array.from({ length: 90 }, (_, i) => ({ timestamp: i / 10, duration: 0.1 })));
   await trimMomentClip(new Blob(["synthetic"]), 1, 8);
   assert.equal(options.video, undefined);
+});
+
+test("held pictures keep delayed AAC packets only when they fit the cut", async t => {
+  const video = Object.assign(Object.create(InputVideoTrack.prototype), {
+    getTimeResolution: async () => 12288, getCodec: async () => "avc",
+    computeDuration: async () => 4 + 1 / 24, getRotation: async () => 0, getColorSpace: async () => ({ transfer: "bt709" }),
+  });
+  const audio = Object.assign(Object.create(InputAudioTrack.prototype), {
+    getCodec: async () => "aac", getFirstTimestamp: async () => 154976 / 48000,
+  });
+  t.mock.method(Input.prototype, "getPrimaryVideoTrack", async () => video);
+  t.mock.method(Input.prototype, "getPrimaryAudioTrack", async () => audio);
+  t.mock.method(Input.prototype, "getFirstTimestamp", async () => 0);
+  t.mock.method(Input.prototype, "computeDuration", async () => 6);
+  t.mock.method(EncodedPacketSink.prototype, "getPacket", async function (time) {
+    if (this._track === audio) {
+      const index = Math.floor((time * 48000 - 154976) / 1024);
+      return index < 0 ? null : { timestamp: (154976 + index * 1024) / 48000, duration: 1024 / 48000 };
+    }
+    return time >= 4 ? { timestamp: 4, duration: 1 / 24 } : { timestamp: 2 * Math.floor(time / 2), duration: 2 };
+  });
+  const attempts = [];
+  t.mock.method(Conversion, "init", async options => { attempts.push(options); return { isValid: false }; });
+  for (const [start, end] of [[1, 5], [0, 6], [1, 5.01], [3.5, 5]]) {
+    await trimMomentClip(new Blob(["synthetic"]), start, end);
+  }
+  assert.deepEqual(attempts.map(o => o.copy), [{ boundaryPolicy: "shrink" }, false, {}, {}, false, false, false, false]);
+  for (const options of attempts) assert.equal(typeof options.video.process, "function");
 });

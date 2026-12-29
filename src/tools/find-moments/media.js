@@ -286,6 +286,18 @@ async function keepHeldPictures(input, track, start, clipEnd) {
   };
 }
 
+// Re-encoding delayed AAC can add encoder padding beyond the cut. When the
+// start needs no trimming and a complete packet ends within 1 ms of the cut,
+// keep those packets unchanged. Never copy sound from beyond the cut.
+async function canCopyDelayedAudio(audio, start, end) {
+  if (await audio.getCodec() !== "aac" || await audio.getFirstTimestamp() < start) return false;
+  const sink = new EncodedPacketSink(audio);
+  const packet = await sink.getPacket(end - 0.001, { metadataOnly: true });
+  if (!packet) return false;
+  const gap = end - (packet.timestamp + packet.duration);
+  return gap >= 0 && gap < 0.001;
+}
+
 export async function trimMomentClip(file, startSec, endSec, signal, player) {
   signal?.throwIfAborted();
   if (!(endSec > startSec)) return null;
@@ -317,17 +329,22 @@ export async function trimMomentClip(file, startSec, endSec, signal, player) {
       const start = at(Math.max(0, startSec)), end = at(endSec);
       // Even the whole visible recording can have hidden preroll from an
       // earlier edit. Copy packets only if every track fits inside the cut.
-      const whole = startSec === 0 && start <= await input.getFirstTimestamp() &&
-        end >= await input.computeDuration();
-      // A file whose times cannot be read can still be cut.
-      held = whole ? null : await keepHeldPictures(input, video, start, end).catch(() => null);
-      const colors = whole ? undefined : await clipVideoOptions(video, file, player, signal);
+      const duration = startSec === 0 && start <= await input.getFirstTimestamp()
+        ? await input.computeDuration() : null;
+      const whole = duration !== null && end >= duration;
+      // Padding can cover the entire recording even when the last picture ends
+      // well before the sound. Extend that picture and still copy the audio.
+      const holdTail = whole && audio && (await video.computeDuration().catch(() => Infinity)) + 0.1 < duration;
+      if (!whole || holdTail) held = await keepHeldPictures(input, video, start, end).catch(() => null);
+      const copyAudio = !whole && useMp4 && held && !held.sound && audio &&
+        await canCopyDelayedAudio(audio, start, held.trim.end).catch(() => false);
+      const colors = whole && !held ? undefined : await clipVideoOptions(video, file, player, signal);
       signal?.throwIfAborted();
       conversion = await Conversion.init({
         input,
         output,
         trim: held?.trim ?? { start, end },
-        copy: whole ? {} : false,
+        copy: whole ? {} : copyAudio ? { boundaryPolicy: "shrink" } : false,
         showWarnings: false,
         video: held ? { process: sample => !colors ? held.pictures(sample) : Promise.all(held.pictures(sample).map(async picture => {
           const shown = await colors.process(picture);
