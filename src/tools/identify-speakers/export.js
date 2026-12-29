@@ -101,16 +101,19 @@ export function wrapSubtitleLines(text, maxLine = CAPTION_MAX_LINE) {
   let cur = "";
   for (let i = 0; i < words.length; i++) {
     let w = words[i];
-    while (w.length > maxLine) {
-      if (cur) {
-        lines.push(cur);
-        cur = "";
+    if (w.length > maxLine) {
+      if (cur) lines.push(cur);
+      cur = "";
+      // Keep combining marks and joined emoji with their base characters.
+      let chunk = "";
+      for (const { segment } of new Intl.Segmenter().segment(w)) {
+        if (chunk && chunk.length + segment.length > maxLine) {
+          lines.push(chunk);
+          chunk = "";
+        }
+        chunk += segment;
       }
-      // A line break between surrogate halves would write two U+FFFDs.
-      let end = maxLine;
-      if (w.codePointAt(end - 1) > 0xffff) end = end === 1 ? 2 : end - 1;
-      lines.push(w.slice(0, end));
-      w = w.slice(end);
+      w = chunk;
     }
     if (!w) continue;
     const next = cur ? `${cur} ${w}` : w;

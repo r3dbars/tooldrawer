@@ -4,7 +4,7 @@ import { skillList, skillByUri } from "../../packages/tooldrawer/src/skills.mjs"
 import { issueTicket } from "./panel-ticket.js";
 import { DEV_FAULT } from "./dev-fault.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
-import { observeRpc, tagReply } from "./observability.js";
+import { auditRun, observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { drawerDiagnostic } from "../telemetry/vocab.js";
 import { handoffQuery } from "../telemetry/qa-run.js";
@@ -1181,7 +1181,7 @@ function replyCachedLaunch(id, origin, focused, tool, callId, audit) {
   return noteToolResult(jsonRpcOkRaw(id, entry.prefixWithCall + launchMeta(callId) + "}}", PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
 }
 
-async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, search, imageBeta) {
+async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, search, imageBeta, env) {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return invalidRequest();
   const { id, method, params } = msg;
   if (msg.jsonrpc !== "2.0" || typeof method !== "string") return invalidRequest();
@@ -1255,7 +1255,12 @@ async function handleRpc(msg, origin, pathname, focused, getHostHint, callId, se
         if (typeof args[key] !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
       }
 
-      const audit = handoffQuery(search);
+      // A browser opened from a card cannot inherit request headers. Match the
+      // ticket's validated run without changing the registered resource URL.
+      const run = auditRun(env);
+      const audit = env?.PROBE === "audit"
+        ? "?td_probe=audit" + (run ? "&td_qa_run=" + run : "")
+        : handoffQuery(search);
       const drawerToolEntry = DRAWER_TOOL_MAP.get(name);
       if (drawerToolEntry) {
         if (argCount === 0 || !args.text) {
@@ -1424,7 +1429,7 @@ export async function mcpResponse(request, env, ctx, url, asked) {
           catch { /* Reporting must never prevent a launch. */ }
         }
         // A local audit build may plant a fault here (src/worker/dev-fault.js); never set in production.
-        response = env?.[DEV_FAULT]?.(message) ?? await handleRpc(message, origin, asked, focused, getHostHint, ref, url.search, imageBeta);
+        response = env?.[DEV_FAULT]?.(message) ?? await handleRpc(message, origin, asked, focused, getHostHint, ref, url.search, imageBeta, env);
         return response;
       } catch (err) {
         if (metricsOn || analytics) {

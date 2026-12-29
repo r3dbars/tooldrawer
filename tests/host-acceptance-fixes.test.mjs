@@ -71,6 +71,13 @@ test("registered audit connectors keep only the probe and valid run on browser h
     const ordinary = await call(bare, "transcribe_audio");
     assert.equal(ordinary.webUrl, route + "/transcribe");
     const tagged = await call(audit, "transcribe_audio");
+    // A separate browser gets no connector headers. Keep the signed run's precedence.
+    for (const endpoint of [bare, bare + "?td_probe=audit&td_qa_run=zyx987wvu6&other=ignored"]) {
+      const { result } = await rpc(endpoint, "tools/call", { name: "transcribe_audio", arguments: {} }, {
+        "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": "abc123def4",
+      });
+      assert.deepEqual(result.structuredContent, tagged);
+    }
     assert.deepEqual(tagged, { ...ordinary, webUrl: ordinary.webUrl + marks });
     assert.equal((await call(audit, "open_tool", { tool_id: "transcribe" })).webUrl, tagged.webUrl);
     assert.equal((await call(audit, "open_tool", { tool_id: "home" })).webUrl, home + marks);

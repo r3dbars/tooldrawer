@@ -544,6 +544,7 @@ function enable(on, resume = false) {
   freshVisit = false;
   ordinaryLoss.count = loss.count = errors = seq = 0;
   collectorBlocked = false;
+  if (!panel) armed.clear();
   activeRuns.clear();
   live.clear();
   queue = [];
@@ -1019,9 +1020,9 @@ export function panelEvent(action, data) {
 }
 
 // ---- Time to first value. One per input: the first useful result after a
-// person gives input. A new input re-arms it. Arming is local and survives
-// consent changes, so a card whose diagnostics start after its prefill still
-// reports. Only fixed labels and timings leave the page.
+// person gives input. A new input re-arms it. Only cards keep the clock
+// across consent changes so diagnostics can start after a prefill.
+// Only fixed labels and timings leave the page.
 
 const armed = new Map(), readyModels = new Set();
 const TTFV_KEYS = ["model_id", "backend", "cache", "transfer", "run"];
@@ -1120,6 +1121,7 @@ function recoverRuns() {
 export function rememberRetry(id) {
   const input = armed.get(id), failure = failed.get(id), active = visit;
   return () => {
+    if (!panel && active !== visit) return;
     if (input) armed.set(id, input);
     else armed.delete(id);
     if (failure && active === visit) failed.set(id, failure);
@@ -1131,6 +1133,7 @@ export function rememberRetry(id) {
 // same input keeps a clock that has not produced a value yet.
 export function inputGiven(id, kind, { keep = false } = {}) {
   try {
+    syncWeb();
     id = toolLabel(id);
     if (keep) {
       // A draft can already have delivered first words before a later chunk failed.
@@ -1230,8 +1233,9 @@ export function startMetrics(page, embedded = false) {
     if (typeof __CARD_BUILD__ === "undefined") for (const id of ["usage-choice", "basic-choice"])
       globalThis.document?.getElementById?.(id)?.addEventListener("change", sync);
     window.addEventListener("storage", (e) => {
-      // Both changes may already be in storage when an off/on pair reaches this tab.
-      if (visit && e.key === BASIC_OFF_KEY && e.newValue === "off") enable(false);
+      // A resumed tab may already be using the new generation or detailed epoch.
+      // Only legacy visits without either need an explicit reset before sync.
+      if (visit && (epoch === "basic" || !epoch) && e.key === BASIC_OFF_KEY && e.newValue === "off") enable(false);
       if (!e.key || e.key === key || e.key === key + "-epoch" || e.key === BASIC_OFF_KEY) sync();
     });
     window.addEventListener("pageshow", (e) => {

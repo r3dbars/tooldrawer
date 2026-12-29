@@ -292,8 +292,8 @@ function parseSrtOrVtt(text) {
     const body = subtitleText(lines.slice(timeIdx + 1), vtt);
     if (!body) continue;
     segments.push({
-      start: round3(Math.max(0, start)),
-      end: round3(Math.max(start, end)),
+      start: cueSeconds(Math.max(0, start)),
+      end: cueSeconds(Math.max(start, end)),
       text: body,
     });
   }
@@ -358,7 +358,7 @@ function readJsonRows(list, requireTimedWords = false) {
     end = Number(end);
     if (!Number.isFinite(start)) continue;
     if (!Number.isFinite(end) || end < start) end = start;
-    out.push({ start: round3(Math.max(0, start)), end: round3(Math.max(start, end)), text });
+    out.push({ start: cueSeconds(Math.max(0, start)), end: cueSeconds(Math.max(start, end)), text });
   }
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
 }

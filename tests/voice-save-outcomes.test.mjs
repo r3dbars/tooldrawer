@@ -521,3 +521,58 @@ test("browser saves mark the matching take only, including after restoring an ea
   assert.equal(first.run, firstDone.run);
   assert.equal(second.run, secondDone.run);
 });
+
+test("same take survives decline, stopped write, write failure, close failure and confirmed retry", async t => {
+  let mode, committed = [], waiting;
+  const host = setup(t, call => {
+    const data = Buffer.from(call.params.contents[0].resource.blob, "base64");
+    const writer = new WritableStream({
+      async write(chunk) {
+        if (mode === "stop") await waiting.promise;
+        if (mode === "write") throw Error(NAME);
+      },
+      close() {
+        if (mode === "close") throw Error(NAME);
+        committed.push(data);
+      },
+    }).getWriter();
+    (async () => {
+      await writer.write(data);
+      if (call.options.signal.aborted) return writer.abort();
+      await writer.close();
+    })().then(() => call.resolve({}), call.reject);
+  });
+  begin("voice", "script")("ready");
+  const original = wav(), start = events.length;
+  for (mode of ["decline","stop","write","close","retry"]) {
+    const saving = save(original, NAME);
+    if (mode === "decline") {
+      host.click("Cancel");
+      assert.equal(await saving, false);
+      assert.equal(host.reads.length, 0);
+      assert.equal(host.calls.length, 0);
+    } else {
+      const count = host.calls.length;
+      waiting = Promise.withResolvers();
+      const sent = host.click("Save");
+      await until(() => host.calls.length > count, "writer");
+      if (mode === "stop") {
+        host.click("Stop waiting");
+        assert.equal(await saving, false);
+        waiting.resolve();
+      }
+      await sent;
+      if (["write","close"].includes(mode)) host.click("Close");
+      assert.equal(await saving, mode === "retry");
+    }
+    const ok = mode === "retry";
+    assert.equal(latestOutcome().saved, ok ? "yes" : "no");
+    assert.equal(committed.length, Number(ok));
+    assert.equal(host.exports().filter(e => e.action === "host_confirmed").length, Number(ok));
+  }
+  assert.deepEqual(committed[0], bytes);
+  assert.equal(host.calls.length, 4);
+  assert.deepEqual(host.exports().map(e=>e.action).filter(a=>!submitted.includes(a)),["declined","unconfirmed","failed","failed","host_confirmed"]);
+  const logged = JSON.stringify(events.slice(start));
+  for (const value of [NAME,bytes.subarray(0,30).toString("base64")]) assert.ok(!logged.includes(value));
+});

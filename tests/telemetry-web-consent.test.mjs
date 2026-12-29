@@ -239,3 +239,80 @@ test("a basic visit cannot survive off/on in another tab before storage events a
   assert.equal(local.getItem(off + "-generation"), "1");
   assert.doesNotMatch(JSON.stringify(events), /generation|"basic-\d/);
 });
+
+function otherTab(local) {
+  const controls = {};
+  runInNewContext(privacy, {
+    window: new EventTarget(), navigator: {}, crypto, localStorage: local, sessionStorage: store(),
+    document: { getElementById: id => controls[id] ??= {} },
+  });
+  return (choice, checked) => {
+    const target = controls[choice + "-choice"];
+    target.checked = checked;
+    target.onchange({ target });
+    assert.equal(target.checked, checked);
+    assert.ok(!target.disabled);
+  };
+}
+
+test("opting out in another tab stops a pending web run before storage delivery", async t => {
+  const local = store(), change = otherTab(local);
+  change("usage", true);
+  const { m, events, session, flush } = await page(t, { local });
+  m.inputGiven("voice", "text");
+  const finish = m.begin("voice", "script");
+  assert.ok(events.some(e => e.event === "run_started"));
+  assert.ok(session.getItem("td-run-v1"));
+  events.length = 0;
+  m.metric("playback", "started");
+  change("basic", false);
+  m.firstValue("voice", "first_audio");
+  finish("ready");
+  m.outcome("export", "voice")("browser_started", { format: "audio" });
+  flush();
+  assert.equal(events.length, 0);
+  assert.equal(session.getItem(key), null);
+  assert.equal(session.getItem("td-run-v1"), null);
+  assert.equal(local.getItem("td-report-day"), null);
+});
+
+test("a delayed off event leaves a run started in the new visit intact", async t => {
+  const local = store(), change = otherTab(local);
+  const { m, events, flush } = await page(t, { local });
+  const old = m.begin("voice", "script");
+  const prior = events[0].visit;
+  events.length = 0;
+  change("basic", false);
+  change("basic", true);
+  const finish = m.begin("voice", "script");
+  window.dispatchEvent(Object.assign(new Event("storage"), { key: off, newValue: "off" }));
+  window.dispatchEvent(Object.assign(new Event("storage"), { key: off, newValue: null }));
+  old("ready");
+  finish("ready");
+  flush();
+  assert.ok(events.every(e => e.visit !== prior));
+  const start = events.find(e => e.event === "run_started");
+  assert.ok(start);
+  assert.equal(events.filter(e => e.event === "run_finished" && e.run === start.run).length, 1);
+});
+
+for (const restore of [false, true]) test("web input timing stops at opt-out, restore retry = " + restore, async t => {
+  const local = store(), change = otherTab(local);
+  const { m, events, flush } = await page(t, { local });
+  m.inputGiven("voice", "paste");
+  const retry = m.rememberRetry("voice");
+  const finish = m.begin("voice", "script");
+  events.length = 0;
+  change("basic", false);
+  change("basic", true);
+  window.dispatchEvent(new Event("focus"));
+  if (restore) retry();
+  m.firstValue("voice", "first_audio");
+  finish("ready");
+  flush();
+  assert.ok(!events.some(e => e.event === "ttfv" || e.event === "run_finished"));
+  m.inputGiven("voice", "text");
+  m.firstValue("voice", "first_audio");
+  flush();
+  assert.equal(events.filter(e => e.event === "ttfv").length, 1);
+});

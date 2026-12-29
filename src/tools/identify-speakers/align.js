@@ -3,9 +3,7 @@
 // between the browser bundle and the Node CLI / local MCP runtime.
 // No default exports.
 
-function round3Local(n) {
-  return Math.round(n * 1000) / 1000;
-}
+import { cueSeconds } from "../formats.js";
 
 /**
  * Coerce a timestamp while keeping 0, ±Infinity, and finite negatives.
@@ -40,8 +38,8 @@ function assignedRecord(seg, chosenId, labelById, segStart, segEnd) {
   return {
     speakerId: chosenId,
     speaker: assignedSpeakerLabel(chosenId, labelById),
-    start: round3Local(segStart),
-    end: round3Local(segEnd),
+    start: cueSeconds(segStart),
+    end: cueSeconds(segEnd),
     text: String(seg?.text || "").trim(),
   };
 }

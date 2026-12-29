@@ -249,6 +249,8 @@ npm ci --prefix packages/tooldrawer
 node packages/tooldrawer/bin/tooldrawer.mjs --help
 ```
 
+For video tools and `remove-music`, build the runtime files from the repository root. Run `npm ci` there if you haven’t installed the root dependencies yet, then run `npm run build:video-cli`. Skip this step if you already ran `npm run build:ui` or `npm run dev`.
+
 For Remove Fillers & Pauses, [prepare the speech models](#remove-fillers-and-pauses-locally).
 
 Then replace `npx -y --ignore-scripts --fetch-retries=0 tooldrawer@latest mcp` with:
