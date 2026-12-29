@@ -285,6 +285,16 @@ describe("doctor checks", () => {
       { id: "new-model", field: "missing_in_cli" },
     ]);
     assert.match(formatDoctor(report), /pins different models/);
+    // The website often moves ahead of the package. The newest copy must not say to update.
+    assert.equal(report.checks.release.status, "ok");
+    assert.equal(report.problems.length, 1);
+    assert.match(report.problems[0].hint, /^This does not affect local tools\./);
+    assert.doesNotMatch(formatDoctor(report), /tooldrawer@latest|current release/);
+    const down = await runDoctor(options({ fetch: fakeFetch({ body, npm: "down" }) }));
+    assert.doesNotMatch(formatDoctor(down), /tooldrawer@latest/);
+    const old = await runDoctor(options({ fetch: fakeFetch({ body, npm: "0.6.0" }) }));
+    assert.deepEqual(old.problems.map(p => p.check), ["site", "release"]);
+    assert.match(old.problems[0].hint, /tooldrawer@latest/);
   });
 
   it("an older site without /api/status is a warning", async () => {

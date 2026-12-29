@@ -576,3 +576,13 @@ describe("MCP calls", () => {
     }
   });
 });
+
+it("stopping a worker after the host aborts a call reports cancellation", async t => {
+  const jobs = createJobs();
+  t.after(jobs.stop);
+  const controller = new AbortController();
+  const call = jobs.run("transcribe", { inputPath:"missing.wav", offline:true }, { signal:controller.signal });
+  controller.abort("private reason");
+  jobs.stop();
+  await assert.rejects(call, err => errorCode(err) === "cancelled");
+});

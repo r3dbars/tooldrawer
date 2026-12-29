@@ -1,5 +1,5 @@
 import { isAlphaSilhouette, restoreInterior } from "../shared/cutout-interior.js";
-import ort from "onnxruntime-node";
+import ort from "../core/ort.mjs";
 import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";

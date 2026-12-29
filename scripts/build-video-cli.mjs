@@ -20,4 +20,6 @@ for (const name of ["edit-video", "reframe-video", "clarity", "nvidia-open-model
   files[name + ".txt"] = readFileSync(new URL("public/licenses/" + name + ".txt", root));
 }
 files["mediabunny.txt"] = readFileSync(new URL("node_modules/mediabunny/LICENSE", root));
+// Find Video Moments reads some pictures from the file. On the website that code comes with the page.
+files["moments-pictures.js"] = await bundleWorker(fileURLToPath(new URL("src/tools/find-moments/pictures.js", root)));
 writeRuntime(files, fileURLToPath(new URL("packages/tooldrawer/src/video-runtime/", root)));

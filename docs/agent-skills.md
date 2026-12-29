@@ -8,7 +8,7 @@ Try “Turn my finished interview into SRT and WebVTT, then check the first and 
 
 When the local MCP server is connected, the skill tells the agent to call the matching tool on the file it already has. It must not shell out to ffmpeg or write a one-off script for a job those tools already do. Use `--no-skill` to set up the server alone.
 
-The table shows this checkout. With default settings, versions 0.11.0 and 0.11.1 use just the shared `~/.agents` copy for Cursor, Codex, Gemini CLI and VS Code. Their shorter guide has different examples. Check `skills[]` in the dry run before looking for a file.
+The table shows 0.12.0 and later. With default settings, versions 0.11.0 and 0.11.1 use just the shared `~/.agents` copy for Cursor, Codex, Gemini CLI and VS Code. Their shorter guide has different examples. Check `skills[]` in the dry run before looking for a file.
 
 | Host | Skill file |
 | --- | --- |

@@ -149,7 +149,7 @@ To [refresh existing guides](agent-skills.md#refresh-an-existing-guide) without 
 
 Some agents use an image generator for edits unless you explicitly choose another tool. Attach a photo the agent can read locally, then ask “Use ToolDrawer locally to remove the background from this photo. Keep the original subject and save a transparent PNG.” Check the edges and any faces against the original. Installing the skill leaves the agent’s image editing defaults alone.
 
-Check `skills[]` in the `install --dry-run --json` reply for the exact files your version will write. With default settings, versions 0.11.0 and 0.11.1 put the skill for Codex, Gemini CLI, Cursor and VS Code in `~/.agents/skills/tooldrawer/SKILL.md`. This checkout also writes native copies under `~/.codex/skills`, `~/.gemini/skills` and `~/.cursor/skills` for the corresponding client. Cursor can sync its copy to Cloud Agents. Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Claude Desktop gets the MCP server only.
+Check `skills[]` in the `install --dry-run --json` reply for the exact files your version will write. With default settings, versions 0.11.0 and 0.11.1 put the skill for Codex, Gemini CLI, Cursor and VS Code in `~/.agents/skills/tooldrawer/SKILL.md`. Versions 0.12.0 and later also write native copies under `~/.codex/skills`, `~/.gemini/skills` and `~/.cursor/skills` for the corresponding client. Cursor can sync its copy to Cloud Agents. Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Claude Desktop gets the MCP server only.
 
 The installed guide and local MCP instructions tell agents to call local MCP tools on files they already have, and not to use ToolDrawer for PDFs, Office, translation, writing, GIFs, trim-to-time, compress, pitch-shift or generating images or music. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
@@ -645,7 +645,7 @@ tooldrawer clean-audio noisy.wav -o tight.wav --shorten-pauses --json
 
 ### 5. Image Upscaler — `upscale` (0.6.0 or later)
 
-Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total, including iPhone HEIC/HEIF when ffmpeg with HEVC is on PATH. Check `tooldrawer upscale --help` for the installed limit. Versions 0.11.0 and 0.11.1 enlarge up to 3×. This checkout, the chat panels and the website use Real-ESRGAN general v3 at 4× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to change the enhancement. The CLI, local MCP and chat panels default to 50. The website uses 100. Compare small lettering with the original at full size. If letters change, try a lower Detail setting in chat or on the command line.
+Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total, including iPhone HEIC/HEIF when ffmpeg with HEVC is on PATH. Check `tooldrawer upscale --help` for the installed limit. Versions 0.11.0 and 0.11.1 enlarge up to 3×. Version 0.12.0, the chat panels and the website use Real-ESRGAN general v3 at 4× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to change the enhancement. The CLI, local MCP and chat panels default to 50. The website uses 100. Compare small lettering with the original at full size. If letters change, try a lower Detail setting in chat or on the command line.
 
 ```sh
 npx -y --ignore-scripts tooldrawer@latest cache prepare upscale

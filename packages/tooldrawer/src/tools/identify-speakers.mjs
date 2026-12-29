@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
-import ort from "onnxruntime-node";
+import ort from "../core/ort.mjs";
 import { clock, openAudio, SampleQueue } from "../core/audio.mjs";
 import { inputError } from "../core/errors.mjs";
 import {

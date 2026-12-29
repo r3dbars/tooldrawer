@@ -13,6 +13,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 import sharp from "sharp";
 import { BATCH, LOCAL_TOOLS } from "../src/catalog.mjs";
+import { findCachedAsset } from "../src/core/assets.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -671,6 +672,7 @@ describe("tooldrawer stdio MCP server", () => {
     const mugPath = path.join(tmpDir, "mcp-mug.png");
     const outPath = path.join(tmpDir, "mcp-mug-cutout.png");
     await createMugPng(mugPath);
+    const cachedBefore = Boolean(await findCachedAsset("ormbg-ONNX", "onnx/model_quantized.onnx"));
 
     const { data } = await callToolOk(client, "cutout", {
       inputPath: mugPath,
@@ -678,7 +680,14 @@ describe("tooldrawer stdio MCP server", () => {
     });
 
     assert.equal(data.tool, "cutout");
-    assertReceipt(data, (await callToolOk(client, "cutout", { inputPath: mugPath, outputPath: outPath, overwrite: true, full: true })).data);
+    const { data: full } = await callToolOk(client, "cutout", { inputPath: mugPath, outputPath: outPath, overwrite: true, full: true });
+    // Each reply says whether its own request found the model here. On a clean
+    // install the first one downloads it, so the two replies rightly differ.
+    // Another test file can save the model between the check and the call.
+    assert.equal(typeof data.cachedModel, "boolean");
+    if (cachedBefore) assert.equal(data.cachedModel, true);
+    assert.equal(full.cachedModel, true);
+    assertReceipt({ ...data, cachedModel: true }, full);
     assert.equal(path.resolve(data.path), path.resolve(outPath));
     assert.equal(data.width, 512);
     assert.equal(data.height, 512);

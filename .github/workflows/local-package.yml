@@ -187,7 +187,7 @@ jobs:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     needs: engines
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.release && 90 || 45 }} # A release also saves a six-minute video.
     strategy:
       fail-fast: false
       matrix:

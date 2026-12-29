@@ -79,7 +79,7 @@ test("a native fallback index cannot override browser highlight scores", () => {
   assert.notEqual(indexCachePath(input), indexCachePath({ ...input, engine: "browser" }));
 });
 
-test("browser indexes made before the seek correction expire without evicting native indexes", () => {
+test("indexes made before the held picture corrections expire", () => {
   const filePath = "/tmp/late-start.mp4";
   const timing = { size: 100, mtimeMs: 1000, fps: 1, startSec: 0, endSec: null };
   const input = { modelSha256: "a", filePath, ...timing };
@@ -87,7 +87,7 @@ test("browser indexes made before the seek correction expire without evicting na
     const key = JSON.stringify({ v: 3, engine, model: "a", file: filePath, ...timing });
     return join(getCacheDir(), "find-moments-index", createHash("sha256").update(key).digest("hex") + ".json");
   };
-  assert.equal(indexCachePath(input), previousPath());
+  assert.notEqual(indexCachePath(input), previousPath());
   assert.notEqual(indexCachePath({ ...input, engine: "browser" }), previousPath("browser"));
 });
 

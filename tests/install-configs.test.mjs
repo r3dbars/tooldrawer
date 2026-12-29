@@ -281,7 +281,7 @@ test("setup offers the commands npm has and none it lacks", async () => {
   assert.match(SETUP_PROMPT, /0\.10\.0 or later/);
   const install = read("llms-install.md");
   for (const name of [...LOCAL_TOOLS.filter(t => !NOT_ON_NPM.includes(t.id)).map((tool) => tool.mcpName), "run_batch"]) assert.ok(install.includes("`" + name + "`"), `llms-install.md: ${name}`);
-  assert.match(VIDEO_NOTE, /Cutting chosen words by number needs a newer command-line version that isn’t published yet\. To pick words on screen, open it in chat or on the website/);
+  assert.match(VIDEO_NOTE, /Cutting chosen words by number needs tooldrawer 0\.12\.0 or later\. To pick words on screen, open it in chat or on the website/);
   // It ships inside the package and can be read beside an older copy, so it says how to check.
   const shipped = (title) => read("packages/tooldrawer/README.md").split(`## ${title}\n`)[1].split("\n## ")[0];
   for (const [title, command] of [["Clean up a video", "list"], ["Make a wide video vertical", "list"], ["Run the same steps on many files", "batch --help"]]) {

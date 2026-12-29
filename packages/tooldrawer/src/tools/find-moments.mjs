@@ -2,7 +2,7 @@
 import { browserIndex } from "./find-moments-browser.mjs";
 import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
-import ort from "onnxruntime-node";
+import ort from "../core/ort.mjs";
 import sharp from "sharp";
 import { noteModel } from "../core/diagnostics.mjs";
 import { imageError } from "../core/image-error.mjs";
@@ -26,7 +26,7 @@ import {
   prepareOriginModels,
   readOriginPins,
 } from "../core/origin-assets.mjs";
-import { step as stageStep } from "../core/stage.mjs";
+import { noteInference, step as stageStep } from "../core/stage.mjs";
 import {
   CLIP_SIZE,
   DEFAULT_TOP,
@@ -497,6 +497,7 @@ export async function findMoments({
       }),
     });
     if (frames) {
+      noteInference();
       if (runtime.identity) noteModel({ ...runtime.identity, runtime: RUNTIMES.videoChecks });
     } else {
       cacheFile = indexCachePath(cacheKey);
@@ -512,7 +513,6 @@ export async function findMoments({
   }
 
   async function nativeIndex(native, expectedTimestamps) {
-    const estimatedFrames = Math.max(1, expectedTimestamps.length);
     const audioPromise = probe.hasAudio
       ? extractAudioRmsStreaming(input, stepSec, {
           timestamps: expectedTimestamps,
@@ -526,9 +526,7 @@ export async function findMoments({
       streamEncodeVideoFrames(input, {
         fps: resolvedFps,
         startSec: rangeStart,
-        endSec: effectiveEnd,
-        estimatedFrames,
-        maxFrames: expectedTimestamps.length,
+        frameCount: expectedTimestamps.length,
         encodeBatch: (rgbBatch, batchSignal) => encodeImageBatch(native, rgbBatch, batchSignal),
         signal,
         onProgress,
@@ -630,13 +628,13 @@ export async function findMoments({
     if (clipsDir || thumbsDir || m.peakSec >= round2(durationSec)) times.push(m.peakSec);
   }
   const { seeks, last } = await exportFrameTimes(input, times, signal);
+  // Any earlier time plays, however long the last picture stays on screen.
+  const playable = sec => sec >= round2(durationSec) ? Math.min(sec, last) : sec;
   function outputMoment({ frameIndex: _unused, ...moment }) {
-    moment.start = Math.min(moment.start, last);
-    moment.peakSec = Math.min(moment.peakSec, last);
-    return moment;
+    return { ...moment, start: playable(moment.start), peakSec: playable(moment.peakSec) };
   }
   const moments = rankedMoments.map(outputMoment);
-  if ((clipsDir || thumbsDir) && moments.some(m => !seeks.has(m.peakSec))) {
+  if ((clipsDir || thumbsDir) && moments.some(m => seeks.get(m.peakSec).frame >= m.end)) {
     throw inputError("The selected moment precedes the first picture.", "Choose a later start time.");
   }
 

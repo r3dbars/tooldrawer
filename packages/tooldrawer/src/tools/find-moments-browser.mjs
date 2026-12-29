@@ -8,7 +8,7 @@ import { coded } from "../core/reasons.mjs";
 // Keep each DevTools message bounded, including for an in-memory model.
 const CHUNK = 4 * 1024 * 1024;
 const ORIGIN = "http://127.0.0.1";
-const FILES = new Set(["moments-worker.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]);
+const FILES = new Set(["moments-worker.js", "moments-pictures.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"]);
 const START_MS = 60_000, PAGE_MS = 20_000, IDLE_MS = 60_000, CLOSE_MS = 3000;
 
 // Isolate the page like the website, so the model can use as many threads as it does there.
@@ -107,6 +107,7 @@ export async function browserIndex(input, { timestamps, stepSec, assets, signal,
     watch(IDLE_MS);
     const rows = await wait(page.evaluate(async ({ timestamps, stepSec, lengths, chunk }) => {
       const { createMomentsWorker, loadVideoMetadata, scanFrames } = await import("/moments-worker.js");
+      const { pictureAt } = await import("/moments-pictures.js");
       const file = document.querySelector("input").files[0];
       const video = document.createElement("video");
       video.muted = video.playsInline = true;
@@ -132,6 +133,7 @@ export async function browserIndex(input, { timestamps, stepSec, assets, signal,
       await handle({ type: "init", base: location.origin + "/" });
       const frames = await scanFrames(file, video, timestamps, stepSec, {
         encode: async (frames, count) => (await handle({ type: "encodeFrames", frames, count })).result,
+        pictureAt: t => pictureAt(file, t),
         onFrame: fraction => window.indexProgress(fraction),
       });
       return frames.map(({ t, audioRms, embedding }) => ({ t, audioRms, embedding: Array.from(embedding) }));

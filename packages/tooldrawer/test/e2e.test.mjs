@@ -346,6 +346,22 @@ describe("tooldrawer end-to-end verification", () => {
     assert.match((await runCliJson(["transcribe", file, "--json"])).text, /ask not what your country can do for you/i);
   });
 
+  it("2c. transcribe hears speech behind the faint music a separation leaves, with a click at each edge", async () => {
+    const { samples } = await decodeAudioToMono(path.join(REPO_ROOT, "public/examples/jfk.wav"));
+    // The recognizer answers nothing to this whole clip, and the click hides where the voice starts.
+    const lead = 3 * 16000, clip = new Float32Array(lead + samples.length);
+    clip.set(samples, lead);
+    for (let i = 0; i < clip.length; i++) {
+      const w = 2 * Math.PI * i / 16000;
+      clip[i] += 0.0002 * (0.6 + 0.4 * Math.sin(2 * w)) * (Math.sin(220 * w) + Math.sin(277 * w) + Math.sin(330 * w) + Math.sin(440 * w));
+    }
+    clip.fill(0.02, 0, 960);
+    clip.fill(0.02, clip.length - 160);
+    const file = path.join(tmpDir, "after-music.wav");
+    await writeMonoWav(file, [clip], clip.length, 16000);
+    assert.match((await runCliJson(["transcribe", file, "--json"])).text, /ask not what your country can do for you/i);
+  });
+
   it("3. clean-audio (RNNoise WASM): denoises with zero lag and shortens long pauses", async () => {
     assert.ok(kiteWavParsed, "speak test must produce kite.wav first");
 

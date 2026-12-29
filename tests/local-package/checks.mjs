@@ -100,7 +100,7 @@ export const VIDEO_RUNTIME_FILES = Object.freeze([
   "agent.js", "inter.woff2", "Inter-OFL.txt", "worker.js", "transformers.min.js", "ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", VIDEO_WASM,
   "ort.webgpu.min.mjs", "ort-wasm-simd-threaded.jspi.mjs", VIDEO_JSPI_WASM,
   "reframe-agent.js", "reframe-worker.js", "reframe-native.js",
-  "moments-worker.js", "speakers-worker.js", "music-worker.js",
+  "moments-worker.js", "moments-pictures.js", "speakers-worker.js", "music-worker.js",
 ]);
 const NOTICE_FILE = /^[^/]+\.txt$/;
 // Whose code is inside, and the words that show its notice and its license text came along.

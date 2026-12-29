@@ -66,7 +66,7 @@ TOOLDRAWER_VIDEO_ENGINE=ffmpeg tooldrawer add-captions vertical.mp4 --transcript
 
 Use a folder of small opaque product shots, for example 512 × 512 JPEGs.
 For this target, each image must be at least 500 pixels wide with version 0.11.1,
-which stops at 3×. This checkout goes to 4×, so 375 pixels is enough. The cutout
+which stops at 3×. Version 0.12.0 goes to 4×, so 375 pixels is enough. The cutout
 sent to the upscaler must fit within 12 MB, 1024 pixels per side and 600,000
 pixels total. For larger photos, run just `--steps cutout` without `--width` in a
 separate destination.

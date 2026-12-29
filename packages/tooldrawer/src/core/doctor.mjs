@@ -452,16 +452,13 @@ export async function runDoctor({
       siteCheck.manifest_match = body.manifest_sha === manifestDigest(manifest);
       siteCheck.mismatches = siteCheck.manifest_match ? [] : compareModels(modelRows(manifest), body.models);
       siteCheck.status = siteCheck.manifest_match ? "ok" : "warn";
-      if (!siteCheck.manifest_match) {
-        note("site", "warn", `${site} pins different model files than this CLI` +
-          (siteCheck.mismatches.length ? ` (${[...new Set(siteCheck.mismatches.map(m => m.id))].join(", ")}).` : "."),
-          "Run `npx -y tooldrawer@latest` for the current release, or the site is mid-release.");
-      }
     }
   }
 
-  // This copy against the latest release on npm
+  // This copy against the latest release on npm. The website can change its
+  // models without a new package, so only an old copy is told to update.
   const release = { status: "skipped", version, latest: null, global: globalInstall };
+  let old = false;
   if (!offline) {
     const result = await timed(async () => {
       const res = await fetchImpl(NPM_LATEST, { redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
@@ -470,9 +467,17 @@ export async function runDoctor({
     }, now);
     if (typeof result.value === "string") {
       release.latest = result.value;
-      const old = version && compareVersions(version, release.latest) < 0;
+      old = Boolean(version) && compareVersions(version, release.latest) < 0;
       release.status = old ? "warn" : "ok";
-      if (old) note("release", "warn", `This is ToolDrawer ${version}. npm has ${release.latest}.`, globalInstall
+    }
+    if (siteCheck.manifest_match === false) {
+      note("site", "warn", `${site} pins different model files than this CLI` +
+        (siteCheck.mismatches.length ? ` (${[...new Set(siteCheck.mismatches.map(m => m.id))].join(", ")}).` : "."),
+        old ? "Run `npx -y tooldrawer@latest` for the current release."
+          : "This does not affect local tools. They use the files this release was tested with.");
+    }
+    if (old) {
+      note("release", "warn", `This is ToolDrawer ${version}. npm has ${release.latest}.`, globalInstall
         ? "A global install is why: `npx tooldrawer` runs it and skips newer releases. Remove it with `npm uninstall -g tooldrawer`, or run `npx -y tooldrawer@latest`."
         : "Run `npx -y tooldrawer@latest` for the current release.");
     }

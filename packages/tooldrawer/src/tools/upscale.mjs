@@ -1,6 +1,6 @@
 import { availableParallelism } from "node:os";
 import { stat } from "node:fs/promises";
-import ort from "onnxruntime-node";
+import ort from "../core/ort.mjs";
 import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";

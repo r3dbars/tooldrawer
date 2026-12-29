@@ -29,7 +29,7 @@ export const INSTALL_TOOLS = Object.entries(RESULTS).map(([id, result]) => {
 });
 // A tool the npm package has no command for.
 const NO_LOCAL = "No local command";
-export const VIDEO_NOTE = "Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses and downloads about 580 MB on first use. Use a Mac or Windows computer. Cutting chosen words by number needs a newer command-line version that isn’t published yet. To pick words on screen, open it in chat or on the website. Reframe Video needs the same setup. Its local command needs version 0.9.0 or later and downloads about 23 MB on first use.";
+export const VIDEO_NOTE = "Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses and downloads about 580 MB on first use. Use a Mac or Windows computer. Cutting chosen words by number needs tooldrawer 0.12.0 or later. To pick words on screen, open it in chat or on the website. Reframe Video needs the same setup. Its local command needs version 0.9.0 or later and downloads about 23 MB on first use.";
 export const BATCH_NOTE = `For many files or several steps, your agent can call \`run_batch\`. For terminal examples, run \`${LOCAL_NPX} batch --help\`. Both batch options need version 0.9.0 or later.`;
 
 const block = (language, text) => "```" + language + "\n" + text + "\n```";

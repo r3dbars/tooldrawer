@@ -237,7 +237,7 @@ test("a failed run names the step it failed in, and every row carries cohort lab
   t.mock.method(globalThis, "fetch", async (_url, options) => { rows.push(JSON.parse(options.body)); return new Response(null, {status:204}); });
   const { step, LOCAL_STAGES } = await import("../src/core/stage.mjs");
   const { ensureReadableFile, writeOutputFile } = await import("../src/core/io.mjs");
-  const ort = (await import("onnxruntime-node")).default;
+  const ort = (await import("../src/core/ort.mjs")).default;
   const fail = (tool, run) => measure(tool, "0.6.0", null, false, run).catch(() => {});
 
   // The model file arrives, then onnxruntime refuses it: model_session.
@@ -516,4 +516,104 @@ test("a file that is cut short or has no sound reports a code and a step, and no
     assert.deepEqual([row.ok, row.err_code, row.stage], [false, "invalid_input", "input_read"]);
     assert.doesNotMatch(JSON.stringify(row), /Avery|Quinn|memo|lanterns|incomplete|sound|\//);
   }
+});
+
+test("CLI diagnostics distinguish grouped help from option values and literal filenames", async t => {
+  const rows = await reporting(t);
+  process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
+  const { runCli } = await import("../src/cli.mjs");
+  const sink = { write() {} };
+  const run = (...args) => runCli(args, { stdout:sink, stderr:sink });
+  for (const flag of ["-qh", "-hq"]) assert.equal(await run("transcribe", flag), 0);
+  await run("transcribe", "--offline", "missing.wav");
+  await run("batch", "--dry-run");
+  assert.equal(rows.length, 0);
+  for (const flag of ["--offline", "--help", "-h", "-qh"]) {
+    assert.notEqual(await run("transcribe", "--", flag), 0);
+  }
+  await run("batch", "--", "--dry-run");
+  await run("find-moments", "-qh");
+  await run("transcribe", "-oh");
+  assert.deepEqual(rows.map(r => r.tool), [...Array(4).fill("transcribe"), "batch", "find-moments", "transcribe"]);
+  assert.ok(rows.every(r => !r.ok));
+});
+
+test("failed runs only name a runtime once inference started, including worker reports", async t => {
+  const rows = await reporting(t);
+  const { collect, absorb } = await import("../src/core/diagnostics.mjs");
+  const { step } = await import("../src/core/stage.mjs");
+  for (const client of [null, "other"]) {
+    for (const stage of ["model_fetch", "model_session", "input_read", "model_infer", "output"]) {
+      const run = async () => {
+        await assetLookup(async () => ({ cached:true, source:"cache" }), [], {key:"ormbg-ONNX", file:"onnx/model_quantized.onnx"});
+        if (stage === "output") await step("model_infer", async () => {});
+        await step(stage, async () => { throw new Error("private input"); });
+      };
+      await assert.rejects(measure("cutout", "0.12.0", client, false, async () => {
+        if (!client) return run();
+        const { error, notes } = await collect(run);
+        absorb(notes);
+        throw error;
+      }));
+    }
+  }
+  const expected = [undefined, undefined, undefined, "ort-node-1-31-1", "ort-node-1-31-1"];
+  assert.deepEqual(rows.map(r => r.runtime), [...expected, ...expected]);
+  assert.doesNotMatch(JSON.stringify(rows), /private input/);
+});
+
+test("an error or fallback getter cannot substitute content after validation", async t => {
+  const rows = await reporting(t);
+  const { noteFallbacks } = await import("../src/core/diagnostics.mjs");
+  let errors = 0, reasons = 0;
+  await assert.rejects(measure("cutout", "0.12.0", null, false, async () => {
+    noteFallbacks([{ get reason() { return reasons++ ? "private filename" : "session_failed"; } }]);
+    throw { get errCode() { return errors++ ? "private text" : "invalid_input"; } };
+  }));
+  assert.deepEqual([rows[0].err_code, rows[0].fallback_reason], ["invalid_input", "session_failed"]);
+  assert.doesNotMatch(JSON.stringify(rows), /private/);
+});
+
+test("other batch steps cannot confirm a larger model that failed to load", async t => {
+  const rows = await reporting(t);
+  const { noteModel, trackDelivery, noteFirstFailure } = await import("../src/core/diagnostics.mjs");
+  const { bundledRnnoise } = await import("../src/core/model-identity.mjs");
+  const { step } = await import("../src/core/stage.mjs");
+  const small = () => trackDelivery(async () => {
+    noteModel(bundledRnnoise());
+    await step("model_infer", async () => {});
+  });
+  const large = () => trackDelivery(async () => {
+    await assetLookup(async () => ({ cached:true, source:"cache" }), [], {key:"ormbg-ONNX", file:"onnx/model_quantized.onnx"});
+    await step("model_session", async () => { throw new Error("synthetic failure"); });
+  });
+  for (const order of [[small, large], [large, small]]) {
+    await measure("batch", "0.12.0", null, false, async () => {
+      let failure;
+      for (const run of order) await run().catch(err => { failure = err; });
+      noteFirstFailure(failure);
+      return 1;
+    });
+  }
+  assert.deepEqual(rows.map(r => [r.stage, r.runtime]), Array(2).fill(["model_session", undefined]));
+});
+
+test("a job stopped while its model loads reports no runtime, and one stopped while it runs does", async t => {
+  const rows = await reporting(t);
+  const { reportStopped } = await import("../src/core/diagnostics.mjs");
+  const { step } = await import("../src/core/stage.mjs");
+  for (const stage of ["model_session", "model_infer"]) {
+    let release, begun;
+    const started = new Promise(resolve => { begun = resolve; });
+    const job = measure("cutout", "0.12.0", null, false, async () => {
+      await assetLookup(async () => ({ cached:true, source:"cache" }), [], {key:"ormbg-ONNX", file:"onnx/model_quantized.onnx"});
+      await step(stage, () => new Promise(resolve => { release = resolve; begun(); }));
+    });
+    await started;
+    await reportStopped();
+    release();
+    await job;
+  }
+  assert.deepEqual(rows.map(r => [r.err_code, r.stage, r.runtime]),
+    [["cancelled", "model_session", undefined], ["cancelled", "model_infer", "ort-node-1-31-1"]]);
 });

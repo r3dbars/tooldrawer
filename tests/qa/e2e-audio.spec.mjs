@@ -229,6 +229,21 @@ test("@transcribe speech after a few seconds of room noise is heard", async ({ p
   expect(words).toContain("ask not what your country can do for you");
 });
 
+// Taking the music out of a recording can leave faint tones before the voice, and a click at
+// each edge that hides where the voice starts. jfk.wav is 16 kHz mono.
+test("@transcribe speech behind faint leftover music is heard", async ({ page }) => {
+  const src = await readFile("public/examples/jfk.wav"), lead = 3 * 16000;
+  const start = src.indexOf("data") + 8, size = src.readUInt32LE(start - 4), count = lead + size / 2;
+  const out = Buffer.concat([src.subarray(0, start), Buffer.alloc(count * 2)]);
+  out.writeUInt32LE(count * 2, start - 4);
+  for (let i = 0; i < count; i++) {
+    const w = 2 * Math.PI * i / 16000, click = i < 960 || i >= count - 160 ? 0.02 : 0;
+    const music = 0.0002 * (0.6 + 0.4 * Math.sin(2 * w)) * (Math.sin(220 * w) + Math.sin(277 * w) + Math.sin(330 * w) + Math.sin(440 * w));
+    out.writeInt16LE(Math.round(32767 * (click || music)) + (click || i < lead ? 0 : src.readInt16LE(start + 2 * (i - lead))), start + 2 * i);
+  }
+  expect(await heard(page, out)).toContain("ask not what your country can do for you");
+});
+
 // ---------- simulated chat host ----------
 
 // The real Worker in this process: signs tickets and checks card reports

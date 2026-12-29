@@ -302,7 +302,7 @@ export function createTranscribeTool({
       showTranscript(lastTranscript = editor.value);
       edited = true;
       for (const btn of exportButtons) btn.classList.remove("done");
-      review.refresh();
+      review?.refresh();
     }
     closeEditor();
   };
@@ -345,8 +345,9 @@ export function createTranscribeTool({
     if (sendBtn) sendBtn.disabled = actionsDisabled || sending;
     return count;
   }
-  const review = quoteReview(() => lastTranscript);
-  if (!site) $(".tx-deck-acts").after(review);
+  // Only chat shows the quote check, so the website leaves its code out.
+  const review = typeof __SITE_BUILD__ === "undefined" ? quoteReview(() => lastTranscript) : null;
+  if (review) $(".tx-deck-acts").after(review);
   const nextTools = document.createElement("div");
   nextTools.className = "tx-next";
   if (!site) {
@@ -764,8 +765,11 @@ export function createTranscribeTool({
               }
             } : undefined);
             res = await hear(from, to);
-            const span = i >= 0 && job === current && !res.text.trim() && speechSpan(pcm.subarray(from, to), TARGET_SR);
-            if (span) res = await hear(from + span[0], from + span[1]);
+            // Nothing was heard. Listen again to the part that stands out, a stricter part each time.
+            for (let part = .35; part < 1 && i >= 0 && job === current && !res.text.trim(); part += .25) {
+              const span = speechSpan(pcm.subarray(from, to), TARGET_SR, part);
+              if (span) res = await hear(from + span[0], from + span[1]);
+            }
           } catch (error) {
             // The engine already reported this failure (model_load failed
             // with its stage during a cold load, else the error itself) and
@@ -898,8 +902,10 @@ export function createTranscribeTool({
       resetActions();
       editing(false);
       edited = false;
-      review.open = false;
-      review.querySelector("textarea").value = "";
+      if (review) {
+        review.open = false;
+        review.querySelector("textarea").value = "";
+      }
       if (source instanceof Blob) {
         load(source, durationSec);
         waveform(whole);
@@ -916,8 +922,10 @@ export function createTranscribeTool({
       edit.hidden = !words;
       showTranscript(lastTranscript || "No speech detected. Try another file or recording.");
       if (words) firstWords();
-      review.hidden = !words;
-      review.refresh();
+      if (review) {
+        review.hidden = !words;
+        review.refresh();
+      }
       resultWrap.hidden = false;
       syncHostButton();
       // Avoid shifting the action buttons under a finger after the result appears.

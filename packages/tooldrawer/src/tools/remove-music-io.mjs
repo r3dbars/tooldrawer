@@ -211,10 +211,32 @@ async function openNativeWavStereoStream(filePath, signal) {
   return { durationSec, blocks, close };
 }
 
+// True when the sound ffmpeg picks from this file has one channel. It opens the file
+// and decodes nothing. Anything unclear is false, and decoding reports the problem.
+function hasOneChannel(filePath, signal) {
+  return new Promise((resolve) => {
+    const child = spawn("ffmpeg", ["-nostdin", "-hide_banner", "-nostats", "-loglevel", "info", "-i", filePath, "-vn", "-t", "0", "-f", "null", "-"],
+      { stdio: ["ignore", "ignore", "pipe"], signal });
+    let text = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      if (text.length < 65536) text += chunk;
+    });
+    child.on("error", () => resolve(false));
+    child.on("close", () => {
+      const [, picked = ""] = /Output #0[\s\S]*?Stream #0:0[^\n]*?: Audio: ([^\n]*)/.exec(text) ?? [];
+      resolve(/, (mono|1 channels)\b/.test(picked));
+    });
+  });
+}
+
 // Stream-decode any audio/video/multichannel input via ffmpeg into bounded-memory
 // 44.1 kHz stereo Float32 blocks (no full-file Buffer.concat!).
 function openFfmpegStereoStream(filePath, { durationSec = null, signal } = {}) {
   async function* blocks() {
+    signal?.throwIfAborted();
+    // `-ac 2` turns one channel down 3 dB on each side. Copy it unchanged, as the
+    // WAV reader does. More than two channels still need ffmpeg's own mix.
+    const toStereo = await hasOneChannel(filePath, signal) ? ["-af", "pan=stereo|c0=c0|c1=c0"] : ["-ac", "2"];
     signal?.throwIfAborted();
     const child = spawn(
       "ffmpeg",
@@ -233,8 +255,7 @@ function openFfmpegStereoStream(filePath, { durationSec = null, signal } = {}) {
         "+bitexact",
         "-ar",
         String(SCNET_SAMPLE_RATE),
-        "-ac",
-        "2",
+        ...toStereo,
         "-f",
         "f32le",
         "-acodec",

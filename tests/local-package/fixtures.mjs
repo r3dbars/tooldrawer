@@ -36,7 +36,7 @@ import {
   trimActive,
   upsample2x,
 } from "./checks.mjs";
-import { makeEditVideo } from "./make-edit-video.mjs";
+import { makeEditVideo, repeatVideo } from "./make-edit-video.mjs";
 import { VIDEO, parseMp4, checkEditedVideo, checkEditedWords, checkReframedVideo, videoBlocker } from "./video.mjs";
 
 // The tools every release must keep. More may be added.
@@ -162,13 +162,15 @@ async function assertInputKept(ctx) {
 }
 
 // Chrome's encoder verdict alone cannot tell us whether the CLI can render.
+// `runs`: the installed copy's own probe found every FFmpeg part this tool needs, so
+// its real exports must be tested here, not skipped.
 function editingBlocker(chrome, video) {
   const blocker = videoBlocker(chrome, video);
   if (!blocker) return null;
   const native = video?.native;
-  const fallback = this.cliName === "add-captions" ? native?.captions
-    : chrome === "missing" || (native?.ffprobe && native.h264 && native.aac);
-  return { ...blocker, fallback: Boolean(fallback) };
+  const runs = Boolean(this.cliName === "add-captions" ? native?.captions : native?.ffprobe && native.h264 && native.aac);
+  const fallback = runs || (this.cliName === "edit-video" && chrome === "missing");
+  return { ...blocker, fallback, runs };
 }
 
 async function checkVideoRefusal(ctx, { says, fallback }) {
@@ -484,7 +486,12 @@ export const FIXTURES = Object.freeze([
     dependsOnModels: true,
     // The fixture contains compatible AAC. Test actual exports even when the
     // platform cannot encode replacement audio for the cleanup tool.
-    blocker: (chrome, video) => chrome === "no_mp4" && video?.canReframeAac ? null : videoBlocker(chrome, video),
+    blocker(chrome, video) {
+      if (chrome === "no_mp4" && video?.canReframeAac) return null;
+      const blocker = videoBlocker(chrome, video);
+      const runs = Boolean(video?.native?.speakerTracking);
+      return blocker && { ...blocker, fallback: Boolean(blocker.fallback || runs), runs };
+    },
     async refusal(ctx, { says, fallback }) {
       if (fallback) {
         const out = path.join(ctx.dir, "fit-offline.mp4");
@@ -529,6 +536,13 @@ export const FIXTURES = Object.freeze([
       assert.notEqual(json.sha256, kept.json.sha256, "Both modes saved the same picture");
       await assertInputKept(ctx);
       return { follow, fit };
+    },
+    // Over six minutes. Videos past about four and a half once failed to open.
+    async long(ctx) {
+      const times = 33, input = path.join(ctx.dir, "six-minutes.mp4"), out = path.join(ctx.dir, "six-minutes-tall.mp4");
+      repeatVideo(await updateMp4(ctx), input, times);
+      const { json } = await ctx.cli(["reframe-video", input, "-o", out, "--offline", "--json"], { timeoutMs: 40 * 60_000 });
+      return checkReframedVideo(json, await readWritten(json, out), { times });
     },
     async mcp(ctx) {
       const input = await updateMp4(ctx);
