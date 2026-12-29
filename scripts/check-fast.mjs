@@ -42,9 +42,10 @@ const CACHE_VERSION = 1;
 const SCAN = /\.(mjs|cjs|js|ts)$/;
 const MAX_SCAN_BYTES = 2_000_000;
 
-// Must match the "test" script in package.json (a unit test checks this).
-export const UNIT_TESTS = [/^tests\/[^/]+\.test\.mjs$/, /^tests\/voice-loop\/[^/]+\.test\.mjs$/];
+// Must match the "test" and "posttest" scripts in package.json (a unit test checks this).
+export const UNIT_TESTS = [/^tests\/[^/]+\.test\.mjs$/, /^tests\/(voice-loop|alone)\/[^/]+\.test\.mjs$/];
 export const isUnitTest = f => UNIT_TESTS.some(r => r.test(f));
+const runsAlone = f => f.startsWith("tests/alone/");
 // The CLI package's own tests. The package-tests check runs them all; --direct picks from them.
 const PACKAGE = "packages/tooldrawer/";
 const isPackageTest = f => /^packages\/tooldrawer\/test\/[^/]+\.test\.mjs$/.test(f);
@@ -505,9 +506,11 @@ export async function execute(p, { log = console.log, quiet = false, run = runSt
 
   const skipped = [];
   const files = p.tests.map(t => t.file);
-  for (const [group, cwd] of [[files.filter(f => !isPackageTest(f)), ROOT], [files.filter(isPackageTest), path.join(ROOT, PACKAGE)]]) {
+  // Tests that time code against tight limits come last, with nothing beside them.
+  for (const [group, cwd, concurrency] of [[files.filter(f => !isPackageTest(f) && !runsAlone(f)), ROOT],
+    [files.filter(isPackageTest), path.join(ROOT, PACKAGE)], [files.filter(runsAlone), ROOT, 1]]) {
     if (!group.length) continue;
-    const r = runUnitTests(group, { cwd });
+    const r = runUnitTests(group, { cwd, concurrency });
     skipped.push(...r.skipped);
     for (const name of new Set([...group, ...r.failed])) steps.push({ name, ok: !r.failed.includes(name), ms: null });
     // The run failed but no file is blamed: say so. Never let that pass as green.
