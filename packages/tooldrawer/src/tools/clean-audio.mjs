@@ -213,7 +213,7 @@ export async function cleanAudio({
   });
 
   onProgress({ stage: "decode", message: "Decoding audio to 48 kHz mono", progress: 0 });
-  const audio = await openAudio(absInput, SAMPLE_RATE, { signal });
+  const audio = await openAudio(absInput, SAMPLE_RATE, { signal, recoverInverted: true });
   const queue = new SampleQueue(audio.blocks);
   let denoiser, take;
   try {

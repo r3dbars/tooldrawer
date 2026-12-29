@@ -24,12 +24,25 @@ function rebuilt({ name, message, stack, ...rest }) {
 // Runs one job at a time: callers queue. The child's output goes to stderr,
 // because stdout carries the protocol.
 export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
-  let child, idle, repeatUntil = 0;
+  let child, idle, stopped, repeatUntil = 0;
 
   function stop() {
     clearTimeout(idle);
-    child?.kill();
+    // Settle the call immediately so reporting and worker cleanup overlap.
+    stopped?.();
+    const worker = child;
     child = undefined;
+    if (!worker || worker.exitCode !== null || worker.signalCode !== null) return;
+    return new Promise(resolve => {
+      // A blocked event loop cannot handle SIGTERM or IPC disconnect.
+      // Leave time to reap it before the server's two-second deadline.
+      const force = setTimeout(() => worker.kill("SIGKILL"), 1750);
+      worker.once("exit", () => {
+        clearTimeout(force);
+        resolve();
+      });
+      worker.kill();
+    });
   }
 
   async function run(tool, options, { signal, onProgress } = {}) {
@@ -48,9 +61,12 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
     try {
       const { result, error, notes } = await new Promise((resolve, reject) => {
         hear = (message) => ("progress" in message ? onProgress?.(message.progress) : resolve(message));
-        gone = () => reject(signal?.aborted ? new DOMException("Call cancelled.", "AbortError")
-          : coded(new ToolError("This tool stopped before it finished.",
+        gone = () => {
+          if (signal?.aborted) return reject(new DOMException("Call cancelled.", "AbortError"));
+          reject(coded(new ToolError("This tool stopped before it finished.",
             { hint: "Try again. If it keeps happening, try a smaller input." }), "worker_crashed"));
+        };
+        stopped = gone;
         worker.on("message", hear);
         worker.on("exit", gone);
         worker.on("error", gone);
@@ -61,6 +77,7 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
       if (error) throw rebuilt(error);
       return result;
     } finally {
+      if (stopped === gone) stopped = undefined;
       worker.off("message", hear);
       worker.off("exit", gone);
       worker.off("error", gone);

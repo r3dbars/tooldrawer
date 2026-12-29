@@ -1,4 +1,4 @@
-import { previewDigest } from "./clean-preview.mjs";
+import { originalWav, previewDigest } from "./clean-preview.mjs";
 import { test, expect, download, wav } from "./fixture.mjs";
 import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 import { writeFile } from "node:fs/promises";
@@ -6,7 +6,7 @@ import { wavFile } from "./helpers/audio.mjs";
 
 // Clean Audio is a comparison. Someone stops at a moment, switches between
 // Original and Cleaned to hear the same words both ways, then saves the
-// version they picked. A stand-in noise model halves every sample and keeps
+// cleaned one, whichever is playing. A stand-in noise model halves every sample and keeps
 // RNNoise's two-frame delay, so every exported sample has a known value and a
 // timeline slip of a single 10 ms frame fails. The real model is covered by
 // craft-clean.spec.mjs and field/clean.spec.mjs.
@@ -104,7 +104,7 @@ async function digest(bytes) {
   return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))];
 }
 
-test("@clean-audio switching Original and Cleaned keeps the heard moment and each save holds the selected samples", async ({ page }) => {
+test("@clean-audio switching Original and Cleaned keeps the heard moment and Save always holds the cleaned samples", async ({ page }) => {
   await standInModel(page);
   await page.goto("/clean-audio");
   const { studio, get, audio, settled, time, heard } = studioOf(page);
@@ -120,7 +120,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
 
   // Stop at an uneven moment so frame and second boundaries cannot line up by luck.
   const seek = studio.getByRole("slider", { name: "Seek playback" });
-  for (const key of ["PageUp", "PageUp", "PageUp", ...Array(7).fill("ArrowUp")]) await seek.press(key);
+  await seek.fill("307");
   await settled();
   const moment = await time();
   expect(moment).toBeCloseTo(8 * 0.307, 2);
@@ -132,7 +132,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await get("Original").click();
   await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
   await expect(get("Cleaned")).toHaveAttribute("aria-pressed", "false");
-  await expect(get("Save original WAV")).toBeVisible();
+  await expect(get("Save clean WAV")).toBeVisible();
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
   const original = await heard(moment, 1);
@@ -185,27 +185,61 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await get("Pause").click();
   await expect(get("Play")).toBeVisible();
 
-  // Each save holds the version that is selected and playing, at full length.
+  // Original plays the whole recording as it was. Save still keeps the cleaned one.
   await get("Original").click();
   await settled();
-  const originalBytes = await download(page, get("Save original WAV"), /-original\.wav$/);
-  expect(wav(originalBytes)).toBeCloseTo(8, 3);
-  expect(await digest(originalBytes.subarray(44))).toEqual(await previewDigest(audio, "original"));
-  const originalSamples = pcm(originalBytes);
+  const originalSamples = pcm(await originalWav(audio));
   expect(worst(originalSamples, Array.from(source.samples, s => exported(s, 1)))).toBeLessThanOrEqual(1);
 
-  await get("Cleaned").click();
-  await expect(get("Save original WAV")).toHaveCount(0);
-  await settled();
   const cleanBytes = await download(page, get("Save clean WAV"), /-clean\.wav$/);
   expect(wav(cleanBytes)).toBeCloseTo(8, 3);
   expect(await digest(cleanBytes.subarray(44))).toEqual(await previewDigest(audio, "clean"));
   const cleanSamples = pcm(cleanBytes);
   expect(worst(cleanSamples, Array.from(source.samples, s => exported(s, 0.5)))).toBeLessThanOrEqual(1);
+  await expect(get("Original"), "saving changes nothing that plays").toHaveAttribute("aria-pressed", "true");
   expect(await time(), "saving keeps the listener's place").toBeGreaterThan(moment);
 });
 
-test("@clean-audio a sample result survives a stray file, and Start over cleans the new file from the beginning", async ({ page }) => {
+test("@clean-audio a stereo recording stays stereo when cleaned, shortened and saved", async ({ page }) => {
+  await standInModel(page);
+  await page.goto("/clean-audio");
+  const { studio, get, audio, settled } = studioOf(page);
+  // Two people, one on each side, with a three second gap after the second second.
+  const sides = [recording(8, 0x1eff).samples, recording(8, 0x916).samples.map((v, i, all) => all[all.length - 1 - i] / 2)];
+  const both = new Int16Array(2 * sides[0].length);
+  sides.forEach((side, c) => {
+    side.fill(0, 2 * RATE, 5 * RATE);
+    side.forEach((v, i) => { both[2 * i + c] = v; });
+  });
+  const buffer = wavFile(both, RATE);
+  buffer.writeUInt16LE(2, 22);
+  buffer.writeUInt32LE(RATE * 4, 28);
+  buffer.writeUInt16LE(4, 32);
+  const split = bytes => {
+    expect(bytes.readUInt16LE(22), "channels").toBe(2);
+    expect(bytes.readUInt32LE(24)).toBe(RATE);
+    return [0, 1].map(c => Int16Array.from({ length: (bytes.length - 44) / 4 }, (_, i) => bytes.readInt16LE(44 + 4 * i + 2 * c)));
+  };
+  await studio.locator('input[type="file"]').setInputFiles({ name: "two-guests.wav", mimeType: "audio/wav", buffer });
+  const saved = split(await download(page, get("Save clean WAV"), /-clean\.wav$/));
+  sides.forEach((side, c) => expect(worst(saved[c], Array.from(side, s => exported(s, 0.5))), "side " + c).toBeLessThanOrEqual(1));
+  await get("Original").click();
+  await settled();
+  const heard = split(Buffer.from(await audio.evaluate(async a =>
+    new Uint8Array(await (await fetch(a.currentSrc)).arrayBuffer()).toBase64()), "base64"));
+  sides.forEach((side, c) => expect(worst(heard[c], side), "original side " + c).toBeLessThanOrEqual(1));
+  await get("Shorten pauses").click();
+  await expect(get("Shortened")).toHaveAttribute("aria-pressed", "true");
+  const short = split(await download(page, get("Save shortened WAV"), /-shortened\.wav$/));
+  expect(short[0].length).toBeLessThan(6.5 * RATE);
+  // The talk on either side of the gap is untouched, on both sides.
+  for (const c of [0, 1]) {
+    expect(short[c].subarray(0, 1.9 * RATE)).toEqual(saved[c].subarray(0, 1.9 * RATE));
+    expect(short[c].subarray(-2.9 * RATE)).toEqual(saved[c].subarray(-2.9 * RATE));
+  }
+});
+
+test("@clean-audio a saved result makes way for a new file, an unsaved one asks first", async ({ page }) => {
   await standInModel(page);
   await page.goto("/clean-audio");
   const { studio, get, settled, time, audio } = studioOf(page);
@@ -222,29 +256,47 @@ test("@clean-audio a sample result survives a stray file, and Start over cleans 
   const clean = pcm(await download(page, get("Save clean WAV"), /-clean\.wav$/));
   await get("Original").click();
   await settled();
-  const originalBytes = await download(page, get("Save original WAV"), /-original\.wav$/);
-  const original = pcm(originalBytes);
+  const original = pcm(await originalWav(audio));
   expect(original.length, "the original keeps its length").toBe(length);
   expect(clean.length, "cleaning keeps the length").toBe(length);
   // Same clock, half level. Skip samples the original clips at full scale.
   expect(worst(Array.from(clean, s => 2 * s), original, i => Math.abs(original[i]) < 32000)).toBeLessThanOrEqual(2);
 
-  // A file chosen over a finished result must not replace it silently.
-  const next = recording(2.5, 0xc1ea);
+  // The sample is one press away, so nothing is asked.
+  await get("Start over").click();
+  await expect(get("Try a sample")).toBeVisible();
   const pick = studio.locator('input[type="file"]');
-  await pick.setInputFiles({ name: "porch-call.wav", mimeType: "audio/wav", buffer: next.buffer });
+  await pick.setInputFiles({ name: "door-chime.wav", mimeType: "audio/wav", buffer: recording(1, 0xbe11).buffer });
+  await expect(get("Cleaned")).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
+  await get("Original").click();
+  await settled();
+  const kept = await previewDigest(audio, "original");
+
+  // A file chosen over a finished, unsaved result must not replace it silently.
+  const next = recording(2.5, 0xc1ea);
+  const stray = { name: "porch-call.wav", mimeType: "audio/wav", buffer: next.buffer };
+  await pick.setInputFiles(stray);
   const ask = page.getByRole("dialog", { name: "Replace recording" });
   await expect(ask).toContainText("Replace this recording?");
   await ask.getByRole("button", { name: "Keep this one" }).click();
   await expect(ask).toHaveCount(0);
   await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
-  await expect(get("Save original WAV")).toBeVisible();
-  expect(await digest(originalBytes.subarray(44))).toEqual(await previewDigest(audio, "original"));
+  await expect(get("Save clean WAV")).toBeVisible();
+  await expect(studio.locator(".filename")).toHaveText("door-chime.wav");
+  expect(kept).toEqual(await previewDigest(audio, "original"));
+
+  // Neither must Start over.
+  await get("Start over").click();
+  const over = page.getByRole("dialog", { name: "Start over" });
+  await expect(over).toContainText("lose this recording?");
+  await over.getByRole("button", { name: "Keep this one" }).click();
+  await expect(get("Save clean WAV")).toBeVisible();
 
   // After Start over, the new file opens on Cleaned at 0:00 and saves only its own samples.
   await get("Start over").click();
+  await over.getByRole("button", { name: "Start over" }).click();
   await expect(get("Try a sample")).toBeVisible();
-  await pick.setInputFiles({ name: "porch-call.wav", mimeType: "audio/wav", buffer: next.buffer });
+  await pick.setInputFiles(stray);
   await expect(get("Cleaned")).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
   await expect(get("Original")).toHaveAttribute("aria-pressed", "false");
   await expect(studio.locator(".filename")).toHaveText("porch-call.wav");
@@ -254,7 +306,7 @@ test("@clean-audio a sample result survives a stray file, and Start over cleans 
   expect(worst(replaced, Array.from(next.samples, s => exported(s, 0.5)))).toBeLessThanOrEqual(1);
   await get("Original").click();
   await settled();
-  const replacedOriginal = pcm(await download(page, get("Save original WAV"), /-original\.wav$/));
+  const replacedOriginal = pcm(await originalWav(audio));
   expect(worst(replacedOriginal, Array.from(next.samples, s => exported(s, 1)))).toBeLessThanOrEqual(1);
 });
 
@@ -299,10 +351,10 @@ test("@clean-audio a silent result warns before export and the warning clears on
   const warning = studio.getByText(/cleaned track sounds silent/);
   await expect(warning).toBeVisible();
   await get("Original").click();
-  await expect(get("Save original WAV")).toBeVisible();
+  await expect(get("Save clean WAV")).toBeVisible();
   await get("Start over").click();
   await expect(warning).toBeHidden();
-  await expect(get("Choose file")).toBeFocused();
+  await expect(get("Choose a recording")).toBeFocused();
 });
 
 test("@clean-audio under a voice the cleaned WAV filters the added original, and pauses stay as cleaned", async ({ page }) => {
@@ -405,10 +457,11 @@ test("@clean-audio rapid comparisons change the audible mix without interrupting
   await get("Play").click();
   await expect.poll(level).toBeCloseTo(0.214, 2);
   await get("Start over").click();
+  await page.getByRole("dialog", { name: "Start over" }).getByRole("button", { name: "Start over" }).click();
   await expect.poll(state).toBe("closed");
 });
 
-test("@clean-audio a native-only host can still compare and save both versions", async ({ page }) => {
+test("@clean-audio a native-only host can still compare, and saves the cleaned one from either", async ({ page }) => {
   await standInModel(page);
   await page.addInitScript(() => { window.AudioContext = undefined; });
   await page.goto("/clean-audio");
@@ -419,14 +472,19 @@ test("@clean-audio a native-only host can still compare and save both versions",
   await expect.poll(time).toBeGreaterThan(0.3);
   await get("Pause").click();
   const at = await time();
-  for (const version of ["original", "clean"]) {
-    await get(version === "clean" ? "Cleaned" : "Original").click();
+  const saves = [], heard = [];
+  for (const name of ["Original", "Cleaned"]) {
+    await get(name).click();
     await settled();
     expect(await time()).toBeCloseTo(at, 2);
-    const bytes = await download(page, get("Save " + version + " WAV"), /\.wav$/);
-    expect(await digest(bytes)).toEqual(await audio.evaluate(async a =>
+    saves.push(await digest(await download(page, get("Save clean WAV"), /-clean\.wav$/)));
+    // A second press within two seconds of a save is ignored.
+    await expect(studio.locator("[data-saved]")).toHaveCount(0);
+    heard.push(await audio.evaluate(async a =>
       [...new Uint8Array(await crypto.subtle.digest("SHA-256", await (await fetch(a.src)).arrayBuffer()))]));
   }
+  expect(saves).toEqual([heard[1], heard[1]]);
+  expect(heard[0]).not.toEqual(heard[1]);
 });
 
 test("@clean-audio the first Original while playing continues from the same moment", async ({ page }) => {
@@ -499,7 +557,7 @@ test("@clean-audio streaming preserves every sample through chunk boundaries and
   });
   await studio.locator('input[type="file"]').setInputFiles({ name: "fictional-interview.wav", mimeType: "audio/wav", buffer });
   await expect(get("Cleaned")).toBeVisible();
-  await expect(get("Shorten pauses")).toHaveCount(0);
+  await expect(get("Shorten pauses")).toBeVisible();
   const clean = pcm(await download(page, get("Save clean WAV"), /-clean\.wav$/));
   expect(worst(clean, samples.map(s => exported(s, 0.5)))).toBeLessThanOrEqual(1);
 });
@@ -507,10 +565,11 @@ test("@clean-audio streaming preserves every sample through chunk boundaries and
 // After the denoiser, a long recording still gets its voice mix and loudness
 // passes. The page keeps taking input meanwhile, so someone can stop there.
 for (const [name, stop] of [
-  ["Cancel and Start over", async ({ get }) => {
+  ["Cancel", async ({ get }) => {
     await get("Cancel").click();
     await expect(get("Cleaned")).toHaveCount(0);
-    await get("Start over").click();
+    await expect(get(/ again$/)).toBeVisible();
+    await expect(get("Start over")).toBeHidden();
   }],
   // Choosing a second recording replaces the job without pressing anything first.
   ["another recording", async () => {}],
@@ -540,7 +599,7 @@ for (const [name, stop] of [
     expect(await audio.evaluate(a => a.duration)).toBeCloseTo(8, 2);
     await get("Original").click();
     await settled();
-    const saved = pcm(await download(page, get("Save original WAV"), /-original\.wav$/));
+    const saved = pcm(await originalWav(audio));
     expect(worst(saved, second.samples)).toBeLessThanOrEqual(1);
   });
 }

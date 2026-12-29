@@ -71,6 +71,23 @@ test("Down from a category enters its first tool and a refresh keeps the focused
   assert.ok(document.activeElement === search);
 });
 
+test("arrows in search move the single Tab stop and Escape returns to the switcher", t => {
+  const { rows, search, key } = picker(t);
+  const tools = rows();
+  const selected = () => tools.filter(row => row.classList.contains("kb"));
+  assert.equal(tools[0].dataset.tool, "voice");
+  assert.ok(tools.length > 1);
+  search.focus();
+  for (const [arrow, index] of [["ArrowDown", 1], ["ArrowUp", 0]]) {
+    key(search, arrow);
+    assert.ok(document.activeElement === search);
+    assert.deepEqual(selected(), [tools[index]]);
+    assert.deepEqual(tools.filter(row => row.tabIndex === 0), selected());
+  }
+  key(search, "Escape");
+  assert.equal(document.activeElement.id, "toolSwitch");
+});
+
 test("Show other tools puts focus on the first newly revealed button", t => {
   const { list, search, rows, click, refresh } = picker(t);
   search.value = "remove hiss";

@@ -52,7 +52,7 @@ test("browser scope, measured bytes and unknown storage stay distinct from missi
     { ...ready, id: "e", label: "Sun", state: "missing" }], () => assert.fail("unexpected removal"));
   assert.match(root.textContent, /Checking storage/);
   await tick();
-  assert.match(root.textContent, /download it again.*Downloaded · 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
+  assert.match(root.textContent, /download it again.*Downloaded, 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
   assert.doesNotMatch(root.textContent, /Sun/);
   assert.equal(action("Remove Cloud"), undefined);
   assert.ok(action("Remove Moon"));
@@ -185,7 +185,7 @@ test("mixed inventory respects per-entry restrictions and leaves Clear cache int
   details.open = true;
   await details.ontoggle();
   assert.equal(details.find("button", "Remove Ink"), undefined);
-  assert.match(details.textContent, /Ink.*Individual removal unavailable/);
+  assert.match(details.textContent, /Ink.*can’t be removed on its own/);
   details.find("button", "Remove Sketch").onclick();
   const stale = details.find("button", "Remove model Sketch");
   events.dispatchEvent(new Event("click"));
@@ -360,4 +360,28 @@ test("a blocked removal can be retried and retained shared files are explained",
   await action("Remove model Ink").onclick();
   assert.match(root.textContent, /Removed files used only by Ink. Shared files were kept/);
   assert.equal(action("Remove Ink"), undefined);
+});
+
+test("a full cache explains recovery and checking again does not restart repair", async t => {
+  const { root } = website(t);
+  let calls = 0;
+  const dispose = installModelStorage({
+    listLocalModels: async () => [{ ...part, canRepair: true, repairBytes: 1000 }],
+    async repairModel() {
+      calls++;
+      throw Object.assign(Error("private detail"), { code: "quota_exceeded" });
+    },
+  });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  const action = name => root.find("button", name);
+  action("Repair Ink").onclick();
+  await action("Repair model Ink").onclick();
+  assert.match(root.textContent, /Free some space and try again/);
+  assert.doesNotMatch(root.textContent, /private|Repaired|No repairs needed/);
+  await action("Check again").onclick();
+  assert.equal(calls, 1);
+  assert.ok(action("Repair Ink"));
+  dispose();
 });

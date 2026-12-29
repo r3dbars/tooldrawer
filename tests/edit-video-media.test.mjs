@@ -113,8 +113,14 @@ test("cancelling stops at once, rejects with the reason and releases every frame
 });
 
 test("a broken picture or encoder fails the save and leaves nothing open", async () => {
-  const file = await video();
+  const file = await video(), damaged = { plain: true, code: "decode_failed", message: "Part of this video is damaged, so it can't be saved. Try another copy." };
   fake.breakAt = 60;
+  await assert.rejects(exportVideo(file, [[0, 8]]), damaged);
+  await assert.rejects(exportVideo(file, [[0, 1], [2.2, 8]]), damaged);
+  // A stretch that is cut out does no harm.
+  inStep(await save(file, [[0, 1], [4, 8]]), [[0, 1], [4, 8]]);
+  // Short of memory, the same picture reads fine the second time.
+  fake.breakOnce = true;
   await assert.rejects(exportVideo(file, [[0, 8]]), /broken picture/);
   resetFake();
   fake.onFrame = () => { throw new Error("encoder gone"); };

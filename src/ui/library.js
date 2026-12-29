@@ -5,6 +5,7 @@ import { startingTools, toolById } from "../tools/registry.js";
 import { rankTools } from "../tools/intent.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { el, button } from "../tools/controls.js";
+import { glyph } from "./components/controls.js";
 import { assetBase } from "../tools/asset-base.js";
 import { directoryBuild } from "../edition.js";
 import { chatRow } from "./chat-limits.js";
@@ -15,10 +16,10 @@ export { remember };
 // Keep the task and the deliverable together. Other tools already have
 // action-oriented blurbs in the shared registry.
 const featured = {
-  voice: ["Make a voiceover from a script", "English voices · WAV"],
+  voice: ["Make a voiceover from a script", "English voices, WAV"],
   cutout: ["Remove a photo background", "Transparent PNG"],
   "clean-audio": ["Clean up a noisy recording", "WAV"],
-  upscale: ["Enlarge a small photo", "PNG"],
+  upscale: ["Enlarge a small photo", "JPG or PNG"],
   transcribe: ["Turn a recording into text", "TXT"],
   "add-captions": ["Put word-by-word captions on a video", "MP4 or WebM"],
   "edit-video": ["Cut words, ums and pauses from a video", "MP4 or WebM"],
@@ -51,8 +52,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     results.className = results.scrollTop + results.clientHeight < results.scrollHeight - 2 ? "lib-results more" : "lib-results";
   };
   results.onscroll = markMore;
-  const heading = el("h2", "", "What would you like to do?");
-  const privacy = el("p", "", "No extra subscription. Choose files here to process them on your device.");
+  const privacy = el("p", "", "Choose files here to process them on your device.");
   if (!canCompile()) privacy.textContent = "This view blocks some local models. If a tool cannot run here, open it in your browser.";
   const status = el("span", "sr-only");
   status.setAttribute("role", "status");
@@ -79,7 +79,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     if (limits?.grok) privacy.textContent = "Text to Speech and Speech to Text work in this chat. Use the other tools at tooldrawer.app in your browser.";
     function section(name, rows) {
       if (!rows.length) return;
-      results.append(el("h3", "", name));
+      if (name) results.append(el("h3", "", name));
       for (const tool of rows) {
         const row = el("div", "lib-row");
         const open = button("", () => {
@@ -111,12 +111,15 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         const label = el("span");
         const [task, output] = featured[tool.id] || [tool.blurb];
         const here = chatRow(tool.id, limits);
-        label.append(el("strong", "", task), el("small", "", [tool.label, here.output || output].filter(Boolean).join(" · ")));
+        const facts = el("small", "lib-facts"), made = here.output || output;
+        facts.append(el("span", "", tool.label), " ");
+        if (made) facts.append(el("span", "", made));
+        label.append(el("strong", "", task), facts);
         const hint = here.blocked ? "Runs on the website" :
           modelReady(tool.id) ? "Model ready on this device" : downloadHint({ size: here.size || tool.size });
         if (hint) label.append(el("small", "lib-size", hint));
         open.append(image, label);
-        const star = button("★", () => {
+        const star = button("", () => {
           const ids = list("favorites");
           metric("action_taken", ids.includes(tool.id) ? "unfavorite" : "favorite", {tool:tool.id});
           control("library.favorite", {tool:tool.id, on:!ids.includes(tool.id)});
@@ -128,6 +131,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
           (results.querySelector('[data-pin="' + tool.id + '"]') || search).focus({ preventScroll: true });
         });
         star.className = "lib-star";
+        star.innerHTML = glyph("m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8Z");
         star.dataset.pin = tool.id;
         star.setAttribute("aria-label", "Favorite " + tool.label);
         star.setAttribute("aria-pressed", String(list("favorites").includes(tool.id)));
@@ -135,7 +139,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         results.append(row);
       }
     }
-    section(message || (q ? "Search results" : filter === "All" ? "Start here" : filter), tools);
+    section(message || (q && "Search results"), tools);
     if (!tools.length) results.append(el("p", "", q ? filter === "Favorites" ? "No favorites match." : "No recent tools match." :
       filter === "Favorites" ? "Select the star next to a tool to keep it here." : "Tools you open will appear here."));
     status.textContent = [message, tools.length === 1 ? "1 tool" : tools.length + " tools"].filter(Boolean).join(" ");
@@ -172,10 +176,10 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     if (message) storage.textContent = message;
     draw();
   });
-  settings.append(el("summary", "", "Device & privacy"), details, report, clear,
-    el("p", "", "Favorites and recent tools store only tool IDs. Models download on first use." +
+  settings.append(el("summary", "", "Device & privacy"),
+    el("p", "", "Favorites and recent tools save only which tools you picked. Models download on first use." +
       (directoryBuild ? "" : " Clearing downloads also discards unsaved Text to Speech audio.")),
-    storage, remove);
+    clear, remove, storage, details, report);
   offerPanelMetrics(settings);
   settings.ontoggle = () => {
     control("library.settings", {on:settings.open});
@@ -183,12 +187,12 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
       details.textContent = capabilities();
       storage.textContent = "";
       navigator.storage?.estimate?.().then(({ usage }) => {
-        if (!storage.textContent && Number.isFinite(usage)) storage.textContent = "Site storage · " + (usage / 1e6).toFixed(1) + " MB";
+        if (!storage.textContent && Number.isFinite(usage)) storage.textContent = "Site storage: " + +(usage / 1e6).toFixed(1) + " MB";
       }).catch(err => reportError("storage", err, { err_site: "storage_estimate" }));
       report.textContent = "Copy diagnostics";
     }
   };
-  panel.append(heading, privacy, searchBox, filters, results, status, settings);
+  panel.append(privacy, searchBox, filters, results, status, settings);
   return { onActivate() {
     search.value = "";
     filter = "All";

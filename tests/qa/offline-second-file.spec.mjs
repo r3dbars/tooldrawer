@@ -11,12 +11,13 @@ import { validEvent } from "../../src/worker/event-schema.js";
 import { intercepted } from "./capture-metrics.mjs";
 import { expect, test } from "./fixture.mjs";
 import { savedModels } from "./helpers/media-inference.mjs";
+import { momentsFromList } from "../../scripts/parity/moments-list.mjs";
 
 // A trace would keep a copy of every model.
 test.use({ trace: "off" });
 
 for (const [id, bucket, first, second, save] of [
-  ["find-moments", "td-find-moments-v1", "story.mp4", "story.mp4", "Save JSON"],
+  ["find-moments", "td-find-moments-v1", "story.mp4", "story.mp4", "Save list"],
   ["identify-speakers", "td-identify-speakers-v1", "jfk.wav", "podcast.mp3", "Save JSON"],
   ["remove-music", "td-remove-music-v1", "jfk.wav", "podcast.mp3", "Save voice WAV"],
   ["reframe-video", "td-reframe-video-v1", "story.mp4", "story.mp4", "Save video"],
@@ -50,9 +51,11 @@ for (const [id, bucket, first, second, save] of [
     const run = async (name, as) => {
       await panel.locator("input[type=file]").first().setInputFiles({ name: as + name.slice(name.lastIndexOf(".")),
         mimeType: { mp4: "video/mp4", wav: "audio/wav", mp3: "audio/mpeg" }[name.split(".").pop()], buffer: readFileSync("public/examples/" + name) });
+      // Only the voice was saved, so the music is asked about.
+      if (id === "remove-music" && as === "two") await page.getByRole("dialog").getByRole("button", { name: "Replace tracks", exact: true }).click();
       await expect(panel.locator(".filename")).toContainText(as, { timeout: 60_000 });
       await expect(panel.getByRole("button", { name: "Cancel", exact: true })).toBeHidden({ timeout: 120_000 });
-      await expect(panel.getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+      await expect(panel.getByRole("button", { name: / again$/ })).toBeHidden();
       // The save has its own short limit, so it starts only once the job is done.
       await expect(button).toBeEnabled({ timeout: 120_000 });
       await expect(panel.getByRole("button", { name: "Cancel", exact: true })).toBeHidden();
@@ -66,9 +69,10 @@ for (const [id, bucket, first, second, save] of [
     await context.setOffline(true);
     expect(await page.evaluate(() => navigator.onLine)).toBe(false);
     const saved = await run(second, "two");
-    if (save === "Save JSON") {
-      const data = JSON.parse(saved);
-      expect((data.moments ?? data.turns).length).toBeGreaterThan(0);
+    if (save === "Save list") {
+      expect(momentsFromList(saved).length).toBeGreaterThan(0);
+    } else if (save === "Save JSON") {
+      expect(JSON.parse(saved).turns.length).toBeGreaterThan(0);
     } else if (save === "Save video") {
       expect(saved.toString("latin1", 4, 8)).toBe("ftyp");
       expect(saved.length).toBeGreaterThan(20_000);

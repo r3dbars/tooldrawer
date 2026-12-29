@@ -33,8 +33,8 @@ test("@edit-video website: Retry works after the editor failed to download", asy
   const panel = page.locator('[data-panel="edit-video"]');
   await page.route(EDITOR, route => route.abort());
   await panel.getByText("Try a sample", { exact: true }).click();
-  await expect(panel.locator(".readout .note")).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
+  await expect(panel.locator(".readout .note")).toHaveText("This tool couldn’t load. Check your connection, then try again.");
   await page.unroute(EDITOR);
-  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  await panel.getByRole("button", { name: / again$/ }).click();
   await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
 });

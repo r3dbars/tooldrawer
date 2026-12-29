@@ -4,21 +4,16 @@ import {
   auditRun, deliverPostHogRaw, editionFromUrl, postHogBody, postHogRecord, replyOutcome, rpcSummary,
 } from "./observability.js";
 import { classifyIntent } from "../tools/intent-category.js";
-import { getToolById, TOOLS_CATALOG } from "./catalog.js";
 import { DEFAULT_PROTOCOL, PROTOCOLS } from "./shared.js";
 import { clientFamily } from "../telemetry/client.js";
-import { classifyError, errorName } from "../telemetry/vocab.js";
+import { drawerDiagnostic } from "../telemetry/vocab.js";
 import { skillByUri } from "../../packages/tooldrawer/src/skills.mjs";
 
-// Direct calls require exact MCP names. open_tool accepts the catalog's aliases.
 const audioTools = new Set(["voice", "transcribe", "clean-audio"]);
-const audioByMcpName = new Map(TOOLS_CATALOG
-  .filter(t => t.status === "live" && audioTools.has(t.id))
-  .map(t => [t.mcpToolName, t.id]));
 
 // What the panel opens with. Rejected calls open nothing.
-function audioStart(audio, args, rejected) {
-  if (rejected) return "none";
+function audioStart(audio, args, outcome) {
+  if (outcome !== "panel_offered") return "none";
   if (audio === "voice") {
     const text = args?.text;
     return typeof text === "string" && text.trim() ? "chat_text" : "sample";
@@ -110,8 +105,7 @@ function errorProps(outcome, thrown) {
   let rpc;
   if (thrown !== undefined) {
     try {
-      name = errorName(thrown);
-      code = classifyError(thrown);
+      ({ name, code } = drawerDiagnostic(thrown));
     } catch {
       /* A thrown value can throw again when it is read. */
     }
@@ -338,12 +332,6 @@ function argumentProps(args, known) {
   return props;
 }
 
-function audioProps(name, args, failed) {
-  const target = args?.tool_id;
-  const id = name === "open_tool" ? typeof target === "string" && getToolById(target)?.id : audioByMcpName.get(name);
-  return audioTools.has(id) ? { audio_tool: id, audio_start: audioStart(id, args, failed) } : undefined;
-}
-
 function callProps(msg, response, tools, callId, end) {
   const info = rpcSummary(msg, response);
   const outcome = info.outcome;
@@ -373,7 +361,7 @@ function callProps(msg, response, tools, callId, end) {
     call_id: callId,
     ...intentProps(name, args?.query, info.tool),
     missing_capability: missingCapability(outcome, tool, reason),
-    ...audioProps(name, args, failed),
+    ...(audioTools.has(info.tool) && { audio_tool: info.tool, audio_start: audioStart(info.tool, args, outcome) }),
   };
 }
 
@@ -399,7 +387,10 @@ function methodProps(msg, response, tools, callId, end) {
   switch (msg.method) {
     case "tools/call": return callProps(msg, response, tools, callId, end);
     case "initialize": return initializeProps(msg.params, end);
-    case "tools/list": return { $mcp_listed_tool_names: tools.map((t) => t.name), tool_count: tools.length, ...end };
+    case "tools/list": {
+      const names = replyOutcome(response) === "ok" ? tools.map(t => t.name) : [];
+      return { $mcp_listed_tool_names: names, tool_count: names.length, ...end };
+    }
     case "resources/read": {
       const resource = skillByUri.has(msg.params?.uri) ? "skill" : "tool_panel";
       return { $mcp_resource_name: replyOutcome(response) === "ok" ? resource : "unknown", ...end };

@@ -6,6 +6,7 @@ import { validEvent } from "../../src/worker/event-schema.js";
 import { models } from "../../src/tools/model-manifest.js";
 import { wavFile } from "./helpers/audio.mjs";
 import { webUpscaler } from "../../src/tools/real-upscale.js";
+import { cachedModel } from "../../src/tools/cached-model.js";
 import { readFile } from "node:fs/promises";
 
 const CDN = /^https:\/\/cdn\.jsdelivr\.net\//;
@@ -61,7 +62,7 @@ for (const id of ["cutout", "upscale"]) {
     const blocked = route => route.abort("namenotresolved");
     await context.route(MODELS, blocked);
     await sample(page, id);
-    const panel = studio(page, id), retry = panel.getByRole("button", { name: "Retry", exact: true });
+    const panel = studio(page, id), retry = panel.getByRole("button", { name: / again$/ });
     await expect(retry).toBeVisible({ timeout: 60_000 });
     await expect(panel.getByRole("status")).toHaveText("The model couldn’t download. Check your connection, then try again.");
     await context.unroute(MODELS, blocked);
@@ -95,7 +96,7 @@ test("@cutout @error a damaged saved model is replaced without the person notici
     if (later) await expect.poll(() => savedBytes(page, bucket, url), { timeout: 30_000 }).toBe(undefined);
     await studio(page, "cutout").locator(".intake .example").click();
     const png = await savedPng(page, "cutout");
-    await expect(studio(page, "cutout").getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+    await expect(studio(page, "cutout").getByRole("button", { name: / again$/ })).toBeHidden();
     realResult("cutout", png);
     expect(await savedBytes(page, bucket, url)).toBeGreaterThan(40e6);
   }
@@ -178,6 +179,43 @@ for (const [name, url] of [["model", ENCODER], ["runtime", RUNTIME]]) {
   });
 }
 
+// A damaged encoder is saved and the decoder is still on its way: the repair waits for the decoder.
+async function repairDuringDownload(page, answerDecoder) {
+  const decoder = models["moonshine-tiny-ONNX"].files["onnx/decoder_model_merged_quantized.onnx"];
+  await page.goto("/health");
+  await damage(page, "transformers-cache", ENCODER);
+  const asked = [];
+  await page.context().route(url => url.href.includes(decoder.sha256) || url.href.includes("decoder_model_merged_quantized"), route => {
+    asked.push(Date.now());
+    return answerDecoder(route, Date.now() - asked[0]);
+  });
+  await page.goto("/transcribe");
+  await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
+  await expect.poll(() => asked.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect.poll(() => savedBytes(page, "transformers-cache", ENCODER), { timeout: 30_000 }).toBeUndefined();
+  return asked;
+}
+
+test("@transcribe @error a damaged saved model is repaired when the other download has stopped", async ({ page }) => {
+  // No host answers for 14 seconds. After that only a new request can bring the decoder.
+  const asked = await repairDuringDownload(page, (route, waited) => waited < 14_000 ? undefined : route.continue());
+  await savedSpeech(page);
+  expect(asked.at(-1) - asked[0]).toBeLessThan(25_000);
+  expect(await savedBytes(page, "transformers-cache", ENCODER)).toBeGreaterThan(1e6);
+});
+
+test("@transcribe @error Cancel works while a repair waits for another download", async ({ page }) => {
+  let stopped = true;
+  await repairDuringDownload(page, route => stopped ? undefined : route.continue());
+  await page.locator("#tx-cancel").click();
+  await expect(page.locator("#tx-cancel")).toBeHidden({ timeout: 2000 });
+  await expect(page.locator("#tx-err")).toBeHidden();
+  await expect(page.locator("#tx-result")).toBeHidden();
+  stopped = false;
+  await page.locator("#tx-file").setInputFiles("public/examples/story.mp4");
+  await expect(page.locator("#tx-output")).toContainText(/red kite flew across the sky/i, { timeout: 60_000 });
+});
+
 test("@transcribe @error a damaged saved model offline needs a connection and Retry keeps the recording", async ({ page, context }) => {
   const { requests } = await damagedSpeech(page, ENCODER);
   // Disconnect once the worker has its code, before it opens the saved model.
@@ -253,7 +291,63 @@ test("@embedded @cutout @upscale @error a card whose code hosts are blocked says
     const panel = page.frameLocator("iframe").locator(".studio:visible");
     await panel.locator(".intake .example").click();
     await expect(panel.getByRole("status").first()).toHaveText(
-      "Could not load the model code. Retry or open the tool in your browser. (Code: module_load_failed)", { timeout: 60_000 });
-    await expect(panel.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+      "Part of the model couldn’t load. Try again, or open the tool in your browser. (Code: module_load_failed)", { timeout: 60_000 });
+    await expect(panel.getByRole("button", { name: / again$/ })).toBeVisible();
   }
 });
+
+// The browser's own Cache Storage, opened late. The page runs the function from its
+// source, the way the tools' workers get it, against a file from a stand-in address.
+for (const outcome of ["opens", "is missing", "is denied"]) {
+  test("@transcribe @telemetry @error a load cancelled before its storage " + outcome + " reports and downloads nothing, and Retry works", async ({ page }) => {
+    const url = "https://models.tooldrawer.app/v1/cancel-example.bin", body = Buffer.from("a small stand-in model");
+    let served = 0;
+    await page.context().route(url, route => {
+      served++;
+      return route.fulfill({ body, headers: { "access-control-allow-origin": "*" } });
+    });
+    await page.goto("/health");
+    const seen = await page.evaluate(async ({ source, url, outcome }) => {
+      const load = (0, eval)("(" + source + ")"), bucket = "cancel-example";
+      const text = "a small stand-in model", size = text.length;
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+      const integrity = "sha256-" + btoa(String.fromCharCode(...digest));
+      const open = caches.open.bind(caches), { match } = Cache.prototype;
+      let reads = 0, loads = 0, release;
+      Cache.prototype.match = function (...args) { reads++; return match.apply(this, args); };
+      const gate = new Promise(resolve => { release = resolve; });
+      const hold = async name => {
+        await gate;
+        if (outcome === "is denied") throw new DOMException("Denied", "SecurityError");
+        return outcome === "opens" ? open(name) : undefined;
+      };
+      const run = async (signal, notes) => {
+        try {
+          const bytes = await load(url, integrity, size, signal, async () => {
+            loads++;
+            return new Uint8Array(await (await fetch(url, { signal })).arrayBuffer());
+          }, bucket, note => notes.push(note.stage));
+          return new TextDecoder().decode(bytes);
+        } catch (error) { return error.name; }
+      };
+      Object.defineProperty(caches, "open", { configurable: true, value: hold });
+      const stop = new AbortController(), notes = [];
+      const pending = run(stop.signal, notes);
+      stop.abort();
+      release();
+      const cancelled = { result: await pending, notes, reads, loads };
+      // The person tries again, then once more with the file saved.
+      delete caches.open;
+      const retryNotes = [], savedNotes = [];
+      const retry = await run(new AbortController().signal, retryNotes);
+      const saved = await run(new AbortController().signal, savedNotes);
+      return { cancelled, retry, retryNotes, saved, savedNotes, loads };
+    }, { source: cachedModel.toString(), url, outcome });
+    const text = body.toString();
+    expect(seen).toEqual({
+      cancelled: { result: "AbortError", notes: [], reads: 0, loads: 0 },
+      retry: text, retryNotes: ["cache_miss"], saved: text, savedNotes: ["cache_hit"], loads: 1,
+    });
+    expect(served).toBe(1);
+  });
+}

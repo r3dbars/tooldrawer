@@ -1,6 +1,5 @@
 import { glyph as icon } from "./controls.js";
 import { scrollSafe } from "../../tools/controls.js";
-import { mp4AudioToAdts } from "../../tools/mp4-audio.js";
 import { control, reportError } from "../metrics.js";
 
 import { formatTime } from "./clock.js";
@@ -22,7 +21,8 @@ export function reviewPlayer(prefix) {
 // canvas keeps just the peaks, so the decoder can release its sample buffer.
 // Hosts whose CSP blocks blob: media (ChatGPT, Grok) fall back to Web Audio
 // decoding on play so replay keeps working without a spurious MediaError.
-export function bindReviewPlayer(listen, showError, elapsedTime = true) {
+// onTime hears the position each time it is shown, whichever way the sound plays.
+export function bindReviewPlayer(listen, showError, elapsedTime = true, onTime) {
   const audio = listen.querySelector("audio");
   const play = listen.querySelector("button"), seek = scrollSafe(listen.querySelector("input"));
   const clock = listen.querySelector("span");
@@ -92,7 +92,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     } catch (err) {
       // decodeAudioData detaches raw; re-read from the Blob only for the AAC fallback.
       const fallbackBytes = await source.arrayBuffer().catch(() => null);
-      const adts = fallbackBytes ? mp4AudioToAdts(fallbackBytes) : null;
+      const adts = fallbackBytes && await import("../../tools/wav-input.js").then(m => m.rescueAudio(fallbackBytes)).catch(() => null);
       if (!adts) throw err;
       return await audioCtx.decodeAudioData(adts);
     }
@@ -323,6 +323,7 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     const elapsed = formatTime(now), total = formatTime(max);
     clock.textContent = elapsedTime ? elapsed + " / " + total : formatTime(max - now);
     seek.setAttribute("aria-valuetext", elapsed + " of " + total);
+    onTime?.(now);
   }
   audio.ontimeupdate = updateTime;
   audio.onloadedmetadata = () => {

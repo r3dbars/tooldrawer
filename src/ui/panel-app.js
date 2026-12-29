@@ -213,7 +213,7 @@ export function watchPanel(app, api = {}, env = globalThis) {
       },
     });
   } catch {}
-  try { env.addEventListener?.("pagehide", end); } catch {}
+  try { env.addEventListener?.("pagehide", e => { if (!e.persisted) end(); }); } catch {}
 
   return { mode, end };
 }

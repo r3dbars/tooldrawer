@@ -1,5 +1,4 @@
-import { getAudioContext, setupSound } from "../sfx.js";
-import { playTone } from "./tones.js";
+import { getAudioContext, playTone, setupSound } from "../sfx.js";
 import { needsQuiet } from "./quiet.js";
 import { soundButton } from "../components/header.js";
 
@@ -32,18 +31,19 @@ export function installFeedback(mount) {
     const ctx = getAudioContext();
     if (!ctx) return;
     last = time;
-    if (ctx.state === "running") playTone(ctx, kind);
+    if (ctx.state === "running") playTone(kind);
     else
       ctx
         .resume()
         .then(() => {
           if (
             last === time &&
+            ctx.state === "running" &&
             performance.now() - time < 140 &&
             !needsQuiet() &&
             document.documentElement.dataset.sound === "on"
           )
-            playTone(ctx, kind);
+            playTone(kind);
         })
         .catch(() => {});
   };

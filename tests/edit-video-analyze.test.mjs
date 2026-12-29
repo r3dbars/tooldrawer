@@ -156,7 +156,7 @@ test("a full run finds the pause on the processor, moves forward and frees its m
   assert.equal(log.tensors, 0, "every checker tensor is let go");
   assert.deepEqual(CHECKS.filter((name) => !log.asked.includes(name + ".onnx")), []);
   const labels = [...new Set(posts.map((m) => m.label).filter(Boolean))];
-  assert.deepEqual(labels, ["Loading the speech model in your browser", "Reading the words",
+  assert.deepEqual(labels, ["Preparing model…", "Downloading model…", "Reading the words",
     "Checking pauses for speech", "Checking for laughter and overlapping voices"]);
   posts.forEach((m, i) => assert.ok(!i || m.fraction >= posts[i - 1].fraction, "never goes back"));
   assert.ok(posts.some((m) => m.transfer?.received > 0 && m.transfer.received <= m.transfer.total));
@@ -271,6 +271,26 @@ test("the page starts one worker, passes progress on and ends it", async () => {
     const starter = await p.blobs[0].text();
     assert.match(starter, /import\("https:\/\/example\.com\/edit-video-runtime\/worker\.js"\)/);
     assert.doesNotMatch(starter, /^\s*import\s*["{*]/m, "a static import is refused by worker-src blob:");
+  } finally { p.restore(); }
+});
+
+test("a failed worker import returns a safe startup error for the pending request", async () => {
+  const { videoWorker } = await import("../src/tools/video-worker.js");
+  const p = await page(() => {});
+  try {
+    videoWorker("data:text/javascript,throw Error('private-canary')");
+    const starter = await p.blobs[0].text();
+    const reply = Promise.withResolvers();
+    const listen = (type, handle) => handle({ data: { id: 7 } });
+    // Execute the browser starter with an offline module that fails on import.
+    new Function("addEventListener", "self", starter)(listen, { postMessage: reply.resolve });
+    const { id, type, failure } = await reply.promise;
+    assert.equal(id, 7);
+    assert.equal(type, "error");
+    assert.equal(failure.importFailed, true);
+    assert.equal(failure.code, "worker_failed");
+    assert.equal(failure.stage, "worker");
+    assert.doesNotMatch(JSON.stringify(failure), /private-canary|data:text/);
   } finally { p.restore(); }
 });
 

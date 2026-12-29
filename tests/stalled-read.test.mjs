@@ -172,3 +172,66 @@ test("each read gets a fresh timeout, consumer pauses do not count as stalls, an
   assert.deepEqual(Buffer.from(await (await scope.fetch(url)).arrayBuffer()), data);
   assert.equal(calls, 3);
 });
+
+test("cancelling a pending body read does not start a fallback download", async () => {
+  const data = Buffer.alloc(stride + 7, 3);
+  const waiting = Promise.withResolvers();
+  let calls = 0;
+  const scope = worker(data, () => {
+    if (++calls > 1) return new Response(data);
+    return new Response(new ReadableStream({
+      pull() { waiting.resolve(); },
+    }, { highWaterMark: 0 }));
+  });
+  const reader = (await scope.fetch(url)).body.getReader();
+  const read = reader.read();
+  await waiting.promise;
+  await reader.cancel();
+  assert.equal((await read).done, true);
+  await new Promise(setImmediate);
+  assert.equal(calls, 1);
+  assert.equal(scope.stats.mirror_fallback, undefined);
+  assert.equal(scope.stats.dropped, undefined);
+  assert.deepEqual(Buffer.from(await (await scope.fetch(url)).arrayBuffer()), data);
+  assert.equal(calls, 2);
+});
+
+test("cancelling during recovery aborts the replacement request before it can retry", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const data = Buffer.alloc(stride + 7, 4);
+  const waiting = Promise.withResolvers();
+  let calls = 0;
+  const scope = worker(data, (_, { signal }) => {
+    if (++calls === 1) return new Response(data.subarray(0, stride));
+    waiting.resolve(signal);
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  });
+  const reader = (await scope.fetch(url)).body.getReader();
+  assert.deepEqual(Buffer.from((await reader.read()).value), data.subarray(0, stride));
+  const read = reader.read();
+  const replacement = await waiting.promise;
+  await reader.cancel();
+  assert.equal((await read).done, true);
+  assert.equal(replacement.aborted, true);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(500);
+  await new Promise(setImmediate);
+  assert.equal(calls, 2);
+  assert.equal(scope.stats.dropped, undefined);
+});
+
+test("abort during the storage probe prevents the first request", async () => {
+  const data = Buffer.alloc(stride + 1, 5);
+  const opened = Promise.withResolvers();
+  const storage = Promise.withResolvers();
+  const controller = new AbortController();
+  let calls = 0;
+  const scope = worker(data, () => { calls++; return new Response(data); });
+  scope.caches = { open() { opened.resolve(); return storage.promise; } };
+  const request = scope.fetch(url, { signal: controller.signal });
+  await opened.promise;
+  controller.abort();
+  storage.resolve({});
+  await assert.rejects(request, { name: "AbortError" });
+  assert.equal(calls, 0);
+});

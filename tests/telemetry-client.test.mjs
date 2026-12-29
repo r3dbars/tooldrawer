@@ -78,7 +78,7 @@ async function page(t, { ua = UA.safariMac, search = "", origin = "https://toold
   const posts = [];
   const local = storage();
   if (consent) local.setItem("td-metrics-v1", "on");
-  if (!basic) local.setItem("td-basic-v1", "off");
+  else if (!basic) local.setItem("td-basic-v1", "off");
   const window = new EventTarget();
   const globals = {
     self: { crossOriginIsolated: false },
@@ -154,7 +154,7 @@ for (const mode of ["off", "basic", "detailed"]) {
     await copy.onclick();
     assert.equal(fallback.hidden, false);
     for (const text of [copied, selected]) {
-      assert.match(text, /playback · Error · decode_failed/);
+      assert.match(text, /playback, Error, decode_failed/);
       assert.match(text, /err_site=review_player/);
       assert.doesNotMatch(text, /message:|err_msg|Could not play|Quindle|Meadow|rehearsal/i);
     }

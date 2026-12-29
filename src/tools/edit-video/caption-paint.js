@@ -72,6 +72,8 @@ export function cueAt(cues, time, style) {
 // Both the transparent preview and the encoded picture call this painter.
 // Work in display pixels after rotation. Measure the entire line before
 // drawing any of it so highlighting a word never moves its neighbours.
+// Returns where the words are, as fractions of the picture: the middle of the
+// block from the top, its height and its width.
 export function paint(g, cue, time, style, ink, motion = true, position, options = {}) {
   if (!cue) return;
   const { width, height } = g.canvas;
@@ -97,7 +99,13 @@ export function paint(g, cue, time, style, ink, motion = true, position, options
     return { parts, span: parts.reduce((s, part) => s + part.width, gap * (parts.length - 1)) };
   });
   const scale = Math.min(1, ...rows.map(r => width * (1 - 2 * (options.safeMargin ?? 0.065)) / (r.span + size * 0.3)));
-  g.translate(width / 2, height * (position ?? (classic ? 0.79 : 0.705)));
+  const span = Math.max(...rows.map(r => r.span));
+  const tall = scale * (rows.length * size * 1.24 + (solo ? span * 0.085 : 0)) / height;
+  // Wide pictures start low, below the speaker's mouth. Keep the whole block in
+  // the picture, or centered when it is taller than that.
+  const room = Math.max(0, 0.48 - tall / 2);
+  const at = 0.5 + Math.max(-room, Math.min(room, (position ?? (width > height ? 0.86 : classic ? 0.79 : 0.705)) - 0.5));
+  g.translate(width / 2, height * at);
   g.scale(scale, scale);
   if (solo) {
     const pop = motion ? 1 - 0.2 * Math.exp(-age * 19) * Math.cos(age * 32) : 1;
@@ -122,14 +130,11 @@ export function paint(g, cue, time, style, ink, motion = true, position, options
       if (stack && active && motion) g.translate(0, size * 0.25 * Math.exp(-age * 28));
       if (mark && active) box(0, 0, w + size * 0.24, ink);
       g.font = font(active);
-      if (solo || sing) {
+      // Words with no box behind them need a dark edge to read on a bright picture.
+      if (!classic && !(mark && active)) {
         g.strokeStyle = "#15121d";
-        g.lineWidth = size * 0.102;
+        g.lineWidth = size * (serif ? 0.075 : 0.102);
         g.strokeText(text, 0, 0, w);
-      } else if (!classic && !(mark && active)) {
-        g.shadowColor = "#000d";
-        g.shadowBlur = size * 0.115 * scale;
-        g.shadowOffsetY = size * 0.046 * scale;
       }
       const accent = solo || classic || sing && word.start <= time || serif && active || stack && row === rows.length - 1;
       g.fillStyle = mark && active ? "#15121d" : accent ? ink : (options.textColor ?? "#fff");
@@ -139,11 +144,13 @@ export function paint(g, cue, time, style, ink, motion = true, position, options
     }
   });
   g.restore();
+  return { at, tall, wide: scale * (span + size * 0.3) / width };
 }
 
 
-export function captionPosition(position, split) {
+export function captionPosition(position, split, wide) {
   if (position === "top") return 0.22;
-  if (position === "bottom") return 0.79;
+  // Never above where a wide picture starts on its own.
+  if (position === "bottom") return wide ? 0.86 : 0.79;
   if (position === "center" || split) return 0.5;
 }

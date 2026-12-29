@@ -11,7 +11,7 @@ label:has(> :is(#basic-choice, #usage-choice)) {
   border-radius: 12px;
   background: var(--panel);
   color: var(--fg);
-  font-weight: 450;
+  font-weight: 400;
   line-height: 1.4;
   letter-spacing: -0.018em;
   cursor: pointer;
@@ -45,7 +45,7 @@ label:has(> :is(#basic-choice, #usage-choice))::after {
   margin-left: auto;
   padding-left: 8px;
   font-size: 13px;
-  font-weight: 450;
+  font-weight: 400;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -95,15 +95,6 @@ label:has(> :is(#basic-choice, #usage-choice):checked)::after {
 :is(#basic-state, #usage-state):empty {
   display: none;
 }
-:is(#basic-state, #usage-state):not(:empty) {
-  animation: pv-in 0.2s ease-out;
-}
-@keyframes pv-in {
-  from {
-    opacity: 0;
-    transform: translateY(-2px);
-  }
-}
 
 @media (hover: hover) {
   label:has(> :is(#basic-choice, #usage-choice)):hover:not(:has(> :disabled)) {
@@ -119,7 +110,6 @@ label:has(> :is(#basic-choice, #usage-choice):checked)::after {
     gap: 12px;
     min-height: 56px;
     padding: 12px 14px;
-    font-size: 15px;
   }
   :is(#basic-state, #usage-state) {
     padding-left: 14px;
@@ -128,10 +118,8 @@ label:has(> :is(#basic-choice, #usage-choice):checked)::after {
 
 @media (prefers-reduced-motion: reduce) {
   label:has(> :is(#basic-choice, #usage-choice)),
-  :is(#basic-choice, #usage-choice),
-  :is(#basic-state, #usage-state) {
+  :is(#basic-choice, #usage-choice) {
     transition: none !important;
-    animation: none !important;
   }
   label:has(> :is(#basic-choice, #usage-choice)):active {
     scale: none;

@@ -154,7 +154,7 @@ export const MEDIA_TOOLS = Object.freeze([
                 end: { type: "number" },
                 peakSec: { type: "number" },
                 score: { type: "number" },
-                confidence: { type: "string" },
+                confidence: { type: "string", description: "high, medium or low. In a text search, low may mean it is not in the video." },
                 reason: { type: "string" },
                 clipPath: { type: "string" },
                 thumbnailPath: { type: "string" },

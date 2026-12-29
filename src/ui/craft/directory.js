@@ -57,7 +57,7 @@ export function installDirectory() {
   let lastMatched = catalog.length;
   let lastClearMatch = null;
   let lastQuery = "";
-  let enterRevision = 0;
+  let enterRevision = 0, queryRevision = 0, reportedRevision = -1;
 
   function loadIntent() {
     if (intentMod || intentPending) return intentPending;
@@ -235,35 +235,40 @@ export function installDirectory() {
     return [...grid.querySelectorAll("a.tool:not([hidden])")];
   }
 
-  function columnCount(list) {
-    if (list.length < 2) return 1;
-    const top0 = list[0].getBoundingClientRect().top;
-    let cols = 1;
-    while (cols < list.length && Math.abs(list[cols].getBoundingClientRect().top - top0) < 8) cols++;
-    return cols;
-  }
-
   search.addEventListener("blur", () => { enterRevision++; });
   search.addEventListener("input", () => {
     enterRevision++;
+    queryRevision++;
     showAll = false;
     loadIntent();
     render();
   });
 
-  search.addEventListener("change", () => {
+  // Enter opens the match without a change event, and leaving the field later can
+  // still send one. Both come here, so each typed query is reported once.
+  async function reportSearch() {
     const q = search.value.trim();
     if (!q) return;
+    const revision = queryRevision, category = activeCat;
+    // Enter can commit a query before the lazy ranker finds its first hit.
+    // A quick hit can already navigate, so report that one synchronously.
+    if (!lastMatched && intentPending &&
+      (!await intentPending || revision !== queryRevision || category !== activeCat || lastQuery !== q)) return;
+    if (reportedRevision === revision) return;
+    reportedRevision = revision;
     metric("action_taken", lastMatched ? "search_hit" : "search_empty", {
       matches: lastMatched,
       intent: classifyIntent(q),
     });
-  });
+  }
+
+  search.addEventListener("change", reportSearch);
 
   search.addEventListener("keydown", (e) => {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") {
       e.preventDefault();
+      reportSearch(); // Before the match opens, because opening leaves the page.
       if (lastClearMatch) {
         lastClearMatch.el.click();
       } else if (intentPending && search.value.trim()) {
@@ -358,12 +363,10 @@ export function installDirectory() {
     const vis = visibleCards();
     const idx = vis.indexOf(card);
     if (idx < 0) return;
-    const cols = columnCount(vis);
     let next = idx;
-    if (e.key === "ArrowRight") next = Math.min(vis.length - 1, idx + 1);
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = Math.min(vis.length - 1, idx + 1);
     else if (e.key === "ArrowLeft") next = Math.max(0, idx - 1);
-    else if (e.key === "ArrowDown") next = Math.min(vis.length - 1, idx + cols);
-    else if (e.key === "ArrowUp") next = idx - cols;
+    else if (e.key === "ArrowUp") next = idx - 1;
     else if (e.key === "Home") next = 0;
     else if (e.key === "End") next = vis.length - 1;
     e.preventDefault();

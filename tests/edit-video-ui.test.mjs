@@ -39,6 +39,7 @@ const state = edits => ({ cuts: edits.pieces.map(piece => piece.cut || 0), kept:
 
 test("cleaning up matches removing fillers and then shortening pauses, in one undo step", () => {
   // The um touches the pause but for a short beat, which only separate cuts keep.
+  // It moves to the far side of the pause, so the picture jumps once.
   const beside = () => precisePieces([
     { text: "before", start: 0.25, end: 1 }, { text: "", pause: true, start: 1.13, end: 3.37 },
     { text: "Um,", filler: true, start: 3.485, end: 3.9 }, { text: "after", start: 4, end: 4.4 },
@@ -60,7 +61,14 @@ test("cleaning up matches removing fillers and then shortening pauses, in one un
   }
   const edits = createEdits(beside(), 6);
   edits.cleanUp();
-  assert.deepEqual(edits.kept, [[0, 1.13], [3.37, 3.485], [3.9, 6]]);
+  const near = (found, wanted) => assert.deepEqual(found.map(range => range.map(t => +t.toFixed(6))), wanted);
+  near(edits.kept, [[0, 1.245], [3.9, 6]]);
+  // Putting one of the two back restores exactly its own stretch.
+  edits.putBackRun(2);
+  near(edits.kept, [[0, 1.13], [3.37, 6]]);
+  edits.undo();
+  edits.putBackRun(1);
+  near(edits.kept, [[0, 3.485], [3.9, 6]]);
 });
 
 test("cleaning up keeps earlier edits, counts only what is new and leaves review pauses", () => {

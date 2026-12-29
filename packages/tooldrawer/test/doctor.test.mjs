@@ -56,6 +56,7 @@ const nativeReady = async () => ({
   ffmpeg: true, ffprobe: true, h264: true, aac: true, canvas: true, captions: true, speakerTracking: true,
 });
 const options = (over = {}) => ({
+  runtimeCheck: async () => ({ status: "ok", missing: [], ffmpeg: true, ffprobe: true }),
   version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached,
   reframeStatus: reframeStatus(true),
   findMomentsStatus: originStatus(2, 45e6)(true),
@@ -716,4 +717,16 @@ describe("private offline doctor", () => {
     await assert.rejects(client.readResource({ uri: uri + "/extra" }));
     assert.deepEqual(await readdir(dir), []);
   });
+});
+
+it("offline doctor checks installed packages even when it probes encoders", async () => {
+  const report = await runDoctor(options({
+    offline: true,
+    runtimeCheck: async () => ({ missing: ["@shiguredo/rnnoise-wasm"] }),
+  }));
+  const clean = report.tools.find(t => t.tool === "clean-audio");
+  assert.equal(clean.status, "unavailable");
+  assert.deepEqual(clean.blockers, ["runtime"]);
+  assert.match(clean.fix, /npm ci|Reinstall/);
+  assert.match(formatDoctor(report), /rnnoise-wasm/);
 });

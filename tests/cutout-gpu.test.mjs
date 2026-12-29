@@ -131,7 +131,7 @@ function figure() {
   }
   return out;
 }
-function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, throwOnRun, second = null, secondSession, caches, serve } = {}) {
+function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, throwOnRun, second = null, secondSession, caches, serve, finish = () => {} } = {}) {
   const posted = [], canvases = [], self = { tdDelivery: {}, postMessage: m => posted.push(m) };
   let runs = 0, sessions = 0, live = 0, released = 0, options, scopes = [];
   const asked = [];
@@ -174,7 +174,13 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, t
     constructor(w, h) { Object.assign(this, { width: w, height: h }); canvases.push(this); }
     getContext() {
       const data = this.data = new Uint8ClampedArray(this.width * this.height * 4);
-      return { fillRect() { data[3] = 255; }, drawImage: from => {
+      const g = { fillRect() { data[3] = 255; }, drawImage: from => {
+        // The photo itself, in place of the mask: opaque unless it says otherwise.
+        if (g.globalCompositeOperation === "copy") {
+          data.fill(255);
+          if (from.pixel) data.set(from.pixel);
+          return;
+        }
         if (from.data?.length === data.length) data.set(from.data);
         // One source pixel, drawn over either clear space or opaque black.
         if (from.pixel) {
@@ -182,7 +188,8 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, t
           data.set([r * scale, g * scale, b * scale, data[3] || a]);
         }
       },
-        putImageData: f => { self.mask = f.data; data.set(f.data); }, getImageData: () => ({ data: data.slice() }) };
+        putImageData: f => { self.mask = f.data; data.set(f.data); }, getImageData: (x, y, w, h) => ({ data: data.slice(y * w * 4, (y + h) * w * 4) }) };
+      return g;
     }
     transferToImageBitmap() { return { width: this.width, height: this.height }; }
   }
@@ -196,7 +203,7 @@ function worker({ alphas = figure(), saved = true, create, wasm = {}, dropped, t
   const source = cutoutGpu.toString().replace(/await import\(/g, "await __import(");
   new Function("self", "__import", "OffscreenCanvas", "fetch", "WebAssembly", "caches", "return (" + source + ")")(self,
     async url => (asked.push(url.split("/").at(-1)), ort), Canvas, async url => (asked.push(url.split("/").at(-1)), serve?.(url) ?? new Response("x")), wasm, caches)(
-    { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }), second);
+    { url: "u", integrity: "i", bytes: 1, half: true, runtime: "r" }, load, model => ({ model, files: [] }), second, finish);
   return { self, posted, asked, gpu, scopes, canvases, counts: () => ({ runs, sessions, live, released }), options: () => options, send: data => self.onmessage({ data }) };
 }
 const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++; } });
@@ -204,7 +211,7 @@ const photo = () => ({ width: 40, height: 30, closed: 0, close() { this.closed++
 test("a preloaded worker proves the GPU first, then answers photos without loading again", async () => {
   const w = worker();
   await w.send({ preload: true, cached: true });
-  assert.deepEqual(w.posted.splice(0), [{ status: "Loading model…" }, { loaded: true, cache: true }]);
+  assert.deepEqual(w.posted.splice(0), [{ status: "Preparing model…" }, { loaded: true, cache: true }]);
   assert.deepEqual(w.counts(), { runs: 1, sessions: 1, live: 0, released: 0 });
   const input = photo();
   await w.send({ input });
@@ -248,7 +255,7 @@ test("a preload answers once the GPU is ready, and again when it already was", a
   const w = worker();
   await w.send({ preload: true });
   await w.send({ preload: true });
-  assert.deepEqual(w.posted, [{ status: "Loading model…" }, { loaded: true, cache: true }, { loaded: true, cache: true }]);
+  assert.deepEqual(w.posted, [{ status: "Preparing model…" }, { loaded: true, cache: true }, { loaded: true, cache: true }]);
   assert.deepEqual(w.counts(), { runs: 1, sessions: 1, live: 0, released: 0 });
 });
 
@@ -260,6 +267,16 @@ test("the mask makes nearly solid and nearly clear pixels exact", async () => {
   // A photo of the mask's own size, so no pixel moves.
   await w.send({ input: { ...photo(), width: SIDE, height: SIDE } });
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(i => w.self.mask[i * 4 + 3]), [0, 0, 5, 128, 250, 255, 255]);
+});
+
+test("the last steps get the photo's own pixels, but not when it has transparency of its own", async () => {
+  const calls = [], finish = (px, width, height) => { calls.push([px.length, width, height]); px[3] = 77; };
+  const w = worker({ finish });
+  await w.send({ input: photo() });
+  assert.deepEqual(calls, [[40 * 30 * 4, 40, 30]]);
+  assert.equal(w.self.mask[3], 77, "and what they change is saved");
+  await w.send({ input: { ...photo(), pixel: [255, 170, 85, 51] } });
+  assert.equal(calls.length, 1);
 });
 
 test("the GPU model sees the color of a translucent edge before its alpha is applied", async () => {
@@ -277,7 +294,7 @@ test("a load from saved files stops when there are none, and the first photo dow
   assert.deepEqual([quiet.posted.at(-1).errorStage, quiet.posted.at(-1).errorCode], ["model_fetch", "cancelled"]);
   const w = worker({ saved: false });
   await w.send({ input: photo() });
-  assert.deepEqual(w.posted.map(m => m.status ?? Object.keys(m)[0]), ["Loading model…", "loaded", "Separating subject…", "result"]);
+  assert.deepEqual(w.posted.map(m => m.status ?? Object.keys(m)[0]), ["Preparing model…", "loaded", "Separating subject…", "result"]);
   assert.equal(w.posted[1].cache, false);
 });
 

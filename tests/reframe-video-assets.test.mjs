@@ -717,7 +717,7 @@ test("one worker does the whole job, and hands over what it is given", async t =
     for (const { byteLength } of moved[type]?.(data) ?? []) assert.ok(byteLength > 0, type);
   }
   evenBar(job.told);
-  assert.deepEqual(labels(job.told), ["Getting ready…", "Downloading model…", "Finding scenes and people…", "Checking who is speaking…"]);
+  assert.deepEqual(labels(job.told), ["Preparing model…", "Downloading model…", "Finding scenes and people…", "Checking who is speaking…"]);
   assert.deepEqual([job.noted("seen").length, job.noted("fail").length, job.noted("retry").length], [1, 0, 0]);
 });
 

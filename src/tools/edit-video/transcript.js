@@ -59,7 +59,7 @@ export function createTranscript(node, pieces, { onCut, onRestore, onSeek, onPla
       for (const i of list) {
         const piece = pieces[i], span = spans[i] = document.createElement("span");
         span.dataset.i = i;
-        span.textContent = piece.pause ? seconds(piece) + "s" + (piece.manual ? " · review" : "") : piece.text;
+        span.textContent = piece.pause ? seconds(piece) + "s" + (piece.manual ? " review" : "") : piece.text;
         span.className = piece.pause ? "pause" : piece.filler ? "filler" : "";
         paragraph.append(span, " ");
       }

@@ -24,6 +24,7 @@ import { sampleTrack, trimPadding } from "../src/tools/edit-video/sample.js";
 import { websiteApps } from "../src/website.js";
 import { currentQaRun } from "./loop/qa-run.mjs";
 import { parseWav } from "./voice-wav.mjs";
+import { momentsFromList } from "./parity/moments-list.mjs";
 import { CandidateMismatch, bindPhone, verifyBuild } from "./iphone-target.mjs";
 import { ORIGIN, openSession, productionRelease, startDriver } from "./iphone-safari.mjs";
 
@@ -48,7 +49,7 @@ export const MUTATIONS = {
   "add-captions-original-save": { tool: "add-captions", kind: "video", describe: "Add Captions saves the original video with no text on the picture" },
   "edit-video-unedited-save": { tool: "edit-video", kind: "video", describe: "Edit Video saves the original video under the edited name, with every um and pause still in it" },
   "reframe-video-original-save": { tool: "reframe-video", kind: "video", describe: "Reframe Video saves the original wide video under the vertical name" },
-  "find-moments-empty-json": { tool: "find-moments", kind: "text", describe: "Find Video Moments drops its ranked moments before saving" },
+  "find-moments-empty-list": { tool: "find-moments", kind: "text", describe: "Find Video Moments drops its ranked moments before saving" },
   "identify-speakers-empty-json": { tool: "identify-speakers", kind: "text", describe: "Identify Speakers drops speaker turn names before saving" },
   "remove-music-silent-wav": { tool: "remove-music", kind: "audio", describe: "Remove Background Music writes its voice WAV with every sample zeroed" },
 };
@@ -558,10 +559,33 @@ export const FLOWS = {
     row.step = "save clean WAV";
     const clean = await takeSave(s, 0, 60000);
     row.ms = ms(t);
-    row.step = "save original WAV";
+    // The original has no Save key. Read what plays after the tap: both
+    // versions side by side, the original second.
+    row.step = "original WAV";
     await tapButton(s, "clean-audio", "Original");
-    await tapButton(s, "clean-audio", "Save original WAV");
-    const original = await takeSave(s, 1, 60000);
+    // The key is pressed before the player holds the preview with both versions.
+    await s.until(`document.querySelector('main[data-panel="clean-audio"] [aria-label="Compare recordings"] button').ariaPressed === "true"`, 60000, 250);
+    const player = `document.querySelector('main[data-panel="clean-audio"] .playback audio')`;
+    const channels = () => s.jsAsync(`const a = ${player};
+      if (a.currentSrc !== a.src) done(0);
+      else fetch(a.src).then(r => r.arrayBuffer()).then(wav => done(new Uint16Array(wav, 22, 1)[0]), () => done(0))`);
+    for (let end = Date.now() + 60000; await channels() !== 2; await new Promise(r => setTimeout(r, 250)))
+      if (Date.now() > end) throw Error("the preview never held both versions");
+    const original = { name: "original.wav", bytes: Buffer.from(await s.jsAsync(`
+      fetch(${player}.src).then(r => r.arrayBuffer()).then(wav => {
+        const both = new Int16Array(wav, 44), count = new Uint16Array(wav, 22, 1)[0], one = new Int16Array(22 + both.length / count);
+        one.set(new Int16Array(wav, 0, 22));
+        for (let i = 22; i < one.length; i++) one[i] = both[count * (i - 22) + count - 1];
+        const head = new DataView(one.buffer);
+        head.setUint32(4, one.byteLength - 8, true);
+        head.setUint16(22, 1, true);
+        head.setUint32(28, head.getUint32(24, true) * 2, true);
+        head.setUint16(32, 2, true);
+        head.setUint32(40, one.byteLength - 44, true);
+        const r = new FileReader();
+        r.onload = () => done(String(r.result).split(",")[1]);
+        r.readAsDataURL(new Blob([one]));
+      })`), "base64") };
     row.step = "measure";
     row.backend = await backend(s);
     row.file = keep(outDir, "clean-audio", clean);
@@ -648,7 +672,7 @@ export const FLOWS = {
     // Stop waiting as soon as the panel gives up, or the page reloads because the phone ran out of memory.
     const found = $(".ev-text", '?.querySelector("[data-i]")'), says = $(".activity .readout", '?.textContent.trim() || ""');
     const stopped = `([...document.querySelectorAll(${JSON.stringify(main + " .activity button")})]
-      .some(b => b.textContent.trim() === "Retry" && b.getClientRects().length) || /can.t edit video/.test(${says}))`;
+      .some(b => / again$/.test(b.textContent) && b.getClientRects().length) || /can.t edit video/.test(${says}))`;
     await s.until(`!window.__six || ${found} || ${stopped}`, VIDEO_COLD, 1000);
     const state = await s.js(`return { reloaded: !window.__six, ready: !!(${found}), says: ${says} }`);
     if (state.reloaded) throw Error("the page reloaded during the analysis");
@@ -720,7 +744,7 @@ export const FLOWS = {
     row.step = "preview ready";
     const says = $(".activity .readout", '?.textContent.trim() || ""');
     const stopped = `([...document.querySelectorAll(${JSON.stringify(main + " .activity button")})]
-      .some(b => b.textContent.trim() === "Retry" && b.getClientRects().length) || /can.t save/.test(${says}))`;
+      .some(b => / again$/.test(b.textContent) && b.getClientRects().length) || /can.t save/.test(${says}))`;
     await s.until(`!window.__six || ${$(".rf")} || ${stopped}`, 2 * 60000, 500);
     const state = await s.js(`return { reloaded: !window.__six, ready: !!${$(".rf")}, says: ${says} }`);
     if (state.reloaded) throw Error("the page reloaded while the sample was opening");
@@ -782,13 +806,12 @@ export const FLOWS = {
     row.step = "sample";
     const t = performance.now();
     await tapButton(s, "find-moments", "Try a sample");
-    await tapButton(s, "find-moments", "Save JSON", COLD);
+    await tapButton(s, "find-moments", "Save list", COLD);
     const file = await takeSave(s, 0, 60000);
     row.ms = ms(t);
     row.backend = await backend(s);
     row.file = keep(outDir, "find-moments", file);
-    const parsed = JSON.parse(file.bytes.toString("utf8"));
-    row.json = { ok: Array.isArray(parsed.moments), count: parsed.moments?.length ?? 0 };
+    row.list = { count: momentsFromList(file.bytes).length };
   },
 
   async "identify-speakers"({ s, row, qaRun, outDir, hook }) {

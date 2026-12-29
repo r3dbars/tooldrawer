@@ -6,6 +6,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { parse } from "acorn";
 import { minify } from "terser";
+import { shortNames } from "./short-names.mjs";
 
 export const ENTRIES = [
   "src/tools/find-moments.js",
@@ -24,7 +25,7 @@ export const IN_PAGE = [
 
 // Small modules without shared state. This file bundles its own copy, so a page
 // does not carry code that only a media tool calls.
-const OWN_COPY = ["src/tools/formats.js", "src/tools/image-copy.js", "src/tools/edit-video/cut-short.js", "src/tools/worker-load.js", "src/tools/media-model-labels.js"];
+const OWN_COPY = ["src/tools/formats.js", "src/tools/image-copy.js", "src/tools/edit-video/cut-short.js", "src/tools/worker-load.js", "src/tools/media-model-labels.js", "src/ui/components/model-progress.js", "src/tools/speech-cuts.js", "src/tools/keep-awake.js"];
 const inAsset = file => isMediaTool(file) || OWN_COPY.includes(file);
 
 const STYLES = [
@@ -95,7 +96,7 @@ export async function buildMediaTools({ root, minifyCss }) {
     entrypoints: [entry],
     target: "browser", minify: true, write: false,
     define: { __SITE_BUILD__: LENT + ".site", __APP_BUILD__: LENT + ".build" },
-    plugins: [{
+    plugins: [shortNames(), {
       name: "media-tools-asset",
       setup(build) {
         build.onResolve({ filter: /media-tools-local\.js$/ }, args => args.path === entry ? { path: entry, namespace: "media-tools-entry" } : undefined);
@@ -129,7 +130,12 @@ ${exported.map(([file, ways]) => `export { ${ways.join(", ")} } from ${JSON.stri
     }],
   });
   if (!result.success) throw new AggregateError(result.logs, "Media Tools build failed");
-  const { code } = await minify(await result.outputs[0].text(), { module: true, ecma: 2022, compress: false });
+  // Only shorter ways to write the same steps. Nothing that moves or inlines code: workers get functions as text.
+  // A library puts the same licence at the top of each of its files. One copy says it.
+  const licences = new Set();
+  const comments = (_node, { value }) => /^!|@licen[sc]e|@preserve/i.test(value) && !licences.has(value) && !!licences.add(value);
+  const { code } = await minify(await result.outputs[0].text(), { module: true, ecma: 2022, format: { comments }, compress: { defaults: false, booleans: true, conditionals: true, if_return: true,
+    sequences: true, join_vars: true, properties: true, comparisons: true } });
   const sha256 = crypto.createHash("sha256").update(code).digest("hex");
   const file = `/media-tools-local-${sha256.slice(0, 12)}.js`;
   return { path: file, code, plugin: pagePlugin({ root, file, sha256, exported, lent }) };

@@ -49,7 +49,7 @@ test("@cutout @error blocked workers offer browser recovery and private retry", 
     });
   });
 
-  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  const retry = studio.getByRole("button", { name: / again$/ });
   const status = studio.getByRole("status");
   const link = status.getByRole("link", { name: "tooldrawer.app/cutout" });
   await input.setInputFiles({

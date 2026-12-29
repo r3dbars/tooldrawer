@@ -188,7 +188,7 @@ test("a cache note from a job's worker is a model_cache recovery, not the job's 
   const job = infer(ctx, "upscale", new Uint8Array(4));
   await tick();
   const worker = made.at(-1);
-  worker.reply({ status: "Loading the local model…" });
+  worker.reply({ status: "Preparing model…" });
   worker.reply({ recovered: { stage: "model_cache", code: "quota_exceeded", name: "QuotaExceededError" } });
   worker.reply({ loaded: true, cache: false });
   worker.reply({ result: "upscaled" });

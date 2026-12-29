@@ -5,6 +5,7 @@
 // no clock, no randomness, and only + - * / min max, so every browser gives the
 // same plan. Boxes are upright source pixels and times are source seconds.
 import { closingReply } from "./closing-reply.js";
+import { joinFlashes } from "./flashes.js";
 
 export const K = Object.freeze({
   DT: 0.04, EPS: 5e-4,
@@ -883,24 +884,7 @@ export function planVideo(analysis, edits = {}) {
       }
     }
   }
-  return { v: 1, source, out, round: ROUND, segments: joinFlashes(segments, P.shots) };
-}
-// A shot too short to pick or judge joins the section before it. The video still cuts
-// there, so the shot keeps its own framing as an insert: the crop before it was set for
-// another picture. `own` is where the section's own picture ends, and how far edits reach.
-function joinFlashes(segments, shots) {
-  const parts = new Map(), empty = new Set(shots.filter(S => !S.people.length && !S.object && !S.c.screen).map(S => S.shot.id)), list = [];
-  for (const s of segments) parts.set(s.shot, (parts.get(s.shot) ?? 0) + 1);
-  for (const s of segments) {
-    const p = list.at(-1), last = p?.inserts?.at(-1), fade = s === segments.at(-1) && empty.has(s.shot);
-    if (!p || parts.get(s.shot) > 1 || s.end - s.start >= (fade ? K.FADE : K.FLASH) - K.EPS || s.edited && !p.edited) { list.push(s); continue; }
-    const { start, end, layout, targets, backdrop, divider, views } = s;
-    const whole = p.layout === "whole" || p.layout === "fit" && (layout === "fit" || p.edited && !s.edited);
-    if (fade && !s.edited) { if (last?.end > start - K.EPS) last.end = end; }
-    else if (!whole) (p.inserts ??= []).push({ start, end, layout, targets, backdrop, divider, views });
-    p.own ??= p.end; p.end = end;
-  }
-  return list;
+  return { v: 1, source, out, round: ROUND, segments: joinFlashes(segments, P.shots, K) };
 }
 function overlap(a, b) { const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y); return { x, y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y }; }
 // A jump too fast for any body is a missed cut or a swapped track.

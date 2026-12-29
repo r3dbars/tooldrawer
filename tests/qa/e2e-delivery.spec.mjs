@@ -108,7 +108,7 @@ async function card(page, request, id) {
   const app = page.frameLocator("iframe");
   return {
     root: app.locator(`main[data-panel="${id}"]`),
-    confirm: () => app.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE }),
+    confirm: () => app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click({ timeout: EDIT_VIDEO_SAVE }),
   };
 }
 
@@ -151,7 +151,7 @@ for (const { id } of liveTools) for (const surface of ["website", "card"]) {
 
       const completed = ended(SUCCESS);
       if (id !== "voice") network.blocked = false;
-      await press(root, id === "voice" ? /^(Try again|Play)/ : "Retry").click();
+      await press(root, id === "voice" ? /^(Read aloud again|Play)/ : / again$/).click();
       if (id === "voice") {
         await expect.poll(() => ended(FAILURE), { message: "the retry failed too", timeout: 180_000 }).toBe(2);
         if (!saves) return;
@@ -183,6 +183,48 @@ for (const { id } of liveTools) for (const surface of ["website", "card"]) {
       test.info().annotations.push({ type: "reports", description: `${reports.events.length} sent, ${reports.waiting()} not accepted` });
       if (process.env.E2E_AUDIT_LOG) await appendFile(process.env.E2E_AUDIT_LOG, reports.events.map(e => JSON.stringify({
         test: id + " " + surface, status, id: e.id, event: "td_" + e.event, action: e.action, tool: e.tool, surface: e.surface })).join("\n") + "\n");
+    }
+  });
+}
+
+// A person who changes their mind: the model download never answers, so the run is still working
+// when Cancel is pressed. It must be reported once, as cancelled, and never as a failure.
+for (const { id } of liveTools) for (const surface of ["website", "card"]) {
+  test(`@${id} ${surface}: a cancelled run is reported once`, { tag: "@cancel" }, async ({ page, request }) => {
+    test.setTimeout(150_000);
+    const reports = await relay(page);
+    // Everything outside the site hangs, except the host's visitor counter: the page waits for that
+    // script before it counts as loaded, and it is not part of a run.
+    await page.route(url => url.protocol === "https:" && url.origin !== SITE, route =>
+      new URL(route.request().url()).hostname === "static.cloudflareinsights.com" ? route.abort() : undefined);
+    const { root } = surface === "website" ? await website(page, id) : await card(page, request, id);
+    await expect(root).toBeVisible({ timeout: 30_000 });
+    const mine = event => reports.events.filter(e => e.event === event && e.tool === id);
+    let status = "failed";
+    try {
+      if (id === "voice") {
+        if (surface === "website") {
+          await root.locator("#v-editBtn").click();
+          await root.locator("#v-editor").fill(SCRIPT);
+          await root.locator("#v-editBtn").click();
+        }
+        await root.locator("#v-playBtn").click();
+      } else if (id === "transcribe") await root.locator("#tx-sampleBtn").click();
+      else if (VIDEO.includes(id)) await root.locator("input[type=file]").setInputFiles(WIDE_CLIP);
+      else await press(root, "Try a sample").click();
+      await expect.poll(() => mine("run_started").length, { message: "the run started", timeout: 45_000 }).toBe(1);
+      await root.getByRole("button", { name: /^Cancel( model download)?$/ }).filter({ visible: true }).first().click();
+      await expect.poll(() => mine("run_finished").map(e => e.action), { message: "the cancel was reported", timeout: 30_000 }).toEqual(["cancelled"]);
+      // Give a second or a wrong ending time to appear.
+      await page.waitForTimeout(2000);
+      expect(mine("run_finished").map(e => e.action)).toEqual(["cancelled"]);
+      expect(mine("run_finished")[0].run).toBe(mine("run_started")[0].run);
+      await expect.poll(reports.waiting, { message: "every report was accepted", timeout: 45_000 }).toBe(0);
+      expect(reports.refused, "batches the collector refused").toEqual([]);
+      status = "passed";
+    } finally {
+      if (process.env.E2E_AUDIT_LOG) await appendFile(process.env.E2E_AUDIT_LOG, reports.events.map(e => JSON.stringify({
+        test: id + " " + surface + " cancel", status, id: e.id, event: "td_" + e.event, action: e.action, tool: e.tool, surface: e.surface })).join("\n") + "\n");
     }
   });
 }

@@ -7,5 +7,5 @@ const aside = '<div class="aside"><button class="push btn" type="button" data-li
 export default `<section class="ch cutout" id="cutout" style="--hold:2.8"><div class="pin">
 <h2>Lose the <span class="line">background.</span></h2>
 <div class="hang" role="img" aria-label="A pair of orange headphones. The background is gone."><img src="asset:headphones-cutout.webp" alt="" width="1648" height="1648" draggable="false"></div>
-${foot('cutout', 'A photo goes in, a PNG with nothing behind it comes out. <span>Check the edges around fine hair.</span>', aside)}
+${foot('cutout', 'Saves a PNG with no background. <span>Check the edges around fine hair.</span>', aside)}
 </div></section>`;

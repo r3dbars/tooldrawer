@@ -321,6 +321,11 @@ const first = (cases) => {
   }
 };
 
+test("a bare \"closed captions\" is a text file in chat, and words on the video in the site search", () => {
+  assert.equal(mcp("closed captions")[0], "transcribe");
+  assert.deepEqual(web("closed captions"), ["add-captions", "transcribe"]);
+});
+
 test("words on the picture, a text file, a cut and a cleanup are different jobs", () => {
   first({
     "add-captions": [
@@ -335,7 +340,7 @@ test("words on the picture, a text file, a cut and a cleanup are different jobs"
       "make an srt from my video", "write down what he says on this video", "convert my vertical video to text",
       "separate subtitle file I can upload with my video", "I need a transcript for muted viewers of my video",
       "captions for my m4a", "captions for a voice note", "captions with timestamps",
-      "captions for my recording", "closed captions", "caption text", "transcribe and caption my talk",
+      "captions for my recording", "caption text", "transcribe and caption my talk",
     ],
     "edit-video": ["cut the words I say twice from the video", "take filler words out of my captioned video"],
     "clean-audio": ["make the voice in my captioned video clearer", "the voice is hard to hear over traffic in my clip"],

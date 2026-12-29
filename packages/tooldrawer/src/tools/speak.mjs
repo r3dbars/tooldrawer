@@ -19,6 +19,7 @@ import { coded } from "../core/reasons.mjs";
 import { phonemes, groups } from "../shared/english.js";
 import { ENGLISH_ONLY, canRead, speechText, splitSentences } from "../shared/voice-sentences.js";
 import { encodeWav } from "../shared/encode-wav.js";
+import { KOKORO_VOICES } from "../shared/kokoro-voices.js";
 import { packVoice } from "../shared/voice-pcm.js";
 import { VOICES, DEFAULT_VOICE, resolveVoice, getVoice } from "./voices.mjs";
 
@@ -31,7 +32,6 @@ const SAMPLE_RATE = 24000;
 const WAV_HEADER_BYTES = 44;
 const BYTES_PER_SECOND = SAMPLE_RATE * 2;
 const STYLE_DIM = 256;
-const PEAK_LIMIT = 0.98;
 const MIN_SPEED = 0.5;
 const MAX_SPEED = 2.0;
 
@@ -269,7 +269,10 @@ export function voiceSessionCache(load) {
       return { ...entry.loaded, cachedModel: true, warmSession: true };
     }
     if (entry?.pending && entry.offline !== offline) {
-      await entry.pending.then(() => {}, () => {});
+      // A different mode may retry a failed load. Only this caller's
+      // cancellation should interrupt the wait for that decision.
+      const settled = entry.pending.then(() => {}, () => {});
+      await (opts.signal ? Promise.race([settled, aborted(opts.signal)]) : settled);
       return getSession(opts);
     }
     if (!entry?.pending) entry = startSlot(opts);
@@ -295,7 +298,7 @@ export function speechGroups(text, voiceId, vocab, spelled) {
 }
 
 // Voice one group of tokens as 16-bit audio.
-async function voiceGroup(session, ids, style, speed) {
+async function voiceGroup(session, ids, style, speed, gain) {
   const styleIndex = Math.max(0, Math.min(ids.length - 2, Math.floor(style.length / STYLE_DIM) - 1));
   const offset = styleIndex * STYLE_DIM;
   const { waveform } = await stageStep("model_infer", () => session.run({
@@ -305,16 +308,13 @@ async function voiceGroup(session, ids, style, speed) {
     speed: new ort.Tensor("float32", Float32Array.of(Math.min(speed, 1)), [1]),
   }));
   try {
-    // Check the same floor as packVoice before resampling or scaling.
+    // Check the same floor as packVoice before resampling.
     const pcm = waveform.data;
     let peak = 0;
     for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
     if (!Number.isFinite(peak) || peak < 0.00001) return null;
-    if (peak > PEAK_LIMIT) {
-      const scale = PEAK_LIMIT / peak;
-      for (let i = 0; i < pcm.length; i++) pcm[i] *= scale;
-    }
-    return packVoice(faster(pcm, SAMPLE_RATE, speed), SAMPLE_RATE).audio;
+    // One fixed level for the voice, never one per sentence. packVoice also softens the peaks.
+    return packVoice(faster(pcm, SAMPLE_RATE, speed), SAMPLE_RATE, gain).audio;
   } finally {
     waveform.dispose();
   }
@@ -388,6 +388,7 @@ export async function speakToBuffer(opts = {}) {
   const validated = validateSpeakOptions({ text, voice, speed });
 
   const voiceId = validated.voiceId;
+  const { gain } = KOKORO_VOICES.find(({ id }) => id === voiceId);
   const [{ engine, vocab, modelHash, identity, cachedModel, warmSession }, voiceAsset] = await Promise.all([
     getSession({ compact, offline, onProgress, signal, voiceId }),
     fetchAsset(MODEL_KEY, `voices/${voiceId}.bin`, {
@@ -434,7 +435,7 @@ export async function speakToBuffer(opts = {}) {
       if (audio) {
         reused++;
       } else {
-        audio = await voiceGroup(session, ids, style, validated.speed);
+        audio = await voiceGroup(session, ids, style, validated.speed, gain);
         if (!audio) return null;
         voiced.add(key, audio, audio.byteLength);
         generated++;

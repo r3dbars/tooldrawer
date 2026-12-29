@@ -184,14 +184,14 @@ test("cached highlights export the ranked frames, including the last displayed f
   await t.test("a JSON-only export does not place a chapter at EOF", async () => {
     const { moments: [m], chapters } = await run(3.996, 0, { clips: false, thumbnails: false });
     assert.deepEqual([m.start, m.peakSec, m.end], [3.75, 3.75, 4]);
-    assert.equal(chapters, "0:03 Visual reveal");
+    assert.equal(chapters, "0:03 Moment 1");
   });
 
   await t.test("a sample rounded to the duration uses the last frame in both exports and the receipt", async () => {
     const { moments: [m], chapters, exportedClips: [clip], thumbnails: [thumb] } = await run(3.994, 0);
     assert.deepEqual([m.start, m.peakSec, m.end], [3.75, 3.75, 4]);
     assert.deepEqual([clip.start, clip.end, thumb.peakSec], [3.75, 4, 3.75]);
-    assert.equal(chapters, "0:03 Visual reveal");
+    assert.equal(chapters, "0:03 Moment 1");
     assert.equal(basename(clip.path), "moment-01_00m03s.mp4");
     assert.equal(basename(thumb.path), "moment-01_00m03s.jpg");
     for (const file of [m.clipPath, m.thumbnailPath]) assert.ok(pixel(file)[2] > 200);

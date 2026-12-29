@@ -47,6 +47,20 @@ export function installIdentifySpeakersHooks() {
             `),
         };
       }
+      // The real module reaches the Speech to Text engine, which starts a worker.
+      if (spec === "../speech-engine.js") {
+        return {
+          shortCircuit: true,
+          format: "module",
+          url:
+            "data:text/javascript," +
+            encodeURIComponent(`export const speechEngine = async () => {
+              const { createEngine } = globalThis.identifySpeakersFakes;
+              if (!createEngine) throw new Error("Failed to fetch dynamically imported module");
+              return { createEngine, modelError: () => "The model stopped. Try again." };
+            };`),
+        };
+      }
       return next(spec, context);
     },
   });
@@ -302,6 +316,8 @@ export async function openHarness(
   const downloads = [];
   const copied = [];
 
+  const page = new EventTarget();
+  set("addEventListener", page.addEventListener.bind(page));
   set("Option", FakeOption);
   set("document", {
     body,
@@ -368,6 +384,7 @@ export async function openHarness(
     setHostSave(undefined);
     delete fake.buildChatContextPayload;
     delete fake.installPcmFallbackPlayer;
+    delete fake.createEngine;
   });
 
   Object.assign(fake, {
@@ -468,6 +485,11 @@ export async function openHarness(
     reassignFirstTurn,
     assertProtected,
     assertNotProtected,
+    leaving: () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      page.dispatchEvent(event);
+      return event.defaultPrevented;
+    },
     setClickHook: (fn) => (clickHook = fn),
     setObjectUrlHook: (fn) => (objectUrlHook = fn),
     inlineNote: () => container.querySelector(".is-inline-note"),

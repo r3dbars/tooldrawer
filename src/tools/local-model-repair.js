@@ -2,8 +2,7 @@
 // by the loaders. A cache key ending in /resolve/main/... is never a source.
 import { models } from "./model-manifest.js";
 import { noisePath } from "./model-storage.js";
-import { buildTargetPlan } from "./delivery-policy.js";
-import { downloadVerifiedAsset, listOriginAssets, sha256Hex } from "./origin-assets.js";
+import { downloadVerifiedAsset, listOriginAssets, sha256Hex, targetsFor } from "./origin-assets.js";
 import upscale from "./upscale-model.json" with { type: "json" };
 import { clarityOrigin, videoOrigins } from "./edit-video/assets.js";
 import { reframeOrigins } from "./reframe-video/assets.js";
@@ -18,7 +17,7 @@ export function repairSources(origin = globalThis.location?.origin) {
       const entry = manifest[key];
       const cacheKey = manifest !== models ? url : key === "rnnoise" ? origin + noisePath + pin.sha256 :
         url.replace("/resolve/" + entry.revision + "/", "/resolve/main/");
-      const targets = buildTargetPlan({ key, entry, fileName: file, file: pin, mirrored: manifest === models || manifest === upscale });
+      const targets = targetsFor(key, entry, file, { mirrored: manifest === models || manifest === upscale });
       sources.set(cacheKey, { pin, targets });
     }
   }

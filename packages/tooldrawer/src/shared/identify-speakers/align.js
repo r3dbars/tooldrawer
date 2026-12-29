@@ -3,9 +3,7 @@
 // between the browser bundle and the Node CLI / local MCP runtime.
 // No default exports.
 
-function round3Local(n) {
-  return Math.round(n * 1000) / 1000;
-}
+import { cueSeconds } from "../formats.js";
 
 /**
  * Coerce a timestamp while keeping 0, ±Infinity, and finite negatives.
@@ -40,8 +38,8 @@ function assignedRecord(seg, chosenId, labelById, segStart, segEnd) {
   return {
     speakerId: chosenId,
     speaker: assignedSpeakerLabel(chosenId, labelById),
-    start: round3Local(segStart),
-    end: round3Local(segEnd),
+    start: cueSeconds(segStart),
+    end: cueSeconds(segEnd),
     text: String(seg?.text || "").trim(),
   };
 }
@@ -472,6 +470,44 @@ export function assignSegmentsToSpeakers(sortedTurns, turnIndex, transcriptSegme
   }
 
   return assigned;
+}
+
+/**
+ * Return a lookup from an assigned segment to the detected turn it was spoken in:
+ * its speaker's turn with the most overlap, or else the nearest one. Unknown has none.
+ */
+export function turnFinder(sortedTurns) {
+  const bySpeaker = new Map();
+  for (const turn of sortedTurns) {
+    let own = bySpeaker.get(turn.speakerId);
+    if (!own) bySpeaker.set(turn.speakerId, (own = { turns: [], maxEnd: [] }));
+    own.maxEnd.push(Math.max(turn.end, own.maxEnd.at(-1) ?? -Infinity));
+    own.turns.push(turn);
+  }
+  return ({ speakerId, start, end }) => {
+    const own = bySpeaker.get(speakerId);
+    if (!own) return null;
+    const { turns, maxEnd } = own;
+    let lo = 0;
+    let hi = turns.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (turns[mid].start < end) lo = mid + 1;
+      else hi = mid;
+    }
+    // The next turn to start, then back through every turn that can still reach this segment.
+    let best = turns[lo] ?? null;
+    let bestOverlap = best ? end - best.start : -Infinity;
+    for (let i = lo - 1; i >= 0; i--) {
+      const overlap = Math.min(end, turns[i].end) - Math.max(start, turns[i].start);
+      if (overlap >= bestOverlap) {
+        best = turns[i];
+        bestOverlap = overlap;
+      }
+      if (i > 0 && bestOverlap > maxEnd[i - 1] - start) break;
+    }
+    return best;
+  };
 }
 
 /**

@@ -18,7 +18,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StdioClientTransport,
@@ -404,6 +404,7 @@ describe("CLI batch real non-speech folder workflow", () => {
       step: "upscale",
       code: "invalid_input",
       reason: "output_conflict",
+      message: "A file this batch did not make is in the way.",
     });
     const manifestCorrupt = await readManifest(afterCorrupt.body.manifestPath);
     assert.match(itemFor(manifestCorrupt, dialPath).error.message, /did not make is in the way/);
@@ -577,7 +578,8 @@ describe("Local MCP run_batch real multi-step non-speech folder workflow", mcpOp
   async function readOutputIndex(reply, expectedManifestPath) {
     const link = reply.content.find((part) => part.type === "resource_link");
     assert.ok(link, `MCP run_batch missing resource_link (stderr:\n${stderrOutput})`);
-    assert.equal(link.uri, pathToFileURL(path.resolve(expectedManifestPath)).href);
+    assert.equal(reply.structuredContent.manifestPath, path.resolve(expectedManifestPath));
+    assert.match(link.uri, /^tooldrawer:\/\/batch\/[0-9a-f-]{36}$/);
     assert.equal(link.mimeType, "application/json");
     const resource = await client.readResource({ uri: link.uri });
     assert.equal(resource.contents[0].mimeType, "application/json");

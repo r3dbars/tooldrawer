@@ -77,7 +77,7 @@ export class Forecast {
 }
 
 // Pitch-preserving overlap-add for the three non-native speeds. Match a
-// waveform near each target before crossfading, leaving the saved WAV intact.
+// waveform near each target before crossfading.
 // Phrases under 80 ms use shorter frames so they keep the same tempo.
 function stretch(input,rate){
   if(rate===1)return input;
@@ -104,6 +104,14 @@ function stretch(input,rate){
     if(i+hop<output.length)output.set(input.subarray(best+hop,best+hop+Math.min(hop,output.length-i-hop)),i+hop);
   }
   return output;
+}
+
+// One phrase of 16-bit speech at the chosen speed, for playing and for the saved file.
+export function atSpeed(bytes,rate){
+  const samples=new Int16Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/2);
+  const pcm=new Float32Array(samples.length);
+  for(let i=0;i<pcm.length;i++)pcm[i]=samples[i]/32768;
+  return stretch(pcm,rate);
 }
 
 // Seconds of speech kept on the clock ahead of the listener. A long script
@@ -235,10 +243,7 @@ export class SpeechQueue {
   schedule(part){
     if(!this.playing || part.end<=this.offset)return;
     const ctx=this.ctx;
-    const samples=new Int16Array(part.bytes.buffer,part.bytes.byteOffset,part.bytes.byteLength/2);
-    const pcm=new Float32Array(samples.length);
-    for(let i=0;i<pcm.length;i++)pcm[i]=samples[i]/32768;
-    const data=stretch(pcm,this.rate);
+    const data=atSpeed(part.bytes,this.rate);
     if(!data.length)return; // AudioBuffer cannot be empty.
     const buf=ctx.createBuffer(1,data.length,24000);
     buf.copyToChannel(data,0);

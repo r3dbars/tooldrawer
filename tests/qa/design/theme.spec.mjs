@@ -66,7 +66,7 @@ test("@design AI setup stays readable on the dark website, with increased contra
     // The header link appears once its counterpart on the first screen scrolls away.
     ["/", '#open a[href="#ask"]', "Use it in ChatGPT or Claude", "rgb(247, 247, 248)", "rgb(25, 26, 32)"],
     ["/#tools", 'header a[href="#ask"]', "Use it in ChatGPT or Claude", "rgb(185, 187, 198)", "rgba(0, 0, 0, 0)"],
-    ["/voice", "#topbar .add-btn", "Add to AI", "rgb(169, 185, 255)", "rgb(25, 26, 32)"],
+    ["/voice", "#topbar .add-btn", "Add to AI", "rgb(247, 247, 248)", "rgb(25, 26, 32)"],
   ]) {
     await page.emulateMedia({ colorScheme: "light", contrast: "no-preference" });
     await page.goto(url);
@@ -133,7 +133,7 @@ test("@design @mcp @embedded Voice preserves edits, selection and control hierar
       await expectContrast(app.locator("#v-voiceMeta"), 4.5);
       await expect(app.locator("#v-voiceMeta")).toContainText("George");
       const selected = app.locator(".v-label small");
-      await expect(selected).toHaveText("Classic");
+      await expect(selected).toHaveText("Classic, UK");
       await expectContrast(selected, 4.5);
       await expect(play).toBeEnabled();
       await expect(play.locator(".cap")).toHaveCSS("background-color", theme === "dark" ? "rgb(247, 247, 248)" : "rgb(23, 23, 23)");

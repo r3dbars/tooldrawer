@@ -49,7 +49,7 @@ test("run_batch resumes only the requested folder through a literal path or enco
     assert.equal(reply.structuredContent.skipped, 1);
     assert.equal(reply.structuredContent.manifestPath, wanted.manifestPath);
     const { uri } = reply.content.find(part => part.type === "resource_link");
-    assert.equal(uri, pathToFileURL(wanted.manifestPath).href);
+    assert.match(uri, /^tooldrawer:\/\/batch\/[0-9a-f-]{36}$/);
     const { contents } = await client.readResource({ uri });
     const preview = await client.callTool({ name: "run_batch", arguments: { ...args, outputDir, dryRun: true } });
     assert.equal(preview.structuredContent.readiness.status, "no-work");

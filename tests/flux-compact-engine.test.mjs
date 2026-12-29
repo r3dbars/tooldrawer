@@ -124,8 +124,8 @@ for (const pack of Object.values(fluxCompact)) for (const [width, height] of siz
 
 test("progress reports keep the wording and counts the activity picture reads", async () => {
   const e = engine(fluxCompact.q4), steps = [
-    "Reading your description · 9/27", "Reading your description · 18/27", "Reading your description · 27/27",
-    "Preparing image…", ...[1, 2, 3, 4].map(i => `Drawing · Step ${i} of 4`), "Finishing image…",
+    "Reading your description, 9/27", "Reading your description, 18/27", "Reading your description, 27/27",
+    "Preparing image…", ...[1, 2, 3, 4].map(i => `Drawing, step ${i} of 4`), "Finishing image…",
   ];
   const run = async options => {
     e.messages.length = 0;

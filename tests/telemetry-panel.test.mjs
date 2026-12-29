@@ -310,6 +310,8 @@ test("teardown is reported once from the host request or the page going away, an
   const handler = () => { closed++; return { saved: true }; };
   app.onteardown = handler;
   assert.equal(typeof app._onteardown, "function", "the SDK accessor still stores a handler");
+  env.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+  assert.ok(!metrics.logged.some(e => e.action === "teardown"));
   env.now = 61000;
   assert.deepEqual(app.teardown(), { saved: true });
   assert.equal(closed, 1);

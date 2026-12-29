@@ -25,6 +25,7 @@ import { createCard, findCard } from "./accelerate.js";
 import { createSpeakerModel, FPS, runSileroVad, soundFeatures, speechSpans } from "./asd.js";
 import { fetchReframeAsset } from "./assets.js";
 import { createFaceDetector, createPersonObjectDetector, iou, nms } from "./detectors.js";
+import { createBarFinder } from "./bars.js";
 import { createScreenFinder } from "./screen.js";
 import { createShotDetector, likeness } from "./shots.js";
 import { trackShots } from "./tracker.js";
@@ -208,7 +209,7 @@ function reach(port) {
 // allows one.
 export function createAnalysis({ runtime, fetchAsset, post, hasCard = findCard }) {
   const { signal } = new AbortController(); // Cancelling ends the worker instead.
-  const screens = createScreenFinder(), samples = [], answers = [], undecided = new Set(), missed = new Set();
+  const screens = createScreenFinder(), bars = createBarFinder(), samples = [], answers = [], undecided = new Set(), missed = new Set();
   let ort, card, info, shots, faces, things, load, sound, speaker, features, helper, plan, pattern, latest, unready;
   let loading = true, tight = false, decided = Promise.resolve(), turn = Promise.resolve();
   const note = message => post({ load: message });
@@ -231,7 +232,12 @@ export function createAnalysis({ runtime, fetchAsset, post, hasCard = findCard }
     const noted = (model, { kind, stage, err } = {}) => {
       if (kind === "error") return note({ model, warning: stage, name: err?.name, code: err?.code });
       if (stage !== "cache_miss") return;
-      downloading = true;
+      if (!downloading) {
+        // Say so now. The first bytes can take a while.
+        downloading = true;
+        shown = -1;
+        report();
+      }
       if (!missed.has(model)) note({ model, stage });
       missed.add(model);
     };
@@ -369,6 +375,7 @@ export function createAnalysis({ runtime, fetchAsset, post, hasCard = findCard }
     // people and things are looked for too. Resolves to { faces }, how many there are.
     async detectFrame({ rgba, width, height, t }) {
       const picture = { rgba, width, height }, jump = screens.push(rgba, width, height, t), now = patternOf(rgba, width, height);
+      bars.push(rgba, width, height);
       const alike = pattern ? likeness(pattern, now) : 0;
       pattern = now;
       const found = await at("model_infer", faces.detect(rgba, width, height, info), "yunet");
@@ -398,11 +405,11 @@ export function createAnalysis({ runtime, fetchAsset, post, hasCard = findCard }
         const content = screens.content(shot, tracks, info);
         if (content) shot.content = content;
       }
-      const { width, height, duration, fps, hasAudio, hasSound, out } = info;
+      const { width, height, duration, fps, hasAudio, hasSound, out } = info, active = bars.active(info);
       return {
         analysis: {
           width, height, duration, fps, hasAudio, hasSound, speakerChecked: hasAudio && !ranges.length, out,
-          shots: cuts, tracks, audio: { hop: 1 / FPS, vad: [] },
+          ...active && { active }, shots: cuts, tracks, audio: { hop: 1 / FPS, vad: [] },
         },
         multiFaceRanges: ranges, trackBoxesByShot: boxes,
       };

@@ -20,7 +20,7 @@ import { receiptFor, withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_CUTS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { createMediaTools } from "./mcp-media-tools.mjs";
-import { failedCall } from "./mcp-errors.mjs";
+import { failedCall, refusedArguments } from "./mcp-errors.mjs";
 import { discoveryProfile, enableTwoStageDiscovery, MAX_DIRECT_LOCAL_TOOLS, TWO_STAGE_LOCAL_INSTRUCTIONS } from "./mcp-discovery.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { VOICE_LIST, resolveVoice } from "./tools/voices.mjs";
@@ -200,12 +200,16 @@ const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
 // The local server runs on the machine with the files. Distinguish jobs by
 // the requested result and keep the limits visible before any call.
 export const LOCAL_INSTRUCTIONS = [
-  "ToolDrawer runs locally. Use supplied inputs and absolute paths (relative paths start in the server folder). Models download once. Call any tool with {} for its free browser link.",
+  "ToolDrawer runs locally. Use supplied inputs and absolute paths (relative paths start in the server folder). Models download once. Call any single tool with {} for its free browser link.",
   "Cut ums, pauses or chosen sentences in video with edit_video; reframe_video crops vertical; add_captions burns captions; find_moments searches scenes.",
   "Tools: speak (English TTS, no voice cloning), transcribe, identify_speakers, clean_audio, remove_music, cutout, upscale. Use run_batch for many files.",
   "Call these tools directly. Do not write ffmpeg scripts. Not for PDFs, Office, translation, writing, summaries, GIFs, trim-to-time, compress, pitch-shift, frame rate or generating images or music.",
   "Saves return a short receipt with path. Check output after timeouts; repeat speak, transcribe, find_moments, identify_speakers or remove_music to resume. Use CLI for long video.",
 ].join("\n");
+
+// Only opted-in runs need draining. Keep simultaneous servers independent.
+const pendingReports = new WeakMap();
+const workerExits = new WeakMap();
 
 export function createMcpServer({
   version = DEFAULT_VERSION, speechDir, idleMs, repeatMs, jobs = createJobs({ idleMs, repeatMs }),
@@ -217,7 +221,12 @@ export function createMcpServer({
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
   // Models live in a child process that ends when it has been idle for a while.
-  server.server.onclose = jobs.stop;
+  const pending = new Set();
+  server.server.onclose = () => {
+    const exiting = jobs.stop();
+    if (exiting) workerExits.set(server, exiting);
+  };
+  pendingReports.set(server, pending);
   const fail = err => failedCall(err, discoveryProfile(server)
     ? "Check tools/list for listed calls or use find_tool with a job ID to get its inputSchema."
     : undefined);
@@ -228,7 +237,7 @@ export function createMcpServer({
   };
   // Refused arguments never reach the tool, so its own report never runs.
   const clientName = () => server.server.getClientVersion()?.name || "other";
-  const rejected = (tool, args) => reportRejected(tool, version, clientName(), args?.offline || args?.dryRun);
+  const rejected = (tool, args) => reportRejected(tool, version, clientName(), args?.offline || args?.dryRun, pending);
   const validateInput = server.validateToolInput.bind(server);
   server.validateToolInput = async (tool, args, name) => {
     try {
@@ -236,7 +245,13 @@ export function createMcpServer({
     } catch (err) {
       const known = name === BATCH.mcpName ? BATCH : LOCAL_TOOLS.find(t => t.mcpName === name);
       if (known) await rejected(known.cliName, args);
-      throw err;
+      const issues = tool.inputSchema?.safeParse?.(args ?? {}).error?.issues;
+      if (!issues?.length) throw err;
+      // A preview answers a wrong name with one fixed sentence, set in its schema.
+      const unknown = name === BATCH.mcpName && args?.dryRun === true && issues.find((issue) => issue.keys);
+      if (unknown) throw new Error(unknown.message);
+      const fields = known?.jsonSchema.input.properties;
+      throw new Error(refusedArguments(name, issues, args ?? {}, fields));
     }
   };
   // Bundled workflow guides assume the full catalog, including CLI fallbacks.
@@ -268,7 +283,12 @@ export function createMcpServer({
       return { contents: [{ uri, mimeType: doctor.mimeType, text: JSON.stringify(report) }] };
     }
     // Never open a user-supplied path, including a previously returned one.
-    if (batchIndexes.has(uri)) return { contents: [{ uri, mimeType: "application/json", text: batchIndexes.get(uri) }] };
+    if (uri.startsWith("tooldrawer://batch/")) {
+      const entry = batchIndexes.get(uri);
+      if (!entry) throw new McpError(ErrorCode.InvalidParams,
+        "Batch list unavailable. Use the latest link for the intended run or repeat run_batch with the original inputs and outputDir. Verify output hashes before reuse.");
+      return { contents: [{ uri, mimeType: "application/json", text: entry.text }] };
+    }
     if (uri.startsWith("file:")) throw new McpError(ErrorCode.InvalidParams,
       "Use a local file reader for this path. Only recent batch output lists are available in this session.");
     return { contents: [readSkill(uri).content] };
@@ -307,7 +327,7 @@ export function createMcpServer({
       }
     }
     return measure(tool, version, clientName(), args.offline || args.dryRun,
-      () => withProgress(extra, (onProgress) => fn(args, { signal: extra.signal, onProgress })));
+      () => withProgress(extra, (onProgress) => fn(args, { signal: extra.signal, onProgress })), pending);
   }, fail);
   const takes = new Map();
 
@@ -917,12 +937,14 @@ export function installProcessHandlers(server, { proc = process, stdin = process
   const shutdown = async (code) => {
     if (stopping) return;
     stopping = true;
-    const forced = setTimeout(() => proc.exit(code), 2000);
-    forced.unref?.();
-    // Closing cancels whatever is running. With reporting on, say so first.
-    const report = reportStopped(code ? "unknown" : "cancelled");
-    await server.close().catch(() => {});
-    if (report) await report;
+    // Snapshot cancellations before closing the worker. A report already in
+    // flight keeps its original outcome. Both operations share one deadline.
+    let forced;
+    const deadline = new Promise(resolve => { forced = setTimeout(resolve, 2000); });
+    const report = reportStopped(code ? "unknown" : "cancelled", pendingReports.get(server) ?? new Set());
+    const closed = Promise.resolve(server.close()).then(() => workerExits.get(server));
+    await Promise.race([Promise.allSettled([report, closed]), deadline]);
+    clearTimeout(forced);
     proc.exit(code);
   };
   const onRejection = (reason) => log(`unhandled rejection: ${describeFailure(reason)}`);

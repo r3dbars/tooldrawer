@@ -140,6 +140,8 @@ export async function blockNextDownload(page) {
 }
 
 export async function download(page, button, suffix) {
+  // A double press gives one file. The key says Saved until it takes the next press.
+  await expect(button).not.toHaveAttribute("data-saved");
   const pending = page.waitForEvent("download", { timeout: 120_000 });
   await button.click();
   const file = await pending;

@@ -132,7 +132,7 @@ export function firstRun(host, tool, { mention = true } = {}) {
   if (tool.id === "voice")
     return prefix + "Ask “Open ToolDrawer Text to Speech to make a voiceover.” Choose a sample and press Play. Select WAV to save the audio.";
   const action = {
-    upscale: "Choose a small image, compare Original and Enhanced, then choose Save PNG.",
+    upscale: "Choose a small image, compare Original and Enhanced, then choose Save.",
     cutout: "Try a sample, then choose Save transparent PNG.",
     "clean-audio": "Try a sample and compare Original with Cleaned.",
   }[tool.id] ?? "Try a sample" + (tool.pick ? " or select “" + tool.pick + "”." : ".");

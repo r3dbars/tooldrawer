@@ -22,7 +22,7 @@ import { openVideo, readAudioPcm, readFaceCrops, readPass1 } from "./media.js";
 import { handheld } from "./support.js";
 
 const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
-const LOADING = "Getting ready…", DOWNLOADING = "Downloading model…", SCENES = "Finding scenes and people…", SPEAKERS = "Checking who is speaking…";
+const LOADING = "Preparing model…", DOWNLOADING = "Downloading model…", SCENES = "Finding scenes and people…", SPEAKERS = "Checking who is speaking…";
 // Loading ends here on the bar. After that, work is counted against one look
 // through the whole video, which is 1. Hearing the sound costs HEAR more, and
 // checking who speaks costs this much more for each pair of faces on screen all

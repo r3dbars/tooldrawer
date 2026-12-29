@@ -360,8 +360,12 @@ test("the page says what ToolDrawer is to search engines and link previews", () 
   };
   assert.deepEqual(Object.keys(jobs).sort(), Object.keys(websiteApps).sort());
   for (const [id, job] of Object.entries(jobs)) assert.ok(INSTALL_LEDE.includes(job), `the opening line leaves out ${id}`);
-  const lede = html.indexOf(`<p class="lede">${INSTALL_LEDE}</p>`);
-  assert.ok(lede > 0, "public/install.html and INSTALL_LEDE say the same");
+  // The page's table names every job, so its opening line keeps only the promise.
+  const opening = html.match(/<p class="lede">([^<]+)<\/p>/)?.[1];
+  assert.match(opening, /^Free on your device\. No ToolDrawer account/);
+  assert.ok(INSTALL_LEDE.endsWith(" " + opening), "public/install.html and INSTALL_LEDE make the same promise");
+  for (const id of Object.keys(jobs)) assert.ok(html.includes(`<th scope="row"><a href="/${id}">`), `the table leaves out ${id}`);
+  const lede = html.indexOf('<p class="lede">');
   assert.ok(lede < html.indexOf('role="tablist"'), "the answer comes before the setup");
   const meta = (key) => decode(html.match(new RegExp(`<meta (?:name|property)="${key}" content="([^"]+)">`))?.[1] ?? "");
   assert.equal(meta("og:url"), "https://tooldrawer.app/install");

@@ -4,11 +4,25 @@ How ToolDrawer gets model files to the browser, checks them and keeps them. For 
 
 ## Remove Fillers & Pauses
 
-The [video models](edit-video.md#model-files) come directly from pinned Hugging Face and PyPI revisions. The local agent command uses the same pins, copied by `node scripts/sync-cli-shared.mjs`. Its model cache is separate from the website. `npm run build:video-cli` packages only the browser runtime and notices. Preparing the models downloads about 580 MB. Run `npm run verify:local-package` with ffmpeg and desktop Chrome to test a fresh install, an offline edit and its saved MP4.
+The [video models](edit-video.md#model-files) come from pinned Hugging Face and PyPI revisions. The local agent command uses the same pins, copied by `node scripts/sync-cli-shared.mjs`. Its model cache is separate from the website. `npm run build:video-cli` packages only the browser runtime and notices. Preparing the models downloads about 580 MB. Run `npm run verify:local-package` with ffmpeg and desktop Chrome to test a fresh install, an offline edit and its saved MP4.
 
 ## Reframe Video
 
 The [reframing models](reframe-video.md#model-files) come from pinned Hugging Face revisions, about 23 MB in six files. The browser keeps them in the `td-reframe-video-v1` cache and rebuilds LR-ASD as ONNX on the device from its checked original. The local agent command uses the same pins and keeps the files in its own subfolder of the CLI cache.
+
+## Our own copies for the video and sound tools
+
+Six tools pin their models in `origins.json` files. An empty copy list leaves all downloads on the publishers’ hosts. On the website, a file whose SHA-256 is in [`our-copies.json`](../src/tools/our-copies.json) comes from `models.tooldrawer.app` first (compressed, then original) and from its publisher second. A file that is not listed comes from its publisher only.
+
+- **Never edit the list by hand.** [`upload-copies.mjs`](../scripts/upload-copies.mjs) adds a hash after it has downloaded the public copy and checked it. Without `--upload` it only shows what it would do. Get the repository owner's explicit approval before uploading. `npm run models -- --verify`, which every release runs, checks each listed file.
+- **Saved models stay.** Every file is saved under its publisher's address, whichever host sent it, so changing the list downloads nothing again.
+- **A host in trouble goes last.** No answer in 12 seconds, a lost connection before the first byte, a 5xx or a 429 moves that host to the end for five minutes, for every file in the job. Verified blocks carry over to the next host.
+- **A slow host is compared, not dropped.** Below 1 MB/s over 10 seconds, the worker times a piece of the file from the other host. It moves only if that is three times faster, so a slow home connection stays where it is.
+- **After one try each, both hosts take turns,** with four waits in between, before the person sees an error.
+- **LR-ASD is not copied.** The reason is in `NOT_COPIED` in the script. When it cannot be downloaded, Reframe Video goes on without it.
+- The list is for the website. The npm package reads only `origins.json`, where `"mirror": true` does the same job.
+
+`tests/our-copies.test.mjs` runs each of these against two local servers.
 
 ## Downloading a pinned file in a bundled worker
 
@@ -20,7 +34,7 @@ const bytes = await fetchOriginAsset(origins, key, file, cacheName, {
 });
 ```
 
-On a missing or damaged copy, `offline: true` always stops with `offline`. Otherwise only `allowDownload: true` permits a request. A refused download returns a `cancelled` error. Aborting the signal also stops retries and host changes. Only the final host retries, up to four times between newly verified blocks. Replaying an old block never restores those tries.
+On a missing or damaged copy, `offline: true` always stops with `offline`. Otherwise only `allowDownload: true` permits a request. A refused download returns a `cancelled` error. Aborting the signal also stops retries and host changes. Each address gets one try. Then they take turns, up to four more tries between newly verified blocks. Replaying an old block never restores those tries.
 
 ## Summary
 
@@ -163,12 +177,25 @@ The count resets after a successful load, a page reload or an interrupted attemp
 
 Other limits: the engine stops after 60 s without progress and each inference step has 90 s (`createEngine` in [`engine.js`](../src/tools/engine.js)). `cachedModel` waits at most 30 s for another tab's download lock, then loads on its own. `npm run models` runs three downloads at once. Its metadata HEADs time out after 10 s and retry up to 3 times. Full downloads time out after 300 s and never retry. A failed hash is never retried.
 
+### Kept blocks
+
+Remove Fillers & Pauses, Add Captions, Reframe Video, Find Video Moments, Identify Speakers and Remove Background Music download with [`origin-assets.js`](../src/tools/origin-assets.js). While a file of more than one block arrives, [`kept-parts.js`](../src/tools/kept-parts.js) saves each checked 4 MiB block in the tool's own bucket, as `<file address>?td-block=<number>`. Retry after a lost connection, and a new start after Cancel, ask only for the rest.
+
+- Each kept block is checked against its pinned hash again before use. The first missing or damaged one is where the download goes on. The whole file still has to match its own hash.
+- The file's own address stays empty until the whole file is checked, so nothing reads as saved or ready before that. The bin shows, because there is something to delete.
+- The blocks go when the file is complete, before it is saved, so the two never need room at once. The bin and **Clear cache** remove them. `tidyBlocks` removes those of a file the tool no longer uses, the next time the tool loads a model.
+- Blocks are kept only when the browser reports more free room than twice the file. If saving one fails, all go and the download carries on without them.
+- If the rest does not fit the kept blocks, or the server refuses the range, the file starts over without them.
+- A second tab writes the same checked bytes. When one tab finishes or clears the blocks, the other stops keeping them and finishes from memory.
+
+`tests/kept-parts.test.mjs` covers these, and `tests/model-note.test.mjs` the bin. **Repair** in the list of saved models does not use kept blocks.
+
 ## Without a connection
 
 **A tab that is already open and warm works with no connection at all:**
 
 - A tool that finished one file can do another, and save it.
-- A tool whose download stopped halfway says so. Verified small files stay saved. A large file that stopped starts over on the next try.
+- A tool whose download stopped halfway says so. Verified small files stay saved. In a video or sound tool with its own store, a large file goes on from its last checked block ([kept blocks](#kept-blocks)). In Text to Speech, Speech to Text, Background Remover and Clean Up Audio a large file starts over on the next try.
 - A damaged saved model needs a connection once, to replace it.
 
 **A website tool page also opens with no connection, after a reload or after the browser was closed,** once that tool has been ready on the device. The website's service worker, [`offline-worker.js`](../src/ui/offline-worker.js), answers when the network cannot. [`offline.js`](../src/ui/offline.js) decides when to keep something, and `scripts/build-offline-worker.mjs` lists what a build needs.

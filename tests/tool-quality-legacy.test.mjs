@@ -21,14 +21,15 @@ test("Text to Speech: the bench runs the engine worker engine.js starts, on the 
   has("src/tools/engine.js", 'import("./engine-runtime.js")', "worker = runtime.makeWorker(compact);", "worker.postMessage({ kind, gpu, input, td: 1, ");
   has("src/tools/engine-runtime.js", "new Blob([codeReport(), engineScript(compact)]", "${decodeKokoroCompact.toString()}", "${cachedKokoroQ8.toString()}",
     '"npm/kokoro-js@1.2.1/dist/kokoro.web.js"', 'dtype: gpu ? "fp32" : "q8"', "await guarded(gpu, model.generate(input.text, { voice: input.voice }))",
-    "return pack(result.audio, result.sampling_rate);");
+    "return pack(result.audio, result.sampling_rate, input.gain);");
   const script = engineScript(null);
   assert.ok(script.includes("decodeKokoroCompact") || script.includes("TDK1"), "the program carries the compact decoder");
   has(run, 'import { engineScript } from "../../src/tools/engine-runtime.js";', "engine: engineScript(null)");
-  has(bench, "engine.postMessage({ kind, gpu: false, input }", 'engineRun("voice")', "for (const sentence of voiceParts(text)) parts.push(unpack(await run({ text: speechText(sentence), voice })));");
+  has(bench, "engine.postMessage({ kind, gpu: false, input }", 'engineRun("voice")', "for (const sentence of voiceParts(text)) parts.push(unpack(await run({ text: speechText(sentence), voice, gain })));",
+    "const { gain } = KOKORO_VOICES.find((v) => v.id === voice);");
   // voice-sentences.js: the panel splits the script the same way, and plays each sentence with
   // the selected voice; the bench's voices are the panel's first and a featured second one.
-  has("src/tools/voice.js", 'from "./voice-sentences.js"', 'createEngine("voice"', "voiceParts(raw)", "text = speechText(sentences[i])", "text: speechText(texts[i])", "{ text, voice: voice.id }",
+  has("src/tools/voice.js", 'from "./voice-sentences.js"', 'createEngine("voice"', "voiceParts(raw)", "text = speechText(sentences[i])", "text: speechText(texts[i])", "{ text, voice: voice.id, gain: voice.gain }", "speechText(texts[i]), voice, gain }", "const { id: voice, gain } = curVoice",
     'const featured = ["af_heart", "af_nova", "bm_george"]', "let curVoice = voices[0]");
   has(bench, 'import { speechText, voiceParts } from "/voice-sentences.js"', "export const DEFAULT_VOICE = KOKORO_VOICES[0].id;", 'SECOND_VOICE = "bm_george"');
   assert.equal(KOKORO_VOICES[0].id, "af_heart");
@@ -65,8 +66,8 @@ test("Transcribe: the bench runs the panel's cuts and the same engine worker for
 test("Background Remover: the bench runs the panel's CPU cutout worker, and reads the PNG it returns", () => {
   has("src/tools/local-vision.js", 'import { cutoutOnGpu, infer } from "./inference.js"', "input = await pngAndRelease(original);",
     'blob = await infer(ctx, "cutout", input);');
-  has("src/tools/inference.js", 'type === "cutout" ? pipelineScript(type, models)', "let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];");
-  has(run, "cutout: pipelineScript(\"cutout\", modelFiles)");
+  has("src/tools/inference.js", 'type === "cutout" ? pipelineScript(type, models, steps)', "let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];");
+  has(run, "cutout: pipelineScript(\"cutout\", modelFiles, steps)");
   has(bench, 'const run = appWorker("cutout");', "const png = await run(typeof input === \"string\" ? await (await fetch(input)).blob() : await toPng(input));");
   assert.ok(!read("scripts/bench/models.mjs").includes("onnx-community/ormbg-ONNX"), "no second copy of the pipeline");
 });

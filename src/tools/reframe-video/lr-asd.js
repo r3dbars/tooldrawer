@@ -82,6 +82,6 @@ export async function rebuildGraph(weights, { bytes, sha256: expected, runs, gra
 // Fetches one pinned file for this tool. `pin` is its origins.json entry. A new
 // try continues after the last block that passed its check, and each new block
 // earns the full set of tries again. Shares origin-assets.js with Edit Video.
-export function download(urlOrTargets, pin, signal, report) {
-  return downloadVerifiedAsset(urlOrTargets, pin, signal, report, { allowDownload: true, stalledMs: 12_000, checkOffline: false, retryBusy: false });
+export function download(urlOrTargets, pin, signal, report, keep) {
+  return downloadVerifiedAsset(urlOrTargets, pin, signal, report, { allowDownload: true, stalledMs: 12_000, checkOffline: false, retryBusy: false, keep });
 }

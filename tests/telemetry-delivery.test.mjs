@@ -86,7 +86,7 @@ function assertPrivate(entries) {
 test("a host refusal reports host_refused without the host's text or the file name", async t => {
   const { click, entries, errors } = setup(t, { respond: () => ({ isError: true, content: [{ type: "text", text: "Refused " + FILE }] }) });
   const saved = save(new Blob([Buffer.of(1, 2, 3)], { type: "audio/wav" }), FILE + ".wav");
-  await click("Save via chat app");
+  await click("Save");
   const [error] = errors();
   assert.equal(error.action, "export");
   assert.equal(error.fields.err_code, "host_refused");
@@ -102,7 +102,7 @@ test("a host refusal reports host_refused without the host's text or the file na
 test("a host timeout reports host_timeout with the original error name", async t => {
   const { click, entries, errors } = setup(t, { respond: () => { throw Object.assign(new TypeError("Request timed out"), { code: -32001 }); } });
   save(new Blob(["plain words"], { type: "text/plain" }), FILE + ".txt");
-  await click("Save via chat app");
+  await click("Save");
   const [error] = errors();
   assert.deepEqual([error.action, error.fields.err_code, error.fields.err_name], ["export", "host_timeout", "TypeError"]);
   assert.ok(entries.some(e => e.event === "export" && e.action === "timeout"));
@@ -112,7 +112,7 @@ test("a host timeout reports host_timeout with the original error name", async t
 test("another host rejection keeps the original error", async t => {
   const { click, errors } = setup(t, { respond: () => { throw new DOMException("Blocked by sandbox", "SecurityError"); } });
   save(new Blob([Buffer.of(9)], { type: "image/png" }), FILE + ".png");
-  await click("Save via chat app");
+  await click("Save");
   const [error] = errors();
   assert.deepEqual([error.fields.err_name, error.fields.err_code], ["SecurityError", "sandbox_blocked"]);
 });
@@ -121,7 +121,7 @@ test("a file read failure before the request reports encode_failed", async t => 
   const readError = new DOMException("The file could not be read", "NotReadableError");
   const { click, errors } = setup(t, { readError, respond: () => assert.fail("must not reach the host") });
   save(new Blob([Buffer.of(4, 5)], { type: "video/mp4" }), FILE + ".mp4");
-  await click("Save via chat app");
+  await click("Save");
   const [error] = errors();
   assert.deepEqual([error.fields.err_name, error.fields.err_code], ["NotReadableError", "encode_failed"]);
 });
@@ -143,7 +143,7 @@ test("a large binary save tags its low-memory browser link", async t => {
   await new Promise(setImmediate);
   const link = nodes.find(n => n.getAttribute("data-td-control") === "delivery.large_file_browser");
   assert.ok(link);
-  await click("Save via chat app");
+  await click("Save");
   assert.equal(await saved, true);
   assert.equal(errors().length, 0, "a successful save reports no error");
 });

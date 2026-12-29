@@ -181,7 +181,7 @@ test("an image worker's host switch reaches its ready mark", async () => {
   const ctx = { signal: new AbortController().signal, status() {}, tool: { id: "upscale" } };
   const job = infer(ctx, "upscale", new Uint8Array(4));
   await tick();
-  worker.onmessage({ data: { status: "Loading the local model…" } });
+  worker.onmessage({ data: { status: "Preparing model…" } });
   worker.onmessage({ data: { loaded: true, cache: false, fallback_reason: "mirror_timeout" } });
   worker.onmessage({ data: { result: "upscaled" } });
   assert.equal(await job, "upscaled");
@@ -212,7 +212,7 @@ test("image worker loads carry the labels of the file that ran", async () => {
     const ctx = { signal: new AbortController().signal, status() {}, tool: { id: tool } };
     const job = infer(ctx, type, new Uint8Array(4));
     for (let i = 0; i < 20 && !worker.onmessage; i++) await tick();
-    worker.onmessage({ data: { status: "Loading the local model…" } });
+    worker.onmessage({ data: { status: "Preparing model…" } });
     worker.onmessage({ data: { loaded: true, cache: false } });
     worker.onmessage({ data: { result: "done" } });
     assert.equal(await job, "done");

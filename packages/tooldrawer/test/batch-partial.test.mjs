@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { runCli } from "../src/cli.mjs";
 import { runBatch } from "../src/core/batch.mjs";
 import { EXIT_CODES, batchError, batchExitCode } from "../src/core/errors.mjs";
 import { BATCH_REASONS, batchItemReceipt, receiptFor } from "../src/core/receipt.mjs";
@@ -161,6 +162,23 @@ describe("partial failures", () => {
 });
 
 describe("duplicate basenames and output conflicts", () => {
+  it("identifies a failed duplicate by batch position without printing input folders", async (t) => {
+    const box = await sandbox(t);
+    const good = await put(box.at("east", "talk.wav"), "sound");
+    const empty = await put(box.at("west", "talk.wav"), "");
+    for (const flags of [[], ["-q"]]) {
+      let stderr = "";
+      const code = await runCli(["batch", good, empty, "--steps", "transcribe", "-o", box.outputDir, "--offline", ...flags], {
+        runBatch: options => runBatch({ ...options, execute: fakeExecutor().execute }),
+        stdout: { write() {} },
+        stderr: { write(text) { stderr += text; } },
+      });
+      assert.equal(code, 5);
+      assert.match(stderr, /^Failed: talk\.wav \(item 2\)/m);
+      assert.ok(!stderr.includes(empty));
+    }
+  });
+
   it("keeps same-named files in different folders as separate results", async (t) => {
     const box = await sandbox(t);
     const monday = await put(box.at("mon", "talk.wav"), "sound of monday");

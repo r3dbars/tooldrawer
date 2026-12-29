@@ -27,6 +27,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { parse } from "acorn";
 import { minify } from "terser";
+import { shortNames } from "./short-names.mjs";
 
 // Modules the rest of the app may import(). Each becomes a stub in the page.
 export const ENTRIES = ["src/tools/edit-video.js", "src/tools/edit-video/sample.js", "src/tools/edit-video/captions.js", "src/tools/reframe-video.js", "src/tools/reframe-video/sample.js"];
@@ -103,7 +104,7 @@ export async function buildEditVideo({ root, minifyCss }) {
     target: "browser", minify: true, write: false,
     // Read from the page, so an unrelated change elsewhere does not give this file a new name.
     define: { __SITE_BUILD__: LENT + ".site", __APP_BUILD__: LENT + ".build" },
-    plugins: [{
+    plugins: [shortNames(), {
       name: "edit-video-asset",
       setup(build) {
         build.onResolve({ filter: /edit-video-local\.js$/ }, args => args.path === entry ? { path: entry, namespace: "edit-video-entry" } : undefined);

@@ -79,8 +79,10 @@ test("every button the flows press is still in the panels", () => {
   const pressed = new Set([...read("scripts/qa-iphone-six.mjs").matchAll(/tapButton\(s, "[\w-]+", "([^"]+)"/g)].map(m => m[1]));
   const panels = ["studio", "sound", "photos", "local-vision", "edit-video", "reframe-video", "find-moments", "identify-speakers", "remove-music"].map(name => read(`src/tools/${name}.js`)).join("\n");
   assert.ok(pressed.size >= 10, "found the buttons");
+  // Image Upscaler names its key after the file it saves. The phone's sample is a WebP, so the key says PNG.
+  assert.ok(pressed.delete("Save PNG") && /lossy && !alpha \? \[.*"JPG"\] : \[.*"PNG"\]/.test(panels) && panels.includes('button("Save " + kind'), "Image Upscaler saves its sample as a PNG");
   for (const words of pressed) {
-    const made = /^Save (clean|original) WAV$/.test(words) ? ['"Save " + name + " WAV"'] : [`button("${words}"`, `actionKey("${words}"`, `makeStem("voice", "${words}"`];
+    const made = /^Save (clean|original) WAV$/.test(words) ? ['"Save " + name + " WAV"'] : [`button("${words}"`, `actionKey("${words}"`, `exportKey(download, "${words}"`, `makeStem("voice", "${words}"`];
     assert.ok(made.some(code => panels.includes(code)), `no panel has a button that says ${words}`);
   }
 });

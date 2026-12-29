@@ -74,6 +74,7 @@ function open(t, { chat = false, accepts, seconds = 1, hold = () => false, fail 
       $("#v-wavBtn").click();
       await until(() => wav || !$("#v-err").hidden);
       assert.ok(wav, `no file: ${$("#v-err").textContent}`);
+      this.wav = wav;
       return heard(new Int16Array(await wav.slice(44).arrayBuffer()));
     },
   };
@@ -113,6 +114,23 @@ test("sentences reused in another order are cut at their exact ends", async t =>
   page.tool.applyInput({ text: "The third line. The second line." });
   assert.deepEqual(await page.saved(), ["af_heart: The third line.", "af_heart: The second line."]);
   assert.equal(page.asked.length, 3);
+});
+
+test("the file has the speed on the key, with each sentence in its place", async t => {
+  const page = open(t);
+  page.tool.applyInput({ text: "The first line. The second line." });
+  await page.play();
+  const speed = page.$("#v-speed");
+  for (const [rate, seconds] of [[1.25, 0.8], [0.8, 1.25], [1, 1]]) {
+    speed.value = String(rate);
+    speed.dispatchEvent({ type: "change" });
+    await page.saved();
+    const pcm = new Int16Array(await page.wav.slice(44).arrayBuffer());
+    assert.equal(pcm.length, 2 * seconds * RATE);
+    assert.ok(pcm.subarray(0, seconds * RATE).every(value => value === sampleFor("af_heart: The first line.")));
+    assert.ok(pcm.subarray(seconds * RATE).every(value => value === sampleFor("af_heart: The second line.")));
+  }
+  assert.equal(page.asked.length, 2, "no sentence is spoken again");
 });
 
 test("each voice in the picker speaks every sentence itself", async t => {
@@ -185,9 +203,11 @@ test("a script starts on its first sentence, and each later one joins when it is
 });
 
 test("a graphics card failure never leaves two kinds of speech in one file, and the next visit skips the card", async t => {
-  const stored = new Map();
-  globalThis.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
-  t.after(() => { delete globalThis.localStorage; });
+  const stored = new Map([["td-metrics-v1", "on"]]); // Reporting stays allowed, as in checkReports.
+  const own = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value:
+    { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) } });
+  t.after(() => own ? Object.defineProperty(globalThis, "localStorage", own) : delete globalThis.localStorage);
   const visit = async () => {
     const page = open(t, { fail: name => name === "af_heart: The second line. (GPU)" && "Invalid voice output" });
     navigator.gpu = { requestAdapter: async () => ({ features: new Set(), info: { vendor: "nvidia" } }) };
@@ -348,3 +368,98 @@ test("Hear plays a voice as soon as the tool is on the page", t => {
   page.$(".hear").click();
   assert.deepEqual(played, ["/examples/voices/names/heart-name.mp3"]);
 });
+
+test("stopping a pending voice preview reports one audition and one stop", async t => {
+  const page = open(t);
+  const choices = [], presses = [];
+  t.after(onDiagnostic(({ event, action, fields }) => {
+    if (event === "audio_control" && action === "audition") choices.push(action);
+    if (event === "control" && action === "voice.audition") presses.push(fields.on);
+  }));
+  let clip;
+  globalThis.Audio = class extends Audio {
+    play() { clip = this; return new Promise((_, reject) => { this.reject = reject; }); }
+  };
+  const button = page.$("#v-keys .hear");
+  button.click();
+  button.click();
+  clip.reject(new DOMException("Stopped", "AbortError"));
+  await flush();
+  assert.deepEqual(presses, [true, false]);
+  assert.deepEqual(choices, ["audition"]);
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  assert.equal(page.$("#v-err").hidden, true);
+});
+
+// Model the browser dropping focus when a key becomes disabled.
+function pressFocused(key, keyboard = true) {
+  document.hasFocus = () => true;
+  let disabled = key.disabled;
+  Object.defineProperty(key, "disabled", {
+    get: () => disabled,
+    set(value) {
+      disabled = value;
+      if (disabled && document.activeElement === key) document.activeElement = document.body;
+    },
+  });
+  const matches = key.matches.bind(key);
+  key.matches = s => s === ":focus-visible" ? keyboard && document.activeElement === key : matches(s);
+  key.focus = () => { if (!key.disabled && !key.hidden) document.activeElement = key; };
+  key.focus();
+  assert.ok(document.activeElement === key);
+  key.click();
+  assert.ok(key.disabled && document.activeElement === document.body, "busy key lost focus");
+}
+
+for (const outcome of ["refusal", "confirmed", "moved", "left", "replaced", "blocked"]) {
+  test("WAV focus after " + outcome, async t => {
+    const page = open(t, { chat: outcome !== "blocked" });
+    page.tool.applyInput({ text: "The first line." });
+    await page.play();
+    const save = page.$("#v-wavBtn"), other = page.$("#v-examples");
+    const pending = Promise.withResolvers();
+    let file;
+    if (outcome === "blocked") {
+      URL.createObjectURL = blob => {
+        file = blob;
+        throw new DOMException("Blocked", "SecurityError");
+      };
+    } else {
+      setHostSave(blob => { file = blob; return pending.promise; });
+    }
+    pressFocused(save);
+    await until(() => file);
+    if (outcome === "moved") document.activeElement = other;
+    if (outcome === "left") document.hasFocus = () => false;
+    if (outcome === "replaced") page.tool.applyInput({ text: "A new line." });
+    pending.resolve(outcome === "confirmed");
+    await flush();
+    assert.equal(save.disabled, false);
+    const expected = outcome === "moved" ? other : ["left", "replaced"].includes(outcome) ? document.body : save;
+    assert.ok(expected && document.activeElement === expected, "focus after save");
+    assert.equal(save.classList.contains("done"), outcome === "confirmed");
+    if (outcome === "blocked") assert.match(page.$("#v-err").textContent, /save the WAV/);
+    if (outcome === "refusal") {
+      assert.deepEqual(await page.saved(), ["af_heart: The first line."]);
+      assert.deepEqual(await file.arrayBuffer(), await page.wav.arrayBuffer());
+    }
+  });
+}
+
+for (const [id, mode] of [["playBtn", "keyboard"], ["playBtn", "moved"], ["playBtn", "pointer"], ["wavBtn", "keyboard"], ["wavBtn", "chat"]]) {
+  test("voice failure focus on " + id + " via " + mode, async t => {
+    const { tool, container } = createVoiceHarness(t, {
+      chat: mode === "chat",
+      workerBehavior(worker) { worker.onmessage({ data: { error: "Failed to fetch" } }); },
+    });
+    tool.applyInput({ text: "The first line." });
+    const key = container.querySelector("#v-" + id), other = container.querySelector("#v-examples");
+    pressFocused(key, mode !== "pointer");
+    if (mode === "moved") document.activeElement = other;
+    await until(() => !container.querySelector("#v-err").hidden);
+    assert.match(container.querySelector("#v-err").textContent, mode === "chat" ? /Try again/ : /download/i);
+    assert.equal(key.disabled, false);
+    const expected = mode === "moved" ? other : mode === "pointer" ? document.body : key;
+    assert.ok(expected && document.activeElement === expected, "focus after synthesis failure");
+  });
+}

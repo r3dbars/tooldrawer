@@ -1,24 +1,20 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { readRuntime } from "../../../scripts/qa/runtime-replay.mjs";
-import runtimePins from "../../../scripts/qa/runtime-pins.json" with { type: "json" };
+import { pinnedRuntime } from "../../../scripts/qa/runtime-replay.mjs";
 import { webUpscaler } from "../../../src/tools/real-upscale.js";
 import { capture } from "../capture-metrics.mjs";
 import { download, expect, localMedia, test } from "../fixture.mjs";
 import { openPanel } from "./media-inference.mjs";
 
-// The installed video runtime differs from the upscaler's. In offline mode,
-// serve only the exact verified versions requested by the photo workers.
+// The installed video runtime differs from the upscaler's. Serve only the exact
+// verified version each photo worker asks for. Anything else fails the test by
+// name, before a model runs on it.
 export async function routeImageRuntime(page) {
-  const folder = process.env.RUNTIME_CACHE;
-  if (!folder) return;
-  await page.route(/^https:\/\/(?:cdn|fastly)\.jsdelivr\.net\//, route => {
-    const url = new URL(route.request().url());
-    const pin = runtimePins.find(p => p.path === url.pathname);
-    expect(pin, "Unpinned photo runtime " + url.pathname).toBeDefined();
+  await page.route(/^https:\/\/(?:cdn|fastly)\.jsdelivr\.net\//, async route => {
+    const { pathname } = new URL(route.request().url());
     return route.fulfill({
-      body: readRuntime(folder, pin),
+      body: await pinnedRuntime(pathname),
       headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" },
-      contentType: pin.path.endsWith(".wasm") ? "application/wasm" : "text/javascript",
+      contentType: pathname.endsWith(".wasm") ? "application/wasm" : "text/javascript",
     });
   });
 }
@@ -30,6 +26,8 @@ export async function imageTool(page, request, tool, panel) {
   await routeImageRuntime(page);
   const headers = { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" };
   await page.route("https://tooldrawer.app/art/**", route => localMedia(route) ?? route.abort());
+  // The before and after view comes from this build too, when the panel asks for it.
+  await page.route("https://tooldrawer.app/tool-local-*.js", route => localMedia(route) ?? route.abort());
   // The panel upscaler uses the same mirrored Real-ESRGAN file as the website.
   const sha = webUpscaler.object.match(/\/([0-9a-f]{64})\.bin$/)?.[1];
   const file = "dist/qa-models/" + sha + ".bin";
@@ -46,7 +44,7 @@ export async function imageTool(page, request, tool, panel) {
     if (!panel) return download(page, button(label), new RegExp("^" + RegExp.escape(name) + "$"));
     await page.evaluate(() => { window.received = null; });
     await button(label).click();
-    await scope.getByRole("button", { name: "Save via chat app" }).click();
+    await scope.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
     const file = await (await page.waitForFunction(() => window.received)).jsonValue();
     expect(file.uri.split("/").pop()).toBe(name);
     const path = test.info().outputPath(++sequence + "-" + name);

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { encodeWav, wavHeader } from "../src/tools/encode-wav.js";
 import { inspectEffect } from "../scripts/bench/sound-effects.mjs";
+import { tone } from "../src/ui/tones.js";
 
 const rate = 16000, frames = 1600;
 const repeat = { seconds: 0.1, loop: true };
@@ -119,4 +120,32 @@ test("offline CLI reopens a synthetic switch click, continues after errors and k
   assert.equal(batch.status, 2);
   assert.ok(!batch.stdout.includes(dir) && !batch.stderr.includes(dir));
   assert.deepEqual(batch.stdout.trim().split("\n").map(line => JSON.parse(line).failed), [["unreadable"], []]);
+});
+
+test("a finished result is a long, clear payoff and everyday sounds stay short and quiet", async () => {
+  const ctx = { sampleRate: 48000, createBuffer(_, length) {
+    const data = new Float32Array(length);
+    return { getChannelData: () => data };
+  } };
+  const levels = {};
+  // Approved peak in dBFS and length in seconds.
+  for (const [kind, [peak, seconds]] of Object.entries({
+    press: [-18.2, .2], release: [-27.6, .1], tap: [-32.7, .07], select: [-34, .08],
+    open: [-33.7, .14], close: [-33.2, .14], success: [-14.2, .62],
+  })) {
+    let sum = 0;
+    for (let i = 0; i < 20; i++) {
+      const data = tone(ctx, kind).getChannelData(0);
+      const wav = Buffer.from(await encodeWav([Int16Array.from(data, v => Math.round(v * 32767))], 48000, 1).arrayBuffer());
+      const report = inspectEffect(wav, { seconds, toleranceMs: 1 });
+      assert.deepEqual(report.failed, [], kind);
+      assert.ok(data.every(Number.isFinite), kind);
+      assert.ok(Math.abs(data.at(-1)) < 1e-4, kind + " ends in a click");
+      sum += 20 * Math.log10(data.reduce((max, v) => Math.max(max, Math.abs(v)), 0));
+    }
+    levels[kind] = sum / 20;
+    assert.ok(Math.abs(levels[kind] - peak) < 1.5, `${kind} peaks at ${levels[kind].toFixed(1)} dBFS, not ${peak}`);
+  }
+  assert.ok(levels.success > levels.press + 2);
+  for (const kind of ["tap", "select", "open", "close"]) assert.ok(levels[kind] < levels.press - 10, kind);
 });

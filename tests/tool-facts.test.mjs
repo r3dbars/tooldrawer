@@ -19,7 +19,7 @@ import { downloadMB } from "../src/tools/model-storage.js";
 import { VIDEO_ASSETS } from "../src/tools/edit-video/assets.js";
 import { REFRAME_TOTAL_BYTES } from "../src/tools/reframe-video/assets.js";
 import { manifestWireBytes } from "../src/tools/delivery-policy.js";
-import { outputName } from "../src/tools/controls.js";
+import { outputName } from "../src/tools/output-name.js";
 import { needs } from "../src/tools/studio.js";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
@@ -154,7 +154,9 @@ test("published limits are the ones the tools enforce", async () => {
   const { CLEAN_MAX_SECONDS, LONG_CLEAN_SECONDS, MAX_AUDIO_FILE_BYTES } = await import("../src/tools/sound.js");
   assert.ok(guides["clean-audio"].limit.includes(`${LONG_CLEAN_SECONDS / 3600} hours`));
   const long = JSON.stringify(SEARCH_PAGES.find(page => page.path === "/long-interview-audio"));
-  assert.ok(long.includes(`up to ${CLEAN_MAX_SECONDS / 60} minutes and ${MAX_AUDIO_FILE_BYTES / 2 ** 20} MB`));
+  // Past these the file is read in pieces. Nothing on the page stops there.
+  assert.ok(long.includes(`Above ${CLEAN_MAX_SECONDS / 60} minutes or ${MAX_AUDIO_FILE_BYTES / 2 ** 20} MB`));
+  assert.ok(JSON.stringify(SEARCH_PAGES.find(page => page.path === "/shorten-podcast-pauses")).includes(`up to ${LONG_CLEAN_SECONDS / 3600} hours`));
   const pauses = read("src/tools/pauses.js");
   assert.match(pauses, /keepMs = 450, minMs = 900/);
   assert.match(JSON.stringify(SEARCH_PAGES.find(page => page.path === "/shorten-podcast-pauses")), /0\.9 seconds or more becomes 0\.45/);
@@ -187,6 +189,10 @@ test("every typed copy of a video, upscaler or speech limit names the limit in t
   for (const limit of [MAX_VIDEO_MINUTES, MAX_UPSCALE_SIDE, MAX_UPSCALE_PIXELS, MAX_UPSCALE_MB, MAX_SPEECH_CHARS])
     assert.ok(found.has(limit), `No sentence states ${limit} any more. Update its pattern in TYPED_LIMITS.`);
   assert.ok(!wrong.length, `src/tools/limits.js, or catalog.mjs in the package, has another number. Fix these lines. ${SKILLS}\n${wrong.join("\n")}`);
+});
+
+test("every voice has its own measured level", () => {
+  for (const { name, gain } of [...KOKORO_VOICES, ...QUICK_VOICES]) assert.ok(gain > 0.4 && gain < 2.5, name);
 });
 
 test("voice counts say how many each surface offers", async () => {
@@ -228,12 +234,35 @@ test("downloads are named after the source file", () => {
   assert.equal(outputName("interview.final.m4a", "clean.wav"), "interview.final-clean.wav");
   const source = "Réunion équipe (final) v2.mp3";
   for (const form of ["NFC", "NFD"]) {
-    assert.equal(outputName(source.normalize(form), "transcript.txt"), "Reunion-equipe-final-v2-transcript.txt");
+    assert.equal(outputName(source.normalize(form), "transcript.txt"), "Réunion-équipe-final-v2-transcript.txt");
   }
   assert.equal(outputName("logo.png", "upscaled.png", "enlarged-3x.png"), "logo-upscaled.png");
   assert.equal(outputName(undefined, "upscaled.png", "enlarged-3x.png"), "enlarged-3x.png");
-  assert.equal(outputName("会議.wav", "clean.wav"), "clean.wav");
   assert.equal(outputName("../../etc/passwd", "cutout.png").includes("/"), false);
+});
+
+test("a download keeps a name in any script, valid on every computer", () => {
+  const name = source => outputName(source, "clean.wav");
+  for (const [source, expected] of [
+    ["会議.wav", "会議-clean.wav"], ["東京の録音 2.mp3", "東京の録音-2-clean.wav"], ["Интервью 3.mp3", "Интервью-3-clean.wav"],
+    ["مقابلة.mp3", "مقابلة-clean.wav"], ["हिन्दी.m4a", "हिन्दी-clean.wav"], ["می\u200cخواهم.wav", "می-خواهم-clean.wav"],
+    ["🎤 demo 👩🏽‍💻.wav", "🎤-demo-👩🏽💻-clean.wav"], ["🇯🇵❤️.wav", "🇯🇵❤️-clean.wav"],
+    ["take 1?*<>:\"|\\.wav", "take-1-clean.wav"], ["memo. .wav", "memo-clean.wav"], [".. notes.wav", "notes-clean.wav"],
+    ["CON.final.wav", "CON_.final-clean.wav"], ["com1.wav", "com1-clean.wav"], ["console.log.wav", "console.log-clean.wav"],
+    ["a\u202egnp.wav", "a-gnp-clean.wav"], ["bad\ud83d half.wav", "bad-half-clean.wav"], ["\u200d.wav", "clean.wav"], ["???.wav", "clean.wav"],
+  ]) assert.equal(name(source), expected, JSON.stringify(source));
+  // Two Korean spellings of one name are the same download.
+  assert.equal(name("인터뷰.wav".normalize("NFD")), name("인터뷰.wav"));
+  for (const long of ["録音".repeat(80), "🧑🏽".repeat(40), "é".normalize("NFD").repeat(200), "क्षि".repeat(60), "x".repeat(59) + "😀 tail"]) {
+    const saved = name(long + ".wav"), base = saved.slice(0, -"-clean.wav".length);
+    assert.ok(base.length > 40 && base.length <= 60, base);
+    assert.ok(long.normalize("NFC").startsWith(base));
+    // The next character starts a new one, so nothing was cut in half.
+    const whole = [...new Intl.Segmenter().segment(long.normalize("NFC"))].map(part => part.index);
+    assert.ok(whole.includes(base.length), "split at " + base.length);
+    assert.ok(Buffer.byteLength(saved) <= 255);
+    assert.doesNotThrow(() => encodeURIComponent(saved));
+  }
 });
 
 test("side limits belong to the tool making the claim", () => {

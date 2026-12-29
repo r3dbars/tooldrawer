@@ -1,11 +1,13 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { addAbortSignal } from "node:stream";
-import { parseArgs } from "node:util";
-import { EXIT_CODES, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
+import { parseArgs as readArgs } from "node:util";
+import { CODES, EXIT_CODES, IN_CHECKOUT, ToolError, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
 import { aboutTool } from "./cli-list.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { MAX_AUDIO_HOURS, MAX_SPEAKERS, MAX_VIDEO_MINUTES } from "./core/composition.mjs";
+import { NO_SPEECH_COUNT, isNoSpeech } from "./core/speech-warning.mjs";
 import { VERSION } from "./version.mjs";
 import { retiredCommand, suggestCommand, websiteOnly } from "./suggest.mjs";
 import { LOCAL_NAME, LOCAL_NPX } from "./shared/connectors.js";
@@ -57,6 +59,35 @@ function unknownToolError(name, valid = TOOL_NAMES) {
   );
 }
 
+// Every command that takes --out takes --output too.
+function parseArgs({ options, ...config }) {
+  const parsed = readArgs({ ...config, options: options.out ? { ...options, output: { type: "string" } } : options });
+  const { out, output } = parsed.values;
+  if (options.out && output !== undefined) {
+    if (out !== undefined) throw inputError("Provide either -o/--out or --output, not both.");
+    parsed.values.out = output;
+    delete parsed.values.output;
+  }
+  return parsed;
+}
+
+// Node's own sentence is about dashes. Only the option's name is safe to repeat, never its value.
+function argumentError(err, command) {
+  if (err.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION") return inputError(err.message);
+  const [, name] = /^Unknown option '(--?[a-z0-9][a-z0-9-]{0,39})'/i.exec(err.message) ?? [];
+  return inputError(name ? `${command} has no option ${name}.` : `${command} does not have that option.`,
+    `Run \`tooldrawer ${command} --help\` to see its options.`);
+}
+
+// Example names, never the person's own.
+const TWO_FILES = {
+  transcribe: "talk.wav call.wav", "clean-audio": "talk.wav call.wav", "identify-speakers": "talk.wav call.wav", "remove-music": "talk.wav call.wav",
+  cutout: "dog.jpg cup.jpg", upscale: "dog.jpg cup.jpg",
+};
+const oneFileError = (command) => inputError(`${command} takes one file at a time.`,
+  `For several files, run \`tooldrawer batch ${TWO_FILES[command] ?? "talk.mp4 walk.mp4"} --steps ${command} -o finished\`. ` +
+  "If it is one file with spaces in its name, put quotes around it.");
+
 const VALID_FORMATS = new Set(["json", "text", "srt", "vtt"]);
 
 function hasFlagBeforeDoubleDash(argv, flag) {
@@ -66,6 +97,14 @@ function hasFlagBeforeDoubleDash(argv, flag) {
   }
   return false;
 }
+
+// 7.25s, and 14:12 from a minute up.
+const lasted = (seconds, digits = 2) => {
+  if (seconds < 60) return `${seconds.toFixed(digits)}s`;
+  const whole = Math.round(seconds), two = (n) => String(n).padStart(2, "0");
+  const hours = Math.floor(whole / 3600), minutes = Math.floor(whole / 60) % 60;
+  return `${hours ? `${hours}:${two(minutes)}` : minutes}:${two(whole % 60)}`;
+};
 
 function numberRangeLabel({ minimum: min = -Infinity, maximum: max = Infinity, exclusiveMinimum, exclusiveMaximum }) {
   const lo = exclusiveMinimum !== undefined
@@ -246,6 +285,7 @@ function isImageHandoff(name) {
 const COMMAND_HELP = {
   speak: [
     "Usage: tooldrawer speak [text] [options]",
+    'Example: tooldrawer speak "Good morning." --voice Emma',
     "",
     "Synthesize English speech locally with Kokoro-82M into a 24 kHz mono WAV.",
     "Reads stdin automatically when no text argument or --text-file is provided.",
@@ -255,7 +295,7 @@ const COMMAND_HELP = {
     "  -v, --voice <name>   Voice name or description, e.g. Emma (British). Default Heart (US)",
     `                       Voices: ${VOICES.map((voice) => voice.name).join(", ")}`,
     "  --speed <num>        Speaking rate baked into WAV (0.5–2.0, default: 1.0)",
-    "  -o, --out <path>     Output WAV path",
+    "  -o, --out <path>     Output WAV path (default: a name such as heart-1a2b3c4d.wav in this folder)",
     "  --overwrite          Replace the output file if it already exists",
     "  --compact            Use the compact ~35 MB weights (the default)",
     "  --no-compact         Use full quantized ~92 MB weights instead of ~35 MB compact",
@@ -268,6 +308,7 @@ const COMMAND_HELP = {
 
   transcribe: [
     "Usage: tooldrawer transcribe <file> [options]",
+    "Example: tooldrawer transcribe talk.m4a -o talk.txt",
     "",
     `Transcribe English audio or video locally with Moonshine Tiny (up to ${MAX_AUDIO_HOURS} hours).`,
     "",
@@ -291,12 +332,15 @@ const COMMAND_HELP = {
 
   upscale: [
     "Usage: tooldrawer upscale <file> [options]",
+    "Example: tooldrawer upscale dog.jpg",
     "",
     "Enlarge a still image up to 4×. Choose up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
     "PNG, JPEG, WebP, HEIC, AVIF, TIFF or GIF. HEIC needs ffmpeg with HEVC.",
-    "  -o, --out <file>     Save PNG (default <name>-upscaled.png)",
+    "Existing transparency is kept. Skip cutout if the background is already clear.",
+    "",
+    "Options:",
+    "  -o, --out <file>     Output PNG path (default: <name>-upscaled.png beside the picture)",
     "  --overwrite          Replace the output file if it already exists",
-    "  Preserves existing transparency. Skip cutout if the background is already clear.",
     "  --width <px>         Export width up to 4× the original (default), preserving aspect ratio",
     "  --detail <0-100>     Strength of added detail (default 50)",
     "  --offline            Use only cached model files",
@@ -308,12 +352,13 @@ const COMMAND_HELP = {
 
   cutout: [
     "Usage: tooldrawer cutout <file> [options]",
+    "Example: tooldrawer cutout dog.jpg",
     "",
     "Remove photo backgrounds locally with OR-MBG ONNX and export a PNG.",
     "PNG, JPEG, WebP, HEIC, AVIF, TIFF or GIF. HEIC needs ffmpeg with HEVC.",
     "",
     "Options:",
-    "  -o, --out <path>     Output PNG path",
+    "  -o, --out <path>     Output PNG path (default: <name>-cutout.png beside the photo)",
     "  --overwrite          Replace the output file if it already exists",
     "  --bg, --background <value>",
     "                       Background fill: transparent | white | dark | #hex (default: transparent)",
@@ -329,6 +374,7 @@ const COMMAND_HELP = {
 
   "clean-audio": [
     "Usage: tooldrawer clean-audio <file> [options]",
+    "Example: tooldrawer clean-audio talk.m4a",
     "",
     "Denoise voice recordings up to 12 hours long with bundled RNNoise WASM and export a 48 kHz WAV.",
     "--shorten-pauses runs after noise reduction, which lowers the room tone so quiet gaps",
@@ -336,7 +382,7 @@ const COMMAND_HELP = {
     "crossfades the room tone, where a fixed-level silence filter can clip quiet word endings.",
     "",
     "Options:",
-    "  -o, --out <path>     Output WAV path",
+    "  -o, --out <path>     Output WAV path (default: <name>-clean.wav beside the recording)",
     "  --overwrite          Replace the output file if it already exists",
     "  --shorten-pauses     Shorten long silent intervals between words",
     "  --keep-ms <num>      With --shorten-pauses, pause length to retain in ms (default: 450)",
@@ -350,6 +396,7 @@ const COMMAND_HELP = {
 
   "add-captions": [
     "Usage: tooldrawer add-captions <file> [options]",
+    "Example: tooldrawer add-captions talk.mp4 --style karaoke",
     "Burn word-timed English captions into MP4, up to 30 minutes. Uses Chrome by default.",
     "FFmpeg and ffprobe can take over if Chrome cannot start or encode MP4.",
     "Previews and dry runs require FFmpeg and ffprobe.",
@@ -379,6 +426,7 @@ const COMMAND_HELP = {
   ].join("\n"),
   "edit-video": [
     "Usage: tooldrawer edit-video <file> [options]",
+    "Example: tooldrawer edit-video talk.mp4",
     "",
     "Cut filler words, long pauses and any words you choose from an English talking-head",
     "video up to 30 minutes long, and save a new H.264/AAC MP4. The original stays as it was.",
@@ -423,6 +471,7 @@ const COMMAND_HELP = {
 
   "reframe-video": [
     "Usage: tooldrawer reframe-video <file> [options]",
+    "Example: tooldrawer reframe-video talk.mp4",
     "",
     "Turn a wide video up to 30 minutes long into a vertical 9:16 MP4 (720x1280 or 1080x1920)",
     "that follows whoever is speaking. The length and sound stay the same, and so does",
@@ -476,6 +525,7 @@ const COMMAND_HELP = {
 
   "find-moments": [
     "Usage: tooldrawer find-moments <video> [options]",
+    'Example: tooldrawer find-moments trip.mp4 --query "a dog on the beach"',
     "",
     "Search a local video by plain-English query, multiple queries, reference photo or",
     "automatic highlights using TinyCLIP ViT-40M-32 (ONNX). Requires ffmpeg on PATH.",
@@ -494,7 +544,7 @@ const COMMAND_HELP = {
     "  --export-clips <dir>   Export each matched moment as an MP4 clip into <dir>",
     "  --thumbnails <dir>     Save a JPEG thumbnail at each moment's peak frame into <dir>",
     "  --no-index-cache       Skip reading and writing the cached frame-embedding index",
-    "  -o, --out <path>       Save ranked moments and YouTube chapters as JSON",
+    "  -o, --out <path>       Save ranked moments and YouTube chapters as JSON (default: only print them)",
     "  --output <path>        Alias for --out",
     "  --overwrite            Replace existing output, clip or thumbnail files",
     "  --offline              Fail instead of downloading missing model files",
@@ -506,6 +556,7 @@ const COMMAND_HELP = {
 
   "identify-speakers": [
     "Usage: tooldrawer identify-speakers <file> [options]",
+    'Example: tooldrawer identify-speakers call.wav --speakers "Host,Guest"',
     "",
     `Identify who speaks and when (up to ${MAX_SPEAKERS} speakers) in a local audio or video recording`,
     "using Nemotron-3-Diarization (Q4 ONNX). WAV works natively; other formats need ffmpeg.",
@@ -530,13 +581,14 @@ const COMMAND_HELP = {
 
   "remove-music": [
     "Usage: tooldrawer remove-music <file> [options]",
+    "Example: tooldrawer remove-music talk.mp4",
     "",
     "Separate speech from background music locally using SCNet (ONNX) at 44.1 kHz stereo.",
     "WAV works natively; MP3, M4A, FLAC, OGG and video files (MP4, M4V, MOV, MKV, WebM) need ffmpeg.",
     "Video inputs copy the original video stream by default unless the output ends in .wav.",
     "",
     "Options:",
-    "  -o, --out <path>       Destination WAV or video path (default beside input)",
+    "  -o, --out <path>       Output path (default beside the file: <name>-voice.wav, or <name>-no-music with a video's ending)",
     "  --output <path>        Alias for --out",
     "  --stem <name>          Which stem to save: voice (default) | music | both",
     "  --music-output <path>  Destination .wav path for the separated music stem",
@@ -719,6 +771,41 @@ function formatBatchPreview(result, formatBytes) {
   return lines.join("\n");
 }
 
+const FAILURES_SHOWN = 5;
+
+const isKnownFailure = ({ code }) => Object.hasOwn(CODES, code) && code !== "error";
+
+// The reason alone, for an agent. A path in it, or a system's own words, stay in the saved list.
+function failureReason(error) {
+  if (!error?.message || !isKnownFailure(error)) return undefined;
+  const reason = error.message.replace(/: (?:[/~]|[a-z]:[/\\]|\\\\)[^]*$/i, ".");
+  return /(?:^|\s)(?:[/~]|[a-z]:[/\\]|\\\\)\S/i.test(reason) ? undefined : reason;
+}
+
+// Which files failed, why, and what to do. The words are the tools' own. A system
+// error or anything unexpected keeps its text in the saved list.
+function formatBatchFailures(failures, items) {
+  const lines = failures.slice(0, FAILURES_SHOWN).map((item) => {
+    const { inputPath, error } = item;
+    const name = basename(inputPath);
+    // Count successful and pending names too. Use the manifest order without printing folders.
+    const duplicate = items.some(other => other !== item && other.inputPath && basename(other.inputPath) === name);
+    const label = duplicate ? `${name} (item ${items.indexOf(item) + 1})` : name;
+    const { step, code, message = "" } = error;
+    const why = isKnownFailure(error) && message ? message.replace(`: ${inputPath}`, ".") : `This step did not finish (${code}).`;
+    return `Failed: ${label} (${step}): ${why}`;
+  });
+  const more = failures.length - FAILURES_SHOWN;
+  if (more > 0) lines.push(`and ${more} more`);
+  // A bad file needs fixing. A full drive, a lost connection or a file in the way has its own fix.
+  const ownFix = ["output_conflict", "input_changed"];
+  const hints = new Set(failures.map(({ error, reason }) =>
+    error.code === "invalid_input" && !ownFix.includes(reason) ? undefined : error.hint));
+  const [hint] = hints.size === 1 ? hints : [];
+  lines.push(hint ?? `Fix or remove ${failures.length === 1 ? "it" : "them"}, then run the same command again. Finished files are kept.`);
+  return lines.join("\n");
+}
+
 function formatHumanList() {
   const lines = [`ToolDrawer local tools (v${VERSION})`, ""];
   for (const tool of [...LOCAL_TOOLS, BATCH]) {
@@ -775,7 +862,15 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 }
 
 async function executeCli(args, io, runtime = {}) {
-  const { createProgressLogger, deliveryFields, ensureReadableFile, formatBytes, noteFailure, receiptFor, batchItemReceipt, withoutBytes } = runtime;
+  const { createProgressLogger, deliveryFields, ensureReadableFile, formatBytes, foundMusic, noteFailure, receiptFor, batchItemReceipt, withoutBytes } = runtime;
+  // Files given with an option. "File not found." alone would mean the recording.
+  let sideFiles = {};
+  const missingSideFile = async () => {
+    for (const [name, path] of Object.entries(sideFiles)) {
+      const err = path && await ensureReadableFile(path).then(() => null, (cause) => cause);
+      if (err?.message === "File not found.") return inputError(`The --${name} file was not found.`, err.hint);
+    }
+  };
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -909,7 +1004,7 @@ async function executeCli(args, io, runtime = {}) {
           writeOut(queryText || limitVal
             ? (listed.length
               ? listed.map((t) => `  ${t.cliName.padEnd(18)} ${t.summary}`).join("\n")
-              : `No local tools matched "${queryText}".`)
+              : `No tool matched “${queryText}”. Run \`tooldrawer list\` to see all ${LOCAL_TOOLS.length}.`)
             : formatHumanList());
         }
         return EXIT_CODES.OK;
@@ -1198,27 +1293,36 @@ async function executeCli(args, io, runtime = {}) {
         const done = Boolean(ok) && failed === 0 && !pending;
         const { error } = done ? {} : serializeError(batchError(result));
         const compactItems = Array.isArray(items) && batchItemReceipt ? items.map(batchItemReceipt) : undefined;
+        const failures = compactItems?.filter((item) => item.status === "failed" && item.error) ?? [];
 
         if (jsonMode) {
+          const message = failureReason(failures[0]?.error);
           writeOut(JSON.stringify({
             ok: done, total, succeeded, failed, skipped, ...(pending ? { pending } : {}),
-            manifestPath, outputDir, omitted, warning, firstFailure, error,
+            manifestPath, outputDir, omitted, warning,
+            firstFailure: firstFailure && message ? { ...firstFailure, message } : firstFailure, error,
             ...(compactItems && { items: compactItems }),
           }));
         } else {
           // `succeeded` already includes the files an earlier run finished.
+          const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
           const meta = [
             `${succeeded} of ${total} done`, skipped > 0 && `${skipped} already finished`,
             failed > 0 && `${failed} failed`, pending > 0 && `${pending} not started`,
+            omitted?.files > 0 && `${count(omitted.files, "file")} left out: not a type these tools open`,
+            omitted?.folders > 0 && `${count(omitted.folders, "subfolder")} left out`,
           ];
-          if (omitted) {
-            const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-            meta.push(`${count(omitted.files, "unsupported file")} and ${count(omitted.folders, "subfolder")} left out`);
-          }
-          if (warning && !quiet) meta.push(warning);
-          writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}\nManifest: ${manifestPath}`);
+          // Name the recordings without speech here. The saved warning only counts them.
+          const silent = compactItems?.filter((item) => item.outputs?.some((output) => isNoSpeech(output.warning))).map((item) => basename(item.inputPath)) ?? [];
+          if (silent.length) meta.push(`no speech in ${silent.length}: ${silent.slice(0, 3).join(", ")}${silent.length > 3 ? ` and ${silent.length - 3} more` : ""}`);
+          const note = silent.length ? warning?.replace(NO_SPEECH_COUNT, "").trim() : warning;
+          if (note && !quiet) meta.push(note);
+          writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}`);
           if (warning && quiet) writeErr(warning);
-          if (error) writeErr(`Error: ${error.message}\nHint: ${error.hint}`);
+          if (failures.length) writeErr(`${quiet ? `Error: ${error.message}\n` : ""}${formatBatchFailures(failures, compactItems)}`);
+          else if (error) writeErr(`Error: ${error.message}\nHint: ${error.hint}`);
+          if (!quiet) writeOut(`Full list: ${manifestPath}`);
+          else if (failures.length) writeErr(`Full list: ${manifestPath}`);
         }
         return batchExitCode({ failed, succeeded, pending: pending || 0 });
       }
@@ -1259,8 +1363,9 @@ async function executeCli(args, io, runtime = {}) {
           const { readScript } = await import("./core/speech-input.mjs");
           const script = await readScript(values["text-file"], {
             signal,
-            onReadError() {
+            onReadError(err) {
               signal?.throwIfAborted();
+              if (err?.message === "This file is empty.") throw err;
               throw inputError("Could not read --text-file.", "Pass the absolute path to an existing, readable text file.");
             },
           });
@@ -1314,7 +1419,7 @@ async function executeCli(args, io, runtime = {}) {
             const voiceLabel = cleaned.voiceName
               ? `${cleaned.voiceName} (${cleaned.voice})`
               : (cleaned.voice ?? "");
-            const dur = typeof cleaned.durationSec === "number" ? `${cleaned.durationSec.toFixed(2)}s` : "";
+            const dur = typeof cleaned.durationSec === "number" ? lasted(cleaned.durationSec) : "";
             const size = typeof cleaned.bytes === "number" ? formatBytes(cleaned.bytes) : "";
             const meta = [voiceLabel, dur, size].filter(Boolean).join(" · ");
             writeOut(meta ? `${outPath}\n${meta}` : outPath);
@@ -1352,10 +1457,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing audio file path.", "Usage: tooldrawer transcribe <file>");
         }
         if (positionals.length > 1) {
-          throw inputError(
-            "Expected a single audio file path.",
-            "Quote paths that contain spaces.",
-          );
+          throw oneFileError(command);
         }
 
         const format = normalizeFormat(values.format);
@@ -1386,6 +1488,7 @@ async function executeCli(args, io, runtime = {}) {
         } else {
           writeOut(cleaned.text ?? cleaned.formatted ?? "");
         }
+        if (cleaned.warning && !jsonMode) writeErr(cleaned.warning);
         return EXIT_CODES.OK;
       }
 
@@ -1417,7 +1520,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing image file path.", "Usage: tooldrawer upscale <file>");
         }
         if (positionals.length > 1) {
-          throw inputError("Expected a single image file path.", "Quote paths that contain spaces.");
+          throw oneFileError(command);
         }
 
         const detail = parseFiniteNumber(values.detail, "--detail", schema.detail);
@@ -1473,7 +1576,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing image file path.", "Usage: tooldrawer cutout <file>");
         }
         if (positionals.length > 1) {
-          throw inputError("Expected a single image file path.", "Quote paths that contain spaces.");
+          throw oneFileError(command);
         }
 
         const square = parseFiniteNumber(values.square, "--square", schema.square);
@@ -1540,7 +1643,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing audio file path.", "Usage: tooldrawer clean-audio <file>");
         }
         if (positionals.length > 1) {
-          throw inputError("Expected a single audio file path.", "Quote paths that contain spaces.");
+          throw oneFileError(command);
         }
 
         const keepPauseMs = parseFiniteNumber(values["keep-ms"], "--keep-ms", schema.keepPauseMs);
@@ -1570,13 +1673,13 @@ async function executeCli(args, io, runtime = {}) {
           if (quiet) {
             writeOut(outPath);
           } else {
-            const dur = typeof cleaned.durationSec === "number" ? `${cleaned.durationSec.toFixed(2)}s` : "";
+            const dur = typeof cleaned.durationSec === "number" ? lasted(cleaned.durationSec) : "";
             const cuts =
               typeof cleaned.pauseCuts === "number" && cleaned.pauseCuts > 0
                 ? `${cleaned.pauseCuts} pause${cleaned.pauseCuts === 1 ? "" : "s"} trimmed (-${cleaned.removedSec ?? 0}s)`
-                : "";
+                : values["shorten-pauses"] ? "no pause was long enough to shorten" : "";
             const size = typeof cleaned.bytes === "number" ? formatBytes(cleaned.bytes) : "";
-            const meta = [dur, cuts, size].filter(Boolean).join(" · ");
+            const meta = [dur, size, cuts].filter(Boolean).join(" · ");
             writeOut(meta ? `${outPath}\n${meta}` : outPath);
           }
         }
@@ -1600,7 +1703,8 @@ async function executeCli(args, io, runtime = {}) {
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
-        if (positionals.length !== 1) throw inputError("Expected one video file path.", "Usage: tooldrawer add-captions <file>");
+        if (positionals.length === 0) throw inputError("Expected one video file path.", "Usage: tooldrawer add-captions <file>");
+        if (positionals.length > 1) throw oneFileError(command);
         const captionProps = findTool("add-captions").jsonSchema.input.properties;
         if (values.style !== undefined && !captionProps.style.enum.includes(values.style)) {
           throw inputError(`Unknown caption style "${values.style}".`, `Choose one of: ${captionProps.style.enum.join(", ")}.`);
@@ -1609,6 +1713,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError(`Unknown caption color "${values.color}".`, `Choose one of: ${captionProps.color.enum.join(", ")}.`);
         }
         const { addCaptions } = await import("./tools/edit-video.mjs");
+        sideFiles = { config: values.config, words: values.words, transcript: values.transcript, "layout-file": values["layout-file"] };
         if (values.config !== undefined) {
           const { captionConfig } = await import("./tools/edit-video.mjs");
           const defaults = await captionConfig(values.config);
@@ -1673,7 +1778,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing video file path.", "Usage: tooldrawer edit-video <file>");
         }
         if (positionals.length > 1) {
-          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
+          throw oneFileError(command);
         }
         const cuts = values.cut?.map((range) => {
           const [, from, to] = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(range) ?? [];
@@ -1709,7 +1814,7 @@ async function executeCli(args, io, runtime = {}) {
           const { fillerCuts, pauseCuts, chosenWords = 0, held } = cleaned;
           const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
           const meta = [
-            `${cleaned.durationSec.toFixed(2)}s`,
+            lasted(cleaned.durationSec),
             fillerCuts > 0 && `${count(fillerCuts, "filler")} cut`,
             pauseCuts > 0 && `${count(pauseCuts, "pause")} shortened`,
             chosenWords > 0 && `${count(chosenWords, "chosen word")} cut`,
@@ -1757,7 +1862,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing video file path.", "Usage: tooldrawer reframe-video <file>");
         }
         if (positionals.length > 1) {
-          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
+          throw oneFileError(command);
         }
         if (values.mode !== undefined && !["auto", "split", "fit"].includes(values.mode)) {
           throw inputError(`Unknown mode "${values.mode}".`, "Use --mode auto, split or fit.");
@@ -1844,7 +1949,7 @@ async function executeCli(args, io, runtime = {}) {
               .filter(Boolean)
               .join("  ");
           };
-          const header = `${made.originalWidth}x${made.originalHeight} · ${made.durationSec.toFixed(2)}s · ${made.scenes.length} scene${made.scenes.length === 1 ? "" : "s"}${made.analysisCached ? " · cached" : ""}`;
+          const header = `${made.originalWidth}x${made.originalHeight} · ${lasted(made.durationSec)} · ${made.scenes.length} scene${made.scenes.length === 1 ? "" : "s"}${made.analysisCached ? " · cached" : ""}`;
           const lines = quiet ? made.scenes.map(formatScene) : [header, ...made.scenes.map(formatScene)];
           if (made.analysisPath) lines.push(made.analysisPath);
           writeOut(lines.join("\n"));
@@ -1855,7 +1960,7 @@ async function executeCli(args, io, runtime = {}) {
           const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
           const meta = [
             `${made.width}x${made.height}`,
-            `${made.durationSec.toFixed(2)}s`,
+            lasted(made.durationSec),
             values.mode === "fit" ? "whole picture" : count(shots, "camera shot"),
             speakerCuts > 0 && count(speakerCuts, "speaker change"),
             values.mode !== "fit" && wholePictureScenes > 0 && `${count(wholePictureScenes, "scene")} kept whole`,
@@ -1885,7 +1990,6 @@ async function executeCli(args, io, runtime = {}) {
             thumbnails: { type: "string" },
             "no-index-cache": { type: "boolean" },
             out: { type: "string", short: "o" },
-            output: { type: "string" },
             overwrite: { type: "boolean" },
             offline: { type: "boolean" },
             json: { type: "boolean" },
@@ -1905,10 +2009,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing video file path.", "Usage: tooldrawer find-moments <video>");
         }
         if (positionals.length > 1) {
-          throw inputError("Expected a single video file path.", "Quote paths that contain spaces.");
-        }
-        if (values.out !== undefined && values.output !== undefined) {
-          throw inputError("Provide either -o/--out or --output, not both.");
+          throw oneFileError(command);
         }
 
         const top = parseFiniteNumber(values.top, "--top", schema.top);
@@ -1917,11 +2018,19 @@ async function executeCli(args, io, runtime = {}) {
         const minScore = parseFiniteNumber(values["min-score"], "--min-score", schema.minScore);
         const startSec = parseFiniteNumber(values.start, "--start", schema.startSec);
         const endSec = parseFiniteNumber(values.end, "--end", schema.endSec);
+        if (endSec !== undefined && endSec <= (startSec ?? 0)) throw inputError("--end must be later than --start.");
         const rawQueries = Array.isArray(values.query) ? values.query : [];
+        // The tool checks these too, with the field names an agent's server uses.
+        const words = rawQueries.some((text) => text.trim());
+        if (words && values.image) throw inputError("Search with words or with a picture, not both.", "Leave out --image or --query.");
+        if (values.highlights && (words || values.image)) {
+          throw inputError("Search for something or ask for the highlights, not both.", `Leave out --highlights or ${words ? "--query" : "--image"}.`);
+        }
         const query = rawQueries.length === 1 ? rawQueries[0] : undefined;
         const queries = rawQueries.length > 1 ? rawQueries : undefined;
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
+        sideFiles = { image: values.image };
         const { findMoments } = await import("./tools/find-moments.mjs");
         const result = await findMoments({
           inputPath: positionals[0],
@@ -1937,7 +2046,7 @@ async function executeCli(args, io, runtime = {}) {
           endSec,
           exportClipsDir: values["export-clips"],
           thumbnailsDir: values.thumbnails,
-          outputPath: values.out ?? values.output,
+          outputPath: values.out,
           overwrite: Boolean(values.overwrite),
           offline: Boolean(values.offline),
           noIndexCache: Boolean(values["no-index-cache"]),
@@ -1954,13 +2063,17 @@ async function executeCli(args, io, runtime = {}) {
           const lines = [];
           if (!quiet) {
             lines.push(
-              `${cleaned.matchCount} moment${cleaned.matchCount === 1 ? "" : "s"} (${cleaned.mode}) · ${cleaned.durationSec.toFixed(1)}s · ${cleaned.sampledFrames} frames${cleaned.indexCached ? " · cached" : ""}`,
+              `${cleaned.matchCount} moment${cleaned.matchCount === 1 ? "" : "s"} (${cleaned.mode}) · ${lasted(cleaned.durationSec, 1)} · ${cleaned.sampledFrames} frames${cleaned.indexCached ? " · cached" : ""}`,
             );
+            if (!cleaned.matchCount) {
+              lines.push(cleaned.mode === "highlights" ? "Nothing stood out in this video. Search for something with --query."
+                : `Nothing in this video matched. Try ${values.image ? "another picture" : "other words"}, or --highlights to see the busiest parts.`);
+            }
           }
           for (const m of cleaned.moments ?? []) {
             const parts = [
               `#${m.rank}`,
-              `${m.start.toFixed(1)}-${m.end.toFixed(1)}s (peak ${m.peakSec.toFixed(1)}s)`,
+              `${m.end < 60 ? m.start.toFixed(1) : lasted(m.start, 1)}-${lasted(m.end, 1)} (peak ${lasted(m.peakSec, 1)})`,
               `score ${m.score.toFixed(3)} (${m.confidence})`,
               m.query ? `[${m.query}]` : "",
               m.clipPath || "",
@@ -1980,7 +2093,6 @@ async function executeCli(args, io, runtime = {}) {
           allowPositionals: true,
           options: {
             out: { type: "string", short: "o" },
-            output: { type: "string" },
             format: { type: "string" },
             transcript: { type: "string" },
             speakers: { type: "string" },
@@ -2006,10 +2118,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing audio or video file path.", "Usage: tooldrawer identify-speakers <file>");
         }
         if (positionals.length > 1) {
-          throw inputError("Expected a single audio or video file path.", "Quote paths that contain spaces.");
-        }
-        if (values.out !== undefined && values.output !== undefined) {
-          throw inputError("Provide either -o/--out or --output, not both.");
+          throw oneFileError(command);
         }
         if (values.format !== undefined && !["json", "srt", "vtt", "txt", "text"].includes(values.format.toLowerCase())) {
           throw inputError(`Unsupported format: ${values.format}.`, "Use json, srt, vtt, or txt.");
@@ -2027,10 +2136,11 @@ async function executeCli(args, io, runtime = {}) {
         const speakerNames = speakerNamesList.length > 0 ? speakerNamesList : undefined;
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
+        sideFiles = { transcript: values.transcript };
         const { identifySpeakers } = await import("./tools/identify-speakers.mjs");
         const result = await identifySpeakers({
           inputPath: positionals[0],
-          outputPath: values.out ?? values.output,
+          outputPath: values.out,
           format: values.format,
           transcriptPath: values.transcript,
           speakerNames,
@@ -2051,10 +2161,10 @@ async function executeCli(args, io, runtime = {}) {
         } else {
           const lines = [
             cleaned.path,
-            `${cleaned.speakerCount} speaker${cleaned.speakerCount === 1 ? "" : "s"} · ${cleaned.turnCount} turn${cleaned.turnCount === 1 ? "" : "s"} · ${cleaned.durationSec.toFixed(2)}s · ${formatBytes(cleaned.bytes)}`,
+            `${cleaned.speakerCount} speaker${cleaned.speakerCount === 1 ? "" : "s"} · ${cleaned.turnCount} turn${cleaned.turnCount === 1 ? "" : "s"} · ${lasted(cleaned.durationSec)} · ${formatBytes(cleaned.bytes)}`,
           ];
           for (const s of cleaned.speakers ?? []) {
-            lines.push(`  ${s.label}: ${s.speakingSec.toFixed(1)}s (${Math.round(s.share * 100)}%, ${s.turnCount} turn${s.turnCount === 1 ? "" : "s"})`);
+            lines.push(`  ${s.label}: ${lasted(s.speakingSec, 1)} (${Math.round(s.share * 100)}%, ${s.turnCount} turn${s.turnCount === 1 ? "" : "s"})`);
           }
           writeOut(lines.join("\n"));
         }
@@ -2068,7 +2178,6 @@ async function executeCli(args, io, runtime = {}) {
           allowPositionals: true,
           options: {
             out: { type: "string", short: "o" },
-            output: { type: "string" },
             stem: { type: "string" },
             "music-output": { type: "string" },
             "keep-video": { type: "boolean" },
@@ -2092,10 +2201,7 @@ async function executeCli(args, io, runtime = {}) {
           throw inputError("Missing audio or video file path.", "Usage: tooldrawer remove-music <file>");
         }
         if (positionals.length > 1) {
-          throw inputError("Expected a single audio or video file path.", "Quote paths that contain spaces.");
-        }
-        if (values.out !== undefined && values.output !== undefined) {
-          throw inputError("Provide either -o/--out or --output, not both.");
+          throw oneFileError(command);
         }
         if (values.stem !== undefined && !["voice", "music", "both"].includes(values.stem.toLowerCase())) {
           throw inputError(`Unsupported stem: ${values.stem}.`, "Use voice, music, or both.");
@@ -2109,7 +2215,7 @@ async function executeCli(args, io, runtime = {}) {
         const { removeMusic } = await import("./tools/remove-music.mjs");
         const result = await removeMusic({
           inputPath: positionals[0],
-          outputPath: values.out ?? values.output,
+          outputPath: values.out,
           stem: values.stem,
           musicOutputPath: values["music-output"],
           keepVideo,
@@ -2127,10 +2233,10 @@ async function executeCli(args, io, runtime = {}) {
           writeOut(cleaned.path);
         } else {
           const meta = [
-            `${cleaned.durationSec.toFixed(2)}s`,
-            cleaned.videoCopied ? "video copied" : `${cleaned.sampleRate} Hz stereo WAV`,
-            `music removed ${cleaned.musicRemovedDb} dB`,
+            lasted(cleaned.durationSec),
+            cleaned.videoCopied && "video copied",
             formatBytes(cleaned.bytes),
+            foundMusic(cleaned) ? "music removed" : "almost no music was found in this recording",
           ];
           const lines = [cleaned.path];
           if (cleaned.musicPath) lines.push(cleaned.musicPath);
@@ -2150,7 +2256,13 @@ async function executeCli(args, io, runtime = {}) {
     // Argument parser errors can echo an option value, including a private path.
     const normalizedErr = preview && !previewStarted
       ? inputError("Check the batch arguments.", "Use files or folders, --steps and --out. Run `tooldrawer batch --help` for options.")
-      : typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_") ? inputError(err.message) : err;
+      : typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_") ? argumentError(err, command)
+        : err?.code === "ERR_MODULE_NOT_FOUND" && err.message.startsWith("Cannot find package '")
+          ? new ToolError("A required ToolDrawer package is missing.", {
+            code: "runtime_missing",
+            hint: IN_CHECKOUT ? "Run `npm ci --prefix packages/tooldrawer` from the repository root." : "Reinstall the tooldrawer package.",
+          })
+        : (err?.message === "File not found." && await missingSideFile()) || err;
 
     const serialized = serializeError(normalizedErr);
     noteFailure?.(normalizedErr);
@@ -2158,8 +2270,12 @@ async function executeCli(args, io, runtime = {}) {
     if (normalizedErr?.errCode === "offline" && viaNpx() && serialized.error.hint) {
       serialized.error.hint = serialized.error.hint.replace("`tooldrawer cache prepare ", "`" + LOCAL_NPX + " cache prepare ");
     }
-    if (command === "batch" && serialized.error.code === "aborted") {
-      serialized.error.hint = "Finished files were kept. Run the same command again to continue.";
+    const stopped = serialized.error.code === "aborted";
+    if (stopped) {
+      const kept = command === "batch" ? "Finished files were kept." : command === "cache" ? "Finished downloads were kept." : null;
+      // One tool saves all of its files together, at the end, or none.
+      serialized.error.message = kept ? "Stopped." : "Stopped. Nothing was saved.";
+      if (kept) serialized.error.hint = `${kept} Run the same command again to continue.`;
     }
     const { exitCode } = serialized.error;
     if (exitCode === EXIT_CODES.INPUT) {
@@ -2168,6 +2284,8 @@ async function executeCli(args, io, runtime = {}) {
 
     if (jsonMode) {
       writeOut(JSON.stringify({ ...serialized, ...deliveryFields?.({ failed: true }) }));
+    } else if (stopped) {
+      writeErr([serialized.error.message, serialized.error.hint].filter(Boolean).join("\n"), false);
     } else {
       writeErr(`Error: ${serialized.error.message}`, false);
       if (serialized.error.hint) {

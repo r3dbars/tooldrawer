@@ -14,7 +14,7 @@ registerHooks({
         export const resolveOrigin = () => "";
         export const createWorkerClient = () => ({ call: async () => ({}), terminate() {} });
         export const loadVideoMetadata = async () => ({ duration: 20 });
-        export const captureFramePng = null, isAbortError = null, rasterReferenceImage = null, trimMomentClip = null;
+        export const captureFramePng = null, fileSpan = null, findCut = null, pictureSince = null, isAbortError = null, pictureAt = null, rasterReferenceImage = null, showAt = null, trimMomentClip = null, watchJumps = player => ({ get time() { return player.currentTime; }, async done() {} });
       `,
       "./find-moments/scan.js": `
         export const scanFrames = async () => [1, 6, 12, 17].map((t, i) => ({

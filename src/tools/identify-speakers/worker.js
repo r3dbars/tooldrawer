@@ -16,6 +16,9 @@ const GRAPH_BYTES =
   IDENTIFY_SPEAKERS_ASSETS.find((a) => a.file === IDENTIFY_SPEAKERS_GRAPH_FILE)?.bytes ?? 359731;
 const WEIGHTS_BYTES =
   IDENTIFY_SPEAKERS_ASSETS.find((a) => a.file === IDENTIFY_SPEAKERS_WEIGHTS_FILE)?.bytes ?? 82768000;
+// How far along the whole job is once the model has loaded. A first visit spends
+// most of its time on the download, a later one hardly any on reading the saved copy.
+const LOADED = { saved: 0.15, download: 0.6 };
 const TOTAL_BYTES = IDENTIFY_SPEAKERS_TOTAL_BYTES || GRAPH_BYTES + WEIGHTS_BYTES;
 
 export function speakerThreadCount(
@@ -62,9 +65,9 @@ export function describeSpeakerFailure(error) {
   const code = err.code || (err.name === "AbortError" ? "aborted" : fallback);
   let message = err.message || "Could not identify speakers in this recording.";
   if (code === "hash_mismatch" || code === "size_mismatch" || code === "truncated") {
-    message = "The speaker model download was interrupted or damaged. Choose Retry to try again.";
+    message = "The speaker model download was interrupted or damaged. Run it again to download a fresh copy.";
   } else if (code === "timeout" || code === "fetch_failed") {
-    message = "Could not download the speaker model. Check your connection and choose Retry.";
+    message = "Could not download the speaker model. Check your connection, then run it again.";
   } else if (code === "not_supported") {
     message = "This browser cannot verify on-device model downloads.";
   }
@@ -106,14 +109,18 @@ export function createSpeakerWorker({
           id,
           type: "progress",
           stage: "download",
-          fraction: fraction * 0.15,
-          label: downloading ? "Downloading speaker model…" : "Loading speaker model…",
+          fraction: fraction * (downloading ? LOADED.download : LOADED.saved),
+          label: downloading && fraction < 1 ? "Downloading model…" : "Preparing model…",
           ...(downloading ? { transfer: { received, total: TOTAL_BYTES } } : {}),
         });
       };
 
       const note = (info) => {
-        if (info?.stage === "cache_miss") downloading = true;
+        if (info?.stage !== "cache_miss" || downloading) return;
+        // Say so now. The first bytes can take a while.
+        downloading = true;
+        lastSent = -1;
+        emitDownload();
       };
 
       const loadRuntime = runtime(small).catch((error) => {
@@ -156,8 +163,8 @@ export function createSpeakerWorker({
         id,
         type: "progress",
         stage: "session",
-        fraction: 0.16,
-        label: "Starting speaker model…",
+        fraction: (downloading ? LOADED.download : LOADED.saved) + 0.01,
+        label: "Preparing model…",
       });
 
       const created = await loadedOrt.InferenceSession.create(graphBytes, {
@@ -202,7 +209,7 @@ export function createSpeakerWorker({
         return { ready: true, cached };
       }
       if (type === "diarize") {
-        const { ort: rt, session: sess } = await ensureSession({
+        const { ort: rt, session: sess, cached } = await ensureSession({
           id,
           small: Boolean(request.small),
           signal: controller.signal,
@@ -210,12 +217,13 @@ export function createSpeakerWorker({
         controller.signal.throwIfAborted();
         const pcm = request.pcm instanceof Float32Array ? request.pcm : new Float32Array(request.pcm || 0);
         const options = request.options || {};
+        const from = (cached ? LOADED.saved : LOADED.download) + 0.03;
 
         post({
           id,
           type: "progress",
           stage: "analyze",
-          fraction: 0.18,
+          fraction: from,
           label: "Finding speakers…",
         });
 
@@ -256,7 +264,7 @@ export function createSpeakerWorker({
               id,
               type: "progress",
               stage: "analyze",
-              fraction: 0.18 + Math.min(1, Math.max(0, f)) * 0.8,
+              fraction: from + Math.min(1, Math.max(0, f)) * (0.98 - from),
               label: "Finding speakers…",
             });
           },

@@ -128,7 +128,7 @@ export function withSiteBuild(t) {
   });
 }
 
-export function setupStudio(t, toolOverrides = {}) {
+export function setupStudio(t, toolOverrides = {}, options = {}) {
   checkReports(t, toolOverrides.id ?? "upscale");
   const prevDoc = globalThis.document;
   const prevCreateUrl = URL.createObjectURL;
@@ -170,13 +170,14 @@ export function setupStudio(t, toolOverrides = {}) {
     isStandalone: () => !!globalThis.__SITE_BUILD__,
     isConnected: () => false,
     browserLink: () => new MockNode("a"),
+    ...options,
   });
   const studio = container.children[0];
   const face = studio.querySelector(".intake");
   const body = studio.querySelector(".output");
   const notice = studio.querySelector(".note");
   const fileName = studio.querySelector(".filename");
-  const retry = studio.querySelectorAll("button").find((b) => b.textContent === "Retry");
+  const retry = studio.querySelectorAll("button").find((b) => / again$/.test(b.textContent));
   return { drawer, studio, face, body, notice, fileName, retry, revoked, statuses };
 }
 

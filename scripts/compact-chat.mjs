@@ -119,6 +119,8 @@ export function createChatPrunePlugin({ root, chatAppOrder, drawerIds, searchPat
     setup(build) {
       swapImport(build, "src/ui/app.js", "./model-note.js", [], ["loadModel", "showModelNote", "refreshModelNote", "stopModelDownloads", "forgetOffline"]);
       swapImport(build, "src/tools/studio.js", "./model-storage.js", [], ["allowDownload", "downloadMB"]);
+      // Only the website offers the trial voices (siteVoiceTool in voice.js).
+      swapImport(build, "src/tools/engine.js", "./phonon.js", [], ["phononRuntime"]);
       build.onResolve({ filter: /^\.\.\/website\.js$/ }, ({ importer }) => {
         if (importer.replaceAll("\\", "/").endsWith("/src/tools/registry.js")) {
           swapped.add("chat website order");

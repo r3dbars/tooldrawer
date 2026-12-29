@@ -109,6 +109,20 @@ describe("every option is the same everywhere", () => {
     });
   }
 
+  for (const { cliName } of [...LOCAL_TOOLS, BATCH]) {
+    it(`${cliName} takes --output like --out, and names an option it does not have`, async () => {
+      const words = (NEEDED[cliName]?.[1] ?? [file]).filter((word) => !word.startsWith("--out="));
+      await cli(cliName, ...words, "--output", join(dir, "made.out"));
+      assert.equal(given[cliName === "batch" ? "outputDir" : "outputPath"], join(dir, "made.out"));
+      const both = await cli(cliName, ...words, "--output", "a", "-o", "b");
+      assert.equal(both.code, 2);
+      assert.match(both.out, /Provide either -o\/--out or --output, not both\./);
+      const { code, out } = await cli(cliName, ...words, "--colour=/private/secret");
+      assert.equal(code, 2);
+      assert.equal(out, `Error: ${cliName} has no option --colour.\nHint: Run \`tooldrawer ${cliName} --help\` to see its options.\n`);
+    });
+  }
+
   for (const { cliName, mcpName, jsonSchema: { input } } of [...LOCAL_TOOLS, BATCH]) {
     const options = Object.entries(input.properties);
     const [needed, words] = NEEDED[cliName] ?? [{ inputPath: file }, [file]];

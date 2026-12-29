@@ -64,7 +64,8 @@ export function timedSegment(seg) {
     weights[i] = wt;
     totalWeight += wt;
   }
-  const scale = Math.max(0.05, seg.end - seg.start) / (totalWeight || 1);
+  // `rest`: seconds of silence added after the last word.
+  const scale = Math.max(0.05, seg.end - (seg.rest || 0) - seg.start) / (totalWeight || 1);
   let cursor = seg.start;
   const ws = new Array(n);
   for (let i = 0; i < n; i++) {

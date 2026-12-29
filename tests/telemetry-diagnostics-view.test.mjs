@@ -31,12 +31,12 @@ const log = [
 
 test("the header names build, host, OS, browser, backend, GPU, reporting, debug and short IDs", () => {
   assert.deepEqual(headerLines(summary), [
-    "Build 0f1e2d3 · claude_ios · ios 18 · safari · webgpu (apple GPU)",
-    "Reporting basic · debug off · visit 1a2b3c4d · view 5e6f7a8b",
+    "Build 0f1e2d3, claude_ios, ios 18, safari, webgpu (apple GPU)",
+    "Reporting basic, debug off, visit 1a2b3c4d, view 5e6f7a8b",
   ]);
   assert.deepEqual(headerLines({}), [
-    "Build dev · unknown host · unknown OS · unknown browser · no backend yet",
-    "Reporting off · debug off · visit none · view none",
+    "Build dev, unknown host, unknown OS, unknown browser, no backend yet",
+    "Reporting off, debug off, visit none, view none",
   ]);
 });
 
@@ -44,8 +44,8 @@ test("errors show stage, name, code, status, model, backend and time", () => {
   const errors = errorEntries(log);
   assert.equal(errors.length, 1);
   assert.deepEqual(formatError(errors[0]), [
-    "1.1s · model_fetch · TypeError · offline",
-    "status 0 · model kokoro · webgpu · try 1 · offline · sent",
+    "1.1s, model_fetch, TypeError, offline",
+    "status 0, model kokoro, webgpu, try 1, offline, sent",
     "message: Failed to fetch",
   ]);
 });
@@ -54,11 +54,11 @@ test("model loading groups stages per load, with a late first_infer kept on its 
   const loads = modelLoads(log);
   assert.equal(loads.length, 2);
   assert.deepEqual(formatModelLoad(loads[0]), [
-    "0.2s · kokoro · webgpu · try 1 · failed (offline) in 860 ms",
+    "0.2s, kokoro, webgpu, try 1, failed (offline) in 860 ms",
     "start 0 ms > fetch_done 812 ms > verify_done 40 ms > failed 8 ms",
   ]);
   assert.deepEqual(formatModelLoad(loads[1]), [
-    "2.0s · kokoro · wasm · try 2 · cached · ready in 2100 ms",
+    "2.0s, kokoro, wasm, try 2, cached, ready in 2100 ms",
     "start 0 ms > cache_hit 100 ms > ready 2000 ms > first_infer 400 ms",
   ]);
 });
@@ -97,10 +97,10 @@ test("the copied report keeps every section and omits even legacy error messages
   assert.ok(!text.includes(canary), text);
   assert.doesNotMatch(text, /someone|Quindle|Meadow/i);
   assert.ok(!text.includes(RUN), "full run IDs stay out");
-  assert.match(text, /^ToolDrawer diagnostics report\nBuild 0f1e2d3 · claude_ios/);
-  assert.match(text, /Page opened 2026-12-17T11:59:53Z · now \+6\.2s/);
+  assert.match(text, /^ToolDrawer diagnostics report\nBuild 0f1e2d3, claude_ios/);
+  assert.match(text, /Page opened 2026-12-17T11:59:53Z, now \+6\.2s/);
   assert.match(text, /\nErrors \(2\)\n/);
-  assert.match(text, /input_read · NotReadableError · unknown/);
+  assert.match(text, /input_read, NotReadableError, unknown/);
   assert.doesNotMatch(text, /message:|err_msg|Could not read|Failed to fetch/);
   assert.match(text, /\nModel loading \(2\)\n/);
   assert.match(text, /\nRecent events, newest first \(13\)\n/);

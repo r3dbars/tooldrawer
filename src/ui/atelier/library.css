@@ -3,13 +3,11 @@
   .standalone .library {
     padding: 14px clamp(12px, 4%, 24px);
   }
-  .standalone .library h2 {
-    font-size: 17px;
-    font-weight: 550;
-    letter-spacing: -0.025em;
-  }
   .standalone .library p {
-    margin: 3px 0 12px;
+    margin: 0 0 12px;
+  }
+  .standalone .library details p {
+    margin-top: 8px;
   }
   .standalone .library input {
     padding: 10px 12px;
@@ -42,12 +40,24 @@
   .standalone .lib-open strong {
     font-weight: 500;
   }
-  .standalone .library .lib-star[aria-pressed="false"] {
-    color: transparent;
-    -webkit-text-stroke: 1.2px var(--mute);
+  .lib-open .lib-facts {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 14px;
+  }
+  .library .lib-open .lib-size {
+    font-size: 12px;
+  }
+  .lib-star svg {
+    display: block;
+    width: 20px;
+    margin: auto;
   }
   .standalone .library .lib-star[aria-pressed="true"] {
     color: var(--text);
+  }
+  .lib-star[aria-pressed="true"] path {
+    fill: currentColor;
   }
   .lib-search {
     position: relative;

@@ -7,9 +7,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { RUN_MARKER_KEY, elapsedBand, navType, runMarkers } from "../src/ui/run-marker.js";
-import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
+import { readFileSync } from "node:fs";
+import { REPORTABLE_TOOLS } from "../src/telemetry/run-schema.js";
+import { newQaRun } from "../src/telemetry/qa-run.js";
+import { imageGenerator } from "../src/tools/image-generator-meta.js";
+import { eventSchema, ids, live, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 import { BASIC_EVENTS, BASIC_FIELD_SET, BASIC_OFF_KEY } from "../src/telemetry/basic.js";
-import { ELAPSED_BANDS, NAV_TYPES, RUN_MARK_STAGES } from "../src/telemetry/vocab.js";
+import { ACTIVE_RUN_STAGES, ERROR_CODES, ELAPSED_BANDS, NAV_TYPES, RUN_MARK_STAGES } from "../src/telemetry/vocab.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 
 const KEY = randomUUID();
@@ -63,8 +67,8 @@ test("a closed run, another visit and a finished run report nothing", () => {
   m.start({ tool: "transcribe", run: a, visit });
   m.note("transcribe", a, { closed: true });
   m.start({ tool: "voice", run: b, visit: randomUUID() });
-  m.start({ tool: "ocr", run: c, visit });
-  m.finish("ocr", c);
+  m.start({ tool: "cutout", run: c, visit });
+  m.finish("cutout", c);
   assert.deepEqual(m.recover(visit), []);
 });
 
@@ -84,7 +88,7 @@ test("a new run of the same tool replaces its note and the list stays small", ()
   m.start({ tool: "transcribe", run: first, visit });
   m.start({ tool: "transcribe", run: second, visit });
   assert.deepEqual(saved().map(n => n.run), [second]);
-  for (const tool of ["a", "b", "c", "d", "e", "f"]) m.start({ tool, run: randomUUID(), visit });
+  for (const tool of ["voice", "cutout", "upscale", "edit-video", "add-captions", "remove-music"]) m.start({ tool, run: randomUUID(), visit });
   assert.equal(saved().length, 4);
 });
 
@@ -94,6 +98,7 @@ test("tampered or stale notes are dropped, and nothing but fixed labels comes ba
   const good = { tool: "transcribe", run, visit, stage: "load", at: 1_000_000 };
   session.setItem(RUN_MARKER_KEY, JSON.stringify([
     { ...good, model_id: "https://example.com/x", backend: "cuda", heap_pct: 900, extra: "private-cedar-7319" },
+    { ...good, tool: "private-cedar-7319" },
     { ...good, tool: "Private Cedar notes.m4a" },
     { ...good, run: "private-cedar-7319" },
     { ...good, stage: "uploading my-file.wav" },
@@ -144,8 +149,8 @@ test("elapsed bands and navigation types are fixed labels", () => {
 test("the collector accepts the run marks as basic events and nothing looser", () => {
   for (const ev of ["run_hidden", "run_closed", "run_interrupted"]) assert.ok(BASIC_EVENTS.includes(ev), ev);
   assert.ok(BASIC_FIELD_SET.has("elapsed_band"));
-  assert.deepEqual(eventSchema.actions.run_hidden, RUN_MARK_STAGES);
-  assert.deepEqual(eventSchema.actions.run_closed, RUN_MARK_STAGES);
+  assert.deepEqual(eventSchema.actions.run_hidden, ACTIVE_RUN_STAGES);
+  assert.deepEqual(eventSchema.actions.run_closed, ACTIVE_RUN_STAGES);
   assert.deepEqual(eventSchema.actions.run_interrupted, NAV_TYPES);
   assert.deepEqual(eventSchema.options.stage, RUN_MARK_STAGES);
   const base = { tool: "transcribe", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(), basic: true };
@@ -163,7 +168,7 @@ test("the collector accepts the run marks as basic events and nothing looser", (
 // ---- The real metrics.js in a fake page ----
 
 let instance = 0;
-async function page(t, { session = storage(), local = storage(), nav = "navigate", embedded = false, gpc } = {}) {
+async function page(t, { session = storage(), local = storage(), nav = "navigate", embedded = false, search = "", gpc } = {}) {
   const posts = [];
   const window = new EventTarget();
   const doc = new EventTarget();
@@ -177,7 +182,7 @@ async function page(t, { session = storage(), local = storage(), nav = "navigate
     self: { crossOriginIsolated: false, Worker() {} },
     window, document: doc, performance: perf, innerWidth: 390,
     localStorage: local, sessionStorage: session,
-    location: { search: "", origin: embedded ? "https://0123456789abcdef0123456789abcdef.claudemcpcontent.com" : "https://tooldrawer.app", protocol: "https:" },
+    location: { search, origin: embedded ? "https://0123456789abcdef0123456789abcdef.claudemcpcontent.com" : "https://tooldrawer.app", protocol: "https:" },
     navigator: { userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true,
       ...(gpc !== undefined && { globalPrivacyControl: gpc }) },
     fetch: async (url, init) => {
@@ -415,4 +420,83 @@ test("chat card: runs never touch web storage, and missing storage is silent", a
     q.pagehide();
   });
   assert.equal(q.named("run_hidden").length, 1, "marks still send without storage");
+});
+
+test("the browser allowlist matches the live catalog plus home", () => {
+  assert.equal(live.length, 11);
+  assert.deepEqual([...REPORTABLE_TOOLS].sort(), [...ids].sort());
+});
+
+for (const beta of [false, true]) for (const embedded of [false, true]) for (const detailed of [false, true]) {
+  const mode = detailed ? "detailed" : "basic";
+  test(`${mode} ${embedded ? "card" : "website"} sends only tools allowed on this surface${beta ? " with the image beta" : ""}`, async t => {
+    if (beta) {
+      globalThis.__FLUX_BETA__ = true;
+      t.after(() => { delete globalThis.__FLUX_BETA__; });
+    }
+    const run = newQaRun(), local = storage();
+    if (!embedded && detailed) local.setItem("td-metrics-v1", "on");
+    const p = await page(t, { embedded, local, search: "?td_probe=audit&td_qa_run=" + run });
+    if (embedded) {
+      p.m.acceptPanelTicket(await issueTicket(KEY, Date.now(), "claude", { audit: true, run }));
+      if (detailed) {
+        let box;
+        document.createElement = () => ({ append(child) { if (child?.type === "checkbox") box = child; } });
+        p.m.offerPanelMetrics({ append() {} });
+        box.checked = true;
+        box.onchange();
+      }
+    }
+    const allowed = [...ids], denied = ["private-cedar-7319", "constructor"];
+    (embedded || !beta ? denied : allowed).push(imageGenerator.id);
+    for (const tool of [...allowed, ...denied]) {
+      p.m.opened(tool, "switch");
+      p.m.metric("run_started", "file", { tool, run: randomUUID() });
+    }
+    p.m.opened("voice", "route");
+    for (const tool of denied) p.m.metric("run_started", "file", { tool, run: randomUUID() });
+    for (const stage of ["read", "decode"]) {
+      p.m.metric("run_hidden", stage, { run: randomUUID() });
+      p.m.metric("run_closed", stage, { run: randomUUID() });
+      p.m.metric("run_interrupted", "reload", { run: randomUUID(), stage });
+    }
+    if (embedded) p.m.metric("run_interrupted", "reload", { run: randomUUID(), stage: "work" });
+    p.hide();
+    assert.deepEqual(p.named("tool_opened").map(e => e.tool), [...allowed, "voice"]);
+    assert.deepEqual(p.named("run_started").map(e => e.tool), allowed);
+    assert.ok(p.named("run_started").every(e => !!e.basic === !detailed));
+    assert.equal(p.sent().filter(e => ["run_hidden", "run_closed", "run_interrupted"].includes(e.event)).length, 0);
+    for (const { probe, qa_run, ...event } of p.sent()) {
+      if (!embedded) assert.deepEqual([probe, qa_run], ["audit", run]);
+      assert.ok(validEvent(event), JSON.stringify(event));
+    }
+  });
+}
+
+test("only a website can recover an interrupted run", () => {
+  const e = { tool: "voice", event: "run_interrupted", action: "reload", stage: "work", edition: "full",
+    visit: randomUUID(), id: randomUUID(), run: randomUUID() };
+  assert.ok(validEvent({ ...e, surface: "web" }));
+  assert.equal(validEvent({ ...e, surface: "panel" }), false);
+});
+
+test("input stages belong to finished runs, never active markers or recovered notes", () => {
+  const base = { tool: "transcribe", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(), run: randomUUID() };
+  for (const stage of ["read", "decode"]) {
+    for (const action of ["failed", "cancelled", "timeout"])
+      assert.ok(validEvent({ ...base, event: "run_finished", action, stage }));
+    assert.equal(validEvent({ ...base, event: "run_finished", action: "ready", stage }), false);
+    for (const event of ["run_hidden", "run_closed"])
+      assert.equal(validEvent({ ...base, event, action: stage }), false);
+    assert.equal(validEvent({ ...base, event: "run_interrupted", action: "reload", stage }), false);
+    const { m, session } = notes();
+    session.setItem(RUN_MARKER_KEY, JSON.stringify([{ ...base, stage, at: 1_000_000 }]));
+    assert.deepEqual(m.recover(base.visit), []);
+  }
+});
+
+test("the reference lists exactly the error codes the collector accepts", () => {
+  const reference = readFileSync(new URL("../docs/telemetry-reference.md", import.meta.url), "utf8");
+  const table = reference.split("### Codes\n")[1].split("\n\nNew codes")[0];
+  assert.deepEqual([...table.matchAll(/`([a-z0-9_]+)`/g)].map(m => m[1]).sort(), [...ERROR_CODES].sort());
 });

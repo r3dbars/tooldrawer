@@ -40,7 +40,7 @@ test("data saver, 2G and 3G count as slow, and a browser that does not tell does
   for (const connection of [undefined, {}, { effectiveType: "4g", downlink: 1.65 }]) assert.equal(slowConnection(connection), false, JSON.stringify(connection));
 });
 
-test("Remove Background Music promises and applies the shorter limit on phones, tablets, touch screens and narrow windows", t => {
+test("Remove Background Music promises and applies the shorter limit on phones, tablets and touch screens, not in a narrow window or chat card", t => {
   const set = (name, value) => {
     const before = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
@@ -53,7 +53,9 @@ test("Remove Background Music promises and applies the shorter limit on phones, 
     return shortRecordings();
   };
   assert.equal(asks(mac, 1280, false), false);
-  assert.equal(asks(mac, 500, false), true);
+  assert.equal(asks(mac, 500, false), false);
+  assert.equal(asks(windows, 390, false), false);
+  assert.equal(asks(devices["iPhone"], 390, true), true);
   assert.equal(asks(windows, 1280, true), true);
   assert.equal(asks(devices["iPad"], 1180, false), true);
   assert.equal(asks(devices["Android phone"], 844, false), true);

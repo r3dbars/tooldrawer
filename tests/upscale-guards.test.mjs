@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { lumaDiff } from "../src/tools/photo-detail.js";
 import { imageSize } from "../src/tools/local-vision.js";
-import { upscale } from "../src/tools/photos.js";
+import { busiestSpot, upscale } from "../src/tools/photos.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "../src/tools/limits.js";
 import { heifHeader } from "./heif-build.mjs";
 
@@ -64,14 +64,33 @@ test("upscale rejects oversized PNG with actual dimensions in the message", asyn
   });
 });
 
-test("upscale takes a photo at every limit and refuses one just past any of them", async () => {
+for (const [device, value, most] of [
+  ["a computer", { userAgent: "Macintosh", platform: "MacIntel", maxTouchPoints: 0 }, MAX_UPSCALE_SIDE ** 2],
+  ["a phone", { userAgent: "iPhone", platform: "iPhone", maxTouchPoints: 5 }, MAX_UPSCALE_PIXELS],
+  ["a tablet that calls itself a Mac", { userAgent: "Macintosh", platform: "MacIntel", maxTouchPoints: 5 }, MAX_UPSCALE_PIXELS],
+]) test("on " + device + " upscale takes a photo at every limit and refuses one just past any of them", async t => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value });
+  t.after(() => real ? Object.defineProperty(globalThis, "navigator", real) : delete globalThis.navigator);
   const ctx = { tool: { id: "upscale" }, signal: new AbortController().signal };
   const open = (width, height, size = 1000) => upscale(ctx, { size, type: "image/png", name: "photo.png", slice: () => new Blob([pngHeader(width, height)]) });
-  const side = MAX_UPSCALE_SIDE, rows = Math.floor(MAX_UPSCALE_PIXELS / side), size = MAX_UPSCALE_MB * 1e6;
+  const side = MAX_UPSCALE_SIDE, rows = Math.floor(most / side), size = MAX_UPSCALE_MB * 1e6;
   // There is no page here, so a photo that passes the checks stops at decoding.
   await assert.rejects(open(side, rows, size), { name: "ReferenceError" });
   for (const past of [[side + 1, 10], [10, side + 1], [side, rows + 1], [10, 10, size + 1]])
     await assert.rejects(open(...past), { code: "too_large" }, past.join(" × "));
+});
+
+test("a zoomed preview opens on the detail, not on an empty part", () => {
+  const width = 240, height = 120, data = new Uint8ClampedArray(4 * width * height).fill(255);
+  assert.deepEqual(busiestSpot({ data, width, height }), [0, 0], "a plain picture opens in the middle");
+  // Lettering in the lower right quarter.
+  for (let y = 80; y < 110; y++) for (let x = 170; x < 220; x += 3) data.fill(0, 4 * (y * width + x), 4 * (y * width + x) + 3);
+  const [x, y] = busiestSpot({ data, width, height });
+  assert.ok(x > .2 && x < .4 && y > .2 && y < .4, x + ", " + y);
+  // Detail nobody can see does not count.
+  for (let i = 3; i < data.length; i += 4) data[i] = 0;
+  assert.deepEqual(busiestSpot({ data, width, height }), [0, 0]);
 });
 
 test("precheck reads JPEG SOF past 256 KB metadata and rejects oversized photos before decode", async () => {

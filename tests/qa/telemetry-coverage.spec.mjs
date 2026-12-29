@@ -81,8 +81,8 @@ const FLOWS = {
     await root.locator("input[type=file]").setInputFiles("public/examples/story.mp4");
     await expect(button(root, "Save video")).toBeEnabled({ timeout: EDIT_VIDEO_READY });
     await button(root, "Save video").click();
-    if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
-    await expect(root.locator(".cc-note")).toContainText("ready", { timeout: EDIT_VIDEO_SAVE });
+    if (CARD) await page.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click({ timeout: EDIT_VIDEO_SAVE });
+    await expect(page.locator("#saveNotice")).toHaveText("Saved", { timeout: EDIT_VIDEO_SAVE });
   },
   async "edit-video"(page) {
     const root = await drawer(page, "edit-video", EDIT_VIDEO_READY);
@@ -90,7 +90,7 @@ const FLOWS = {
     await expect(root.locator(".ev-text")).toContainText(/friday/i, { timeout: EDIT_VIDEO_READY });
     await cleanUp(root);
     await button(root, "Save video").click();
-    if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: EDIT_VIDEO_SAVE });
+    if (CARD) await page.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click({ timeout: EDIT_VIDEO_SAVE });
     await savedLength(root);
   },
   // Its sample opens without the models, so a wide clip from the site's own examples runs them.
@@ -100,7 +100,7 @@ const FLOWS = {
     await root.locator("input[type=file]").setInputFiles(WIDE_CLIP);
     await reframeReady(root);
     await button(root, "Save video").click();
-    if (CARD) await page.getByRole("button", { name: "Save via chat app" }).click({ timeout: REFRAME_SAVE });
+    if (CARD) await page.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click({ timeout: REFRAME_SAVE });
     await expect(root.locator(".rf-note")).toHaveText(/ is \d+:\d\d long\.$/, { timeout: REFRAME_SAVE });
   },
 };

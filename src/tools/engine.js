@@ -2,6 +2,7 @@ import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
 import { hostChoice } from "./host-choice.js";
 import { limitedDevice } from "./device.js";
+import { DOWNLOADS_DOWN } from "./check-text.js";
 import { modelBucket } from "./model-storage.js";
 import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason, mirrorReason, modelLabels } from "../telemetry/vocab.js";
 import { markReported } from "../telemetry/reported.js";
@@ -24,7 +25,7 @@ const noop = () => {};
 // ---- Telemetry. Best effort: never throws, never waits. ----
 // Fixed codes for which "check your connection" is the truthful advice.
 const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "connection_reset", "dns_failed",
-  "tls_failed", "http_408", "http_429", "http_500", "http_502", "http_503", "http_504", "http_5xx"]);
+  "tls_failed", "http_408", "http_429"]);
 const BLOCKED = new Set(["cors_blocked", "csp_blocked", "blocked_by_client", "redirect_blocked", "sandbox_blocked", "security_error"]);
 const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"]);
 // Where a failure happened, from its fixed code. The first match wins. It also
@@ -521,7 +522,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
             finish(stopped);
           }
         };
-        worker.onmessageerror = () => finish(Object.assign(err("Could not read the local result. Try again."), { code: "worker_failed" }));
+        worker.onmessageerror = () => finish(Object.assign(err("The result couldn’t be read. Try again."), { code: "worker_failed" }));
         worker.onmessage = ({ data }) => {
           if (!live()) return;
           if (data?.type === "td") noteFrom(data);
@@ -772,6 +773,14 @@ function retriesOnCpu(e) {
   return !(e.name === QUOTA || networkError(e) || RETRY_DOWNLOAD.has(failureCode(e)) || /loading stalled/i.test(e.message));
 }
 
+// The two names of the wait, for a load that may come without byte counts. An engine that
+// counts a saved copy as it reads it calls that phase "download". A count with no phase is
+// a real download.
+export function loadTitle({ transfer, mb, phase }) {
+  return (transfer ? transfer.received < transfer.total : mb ? !phase : phase === "buffered-download")
+    ? "Downloading model" : "Preparing model";
+}
+
 // Plain advice for the person, chosen from a fixed code. Only a fixed code is
 // shown as the reference, never the raw message.
 // A page already open in the browser (the website) cannot be sent to the browser.
@@ -780,12 +789,15 @@ function retriesOnCpu(e) {
 // report has it.
 export function modelError(err, inBrowser = false, noun = "model") {
   const m = String(err?.message ?? "");
-  if (/stalled|local engine stopped/i.test(m)) return m;
+  if (/local engine stopped/i.test(m)) return "The model stopped partway. Close other tabs to free up memory, then try again.";
+  if (/stalled/i.test(m)) return m;
   const code = failureCode(err);
-  const retry = inBrowser ? " Try again." : " Retry or open the tool in your browser.";
-  if (FRAME_ERRORS.has(err?.name)) return localMsg("model stopped." + retry);
+  const retry = inBrowser ? " Try again." : " Try again, or open the tool in your browser.";
+  if (FRAME_ERRORS.has(err?.name)) return "The model stopped." + retry;
   if (err?.name === QUOTA || code === "quota_exceeded" || /quota|storage full|not enough (disk )?space/i.test(m))
     return "There isn’t enough browser storage for the model. Free up space and try again.";
+  const ref = inBrowser === true ? "" : " (Code: " + code + ")";
+  if (/^http_5/.test(code)) return DOWNLOADS_DOWN + ref;
   if (inBrowser === true) {
     const press = noun === "voice" ? "press Play again." : "try again.";
     if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved " + noun + " was damaged. Reconnect, then " + press;
@@ -796,13 +808,12 @@ export function modelError(err, inBrowser = false, noun = "model") {
     if (code === "hash_mismatch" || code === "size_mismatch") return "The " + noun + " download was damaged. Try again.";
     return "The " + noun + " stopped. Try again.";
   }
-  const ref = " (Code: " + code + ")";
   if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved model was damaged. Reconnect and try again." + ref;
-  if (CONNECTION.has(code)) return connMsg("Could not download the local model.") + ref;
+  if (CONNECTION.has(code)) return connMsg("The model couldn’t download.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;
-  if (BLOCKED.has(code)) return "This view blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.") + ref;
-  if (code === "module_load_failed") return "Could not load the model code." + retry + ref;
+  if (BLOCKED.has(code)) return "This chat blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.") + ref;
+  if (code === "module_load_failed") return "Part of the model couldn’t load." + retry + ref;
   if (code === "hash_mismatch" || code === "size_mismatch") return "The model download was damaged. Try again." + ref;
-  return localMsg("model stopped." + retry) + (code === "unknown" ? "" : ref);
+  return "The model stopped." + retry + (code === "unknown" ? "" : ref);
 }

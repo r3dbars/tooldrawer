@@ -1,7 +1,7 @@
 /* On a wide screen everything lies on one line, a little above the middle: small words, megaphone, giant words. */
 .voice .line{height:92svh;margin-inline:var(--edge);display:grid;align-items:center;justify-items:start}
 .voice h2{font-size:calc(2.360*var(--v));line-height:1;letter-spacing:-.04em}
-.voice .words{position:relative;margin-top:calc(1.250*var(--v));font-size:max(14.500px,calc(10px + .600*var(--v)));line-height:1.500;letter-spacing:-.012em;color:var(--dim);white-space:nowrap}
+.voice .words{position:relative;margin-top:calc(1.250*var(--v));font-size:max(14px,calc(10px + .600*var(--v)));line-height:1.500;letter-spacing:-.012em;color:var(--dim);white-space:nowrap}
 /* A word is white while it is typed or said, and goes out slowly. */
 .voice .words span{display:inline-block;transition:color .5s}.voice .words .on{color:var(--ink);transition:none}
 .voice .caret{position:absolute;left:0;top:.1em;width:max(2px,calc(.180*var(--v)));height:1.250em;margin-left:1px;background:var(--hot);animation:voice-caret 1.1s steps(1) infinite}.voice .caret.busy{animation:none}
@@ -10,7 +10,7 @@
 .voice .pin:has(.talks) .caret{visibility:hidden}
 /* The giant words. shout.js gives each one its size, its weight and its place, and wipe.js cuts it off where it can't be seen yet. */
 .voice .air{display:contents}.voice .shout{position:absolute;inset:0;visibility:hidden;pointer-events:none}.voice .hear{visibility:visible}
-.voice .type{position:absolute;height:0;display:flex;align-items:center;font-weight:580;white-space:pre}
+.voice .type{position:absolute;height:0;display:flex;align-items:center;font-weight:560;white-space:pre}
 .voice .type span{display:flex;align-items:center;height:0}
 .voice .type i{position:relative;top:-.07em;display:block;font-style:normal;font-size:calc(1em*var(--g));line-height:1;letter-spacing:-.055em}
 /* "Hear it." can be pressed, and the orange under it says so. It and the white button are one thing: point at either and both rise by --up, press either and both go down.
@@ -33,7 +33,7 @@
 .voice .who{position:relative;min-height:50px;padding:5px calc(.8*var(--v)) 0;line-height:1.200;color:var(--dim);transition:color .2s}
 .voice .who span{display:block;width:max-content;padding-bottom:4px;box-shadow:0 0 0 0 var(--hot);transition:box-shadow .2s var(--ease)}
 .voice .who:focus-visible{outline:0}.voice .who:focus-visible::before{content:"";position:absolute;inset:3px 0 -6px;outline:2px solid var(--hot);border-radius:6px}
-.voice .who b{display:block;font-weight:560}.voice .who i{font-style:normal;font-size:14.500px;letter-spacing:-.005em;color:var(--dim)}
+.voice .who b{display:block;font-weight:560}.voice .who i{font-style:normal;font-size:14px;letter-spacing:-.005em;color:var(--dim)}
 .voice .who[aria-pressed=true]{color:var(--ink)}.voice .who[aria-pressed=true] span{box-shadow:0 var(--mouth,3px) 0 0 var(--hot)}
 /* While a voice talks, its line opens and shuts like a mouth. */
 .voice .talks span{transition:none}
@@ -43,7 +43,7 @@
 /* On a tall screen the small words are at the top, the megaphone stands beside them and points down, and the giant words drop out under both. */
 @media(max-aspect-ratio:1/1){
   .voice .line{height:auto;padding-top:calc(84px + 3*var(--v))}
-  .voice h2{font-size:calc(7.700*var(--v))}.voice .words{margin-top:calc(2.600*var(--v));font-size:max(14.500px,calc(3.700*var(--v)));line-height:1.400}
+  .voice h2{font-size:calc(7.700*var(--v))}.voice .words{margin-top:calc(2.600*var(--v));font-size:max(14px,calc(3.700*var(--v)));line-height:1.400}
   .voice .type i{font-size:1em}
   .voice .stack{flex-direction:column;justify-content:center;align-items:flex-start}.voice .stack span{flex:none;height:.81em}
   .voice .foot{flex-direction:column-reverse;align-items:stretch;gap:calc(3.600*var(--v))}
@@ -53,7 +53,7 @@
 @media(max-width:699px) and (max-aspect-ratio:1/1){
   .voice .line{padding-top:calc(75px + 3*var(--v))}
   .voice .foot{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:12px 18px}.voice :is(.foot>div,.booth){display:contents}
-  .voice .foot>div>.small{grid-column:1/-1;order:3;font-size:min(14.500px,3.850vw)}.voice .go{order:2;justify-self:start;padding:0;white-space:nowrap}.voice .go::before{inset:-12px 0}.voice .listen{order:1;min-width:7em}
+  .voice .foot>div>.small{grid-column:1/-1;order:3;font-size:min(14px,3.850vw)}.voice .go{order:2;justify-self:start;padding:0;white-space:nowrap}.voice .go::before{inset:-12px 0}.voice .listen{order:1;min-width:7em}
   .voice .booth>div{grid-column:1/-1}.voice .cast{display:grid;grid-template-columns:repeat(4,1fr);row-gap:8px;margin:0}
   /* The orange line keeps close to its own name and well away from the one below. */
   .voice .who{min-height:48px;padding:0;line-height:1.150}.voice .who span{padding-bottom:0}.voice .who[aria-pressed=true] span{box-shadow:0 min(var(--mouth,3px),5px) 0 0 var(--hot)}
@@ -69,13 +69,13 @@
 
 /* On the narrowest phones the long names get more room than the short ones. */
 @media(max-width:349px) and (max-aspect-ratio:1/1){.voice .cast{grid-template-columns:repeat(4,auto);justify-content:space-between}}
-@media(min-width:2000px){.voice .who{font-size:21px}.voice .who i{font-size:19px}}
+@media(min-width:2000px){.voice .who{font-size:20px}.voice .who i{font-size:18px}}
 
 /* A phone on its side has hardly any height, so the lines stand closer and the foot is one row. */
 @media(max-height:519px) and (min-aspect-ratio:1/1){
   .voice .line{height:100svh}.voice .words{margin-top:6px;line-height:1.300}
-  .voice .foot{flex-direction:row;align-items:flex-end;gap:14px}.voice .go{white-space:nowrap;font-size:15px}
-  .voice .booth{gap:10px}.voice .who{min-width:44px;padding-inline:5px;font-size:15px}.voice .listen{min-width:0}
+  .voice .foot{flex-direction:row;align-items:flex-end;gap:14px}.voice .go{white-space:nowrap;font-size:14px}
+  .voice .booth{gap:10px}.voice .who{min-width:44px;padding-inline:5px;font-size:14px}.voice .listen{min-width:0}
 }
 @media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:819px){.voice .words{line-height:1.200}.voice .cast{display:grid;grid-template-columns:repeat(4,auto)}.voice .who{min-height:44px;padding-top:12px}.voice .who i{display:none}}
 
@@ -85,4 +85,4 @@
 @media(min-aspect-ratio:1/1){:is(.flat,html:not(.js)) .voice .line{grid-template-columns:auto 1fr}}
 @media(max-aspect-ratio:1/1){:is(.flat,html:not(.js)) .voice .type{flex-direction:column;align-items:flex-start;margin-left:-.06em;font-size:calc(46*var(--v))}:is(.flat,html:not(.js)) .voice .type span{height:.81em}}
 /* On the narrowest phones the button and the whole link fit on one line. */
-@media(max-width:349px){.voice .foot{column-gap:12px}.voice .listen{min-width:0;padding:0 13px}.voice .go{font-size:15px}}
+@media(max-width:349px){.voice .foot{column-gap:12px}.voice .listen{min-width:0;padding:0 13px}.voice .go{font-size:14px}}

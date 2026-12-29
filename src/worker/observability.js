@@ -1,9 +1,10 @@
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 // event-schema.js lists the events and fields that may pass.
+import { getToolById } from "./catalog.js";
 import { verifyTicket } from "./panel-ticket.js";
 import { ids, isUuidV4, live, stripUnsafeFields, validEvent } from "./event-schema.js";
 import { CLIENTS, clientFamily } from "../telemetry/client.js";
-import { errorName, classifyError } from "../telemetry/vocab.js";
+import { errorFields, classifyError } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { SEARCH_PATHS } from "../search-paths.js";
 import { isJsonContentType } from "./accept.js";
@@ -132,7 +133,10 @@ export function rpcSummary(msg, response) {
     mode = typeof args?.query === "string" && args.query.trim() ? "search" : "browse";
   } else if (name === "open_tool") {
     mode = "open";
-    if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
+    if (typeof args?.tool_id === "string") {
+      const target = args.tool_id.trim().toLowerCase();
+      id = target === "home" ? target : getToolById(target)?.id;
+    }
   } else {
     mode = "direct";
     id = toolIdByMcpName.get(name);
@@ -345,12 +349,16 @@ let deliveryWindowStart = 0;
 
 function deliveryFailed(service, kind, status) {
   try {
-    console.warn("Telemetry delivery failed", service, status === undefined ? kind : status);
     if (!deliveryFailures.size) deliveryWindowStart = Date.now();
     const key = (service === "sentry" ? "sentry_" : "posthog_") + kind;
     deliveryFailures.set(key, Math.min((deliveryFailures.get(key) || 0) + 1, 1000000));
   } catch {
     /* Counting never changes delivery. */
+  }
+  try {
+    console.warn("Telemetry delivery failed", service, status === undefined ? kind : status);
+  } catch {
+    /* Logging is independent of the loss counter. */
   }
 }
 
@@ -611,8 +619,9 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
     const r = SERVER_ROUTE_SET.has(route) ? route : "other";
     const returned = kind === "returned";
     const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
-    const err_name = returned ? "none" : errorName(err);
-    const err_code = returned ? classifyError({ status: s }) : classifyError(err);
+    const { err_name, err_code } = returned
+      ? { err_name: "none", err_code: classifyError({ status: s }) }
+      : errorFields(err);
     const usage = env.MCP_USAGE;
     const counted = r !== "mcp" || !recorded;
     if (counted && env.MCP_METRICS === "on" && usage) {
@@ -932,7 +941,7 @@ export async function collect(request, env, ctx, card = false) {
   const overLimit = async (limiter, key) => {
     const waitStart = Date.now();
     const status = await limited(limiter, key);
-    noteUpstream(card ? "panel_events" : "events", "ratelimit", status === 503 ? "transport" : "2xx", Date.now() - waitStart);
+    if (env.PROBE !== "smoke") noteUpstream(card ? "panel_events" : "events", "ratelimit", status === 503 ? "transport" : "2xx", Date.now() - waitStart);
     if (status) {
       const replyHeaders = limitHeaders(status, headers);
       return status === 503 ? new Response(null, { status, headers: replyHeaders }) : reject(env, ctx, card, "rate", status, replyHeaders);
@@ -1029,7 +1038,7 @@ export async function collect(request, env, ctx, card = false) {
         stripUnsafeFields(e);
         const lostMsg = hadMsg && !Object.hasOwn(e, "err_msg");
         if (lostMsg) stripped++;
-        if (before - Object.keys(e).length > (lostMsg ? 1 : 0)) basicStripped++;
+        if (e.basic === true && before - Object.keys(e).length > (lostMsg ? 1 : 0)) basicStripped++;
         if (validEvent(e)) {
           // Collector-only field. Never trust a family supplied by the panel.
           if (ticket?.family) e.mcp_family = ticket.family;

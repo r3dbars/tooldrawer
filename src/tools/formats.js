@@ -19,10 +19,17 @@ export function phrases(words) {
   }
   return out;
 }
-export function timestamp(seconds, sep = ".") {
+
+export function subtitleMilliseconds(seconds) {
   // Compare in seconds because scaling can move a value onto or off a half millisecond.
   const whole = Math.floor(seconds * 1000);
-  const ms = seconds >= (whole + 0.5) / 1000 ? whole + 1 : whole;
+  return seconds >= (whole + 0.5) / 1000 ? whole + 1 : whole;
+}
+
+export const cueSeconds = seconds => subtitleMilliseconds(seconds) / 1000;
+
+export function timestamp(seconds, sep = ".") {
+  const ms = subtitleMilliseconds(seconds);
   const pair = (n) => String(Math.floor(n)).padStart(2, "0");
   return (
     pair(ms / 3600000) +
@@ -107,7 +114,9 @@ export function subtitles(rows, vtt = false) {
   return (
     (vtt ? "WEBVTT\n\n" : "") +
     rows
-      .filter((r) => r.text.trim())
+      // A blank payload line ends the cue in both formats.
+      .map(r => ({ ...r, text: r.text.trim().replace(/\r\n?/g, "\n").replace(/\n(?:[^\S\n]*\n)+/g, "\n") }))
+      .filter(r => r.text)
       .map(
         (r, i) =>
           i +
@@ -117,7 +126,7 @@ export function subtitles(rows, vtt = false) {
           " --> " +
           timestamp(r.end, sep) +
           "\n" +
-          (vtt ? escapeVttPayload(r.text.trim()) : r.text.trim()) +
+          (vtt ? escapeVttPayload(r.text) : r.text) +
           "\n",
       )
       .join("\n")

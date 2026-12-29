@@ -161,7 +161,7 @@ test("the privacy page discloses the server's random call ID on card runs", () =
 });
 
 test("the MCP disclosure agrees with basic card reporting and covers argument metadata", () => {
-  const start = source.indexOf("<summary>3. Remote MCP requests</summary>");
+  const start = source.indexOf("<summary>Remote MCP requests</summary>");
   assert.ok(start > 0);
   const section = source.slice(start, source.indexOf("</details>", start)).replace(/\s+/g, " ");
   assert.match(section, /argument names and types/);
@@ -178,7 +178,7 @@ test("the privacy page keeps its never-sent list", () => {
 });
 
 test("the privacy page discloses server failure records, their Sentry copy and the Worker's own log lines", () => {
-  const i = source.indexOf("<summary>8. Infrastructure</summary>");
+  const i = source.indexOf("<summary>Infrastructure</summary>");
   assert.ok(i > 0, "infrastructure section found");
   const infra = source.slice(i, source.indexOf("</details>", i + 1)).replace(/\s+/g, " ");
   for (const words of ["MCP request fails on the server", "sends that category to Sentry", "failed report deliveries",

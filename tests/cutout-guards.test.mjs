@@ -115,7 +115,7 @@ test("cutout keeps the original dimensions when a rotated photo is reduced durin
     status() {}, cleanup() {}, show(...nodes) { shown = nodes; },
   }, photo);
   assert.deepEqual(requested, [1024, 4096]);
-  assert.equal(shown[1].textContent, "Saved at 1024 × 4096. Your photo is 1050 × 4200.");
+  assert.equal(shown[1].textContent, "Saved at 1,024 × 4,096. Your photo is 1,050 × 4,200.");
 });
 
 test("leaving during transparent PNG preparation abandons the save but keeps the cutout for a retry", async t => {

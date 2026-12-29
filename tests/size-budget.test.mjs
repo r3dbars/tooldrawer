@@ -18,6 +18,9 @@ const kb = n => (n / 1024).toFixed(1) + " KB";
 test("generated bundle stays inside its size budget", { skip: !fs.existsSync(generatedPath) && "run npm run build:ui first" }, async () => {
   const gen = withBuildFiles(await import("../src/worker/html.generated.js"));
 
+  assert.match(gen.UI_HTML, /#td-panel-diagnostics/);
+  assert.doesNotMatch(gen.TOOLS_CSS, /#td-panel-diagnostics/);
+
   // The Worker parses this module on every cold start. Chunks and versioned
   // scripts and styles are static files in public/, so only the chat
   // resources and page templates stay inline.

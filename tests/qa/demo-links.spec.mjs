@@ -42,7 +42,7 @@ for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
   });
 }
 
-test("@example @search-pages video and recording guides offer the sample on the right tool", async ({ page, baseURL }) => {
+test("@example @search-pages video and recording guides point at the sample in the tool above", async ({ page, baseURL }) => {
   await page.setExtraHTTPHeaders(qaRunHeaders());
   for (const [from, id] of [
     ["/remove-filler-words", "edit-video"],
@@ -53,14 +53,15 @@ test("@example @search-pages video and recording guides offer the sample on the 
     ["/remove-background-music", "remove-music"],
   ]) {
     await page.goto(from + "?td_probe=audit");
-    const href = `/${id}#example`;
-    await page.locator(`#search-page a[href="${href}"]`).press("Enter");
-    await expect(page).toHaveURL(href);
+    await page.evaluate(() => { window.sameTool = true; });
+    await page.locator('#search-page a[href="#tool-panels"]').press("Enter");
+    await expect(page).toHaveURL(url => url.pathname === from && url.hash === "#tool-panels");
+    expect(await page.evaluate(() => window.sameTool), "the opened tool stays").toBe(true);
     const panel = page.locator(`main[data-panel="${id}"]:visible`);
     const sample = panel.getByRole("button", { name: "Try a sample", exact: true });
-    await expect(sample).toBeVisible();
+    await expect(sample).toBeInViewport();
     await expect(sample).toBeEnabled();
-    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", baseURL + "/" + id);
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", baseURL + from);
   }
 });
 

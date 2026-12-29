@@ -104,7 +104,7 @@ test("@upscale @error an oversized image never starts the model or silently shri
   await panel.locator('input[type="file"]').setInputFiles({
     name: "banner.png", mimeType: "image/png", buffer: Buffer.from(data, "base64"),
   });
-  await expect(panel.locator(".readout")).toContainText("too large to upscale. Crop it to");
+  await expect(panel.locator(".readout")).toContainText("banner.png is already large (1,025 × 150 px). Crop it to the part you want, then choose it again.");
   await expect(panel.getByText("Save PNG")).toHaveCount(0);
   expect(models).toEqual([]);
 });

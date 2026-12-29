@@ -142,7 +142,7 @@ async function prepare(request) {
       done += bytes.byteLength;
       if (performance.now() - lastCheck > 500) {
         lastCheck = performance.now();
-        status("Checking saved model · " + Math.floor(100 * (verifiedBytes + done) / total) + "%");
+        status("Checking saved model, " + Math.floor(100 * (verifiedBytes + done) / total) + "%");
       }
     }
     return true;
@@ -311,7 +311,7 @@ async function prepare(request) {
             postMessage({ transfer });
           } else
             status(
-              "Checking saved model · " +
+              "Checking saved model, " +
                 Math.floor((verifiedBytes / total) * 100) +
                 "%",
             );
@@ -781,7 +781,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
       );
       if ((i + 1) % 9 == 0) {
         states.push(x);
-        status("Reading your description · " + (i + 1) + "/27");
+        status("Reading your description, " + (i + 1) + "/27");
       }
       await flush(x, ...states);
       clear();
@@ -967,7 +967,7 @@ let theta=f32(coord)*pow(2000.,-f32(h%32u/2u)/16.);let other=i^1u;let signum=sel
       mu = a + ((4 - 10) * (b - a)) / 190;
     let sigmas = [1, 0.75, 0.5, 0.25, 0].map((t) => (t ? Math.exp(mu) / (Math.exp(mu) + 1 / t - 1) : 0));
     for (let i = 0; i < 4; i++) {
-      status("Drawing · Step " + (i + 1) + " of 4");
+      status("Drawing, step " + (i + 1) + " of 4");
       let v = await flux(z, prompt, sigmas[i]);
       z = op(N * 128, [z, v], `a[i]+b[i]*(${sigmas[i + 1] - sigmas[i]})`);
       await flush(z, prompt, positions, referenceTokens);

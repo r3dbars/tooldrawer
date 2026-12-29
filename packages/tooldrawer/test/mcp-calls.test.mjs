@@ -271,7 +271,7 @@ describe("MCP calls", () => {
       const { uri } = reply.content.find(part => part.type === "resource_link");
       const { manifestPath } = reply.structuredContent;
       const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-      assert.equal(uri, pathToFileURL(manifestPath).href);
+      assert.match(uri, /^tooldrawer:\/\/batch\/[0-9a-f-]{36}$/);
       await writeFile(manifestPath, "private replacement");
       const resource = await client.readResource({ uri });
       assert.equal(resource.contents[0].mimeType, "application/json");
@@ -283,7 +283,7 @@ describe("MCP calls", () => {
       assert.ok(!resource.contents[0].text.includes(JSON.stringify(path.join(inputs, "first.wav"))));
       await assert.rejects(client.readResource({ uri: pathToFileURL(path.join(inputs, "first.wav")).href }), /local file/i);
       await reconnect();
-      await assert.rejects(client.readResource({ uri }), /local file/i);
+      await assert.rejects(client.readResource({ uri }), /run_batch/);
     });
 
     it("keeps the earlier list after a refused rerun that never started", async () => {
@@ -314,7 +314,7 @@ describe("MCP calls", () => {
       stop.abort();
       await rerun;
       await until(({ state }) => state === "cancelled");
-      await assert.rejects(client.readResource({ uri }), /local file/i);
+      await assert.rejects(client.readResource({ uri }), /run_batch/);
     });
 
     it("refuses a plan it cannot run before writing anything", async () => {
@@ -376,7 +376,8 @@ describe("MCP calls", () => {
       const folder = JSON.stringify(dir).slice(1, -1);
       assert.ok(first.content[0].text.replaceAll(folder, "").length < 700, "100 files still make a short reply");
       const link = first.content.find((item) => item.type === "resource_link");
-      assert.deepEqual([link.uri, link.mimeType], [pathToFileURL(manifestPath).href, "application/json"]);
+      assert.match(link.uri, /^tooldrawer:\/\/batch\/[0-9a-f-]{36}$/);
+      assert.equal(link.mimeType, "application/json");
 
       const manifest = await readFile(manifestPath, "utf8");
       assert.doesNotThrow(() => JSON.parse(manifest));

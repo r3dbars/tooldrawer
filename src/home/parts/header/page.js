@@ -43,7 +43,6 @@ export const suitPage = (hd, dissolve, still) => {
   };
   watch(NAME, on => update({ named: on }), '-60px 0px 0px');
   watch(OFFER, on => update({ offered: on }));
-  watch('#open .hi,#end .hi,#lost .hi', on => hd.classList.toggle('calm', on));
   update();
   return update;
 };

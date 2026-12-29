@@ -144,13 +144,16 @@ test("@voice all 48 built-in takes play while inference is stalled and survive r
         player.addEventListener("playing", playing);
         document.querySelector("#v-playBtn").click();
       }));
-      expect(result[1]).toBeCloseTo(timing[key].reduce((a, b) => a + b) / 24000, 2);
+      // Rosie and Bruno take a breath of 0.352 s after each sentence but the last (quick-voices.js).
+      const breaths = /^quick_(rosie|bruno)-/.test(key) ? 8448 * (timing[key].length - 1) : 0;
+      const frames = timing[key].reduce((a, b) => a + b, breaths);
+      expect(result[1], key).toBeCloseTo(frames / 24000, 2);
       timings.push(result[0]);
       // These MP3s used to clip or cut to silence abruptly in the exported WAV.
       if (["quick_bruno-story", "quick_jasper-pitch", "quick_jasper-story"].includes(key)) {
         const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
         const check = inspectWav(bytes);
-        expect(check.format.frames).toBe(timing[key].reduce((a, b) => a + b, 0));
+        expect(check.format.frames).toBe(frames);
         expect(check.failed, key).toEqual([]);
         if (key === "quick_bruno-story") {
           // Lowering the gain alone leaves six identical samples at the peak.

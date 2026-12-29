@@ -6,12 +6,18 @@ const SEEK_TIMEOUT_MS = 5000;
 const MAX_VIDEO_SECONDS = MAX_VIDEO_MINUTES * 60;
 const MAX_AUDIO_DECODE_BYTES = 180 * 1024 * 1024;
 const BATCH_SIZE = 8;
+/** A picture up for longer than this stays up, in seconds. Ordinary video never waits so long. */
+export const HELD = 0.15;
 
 // Some MP4s start partway into the file clock. At loadedmetadata Chrome
 // still shows zero. Its first decoded picture tells us where zero really is.
 const starts = new WeakMap();
 
-export async function loadVideoMetadata(video, url, signal) {
+/**
+ * Opens a video. `start` is the player's time for the video's own zero. `span`, when given, reads from
+ * the file when its first track starts and its last one ends.
+ */
+export async function loadVideoMetadata(video, url, signal, span) {
   starts.delete(video);
   const meta = await new Promise((resolve, reject) => {
     const cleanup = () => {
@@ -37,7 +43,7 @@ export async function loadVideoMetadata(video, url, signal) {
       }
       if (duration > MAX_VIDEO_SECONDS) {
         reject(Object.assign(
-          new Error(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes long to search in this browser.`),
+          new Error(`This video is over ${MAX_VIDEO_MINUTES} minutes. Trim it, or choose a shorter one.`),
           { code: "too_large" },
         ));
         return;
@@ -64,9 +70,17 @@ export async function loadVideoMetadata(video, url, signal) {
     video.load();
   });
   if (video.readyState < 2) await seekVideo(video, 0.001, signal);
-  const start = video.currentTime > 0.001 ? video.currentTime : 0;
+  let { duration } = meta, start = video.currentTime > 0.001 ? video.currentTime : 0;
+  // When a video starts late, Chrome moves to where it does. Safari stays at zero and shows nothing
+  // until then. Both can count that empty time in the length.
+  const file = await span?.();
+  signal?.throwIfAborted();
+  if (file?.from > 0.001 && Math.abs(duration - file.to) < Math.abs(duration - (file.to - file.from))) {
+    start ||= file.from;
+    duration -= file.from;
+  }
   if (start) starts.set(video, start);
-  return { ...meta, start };
+  return { ...meta, duration, start };
 }
 
 export async function seekVideo(video, timeSec, signal) {
@@ -101,7 +115,7 @@ function seekFrame(video, timeSec, signal) {
     // index it at the requested time or offer it as a matching picture.
     const failed = () => {
       cleanup();
-      reject(Object.assign(new Error("Could not decode frames from this video."), { code: "decode_failed" }));
+      reject(Object.assign(new Error("Could not read the pictures in this video. Try an MP4 copy."), { code: "decode_failed" }));
     };
     const timer = setTimeout(failed, SEEK_TIMEOUT_MS);
     video.onseeked = () => {
@@ -166,27 +180,37 @@ export async function tryDecodeAudioRms(file, timestamps, stepSec, signal) {
   }
 }
 
+const tells = new WeakSet();
+
 /**
- * Whether a player shows a picture from after the time it was sent to. While one picture stays on
- * screen for long, Chrome can skip to the next one. Safari's engine shows the right picture.
+ * When the picture a player shows is from. Null when the player cannot say: Safari's engine gives the
+ * time the player is at. In other browsers the two are the same only as a picture comes up.
  */
-function skippedAhead(video) {
+export function shownTime(video) {
   let shown;
   try {
+    const from = video.currentTime;
     shown = new VideoFrame(video);
-    return shown.timestamp / 1e6 > video.currentTime + 0.005;
+    const at = shown.timestamp / 1e6;
+    if (video.paused && (at < from - 1e-5 || at > video.currentTime + 1e-5)) tells.add(video);
+    return tells.has(video) ? at : null;
   } catch {
-    return false; // Not every browser can say.
+    return null; // Not every browser has this.
   } finally {
     shown?.close();
   }
 }
 
+/** While one picture stays on screen for long, Chrome can skip to the next one. */
+const skippedAhead = video => shownTime(video) > video.currentTime + 0.005;
+
 /**
  * `pictureAt(t)` reads from the file the picture that belongs at a time, `{ sample, from }`, for the
  * times the player skips. Those frames also have `at`, where the player can show that picture.
+ * `pictureSince(t)` answers for a video that keeps a picture up for long. A player that cannot say what
+ * it shows may still have an old one up then, so held pictures are read from the file too, once each.
  */
-export async function scanFrames(file, video, timestamps, stepSec, { signal, ready, encode, thumbnail, pictureAt, onBatch, onFrame }) {
+export async function scanFrames(file, video, timestamps, stepSec, { signal, ready, encode, thumbnail, pictureAt, pictureSince, onBatch, onFrame }) {
   const clipCanvas = document.createElement("canvas");
   clipCanvas.width = CLIP_SIZE;
   clipCanvas.height = CLIP_SIZE;
@@ -195,7 +219,7 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, rea
   clipCtx.imageSmoothingQuality = "high";
 
   const frames = [];
-  let held;
+  let held, read;
   // Keep the full file read and audio decode out of session startup. Only
   // the browser panel may supply a pending init. CLI callers are ready.
   const decode = () => signal?.aborted ? null : tryDecodeAudioRms(file, timestamps, stepSec, signal);
@@ -208,21 +232,22 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, rea
       for (let i = 0; i < count; i++) {
         const t = timestamps[start + i];
         await seekVideo(video, t, signal);
-        const read = skippedAhead(video) && await pictureAt?.(t);
-        try {
-          if (read && read.from !== held?.from) {
-            await seekVideo(video, read.from + 0.001, signal);
-            held = { from: read.from, at: Math.max(0, read.from + (skippedAhead(video) ? -0.001 : 0.001)) };
-          }
-          signal?.throwIfAborted();
-          const draw = (g, width, height) => read ? read.sample.draw(g, 0, 0, width, height) : g.drawImage(video, 0, 0, width, height);
-          draw(clipCtx, CLIP_SIZE, CLIP_SIZE);
-          const rgba = clipCtx.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE).data;
-          pixels.set(rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE), i * stride);
-          frames.push({ t, thumb: thumbnail?.(draw), audioRms: null, ...(read && { at: held.at }) });
-        } finally {
-          if (read) read.sample.close();
+        const skipped = skippedAhead(video), from = !skipped && shownTime(video) === null ? await pictureSince?.(t) : null;
+        const still = from != null && t - from > HELD;
+        if (skipped || !still || !(Math.abs(read?.from - from) < 1e-6)) {
+          read?.sample.close();
+          read = (skipped || still) && await pictureAt?.(t) || null;
         }
+        if (skipped && read && read.from !== held?.from) {
+          await seekVideo(video, read.from + 0.001, signal);
+          held = { from: read.from, at: Math.max(0, read.from + (skippedAhead(video) ? -0.001 : 0.001)) };
+        }
+        signal?.throwIfAborted();
+        const draw = (g, width, height) => read ? read.sample.draw(g, 0, 0, width, height) : g.drawImage(video, 0, 0, width, height);
+        draw(clipCtx, CLIP_SIZE, CLIP_SIZE);
+        const rgba = clipCtx.getImageData(0, 0, CLIP_SIZE, CLIP_SIZE).data;
+        pixels.set(rgbToClipTensor(rgba, CLIP_SIZE, CLIP_SIZE), i * stride);
+        frames.push({ t, thumb: thumbnail?.(draw), audioRms: null, ...(skipped && read && { at: held.at }) });
         if (i + 1 < count) await onFrame?.(frames.length / timestamps.length);
       }
       if (start === 0 && ready) {
@@ -241,6 +266,7 @@ export async function scanFrames(file, video, timestamps, stepSec, { signal, rea
     if (rms?.length === frames.length) frames.forEach((f, i) => { f.audioRms = rms[i]; });
     return frames;
   } finally {
+    read?.sample.close();
     clipCanvas.width = clipCanvas.height = 0;
   }
 }

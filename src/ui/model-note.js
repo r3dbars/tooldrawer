@@ -93,7 +93,8 @@ async function storedVideo(bucket, remove, speechOnly = false) {
   const required = speechOnly ? files?.filter(f => f.path.startsWith("nano/")) : files;
   const keys = f => f.cacheParts?.urls ?? [f.url];
   if (remove && required) {
-    await Promise.all(required.flatMap(keys).map(url => cache.delete(url)));
+    // With the kept blocks of a file that never finished (kept-parts.js).
+    await Promise.all(required.flatMap(keys).map(url => cache.delete(url, { ignoreSearch: true })));
     return { ready: false, any: false };
   }
   const urls = [];
@@ -245,7 +246,8 @@ export function showModelNote(id, bar, instance) {
     attempted = true;
     const controller = running = new AbortController();
     if (!saved) remove.hidden = true;
-    meter.textContent = "Preparing model…";
+    // Shown only when the model is not saved yet.
+    showTransfer(meter, { received: 0, total: 1 });
     panel.hidden = true;
     // A saved copy loads quietly. A fast download can finish within a few
     // frames. Avoid moving the controls down and back up just to flash a
@@ -333,7 +335,7 @@ export function showModelNote(id, bar, instance) {
       remove.hidden = true;
       remove.title = "Delete " + model.name;
       remove.setAttribute("aria-label", remove.title);
-      status.classList.remove("ready");
+      status.classList.remove("ready", "missing");
       status.textContent = initial;
       if (model.list) {
         const items = [];
@@ -358,6 +360,8 @@ export function showModelNote(id, bar, instance) {
     if (!deleting) keepOffline(files.offline);
     remove.hidden = (!!running && !saved) || (!ready && !files.any);
     status.classList.toggle("ready", ready || used);
+    // Read by the progress meter (model-progress.js).
+    status.classList.toggle("missing", !(ready || saved || used));
     const text = ready ? "Ready on this device" : saved ? "Saved on this device" : used ? "" : initial;
     if (status.textContent !== text) status.textContent = text;
     clearTimeout(timer);

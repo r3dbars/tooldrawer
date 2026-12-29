@@ -40,7 +40,7 @@ test("six named native choices send exact output dimensions without a reference"
   for (const option of size.children) {
     size.value = option.value;
     const [width, height] = size.value.split("x").map(Number);
-    assert.ok(option.textContent.endsWith(width + " × " + height));
+    assert.ok(option.textContent.endsWith(", " + width.toLocaleString("en-US") + " × " + height.toLocaleString("en-US")));
     assert.deepEqual(panel.options(), { width, height });
   }
   assert.equal(field.getAttribute("aria-label"), "Describe your image");

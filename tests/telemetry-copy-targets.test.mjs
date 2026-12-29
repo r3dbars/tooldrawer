@@ -33,9 +33,10 @@ registerHooks({
               terminate() {},
             });
             export const loadVideoMetadata = async () => ({ duration: 20, width: 320, height: 180 });
-            export const captureFramePng = async () => new Blob([new Uint8Array(8)], { type: "image/png" });
+            export const captureFramePng = async () => ({ blob: new Blob([new Uint8Array(8)], { type: "image/png" }), time: 1 });
             export const rasterReferenceImage = async () => ({ pixels: new Float32Array(3), preview: "" });
             export const trimMomentClip = async () => ({ blob: new Blob([new Uint8Array(8)], { type: "video/mp4" }), ext: "mp4" });
+            export const fileSpan = null, findCut = async () => null, pictureSince = null, pictureAt = null, showAt = null, watchJumps = player => ({ get time() { return player.currentTime; }, async done() {} });
           `),
       };
     }

@@ -123,6 +123,188 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     h.assertNotProtected("no turns or edits to lose");
   });
 
+  const names = h => h.container.querySelectorAll(".is-chip-name").map(input => input.value);
+  const badges = h => h.container.querySelectorAll(".is-turn-badge");
+  const move = (h, row, value) => { const badge = badges(h)[row]; badge.value = value; badge.onchange(); };
+  const saved = async (t, h, label) => {
+    let blob;
+    h.setObjectUrlHook(b => { blob = b; return "blob:saved"; });
+    h.findBtn(label).click();
+    await settle();
+    return blob.text();
+  };
+
+  await suite.test("a recording becomes named turns, and every saved file holds them", async t => {
+    const h = await openHarness(t);
+    await h.load("dialogue.wav");
+    assert.doesNotMatch(h.container.textContent, /hit a problem and stopped/);
+    h.renameFirst("Host");
+    const second = h.container.querySelectorAll(".is-chip-name")[1];
+    second.value = "Guest";
+    second.dispatchEvent(new Event("blur"));
+    const wanted = ["Host", "Guest", "Host"];
+    const { turns } = JSON.parse(await saved(t, h, "Save JSON"));
+    assert.deepEqual(turns.map(({ speaker, start, end }) => [speaker, start, end]), [["Host", 0.2, 3.1], ["Guest", 3.4, 6.3], ["Host", 6.6, 9.2]]);
+    for (const [label, time] of [["Save SRT", "00:00:03,400 --> 00:00:06,300"], ["Save VTT", "00:00:03.400 --> 00:00:06.300"], ["Save TXT", "0:03"]]) {
+      const text = await saved(t, h, label);
+      assert.deepEqual(text.match(/Host|Guest/g), wanted, label);
+      assert.ok(text.includes(time), `${label} has the second turn's time: ${text}`);
+    }
+  });
+
+  await suite.test("a turn can go to someone the model missed, and Undo takes them away again", async t => {
+    const h = await openHarness(t);
+    await h.load("dialogue.wav");
+    assert.equal(badges(h)[0].options.at(-1).textContent, "Someone else");
+    move(h, 0, "someone-else");
+    assert.deepEqual(names(h), ["Speaker 1", "Speaker 2", "Speaker 3"]);
+    assert.equal(h.container.querySelector(".is-turn").dataset.speakerId, "speaker_3");
+    assert.deepEqual(JSON.parse(await saved(t, h, "Save JSON")).turns.map(turn => turn.speaker), ["Speaker 3", "Speaker 2", "Speaker 1"]);
+    h.findBtn("Undo").click();
+    assert.deepEqual(names(h), ["Speaker 1", "Speaker 2"]);
+    move(h, 0, "someone-else");
+    move(h, 0, "speaker_2");
+    assert.deepEqual(names(h), ["Speaker 1", "Speaker 2"], "an added speaker without a turn goes away");
+  });
+
+  await suite.test("eight speakers leave no room for someone else", async t => {
+    const h = await openHarness(t);
+    const turns = Array.from({ length: 9 }, (_, i) => ({
+      id: `turn_${i + 1}`, speakerId: "speaker_1", speaker: "Speaker 1", start: i, end: i + 0.9, durationSec: 0.9, overlap: false,
+    }));
+    fake.runDiarizationInWorker = async () => ({
+      durationSec: 12, speakerCount: 1, transcriptAligned: false, turns, speakers: [{ id: "speaker_1", label: "Speaker 1", color: "#0072B2" }],
+    });
+    await h.load("panel.wav");
+    for (let row = 1; row < 8; row++) move(h, row, "someone-else");
+    assert.equal(names(h).length, 8);
+    assert.ok(!badges(h)[8].options.some(option => option.value === "someone-else"));
+  });
+
+  await suite.test("two speakers with one name can be merged, and Undo splits them", async t => {
+    const h = await openHarness(t);
+    await h.load("dialogue.wav");
+    const row = h.container.querySelector(".is-same");
+    assert.equal(row.hidden, true);
+    h.renameFirst(" speaker 2 ");
+    t.mock.timers.tick(60);
+    await settle();
+    assert.equal(row.hidden, false);
+    assert.equal(row.querySelector("span").textContent, "Two speakers are called speaker 2.");
+    h.findBtn("Merge them").click();
+    assert.equal(row.hidden, true);
+    assert.deepEqual(names(h), ["speaker 2"]);
+    h.findBtn("Undo").click();
+    assert.equal(row.hidden, false);
+    assert.deepEqual(names(h), ["speaker 2", "Speaker 2"]);
+    h.findBtn("Undo").click();
+    assert.equal(row.hidden, true);
+  });
+
+  await suite.test("a second tap stops the playing turn, and the stop mark follows the sound", async t => {
+    const h = await openHarness(t);
+    await h.load("dialogue.wav");
+    const media = h.container.querySelector("audio");
+    const marked = () => h.container.querySelectorAll(".is-turn").findIndex(row => row.querySelector(".is-turn-stop"));
+    const play = row => h.container.querySelectorAll(".is-turn-play")[row];
+    assert.equal(marked(), -1);
+    play(0).click();
+    media.dispatchEvent(new Event("play"));
+    assert.equal(marked(), 0);
+    assert.match(play(0).attributes["aria-label"], /^Stop Speaker 1/);
+    media.currentTime = 4;
+    media.dispatchEvent(new Event("play"));
+    assert.equal(marked(), 1);
+    assert.match(play(0).attributes["aria-label"], /^Play Speaker 1/);
+    play(1).click();
+    media.dispatchEvent(new Event("pause"));
+    assert.equal(media.paused, true);
+    assert.equal(marked(), -1);
+    assert.match(play(1).attributes["aria-label"], /^Play Speaker 2/);
+  });
+
+  const phrases = ["The gate opens at noon.", "Bring the blue ticket.", "See you there."];
+  const engineThat = run => {
+    const made = [];
+    fake.createEngine = (kind, options) => {
+      made.push({ kind, options, cleared: 0 });
+      const mine = made.at(-1);
+      return { run: (...args) => run(...args), clear: () => { mine.cleared++; mine.drop?.(); } };
+    };
+    return made;
+  };
+  const longClip = () => { fake.decodeMediaTo16k = async () => new Float32Array(12 * 16000).fill(0.2); };
+  const ready = async (t, h) => { await settle(); t.mock.timers.tick(60); await settle(); };
+
+  await suite.test("Add the words puts each turn's words beside its speaker and in the saved files", async t => {
+    const h = await openHarness(t);
+    longClip();
+    let at = 0;
+    const made = engineThat(async (_pcm, onProgress) => { onProgress({ phase: "ready" }); return { text: phrases[at++] }; });
+    await h.load("private-interview-42.wav");
+    h.renameFirst("Mara");
+    assert.equal(made.length, 0, "nothing loads before the press");
+    h.findBtn("Add the words").click();
+    await ready(t, h);
+    assert.deepEqual(made.map(engine => [engine.kind, engine.options.tool]), [["transcribe", "identify-speakers"]]);
+    assert.ok(made[0].cleared, "the model is let go");
+    assert.equal(h.container.querySelector(".is-words"), null);
+    assert.equal(h.findBtn("Add the words").hidden, true);
+    const text = await saved(t, h, "Save TXT");
+    assert.match(text, /Mara: The gate opens at noon\.[\s\S]*Speaker 2: Bring the blue ticket\.[\s\S]*Mara: See you there\./);
+    assert.doesNotMatch(JSON.stringify(h.entries), /gate opens|blue ticket|Mara|private-interview/);
+    h.findBtn("Undo").click();
+    assert.doesNotMatch(h.container.textContent, /blue ticket/);
+    assert.equal(names(h)[0], "Mara");
+    assert.equal(h.findBtn("Add the words").hidden, false);
+  });
+
+  await suite.test("a failed try keeps the speakers and their edits, and the next one carries on", async t => {
+    const h = await openHarness(t);
+    longClip();
+    await h.load("dialogue.wav");
+    h.renameFirst("Mara");
+    h.findBtn("Add the words").click();
+    await ready(t, h);
+    assert.match(h.inlineNote().textContent, /Check your connection.*Your speakers are still here/);
+    let at = 0;
+    engineThat(async () => {
+      if (at === 1) { at++; throw new Error("ORT failed"); }
+      return { text: phrases[at++ ? 1 : 0] };
+    });
+    h.findBtn("Add the words").click();
+    await ready(t, h);
+    assert.match(h.inlineNote().textContent, /model stopped.*still here/);
+    assert.equal(names(h)[0], "Mara");
+    assert.equal(h.container.querySelectorAll(".is-turn").length, 3);
+    assert.equal(h.findBtn("Add the words").disabled, false);
+    h.findBtn("Add the words").click();
+    await ready(t, h);
+    assert.match(h.container.textContent, /gate opens at noon.*blue ticket/s);
+    assert.equal(at, 4, "the first turn was not heard again");
+  });
+
+  await suite.test("Cancel, a transcript file and Start over each stop the words being added", async t => {
+    for (const how of ["cancel", "attach", "start over"]) {
+      const h = await openHarness(t, { useMockTimers: how === "cancel" });
+      longClip();
+      const made = engineThat(() => new Promise((_done, fail) => { made.at(-1).drop = () => fail(new DOMException("Stopped", "AbortError")); }));
+      await h.load("dialogue.wav");
+      h.findBtn("Add the words").click();
+      await settle();
+      assert.equal(h.container.querySelector(".is-words .td-meter > span")?.textContent ?? "Preparing model", "Preparing model");
+      if (how === "cancel") h.findBtn("Cancel", h.container.querySelector(".is-words")).click();
+      if (how === "attach") await attach(h, new File(["1\n00:00:00,500 --> 00:00:02,000\nFrom a file.\n"], "words.srt"));
+      if (how === "start over") h.findBtn("Start over").click();
+      await settle();
+      assert.ok(made[0].cleared, how);
+      assert.equal(h.container.querySelector(".is-words"), null, how);
+      if (how === "cancel") assert.equal(h.inlineNote().hidden, true);
+      if (how === "attach") assert.match(h.container.textContent, /From a file/);
+      if (how !== "start over") assert.equal(h.container.querySelectorAll(".is-chip").length > 0, true);
+    }
+  });
+
   await suite.test("legitimate browser save clears unsaved guard synchronously, updates saveNotice, and keeps telemetry private", async (t) => {
     const h = await openHarness(t, { standalone: true });
     await h.load("private-interview-42.wav");
@@ -138,7 +320,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     h.findBtn("Save JSON").click();
     assert.equal(h.downloads.length, 1);
     assert.equal(h.downloads[0].download, "private-interview-42-speakers.json");
-    assert.equal(h.saveNotice.textContent, "Download started");
+    assert.equal(h.saveNotice.textContent, "Saved");
 
     // Legitimate browser save clears dirty immediately without waiting on microtasks.
     h.assertNotProtected("after successful browser save");
@@ -210,6 +392,86 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
 
     h.findBtn("Save JSON").click();
     h.assertNotProtected("saving aligned transcript clears guard");
+  });
+
+  await suite.test("corrections stay when a transcript is attached or replaced, and Undo goes back past it", async t => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("corrected.wav");
+    const speakers = () => h.container.querySelectorAll(".is-turn").map((row) => row.dataset.speakerId);
+    const pick = (row, id) => {
+      const badge = h.container.querySelectorAll(".is-turn-badge")[row];
+      badge.value = id;
+      badge.onchange();
+    };
+    const srt = (lines) => new File([lines.map(([a, b, text], i) => `${i + 1}\n00:00:0${a},000 --> 00:00:0${b},000\n${text}\n`).join("\n")], "words.srt");
+    const undo = h.findBtn("Undo");
+    h.renameFirst("Host");
+    pick(1, "speaker_1");
+    assert.deepEqual(speakers(), ["speaker_1", "speaker_1", "speaker_1"]);
+    await attach(h, srt([[1, 3, "First line."], [4, 6, "Second line."], [7, 9, "Third line."]]));
+    assert.match(h.container.textContent, /Second line/);
+    assert.deepEqual(speakers(), ["speaker_1", "speaker_1", "speaker_1"], "the correction survives");
+    assert.equal(h.container.querySelector(".is-chip-name").value, "Host");
+    assert.ok(h.findBtn("Replace transcript"));
+    await attach(h, srt([[1, 3, "First line."], [4, 6, "Second line, checked."]]));
+    assert.deepEqual(speakers(), ["speaker_1", "speaker_1"]);
+
+    undo.click();
+    assert.match(h.container.textContent, /Third line/);
+    assert.doesNotMatch(h.container.textContent, /checked/);
+    assert.equal(undo.attributes["aria-label"], "Undo last transcript");
+    undo.click();
+    assert.doesNotMatch(h.container.textContent, /First line/);
+    assert.ok(h.findBtn("Attach transcript"));
+    assert.deepEqual(speakers(), ["speaker_1", "speaker_1", "speaker_1"], "Undo takes back the transcript, not the correction");
+    undo.click();
+    assert.deepEqual(speakers(), ["speaker_1", "speaker_2", "speaker_1"]);
+    undo.click();
+    assert.equal(undo.hidden, true);
+    h.assertNotProtected("everything was undone");
+  });
+
+  await suite.test("closing the page asks first while a name or a correction is not saved", async t => {
+    const h = await openHarness(t, { standalone: true });
+    await h.load("names.wav");
+    assert.equal(h.leaving(), false, "nothing to lose yet");
+    const field = h.container.querySelector(".is-chip-name");
+    document.activeElement = field;
+    assert.equal(h.leaving(), false, "a name nobody changed");
+    field.value = "Host";
+    assert.equal(h.leaving(), true, "a name still being typed");
+    document.activeElement = null;
+    h.renameFirst("Host");
+    assert.equal(h.leaving(), true, "a finished name");
+    h.findBtn("Save TXT").click();
+    assert.equal(h.leaving(), false, "saved");
+    h.reassignFirstTurn("speaker_2");
+    assert.equal(h.leaving(), true, "a correction");
+    h.findBtn("Undo").click();
+    assert.equal(h.leaving(), false, "undone, back to what was saved");
+    h.reassignFirstTurn("speaker_2");
+    h.findBtn("Start over").click();
+    h.dialogBtn("Discard edits").click();
+    assert.equal(h.leaving(), false, "started over on purpose");
+  });
+
+  await suite.test("the title names the recording, not the transcript that came with it", async t => {
+    const h = await openHarness(t);
+    const title = () => h.container.querySelector(".filename").textContent;
+    const words = new File(["1\n00:00:01,000 --> 00:00:03,000\nHello.\n"], "interview.srt");
+    await h.load("interview.wav", [words]);
+    assert.equal(title(), "interview.wav");
+    h.drawer.acceptFiles([words, audioClip("first-in-the-list.wav")]);
+    h.findBtn("Discard edits")?.click();
+    assert.equal(title(), "first-in-the-list.wav");
+    await settle();
+  });
+
+  await suite.test("in a chat the page is not ours to hold", async t => {
+    const h = await openHarness(t, { standalone: false });
+    await h.load("names.wav");
+    h.renameFirst("Host");
+    assert.equal(h.leaving(), false);
   });
 
   await suite.test("an attachment that finishes after switching tools cannot replace the timeline or clear Undo", async t => {
@@ -286,7 +548,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     h.findBtn("Save JSON").click();
     await settle();
 
-    assert.equal(h.saveNotice.textContent, "", "failed browser save must not show Download started");
+    assert.equal(h.saveNotice.textContent, "", "failed browser save must not show Saved");
     assert.equal(h.inlineNote().hidden, false, "failed save should show inline recovery note");
     assert.match(h.inlineNote().textContent, /Could not save|Try again|Copy/i);
     const exportErrors = h.entries.filter((e) => e.event === "error" && e.action === "export");
@@ -362,7 +624,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     h.dialogBtn("Keep editing", replaceGuard).click();
     assert.equal(h.unsavedDialog(), null);
 
-    h.dialogBtn("Close", h.hostSaveDialog()).click();
+    h.dialogBtn("Cancel", h.hostSaveDialog()).click();
     await settle();
     assert.equal(h.hostSaveDialog(), null);
     h.assertProtected("after host save declined");
@@ -371,7 +633,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     host = installHost(t);
     h.findBtn("Save SRT").click();
     await settle();
-    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    h.dialogBtn("Save", h.hostSaveDialog()).click();
     await until(() => host.calls.length === 1, "host downloadFile call");
     h.assertProtected("while host downloadFile call is pending/unresolved");
 
@@ -386,7 +648,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     host = installHost(t, { handler: (c) => c.resolve({ isError: true }) });
     h.findBtn("Save VTT").click();
     await settle();
-    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    h.dialogBtn("Save", h.hostSaveDialog()).click();
     await until(() => h.hostSaveDialog()?.querySelectorAll("button").some((b) => b.textContent === "Close"), "refusal fallback");
     h.dialogBtn("Close", h.hostSaveDialog()).click();
     await settle();
@@ -396,7 +658,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     host = installHost(t, { handler: (c) => c.reject(new Error("transport broken")) });
     h.findBtn("Save TXT").click();
     await settle();
-    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    h.dialogBtn("Save", h.hostSaveDialog()).click();
     await until(() => h.hostSaveDialog()?.querySelectorAll("button").some((b) => b.textContent === "Close"), "rejection fallback");
     h.dialogBtn("Close", h.hostSaveDialog()).click();
     await settle();
@@ -408,7 +670,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     });
     h.findBtn("Save JSON").click();
     await settle();
-    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    h.dialogBtn("Save", h.hostSaveDialog()).click();
     await until(() => h.hostSaveDialog()?.querySelectorAll("button").some((b) => b.textContent === "Close"), "timeout fallback");
     h.dialogBtn("Close", h.hostSaveDialog()).click();
     await settle();
@@ -426,7 +688,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
     host = installHost(t, { handler: (c) => c.resolve({ isError: false }) });
     h.findBtn("Save JSON").click();
     await settle();
-    h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+    h.dialogBtn("Save", h.hostSaveDialog()).click();
     await settle();
     assert.equal(h.saveNotice.textContent, "Saved");
     h.assertNotProtected("after confirmed host save");

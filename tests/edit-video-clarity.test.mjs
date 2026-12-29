@@ -13,6 +13,10 @@ import {
 import { format, packClarity } from "../scripts/pack-clarity.mjs";
 import { checkManifest } from "../scripts/add-model.mjs";
 import { clock } from "./helpers.mjs";
+import { OUR_COPIES } from "../src/tools/origin-assets.js";
+
+// These tests cover the publisher's copy. tests/our-copies.test.mjs covers ours.
+OUR_COPIES.clear();
 
 const [[name, model]] = Object.entries(origin);
 const [[path, file]] = Object.entries(model.files);

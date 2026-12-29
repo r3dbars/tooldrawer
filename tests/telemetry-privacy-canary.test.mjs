@@ -444,6 +444,8 @@ test("canary keys and values on every event type and action reach no sink", asyn
           if (basic && (!basicEvent(event, action) || event === "control" || event === "audio_control")) continue;
           const e = baseEvent(event, action, surface, basic);
           if (event === "host" && action === "linked" && surface !== "panel") continue;
+          // Only a website can find an unfinished run again. The collector refuses it from a card.
+          if (event === "run_interrupted" && surface === "panel") { assert.ok(!validEvent({ ...e }), "card " + e.action); continue; }
           assert.ok(validEvent({ ...e }), `base ${surface} ${basic ? "basic" : "detailed"} ${event}/${e.action}`);
           plain.push(e);
           dirty.push({ ...e, id: randomUUID(), ...junk });

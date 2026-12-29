@@ -115,7 +115,7 @@ test("a cutout round trip preserves transparency, export size and the previous r
   openLocal("upscale");
   await remove.onclick();
   assert.equal(active, "cutout");
-  assert.equal(transfers[1].file.name, "kite-cutout-upscaled.png");
+  assert.equal(transfers[1].file.name, "kite-cutout-upscaled-16.png");
   assert.deepEqual(await transfers[1].file.bytes(), await saved[0].blob.bytes());
   const dialog = () => document.body.querySelector("dialog");
   button(dialog(), "Keep this one").click();
@@ -137,7 +137,7 @@ test("a cutout round trip preserves transparency, export size and the previous r
   button(dialog(), "Replace result").click();
   await ready();
   await button(cutout, "Save transparent PNG").onclick();
-  assert.equal(saved.at(-1).name, "kite-cutout-upscaled-cutout.png");
+  assert.equal(saved.at(-1).name, "kite-cutout-upscaled-16-cutout.png");
   assert.deepEqual(await saved.at(-1).blob.bytes(), await cutoutResult.bytes());
   openLocal("upscale");
   assert.equal(width.valueAsNumber, 16);
@@ -151,4 +151,21 @@ test("a cutout round trip preserves transparency, export size and the previous r
   assert.equal(dialog(), null);
   assert.equal(button(upscale, "Remove background"), undefined);
   assert.ok(button(upscale, "Save PNG"));
+
+  // The next photo starts with the background picked last.
+  const pressed = () => cutout.querySelectorAll("button").filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.textContent);
+  openLocal("cutout");
+  for (const color of ["Dark", "Transparent"]) {
+    button(cutout, color).click();
+    tools.cutout.acceptFiles([new File([png(8, 4, Buffer.alloc(128, 255))], "sail.png", { type: "image/png" })], { via: "drop" });
+    await ready();
+    assert.deepEqual(pressed(), [color]);
+    // The one save key on screen names that background, and the handoff stays transparent.
+    const keys = cutout.querySelectorAll("button").filter(b => b.textContent.startsWith("Save") && !b.hidden).map(b => b.textContent);
+    assert.deepEqual(keys, [color === "Dark" ? "Save with dark background" : "Save transparent PNG"]);
+    await button(cutout, "Upscale transparent PNG").onclick();
+    await ready();
+    assert.deepEqual(await transfers.at(-1).file.bytes(), await cutoutResult.bytes());
+    openLocal("cutout");
+  }
 });

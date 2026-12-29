@@ -117,7 +117,7 @@ test("the coverage launcher respects Do Not Track even for its local audit captu
 test("missing real TinyCLIP and SCNet pins fail the run and identify both gaps without a report", t => {
   const { root } = caches(t);
   const result = spawnSync(process.execPath, [script, "--tools", "find-moments,remove-music", "--port", "9401"],
-    { cwd: root, encoding: "utf8", timeout: 10000 });
+    { cwd: root, env: { ...process.env }, encoding: "utf8", timeout: 10000 });
   assert.equal(result.status, 1, result.stderr);
   const { cli, summary } = JSON.parse(readFileSync(join(root, "dist/telemetry-coverage/9401/matrix.json")));
   assert.equal(summary.cli.complete, 0);

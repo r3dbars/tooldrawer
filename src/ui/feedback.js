@@ -103,8 +103,8 @@ export function createAuditions(assetBase, pause, showError) {
       if (sampleAudio !== clip) return;
       reportError("playback", err);
       stopAudition();
-      showError("Couldn’t play this sample. Try again.");
+      showError("Couldn’t play this sample. Check your connection, then press it again.");
     }
   }
-  return {stop: stopAudition, hear};
+  return {stop: stopAudition, hear, isCurrent: button => listening === button};
 }

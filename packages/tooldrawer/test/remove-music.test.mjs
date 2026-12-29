@@ -4,6 +4,7 @@ import { getCacheDir } from "../src/core/cache-dir.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { syncBuiltinESMExports } from "node:module";
+import { serializeError } from "../src/core/errors.mjs";
 import { OutputRecoveryError, sha256, withOutputGroup } from "../src/core/io.mjs";
 import fs, { constants, copyFile, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
@@ -598,7 +599,7 @@ test("removeMusic rolls back both stems on cancellation or full disk and reports
         if (fault === "cancel") assert.equal(err.name, "AbortError");
         if (fault === "full") {
           assert.equal(err.code, "ENOSPC");
-          assert.match(err.hint, /disk space/i);
+          assert.match(serializeError(err).error.hint, /^Free up space/);
         }
         if (fault === "recovery") {
           assert.ok(err instanceof OutputRecoveryError);

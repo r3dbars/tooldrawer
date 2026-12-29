@@ -22,7 +22,7 @@ import {
   originUrlOf,
   resolveTransferAccounting,
 } from "../shared/delivery-policy.js";
-import { fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, inspectCachedCopies, isInsideDir, readVerifiedCacheFile, saveModel, sweepCacheDebris } from "./assets.mjs";
+import { downloadFailure, fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, inspectCachedCopies, isInsideDir, readVerifiedCacheFile, saveModel, sweepCacheDebris } from "./assets.mjs";
 import { assetLookup, download as measureDownload } from "./diagnostics.mjs";
 import { networkError, ToolError } from "./errors.mjs";
 import { atomicWriteFile, sha256, stderrLog } from "./io.mjs";
@@ -302,7 +302,7 @@ async function download(model, dir, options) {
       error.fallbacks = fallbacks;
       if (error.details && typeof error.details === "object") error.details = { ...error.details, fallbacks };
     }
-    throw error;
+    throw downloadFailure(error, { ...keyAndFile(model), canResume: Boolean(dir) });
   }
 }
 
@@ -313,7 +313,7 @@ function warnUnsaved(dir) {
   warned = true;
 }
 
-export function fetchOriginModel(folder, toolTitle, model, options = {}) {
+export function fetchOriginModel(folder, _toolTitle, model, options = {}) {
   const { offline = false, offlineHint, onProgress, signal } = options;
   const { modelKey, fileName } = keyAndFile(model);
   const get = async dir => await measureDownload(async () => await download(model, dir, options), []);
@@ -325,8 +325,9 @@ export function fetchOriginModel(folder, toolTitle, model, options = {}) {
     const saved = await findSaved(folder, model, { repair: true });
     if (saved) return done(saved, true);
     if (offline) {
-      throw coded(networkError(`${toolTitle}'s models are not on this computer yet, and offline mode is on.`,
-        offlineHint ?? "Run it once with offline mode off, or run `tooldrawer cache prepare` while online.", { model: model.name }), "offline");
+      // Each tool keeps its models in a folder with its command's name.
+      throw coded(networkError("This tool's model is not on this computer yet, and offline mode is on.",
+        offlineHint ?? `While online, run \`tooldrawer cache prepare ${folder}\`, then try again offline.`, { model: model.name }), "offline");
     }
     let entered = false;
     try {
@@ -356,8 +357,20 @@ export function fetchOriginModel(folder, toolTitle, model, options = {}) {
   }, [], { key: modelKey, file: fileName, engine: options.engine });
 }
 
+/** The files that still have to be fetched, for the progress line. Compares sizes only. */
+export async function announceOriginDownloads(folder, models, { offline, onProgress, signal } = {}) {
+  if (offline || !onProgress) return;
+  const downloads = [];
+  for (const model of models) {
+    const copies = places(folder, model).map(path => ({ path, bytes: model.bytes, sha256: model.sha256 }));
+    if ((await inspectCachedCopies(copies, { sizeOnly: true, signal })).status !== "found") downloads.push({ ...keyAndFile(model), total: model.bytes });
+  }
+  if (downloads.length) onProgress({ stage: "download", downloads });
+}
+
 export async function prepareOriginModels(folder, toolTitle, pins, options = {}) {
   const files = [];
+  await announceOriginDownloads(folder, expandOriginModels(pins), options);
   for (const model of expandOriginModels(pins)) {
     const { path, cached } = await fetchOriginModel(folder, toolTitle, model, options);
     files.push({ name: model.name, sha256: model.sha256, bytes: model.bytes, path, cached });

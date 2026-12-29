@@ -14,6 +14,8 @@ export const MAX_RECORDING_MINUTES = 60;
 export const MAX_VIDEO_MINUTES = 30;
 
 // Image Upscaler. Same 4× Real-ESRGAN path on the website, in chat and in the CLI.
+// The pixel limit is for the CLI and for phones and tablets, until a larger photo has been tried on
+// a real one. The website and chat take any photo within the side limit on a computer.
 export const MAX_UPSCALE_MB = 12;
 export const MAX_UPSCALE_SIDE = 1024;
 export const MAX_UPSCALE_PIXELS = 600000;

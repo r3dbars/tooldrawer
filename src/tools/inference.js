@@ -61,12 +61,14 @@ export function workerError(data) {
   return error;
 }
 
-export function inference(model, threads, repair, restoreInterior, second) {
+export function inference(model, threads, repair, finish, second) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, savedOnly = false, RawImage, lib, checker, imported = false, skipped = false;
   // Whether this load reached its ONNX session, and how many of those failed.
   let session = false, failures = 0;
+  // Loading before there is a photo. Its failure is never shown.
+  let early = false;
   // Background Remover's second opinion (cutout-holes.js): only when the
   // first mask has a hole inside the subject, load IS-Net once and fill the
   // holes it sees as subject. Any failure keeps the first mask as it is.
@@ -89,7 +91,7 @@ export function inference(model, threads, repair, restoreInterior, second) {
           if (self.tdMeasured || p.status !== "progress" || !p.loaded) return;
           sizes.set(p.file, p.loaded);
           const mb = Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6);
-          self.postMessage({ status: "Double-checking with a second model · " + mb + " MB" });
+          self.postMessage({ status: "Double-checking with a second model, " + mb + " MB" });
         },
       }).catch(async (e) => {
         checker = null;
@@ -142,7 +144,8 @@ export function inference(model, threads, repair, restoreInterior, second) {
     } catch {
       // Take the library and its WASM from the same backup host.
       host = "https://fastly.jsdelivr.net/";
-      lib = await import(host + library);
+      // import() hides the server's answer. In a job, ask for it, so a failing server is not called a lost connection.
+      lib = await import(host + library).catch(async e => { throw early ? e : Object.assign(e, { status: (await fetch(host + library).catch(() => e)).status }); });
     }
     const { env, pipeline } = lib;
     imported = true;
@@ -165,7 +168,7 @@ export function inference(model, threads, repair, restoreInterior, second) {
             sizes.set(p.file, p.loaded);
             self.postMessage({
               status:
-                "Loading model · " +
+                "Preparing model, " +
                 Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
                 " MB",
             });
@@ -185,6 +188,7 @@ export function inference(model, threads, repair, restoreInterior, second) {
   self.onmessage = async ({ data: { input, cached, prepare, preload, backup } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
     let stage = ready ? "model_infer" : "model_fetch";
+    early = prepare || preload;
     try {
       if (backup) self.tdDelivery.backup = backup;
       // A preload can ask for saved weights only (ctx.savedOnly), never a download.
@@ -256,7 +260,7 @@ export function inference(model, threads, repair, restoreInterior, second) {
         if (own) a = Math.round((a * own[j]) / 255);
         px[i] = a;
       }
-      if (step && !own) restoreInterior(px, image.width, image.height);
+      if (step && !own) finish(px, image.width, image.height);
       self.postMessage({ result: await image.toBlob("image/png"), ...holes });
     } catch (e) {
       self.postMessage({ errorName: e.name, errorStage: stage, errorCode: typeof e.code === "string" ? e.code : undefined,
@@ -287,10 +291,22 @@ export function secondGuard(nav) {
   const ua = String(nav?.userAgent || "");
   return /iPhone|iPad|iPod|Android/.test(ua) || (/Macintosh/.test(ua) && nav?.maxTouchPoints > 1) || !!nav?.userAgentData?.mobile;
 }
+// The photo's last steps (last-steps.js). A picture is whole without them, so a
+// download that fails or stalls only leaves them out, and the next worker asks again.
+// `bare` holds the workers made without them.
+let steps;
+const bare = new WeakSet();
+async function loadSteps(tool) {
+  try {
+    return steps ??= await import("./last-steps.js");
+  } catch (error) {
+    report("network", error, { tool, fallback: true });
+  }
+}
 // The cutout worker program: OR-MBG, and IS-Net as its second opinion when
 // the manifest pins it, both through verified delivery. IS-Net's compact file
 // comes first, decoded in the worker; the original file is its fallback.
-export function cutoutScript(models) {
+export function cutoutScript(models, steps) {
   const key = "ormbg-ONNX", entry = models[key], isnet = models[SECOND];
   const lock = isnet ? { [key]: entry, [SECOND]: isnet } : { [key]: entry };
   const decode = isnet ? `, undefined, ${decodeKokoroCompact.toString()}` : "";
@@ -302,23 +318,25 @@ export function cutoutScript(models) {
     delivery.onBytes = (file, received, total, unpacking) => {
       self.tdMeasured = true;
       const first = file === "onnx/model_quantized.onnx";
-      self.postMessage({ status: first ? "Loading model…" : "Double-checking with a second model…", transfer: { received, total, unpacking } });
+      self.postMessage({ status: first ? "Downloading model…" : "Double-checking with a second model…", transfer: { received, total, unpacking } });
     };
     (${inference.toString()})(${JSON.stringify(entry?.repo || "onnx-community/" + key)}, ${cutoutThreads()},
-      (name = ${JSON.stringify(key)}) => (${dropDamaged.toString()})(files, name), ${restoreInterior.toString()}, ${second});`;
+      (name = ${JSON.stringify(key)}) => (${dropDamaged.toString()})(files, name), ${steps ? steps.finishScript(restoreInterior) : restoreInterior.toString()}, ${second});`;
 }
-function workerScript(type, models) {
+function workerScript(type, models, steps) {
   if (slotOf(type) !== "cutout") {
     // Chat panels never pick a GPU (upscaleRunner), so their file leaves its program out.
-    return new Blob([codeReport(), typeof __SITE_BUILD__ !== "undefined" && type === "upscale-gpu" ? upscaleGpuScript() : compactScript(upscaleThreads())],
+    return new Blob([codeReport(), typeof __SITE_BUILD__ !== "undefined" && type === "upscale-gpu" ? upscaleGpuScript(steps?.colorScript()) : compactScript(upscaleThreads(), steps?.colorScript())],
       { type: "text/javascript" });
   }
   // Chat panels never pick a GPU (cutoutRunner), so their file leaves its program out.
-  if (!scripts.has(type)) scripts.set(type, new Blob([codeReport(),
-    typeof __SITE_BUILD__ === "undefined" || type === "cutout" ? pipelineScript(type, models)
-      : cutoutGpuScript(models, type === "cutout-gpu"),
-  ], { type: "text/javascript" }));
-  return scripts.get(type);
+  if (scripts.has(type)) return scripts.get(type);
+  const made = new Blob([codeReport(),
+    typeof __SITE_BUILD__ === "undefined" || type === "cutout" ? pipelineScript(type, models, steps)
+      : cutoutGpuScript(models, type === "cutout-gpu", steps?.finishScript()),
+  ], { type: "text/javascript" });
+  if (steps) scripts.set(type, made);
+  return made;
 }
 // Threads for an isolated page: up to 4, leaving half the cores free. Phones and
 // tablets stay at 2 until more is tested on a physical one.
@@ -328,9 +346,9 @@ export const cutoutThreads = (n = navigator) =>
 export const upscaleThreads = (n = navigator) => handheld(n) ? 1 : cutoutThreads(n);
 // The worker program for the cutout pipeline. The quality benchmark runs the
 // same program (scripts/bench/run.mjs).
-export function pipelineScript(type, models) {
+export function pipelineScript(type, models, steps) {
   if (type !== "cutout") throw new TypeError("Unknown pipeline " + type);
-  return cutoutScript(models);
+  return cutoutScript(models, steps);
 }
 
 export function executionBlocked(error) {
@@ -338,11 +356,12 @@ export function executionBlocked(error) {
     /content security policy|wasm-unsafe-eval|webassembly.*(?:disallowed|blocked|disabled)/i.test(error?.message ?? error);
 }
 
-function spawn(type, models, tool) {
-  const source = URL.createObjectURL(workerScript(type, models));
+function spawn(type, models, tool, steps) {
+  const source = URL.createObjectURL(workerScript(type, models, steps));
   try {
     const worker = watchWorker(new Worker(source, { type: "module" }), type, tool);
     kinds.set(worker, type);
+    if (!steps) bare.add(worker);
     return worker;
   } finally {
     URL.revokeObjectURL(source);
@@ -374,7 +393,7 @@ const manifest = type => slotOf(type) === "cutout"
 
 // `tool` is the open tool that asked, for its reports.
 export function prepareModel(type, tool) {
-  prepare(type, async () => spawn(type, await manifest(type), tool), { type, prepare: true },
+  prepare(type, async () => spawn(type, await manifest(type), tool, await loadSteps(tool)), { type, prepare: true },
     { watch: preparedLoad(type, tool), tags: { tool, model_id: modelOf(type), backend: "wasm" } });
 }
 
@@ -419,8 +438,8 @@ function preparedLoad(type, tool) {
 }
 
 // One td_model_load timeline for a cold load: started when the job spawns
-// its worker, or when a claimed idle worker still has to load. A
-// "Loading" status is the download, the worker's `loaded` note ends the load
+// its worker, or when a claimed idle worker still has to load. A "Preparing
+// model" or "Downloading model" status is the load, the worker's `loaded` note ends the load
 // and the result is the first inference. Warm jobs send nothing. Never throws.
 function loadClock(ctx, type) {
   const tool = ctx?.tool?.id;
@@ -438,7 +457,7 @@ function loadClock(ctx, type) {
         state = "loading";
       });
     },
-    // A "Loading" status: this job is downloading or reading the model.
+    // A "Preparing model" or "Downloading model" status: this job is downloading or reading the model.
     loading() {
       ctx.warm = false;
       api.start();
@@ -509,10 +528,10 @@ export async function wordLoadFailure(error) {
 
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
-  const models = await manifest(type);
+  const [models, steps] = await Promise.all([manifest(type), loadSteps(ctx.tool?.id)]);
   ctx.signal.throwIfAborted();
   let main = claim(slotOf(type));
-  if (main && (kinds.get(main) ?? type) !== type) {
+  if (main && ((kinds.get(main) ?? type) !== type || (steps && bare.has(main)))) {
     main.terminate();
     main = undefined;
   }
@@ -525,7 +544,7 @@ export async function infer(ctx, type, input) {
   const claimed = !!main;
   const cold = loadClock(ctx, type);
   if (!main) cold.start();
-  main ??= spawn(type, models, ctx.tool?.id);
+  main ??= spawn(type, models, ctx.tool?.id, steps);
   const host = slotOf(type) === "cutout" ? cutoutHost : null, backup = host?.backup;
   let timer, abort, kept, done;
   return new Promise((resolve, reject) => {
@@ -569,7 +588,7 @@ export async function infer(ctx, type, input) {
       done = true;
       const info = { name: "DataCloneError", code: "worker_failed" };
       if (!cold.fail(info, "worker")) report("worker", info, tags);
-      reject(markReported(Object.assign(new Error("Could not read the local result. Try again."), { code: "worker_failed", stage: "worker" })));
+      reject(markReported(Object.assign(new Error("The result couldn’t be read. Try again."), { code: "worker_failed", stage: "worker" })));
     };
     arm();
     main.onerror = blocked;
@@ -596,7 +615,7 @@ export async function infer(ctx, type, input) {
         }
         arm();
       } else if (data.status) {
-        if (/^Loading/.test(data.status)) cold.loading();
+        if (/ing model/.test(data.status)) cold.loading();
         ctx.status(data.status, data.fraction, data.transfer, data.singlePassUnits);
         arm();
       } else {

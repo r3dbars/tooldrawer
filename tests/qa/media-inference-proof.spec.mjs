@@ -4,6 +4,7 @@ import { parsePcmWavBuffer } from "../../src/tools/remove-music/core.js";
 import { test, expect, download } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
 import { openPanel, savedModels, withModels } from "./helpers/media-inference.mjs";
+import { momentsFromList } from "../../scripts/parity/moments-list.mjs";
 
 test.use({ serviceWorkers: "block", trace: "off" });
 
@@ -18,8 +19,8 @@ function checkExport(id, bytes, input) {
     expect(rms).toBeCloseTo(0.1414, 2);
     return { frames: out.frames, rms };
   }
-  const data = JSON.parse(bytes);
   const moments = id === "find-moments";
+  const data = moments ? { moments: momentsFromList(bytes), durationSec: 4.75 } : JSON.parse(bytes);
   const intervals = moments ? data.moments : data.turns;
   expect(intervals.length).toBeGreaterThan(0);
   for (const item of intervals) {
@@ -32,10 +33,7 @@ function checkExport(id, bytes, input) {
     } else expect(data.speakers.map(s => s.id)).toContain(item.speakerId);
   }
   if (moments) {
-    expect(data.durationSec).toBeCloseTo(4.75, 2);
     expect(intervals.map(i => i.peakSec)).toEqual([3.5, 0.5]);
-    expect(data.sampledFrames).toBe(5);
-    expect(data.chapters.length).toBeGreaterThan(0);
   } else {
     expect(data.durationSec).toBeCloseTo(11, 2);
     expect(intervals).toHaveLength(3);
@@ -86,15 +84,15 @@ for (const [id, model, sample] of [
       ]);
       expect(actual.equals(readFileSync("public/edit-video-runtime/" + worker))).toBe(true);
       const wav = id === "remove-music";
-      const save = root.getByRole("button", { name: wav ? "Save voice WAV" : "Save JSON", exact: true });
+      const save = root.getByRole("button", { name: wav ? "Save voice WAV" : id === "find-moments" ? "Save list" : "Save JSON", exact: true });
       await expect(save).toBeVisible({ timeout: 140_000 });
       let bytes;
       if (panel) {
         await save.click();
-        await target.getByRole("button", { name: "Save via chat app" }).click();
+        await target.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
         const resource = await (await page.waitForFunction(() => window.received)).jsonValue();
         bytes = wav ? Buffer.from(resource.blob, "base64") : Buffer.from(resource.text);
-      } else bytes = await download(page, save, wav ? /\.wav$/ : /\.json$/);
+      } else bytes = await download(page, save, wav ? /\.wav$/ : /\.(?:json|csv)$/);
       const output = checkExport(id, bytes, input);
       await expect.poll(() => events.some(e => e.event === "run_finished")).toBe(true);
       expect(events.find(e => e.event === "run_finished").action).toBe("step_complete");

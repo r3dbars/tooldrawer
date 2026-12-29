@@ -429,8 +429,16 @@ const OTHER_BY_CLI = new Map(
   Object.entries(OTHER_NAMES).map(([id, names]) => [id === "voice" ? "speak" : id, names]),
 );
 
+// Everyday words for a job. They count only as the whole query, so one of them
+// inside a longer request cannot pull in the wrong tool.
+const EVERYDAY = {
+  "edit-video": ["filler words", "silence", "silences", "remove silence", "cut silence", "cut video", "cut a video"],
+  "identify-speakers": ["who is talking", "who's talking"],
+  "reframe-video": ["reels", "make reels"],
+};
+
 const EXACT_ALIAS_TO_CLI = new Map(
-  Object.entries(OTHER_NAMES).flatMap(([id, names]) => {
+  [...Object.entries(OTHER_NAMES), ...Object.entries(EVERYDAY)].flatMap(([id, names]) => {
     const cli = id === "voice" ? "speak" : id;
     return [id, ...names].map((name) => [fold(name), cli]);
   }),

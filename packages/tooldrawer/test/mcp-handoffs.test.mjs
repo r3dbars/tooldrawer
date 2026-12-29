@@ -126,8 +126,8 @@ test("run_batch keeps completed narration and subtitles and retries only the fai
   assert.deepEqual([ok, succeeded, failed], [false, 1, 1]);
   assert.deepEqual([firstFailure.path, firstFailure.step], [inputs[0], "transcribe"]);
   const { uri } = first.content.find(part => part.type === "resource_link");
-  const outputs = async () => JSON.parse((await client.readResource({ uri })).contents[0].text).outputs;
-  const partial = await outputs();
+  const outputs = async uri => JSON.parse((await client.readResource({ uri })).contents[0].text).outputs;
+  const partial = await outputs(uri);
   assert.deepEqual(partial.map(o => o.tool), ["speak", "speak", "transcribe"]);
   assert.equal(await readFile(partial[2].path, "utf8"), subtitle(scripts[1]));
 
@@ -137,7 +137,10 @@ test("run_batch keeps completed narration and subtitles and retries only the fai
   const summary = retry.structuredContent;
   assert.deepEqual([summary.ok, summary.succeeded, summary.failed, summary.skipped], [true, 2, 0, 1]);
   assert.deepEqual(calls, [["transcribe", scripts[0]]]);
-  const complete = await outputs();
+  const latest = retry.content.find(part => part.type === "resource_link").uri;
+  assert.notEqual(latest, uri);
+  await assert.rejects(outputs(uri), /run_batch/);
+  const complete = await outputs(latest);
   assert.equal(complete.length, 4);
   assert.deepEqual([complete[0], complete[2], complete[3]], partial);
   for (const [i, text] of scripts.entries()) {

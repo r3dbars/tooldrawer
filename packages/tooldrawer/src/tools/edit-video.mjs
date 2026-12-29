@@ -60,7 +60,9 @@ const chromeStopped = (cause) => coded(new ToolError("Chrome stopped before the 
 
 /** A failure the page reported, as this package's error. Only wording written for people is passed on. */
 export function pageError({ message, code, plain } = {}, tool = "edit-video") {
-  const text = plain && message ? message : "Could not edit this video.";
+  // The page's sentence is shared with Remove Fillers & Pauses.
+  const text = !plain || !message ? "Could not edit this video."
+    : tool === "add-captions" ? message.replace(/no words to edit\.$/, "no words to caption.") : message;
   const hint = code === "empty_input" && /no sound|sound .*empty|no speech/i.test(text)
     ? tool === "add-captions" ? "Choose a video with speech or supply timed words." : "Choose a video with speech."
     : code === "too_large" ? "Trim the video to 30 minutes or less, or export a smaller copy."
@@ -92,8 +94,8 @@ function editorAddress(url) {
 
 // One line for each step. The fractions are HEARD and LOOKED in the website's
 // src/tools/edit-video/agent.js.
-const progressMessage = (fraction) => fraction < 0.03 ? "Reading the sound"
-  : fraction < 0.7 ? "Finding fillers and pauses" : "Making the new video";
+export const progressMessage = (fraction, analyzeOnly = false) => fraction < 0.03 ? "Reading the sound"
+  : fraction < 0.7 ? "Finding fillers and pauses" : analyzeOnly ? "Listing the words" : "Making the new video";
 
 const loadServer = async () => (await import("../core/video-server.mjs")).startVideoServer;
 
@@ -355,7 +357,7 @@ async function runVideo({
     const page = context.pages()[0] ?? await orStop(context.newPage());
     page.on("crash", () => { if (chromeActive) stop.abort(chromeStopped()); });
     await orStop(page.exposeFunction("tooldrawerProgress", (fraction) => {
-      if (Number.isFinite(fraction)) tell({ stage: "edit", message: captions ? (fraction < 0.68 ? "Timing words" : "Adding captions") : progressMessage(fraction), progress: Math.min(0.97, Math.max(0, fraction)) });
+      if (Number.isFinite(fraction)) tell({ stage: "edit", message: captions ? (fraction < 0.68 ? "Timing words" : "Adding captions") : progressMessage(fraction, analyzeOnly), progress: Math.min(0.97, Math.max(0, fraction)) });
     }));
     await orStop(page.goto(base, { waitUntil: "domcontentloaded", timeout: START_MS }));
     // Chrome opens the file itself. Its contents never pass through this process.

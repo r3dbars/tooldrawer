@@ -210,3 +210,42 @@ test("after a partial transfer loses connectivity the offline wait is bounded an
   assert.ok(interrupted.waited < 1000);
   assert.equal(requests.mock.callCount(), 2);
 });
+
+test("reconnect rechecks the current cache after eviction while waiting for a lock", async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "caches", original);
+    else delete globalThis.caches;
+    if (locks) Object.defineProperty(navigator, "locks", locks);
+    else delete navigator.locks;
+  });
+  let storage = createMockCacheStorage();
+  Object.defineProperty(globalThis, "caches", { configurable: true, value: { open: name => storage.open(name) } });
+  const requests = t.mock.method(globalThis, "fetch", async () => new Response(sample));
+  const saved = await caches.open("test-cache");
+  await saved.put(url, new Response(sample));
+  assert.deepEqual(await load({ offline: true }), sample);
+  await saved.delete(url);
+  for (let i = 0; i < 2; i++)
+    await assert.rejects(load({ offline: true, allowDownload: true }), { code: "offline" });
+  assert.equal(requests.mock.callCount(), 0);
+
+  // The first caller waits. The bucket is evicted and another caller
+  // restores the file in a new bucket before the waiter gets the lock.
+  let first = true;
+  Object.defineProperty(navigator, "locks", { configurable: true, value: {
+    async request(_name, _options, work) {
+      if (first) {
+        first = false;
+        storage = createMockCacheStorage();
+        assert.deepEqual(await load({ allowDownload: true }), sample);
+      }
+      return work();
+    },
+  } });
+  assert.deepEqual(await load({ allowDownload: true }), sample);
+  assert.equal(first, false);
+  assert.deepEqual(await load({ offline: true }), sample);
+  assert.equal(requests.mock.callCount(), 1);
+});

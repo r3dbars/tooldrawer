@@ -28,7 +28,7 @@ for (const tool of ["edit-video", "add-captions", "reframe-video", "find-moments
       await expect(panel.getByText(MISSING)).toBeVisible();
       await expect(button("Save video")).toHaveCount(0);
       // The same bytes would fail again. Choosing another file is the way on.
-      await expect(button("Retry")).toBeHidden();
+      await expect(button(/ again$/)).toBeHidden();
       await expect(button("Choose a video")).toBeVisible();
     }
     expect(workers, "no model starts for a partial video").toEqual([]);

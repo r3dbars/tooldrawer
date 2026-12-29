@@ -48,9 +48,7 @@ test("@edit-video timed sample saves all three cuts without analysis, then a sam
   const panel = page.locator('main[data-panel="edit-video"]');
   const button = name => panel.getByRole("button", { name, exact: true });
   await button("Try a sample").click();
-  const disclosure = panel.getByText("This sample is already timed.", { exact: false });
-  await expect(disclosure).toBeVisible({ timeout: 30_000 });
-  await expect(panel.locator(".ev-note")).toHaveText("Found 2 fillers and 1 long pause.");
+  await expect(panel.locator(".ev-note")).toHaveText("Found 2 fillers and 1 long pause.", { timeout: 30_000 });
   const original = await cleanUp(panel);
   await expect(panel.locator(".ev-text .cut")).toHaveCount(3);
   await button("Play").click();
@@ -80,6 +78,5 @@ test("@edit-video timed sample saves all three cuts without analysis, then a sam
     name: "Sample video." + type, mimeType: "video/" + type, buffer: bytes,
   });
   await expect(panel.locator(".ev-text")).toHaveText("Replacement");
-  await expect(disclosure).toHaveCount(0);
   expect(requests).toEqual(["/edit-video-runtime/worker.js"]);
 });
