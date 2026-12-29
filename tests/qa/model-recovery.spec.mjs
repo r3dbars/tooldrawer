@@ -179,6 +179,43 @@ for (const [name, url] of [["model", ENCODER], ["runtime", RUNTIME]]) {
   });
 }
 
+// A damaged encoder is saved and the decoder is still on its way: the repair waits for the decoder.
+async function repairDuringDownload(page, answerDecoder) {
+  const decoder = models["moonshine-tiny-ONNX"].files["onnx/decoder_model_merged_quantized.onnx"];
+  await page.goto("/health");
+  await damage(page, "transformers-cache", ENCODER);
+  const asked = [];
+  await page.context().route(url => url.href.includes(decoder.sha256) || url.href.includes("decoder_model_merged_quantized"), route => {
+    asked.push(Date.now());
+    return answerDecoder(route, Date.now() - asked[0]);
+  });
+  await page.goto("/transcribe");
+  await page.locator("#tx-file").setInputFiles("public/examples/jfk.wav");
+  await expect.poll(() => asked.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect.poll(() => savedBytes(page, "transformers-cache", ENCODER), { timeout: 30_000 }).toBeUndefined();
+  return asked;
+}
+
+test("@transcribe @error a damaged saved model is repaired when the other download has stopped", async ({ page }) => {
+  // No host answers for 14 seconds. After that only a new request can bring the decoder.
+  const asked = await repairDuringDownload(page, (route, waited) => waited < 14_000 ? undefined : route.continue());
+  await savedSpeech(page);
+  expect(asked.at(-1) - asked[0]).toBeLessThan(25_000);
+  expect(await savedBytes(page, "transformers-cache", ENCODER)).toBeGreaterThan(1e6);
+});
+
+test("@transcribe @error Cancel works while a repair waits for another download", async ({ page }) => {
+  let stopped = true;
+  await repairDuringDownload(page, route => stopped ? undefined : route.continue());
+  await page.locator("#tx-cancel").click();
+  await expect(page.locator("#tx-cancel")).toBeHidden({ timeout: 2000 });
+  await expect(page.locator("#tx-err")).toBeHidden();
+  await expect(page.locator("#tx-result")).toBeHidden();
+  stopped = false;
+  await page.locator("#tx-file").setInputFiles("public/examples/story.mp4");
+  await expect(page.locator("#tx-output")).toContainText(/red kite flew across the sky/i, { timeout: 60_000 });
+});
+
 test("@transcribe @error a damaged saved model offline needs a connection and Retry keeps the recording", async ({ page, context }) => {
   const { requests } = await damagedSpeech(page, ENCODER);
   // Disconnect once the worker has its code, before it opens the saved model.

@@ -378,6 +378,9 @@ export function mountDrawer(tool, options) {
     container.querySelector(".td-feedback")?.remove();
     const opening = source !== "step";
     const pressed = document.activeElement;
+    // Saving the earlier image must not discard the file waiting for Retry.
+    const pendingReplacement = !opening && tool.id === "upscale" && above && retry.onclick
+      ? { action: retry.onclick, message: notice.textContent } : null;
     if (!opening) retry.onclick = null;
     const finish = begin(tool.id, source, inputs, { keepResult: replacing || !opening }),
       quality = outcome("quality", tool.id);
@@ -533,8 +536,10 @@ export function mountDrawer(tool, options) {
         disposers.push(...stagedDisposers.splice(0));
       }
       signal.onabort = null;
-      retry.onclick = null;
-      notice.textContent = "";
+      const resume = exporting && pendingReplacement;
+      retry.onclick = resume ? resume.action : null;
+      notice.textContent = resume ? resume.message : "";
+      if (resume) above = true;
       stepComplete();
       options.onResult?.();
       // A ready-made sample opens without the model, so its download is still to come.

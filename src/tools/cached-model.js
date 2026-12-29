@@ -111,6 +111,15 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
   };
   const hit = await saved();
   if (hit) return hit;
+  // A bucket evicted during the wait can leave us holding a detached
+  // cache. Reopen by name to see a refill and to save into the live bucket.
+  async function recheck() {
+    signal?.throwIfAborted();
+    try { cache = await globalThis.caches.open(bucket); }
+    catch (error) { failed("model_cache", error, "cache_unavailable"); }
+    signal?.throwIfAborted();
+    return (await saved()) || fresh();
+  }
   // Two cards opening concurrently should download once. A denied lock
   // falls back to an ordinary load, never retry an error from the loader.
   try {
@@ -121,7 +130,7 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
       const wait = signal ? AbortSignal.any([signal, limit]) : limit;
       return await locks.request("tooldrawer:" + integrity, { signal: wait }, async () => {
         entered = true;
-        return (await saved()) || fresh();
+        return recheck();
       });
     }
     if (!reportedDamage) return fresh();
@@ -129,8 +138,7 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
     if (entered) throw error;
   }
   // Without a lock a damaged snapshot may already have been replaced.
-  signal?.throwIfAborted();
-  return (await saved()) || fresh();
+  return recheck();
 }
 
 // The model libraries read their own Cache Storage copies without checking

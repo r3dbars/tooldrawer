@@ -368,3 +368,25 @@ test("Hear plays a voice as soon as the tool is on the page", t => {
   page.$(".hear").click();
   assert.deepEqual(played, ["/examples/voices/names/heart-name.mp3"]);
 });
+
+test("stopping a pending voice preview reports one audition and one stop", async t => {
+  const page = open(t);
+  const choices = [], presses = [];
+  t.after(onDiagnostic(({ event, action, fields }) => {
+    if (event === "audio_control" && action === "audition") choices.push(action);
+    if (event === "control" && action === "voice.audition") presses.push(fields.on);
+  }));
+  let clip;
+  globalThis.Audio = class extends Audio {
+    play() { clip = this; return new Promise((_, reject) => { this.reject = reject; }); }
+  };
+  const button = page.$("#v-keys .hear");
+  button.click();
+  button.click();
+  clip.reject(new DOMException("Stopped", "AbortError"));
+  await flush();
+  assert.deepEqual(presses, [true, false]);
+  assert.deepEqual(choices, ["audition"]);
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  assert.equal(page.$("#v-err").hidden, true);
+});

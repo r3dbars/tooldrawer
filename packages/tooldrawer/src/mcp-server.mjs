@@ -209,6 +209,7 @@ export const LOCAL_INSTRUCTIONS = [
 
 // Only opted-in runs need draining. Keep simultaneous servers independent.
 const pendingReports = new WeakMap();
+const workerExits = new WeakMap();
 
 export function createMcpServer({
   version = DEFAULT_VERSION, speechDir, idleMs, repeatMs, jobs = createJobs({ idleMs, repeatMs }),
@@ -220,8 +221,11 @@ export function createMcpServer({
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
   // Models live in a child process that ends when it has been idle for a while.
-  server.server.onclose = jobs.stop;
   const pending = new Set();
+  server.server.onclose = () => {
+    const exiting = jobs.stop();
+    if (exiting) workerExits.set(server, exiting);
+  };
   pendingReports.set(server, pending);
   const fail = err => failedCall(err, discoveryProfile(server)
     ? "Check tools/list for listed calls or use find_tool with a job ID to get its inputSchema."
@@ -279,7 +283,12 @@ export function createMcpServer({
       return { contents: [{ uri, mimeType: doctor.mimeType, text: JSON.stringify(report) }] };
     }
     // Never open a user-supplied path, including a previously returned one.
-    if (batchIndexes.has(uri)) return { contents: [{ uri, mimeType: "application/json", text: batchIndexes.get(uri) }] };
+    if (uri.startsWith("tooldrawer://batch/")) {
+      const entry = batchIndexes.get(uri);
+      if (!entry) throw new McpError(ErrorCode.InvalidParams,
+        "Batch list unavailable. Use the latest link for the intended run or repeat run_batch with the original inputs and outputDir. Verify output hashes before reuse.");
+      return { contents: [{ uri, mimeType: "application/json", text: entry.text }] };
+    }
     if (uri.startsWith("file:")) throw new McpError(ErrorCode.InvalidParams,
       "Use a local file reader for this path. Only recent batch output lists are available in this session.");
     return { contents: [readSkill(uri).content] };
@@ -933,7 +942,8 @@ export function installProcessHandlers(server, { proc = process, stdin = process
     let forced;
     const deadline = new Promise(resolve => { forced = setTimeout(resolve, 2000); });
     const report = reportStopped(code ? "unknown" : "cancelled", pendingReports.get(server) ?? new Set());
-    await Promise.race([Promise.allSettled([report, server.close()]), deadline]);
+    const closed = Promise.resolve(server.close()).then(() => workerExits.get(server));
+    await Promise.race([Promise.allSettled([report, closed]), deadline]);
     clearTimeout(forced);
     proc.exit(code);
   };

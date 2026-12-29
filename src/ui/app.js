@@ -147,8 +147,8 @@ export async function refreshCacheInfo(loadedTool) {
   if (site) refreshModelNote(loadedTool);
   if (!cacheInfoEl) return;
   try {
-    const mb = (await savedBytes() ?? (await navigator.storage.estimate()).usage) / 1e6;
-    // Some browsers give no figure. Only a measured zero is empty.
+    const mb = (await savedBytes() ?? (await navigator.storage?.estimate?.())?.usage) / 1e6;
+    // Some browsers give no figure or have no estimate at all. Only a measured zero is empty.
     cacheInfoEl.textContent =
       !(mb >= 0) ? "Local cache" : !mb ? "Local cache: empty" : mb < 1 ? "Local cache: <1 MB" : mb >= 1000 ? `Local cache: ${(mb / 1000).toFixed(1)} GB` : `Local cache: ${mb.toFixed(0)} MB`;
   } catch (err) {

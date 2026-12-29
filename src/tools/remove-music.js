@@ -714,6 +714,7 @@ function runWorkerSeparation(ctx, load, { mixL, mixR, sampleRate, small }) {
           code: f.code,
           stage: f.stage,
           status: f.status,
+          importFailed: f.importFailed,
         });
         finish(reject, err);
       }

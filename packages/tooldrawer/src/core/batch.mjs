@@ -740,7 +740,7 @@ async function processBatch({
           current = step;
           signal?.throwIfAborted();
           const kept = found[at]?.output;
-          const matches = canReuse(found[at], input, step, at, before, inputPath);
+          const matches = await stage("input_read", () => canReuse(found[at], input, step, at, before, inputPath));
           let output = kept;
           if (!matches) {
             const batch = { item: index + 1, total, step: at + 1, steps: planned.length, tool: step.tool };

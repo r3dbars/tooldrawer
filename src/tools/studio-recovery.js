@@ -117,7 +117,15 @@ export function drawerRecovery(error, { id, noun, source, replacing, videoTool, 
   if (worker || code === "stalled" || name === "TimeoutError" || name === "VoiceFrameTimeout") {
     const next = step ? "Your result is still here. Try that step again." : again;
     const hint = code === "worker_crashed" ? "Close other tabs to free up memory. " : "";
-    return { message: "Processing stopped. " + hint + next, stage: worker ? "worker" : "run", browser: worker && videoTool };
+    // A chat app can block the storage these tools' workers need, and then Retry never works.
+    const link = videoTool || id === "identify-speakers" || id === "remove-music";
+    if (!step && code === "worker_failed" && error.importFailed) {
+      const advice = globalThis.navigator?.onLine === false
+        ? "You’re offline. Reconnect to load this tool. " + again
+        : "Could not load this tool. " + again + " If it still won’t load, try later.";
+      return { message: advice, stage: "worker", browser: link };
+    }
+    return { message: "Processing stopped. " + hint + next, stage: worker ? "worker" : "run", browser: worker && link };
   }
   if (code === "quota_exceeded" || name === "QuotaExceededError")
     return { message: "There isn’t enough storage. Free some space and try again." };
@@ -131,6 +139,10 @@ export function drawerRecovery(error, { id, noun, source, replacing, videoTool, 
   if (/^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(name))
     return { message: "Could not read " + (file || "this " + noun) + ". Choose it again.", action: "pick", browser: true, stage: "input_read" };
   if (status >= 500 && !error.sample) return { message: DOWNLOADS_DOWN };
+  if (!error?.sample && stage === "model_fetch" && (status === 404 || status === 410))
+    return { message: "A model file is unavailable. Try again later." };
+  if (!error?.sample && (code === "offline" || (stage === "model_fetch" && !status && globalThis.navigator?.onLine === false)))
+    return { message: "You’re offline. Reconnect, then choose Retry." };
   const lost = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(message);
   const failedImport = /dynamically imported module|Importing a module script failed/i.test(message) || (videoTool && lost);
   if (failedImport || lost) return {

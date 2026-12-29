@@ -269,7 +269,10 @@ export function voiceSessionCache(load) {
       return { ...entry.loaded, cachedModel: true, warmSession: true };
     }
     if (entry?.pending && entry.offline !== offline) {
-      await entry.pending.then(() => {}, () => {});
+      // A different mode may retry a failed load. Only this caller's
+      // cancellation should interrupt the wait for that decision.
+      const settled = entry.pending.then(() => {}, () => {});
+      await (opts.signal ? Promise.race([settled, aborted(opts.signal)]) : settled);
       return getSession(opts);
     }
     if (!entry?.pending) entry = startSlot(opts);

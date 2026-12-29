@@ -187,7 +187,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     }
 
     const sizes = new Map(), weights = new Set();
-    let totalBytes = 0, lastUpdate = -Infinity, dirty = false, fetched = false;
+    let totalBytes = 0, lastUpdate = -Infinity, dirty = false, fetched = false, heard = now();
     // Weights are fetched (or read from Cache Storage) before the ONNX session
     // starts. Network bytes counted by the delivery hook mean a cache miss.
     function fetchDone() {
@@ -217,6 +217,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       // Both fp16 variants generated NaNs and unintelligible audio on Metal.
       dtype: gpu ? "fp32" : "q8",
       progress_callback(p) {
+        heard = now();
         if (/\.onnx(_data)?$/.test(p.file)) {
           if (p.status === "initiate") weights.add(p.file);
           else if (p.status === "done" && weights.delete(p.file) && !weights.size) fetchDone();
@@ -242,6 +243,10 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       // A direct retry needs a fresh library in that case too.
       const removed = !gpu && error?.name !== "AbortError" && await repair?.(files, voice ? kokoroId : "moonshine-tiny-ONNX");
       if (stage === "model_session" || (!voice && removed)) self[failed] = (self[failed] || 0) + 1;
+      // The next try runs in a new worker, which would ask again for weights still
+      // on their way here. The library calls a file done once it is saved. Give up
+      // on one that failed or went quiet: delivery changes hosts after 12 seconds.
+      while (!voice && removed && weights.size && !stats.dropped && now() - heard < 15000) await new Promise(done => setTimeout(done, 50));
       if (removed)
         throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", cacheRemoved: !voice });
       throw error;

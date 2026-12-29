@@ -28,11 +28,21 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
 
   function stop() {
     clearTimeout(idle);
-    // A video or batch worker can spend three seconds cleaning up. Settle
-    // the call now so its report fits inside the server's two-second limit.
+    // Settle the call immediately so reporting and worker cleanup overlap.
     stopped?.();
-    child?.kill();
+    const worker = child;
     child = undefined;
+    if (!worker || worker.exitCode !== null || worker.signalCode !== null) return;
+    return new Promise(resolve => {
+      // A blocked event loop cannot handle SIGTERM or IPC disconnect.
+      // Leave time to reap it before the server's two-second deadline.
+      const force = setTimeout(() => worker.kill("SIGKILL"), 1750);
+      worker.once("exit", () => {
+        clearTimeout(force);
+        resolve();
+      });
+      worker.kill();
+    });
   }
 
   async function run(tool, options, { signal, onProgress } = {}) {

@@ -2264,7 +2264,7 @@ export function createVoiceTool({
     }
     hearEls.push(listen);
     listen.onclick = () => {
-      const on = listen.getAttribute("aria-pressed") !== "true";
+      const on = !auditions.isCurrent(listen);
       if (on) reportChoice("audition");
       press("audition", { voice_id: v.id, on });
       auditions.hear(v, listen);

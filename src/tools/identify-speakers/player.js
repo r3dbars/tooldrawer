@@ -719,6 +719,7 @@ export function runDiarizationInWorker(pcm16k, ctx) {
           code: data.failure.code,
           stage: data.failure.stage,
           status: data.failure.status,
+          importFailed: data.failure.importFailed,
         });
         finish(reject, err);
         return;

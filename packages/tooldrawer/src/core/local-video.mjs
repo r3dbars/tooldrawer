@@ -89,14 +89,23 @@ export function timedSpeech(pcm, duration, { offline, signal = new AbortControll
 }
 
 function keepGraph(kept) {
-  const filters = [], streams = [];
+  // concat estimates a segment's final picture duration from its mean
+  // frame interval. On irregular footage that pads the sound at every join.
+  // Join audio alone and move pictures by exactly the removed movie time.
+  const filters = [], streams = [], visible = [], shifts = [];
+  let previous = 0;
   for (const [start, end] of kept) {
     const n = streams.length, span = "start=" + start + ":end=" + end;
-    filters.push("[0:v]trim=" + span + ",setpts=PTS-STARTPTS[v" + n + "]",
-      "[0:a]atrim=" + span + ",asetpts=PTS-STARTPTS[a" + n + "]");
-    streams.push("[v" + n + "][a" + n + "]");
+    const from = Math.round(start * 1e6), to = Math.round(end * 1e6);
+    visible.push(`gte(pts,${from})*lt(pts,${to})`);
+    if (from > previous) shifts.push(`gte(PTS,${from})*${from - previous}`);
+    previous = to;
+    filters.push(`[0:a]atrim=${span},asetpts=PTS-round(${from}/1000000/TB),` +
+      `${VIDEO_AUDIO_FILTER},apad=whole_dur=${to - from}us,atrim=duration=${to - from}us[a${n}]`);
+    streams.push(`[a${n}]`);
   }
-  filters.push(streams.join("") + "concat=n=" + streams.length + ":v=1:a=1[v][a]");
+  filters.push(streams.join("") + "concat=n=" + streams.length + ":v=0:a=1[a]",
+    `[0:v]settb=AVTB,select='${visible.join("+")}',setpts='PTS-(${shifts.join("+") || 0})'[v]`);
   return filters.join(";");
 }
 
@@ -209,7 +218,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
       if (!captions?.timings && !analysis) {
         if (captions) pcm = await videoPcm(inputPath, signal);
         else {
-          const audio = await run("ffmpeg", [...args, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], 20000000);
+          const audio = await run("ffmpeg", [...args, "-vn", "-af", VIDEO_AUDIO_FILTER, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"], 20000000);
           pcm = new Float32Array(audio.buffer, audio.byteOffset, audio.length / 4);
         }
       }
@@ -281,7 +290,7 @@ export async function localVideo({ tool, inputPath, outPath, signal, overwrite, 
         }
         const plan = analysis ? chosenPlan(analysis, duration, { removeFillers, shortenPauses, cuts })
           : editPlan(result, duration, removeFillers, shortenPauses);
-        args.push("-filter_complex", plan.graph, "-map", "[v]", "-map", "[a]");
+        args.push("-filter_complex", plan.graph, "-map", "[v]", "-map", "[a]", "-fps_mode:v", "passthrough", "-enc_time_base:v", "1:1000000");
         facts = plan.facts;
       }
     }

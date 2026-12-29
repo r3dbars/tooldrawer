@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { addAbortSignal } from "node:stream";
 import { parseArgs as readArgs } from "node:util";
-import { CODES, EXIT_CODES, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
+import { CODES, EXIT_CODES, IN_CHECKOUT, ToolError, batchError, batchExitCode, inputError, serializeError } from "./core/errors.mjs";
 import { aboutTool } from "./cli-list.mjs";
 import { BATCH, LOCAL_TOOLS, findTool } from "./catalog.mjs";
 import { MAX_AUDIO_HOURS, MAX_SPEAKERS, MAX_VIDEO_MINUTES } from "./core/composition.mjs";
@@ -784,11 +784,16 @@ function failureReason(error) {
 
 // Which files failed, why, and what to do. The words are the tools' own. A system
 // error or anything unexpected keeps its text in the saved list.
-function formatBatchFailures(failures) {
-  const lines = failures.slice(0, FAILURES_SHOWN).map(({ inputPath, error }) => {
+function formatBatchFailures(failures, items) {
+  const lines = failures.slice(0, FAILURES_SHOWN).map((item) => {
+    const { inputPath, error } = item;
+    const name = basename(inputPath);
+    // Count successful and pending names too. Use the manifest order without printing folders.
+    const duplicate = items.some(other => other !== item && other.inputPath && basename(other.inputPath) === name);
+    const label = duplicate ? `${name} (item ${items.indexOf(item) + 1})` : name;
     const { step, code, message = "" } = error;
     const why = isKnownFailure(error) && message ? message.replace(`: ${inputPath}`, ".") : `This step did not finish (${code}).`;
-    return `Failed: ${basename(inputPath)} (${step}): ${why}`;
+    return `Failed: ${label} (${step}): ${why}`;
   });
   const more = failures.length - FAILURES_SHOWN;
   if (more > 0) lines.push(`and ${more} more`);
@@ -1314,7 +1319,7 @@ async function executeCli(args, io, runtime = {}) {
           if (note && !quiet) meta.push(note);
           writeOut(quiet ? outputDir : `${outputDir}\n${meta.filter(Boolean).join(" · ")}`);
           if (warning && quiet) writeErr(warning);
-          if (failures.length) writeErr(`${quiet ? `Error: ${error.message}\n` : ""}${formatBatchFailures(failures)}`);
+          if (failures.length) writeErr(`${quiet ? `Error: ${error.message}\n` : ""}${formatBatchFailures(failures, compactItems)}`);
           else if (error) writeErr(`Error: ${error.message}\nHint: ${error.hint}`);
           if (!quiet) writeOut(`Full list: ${manifestPath}`);
           else if (failures.length) writeErr(`Full list: ${manifestPath}`);
@@ -2252,6 +2257,11 @@ async function executeCli(args, io, runtime = {}) {
     const normalizedErr = preview && !previewStarted
       ? inputError("Check the batch arguments.", "Use files or folders, --steps and --out. Run `tooldrawer batch --help` for options.")
       : typeof err?.code === "string" && err.code.startsWith("ERR_PARSE_ARGS_") ? argumentError(err, command)
+        : err?.code === "ERR_MODULE_NOT_FOUND" && err.message.startsWith("Cannot find package '")
+          ? new ToolError("A required ToolDrawer package is missing.", {
+            code: "runtime_missing",
+            hint: IN_CHECKOUT ? "Run `npm ci --prefix packages/tooldrawer` from the repository root." : "Reinstall the tooldrawer package.",
+          })
         : (err?.message === "File not found." && await missingSideFile()) || err;
 
     const serialized = serializeError(normalizedErr);

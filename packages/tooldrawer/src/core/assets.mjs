@@ -729,7 +729,14 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
     failure.fallbacks = fallbacks;
     if (failure.details && typeof failure.details === "object") failure.details = { ...failure.details, fallbacks };
   }
-  throw downloadFailure(failure, { modelKey, fileName, canResume: Boolean(cacheDir) });
+  // A writable cache alone does not mean a failed transfer saved any bytes.
+  const hasPartial = async target => {
+    if (!cacheDir || !target || target.bytes < RESUME_BYTES) return false;
+    const info = await stat(join(cacheDir, partialName(target.sha256))).catch(() => null);
+    return info?.isFile() && info.size > 0 && info.size < target.bytes;
+  };
+  const canResume = await hasPartial(file) || await hasPartial(compactTarget);
+  throw downloadFailure(failure, { modelKey, fileName, canResume });
 }
 
 // A user-configured cache directory may also contain unrelated files.

@@ -23,9 +23,11 @@ test("FFmpeg cuts the same ranges in picture and sound", () => {
   const { graph, facts } = editPlan(speech, 4, true, true);
   assert.deepEqual(facts, { originalDurationSec: 4, held: 1, fillerCuts: 1, pauseCuts: 1 });
   for (const range of ["0:end=1", "1.5:end=2", "3:end=4"]) {
-    assert.equal(graph.split("trim=start=" + range + ",").length, 3);
+    assert.equal(graph.split("atrim=start=" + range + ",").length, 2);
+    const [from, to] = range.split(":end=").map(t => Number(t) * 1e6);
+    assert.ok(graph.includes(`gte(pts,${from})*lt(pts,${to})`));
   }
-  assert.match(graph, /concat=n=3:v=1:a=1/);
+  assert.match(graph, /concat=n=3:v=0:a=1/);
   assert.equal(editPlan(speech, 4, false, true).facts.fillerCuts, 0);
   assert.equal(editPlan(speech, 4, true, false).facts.pauseCuts, 0);
   assert.throws(() => editPlan({ pieces: [{ start: 0, end: 4, pause: true }] }, 4, false, true));
@@ -56,7 +58,9 @@ test("FFmpeg merges overlapping, unsorted and out-of-bounds cuts", () => {
   assert.equal(editPlan(messy, 4, true, true).graph, editPlan(ordered, 4, true, true).graph);
   const { graph } = editPlan(messy, 4, true, true);
   for (const range of ["0:end=1", "1.5:end=2", "3:end=4"]) {
-    assert.equal(graph.split("trim=start=" + range + ",").length, 3);
+    assert.equal(graph.split("atrim=start=" + range + ",").length, 2);
+    const [from, to] = range.split(":end=").map(t => Number(t) * 1e6);
+    assert.ok(graph.includes(`gte(pts,${from})*lt(pts,${to})`));
   }
   assert.equal(editPlan({ pieces: [{ start: -1, end: 0.5, filler: true }] }, 4, true, false).graph,
     editPlan({ pieces: [{ start: 0, end: 0.5, filler: true }] }, 4, true, false).graph);

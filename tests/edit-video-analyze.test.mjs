@@ -274,6 +274,26 @@ test("the page starts one worker, passes progress on and ends it", async () => {
   } finally { p.restore(); }
 });
 
+test("a failed worker import returns a safe startup error for the pending request", async () => {
+  const { videoWorker } = await import("../src/tools/video-worker.js");
+  const p = await page(() => {});
+  try {
+    videoWorker("data:text/javascript,throw Error('private-canary')");
+    const starter = await p.blobs[0].text();
+    const reply = Promise.withResolvers();
+    const listen = (type, handle) => handle({ data: { id: 7 } });
+    // Execute the browser starter with an offline module that fails on import.
+    new Function("addEventListener", "self", starter)(listen, { postMessage: reply.resolve });
+    const { id, type, failure } = await reply.promise;
+    assert.equal(id, 7);
+    assert.equal(type, "error");
+    assert.equal(failure.importFailed, true);
+    assert.equal(failure.code, "worker_failed");
+    assert.equal(failure.stage, "worker");
+    assert.doesNotMatch(JSON.stringify(failure), /private-canary|data:text/);
+  } finally { p.restore(); }
+});
+
 test("cancelling ends the worker at once and drops late messages", async () => {
   const c = new AbortController(), posts = [];
   const p = await page((w) => { c.abort(); w.onmessage({ data: { message: { type: "progress" } } }); });

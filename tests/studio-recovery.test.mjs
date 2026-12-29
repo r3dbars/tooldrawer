@@ -110,13 +110,37 @@ test("a server that answers 500 or above is our problem, and a lost connection k
     const options = { id, noun: "file", source: "file" };
     for (const message of ["Model download failed with HTTP 503", "Runtime download failed"])
       assert.equal(drawerRecovery(Object.assign(new Error(message), { status: 503, code: "fetch_failed", stage: "model_fetch" }), options).message, DOWNLOADS_DOWN);
-    for (const status of [undefined, 404])
-      assert.match(drawerRecovery(Object.assign(new Error("Model download failed"), { status, code: "fetch_failed", stage: "model_fetch" }), options).message, /Check your connection/);
+    const failed = { code: "fetch_failed", stage: "model_fetch" };
+    assert.match(drawerRecovery(failed, options).message, /Check your connection/);
+    for (const status of [404, 410]) {
+      const missing = drawerRecovery({ ...failed, status }, options);
+      assert.match(missing.message, /model file is unavailable.*later/);
+      assert.equal(missing.action, undefined);
+      assert.equal(drawerRecovery({ status, sample: true }, { ...options, source: "sample" }).action, "refresh_sample");
+    }
     assert.match(drawerRecovery({ status: 503, sample: true }, options).message, /^Sample unavailable/);
   }
   const photo = Object.assign(new Error("Model download failed with HTTP 500"), { status: 500 });
   await wordLoadFailure(photo);
   assert.match(drawerRecovery(photo, { id: "cutout", noun: "photo", source: "file" }).message, /^ToolDrawer’s downloads aren’t working right now\./);
+});
+
+test("offline startup asks for reconnection, while a crash keeps its own recovery", t => {
+  const options = { id: "remove-music", source: "file" };
+  const worker = { stage: "worker", code: "worker_failed", importFailed: true };
+  const model = { stage: "model_fetch", code: "fetch_failed" };
+  const online = Object.getOwnPropertyDescriptor(navigator, "onLine");
+  t.after(() => online ? Object.defineProperty(navigator, "onLine", online) : delete navigator.onLine);
+  Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+  for (const error of [worker, model, { code: "offline" }]) {
+    assert.match(drawerRecovery(error, options).message, /offline.*Reconnect.*Retry/);
+  }
+  assert.match(drawerRecovery({ ...model, status: 404 }, options).message, /unavailable/);
+  assert.match(drawerRecovery({ stage: "worker", code: "worker_crashed" }, options).message, /Close other tabs/);
+  assert.match(drawerRecovery(worker, { ...options, source: "step" }).message, /result is still here/);
+  const sample = drawerRecovery(worker, { ...options, source: "sample" });
+  assert.equal(sample.browser, true);
+  assert.match(sample.message, /Retry.*sample/);
 });
 
 test("empty selections give the card a failed outcome without starting the tool", async t => {
@@ -235,14 +259,19 @@ test("a file that still opens, or is slow to answer, keeps the tool's own explan
   assert.equal(await unreadFile([{ slice: () => ({ arrayBuffer: () => new Promise(() => {}) }) }], 5), null);
 });
 
-for (const [id, code] of [["identify-speakers", "worker_failed"], ["upscale", "worker_crashed"]]) {
-  test(id + " retries an interrupted worker with the original file and no private error text", async t => {
+for (const [id, failure, advice] of [
+  ["identify-speakers", { stage: "worker", code: "worker_failed" }, /stopped.*Retry.*same file/],
+  ["upscale", { stage: "worker", code: "worker_crashed" }, /stopped.*Retry.*same file/],
+  ["remove-music", { stage: "worker", code: "worker_failed", importFailed: true }, /Could not load this tool.*Retry.*same file/],
+  ["identify-speakers", { stage: "model_fetch", code: "fetch_failed", status: 404 }, /model file is unavailable/],
+]) {
+  test(id + " retries " + failure.code + " with the original file and no private error text", async t => {
     if (id === "upscale") withSiteBuild(t);
     const input = new File([privateText], id === "upscale" ? "orchid-canary.png" : "orchid-canary.wav");
     const attempts = [];
     stubNeed(t, id, async (ctx, [file]) => {
       attempts.push(file);
-      if (attempts.length === 1) throw privateError({ stage: "worker", code });
+      if (attempts.length === 1) throw privateError(failure);
       const result = document.createElement("p");
       result.textContent = "Review ready";
       ctx.show(result);
@@ -253,7 +282,8 @@ for (const [id, code] of [["identify-speakers", "worker_failed"], ["upscale", "w
     t.after(onDiagnostic(row => events.push(row)));
     drawer.acceptFiles([input]);
     await until(() => !body.inert);
-    assert.match(notice.textContent, /stopped.*Retry.*same file/);
+    assert.match(notice.textContent, advice);
+    const code = failure.status ? "http_404" : failure.code;
     assert.equal(retry.hidden, false);
     assert.equal(latestOutcome().err_code, code);
     assert.equal(events.find(row => row.event === "error").fields.err_code, code);

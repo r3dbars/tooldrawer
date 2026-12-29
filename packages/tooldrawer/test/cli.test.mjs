@@ -810,3 +810,19 @@ describe("generate-image browser handoff", () => {
     }
   });
 });
+
+it("offline CLI gives a repair hint without exposing a missing package's import path", async () => {
+  let output = "";
+  const code = await runHere(["batch", "quiet test.wav", "--steps", "transcribe", "--out", "test results", "--offline", "--json"], {
+    stdout: { write: chunk => { output += chunk; return true; } },
+    runBatch: async () => {
+      throw Object.assign(new Error("Cannot find package 'onnxruntime-node' imported from /private folder/transcribe.mjs"),
+        { code: "ERR_MODULE_NOT_FOUND" });
+    },
+  });
+  assert.equal(code, CODES.runtime_missing);
+  const { error } = JSON.parse(output);
+  assert.equal(error.code, "runtime_missing");
+  assert.match(error.hint, /npm ci|Reinstall/);
+  assert.doesNotMatch(output, /private folder/);
+});
