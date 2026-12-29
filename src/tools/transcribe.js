@@ -165,8 +165,8 @@ export function createTranscribeTool({
         <div class="tx-deck-bar">
           <span class="tx-deck-meta" id="tx-meta"></span>
           <div class="tx-edit-actions">
-            <button type="button" class="ghost" id="tx-edit">Edit text</button>
             <button type="button" class="ghost" id="tx-edit-cancel" hidden>Cancel edit</button>
+            <button type="button" class="ghost" id="tx-edit">Edit text</button>
           </div>
         </div>
         ${reviewPlayer("tx")}
