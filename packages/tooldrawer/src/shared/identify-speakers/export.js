@@ -185,7 +185,8 @@ function collectSubtitleCues(result) {
       });
     }
   }
-  return cues;
+  // A later speaker can start before the first speaker’s last split caption.
+  return cues.sort((a, b) => a.start - b.start);
 }
 
 export function formatSpeakersSrt(result) {
