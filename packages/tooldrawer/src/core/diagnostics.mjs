@@ -64,7 +64,8 @@ export function noteFallbacks(list) {
   const assets = delivery.getStore();
   if (assets) assets.fallbacks.push(...list);
   const row = active.getStore();
-  if (row && !row.fallback_reason && FALLBACK_REASONS.includes(list[0].reason)) row.fallback_reason = list[0].reason;
+  const reason = list[0]?.reason;
+  if (row && !row.fallback_reason && FALLBACK_REASONS.includes(reason)) row.fallback_reason = reason;
 }
 
 // Which model the command ran: model_rev, model_variant and runtime of the
@@ -74,6 +75,8 @@ export function noteModel(identity) {
   const row = active.getStore();
   if (!row || !identity) return;
   const { bytes = 0, ...labels } = identity;
+  const files = delivery.getStore();
+  if (files) files.modelBytes = Math.max(files.modelBytes ?? 0, bytes);
   const size = modelSize.get(row);
   if (size >= bytes) {
     // A verified file can be used by more than one engine. Keep the first
@@ -82,12 +85,28 @@ export function noteModel(identity) {
         labels.model_variant === row.model_variant && !row.runtime && labels.runtime) row.runtime = labels.runtime;
     return;
   }
+  // A smaller model may already have run in an earlier batch step.
+  confirmedRuntime.delete(row);
   modelSize.set(row, bytes);
   for (const k of ["model_rev", "model_variant", "runtime"]) {
     if (labels[k]) row[k] = labels[k];
     else delete row[k];
   }
 }
+
+// Looking up a model names the engine expected to run it. A failed run names
+// that engine only if the model had started to run.
+const confirmedRuntime = new WeakSet();
+function runStages(row) {
+  return { onInference() {
+    // Each batch step has its own model lookups. A smaller model that ran in
+    // one step says nothing about a larger one that failed to load in another.
+    const files = delivery.getStore();
+    if (!files || files.modelBytes === modelSize.get(row)) confirmedRuntime.add(row);
+  } };
+}
+const runtimeUnconfirmed = (row, code) =>
+  modelSize.has(row) && !confirmedRuntime.has(row) && code !== "inference_failed";
 
 // Run one command with its own record of model lookups.
 export function trackDelivery(run) {
@@ -134,13 +153,16 @@ export function noteFirstFailure(err) {
 // report needs without sending anything, and the server adds it to the one
 // report it sends for the call.
 export async function collect(run) {
-  const row = {hits:0, attempts:0, bytes:0, download_ms:0}, steps = {};
+  const row = {hits:0, attempts:0, bytes:0, download_ms:0}, steps = runStages(row);
   try {
     const result = await active.run(row, () => trackStages(steps, run));
+    if (row.err_code && runtimeUnconfirmed(row, row.err_code)) delete row.runtime;
     return {result, notes:{row, ...(row.err_code && {stage:steps.stage})}};
   } catch (err) {
+    row.err_code = errorCode(err);
+    if (runtimeUnconfirmed(row, row.err_code)) delete row.runtime;
     const {name, message, stack, ...rest} = err ?? {};
-    return {error:JSON.parse(JSON.stringify({...rest, name, message:message ?? String(err)})), notes:{row:{...row, err_code:errorCode(err)}, stage:failedStage(err) ?? steps.stage}};
+    return {error:JSON.parse(JSON.stringify({...rest, name, message:message ?? String(err)})), notes:{row, stage:failedStage(err) ?? steps.stage}};
   }
 }
 export function absorb({row, stage}) {
@@ -225,7 +247,7 @@ export async function measure(tool, version, client, offline, run) {
     agent:client === null ? "terminal" : agents.get(String(client).toLowerCase()) || "other",
     os:["linux","darwin","win32"].includes(process.platform) ? process.platform : "other",
     hits:0, attempts:0, bytes:0, download_ms:0, ok:false, ...cohort()};
-  const steps = {};
+  const steps = runStages(row);
   let sent;
   const send = stopped => sent ??= sendRow(row, steps, { mode, headers, audit, start, stopped });
   open.add(send);
@@ -256,6 +278,7 @@ async function sendRow(live, steps, { mode, headers, audit, start, stopped }) {
   if (row.ok) delete row.err_code;
   else {
     row.err_code ??= "unknown";
+    if (runtimeUnconfirmed(live, row.err_code)) delete row.runtime;
     row.stage = steps.stage ?? STAGE_OF_CODE[row.err_code] ?? "run";
   }
   // A batch can load thousands of assets. Keep the collector's existing bounds.

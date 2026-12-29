@@ -22,12 +22,19 @@ export function trackStages(holder, run) {
   return scope.run({ holder }, run);
 }
 
+// Synchronous engines and browser jobs can confirm inference without an
+// asynchronous model_infer step.
+export function noteInference() {
+  scope.getStore()?.holder.onInference?.();
+}
+
 // Run `fn` as `stage`. If it throws, the stage stays, so the failure names it;
 // if it returns, the step around it is restored, whatever ran beside it.
 export async function step(stage, fn) {
   const around = scope.getStore();
   if (!around || !LOCAL_STAGES.includes(stage)) return fn();
   const { holder } = around;
+  if (stage === "model_infer") holder.onInference?.();
   holder.stage = stage;
   let out;
   try {

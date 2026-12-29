@@ -26,7 +26,7 @@ import {
   prepareOriginModels,
   readOriginPins,
 } from "../core/origin-assets.mjs";
-import { step as stageStep } from "../core/stage.mjs";
+import { noteInference, step as stageStep } from "../core/stage.mjs";
 import {
   CLIP_SIZE,
   DEFAULT_TOP,
@@ -497,6 +497,7 @@ export async function findMoments({
       }),
     });
     if (frames) {
+      noteInference();
       if (runtime.identity) noteModel({ ...runtime.identity, runtime: RUNTIMES.videoChecks });
     } else {
       cacheFile = indexCachePath(cacheKey);

@@ -758,7 +758,13 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 
   const runtime = await import("./cli-runtime.mjs");
   const tool = LOCAL_TOOLS.find(t => t.cliName === first);
-  const skip = (first === "batch" && argv.includes("--dry-run")) || (!tool && first !== "batch") || argv.some(x => ["--help","-h","--offline"].includes(x));
+  // Only quiet can precede help in a short option group. For find-moments
+  // -q takes a query instead, so -qh searches for the literal "h".
+  const helpGroup = first === "find-moments" ? /^-h/ : /^-q*h/;
+  const end = argv.indexOf("--");
+  const options = end < 0 ? argv : argv.slice(0, end);
+  const skip = (!tool && first !== "batch") || (first === "batch" && options.includes("--dry-run")) ||
+    options.some(arg => arg === "--offline" || arg === "--help" || helpGroup.test(arg));
   const execute = (job) => runtime.trackDelivery(() => executeCli(argv, job, runtime));
   const run = (job) => skip ? execute(job)
     : runtime.measure(tool?.cliName ?? "batch", VERSION, null, false, () => execute(job));

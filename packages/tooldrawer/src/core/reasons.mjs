@@ -60,7 +60,8 @@ export function coded(error, errCode, status) {
 
 // The fixed code for any error a command ends with.
 export function errorCode(err) {
-  if (CLI_ERROR_CODES.includes(err?.errCode)) return err.errCode;
+  const fixed = err?.errCode;
+  if (CLI_ERROR_CODES.includes(fixed)) return fixed;
   const http = httpCode(err?.status ?? err?.details?.status);
   if (http) return http;
   if (err?.name === "AbortError" || err?.code === "ABORT_ERR" || err?.code === "aborted") return "cancelled";

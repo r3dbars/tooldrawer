@@ -48,8 +48,9 @@ export function createJobs({ idleMs = IDLE_MS, repeatMs = REPEAT_MS } = {}) {
     try {
       const { result, error, notes } = await new Promise((resolve, reject) => {
         hear = (message) => ("progress" in message ? onProgress?.(message.progress) : resolve(message));
-        gone = () => reject(coded(new ToolError("This tool stopped before it finished.",
-          { hint: "Try again. If it keeps happening, try a smaller input." }), "worker_crashed"));
+        gone = () => reject(signal?.aborted ? new DOMException("Call cancelled.", "AbortError")
+          : coded(new ToolError("This tool stopped before it finished.",
+            { hint: "Try again. If it keeps happening, try a smaller input." }), "worker_crashed"));
         worker.on("message", hear);
         worker.on("exit", gone);
         worker.on("error", gone);
