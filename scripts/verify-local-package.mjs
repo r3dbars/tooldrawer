@@ -13,8 +13,8 @@
 //      the way agents and MCP clients start it
 //   5. every tool through the CLI and through a real stdio MCP connection,
 //      with the network blocked, checking the output files themselves. The
-//      video tools need Google Chrome on a Mac or Windows computer. Anywhere
-//      else this checks that they say so. A saved file must answer with a short
+//      video tools need Google Chrome on a Mac or Windows computer, or FFmpeg
+//      with the right parts. Anywhere else this checks that they say so. A saved file must answer with a short
 //      receipt, and a batch must survive a bad file and resume.
 //   6. timings against budgets
 //   7b. upscale's faster routes match the CPU, and a failed one falls back to it
@@ -36,8 +36,8 @@
 //   --allow-host <host>       Extra host model downloads may contact (repeatable)
 //   --allow-missing-fixtures  Warn instead of failing when a tool has no fixture
 //   --allow-unsupported-video Warn instead of failing when this computer cannot run
-//                             the video tools: no Google Chrome, or Linux, where Chrome
-//                             cannot save an MP4. Their scenarios are then skipped.
+//                             a video tool: Chrome cannot save an MP4 and FFmpeg lacks a
+//                             part. Only that tool's scenarios are then skipped.
 //   --npm-cache <dir>         npm cache for the install (use an empty dir for a cold install)
 //   --work-dir <dir>          Scratch directory (default: a new temp directory)
 //   --keep                    Keep the scratch directory (it is kept on failure)
@@ -626,6 +626,12 @@ async function main() {
   for (const [name, blocker] of blockers) {
     const fixture = fixtures.find((f) => f.cliName === name);
     await check("offline", `${name} ${blocker.fallback ? "uses FFmpeg" : "says what is missing"} (${blocker.reason})`, () => fixture.refusal(ctx, blocker));
+    if (blocker.runs) {
+      // FFmpeg does the work here, so the real exports below are required, with or without --allow-unsupported-video.
+      blockers.delete(name);
+      log(`    ${name} runs through FFmpeg here (${blocker.reason}), so its exports are tested.`);
+      continue;
+    }
     if (withModels && !options["allow-unsupported-video"]) {
       await check("offline", `${name} can run on this computer`, () => {
         throw new Error(`${blocker.reason}, so ${name} was not tested. Run this on a Mac or Windows computer with Google Chrome, or accept the gap with --allow-unsupported-video.`);
