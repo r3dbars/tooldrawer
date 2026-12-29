@@ -163,6 +163,36 @@ test("streaming WAV writer and 48 kHz resampler match browser core bit-for-bit",
   }
 });
 
+test("one channel keeps its loudness whatever file it comes in", async (t) => {
+  if (!await execFileAsync("ffmpeg", ["-version"]).then(() => true, () => false)) return t.skip("needs ffmpeg");
+  const dir = await mkdtemp(join(tmpdir(), "tooldrawer-loudness-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const make = async (name, layout, codec) => {
+    const path = join(dir, name);
+    await execFileAsync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.5", "-af", `pan=${layout}`, "-c:a", codec, path]);
+    return path;
+  };
+  const loudness = async (path) => {
+    const stream = await openStereo44kStream(path, null);
+    const sum = [0, 0];
+    let count = 0;
+    for await (const { left, right } of stream.blocks) {
+      count += left.length;
+      for (let i = 0; i < left.length; i++) { sum[0] += left[i] ** 2; sum[1] += right[i] ** 2; }
+    }
+    return sum.map((energy) => 10 * Math.log10(energy / count));
+  };
+  const near = (got, want, label) => got.forEach((db, side) => assert.ok(Math.abs(db - want[side]) < 0.2, `${label}: ${got} against ${want}`));
+
+  const wav = await loudness(await make("one.wav", "mono|c0=c0", "pcm_s16le"));
+  near(await loudness(await make("one.m4a", "mono|c0=c0", "aac")), wav, "one-channel M4A");
+  near(await loudness(await make("one.flac", "mono|c0=c0", "flac")), wav, "one-channel FLAC");
+  near(await loudness(await make("two.flac", "stereo|c0=c0|c1=0.5*c0", "flac")), [wav[0], wav[1] - 6.02], "two channels stay as they are");
+  // ffmpeg's own mix for surround sound: front plus 0.707 of the center and the back.
+  const six = await loudness(await make("six.flac", "5.1|FL=0.1*c0|FR=0.1*c0|FC=0.1*c0|LFE=0*c0|BL=0*c0|BR=0*c0", "flac"));
+  assert.ok(Math.abs(six[0] - six[1]) < 0.01 && six[0] > wav[0] - 20 && six[0] < wav[0] - 14, `surround is mixed, not copied: ${six}`);
+});
+
 test("both audio outputs preserve leading spaces and reject ambiguous filenames", () => {
   const options = { absInput: resolve("Café 🎙️.wav"), stem: "both", outputPath: " voice.wav", musicOutputPath: " music.wav" };
   const { primaryTarget, musicTarget } = planOutputPaths(options);

@@ -764,8 +764,11 @@ export function createTranscribeTool({
               }
             } : undefined);
             res = await hear(from, to);
-            const span = i >= 0 && job === current && !res.text.trim() && speechSpan(pcm.subarray(from, to), TARGET_SR);
-            if (span) res = await hear(from + span[0], from + span[1]);
+            // Nothing was heard. Listen again to the part that stands out, a stricter part each time.
+            for (let part = .35; part < 1 && i >= 0 && job === current && !res.text.trim(); part += .25) {
+              const span = speechSpan(pcm.subarray(from, to), TARGET_SR, part);
+              if (span) res = await hear(from + span[0], from + span[1]);
+            }
           } catch (error) {
             // The engine already reported this failure (model_load failed
             // with its stage during a cold load, else the error itself) and

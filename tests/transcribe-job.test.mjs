@@ -161,3 +161,42 @@ test("a transcript the chat refuses says so and can be sent again", async t => {
   assert.match($("#tx-err").textContent, /Could not send to chat/);
   assert.deepEqual(events.filter(event => event.event === "error"), [], "app.js sends it and reports the real cause");
 });
+
+// Like the real model, this one answers nothing when more than a second of sound comes before the voice.
+const VOICE = .5, hearLate = pcm => {
+  const voice = pcm.findIndex(x => x === VOICE);
+  return voice >= 0 && voice <= RATE ? "Words." : "";
+};
+// The opening of part `n`: faint music with a click at its edge, then the voice after two seconds.
+function musicBefore(pcm, n) {
+  const from = n * PART * RATE + (n && 1280), voice = (n * PART + 2.3) * RATE;
+  for (let i = from; i < voice; i++) pcm[i] = .0004 * Math.sin(i / 11.6);
+  pcm.fill(.01, from, from + .03 * RATE);
+}
+const voices = pcm => pcm.map(x => x && VOICE);
+
+test("a part that opens with faint music keeps its words, at the start and in the middle", async t => {
+  const heard = [];
+  const { $, choose, done } = open(t, { decode: pcm => {
+    const out = voices(pcm);
+    for (const n of [0, 2]) musicBefore(out, n);
+    // A click at the far edge too, or the usual second try would already do.
+    for (const n of [1, 3]) { out.fill(0, n * PART * RATE - 3 * RATE, n * PART * RATE - 1280); out.fill(.01, n * PART * RATE - 1600, n * PART * RATE - 1280); }
+    return out;
+  }, hear: (_, pcm) => { heard.push(pcm.length / RATE); return hearLate(pcm); } });
+  choose(recording(4));
+  await done();
+  assert.equal($("#tx-output").textContent, "[00:00] Words.\n\n[00:22] Words.\n\n[00:44] Words.\n\n[01:06] Words.");
+  // Parts with words are heard once: four parts, and two more tries for each of the two.
+  assert.equal(heard.filter(s => s > 12).length, 8);
+});
+
+test("music without a voice still says there is no speech, after a few tries at most", async t => {
+  let tries = 0;
+  const { $, choose, done } = open(t, { decode: pcm => { const out = pcm.map(() => 0); musicBefore(out, 0); out.fill(.01, 5 * RATE, 5.2 * RATE); return out; },
+    hear: (_, pcm) => { tries++; return hearLate(pcm); } });
+  choose(recording(1));
+  await done();
+  assert.match($("#tx-output").textContent, /^No speech detected/);
+  assert.ok(tries > 1 && tries <= 4, `${tries} tries`);
+});

@@ -573,8 +573,11 @@ export async function transcribe({
         if (text === undefined) {
           runtime ??= await loadMoonshine({ offline, signal, onProgress });
           text = await decodeChunk(runtime, chunk.samples, { signal });
-          const span = !text && speechSpan(chunk.samples, SAMPLE_RATE);
-          if (span) text = await decodeChunk(runtime, chunk.samples.slice(...span), { signal });
+          // Nothing was heard. Listen again to the part that stands out, a stricter part each time.
+          for (let part = .35; part < 1 && !text; part += .25) {
+            const span = speechSpan(chunk.samples, SAMPLE_RATE, part);
+            if (span) text = await decodeChunk(runtime, chunk.samples.slice(...span), { signal });
+          }
           heard.add(key, text, 2 * text.length + key.length);
         }
         if (!text) continue;
