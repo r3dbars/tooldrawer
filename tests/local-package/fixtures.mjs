@@ -36,7 +36,7 @@ import {
   trimActive,
   upsample2x,
 } from "./checks.mjs";
-import { makeEditVideo } from "./make-edit-video.mjs";
+import { makeEditVideo, repeatVideo } from "./make-edit-video.mjs";
 import { VIDEO, parseMp4, checkEditedVideo, checkEditedWords, checkReframedVideo, videoBlocker } from "./video.mjs";
 
 // The tools every release must keep. More may be added.
@@ -529,6 +529,13 @@ export const FIXTURES = Object.freeze([
       assert.notEqual(json.sha256, kept.json.sha256, "Both modes saved the same picture");
       await assertInputKept(ctx);
       return { follow, fit };
+    },
+    // Over six minutes. Videos past about four and a half once failed to open.
+    async long(ctx) {
+      const times = 33, input = path.join(ctx.dir, "six-minutes.mp4"), out = path.join(ctx.dir, "six-minutes-tall.mp4");
+      repeatVideo(await updateMp4(ctx), input, times);
+      const { json } = await ctx.cli(["reframe-video", input, "-o", out, "--offline", "--json"], { timeoutMs: 40 * 60_000 });
+      return checkReframedVideo(json, await readWritten(json, out), { times });
     },
     async mcp(ctx) {
       const input = await updateMp4(ctx);

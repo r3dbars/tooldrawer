@@ -137,7 +137,7 @@ export function checkEditedVideo(result, bytes, { fillers = true, pauses = true 
 
 // Is this the fixture made vertical? It has one scene and one person, left of the middle. `layout`
 // is what the run should have used. Returns the numbers worth keeping in the report.
-export function checkReframedVideo(result, bytes, { layout = "follow" } = {}) {
+export function checkReframedVideo(result, bytes, { layout = "follow", times = 1 } = {}) {
   assert.equal(result.tool, "reframe-video");
   const mp4 = parseMp4(bytes);
   assert.deepEqual(mp4.tracks.map((track) => `${track.kind} ${track.codec}`).sort(), ["audio mp4a", "video avc1"], "Expected one H.264 and one AAC track");
@@ -147,11 +147,12 @@ export function checkReframedVideo(result, bytes, { layout = "follow" } = {}) {
   assert.deepEqual([result.originalWidth, result.originalHeight], [VIDEO.width, VIDEO.height], "The original's size is wrong");
   assert.ok(Math.abs(video.durationSec - audio.durationSec) < 0.25, `Picture ${video.durationSec.toFixed(2)} s and sound ${audio.durationSec.toFixed(2)} s end apart`);
   // Nothing is cut, so the length and the frames stay.
-  for (const seconds of [result.durationSec, mp4.durationSec]) assert.ok(Math.abs(seconds - VIDEO.durationSec) < 0.15, `Lasts ${seconds} s, expected ${VIDEO.durationSec}`);
-  assert.ok(Math.abs(video.samples - VIDEO.frames) <= 3, `${video.samples} frames, expected ${VIDEO.frames}`);
+  for (const seconds of [result.durationSec, mp4.durationSec]) assert.ok(Math.abs(seconds - times * VIDEO.durationSec) < 0.15 * times, `Lasts ${seconds} s, expected ${times * VIDEO.durationSec}`);
+  assert.ok(Math.abs(video.samples - times * VIDEO.frames) <= 3 * times, `${video.samples} frames, expected ${times * VIDEO.frames}`);
   assert.equal(result.layout, layout, "The framing is not the expected kind");
-  assert.deepEqual([result.shots, result.speakerCuts, result.wholePictureScenes], [1, 0, layout === "fit" ? 1 : 0], "The scene counts are wrong");
-  return { durationSec: result.durationSec, layout, width: video.width, height: video.height };
+  // A clip played over and over jumps where it starts again, so only one play has a known scene count.
+  if (times === 1) assert.deepEqual([result.shots, result.speakerCuts, result.wholePictureScenes], [1, 0, layout === "fit" ? 1 : 0], "The scene counts are wrong");
+  return { durationSec: result.durationSec, frames: video.samples, layout, width: video.width, height: video.height };
 }
 
 // The edit read back by the transcribe tool: every word is there and the ums that were cut are not.
