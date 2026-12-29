@@ -133,23 +133,26 @@ export function jobEnv(env, bin, run) {
     QA_RUN: run, TOOLDRAWER_QA_RUN: run };
 }
 
-// The Check reporter emits one test summary, then runCheck names the partition and counts its steps.
+// The Check reporter emits one summary per test run, then runCheck names the partition and counts its steps.
+// The first unit shard has a second run, for tests/alone/.
 // Keep these counts independent of the command being checked. The workflow test compares them with CI_PARTS.
 const STEP_COUNTS = { "unit-and-gates": 15, unit: 2, package: 1 };
+const TEST_RUNS = { "unit-and-gates": 2, unit: 1, package: 1 };
 const PHASES = ["pack", "install", "cli", "npx", "offline", "models", "tools", "mcp", "network"];
 
 export function jobProof(job, log, report, commit) {
   if (job.args) {
     const summaries = [...log.matchAll(/^([✔✖]) (\d+) passed, (\d+) failed, (\d+) skipped(?:, (\d+) todo)? in \d+(?:\.\d+)?s$/gm)];
-    if (summaries.length !== 1) return { skipped: null, problem: "expected one test summary" };
-    const [, mark, pass, fail, skip, todo = "0"] = summaries[0];
-    const counts = { testsPassed: Number(pass), failed: Number(fail), skipped: Number(skip), todo: Number(todo) };
+    const runs = TEST_RUNS[job.args[2]];
+    if (summaries.length !== runs) return { skipped: null, problem: `expected ${runs} test ${runs === 1 ? "summary" : "summaries"}, found ${summaries.length}` };
+    const sum = i => summaries.reduce((total, found) => total + Number(found[i] ?? 0), 0);
+    const counts = { testsPassed: sum(2), failed: sum(3), skipped: sum(4), todo: sum(5) };
     const steps = STEP_COUNTS[job.args[2]];
-    if (mark !== "✔" || !counts.testsPassed || counts.failed || counts.skipped || counts.todo)
+    if (summaries.some(([, mark, pass]) => mark !== "✔" || !Number(pass)) || counts.failed || counts.skipped || counts.todo)
       return { ...counts, problem: "tests failed, skipped, marked todo or did not run" };
     const endings = [...log.matchAll(/^check \(.*\) (?:passed|FAILED).*$/gm)];
     if (!steps || endings.length !== 1 || endings[0][0] !== `check (${job.name}) passed: ${steps} of ${steps} steps.` ||
-      endings[0].index < summaries[0].index) return { ...counts, problem: "missing or inconsistent step summary for " + job.name };
+      endings[0].index < summaries.at(-1).index) return { ...counts, problem: "missing or inconsistent step summary for " + job.name };
     return counts;
   }
 
