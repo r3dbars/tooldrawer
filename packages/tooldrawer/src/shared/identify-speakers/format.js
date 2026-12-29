@@ -3,7 +3,7 @@
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
-import { decodeTranscript, isWebVtt, subtitleBlocks, subtitleText } from "../formats.js";
+import { decodeTranscript, isWebVtt, subtitleBlocks, subtitleMilliseconds, subtitleText } from "../formats.js";
 import {
   assignSegmentsToSpeakers,
   assignedSpeakerLabel,
@@ -402,12 +402,14 @@ export function parseTranscript(input, filename = "") {
   return segs.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
+const cueSeconds = seconds => subtitleMilliseconds(seconds) / 1000;
+
 export function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxChars = CAPTION_MAX_CHARS, depth = 0) {
   const text = String(seg?.text || "").replace(/\s+/g, " ").trim();
   if (!text) return [];
   const times = segmentTimes(seg);
-  const start = round3(Math.max(0, Number.isFinite(times.start) ? times.start : 0));
-  const end = round3(Math.max(start, Number.isFinite(times.end) ? times.end : start));
+  const start = cueSeconds(Math.max(0, Number.isFinite(times.start) ? times.start : 0));
+  const end = cueSeconds(Math.max(start, Number.isFinite(times.end) ? times.end : start));
   const dur = end - start;
   if (depth >= 4 || (text.length <= maxChars && dur <= maxDurationSec)) {
     return [{ start, end, text }];
@@ -455,7 +457,7 @@ export function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxCha
   let accWeight = 0;
   for (let i = 0; i < chunks.length; i++) {
     accWeight += Math.max(1, chunks[i].length);
-    const cueEnd = i === chunks.length - 1 ? end : round3(start + (dur * accWeight) / totalWeight);
+    const cueEnd = i === chunks.length - 1 ? end : cueSeconds(start + (dur * accWeight) / totalWeight);
     const clampedEnd = Math.max(cursor, Math.min(end, cueEnd));
     const sub = { start: round3(cursor), end: round3(clampedEnd), text: chunks[i] };
     if (sub.end - sub.start > maxDurationSec && chunks[i].split(" ").length >= 4) {
@@ -629,8 +631,8 @@ function buildCaptionCues(segments, maxDurationSec = CAPTION_MAX_SEC, maxChars =
       const text = String(seg?.text || "").replace(/\s+/g, " ").trim();
       if (!text) continue;
       const times = segmentTimes(seg);
-      const start = round3(Math.max(0, Number.isFinite(times.start) ? times.start : 0));
-      const end = round3(Math.max(start, Number.isFinite(times.end) ? times.end : start));
+      const start = cueSeconds(Math.max(0, Number.isFinite(times.start) ? times.start : 0));
+      const end = cueSeconds(Math.max(start, Number.isFinite(times.end) ? times.end : start));
       if (text.length <= maxChars && end - start <= maxDurationSec) {
         split.push({ start, end, text });
       } else {

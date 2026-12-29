@@ -2,7 +2,7 @@
 // Zero DOM, zero Node-only imports — shared verbatim between the browser bundle
 // and the Node CLI / local MCP runtime.
 // No default exports.
-import { escapeVttPayload } from "../formats.js";
+import { escapeVttPayload, subtitleMilliseconds, timestamp } from "../formats.js";
 import { CAPTION_MAX_LINE, splitToCaptionCues } from "./format.js";
 
 /**
@@ -19,20 +19,7 @@ export function formatClock(seconds) {
 }
 
 function formatSubtitleTime(seconds, sep) {
-  const ms = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 1000));
-  const h = Math.floor(ms / 3600000);
-  const m = Math.floor((ms % 3600000) / 60000);
-  const s = Math.floor((ms % 60000) / 1000);
-  const rem = ms % 1000;
-  return (
-    String(h).padStart(2, "0") +
-    ":" +
-    String(m).padStart(2, "0") +
-    ":" +
-    String(s).padStart(2, "0") +
-    sep +
-    String(rem).padStart(3, "0")
-  );
+  return timestamp(Number.isFinite(seconds) ? Math.max(0, seconds) : 0, sep);
 }
 
 export function formatSrtTime(seconds) {
@@ -145,8 +132,8 @@ function ensureCueTimes(start, end) {
   if (!Number.isFinite(e)) e = s;
   s = Math.max(0, s);
   e = Math.max(s, e);
-  const startMs = Math.round(s * 1000);
-  let endMs = Math.round(e * 1000);
+  const startMs = subtitleMilliseconds(s);
+  let endMs = subtitleMilliseconds(e);
   if (endMs <= startMs) endMs = startMs + 1;
   return { start: startMs / 1000, end: endMs / 1000 };
 }

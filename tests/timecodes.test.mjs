@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { subtitles, timestamp } from "../src/tools/formats.js";
+import { formatSpeakersSrt, formatSpeakersVtt, formatSrtTime, formatVttTime } from "../src/tools/identify-speakers/export.js";
 import { parseTranscript } from "../src/tools/identify-speakers/format.js";
 
 test("timestamps round half milliseconds up without promoting the preceding number", () => {
@@ -51,4 +52,20 @@ test("SRT and WebVTT skip blank cues and number the remaining cues consecutively
     subtitles(rows, true),
     "WEBVTT\n\n1\n00:00:59.750 --> 00:01:00.005\nMinute\n\n2\n00:59:59.875 --> 01:00:00.010\nHour\n",
   );
+});
+
+test("speaker subtitles round raw turns and prepared cues at the same half millisecond", () => {
+  assert.equal(formatSrtTime(4096.0025), "01:08:16,003");
+  assert.equal(formatVttTime(0.058499999999999996), "00:00:00.058");
+  for (const [start, end, range] of [
+    [0.058499999999999996, 0.5005, "00:00:00.058 --> 00:00:00.501"],
+    [4096.0025, 4097, "01:08:16.003 --> 01:08:17.000"],
+  ]) {
+    const cue = { start, end, text: "海" };
+    for (const turn of [cue, { cues: [cue] }]) {
+      const result = { turns: [{ speaker: "Host", ...turn }] };
+      assert.equal(formatSpeakersSrt(result), `1\n${range.replaceAll(".", ",")}\nHost: 海\n`);
+      assert.equal(formatSpeakersVtt(result), `WEBVTT\n\n1\n${range}\n<v Host>海\n`);
+    }
+  }
 });
