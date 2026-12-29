@@ -60,7 +60,10 @@ test("a cancelled worker callback cannot overwrite the next progress message", {
   await stop();
 });
 
-test("EOF reaps a worker blocked in synchronous work", { timeout: 12000, skip: process.platform === "win32" }, async t => {
+test("EOF reaps a worker blocked in synchronous work", {
+  timeout: 12000,
+  skip: process.platform === "win32" && "Needs POSIX SIGTERM and SIGKILL semantics. Run on macOS or Linux.",
+}, async t => {
   const { call, next, stop } = session(t);
   call(1, "blocked.wav", "busy");
   const pid = Number((await next()).params.message);

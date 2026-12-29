@@ -17,7 +17,6 @@ import {
   DEFAULT_TOP,
   adaptiveFps,
   formatChapters,
-  formatMomentsCsv,
   formatTimestamp,
   publicMoment,
   rankHighlightMoments,
@@ -28,7 +27,7 @@ import {
   captureFramePng, createWorkerClient, fileSpan, findCut, pictureSince, isAbortError, loadVideoMetadata, pictureAt,
   rasterReferenceImage, resolveOrigin, showAt, trimMomentClip, watchJumps,
 } from "./find-moments/media.js";
-import { savePrepared } from "./find-moments/save.js";
+import { saveMomentsList, savePrepared } from "./find-moments/save.js";
 import { scanFrames } from "./find-moments/scan.js";
 import { beforeCut, exactMoments, restTimes, sharpen } from "./find-moments/scene.js";
 import { PAUSE_SVG, PHOTO_SVG, PLAY_SVG, drawMarkers, hasDraggedImage, isImageFile, placeMarker } from "./find-moments/view.js";
@@ -524,22 +523,10 @@ export async function runFindMoments(ctx, files) {
 
   // Exact ends are a guess until their cuts are found. Whatever leaves the page waits for that.
   const settled = async found => { for (const m of found) await onCuts(m); };
-  const saveListBtn = button("Save list", async () => {
-    if (saveListBtn.ariaBusy === "true") return;
-    const { signal } = actions, found = state.moments;
-    saveListBtn.ariaBusy = "true";
-    say("");
-    try {
-      await settled(found);
-      if (signal.aborted) return;
-      const csv = new Blob([formatMomentsCsv(found)], { type: "text/csv" });
-      await savePrepared(() => save(csv, outputName(file.name, "moments.csv"), saveListBtn), "Save list", signal, say);
-    } catch {
-      if (!signal.aborted) say("Could not prepare this list. Press Save list to try again.");
-    } finally {
-      saveListBtn.ariaBusy = "false";
-    }
-  });
+  const saveListBtn = button("Save list", () => saveMomentsList({
+    button: saveListBtn, signal: actions.signal, found: state.moments, settled, say,
+    download: csv => save(csv, outputName(file.name, "moments.csv"), saveListBtn),
+  }));
 
   exportBar.append(copyBtn, saveListBtn);
 

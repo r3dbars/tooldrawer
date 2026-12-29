@@ -216,18 +216,18 @@ export const SEARCH_PAGES = [
     lede: "Choose a photo with one clear subject. Cut it out in your browser and save a transparent PNG. No upload or account needed.",
     sections: [
       {
-        h: "How do I check that the background is really transparent?",
+        h: "How do I check transparency?",
         steps: [
           "Choose Cut out the daisy sample in [Background Remover](/cutout#example).",
-          "Switch between Dark and White. Look for missing petal tips and bits of the old background in the gaps.",
-          "Switch back to Transparent and choose Save transparent PNG. Place the file on a colored slide. The slide color should show between the petals.",
+          "Compare Dark and White. Check the petal tips and gaps for leftover background.",
+          "Choose Transparent, then Save transparent PNG. On a colored slide, the color should show between petals.",
         ],
       },
       {
         h: "What does my browser download?",
         p: [
-          `The first time you use the tool, your browser downloads about ${DOWNLOAD_SIZE.cutout} for the background removal model. It runs in this tab.`,
-          "On a computer, a photo with small gaps inside the subject can download a second model, a little larger than the first. It fills holes the first model cut by mistake.",
+          `The model runs in this tab. The first download is about ${DOWNLOAD_SIZE.cutout}.`,
+          "On a computer, a second, slightly larger model may download to repair holes cut by mistake.",
         ],
       },
       {

@@ -20,7 +20,9 @@ const big = makeSyntheticBytes(2 * BLOCK + 5000, 7), small = makeSyntheticBytes(
 const pinOf = bytes => ({ bytes: bytes.length, sha256: sha256Hex(bytes), parts: partsFor(bytes), gzip: gzipSync(bytes, { level: 1 }).length });
 const REV = "1".repeat(40);
 const origins = { demo: { repo: "someone/demo", revision: REV, files: { "big.bin": pinOf(big), "small.bin": pinOf(small) } } };
+// Only timing tests should trigger a publisher probe after 150 ms of local scheduling delay.
 const PACE = { every: 150, floor: 1_000_000, sample: 150, faster: 3, again: 60_000 };
+const fastTimers = { stalledMs: 300, pace: PACE };
 const bodies = { "big.bin": big, "small.bin": small };
 
 const path = { theirs: name => `/someone/demo/resolve/${REV}/${name}`, ours: (name, gz) => `/v1/${origins.demo.files[name].sha256}.bin${gz ? ".gz" : ""}` };
@@ -60,7 +62,7 @@ beforeEach(t => {
   });
 });
 const load = (name = "big.bin", options = {}) =>
-  downloadVerifiedAsset(targetsFor("demo", origins.demo, name), origins.demo.files[name], options.signal, options.report, { allowDownload: true, stalledMs: 300, pace: PACE, ...options });
+  downloadVerifiedAsset(targetsFor("demo", origins.demo, name), origins.demo.files[name], options.signal, options.report, { allowDownload: true, ...options });
 const same = (bytes, name = "big.bin") => assert.equal(sha256Hex(bytes), origins.demo.files[name].sha256);
 
 test("a listed file comes from us, compressed, and an unlisted one only from its publisher", async () => {
@@ -83,7 +85,7 @@ test("our host refuses connections: the publisher serves it, and the next file d
 test("our host never answers: one wait, then the publisher", async () => {
   ours.reset(everywhere(good.ours(), () => "HANDLED"));
   const began = performance.now();
-  same(await load("big.bin", { pace: { ...PACE, every: 5000 } }));
+  same(await load("big.bin", { ...fastTimers, pace: { ...PACE, every: 5000 } }));
   assert.ok(performance.now() - began < 2000);
   assert.deepEqual([ours.logs.length, theirs.logs.length], [1, 1]);
 });
@@ -117,7 +119,7 @@ test("our host cuts off halfway: the rest continues from the last good block", a
 test("our host is slow: the worker leaves for a clearly faster one and takes other files there", async () => {
   ours.reset(everywhere(good.ours(), slowly(big, 400_000)));
   const began = performance.now();
-  same(await load());
+  same(await load("big.bin", fastTimers));
   assert.ok(performance.now() - began < 5000, "left the slow host");
   const asked = ours.logs.length;
   same(await load("small.bin"), "small.bin");
@@ -127,7 +129,7 @@ test("our host is slow: the worker leaves for a clearly faster one and takes oth
 test("a slow connection stays where it is, because the other host is no faster", async () => {
   ours.reset({ [path.ours("big.bin", true)]: slowly(big, 4_000_000) });
   theirs.reset(everywhere(good.theirs(), slowly(big, 4_000_000)));
-  same(await load("big.bin", { pace: { ...PACE, floor: 100_000_000 } }));
+  same(await load("big.bin", { ...fastTimers, pace: { ...PACE, floor: 100_000_000 } }));
   assert.equal(ours.logs.length, 1);
   assert.equal(theirs.logs.length, 1, "compared once");
   assert.match(theirs.logs[0].range, /^bytes=\d+-\d+$/);
@@ -170,7 +172,7 @@ test("cancelling during a comparison stops both hosts", async () => {
   theirs.reset(everywhere(good.theirs(), () => "HANDLED"));
   const stop = new AbortController();
   setTimeout(() => stop.abort(), 250);
-  await assert.rejects(load("big.bin", { signal: stop.signal }), { name: "AbortError" });
+  await assert.rejects(load("big.bin", { ...fastTimers, signal: stop.signal }), { name: "AbortError" });
   assert.ok(theirs.logs.length <= 1);
 });
 
