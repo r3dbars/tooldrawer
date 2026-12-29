@@ -7,7 +7,8 @@
 import { cpus } from "node:os";
 import ort from "./ort.mjs";
 
-// A route can stop answering without an error.
+// A route can stop answering without an error. This cannot interrupt a call stuck inside
+// onnxruntime-node: it blocks the thread this timer runs on.
 const PATIENCE_MS = 20000;
 const SIDE = 128;
 
