@@ -63,7 +63,30 @@ export async function checkAndProbeVideo(inputPath, signal) {
   if (!(Number.isFinite(durationSec) && durationSec > 0)) {
     throw inputError("Could not determine the video duration.", VIDEO_HINT);
   }
+  // WebM and MKV lengths are counted from zero, even when the first sound or picture comes later.
+  const start = Number(stderr.match(/Duration:[^\n]*start: (-?[\d.]+)/)?.[1]);
+  if (start > 0 && /Input #0, matroska/.test(stderr)) {
+    return { durationSec: Math.max(durationSec - start, await storedEnd(inputPath, durationSec - start, signal)), hasAudio };
+  }
   return { durationSec, hasAudio };
+}
+
+// When the last sound or picture near `end` stops, counted from the first one. Some files leave the
+// late start out of their length, so what they store beyond it is kept.
+async function storedEnd(inputPath, end, signal) {
+  const { stdout } = await execFileAsync("ffmpeg", [
+    "-v", "error", "-nostdin", ...landingInput(inputPath, Math.max(0, end - 1)),
+    "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "framecrc", "-",
+  ], { signal, maxBuffer: 64 * 1024 * 1024 }).catch(() => {
+    signal?.throwIfAborted();
+    throw unreadableVideo();
+  });
+  const units = Array.from(stdout.matchAll(/^#tb \d+: (\d+)\/(\d+)/gm), m => m[1] / m[2]);
+  let last = 0;
+  for (const [, stream, pts, length] of stdout.matchAll(/^(\d+), *-?\d+, *(-?\d+), *(\d+),/gm)) {
+    last = Math.max(last, (Number(pts) + Number(length)) * units[stream]);
+  }
+  return last;
 }
 
 export async function streamEncodeVideoFrames(

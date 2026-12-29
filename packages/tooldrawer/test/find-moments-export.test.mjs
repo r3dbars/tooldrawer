@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "../src/core/io.mjs";
 import { sampleTimestamps } from "../src/shared/find-moments/core.js";
-import { indexCachePath, streamEncodeVideoFrames, writeIndexCache } from "../src/tools/find-moments-media.mjs";
+import { checkAndProbeVideo, indexCachePath, streamEncodeVideoFrames, writeIndexCache } from "../src/tools/find-moments-media.mjs";
 import { findMoments } from "../src/tools/find-moments.mjs";
 
 function pixel(path) {
@@ -268,5 +268,51 @@ test("cached highlights export the ranked frames, including the last displayed f
       });
       assert.deepEqual(embeddings.map(slideOf), times.map(slideAt), `${late}: ${startSec} to ${endSec} s`);
     }
+  });
+
+  await t.test("a clip at the end stops with the video when a WebM or MKV starts late", async t => {
+    if (spawnSync("ffprobe", ["-version"]).error) return t.skip("needs ffprobe on PATH for streams");
+    // Red, then blue from 2 s. Sound and picture each start at their own time.
+    async function late(name, videoAt, audioAt, { picture = 4, sound = 4, held = false } = {}) {
+      const path = join(dir, name);
+      execFileSync("ffmpeg", [
+        "-v", "error", "-itsoffset", String(videoAt), "-f", "lavfi", "-i", `color=red:s=64x64:r=10:d=${picture}`,
+        ...(sound ? ["-itsoffset", String(audioAt), "-f", "lavfi", "-i", `sine=f=300:r=48000:d=${sound}`] : []),
+        "-vf", `drawbox=color=blue:t=fill:enable='gte(t,${videoAt + 2})'${held ? `,select='lt(t,${videoAt + 2.35})'` : ""}`,
+        "-fps_mode", "passthrough", "-c:v", "libx264", "-c:a", "libopus", path,
+      ]);
+      return path;
+    }
+    // A length that leaves out the late start, as some programs write it.
+    async function shorter(path, by) {
+      const bytes = await readFile(path), at = bytes.indexOf(Buffer.from([0x44, 0x89, 0x88]));
+      assert.ok(at > 0);
+      bytes.writeDoubleBE(bytes.readDoubleBE(at + 3) - by * 1000, at + 3);
+      const copy = path.replace(".mkv", "-short.mkv");
+      await writeFile(copy, bytes);
+      return copy;
+    }
+    const both = await late("both.mkv", 1.5, 1.5);
+    const cases = [
+      ["both 1.5 s late", both, 4, 4, 4],
+      ["on time", await late("on-time.mkv", 0, 0), 4, 4, 4],
+      ["picture later than sound", await late("picture-later.mkv", 2, 0.5), 5.5, 5.5, 4],
+      ["sound later than picture", await late("sound-later.mkv", 0.5, 2), 5.5, 5.5, 5.5],
+      ["last picture held while the sound goes on", await late("held.mkv", 1.5, 1.5, { sound: 9, held: true }), 9, 9, 9],
+      ["length without the late start", await shorter(both, 1.5), 4, 4, 4],
+    ];
+    for (const [name, inputPath, end, pictureEnd, soundEnd] of cases) await t.test(name, async () => {
+      const { durationSec } = await checkAndProbeVideo(inputPath);
+      assert.ok(Math.abs(durationSec - end) < 0.03, `${durationSec} s, not ${end} s`);
+      const { moments: [m] } = await run(end - 0.51, 2, { inputPath, durationSec: end });
+      assert.ok(Math.abs(m.end - end) < 0.03, `ends at ${m.end} s, not ${end} s`);
+      const { streams } = JSON.parse(execFileSync("ffprobe", [
+        "-v", "error", "-show_entries", "stream=codec_type,duration", "-of", "json", m.clipPath,
+      ]));
+      for (const [i, stop] of [pictureEnd, soundEnd].entries()) {
+        assert.ok(Math.abs(m.start + Number(streams[i].duration) - stop) < 0.05, `${streams[i].codec_type} stops at ${stop} s`);
+      }
+      assert.ok(shown(m.clipPath).at(-1) === 2, "it ends on the last picture");
+    });
   });
 });
