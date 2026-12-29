@@ -66,7 +66,7 @@ test("a load that finished before the file is one download, and the job is warm"
   const loading = preload(early(), "upscale");
   await tick();
   assert.deepEqual(made[0].sent, [{ type: "upscale", preload: true }]);
-  made[0].reply({ status: "Loading the local model…" });
+  made[0].reply({ status: "Preparing model…" });
   made[0].reply({ loaded: true, cache: false });
   await loading;
   const ctx = later(), job = infer(ctx, "upscale", new Uint8Array(4));
@@ -105,7 +105,7 @@ test("the first result is timed from its job, not from when the model was ready"
   hold("upscale");
   const loading = preload(early(), "upscale");
   await tick();
-  made[0].reply({ status: "Loading the local model…" });
+  made[0].reply({ status: "Preparing model…" });
   made[0].reply({ loaded: true, cache: false });
   await loading;
   await pause(300);
@@ -283,16 +283,24 @@ test("a job that joins an early load is not warm, and clearing models does not r
   const line = new AbortController();
   void drawer.preloadModel(() => {}, line.signal);
   await until(() => made.length === 1);
+  // A photo that is too large is refused at once. The model keeps loading for the next one.
+  const ends = () => entries.filter((e) => e.event === "run_finished");
   drawer.acceptFiles([new File([new Uint8Array(13e6)], "photo.png", { type: "image/png" })]);
   line.abort();
-  await tick();
+  await until(() => ends().length === 1);
+  assert.equal(ends()[0].fields.warm, false);
   assert.equal(made[0].terminated, undefined);
+  // A photo that can be opened joins the same load.
+  const bitmap = globalThis.createImageBitmap;
+  t.after(() => { globalThis.createImageBitmap = bitmap; });
+  globalThis.createImageBitmap = async () => ({ width: 8, height: 8, close() {} });
+  drawer.acceptFiles([new File([new Uint8Array(20)], "small.bmp", { type: "image/bmp" })]);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(ends().length, 1, "it waits for the model");
   made[0].reply({ loaded: true, cache: false });
-  // The photo is too large, so the run stops there. The model stays.
-  const end = () => entries.find((e) => e.event === "run_finished");
-  await until(end);
-  assert.equal(end().fields.warm, false);
-  assert.equal(end().fields.stage, "infer", "the run got past the model load");
+  // The stand-in page cannot draw a photo, so the run stops there. The model stays.
+  await until(() => ends().length === 2);
+  assert.equal(ends()[1].fields.warm, false);
   assert.deepEqual([made.length, made[0].terminated], [1, undefined]);
   drawer.onDeactivate();
   assert.equal(made[0].terminated, true);

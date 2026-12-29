@@ -45,7 +45,9 @@ Overlapping voices: pyannote segmentation 3.0 ONNX (MIT)
 https://huggingface.co/onnx-community/pyannote-segmentation-3.0/tree/733a93b6473d019a773298e08cefa686894b1854
 Original model: https://huggingface.co/pyannote/segmentation-3.0
 onnx-community converted the original to ONNX.
-The copyright line is from https://github.com/pyannote/pyannote-audio
+The copyright lines are from the model's own license and from
+https://github.com/pyannote/pyannote-audio
+Copyright (c) 2023 CNRS
 Copyright (c) 2020 CNRS
 The MIT terms below apply.
 

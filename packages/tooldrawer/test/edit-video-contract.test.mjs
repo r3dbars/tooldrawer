@@ -176,10 +176,10 @@ describe("edit-video command", () => {
     const input = await video("refused.mp4");
     for (const [args, message] of [
       [[], /Missing video file path/],
-      [[input, input], /single video file/],
+      [[input, input], /takes one file at a time/],
       [[input, "--keep-fillers", "--keep-pauses"], /Nothing to edit/],
       [[input, "--cut", "the first line"], /--cut needs numbers such as 12-16/],
-      [[input, "--shorten-pauses"], /Unknown option/],
+      [[input, "--shorten-pauses"], /edit-video has no option --shorten-pauses\./],
     ]) {
       const { code, stdout } = await cli(...args, "--json");
       assert.equal(code, 2, stdout);

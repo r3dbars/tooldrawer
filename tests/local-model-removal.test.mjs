@@ -24,6 +24,7 @@ function fixture() {
       const files = stores.get(bucket);
       return {
         match: url => files.get(url),
+        keys: () => [...files.keys()].map(url => ({ url })),
         delete(url) {
           deleted.push([bucket, url]);
           return files.delete(url);
@@ -48,6 +49,15 @@ test("removes only the observed current key, excluding samples, other buckets, o
   assert.equal(f.stores.get(compactBucket).size, 2);
   assert.equal(f.stores.get(sampleBucket).size, 1);
   await assert.rejects(f.removeModel("upscale"), code("unavailable"));
+});
+
+test("removing a tool's files also removes the kept blocks of one that never finished, but not a shared one's", async () => {
+  const f = fixture();
+  const [saved, unfinished] = extras, blocks = file => ({ url: file.url + "?td-block=0", bytes: 4 });
+  for (const file of [saved, speech, blocks(unfinished), blocks(speech)]) f.put(videoBucket, file);
+  await f.listLocalModels();
+  await f.removeModel("edit-video");
+  assert.deepEqual([...f.stores.get(videoBucket).keys()], [speech.url, blocks(speech).url]);
 });
 
 test("shared speech and optional files survive removal from either tool", async () => {

@@ -12,7 +12,7 @@ const RESULTS = {
   transcribe: "English transcript",
   "clean-audio": "WAV with less noise",
   cutout: "Transparent PNG",
-  upscale: "Larger PNG",
+  upscale: "Larger image",
   "edit-video": "Video without the ums and long pauses",
   "add-captions": "Video with permanent captions",
   "reframe-video": "Vertical video that follows the speaker",

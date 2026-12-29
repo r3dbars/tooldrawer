@@ -25,7 +25,8 @@ async function photo(page, type = "image/png") {
     g.arc(450, 300, 180, 0, Math.PI * 2);
     g.fill();
     const bytes = new Uint8Array(await (await c.convertToBlob({ type })).arrayBuffer());
-    return btoa(String.fromCharCode(...bytes));
+    // One argument per byte can overflow the stack.
+    return btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
   }, type);
   return { name: "ball.png", mimeType: type, buffer: Buffer.from(base64, "base64") };
 }
@@ -157,17 +158,32 @@ async function duringLoad(page, file, action) {
   }
 }
 
-for (const when of ["while the model loads", "once the picture is up"]) {
+for (const when of ["while the model loads", "once the picture is up", "before the PNG is made"]) {
   test(`@cutout a GPU restart ${when} never leaves a blank picture`, async ({ page, context }) => {
     const cdp = await context.newCDPSession(page), studio = studioOf(page);
     const restart = () => cdp.send("Browser.crashGpuProcess");
+    // Hold every PNG until the restart is over, so none is made from a picture still in GPU memory.
+    const holdPngs = () => page.evaluate(() => {
+      const ready = new Promise(resolve => { window.makePngs = resolve; });
+      const { toBlob } = HTMLCanvasElement.prototype, { convertToBlob } = OffscreenCanvas.prototype;
+      HTMLCanvasElement.prototype.toBlob = function (...args) { ready.then(() => toBlob.apply(this, args)); };
+      OffscreenCanvas.prototype.convertToBlob = function (...args) { return ready.then(() => convertToBlob.apply(this, args)); };
+    });
     if (when === "while the model loads") await duringLoad(page, undefined, restart);
     else {
       await page.goto("/cutout");
       test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
-      await choose(page);
+      const file = await photo(page);
+      if (when === "before the PNG is made") await holdPngs();
+      await choose(page, file);
       await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
+      const cleared = when === "before the PNG is made" && studio.locator(".checker canvas").first().evaluate(canvas =>
+        new Promise(resolve => canvas.addEventListener("contextlost", resolve, { once: true })).then(() => {}));
       await restart();
+      if (cleared) {
+        await cleared;
+        await page.evaluate(() => window.makePngs());
+      }
     }
     await checked(page);
     // The colored copy is made from the picture on the page.

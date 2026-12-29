@@ -429,7 +429,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     sheetClosed = sheetOpened(() => closeDrawer());
     syncDrawerBrowse();
     const opened = enterVersion;
-    tick(true, () => state.drawerOpen && opened === enterVersion);
+    tick(() => state.drawerOpen && opened === enterVersion);
     drawerEl.hidden = false;
     drawerEl.inert = false;
     fitDrawer();
@@ -535,7 +535,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     const chips = [...drawerCats.querySelectorAll("button[data-cat]")];
     const chip = chips.find((b) => b.dataset.cat === catId);
     if (chip) control("app.drawer_category", { index: chips.indexOf(chip) });
-    tick(true);
+    tick();
     state.drawerCat = catId;
     state.drawerShowAll = false;
     state.drawerWindow = BROWSE_WINDOW;

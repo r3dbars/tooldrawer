@@ -244,7 +244,7 @@ test("a video that can never be saved is refused before the analysis", async () 
 test("the command, the editor and captions take a video at the limit and refuse a longer one", async () => {
   const minutes = n => video({ seconds: n * 60, fps: 0.1, heard: 1 });
   const most = await minutes(MAX_VIDEO_MINUTES), over = await minutes(MAX_VIDEO_MINUTES + 1);
-  const refusal = { code: "too_large", message: `Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.` };
+  const refusal = { code: "too_large", message: `This video is over ${MAX_VIDEO_MINUTES} minutes. Trim it, or choose a shorter one.` };
   const ctx = { signal: new AbortController().signal, status() {} };
   await assert.rejects(run(over), refusal);
   await assert.rejects(readSound(media, over, ctx), refusal);

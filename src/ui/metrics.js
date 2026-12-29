@@ -7,8 +7,9 @@ import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
   BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
-  RUN_MARK_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
+  ACTIVE_RUN_STAGES, ERROR_SITE_CODES, ERROR_SITES, classifyError } from "../telemetry/vocab.js";
 import { CALL_LINKS, MODEL_REV_LABELS, MODEL_VARIANTS, REF_CATS, RUNTIMES, VIA_LABELS } from "../telemetry/vocab.js";
+import { reportableTool, validRunFields } from "../telemetry/run-schema.js";
 import { wasReported } from "../telemetry/reported.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { clientFamily } from "../telemetry/client.js";
@@ -17,7 +18,7 @@ import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, CALL_LINK_EVENTS, BASIC_OF
 import { entryFields, stripVia } from "../telemetry/entry.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 import { TICKET_LIFETIME_MS, TICKET_RE } from "../telemetry/ticket-shape.js";
-import { runEnded, resultSaved, cancelOutcomes, OUTCOME_NOTICE } from "./run-outcome.js";
+import { runEnded, resultSaved, latestOutcome, cancelOutcomes, OUTCOME_NOTICE } from "./run-outcome.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
 const ERROR_NAME_SET = new Set(ERROR_NAMES);
@@ -25,6 +26,7 @@ const ERROR_NAME_SET = new Set(ERROR_NAMES);
 const ENTRY_SETS = [["ref_cat", new Set(REF_CATS)], ["via", new Set(VIA_LABELS)]];
 
 const key = "td-metrics-v1";
+// Conditions that start with typeof __SITE_BUILD__ keep card-only code out of the website.
 let panel = false,
   tool = "home",
   client = "other",
@@ -48,11 +50,26 @@ const runs = new Map(), workflows = new Map();
 // Basic reports send a call ID only when it matches here. Memory only.
 const runCalls = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
-let binding, epoch, lost = 0, held, consented;
+let binding, epoch, held, consented;
+// A late refusal belongs to the ticket that sent the batch. Each audit run
+// keeps its own loss count so it cannot surface on a normal card.
+const ordinaryLoss = { count: 0 };
+let loss = ordinaryLoss;
+// Only needed after a card switches between audit runs or in/out of audit.
+// A run's follow-up events must never borrow another cohort's signature.
+let cohortRuns;
+const ours = id => !cohortRuns || cohortRuns.has(id);
+// The cohort each model load was first seen in. A load has no run of its own.
+const loadCohorts = new Map();
+function claim(id) {
+  if (!cohortRuns) return;
+  if (cohortRuns.size >= 128) cohortRuns.delete(cohortRuns.values().next().value);
+  cohortRuns.add(id);
+}
 // Why the card's next run carries no call ID, as a CALL_LINKS label. Sent as
 // `call_link` on a card's run_started, so unlinked runs can be told apart.
 let unlinked = "no_result";
-const CALL_LINK_SET = new Set(CALL_LINKS);
+const CALL_LINK_SET = /* @__PURE__ */ new Set(CALL_LINKS);
 // The device capability snapshot leads each visit's first run, so every run
 // joins one (src/telemetry/capabilities.js registers the sender). Which visit
 // already has one, so a visit that sent one on idle is not sent another.
@@ -83,26 +100,65 @@ function markProbe(run) {
 }
 const callLifetime = 30 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const detailedOn = () => {
-  try { return localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch; } catch { return false; }
-};
-// Basic website diagnostics are on unless this browser turned them off or
-// signals Global Privacy Control or Do Not Track. Without storage there is no
-// way to keep an off choice, so basic stays off.
-const basicAllowed = () => {
-  try { return !privacySignal() && localStorage.getItem(BASIC_OFF_KEY) !== "off"; } catch { return false; }
-};
-const consentCurrent = () => panel || (basic ? basicAllowed() && !detailedOn() : detailedOn());
+let visitStart, lastSeen, webStarted = false;
+const validTime = (time, now) => Number.isSafeInteger(time) && time > 0 && now >= time && now - time < 1800000;
+function savedVisit() {
+  try { return JSON.parse(sessionStorage.getItem(key)); } catch {}
+}
+function syncWeb({ initial = false, restored = false } = {}) {
+  if (!webStarted || panel) return;
+  try {
+    const off = window.tdReportsBlocked || localStorage.getItem(BASIC_OFF_KEY) === "off";
+    const on = !off && localStorage.getItem(key) === "on";
+    const lite = !off && !on && !privacySignal();
+    const generation = lite && localStorage.getItem(BASIC_OFF_KEY + "-generation");
+    const next = on ? localStorage.getItem(key + "-epoch") : generation ? "basic-" + generation : "basic";
+    if (visit && (on || lite) && basic === lite && epoch === next) {
+      const now = Date.now();
+      const prior = restored && savedVisit();
+      if (validTime(visitStart, now) && now >= lastSeen && (!restored ||
+          (prior?.id === visit && prior.time === visitStart && (prior.epoch ?? null) === next))) {
+        lastSeen = now;
+        return;
+      }
+    }
+    if (!initial && !visit && !on && !lite) return;
+    epoch = next;
+    basic = lite;
+    enable(on || lite, initial);
+  } catch {
+    basic = false;
+    enable(false);
+  }
+}
+
+// A queued batch (including a retry) belongs only to its original visit.
+function consentCurrent() {
+  if (typeof __SITE_BUILD__ === "undefined" && panel) {
+    if (!visit) return false;
+    if (!basic || !privacySignal()) return true;
+    // Revoke the whole basic visit, including queued events and sleeping retries.
+    // A browser signal is not a click on Off. Host outcomes follow the live signal.
+    basic = false;
+    enable(false);
+    syncPanelControls();
+    return false;
+  }
+  const active = visit;
+  syncWeb();
+  return !!active && active === visit;
+}
 export const reporting = id => !!visit && !basic && (!id || runs.has(id));
 
 // Basic card diagnostics start when this card's first ticket arrives, just
 // after the result that carried it is bound. A card that has not been turned
 // off and sends no GPC or DNT signal keeps that binding, in memory, so basic
 // run events can carry the server's random call ID. Off cards keep none.
-const basicLink = () => basic ? !!visit : !visit && !consented && !privacySignal();
+const basicLink = () => !privacySignal() && (basic ? !!visit : !visit && !consented);
 // The person's choice also stops card run outcomes: Card diagnostics turned
 // off, or GPC or DNT. Reporting state (ticket, metrics on) does not matter.
-const outcomesBlocked = () => panel && (privacySignal() || (consented && !visit));
+let panelOff = false;
+const outcomesBlocked = () => typeof __SITE_BUILD__ === "undefined" && panel && (privacySignal() || panelOff);
 
 export function bindCall(id, call, accepted) {
   // Only the server's random call ID: a UUID, never anything else.
@@ -116,7 +172,7 @@ export function bindCall(id, call, accepted) {
   // Before the panel's first opt-in, keep only an accepted Voice result's random
   // call ID, in memory. Nothing is reported unless consent follows; then begin()
   // links the first Voice run to it.
-  held = !reporting() && panel && !consented && accepted === true && id === "voice" && tool === id &&
+  held = !reporting() && panel && !consented && !privacySignal() && accepted === true && id === "voice" && tool === id &&
     typeof call === "string" && uuid.test(call) ? { call, time: Date.now() } : undefined;
 }
 
@@ -214,6 +270,10 @@ function flushLifecycle(fn, closing = false) {
   flush(true, closing);
 }
 
+function countLost(events, record = loss) {
+  for (const e of events) record.count += 1 + (e.missing_events || 0);
+}
+
 function rejectPanelTicket(value) {
   if (typeof value === "string" && value) {
     if (rejectedTickets.size >= 32) rejectedTickets.delete(rejectedTickets.values().next().value);
@@ -226,7 +286,7 @@ function rejectPanelTicket(value) {
     clearFlushTimer();
     // Basic card diagnostics require a valid ticket. Drop unsent events so
     // they never fall back to the unsigned endpoint or resend a dead ticket.
-    if (panel) queue = [];
+    if (panel) { countLost(queue); queue = []; }
   }
 }
 
@@ -266,7 +326,15 @@ export function acceptPanelTicket(value) {
   }
   // Never downgrade an active newer ticket to an older one (e.g. cached meta).
   if (activePanelTicket() && issued < Number(panelTicket.slice(0, 13))) return;
-  if (panelTicket) flush();
+  // Flush unsigned events under their original attribution before the first ticket too.
+  flush();
+  // A renewed audit ticket continues its own QA run's count, and no other's.
+  const audit = value.includes(".audit."), run = audit ? /\.qa-([^.]+)\./.exec(value)?.[1] : undefined;
+  // Before a first ticket, detailed reports were unsigned: ordinary, unless marked as a probe.
+  const wasAudit = hadTicket ? loss !== ordinaryLoss : probe, wasRun = hadTicket ? loss.run : probe ? qaRun : undefined;
+  if ((hadTicket || visit) && (audit !== wasAudit || run !== wasRun)) cohortRuns = new Set();
+  if (!audit) loss = ordinaryLoss;
+  else if (!run || loss.run !== run) loss = { count: 0, run };
   panelTicket = value;
   panelTicketAt = Math.min(now, issued);
   hadTicket = true;
@@ -282,44 +350,62 @@ function flush(keepalive = false, closing = false) {
   const events = queue;
   queue = [];
   try {
-    if (!consentCurrent() || !canSend()) return;
+    if (!consentCurrent()) return;
+    if (!canSend()) { countLost(events); return; }
     // Only fixed ASCII labels, UUIDs and numbers reach this queue.
     const ticket = activePanelTicket();
     const ticketAt = ticket ? panelTicketAt : 0;
-    if (panel && (basic || hadTicket) && !ticket) return;
-    const url = ticket ? "https://tooldrawer.app/api/panel-events" : panel ? "https://tooldrawer.app/api/events" : "/api/events";
-    const contentType = ticket ? "text/plain" : "application/json";
-    const ticketPrefix = ticket ? '{"ticket":' + JSON.stringify(ticket) + ',"events":' : "";
+    if (typeof __SITE_BUILD__ === "undefined" && panel && (basic || hadTicket) && !ticket) { countLost(events); return; }
+    const url = typeof __SITE_BUILD__ !== "undefined" || !panel ? "/api/events" :
+      ticket ? "https://tooldrawer.app/api/panel-events" : "https://tooldrawer.app/api/events";
+    const contentType = typeof __SITE_BUILD__ === "undefined" && ticket ? "text/plain" : "application/json";
+    const ticketPrefix = typeof __SITE_BUILD__ === "undefined" && ticket ? '{"ticket":' + JSON.stringify(ticket) + ',"events":' : "";
     const limit = ticket ? 8192 - ticketPrefix.length - 1 : 8192;
-    const ticketStillValid = () => !ticket || (!rejectedTickets.has(ticket) && Date.now() - ticketAt < TICKET_LIFETIME_MS);
+    const ticketStillValid = () => typeof __SITE_BUILD__ !== "undefined" || !ticket || (!rejectedTickets.has(ticket) && Date.now() - ticketAt < TICKET_LIFETIME_MS);
     while (events.length) {
       const batch = events.splice(0, 8);
+      // Allow 56 bytes for a probe and a 27-character QA run learned during backoff.
       let eventsJson = JSON.stringify(batch);
-      while (batch.length > 1 && eventsJson.length > limit) {
+      while (batch.length > 1 && eventsJson.length + 56 * batch.length > limit) {
         events.unshift(batch.pop());
         eventsJson = JSON.stringify(batch);
       }
-      const body = ticket ? ticketPrefix + eventsJson + "}" : eventsJson;
+      const body = () => {
+        if (probe) {
+          for (const event of batch) {
+            event.probe = "audit";
+            event.qa_run ??= qaRun;
+          }
+          eventsJson = JSON.stringify(batch);
+        }
+        return ticket ? ticketPrefix + eventsJson + "}" : eventsJson;
+      };
       const active = visit;
+      const batchLoss = loss;
       // Keepalive is reserved for unload/hide flushes (pagehide / hidden).
       // Routine in-session fetches avoid Chromium's browser-process keepalive
       // loader quota and duplicate/ERR_ABORTED network log noise.
+      const observe = response => {
+        if ((!ticket || !ticket.includes(".audit.")) && response.headers?.get("X-ToolDrawer-Probe") === "audit")
+          markProbe(response.headers.get("X-ToolDrawer-QA-Run"));
+        return response;
+      };
       const send = (bg) => fetch(url, {
         method: "POST",
         credentials: "omit",
         referrerPolicy: "no-referrer",
         ...(bg ? { keepalive: true } : {}),
         headers: { "Content-Type": contentType },
-        body,
+        body: body(),
         redirect: "error",
-      });
+      }).then(observe);
       // Retry explicit pre-ingest refusals. An ambiguous network failure
       // might already have reached the Worker, so never replay that batch.
       let counted = false;
       const failed = () => {
         if (!counted && active === visit) {
           counted = true;
-          lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0);
+          countLost(batch, batchLoss);
         }
       };
       // Drain every collector reply to EOF (never body.cancel(), which causes
@@ -363,15 +449,14 @@ function flush(keepalive = false, closing = false) {
             response = await send(false);
           }
         }
-        if ((!ticket || !ticket.includes(".audit.")) && response.headers?.get("X-ToolDrawer-Probe") === "audit")
-          markProbe(response.headers.get("X-ToolDrawer-QA-Run"));
         if (response.status === 401 || response.status === 403) {
-          if (ticket) rejectPanelTicket(ticket);
+          if (typeof __SITE_BUILD__ === "undefined" && ticket) rejectPanelTicket(ticket);
           else if (active === visit) {
             cancelRetries("blocked", false);
             if (!panelTicket) {
               collectorBlocked = true;
               clearFlushTimer();
+              countLost(queue);
               queue = [];
             }
           }
@@ -384,7 +469,8 @@ function flush(keepalive = false, closing = false) {
           const raw = response.headers?.get("X-Accepted-Events")?.trim();
           if (raw && /^\d+$/.test(raw)) {
             const n = Number(raw);
-            if (n < batch.length) lost += batch.length - n;
+            if (!n) failed();
+            else if (n < batch.length) batchLoss.count += batch.length - n;
           }
         }
         await drain(response);
@@ -446,12 +532,17 @@ function currentHostApp(ua = globalThis.navigator?.userAgent) {
   }
 }
 
-function enable(on) {
+// A worker or timer can keep its local load handle across consent changes.
+// Give each handle a fresh wire ID in each subsequent reporting period.
+let loadAliases;
+function enable(on, resume = false) {
+  if (visit || loadAliases) loadAliases = new Map();
+  if (visit && !panel) markers.clear();
   clearFlushTimer();
   cancelRetries("cancel");
   visit = null;
   freshVisit = false;
-  lost = errors = seq = 0;
+  ordinaryLoss.count = loss.count = errors = seq = 0;
   collectorBlocked = false;
   activeRuns.clear();
   live.clear();
@@ -467,6 +558,8 @@ function enable(on) {
   recent.clear();
   runs.clear();
   runCalls.clear();
+  cohortRuns = undefined;
+  loadCohorts.clear();
   globalThis.document?.querySelectorAll?.(".td-feedback").forEach(el => el.remove());
   workflows.clear();
   if (!on) {
@@ -485,16 +578,16 @@ function enable(on) {
     freshVisit = true;
     if (!panel) {
       // Basic and detailed visits never share an ID.
-      const scope = basic ? "basic" : epoch;
-      let prior;
-      try { prior = JSON.parse(sessionStorage.getItem(key)); } catch {}
-      if (
-        typeof prior?.id === "string" && (prior.epoch ?? null) === scope && uuid.test(prior.id) &&
-        Date.now() >= prior.time &&
-        Date.now() - prior.time < 1800000
-      )
-        { visit = prior.id; freshVisit = false; }
-      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch: scope, time: Date.now() })); } catch {}
+      const scope = epoch;
+      const prior = resume && savedVisit();
+      lastSeen = visitStart = Date.now();
+      if (typeof prior?.id === "string" && (prior.epoch ?? null) === scope && uuid.test(prior.id) &&
+          validTime(prior.time, lastSeen)) {
+        visit = prior.id;
+        visitStart = prior.time;
+        freshVisit = false;
+      }
+      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch: scope, time: visitStart })); } catch {}
     }
     device = readDevice();
   } catch {
@@ -503,6 +596,7 @@ function enable(on) {
 }
 
 export function metric(event, action, data = {}) {
+  if (typeof event !== "string" || typeof action !== "string") return;
   if (data && typeof data === "object" && Object.hasOwn(data, "err_msg")) {
     const { err_msg: _dropped, ...rest } = data;
     data = rest;
@@ -517,8 +611,21 @@ export function metric(event, action, data = {}) {
 // Queue one event. Returns whether it was queued for this consent period.
 function send(event, action, data) {
   data = withToolContext(event, action, data);
-  if (!visit || !canSend()) return false;
+  if (typeof __SITE_BUILD__ === "undefined" && panel && visit && data.load && !loadCohorts.has(data.load)) {
+    if (loadCohorts.size >= 128) loadCohorts.delete(loadCohorts.keys().next().value);
+    loadCohorts.set(data.load, cohortRuns);
+  }
+  if (!consentCurrent() || !canSend()) return false;
   try {
+    if (typeof __SITE_BUILD__ === "undefined" && data.run && !ours(data.run)) return false;
+    // A model load that began in another cohort ends there too. A run here
+    // that used it says nothing about the load.
+    if (typeof __SITE_BUILD__ === "undefined" && panel && data.load && loadCohorts.get(data.load) !== cohortRuns) {
+      if (!data.run) return false;
+      data = { ...data, load: undefined };
+    }
+    const eventTool = data.tool ?? tool;
+    if (!reportableTool(eventTool, panel)) return false;
     // Every event carries its offset into the view, so a timeline needs no batch time.
     const elapsed_ms = Math.min(86400000, Math.max(0, Math.round(performance.now() - viewStart)));
     // An independent allowlist keeps new fields and interaction events opt-in.
@@ -536,19 +643,24 @@ function send(event, action, data) {
             (k === "err_name" ? ERROR_NAME_SET.has(v) : label.test(v))))
           fields[k] = v;
       };
-      keep("tool", data.tool);
       for (const k of BASIC_DATA) keep(k, data[k]);
       // How the visit arrived: website page_viewed only, closed lists only.
       if (!panel && event === "page_viewed")
-        for (const [k, set] of ENTRY_SETS) if (set.has(data[k])) fields[k] = data[k];
+        for (const [k, set] of ENTRY_SETS) {
+          const value = data[k];
+          if (set.has(value)) fields[k] = value;
+        }
       // The server's random call ID joins a card's run to its $mcp_tool_call.
       // Card run events only, and only in UUID form.
-      if (panel && BASIC_LINK_EVENTS.includes(event) && typeof data.call_id === "string" && uuid.test(data.call_id) &&
-          runCalls.get(data.run) === data.call_id)
-        fields.call_id = data.call_id;
-      // Why a card's run has, or lacks, that ID: one fixed label, on run_started.
-      if (panel && CALL_LINK_EVENTS.includes(event) && CALL_LINK_SET.has(data.call_link))
-        fields.call_link = data.call_link;
+      if (typeof __SITE_BUILD__ === "undefined" && panel && BASIC_LINK_EVENTS.includes(event)) {
+        const call = data.call_id;
+        if (typeof call === "string" && uuid.test(call) && runCalls.get(data.run) === call)
+          fields.call_id = call;
+      }
+      if (typeof __SITE_BUILD__ === "undefined" && panel && CALL_LINK_EVENTS.includes(event)) {
+        const link = data.call_link;
+        if (CALL_LINK_SET.has(link)) fields.call_link = link;
+      }
       for (const k of BASIC_DEVICE) keep(k, device[k]);
       if (!fields.cores) delete fields.cores;
       if (!fields.ram) delete fields.ram;
@@ -567,11 +679,23 @@ function send(event, action, data) {
       }
       data = { ...fields, elapsed_ms };
     }
+    // Both filters made a fresh object. Use the exact tool we validated,
+    // even if a caller supplied a getter that changes between reads.
+    data.tool = eventTool;
+    if (!validRunFields(event, action, data.stage, panel)) return false;
     // The envelope follows the same rule: a mistaken event, action or tool
     // name is never sent, since it could carry content too.
+    if (typeof event !== "string" || typeof action !== "string" || typeof (data.tool ?? tool) !== "string") return false;
     if (!label.test(event) || !(label.test(action) || CONTROL_SET.has(action)) || !label.test(data.tool ?? tool))
       return false;
-    const carry = lost ? Math.min(10000, lost) : 0;
+    if (loadAliases && runId(data.load)) {
+      if (!loadAliases.has(data.load)) {
+        if (loadAliases.size >= 128) loadAliases.delete(loadAliases.keys().next().value);
+        loadAliases.set(data.load, newId());
+      }
+      data = { ...data, load: loadAliases.get(data.load) };
+    }
+    const carry = Math.min(10000, loss.count);
     queue.push({
       tool,
       client,
@@ -588,7 +712,7 @@ function send(event, action, data) {
       surface: panel ? "panel" : "web",
       edition: directoryBuild ? "focused" : "full",
     });
-    lost -= carry;
+    loss.count -= carry;
     if (deferFlush) return true;
     if (queue.length >= 8 || event === "run_started" ||
         (event === "export" && ["timeout", "failed", "unsupported", "host_requested"].includes(action))) flush();
@@ -622,6 +746,7 @@ export function onDiagnostic(fn) {
 }
 
 export function diagnosticSummary() {
+  syncWeb();
   let d = device;
   try { d ??= readDevice(); } catch { d = {}; }
   return {
@@ -776,10 +901,13 @@ export function reportError(stage, err, data = {}) {
     const local = errorFields(err, { detail: true });
     // A catch site names itself (err_site) and the code its failures get
     // when nothing in the error says why.
-    const site = data?.err_site;
-    if (local.err_code === "unknown" && Object.hasOwn(ERROR_SITE_CODES, site)) local.err_code = ERROR_SITE_CODES[site];
     const fields = clean(data, ERROR_KEYS);
-    const run = activeRuns.get(fields.tool ?? tool)?.run;
+    const site = fields.err_site;
+    if (local.err_code === "unknown" && site && Object.hasOwn(ERROR_SITE_CODES, site)) local.err_code = ERROR_SITE_CODES[site];
+    // An export can fail after the run ended. A pinned request with no
+    // run must stay unlinked even if a new run has started since.
+    const id = fields.tool ?? tool;
+    const run = stage === "export" ? (Object.hasOwn(data, "run") ? undefined : runs.get(id)) : activeRuns.get(id)?.run;
     if (run && !fields.run) fields.run = run;
     // Collapse duplicates within one attempt. A quick retry and a fallback
     // that ends in failure each need their own error.
@@ -787,8 +915,8 @@ export function reportError(stage, err, data = {}) {
     if (t - (recent.get(key) ?? -Infinity) < 2000) return;
     recent.set(key, t);
     if (recent.size > 100) recent.delete(recent.keys().next().value);
-    // A fallback that still worked is not what ended the run.
-    if (fields.run && !fields.fallback) {
+    // Neither a recovered fallback nor a later save failure ended the run.
+    if (fields.run && !fields.fallback && stage !== "export") {
       runErrors.set(fields.run, [err, local.err_code]);
       if (runErrors.size > 64) runErrors.delete(runErrors.keys().next().value);
     }
@@ -920,14 +1048,14 @@ const toolLabel = id => typeof id === "string" && label.test(id) ? id : tool;
 
 const LOAD_MARKS = new Set(["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "verify_done", "decode_done",
   "session_created", "fallback"]);
-// Update an active run's stage, model or backend. A stage only moves later in RUN_MARK_STAGES.
+// Update an active run's stage, model or backend. A stage only moves later in ACTIVE_RUN_STAGES.
 function noteRun(id, fields, run) {
   try {
     const r = live.get(id);
     if (!r || (run && r.run !== run)) return;
     let changed = false;
     const stage = fields.stage;
-    if (RUN_MARK_STAGES.indexOf(stage) > RUN_MARK_STAGES.indexOf(r.stage)) {
+    if (ACTIVE_RUN_STAGES.indexOf(stage) > ACTIVE_RUN_STAGES.indexOf(r.stage)) {
       r.stage = stage;
       changed = true;
     }
@@ -938,7 +1066,7 @@ function noteRun(id, fields, run) {
   } catch {}
 }
 
-// The stage a tool's active run has reached (RUN_MARK_STAGES): `work` until a
+// The stage a tool's active run has reached (ACTIVE_RUN_STAGES): `work` until a
 // model load or first value names a later one.
 export const runReached = id => live.get(toolLabel(id))?.stage;
 
@@ -972,7 +1100,7 @@ export function hostClosing() {
 
 // A page restored from the back-forward cache keeps running its runs.
 function reopenRuns() {
-  for (const [id, r] of live) if (r.closed) { r.closed = false; markers.note(id, r.run, { closed: false }); }
+  if (!panel) for (const [id, r] of live) markers.note(id, r.run, { closed: false });
 }
 
 // On load, report runs from this visit that this tab left unfinished and
@@ -987,13 +1115,27 @@ function recoverRuns() {
   } catch {}
 }
 
+// A kept recording can outlive intervening file attempts. Restore only its
+// own unfinished clock and, within the same visit, its own retry link.
+export function rememberRetry(id) {
+  const input = armed.get(id), failure = failed.get(id), active = visit;
+  return () => {
+    if (input) armed.set(id, input);
+    else armed.delete(id);
+    if (failure && active === visit) failed.set(id, failure);
+    else failed.delete(id);
+  };
+}
+
 // The person gave input to `id` (kind: INPUT_KINDS). keep: a retry of the
 // same input keeps a clock that has not produced a value yet.
 export function inputGiven(id, kind, { keep = false } = {}) {
   try {
     id = toolLabel(id);
-    if (keep && armed.has(id)) {
-      armed.get(id).paused = false;
+    if (keep) {
+      // A draft can already have delivered first words before a later chunk failed.
+      const pending = armed.get(id);
+      if (pending) pending.paused = false;
       return;
     }
     armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0 });
@@ -1027,12 +1169,14 @@ export function firstValue(id, stage, extra = {}) {
 }
 
 export function startMetrics(page, embedded = false) {
-  panel = typeof __SITE_BUILD__ === "undefined" && embedded;
+  // Never assigned in website builds, so the minifier drops what only a card does.
+  if (typeof __SITE_BUILD__ === "undefined") panel = embedded;
   // How this website visit arrived, reduced to two fixed labels before
   // anything else runs. Then `via` leaves the address bar so a copied link
   // does not carry it on, whether or not reporting is on.
+  // Chat card builds leave this out: nobody arrives at a card from a page or search.
   let entry;
-  if (!panel) {
+  if (typeof __CARD_BUILD__ === "undefined" && !panel) {
     try {
       entry = entryFields({ referrer: globalThis.document?.referrer, search: globalThis.location?.search,
         self: globalThis.location?.hostname });
@@ -1077,33 +1221,31 @@ export function startMetrics(page, embedded = false) {
   if (!panel) {
     // Detailed reports need opt-in. Otherwise basic diagnostics run unless
     // this browser turned them off or signals GPC or Do Not Track.
-    const sync = () => {
-      try {
-        const next = localStorage.getItem(key + "-epoch");
-        const on = localStorage.getItem(key) === "on";
-        const lite = !on && basicAllowed();
-        if (visit && ((on && !basic && epoch === next) || (lite && basic))) return;
-        epoch = next;
-        basic = lite;
-        enable(on || lite);
-      } catch {
-        basic = false;
-        enable(false);
-      }
-    };
-    sync();
-    for (const id of ["usage-choice", "basic-choice"])
+    webStarted = true;
+    syncWeb({ initial: true });
+    const sync = () => syncWeb();
+    window.addEventListener("focus", sync);
+    globalThis.document?.addEventListener?.("visibilitychange", sync);
+    // These switches are on the website's own pages.
+    if (typeof __CARD_BUILD__ === "undefined") for (const id of ["usage-choice", "basic-choice"])
       globalThis.document?.getElementById?.(id)?.addEventListener("change", sync);
     window.addEventListener("storage", (e) => {
+      // Both changes may already be in storage when an off/on pair reaches this tab.
+      if (visit && e.key === BASIC_OFF_KEY && e.newValue === "off") enable(false);
       if (!e.key || e.key === key || e.key === key + "-epoch" || e.key === BASIC_OFF_KEY) sync();
     });
     window.addEventListener("pageshow", (e) => {
-      if (e.persisted) sync();
+      if (e.persisted) syncWeb({ restored: true });
     });
   }
   window.addEventListener("pagehide", e => {
     // A cached page can resume its retry budget when restored.
     flushLifecycle(() => {
+      if (e.persisted) {
+        // Suppress interruption recovery on another page while this one is cached.
+        if (!panel) for (const [id, r] of live) markers.note(id, r.run, { closed: true });
+        return;
+      }
       markRuns("run_closed");
       if (globalThis.document?.addEventListener) metric("lifecycle", "exit");
     }, !e.persisted);
@@ -1141,8 +1283,8 @@ export function startMetrics(page, embedded = false) {
     });
   // Only a visit's first page view says how the visit arrived.
   metric("page_viewed", page, {
-    ...(visit && !panel && freshVisit ? entry : {}),
-    ...(visit && !panel && !basic ? { return_band: returnBand(localStorage) } : {}),
+    ...(typeof __CARD_BUILD__ === "undefined" && visit && !panel && freshVisit ? entry : {}),
+    ...(typeof __CARD_BUILD__ === "undefined" && visit && !panel && !basic ? { return_band: returnBand(localStorage) } : {}),
   });
   freshVisit = false;
   recoverRuns();
@@ -1190,21 +1332,25 @@ function diagnosticsDisclosure(parent) {
           body.textContent = "Couldn’t load the log. Check your connection, then close and open this again.";
         });
     });
-    // Sit under the page's footer bar and take its type: body itself has no font.
-    const bar = parent.querySelector?.("footer.standalone-bar") ?? parent.querySelector?.("main");
-    const look = bar && getComputedStyle(bar);
-    if (bar) {
-      details.style.cssText = "font-family:" + look.fontFamily + ";font-size:" +
-        (bar.tagName === "FOOTER" ? look.fontSize : "12px") + ";color:" + look.color +
-        ";padding:0 20px 24px;max-width:100%;overflow-wrap:anywhere";
-      summary.style.cssText = "padding:13px 0;cursor:pointer";
+    // Only a website page has a footer bar, so card builds leave its styling out.
+    if (typeof __SITE_BUILD__ === "undefined") parent.append(details);
+    else {
+      // Sit under the page's footer bar and take its type: body itself has no font.
+      const bar = parent.querySelector?.("footer.standalone-bar") ?? parent.querySelector?.("main");
+      const look = bar && getComputedStyle(bar);
+      if (bar) {
+        details.style.cssText = "font-family:" + look.fontFamily + ";font-size:" +
+          (bar.tagName === "FOOTER" ? look.fontSize : "12px") + ";color:" + look.color +
+          ";padding:0 20px 24px;max-width:100%;overflow-wrap:anywhere";
+        summary.style.cssText = "padding:13px 0;cursor:pointer";
+      }
+      if (bar?.tagName === "FOOTER") {
+        bar.after(details);
+        const left = bar.getBoundingClientRect().left + parseFloat(look.paddingLeft || "0") -
+          details.getBoundingClientRect().left;
+        if (Number.isFinite(left)) details.style.paddingLeft = Math.max(0, Math.round(left)) + "px";
+      } else parent.append(details);
     }
-    if (bar?.tagName === "FOOTER") {
-      bar.after(details);
-      const left = bar.getBoundingClientRect().left + parseFloat(look.paddingLeft || "0") -
-        details.getBoundingClientRect().left;
-      if (Number.isFinite(left)) details.style.paddingLeft = Math.max(0, Math.round(left)) + "px";
-    } else parent.append(details);
   } catch {}
 }
 
@@ -1222,6 +1368,8 @@ function syncPanelControls() {
 function setPanelReporting(on, limited = false) {
   // Basic starting on its own for this card keeps the result it just bound.
   // Turning reports back on, or opting in to detailed, starts unlinked.
+  if (on && limited && privacySignal()) return;
+  panelOff = !on;
   const keep = on && limited && !visit && !consented ? binding : undefined;
   basic = on && limited;
   consented ||= !on;
@@ -1275,6 +1423,7 @@ export function offerPanelMetrics(settings) {
 }
 
 export function opened(id, action) {
+  if (typeof id !== "string" || typeof action !== "string") return;
   if (id !== tool) {
     if (binding) unlinked = "other_tool";
     binding = undefined;
@@ -1315,13 +1464,14 @@ export function connected(name, caps) {
 // A file rejected at selection never enters the runner. Let a chat panel
 // and diagnostics see the same failed outcome without passing the file.
 export function fileRejected(id, code) {
-  const finish = begin(id, "file");
+  const finish = begin(id, "file", {}, { keepResult: true });
   const error = { code };
   reportError("input_read", error, { tool: id });
   finish("failed", { stage: "read" }, error);
 }
 
 export function begin(id, action, data = {}, { keepResult = false } = {}) {
+  syncWeb();
   // A drawer can keep showing an earlier result after an unsuccessful
   // replacement or step. Its next save belongs to that result.
   const previous = keepResult && { run: runs.get(id), workflow: workflows.get(id), input: armed.get(id) };
@@ -1332,6 +1482,7 @@ export function begin(id, action, data = {}, { keepResult = false } = {}) {
   // The chat that opened the panel learns how the run ended (run-outcome.js),
   // with or without reporting. Fixed labels only.
   const began = performance.now();
+  let run;
   let ended = false;
   const tell = (result, info, err) => {
     if (ended) return;
@@ -1341,11 +1492,15 @@ export function begin(id, action, data = {}, { keepResult = false } = {}) {
     // The person's choice also stops the outcome: Card diagnostics turned off, or GPC or DNT.
     // Whether reporting is running (a ticket, metrics on) doesn't matter: nothing goes to ToolDrawer.
     if (outcomesBlocked()) return;
-    runEnded(id, result, { ms: performance.now() - began, info, err });
+    runEnded(id, result, { run, ms: performance.now() - began, info, err });
   };
+  // A run spends its result even without a ticket. Renewal cannot retroactively
+  // report its finish or attribute another run to the same call.
+  const unavailable = panel && (!consentCurrent() || !canSend());
+  if (binding && (!visit || unavailable)) unlinkCall(binding.id === id ? "consumed" : "other_tool");
   if (!visit) return tell;
+  if (unavailable) return tell;
   const active = visit;
-  let run;
   try {
     run = newId();
   } catch {
@@ -1355,20 +1510,22 @@ export function begin(id, action, data = {}, { keepResult = false } = {}) {
   if (firstRunHook && snapshotVisit !== visit) try { firstRunHook(); } catch {}
   const stop = watchPressure();
   observers.add(stop);
-  const retry = data.retry ? failed.get(id) : undefined;
+  const last = failed.get(id);
+  const retry = data.retry && last && (typeof __SITE_BUILD__ !== "undefined" || ours(last.run)) ? last : undefined;
   failed.delete(id);
   const call_id = late || (binding?.id === id ? binding.call : undefined);
   // Why this card run has, or lacks, the call ID. Cards only.
-  const call_link = !panel ? undefined : late ? "late_detailed" : call_id ? "linked" : binding ? "other_tool" : unlinked;
+  const call_link = typeof __SITE_BUILD__ !== "undefined" || !panel ? undefined : late ? "late_detailed" : call_id ? "linked" : binding ? "other_tool" : unlinked;
   bindCall();
   if (panel) unlinked = call_id ? "consumed" : call_link;
+  if (typeof __SITE_BUILD__ === "undefined") claim(run);
   runs.set(id, run);
   if (call_id) {
     if (runCalls.size >= 64) runCalls.delete(runCalls.keys().next().value);
     runCalls.set(run, call_id);
   }
   if (retry) workflows.set(id, retry.workflow);
-  else if (action !== "step" || !workflows.has(id)) workflows.set(id, run);
+  else if (action !== "step" || !workflows.has(id) || (typeof __SITE_BUILD__ === "undefined" && !ours(workflows.get(id)))) workflows.set(id, run);
   data = { ...data, retry_of: retry?.run, call_id, call_link: undefined, workflow: workflows.get(id) };
   activeRuns.set(id, {run, workflow:data.workflow});
   const start = performance.now();
@@ -1380,6 +1537,7 @@ export function begin(id, action, data = {}, { keepResult = false } = {}) {
   let done = false;
   return (result, info = {}, err) => {
     if (done) return;
+    syncWeb();
     if (active !== visit) return tell(result, info, err);
     done = true;
     if (activeRuns.get(id)?.run === run) activeRuns.delete(id);
@@ -1458,14 +1616,22 @@ export function mediaPlayback(id = tool) {
 export function outcome(event, id = tool) {
   const run = runs.get(id),
     workflow = workflows.get(id),
-    active = visit;
+    active = visit,
+    view = viewId,
+    result = event === "export" && latestOutcome();
   let format;
-  return (action, data) => {
-    // A finished save marks the run's outcome saved (run-outcome.js).
+  const current = () => active === visit && view === viewId;
+  const report = (action, data) => {
+    if (!current()) return;
+    // A finished save marks only the result that was current at request time.
     if (event === "export") {
       if (typeof data?.format === "string") format = data.format;
-      if ((action === "browser_started" || action === "host_confirmed") && !outcomesBlocked()) resultSaved(id, format);
+      if ((action === "browser_started" || action === "host_confirmed") && !outcomesBlocked()) resultSaved(id, format, result, run);
     }
-    if (active === visit) metric(event, action, { tool: id, run, workflow, ...data });
+    metric(event, action, { tool: id, run, workflow, ...data });
   };
+  if (event === "export") report.error = (err, data) => {
+    if (current()) reportError("export", err, { ...data, tool: id, run });
+  };
+  return report;
 }

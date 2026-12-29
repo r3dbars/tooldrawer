@@ -150,9 +150,9 @@ test("rankQueryMoments merges adjacent hits <= 3s, pads, and ranks by peak score
   const frames = [
     { t: 1, embedding: l2Normalize([0, 1, 0, 0]) },
     { t: 10, embedding: l2Normalize([0.22, 0.975, 0, 0]) }, // hit cluster A
-    { t: 12, embedding: l2Normalize([0.30, 0.954, 0, 0]) }, // peak of cluster A (gap 2s <= 3s)
-    { t: 14, embedding: l2Normalize([0.20, 0.980, 0, 0]) }, // merged into A (gap 2s <= 3s)
-    { t: 30, embedding: l2Normalize([0.24, 0.970, 0, 0]) }, // cluster B (gap 16s > 3s)
+    { t: 12, embedding: l2Normalize([0.32, 0.947, 0, 0]) }, // peak of cluster A (gap 2s <= 3s)
+    { t: 14, embedding: l2Normalize([0.22, 0.975, 0, 0]) }, // merged into A (gap 2s <= 3s)
+    { t: 30, embedding: l2Normalize([0.27, 0.963, 0, 0]) }, // cluster B (gap 16s > 3s)
     { t: 45, embedding: l2Normalize([0.10, 0.995, 0, 0]) }, // below minScore 0.16
   ];
 
@@ -299,7 +299,7 @@ test("formatChapters, formatTimestamp, and formatMomentsCsv", () => {
     { rank: 1, start: 47, end: 52, peakSec: 49, score: 0.312, confidence: "high", reason: "Visual reveal" },
     { rank: 2, start: 12, end: 18, peakSec: 15, score: 0.245, confidence: "medium", reason: "High energy" },
   ];
-  assert.equal(formatChapters(moments), "0:12 High energy\n0:47 Visual reveal");
+  assert.equal(formatChapters(moments), "0:12 Moment 2\n0:47 Moment 1");
 
   const csv = formatMomentsCsv(moments);
   const lines = csv.trim().split("\n");
@@ -353,13 +353,13 @@ test("rankQueryMoments scales mergeGapSec with fps, merges overlapping post-pad 
 
   assert.equal(moments[1].start, 33);
   assert.equal(moments[1].end, 61);
-  assert.equal(moments[1].confidence, "medium");
+  assert.equal(moments[1].confidence, "low");
   assert.equal(moments[1].query, "red basketball shoe");
 
-  // Single-query formatChapters uses the query instead of repeating "Strong match".
+  // Chapters use the query, and the first matching picture instead of the 7 seconds before it.
   assert.equal(
     formatChapters(moments),
-    "0:03 red basketball shoe\n0:33 red basketball shoe",
+    "0:10 red basketball shoe\n0:40 red basketball shoe",
   );
 
   // Score 0.19 without a high peak is labeled "low" ("Possible match"), not "medium" ("Good match").

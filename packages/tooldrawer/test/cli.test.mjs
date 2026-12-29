@@ -633,6 +633,55 @@ describe("tooldrawer CLI contract", () => {
     }
   });
 
+  it("names find-moments' own options when they do not fit together", async () => {
+    const video = path.join(tmpDir, "search.mp4");
+    await writeFile(video, "never decoded");
+    for (const [args, message, hint] of [
+      [["--start", "20", "--end", "5"], "--end must be later than --start."],
+      [["--end", "0"], /--end/],
+      [["-q", "a dog", "--image", "dog.jpg"], "Search with words or with a picture, not both.", "Leave out --image or --query."],
+      [["-q", "a dog", "--highlights"], /not both/, "Leave out --highlights or --query."],
+      [["--image", "dog.jpg", "--highlights"], /not both/, "Leave out --highlights or --image."],
+    ]) {
+      const { error } = assertValidJsonError(await runCli(["find-moments", video, ...args, "--offline", "--json"]), args.join(" "));
+      assert.equal(error.exitCode, 2);
+      if (typeof message === "string") assert.equal(error.message, message);
+      else assert.match(error.message, message);
+      if (hint) assert.equal(error.hint, hint);
+      assert.doesNotMatch(JSON.stringify(error), /endSec|startSec|imagePath|a dog/);
+    }
+  });
+
+  it("says which option's file is missing, and that a script is empty", async () => {
+    const video = path.join(tmpDir, "side.mp4"), script = path.join(tmpDir, "empty-script.txt");
+    await writeFile(video, "never decoded");
+    await writeFile(script, "");
+    for (const [command, option] of [["add-captions", "transcript"], ["add-captions", "words"], ["add-captions", "layout-file"],
+      ["add-captions", "config"], ["identify-speakers", "transcript"], ["find-moments", "image"]]) {
+      const result = await runCli([command, video, `--${option}`, path.join(tmpDir, "private-none.json"), "--offline", "--json"]);
+      assert.equal(assertValidJsonError(result, command).error.message, `The --${option} file was not found.`);
+      assert.doesNotMatch(result.stdout + result.stderr, /private-none/);
+    }
+    const { error } = assertValidJsonError(await runCli(["speak", "--text-file", script, "--offline", "--json"]), "empty script");
+    assert.equal(error.message, "This file is empty.");
+    assert.equal(error.exitCode, 2);
+  });
+
+  it("shows an example first in each tool's help, and the file it saves by default", async () => {
+    const saved = {
+      speak: "heart-1a2b3c4d.wav", cutout: "<name>-cutout.png", "clean-audio": "<name>-clean.wav", upscale: "<name>-upscaled.png",
+      "edit-video": "<name>-edited.mp4", "add-captions": "<name>-captioned.mp4", "reframe-video": "<name>-vertical.mp4",
+      "identify-speakers": "<name>-speakers", "remove-music": "<name>-voice.wav", transcribe: "printing", "find-moments": "print them",
+    };
+    for (const command of Object.keys(saved)) {
+      const { stdout } = await runCli([command, "--help"]);
+      const [usage, example] = stdout.split("\n");
+      assert.match(usage, /^Usage: /);
+      assert.ok(example.startsWith(`Example: tooldrawer ${command} `), example);
+      assert.ok(stdout.includes(saved[command]), command);
+    }
+  });
+
   it("keeps malformed transcript and framing data out of JSON errors", async () => {
     const video = path.join(tmpDir, "review.mp4");
     const file = path.join(tmpDir, "private-name 旅.json");

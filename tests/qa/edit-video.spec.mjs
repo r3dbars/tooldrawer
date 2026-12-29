@@ -496,7 +496,7 @@ test("@edit-video @mobile short-screen progress leaves the picker clear and Canc
     self.onmessage = () => {
       const steps = new BroadcastChannel("speech-progress");
       steps.onmessage = ({ data }) => self.postMessage({ message: { type: "progress", ...data } });
-      self.postMessage({ message: { type: "progress", label: "Loading the speech model in your browser", fraction: 0.01 } });
+      self.postMessage({ message: { type: "progress", label: "Preparing model…", fraction: 0.01 } });
     };`));
   await page.goto("/edit-video");
   const panel = page.locator('[data-panel="edit-video"]');
@@ -521,7 +521,7 @@ test("@edit-video @mobile short-screen progress leaves the picker clear and Canc
   await panel.getByRole("button", { name: "Choose a video", exact: true }).tap();
   await (await picker).setFiles("public/examples/story.mp4");
   const meter = panel.locator(".td-meter");
-  await expect(meter).toContainText("Loading the speech model", { timeout: 60_000 });
+  await expect(meter).toContainText("Downloading model", { timeout: 60_000 });
   const boxes = [];
   async function measure() {
     await expect(cancel).toBeInViewport({ ratio: 1 });

@@ -204,7 +204,6 @@ for (const [where, hidden] of [["a hidden tab", true], ["a tab hidden while it l
       const error = await done.then(() => null, e => e);
       return { read, error, nodes: shown() };
     };
-    // A short one keeps its More options. Those need the whole recording in memory.
     const short = await clean(wavFile(60));
     assert.equal(short.error, null);
     assert.equal(short.read.channels, 1, "decoded in memory");

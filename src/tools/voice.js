@@ -1,12 +1,19 @@
 import { allowDownload } from "./model-storage.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { playbackKeys, progressTrack, setProgressFill, flashDone, revealSendError } from "../ui/components/controls.js";
-import { ENGLISH_ONLY, canRead, normalizeText, speechText, splitSentences, splitOpeningClause, unreadableNote, voiceParts } from "./voice-sentences.js";
+import { CUT, LINE, ENGLISH_ONLY, canRead, normalizeText, speechText, splitSentences, splitOpeningClause, unreadableNote, voiceParts } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
-import { PHONON_VOICES } from "./phonon-voices.js";
 import { QUICK_VOICES } from "./quick-voices.js";
-export { KOKORO_VOICES, PHONON_VOICES, splitSentences };
-import { Forecast, SpeechQueue } from "./voice-stream.mjs";
+export { KOKORO_VOICES, splitSentences };
+
+// The website's panel. The trial voices are a long list, so only a page that
+// asks for them loads it.
+export async function siteVoiceTool() {
+  if (new URLSearchParams(location.search).get("phonon") !== "1") return createVoiceTool;
+  const { PHONON_VOICES: trialVoices } = await import("./phonon-voices.js");
+  return options => createVoiceTool({ ...options, trialVoices });
+}
+import { Forecast, SpeechQueue, atSpeed } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { Scrubber, createAuditions, cue } from "../ui/feedback.js";
 import { assignExperiment } from "../ui/assignment.js";
@@ -27,7 +34,7 @@ import { followWords, save, copyResult } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
 
-import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed } from "./engine.js";
+import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, loadTitle } from "./engine.js";
 
 const SILENT_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -78,6 +85,14 @@ export function voiceFailStage(err, phase) {
   return "model_session";
 }
 
+// first-script-about-boats-heart.wav: the first words, then the voice as shown.
+// The name goes to the person's own folder and never into a report.
+export function wavName(segs, voice) {
+  const words = segs.slice(0, 5).map(seg => seg.text).join(" ").normalize("NFKD").replace(/[\p{M}'’]/gu, "").match(/[a-z0-9]+/gi) || [];
+  const name = words.slice(0, 5).join("-").slice(0, 60).replace(/-$/, "") || "text-to-speech";
+  return `${name}-${voice.replaceAll(" ", "-")}.wav`.toLowerCase();
+}
+
 // One closure, so every function below shares its state. List the sections with
 // grep -n "^  // ---" src/tools/voice.js
 export function createVoiceTool({
@@ -97,6 +112,7 @@ export function createVoiceTool({
   canDownload,
   voiceLinkOpener,
   deviceSpeech,
+  trialVoices = [], // Only from the website, at /voice?phonon=1 (siteVoiceTool).
 }) {
   // ---------- Host, voices and engine ----------
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
@@ -109,11 +125,7 @@ export function createVoiceTool({
   const featured = ["af_heart", "af_nova", "bm_george"];
   const priority = v => featured.includes(v.id) ? featured.indexOf(v.id) : featured.length;
   const bank = chat ? KOKORO_VOICES.slice().sort((a, b) => priority(a) - priority(b)) : KOKORO_VOICES;
-  const includePhonon = !restricted && (() => {
-    try { return typeof location === "object" && new URLSearchParams(location.search).get("phonon") === "1"; }
-    catch { return false; }
-  })();
-  const voices = restricted ? bank : includePhonon ? [...bank, ...PHONON_VOICES, ...QUICK_VOICES] : [...bank, ...QUICK_VOICES];
+  const voices = restricted ? bank : [...bank, ...trialVoices, ...QUICK_VOICES];
   // The tool can mount before the MCP handshake completes.
   const grok = () => restricted && grokVoice?.matches();
   // A replacement frame can select different weights after an idle reset.
@@ -260,6 +272,34 @@ export function createVoiceTool({
   audio.preload = "auto";
   audio.preservesPitch = true;
 
+  // ---------- One voice at a time ----------
+  // Two cards in one chat, or two tabs, would talk over each other. The one that
+  // starts says so and the others pause. The message holds nothing else. A chat
+  // that keeps its cards apart does not deliver it, and both go on as before.
+  let others, silenced;
+  function listenForOthers() {
+    if (others !== undefined) return;
+    try {
+      others = new BroadcastChannel("tooldrawer:speaking");
+      others.unref?.();
+      others.onmessage = yieldToOther;
+    } catch { others = null; }
+  }
+  function yieldToOther() {
+    if (stream && isSynth) {
+      queue.pause();
+      stream.paused = true;
+      stream.stalled = false;
+      playBtn.disabled = false;
+      setPlayingVisual(false);
+    } else if (isSynth) silenced = revision; // Still making the first words: finish without playing.
+    else if (isPlaying) {
+      pausePlayback();
+      setPlayingVisual(false);
+      syncUI();
+    }
+  }
+
   // ---------- Markup ----------
   // Restricted chat voices may discover a pronunciation problem mid-sentence.
   // Leave room for the note to grow below Play without moving the controls.
@@ -312,7 +352,7 @@ export function createVoiceTool({
         <canvas id="v-wave" aria-label="Scrub through audio" role="slider" aria-valuemin="0"></canvas>
         <div class="tip" id="v-tip">0:00</div>
       </div>
-      <div class="time"><span id="v-cur">0:00</span><span id="v-rate" role="status" hidden>Saves at 1×</span><span class="tot" id="v-tot"></span></div>
+      <div class="time"><span id="v-cur">0:00</span><span id="v-rate" role="status" hidden></span><span class="tot" id="v-tot"></span></div>
       ${progressTrack("v")}
     </section>
 
@@ -597,7 +637,8 @@ export function createVoiceTool({
   }
 
   // ---------- Messages and progress ----------
-  function syncChips(cur = normalizeText(curText)) {
+  function syncChips() {
+    const cur = normalizeText(curText);
     for (let i = 0; i < chipPairs.length; i++) {
       const pair = chipPairs[i];
       const next = pair[1] && pair[1].text === cur ? "true" : "false";
@@ -611,16 +652,22 @@ export function createVoiceTool({
   // Say which words will be missing before anyone presses Play or saves. Grok's
   // engine also returns the words it read letter by letter with each sentence,
   // so a saved take can name them again. No other engine returns any.
+  let wordHelp, wordLoad;
   function showSkips(segs = []) {
     const text = normalizeText(curText);
+    if (text && text !== DEFAULT_TEXT) wordLoad ??= import("./voice-words.js").then(module => {
+      wordHelp = module;
+      showSkips(activeTake?.segs);
+    }).catch(() => {}); // Only the note and the place in the script are missed.
     const spelled = typeof __SITE_BUILD__ === "undefined" && grokVoice?.spelledNote?.(segs.flatMap(seg => seg.spelled || []));
-    const note = [text && unreadableNote(text), spelled].filter(Boolean).join(" ");
+    const note = [text && (unreadableNote(text) || (wordHelp?.otherLanguage(text) && ENGLISH_ONLY)), spelled].filter(Boolean).join(" ");
     if (skipsNote.textContent !== note) skipsNote.textContent = note;
     skipsNote.hidden = !note;
   }
 
-  function takeKeyFor(voiceId, text, normalized) {
-    return `${modelSelect.value}::${voiceId}::${normalized ?? normalizeText(text)}`;
+  // By its parts: the same words on other lines have other pauses.
+  function takeKeyFor(voiceId, text) {
+    return `${modelSelect.value}::${voiceId}::${voiceParts(text).join("\n")}`;
   }
 
   let errorAction;
@@ -665,10 +712,18 @@ export function createVoiceTool({
 
   // ---------- Preview timeline (before synthesis) ----------
   function buildPreviewTimeline() {
-    let sents = voiceParts(curText);
-    if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !scriptId())
+    const starts = [];
+    let sents = voiceParts(curText, starts);
+    if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !scriptId()) {
+      const count = sents.length;
       sents = splitOpeningClause(sents);
+      if (sents.length > count) starts.splice(1, 0, CUT);
+    }
     ({ segs: curSegs, total: curTotal } = previewTimeline(sents, curVoice));
+    // Nothing at all, or no word this voice can read. The note under the script says which.
+    nothingToSay = !sents.some(canRead);
+    // Where each part begins in the script: mid-sentence, a sentence, a line or a paragraph.
+    curSegs.forEach((seg, i) => { seg.begins = starts[i]; });
   }
 
   // ---------- Reader ----------
@@ -696,6 +751,9 @@ export function createVoiceTool({
     const labelPrefix = hasAudio ? "Jump to sentence " : "Edit sentence ";
     for (let i = 0; i < curSegs.length; i++) {
       const seg = curSegs[i];
+      if (i) frag.appendChild(document.createTextNode(" "));
+      // Lines stay lines, as they are in the script.
+      if (i && seg.begins >= LINE) for (let n = LINE; n <= seg.begins; n++) frag.appendChild(ce("br"));
       const s = ce("span");
       s.className = "sent";
       s.dataset.i = String(i);
@@ -717,7 +775,6 @@ export function createVoiceTool({
       seg.el = s;
       seg.wEls = wEls;
       frag.appendChild(s);
-      if (i < curSegs.length - 1) frag.appendChild(document.createTextNode(" "));
     }
     reader.appendChild(frag);
     if (sync) updateReader();
@@ -824,7 +881,7 @@ export function createVoiceTool({
     if (timeChanged) setAttr(canvas, "aria-valuetext", `${lastCurStr} of ${lastTotStr}`);
   }
 
-  let lastAriaMax = NaN, lastCanvasActive = null, lastHearDisabled = null;
+  let nothingToSay = false, lastAriaMax = NaN, lastCanvasActive = null, lastHearDisabled = null;
   function updateTime() {
     updatePosition();
     if (lastAriaMax !== curTotal) {
@@ -844,10 +901,10 @@ export function createVoiceTool({
       lastHearDisabled = isSynth;
       for (let i = 0; i < hearEls.length; i++) hearEls[i].disabled = isSynth;
     }
-    playBtn.disabled = (isSynth && !stream) || !curSegs.length;
+    playBtn.disabled = (isSynth && !stream) || nothingToSay;
     wavBtn.hidden = cannotSave();
     syncKeepNote();
-    wavBtn.disabled = saving || isSynth || !curSegs.length;
+    wavBtn.disabled = saving || isSynth || nothingToSay;
   }
 
   function syncDeckHeader() {
@@ -1168,6 +1225,10 @@ export function createVoiceTool({
   // ---------- Playing and generating states ----------
   function setPlayingVisual(on) {
     if (on && !queue.playing && (isSynth || audio.src !== activeTake?.url || audio.paused)) return;
+    if (on && !isPlaying) {
+      listenForOthers();
+      try { others?.postMessage("playing"); } catch {}
+    }
     isPlaying = on;
     playBtn.classList.toggle("is-playing", on);
     setAttr(playBtn, "aria-label", on ? "Pause" : "Play");
@@ -1175,6 +1236,12 @@ export function createVoiceTool({
     requestFrame();
   }
 
+  // While a script is being made, only the sentences that are ready can be pressed.
+  function pressable({ el }, on) {
+    if (!el) return;
+    el.style.pointerEvents = on ? "" : "none";
+    el.style.cursor = on && isSynth ? "pointer" : "";
+  }
   function setSynthesizingVisual(on) {
     if (on && meter) {
       finishing = undefined;
@@ -1187,6 +1254,8 @@ export function createVoiceTool({
     setAttr(playBtn, "aria-label", on ? "Generating audio" : "Play");
     playBtn.title = on ? "Generating audio" : "Play or pause (Space)";
     appEl.classList.toggle("synthesizing", on);
+    reader.style.cursor = on ? "default" : "";
+    for (const seg of curSegs) pressable(seg, !on);
     onBusyChange?.(on);
     updateTime();
     requestFrame();
@@ -1232,7 +1301,7 @@ export function createVoiceTool({
     discardRecording();
     const controller = new AbortController();
     const entry = preload = { voice, script, controller };
-    entry.pending = recordedSpeech(voice, script, curSegs.length || voiceParts(text).length, controller).then(clips => {
+    entry.pending = recordedSpeech(voice, script, curSegs.length || voiceParts(text).length, controller, curVoice.gain).then(clips => {
       if (preload === entry && !clips) preload = null;
       entry.clips = clips;
       return clips;
@@ -1248,14 +1317,13 @@ export function createVoiceTool({
       if (transfer) {
         meter.reset();
         showTransfer(deckLeft, transfer);
-      } else meter.update(event.phase === "fallback" ? "Trying another way" : "Preparing voice");
+      } else meter.update(event.phase === "fallback" ? "Trying another way" : "Preparing model");
       return;
     }
     // Progress counts decoded model bytes, even for a compact download.
-    const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.totalMb || (event.gpu ? 326 : 92))));
-    const label = event.phase === "fallback" ? "Trying another way…" :
-      event.phase === "buffered-download" ? (event.compressed ? "Loading voice · 62 MB…" : "Loading voice · 92 MB…") :
-      pct ? "Loading voice · " + pct + "%" : "Preparing voice…";
+    const pct = Math.min(99, Math.round(100 * (transfer ? transfer.received / transfer.total : (event.mb || 0) / (event.gpu ? 326 : 92))));
+    const label = event.phase === "fallback" ? "Trying another way…" : loadTitle({ ...event, transfer }) +
+      (event.phase === "buffered-download" ? event.compressed ? " · 62 MB…" : " · 92 MB…" : pct ? " · " + pct + "%" : "…");
     deckHeader.hidden = false;
     cancelBtn.hidden = false;
     setProgress(isSynth ? pct * 0.45 : pct, label);
@@ -1327,7 +1395,7 @@ export function createVoiceTool({
     if (ahead || restricted || isAlt(curVoice) || !engine.ready || preparation || isSynth || activeTake ||
         container.hidden || document.hidden || curText !== expected() || scriptId()) return;
     const texts = voiceParts(curText);
-    const voice = curVoice.id, model = modelSelect.value;
+    const { id: voice, gain } = curVoice, model = modelSelect.value;
     if (!texts.length || !canRead(texts[0])) return;
     for (const take of takeCache.values()) {
       if (take.model === model && take.voice === voice && take.segs.some(seg => seg.text === texts[0])) return;
@@ -1346,7 +1414,7 @@ export function createVoiceTool({
         let started = performance.now();
         // A GPU failure moves to the CPU model. Play renders with that one. On the
         // website, a first sentence the CPU then reads is Play's to use.
-        const result = await (entry.runs[i] = engine.run({ text: speechText(texts[i]), voice }, event => {
+        const result = await (entry.runs[i] = engine.run({ text: speechText(texts[i]), voice, gain }, event => {
           if (event.phase === "ready") started = Math.max(started, performance.now() - (event.overlap_ms || 0));
           if (event.phase !== "fallback") return;
           fallbackToCPU();
@@ -1421,6 +1489,8 @@ export function createVoiceTool({
       if (background && !isSynth) finishPreparation();
     }
     if (!isSynth) return;
+    keepMade?.();
+    keepMade = null;
     playT = 0;
     buildPreviewTimeline();
     if (!isEditing) buildReader();
@@ -1432,6 +1502,7 @@ export function createVoiceTool({
   }
 
   // ---------- Takes ----------
+  let made; // The voice and sentences of the last take, without its audio.
   function applyTake(key, take, morphWave = true) {
     playRevision++;
     activeTakeKey = key;
@@ -1440,7 +1511,9 @@ export function createVoiceTool({
     activeTake = take;
     if (isChatGPT?.()) ensurePcm(take);
     curSegs = take.segs;
+    made = [take.voice, take.segs];
     curTotal = take.total;
+    nothingToSay = false;
     showSkips(take.segs);
     // The listener may have paused while the last sentence was still being made.
     playT = stream ? queue.time : 0;
@@ -1456,6 +1529,29 @@ export function createVoiceTool({
   }
 
   // ---------- Synthesis ----------
+  // Cancel keeps the sentences already made, as one more entry in the bounded
+  // take cache. The next run finds them there like those of a finished take.
+  const UNFINISHED = "unfinished";
+  let keepMade;
+  // The sentence with silence after it, in the waveform's own steps of 96 samples.
+  function withRest(out, steps) {
+    const speech = new Uint8Array(out.audio.buffer ?? out.audio, out.audio.byteOffset || 0, out.audio.byteLength);
+    const audio = new Uint8Array(speech.length + steps * 192), peaks = new Float32Array(out.peaks.length + steps);
+    audio.set(speech);
+    peaks.set(out.peaks);
+    return { ...out, audio, peaks };
+  }
+  // A compact waveform, not a full copy of the audio.
+  function joinPeaks(waveforms, length) {
+    const peaks = new Float32Array(length);
+    let pos = 0;
+    for (const bins of waveforms) {
+      peaks.set(bins, pos);
+      pos += bins.length;
+    }
+    return peaks;
+  }
+
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
     stopAudition();
     const raw = curText.trim();
@@ -1531,6 +1627,7 @@ export function createVoiceTool({
     if (autoPlay && isChatGPT?.()) unlocking = queue.unlock();
     else if (autoPlay && !selected?.clips) unlockAudioGesture();
     setSynthesizingVisual(true);
+    listenForOthers();
     // Let a look-ahead finish only the sentence it is rendering.
     if (ahead) ahead.stop = true;
     clearTimeout(releaseTimer);
@@ -1538,6 +1635,8 @@ export function createVoiceTool({
     // Reuse the exact boundaries displayed in the reader even after a late host handshake.
     const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
     const sentences = native ? curSegs.map(seg => seg.text) : voiceParts(raw);
+    // After a fix, play from the sentence that changed.
+    const first = autoPlay && jumpToSentence === null && wordHelp?.firstFix(sentences, curVoice.id, made) || 0;
     // Start playback after the first sentence once the forecast shows the rest
     // will keep up. A script of two sentences gains as much as a longer one.
     let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 2
@@ -1559,7 +1658,7 @@ export function createVoiceTool({
     try {
       const hasRecording = script && !isPhonon(curVoice);
       const request = hasRecording && (clipRequest = selected?.controller ?? new AbortController());
-      const recording = selected?.pending ?? (hasRecording && recordedSpeech(curVoice.id, script, sentences.length, request));
+      const recording = selected?.pending ?? (hasRecording && recordedSpeech(curVoice.id, script, sentences.length, request, curVoice.gain));
       routeSettled = true;
       const selection = choice ??= prepareChoice();
       const clips = selected?.clips ?? await recording;
@@ -1579,6 +1678,14 @@ export function createVoiceTool({
       const segMeta = [];
       let sampleRate = 24000;
       let cursorSec = 0, byteOffset = 44, peakOffset = 0;
+      keepMade = () => {
+        const before = takeCache.get(UNFINISHED);
+        // A second cancel can come before the first one's sentences are all read back.
+        if (clips || !chunks.length || (before?.script === raw && before.model === model && before.segs.length > chunks.length)) return;
+        const blob = encodeWav(chunks, sampleRate), peaks = joinPeaks(waveforms, peakOffset);
+        takeCache.store(UNFINISHED, { script: raw, blob, model, voice: voice.id, frameGeneration,
+          bytes: blob.size + peaks.byteLength, peaks, sampleRate, segs: [...segMeta] });
+      };
       // Index only the existing bounded take cache. Never persist user audio.
       let model = clips ? "recording" : modelSelect.value;
       stats.requested = clips ? "recording" : isPhonon(voice) ? "phonon" : voice.quick ? "quick" : model;
@@ -1673,15 +1780,17 @@ export function createVoiceTool({
           stats.reused++;
           const { take, seg } = match;
           // Copy only the sentence so the new WAV cannot pin an evicted take.
-          const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
-          out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate, spelled: seg.spelled };
+          // Its added silence depends on what follows, so leave that behind.
+          const rest = Math.round((seg.rest || 0) * take.sampleRate / 96);
+          const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd - rest * 192).arrayBuffer();
+          out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd - rest), sampling_rate: take.sampleRate, spelled: seg.spelled };
         } else {
           const started = performance.now(), text = speechText(sentences[i]);
           const input = isPhonon(voice)
             ? { text, voice: { id: voice.id, file: voice.file, sha256: voice.sha256 }, phonon: true }
             : voice.quick
-              ? { text, voice: voice.speaker, quick: voice.quick }
-              : { text, voice: voice.id };
+              ? { text, voice: voice.speaker, quick: voice.quick, gain: voice.gain }
+              : { text, voice: voice.id, gain: voice.gain };
           out = await engine.run(input, report);
           compute += performance.now() - Math.max(started, resumed || 0);
           if (job === revision && model === modelSelect.value && !restricted && !isAlt(voice))
@@ -1707,12 +1816,15 @@ export function createVoiceTool({
         }
         if (!clips && !match) reuse.set(sentences[i], {out});
         sampleRate = out.sampling_rate || 24000;
+        // Not after the last sentence, nor inside one that was cut for its length.
+        const rest = voice.rest && i < sentences.length - 1 && curSegs[i + 1]?.begins !== CUT ? voice.rest : 0;
+        if (rest) out = withRest(out, Math.round(rest * sampleRate / 96));
         const segDur = out.audio.byteLength / 2 / sampleRate;
         chunks.push(out.audio);
         waveforms.push(out.peaks);
         const byteEnd = byteOffset + out.audio.byteLength, peakEnd = peakOffset + out.peaks.length;
-        segMeta.push({ text: sentences[i], start: cursorSec, end: cursorSec + segDur,
-          byteOffset, byteEnd, peakOffset, peakEnd, spelled: out.spelled });
+        segMeta.push({ text: sentences[i], begins: curSegs[i]?.begins, start: cursorSec, end: cursorSec + segDur,
+          byteOffset, byteEnd, peakOffset, peakEnd, spelled: out.spelled, ...(rest && { rest }) });
         if (out.spelled) showSkips(segMeta);
         byteOffset = byteEnd;
         peakOffset = peakEnd;
@@ -1735,9 +1847,12 @@ export function createVoiceTool({
               playBtn.disabled = false;
               setPlayingVisual(true);
             }
-          } else if (i < sentences.length - 1 && (native || queue.ctx.state === "running") && plan.canStart(cursorSec,playSpeed,0)) {
-            for (let n = 0; n < i; n++) Object.assign(curSegs[n], timedSegment(segMeta[n]));
-            queue.offset = 0;
+          } else if (i >= first && i < sentences.length - 1 && silenced !== job && (native || queue.ctx.state === "running") && plan.canStart(cursorSec - segMeta[first].start,playSpeed,0)) {
+            for (let n = 0; n < i; n++) {
+              Object.assign(curSegs[n], timedSegment(segMeta[n]));
+              pressable(curSegs[n], true);
+            }
+            queue.offset = segMeta[first].start;
             queue.resetGaps?.();
             streamed = true;
             queue.start(parts,playSpeed);
@@ -1749,6 +1864,7 @@ export function createVoiceTool({
           if (stream) {
             // Keep the rendered words aligned without rebuilding the reader.
             Object.assign(curSegs[i], timedSegment(segMeta[i]));
+            pressable(curSegs[i], true);
             curTotal = Math.max(curTotal, cursorSec);
             if (curSegs[i+1]) curSegs[i+1].start = cursorSec;
           }
@@ -1759,13 +1875,7 @@ export function createVoiceTool({
       if (head) await head.done;
       if (job !== revision) return null;
 
-      // Keep a compact waveform, not a full copy of the audio per cached take.
-      const peaks = new Float32Array(peakOffset);
-      let pos = 0;
-      for (const bins of waveforms) {
-        peaks.set(bins, pos);
-        pos += bins.length;
-      }
+      const peaks = joinPeaks(waveforms, peakOffset);
       let silent = true;
       if (reporting()) {
         for (let k = 0; k < peaks.length; k++) if (peaks[k] >= 0.01) { silent = false; break; }
@@ -1793,6 +1903,8 @@ export function createVoiceTool({
         segs,
       };
       const finalKey = takeKeyFor(voice.id, raw);
+      keepMade = null;
+      if (takeCache.get(UNFINISHED)?.script === raw) takeCache.delete(UNFINISHED);
       takeCache.store(finalKey, take);
       rememberArtifact(take);
       stats.edited = edited;
@@ -1841,8 +1953,9 @@ export function createVoiceTool({
         generation_pct:compute > 0 && !stats.reused && !stats.fallback && !clips
           ? Math.min(1000000, Math.round(total * 100000 / compute)) : undefined,
         compute_ms:Math.round(compute),audio_s:Math.round(total),chunks:sentences.length});
-      onResult?.({ tool: "voice" });
+      onResult?.(true);
 
+      if (!stream && first) jumpToSentence = first;
       if (jumpToSentence !== null && curSegs[jumpToSentence]) {
         seek(curSegs[jumpToSentence].start, false, false);
       }
@@ -1856,7 +1969,7 @@ export function createVoiceTool({
           stopStream();
           if (resume && playT < curTotal) await playTake(streamStart, switching && played.has(take) ? null : "resumed");
         }
-      } else if (autoPlay) {
+      } else if (autoPlay && silenced !== job) {
         await playTake(start);
       }
       return take;
@@ -1913,6 +2026,7 @@ export function createVoiceTool({
       }
       return null;
     } finally {
+      if (job === revision) keepMade = null;
       if (loading) loadEvent("cancelled");
       finish("cancelled",{...stats,...continuity()});
     }
@@ -1931,13 +2045,12 @@ export function createVoiceTool({
     hoverX = null;
     hideTip();
     showError("");
-    const normalized = normalizeText(curText);
     showSkips();
-    syncChips(normalized);
+    syncChips();
     if (!audio.paused) audio.pause();
     setPlayingVisual(false);
     container.querySelector(".td-feedback")?.remove();
-    const key = takeKeyFor(curVoice.id, curText, normalized);
+    const key = takeKeyFor(curVoice.id, curText);
     const cached = takeCache.get(key);
     if (cached) {
       if (!alternate.hidden) alternatePlayback(false);
@@ -1981,6 +2094,35 @@ export function createVoiceTool({
     if (isDragging && !wasStreaming) { updatePosition(); updateReader(); }
     else syncUI();
     requestFrame();
+  }
+
+  // The same while a long script is still being made: move within the part that is ready.
+  async function seekStream(t, play = false) {
+    const from = queue.time;
+    const resume = play || queue.playing;
+    const attempt = ++playRevision;
+    queue.pause();
+    queue.offset = playT = t;
+    reportSeek(from);
+    updateReader();
+    updatePosition();
+    if (!resume) return;
+    if (queue.ctx && queue.ctx.state !== "running") {
+      setPlayingVisual(false);
+      stream.paused = true;
+      await queue.unlock();
+      if (attempt !== playRevision || !stream || queue.ctx.state !== "running") return;
+    }
+    if (stream.stalled) {
+      const stall_ms = Math.round(performance.now() - stream.stalled);
+      stream.stats.stall_ms += stall_ms;
+      reportControl("recovered", {stall_ms});
+      stream.stalled = false;
+    }
+    stream.paused = false;
+    queue.start(stream.parts, playSpeed);
+    playBtn.disabled = false;
+    setPlayingVisual(true);
   }
 
   async function togglePlay() {
@@ -2085,9 +2227,9 @@ export function createVoiceTool({
   const hearEls = [];
   const keysFrag = document.createDocumentFragment();
   const sectionLabels = new Map([
-    [PHONON_VOICES.find(x => x.group === "us"), "Natural voices · US"],
-    [PHONON_VOICES.find(x => x.group === "uk"), "Natural voices · UK"],
-    [PHONON_VOICES.find(x => x.group === "char"), "Character voices"],
+    [trialVoices.find(x => x.group === "us"), "Natural voices · US"],
+    [trialVoices.find(x => x.group === "uk"), "Natural voices · UK"],
+    [trialVoices.find(x => x.group === "char"), "Character voices"],
     [QUICK_VOICES[0], "Quick voices"],
   ]);
   const keyEls = voices.map((v) => {
@@ -2254,22 +2396,25 @@ export function createVoiceTool({
 
   // ---------- Speed ----------
   let lastSpeedHint = "";
+  // The website only. A chat card has the speed on its key and no room for more.
   function syncSpeedHint() {
-    if (chat) return;
-    const hint = curTotal
-      ? `${activeTake ? "" : "≈ "}${fmt(curTotal / playSpeed)} at ${playSpeed}× · WAV stays at 1×`
-      : "Playback speed";
-    rateNote.hidden = playSpeed === 1 || transport.hidden || wavBtn.hidden;
-    if (hint !== lastSpeedHint) {
-      lastSpeedHint = hint;
-      speed.title = hint;
-      setAttr(speed, "aria-description", hint);
+    if (typeof __SITE_BUILD__ !== "undefined") {
+      const hint = curTotal
+        ? `${activeTake ? "" : "≈ "}${fmt(curTotal / playSpeed)} at ${playSpeed}×`
+        : "Playback speed";
+      rateNote.hidden = playSpeed === 1 || transport.hidden || wavBtn.hidden;
+      if (hint !== lastSpeedHint) {
+        lastSpeedHint = hint;
+        speed.title = hint;
+        setAttr(speed, "aria-description", hint);
+      }
     }
   }
 
   setupSpeedKey(speed);
   speed.onchange = () => {
     playSpeed = Number(speed.value);
+    if (typeof __SITE_BUILD__ !== "undefined") rateNote.textContent = `Saves at ${playSpeed}×`;
     audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
     reportControl("speed");
     if (!stream && !activeTake) reportChoice("speed");
@@ -2297,6 +2442,17 @@ export function createVoiceTool({
   // ---------- Transport & Actions ----------
   bind(playBtn, "click", togglePlay);
 
+  // What the player sounds like at this speed: the same stretch, one sentence at a time, at the same pitch.
+  async function takeAtSpeed(take, rate) {
+    if (rate === 1) return take.blob;
+    const parts = [];
+    for (const seg of take.segs) {
+      const bytes = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
+      parts.push(Int16Array.from(atSpeed(new Uint8Array(bytes), rate), v => v * 32768));
+    }
+    return encodeWav(parts, take.sampleRate);
+  }
+
   bind(wavBtn, "click", async () => {
     if (isSynth || saving) return;
     if (isEditing) exitEdit();
@@ -2310,7 +2466,7 @@ export function createVoiceTool({
     saving = wavBtn.disabled = true;
     wavBtn.classList.remove("done");
     try {
-      const saved = await save(take.blob, `tooldrawer-${curVoice.id}.wav`);
+      const saved = await save(await takeAtSpeed(take, playSpeed), wavName(curSegs, curVoice.name));
       if (saved && revision === actionRevision && take === activeTake) {
         showError("", "save");
         flashDone(wavBtn);
@@ -2393,7 +2549,10 @@ export function createVoiceTool({
 
   // ---------- Sentence jump ----------
   async function jumpSentence(idx) {
+    // Not made yet: there is nothing to play from here.
+    if (isSynth && !stream?.parts[idx]) return;
     press("sentence_jump", { index: idx, count: curSegs.length, ...(activeTake ? playbackStats() : {}) });
+    if (isSynth) return seekStream(stream.parts[idx].start, true);
     if (!activeTake) {
       // A finished take reports this as a seek. Before then, record the jump here.
       reportChoice("sentence_jump");
@@ -2405,16 +2564,16 @@ export function createVoiceTool({
     }
   }
 
-  function editPreview() {
+  function editPreview(s) {
     if (!chat && (activeTake || isSynth)) return false;
     reportChoice("edit_opened");
     press("edit");
-    enterEdit();
+    enterEdit(s?.dataset.i);
     return true;
   }
   bind(reader, "click", (e) => {
-    if (editPreview()) return;
     const s = e.target.closest(".sent");
+    if (editPreview(s)) return;
     if (!s) return;
     jumpSentence(Number(s.dataset.i));
   });
@@ -2423,7 +2582,7 @@ export function createVoiceTool({
     if ((!chat && !s) || (e.key !== "Enter" && e.key !== " ")) return;
     e.preventDefault();
     e.stopPropagation();
-    if (!editPreview()) jumpSentence(Number(s.dataset.i));
+    if (!editPreview(s)) jumpSentence(Number(s.dataset.i));
   });
 
   // ---------- Edit mode ----------
@@ -2433,7 +2592,8 @@ export function createVoiceTool({
     editor.style.height = editor.scrollHeight + "px";
   }
 
-  function enterEdit() {
+  // `index`: the sentence to land on, when there is one.
+  function enterEdit(index) {
     device?.stop();
     if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !slowConnection()) grokVoice.hintVoice();
     cancelSynthesis(!!preparation?.background);
@@ -2450,7 +2610,10 @@ export function createVoiceTool({
     autosize();
     editor.focus();
     if (editor.value === DEFAULT_TEXT) editor.select();
-    else editor.setSelectionRange(editor.value.length, editor.value.length);
+    else {
+      editor.setSelectionRange(editor.value.length, editor.value.length);
+      wordHelp?.land(editor, curSegs, index, chat);
+    }
     editBtn.textContent = "Done";
     appEl.classList.add("editing");
   }
@@ -2471,7 +2634,7 @@ export function createVoiceTool({
 
   bind(editBtn, "click", () => {
     if (isEditing) { press("edit_done"); exitEdit(); }
-    else { reportChoice("edit_opened"); press("edit"); enterEdit(); }
+    else { reportChoice("edit_opened"); press("edit"); enterEdit(playT && playT < curTotal ? lastIdx : -1); }
   });
 
   bind(editor, "input", () => {
@@ -2645,6 +2808,10 @@ export function createVoiceTool({
       e.preventDefault();
       if (e.repeat) return;
       togglePlay();
+    } else if (isSynth && stream && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      const to = queue.time + (e.key === "ArrowLeft" ? -5 : 5);
+      if (to < stream.parts.at(-1).end) seekStream(Math.max(0, to));
     } else if (e.key === "ArrowLeft" && activeTake) {
       e.preventDefault();
       const from = playT;
@@ -2747,6 +2914,8 @@ export function createVoiceTool({
       pausePlayback();
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       queue.ctx?.close().catch(() => {});
+      others?.close();
+      others = null;
       clearTimeout(warmTimer);
       clearTimeout(aheadTimer);
       clearTimeout(progressTimer);
@@ -2762,7 +2931,7 @@ export function createVoiceTool({
       ahead = null;
       engine.clear();
     },
-    hasAudioWork: () => isSynth || takeCache.size > 0,
+    hasAudioWork: () => isSynth || [...takeCache.values()].some(take => take.url),
     releaseModel() {
       clearTimeout(warmTimer);
       preferenceRevision++;

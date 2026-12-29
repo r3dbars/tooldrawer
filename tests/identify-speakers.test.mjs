@@ -453,6 +453,25 @@ test("worker factory loads externalData model_q4.onnx_data and runs diarization"
   assert.equal(res.speakerCount, 1);
   assert.ok(progressEvents.some((e) => e.stage === "analyze"));
   await handle({ id: 2, type: "release" });
+
+  // One bar for the whole job: it never falls back, and only a real download takes a large share.
+  for (const saved of [true, false]) {
+    const seen = [];
+    const run = createSpeakerWorker({
+      runtime: async () => mockOrt,
+      fetchAsset: async (_file, _signal, progress, note) => {
+        note?.({ stage: saved ? "cache_hit" : "cache_miss" });
+        for (const f of [0.2, 0.6, 1]) progress(f);
+        return new Uint8Array(4);
+      },
+      post: (msg) => Number.isFinite(msg.fraction) && seen.push([msg.stage, msg.fraction]),
+    });
+    await run({ id: 1, type: "diarize", pcm: new Float32Array(SAMPLE_RATE * 3) });
+    seen.forEach(([, f], i) => assert.ok(!i || f >= seen[i - 1][1], `fell back from ${seen[i - 1]?.[1]} to ${f}`));
+    const loaded = seen.findLast(([stage]) => stage === "download")[1];
+    assert.ok(saved ? loaded < 0.2 : loaded > 0.5, `${loaded} after ${saved ? "reading" : "downloading"} the model`);
+    assert.ok(seen.at(-1)[1] <= 0.98);
+  }
 });
 
 test("the speaker sample alternates four complete sentences without repeating a line", async () => {

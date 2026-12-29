@@ -12,6 +12,8 @@ import { QUICK_DOWNLOAD_SIZE } from "./tools/quick-voices.js";
 // Text may hold internal links as [label](/path). Nothing else is markup.
 // Sections hold paragraphs (p), an ordered how-to (steps), a bullet list (list) and a
 // command or its output (code), in that order, then a closing paragraph (after).
+// A step that starts in the page's own tool says "in [Tool](/tool#example)".
+// answerFirst puts the first section above the tool.
 export const SEARCH_PAGES = [
   {
     path: "/free-text-to-speech",
@@ -25,7 +27,7 @@ export const SEARCH_PAGES = [
       {
         h: "Check a one-word change in a voiceover",
         steps: [
-          "Open [the radio story in Text to Speech](/voice#example) and press Play. Listen for “A tiny radio sat on the windowsill.”",
+          "Press Play in [Text to Speech](/voice#example) to hear the radio story. Listen for “A tiny radio sat on the windowsill.”",
           "Choose Edit text and replace “tiny” with “red”. Select Done and press Play to hear the change.",
           "Choose Save. Open the WAV in your audio player and check that you hear “red radio” before you use it in your project.",
         ],
@@ -46,7 +48,7 @@ export const SEARCH_PAGES = [
       },
       {
         h: "What you keep",
-        p: ["You get a 24 kHz mono WAV at normal speed. Listen at 1× to hear the pace of the saved file. For [a faster or slower export](/voiceover-timing), use the local command."],
+        p: ["You get a 24 kHz mono WAV at the speed you hear, with the voice at the same pitch. For [an exact pace](/voiceover-timing), use the local command."],
       },
       {
         h: "Limits",
@@ -77,7 +79,7 @@ export const SEARCH_PAGES = [
         h: "Match a line to a shot",
         steps: [
           "Choose Edit text and try “Choose the nearest station.” Open Change voice and pick a narrator.",
-          "Press Play. Check the word “station” at 1×, the speed you’ll hear in the saved file.",
+          "Press Play. Check the word “station” at 1×. The file saves at the speed you hear.",
           "Choose Save and import the WAV into your video editor. Line up “station” with the moment the map pin appears.",
           "Play across the cut. If the last word runs into the next shot, [shorten the line or change the pace](/voiceover-timing).",
         ],
@@ -122,7 +124,7 @@ export const SEARCH_PAGES = [
       {
         h: "Check a quote from a podcast",
         steps: [
-          "Open [Speech to Text with an English recording](/transcribe#example) and choose Try a podcast sample.",
+          "Choose Try a podcast sample in [Speech to Text](/transcribe#example).",
           "Replay the original. Check that the podcast started in a closet and moved to a studio. Compare with [the sample text](/examples/podcast.txt).",
           "If a word is wrong, choose Edit text, correct it and select Save edits. Choose Save TXT and open the TXT file to check your changes.",
         ],
@@ -216,7 +218,7 @@ export const SEARCH_PAGES = [
       {
         h: "How do I check that the background is really transparent?",
         steps: [
-          "Open [Background Remover with a flower photo](/cutout#example) and choose Cut out the daisy sample.",
+          "Choose Cut out the daisy sample in [Background Remover](/cutout#example).",
           "Switch between Dark and White. Look for missing petal tips and bits of the old background in the gaps.",
           "Switch back to Transparent and choose Save transparent PNG. Place the file on a colored slide. The slide color should show between the petals.",
         ],
@@ -255,12 +257,12 @@ export const SEARCH_PAGES = [
     description:
       "Reduce fan noise, hum and hiss in recorded speech for free in your browser. Compare the same words before and after cleanup, then save a WAV. No upload needed.",
     h1: "Remove background noise from a voice recording",
-    lede: "Reduce hum or hiss for free in your browser. Choose a recording up to 2 hours long, compare Original and Cleaned on a quiet word, then save a mono WAV.",
+    lede: "Reduce hum or hiss for free in your browser. Choose a recording up to 2 hours long, compare Original and Cleaned on a quiet word, then save a WAV.",
     sections: [
       {
         h: "Check that the voice still sounds clear",
         steps: [
-          "Open [Clean Up Audio with a noisy recording](/clean-audio#example) and choose Clean the noisy clip sample. For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
+          "Choose Clean the noisy clip sample in [Clean Up Audio](/clean-audio#example). For your own recording, choose a WAV, MP3, M4A or video file your browser can decode.",
           "Press Play. Switch between Original and Cleaned as the speaker talks. Listen for the fan between words and for the first syllable after a pause.",
           "If a soft word fades or sounds muffled, keep the original. Otherwise select Cleaned, choose Save clean WAV and replay the file.",
         ],
@@ -273,7 +275,7 @@ export const SEARCH_PAGES = [
       },
       {
         h: "What you keep",
-        p: ["Save clean WAV gives you a 48 kHz mono recording. Leave Shorten pauses off to keep the original timing. Keep the source file too."],
+        p: ["Save clean WAV gives you a 48 kHz recording. Stereo stays stereo. Leave Shorten pauses off to keep the original timing. Keep the source file too."],
       },
       {
         h: "Limits",
@@ -287,9 +289,9 @@ export const SEARCH_PAGES = [
     faq: [
       { q: "How can I remove background noise from audio for free?", a: "Choose your file in Clean Up Audio. Listen for less hiss between sentences and check that the first word after each pause is clear. Select Cleaned and choose Save clean WAV." },
       { q: "Do I need a separate noise sample?", a: "No. You can start with a recording where someone talks the whole time." },
-      { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 2 hours long. Save the cleaned speech as a mono WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
-      { q: "Will my recording stay in stereo?", a: "No. Clean Up Audio exports one channel. Keep the original stereo file if you need separate channels for editing." },
-      { q: "Can I get a transcript of the cleaned audio?", a: `For English speech, select Cleaned, open More options and choose Transcribe. It takes a WAV up to ${MAX_FILE_MB} MB. For more than an hour of sound, check the WAV size first.` },
+      { q: "Can I remove background noise from a video?", a: "Choose a video with audio your browser can play, up to 2 hours long. Save the cleaned speech as a WAV. In your video editor, mute the original track and align the WAV with the start of the video. Leave Shorten pauses off to keep speech in sync." },
+      { q: "Will my recording stay in stereo?", a: "Yes. The left and right sides are cleaned separately and saved in their own places. A mono recording stays mono. The terminal version still saves one channel." },
+      { q: "Can I get a transcript of the cleaned audio?", a: `For English speech, choose Transcribe under Save clean WAV. It works for recordings up to about 90 minutes.` },
     ],
     related: ["/clean-before-transcribing", "/video-dialogue"],
   },
@@ -298,14 +300,14 @@ export const SEARCH_PAGES = [
     tool: "upscale",
     title: "Free Small Image Upscaler | Enlarge up to 4× | ToolDrawer",
     description:
-      "Enlarge a small image up to 4× for free in your browser. Compare the original and enhanced versions, set the width and save a PNG. No upload or account.",
+      "Enlarge a small image up to 4× for free in your browser. Compare the original and enhanced versions, set the width and save it. No upload or account.",
     h1: "Enlarge a small image up to 4× for free",
-    lede: "Enlarge a JPG, PNG, WebP or HEIC in your browser and save a PNG. Input limits are 600,000 pixels, 1,024 pixels per side and 12 MB.",
+    lede: "Enlarge a JPG, PNG, WebP or HEIC in your browser. A JPG or HEIC saves as a JPG, the rest as a PNG. Input limits are 1,024 pixels per side and 12 MB, and 600,000 pixels in total on a phone or tablet.",
     sections: [
       {
         h: "How do I make a 240 × 160 photo four times as wide?",
         steps: [
-          "Open [Image Upscaler with a small photo](/upscale#example) and choose Upscale the butterfly sample.",
+          "Choose Upscale the butterfly sample in [Image Upscaler](/upscale#example).",
           "Use + to zoom in. Drag the divider across a wing to compare Original with Enhanced. Look for a second outline along the edge.",
           "Leave Export width at 960 and choose Save PNG. Open the saved file and check that it measures 960 × 640 pixels.",
         ],
@@ -313,12 +315,12 @@ export const SEARCH_PAGES = [
       {
         h: "Will my image fit?",
         p: [
-          "Multiply the width by the height. An 800 × 750 thumbnail fits exactly. A 900 × 900 image has 810,000 pixels. Crop it to the part you need before choosing it here.",
+          "On a computer, any image up to 1,024 × 1,024 fits. On a phone or tablet, multiply the width by the height. An 800 × 750 thumbnail fits exactly. A 900 × 900 image has 810,000 pixels, so crop it to the part you need first.",
         ],
       },
       {
         h: "Choose the size you need",
-        p: ["The preview shows the full 4× enlargement. For a narrower image, enter a lower Export width and check the height beside it. The tool resizes the image when you save, so check the PNG at the size you’ll use it."],
+        p: ["The preview shows the full 4× enlargement. For a narrower image, enter a lower Export width and check the height beside it. The tool resizes the image when you save, so check the saved file at the size you’ll use it."],
       },
       {
         h: "What happens to a transparent background?",
@@ -345,7 +347,7 @@ export const SEARCH_PAGES = [
       {
         h: "Listen for the first word after an um",
         steps: [
-          "Choose Try a sample in [Remove Fillers & Pauses](/edit-video#example). It adds two ums to [this spoken update](/examples/speech/v1/af_heart-draft.mp3). The speaker says “The launch is still on track,” then hesitates before “but I need two more days.”",
+          "Press Try a sample in [Remove Fillers & Pauses](/edit-video#example). It adds two ums to [this spoken update](/examples/speech/v1/af_heart-draft.mp3). The speaker says “The launch is still on track,” then hesitates before “but I need two more days.”",
           "Press Remove fillers. Look for the crossed-out um in the transcript. Play from “the launch” and listen for the start of “but.”",
           "If the cut sounds rushed, click the crossed-out word to put it back. Choose Save video and check the same sentence in the saved copy.",
         ],
@@ -410,7 +412,7 @@ export const SEARCH_PAGES = [
       {
         h: "Follow a conversation across the screen",
         steps: [
-          "Open [Reframe Video](/reframe-video#example) in Chrome on a computer and choose Try a sample. Press Play. The person on the left speaks with [this voice](/examples/speech/v1/af_heart-draft.mp3) and the person on the right with [this one](/examples/speech/v1/am_michael-draft.mp3).",
+          "In Chrome on a computer, choose Try a sample in [Reframe Video](/reframe-video#example). Press Play. The person on the left speaks with [this voice](/examples/speech/v1/af_heart-draft.mp3) and the person on the right with [this one](/examples/speech/v1/am_michael-draft.mp3).",
           "Pause where the voice changes. Select that section on the timeline and click a face in the wide picture to choose who appears in the vertical preview. In a narrow window, open Framing to see the wide shot.",
           "For a quick exchange, try Split screen where both faces are visible. Watch the cut to the close-up, then choose Save video.",
         ],
@@ -549,7 +551,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Can I search for a line someone said?", a: "No. A search for “shoe” looks for the object on screen. To find the word in a conversation, open the recording in [Speech to Text](/transcribe) and search the transcript." },
-      { q: "Can I save a moving clip?", a: "Choose a result, set the time around it and press Save clip. Depending on browser support, you get an MP4 or WebM. If trimming is unavailable, use Copy timestamps to keep the times." },
+      { q: "Can I save a moving clip?", a: "Choose a result, set the time around it and press Save clip. Depending on browser support, you get an MP4 or WebM. Add captions and Reframe open the clip in those tools without saving it first. If trimming is unavailable, use Copy timestamps to keep the times." },
     ],
     related: ["/find-video-highlights", "/horizontal-to-vertical-video"],
   },
@@ -565,7 +567,7 @@ export const SEARCH_PAGES = [
         h: "Check a suggested highlight before cutting",
         steps: [
           "Choose Try a sample in [Find Video Moments](/find-moments#example). Leave Best moments selected. Watch for the change from a red shoe to a chart, then to a beach.",
-          "Click a thumbnail or blue marker. Play through the transition. On a longer video, compare ±2s with ±5s to hear whether the clip starts or ends in the middle of a sentence.",
+          "Click a thumbnail or blue marker. Play through the transition. Exact keeps only that scene. On a longer video, compare ±2s with ±5s to hear whether the clip starts or ends in the middle of a sentence.",
           "Use Save clip for the selected moment. Open the saved MP4 or WebM and check both ends. If your browser cannot trim the clip, choose Copy timestamps.",
         ],
       },
@@ -578,8 +580,8 @@ export const SEARCH_PAGES = [
       },
     ],
     faq: [
-      { q: "Does Save JSON keep the clips?", a: "No. It saves a list of moments and their times. Keep the original video for editing. Opening it again in a new tab starts a fresh scan." },
-      { q: "Can I make a vertical highlight reel?", a: "Save each clip separately and [turn it vertical](/reframe-video). Use a video editor to join multiple clips into a reel." },
+      { q: "Does Save list keep the clips?", a: "No. It saves a sheet of the moments and their times, which a spreadsheet opens. Keep the original video for editing. Opening it again in a new tab starts a fresh scan." },
+      { q: "Can I make a vertical highlight reel?", a: "Pick a clip and choose Reframe to [turn it vertical](/reframe-video). Use a video editor to join multiple clips into a reel." },
     ],
     related: ["/remove-pauses-from-video", "/add-captions-to-video"],
   },
@@ -594,7 +596,7 @@ export const SEARCH_PAGES = [
       {
         h: "Check who answered a question",
         steps: [
-          "Choose your recording or open [Identify Speakers](/identify-speakers#example) and select Try a sample. In the sample, [one voice](/examples/speech/v1/af_heart-draft.mp3) alternates with [another](/examples/speech/v1/am_michael-draft.mp3).",
+          "Choose your recording or select Try a sample in [Identify Speakers](/identify-speakers#example). In the sample, [one voice](/examples/speech/v1/af_heart-draft.mp3) alternates with [another](/examples/speech/v1/am_michael-draft.mp3).",
           "Select a colored bar to hear that turn. In a meeting, play the question and the reply, especially if the answer starts before the question ends.",
           "Name the voices you recognize. If just one reply has the wrong label, change the speaker on that row. Choose Save TXT for a list of times and speakers.",
         ],
@@ -603,7 +605,7 @@ export const SEARCH_PAGES = [
         h: "Read a saved timeline",
         p: ["Suppose the host announces when the gate opens and a guest reminds you which ticket to bring. Without a transcript, the TXT file shows just the times and labels."],
         code: "00:00 - 00:02 Host\n00:03 - 00:04 Guest",
-        after: "Replay from 00:03 to check the ticket reminder. To keep the words beside each name, [attach timed subtitles](/identify-speakers-in-audio) before saving.",
+        after: "Replay from 00:03 to check the ticket reminder. To keep the words beside each name, choose Add the words or [attach timed subtitles](/identify-speakers-in-audio) before saving.",
       },
       {
         h: "What the times tell you",
@@ -616,7 +618,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Do I have to name every turn?", a: "No. Rename Speaker 1 once to change all the turns with that label. If only one reply is wrong, use the speaker menu on that row." },
-      { q: "Will the timeline include what people said?", a: "The timeline alone gives you speakers and times. If you only need the words, [transcribe the recording](/free-transcription) and download the text." },
+      { q: "Will the timeline include what people said?", a: "Choose Add the words to put English speech beside each speaker. The timeline alone gives you speakers and times. If you only need the words, [transcribe the recording](/free-transcription) and download the text." },
     ],
     related: ["/interview-quote", "/meeting-action-items"],
   },
@@ -625,21 +627,21 @@ export const SEARCH_PAGES = [
     tool: "identify-speakers",
     title: "Add Speaker Names to a Transcript or Subtitles Free | ToolDrawer",
     description:
-      "Label voices in an interview, attach timed subtitles from the same recording and save a transcript with speaker names. Free, on your device.",
+      "Label the voices in an interview, add the words and save a transcript or subtitles with speaker names. Free, on your device.",
     h1: "Add speaker names to an interview transcript",
-    lede: "Choose the interview recording and attach a timed transcript from the same edit. Listen to each voice and type its name or role. Choose Save TXT for a readable transcript or Save SRT for subtitles with visible names.",
+    lede: "Choose the interview recording, then Add the words. You can also attach a timed transcript from the same edit. Listen to each voice and type its name or role. Choose Save TXT for a readable transcript or Save SRT for subtitles with visible names.",
     sections: [
       {
         h: "Label the host and guest in an interview",
         steps: [
-          "Choose a WAV, MP3 or M4A. Select Attach transcript and open a timed SRT, VTT or JSON file. Plain TXT has no timing. For English speech, you can [make an SRT from the recording](/local-subtitles).",
+          "Choose a WAV, MP3 or M4A. For English speech, select Add the words. If you already have a timed SRT, VTT or JSON file, such as [subtitles you made earlier](/local-subtitles), select Attach transcript. Plain TXT has no timing.",
           "Press Play beside each speaker. Type Host for the interviewer and Guest for the other voice. If two labels sound alike, check a second answer. Use Merge into… only if both labels belong to one person.",
-          "Replay the first exchange. If a reply has the wrong name, change the speaker on that row. Do this last because attaching or replacing a transcript clears individual turn corrections.",
+          "Replay the first exchange. If a reply has the wrong name, change the speaker on that row. If the voice belongs to nobody on the list, choose Someone else.",
         ],
       },
       {
         h: "Check the names in the saved file",
-        p: ["Suppose the host gives the opening time and the guest mentions the ticket. With the transcript attached, Save TXT gives you the start time, speaker and words together."],
+        p: ["Suppose the host gives the opening time and the guest mentions the ticket. With the words added, Save TXT gives you the start time, speaker and words together."],
         code: "00:00 Host: The harbour gate opens at noon.\n00:03 Guest: Bring the blue ticket.",
         after: "For subtitles, choose Save SRT and play the file with the interview. Check that “Guest: Bring the blue ticket.” appears as the guest speaks. Save VTT stores the name in a voice tag, which your player may leave hidden.",
       },
@@ -653,7 +655,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "Can I identify speakers in an audio file for free?", a: "Yes. Identify Speakers groups turns by voice in your browser without an account. It cannot identify someone by name. You supply the names or roles." },
-      { q: "Why do my subtitles show only speaker names?", a: "The recording alone gives you a [speaker timeline](/who-is-speaking). Choose Attach transcript, check that the words appear beside the speakers and save again." },
+      { q: "Why do my subtitles show only speaker names?", a: "The recording alone gives you a [speaker timeline](/who-is-speaking). Choose Add the words or Attach transcript, check that the words appear beside the speakers and save again." },
     ],
     related: ["/interview-quote", "/meeting-action-items"],
   },
@@ -663,7 +665,7 @@ export const SEARCH_PAGES = [
     title: "Remove Music Behind a Voice Recording for Free | ToolDrawer",
     description: "Separate speech from background music for free in your browser. Compare the voice and backing track with the original, then save either as a stereo WAV.",
     h1: "Remove background music from a voice recording",
-    lede: `Separate speech from music for free and save either track as a stereo WAV. Choose a file up to ${MAX_BROWSER_AUDIO_MB} MB. The limit is ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones, tablets and narrow windows or ${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop.`,
+    lede: `Separate speech from music for free and save either track as a stereo WAV. Choose a file up to ${MAX_BROWSER_AUDIO_MB} MB. The limit is ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones and tablets or ${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop.`,
     sections: [
       {
         h: "Check a podcast intro over music",
@@ -684,7 +686,7 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "How do I remove background music from audio for free?", a: "Open the clip in Remove Background Music and choose Voice only to hear the speech. Choose Save voice WAV to keep that track. No upload or account is required." },
-      { q: "How much audio can I separate at once?", a: `Choose one file up to ${MAX_BROWSER_AUDIO_MB} MB. The time limit is ${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop and ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones, tablets and narrow browser windows.` },
+      { q: "How much audio can I separate at once?", a: `Choose one file up to ${MAX_BROWSER_AUDIO_MB} MB. The time limit is ${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop and ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones and tablets.` },
       { q: "Can I transcribe just the voice?", a: "Yes. For English speech, open More options and choose Transcribe. If a fan or hiss is still behind the voice, choose Clean up voice first and transcribe from there. Check the words where the music was loudest." },
     ],
     related: ["/remove-music-from-video", "/transcribe"],
@@ -709,7 +711,7 @@ export const SEARCH_PAGES = [
       {
         h: "File and time limits",
         p: [
-          `Choose a file up to ${MAX_BROWSER_AUDIO_MB} MB. Clips can run for ${MAX_REMOVE_MUSIC_MINUTES} minutes on a desktop or ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on a phone, tablet or narrow screen.`,
+          `Choose a file up to ${MAX_BROWSER_AUDIO_MB} MB. Clips can run for ${MAX_REMOVE_MUSIC_MINUTES} minutes on a desktop or ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on a phone or tablet.`,
           "If the picture makes a short clip too large, export just its audio from the editor. Keep the silence at the start so the new track lines up.",
         ],
       },
@@ -737,7 +739,12 @@ if (SEARCH_PAGES.length !== Object.keys(SEARCH_PATHS).length) throw new Error("T
 
 export const SEARCH_PAGE_BY_PATH = new Map(SEARCH_PAGES.map(page => [page.path, page]));
 
-const LINK = /\[([^\]]+)\]\((\/(?:[a-z0-9-]*(?:#(?:example|claude))?|examples\/(?:speech\/v1\/)?[a-z0-9_-]+\.(?:mp3|webp|png|txt|srt)))\)/g;
+const LINK = /\[([^\]]+)\]\((#tool-panels|\/(?:[a-z0-9-]*(?:#(?:example|claude))?|examples\/(?:speech\/v1\/)?[a-z0-9_-]+\.(?:mp3|webp|png|txt|srt)))\)/g;
+/**
+ * On the page the tool sits above these steps, so a second copy would only lose
+ * what someone opened. Markdown has no tool above, so it keeps the full link.
+ */
+export const inToolAbove = text => text.replace(/\b(in) \[[^\]]+\]\(\/[a-z-]+#example\)/gi, "[$1 the tool above](#tool-panels)");
 /** Plain text for meta tags and JSON-LD. */
 export const plainText = text => text.replace(LINK, "$1");
 /** Escaped HTML with the page's own internal links. */
@@ -762,7 +769,7 @@ function workflowPages() {
           "Save the intro as a WAV. For the command below, name the files intro.wav and interview-clean.wav.",
         ] },
         { h: "Join them with ffmpeg", p: [
-          "The cleaned interview is 48 kHz mono. This command matches the intro to that sample rate, adds 0.6 seconds of silence and joins the two.",
+          "The cleaned interview is 48 kHz, in stereo if your recording was. This command matches the intro to it, adds 0.6 seconds of silence and joins the two.",
         ], code: 'ffmpeg -i intro.wav -i interview-clean.wav -filter_complex "[0]aresample=48000,apad=pad_dur=0.6[a];[a][1]concat=n=2:v=0:a=1[m]" -map "[m]" episode.wav',
           after: "A 2.25-second intro, the pause and a 12-second interview gave us one 48 kHz file lasting 14.85 seconds." },
       ],
@@ -775,7 +782,7 @@ function workflowPages() {
     "/video-dialogue": {
       related: ["/remove-music-from-video", "/local-subtitles"],
       title: "Clean Up the Audio in a Video and Keep It in Sync | ToolDrawer",
-      description: "Reduce noise in video dialogue for free. Keep the original timing, save a mono WAV and replace the camera sound in an editor or with ffmpeg.",
+      description: "Reduce noise in video dialogue for free. Keep the original timing, save a WAV and replace the camera sound in an editor or with ffmpeg.",
       lede: "Choose a video up to 2 hours long. Leave Shorten pauses off to keep speech in sync. Cleanup is free and gives you a WAV to put back under the picture.",
       sections: [
         { h: "Replace the camera sound in an editor", steps: [
@@ -786,7 +793,7 @@ function workflowPages() {
         { h: "Swap the sound without an editor", p: ["For a video called clip.mp4 and a cleaned track called clip-clean.wav, run this ffmpeg command in their folder. It copies the picture and encodes only the new sound."],
           code: "ffmpeg -i clip.mp4 -i clip-clean.wav -map 0:v -map 1:a -c:v copy -c:a aac final.mp4",
           after: "The first map takes the picture from the video. The second takes the sound from the WAV. In our test both came out 12.0 seconds long." },
-        { h: "What changes in the sound", p: ["The WAV is mono. If a car passes from left to right, that movement is gone. Keep the camera track for shots where the direction of a sound matters."] },
+        { h: "What changes in the sound", p: ["A stereo camera track gives you a stereo WAV, so a car that passes from left to right still does. Surround sound becomes one channel. Keep the camera track for shots where the surround matters."] },
       ],
       faq: [
         { q: "How can I clean up video dialogue for free without losing sync?", a: "Use Clean Up Audio to reduce steady noise on your device. Keep every pause, including the silence before the first word. Replace the sound with the cleaned WAV and check the last line for drift." },
@@ -824,7 +831,7 @@ function workflowPages() {
     "/shorten-podcast-pauses": {
       related: ["/podcast-intro", "/remove-pauses-from-video"],
       description: "Shorten quiet gaps between sentences in a podcast for free. Preview the cuts, undo them or save a shorter WAV. Use the terminal to set your own pause length.",
-      lede: "Trim pauses for free in clips up to 10 minutes and 200 MB. A quiet gap of 0.9 seconds or more becomes 0.45 seconds. Shorter gaps stay.",
+      lede: "Trim pauses for free in recordings up to 2 hours. A quiet gap of 0.9 seconds or more becomes 0.45 seconds. Shorter gaps stay.",
       sections: [
         { h: "What gets cut", p: ["We tested five lengths of silence between two sounds. The quiet at the start and end of each clip stayed in place."], list: [
           "Gaps of 0.5 and 0.8 seconds stayed the same.",
@@ -832,7 +839,7 @@ function workflowPages() {
           "Both the 2-second and 4-second gaps also shrank to 0.45 seconds. The longer gap saved 3.55 seconds.",
         ] },
         { h: "Shorten and check", steps: [
-          "Choose a podcast clip. Wait for the cleaned version, then open More options.",
+          "Choose a podcast episode and wait for the cleaned version.",
           "Choose Shorten pauses. The page shows how many seconds it saved.",
           "Play across the longest pause. Choose Undo if the answer now sounds rushed. Otherwise select Shortened and choose Save shortened WAV.",
         ] },
@@ -861,7 +868,7 @@ function workflowPages() {
         ], after: "Differences of a few words can come from the clips themselves. The one clear gain came when the fan was as loud as the voice." },
         { h: "Compare both on your own clip", steps: [
           "Choose an English excerpt up to 10 minutes and 200 MB. Run it through [Speech to Text](/transcribe) and choose Save TXT.",
-          "Clean the same excerpt here. Select Cleaned, open More options and choose Transcribe. Save the second TXT with a different name.",
+          "Clean the same excerpt here. Choose Transcribe under Save clean WAV. Save the second TXT with a different name.",
           "Replay disagreements against the original. If one version says “fifteen” and the other says “fifty”, check the number before keeping either one.",
         ] },
       ],
@@ -872,15 +879,15 @@ function workflowPages() {
     },
     "/long-interview-audio": {
       related: ["/interview-quote", "/identify-speakers-in-audio"],
-      description: "Clean a recording of up to 2 hours in your browser. Plan for about 346 MB of WAV per hour and see what to check when the file is done.",
-      lede: "Clean up to 2 hours of interview audio for free without uploading it. The saved WAV takes about 346 MB per hour. Leave several GB of space for playback and export.",
+      description: "Clean a recording of up to 2 hours in your browser. Plan for about 346 MB of WAV per hour, twice that in stereo, and see what to check when the file is done.",
+      lede: "Clean up to 2 hours of interview audio for free without uploading it. The saved WAV takes about 346 MB per hour in mono and 691 MB in stereo. Leave several GB of space for playback and export.",
       sections: [
-        { h: "How big the files get", p: ["The export is 48 kHz mono at 16 bits, which is 5.76 MB a minute however large the source was."], list: [
+        { h: "How big the files get", p: ["The export is 48 kHz at 16 bits. In mono that is 5.76 MB a minute, however large the source was. Stereo takes twice as much."], list: [
           "10 minutes: 58 MB",
           "30 minutes: 173 MB",
           "1 hour: 346 MB",
           "2 hours: 691 MB",
-        ], after: "While you compare, the browser also keeps an original and a cleaned copy. For 2 hours those two take about 1.4 GB." },
+        ], after: "While you compare, the browser also keeps an original and a cleaned copy. For 2 hours of mono those two take about 1.4 GB. Stereo needs 2.8 GB." },
         { h: "Check the result without hearing all of it", steps: [
           "Try a five-minute excerpt with the quietest guest first. Compare a soft answer on Original and Cleaned.",
           "Choose the whole interview and keep the tab open. When it finishes, select Cleaned and choose Save clean WAV.",
@@ -888,9 +895,9 @@ function workflowPages() {
         ] },
       ],
       faq: [
-        { q: "Can I clean a two-hour interview for free in my browser?", a: "Yes, if your browser can decode the recording in pieces and has enough storage. Clean Up Audio saves about 691 MB for two hours of speech. You can keep the WAV without an account." },
+        { q: "Can I clean a two-hour interview for free in my browser?", a: "Yes, if your browser can decode the recording in pieces and has enough storage. Clean Up Audio saves about 691 MB for two hours of mono, or 1.4 GB in stereo. You can keep the WAV without an account." },
         { q: "Why did a short clip work but the interview failed?", a: "Above 10 minutes or 200 MB, some browsers cannot stream the audio from your file. Split the interview at a natural break and clean each part." },
-        { q: "Can I transcribe the full interview?", a: `Transcribe is under More options for a cleaned WAV up to ${MAX_FILE_MB} MB, about 90 minutes. For a two-hour interview, save the WAV, split it into two one-hour files and open each in [Speech to Text](/transcribe). Shorten pauses is offered up to 10 minutes and 200 MB.` },
+        { q: "Can I transcribe the full interview?", a: `Transcribe is under Save clean WAV for recordings up to about 90 minutes. For a two-hour interview, save the WAV, split it into two one-hour files and open each in [Speech to Text](/transcribe). Shorten pauses works at any length.` },
       ],
     },
     "/clean-voice-memo": {
@@ -915,7 +922,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "How can I make a noisy voice memo clearer for free?", a: "Choose the memo in Clean Up Audio to reduce steady hiss or traffic. Play the unclear phrase on both versions. Cleanup cannot bring back a word the microphone missed." },
-        { q: "Can I keep the memo as an M4A?", a: "You can open an M4A your browser can decode. The cleaned copy is a mono WAV, about 5.8 MB a minute. Keep the original M4A or convert the WAV in an audio editor." },
+        { q: "Can I keep the memo as an M4A?", a: "You can open an M4A your browser can decode. The cleaned copy is a WAV, about 5.8 MB a minute in mono. Keep the original M4A or convert the WAV in an audio editor." },
       ],
     },
     "/meeting-action-items": {
@@ -997,9 +1004,10 @@ function workflowPages() {
     },
     "/local-subtitles": {
       related: ["/remove-pauses-from-video", "/word-by-word-captions"],
+      answerFirst: true,
       h1: "How can I make an SRT or VTT subtitle file for free?",
       description: "Create timed English subtitles on your computer with the local ToolDrawer command. Check the first and last lines against the final video.",
-      lede: "Use the local transcribe command on your final audio or video to make timed English subtitles for free. Use SRT for the MP4 example below or VTT if your player asks for WebVTT. The browser tool here saves plain text only.",
+      lede: "Use the local transcribe command on your final audio or video to make timed English subtitles for free. Use SRT for the MP4 example below or VTT if your player asks for WebVTT.",
       sections: [
         { h: "Make the file", steps: [
           "Use a computer with Node.js 20.12 or later. Open a terminal in the folder containing your recording. The first run downloads ToolDrawer and its speech model.",
@@ -1143,11 +1151,11 @@ function workflowPages() {
     "/voiceover-timing": {
       related: ["/add-captions-to-video", "/pronounce-names"],
       h1: "How can I fit a voiceover into 15 seconds for free?",
-      description: "Start with 35 to 40 English words for 15 seconds. Check the WAV against your video and shorten the line or use the local command to change the saved pace.",
-      lede: "Try 35 to 40 words, save the WAV and check its length in your editor. Cut words first. The browser speed button changes playback only.",
+      description: "Start with 35 to 40 English words for 15 seconds. Check the WAV against your video, then shorten the line or pick a faster speed before you save.",
+      lede: "Try 35 to 40 words, save the WAV and check its length in your editor. Cut words first. The speed button changes the saved file too.",
       sections: [
         { h: "Fit the words to the shot", steps: [
-          "Press Play at 1× and leave a little room before the cut. The saved voice always plays at that pace.",
+          "Press Play at 1× and leave a little room before the cut. The WAV saves at the speed you hear.",
           "Cut what the picture already shows. In our test with Heart, “Open the map and choose the nearest station.” took 3.00 seconds. “Choose the nearest station.” took 2.03.",
           "Save the shorter line. [Place the WAV on the video timeline](/ai-voiceover) and listen across the cut to check the last word.",
         ] },
@@ -1161,7 +1169,7 @@ function workflowPages() {
           "Bella 3.33 and 2.20",
           "George 3.63 and 2.40",
         ], after: "Changing the voice can save more than half a second on one line." },
-        { h: "Save at a different speed", p: ["To change the pace of the saved file, use [the local speech command](/agent-narration) with --speed. Listen to the new WAV before you replace the old take."],
+        { h: "Save at a different speed", p: ["The speed button saves at 0.8×, 1.25× or 1.5×. For any pace between, use [the local speech command](/agent-narration) with --speed. Listen to the new WAV before you replace the old take."],
           code: 'npx -y tooldrawer speak "Open the map and choose the nearest station." --speed 1.25 -o line.wav',
           after: "A 17.6 second script came out at 21.6 seconds at 0.8, 16.6 at 1.1, 14.8 at 1.25 and 11.4 at 1.5." },
       ],
@@ -1285,13 +1293,13 @@ function workflowPages() {
     "/double-image-size": {
       related: ["/upscale-lettering", "/remove-background"],
       title: "Double a Thumbnail to an Exact Pixel Width for Free | ToolDrawer",
-      description: "Double a 320 × 180 thumbnail to 640 × 360 for free. Set the width, check the height and save a PNG without stretching the image or uploading it.",
-      lede: "To double a 320 × 180 thumbnail for free, enter 640 in Export width. The height changes to 360 automatically. Choose Save PNG.",
+      description: "Double a 320 × 180 thumbnail to 640 × 360 for free. Set the width, check the height and save it without stretching the image or uploading it.",
+      lede: "To double a 320 × 180 thumbnail for free, enter 640 in Export width. The height changes to 360 automatically. Then choose Save.",
       sections: [
         { h: "How do I double both dimensions without stretching the image?", steps: [
           "Choose a thumbnail. The preview starts at 4×, so a thumbnail 320 pixels wide opens with an export width of 1,280.",
           "Multiply the original width by two. Enter that number in Export width and check the height beside it.",
-          "Choose Save PNG. Open the file properties to confirm 640 × 360 pixels for this example. Check diagonal lines in the saved image for jagged edges.",
+          "Choose Save. Open the file properties to confirm 640 × 360 pixels for this example. Check diagonal lines in the saved image for jagged edges.",
         ] },
         { h: "Compared with ordinary resizing", p: [
           "We reduced three 640 × 360 drawings to 320 × 180 and doubled them again. Image Upscaler came closer to the original than ordinary bicubic resizing on all three. Photos can behave differently, so compare your own image before you save.",
@@ -1301,7 +1309,7 @@ function workflowPages() {
           after: "Versions of the terminal command before 0.12.0 stop at 3×, or 960 pixels for this thumbnail." },
       ],
       faq: [
-        { q: "Will my thumbnail fit?", a: "Start with a file up to 12 MB, 600,000 pixels in total and 1,024 pixels per side. A 1,024 × 576 thumbnail fits. A 1,280 × 720 thumbnail is too wide." },
+        { q: "Will my thumbnail fit?", a: "Start with a file up to 12 MB and 1,024 pixels per side. On a phone or tablet it can have 600,000 pixels in total. A 1,024 × 576 thumbnail fits. A 1,280 × 720 thumbnail is too wide." },
         { q: "Can I choose the height separately?", a: "The height follows the width. For a square result, crop the original to a square first." },
       ],
     },
@@ -1321,19 +1329,19 @@ function workflowPages() {
       ],
       faq: [
         { q: "What if my logo already has a white box around it?", a: "A white background stays white when enlarged. Use [Background Remover](/remove-background) first and check the cutout. If you see Upscale transparent PNG, choose it to pass the cutout straight to Image Upscaler." },
-        { q: "Is there a size limit for the original?", a: "Use a PNG up to 12 MB and 600,000 pixels, with neither side over 1,024 pixels. If you have the original SVG, you can size it directly in a slide editor that supports it." },
+        { q: "Is there a size limit for the original?", a: "Use a PNG up to 12 MB, with neither side over 1,024 pixels. A phone or tablet takes up to 600,000 pixels in total. If you have the original SVG, you can size it directly in a slide editor that supports it." },
       ],
     },
     "/upscale-lettering": {
       related: ["/product-photo", "/double-image-size"],
       title: "Can I Enlarge a Label for Free and Trust the Text? | ToolDrawer",
-      description: "Enlarge a label for free and compare the lettering with the original. Small digits can change. Learn what to check before saving the PNG.",
-      lede: "Enlarge a label for free and compare it with the original before saving a PNG. The tool can change a digit or invent a letter that was too blurry to read.",
+      description: "Enlarge a label for free and compare the lettering with the original. Small digits can change. Learn what to check before you save.",
+      lede: "Enlarge a label for free and compare it with the original before you save. The tool can change a digit or invent a letter that was too blurry to read.",
       sections: [
         { h: "How do I check the lettering after enlarging a label?", steps: [
           "Write down what you can read in the original. Choose the image here, then zoom in and slide the divider across one character at a time.",
           "Look closely at similar shapes such as B and 8, 5 and 6, or 0 and D. If a digit is unclear, check another copy or take a sharper photo.",
-          "Choose Save PNG for a larger illustration. Reopen it at the size you’ll use and check the text again.",
+          "Choose Save for a larger illustration. Reopen it at the size you’ll use and check the text again.",
         ] },
         { h: "When the date changed", p: ["We drew “LOT 4078 B6 EXP 09/27” at six font sizes and ran text recognition on the originals and enlarged copies."], list: [
           "At 8 to 20 pixels, the software read every enlarged version correctly.",
@@ -1342,7 +1350,7 @@ function workflowPages() {
       ],
       faq: [
         { q: "Can I recover an unreadable serial number?", a: "No. The model fills in likely shapes, and a likely digit is not evidence. Take a sharper photo or find another record." },
-        { q: "What if the label is a small part of a large photo?", a: "Crop a copy around the label first. The upscaler accepts up to 1,024 pixels per side, 600,000 pixels in total and 12 MB." },
+        { q: "What if the label is a small part of a large photo?", a: "Crop a copy around the label first. The upscaler accepts up to 1,024 pixels per side and 12 MB. On a phone or tablet, the crop can have 600,000 pixels in total." },
         { q: "Is there a better way to enlarge a sign or poster?", a: "Set the words again in the same typeface at the size you need. Enlarge only the picture behind them." },
       ],
     },

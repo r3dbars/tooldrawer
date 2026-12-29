@@ -90,7 +90,7 @@ test("active and queued cancellations release their own progress timers immediat
   assert.equal(timers.size, 1);
 });
 
-test("a successful worker return after cancellation still reports a cancelled call", async t => {
+async function audit(t, receive) {
   const cache = await mkdtemp(join(tmpdir(), "td-stdio-"));
   const saved = { ...process.env };
   t.after(async () => {
@@ -103,14 +103,19 @@ test("a successful worker return after cancellation still reports a cancelled ca
   process.env.TOOLDRAWER_CACHE_DIR = cache;
   process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
   delete process.env.DO_NOT_TRACK;
-  const reports = new EventEmitter();
+
   // Node 20 exposes fetch through an accessor that mock.method cannot replace.
   const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch");
   t.after(() => Object.defineProperty(globalThis, "fetch", fetchDescriptor));
   globalThis.fetch = async (_, { body }) => {
-    reports.emit("row", JSON.parse(body));
+    await receive(JSON.parse(body));
     return new Response(null, { status: 204 });
   };
+}
+
+test("a successful worker return after cancellation still reports a cancelled call", async t => {
+  const reports = new EventEmitter();
+  await audit(t, row => reports.emit("row", row));
   const { call, cancel, runs } = await session(t);
   call(1, 0, false);
   await setImmediate();
@@ -141,4 +146,70 @@ test("stdin EOF stops a busy worker once and prevents queued work from starting"
   await tick();
   assert.equal(runs.length, 1);
   assert.deepEqual(messages, []);
+});
+
+for (const stop of ["EOF", "SIGTERM", "SIGINT"]) {
+  test(stop + " drains reports in flight and cancelled active and queued calls", async t => {
+    const rows = [], events = new EventEmitter();
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    t.after(() => release());
+    await audit(t, async row => {
+      rows.push(row);
+      events.emit("row");
+      await gate;
+    });
+    const { server, stdin, stdout, call, runs, jobs } = await session(t);
+    const proc = Object.assign(new EventEmitter(), { stdout, exit: t.mock.fn() });
+    installProcessHandlers(server, { proc, stdin });
+    call(1, 0, false);
+    await setImmediate();
+    const next = () => once(events, "row", { signal: AbortSignal.timeout(3000) });
+    const first = next();
+    runs[0].finish();
+    await first;
+    call(2, 1, false);
+    call(3, 2, false);
+    await setImmediate();
+    if (stop === "EOF") stdin.end();
+    else proc.emit(stop);
+    await setImmediate();
+    assert.equal(jobs.stop.mock.callCount(), 1);
+    assert.equal(runs[1].signal.aborted, true);
+    runs[1].finish();
+    while (rows.length < 3) await next();
+    assert.equal(proc.exit.mock.callCount(), 0);
+    assert.deepEqual(rows.map(r => [r.ok, r.err_code]), [[true, undefined], [false, "cancelled"], [false, "cancelled"]]);
+    release();
+    await setImmediate();
+    assert.deepEqual(proc.exit.mock.calls.map(c => c.arguments), [[0]]);
+  });
+}
+
+test("a stalled report cannot extend shutdown beyond the shared two-second deadline", async t => {
+  const { server, stdin, stdout, call, runs } = await session(t);
+  const events = new EventEmitter();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await audit(t, () => { events.emit("sending"); return gate; });
+  const proc = Object.assign(new EventEmitter(), { stdout, exit: t.mock.fn() });
+  const shutdown = installProcessHandlers(server, { proc, stdin });
+  call(1, 0, false);
+  await setImmediate();
+  const sending = once(events, "sending", { signal: AbortSignal.timeout(3000) });
+  runs[0].finish();
+  await sending;
+  let expire;
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    assert.equal(ms, 2000);
+    expire = fn;
+  });
+  const done = shutdown(0);
+  await setImmediate();
+  assert.equal(proc.exit.mock.callCount(), 0);
+  expire();
+  await done;
+  release();
+  await setImmediate();
+  assert.deepEqual(proc.exit.mock.calls.map(c => c.arguments), [[0]]);
 });

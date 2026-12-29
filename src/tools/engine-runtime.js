@@ -163,7 +163,8 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       // requests. Keep all three on the same mirror, without moving model
       // data or retrying inference errors.
       const mirror = path => path.replace(cdn, fastly);
-      lib = await import(mirror(url));
+      // import() hides the server's answer. Ask for it, so a failing server is not called a lost connection.
+      lib = await import(mirror(url)).catch(async e => { throw Object.assign(e, { status: (await fetch(mirror(url)).catch(() => e)).status }); });
       if (voice) {
         // Kokoro 1.2.1 bundles Transformers 3.5.1 and exposes a setter only.
         lib.env.wasmPaths = fastly + "npm/@huggingface/transformers@3.5.1/dist/";
@@ -268,7 +269,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
       if (input.prepare || !current()) return {};
       const pcm = await model(input.text, input.voice, current);
       if (!pcm) return {};
-      return pack(pcm, model.sampleRate || 24000);
+      return pack(pcm, model.sampleRate || 24000, input.gain);
     }
     // Keep concurrent speech assets together. A retry replaces the previous
     // attempt for that file. Only the aggregate leaves the worker.
@@ -297,7 +298,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
         progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began) });
       }
       if (input.prepare || !current()) return {};
-      return pack(await model(input.text, input.voice, current), 24000);
+      return pack(await model(input.text, input.voice, current), 24000, input.gain);
     }
     if (!model) {
       const began = now();
@@ -328,7 +329,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}, repair) 
     await checkVoice(input.voice, note);
     if (!current()) return;
     const result = await guarded(gpu, model.generate(input.text, { voice: input.voice }));
-    return pack(result.audio, result.sampling_rate);
+    return pack(result.audio, result.sampling_rate, input.gain);
   }
   return async (request, progress, current = () => true, note = () => {}) => {
     stage = model ? "model_infer" : "model_fetch";

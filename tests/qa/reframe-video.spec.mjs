@@ -8,7 +8,7 @@ import { test, expect, download } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
 import {
   canvasLook, checkReframed, chooseLong, chooseRight, reframeReady, rememberSample, savedVideo, steadyWorker, stripState, who,
-  LONG_SECTIONS, REFRAME_READY, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME, WIDE_CLIP,
+  open, openSample, replaceWorker, LONG_SECTIONS, REFRAME_READY, REFRAME_SAVE, SAMPLE_NOTE, VERTICAL_NAME, WIDE_CLIP,
 } from "./helpers/reframe.mjs";
 import { judgeWeb, pickTools, settledWeb, MODEL_ITEMS } from "../../scripts/qa/telemetry-coverage.mjs";
 
@@ -21,31 +21,10 @@ const run = promisify(execFile);
 // 16 seconds of two people taking turns, 1920 x 1080. Speaker changes near 5 s and 13 s, with
 // both talking in between. Kept out of Git, so only the machine that made it can run that test.
 const PODCAST = process.env.QA_REFRAME_CLIP || "/tmp/reframe-work/test-clips/02-podcast-two-speakers.mp4";
-const WORKER = /\/edit-video-runtime\/reframe-worker\.js(?:\?|$)/;
-// Another worker in place of the one that holds the models.
-const replaceWorker = (page, body) => page.context().route(WORKER, route => route.fulfill({ contentType: "text/javascript", body,
-  headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", "cross-origin-embedder-policy": "require-corp" } }));
 const SILENT = "self.onmessage = () => {};";
 // From the sample's script and file name, and from where people are. No report may carry them.
 const LEAKS = ["sample video", "sample-video", "vertical.", ".mp4", ".webm", "blob:", "friday", "tuesday", "left0", "right0", "right1", "on the right", "on the left"];
 
-async function open(page) {
-  await page.goto("/reframe-video");
-  const panel = page.locator('main[data-panel="reframe-video"]');
-  const button = name => panel.getByRole("button", { name, exact: true });
-  await expect(button("Choose a video")).toBeVisible();
-  return {
-    panel, button, note: panel.locator(".rf-note"), clock: panel.locator(".timecode"), stage: panel.getByRole("img", { name: "Vertical preview" }),
-    guide: panel.locator(".rf-wide canvas"), choose: files => panel.locator('input[type="file"]').setInputFiles(files),
-  };
-}
-async function openSample(page) {
-  const ui = await open(page);
-  await ui.button("Try a sample").click();
-  await reframeReady(ui.panel, 60_000);
-  await expect.poll(async () => who(await canvasLook(ui.stage)), { message: "the preview has painted" }).toBe("left");
-  return ui;
-}
 // Keeps every report the page sends, and answers as the collector does.
 async function catchReports(page) {
   const events = [], bodies = [];
@@ -281,6 +260,7 @@ test("@reframe-video website: the sample is checked, reframed by hand and saved 
   await test.step("saving the same framing again hands over the finished file at once", async () => {
     const runs = events.filter(e => e.event === "run_started").length, encoded = await page.evaluate(() => window.encoded);
     expect(encoded, "the first save encoded the video").toBeGreaterThan(200);
+    await expect(button("Save video")).not.toHaveAttribute("data-saved");
     const started = Date.now(), again = await download(page, button("Save video"), VERTICAL_NAME);
     expect(Date.now() - started, "milliseconds for the second save").toBeLessThan(2000);
     expect(again.equals(bytes), "the same file").toBe(true);

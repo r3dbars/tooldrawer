@@ -325,12 +325,25 @@ test("@voice generation ending mid-playback never moves the slider back", async 
 test("@voice @keyboard seeking after a pause during generation starts from the held place", async ({ page }) => {
   await capture(page);
   const held = await pauseBeforeLast(page);
-  // There is no finished audio to seek yet, so neither gesture may move the place.
-  await page.locator("#v-reader .sent").nth(0).click();
-  await page.keyboard.press("ArrowRight");
-  expect(await place(page)).toEqual(held);
-  await release(page);
+  // Five seconds on is not made yet, and neither is the last sentence.
   const wave = page.locator("#v-wave"), play = page.locator("#v-playBtn");
+  await page.keyboard.press("ArrowRight");
+  await page.locator("#v-reader .sent").nth(4).click({ force: true });
+  expect(await place(page)).toEqual(held);
+  // Back goes to the start and stays paused. A sentence that is ready plays.
+  await page.keyboard.press("ArrowLeft");
+  expect(await place(page)).toMatchObject({ clock: "0:00", now: 0 });
+  await expect(play).toHaveAccessibleName("Play");
+  await page.locator("#v-reader .sent").nth(2).click();
+  await expect(play).toHaveAccessibleName("Pause");
+  await page.waitForFunction(at => {
+    if (Number(document.querySelector("#v-wave").getAttribute("aria-valuenow")) < at) return false;
+    document.querySelector("#v-playBtn").click();
+    return true;
+  }, held.now);
+  Object.assign(held, await place(page));
+  expect(held).toMatchObject({ clock: "0:03", active: [2], past: 2 });
+  await release(page);
   await expect(page.locator("#v-wavBtn")).toBeEnabled();
   await wave.focus();
   await wave.press("ArrowLeft");
@@ -357,7 +370,11 @@ test("@voice cancelling a paused generation clears the place and a restart begin
   expect(await place(page)).toEqual(START);
 
   await watchSlider(page);
-  await playToLast(page, await page.evaluate(() => requests));
+  // The four sentences that were ready are kept, so only the last one is made
+  // again. The stand-in voice starts over too and gives it its first clip.
+  const before = await page.evaluate(() => requests);
+  await page.locator("#v-playBtn").click();
+  await page.waitForFunction(n => requests === n, before + 1);
   await release(page);
   await expect(page.locator("#v-wavBtn")).toBeEnabled();
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Pause");
@@ -365,7 +382,7 @@ test("@voice cancelling a paused generation clears the place and a restart begin
   const values = await page.evaluate(() => sliderValues);
   expect(values[0]).toBe(0);
   expect(values).toEqual([...values].sort((a, b) => a - b));
-  expect(wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/))).toBeCloseTo(played(seconds.length), 3);
+  expect(wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/))).toBeCloseTo(played(4) + seconds[0], 3);
 });
 
 test("@voice editing a paused generation starts the new script at zero", async ({ page }) => {

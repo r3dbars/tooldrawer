@@ -36,7 +36,8 @@ export function speak() {
   return async (input) => {
     const [text, voice] = Array.isArray(input) ? input : [input, DEFAULT_VOICE];
     const parts = [];
-    for (const sentence of voiceParts(text)) parts.push(unpack(await run({ text: speechText(sentence), voice })));
+    const { gain } = KOKORO_VOICES.find((v) => v.id === voice); // The level the panel sends with the voice.
+    for (const sentence of voiceParts(text)) parts.push(unpack(await run({ text: speechText(sentence), voice, gain })));
     const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
     parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
     return out;

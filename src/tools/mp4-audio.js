@@ -1,3 +1,4 @@
+import { NO_AUDIO_TRACK } from "./check-text.js";
 // Pull the AAC sound track out of an MP4 or QuickTime file and return it as an
 // ADTS stream that Web Audio can decode. WebKit's decodeAudioData refuses some
 // camera videos (an iPhone .mov from the capture screen), but decodes the same
@@ -81,16 +82,7 @@ function soundTrack(view, bytes) {
   return video && !sound && !unknown ? NO_AUDIO_TRACK : null;
 }
 
-export const NO_AUDIO_TRACK = "This video has no audio track. Choose a video with sound or an audio file.";
-
-// decodeAudioData detaches the buffer. Check the first box size before
-// decoding so a rejected WAV or MP3 doesn't trigger another full file read.
-// Zero means "to the end" and one introduces a 64-bit size.
-export function mayBeMp4(buffer) {
-  if (buffer.byteLength < 8) return false;
-  const size = new DataView(buffer).getUint32(0);
-  return size === 0 || size === 1 || (size >= 8 && size <= buffer.byteLength);
-}
+export { NO_AUDIO_TRACK };
 
 // Only used after the browser could not decode the original container. A
 // missing audio track and a codec this browser cannot play need different help.

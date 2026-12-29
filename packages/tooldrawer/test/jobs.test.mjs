@@ -116,6 +116,22 @@ const watchModels = (log) => `
   }
 `;
 
+// Loaded into the child with --import. The child writes down its own memory just before each
+// answer, and when it is asked to stop. An idle child ends soon after it answers, so on a busy
+// computer looking it up from here can come too late.
+const watchChild = (log) => `
+  import { appendFileSync } from "node:fs";
+  if (process.argv[1]?.endsWith("job-worker.mjs")) {
+    const note = (event) => appendFileSync(${JSON.stringify(log)}, JSON.stringify({ event, pid: process.pid, parent: process.ppid, rss: process.memoryUsage().rss / 1024 }) + "\\n");
+    const send = process.send;
+    process.send = function (message, ...rest) {
+      if (!("progress" in message)) note("answer");
+      return send.call(this, message, ...rest);
+    };
+    process.on("SIGTERM", () => note("stop"));
+  }
+`;
+
 describe("the MCP server's child process", { skip: process.platform === "win32" }, () => {
   const open = [];
   after(() => Promise.all(open.map((client) => client.close().catch(() => {}))));
@@ -147,15 +163,22 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
   };
 
   it("ends when idle, gives its memory back and still revises an earlier take", async () => {
-    const { call, pid } = await start({ idleMs: 700 });
+    const log = path.join(dir, "child.jsonl"), watch = path.join(dir, "watch-child.mjs");
+    await writeFile(watch, watchChild(log));
+    const noted = async (event) => (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse).filter((row) => row.event === event);
+    const { call, pid } = await start({ idleMs: 700 }, {}, [`--import=${pathToFileURL(watch).href}`]);
     assert.equal(children(pid).length, 0, "nothing runs before the first job");
     const first = await call({ text: SCRIPT[0] });
-    const [[worker, , rss]] = children(pid);
+    assert.equal(first.error, undefined, `the first job failed: ${first.error}`);
+    const [{ pid: worker, parent, rss }] = await noted("answer");
+    assert.equal(parent, pid, "the job ran in the server's own child");
     assert.ok(rss > 200 * 1024, `the models are in the child: ${rss} KB`);
     assert.ok(await until(() => !alive(worker)), "the idle child ends");
+    assert.deepEqual((await noted("stop")).map((row) => row.pid), [worker], "the child crashed or was killed; the server did not stop it for being idle");
     const revised = await call({ takeId: first.takeId, speed: 1.4 });
+    assert.equal(revised.error, undefined, `the revision failed: ${revised.error}`);
     assert.ok(revised.durationSec < first.durationSec);
-    assert.notEqual(children(pid)[0][0], worker);
+    assert.notEqual((await noted("answer")).at(-1).pid, worker);
     // The same request is answered from the finished file, without a new job.
     assert.ok(await until(() => children(pid).length === 0));
     const replayed = await call({ text: SCRIPT[0] });
@@ -236,8 +259,9 @@ describe("the MCP server's child process", { skip: process.platform === "win32" 
     await symlink(new URL("../node_modules", import.meta.url), path.join(pkg, "node_modules"), "dir");
     const server = pathToFileURL(path.join(pkg, "src/mcp-server.mjs")).href;
     const flag = `--import=data:text/javascript,${encodeURIComponent('globalThis.fetch = async () => { throw new Error("through the proxy"); };')}`;
-    const { call } = await start({}, { TOOLDRAWER_CACHE_DIR: path.join(dir, "empty-cache"), QA_MODEL_DIR: path.join(dir, "none") }, [flag], server);
-    assert.match((await call({ text: SCRIPT[0] })).error, /through the proxy/);
+    const { client } = await start({}, { TOOLDRAWER_CACHE_DIR: path.join(dir, "empty-cache"), QA_MODEL_DIR: path.join(dir, "none") }, [flag], server);
+    const { structuredContent: { error } } = await client.callTool({ name: "speak", arguments: { text: SCRIPT[0] } });
+    assert.match(error.details.cause, /through the proxy/);
   });
 
   it("sends one report a call, with what the child learned", async () => {

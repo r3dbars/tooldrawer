@@ -14,7 +14,12 @@ test("@add-captions a silent video can be retried with a timed words file", asyn
   const video = { name: "clip.mp4", mimeType: "video/mp4", buffer };
   const words = buffer => ({ name: "words.json", mimeType: "application/json", buffer });
   await input.setInputFiles(video);
-  await expect(panel.getByText(/no audio track.*timed words JSON file together/)).toBeVisible();
+  await expect(panel.getByText("This video has no sound. Choose one where someone is talking.")).toBeVisible();
+  await input.setInputFiles([video, { ...video, name: "second.mp4" }]);
+  await expect(panel.getByText("Choose one video at a time.")).toBeVisible();
+  // The words file is named only to someone who chose one.
+  await input.setInputFiles([words(Buffer.from("[]"))]);
+  await expect(panel.getByText("Choose one video, optionally with its timed words JSON file.")).toBeVisible();
   await input.setInputFiles([video, words(Buffer.from("{"))]);
   await expect(panel.getByText(/Could not read timed words.*valid JSON/)).toBeVisible();
   await input.setInputFiles([video, words(Buffer.alloc(4_000_001))]);
@@ -132,3 +137,152 @@ test.describe("mobile sample", () => {
       body: JSON.stringify({ previewMs: elapsed, modelRequests: requests.length, downloadMeter: false }) });
   });
 });
+
+test("@add-captions @mobile a sideways phone shows whole words in the style samples", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto("/add-captions");
+  const panel = page.locator('main[data-panel="add-captions"]');
+  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Save video", exact: true })).toBeEnabled({ timeout: 60_000 });
+  await expect(panel.locator(".cc-tall")).toBeVisible();
+  const faces = await panel.locator(".cc-face").evaluateAll(list => list.map(face => face.getBoundingClientRect().height));
+  expect(faces).toHaveLength(6);
+  for (const height of faces) expect(height).toBeGreaterThan(32);
+});
+
+test("@add-captions @mobile on a sideways phone a wide video stays beside its styles, and turning it back stacks them", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  const { panel } = await openWide(page);
+  const boxes = () => panel.evaluate(root => [".cc-stage", ".cc-grid"].map(name => {
+    const { left, right, top, bottom } = root.querySelector(name).getBoundingClientRect();
+    return { left, right, top, bottom };
+  }));
+  await expect(panel.locator(".cc-tall")).toBeVisible();
+  await panel.getByRole("button", { name: "Editorial", exact: true }).click();
+  const [stage, grid] = await boxes();
+  expect(stage.right).toBeLessThan(grid.left);
+  expect(stage.top).toBeGreaterThanOrEqual(0);
+  expect(stage.bottom).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(panel.locator(".cc-tall")).toHaveCount(0);
+  const [above, below] = await boxes();
+  expect(above.bottom).toBeLessThan(below.top);
+});
+
+test("@add-captions the words drag up or down, by hand or by keyboard, and the saved video matches", async ({ page }) => {
+  const { panel, button, words } = await openWide(page);
+  const stage = panel.locator(".cc-stage"), video = panel.locator(".cc video");
+  // The middle of the words, from the top of the picture.
+  const start = await middle(page);
+  expect(start).toBeGreaterThan(0.8);
+  const box = await stage.boundingBox(), x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y + box.height * start);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + box.height * 0.4, { steps: 6 });
+  await page.mouse.move(x, box.y + box.height * 0.25, { steps: 4 });
+  await page.mouse.up();
+  await expect(video).toHaveJSProperty("paused", true);
+  expect(await middle(page)).toBeCloseTo(0.25, 1);
+  await words.press("ArrowDown");
+  const shown = await middle(page);
+  expect(shown).toBeCloseTo(0.27, 1);
+  await expect(words).toHaveAttribute("aria-valuenow", String(Math.round(100 - 100 * shown)));
+  // The place is an edit, so leaving asks first.
+  await button("Start over").click();
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  const save = button("Save video");
+  const bytes = await download(page, save, /clip-captioned\.(mp4|webm)$/);
+  expect(await middle(page, bytes), "the saved words sit where the preview showed them").toBeCloseTo(shown, 2);
+  await expect(panel.locator(".cc-note")).toHaveText("");
+  // A new place makes a new file.
+  await words.press("End");
+  await expect.poll(() => save.getAttribute("data-saved"), { timeout: 10_000 }).toBeNull();
+  const top = await middle(page);
+  expect(top).toBeLessThan(0.15);
+  expect(await middle(page, await download(page, save, /clip-captioned\.(mp4|webm)$/))).toBeCloseTo(top, 2);
+  // A tap on the picture, or on the words, still plays.
+  await stage.click({ position: { x: 20, y: 20 } });
+  await expect(video).toHaveJSProperty("paused", false);
+  await stage.click({ position: { x: 20, y: 20 } });
+  await expect(video).toHaveJSProperty("paused", true);
+});
+
+test("@add-captions @mobile a finger on the words moves them, and beside them it scrolls the page", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  const { panel } = await openWide(page);
+  const cdp = await page.context().newCDPSession(page);
+  const box = async () => { const b = await panel.locator(".cc-stage").boundingBox(); return b; };
+  const swipe = async (x, from, to) => {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: from }] });
+    for (let i = 1; i <= 8; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: from + (to - from) * i / 8 }] });
+      await page.waitForTimeout(20);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(300);
+  };
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  let stage = await box();
+  const start = await middle(page), scroll = () => page.evaluate(() => scrollY);
+  await swipe(stage.x + stage.width / 2, stage.y + stage.height * start, stage.y + stage.height * 0.3);
+  expect(await scroll(), "the page stays still").toBe(0);
+  const moved = await middle(page);
+  expect(moved).toBeCloseTo(0.3, 1);
+  await swipe(stage.x + 16, stage.y + stage.height * 0.9, stage.y + stage.height * 0.9 - 120);
+  expect(await scroll(), "the page scrolls").toBeGreaterThan(40);
+  expect(await middle(page)).toBeCloseTo(moved, 2);
+  await expect(panel.locator(".cc video")).toHaveJSProperty("paused", true);
+});
+
+// A wide clip with one short timed caption in Classic.
+async function openWide(page) {
+  await page.goto("/add-captions");
+  const panel = page.locator('main[data-panel="add-captions"]');
+  await panel.locator('input[type="file"]').setInputFiles([
+    { name: "clip.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify([{ text: "Hello", start: 0.2, end: 0.7 }, { text: "there.", start: 0.8, end: 4.5 }])) },
+    { name: "clip.mp4", mimeType: "video/mp4", buffer: await readFile("public/examples/story.mp4") },
+  ]);
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await expect(button("Save video")).toBeEnabled();
+  await button("Classic").click();
+  await expect.poll(() => panel.locator(".cc video").evaluate(v => v.readyState > 1 && !v.seeking)).toBe(true);
+  return { panel, button, words: panel.getByRole("slider", { name: "Caption position", exact: true }) };
+}
+
+// How far down the caption is, from 0 to 1: in the preview, or in a saved file at one second.
+// It looks only at what the caption changed. The clip has dark parts of its own, such as
+// the radio's speaker, so the saved frame is compared with the same frame of the clip.
+function middle(page, bytes) {
+  return page.evaluate(async data => {
+    const width = 800, height = 450;
+    const pixels = picture => {
+      const g = new OffscreenCanvas(width, height).getContext("2d");
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, width, height);
+      if (picture) g.drawImage(picture, 0, 0, width, height);
+      return g.getImageData(0, 0, width, height).data;
+    };
+    const frame = async blob => {
+      const video = document.createElement("video"), url = URL.createObjectURL(blob);
+      video.muted = true;
+      await new Promise((done, fail) => { video.onloadeddata = done; video.onerror = () => fail(Error("The video does not open")); video.src = url; });
+      await new Promise(done => { video.onseeked = done; video.currentTime = 1; });
+      const shown = pixels(video);
+      URL.revokeObjectURL(url);
+      return shown;
+    };
+    const [before, after] = data ? await Promise.all([
+      fetch("/examples/story.mp4").then(r => r.blob()).then(frame),
+      frame(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))])),
+    ]) : [pixels(), pixels(document.querySelector(".cc-frame canvas"))];
+    const rows = [];
+    for (let y = 0; y < height; y++) {
+      let changed = 0;
+      for (let i = 4 * y * width; i < 4 * (y + 1) * width; i += 4)
+        changed += Math.abs(before[i] - after[i]) + Math.abs(before[i + 1] - after[i + 1]) + Math.abs(before[i + 2] - after[i + 2]) > 120;
+      if (changed > 40) rows.push(y);
+    }
+    if (!rows.length) throw Error("No caption found");
+    return (rows[0] + rows.at(-1) + 1) / 2 / height;
+  }, bytes?.toString("base64"));
+}

@@ -26,7 +26,6 @@ test("@clean-audio Shorten pauses removes the long gap from the saved WAV", asyn
   const before = wav(await download(page, save, /\.wav$/));
   expect(before).toBeCloseTo(2 * speech.length / rate + 3, 2);
 
-  await studio.getByText("More options", { exact: true }).click();
   await button("Shorten pauses").click();
   const after = wav(await download(page, button("Save shortened WAV"), /\.wav$/));
   expect(before - after).toBeGreaterThan(1);

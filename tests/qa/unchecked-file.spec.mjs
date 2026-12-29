@@ -1,52 +1,17 @@
 // A half-copied photo or recording can decode without an error. The code that
 // tells one from a whole file loads on demand. When it cannot load, the file
 // must end in a clear message, never in a result.
-import { readFileSync, readdirSync } from "node:fs";
-import { test, expect, rpc, localMedia } from "./fixture.mjs";
-import { routeVideoRuntime } from "./helpers/video.mjs";
+import { readFileSync } from "node:fs";
+import { test, expect, localMedia } from "./fixture.mjs";
+import { holding, movie, panel, website } from "./helpers/checked-file.mjs";
 import { UNCHECKED } from "../../src/tools/check-text.js";
 
-// The files of this build that hold a check, for the website and for the panels.
-const holding = name => readdirSync("public").filter(file => /^(chunk|tool-local)-.*\.js$/.test(file)
-  && new RegExp(`export\\{[^}]*\\b${name}\\b`).test(readFileSync("public/" + file, "utf8"))).map(file => "/" + file);
 const CHECKS = { photo: holding("incompleteImage"), sound: holding("incompleteAudio") };
 
 const example = (name, mimeType) => ({ name, mimeType, buffer: readFileSync("public/examples/" + name) });
 const half = file => ({ ...file, buffer: file.buffer.subarray(0, file.buffer.length >> 1) });
 const png = example("daisy.png", "image/png");
-const movie = { name: "clip.mov", mimeType: "video/quicktime", buffer: readFileSync("tests/fixtures/camera-clip.mov") };
 const mp3 = example("podcast.mp3", "audio/mpeg");
-
-async function website(page, _request, id) {
-  await page.goto("/" + id);
-  return page.locator(`main[data-panel="${id}"]`);
-}
-
-async function panel(page, request, id) {
-  const headers = { "User-Agent": "Claude-local-QA" };
-  const { resources } = await rpc(request, "resources/list", {}, headers);
-  const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri }, headers);
-  const { tools } = await rpc(request, "tools/list", {}, headers);
-  const name = { transcribe: "transcribe_audio" }[id] ?? id.replaceAll("-", "_");
-  expect(tools.map(tool => tool.name)).toContain(name);
-  const result = await rpc(request, "tools/call", { name, arguments: {} }, headers);
-  await routeVideoRuntime(page, request);
-  await page.goto("/health");
-  await page.setContent('<!doctype html><iframe style="width:100%;height:95vh;border:0"></iframe>');
-  await page.evaluate(({ html, result }) => {
-    const frame = document.querySelector("iframe");
-    addEventListener("message", event => {
-      const { method, params, id, jsonrpc } = event.data ?? {};
-      if (event.source !== frame.contentWindow || jsonrpc !== "2.0") return;
-      const post = data => frame.contentWindow.postMessage({ jsonrpc, ...data }, "*");
-      if (method === "ui/notifications/initialized") post({ method: "ui/notifications/tool-result", params: result });
-      if (id != null) post({ id, result: method === "ui/initialize"
-        ? { protocolVersion: params.protocolVersion, hostInfo: { name: "Claude", version: "1" }, hostCapabilities: { downloadFile: {} }, hostContext: {} } : {} });
-    });
-    frame.srcdoc = html;
-  }, { html: contents[0].text, result });
-  return page.frameLocator("iframe").locator(`main[data-panel="${id}"]`);
-}
 
 const CASES = [
   ["cutout", "photo", half(png)], ["upscale", "photo", half(png)],
@@ -148,3 +113,54 @@ for (const [surface, open] of [["site", website], ["embedded", panel]]) for (con
     await page.unrouteAll({ behavior: "ignoreErrors" });
   });
 }
+
+// Retry belongs to the file that could not be checked, never to the next one's error.
+for (const [surface, open] of [["site", website], ["embedded", panel]])
+  test(`@transcribe @error Retry goes when the next file is refused (${surface})`, { tag: "@" + surface }, async ({ page, request }) => {
+    await page.route("**/*", route => CHECKS.sound.includes(new URL(route.request().url()).pathname)
+      ? route.abort("blockedbyclient") : localMedia(route, { examples: true }) ?? route.fallback());
+    const root = await open(page, request, "transcribe"), file = root.locator("#tx-file"), error = root.locator("#tx-err");
+    await file.evaluate(() => {
+      const size = Object.getOwnPropertyDescriptor(Blob.prototype, "size");
+      Object.defineProperty(File.prototype, "size", { get() { return this.name === "long.wav" ? 501 * 2 ** 20 : size.get.call(this); } });
+    });
+    const retry = root.getByRole("button", { name: "Retry", exact: true });
+    for (const [name, mimeType, text, message] of [
+      ["empty.wav", "audio/wav", "", "Empty file. Choose another copy."],
+      ["draft.txt", "text/plain", "words", "Choose an audio or video file such as MP3, WAV, M4A, MP4, MOV or WebM."],
+      ["long.wav", "audio/wav", "sound", "This file is over 500 MB. Choose a shorter recording or an audio-only copy."],
+    ]) {
+      await file.setInputFiles(mp3);
+      await expect(error).toHaveText(UNCHECKED, { timeout: 60_000 });
+      await expect(retry).toBeVisible();
+      await file.setInputFiles({ name, mimeType, buffer: Buffer.from(text) });
+      await expect(error).toHaveText(message);
+      await expect(retry).toBeHidden();
+    }
+    await expect(root.locator("#tx-result")).toBeHidden();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  });
+
+// The file sits in the browser's own storage and is removed after it is chosen, so the browser raises its real error.
+const clip = example("story.mp4", "video/mp4");
+for (const [surface, open] of [["site", website], ["embedded", panel]]) for (const [id, file] of [
+  ["transcribe", mp3], ["remove-music", mp3], ["cutout", png], ["upscale", png],
+  ["edit-video", clip], ["add-captions", clip], ["reframe-video", clip], ["find-moments", clip],
+]) test(`@${id} @error a file deleted after it was chosen is asked for again (${surface})`, { tag: "@" + surface }, async ({ page, request }) => {
+  await page.route("**/*", route => localMedia(route, { examples: true }) ?? route.fallback());
+  const root = await open(page, request, id), speech = id === "transcribe";
+  await root.locator(speech ? "#tx-file" : 'input[type="file"]').first().evaluate(async (input, { name, mimeType, data }) => {
+    const folder = await navigator.storage.getDirectory(), saved = await folder.getFileHandle(name, { create: true });
+    const writer = await saved.createWritable();
+    await writer.write(Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+    await writer.close();
+    const chosen = new DataTransfer();
+    chosen.items.add(new File([await saved.getFile()], name, { type: mimeType }));
+    await folder.removeEntry(name);
+    input.files = chosen.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, { ...file, buffer: undefined, data: file.buffer.toString("base64") });
+  await expect(root.getByText(speech ? "Could not read the file. Try choosing it again." : `Could not read ${file.name}. Choose it again.`).first()).toBeVisible({ timeout: 30_000 });
+  await expect(root.getByRole("button", { name: "Retry", exact: true }).filter({ visible: true })).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});

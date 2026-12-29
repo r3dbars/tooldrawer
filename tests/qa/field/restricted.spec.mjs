@@ -1,4 +1,4 @@
-import { test, expect, rpc, localMedia, wav } from "../fixture.mjs";
+import { test, expect, rpc, localMedia, download, wav } from "../fixture.mjs";
 import { currentQaRun } from "../../../scripts/loop/qa-run.mjs";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -67,15 +67,19 @@ async function readyToSave(page, request, supportsDownload, sandbox = false) {
   const save = app.locator("#v-wavBtn");
   await expect(save).toBeEnabled({ timeout: 20_000 });
   const dialog = app.getByRole("dialog", { name: "Save file" });
-  return { app, save, dialog, confirm: dialog.getByRole("button", { name: "Save via chat app" }) };
+  return { app, save, dialog, confirm: dialog.getByRole("button", { name: "Save", exact: true }) };
 }
 const requested = page => page.evaluate(() => window.exportsToHost.map(m => m.method));
 
-test("@mobile @mcp a chat that cannot save files points to the website and sends nothing", async ({ page, request }) => {
+test("@mobile @mcp a chat that cannot save files downloads the finished file and sends nothing", async ({ page, request }) => {
   const { save, dialog, confirm } = await readyToSave(page, request, false);
   await save.click();
-  await expect(dialog).toContainText("This chat cannot save files.");
+  await expect(dialog).toContainText("This chat app can’t save files for you.");
   await expect(confirm).toHaveCount(0);
+  await expect(dialog.getByRole("link")).toHaveText(["Download", "Open tool"]);
+  const direct = dialog.getByRole("link", { name: "Download" });
+  expect(wav(await download(page, direct, /\.wav$/))).toBeGreaterThan(1);
+  await expect(dialog, "a page cannot tell whether the file arrived").not.toContainText(/\bsaved\b/i);
   const open = dialog.getByRole("link", { name: "Open tool" });
   await expect(open).toHaveAttribute("href", "https://tooldrawer.app/voice");
   const offset = await open.evaluate(link => {
@@ -87,6 +91,22 @@ test("@mobile @mcp a chat that cannot save files points to the website and sends
   expect(offset).toBeLessThan(2);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
+  expect(await requested(page)).toEqual([]);
+});
+
+test("@mobile @mcp a chat that also blocks downloads still leads to the browser", async ({ page, request }) => {
+  const { save, dialog } = await readyToSave(page, request, false, true);
+  const arrived = [];
+  page.on("download", file => arrived.push(file.suggestedFilename()));
+  await save.click();
+  const direct = dialog.getByRole("link", { name: "Download" }), at = await direct.boundingBox();
+  await direct.click();
+  await page.waitForTimeout(300);
+  expect(await direct.boundingBox(), "the keys stay where they were").toEqual(at);
+  await expect(dialog).toContainText("If nothing arrives, open the tool in your browser and run it there.");
+  await dialog.getByRole("link", { name: "Open tool" }).click();
+  await expect.poll(() => page.evaluate(() => window.opened)).toBe("https://tooldrawer.app/voice");
+  expect(arrived).toEqual([]);
   expect(await requested(page)).toEqual([]);
 });
 
@@ -132,7 +152,7 @@ test("@mobile @mcp a refused save explains itself and a retry asks again", async
   await expect(confirm).toBeVisible();
   expect(await requested(page)).toEqual([]);
   await confirm.click();
-  await expect(dialog).toContainText("Download did not finish. You can try again.");
+  await expect(dialog).toContainText("The save did not finish.");
   await dialog.getByRole("button", { name: "Close" }).click();
   await page.evaluate(() => { window.allowDownload = true; });
   await save.click();
@@ -150,11 +170,14 @@ test("@mcp @embedded Duo save dialog avoids host insets, and an interrupted save
   await save.tap();
   for (const [width, height] of [[951, 669], [320, 280], [466, 678]]) {
     await page.setViewportSize({ width, height });
-    const box = await dialog.boundingBox();
-    expect.soft(box.x).toBeGreaterThanOrEqual(32);
-    expect.soft(box.x + box.width).toBeLessThanOrEqual(width - 32);
-    expect.soft(box.y).toBeGreaterThanOrEqual(20);
-    expect.soft(box.y + box.height).toBeLessThanOrEqual(height - 28);
+    // The card hears about its new size one frame later, and then the question moves.
+    await expect(async () => {
+      const box = await dialog.boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(32);
+      expect(box.x + box.width).toBeLessThanOrEqual(width - 32);
+      expect(box.y).toBeGreaterThanOrEqual(20);
+      expect(box.y + box.height).toBeLessThanOrEqual(height - 28);
+    }).toPass({ timeout: 1000 });
   }
   await page.evaluate(() => { window.stall = true; });
   await confirm.tap();
@@ -174,7 +197,7 @@ test("@mcp @keyboard held Enter and drawer shortcuts never consent to a host sav
   const { app, save, dialog } = await readyToSave(page, request, true, true);
   await save.focus();
   await page.keyboard.down("Enter");
-  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.down("Enter");
   await page.keyboard.up("Enter");
   await expect(dialog).toBeHidden();
@@ -244,7 +267,7 @@ test("@mcp @embedded failed launch and stale result leave the latest draft alone
   await expect(frame.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(editor).toHaveValue("My revision", { timeout: 1200 });
   await expect(editor).toBeFocused();
-  await expect(frame.locator("#hostStatus")).toContainText("Switch tool");
+  await expect(frame.locator("#hostStatus")).toHaveText("Couldn’t open that tool. Press Text to Speech above to pick another.");
   // Explicitly asking for A again is allowed.
   await notify(page, "tool-input", { arguments: voice("Script A") });
   await expect(frame.locator("#v-reader")).toHaveText("Script A");

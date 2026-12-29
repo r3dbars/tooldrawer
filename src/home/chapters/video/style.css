@@ -46,7 +46,8 @@
 .video .grab{position:absolute;inset:0;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .video .grab:active{cursor:grabbing}
 .video .grab input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none}
-.video .grab:has(:focus-visible){outline:2px solid var(--hot);outline-offset:4px}
+/* Clear of the pixel frame, which would cover it. */
+.video .grab:has(:focus-visible){outline:2px solid var(--hot);outline-offset:28px;z-index:9}
 
 .video .tag{grid-column:3;justify-self:center;display:grid;text-align:center;margin-top:-8px;color:var(--ink)}
 .video .tag span{grid-area:1/1}

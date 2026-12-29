@@ -31,7 +31,7 @@ import { isMain, readArgs, refuse } from "./args.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const WORKFLOWS = [".github/workflows/check.yml", ".github/workflows/local-package.yml"];
 // What each workflow does, as last compared with this file. Comments and action versions may change freely.
-const REVIEWED = { ".github/workflows/check.yml": "40a8d00239f317e4", ".github/workflows/local-package.yml": "436b5a7a7c0c40b3" };
+const REVIEWED = { ".github/workflows/check.yml": "40a8d00239f317e4", ".github/workflows/local-package.yml": "c29b207c1107eac4" };
 const STOP_GRACE_MS = 5000; // A heavy-job slot kills this command 10 seconds after a stop, so its job must be gone before.
 const MIN_FREE_GIB = 6; // verify-local-package leaves about 2.5 GiB of models behind when it fails.
 

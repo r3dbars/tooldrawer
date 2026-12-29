@@ -52,10 +52,6 @@ button {
   -webkit-tap-highlight-color: transparent;
 }
 
-button[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 55%, transparent);
-}
-
 :where(a, button, input):focus-visible {
   outline: 2px solid var(--pale);
   outline-offset: 2px;

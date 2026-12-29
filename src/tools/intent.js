@@ -1,5 +1,6 @@
 import { NO_TOOL, TOOLS_CATALOG, cutsVideoSpeech, searchCatalog, transcriptionFirst, wantsVerticalVideo } from "../worker/catalog.js";
 import { isBareFilename } from "./search-filenames.js";
+import { boxWords } from "./box-words.js";
 
 export function intentFor(query) {
   const q = String(query).toLowerCase().replace(/[\W_]+/g, " ").trim();
@@ -38,6 +39,12 @@ export function rankTools(query, tools) {
   if (isBareFilename(q, TOOLS_CATALOG)) return { tools, matched: 0, message: NO_TOOL.message };
   const byId = Object.fromEntries(tools.map(t => [t.id, t]));
   const { liveMatches, boundary, clear, strongCatalog } = searchCatalog(q, byId);
+  // One clear job word is enough here, unless a rule says no tool does that job or the tool is hidden.
+  const named = !strongCatalog && (!boundary || boundary === NO_TOOL) && boxWords(q);
+  if (named && byId[named[0]]) {
+    const first = named.map(id => byId[id]).filter(Boolean);
+    return { tools: [...first, ...tools.filter(t => !first.includes(t))], matched: first.length, message: "" };
+  }
   // Filler words browse in the usual order, even in a filtered list.
   if (!boundary && clear === undefined) return browse;
   const lower = q.toLowerCase();

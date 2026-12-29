@@ -8,8 +8,11 @@
 //   --all            with --cells, also fail when a live tool or surface is not in the receipt
 import { readFileSync } from "node:fs";
 import { isMain } from "../args.mjs";
+import { eventSchema, isUuidV4 } from "../../src/worker/event-schema.js";
+import { reportableTool } from "../../src/telemetry/run-schema.js";
+import { imageGenerator } from "../../src/tools/image-generator-meta.js";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
-import { FAILURE, liveTools, SUCCESS } from "./telemetry-coverage.mjs";
+import { FAILURE, liveTools, SUCCESS, validSequence } from "./telemetry-coverage.mjs";
 import { ADOPTION_SQL, AUDIT_SQL } from "../posthog-scope.mjs";
 import { posthogKey, hogql } from "../telemetry-pull.mjs";
 import { client } from "../posthog-publish.mjs";
@@ -25,16 +28,18 @@ export function deliveryCells(arrived) {
   for (const e of arrived) {
     if (!["td_run_started", "td_run_finished", "td_export"].includes(e.event)) continue;
     const cell = out[e.surface + " " + e.tool] ??= { run: false, failure: false, retry: false, export: false };
+    if (!validSequence(e.seq)) continue;
     if (e.event === "td_run_finished" && SUCCESS.includes(e.action)) cell.run = true;
     if (e.event === "td_run_finished" && FAILURE.includes(e.action)) cell.failure = true;
     if (e.event === "td_export" && SAVED.includes(e.action)) cell.export = true;
-    if (e.event !== "td_run_started" || !e.view || !e.run || !Number.isInteger(e.seq)) continue;
+    if (e.event !== "td_run_started" || !isUuidV4(e.view) || !isUuidV4(e.run)) continue;
     // A matching ID alone cannot establish order. Use the browser sequence
     // within one view, independent of batch or PostHog arrival order.
     const before = failed.filter(f => f.tool === e.tool && f.surface === e.surface &&
-      f.view === e.view && f.run && f.run !== e.run && Number.isInteger(f.seq) && f.seq < e.seq);
+      f.view === e.view && isUuidV4(f.run) && f.run !== e.run && validSequence(f.seq) && f.seq < e.seq);
     if (e.retry_of && before.some(f => f.run === e.retry_of)) cell.retry = "linked";
-    else if (before.length) cell.retry ||= "after_failure";
+    // Only a missing link permits inference from order. A contradictory link is evidence against it.
+    else if (e.retry_of == null && before.length) cell.retry ||= "after_failure";
   }
   return out;
 }
@@ -43,8 +48,9 @@ export function deliveryCells(arrived) {
 // detailed reports, so its retry must name the failed run. A Text to Speech card never makes
 // speech in this check, so it has no finished run and no save.
 export function missingCells(rows, cells, { all = false } = {}) {
-  const names = new Set(rows.filter(r => r.event === "td_run_started").map(r => r.surface + " " + r.tool));
+  const names = new Set(rows.filter(r => r.event === "td_run_started" || r.event === "td_run_finished").map(r => r.surface + " " + r.tool));
   if (all) for (const { id } of liveTools()) names.add("web " + id).add("panel " + id);
+  if (!names.size) return ["no tool runs in receipt"];
   return [...names].flatMap(name => CELLS
     .filter(cell => !(name === "panel voice" && ["run", "export"].includes(cell)))
     .filter(cell => cell === "retry" && name.startsWith("web ") ? cells[name]?.retry !== "linked" : !cells[name]?.[cell])
@@ -57,9 +63,14 @@ export async function verifyDelivery(rows, run, query, { release, arrived } = {}
   if (!validQaRun(run) || !rows.length) throw Error("Expected a QA run and a nonempty E2E_AUDIT_LOG");
   const expected = new Map();
   for (const row of rows) {
-    if (row.status !== "passed" || typeof row.id !== "string" ||
-        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.id) || expected.has(row.id))
+    if (row?.status !== "passed" || !isUuidV4(row.id) || expected.has(row.id))
       throw Error("Expected passed tests with distinct event IDs");
+    const event = typeof row.event === "string" && row.event.startsWith("td_") && row.event.slice(3);
+    if (!event || !Object.hasOwn(eventSchema.actions, event) || !eventSchema.actions[event].includes(row.action) ||
+        !["web", "panel"].includes(row.surface) ||
+        // The collector accepts the website-only beta too, whatever this build includes.
+        (!reportableTool(row.tool, row.surface === "panel") && (row.surface !== "web" || row.tool !== imageGenerator.id)))
+      throw Error("Expected known browser event, action, surface and tool");
     expected.set(row.id, row);
   }
   const ids = [...expected.keys()];
@@ -81,7 +92,9 @@ export async function verifyDelivery(rows, run, query, { release, arrived } = {}
       if (audit === 1 && adopted === 0 && row.event === event && row.surface === surface &&
           row.tool === tool && row.action === action) {
         counts.matched++;
-        arrived?.push({ event, surface, tool, action, run: runId, retry_of: retryOf, view, seq: seq == null ? NaN : Number(seq) });
+        // PostHog may return a decimal string. Never coerce other values into ordering evidence.
+        const n = typeof seq === "string" && /^[1-9]\d{0,9}$/.test(seq) ? Number(seq) : seq;
+        arrived?.push({ event, surface, tool, action, run: runId, retry_of: retryOf, view, seq: validSequence(n) ? n : NaN });
       }
       else counts.mismatched++;
     }

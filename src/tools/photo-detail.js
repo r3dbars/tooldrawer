@@ -14,9 +14,11 @@ export function blend(base, rgb, amount, out) {
   return out;
 }
 
+// Where chat's Detail slider starts: full strength, like the website.
+export const UPSCALE_DETAIL = 100;
+
 // Older ESPCN score rows: the model returned luminance only. base is RGBA, luma
 // one value per pixel. Kept so stored 3× scores still decode.
-export const UPSCALE_DETAIL = 50;
 export function lumaDiff(base, luma) {
   const n = base.length >>> 2, diff = new Float32Array(n);
   for (let i = 0, k = 0; i < n; i++, k += 4)

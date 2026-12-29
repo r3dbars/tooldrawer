@@ -1,3 +1,4 @@
+import { markReported } from "../telemetry/reported.js";
 import { outcome, reportError, control, firstValue } from "../ui/metrics.js";
 import { legacyCopy } from "../ui/legacy-copy.js";
 import { reportHostError } from "../ui/host-error.js";
@@ -35,6 +36,10 @@ export function button(label, fn, primary = false) {
 export function focusIfLost(target, previous, options) {
   const active = document.activeElement;
   if (target && (active === document.body || previous && active === previous) && document.hasFocus()) target.focus(options);
+}
+// Done with a text field. A finger's keyboard should close. A real one keeps its place.
+export function leaveField(field) {
+  if (globalThis.matchMedia?.("(pointer: coarse)").matches) field.blur();
 }
 export function line(...children) {
   const node = el("div", "rail");
@@ -77,40 +82,6 @@ export function nextTask() {
     port1.onmessage = () => { port1.close(); resolve(); };
     port2.postMessage(null);
   });
-}
-
-// Encode a canvas as PNG in a worker, to the same bytes as its own toBlob. In Safari toBlob holds
-// the page: a third of a second for a 12 megapixel photo on a laptop, longer on a phone. Resolves
-// to null where a worker cannot do it (an older browser, a strict chat host), so use toBlob then.
-// Chrome and Firefox copy the picture at once and encode it off the page, so theirs is better:
-// a GPU restart cannot reach the copy, and it left the worker without an answer.
-export async function encodePng(canvas) {
-  if (/Chrom(e|ium)\/|Firefox\//.test(navigator.userAgent)) return null;
-  let worker, timer;
-  try {
-    const image = await createImageBitmap(canvas);
-    const source = URL.createObjectURL(new Blob([`onmessage = async ({ data }) => {
-      const canvas = new OffscreenCanvas(data.width, data.height);
-      try {
-        canvas.getContext("bitmaprenderer").transferFromImageBitmap(data);
-        postMessage(await canvas.convertToBlob({ type: "image/png" }));
-      } catch { postMessage(null); }
-      finally { canvas.width = 0; canvas.height = 0; }
-    }`], { type: "text/javascript" }));
-    try { worker = new Worker(source); } finally { URL.revokeObjectURL(source); }
-    const blob = await new Promise((resolve) => {
-      worker.onmessage = ({ data }) => resolve(data);
-      worker.onerror = (event) => { event.preventDefault?.(); resolve(null); };
-      timer = setTimeout(resolve, 10000, null);
-      worker.postMessage(image, [image]);
-    });
-    return blob instanceof Blob && blob.size ? blob : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    worker?.terminate();
-  }
 }
 
 // Fades the last line of a scrolling list while there is more below it.
@@ -157,23 +128,40 @@ export function editor(text, label) {
   area.spellcheck = false;
   return area;
 }
-let hostSave, noticeTimer, pressed;
-// Safari leaves focus where it was when a button is clicked, so remember the button itself.
-if (typeof __SITE_BUILD__ !== "undefined")
+let hostSave, noticeTimer, saveKey;
+const justSaved = new Set();
+// Safari leaves focus where it was when a button is clicked, so remember the Save key itself.
+if (typeof __SITE_BUILD__ !== "undefined") {
+  const anew = () => justSaved.clear();
   globalThis.document?.addEventListener?.("click", (event) => {
     // The download itself clicks a link.
-    pressed = event.target.closest?.("button") ?? pressed;
+    const node = event.target.closest?.("button");
+    if (!node) return;
+    // A second press on Save just after its download started is part of the first one.
+    if (justSaved.has(node)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    // After any other press or a change, Save may have something new to save.
+    anew();
+    // Play, Copy or the space bar can be pressed while a save is still being made.
+    if (/^\s*save/i.test(node.ariaLabel || node.textContent)) saveKey = node;
   }, true);
+  globalThis.document?.addEventListener?.("input", anew, true);
+  globalThis.document?.addEventListener?.("keydown", (event) => { if (event.key !== "Enter" && event.key !== " ") anew(); }, true);
+}
 export function setHostSave(fn) {
   hostSave = fn;
 }
-// On the website the pressed button says it for two seconds, over its own label, so nothing moves.
-function sayOnButton(text) {
-  const node = pressed, width = node?.offsetWidth;
-  if (!node?.closest(".studio") || width < 90) return false;
-  node.style.setProperty("--saved-ink", getComputedStyle(node).color);
-  node.dataset.saved = width < 190 ? "Saved" : text;
-  setTimeout(() => { delete node.dataset.saved; }, 2000);
+// On the website the Save key says it for two seconds, over its own label, so nothing moves.
+function sayOnButton(node) {
+  if (!node?.closest(".studio") || node.offsetWidth < 90) return false;
+  // While it says Saved, the key's own text is see-through. A second press keeps the ink from the first.
+  if (!node.dataset.saved) node.style.setProperty("--saved-ink", getComputedStyle(node).color);
+  node.dataset.saved = "Saved";
+  clearTimeout(node.savedTimer);
+  node.savedTimer = setTimeout(() => { delete node.dataset.saved; }, 2000);
   return true;
 }
 // A save can restore focus after the notice appears. Keep the control
@@ -186,13 +174,13 @@ function avoidFocus() {
     notice.classList.toggle("above", field.top > box.height + 12);
 }
 // File tools share a status message. Voice and Transcribe confirm on the button.
-function showSave(ok) {
+function showSave(ok, key) {
   if (ok && document.querySelector("main:not([hidden]) > .studio:not([hidden])")) {
     const notice = document.getElementById("saveNotice");
     if (notice) {
       clearTimeout(noticeTimer);
-      notice.textContent = hostSave ? "Saved" : "Download started";
-      if (typeof __SITE_BUILD__ !== "undefined") notice.classList.toggle("on-button", sayOnButton(notice.textContent));
+      notice.textContent = "Saved";
+      if (typeof __SITE_BUILD__ !== "undefined") notice.classList.toggle("on-button", sayOnButton(key));
       notice.ownerDocument?.addEventListener("focusin", avoidFocus);
       avoidFocus();
       noticeTimer = setTimeout(() => {
@@ -204,22 +192,13 @@ function showSave(ok) {
   }
   return ok;
 }
-/** A download name that starts with the source file's own name, such as `mug-cutout.png` for `mug.jpg`. */
-export function outputName(source, ending, fallback = ending) {
-  const base = String(source || "")
-    .replace(/\.[^.]+$/, "")
-    .normalize("NFD").replace(/\p{M}/gu, "")
-    .replace(/[^\w.-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-  return base ? base + "-" + ending : fallback;
-}
 // The browser may still be reading a download. Keep only the URL alive
 // during the grace period, not the detached link or its dialog and handlers.
 export function revokeAfterDownload(url) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
-export function save(blob, name) {
+// `key` is the button that asked for the file. A tool whose saves can overlap passes it.
+export function save(blob, name, key = saveKey) {
   // Time to first value, when a saved file is the first result after an input.
   firstValue(undefined, "export_ready");
   const report = outcome("export");
@@ -228,7 +207,7 @@ export function save(blob, name) {
     format: ["audio", "video", "image", "text", "application"].includes(kind) ? kind : "other",
     bytes_mb: Math.min(1024, Math.ceil(blob.size / 1e6)),
   };
-  if (hostSave) return hostSave(blob, name, report, info).then(showSave);
+  if (hostSave) return hostSave(blob, name, report, info).then(ok => showSave(ok, key));
   const start = performance.now();
   report("requested", info);
   const a = el("a");
@@ -240,16 +219,20 @@ export function save(blob, name) {
   } catch (err) {
     // A sandboxed frame can refuse the download outright.
     const framed = (() => { try { return self !== top; } catch { return false; } })();
-    reportError("export", framed && err?.name === "SecurityError"
+    report.error(framed && err?.name === "SecurityError"
       ? { name: err.name, message: err.message, code: "download_blocked" } : err, info);
     a.remove();
     if (a.href) URL.revokeObjectURL(a.href);
-    throw err;
+    throw markReported(err);
   }
   a.remove();
   revokeAfterDownload(a.href);
+  if (typeof __SITE_BUILD__ !== "undefined") {
+    justSaved.add(key);
+    setTimeout(() => justSaved.delete(key), 2000);
+  }
   report("browser_started", { ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))) });
-  return showSave(true);
+  return showSave(true, key);
 }
 // A native chooser can return after host cancellation or a panel switch.
 // Detach that chooser and keep a fresh input for the next selection.

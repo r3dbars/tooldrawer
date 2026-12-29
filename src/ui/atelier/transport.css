@@ -65,7 +65,7 @@
     color: light-dark(#85878f, #6d6f7c);
   }
   .standalone .transport.td-keys button[data-key]:disabled:not(.is-loading)::before { background: none }
-  .standalone .transport.td-keys button[data-key]:disabled:not(.is-loading) .cap { inset: 0 }
+  .standalone .transport.td-keys button[data-key]:disabled:not(.is-loading) .cap { min-height: var(--height); margin-bottom: 0 }
   @media (forced-colors: active) {
     .standalone .transport.td-keys button[data-key]:disabled:not(.is-loading) { color: GrayText }
   }

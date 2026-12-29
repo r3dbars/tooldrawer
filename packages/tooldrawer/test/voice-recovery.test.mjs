@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import * as ort from "../src/core/ort.mjs";
 import { trackDelivery, deliveryFields } from "../src/core/diagnostics.mjs";
+import { KOKORO_VOICES } from "../src/shared/kokoro-voices.js";
 import { transcribe } from "../src/tools/transcribe.mjs";
+import { DEFAULT_VOICE } from "../src/tools/voices.mjs";
 
 // Real verified weights, tokenizer, voice and WAV writer. Replace only ONNX
 // inference so the bad waveform is reproducible on every runner.
@@ -27,6 +29,10 @@ async function withWaveforms(t, name, samples) {
   });
   return { speak, speakToBuffer, sessions };
 }
+
+// A quiet sample as it is saved: at the default voice's fixed level.
+const { gain } = KOKORO_VOICES.find(({ id }) => id === DEFAULT_VOICE);
+const saved = value => Math.trunc(value * gain * 0x7fff);
 
 const phrase = "The harbor is quiet before dawn.";
 const script = `${phrase} The blue plane was ready for the trip.`;
@@ -59,11 +65,11 @@ test("an invalid later sentence restarts the whole script, including cached spee
   const { speakToBuffer, sessions } = await withWaveforms(t, "warm", (id, line) =>
     Float32Array.of(id ? 0.5 : line === 1 ? 0.25 : NaN, 0));
   const before = await speakToBuffer({ text: phrase });
-  assert.equal(before.wav.readInt16LE(44), 8191);
+  assert.equal(before.wav.readInt16LE(44), saved(0.25));
   await trackDelivery(async () => {
     const result = await speakToBuffer({ text: script, offline: true });
-    assert.equal(result.wav.readInt16LE(44), 16383);
-    assert.equal(result.wav.readInt16LE(48), 16383);
+    assert.equal(result.wav.readInt16LE(44), saved(0.5));
+    assert.equal(result.wav.readInt16LE(48), saved(0.5));
     assert.deepEqual(deliveryFields().fallbacks, [{ from: "other", to: "cpu", reason: "other" }]);
     const again = await speakToBuffer({ text: script, offline: true });
     assert.equal(again.sha256, result.sha256);
@@ -93,7 +99,7 @@ test("a call queued before recovery sees the new session after the old one close
     return Float32Array.of(0, NaN);
   });
   await speakToBuffer({ text: phrase });
-  assert.equal((await queued).wav.readInt16LE(44), 16383);
+  assert.equal((await queued).wav.readInt16LE(44), saved(0.5));
   assert.deepEqual(sessions.map(s => [s.calls, s.released]), [[1, true], [2, false]]);
 });
 

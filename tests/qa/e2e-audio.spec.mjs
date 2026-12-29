@@ -128,6 +128,10 @@ test.afterEach(async ({}, info) => {
   ).toBe(0);
   if (info.status === "passed") for (const reports of checked) delivered(reports);
   if (rum.length) info.annotations.push({ type: "cloudflare-rum", description: rum.splice(0).length + " page-load beacons" });
+});
+
+// Playwright runs this hook even if the collector check above failed.
+test.afterEach(async ({}, info) => {
   const events = sent.splice(0);
   if (!PROD || !process.env.E2E_AUDIT_LOG || !events.length) return;
   const rows = events.map(e => JSON.stringify({ test: info.title.slice(0, 60), status: info.status, id: e.id,
@@ -244,6 +248,29 @@ test("@transcribe speech behind faint leftover music is heard", async ({ page })
   expect(await heard(page, out)).toContain("ask not what your country can do for you");
 });
 
+// Taking the music out of a recording can leave a faint sound before the voice, and a click at
+// each edge that hides where the voice starts. The recognizer must answer nothing to the whole
+// clip, or this test proves nothing. For most mixes that turns on a single rounding step. This one
+// stayed empty with other noise, other rounding and a start a few samples later. Measure again
+// before changing a number. jfk.wav is 16 kHz mono.
+test("@transcribe quieter speech behind noisy music residue is heard", async ({ page }) => {
+  const src = await readFile("public/examples/jfk.wav"), lead = 2 * 16000;
+  const start = src.indexOf("data") + 8, count = lead + src.readUInt32LE(start - 4) / 2;
+  const out = Buffer.concat([src.subarray(0, start), Buffer.alloc(count * 2)]);
+  out.writeUInt32LE(out.length - 8, 4);
+  out.writeUInt32LE(count * 2, start - 4);
+  let seed = 7;
+  for (let i = 0; i < count; i++) {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    const w = 2 * Math.PI * i / 16000, click = i < 960 || i >= count - 160;
+    const tones = (0.6 + 0.4 * Math.sin(2 * w)) * (Math.sin(220 * w) + Math.sin(277 * w) + Math.sin(330 * w) + Math.sin(440 * w));
+    const music = 0.00042 * tones + 0.000714 * (seed / 0x3fffffff - 1);
+    const voice = click || i < lead ? 0 : src.readInt16LE(start + 2 * (i - lead)) / 2;
+    out.writeInt16LE(Math.round(32767 * (click ? 0.02 : music) + voice), start + 2 * i);
+  }
+  expect(await heard(page, out)).toContain("ask not what your country can do for you");
+});
+
 // ---------- simulated chat host ----------
 
 // The real Worker in this process: signs tickets and checks card reports
@@ -331,7 +358,7 @@ async function cardOff(frame) {
   await expect(frame.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
 }
 async function hostSave(page, frame) {
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBeGreaterThan(0);
   return page.evaluate(() => window.saves.at(-1));
 }
@@ -567,7 +594,7 @@ test("@e2e @clean-audio website: a noisy synthetic recording cleans, compares an
   const before = reports.events.length;
   await page.goto("/clean-audio");
   const chooser = page.waitForEvent("filechooser");
-  await studio.locator(".pick").click();                       // pick_file
+  await button("Choose a recording").click();                  // pick_file
   await (await chooser).setFiles(input);
   await expect(button("Original")).toBeVisible({ timeout: 120_000 });
   await button("Play").click();                                // play
@@ -575,29 +602,23 @@ test("@e2e @clean-audio website: a noisy synthetic recording cleans, compares an
   await button("Pause").click();                               // pause
   await studio.locator(".scrub").press("ArrowRight");          // seek
   await button("Cleaned").click();                             // compare_clean
-  await studio.locator("summary", { hasText: "More options" }).click(); // more_opened
   await button("Shorten pauses").click();                      // shorten
   await studio.getByRole("button", { name: /^Undo/ }).click();  // undo_shorten
   await download(page, button("Save clean WAV"), /\.wav$/);     // save_clean
-  await button("Original").click();
-  const original = await download(page, button("Save original WAV"), /\.wav$/); // save_original
-  expect(Math.abs(wav(original) - inputSeconds)).toBeLessThan(0.1);
-  await button("Cleaned").click();
   const scrub = studio.locator(".scrub");
   await scrub.press("End");
-  for (let i = 0; i < 40; i++) await scrub.press("ArrowLeft");   // about half a second before the end
+  await scrub.press("ArrowLeft");                              // a few seconds before the end
   await button("Play").click();                                // end, once the last moment plays
   await expect.poll(() => reports.events.some(e => e.event === "audio_control" && e.action === "end"), { timeout: 20_000 }).toBe(true);
   await button("Start over").click();                          // start_over
   // A second file, handed to Speech to Text as the cleaned version.
   await studio.locator("input[type=file]").setInputFiles(input);
   await expect(button("Original")).toBeVisible({ timeout: 120_000 });
-  await studio.locator("summary", { hasText: "More options" }).click();
   await button("Transcribe").click();                          // transcribe_clean
   await expect(page.locator("#tx-output")).toContainText(/country/i, { timeout: 180_000 });
   const actions = () => reports.events.slice(before).filter(e => e.event === "audio_control").map(e => e.action);
-  const expected = ["pick_file", "play", "compare_original", "pause", "seek", "compare_clean", "more_opened", "shorten",
-    "compare_shortened", "undo_shorten", "save_clean", "save_original", "end", "start_over", "transcribe_clean"];
+  const expected = ["pick_file", "play", "compare_original", "pause", "seek", "compare_clean", "shorten",
+    "compare_shortened", "undo_shorten", "save_clean", "end", "start_over", "transcribe_clean"];
   await expect.poll(() => expected.filter(a => !actions().includes(a)), { message: "Clean Audio actions not reported" }).toEqual([]);
   const detailed = reports.events.slice(before);
   for (const e of detailed) expect(validEvent(structuredClone(e)), JSON.stringify(e)).toBe(true);

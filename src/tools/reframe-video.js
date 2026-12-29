@@ -2,10 +2,12 @@
 // person in the frame. This file is the panel. reframe-video/analyze.js finds the
 // scenes and faces, planner.js decides the framing, edits.js holds what the person
 // changed, and compositor.js paints both the preview and the saved file.
-import { el, button, outputName, save } from "./controls.js";
+import { el, button, save } from "./controls.js";
+import { outputName } from "./output-name.js";
 import { nextSteps } from "./next-steps.js";
 import { mediaError, playFailed } from "./transport.js";
 import { finishedFiles, holdVideo } from "./edit-video.js";
+import { keepAwake } from "./keep-awake.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
 import { formatTime } from "../ui/components/clock.js";
 import { formatClipTime } from "../ui/components/clip-clock.js";
@@ -33,45 +35,17 @@ const failedAt = (stage, site, signal) => error => {
   }
   throw error;
 };
+// What Follow keeps in the frame, by the word on its key.
+const FOLLOWED = { speaker: "the speaker", person: "the largest face", subject: "the main object" };
 const count = (n, one, many = one + "s") => n + " " + (n === 1 ? one : many);
 
 /** "Saving your video…" and "about 2 min left" as one line. */
 export const withTime = (label, left) => left ? label.replace(/(?:…|\.\.\.)?$/, ", " + left) : label;
 
-/**
- * Keeps the screen on during a long job. A screen that locks puts the page to sleep and
- * the job with it. The browser lets go whenever the page is hidden, so this asks again
- * when it comes back. A refusal changes nothing: chat panels and low batteries refuse.
- * Call the result when the job ends. Any of `signals` ends it too.
- */
-export function keepAwake(signals = [], { nav = globalThis.navigator, doc = globalThis.document } = {}) {
-  const life = new AbortController();
-  let lock = null;
-  const drop = one => { one?.release().catch(() => {}); };
-  const rest = () => {
-    life.abort();
-    drop(lock);
-    lock = null;
-  };
-  const ask = async () => {
-    if (life.signal.aborted || lock || doc?.visibilityState !== "visible") return;
-    try {
-      const got = await nav.wakeLock?.request("screen");
-      // The job ended, or a second request was quicker.
-      if (!got || life.signal.aborted || lock) return drop(got);
-      lock = got;
-      got.addEventListener("release", () => { if (lock === got) lock = null; });
-    } catch { /* Not allowed here. */ }
-  };
-  if (signals.some(signal => signal.aborted)) return rest;
-  for (const signal of signals) signal.addEventListener("abort", rest, { once: true, signal: life.signal });
-  doc?.addEventListener("visibilitychange", ask, { signal: life.signal });
-  ask();
-  return rest;
-}
-
 export async function runReframe(ctx, files) {
   const file = files[0], { signal } = ctx, known = file._reframeAnalysis;
+  if (known) ctx.usedModel = false;
+  const scrolled = ctx.isStandalone?.() && globalThis.scrollY;
   holdVideo(ctx, file);
   ctx.status("Opening your video…");
   const media = await import("./reframe-video/media.js");
@@ -98,7 +72,7 @@ export async function runReframe(ctx, files) {
       ctx.cleanup(() => opened.input.dispose());
     }
     const { start, length, format } = opened;
-    ctx.show(reframeEditor(ctx, { file, media, analysis, start, length, format, sample: !!known, stills: sink && (t => sink.getSample(t + start)) }));
+    ctx.show(reframeEditor(ctx, { file, media, analysis, start, length, format, scrolled, sample: !!known, stills: sink && (t => sink.getSample(t + start)) }));
   } finally {
     rest();
     if (!keep) opened.input.dispose();
@@ -189,7 +163,7 @@ const PEOPLE = 5, SMALL = 1 / 3, PRESENT = 0.25, rosters = new WeakMap();
 /** Who gets a button in this section, left to right. The same people from its first frame to its last. */
 export function sectionPeople(analysis, segment) {
   if (rosters.has(segment)) return rosters.get(segment);
-  const { start, targets, end: last, own = last } = segment, n = Math.min(24, Math.max(4, Math.ceil((own - start) * 2))), seen = new Map();
+  const { start: first, from: start = first, targets, end: last, own = last } = segment, n = Math.min(24, Math.max(4, Math.ceil((own - start) * 2))), seen = new Map();
   for (let i = 0; i < n; i++) for (const { trackId, box } of facesAt(analysis, start + (i + 0.5) * (own - start) / n)) {
     const p = seen.get(trackId) ?? { trackId, n: 0, w: 0, x: 0 };
     p.n++; p.w += box.w; p.x += box.x + box.w / 2;
@@ -234,14 +208,14 @@ export function layoutText(layout, segments, who = "speaker") {
       + (empty ? ` ${count(empty, "section does", "sections do")} not show two people, so nothing changes there.` : "") + kept;
   }
   const none = of(s => s.layout === "fit" && s.why === "no-subject");
-  return (n === 1 ? "The section now follows" : none ? "Sections now follow" : `All ${n} sections now follow`) + (who === "speaker" ? " the speaker." : " the largest face.")
+  return (n === 1 ? "The section now follows" : none ? "Sections now follow" : `All ${n} sections now follow`) + ` ${FOLLOWED[who]}.`
     + (none ? ` ${count(none, "section shows", "sections show")} no face, so the whole picture is shown there.` : "") + kept;
 }
 
 /** The first thing said about a finished analysis, when something limits it. */
-export function openingText({ hasSound, hasAudio, speakerChecked, speakerCheckedTo }, { faces, leads, pairs, sample }) {
+export function openingText({ hasSound, hasAudio, speakerChecked, speakerCheckedTo }, { faces, leads, pairs, sample, only }) {
   if (sample) return SAMPLE_NOTE;
-  if (!faces) return leads ? "No faces found, so sections follow their main object where there is one." : "No faces found, so the whole picture is shown.";
+  if (!faces) return "No faces found" + (only === "single" ? ". It follows the main object." : leads && !only ? ", so sections follow their main object where there is one." : ", so the whole picture is shown.");
   if (hasSound === false) return "This video has no sound, so each section follows the largest face.";
   if (hasAudio === false) return "This browser can't hear this video, so each section follows the largest face. The sound is kept.";
   if (pairs && speakerChecked === false && speakerCheckedTo > 0) return `Couldn't tell who is speaking after ${formatTime(speakerCheckedTo)}. Sections after that follow the largest face. Pick a person below or tap their face to change it.`;
@@ -254,16 +228,16 @@ const PLAY = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor
 /**
  * `start`, `length` and `format` are openVideo's: { mp4, width, height } for the last.
  * `stills(seconds)` gives decoded pictures when the browser cannot play this file the
- * right way round.
+ * right way round. `scrolled` is where the website's page was when the work began.
  */
-export function reframeEditor(ctx, { file, media, analysis, start = 0, length, format, sample = false, stills = null }) {
+export function reframeEditor(ctx, { file, media, analysis, start = 0, length, format, scrolled, sample = false, stills = null }) {
   const edits = createEdits(analysis), life = new AbortController();
   // What each shot allows, read from the planner so the buttons and the plan agree.
   const shotsWith = (mode, test) => new Set(planVideo(analysis, { mode, overrides: [] }).segments.filter(test).map(s => s.shot));
   const pairs = shotsWith("split", s => s.layout === "split"), leads = shotsWith("auto", s => s.layout !== "fit" && s.layout !== "whole" || s.why === "too-fast");
   const faces = analysis.tracks.some(track => track.kind !== "object" && track.frames.some(frame => frame.faceBox));
   const audioHeard = analysis.hasSound !== false && analysis.hasAudio !== false && analysis.speakerChecked !== false;
-  const heard = !pairs.size || audioHeard, who = heard ? "speaker" : "person";
+  const who = !faces ? "subject" : analysis.hasSound === false || analysis.hasAudio === false || pairs.size && !audioHeard ? "person" : "speaker";
 
   const root = el("div", "rf"), stage = el("div", "rf-stage"), output = el("canvas"), video = el("video", "rf-source"),
     wide = el("div", "rf-wide"), guide = el("canvas"), people = el("div", "rf-people"), note = el("p", "rf-note");
@@ -357,6 +331,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     else Promise.resolve(player.play()).catch(playFailed);
   };
   const timeline = createTimeline({
+    who,
     onSeek: player.seek,
     playing: () => player.playing,
     onSelectSection(index, segment) {
@@ -444,7 +419,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     } else if (layoutKey === "split") {
       say("Every section with two people already uses Split screen.");
     } else {
-      say(heard ? "All sections already follow the speaker." : "All sections already follow the largest face.");
+      say(`All sections already follow ${FOLLOWED[who]}.`);
     }
   }
   // Warns, but never refuses: a hand may matter more than an ear.
@@ -477,7 +452,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
         const old = prev.find(p => mid >= p.start && mid < p.end) ?? prev.at(-1);
         return !old || stamp(old) !== stamp(s);
       });
-      if (target) player.seek(target.start + 0.001);
+      if (target) player.seek((target.from ?? target.start) + 0.001);
     }
     apply();
     const segment = here();
@@ -504,6 +479,17 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     return node;
   };
 
+  // On a small screen Framing puts the section's keys under the timeline, close to the picture they
+  // change, with Play and Save below. The nodes really move, so Tab follows what is on screen.
+  function arrange() {
+    const close = framing && viewSwitch.offsetWidth > 0;
+    if (close === (keys.parentNode === root)) return;
+    const held = document.activeElement;
+    if (close) note.before(inspector);
+    else root.append(inspector);
+    (close ? root : deck).append(...foot);
+    if (root.contains(held)) held.focus({ preventScroll: true });
+  }
   // Mobile/compact view switcher (< 760px). Hidden on desktop where both pictures show side by side.
   function setFraming(open) {
     if (framing === open) return;
@@ -511,6 +497,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     previewBtn.setAttribute("aria-pressed", String(!framing));
     framingBtn.setAttribute("aria-pressed", String(framing));
     root.classList.toggle("framing", framing);
+    arrange();
     player.framing(framing);
     (framing ? wide : stage).scrollIntoView({ block: "nearest" });
     mark("show_framing");
@@ -550,7 +537,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     const dot = el("span", "rf-dot");
     dot.setAttribute("aria-hidden", "true");
     dot.hidden = !audioHeard;
-    const label = el("span", "rf-chip-label");
+    const label = el("span");
     node.append(dot, label);
     chips.append(node);
     return { node, dot, label };
@@ -572,7 +559,6 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
       if (item.node.getAttribute("aria-label") !== aria) item.node.setAttribute("aria-label", aria);
       if (item.node.getAttribute("aria-pressed") !== active) item.node.setAttribute("aria-pressed", active);
       item.dot.toggleAttribute("data-speaking", !!face.speaking);
-      item.node.classList.toggle("is-speaking", !!face.speaking);
       if (face.speaking) {
         item.node.title = "Heard speaking";
         item.node.setAttribute("aria-description", "Heard speaking");
@@ -598,19 +584,11 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
   bottomPic.setAttribute("aria-label", "Move the bottom picture");
 
   // Compact chevron nudge controls.
-  const moveLeft = button("", () => nudge(-STEP)), moveCenter = button("Center", () => nudge(0)), moveRight = button("", () => nudge(STEP));
-  moveLeft.classList.add("rf-nudge-step");
-  moveLeft.innerHTML = glyph("M15 18l-6-6 6-6");
-  moveLeft.setAttribute("aria-label", "Move the frame left");
-  moveLeft.title = "Move the frame left";
+  const moveCenter = button("Center", () => nudge(0));
   moveCenter.classList.add("rf-nudge-center");
   moveCenter.setAttribute("aria-label", "Center the frame");
-  moveRight.classList.add("rf-nudge-step");
-  moveRight.innerHTML = glyph("M9 6l6 6-6 6");
-  moveRight.setAttribute("aria-label", "Move the frame right");
-  moveRight.title = "Move the frame right";
-  const moves = [moveLeft, moveCenter, moveRight];
-  const nudgeGroup = group("Move the frame", ...moves);
+  const nudgeGroup = group("Move the frame", icon("Move the frame left", "M15 18l-6-6 6-6", () => nudge(-STEP)),
+    moveCenter, icon("Move the frame right", "M9 6l6 6-6 6", () => nudge(STEP)));
   nudgeGroup.classList.add("rf-nudge");
 
   // Section Inspector Card (.rf-inspector)
@@ -628,9 +606,9 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
   secLayout.append(group("Section layout", ...layouts.map(([, node]) => node)), applyAllBtn);
 
   const detailRow = el("div", "rf-sec-detail");
-  const personRow = el("div", "rf-detail-item rf-person-row");
+  const personRow = el("div", "rf-detail-item");
   personRow.append(el("span", "rf-sub-label", "Person"), chips);
-  const pictureRow = el("div", "rf-detail-item rf-picture-row");
+  const pictureRow = el("div", "rf-detail-item");
   pictureRow.append(el("span", "rf-sub-label", "Picture"), group("Which split picture to move", topPic, bottomPic));
   const frameRow = el("div", "rf-detail-item rf-frame-row");
   frameRow.append(el("span", "rf-sub-label", "Frame"), nudgeGroup);
@@ -662,8 +640,6 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     topPic.setAttribute("aria-pressed", String(panel === 0));
     bottomPic.setAttribute("aria-pressed", String(panel === 1));
     frameRow.hidden = !canMove;
-    for (const node of moves) node.setAttribute("aria-disabled", String(!canMove));
-    detailRow.hidden = !canMove && !showChips && !split;
 
     const held = document.activeElement;
     back.disabled = !edits.canUndo;
@@ -681,10 +657,6 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
       event.preventDefault();
       if (event.shiftKey || key.toLowerCase() === "y") travel("redo", "Redone.");
       else travel("undo", "Undone.");
-    } else if (key === " ") {
-      if (target.closest?.("button, a, input, summary")) return;
-      event.preventDefault();
-      if (!event.repeat) toggle();
     } else if ((key === "ArrowLeft" || key === "ArrowRight") && !event.shiftKey && !target.closest?.("input, .rf-group, .rf-track")) {
       event.preventDefault();
       timeline.jump(key === "ArrowLeft" ? -1 : 1);
@@ -798,7 +770,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
   });
   // Finding the scenes can take minutes, so the result counts as work before the
   // first edit. The sample costs nothing to open again.
-  const unsaved = () => edits.version !== saved && (!sample || edits.changed);
+  const unsaved = () => edits.version !== saved && (edits.changed || !sample && "This video is not saved yet.");
   ctx.guard?.(unsaved);
   if (ctx.isStandalone?.()) addEventListener("beforeunload", event => {
     if (!unsaved()) return;
@@ -815,14 +787,25 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
   keys.append(play, speed, keep);
   nav.append(...[timeline.back, timeline.next].filter(Boolean));
   cuts.append(timeline.clock, size, nav);
-  deck.append(timeline.node, cuts, keys, ...(next ? [next] : []));
+  const foot = next ? [keys, next] : [keys];
   // A format some apps refuse is worth knowing before the wait, not after it.
-  if (!format.mp4) deck.append(el("p", "note", "This browser saves WebM. Some apps only take MP4."));
-  if (stills) deck.append(el("p", "note", "This browser would play this video the wrong way round, so the preview shows still pictures. The saved video plays normally."));
+  if (!format.mp4) foot.push(el("p", "note", "This browser saves WebM. Some apps only take MP4."));
+  if (stills) foot.push(el("p", "note", "This browser would play this video the wrong way round, so the preview shows still pictures. The saved video plays normally."));
+  deck.append(timeline.node, cuts, ...foot);
   root.append(viewSwitch, stage, wide, deck, note, inspector);
+  // Side by side, Play and Save can start below the window. When the result first shows, move just
+  // enough for them, unless the person has scrolled. A phone on its side has room for the preview only.
+  const watch = globalThis.ResizeObserver && new ResizeObserver(() => {
+    arrange();
+    if (scrollY === scrolled && wide.offsetWidth) (innerHeight < 530 ? stage : keys)
+      .scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    scrolled = -1;
+  });
+  // The switch has a size only on a small screen, so turning a phone is noticed too.
+  for (const node of [stage, viewSwitch]) watch?.observe(node);
 
   const { segments } = edits, first = `${count(segments.length, "section")}. ${segments.length > 1 ? "Section 1" : "It"} ${textAt(segments[0], 0)}.`;
-  const limits = openingText(analysis, { faces, leads: leads.size, pairs: pairs.size, sample });
+  const limits = openingText(analysis, { faces, leads: leads.size, pairs: pairs.size, sample, only: segments.length === 1 && segments[0].layout });
   say(sample || !faces ? limits : limits ? (segments.length > 1 ? limits + " " + count(segments.length, "section") + "." : limits) : first);
   if (sample) mark("sample");
   // Counts only: how many sections, and how many had no one to follow.
@@ -831,9 +814,11 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
   if (stills) player.stills(stills);
   apply();
   // Phones show a black frame until the video has been asked for a moment.
-  player.seek(0.001);
+  // Open on the first section's own picture, not on a flash before it.
+  player.seek((edits.segments[0].from ?? 0) + 0.001);
   ctx.cleanup(() => {
     life.abort();
+    watch?.disconnect();
     player.dispose();
     timeline.dispose();
     files.drop(made);

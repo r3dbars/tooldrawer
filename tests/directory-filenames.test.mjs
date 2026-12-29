@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
+import { onDiagnostic } from "../src/ui/metrics.js";
+import { checkReports } from "./reports.mjs";
 import { installDirectory } from "../src/ui/craft/directory.js";
 import { siteTools } from "../src/worker/site-tools.js";
 import { Element } from "./helpers.mjs";
@@ -39,7 +41,7 @@ function directory(t) {
     assert.deepEqual(grid.children.filter(c => !c.hidden).map(c => c.dataset.tool), siteTools.map(t => t.id));
     assert.ok(grid.children.every(c => !c.is(".is-top")));
   }
-  return { type, enter, browse, chosen, note, grid };
+  return { search, type, enter, browse, chosen, note, grid };
 }
 
 test("Enter on a bare filename opens nothing while search loads or after it resolves", async t => {
@@ -98,4 +100,37 @@ test("a failed ranker import keeps filename searches browsable and ordinary matc
   type('"clean audio"');
   enter();
   assert.deepEqual(chosen, [siteTools[0].id, "clean-audio"]);
+});
+
+test("cold Enter reports the ranked hit without reporting the filename", async t => {
+  checkReports(t, "home");
+  const rows = [];
+  t.after(onDiagnostic(({ event, action, fields }) => {
+    if (event === "action_taken") rows.push({ action, ...fields });
+  }));
+  const { type, enter, search, chosen } = directory(t);
+  type('"Transcribe audio.wav"');
+  enter();
+  search.dispatchEvent(new Event("change"));
+  await import("../src/tools/intent.js");
+  await nextTurn();
+  assert.deepEqual(chosen, ["transcribe"]);
+  assert.deepEqual(rows.map(e => [e.action, e.matches]), [["search_hit", 1]]);
+  assert.doesNotMatch(JSON.stringify(rows), /audio\.wav/);
+});
+
+test("a superseded cold search never borrows the next query's result", async t => {
+  checkReports(t, "home");
+  const actions = [];
+  t.after(onDiagnostic(({ event, action }) => {
+    if (event === "action_taken") actions.push(action);
+  }));
+  const { type, search } = directory(t);
+  type('"Transcribe audio.wav"');
+  search.dispatchEvent(new Event("change"));
+  type("voice.wav");
+  search.dispatchEvent(new Event("change"));
+  await import("../src/tools/intent.js");
+  await nextTurn();
+  assert.deepEqual(actions, ["search_empty"]);
 });

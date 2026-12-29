@@ -1,6 +1,7 @@
 // Add Captions (add-captions). The only model this drawer needs is the video
 // editor's timed transcriber.
-import { el, button, line, outputName, save } from "../controls.js";
+import { el, button, line, save } from "../controls.js";
+import { outputName } from "../output-name.js";
 import { transport } from "../transport.js";
 import { transcript } from "./caption-editor.js";
 import { finishCaption } from "./caption-text.js";
@@ -18,7 +19,7 @@ const timingFile = f => /\.json$/i.test(f.name) || f.type === "application/json"
 export async function runCaptions(ctx, files) {
   const { signal } = ctx;
   const file = files.find(f => !timingFile(f)), json = files.find(timingFile);
-  if (!file || files.length !== (json ? 2 : 1)) throw fail("Choose one video, optionally with its timed words JSON file.");
+  if (!file || files.length !== (json ? 2 : 1)) throw fail(json ? "Choose one video, optionally with its timed words JSON file." : "Choose one video at a time.");
   holdVideo(ctx, file);
   ctx.status("Opening your video…", 0);
   const unread = failedAt("input_decode", { tool: "add-captions", err_site: "video_read" }, signal);
@@ -39,6 +40,7 @@ export async function runCaptions(ctx, files) {
       if (json) throw e.plain ? e : fail("Could not read timed words. Choose a valid JSON file or a video with speech.");
     }
   }
+  if (words) ctx.usedModel = false;
   if (!words) {
     const sound = await readSound(media, file, ctx).catch(unread);
     length = sound.length;
@@ -47,6 +49,7 @@ export async function runCaptions(ctx, files) {
       if (data.type === "words") ctx.status("Timing the words…", 0.1 + (data.fraction - 0.08) * 1.48);
       else ctx.status(data.label, 0.04 + data.fraction * 0.75, data.transfer);
     }, signal, { wordsOnly: true }));
+    ctx.usedModel = true;
     words = finishCaption(words, sound.pcm);
   }
   signal.throwIfAborted();
@@ -62,20 +65,32 @@ function editor(ctx, file, words, length) {
   const message = el("div", "note cc-note"), sheet = el("div", "cc-sheet");
   const keep = actionKey("Save video", { primary: true }), keys = el("div", "transport td-keys");
   const files = finishedFiles(media.clearSaved);
+  const grip = el("div", "cc-grip");
   let cues = phrases(words), style = 0, editor, made, disposed = false;
+  // Where the words are, and where the person put them, from the top of the picture.
+  let at = 0.5, place, drag, moved;
   const life = new AbortController();
   const tints = styles.map(s => s[2]);
-  const version = () => JSON.stringify([style, tints[style], cues.map(({ word }) => [word.start, word.end, word.text])]);
+  const version = () => JSON.stringify([style, tints[style], place, cues.map(({ word }) => [word.start, word.end, word.text])]);
   let saved = version();
   function painter() {
-    const timed = cues, kind = styles[style][0], color = colors[tints[style]][1];
-    return (context, time) => paint(context, cueAt(timed, time, kind), time, kind, color, motion);
+    const timed = cues, kind = styles[style][0], color = colors[tints[style]][1], y = place;
+    return (context, time) => paint(context, cueAt(timed, time, kind), time, kind, color, motion, y);
   }
   let draw = painter(), fill;
   function preview() {
     if (disposed) return;
     g.clearRect(0, 0, layer.width, layer.height);
-    draw(g, video.currentTime);
+    const spot = draw(g, video.currentTime);
+    // Between captions there is nothing to hold, so a finger there scrolls the page.
+    grip.style.pointerEvents = spot ? "" : "none";
+    if (spot) {
+      at = spot.at;
+      grip.style.height = 100 * spot.tall + "%";
+      grip.style.width = 100 * spot.wide + "%";
+      grip.setAttribute("aria-valuenow", Math.round(100 - 100 * at));
+      stage.style.setProperty("--at", at);
+    }
     fill?.(video.currentTime / video.duration);
     editor?.track(cueAt(cues, video.currentTime)?.word);
   }
@@ -94,14 +109,52 @@ function editor(ctx, file, words, length) {
   fill = videoLine(player.querySelector(".scrub"));
   layer.setAttribute("aria-hidden", "true");
   const frame = el("div", "cc-frame");
-  frame.append(video, layer);
+  frame.append(video, layer, grip);
   stage.append(frame);
-  stage.onclick = () => play.click();
+  // The words themselves are the handle. The rest of the picture still scrolls the page.
+  grip.tabIndex = 0;
+  for (const [name, value] of Object.entries({
+    role: "slider", "aria-label": "Caption position", "aria-orientation": "vertical", "aria-valuemin": 10, "aria-valuemax": 90,
+  })) grip.setAttribute(name, value);
+  function move(y) {
+    place = Math.max(0.1, Math.min(0.9, y));
+    changed();
+  }
+  grip.onkeydown = e => {
+    const by = { ArrowUp: -0.02, ArrowDown: 0.02, PageUp: -0.1, PageDown: 0.1, Home: 1, End: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    move(at + by);
+  };
+  stage.onpointerdown = e => {
+    moved = false;
+    if (e.target !== grip || e.button) return;
+    drag = { id: e.pointerId, y: e.clientY, at };
+    grip.setPointerCapture(e.pointerId);
+  };
+  grip.onpointermove = e => {
+    if (e.pointerId !== drag?.id) return;
+    const by = e.clientY - drag.y;
+    if (!moved && Math.abs(by) < 5) return;
+    moved = true;
+    move(drag.at + by / frame.clientHeight);
+  };
+  grip.onlostpointercapture = () => { drag = null; };
+  stage.onclick = () => {
+    if (!moved) play.click();
+    moved = false;
+  };
+  // Side by side when the picture is upright, or the phone is sideways. A chat
+  // card is as tall as what it shows, so its height says nothing about the phone.
+  let ratio;
+  const low = matchMedia("(max-height:560px)");
+  const arrange = () => root.classList.toggle("cc-tall", ratio < 0.92 || Boolean(ctx.isStandalone?.()) && low.matches);
+  low.onchange = arrange;
   video.onloadedmetadata = () => {
     if (disposed) return;
-    const ratio = video.videoWidth / video.videoHeight;
+    ratio = video.videoWidth / video.videoHeight;
     root.style.setProperty("--ratio", ratio);
-    root.classList.toggle("cc-tall", ratio < 0.92);
+    arrange();
     const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
     layer.width = Math.round(video.videoWidth * scale);
     layer.height = Math.round(video.videoHeight * scale);
@@ -128,12 +181,11 @@ function editor(ctx, file, words, length) {
     c.translate(canvas.width / 2, canvas.height / 2);
     const zoom = kind === "solo" ? 1 : kind === "classic" ? 1.4 : 1.14;
     c.scale(zoom, zoom);
-    c.translate(-canvas.width / 2, -canvas.height * (kind === "classic" ? 0.79 : 0.705));
-    paint(c, { word, lines }, word.start + 0.3, kind, colors[tints[i]][1], false);
+    c.translate(-canvas.width / 2, -canvas.height / 2);
+    paint(c, { word, lines }, word.start + 0.3, kind, colors[tints[i]][1], false, 0.5);
     c.restore();
   }
   function select() {
-    root.style.setProperty("--band", styles[style][0] === "classic" ? "-79%" : "-70.5%");
     [...grid.children].forEach((b, i) => b.setAttribute("aria-pressed", i === style));
     [...palette.children].forEach((b, i) => b.setAttribute("aria-pressed", i === tints[style]));
     preview();
@@ -251,6 +303,7 @@ function editor(ctx, file, words, length) {
   }, { signal: life.signal });
   ctx.cleanup(() => {
     disposed = true;
+    low.onchange = null;
     life.abort();
     video.pause();
     files.drop(made);
@@ -288,7 +341,7 @@ function editor(ctx, file, words, length) {
       const ok = await saving;
       if (stale()) return;
       if (ok) saved = wanted;
-      message.textContent = ok ? "Captioned video ready." : "Press Save video to try again.";
+      else message.textContent = "Press Save video to try again.";
     } catch {
       if (!stale()) message.textContent = "The download was blocked. Press Save video to try again.";
     }

@@ -5,8 +5,12 @@ import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { save, setHostSave } from "../src/tools/controls.js";
 import { installHostDownloads } from "../src/ui/host-download.js";
-import { startMetrics, opened } from "../src/ui/metrics.js";
-import { validEvent } from "../src/worker/event-schema.js";
+import { BASIC_OFF_KEY } from "../src/telemetry/basic.js";
+import { newQaRun } from "../src/telemetry/qa-run.js";
+import { wasReported } from "../src/telemetry/reported.js";
+import { latestOutcome } from "../src/ui/run-outcome.js";
+import { startMetrics, opened, begin, rememberArtifact, restoreArtifact } from "../src/ui/metrics.js";
+import { validEvent as validPayload } from "../src/worker/event-schema.js";
 
 class FakeNode extends EventTarget {
   constructor(tag) {
@@ -76,6 +80,11 @@ function* walk(node) {
 }
 
 const events = [], restore = [];
+const auditRun = process.env.QA_RUN || newQaRun();
+// Like the collector, check and remove the audit fields before validating the payload.
+function validEvent({ probe, qa_run, ...event }) {
+  return probe === "audit" && qa_run === auditRun && validPayload(event);
+}
 const flush = () => window.dispatchEvent(new Event("pagehide"));
 
 before(() => {
@@ -85,8 +94,12 @@ before(() => {
   };
   for (const [key, value] of Object.entries({
     self: globalThis, window: new EventTarget(), innerWidth: 380,
+    location: new URL("https://example.com/?td_probe=audit&td_qa_run=" + auditRun),
     sessionStorage: storage(), localStorage: storage(),
-    fetch: async (_, init) => { events.push(...JSON.parse(init.body)); },
+    fetch: async (_, init) => {
+      events.push(...JSON.parse(init.body));
+      return new Response(null, { status: 202 });
+    },
   })) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -149,7 +162,7 @@ function setup(t, respond, canDownload = true) {
     reads, calls, dialogs,
     controls: () => [...walk(dialog())].filter(node => ["BUTTON", "A"].includes(node.tagName)).map(node => node.textContent),
     message: () => [...walk(dialog())].find(node => node.id === "save-explanation").textContent,
-    link: () => [...walk(dialog())].find(node => node.tagName === "A"),
+    link: (label) => [...walk(dialog())].find(node => node.tagName === "A" && (!label || node.textContent === label)),
     click(label) {
       const node = [...walk(dialog())].find(node => node.tagName === "BUTTON" && node.textContent === label);
       assert.ok(node, `Missing button: ${label}`);
@@ -173,7 +186,7 @@ const bytes = Buffer.alloc(1_500_000, Buffer.from("RIFF\0\0\0\0WAVEfmt "));
 const wav = () => new Blob([bytes], { type: "audio/wav" });
 const NAME = "tooldrawer-synthetic.wav";
 const WAITING = "Waiting for the chat app. The file may still save if you stop waiting.";
-const BROWSER = "Open the tool in a browser and run it there to save a copy.";
+const AGAIN = "Try Download. If nothing arrives, open the tool in your browser and run it there.";
 
 async function until(check, label) {
   for (let i = 0; i < 200; i++) {
@@ -209,11 +222,11 @@ function assertSaveSequence(events, outcome) {
 test("declining consent reports declined without reading or sending the WAV", async t => {
   const host = setup(t);
   const saved = save(wav(), NAME);
-  assert.deepEqual(host.controls(), ["Close", "Save via chat app"]);
-  assert.equal(document.activeElement.textContent, "Close", "Close must hold focus, not Save");
-  assert.match(host.message(), new RegExp(`receive the contents of ${NAME.replaceAll(".", "\\.")} for download`));
+  assert.deepEqual(host.controls(), ["Cancel", "Save"]);
+  assert.equal(document.activeElement.textContent, "Cancel", "Cancel must hold focus, not Save");
+  assert.equal(host.message(), `Save ${NAME}? The chat app gets the file to save it. The assistant won’t see it.`);
   assert.deepEqual(host.exports().map(e => e.action), ["requested","dialog_opened"], "only the prompt is reported before consent");
-  host.click("Close");
+  host.click("Cancel");
   assert.equal(await saved, false);
   const [requested, prompt, declined, ...rest] = host.exports();
   assertRequested(requested);
@@ -225,10 +238,10 @@ test("declining consent reports declined without reading or sending the WAV", as
   assert.deepEqual(host.dialogs(), []);
 });
 
-test("host refusal reports failed, sends one exact copy and offers only a browser rerun", async t => {
+test("host refusal reports failed, sends one exact copy and offers the finished file before a browser rerun", async t => {
   const host = setup(t, call => call.resolve({ isError: true }));
   const saved = save(wav(), NAME);
-  await host.click("Save via chat app");
+  await host.click("Save");
   assert.equal(host.calls.length, 1);
   const [{ params, options }] = host.calls;
   assert.deepEqual(Object.keys(params), ["contents"]);
@@ -237,9 +250,10 @@ test("host refusal reports failed, sends one exact copy and offers only a browse
   assert.equal(resource.mimeType, "audio/wav");
   assert.ok(Buffer.from(resource.blob, "base64").equals(bytes), "host received different audio bytes");
   assert.equal(options.timeout, 60000);
-  assert.equal(host.message(), "Download did not finish. You can try again. " + BROWSER);
-  assert.deepEqual(host.controls(), ["Open tool", "Close"], "no in-dialog retry without new consent");
-  assert.equal(host.link().href, "https://tooldrawer.app/voice");
+  assert.equal(host.message(), "The save did not finish. " + AGAIN);
+  assert.deepEqual(host.controls(), ["Download", "Open tool", "Close"], "no in-dialog retry without new consent");
+  assert.equal(host.link().download, NAME);
+  assert.equal(host.link("Open tool").href, "https://tooldrawer.app/voice");
   assert.deepEqual(host.exports(false).map(e => e.action), [...submitted, "failed"]);
   host.click("Close");
   assert.equal(await saved, false);
@@ -253,11 +267,22 @@ test("an unsupported host reports once while the browser fallback is still open"
   const host = setup(t, undefined, false);
   const saved = save(wav(), NAME);
   assert.deepEqual(host.exports(false).map(e => e.action), ["requested", "unsupported"]);
-  assert.deepEqual(host.controls(), ["Open tool", "Close"]);
+  assert.equal(host.message(), "This chat app can’t save files for you. " + AGAIN);
+  assert.deepEqual(host.controls(), ["Download", "Open tool", "Close"]);
+  assert.equal(document.activeElement.textContent, "Close");
   assert.equal(host.calls.length, 0);
+  const before = host.dialogs()[0].textContent;
+  host.link("Download").onclick();
+  assert.equal(host.dialogs()[0].textContent, before, "a new line would move the keys");
+  // The download can still be reading the file after the question closes, so its link stays a while.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const revoke = t.mock.method(URL, "revokeObjectURL"), { href } = host.link("Download");
   host.click("Close");
   assert.equal(await saved, false);
   assert.equal(host.exports().length, 2);
+  assert.equal(revoke.mock.callCount(), 0, "the link still works");
+  t.mock.timers.runAll();
+  assert.deepEqual(revoke.mock.calls.map(c => c.arguments), [[href]], "then its memory is freed");
 });
 
 for (const available of [true, false]) test(`a large WAV offers only available save options when the local link ${available ? "works" : "fails"}`, async t => {
@@ -268,8 +293,8 @@ for (const available of [true, false]) test(`a large WAV offers only available s
   if (!available) t.mock.method(URL, "createObjectURL", () => { throw new Error("No local link"); });
   const saved = save(file, NAME);
   assert.match(host.message(), /WAV is too large/);
-  assert.equal(host.message().includes("Download directly"), available);
-  assert.deepEqual(host.controls(), available ? ["Close", "Download directly", "Open tool"] : ["Open tool", "Close"]);
+  assert.equal(host.message().includes("Try Download"), available);
+  assert.deepEqual(host.controls(), available ? ["Download", "Open tool", "Close"] : ["Open tool", "Close"]);
   assert.equal(host.link().className, "studio-btn primary");
   assert.equal(document.activeElement.textContent, "Close");
   assert.deepEqual(host.reads, []);
@@ -282,7 +307,7 @@ for (const available of [true, false]) test(`a large WAV offers only available s
 test("a host rejection without an error object still reports one failure before close", async t => {
   const host = setup(t, call => call.reject(null));
   const saved = save(wav(), NAME);
-  await host.click("Save via chat app");
+  await host.click("Save");
   assert.deepEqual(host.exports(false).map(e => e.action), [...submitted, "failed"]);
   host.click("Close");
   assert.equal(await saved, false);
@@ -297,7 +322,7 @@ test("an unanswered host times out at 60 s and warns to check Downloads before r
     options.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
   });
   const saved = save(wav(), NAME);
-  const download = host.click("Save via chat app");
+  const download = host.click("Save");
   await until(() => host.calls.length === 1, "the host call");
   assert.equal(host.message(), WAITING);
   assert.deepEqual(host.controls(), ["Stop waiting"]);
@@ -307,8 +332,8 @@ test("an unanswered host times out at 60 s and warns to check Downloads before r
   assert.deepEqual(host.exports(false).map(e => e.action), submitted);
   t.mock.timers.tick(1);
   await download;
-  assert.equal(host.message(), "The chat app did not confirm the save. Check Downloads before retrying. " + BROWSER);
-  assert.deepEqual(host.controls(), ["Open tool", "Close"]);
+  assert.equal(host.message(), "The chat app did not confirm the save. Check Downloads before retrying. " + AGAIN);
+  assert.deepEqual(host.controls(), ["Download", "Open tool", "Close"]);
   // A user can abandon the panel without ever closing this dialog. No pagehide
   // or timer advance should be necessary to send the outcome.
   const sent = host.exports(false);
@@ -332,7 +357,7 @@ for (const [late, answer] of [
   test(`a late host ${late} after Stop waiting stays unconfirmed and silent`, async t => {
     const host = setup(t);
     const saved = save(wav(), NAME);
-    const download = host.click("Save via chat app");
+    const download = host.click("Save");
     await until(() => host.calls.length === 1, "the host call");
     host.click("Stop waiting");
     assert.equal(await saved, false, "Stop waiting must not count as saved");
@@ -354,9 +379,9 @@ test("duplicate saves and clicks while pending never stack dialogs or resend", a
   const first = save(wav(), NAME);
   assert.equal(await save(wav(), NAME), false, "second save during consent");
   assert.equal(host.dialogs().length, 1);
-  const download = host.click("Save via chat app");
+  const download = host.click("Save");
   assert.deepEqual(host.controls(), ["Stop waiting"], "Save is removed after the first click");
-  assert.throws(() => host.click("Save via chat app"), /Missing button/);
+  assert.throws(() => host.click("Save"), /Missing button/);
   await until(() => host.calls.length === 1, "the host call");
   assert.equal(await save(wav(), NAME), false, "second save while waiting");
   assert.deepEqual(host.exports().map(e => e.action), submitted, "refused duplicates report nothing");
@@ -368,18 +393,18 @@ test("duplicate saves and clicks while pending never stack dialogs or resend", a
 
   // A finished save frees the slot, but sending again needs fresh consent.
   const again = save(wav(), NAME);
-  assert.deepEqual(host.controls(), ["Close", "Save via chat app"]);
-  host.click("Close");
+  assert.deepEqual(host.controls(), ["Cancel", "Save"]);
+  host.click("Cancel");
   assert.equal(await again, false);
   assert.deepEqual(host.exports().map(e => e.action), [...submitted, "host_confirmed", "requested", "dialog_opened", "declined"]);
   assert.equal(host.calls.length, 1);
   assert.deepEqual(host.dialogs(), []);
 });
 
-test("a second save just after Close gets its own consent before the first close event", async t => {
+test("a second save just after Cancel gets its own consent before the first close event", async t => {
   const host = setup(t);
   const first = save(wav(), NAME);
-  host.click("Close");
+  host.click("Cancel");
   const second = save(wav(), "new-take.wav");
   assert.equal(await first, false);
   assert.equal(host.dialogs().length, 1);
@@ -387,7 +412,7 @@ test("a second save just after Close gets its own consent before the first close
   assert.equal(await save(wav(), NAME), false, "the first close did not unlock the second dialog");
   assert.deepEqual(host.reads, []);
   assert.deepEqual(host.calls, []);
-  host.click("Close");
+  host.click("Cancel");
   assert.equal(await second, false);
   assert.equal(host.dialogs().length, 0);
   assert.equal(host.exports().filter(e => e.action === "declined").length, 2);
@@ -400,6 +425,8 @@ test("closing a copy-only save releases the dialog before a slow text read compl
   const read = t.mock.method(file, "text", () => text.promise);
   const saving = save(file, "notes.txt");
   assert.equal(read.mock.callCount(), 1);
+  assert.equal(host.message(), "This chat app can’t save files for you. Try Download, or select and copy your result.");
+  assert.deepEqual(host.controls(), ["Download", "Close"]);
   host.click("Close");
   await new Promise(setImmediate);
   assert.equal(host.dialogs().length, 0);
@@ -407,4 +434,90 @@ test("closing a copy-only save releases the dialog before a slow text read compl
   text.reject(new Error("The old file went away"));
   await new Promise(setImmediate);
   assert.deepEqual(host.calls, []);
+});
+
+for (const result of ["confirmed", "refused", "revoked"]) {
+  test("pending host save after a new take: " + result, async t => {
+    const host = setup(t);
+    begin("voice", "script")("ready");
+    const saving = save(wav(), NAME);
+    const approved = host.click("Save");
+    await until(() => host.calls.length, "host request");
+    const [requested] = host.exports();
+    assert.ok(requested.run);
+    if (result === "revoked") {
+      localStorage.setItem(BASIC_OFF_KEY, "off");
+      for (const choice of ["off", "on"]) {
+        localStorage.setItem("td-metrics-v1", choice);
+        window.dispatchEvent(new Event("storage"));
+      }
+      localStorage.removeItem(BASIC_OFF_KEY);
+    }
+    begin("voice", "script")("ready");
+    if (result === "refused") {
+      opened("transcribe", "route");
+      t.after(() => opened("voice", "route"));
+    }
+    const start = events.length;
+    host.calls[0].resolve({ isError: result !== "confirmed" });
+    await approved;
+    if (result !== "confirmed") host.click("Close");
+    assert.equal(await saving, result === "confirmed");
+    const exports = host.exports();
+    const errors = events.slice(start).filter(e => e.event === "error");
+    assert.equal(latestOutcome().saved, "no");
+    assert.deepEqual(exports.map(e => e.action), result === "revoked" ? submitted :
+      [...submitted, result === "confirmed" ? "host_confirmed" : "failed"]);
+    assert.ok(exports.every(e => e.run === requested.run));
+    assert.deepEqual(errors.map(e => [e.action, e.err_code, e.run]),
+      result === "refused" ? [["export", "host_refused", requested.run]] : []);
+    assert.ok(errors.every(e => validEvent(e) && e.tool === "voice"));
+  });
+}
+
+test("a blocked browser download reports the completed take and keeps the filename private", t => {
+  const host = setup(t);
+  setHostSave(undefined);
+  begin("voice", "script")("ready");
+  const start = events.length;
+  t.mock.method(URL, "createObjectURL", () => { throw new DOMException(NAME, "SecurityError"); });
+  assert.throws(() => save(wav(), NAME), err => err.name === "SecurityError" && wasReported(err));
+  const [requested] = host.exports();
+  const rows = events.slice(start);
+  const error = rows.find(e => e.event === "error");
+  assert.ok(requested.run);
+  assert.equal(error.run, requested.run);
+  assert.ok(validEvent(error));
+  assert.equal(JSON.stringify(rows).includes(NAME), false);
+  assert.equal(latestOutcome().saved, "no");
+});
+
+test("browser saves mark the matching take only, including after restoring an earlier take", t => {
+  const host = setup(t);
+  setHostSave(undefined);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const take = {};
+  begin("voice", "script")("ready");
+  rememberArtifact(take);
+  begin("voice", "script")("ready");
+  const current = {};
+  rememberArtifact(current);
+  const files = [];
+  t.mock.method(URL, "createObjectURL", file => { files.push(file); return "blob:synthetic"; });
+  t.mock.method(URL, "revokeObjectURL", () => {});
+  document.createElement = tag => Object.assign(new FakeNode(tag), { click() {} });
+  restoreArtifact(take);
+  const original = wav();
+  assert.equal(save(original, NAME), true);
+  assert.equal(latestOutcome().saved, "no");
+  restoreArtifact(current);
+  const next = wav();
+  assert.equal(save(next, NAME), true);
+  assert.equal(latestOutcome().saved, "yes");
+  assert.equal(files[0], original);
+  assert.equal(files[1], next);
+  const [first, firstDone, second, secondDone] = host.exports();
+  assert.notEqual(first.run, second.run);
+  assert.equal(first.run, firstDone.run);
+  assert.equal(second.run, secondDone.run);
 });

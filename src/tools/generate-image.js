@@ -540,7 +540,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
         // Hand off the original or keep it here. Never shrink it to fit.
         const { width = data.size, height = data.size } = data;
         const tooLarge = Math.max(width, height) > MAX_UPSCALE_SIDE ||
-          width * height > MAX_UPSCALE_PIXELS || result.size > MAX_UPSCALE_MB * 1e6;
+          handheld() && width * height > MAX_UPSCALE_PIXELS || result.size > MAX_UPSCALE_MB * 1e6;
         upscale.hidden = !openLocal || !(width > 0 && height > 0) || tooLarge;
         upscaleNote.hidden = !openLocal || !tooLarge;
         upscaleNote.textContent = upscaleNote.hidden ? "" :

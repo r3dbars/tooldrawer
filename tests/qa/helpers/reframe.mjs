@@ -4,7 +4,7 @@
 // the person in amber at 7.92 s. Shirt colors say who a picture shows.
 import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { videoStats } from "./video.mjs";
+import { browserVideoStats, withVideoFile } from "./video.mjs";
 
 export const SAMPLE_NOTE = "This sample is already checked. Your own video is checked on this device.";
 export const VERTICAL_NAME = /-vertical\.(?:mp4|webm)$/;
@@ -56,22 +56,30 @@ export async function chooseRight(panel) {
 }
 
 // Mediabunny for the page, under a name the site does not use.
-const serveReader = page => page.route("**/qa-video-reader.mjs", async route => route.fulfill({ contentType: "text/javascript", body: await readFile("node_modules/mediabunny/dist/bundles/mediabunny.min.mjs") }));
+const readerPath = "**/qa-video-reader.mjs";
+async function withReader(page, read) {
+  const serve = async route => route.fulfill({ contentType: "text/javascript", body: await readFile("node_modules/mediabunny/dist/bundles/mediabunny.min.mjs") });
+  await page.route(readerPath, serve);
+  try { return await read(); } finally { await page.unroute(readerPath, serve); }
+}
 
 /**
  * Reopen a saved video twice: videoStats uses the browser's own player, and Mediabunny reads
  * the tracks and decodes the picture at each time asked for.
  */
 export async function savedVideo(page, bytes, times) {
-  const stats = await videoStats(page, bytes);
-  await serveReader(page);
-  // Sent as text, so `look` can go along.
-  const tracks = await page.evaluate(`(${readTracks})(${JSON.stringify({ data: bytes.toString("base64"), times, shirts: SHIRTS })}, ${look})`);
-  return { ...stats, ...tracks, bytes: bytes.length };
+  return withVideoFile(page, bytes, async input => {
+    const stats = await browserVideoStats(input);
+    const inspect = await page.evaluateHandle(`(${look})`);
+    try {
+      const tracks = await withReader(page, () => input.evaluate(readTracks, { times, shirts: SHIRTS, look: inspect }));
+      return { ...stats, ...tracks, bytes: bytes.length };
+    } finally { await inspect.dispose(); }
+  });
 }
-async function readTracks({ data, times, shirts }, look) {
+async function readTracks(node, { times, shirts, look }) {
   const m = await import("/qa-video-reader.mjs");
-  const input = new m.Input({ source: new m.BufferSource(Uint8Array.from(atob(data), c => c.charCodeAt(0))), formats: m.ALL_FORMATS });
+  const input = new m.Input({ source: new m.BlobSource(node.files[0]), formats: m.ALL_FORMATS });
   try {
     const all = await input.getTracks(), video = await input.getPrimaryVideoTrack(), audio = await input.getPrimaryAudioTrack();
     const sink = new m.CanvasSink(video), looks = [];
@@ -125,8 +133,7 @@ export const rememberSample = page => page.addInitScript(name => {
  * may be in a chat card's frame.
  */
 export async function chooseLong(page, panel, { known = true } = {}) {
-  await serveReader(page);
-  await panel.evaluate(repeatSample, { name: LONG_NAME, rounds: ROUNDS, tail: TAIL, known });
+  await withReader(page, () => panel.evaluate(repeatSample, { name: LONG_NAME, rounds: ROUNDS, tail: TAIL, known }));
   await panel.locator('input[type="file"]').evaluate(input => {
     const list = new DataTransfer();
     list.items.add(window.longVideo);
@@ -231,4 +238,27 @@ function steady({ look, score, load }) {
   };
   let last = Promise.resolve();
   onmessage = ({ data: { id, type, ...data } }) => { last = last.then(async () => postMessage({ id, result: await steps[type]?.(data) })); };
+}
+
+const WORKER = /\/edit-video-runtime\/reframe-worker\.js(?:\?|$)/;
+// Another worker in place of the one that holds the models.
+export const replaceWorker = (page, body) => page.context().route(WORKER, route => route.fulfill({ contentType: "text/javascript", body,
+  headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", "cross-origin-embedder-policy": "require-corp" } }));
+
+export async function open(page) {
+  await page.goto("/reframe-video");
+  const panel = page.locator('main[data-panel="reframe-video"]');
+  const button = name => panel.getByRole("button", { name, exact: true });
+  await expect(button("Choose a video")).toBeVisible();
+  return {
+    panel, button, note: panel.locator(".rf-note"), clock: panel.locator(".timecode"), stage: panel.getByRole("img", { name: "Vertical preview" }),
+    guide: panel.locator(".rf-wide canvas"), choose: files => panel.locator('input[type="file"]').setInputFiles(files),
+  };
+}
+export async function openSample(page) {
+  const ui = await open(page);
+  await ui.button("Try a sample").click();
+  await reframeReady(ui.panel, 60_000);
+  await expect.poll(async () => who(await canvasLook(ui.stage)), { message: "the preview has painted" }).toBe("left");
+  return ui;
 }

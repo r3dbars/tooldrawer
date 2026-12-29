@@ -36,6 +36,7 @@ import {
   defaultHighlightMinGap,
   formatChapters,
   l2Normalize,
+  publicMoment,
   queryPrompts,
   compareMomentRank,
   rankHighlightMoments,
@@ -630,7 +631,8 @@ export async function findMoments({
   const { seeks, last } = await exportFrameTimes(input, times, signal);
   // Any earlier time plays, however long the last picture stays on screen.
   const playable = sec => sec >= round2(durationSec) ? Math.min(sec, last) : sec;
-  function outputMoment({ frameIndex: _unused, ...moment }) {
+  function outputMoment(ranked) {
+    const moment = publicMoment(ranked);
     return { ...moment, start: playable(moment.start), peakSec: playable(moment.peakSec) };
   }
   const moments = rankedMoments.map(outputMoment);
@@ -674,7 +676,7 @@ export async function findMoments({
       }
     }
 
-    const chapters = formatChapters(moments);
+    const chapters = formatChapters(rankedMoments.map(m => ({ ...m, hitSec: playable(m.hitSec) })));
     const receiptBase = {
       tool: "find-moments",
       inputPath: input,

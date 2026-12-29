@@ -282,7 +282,10 @@ for (const [name, width, height, layout] of [["21:9", 2560, 1080, "single"], ["4
   test(`a ${name} source`, () => {
     assert.deepEqual(layouts(plan({ ...video([[0, 5]], [track("A", 0, [0, 5], width * 0.6, [[0, 5]])], 5), width, height }, 5)), [layout]);
   });
-test("a one-frame shot gets its own part", () => { assert.equal(plan(video([[0, 0.04], [0.04, 3]], [track("A", 1, [0.04, 3], 700, [[0, 3]])], 3), 3).segments.length, 2); });
+test("a one-frame shot keeps its own framing", () => {
+  const p = plan(video([[0, 0.04], [0.04, 3]], [track("A", 1, [0.04, 3], 700, [[0, 3]])], 3), 3);
+  assert.deepEqual([p.segments.length, p.segments[0].inserts.length, cameraAt(p, 0).layout, cameraAt(p, 0.05).layout], [1, 1, "fit", "single"]);
+});
 test("the same input gives the same bytes", () => {
   const a = two();
   assert.equal(JSON.stringify(planVideo(a)), JSON.stringify(planVideo(structuredClone(a))));
@@ -532,8 +535,23 @@ test("a flash framed by itself gets its section back, and is never overruled", (
   assert.deepEqual(picture(both, 5.1), picture(p, 5.1));
   assert.equal(cameraAt(both, 4).layout, "fit");
 });
-test("a flash at the very start stays a section", () => {
-  assert.deepEqual(spans(plan(video([[0, 0.2], [0.2, 5]], [track("A", 0, [0, 0.2], 500), track("B", 1, [0.2, 5], 1400)], 5), 5)), [[0, 0.2], [0.2, 5]]);
+test("a flash at the very start joins the section after it and keeps its own framing", () => {
+  const opening = (len = 0.2) => video([[0, len], [len, 5]], [track("A", 0, [0, len], 500), track("B", 1, [len, 5], 1400)], 5);
+  const a = opening(), p = plan(a, 5);
+  assert.deepEqual([spans(p), p.segments[0].from, p.segments[0].targets], [[[0, 5]], 0.2, ["B"]]);
+  assert.ok(holds(p, 0.1, 500) && holds(p, 0.3, 1400) && holds(p, 4.9, 1400));
+  assert.equal(cameraAt(p, 0.1).segment, p.segments[0]);
+  assert.ok(planMoves(p, 0.1, 0.3) && !planMoves(p, 0.02, 0.1));
+  assert.deepEqual(spans(plan(opening(0.4), 5)), [[0, 0.4], [0.4, 5]]);
+  // Set to the whole picture, the section shows it from the first frame.
+  const whole = plan(a, 5, { overrides: [{ from: 0.2, to: 5, layout: "fit" }] });
+  assert.deepEqual([spans(whole), whole.segments[0].inserts, cameraAt(whole, 0.1).layout], [[[0, 5]], undefined, "fit"]);
+  // Framed by itself, the flash gets its section back.
+  assert.equal(plan(a, 5, { overrides: [{ from: 0, to: 0.2, targetTrackId: "A", offsetX: 0.1 }] }).segments.length, 2);
+  // Two flashes in a row, and one at each end.
+  const two = plan(video([[0, 0.2], [0.2, 0.4], [0.4, 5], [5, 5.2]], [track("A", 0, [0, 0.2], 500), track("C", 1, [0.2, 0.4], 900), track("B", 2, [0.4, 5], 1400), track("D", 3, [5, 5.2], 300)], 5.2), 5.2);
+  assert.deepEqual([spans(two), two.segments[0].from, two.segments[0].own, two.segments[0].inserts.length], [[[0, 5.2]], 0.4, 5, 3]);
+  for (const [t, x] of [[0.1, 500], [0.3, 900], [2, 1400], [5.1, 300]]) assert.ok(holds(two, t, x), String(t));
 });
 
 // ---------- crowds ----------

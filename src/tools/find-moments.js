@@ -3,21 +3,13 @@
 // highlights immediately, and answers follow-up plain-English or reference-photo
 // queries without re-scanning the video.
 // No default exports.
-import {
-  el,
-  button,
-  save,
-  copyResult,
-  outputName,
-  scrollSafe,
-  resetPicker,
-  nextTask,
-} from "./controls.js";
+import { el, button, save, copyResult, scrollSafe, resetPicker, nextTask } from "./controls.js";
+import { outputName } from "./output-name.js";
 import { limitedDevice } from "./device.js";
 import { checkWhole } from "./edit-video/cut-short.js";
 import { incompleteImage } from "./image-copy.js";
 import { workerLoad } from "./worker-load.js";
-import { mediaError, playFailed, trackScrub } from "./transport.js";
+import { arrowSeek, mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey } from "../ui/components/controls.js";
 import { formatClipTime, formatTenths } from "../ui/components/clip-clock.js";
 import { control, firstValue, reportError } from "../ui/metrics.js";
@@ -25,46 +17,28 @@ import {
   DEFAULT_TOP,
   adaptiveFps,
   formatChapters,
+  formatMomentsCsv,
   formatTimestamp,
+  publicMoment,
   rankHighlightMoments,
   rankQueryMoments,
   sampleTimestamps,
 } from "./find-moments/core.js";
 import {
-  captureFramePng,
-  createWorkerClient,
-  isAbortError,
-  loadVideoMetadata,
-  rasterReferenceImage,
-  resolveOrigin,
-  trimMomentClip,
+  captureFramePng, createWorkerClient, fileSpan, findCut, pictureSince, isAbortError, loadVideoMetadata, pictureAt,
+  rasterReferenceImage, resolveOrigin, showAt, trimMomentClip, watchJumps,
 } from "./find-moments/media.js";
 import { scanFrames } from "./find-moments/scan.js";
+import { beforeCut, exactMoments, restTimes, sharpen } from "./find-moments/scene.js";
+import { PAUSE_SVG, PHOTO_SVG, PLAY_SVG, drawMarkers, hasDraggedImage, isImageFile, placeMarker } from "./find-moments/view.js";
+import { nextSteps, resultFile } from "./next-steps.js";
 import { heicAdvice } from "./studio-recovery.js";
 
-const CLIP_PAD_OPTIONS = [2, 5, 10];
+// Seconds kept around a moment. Zero is Exact: only the scene itself.
+const CLIP_PAD_OPTIONS = [0, 2, 5, 10];
+const NO_TRIM = "Clip trim isn't supported in this browser. Use Save frame or Copy timestamps.";
 const THUMB_W = 160;
 const THUMB_H = 90;
-
-function isImageFile(file) {
-  return Boolean(
-    file &&
-      (String(file.type || "").startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(file.name || "")),
-  );
-}
-
-function hasDraggedImage(event) {
-  const items = Array.from(event.dataTransfer?.items || []);
-  if (items.some((item) => item.kind === "file" && String(item.type || "").startsWith("image/"))) {
-    return true;
-  }
-  const files = Array.from(event.dataTransfer?.files || []);
-  return files.some(isImageFile);
-}
-
-const PLAY_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.5 5.4a1.6 1.6 0 0 1 2.4-1.4l11 6.6a1.6 1.6 0 0 1 0 2.8l-11 6.6a1.6 1.6 0 0 1-2.4-1.4Z"/></svg>';
-const PAUSE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4.5" height="14" rx="1.2"/><rect x="13.5" y="5" width="4.5" height="14" rx="1.2"/></svg>';
-const PHOTO_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg>';
 
 export async function runFindMoments(ctx, files) {
   const file = files[0];
@@ -93,13 +67,13 @@ export async function runFindMoments(ctx, files) {
   const thumbCtx = thumbCanvas.getContext("2d");
 
   let frames = [];
-  let duration = 0, start = 0;
+  let duration = 0, start = 0, ratio;
   let sampledFps = 1;
 
   let load, workerClient;
   try {
     // Reject broken and overlong files before starting a model download.
-    const meta = await loadVideoMetadata(player, ctx.url(file), wsSignal);
+    const meta = await loadVideoMetadata(player, ctx.url(file), wsSignal, () => fileSpan(file));
     wsSignal.throwIfAborted();
     ctx.status("Preparing model…");
     load = workerLoad("find-moments", signal);
@@ -115,6 +89,7 @@ export async function runFindMoments(ctx, files) {
         if (msg.transfer) ctx.status("Downloading model…", msg.fraction, msg.transfer);
       } else if (msg.stage === "model_session") {
         load.fetched();
+        ctx.status("Preparing model…");
         if (!limitedDevice()) sessionStarting();
       }
     });
@@ -141,6 +116,7 @@ export async function runFindMoments(ctx, files) {
     thumbCanvas.height = Math.max(1, Math.round(meta.height * scale));
     duration = meta.duration;
     start = meta.start;
+    ratio = meta.width / meta.height;
     sampledFps = adaptiveFps(duration);
     const step = 1 / sampledFps;
     const timestamps = sampleTimestamps(duration, sampledFps);
@@ -150,8 +126,10 @@ export async function runFindMoments(ctx, files) {
       ready: initialized ? undefined : ready,
       encode: (frames, count) => workerClient.call("encodeFrames", { frames, count }, [frames.buffer]),
       onBatch: () => load.firstInfer(),
-      thumbnail() {
-        thumbCtx.drawImage(player, 0, 0, thumbCanvas.width, thumbCanvas.height);
+      pictureAt: t => pictureAt(file, t),
+      pictureSince: t => pictureSince(file, t),
+      thumbnail(draw) {
+        draw(thumbCtx, thumbCanvas.width, thumbCanvas.height);
         return thumbCanvas.toDataURL("image/jpeg", 0.72);
       },
       onFrame(fraction) {
@@ -178,13 +156,18 @@ export async function runFindMoments(ctx, files) {
     refPhotoPreview: "",
     lastQueryEmbed: null,
     padSec: 2,
+    padPicked: false,
     moments: [],
     selectedIndex: 0,
     selectedPeak: null,
-    searching: false,
   };
 
   function rankCurrentMoments() {
+    const found = rankMoments();
+    return state.padSec ? found : exactMoments(frames, found, duration, state.mode === "highlights");
+  }
+
+  function rankMoments() {
     if (state.mode === "query" && state.lastQueryEmbed) {
       return rankQueryMoments(frames, state.lastQueryEmbed, {
         top: DEFAULT_TOP,
@@ -247,9 +230,11 @@ export async function runFindMoments(ctx, files) {
   const inputWrap = el("div", "fm-input-wrap");
   const queryInput = el("input", "fm-query");
   queryInput.type = "search";
-  queryInput.placeholder = file._momentsSample ? "Try “red sneaker”" : "Describe a moment";
-  queryInput.setAttribute("aria-label", "Describe a moment to find in this video");
-  queryInput.setAttribute("data-focus-result", "");
+  queryInput.placeholder = file._momentsSample ? "Try “red sneaker”" : "Describe what you’d see";
+  queryInput.setAttribute("aria-label", "Describe what you’d see in this video");
+  // On a touch screen the cursor here opens the typing bar over the moments. Play waits instead.
+  const touch = globalThis.matchMedia?.("(pointer: coarse)").matches;
+  if (!touch) queryInput.setAttribute("data-focus-result", "");
 
   let photoInput = el("input");
   photoInput.type = "file";
@@ -289,6 +274,8 @@ export async function runFindMoments(ctx, files) {
   // Player + pinned timeline
   const stage = el("div", "fm-stage");
   const videoBox = el("div", "fm-video-box");
+  videoBox.style.setProperty("--ratio", ratio);
+  const jumps = watchJumps(player, t => pictureSince(file, t - start, start), wsSignal);
   player.currentTime = start;
   player.muted = false;
   videoBox.append(player);
@@ -298,6 +285,7 @@ export async function runFindMoments(ctx, files) {
   playBtn.type = "button";
   playBtn.innerHTML = PLAY_SVG;
   playBtn.setAttribute("aria-label", "Play");
+  if (touch) playBtn.setAttribute("data-focus-result", "");
 
   const timeline = el("div", "fm-timeline");
   const track = el("div", "fm-track");
@@ -312,7 +300,7 @@ export async function runFindMoments(ctx, files) {
   scrub.value = 0;
   scrub.setAttribute("aria-label", "Seek video");
   scrollSafe(scrub);
-  trackScrub(scrub, { duration, get currentTime() { return player.currentTime - start; } });
+  trackScrub(scrub, { duration, get currentTime() { return jumps.time - start; } });
 
   const playhead = el("div", "fm-playhead");
   const pinsLayer = el("div", "fm-pins");
@@ -331,16 +319,14 @@ export async function runFindMoments(ctx, files) {
   const padLabel = el("span", "fm-pad-label", "Clip");
   padBar.append(padLabel);
   const padButtons = CLIP_PAD_OPTIONS.map((sec) => {
-    const btn = el("button", "fm-pad-btn", `±${sec}s`);
+    const btn = el("button", "fm-pad-btn", sec ? `±${sec}s` : "Exact");
     btn.type = "button";
     btn.setAttribute("aria-pressed", state.padSec === sec ? "true" : "false");
-    btn.setAttribute("aria-label", `Clip window plus or minus ${sec} seconds`);
+    btn.setAttribute("aria-label", sec ? `Clip window plus or minus ${sec} seconds` : "Exact clip, only the scene");
     btn.onclick = () => {
+      state.padPicked = true;
       if (state.padSec === sec) return;
-      state.padSec = sec;
-      for (let i = 0; i < CLIP_PAD_OPTIONS.length; i++) {
-        padButtons[i].setAttribute("aria-pressed", CLIP_PAD_OPTIONS[i] === sec ? "true" : "false");
-      }
+      setPad(sec);
       // Padding can merge separate hits and change their ranks. Keep the
       // chosen scene, even when shortening the window separates it again.
       const peak = state.selectedPeak ?? chosen()?.peakSec;
@@ -353,6 +339,10 @@ export async function runFindMoments(ctx, files) {
     padBar.append(btn);
     return btn;
   });
+  function setPad(sec) {
+    state.padSec = sec;
+    padButtons.forEach((btn, i) => btn.setAttribute("aria-pressed", String(CLIP_PAD_OPTIONS[i] === sec)));
+  }
   summaryRow.append(summaryText);
 
   // One pair of save buttons for the highlighted moment, beside the clip length.
@@ -365,11 +355,29 @@ export async function runFindMoments(ctx, files) {
   // the current visit, even when a cancelled replacement brings it back.
   let actions = new AbortController();
   ctx.cleanup(() => actions.abort());
+  const onCuts = m => sharpen(m, (from, to, sceneLast) => findCut(file, from, to, sceneLast, wsSignal));
+  // One clip at a time, whichever key asked. Two at once can run a phone out of memory.
+  let lastClip = Promise.resolve();
+  function makeClip(m, signal) {
+    const turn = lastClip.then(async () => {
+      signal.throwIfAborted();
+      await onCuts(m);
+      const trimmed = await trimMomentClip(file, m.start, m.end, signal, player);
+      if (!trimmed) return null;
+      const stamp = formatTimestamp(m.start).replaceAll(":", "m") + "s";
+      return { blob: trimmed.blob, name: outputName(file.name, `moment-${m.rank}-${stamp}.${trimmed.ext}`, `moment-${m.rank}.${trimmed.ext}`) };
+    });
+    // A cancelled clip never keeps the next one waiting.
+    lastClip = Promise.race([turn, new Promise(done => signal.addEventListener("abort", done, { once: true }))]).catch(() => {});
+    return turn;
+  }
   function saveMoment(label, busy, failed, prepare) {
     const btn = button(label, async () => {
       const m = chosen();
-      if (!m || btn.disabled) return;
-      const { signal } = actions;
+      if (!m || btn.disabled || btn.ariaBusy === "true") return;
+      const { signal } = actions, focused = document.activeElement === btn;
+      // A switched off key loses the keyboard's place. Chat also opens its question beside the key in use.
+      const refocus = () => { if (focused && document.activeElement === document.body) btn.focus({ preventScroll: true }); };
       const reset = () => {
         btn.ariaBusy = "false";
         btn.disabled = !chosen();
@@ -383,32 +391,110 @@ export async function runFindMoments(ctx, files) {
       try {
         const output = await prepare(m, signal);
         if (signal.aborted) return;
-        if (output) await save(output.blob, output.name);
-        else say("Clip trim isn't supported in this browser. Use Save frame or Copy timestamps.");
+        if (output) {
+          btn.disabled = false;
+          refocus();
+          await save(output.blob, output.name, btn);
+        } else say(NO_TRIM);
       } catch (err) {
         if (!isAbortError(err, signal)) say(failed);
       } finally {
         signal.removeEventListener("abort", reset);
-        if (!signal.aborted) reset();
+        if (!signal.aborted) {
+          reset();
+          refocus();
+        }
       }
     });
     return btn;
   }
-  const saveFrameBtn = saveMoment("Save frame", "Saving…", "Could not save this frame. Try playing the video first.", async (m, signal) => {
-    const blob = await captureFramePng(player.src, m.peakSec, signal);
-    if (!blob) throw new Error("No frame to save");
-    const stamp = formatTimestamp(m.peakSec).replaceAll(":", "m") + "s";
+  const saveFrameBtn = saveMoment("Save frame", "Saving…", "Could not save this frame. Try playing the video first.", async (_m, signal) => {
+    // The picture on screen, wherever the line is. A clip that just stopped may still be moving there.
+    await stopping;
+    await jumps.done();
+    const { blob, time } = await captureFramePng(player, signal);
+    const stamp = formatTimestamp(time - start).replaceAll(":", "m") + "s";
     return { blob, name: outputName(file.name, `frame-${stamp}.png`, `frame-${stamp}.png`) };
   });
-  const saveClipBtn = saveMoment("Save clip", "Saving clip…", "Could not trim this clip here. Try Save frame or Copy timestamps.", async (m, signal) => {
-    const trimmed = await trimMomentClip(file, m.start, m.end, signal, player);
-    if (!trimmed) return null;
-    const stamp = formatTimestamp(m.start).replaceAll(":", "m") + "s";
-    const name = outputName(file.name, `moment-${m.rank}-${stamp}.${trimmed.ext}`, `moment-${m.rank}.${trimmed.ext}`);
-    return { blob: trimmed.blob, name };
-  });
+  const saveClipBtn = saveMoment("Save clip", "Saving clip…", "Could not trim this clip here. Try Save frame or Copy timestamps.", makeClip);
+
+  // One key for every clip, one file each. A chat asks about each file, so only the website has it.
+  const saveAllBtn = button("", saveAll);
+  saveAllBtn.classList.add("fm-all", "fm-copy");
+  saveAllBtn.hidden = true;
+  // Cancel stands where Save clip was, as wide, so nothing moves.
+  let stopSaving;
+  const stopBtn = button("Cancel", () => stopSaving?.abort());
+  stopBtn.classList.add("fm-copy");
+  stopBtn.setAttribute("data-room", "Save clip");
+  stopBtn.hidden = true;
+  function showSaveAll() {
+    if (stopSaving) return;
+    const count = state.moments.length;
+    saveAllBtn.hidden = count < 2 || !ctx.isStandalone?.();
+    saveAllBtn.textContent = `Save all ${count} clips`;
+    saveAllBtn.setAttribute("data-room", `Saving ${count} of ${count}…`);
+  }
+  async function saveAll() {
+    if (stopSaving) return;
+    const clips = state.moments, visit = actions.signal, missed = [];
+    const stop = stopSaving = new AbortController(), abort = () => stop.abort();
+    visit.addEventListener("abort", abort, { once: true });
+    say("");
+    saveAllBtn.ariaBusy = "true";
+    saveClipBtn.hidden = true;
+    stopBtn.hidden = false;
+    try {
+      for (const [i, m] of clips.entries()) {
+        // The last clip's "Download started" would cover the count.
+        if (saveAllBtn.dataset) delete saveAllBtn.dataset.saved;
+        saveAllBtn.textContent = `Saving ${i + 1} of ${clips.length}…`;
+        const clip = await makeClip(m, stop.signal).catch(() => null);
+        if (stop.signal.aborted) return;
+        if (clip) await save(clip.blob, clip.name, saveAllBtn);
+        else missed.push("#" + m.rank);
+      }
+      if (missed.length) say(`Could not save ${missed.join(", ")}. Try Save frame or Copy timestamps.`);
+    } catch {
+      say("Could not save these clips. Try Save clip.");
+    } finally {
+      visit.removeEventListener("abort", abort);
+      const focused = document.activeElement === stopBtn;
+      stopSaving = null;
+      saveAllBtn.ariaBusy = "false";
+      stopBtn.hidden = true;
+      saveClipBtn.hidden = false;
+      showSaveAll();
+      if (focused) saveClipBtn.focus({ preventScroll: true });
+    }
+  }
   const saveRow = el("div", "fm-saves");
-  saveRow.append(padBar, saveClipBtn, saveFrameBtn, clipNote);
+  saveRow.append(padBar, saveClipBtn, stopBtn, saveFrameBtn, saveAllBtn, clipNote);
+
+  // The chosen clip goes straight into the next tool. The scan stays here for the way back.
+  const steps = [
+    { id: "add-captions", label: "Add captions" },
+    { id: "reframe-video", label: "Reframe" },
+  ];
+  const nextRow = nextSteps(ctx, steps, async step => {
+    const { signal } = actions, key = nextRow.children[steps.indexOf(step)];
+    const reset = () => { key.textContent = step.label; };
+    signal.addEventListener("abort", reset, { once: true });
+    player.pause();
+    say("");
+    key.textContent = "Opening…";
+    try {
+      const clip = await makeClip(chosen(), signal);
+      if (clip) return resultFile(clip.blob, clip.name);
+      say(NO_TRIM);
+    } catch (err) {
+      if (!isAbortError(err, signal)) say("Could not open this clip. Try Save clip.");
+    } finally {
+      // After leaving, the key may already be opening a newer clip.
+      signal.removeEventListener("abort", reset);
+      if (!signal.aborted) reset();
+    }
+  });
 
   const listEl = el("div", "fm-list");
   const exportBar = el("div", "fm-exports");
@@ -431,28 +517,22 @@ export async function runFindMoments(ctx, files) {
     copyTimer = setTimeout(() => { copyBtn.textContent = "Copy timestamps"; }, 1800);
   });
 
-  // Holds its width while it says Copied, so Save JSON stays put.
+  // Holds its width while it says Copied, so Save list stays put.
   copyBtn.classList.add("fm-copy");
   copyBtn.setAttribute("data-room", "Copy timestamps");
 
-  const saveJsonBtn = button("Save JSON", () => {
-    const payload = {
-      tool: "find-moments",
-      source: file.name,
-      mode: state.mode,
-      ...(state.query ? { query: state.query } : {}),
-      durationSec: Math.round(duration * 100) / 100,
-      sampledFrames: frames.length,
-      moments: state.moments.map(({ frameIndex: _unused, ...rest }) => rest),
-      chapters: formatChapters(state.moments),
-    };
-    save(
-      new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
-      outputName(file.name, "moments.json", "moments.json"),
-    );
+  // Exact ends are a guess until their cuts are found. Whatever leaves the page waits for that.
+  const settled = async found => { for (const m of found) await onCuts(m); };
+  const saveListBtn = button("Save list", async () => {
+    if (saveListBtn.ariaBusy === "true") return;
+    const { signal } = actions, found = state.moments;
+    saveListBtn.ariaBusy = "true";
+    await settled(found);
+    saveListBtn.ariaBusy = "false";
+    if (!signal.aborted) save(new Blob([formatMomentsCsv(found)], { type: "text/csv" }), outputName(file.name, "moments.csv"), saveListBtn);
   });
 
-  exportBar.append(copyBtn, saveJsonBtn);
+  exportBar.append(copyBtn, saveListBtn);
 
   let sendTimer;
   function resetSend() {
@@ -471,13 +551,14 @@ export async function runFindMoments(ctx, files) {
     sendBtn.textContent = "Sending…";
     let ok;
     try {
+      if (!state.padSec) await settled(snapshot);
       ok = await ctx.onSendToHost?.({
         summary: formatChapters(snapshot),
         structured: {
           mode: state.mode,
           query: state.query || null,
           durationSec: Math.round(duration * 100) / 100,
-          moments: snapshot.map(({ frameIndex: _unused, ...rest }) => rest),
+          moments: snapshot.map(publicMoment),
         },
       });
     } catch {
@@ -495,22 +576,59 @@ export async function runFindMoments(ctx, files) {
     exportBar.append(sendBtn);
   }
 
-  root.append(searchForm, searchNote, refChipRow, stage, summaryRow, saveRow, listEl, exportBar);
+  root.append(searchForm, searchNote, refChipRow, stage, summaryRow, saveRow, ...(nextRow ? [nextRow] : []), listEl, exportBar);
 
   // ---- Playback wiring ----
   let rafId = 0;
   // A paused player rests on the moment's best frame, the one on its card.
   // Play then starts from the beginning of the clip.
   let resting = false;
+  const bestAt = m => frames[m.frameIndex]?.at ?? m.peakSec;
+  // Playing a moment stops where its clip stops. Moving the line drops that,
+  // and so does stopping there: the next press of Play carries on.
+  let inClip = false, stopping;
+  const pastClip = () => player.currentTime - start >= chosen()?.end;
+  function stopAtClipEnd() {
+    if (!inClip || player.paused || !pastClip()) return;
+    inClip = false;
+    player.pause();
+    stopping = carryOn(chosen(), player.currentTime).catch(() => {});
+  }
+  // An exact clip can start before its cuts are found. Waiting would use up the press that lets
+  // a phone play sound, so play from the guess and move to the real start once it is known.
+  async function followStart(m) {
+    const from = m.start;
+    await onCuts(m);
+    if (inClip && m === chosen() && m.start !== from && player.currentTime - start < Math.max(m.start, from + 1)) player.currentTime = start + m.start;
+  }
+  // At a guessed end, hold. Then play on if the scene does. At the real end the player already
+  // shows the next scene, and Save frame would save it, so go back into the clip. A browser can still
+  // show the next scene there, so look, and go back further if it does.
+  async function carryOn(m, at) {
+    await onCuts(m);
+    if (m !== chosen() || !player.paused || Math.abs(player.currentTime - at) > 0.1) return;
+    if (pastClip()) {
+      for (const t of m.end < duration ? restTimes(m, bestAt(m)) : []) {
+        const pixels = await showAt(player, start + t, wsSignal);
+        const moved = m !== chosen() || !player.paused || Math.abs(player.currentTime - start - t) > 0.01;
+        if (moved || beforeCut(m, pixels)) return;
+      }
+      return;
+    }
+    inClip = true;
+    player.play().catch(playFailed);
+  }
   function restOnMoment() {
     const m = chosen();
     resting = Boolean(m) && player.paused;
     if (!m) return;
-    player.currentTime = start + (resting ? m.peakSec : m.start);
+    inClip = !resting;
+    player.currentTime = start + (resting ? bestAt(m) : m.start);
+    if (inClip) followStart(m);
     syncClock();
   }
   function syncClock() {
-    const cur = Math.max(0, Math.min(duration, player.currentTime - start));
+    const cur = Math.max(0, Math.min(duration, jumps.time - start));
     const pct = cur / duration;
     progressBar.style.width = `${(pct * 100).toFixed(2)}%`;
     playhead.style.left = `${(pct * 100).toFixed(2)}%`;
@@ -523,6 +641,7 @@ export async function runFindMoments(ctx, files) {
   }
 
   function tickPlayback() {
+    stopAtClipEnd();
     syncClock();
     if (!player.paused) rafId = requestAnimationFrame(tickPlayback);
   }
@@ -532,7 +651,12 @@ export async function runFindMoments(ctx, files) {
       player.pause();
       return;
     }
-    if (resting) player.currentTime = start + chosen().start;
+    if (resting) {
+      player.currentTime = start + chosen().start;
+      followStart(chosen());
+    } else if (player.duration - player.currentTime < 0.1) player.currentTime = start; // Stopped just short of the end: start over.
+    // A clip shortened while paused can already be over.
+    inClip = resting || (inClip && !pastClip());
     resting = false;
     try {
       await player.play();
@@ -546,6 +670,8 @@ export async function runFindMoments(ctx, files) {
   player.onclick = togglePlay;
   syncClock();
   player.addEventListener("seeked", syncClock);
+  // Animation frames stop in a hidden tab. This does not.
+  player.addEventListener("timeupdate", stopAtClipEnd);
   player.addEventListener("play", () => {
     playBtn.innerHTML = PAUSE_SVG;
     playBtn.setAttribute("aria-label", "Pause");
@@ -564,10 +690,16 @@ export async function runFindMoments(ctx, files) {
     }
   });
   scrub.oninput = () => {
-    resting = false;
+    resting = inClip = false;
     player.currentTime = start + (duration * scrub.valueAsNumber) / 1000;
     syncClock();
   };
+
+  arrowSeek(scrub, {
+    at: () => jumps.time - start,
+    length: () => duration,
+    go: (seconds) => { player.currentTime = start + seconds; syncClock(); },
+  });
 
   ctx.cleanup(() => {
     cancelAnimationFrame(rafId);
@@ -602,8 +734,10 @@ export async function runFindMoments(ctx, files) {
     say("");
     syncSelection();
     resting = false;
+    inClip = true;
     try {
       player.currentTime = start + moment.start;
+      followStart(moment);
       syncClock();
       if (autoPlay) await player.play();
     } catch (err) {
@@ -615,7 +749,21 @@ export async function runFindMoments(ctx, files) {
   // The cards describe the clip that will be saved. Keep half-second
   // sampling boundaries visible, even though chapters use whole seconds.
   function clipTime(t) {
-    return duration >= 1 && !Number.isInteger(t) ? formatTenths(t) : formatClipTime(t, duration);
+    const tenth = Math.round(t * 10) / 10;
+    return duration >= 1 && !Number.isInteger(tenth) ? formatTenths(tenth) : formatClipTime(duration >= 1 ? tenth : t, duration);
+  }
+  const clipTimes = m => `${clipTime(m.start)} – ${clipTime(m.end)}`;
+
+  // Exact clips show at once with ends near the cut. Then each moves onto the cut, the chosen one first.
+  async function showCuts() {
+    const found = state.moments;
+    for (const m of new Set([chosen(), ...found])) {
+      await onCuts(m);
+      if (found !== state.moments || wsSignal.aborted) return;
+      const { timeRange } = cardRefs[found.indexOf(m)], { span, pin } = markerRefs[found.indexOf(m)];
+      timeRange.textContent = clipTimes(m);
+      placeMarker(span, pin, m, duration, clipTime);
+    }
   }
 
   function renderRefChip() {
@@ -641,34 +789,7 @@ export async function runFindMoments(ctx, files) {
   }
 
   function renderTimelineMarkers() {
-    spansLayer.replaceChildren();
-    pinsLayer.replaceChildren();
-    markerRefs = [];
-    if (!(duration > 0)) return;
-
-    state.moments.forEach((m, idx) => {
-      const selected = idx === state.selectedIndex;
-      const startPct = Math.max(0, Math.min(100, (m.start / duration) * 100));
-      const endPct = Math.max(startPct + 0.8, Math.min(100, (m.end / duration) * 100));
-      const span = el("div", selected ? "fm-span is-active" : "fm-span");
-      span.style.left = `${startPct.toFixed(2)}%`;
-      span.style.width = `${Math.max(0.8, endPct - startPct).toFixed(2)}%`;
-      spansLayer.append(span);
-
-      const pinPct = Math.max(1, Math.min(99, (m.peakSec / duration) * 100));
-      const pin = el("button", selected ? "fm-pin is-active" : "fm-pin");
-      pin.type = "button";
-      pin.style.left = `${pinPct.toFixed(2)}%`;
-      pin.setAttribute("aria-pressed", selected ? "true" : "false");
-      pin.setAttribute("aria-label", `Jump to moment ${idx + 1} at ${clipTime(m.start)} (${m.reason})`);
-      pin.title = `${clipTime(m.start)} · ${m.reason}`;
-      pin.onclick = (event) => {
-        event.stopPropagation();
-        jumpToMoment(idx, true);
-      };
-      pinsLayer.append(pin);
-      markerRefs.push({ span, pin });
-    });
+    markerRefs = drawMarkers(spansLayer, pinsLayer, state.moments, state.selectedIndex, duration, clipTime, idx => jumpToMoment(idx, true));
   }
 
   function renderResults() {
@@ -678,15 +799,20 @@ export async function runFindMoments(ctx, files) {
 
     const count = state.moments.length;
     const best = state.mode === "highlights";
-    if (count) summaryText.textContent = `${count} ${best ? "best " : ""}${count === 1 ? "moment" : "moments"} found`;
+    // Too weak to call found, or nothing at all. The closest cards stay, each marked as possible.
+    // Someone may have typed words that are said in the video, so say what a search looks at.
+    if (state.mode === "query" && (state.moments[0]?.confidence ?? "low") === "low") summaryText.textContent = "No clear match. It looks at pictures, not speech.";
+    else if (count) summaryText.textContent = `${count} ${best ? "best " : ""}${count === 1 ? "moment" : "moments"} found`;
     else if (best) summaryText.textContent = "No standout moments detected";
-    else summaryText.textContent = state.mode === "image" ? "No close visual match for this photo" : "No close matches";
+    else summaryText.textContent = "No close visual match for this photo";
 
     copyBtn.disabled = count === 0;
-    for (const btn of [saveClipBtn, saveFrameBtn]) btn.disabled = !count || btn.ariaBusy === "true";
+    for (const btn of [saveClipBtn, saveFrameBtn]) btn.disabled = !count || (btn.disabled && btn.ariaBusy === "true");
+    showSaveAll();
+    if (nextRow) nextRow.hidden = !count;
     say("");
     searchNote.textContent = "";
-    saveJsonBtn.disabled = count === 0;
+    saveListBtn.disabled = count === 0;
     resetSend();
 
     listEl.replaceChildren();
@@ -721,7 +847,7 @@ export async function runFindMoments(ctx, files) {
 
       const body = el("div", "fm-card-body");
       const top = el("div", "fm-card-top");
-      const timeRange = el("span", "fm-time", `${clipTime(m.start)} – ${clipTime(m.end)}`);
+      const timeRange = el("span", "fm-time", clipTimes(m));
       top.append(timeRange);
       // The order already ranks the moments. Only a doubtful match needs a word.
       if (state.mode !== "highlights" && m.confidence === "low") top.append(el("span", "fm-badge", m.reason));
@@ -731,27 +857,43 @@ export async function runFindMoments(ctx, files) {
 
       card.append(mainBtn);
       listEl.append(card);
-      cardRefs.push({ card, mainBtn });
+      cardRefs.push({ card, mainBtn, timeRange });
     });
+    if (!state.padSec) showCuts();
   }
 
   // ---- Search handlers ----
   let searchGen = 0;
+  let lastAsk = Promise.resolve();
+
+  // The last search wins. Each waits for the one before it, so of several typed
+  // during a slow search only the last reaches the model.
+  function ask(gen, type, payload, transfer) {
+    const turn = lastAsk.then(() => gen === searchGen ? workerClient.call(type, payload, transfer, actions.signal) : null);
+    lastAsk = turn.catch(() => {});
+    return turn;
+  }
+
+  // Find stays pressable, because a disabled one stops Enter as well.
+  function searching(on) {
+    findBtn.ariaBusy = String(on);
+  }
 
   function showMatches(embedding) {
     state.lastQueryEmbed = embedding;
+    // A search asks for one thing, so its clip is just that. A choice made by hand stays.
+    if (!state.padPicked) setPad(embedding ? 0 : 2);
     state.moments = rankCurrentMoments();
     state.selectedIndex = 0;
     state.selectedPeak = null;
     resting = false;
     renderResults();
-    if (embedding) restOnMoment();
+    restOnMoment();
   }
 
   function stopSearch() {
     searchGen++;
-    state.searching = false;
-    findBtn.disabled = false;
+    searching(false);
   }
 
   ctx.onInterrupt?.(() => {
@@ -780,34 +922,29 @@ export async function runFindMoments(ctx, files) {
     }
     if (wsSignal.aborted) return;
     const gen = ++searchGen;
-    state.searching = true;
-    findBtn.disabled = true;
+    searching(true);
     try {
-      const { embeddings } = await workerClient.call("encodeText", { queries: [q] }, [], actions.signal);
+      const found = await ask(gen, "encodeText", { queries: [q] }, []);
       if (wsSignal.aborted || gen !== searchGen) return;
       state.mode = "query";
       state.query = q;
       state.refPhotoName = "";
       state.refPhotoPreview = "";
-      showMatches(embeddings);
+      showMatches(found.embeddings);
     } catch (err) {
       if (!isAbortError(err, wsSignal) && gen === searchGen) {
         reportError("model_infer", err, { tool: "find-moments" });
         searchNote.textContent = "Could not search for that. Press Find to try again.";
       }
     } finally {
-      if (gen === searchGen) {
-        state.searching = false;
-        findBtn.disabled = false;
-      }
+      if (gen === searchGen) searching(false);
     }
   }
 
   async function runImageSearch(photoFile) {
     if (!photoFile || wsSignal.aborted) return;
     const gen = ++searchGen;
-    state.searching = true;
-    findBtn.disabled = true;
+    searching(true);
     try {
       const kind = photoFile.size ? await incompleteImage(photoFile) : null;
       if (wsSignal.aborted || gen !== searchGen) return;
@@ -820,14 +957,14 @@ export async function runFindMoments(ctx, files) {
       }
       const { pixels, preview } = await rasterReferenceImage(photoFile, actions.signal);
       if (wsSignal.aborted || gen !== searchGen) return;
-      const { embedding } = await workerClient.call("encodeImage", { pixels }, [pixels.buffer], actions.signal);
+      const found = await ask(gen, "encodeImage", { pixels }, [pixels.buffer]);
       if (wsSignal.aborted || gen !== searchGen) return;
       state.mode = "image";
       state.query = "";
       queryInput.value = "";
       state.refPhotoName = photoFile.name;
       state.refPhotoPreview = preview;
-      showMatches(embedding);
+      showMatches(found.embedding);
     } catch (err) {
       if (!isAbortError(err, wsSignal) && gen === searchGen) {
         reportError("input_decode", err, { tool: "find-moments" });
@@ -836,10 +973,7 @@ export async function runFindMoments(ctx, files) {
           : "Could not match this photo. Try a JPG, PNG, WebP or HEIC.";
       }
     } finally {
-      if (gen === searchGen) {
-        state.searching = false;
-        findBtn.disabled = false;
-      }
+      if (gen === searchGen) searching(false);
     }
   }
 
@@ -858,6 +992,7 @@ export async function runFindMoments(ctx, files) {
   };
 
   renderResults();
+  restOnMoment();
   ctx.measure?.("find_moments_results", state.moments.length || 1, state.moments.length ? 0 : 1);
   ctx.show(root);
 }

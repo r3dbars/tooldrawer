@@ -23,7 +23,7 @@ async function setup(t, videoModel, models = [{ url: ONE, sha256: "a", bytes: 5 
   await writeFile(path.join(dir, "package.json"), '{"type":"module"}');
   for (const name of ["video-server.mjs", "errors.mjs"]) await copyFile(path.join(CORE, name), path.join(core, name));
   await writeFile(path.join(core, "video-assets.mjs"),
-    "export const VIDEO_MODELS = [], hooks = {}; export const videoModel = (...args) => hooks.videoModel(...args);");
+    "export const VIDEO_MODELS = [], hooks = {}; export const announceVideoModels = async () => {}; export const videoModel = (...args) => hooks.videoModel(...args);");
   for (const name of RUNTIME) await writeFile(path.join(runtime, name), "/* " + name + " */ self.ran = true;");
   await writeFile(path.join(dir, "secret.txt"), "private");
   const stub = await import(pathToFileURL(path.join(core, "video-assets.mjs")));

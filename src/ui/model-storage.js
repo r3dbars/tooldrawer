@@ -180,6 +180,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
         if (failure || remaining?.state === "unknown" || (target.repair && !remaining)) {
           message = failure === "busy" ? "A tool or download is busy. Try again when it finishes." :
             failure === "cancelled" ? "Repair stopped. Completed files are kept." :
+            failure === "quota_exceeded" ? "There isn’t enough storage. Free some space and try again." :
             failure === "stale" ? "Storage changed. Check the list before trying again." : unconfirmed;
           retry.hidden = false;
         } else if (target.repair) {

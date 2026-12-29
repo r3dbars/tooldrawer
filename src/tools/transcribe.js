@@ -1,25 +1,26 @@
+import { wasReported } from "../telemetry/reported.js";
 import { allowDownload, sampleBucket } from "./model-storage.js";
 import { handheld } from "./device.js";
 import { processingMeter, showTransfer } from "../ui/components/model-progress.js";
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon, revealSendError } from "../ui/components/controls.js";
-import { audioFallback, NO_AUDIO_TRACK } from "./mp4-audio.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
-import { copyResult, editGuard, fadeMore, focusIfLost } from "./controls.js";
-import { begin, fileRejected, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
+import { copyResult, editGuard, fadeMore, focusIfLost, followWords } from "./controls.js";
+import { begin, fileRejected, firstValue, inputGiven, metric, outcome, rememberRetry, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, loadsEarly, recordBlock } from "./capabilities.js";
 import { cutsInSteps, sameSamples, speechSpan, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixInSteps } from "./mono.js";
-import { CHECKING, UNCHECKED } from "./check-text.js";
+import { CHECKING, NO_AUDIO_TRACK, UNCHECKED } from "./check-text.js";
 import { assetBase } from "./asset-base.js";
 import { exampleLanding } from "../search-paths.js";
 import { DOWNLOAD_SIZE } from "./drawers.js";
 import { MAX_FILE_MB, MAX_RECORDING_MINUTES } from "./limits.js";
-import { outputName, resetPicker, save } from "./controls.js";
+import { resetPicker, save } from "./controls.js";
+import { outputName } from "./output-name.js";
 import { quoteReview } from "./quote-review.js";
-import { tick } from "../ui/sfx.js";
+import { fadeEffects, tick } from "../ui/sfx.js";
 
-import { createEngine, modelError, helperCount } from "./engine.js";
+import { createEngine, modelError, helperCount, loadTitle } from "./engine.js";
 
 // JFK inaugural address, 11 s. Same public sample as Xenova/transformers.js-docs
 // (resolve/main/jfk.wav), downmixed to the model's 16 kHz mono input rate.
@@ -29,8 +30,13 @@ const SAMPLES = {
   "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" },
 };
 const TARGET_SR = 16000;
+// A paragraph ends where a sentence does, or after about a minute.
+const SENTENCE_END = /[.?!…]["'”’)]*$/, PARAGRAPH_SECONDS = 60;
 // Moonshine cannot read less than about 0.06 s, and 0.1 s holds no word. The CLI has the same floor.
 const MIN_SAMPLES = 1600;
+const HOLLOW_BYTES = 4096, NO_SOUND = "No audio captured. Try recording a longer clip.";
+// Cancel keeps a recording longer than this. A shorter one is a slip of the thumb.
+const KEEP_SECONDS = 3;
 // A file this large can take a second or more to decode, about four minutes of
 // ordinary MP3. Its opening is worth hearing while the rest decodes.
 const LONG_BYTES = 4e6;
@@ -68,7 +74,7 @@ async function decodeTo16kMono(arrayBuffer, blob) {
     // AAC track on its own. decodeAudioData detaches arrayBuffer, so re-read
     // from the Blob only on this fallback path instead of cloning up front.
     const fallbackBytes = blob ? await blob.arrayBuffer().catch(() => null) : null;
-    const adts = fallbackBytes ? audioFallback(fallbackBytes) : null;
+    const adts = fallbackBytes ? await (await wavInput()).rescueAudio(fallbackBytes) : null;
     if (!adts) throw err;
     decoded = await new OfflineAudioContext(1, 1, TARGET_SR).decodeAudioData(adts);
   }
@@ -118,10 +124,11 @@ export function createTranscribeTool({
   // What was heard of a recording before Stop, and the engine run still going for it.
   let heard = null, hearing = Promise.resolve();
   let job, micTimer, failedTake;
+  // The recording under way, and what it still needs once the recorder hands over its sound.
+  let live = null, awake = null;
   let micRevision = 0;
   let resultRevision = 0, sending = false;
   let recTimer = 0;
-  let recStart = 0;
   let recLimit = 0;
 
   const toolId = "transcribe";
@@ -136,7 +143,7 @@ export function createTranscribeTool({
         <div class="tx-screen">
           <div class="meter" id="tx-meter" aria-hidden="true"></div>
           <span class="tx-sub">Recording <span id="tx-recTime" role="timer">0:00</span></span>
-          ${site ? `<p id="tx-formats">Turn English audio or video into text you can copy or download.</p>` : `
+          ${site ? `<p id="tx-formats">Turn English audio or video into text you can copy or save.</p>` : `
             <div class="tx-intake-copy">
               <span id="tx-formats">Audio or video · English</span>
               <small class="tx-size">About ${DOWNLOAD_SIZE.transcribe} on first use</small>
@@ -170,8 +177,10 @@ export function createTranscribeTool({
         ${textExports("tx", site ? "Save TXT" : "TXT", { share: !site, compact: !site })}
       </div>
 
-      <div class="err" role="alert" id="tx-err" hidden></div>
-      ${recovery("tx", "Recording kept in this tab", "Transcribe again")}
+      <div class="tx-trouble">
+        <div class="err" role="alert" id="tx-err" hidden></div>
+        ${recovery("tx", "Recording kept in this tab", "Transcribe again")}
+      </div>
     </div>
   `;
 
@@ -204,7 +213,7 @@ export function createTranscribeTool({
   const cancelBtn = $("#tx-cancel");
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
-  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), msg => showError(msg, "alert", "replay"), site);
+  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), msg => showError(msg, "alert", "replay"), site, light);
   // Fixed labels for the capture and replay controls a person used. No text,
   // names or positions.
   const control = action => metric("audio_control", action, { tool: "transcribe" });
@@ -246,21 +255,41 @@ export function createTranscribeTool({
   // Each paragraph's time plays the original from there, so a name or number
   // can be checked by ear. The text, Copy and TXT stay the same.
   function showTranscript(text) {
-    outputEl.replaceChildren(...text.split(/^(\[\d{2,}:\d{2}\])/m).map(part => {
-      const at = /^\[(\d+):(\d{2})\]$/.exec(part);
-      if (!at) return part;
+    const [intro, ...timed] = text.split(/^\[(\d{2,}):(\d{2})\]/m);
+    outputEl.replaceChildren(intro);
+    parts = [];
+    for (let i = 0; i < timed.length; i += 3) {
+      const mark = timed[i] + ":" + timed[i + 1], at = timed[i] * 60 + +timed[i + 1];
       const button = document.createElement("button");
       button.type = "button";
       button.className = "tx-at";
-      button.textContent = part;
-      button.setAttribute("aria-label", "Play from " + part.slice(1, -1));
+      button.textContent = `[${mark}]`;
+      button.setAttribute("aria-label", "Play from " + mark);
       button.onclick = () => {
-        audio.currentTime = Number(at[1]) * 60 + Number(at[2]);
+        audio.currentTime = at;
         replay?.("seek");
         if (audio.paused && !audio.starting) $("#tx-play").click();
       };
-      return button;
-    }));
+      const part = document.createElement("span");
+      part.append(button, timed[i + 2]);
+      outputEl.append(part);
+      parts.push([at, part]);
+    }
+    lit = null;
+    light(audio.currentTime);
+  }
+  // The paragraph being spoken lights up. It scrolls into view inside the box,
+  // unless someone has moved away from the last one to read elsewhere.
+  const follow = followWords(outputEl);
+  let parts = [], lit = null;
+  function light(now) {
+    const next = now && !audio.ended ? parts.findLast(([at]) => at <= now)?.[1] : null;
+    if (next === lit) return;
+    const box = outputEl.getBoundingClientRect(), last = lit?.getBoundingClientRect();
+    lit?.classList.remove("tx-lit");
+    next?.classList.add("tx-lit");
+    lit = next;
+    if (!last || last.bottom > box.top && last.top < box.bottom) follow(next);
   }
   const edit = $("#tx-edit"), editor = $("#tx-editor");
   const cancelEdit = $("#tx-edit-cancel");
@@ -307,10 +336,50 @@ export function createTranscribeTool({
     closeEditor();
   };
   function discardEdits() {
+    if (typing()) ask("Lose your corrections?", dropEdits, "Lose them");
+    else dropEdits();
+  }
+  function dropEdits() {
     tdControl("transcribe.edit_cancel", { tool: toolId, ...editShape(lastTranscript, editor.value) });
     closeEditor();
   }
   cancelEdit.onclick = discardEdits;
+  // On the website the two big keys make room for a result. Start over brings them back.
+  let again;
+  if (typeof __SITE_BUILD__ !== "undefined") {
+    let closed = -1000;
+    again = document.createElement("button");
+    again.type = "button";
+    again.className = "ghost";
+    again.id = "tx-again";
+    again.textContent = "Start over";
+    again.dataset.tdControl = "studio.start_over";
+    again.onclick = () => {
+      // Cancel edit was in this place. A second press on it is not a wish to start over.
+      if (performance.now() - closed < 500) return;
+      if (!askFirst(startOver, "Start over", "Start over and lose this transcript?")) startOver();
+    };
+    cancelEdit.addEventListener("click", () => { closed = performance.now(); });
+    // Save edits stays where Edit text was, and Cancel edit takes the place of Start over.
+    edit.after(cancelEdit);
+    edit.after(again);
+  }
+  function startOver() {
+    pauseReplay();
+    clearAudio();
+    resetActions();
+    resetExports();
+    hasTranscript = edited = unsaved = false;
+    showTranscript(lastTranscript = "");
+    resultWrap.hidden = true;
+    showError("");
+    // A recording that was kept is still on offer.
+    if (!failedTake?.kind) keepTake(null);
+    container.querySelector(".td-feedback")?.remove();
+    pickBtn.focus();
+  }
+  // Where the keyboard goes when a job stops. With a result on the website, the big keys are away.
+  const resting = key => !again || !hasTranscript ? key : editor.hidden ? outputEl : edit;
   editor.onkeydown = e => {
     if (e.isComposing) return;
     const saveEdits = e.key === "Enter" && (e.metaKey || e.ctrlKey);
@@ -338,7 +407,7 @@ export function createTranscribeTool({
   }
   function updateMeta() {
     const count = lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
-    showMeta(lastLabel, ` · ${count} ${count === 1 ? "word" : "words"}`);
+    showMeta(lastLabel, ` · ${count.toLocaleString("en-US")} ${count === 1 ? "word" : "words"}`);
     actionsDisabled = !count || !editor.hidden;
     resetExports();
     for (const button of nextTools.children) button.disabled = actionsDisabled;
@@ -363,7 +432,7 @@ export function createTranscribeTool({
     }
     if (onOpenInVoice) {
       const read = addAction("Read aloud", () => {
-        tick(true);
+        tick();
         onOpenInVoice(lastTranscript.replace(/\[\d{2,}:\d{2}\]\s*/g, ""));
       }, "transcribe.open_voice");
       read.id = "tx-readBtn";
@@ -374,7 +443,7 @@ export function createTranscribeTool({
   const txtBtn = $("#tx-txtBtn");
   const sendBtn = $("#tx-sendBtn");
   const exportButtons = root.querySelectorAll(".tx-deck-acts button");
-  const errEl = $("#tx-err");
+  const errEl = $("#tx-err"), trouble = $(".tx-trouble");
 
   // The idle waveform is decorative. During capture, show only actual mic levels.
   let meterContext, meterTimer;
@@ -409,16 +478,13 @@ export function createTranscribeTool({
 
   let errorSource;
   function showError(msg, role = "alert", source) {
-    errorSource = source;
+    errorSource = trouble.dataset.source = source || "";
     if (!msg) {
       errEl.hidden = true;
       errEl.textContent = "";
       errEl.setAttribute("role", "alert");
       // Send and Copy errors belong beside the transcript again.
-      if (!site && recoveryPanel.nextElementSibling === resultWrap) {
-        resultWrap.after(errEl);
-        errEl.after(recoveryPanel);
-      }
+      if (!site && trouble.nextElementSibling === resultWrap) resultWrap.after(trouble);
     } else {
       announce("");
       errEl.setAttribute("role", role);
@@ -467,7 +533,7 @@ export function createTranscribeTool({
   }
 
   function flashDone(btn) {
-    tick(true);
+    tick();
     confirmAction(btn, status);
   }
 
@@ -492,6 +558,7 @@ export function createTranscribeTool({
     pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
+    showKept();
     onBusyChange?.(on);
   }
 
@@ -500,22 +567,33 @@ export function createTranscribeTool({
   const recoveryPanel = $("#tx-recovery"), [keptNote, retryBtn, discardBtn] = recoveryPanel.children;
   const recordingNote = keptNote.textContent, recordingRetry = retryBtn.textContent;
   function keepTake(take) {
+    if (take?.kind && !take.unheard) take.resume ??= rememberRetry(toolId);
     failedTake = take;
-    recoveryPanel.hidden = !take;
+    showKept();
     if (!take) return;
     keptNote.textContent = take.kind ? recordingNote : take.blob ? "Your file is still here" : "";
-    retryBtn.textContent = take.kind ? recordingRetry : "Retry";
+    retryBtn.textContent = !take.kind ? "Retry" : take.unheard ? "Transcribe it" : recordingRetry;
     discardBtn.hidden = !take.kind;
   }
+  // Out of sight while a file is transcribed or the browser asks for the microphone.
+  function showKept() {
+    recoveryPanel.hidden = !failedTake || busy || !!recorder;
+  }
+  // A file can be chosen again and a recording cannot, so a file never takes its place.
+  function offerAgain(take) {
+    keepTake(failedTake?.kind && !take?.kind ? failedTake : take);
+  }
   retryBtn.onclick = () => {
-    if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind, {retry:true}, failedTake.via);
+    if (!failedTake) return;
+    const { blob, name, kind, via } = failedTake;
+    void transcribe(blob, name, kind, failedTake, via);
   };
   discardBtn.onclick = () => {
     if (failedTake) forRun()("take_discard");
     keepTake(null);
     showError("");
     announce("Recording discarded");
-    recBtn.focus();
+    resting(recBtn).focus();
   };
 
   function cancelJob() {
@@ -529,17 +607,17 @@ export function createTranscribeTool({
     setProgress(null);
     sourceStatus();
     // Cancelling the work keeps a finished recording until it is used or discarded.
-    keepTake(take);
+    offerAgain(take);
   }
   cancelBtn.addEventListener("click", () => {
     if (job) cancelJob();
     else {
       // A cancelled job already ends its run. Record which take was given up.
-      if (recorder || busy) control(recorder ? "record_discard" : "mic_cancel");
-      stopRecording();
+      if (recorder || busy) control(!recorder ? "mic_cancel" : worthKeeping() ? "record_keep" : "record_discard");
+      stopRecording(false, true);
     }
     // Cancel hides itself. Keep keyboard focus on the next take.
-    recBtn.focus();
+    resting(recBtn).focus();
     announce("Cancelled");
   });
 
@@ -548,27 +626,47 @@ export function createTranscribeTool({
   }
 
   const ask = editGuard("transcribe");
+  // Words nobody has copied or saved yet: corrections, or the transcript of a
+  // recording, which has no file to go back to. A chosen file can be run again.
+  let unsaved = false;
+  const typing = () => !editor.hidden && editor.value !== lastTranscript;
+  const corrected = () => typing() || edited && !!lastTranscript.trim();
+  // Asks before anything replaces them, and returns true if it did.
+  // how: the button that goes ahead, for a new recording or Start over. lead: what Start over asks.
+  function askFirst(go, how, lead) {
+    // Only a new recording takes the place of one that was kept.
+    const kept = how && !lead && failedTake?.kind;
+    const too = kept ? " The recording you kept will go too." : "";
+    if (corrected()) ask((lead || "Replace your corrected transcript?") + " Copy it or save the TXT first to keep your changes." + too,
+      go, how || "Replace transcript");
+    else if (unsaved) ask((lead || (how ? "Record over your last recording?" : "Replace the transcript of your last recording?")) +
+      " Copy it or save the TXT first to keep it." + too, go, how || "Replace it", "Keep it");
+    else if (kept) ask("Record over the recording you kept? Transcribe it first to keep its words.", go, how, "Keep it");
+    else return false;
+    return true;
+  }
+  if (site) globalThis.addEventListener?.("beforeunload", event => {
+    if (!recorder && !job?.take && !failedTake?.kind && !unsaved && !corrected()) return;
+    event.preventDefault();
+    // Older browsers only look at this.
+    event.returnValue = true;
+  });
   function replacementError(message) {
     // Restoring a long transcript can push the explanation and Retry off
     // the bottom of the card. Keep them by Choose audio on a failed import.
-    if (!site && hasTranscript) {
-      resultWrap.before(errEl);
-      resultWrap.before(recoveryPanel);
-    }
-    showError(hasTranscript ? message + " Your previous transcript is still here." : message);
+    if (!site && hasTranscript) resultWrap.before(trouble);
+    showError(lastTranscript ? message + " Your previous transcript is still here." : message, "alert", "file");
   }
   // via: how a file arrived when the caller knows (drop, other). Never sent as text.
-  async function transcribe(source, filename, kind, extra, via, confirmed = false) {
-    if (busy || recorder || !canTranscribeHere()) return;
-    if (!confirmed && (edited || (!editor.hidden && editor.value !== lastTranscript))) {
-      // A finished microphone take must also survive choosing Keep editing.
-      if (kind === "mic") keepTake({ blob: source, name: filename, kind });
-      return ask("Replace your corrected transcript? Copy it or download a TXT first to keep your changes.",
-        () => transcribe(source, filename, kind, extra, via, true), "Replace transcript");
-    }
+  async function transcribe(source, filename, kind, keptInput, via, confirmed = false) {
+    if (busy || recorder) return;
+    if (!canTranscribeHere()) return;
+    if (!confirmed && askFirst(() => transcribe(source, filename, kind, keptInput, via, true))) return;
     if (typeof __SITE_BUILD__ !== "undefined" && !engine.ready && !allowDownload("transcribe")) return;
     // Time to first value: a retry keeps the clock of a take with no words yet.
-    inputGiven(toolId, kind === "mic" ? kind : !source ? "sample" : via || "file", { keep: !!extra?.retry });
+    const retry = keptInput && !keptInput.unheard;
+    keptInput?.resume?.();
+    inputGiven(toolId, kind === "mic" ? kind : !source ? "sample" : via || "file", { keep: retry });
     const warmStart = engine.ready;
     // Moonshine runs on the CPU, in WebAssembly or (Grok Bot) plain JavaScript.
     const backend = speech.backend = javascript() ? "javascript" : "wasm";
@@ -577,9 +675,10 @@ export function createTranscribeTool({
     // Keep the last result and its recording together until a new one is
     // ready. A bad file, a cancelled run or a failed model can then go back.
     pauseReplay();
-    keepTake(null);
+    if (kind || !failedTake?.kind) keepTake(null);
     // Moonshine runs on the CPU. Name it so a run never inherits another tool's backend.
-    const finish = begin("transcribe", kind || (source ? "file" : "sample"), { warm: engine.ready, backend, ...extra });
+    const finish = begin("transcribe", kind || (source ? "file" : "sample"),
+      { warm: engine.ready, backend, retry: retry || undefined }, { keepResult: hasTranscript });
     const stats = {stage:"read",model:"moonshine",backend,chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
     // Whether a failure was already reported where it happened. The engine
@@ -598,15 +697,21 @@ export function createTranscribeTool({
       more = new Promise(resolve => { ring = resolve; });
     };
     call();
-    current.signal.addEventListener("abort", call, { once: true });
-    const early = kind === "mic" && !extra?.retry ? heard : null;
+    // Cancel makes the previous transcript immediately exportable, even if
+    // the old file read has not settled yet. Finish before restoring its keys.
+    current.signal.addEventListener("abort", () => {
+      finish("cancelled", stats);
+      call();
+    }, { once: true });
+    const early = kind === "mic" && !keptInput ? heard : null;
     heard = null;
     let pcm, done = false;
     setBusy(true);
     showError("");
     resetExports();
     resultWrap.hidden = true;
-    let failure = source ? "Could not read the file. Try choosing it again." :
+    const unread = "Could not read the file. Try choosing it again.";
+    let failure = source ? unread :
       "Could not load the sample. Check your connection or choose a file.";
     // A stuck read or decode ends with an honest error instead of spinning forever.
     const expire = () => {
@@ -615,7 +720,7 @@ export function createTranscribeTool({
         Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId, backend });
       finish("timeout",stats);
       cancelJob();
-      keepTake(take ?? (fromSample ? again : null));
+      offerAgain(take ?? (fromSample ? again : null));
       replacementError(failure);
     }, limit = 45000 + (source?.size || 0) / 2000; // Reading and decoding are local: give a large file 0.5 s more per MB.
     let timeout = setTimeout(expire, limit);
@@ -638,7 +743,7 @@ export function createTranscribeTool({
         }
       }
       // Load while reading and decoding. A take's load began with the recording.
-      engine.preload(kind !== "mic" || !!extra?.retry);
+      engine.preload(kind !== "mic" || !!keptInput);
       let sampleCache, sampleCopy;
       const sampleUrl = sampleInfo?.url;
       if (!source) {
@@ -665,6 +770,7 @@ export function createTranscribeTool({
         throw Object.assign(new Error("File too large to read"), { code: "too_large" });
       }
       const segments = [], texts = [], queue = [];
+      let begun = 0;
       let cuts = [0], head = 0, totalChunks = Infinity, durationSec, round = 0, before = 0, decoded = false;
       let heardAudio = false;
       let shown = 0;
@@ -692,7 +798,16 @@ export function createTranscribeTool({
       const flush = () => {
         for (; texts[shown] !== undefined; shown++) {
           const text = texts[shown];
-          if (text) segments.push(totalChunks > 1 ? `[${fmtPad(cuts[shown] / TARGET_SR)}] ${text}` : text);
+          if (!text) continue;
+          const last = segments.length - 1;
+          // Someone who talks without pausing is cut mid-sentence. Finish the
+          // sentence in the same paragraph, unless that runs past a minute.
+          if (last >= 0 && texts[shown - 1] && !SENTENCE_END.test(segments[last]) && cuts[shown + 1] - begun <= PARAGRAPH_SECONDS * TARGET_SR) {
+            segments[last] += " " + text;
+            continue;
+          }
+          begun = cuts[shown];
+          segments.push(totalChunks > 1 ? `[${fmtPad(begun / TARGET_SR)}] ${text}` : text);
         }
         if (shown < totalChunks) {
           if (segments.length) {
@@ -757,11 +872,11 @@ export function createTranscribeTool({
                 meter.reset();
                 showTransfer(progLabel, event.transfer);
               } else {
-                const mb = Math.round(event.mb || 0);
+                const mb = Math.round(event.transfer?.received / 1e6 || event.mb || 0);
+                const label = loadTitle(event);
                 // A card without Web Crypto checks the download natively, with no byte counts.
-                setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : event.phase === "buffered-download"
-                  ? "Loading speech model…" : "Preparing transcription…", "Loading speech model");
-                onStatus?.({ strong: "Loading", rest: " · speech model" });
+                setProgress(8 + Math.min(35, mb), label + (mb ? ` · ${mb} MB` : "…"), label);
+                onStatus?.({ strong: label });
               }
             } : undefined);
             res = await hear(from, to);
@@ -917,6 +1032,7 @@ export function createTranscribeTool({
       lastTranscript = segments.join("\n\n");
       lastLabel = site && kind === "mic" ? "Recording" : sampleInfo?.meta || filename;
       const words = updateMeta();
+      unsaved = kind === "mic" && words > 0;
       if (!words) showMeta(lastLabel);
       if (site) $(".tx-deck-acts").hidden = !words;
       edit.hidden = !words;
@@ -935,12 +1051,14 @@ export function createTranscribeTool({
       stats.words = words;
       stats.silent = !heardAudio || undefined;
       finish(words ? "ready" : "empty",stats);
-      onResult?.({ tool: container.dataset.panel });
+      onResult?.(!words);
     } catch (err) {
       if (job !== current) return;
       // The model can fail while the file still decodes. Its own message fits then.
       if (reported) failure = null;
       else if ([NO_AUDIO_TRACK, UNCHECKED].includes(err?.message)) failure = err.message;
+      // The check itself loaded, so the file could not be read. It may have moved.
+      else if (failure === UNCHECKED) failure = unread;
       // Retry should fetch a new copy only when the saved audio itself failed.
       if (failure && cacheToRepair) cacheToRepair.delete(sampleInfo.url).catch(error =>
         reportError("storage", error, { tool: toolId, err_site: "sample_cache" }));
@@ -959,8 +1077,11 @@ export function createTranscribeTool({
       if (failure) engine.cancel();
       setProgress(null);
       // With a `failure` of its own, the file could not be read or decoded.
-      keepTake(take ?? (fromSample || !failure || failure === UNCHECKED ? again : null));
+      // A recording cut off before its first sound is a header and nothing else.
+      const hollow = kind === "mic" && stats.stage === "decode" && source.size < HOLLOW_BYTES;
+      if (hollow) failure = NO_SOUND;
       finish("failed",stats,cause);
+      offerAgain(hollow ? null : take ?? (fromSample || !failure || failure === UNCHECKED ? again : null));
       if (!failure) recordBlock("transcribe", "model-run");
       replacementError(failure || modelError(err, isStandalone() || "linked"));
       if (!failure && !isStandalone()) errEl.append(" Open ", browserLink(), " to try in a browser.");
@@ -981,7 +1102,7 @@ export function createTranscribeTool({
         job = null;
         setBusy(false);
         onStatus?.("Your recording stays on this device");
-        if (!container.hidden) focusIfLost(done ? outputEl : !recoveryPanel.hidden && retryBtn);
+        if (!container.hidden) focusIfLost(done ? outputEl : recoveryPanel.hidden ? resting(pickBtn) : retryBtn);
       }
     }
   }
@@ -993,60 +1114,42 @@ export function createTranscribeTool({
       return;
     }
     // Refuse a known bad selection before clearing a result or loading speech.
-    if (file.size === 0) {
-      fileRejected(toolId, "empty_input");
-      return replacementError("Empty file. Choose another copy.");
-    }
+    // Retry under this message would run the file before it. A recording has a panel of its own.
+    const refuse = (code, message) => {
+      fileRejected(toolId, code);
+      offerAgain(null);
+      replacementError(message);
+    };
+    if (file.size === 0) return refuse("empty_input", "Empty file. Choose another copy.");
     if (!looksLikeMedia(file)) {
-      fileRejected(toolId, "unsupported_format");
       control("file_unsupported");
-      return replacementError("Choose an audio or video file such as MP3, WAV, M4A, MP4, MOV or WebM.");
+      return refuse("unsupported_format", "Choose an audio or video file such as MP3, WAV, M4A, MP4, MOV or WebM.");
     }
-    if (file.size > MAX_FILE_MB * 2 ** 20) {
-      fileRejected(toolId, "too_large");
-      return replacementError(`This file is over ${MAX_FILE_MB} MB. Choose a shorter recording or an audio-only copy.`);
-    }
+    if (file.size > MAX_FILE_MB * 2 ** 20) return refuse("too_large", `This file is over ${MAX_FILE_MB} MB. Choose a shorter recording or an audio-only copy.`);
     return transcribe(file, file.name, undefined, undefined, via);
   }
 
   // ---------- Live Mic Recording ----------
-  // On a computer, hear a long recording while the person is still speaking, so
-  // little is left to do after Stop. Only chunks that nothing said later can
-  // change are heard, and the job keeps them only if the finished recording has
-  // the same samples there. Decode less often as the recording grows.
-  async function hearAlong(recording, parts) {
-    const mine = heard = { pcm: null, cuts: [0], texts: [] };
-    const live = () => recorder === recording && recording.state === "recording" && heard === mine;
-    for (let due = 30; ;) {
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      // The type is only known once the recorder runs. WebM can be decoded as it grows.
-      if (!live() || !/webm/.test(recording.mimeType)) return;
-      const seconds = (performance.now() - recStart) / 1000;
-      if (seconds < due || !engine.ready) continue;
-      due = Math.max(seconds + 25, seconds * 1.1);
-      const written = new Promise(resolve => recording.addEventListener("dataavailable", resolve, { once: true }));
-      recording.requestData();
-      await written;
-      const opening = await decodeTo16kMono(await new Blob(parts).arrayBuffer());
-      const cuts = await cutsInSteps(opening, TARGET_SR, breathe, true);
-      const same = mine.cuts.every((cut, i) => cut === cuts[i]) && await sameSamples(mine.pcm, opening, mine.cuts.at(-1), breathe);
-      if (!same || !live()) return;
-      mine.pcm = opening;
-      for (let i = mine.cuts.length - 1; i < cuts.length - 1 && live(); i++) {
-        mine.cuts.push(cuts[i + 1]);
-        // A chunk with no words is left for the job, which tries it a second way.
-        hearing = engine.run(opening.slice(cuts[i], cuts[i + 1])).then(({ text }) => {
-          mine.texts[i] = text.trim() || undefined;
-        }, () => {});
-        await hearing;
-      }
-    }
+  const worthKeeping = () => live?.seconds() >= KEEP_SECONDS;
+  // Keeps a new recording until its job has it, in case the job cannot start.
+  // Record already asked about anything this replaces.
+  function useTake(take) {
+    keepTake(take);
+    void transcribe(take.blob, take.name, take.kind, undefined, undefined, true);
   }
-  function stopRecording(finish = false) {
+  // finish: transcribe what was recorded. keep: hold on to it for later.
+  function stopRecording(finish = false, keep = false) {
+    if (live) {
+      live.keep = keep && worthKeeping();
+      live.end ??= performance.now();
+    }
+    // Nothing heard so far outlives a take that is not being transcribed.
+    if (keep) heard = null;
     micRevision++;
     clearTimeout(micTimer);
     clearInterval(recTimer);
     clearTimeout(recLimit);
+    awake?.abort();
     clearInterval(meterTimer);
     meterContext?.close().catch(() => {});
     meterContext = null;
@@ -1063,19 +1166,21 @@ export function createTranscribeTool({
     } catch (err) {
       reportError("record", err, { tool: toolId });
       recorder = null;
-      if (finish) showError("Could not finish recording. Try again or choose a file.");
+      if (finish) return live?.finish("Could not finish recording. Try again or choose a file.");
     }
     recStream?.getTracks().forEach(t => t.stop());
     recStream = null;
     setBusy(!!recorder);
     setProgress(recorder ? 0 : null, "Finishing recording…");
     if (recorder) micTimer = setTimeout(() => {
-      stopRecording();
+      if (live.chunks.length) return live.finish();
+      // If the sound still comes, it is kept.
+      stopRecording(false, true);
       showError("Recording timed out. Try again or choose a file.");
     }, 10000);
   }
 
-  async function toggleRecording() {
+  async function toggleRecording(confirmed = false) {
     if (busy) return;
     if (recorder) {
       control("record_stop");
@@ -1084,8 +1189,10 @@ export function createTranscribeTool({
     }
     if (!canTranscribeHere()) return;
     if (typeof __SITE_BUILD__ !== "undefined" && !engine.ready && !allowDownload("transcribe")) return;
+    if (!confirmed && askFirst(() => toggleRecording(true), "Record again")) return;
     showError("");
     pauseReplay();
+    fadeEffects();
     if (micBlocked) return openCapture();
     metric("action_taken", "mic_request");
     const policy = document.permissionsPolicy || document.featurePolicy;
@@ -1115,18 +1222,43 @@ export function createTranscribeTool({
       }
       recStream = stream;
       const recChunks = [];
-      let capped = false;
+      let ended;
       const recording = recorder = new MediaRecorder(stream);
+      const take = live = {
+        chunks: recChunks,
+        seconds: () => take.start == null ? 0 : ((take.end ?? performance.now()) - take.start) / 1000,
+        // Transcribes what was recorded, or shows `empty` when there is no sound at all.
+        finish(empty) {
+          stopRecording();
+          const source = sound();
+          if (source) useTake(source);
+          // Say why the take ended. Transcribe has cleared old notes by now; a failure replaces this one.
+          const note = source ? ended : ended ? cutShort : empty;
+          if (note) showError(note);
+        },
+      };
+      // Hands the sound over once, whichever event asks first.
+      const sound = () => {
+        if (live === take) live = null;
+        if (!recChunks.length) return null;
+        const type = recChunks[0].type || recording.mimeType || "audio/webm";
+        const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+        return { blob: new Blob(recChunks.splice(0), { type }), name: `voice-note.${ext}`, kind: "mic", unheard: true };
+      };
       recording.ondataavailable = e => {
         if (e.data?.size) recChunks.push(e.data);
       };
+      const cutShort = "Recording stopped unexpectedly. Try again or choose a file.";
+      // The microphone went away. Keep what it heard, the way Stop does.
       const interrupt = event => {
-        if (recorder !== recording) return;
-        stopRecording();
+        if (recorder !== recording || ended) return;
+        const heardFor = take.seconds();
+        ended = heardFor < 1 ? cutShort : `The microphone stopped. ${fmt(heardFor)} kept.`;
         metric("issue","recording_interrupted",{tool:"transcribe"});
         // A recorder error carries the reason. An ended track or early stop does not.
         reportError("record", event?.error ?? { name: "Error", message: "Recording stopped unexpectedly", code: "mic_unavailable" }, { tool: toolId });
-        showError("Recording stopped unexpectedly. Try again or choose a file.");
+        stopRecording(take.start != null);
+        if (take.start == null) showError(cutShort);
       };
       recording.onerror = interrupt;
       for (const track of stream.getAudioTracks()) {
@@ -1136,27 +1268,37 @@ export function createTranscribeTool({
         }, { once: true });
       }
       recording.onstop = () => {
-        if (recorder !== recording) return;
-        // The recorder can stop before the track's ended event. Only Stop submits a take.
-        if (recStream === stream) return interrupt();
-        stopRecording();
-        if (!recChunks.length) {
-          reportError("record", { name: "Error", message: "No audio captured", code: "empty_input" }, { tool: toolId });
-          return showError("No audio captured. Try recording a longer clip.");
+        if (recorder !== recording) {
+          // Cancelled, or left behind. A real recording is still worth offering.
+          const kept = sound();
+          if (!take.keep || !kept) return;
+          keepTake(kept);
+          return announce(recordingNote);
         }
-        const type = recChunks[0].type || recording.mimeType || "audio/webm";
-        const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
-        void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`, "mic");
-        // Say why the take ended. Transcribe has cleared old notes by now; a failure replaces this one.
-        if (capped) showError(`Recording stopped at ${MAX_RECORDING_MINUTES} minutes. Transcribing what you recorded.`);
+        // The recorder can stop before the track's ended event. Only Stop submits a take.
+        if (recStream === stream) interrupt();
+        if (!ended && !recChunks.length) reportError("record", { name: "Error", message: "No audio captured", code: "empty_input" }, { tool: toolId });
+        take.finish(NO_SOUND);
       };
       // Replay can start again while the microphone prompt is open.
       pauseReplay();
       recorder.start();
+      take.start = performance.now();
+      // A phone that goes to sleep can end the recording.
+      const { signal } = awake = new AbortController();
+      import("./keep-awake.js").then(m => m.keepAwake([signal])).catch(() => {});
       // Recording commits to a transcript. Load the model while the person speaks.
       engine.preload();
       heard = null;
-      if (helperCount(2) > 0 && !javascript()) hearAlong(recording, recChunks).catch(() => {});
+      if (helperCount(2) > 0 && !javascript()) {
+        const mine = heard = { pcm: null, cuts: [0], texts: [] };
+        import("./hear-along.js").then(m => m.hearAlong(mine, {
+          recording, parts: recChunks, engine, decode: decodeTo16kMono, seconds: take.seconds,
+          cutsIn: pcm => cutsInSteps(pcm, TARGET_SR, breathe, true), same: (a, b, end) => sameSamples(a, b, end, breathe),
+          active: () => recorder === recording && recording.state === "recording" && heard === mine,
+          running: work => { hearing = work; },
+        })).catch(() => {});
+      }
       monitor(stream);
       metric("action_taken", "mic_started");
       keepTake(null);
@@ -1166,15 +1308,14 @@ export function createTranscribeTool({
       sampleBtn.hidden = true;
       // Stop should land where Record was, even if the user taps twice.
       recBtn.before(cancelBtn);
-      recStart = performance.now();
       recTimeEl.textContent = "0:00";
       recTimer = setInterval(() => {
-        recTimeEl.textContent = fmt((performance.now() - recStart) / 1000);
+        recTimeEl.textContent = fmt(take.seconds());
       }, 250);
       // An unattended recording keeps growing in memory. Stop it and keep the take.
       recLimit = setTimeout(() => {
         if (recorder !== recording) return;
-        capped = true;
+        ended = `Recording stopped at ${MAX_RECORDING_MINUTES} minutes. Transcribing what you recorded.`;
         stopRecording(true);
       }, MAX_RECORDING_MINUTES * 60000);
     } catch (err) {
@@ -1197,7 +1338,7 @@ export function createTranscribeTool({
     }
   }
 
-  recBtn.addEventListener("click", toggleRecording);
+  recBtn.addEventListener("click", () => toggleRecording());
 
   function clearPickerWatch() {
     clearTimeout(pickerTimer);
@@ -1267,7 +1408,7 @@ export function createTranscribeTool({
     }
     // iOS names a capture with a long generated id; show it as a recording.
     const ext = file.name.match(/\.(\w{2,4})$/)?.[1]?.toLowerCase() || (captureInput.accept === "video/*" ? "mov" : "m4a");
-    void transcribe(file, `recording.${ext}`, "mic");
+    useTake({ blob: file, name: `recording.${ext}`, kind: "mic", unheard: true });
   };
   fileInput.oncancel = () => {
     clearPickerWatch();
@@ -1304,7 +1445,7 @@ export function createTranscribeTool({
   syncSample();
   sampleBtn.addEventListener("click", () => {
     if (busy || recorder) return;
-    tick(true);
+    tick();
     void transcribe(null, sampleName());
   });
 
@@ -1328,11 +1469,11 @@ export function createTranscribeTool({
       }
       if (revision !== exportRevision) return;
       if (button === txtBtn && errorSource === "download") showError("");
-      edited = false;
+      edited = unsaved = false;
       flashDone(button);
     } catch (err) {
-      // copyResult reports its own failures.
-      if (button === txtBtn) reportError("export", err, { tool: toolId });
+      // copyResult and save report their own failures.
+      if (button === txtBtn && !wasReported(err)) reportError("export", err, { tool: toolId });
       if (revision !== exportRevision) return;
       if (button === copyBtn) {
         if (canSelect()) {
@@ -1349,6 +1490,11 @@ export function createTranscribeTool({
     }
   }
   copyBtn.addEventListener("click", () => exportTranscript(copyBtn));
+  // Selecting every word and copying it by hand counts too.
+  outputEl.addEventListener("copy", () => {
+    const plain = text => text.replace(/\[\d+:\d+\]|\s/g, "");
+    if (plain(String(window.getSelection())) === plain(lastTranscript)) edited = unsaved = false;
+  });
   txtBtn.addEventListener("click", () => exportTranscript(txtBtn));
 
   if (typeof __SITE_BUILD__ === "undefined") sendBtn.addEventListener("click", async () => {
@@ -1415,14 +1561,14 @@ export function createTranscribeTool({
       cancelJob();
       dropSpare();
       engine.deactivate();
-      stopRecording();
+      stopRecording(false, true);
       announce("");
     },
     onHostConnected: syncHostButton,
     applyInput() {
       syncHostButton();
     },
-    dispose() { resetExports(); cancelJob(); dropSpare(); clearAudio(); keepTake(null); engine.clear(); },
+    dispose() { if (live) live.keep = false; resetExports(); cancelJob(); dropSpare(); clearAudio(); keepTake(null); engine.clear(); },
     get isRecording() { return !!recorder; },
     clearCache() {
       cancelJob();

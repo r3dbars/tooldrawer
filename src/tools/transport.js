@@ -60,6 +60,27 @@ export function trackScrub(seek, media, emit = control, quiet = 800) {
   seek.addEventListener("pointercancel", () => { gesture = null; });
 }
 
+// The slider has 1,000 stops, too fine for a key press. An arrow moves 5 seconds, or 1
+// in a clip so short that 5 would jump to its end. Only the keys change: a drag keeps
+// every stop. at() and length() are seconds, and go(seconds) seeks.
+export function arrowSeek(seek, { at, length, go }) {
+  seek.addEventListener("keydown", e => {
+    if (!/^Arrow/.test(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+    const end = length();
+    if (!Number.isFinite(end) || end <= 0) return;
+    e.preventDefault();
+    const by = end < 20 ? 1 : 5, on = e.key === "ArrowRight" || e.key === "ArrowUp";
+    const from = at(), to = Math.max(0, Math.min(end, from + (on ? by : -by)));
+    if (to === from) return;
+    seek.value = Math.round((to / end) * 1000);
+    // The same events a native key press sends, so everything that follows the slider still does.
+    seek.dispatchEvent(new Event("input", { bubbles: true }));
+    // The slider's nearest stop can be seconds away in a long recording.
+    go(to);
+    seek.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
 // A media element error as a fixed message and code (mediaErrorCode in
 // vocab.js). Browser messages can carry codec and source details, so they stay out.
 const MEDIA_MESSAGES = {
@@ -199,6 +220,11 @@ export function transport(media, plot = el("div", "plot"), { onTime, onControl, 
       time();
     }
   };
+  arrowSeek(seek, {
+    at: () => media.currentTime,
+    length: () => holdClock?.() ? NaN : media.duration,
+    go: (seconds) => { media.currentTime = seconds; time(); },
+  });
   const bar = line(play, readout);
   if (marker) {
     // Translate by a percentage of the plot width without measuring it on resize.

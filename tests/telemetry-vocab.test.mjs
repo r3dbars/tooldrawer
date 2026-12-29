@@ -307,3 +307,17 @@ test("phase 3 classification rules", () => {
   for (const [err, want] of cases) assert.equal(classifyError(err), want, err.message);
   assert.equal(errorName(Object.assign(new Error("x"), { name: "VoiceHandshakeError" })), "VoiceHandshakeError");
 });
+
+test("exception classification never coerces nested content or rereads status and message", () => {
+  let reads = 0, messages = 0, conversions = 0;
+  const nested = { content: ["private.example"], toString() { conversions++; return "HTTP 403"; } };
+  assert.deepEqual(errorFields({ name: nested, code: nested, message: nested, constructor: { name: nested } },
+    { detail: true }), { err_name: "other", err_code: "unknown" });
+  assert.equal(conversions, 0);
+  assert.deepEqual(errorFields({
+    get response() { return { status: ++reads === 1 ? 503 : 404 }; },
+    get message() { messages++; return "retry"; },
+    get name() { throw Error("synthetic"); },
+  }, { detail: true }), { err_name: "other", err_code: "http_503", status: 503, err_msg: "retry" });
+  assert.deepEqual([reads, messages], [1, 1]);
+});

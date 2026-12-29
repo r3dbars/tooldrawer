@@ -354,6 +354,16 @@ test("every edit stops before the flash, and the flash stays as it was", () => {
   assert.ok(e.reset());
   assert.deepEqual([text(e), range(e)], [before, sections]);
 });
+test("an edit in a section that opens with a flash starts after the flash", () => {
+  const e = createEdits(video([[0, 0.08], [0.08, 6]], [track("F", 0, [0, 0.08], 500), track("A", 1, [0.08, 6], 700, [[0.08, 6]]), track("B", 1, [0.08, 6], 1400)], 6));
+  const flash = shot(e, 0.04);
+  assert.equal(e.segments.length, 1);
+  assert.ok(e.pickFace(3, "B"));
+  assert.deepEqual([e.segments.length, e.state.overrides[0].from, e.at(0).targets], [1, 0.08, ["B"]]);
+  assert.ok(e.nudge(3, 0.1) && e.nudge(3, 0.1));
+  assert.ok(Math.abs(e.state.overrides[0].offsetX - 0.2) < 1e-9, "a second nudge adds to the first");
+  assert.equal(shot(e, 0.04), flash);
+});
 test("an edit made while the flash is on screen goes to its section", () => {
   const a = flashed(), during = createEdits(a), before = createEdits(a);
   for (const [name, ...args] of [["nudge", 0.1], ["pickFace", "B"], ["setLayout", "fit"], ["setLayout", "auto"]]) {

@@ -1,3 +1,4 @@
+import { dropBlocks } from "./kept-parts.js";
 import { inspectModelEntry, readModelInventory } from "./local-model-inventory.js";
 import { repairFiles, repairSources } from "./local-model-repair.js";
 
@@ -95,6 +96,8 @@ export function createModelStorage(options = {}) {
           await beforeWrite(url);
           if (!await cache.delete(url)) fail("stale");
         }
+        // And the kept blocks of a file that never finished (kept-parts.js).
+        await dropBlocks(cache, url => files.has(url)).catch(() => {});
         for (const url of targets) {
           if ((await inspectModelEntry(storage, bucket, url)).state !== "missing") fail("stale");
         }
@@ -102,6 +105,7 @@ export function createModelStorage(options = {}) {
       });
     } catch (error) {
       if (signal?.aborted) fail("cancelled");
+      if (repair && error?.name === "QuotaExceededError") fail("quota_exceeded");
       if (["busy", "unavailable", "stale"].includes(error?.code)) throw error;
       fail("unavailable");
     } finally {

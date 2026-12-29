@@ -37,7 +37,6 @@ export const websiteIntros = Object.freeze({
   transcribe: "",
   cutout: "Cut out the subject of a photo.",
   upscale: "Enlarge a small photo to four times its size.",
-  "clean-audio": "",
   "edit-video": "Cut words, ums and long pauses from an English video.",
   "reframe-video": "Turn a wide video into a vertical one that follows the speaker.",
   "find-moments": "Describe a scene or pick a photo, and jump to it in your video.",

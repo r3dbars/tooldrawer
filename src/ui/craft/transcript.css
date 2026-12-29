@@ -57,7 +57,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   }
   #intro #toolSwitchIcon img { position: static; width: 100%; height: 100%; object-fit: contain; filter: none }
   #intro #toolSwitchName { white-space: normal; text-align: left; line-height: 1.15 }
-  #intro p:not(:empty), #tx-formats, #app .clean-line {
+  #intro p:not(:empty), #tx-formats {
     font: 400 15px/1.5 var(--sans); color: var(--soft); letter-spacing: -.012em;
   }
   #intro p:not(:empty) { display: block; margin-top: 14px }
@@ -158,7 +158,14 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   #tx-sampleBtn { margin: -4px -12px -4px auto; padding-inline: 12px }
   .tx-foot span { display: inline-flex; gap: 6px; align-items: center }
   .tx-foot svg { width: 15px; height: 15px }
-  .tx:has(#tx-result:not([hidden])) .tx-foot { display: none }
+  /* The result takes the place of the keys. Start over brings them back. */
+  .tx:has(#tx-result:not([hidden])) #tx-drop, #tx-again:has(+ #tx-edit-cancel:not([hidden])) { display: none }
+  /* As tall as the screen allows. svh, so a phone's sliding address bar never resizes it. */
+  #tx-output { max-height: max(220px, 100svh - 536px) }
+  .tx-trouble[data-source="file"]:has(#tx-recovery:not([hidden]) > #tx-discard[hidden]) {
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+    #tx-retry { padding: 0 24px; border-radius: 12px; background: var(--field); font: 500 14px var(--sans) }
+  }
   #tx-progDeck {
     gap: 12px;
     padding: 4px 12px 6px;
@@ -169,8 +176,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   #tx-progPct { position: absolute; clip-path: inset(50%) }
   #tx-progDeck .deck-prog { border-radius: 5px; bottom: 3px; left: 12px; right: 12px }
   #tx-result {
-    padding: 16px 0 8px;
-    border-top: 1px solid var(--td-line);
+    padding: 0 0 8px;
     border-radius: 0;
     background: none;
     box-shadow: none;
@@ -210,7 +216,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   .tx-seek input::-moz-range-thumb { width: 2px; height: 32px }
   @media (min-width: 600px) and (max-height: 510px) {
     .tx { gap: 8px; padding-bottom: 12px }
-    #tx-result { padding: 8px 0 0 }
+    #tx-result { padding: 0 }
     .td-review { margin-bottom: 4px }
     #tx-result .tx-deck-bar { margin-bottom: 0 }
     #tx-result .tx-deck-acts { margin-top: 8px }
@@ -298,6 +304,11 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   margin-bottom: 6px;
   border: none;
 }
+/* No room beside two buttons, so the name gets a line of its own. */
+@media (max-width: 380px) {
+  .standalone [data-panel="transcribe"] .tx-deck-bar { grid-template-columns: minmax(0, 1fr) }
+  .standalone .tx-edit-actions { justify-content: space-between; margin-left: -8px }
+}
 .standalone [data-panel="transcribe"] .tx-deck-acts {
   margin-top: 12px;
 }
@@ -357,7 +368,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
     outline-color: Highlight;
   }
 }
-/* Reframe Video shows vertical preview and wide framing side by side on desktop. */
-body.standalone:has(main[data-panel="reframe-video"]:not([hidden])) {
+/* Reframe Video shows vertical preview and wide framing side by side on desktop, once there is a result. */
+body.standalone:has(main[data-panel="reframe-video"]:not([hidden]) .rf) {
   --page-width: 832px;
 }

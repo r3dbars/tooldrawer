@@ -187,6 +187,7 @@ export const LOCAL_TOOLS = Object.freeze([
           model: { type: "string" },
           durationSec: { type: "number", description: "Recording length in seconds." },
           wordCount: { type: "integer", minimum: 0, description: "Words in the transcript, in the short receipt. 0 means no speech was found." },
+          warning: { type: "string", description: "Present when no speech was found. The saved file then has no words." },
           segmentCount: { type: "integer", minimum: 0, description: "Timed segments in the transcript, in the short receipt." },
           bytes: { type: ["integer", "null"], description: "Saved file size in bytes." },
           sha256: { type: ["string", "null"], description: "SHA-256 hex digest of the saved file." },
@@ -924,7 +925,7 @@ export const BATCH = {
         skipped: { type: "integer", description: "Verified previous results included in succeeded on a real run." },
         pending: { type: "integer", description: "Files not started, such as after --fail-fast. Execution omits this when 0." },
         outputDir: { type: "string" }, manifestPath: { type: "string" },
-        firstFailure: { type: "object", properties: { file: { type: "string" }, path: { type: "string" }, step: { type: "string" }, code: { type: "string" }, reason: { type: "string" } } },
+        firstFailure: { type: "object", properties: { file: { type: "string" }, path: { type: "string" }, step: { type: "string" }, code: { type: "string" }, reason: { type: "string" }, message: { type: "string", description: "Why it failed, in CLI JSON and the saved manifest." } } },
         omitted: { type: "object", properties: { files: { type: "integer" }, folders: { type: "integer" } } },
         warning: { type: "string" },
         items: {

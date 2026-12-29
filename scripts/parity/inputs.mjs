@@ -72,17 +72,18 @@ async function browserInputs(files) {
   }
 }
 
-// Five of the site's voice samples back to back over faint seeded hiss: 63 seconds, stereo, 44.1 kHz.
+// Five of the site's voice samples back to back over faint seeded hiss: 63 seconds, 44.1 kHz, stereo
+// or, for Clean Up Audio, mono: the website keeps stereo and the package saves one channel.
 const RECORDING = ["am_michael-story", "bf_emma-story", "af_heart-draft", "am_adam-draft", "af_bella-story"];
-async function recording(path) {
+const recording = pan => async path => {
   const speech = RECORDING.map(name => join(ROOT, "public/examples/speech/v1", name + ".mp3"));
   const joined = speech.map((_, i) => `[${i}:a]aresample=44100,aformat=channel_layouts=mono[s${i}]`).join(";");
   await promisify(execFile)("ffmpeg", ["-v", "error", "-y", ...speech.flatMap(file => ["-i", file]),
     "-filter_complex", `${joined};${speech.map((_, i) => `[s${i}]`).join("")}concat=n=${speech.length}:v=0:a=1[speech];` +
       "anoisesrc=color=pink:amplitude=0.02:sample_rate=44100:seed=101[hiss];" +
-      "[speech][hiss]amix=inputs=2:duration=first:normalize=0,pan=stereo|c0=c0|c1=0.8*c0",
+      "[speech][hiss]amix=inputs=2:duration=first:normalize=0,pan=" + pan,
     "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", "-map_metadata", "-1", "-bitexact", path]);
-}
+};
 
 // The spoken track of Edit Video's own sample (two "ums", a two-second pause) over a picture that
 // shows the time: see CLOCK in media.mjs. The colors are close together, so the change across the
@@ -182,7 +183,8 @@ export async function resolvePinnedExternalInput(file, { env = process.env } = {
 }
 
 const FFMPEG = {
-  "recording.mp3": recording,
+  "recording.mp3": recording("stereo|c0=c0|c1=0.8*c0"),
+  "recording-mono.mp3": recording("mono|c0=0.9*c0"),
   "edit-video.mp4": talkingVideo,
   "reframe-video.mp4": wideTalk,
   "find-moments.mp4": multiSceneVideo,

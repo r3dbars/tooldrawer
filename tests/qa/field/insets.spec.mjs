@@ -157,3 +157,24 @@ test("@mcp @keyboard tiny inset frame keeps category and result reachable", asyn
   await expect(app.getByRole("main")).toHaveAttribute("data-panel", "upscale");
   await expect(app.locator("#toolDrawer")).toHaveAttribute("hidden", "");
 });
+
+test("@mcp @keyboard tiny scrolling drawer keeps Browse all in the tab order", async ({ page, request }) => {
+  await page.setViewportSize({ width: 375, height: 160 });
+  const app = await connect(page, request, portrait);
+  await app.locator("#toolSwitch").tap();
+  const search = app.getByRole("searchbox");
+  await search.fill("upscale");
+  const browse = app.getByRole("link", { name: /Browse all/ });
+  // Host insets leave 79px and 170px for the drawer. Check focus before
+  // reachable() scrolls anything on behalf of the user.
+  for (const height of [160, 251]) {
+    await page.setViewportSize({ width: 375, height });
+    await search.press("Shift+Tab");
+    await expect(browse).toBeFocused();
+    await expect(browse).toBeInViewport({ ratio: 0.99 });
+    await reachable(browse, portrait);
+    await page.keyboard.press("Tab");
+    await expect(search).toBeFocused();
+    await expect(search).toBeInViewport({ ratio: 0.99 });
+  }
+});

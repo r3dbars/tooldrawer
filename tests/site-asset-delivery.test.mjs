@@ -69,6 +69,11 @@ test("public/_headers gives static bundles and chunks immutable caching and base
   // Cloudflare _headers appends across matching blocks unless unset with `! Header`.
   const speech = headersForStaticPath(rules, "/examples/speech/v1/af_heart-radio.mp3");
   assert.equal(speech.get("cache-control"), "public, max-age=31536000, immutable");
+  // A chat card draws captions with the site's font, from the chat app's address.
+  const font = headersForStaticPath(rules, "/fonts/inter.woff2");
+  assert.equal(font.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.equal(font.get("access-control-allow-origin"), "*");
+  assert.equal(font.get("cross-origin-resource-policy"), "cross-origin");
   const engine = headersForStaticPath(rules, "/voice-engine.html");
   assert.equal(engine.get("x-frame-options"), null);
   assert.equal(engine.get("cross-origin-opener-policy"), null);

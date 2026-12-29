@@ -6,6 +6,7 @@ import { DEV_FAULT } from "./dev-fault.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
 import { observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
+import { drawerDiagnostic } from "../telemetry/vocab.js";
 import { handoffQuery } from "../telemetry/qa-run.js";
 import { MAX_DIRECT_LIST_TOOLS, directoryIds } from "../edition.js";
 import { LOCAL_CLI_EXAMPLES } from "../connectors.js";
@@ -144,7 +145,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "upscale",
-    "Enlarge a small photo, drawing or icon up to 4× and save a sharper PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + ` Accepts ${WEB_IMAGE} up to ${MAX_UPSCALE_PIXELS / 1e6} megapixels and ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side; detail can alter small lettering.`
+    "Enlarge a small photo, drawing or icon up to 4× and save a sharper JPG or PNG. Use it for small images, not to remove a background. To remove a background use cutout. " + panelCall("an image") + ` Accepts ${WEB_IMAGE} up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side (up to ${MAX_UPSCALE_PIXELS / 1e6} megapixels on a phone or tablet); detail can alter small lettering.`
   ),
   drawerTool(
     "edit_video",
@@ -666,8 +667,9 @@ function panelPayload(tool, args, origin, focused, audit = "") {
     const handoff = !hasText || webUrl.includes("#") ? ""
       : focused ? " Paste the script again in the browser and select the voice."
       : " Paste the script again in the browser.";
-    const note = `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${handoff}`;
-    return { tab: id, text, voice, webUrl, ...localCli, note: note + end };
+    const note = `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Type or paste a script in the box or choose an example"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${handoff}`;
+    // Name a voice only when the call did. A card already open keeps the one picked there.
+    return { tab: id, text, ...(args.voice === undefined ? {} : { voice }), webUrl, ...localCli, note: note + end };
   }
   const payload = { tab: id, webUrl: (focused ? origin + "/claude/" + id : toolWebUrl(tool, origin)) + audit, ...localCli };
   let note = TOOL_STATIC_NOTE.get(id);
@@ -1163,8 +1165,9 @@ function rpcMethodLabel(method) {
   return typeof method === "string" && method.length <= 80 && /^[\w./-]+$/.test(method) ? method : "unknown";
 }
 
-// Exceptions inside an MCP call that the RPC metrics already recorded.
-export const observedRpcErrors = new WeakSet();
+// Share only bounded fields with the outer Worker catch. A thrown object
+// can be reused across requests or give a different answer on each read.
+export const observedRpcErrors = new WeakMap();
 
 function replyCachedLaunch(id, origin, focused, tool, callId, audit) {
   const entry = getDefaultLaunchEntry(origin, focused, tool);
@@ -1393,11 +1396,10 @@ export async function mcpResponse(request, env, ctx, url, asked) {
       if (metricsOn) observeRpc(env, request, { method: "parse_error" }, response, 0, getHostHint());
       return response;
     }
-    // JSON-RPC needs an object or a batch array; a bare null, number or string is an invalid request.
-    const invalid = m => m === null || typeof m !== "object";
-    if (invalid(body)) {
-      const response = jsonRpcError(null, -32600, "Invalid Request");
-      if (metricsOn) observeRpc(env, request, { method: "invalid_request" }, response, 0, getHostHint());
+    const batch = Array.isArray(body);
+    if (batch && (body.length === 0 || body.length > MCP_MAX_BATCH)) {
+      const response = invalidRequest();
+      if (metricsOn) observeRpc(env, request, body, response, 0, getHostHint(), true);
       return response;
     }
     const focused = pathname === "/mcp/claude";
@@ -1405,8 +1407,7 @@ export async function mcpResponse(request, env, ctx, url, asked) {
       ? await mcpAnalytics(env, ctx, request, body, focused ? directoryTools : TOOLS, SERVER_INFO, getHostHint())
       : undefined;
     const imageBeta = !focused && env?.FLUX_BETA === "1" ? { audit: env.PROBE === "audit" || url.searchParams.get("td_probe") === "audit" } : null;
-    async function measured(message, batch = false) {
-      if (invalid(message)) return jsonRpcError(null, -32600, "Invalid Request");
+    async function measured(message) {
       const start = metricsOn || analytics ? Date.now() : 0;
       const callId = analytics && crypto.randomUUID();
       let response;
@@ -1426,8 +1427,10 @@ export async function mcpResponse(request, env, ctx, url, asked) {
         response = env?.[DEV_FAULT]?.(message) ?? await handleRpc(message, origin, asked, focused, getHostHint, ref, url.search, imageBeta);
         return response;
       } catch (err) {
-        thrown = err;
-        if ((metricsOn || analytics) && err && typeof err === "object") observedRpcErrors.add(err);
+        if (metricsOn || analytics) {
+          thrown = drawerDiagnostic(err);
+          observedRpcErrors.set(request, thrown);
+        }
         throw err;
       } finally {
         if (metricsOn || analytics) {
@@ -1438,12 +1441,11 @@ export async function mcpResponse(request, env, ctx, url, asked) {
       }
     }
     try {
-      if (!Array.isArray(body)) return await measured(body);
-      if (body.length === 0 || body.length > MCP_MAX_BATCH) return invalidRequest();
+      if (!batch) return await measured(body);
       const chunks = [];
       let totalBytes = 2; // '[' and ']'
       for (let i = 0; i < body.length; i++) {
-        const r = await measured(body[i], true);
+        const r = await measured(body[i]);
         if (r.status === 200) {
           const chunk = new Uint8Array(await r.arrayBuffer());
           if (chunks.length > 0) totalBytes += 1; // ','

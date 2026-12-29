@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { newQaRun } from "../src/telemetry/qa-run.js";
 import { collect } from "../src/worker/observability.js";
 import { eventSchema, validEvent } from "../src/worker/event-schema.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
@@ -34,7 +35,7 @@ const element = tag => ({
 
 let instance = 0;
 // A fake page around a fresh copy of metrics.js with a clock the test moves.
-async function page(t, { embedded = false, detailed = false } = {}) {
+async function page(t, { embedded = false, detailed = false, audit } = {}) {
   const posts = [], clock = { t: 1000 };
   const window = new EventTarget();
   const local = storage();
@@ -45,7 +46,7 @@ async function page(t, { embedded = false, detailed = false } = {}) {
     innerWidth: 390,
     localStorage: local,
     sessionStorage: storage(),
-    location: { search: "", origin: embedded ? CARD_ORIGIN : SITE, protocol: "https:" },
+    location: { search: audit ? `?td_probe=audit&td_qa_run=${audit}` : "", origin: embedded ? CARD_ORIGIN : SITE, protocol: "https:" },
     navigator: { userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true, gpu: {} },
     performance: { now: () => clock.t, getEntriesByType: () => [] },
     fetch: async (url, init) => {
@@ -160,11 +161,38 @@ test("a new input re-arms; a retry with keep holds the first clock until a value
   m.inputGiven("transcribe", "file", { keep: true }); // retry of the pending mic take
   clock.t += 70;
   m.firstValue("transcribe", "first_words");
-  // Nothing pending: keep starts a clock like any input.
+  // Retry cannot re-arm an input that already produced a value.
   m.inputGiven("transcribe", "drop", { keep: true });
   clock.t += 10;
   m.firstValue("transcribe", "first_words");
-  assert.deepEqual(ttfvs().map(e => [e.input_kind, e.ttfv_ms]), [["file", 100], ["mic", 120], ["drop", 10]]);
+  assert.deepEqual(ttfvs().map(e => [e.input_kind, e.ttfv_ms]), [["file", 100], ["mic", 120]]);
+});
+
+test("saving a retained transcript leaves the failed input clock intact in basic reports", async t => {
+  const audit = newQaRun();
+  const { m, clock, events } = await page(t, { audit });
+  m.opened("transcribe", "route");
+  m.inputGiven("transcribe", "file");
+  const done = m.begin("transcribe", "file");
+  m.firstValue("transcribe", "first_words");
+  done("ready");
+  m.inputGiven("transcribe", "drop");
+  clock.t += 300;
+  m.begin("transcribe", "file", {}, { keepResult: true })("failed");
+  m.firstValue("transcribe", "export_ready");
+  m.outcome("export", "transcribe")("requested", { format: "text" });
+  clock.t += 70;
+  m.inputGiven("transcribe", "drop", { keep: true });
+  const retry = m.begin("transcribe", "file", { retry: true }, { keepResult: true });
+  m.firstValue("transcribe", "first_words");
+  retry("ready");
+  const rows = events();
+  assert.ok(rows.every(e => e.probe === "audit" && e.qa_run === audit && e.basic));
+  const [original, failed, again] = rows.filter(e => e.event === "run_started");
+  assert.notEqual(original.run, failed.run);
+  assert.equal(rows.find(e => e.event === "export").run, original.run);
+  assert.deepEqual(rows.filter(e => e.event === "ttfv").map(e => [e.run, e.input_kind, e.ttfv_ms]),
+    [[original.run, "file", 0], [again.run, "drop", 370]]);
 });
 
 test("warm, cache and transfer come from the model loads seen after the input", async t => {

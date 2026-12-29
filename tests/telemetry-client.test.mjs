@@ -78,7 +78,7 @@ async function page(t, { ua = UA.safariMac, search = "", origin = "https://toold
   const posts = [];
   const local = storage();
   if (consent) local.setItem("td-metrics-v1", "on");
-  if (!basic) local.setItem("td-basic-v1", "off");
+  else if (!basic) local.setItem("td-basic-v1", "off");
   const window = new EventTarget();
   const globals = {
     self: { crossOriginIsolated: false },

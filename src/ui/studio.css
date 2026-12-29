@@ -14,7 +14,7 @@
 body:not(.standalone) .studio {
   --panel-height: clamp(540px, 160cqi, 800px);
 }
-.studio :is(.intake, .output, .readout, .playback, .checker) {
+.studio :is(.intake, .output, .readout, .playback) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 15px;
@@ -111,15 +111,10 @@ body:not(.standalone) .studio {--drop: 4px}
 .tx-next {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .tx-next .act,
 .studio .tx-next .studio-btn {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
-/* A stable input key and a single timeline for both recordings. */
+/* A single timeline for both recordings. */
 [data-panel="clean-audio"] .studio {
   gap: 8px;
   .td-keys { margin: 0 }
-  .clean-intake { gap: 10px }
-  .clean-line { margin: 0 0 4px; font: 400 16px/1.45 var(--sans); color: var(--soft); text-wrap: balance }
-  .pick[data-key] { min-height: 44px }
-  .pick .cap { gap: 8px; font-size: 16px }
-  .example { margin: 0 }
   .output { gap: 12px }
   .output > [role=group] { flex-wrap: nowrap; padding: 4px; gap: 3px; background: var(--card-2); border-radius: 14px }
   .output > [role=group] button {
@@ -135,8 +130,7 @@ body:not(.standalone) .studio {--drop: 4px}
   .plot .scrub { touch-action: pan-y }
   .timecode { font: 500 13px var(--sans); font-variant-numeric: tabular-nums }
   .playback .note:empty { display: none }
-  .more summary { font: 500 14px/20px var(--sans); color: var(--soft) }
-  .more button { flex: 1; padding-inline: 6px }
+  .output > .rail:last-child button { flex: 1; margin: 0; padding-inline: 6px }
 }
 @media (hover: hover) {
   .studio .pick:hover {
@@ -305,6 +299,7 @@ body:not(.standalone) .studio {--drop: 4px}
   margin: 0;
 }
 .studio .activity {
+  scroll-margin:12px;
   display:flex;
   align-items:center;
   flex-wrap:wrap;
@@ -323,7 +318,8 @@ body:not(.standalone) .studio {--drop: 4px}
 /* Nothing here answers until the job is done, so it looks that way. A job that ends at once doesn't blink. */
 .studio > :is(.intake, .output) { transition: opacity .15s }
 .studio > :is(.intake, .output)[inert] { opacity: .45; transition-delay: .3s }
-.studio.replacing > .output { order: 1; opacity: .3; transition-delay: 0s }
+.studio.replacing > .output { order: 1 }
+.studio.replacing > .output[inert] { opacity: .3; transition-delay: 0s }
 .studio.replacing > .activity:has(progress:not([hidden])) { position: static; box-shadow: none }
 .studio .readout {flex:1 0 55%;min-width:0;gap:6px}
 .studio .activity button {flex:auto}
@@ -358,7 +354,8 @@ body:not(.standalone) .studio {--drop: 4px}
   /* Empty for screen readers: the button keeps its name and #saveNotice speaks. */
   content:"✓\2002" attr(data-saved) / "";
   position:absolute;
-  inset:0;
+  /* A raised key's face ends above its edge. */
+  inset:0 0 var(--travel,0);
   display:grid;
   place-items:center;
   color:var(--saved-ink);
@@ -372,22 +369,12 @@ html body #saveNotice.above:not(:empty) {
   color: var(--purple-ink);
   text-underline-offset: 3px;
 }
-.studio .checker {
-  position: relative;
-  overflow: hidden;
-  border-radius: 13px;
-}
 /* A see-through result shows transparency as a checkerboard: Cutout, and Upscale when the input has alpha. */
-.studio :is(.checker, .compare-frame.alpha, .enlargement.alpha) {
+.studio :is(.compare-frame, .enlargement).alpha {
   background: repeating-conic-gradient(color-mix(in srgb,var(--purple) 14%,var(--card)) 0 25%,var(--field) 0 50%) 0 / 24px 24px border-box;
 }
-.studio .checker canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  max-height: calc(var(--panel-height) * .45);
-  object-fit: contain;
-}
+/* A mostly dark one gets the light squares in dark mode too. */
+.studio .inky { --purple: #29292c; --card: #fff; --field: #fafafa }
 .studio .before {
   position: absolute;
   inset: 0;
@@ -595,7 +582,7 @@ html body #saveNotice.above:not(:empty) {
 .quote-review :focus-visible { outline: 2px solid var(--pale); outline-offset: 2px }
 .quote-result { display: block; font-weight: 650 }
 .quote-context { margin: 6px 0; color: var(--soft); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text }
-.quote-context mark { background: #ffd9a8; color: #1a1426; border-radius: 3px }
+.quote-context mark { background: #a9b9ff; color: #050506; border-radius: 3px }
 .studio .photo-preview {display:block;width:100%;height:auto;max-width:540px;justify-self:center;border-radius:14px}
 .studio .photo-range {display:grid;align-items:center;grid-template-columns:66px minmax(0,1fr);gap:12px;min-height:44px}
 .studio .photo-range input {height:44px;margin:0}

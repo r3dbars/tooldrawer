@@ -4,8 +4,9 @@ import { downloadPinned } from "./pinned-download.js";
 
 // The worker program for upscale. `threads` applies on an isolated page only.
 // Website, chat panels and the CLI all run Real-ESRGAN general v3.
-export function compactScript(threads = 1) {
-  return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, (...job) => (${realUpscale.toString()})(...job, ${tilePlan.toString()}), ${threads}, undefined, ${downloadPinned.toString()});`;
+// `color` is the source of keepColor() in real-upscale.js.
+export function compactScript(threads = 1, color = "(input, out) => out") {
+  return `(${compactWorker.toString()})(${JSON.stringify(webUpscaler)}, ${cachedModel.toString()}, async (...job) => (${color})(job[0], await (${realUpscale.toString()})(...job, ${tilePlan.toString()})), ${threads}, undefined, ${downloadPinned.toString()});`;
 }
 
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
@@ -26,7 +27,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
     let stage = "model_fetch";
     try {
       if (type !== "upscale") throw Error("Unsupported model request.");
-      const transfer = (received, total, more) => self.postMessage({ status: "Loading model…", transfer: { received, total, ...more } });
+      const transfer = (received, total, more) => self.postMessage({ status: more?.runtime ? "Preparing model…" : "Downloading model…", transfer: { received, total, ...more } });
       async function readRuntime(response, total, progress) {
         if (!response.ok) throw Error("Download failed. Try again.");
         if (!response.body) return new Uint8Array(await response.arrayBuffer());
@@ -103,7 +104,8 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
         const backup = "https://fastly.jsdelivr.net/npm/" + file;
         let base, ort, local;
         async function runtime(from) {
-          ort = await limited(async () => await import(from + "ort.wasm.min.mjs"));
+          // import() hides the server's answer. In a job, ask for it, so a failing server is not called a lost connection.
+          ort = await limited(async () => await import(from + "ort.wasm.min.mjs").catch(async e => { throw prepare || preload ? e : Object.assign(e, { status: (await fetch(from + "ort.wasm.min.mjs").catch(() => e)).status }); }));
           base = from;
           ort.env.wasm.wasmPaths = base;
           // Four threads enlarge a photo 3.5 times faster, to the same pixels.
@@ -175,7 +177,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
       }
       let ready = loaded && (await loaded.catch(() => null));
       if (!ready) {
-        if (!prepare) tell("Loading the local model…");
+        if (!prepare) tell("Preparing model…");
         fetched = false;
         switched = undefined;
         ready = await (loaded = load()).catch((e) => {

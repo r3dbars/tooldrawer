@@ -373,7 +373,7 @@ export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}
   state.activeTab = tabId;
   opened(tabId, playSound ? "switch" : updateUrl && app ? "host" : "route");
   if ((directoryBuild && state.standalone) || (app && (prevId !== tabId || state.connected))) remember(tabId);
-  if (playSound) tick(true);
+  if (playSound) tick();
 
   syncSwitcher(tabId);
 
@@ -482,7 +482,8 @@ export function ensureTool(id) {
         setBusy(on);
       },
       onModelUse: typeof __SITE_BUILD__ !== "undefined" ? on => markModelUse(id, on) : undefined,
-      onCacheChanged: () => refreshCacheInfo(id),
+      // `used` is false while this tool has not loaded its model yet.
+      onCacheChanged: (used = true) => refreshCacheInfo(used && id),
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id, state.browserQuery),
       copyText,
@@ -492,9 +493,10 @@ export function ensureTool(id) {
       canDownload: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => !!app?.getHostCapabilities()?.downloadFile,
       voiceLinkOpener: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => app?.getHostCapabilities()?.openLinks
         ? url => app.openLink({ url }, { timeout: 8000 }) : null,
-      onResult() {
+      // quiet: no result sound, for a voice that speaks for itself or an empty transcript.
+      onResult(quiet) {
         if (app && state.activeTab === id) hostNotice(def.label + " result ready");
-        if (typeof __SITE_BUILD__ !== "undefined" && state.activeTab === id && !["voice", "transcribe"].includes(id))
+        if (typeof __SITE_BUILD__ !== "undefined" && state.activeTab === id && !quiet)
           document.dispatchEvent(new Event("td-result"));
         nudge();
         offerFeedback(panel, id);
@@ -551,14 +553,14 @@ export function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
   const sound = document.getElementById("sound");
-  const audioTool = ["transcribe", "clean-audio"].includes(tabId);
-  const target = appEl.querySelector(!site && (tabId === "voice" || audioTool) ? ".hd" : ".tool-info");
+  const speech = tabId === "transcribe";
+  const target = appEl.querySelector(!site && (tabId === "voice" || speech) ? ".hd" : ".tool-info");
   target.classList.toggle("site-sound", site && isWebsiteApp(tabId));
   if (site) showModelNote(tabId, target, () => state.mountedTools.get(tabId));
   if (sound.parentElement !== target) target.append(sound);
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = (site ? websiteIntroFor(tabId) : audioTool ? "" : undefined) ?? def.blurb + ".";
+  introEl.querySelector("p").textContent = (site ? websiteIntroFor(tabId) : speech ? "" : undefined) ?? def.blurb + ".";
   switchIconEl.innerHTML = site && isWebsiteApp(tabId) ? websiteArt(tabId, { lazy: false }) : toolIcon(def.id);
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
   const ready = startingToolsCount();
@@ -610,7 +612,7 @@ export async function clearDownloads(button) {
   }
   if (site) stopModelDownloads();
   control("app.clear_cache");
-  tick(true);
+  tick();
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Clearing…";

@@ -50,7 +50,8 @@ export function gpuCutoutFailed(tool) {
 }
 
 // The worker program. `half` picks 16-bit weights.
-export function cutoutGpuScript(models, half) {
+// `finish` is the source of finishScript() in last-steps.js.
+export function cutoutGpuScript(models, half, finish = "() => {}") {
   const { repo, files } = models[KEY], { sha256, bytes } = files[WEIGHTS];
   const file = {
     // The key the CPU pipeline saves this file under, so both share one copy.
@@ -66,14 +67,14 @@ export function cutoutGpuScript(models, half) {
       secondInput: ${secondInput.toString()}, secondMask: ${secondMask.toString()}, fillHoles: ${fillHoles.toString()} }` : "null";
   return `(${installDelivery.toString()})(${JSON.stringify(lock)}, self, self.tdDelivery = {}${decode}).onBytes = (name, received, total, unpacking) => {
       self.tdMeasured = true;
-      self.postMessage({ status: name === ${JSON.stringify(WEIGHTS)} ? "Loading model…" : "Double-checking with a second model…", transfer: { received, total, unpacking } });
+      self.postMessage({ status: name === ${JSON.stringify(WEIGHTS)} ? "Downloading model…" : "Double-checking with a second model…", transfer: { received, total, unpacking } });
     };
-    (${cutoutGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${floatCutout.toString()}, ${second});`;
+    (${cutoutGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${floatCutout.toString()}, ${second}, ${finish});`;
 }
 
 // Serialized: no imports or outside variables. Speaks the same messages as
 // inference() in inference.js. A job's input is an ImageBitmap, and so is its result.
-export function cutoutGpu(file, loadCached, toFloat, second) {
+export function cutoutGpu(file, loadCached, toFloat, second, finish) {
   const SIDE = 1024, AREA = SIDE * SIDE;
   let loading, ready = false, session, runtimeReady, checker;
   // Where a failure happened, for telemetry. ERROR_STAGES values only.
@@ -93,7 +94,7 @@ export function cutoutGpu(file, loadCached, toFloat, second) {
       bytes.set(value, at);
       at += value.length;
       const mb = Math.ceil(at / 1e6);
-      if (!self.tdMeasured && mb !== shown) self.postMessage({ status: "Loading model · " + (shown = mb) + " MB" });
+      if (!self.tdMeasured && mb !== shown) self.postMessage({ status: "Downloading model · " + (shown = mb) + " MB" });
     }
   }
 
@@ -298,12 +299,24 @@ export function cutoutGpu(file, loadCached, toFloat, second) {
       const { c: out, g: o } = canvas(width, height);
       try {
         o.drawImage(small, 0, 0, width, height);
-        const mask = o.getImageData(0, 0, width, height), m = mask.data;
-        for (let i = 3; i < m.length; i += 4) m[i] = exact(m[i]);
-        o.putImageData(mask, 0, 0);
-        // Keep the photo where the mask is. Its own transparency multiplies in.
-        o.globalCompositeOperation = "source-in";
+        // Keep only the mask's alpha, a strip at a time, then read the photo's
+        // own pixels into the same canvas: one full copy in memory, not two.
+        const mask = new Uint8Array(width * height), rows = 256;
+        for (let y = 0, at = 0; y < height; y += rows) {
+          const strip = o.getImageData(0, y, width, Math.min(rows, height - y)).data;
+          for (let i = 3; i < strip.length; i += 4) mask[at++] = exact(strip[i]);
+        }
+        o.globalCompositeOperation = "copy";
         o.drawImage(photo, 0, 0);
+        const whole = o.getImageData(0, 0, width, height), m = whole.data;
+        // The photo's own transparency multiplies in, and then its colors stay as they are.
+        let own = false;
+        for (let i = 3, j = 0; i < m.length; i += 4, j++) {
+          if (m[i] !== 255) own = true;
+          m[i] = m[i] === 255 ? mask[j] : Math.round((m[i] * mask[j]) / 255);
+        }
+        if (!own) finish(m, width, height);
+        o.putImageData(whole, 0, 0);
         return { result: out.transferToImageBitmap(), found };
       } finally {
         out.width = 0;
@@ -323,7 +336,7 @@ export function cutoutGpu(file, loadCached, toFloat, second) {
       const fresh = !ready;
       let run = loading && (await loading.catch(() => null));
       if (!run) {
-        self.postMessage({ status: "Loading model…" });
+        self.postMessage({ status: "Preparing model…" });
         run = await (loading = load());
       }
       ready = true;

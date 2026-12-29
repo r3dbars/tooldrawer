@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import studio from "../src/telemetry/controls/studio.js";
 import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.js";
 
-const sources = ["../src/tools/studio.js", "../src/tools/sound.js"].map(
+const sources = ["../src/tools/studio.js", "../src/tools/sound.js",
+  "../src/tools/identify-speakers/add-words.js", "../src/tools/identify-speakers/turns.js"].map(
   (p) => readFileSync(new URL(p, import.meta.url), "utf8"),
 );
 

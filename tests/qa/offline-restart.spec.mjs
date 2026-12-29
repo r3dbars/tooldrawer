@@ -13,6 +13,7 @@ import { validEvent } from "../../src/worker/event-schema.js";
 import * as current from "../../src/worker/html.generated.js";
 import { secondBuild } from "./helpers/offline-build.mjs";
 import { savedModels } from "./helpers/media-inference.mjs";
+import { momentsFromList } from "../../scripts/parity/moments-list.mjs";
 
 // A trace would keep a copy of every model.
 test.use({ trace: "off" });
@@ -34,7 +35,7 @@ async function clearCache(page) {
 }
 
 const run = async (page, as) => {
-  const panel = page.locator('main[data-panel="find-moments"]'), button = panel.getByRole("button", { name: "Save JSON", exact: true });
+  const panel = page.locator('main[data-panel="find-moments"]'), button = panel.getByRole("button", { name: "Save list", exact: true });
   await panel.locator("input[type=file]").first().setInputFiles({ name: as + ".mp4", mimeType: "video/mp4", buffer: readFileSync("public/examples/story.mp4") });
   await expect(panel.locator(".filename")).toContainText(as, { timeout: 60_000 });
   await expect(panel.getByRole("button", { name: "Cancel", exact: true })).toBeHidden({ timeout: 120_000 });
@@ -43,7 +44,7 @@ const run = async (page, as) => {
   await button.click();
   const file = await pending;
   expect(file.suggestedFilename()).toContain(as);
-  return JSON.parse(readFileSync(await file.path())).moments;
+  return momentsFromList(readFileSync(await file.path()));
 };
 
 // A browser profile of its own, and the pinned model on a local server.

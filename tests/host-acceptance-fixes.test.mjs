@@ -136,15 +136,15 @@ test("copyResult falls back to execCommand when async clipboard is blocked and t
         attrs: {},
         removed: false,
         setAttribute(k, v) { this.attrs[k] = v; },
-        focus() { this.focused = true; },
+        focus() { document.activeElement = this; },
         select() { this.selected = true; },
         setSelectionRange(a, b) { this.range = [a, b]; },
-        remove() { this.removed = true; },
+        remove() { this.removed = true; if (document.activeElement === this) document.activeElement = null; },
       };
     },
     execCommand(cmd) {
       if (cmd === "copy" && execResult) {
-        copiedValue = created.at(-1)?.value ?? null;
+        copiedValue = document.activeElement.value;
         return true;
       }
       return false;
@@ -178,6 +178,22 @@ test("copyResult falls back to execCommand when async clipboard is blocked and t
   await assert.rejects(copyResult("Still blocked"), /Permissions policy blocked/);
   const errs2 = diagnosticLog().slice(mark2).filter((e) => e.event === "error");
   assert.equal(errs2.length, 1);
+
+  execResult = true;
+  // A modal opened while writeText was pending. The temporary field outside
+  // it is inert, so Copy would act on the selection inside the dialog.
+  const pending = Promise.withResolvers();
+  navigator.clipboard.writeText = () => pending.promise;
+  const attempt = copyResult("An earlier result");
+  const field = { value: "Unrelated selection" };
+  document.activeElement = field;
+  const create = document.createElement;
+  document.createElement = tag => Object.assign(create(tag), { focus() {} });
+  pending.reject(new DOMException("Permission refused", "NotAllowedError"));
+  await assert.rejects(attempt, /Permission refused/);
+  assert.equal(copiedValue, "The kite is number 90.");
+  assert.equal(document.activeElement, field);
+  assert.equal(created.at(-1).removed, true);
 });
 
 // Clean Audio Web Audio fallback test (isolated mock hooks for rnnoise).

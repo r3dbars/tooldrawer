@@ -61,15 +61,16 @@ export function gpuUpscaleFailed(tool) {
   noteBackend({ tool, model_id: "upscale", backend: "wasm", cpu_reason: "gpu_failed" });
 }
 
-export function upscaleGpuScript() {
+// `color` is the source of keepColor() in real-upscale.js.
+export function upscaleGpuScript(color = "(input, out) => out") {
   const { url, object, bytes, integrity } = webUpscaler;
   const file = { url, object, bytes, integrity, runtime: RUNTIME, builds: BUILDS, check: CHECK };
-  return `(${upscaleGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${tilePlan.toString()}, ${downloadPinned.toString()});`;
+  return `(${upscaleGpu.toString()})(${JSON.stringify(file)}, ${cachedModel.toString()}, ${tilePlan.toString()}, ${downloadPinned.toString()}, ${color});`;
 }
 
 // Serialized: no imports or outside variables. Speaks the same messages as
 // compactWorker() in compact-worker.js, and answers with the same RGB pixels.
-export function upscaleGpu(file, loadCached, plan, downloadCopy) {
+export function upscaleGpu(file, loadCached, plan, downloadCopy, keepColor) {
   const TILE = 324;
   let loading, ready = false, fetched = false, switched, session;
   // Where a failure happened, for telemetry. ERROR_STAGES values only.
@@ -93,7 +94,7 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
     if (self.onlyCachedModels) throw coded("Not cached", "cancelled");
     fetched = true;
     let weights = 0, runtime = 0;
-    const show = () => self.postMessage({ status: "Loading model…",
+    const show = () => self.postMessage({ status: "Downloading model…",
       transfer: { received: weights + runtime, total: file.bytes + build.bytes, unpacking: true } });
     fetch(base("cdn") + build.wasm).then(async response => {
       const reader = response.body.getReader();
@@ -242,7 +243,7 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
       const fresh = !ready;
       let run = loading && (await loading.catch(() => null));
       if (!run) {
-        self.postMessage({ status: "Loading model…" });
+        self.postMessage({ status: "Preparing model…" });
         run = await (loading = load());
       }
       ready = true;
@@ -250,7 +251,7 @@ export function upscaleGpu(file, loadCached, plan, downloadCopy) {
       if (fresh || preload) self.postMessage(loadedNote());
       if (preload) return;
       stage = "model_infer";
-      const result = await enlarge(run, input);
+      const result = keepColor(input, await enlarge(run, input));
       self.postMessage({ result }, [result.buffer]);
     } catch (e) {
       loading = null;

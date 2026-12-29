@@ -46,8 +46,9 @@ test("@mcp @embedded @clean-audio without downloadFile offers a browser link and
   await expect(save).toBeVisible({ timeout: 120_000 });
   await save.click();
   const dialog = app.getByRole("dialog", { name: "Save file" });
-  await expect(dialog).toContainText("This chat cannot save files.");
-  await expect(dialog.getByRole("button", { name: "Save via chat app" })).toHaveCount(0);
+  await expect(dialog).toContainText("This chat app can’t save files for you.");
+  await expect(dialog.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("link", { name: "Download" })).toBeVisible();
   const link = dialog.getByRole("link", { name: "Open tool" });
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute("href", "https://tooldrawer.app/clean-audio");

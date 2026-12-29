@@ -590,14 +590,14 @@ test("opt-out preservation: GPC, DNT, and website off switch emit zero outbound 
       const host = installHost(t, { handler: (c) => c.resolve({ isError: false }) });
       h.findBtn("Save JSON").click();
       await settle();
-      h.dialogBtn("Close", h.hostSaveDialog()).click();
+      h.dialogBtn("Cancel", h.hostSaveDialog()).click();
       await settle();
       h.assertProtected(`host decline keeps edits under ${label}`);
 
       // Host confirmation clears edits under opt-out.
       h.findBtn("Save JSON").click();
       await settle();
-      h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+      h.dialogBtn("Save", h.hostSaveDialog()).click();
       await until(() => host.calls.length === 1, "host downloadFile under opt-out");
       await settle();
       h.assertNotProtected(`host confirm clears edits under ${label}`);

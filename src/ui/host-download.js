@@ -1,7 +1,7 @@
 // Only installed in the MCP frame. A host save shares file contents, even
 // when it posts no chat message. Never retry it without another confirmation.
 import { el, button, line, setHostSave, browserLink, browserAddress, revokeAfterDownload } from "../tools/controls.js";
-import { reportError } from "./metrics.js";
+import { showBeside } from "./components/beside.js";
 
 // A failure with no thrown error (host refusal, missing capability) still
 // reports a fixed reason. The message is a developer constant, never a name.
@@ -17,9 +17,6 @@ function because(error, code) {
 }
 // Before the host request only reading or encoding the file can fail.
 const ENCODE_CODES = { NotReadableError: "encode_failed", RangeError: "out_of_memory" };
-function failed(error) {
-  try { reportError("export", error); } catch {}
-}
 
 const elapsed = start => Math.min(86400000, Math.max(0, Math.round(performance.now() - start)));
 
@@ -65,8 +62,8 @@ export function installHostDownloads(app, state = {}) {
     const content = el("div", "studio");
     const message = el("div", "note");
     message.setAttribute("role", "status");
-    const close = button("Close", () => dialog.close());
-    // Keep Close first. Sandboxed frames may block the autofocus attribute,
+    const close = button("Cancel", () => dialog.close());
+    // Keep Cancel first. Sandboxed frames may block the autofocus attribute,
     // and holding Enter on Save must never grant consent.
     message.id = "save-explanation";
     dialog.setAttribute("aria-describedby", message.id);
@@ -88,14 +85,12 @@ export function installHostDownloads(app, state = {}) {
 
     // A native download needs a fresh user gesture. It never sends bytes to
     // the host or claims success when sandbox policy blocks the download.
-    let local, localUsed = false;
+    let local, hint, localUsed = false;
     // The host requires one base64 string. A two-hour WAV would need
     // 922 million characters, beyond browser string limits. A long video too.
     const isVideo = blob.type.startsWith("video/");
     const directOnly = (isVideo || blob.type === "audio/wav") && blob.size > 200 * 1024 * 1024;
     function offerLocal() {
-      if (!directOnly && !/chatgpt|openai/i.test(app.getHostVersion?.()?.name) &&
-          globalThis.origin !== "https://tooldrawer-app.web-sandbox.oaiusercontent.com") return;
       if (!local) {
         local = el("a", "studio-btn");
         local.download = name;
@@ -105,18 +100,10 @@ export function installHostDownloads(app, state = {}) {
           local = null;
           return;
         }
-        local.textContent = "Download directly";
-        const hint = el("div", "note");
-        hint.setAttribute("role", "status");
-        content.append(hint);
         // Save Link As and dragging the link can bypass click.
-        local.oncontextmenu = local.ondragstart = local.onauxclick = () => { localUsed = true; };
-        local.onclick = () => {
-          localUsed = true;
-          hint.textContent = "Check Downloads. If your browser blocked the file, try another save option.";
-        };
+        local.onclick = local.oncontextmenu = local.ondragstart = local.onauxclick = () => { localUsed = true; };
       }
-      actions.append(local);
+      return local;
     }
 
     async function fallback(action, reason) {
@@ -126,9 +113,18 @@ export function installHostDownloads(app, state = {}) {
       // Close is already the only action. Detaching it here loses keyboard focus.
       close.textContent = "Close";
       message.textContent = reason + " ";
-      offerLocal();
+      // The finished file is here, so offer it before a second run. A frame can
+      // block the download without telling us, so another way always stays beside it.
+      // The message above already says what to do then. A new line would move the keys.
+      hint?.remove();
+      if (offerLocal()) {
+        local.onclick = local.onauxclick;
+        local.textContent = "Download";
+        local.className = "studio-btn primary";
+        actions.insertBefore(local, close);
+      }
       if (isText) {
-        message.append("Select and copy your result.");
+        message.append(local ? "Try Download, or select and copy your result." : "Select and copy your result.");
         const area = el("textarea", "paper");
         area.setAttribute("aria-label", "Result to copy");
         area.readOnly = true;
@@ -136,26 +132,20 @@ export function installHostDownloads(app, state = {}) {
           area.value = await blob.text();
         } catch (error) {
           if (!dialog.open) return;
-          failed(error);
+          report.error(error);
           throw error;
         }
         if (!dialog.open) return;
         content.insertBefore(area, actions);
       } else {
-        // Keep the existing file in reach before suggesting a second run.
-        if (local) {
-          message.append("Choose Download directly to save this file. If that’s blocked, open the tool in a browser and run it again.");
-          local.className = "studio-btn primary";
-        } else {
-          message.append("Open the tool in a browser and run it there to save a copy.");
-        }
+        message.append(local ? "Try Download. If nothing arrives, open the tool in your browser and run it there."
+          : "Open the tool in a browser and run it there to save a copy.");
         const id = document.querySelector("main:not([hidden])").dataset.panel;
         const link = browserLink(app, id, state.browserQuery);
         link.className = local ? "studio-btn" : "studio-btn primary";
         link.textContent = "Open tool";
         link.setAttribute("data-td-control", "delivery.open_in_browser");
-        if (local) actions.append(link);
-        else actions.prepend(link);
+        actions.insertBefore(link, close);
         if (!app.getHostCapabilities()?.openLinks) {
           message.append(" ", browserAddress(link));
           message.style.userSelect = "text";
@@ -185,30 +175,30 @@ export function installHostDownloads(app, state = {}) {
         if (!dialog.open) return;
         if (!result.isError) return dialog.close("saved");
         // The host's own error text may quote the file name. Report a reason only.
-        failed(reason("host_refused", "Host refused the download"));
+        report.error(reason("host_refused", "Host refused the download"));
       } catch (error) {
         if (!dialog.open) return;
         if (error?.code === -32001 || /timed? ?out/i.test(error?.message)) {
-          failed(because(error, "host_timeout"));
+          report.error(because(error, "host_timeout"));
           return fallback("timeout", "The chat app did not confirm the save. Check Downloads before retrying.");
         }
         // Before the request, encoding failed (memory, FileReader). After it,
         // the host rejected the call: keep its original name and message.
         const code = !sent && ENCODE_CODES[error?.name];
-        failed(code ? because(error, code) : error);
+        report.error(code ? because(error, code) : error);
       }
-      await fallback("failed", "Download did not finish. You can try again.");
+      await fallback("failed", "The save did not finish.");
     }
 
     try {
       // Open before reading the file so navigation can always dismiss it.
       const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
-      dialog.showModal();
+      showBeside(dialog);
       close.focus({ preventScroll: true });
       if (directOnly) {
         await fallback("unsupported", "This " + (isVideo ? "video" : "WAV") + " is too large to send through chat.");
       } else if (app.getHostCapabilities()?.downloadFile) {
-        message.textContent = "Allow this chat app to receive the contents of " + name + " for download? ToolDrawer won’t add it to the assistant’s context.";
+        message.textContent = "Save " + name + "? The chat app gets the file to save it. The assistant won’t see it.";
         // The host protocol still requires a single base64 string. Warn
         // before allocating that copy and offer a low-memory alternative.
         if (!isText && blob.size >= 32 * 1024 * 1024) {
@@ -217,12 +207,23 @@ export function installHostDownloads(app, state = {}) {
           large.setAttribute("data-td-control", "delivery.large_file_browser");
           message.append(large, ".");
         }
-        offerLocal();
-        actions.append(button("Save via chat app", download, true));
+        if ((/chatgpt|openai/i.test(app.getHostVersion?.()?.name) ||
+            globalThis.origin === "https://tooldrawer-app.web-sandbox.oaiusercontent.com") && offerLocal()) {
+          local.textContent = "Download directly";
+          actions.append(local);
+          hint = el("div", "note");
+          hint.setAttribute("role", "status");
+          content.append(hint);
+          local.onclick = () => {
+            localUsed = true;
+            hint.textContent = "Check Downloads. If your browser blocked the file, try another save option.";
+          };
+        }
+        actions.append(button("Save", download, true));
         finish("dialog_opened");
       } else {
-        failed(reason("host_unsupported", "Host cannot download files"));
-        await Promise.race([closed, fallback("unsupported", "This chat cannot save files.")]);
+        report.error(reason("host_unsupported", "Host cannot download files"));
+        await Promise.race([closed, fallback("unsupported", "This chat app can’t save files for you.")]);
       }
       await closed;
       if (closeAction) finish(dialog.returnValue === "saved" ? "host_confirmed" : closeAction);

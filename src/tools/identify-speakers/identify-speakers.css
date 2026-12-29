@@ -363,11 +363,62 @@
   gap: 8px;
 }
 
-.studio .is-attach-btn,
-.studio .is-undo-btn {
+.studio :is(.is-toolbar, .is-same) .studio-btn {
   min-height: 36px;
   padding: 6px 12px;
   font-size: 13px;
+}
+
+/* Two speakers with one name. */
+.studio .is-same:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--is-surface-2);
+  border: 1px solid var(--is-border);
+  font: 500 13px/1.4 var(--sans);
+  color: var(--soft);
+}
+.studio .is-same > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.studio .is-same .studio-btn {
+  flex: none;
+}
+
+/* The words being added. Laid out here because a chat panel does not style the meter. */
+.studio .is-words.activity {
+  position: static;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+}
+.studio .is-words .readout,
+.studio .is-words .note {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+.studio .is-words .td-meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 12px;
+  width: 100%;
+  color: var(--text);
+  font: 550 14px/1.35 var(--sans);
+  text-align: left;
+}
+.studio .is-words .studio-btn {
+  flex: none;
 }
 
 .studio .is-inline-note {
@@ -399,6 +450,7 @@ body:not(.standalone) .studio .is-turns {
 }
 
 .studio .is-turn {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
@@ -419,6 +471,25 @@ body:not(.standalone) .studio .is-turns {
 .studio .is-turn.is-active {
   background: var(--is-tint);
   border-color: var(--is-accent);
+}
+
+/* Lies over the row, so nothing moves when it comes and goes. */
+.studio .is-turn-stop {
+  position: absolute;
+  top: 8px;
+  right: 11px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--is-accent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--blue) 18%, var(--is-surface));
+  color: var(--is-accent);
+  pointer-events: none;
+}
+.studio .is-turn-stop .is-mark-play {
+  display: none;
 }
 
 .studio .is-turn-badge {
@@ -607,9 +678,12 @@ body:not(.standalone) .studio .is-turns {
     font-size: 14px;
   }
 
-  .studio .is-attach-btn,
-  .studio .is-undo-btn {
+  .studio :is(.is-toolbar, .is-same) .studio-btn {
     min-height: 44px;
+  }
+
+  .studio .is-turn-stop {
+    top: 15px;
   }
 
   .studio .is-turn-badge {
@@ -656,6 +730,16 @@ body:not(.standalone) .studio .is-turns {
 
   .studio .is-turn-badge {
     max-width: 100%;
+  }
+
+  /* Room for the stop mark. A long name shrinks first. */
+  .studio .is-turn:has(.is-turn-stop) .is-turn-play {
+    padding-right: 40px;
+  }
+}
+@media (max-width: 360px) {
+  .studio .is-turn:has(.is-turn-stop) .is-turn-dur {
+    display: none;
   }
 }
 

@@ -1,3 +1,4 @@
+import { DOWNLOADS_DOWN } from "../src/tools/check-text.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createEngine, modelError, gpuVendor, failureCode } from "../src/tools/engine.js";
@@ -55,7 +56,12 @@ test("only real network codes ask the person to check their connection", () => {
   const connection = /Check your connection/;
   assert.match(modelError(new TypeError("Failed to fetch")), connection);
   assert.match(modelError(new TypeError("Failed to fetch")), /\(Code: fetch_failed\)$/);
-  assert.match(modelError(Object.assign(new Error("Model download failed with HTTP 503"), { status: 503 })), connection);
+  // Our server failing is not the person's connection. A page never shows the code.
+  for (const status of [500, 503, 521]) {
+    const down = Object.assign(new Error("Model download failed with HTTP " + status), { status });
+    assert.equal(modelError(down, true, "voice"), DOWNLOADS_DOWN);
+    assert.match(modelError(down, "linked"), /few minutes\. \(Code: http_5/);
+  }
   assert.match(modelError(new Error("Model download timed out")), connection);
 
   const refused = modelError(Object.assign(new Error("Model download failed with HTTP 403"), { status: 403 }));

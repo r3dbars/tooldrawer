@@ -255,3 +255,14 @@ test("CLI runs as a process on a file with a personal name", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved file is named after its first words and the voice", async () => {
+  const { wavName } = await import("../src/tools/voice.js");
+  const name = (...texts) => wavName(texts.map(text => ({ text })), "Heart");
+  assert.equal(name("First script, about boats."), "first-script-about-boats-heart.wav");
+  assert.equal(name("Don’t stop.", "The café opens at nine today."), "dont-stop-the-cafe-opens-heart.wav");
+  assert.equal(name("../../etc/passwd: “quoted” <b>?"), "etc-passwd-quoted-b-heart.wav");
+  assert.equal(name("π"), "text-to-speech-heart.wav");
+  assert.ok(name("a".repeat(500)).length <= 70);
+  assert.equal(wavName([{ text: "Hello." }], "Fairy Godmother"), "hello-fairy-godmother.wav");
+});

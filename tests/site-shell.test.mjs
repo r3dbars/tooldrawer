@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { iconLinks, shareImage } from "../src/brand.js";
-import { siteFooter, siteHeader } from "../src/site-shell.js";
+import { siteFooter, siteHeader, toolsFooter } from "../src/site-shell.js";
 import { websiteCatalog } from "../src/worker/site-tools.js";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
@@ -18,6 +18,12 @@ test("the static pages carry the shared header, footer and styles", () => {
     for (const [, href] of iconLinks.matchAll(/href="([^"]+)"/g)) assert.ok(page.includes(`href="${href}"`), file + " " + href);
     assert.ok(!page.includes("share.jpg") || page.includes(shareImage), file + " link preview");
   }
+});
+
+test("the bottom row leads to the tools, except on the tools page itself", () => {
+  assert.match(siteFooter, /<a href="\/tools">All tools<\/a>/);
+  assert.doesNotMatch(toolsFooter, /\/tools/);
+  assert.match(toolsFooter, />Home<.*>Help</);
 });
 
 test("every website tool has a link preview picture", () => {

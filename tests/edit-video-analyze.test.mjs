@@ -156,7 +156,7 @@ test("a full run finds the pause on the processor, moves forward and frees its m
   assert.equal(log.tensors, 0, "every checker tensor is let go");
   assert.deepEqual(CHECKS.filter((name) => !log.asked.includes(name + ".onnx")), []);
   const labels = [...new Set(posts.map((m) => m.label).filter(Boolean))];
-  assert.deepEqual(labels, ["Loading the speech model in your browser", "Reading the words",
+  assert.deepEqual(labels, ["Preparing model…", "Downloading model…", "Reading the words",
     "Checking pauses for speech", "Checking for laughter and overlapping voices"]);
   posts.forEach((m, i) => assert.ok(!i || m.fraction >= posts[i - 1].fraction, "never goes back"));
   assert.ok(posts.some((m) => m.transfer?.received > 0 && m.transfer.received <= m.transfer.total));

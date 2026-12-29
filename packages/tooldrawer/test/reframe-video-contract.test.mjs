@@ -117,9 +117,9 @@ describe("reframe-video command", () => {
     const input = await video("refused.mp4");
     for (const [args, message] of [
       [[], /Missing video file path/],
-      [[input, input], /single video file/],
+      [[input, input], /takes one file at a time/],
       [[input, "--mode", "wide"], /Unknown mode "wide"/],
-      [[input, "--follow"], /Unknown option/],
+      [[input, "--follow"], /reframe-video has no option --follow\./],
       [[path.join(dir, "gone.mp4")], /not found/i],
       [[input, "-o", input, "--overwrite"], /./],
     ]) {
@@ -267,7 +267,7 @@ describe("Reframe Video's models", () => {
     const folder = await sandbox(t), urls = [];
     t.mock.method(globalThis, "fetch", async (address) => { urls.push(String(address)); return new Response(Buffer.alloc(body.length)); });
     const [model] = await reframeModels(origins);
-    await assert.rejects(reframeModel(model, { waits: [1] }), { code: "network_error", message: /integrity/ });
+    await assert.rejects(reframeModel(model, { waits: [1] }), { code: "network_error", message: /^The model for this tool could not be downloaded\.$/ });
     assert.deepEqual(urls, [url, url]);
     assert.deepEqual((await readdir(folder).catch(() => [])).filter((name) => name.endsWith(".bin")), []);
   });

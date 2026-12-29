@@ -55,9 +55,9 @@ test("@retry @clean-audio unsupported input produces no output and can be discar
   await expect(studio.locator(".filename *")).toHaveCount(0);
   await expect(studio.locator(".output")).toBeEmpty();
   await expect(save).toBeHidden();
-  await expect(retry).toBeVisible();
+  await expect(retry).toBeHidden();
   const picker = page.waitForEvent("filechooser");
-  await retry.click();
+  await studio.locator(".pick").click();
   await (await picker).setFiles("public/examples/story.mp4");
   await expect(save).toBeVisible({ timeout: 120_000 });
   await expect(studio.locator(".filename")).toHaveText("story.mp4");

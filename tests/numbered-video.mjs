@@ -42,7 +42,10 @@ registerDecoder(class extends CustomVideoDecoder {
   init() {}
   decode(packet) {
     const id = idOf(packet.data), pixels = new Uint8Array(32 * 32 * 4);
-    if (id === fake.breakAt) throw new Error("broken picture");
+    if (id === fake.breakAt) {
+      if (fake.breakOnce) delete fake.breakAt;
+      throw new Error("broken picture");
+    }
     for (let i = 0; i < pixels.length; i += 4) pixels.set([id >> 8, id & 255, 0, 255], i);
     this.onSample(track(new VideoSample(pixels, { format: "RGBA", codedWidth: 32, codedHeight: 32, timestamp: packet.timestamp, duration: packet.duration })));
   }

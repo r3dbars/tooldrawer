@@ -10,7 +10,7 @@
 //     Applied to every tool. New QA traffic must carry the audit mark instead of a window.
 //
 // debug is typed Boolean in PostHog and can also arrive as text, so compare its text form.
-export const NOT_DEBUG_SQL = "ifNull(toString(properties.debug), '') != 'true'";
+export const NOT_DEBUG_SQL = "lower(ifNull(toString(properties.debug), '')) != 'true'";
 
 // Signed-in ChatGPT QA reached production analytics without an audit marker. The windows
 // come from the December 14, 2026 voice audit, kept in Git history, and use half-open UTC
@@ -90,15 +90,13 @@ export const park = (def, reason) => ({ ...def, parked: reason });
 const QA_MS = QA_WINDOWS.map(({ from, to }) => [unix(from) * 1000, unix(to) * 1000]);
 const QA_DAYS = new Set(QA_WINDOWS.flatMap(({ from, to }) => [from.slice(0, 10), to.slice(0, 10)]));
 export function isTestTraffic(properties, timestamp) {
-  const p = properties;
-  if (!p || typeof p !== "object") return false;
-  return isTestRow(p.release, p.audit_release, p.debug, timestamp);
+  return isTestRow(properties?.release, properties?.audit_release, properties?.debug, timestamp);
 }
 
 // The same check on separate columns, for readers that avoid building a property object.
 export function isTestRow(release, auditRelease, debug, timestamp) {
-  if (release === "local" || (auditRelease != null && auditRelease !== "")) return true;
-  if (debug === true || debug === "true" || debug === "True") return true;
+  if (release === "local" || auditRelease != null) return true;
+  if (debug === true || (typeof debug === "string" && debug.toLowerCase() === "true")) return true;
   // Only parse timestamps on the few days that have windows.
   if (typeof timestamp !== "string" || !QA_DAYS.has(timestamp.slice(0, 10))) return false;
   // Exported timestamps are UTC; read one without a zone as UTC, not local time.

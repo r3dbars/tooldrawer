@@ -2,6 +2,10 @@
 // writes its own copy of the exclusions, and check that the definition covers local builds,
 // audit marks, debug browsers and the historical QA windows for every tool.
 import test from "node:test";
+import { randomUUID } from "node:crypto";
+import { newQaRun } from "../src/telemetry/qa-run.js";
+import { diagnosticsQuery } from "../scripts/analytics/diagnostics-summary.mjs";
+import { agentExport, diagnosticsAggregate } from "../scripts/faults/shapes.mjs";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -111,8 +115,8 @@ test("rows already exported are judged by the same rule", () => {
   assert.equal(isTestTraffic(live, "2026-12-01T00:00:00Z"), false);
   assert.equal(isTestTraffic({ release: "local" }), true);
   assert.equal(isTestTraffic({ ...live, audit_release: "abc1234" }), true);
-  assert.equal(isTestTraffic({ ...live, audit_release: "" }), false);
-  for (const debug of [true, "true", "True"]) assert.equal(isTestTraffic({ ...live, debug }), true, String(debug));
+  assert.equal(isTestTraffic({ ...live, audit_release: "" }), true);
+  for (const debug of [true, "true", "True", "TRUE", "tRuE"]) assert.equal(isTestTraffic({ ...live, debug }), true, String(debug));
   assert.equal(isTestTraffic({ ...live, debug: false }), false);
   // Half-open UTC seconds, the same as the HogQL spans, in every timestamp form PostHog returns.
   for (const at of ["2026-12-14T20:13:00Z", "2026-12-14T20:13:00.000000+00:00", "2026-12-14 20:13:00", "2026-12-14T20:19:09.999Z", "2026-12-15T00:30:00Z"])
@@ -120,5 +124,35 @@ test("rows already exported are judged by the same rule", () => {
   for (const at of ["2026-12-14T20:12:59.999Z", "2026-12-14T20:19:10Z", "2026-12-14T12:00:00Z", "2026-12-16T20:14:00Z", "not a time"])
     assert.equal(isTestTraffic(live, at), false, at);
   assert.equal(isTestTraffic(null), false);
+  for (const missing of [null, undefined, ""]) assert.equal(isTestTraffic(missing, QA_WINDOWS[0].from), true);
+  assert.match(NOT_DEBUG_SQL, /lower\(ifNull\(toString\(properties.debug\), ''\)\) != 'true'/);
   assert.equal(isTestRow("abc1234", null, undefined, "2026-12-14T21:30:00Z"), true);
+});
+
+test("both weekly windows filter load labels before aggregation as well as the outer events", () => {
+  for (const previous of [false, true]) {
+    for (const query of [exportQuery(previous), diagnosticsQuery(previous)]) {
+      const [join, outer] = query.split("GROUP BY load_id");
+      assert.ok(join.includes(ADOPTION_SQL));
+      assert.ok(outer.includes(ADOPTION_SQL));
+    }
+    assert.ok(exportQuery(previous, { count: true }).includes(ADOPTION_SQL));
+  }
+});
+
+test("excluded loads cannot replace the retained model label in offline exports", () => {
+  const load = randomUUID(), qa_run = newQaRun();
+  const event = (event, props) => ({ event, properties: { load, release: "abcdef1", ...props } });
+  const posthog = [
+    event("td_model_load", { runtime: "wasm" }),
+    ...[{ release: "local", audit_release: "abcdef1", qa_run }, { debug: "TRUE" }, { audit_release: "" }, {}]
+      .map((p, i) => ({ ...event("td_model_load", { runtime: "webgpu", ...p }), timestamp: i === 3 ? QA_WINDOWS[0].from : undefined })),
+    event("td_run_started", {}),
+  ];
+  for (const read of [diagnosticsAggregate, agentExport]) {
+    const { columns, results } = read([["case", 1]], new Map([["case", { posthog }]]));
+    const run = results.find(r => r[columns.indexOf("event")] === "td_run_started");
+    assert.equal(run[columns.indexOf("runtime")], "wasm");
+    assert.equal(results.length, read === agentExport ? 1 : 2);
+  }
 });

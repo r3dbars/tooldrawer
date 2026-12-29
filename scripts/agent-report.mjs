@@ -47,7 +47,7 @@ function rows(input) {
   if (cols) {
     const colLen = cols.length;
     let uuidIdx = -1, eventIdx = -1, tsIdx = -1, didIdx = -1, propsIdx = -1;
-    let relIdx = -1, auditIdx = -1, sessionIdx = -1;
+    let relIdx = -1, auditIdx = -1, debugIdx = -1, sessionIdx = -1;
     const propIdx = [], propNames = [], propKinds = [];
     for (let i = 0; i < colLen; i++) {
       const k = cols[i];
@@ -58,6 +58,7 @@ function rows(input) {
       else if (k === "properties") propsIdx = i;
       if (k === "release") relIdx = i;
       else if (k === "audit_release") auditIdx = i;
+      else if (k === "debug") debugIdx = i;
       else if (k === "$session_id") sessionIdx = i;
       const kind = KEY_KIND_MAP[k];
       if (kind !== undefined) {
@@ -66,7 +67,7 @@ function rows(input) {
         propKinds.push(kind);
       }
     }
-    colPlan = { colLen, uuidIdx, eventIdx, tsIdx, didIdx, propsIdx, relIdx, auditIdx, sessionIdx, propIdx, propNames, propKinds };
+    colPlan = { colLen, uuidIdx, eventIdx, tsIdx, didIdx, propsIdx, relIdx, auditIdx, debugIdx, sessionIdx, propIdx, propNames, propKinds };
   }
 
   let lastValidRelease = NO_RELEASE;
@@ -81,7 +82,8 @@ function rows(input) {
         const distinct_id = colPlan.didIdx >= 0 ? row[colPlan.didIdx] : undefined;
         const rel = colPlan.relIdx >= 0 ? row[colPlan.relIdx] : undefined;
         const auditRel = colPlan.auditIdx >= 0 ? row[colPlan.auditIdx] : undefined;
-        if (!allowed.has(event) || isTestRow(rel, auditRel, undefined, timestamp) || typeof uuid !== "string" || !uuid ||
+        const debug = colPlan.debugIdx >= 0 ? row[colPlan.debugIdx] : undefined;
+        if (!allowed.has(event) || isTestRow(rel, auditRel, debug, timestamp) || typeof uuid !== "string" || !uuid ||
             typeof distinct_id !== "string" || !distinct_id || typeof timestamp !== "string" ||
             seen.has(uuid)) continue;
         if (rel !== lastValidRelease) {

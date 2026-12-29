@@ -67,7 +67,7 @@ test("a generated tool's worker holds only its own pins and the shared loader", 
   assert.deepEqual((await built).inputs, [
     "src/tools/cached-model.js", "src/tools/delivery-policy.js",
     ...["assets.js", "origins.json", "worker.js"].map(name => "src/tools/demo-reuse/" + name),
-    "src/tools/origin-assets.js",
+    "src/tools/kept-parts.js", "src/tools/origin-assets.js", "src/tools/our-copies.json",
   ].sort());
 });
 

@@ -371,7 +371,7 @@ test("cancelled and raced replacements dispose only staged work, and successful 
   assert.deepEqual(revoked, ["blob:mock-2", "blob:mock-3", "blob:mock-4", "blob:mock-5", "blob:mock-1", "blob:mock-6"]);
 });
 
-test("retrying a transient replacement failure preserves Run 1 until retry succeeds, and clean-audio stays unchanged", async (t) => {
+test("retrying a transient replacement failure preserves Run 1 until retry succeeds", async (t) => {
   const disposals = [];
   let attempt = 0;
   const originalNeed = needs.upscale;
@@ -423,25 +423,12 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
   assert.equal(retry.hidden, true);
   assert.deepEqual(disposals, ["run-2", "run-3", "run-1"]);
   assert.deepEqual(revoked, ["blob:mock-2", "blob:mock-3", "blob:mock-1"]);
-
-  // Clean Up Audio asks before a dropped file replaces a finished recording.
-  const cleanStudio = setupStudio(t, { id: "clean-audio", name: "Clean Up Audio" });
-  t.after(() => cleanStudio.drawer.dispose());
-  cleanStudio.face.hidden = true;
-  const kept = new MockNode("div");
-  cleanStudio.body.append(kept);
-  cleanStudio.drawer.acceptFiles([new File(["wav"], "two.wav")], { via: "drop" });
-  const dialog = document.querySelector("dialog[open]");
-  assert.match(dialog.querySelector(".note").textContent, /Replace this recording\?/);
-  assert.equal(dialog.querySelector("button").textContent, "Keep this one", "the safe answer comes first");
-  dialog.querySelector("button").click();
-  assert.equal(cleanStudio.notice.textContent, "");
-  assert.equal(cleanStudio.body.children[0], kept);
 });
 
 test("Clean Up Audio keeps the last recording until a confirmed voice handoff succeeds", async t => {
   stubNeed(t, "clean-audio", async (ctx, [file]) => {
     if (file.name === "broken.wav") throw new Error("Could not clean recording");
+    ctx.guard(() => true);
     ctx.show(Object.assign(document.createElement("div"), { textContent: file.name }));
   });
   const { drawer, body, fileName, retry } = setupStudio(t, { id: "clean-audio", name: "Clean Up Audio" });
@@ -469,6 +456,79 @@ test("Clean Up Audio keeps the last recording until a confirmed voice handoff su
   confirm();
   await until(() => body.children[0]?.textContent === "second.wav" && !body.inert);
   assert.equal(fileName.textContent, "second.wav");
+});
+
+for (const [id, name, over, replace, keep] of [
+  ["clean-audio", "Clean Up Audio", "Start over and lose this recording? Save the current WAV first to keep it.",
+    "Replace this recording? Save the current WAV first to keep it.", "Keep this one"],
+  ["remove-music", "Remove Background Music", "Start over and lose these tracks? Save them first to keep them.",
+    "Replace these tracks? Save them first to keep them.", "Keep these"],
+]) test(name + " asks before finished sound goes, and never once it is saved", async t => {
+  const saved = new Set();
+  stubNeed(t, id, async (ctx, files) => {
+    const file = files[0];
+    ctx.guard(() => !saved.has(file.name));
+    ctx.show(Object.assign(document.createElement("div"), { textContent: file.name }));
+  });
+  const { drawer, studio, body, face, fileName } = setupStudio(t, { id, name });
+  t.after(() => drawer.dispose());
+  const shows = async name => until(() => body.children[0]?.textContent === name && !body.inert);
+  const send = name => drawer.acceptFiles([new File(["wav"], name)], { via: "drop" });
+  const dialog = () => document.querySelector("dialog[open]");
+  const answer = label => dialog().querySelectorAll("button").find(b => b.textContent === label).click();
+  const startOver = () => studio.querySelectorAll("button").find(b => b.textContent === "Start over").click();
+  const asks = text => assert.equal(dialog().querySelector(".note").textContent, text);
+  send("one.wav");
+  assert.equal(dialog(), null, "nothing to lose yet");
+  await shows("one.wav");
+  startOver();
+  asks(over);
+  assert.equal(dialog().querySelector("button").textContent, keep, "the safe answer comes first");
+  answer(keep);
+  send("two.wav");
+  asks(replace);
+  dialog().close(); // Escape
+  assert.equal(body.children[0].textContent, "one.wav");
+  assert.equal(fileName.textContent, "one.wav");
+  saved.add("one.wav");
+  send("two.wav");
+  assert.equal(dialog(), null, "a saved result is replaced without a question");
+  await shows("two.wav");
+  startOver();
+  answer("Start over");
+  assert.equal(face.hidden, false);
+  assert.equal(body.children.length, 0);
+  send("one.wav");
+  await shows("one.wav");
+  startOver();
+  assert.equal(dialog(), null);
+  assert.equal(face.hidden, false, "a saved result starts over at once");
+});
+
+for (const id of ["clean-audio", "remove-music", "cutout"]) test(id + " offers Start over only once there is a result", async t => {
+  let finish;
+  stubNeed(t, id, (ctx, [file]) => new Promise((resolve, reject) => {
+    ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true });
+    finish = () => { ctx.show(Object.assign(document.createElement("div"), { textContent: file.name })); resolve(); };
+  }));
+  const { drawer, studio, body, fileName, retry } = setupStudio(t, { id });
+  t.after(() => drawer.dispose());
+  const button = label => studio.querySelectorAll("button").find(b => b.textContent === label);
+  const offered = () => button("Start over").style.visibility !== "hidden";
+  assert.equal(offered(), false);
+  drawer.acceptFiles([new File(["1"], "one.wav")]);
+  button("Cancel").click();
+  assert.equal(offered(), false, "the first screen is already the start");
+  assert.equal(fileName.textContent, "one.wav");
+  assert.equal(retry.hidden, false);
+  retry.click();
+  await until(() => finish);
+  await flush();
+  finish();
+  await until(() => body.children.length && !body.inert);
+  assert.equal(offered(), true);
+  button("Start over").click();
+  assert.equal(offered(), false);
 });
 
 test("website meter mode defers replacement commit until meter finishes and cleans up post-show disposers on failure", async (t) => {
@@ -899,4 +959,36 @@ test("late async Run 1 cleanup/url/guard never leaks into Run 2, step abort spar
   studio.querySelectorAll("button").find((b) => b.textContent === "Start over").click();
   assert.equal(document.querySelector("dialog[open]"), null);
   assert.equal(body.children.length, 0);
+});
+
+test("a file that will not open says so over the result until the next action", async t => {
+  let original, refuse = true;
+  stubNeed(t, "upscale", async (ctx, [file]) => {
+    if (file.name === "bad.png") throw new Error("Try again");
+    original ??= ctx;
+    ctx.show(document.createElement("button"));
+  });
+  const { drawer, studio, body, notice } = setupStudio(t), over = studio.classList;
+  t.after(() => drawer.dispose());
+  const load = async (name, text = "ok") => {
+    drawer.acceptFiles([new File([text], name)]);
+    await until(() => !body.inert);
+  };
+  await load("first.png");
+  assert.equal(over.contains("replacing"), false);
+  await load("bad.png");
+  assert.match(notice.textContent, /^Your previous result is still here\. /);
+  assert.equal(over.contains("replacing"), true);
+  // A step on the result reports beside its own button again.
+  await original.run(() => { if (refuse) throw new Error("Save failed"); });
+  assert.notEqual(notice.textContent, "");
+  assert.equal(over.contains("replacing"), false);
+  await load("empty.png", "");
+  assert.equal(over.contains("replacing"), true);
+  refuse = false;
+  await original.run(() => {});
+  assert.equal(over.contains("replacing"), false);
+  await load("bad.png");
+  await load("second.png");
+  assert.equal(over.contains("replacing"), false, "a new result has no message over it");
 });

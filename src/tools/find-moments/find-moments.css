@@ -106,6 +106,7 @@
 
 .fm-search-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 8px;
 }
@@ -204,22 +205,24 @@
   gap: 8px;
 }
 
+/* The box takes the video's shape, up to the height limit. */
 .fm-video-box {
+  --limit: min(52vh, 420px);
   position: relative;
-  width: 100%;
+  justify-self: center;
+  width: min(100%, calc(var(--limit) * var(--ratio, 1.7778)));
   border-radius: 14px;
   overflow: hidden;
   background: #0d0d10;
   border: 1px solid var(--fm-line);
-  aspect-ratio: 16 / 9;
-  max-height: min(52vh, 420px);
+  aspect-ratio: var(--ratio, 1.7778);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 body:not(.standalone) .fm-video-box {
-  max-height: min(calc(var(--panel-height, 560px) * 0.44), 320px);
+  --limit: min(calc(var(--panel-height, 560px) * 0.44), 320px);
 }
 
 .fm-video {
@@ -418,7 +421,7 @@ body:not(.standalone) .fm-video-box {
   justify-content: center;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 9px;
   border-radius: 11px;
   border: 1px solid transparent;
   background: none;
@@ -578,7 +581,7 @@ body:not(.standalone) .fm-video-box {
 
 .fm-saves .studio-btn {
   min-height: 44px;
-  padding: 8px 14px;
+  padding: 8px 12px;
   font-size: 13px;
 }
 
@@ -591,6 +594,13 @@ body:not(.standalone) .fm-video-box {
 
 .fm-clip-note:empty {
   display: none;
+}
+
+/* Two equal keys that keep their size while one says Opening. */
+.studio .fm > .tx-next {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0;
 }
 
 /* ---- Export row ---- */
@@ -607,7 +617,12 @@ body:not(.standalone) .fm-video-box {
   min-height: 44px;
 }
 
-/* Both words share one cell, so the key never changes width. */
+/* Room for "Saved" on the key itself. */
+.studio .fm .studio-btn {
+  min-width: 90px;
+}
+
+/* A key takes the width of its words or of the ones in data-room, so it holds still when it changes. */
 .studio .fm .fm-copy {
   display: inline-grid;
   align-content: center;
@@ -615,7 +630,8 @@ body:not(.standalone) .fm-video-box {
   gap: 0;
 }
 
-.fm-copy::after {
+/* Before the words: a saved key says so in ::after. */
+.fm-copy::before {
   content: attr(data-room);
   height: 0;
   overflow: hidden;
@@ -657,9 +673,16 @@ body:not(.standalone) .fm-video-box {
   .fm-saves .studio-btn {
     flex: 1;
   }
+  .fm-saves .fm-all {
+    flex-basis: 100%;
+  }
 }
 
 @media (max-width: 360px) {
+  /* The four choices need the room. The group keeps its name for a screen reader. */
+  .fm-pad-label {
+    display: none;
+  }
   .fm-transport {
     gap: 6px;
     padding: 5px 7px;

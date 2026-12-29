@@ -175,3 +175,13 @@ test("all live tools accept original collector fields, with no identifiers in ou
   assert.ok(result.local.every(r => r.reported === 1 && r.successful === 1));
   assert.doesNotMatch(JSON.stringify(result), /private-|event-/);
 });
+
+test("a sequence beyond the collector limit cannot prove completion or export", () => {
+  const [run] = orderedFunnel([
+    start(), end("ready", { seq: 1_000_000_001 }),
+    start({ run: "b" }), end("ready", { run: "b", seq: 1_000_000_000 }),
+    save(1_000_000_001, "host_confirmed", { run: "b" }),
+  ]).runs;
+  assert.equal(run.completed, 1);
+  assert.equal(run.exported, 0);
+});

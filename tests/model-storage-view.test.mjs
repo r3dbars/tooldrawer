@@ -361,3 +361,27 @@ test("a blocked removal can be retried and retained shared files are explained",
   assert.match(root.textContent, /Removed files used only by Ink. Shared files were kept/);
   assert.equal(action("Remove Ink"), undefined);
 });
+
+test("a full cache explains recovery and checking again does not restart repair", async t => {
+  const { root } = website(t);
+  let calls = 0;
+  const dispose = installModelStorage({
+    listLocalModels: async () => [{ ...part, canRepair: true, repairBytes: 1000 }],
+    async repairModel() {
+      calls++;
+      throw Object.assign(Error("private detail"), { code: "quota_exceeded" });
+    },
+  });
+  const details = root.find("details");
+  details.open = true;
+  await details.ontoggle();
+  const action = name => root.find("button", name);
+  action("Repair Ink").onclick();
+  await action("Repair model Ink").onclick();
+  assert.match(root.textContent, /Free some space and try again/);
+  assert.doesNotMatch(root.textContent, /private|Repaired|No repairs needed/);
+  await action("Check again").onclick();
+  assert.equal(calls, 1);
+  assert.ok(action("Repair Ink"));
+  dispose();
+});

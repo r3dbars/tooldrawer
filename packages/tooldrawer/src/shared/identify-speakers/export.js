@@ -175,7 +175,8 @@ function collectSubtitleCues(result) {
           text: sanitizeSubtitleText(c.text),
         });
       }
-    } else {
+    } else if (!result.transcriptAligned) {
+      // Beside words, a subtitle that is only a name says nothing.
       const times = ensureCueTimes(t.start, t.end);
       cues.push({
         start: times.start,
@@ -185,7 +186,8 @@ function collectSubtitleCues(result) {
       });
     }
   }
-  return cues;
+  // A later speaker can start before the first speaker’s last split caption.
+  return cues.sort((a, b) => a.start - b.start);
 }
 
 export function formatSpeakersSrt(result) {

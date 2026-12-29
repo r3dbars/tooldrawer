@@ -1,7 +1,7 @@
 // The edit itself, with no page or model in it. A recording becomes a row of
 // pieces (words and long pauses) that together cover every moment exactly once.
 // Deleting text removes those pieces' time; everything else follows from that.
-import { lasts } from "./cut-ranges.js";
+import { keptLength, lasts } from "./cut-ranges.js";
 export { keptFromCuts, keptLength, remapWords, tidyRanges, toEdited, toSource } from "./cut-ranges.js";
 
 // Loudness every 10 ms of 16 kHz sound, in dB, with treble lifted so a soft "s"
@@ -85,7 +85,7 @@ export function precisePieces(events, length, pcm) {
 // Inside a deleted phrase, join the breath between a word and the next cut.
 const SLIVER = 0.03, BREATH = 0.2;
 export function keptRanges(pieces, length) {
-  const kept = [];
+  const kept = [], beats = new Map();
   let at = 0, spared = false, last = null;
   for (const piece of pieces) {
     if (!piece.cut) {
@@ -101,11 +101,49 @@ export function keptRanges(pieces, length) {
     // actions keep their beat, and long untranscribed stretches survive.
     const selectedMargin = last && last.cut === piece.cut && (last.pause || piece.pause);
     const least = selectedMargin ? 0.55 + 1e-6 : last && (last.spoken || piece.spoken) ? BREATH + 1e-6 : SLIVER;
-    if (lasts(at, from, least) || spared && from > at) kept.push([at, from]);
+    if (lasts(at, from, least) || spared && from > at) {
+      const beat = [at, from];
+      kept.push(beat);
+      if (!spared && !lasts(at, from, BREATH) && (last?.filler && piece.pause || last?.pause && piece.filler)) {
+        beats.set(beat, { before: last.pause ? edges(last) : null, after: piece.pause ? edges(piece) : null });
+      }
+    }
     at = Math.max(at, to);
     spared = false;
     last = piece;
   }
   if (lasts(at, length, SLIVER) || spared && at < length) kept.push([at, length]);
-  return kept;
+  return beats.size ? joinBeats(kept, beats) : kept;
+}
+
+// The beat between an um and the pause beside it is a few frames with a jump on
+// each side. Take the same time from the far end of the pause instead, where it
+// runs straight into the next kept word: same length, same breath, one jump.
+// The pause was checked for speech, so what moves is room tone.
+const edges = piece => [piece.cutStart ?? piece.start, piece.cutEnd ?? piece.end];
+function joinBeats(kept, beats) {
+  const out = [];
+  for (let i = 0; i < kept.length; i++) {
+    if (!beats.has(kept[i])) {
+      out.push(kept[i]);
+      continue;
+    }
+    let j = i;
+    while (beats.has(kept[j + 1])) j++;
+    const row = kept.slice(i, j + 1), time = keptLength(row), prev = out.at(-1), next = kept[j + 1];
+    const { before } = beats.get(kept[i]), { after } = beats.get(kept[j]);
+    // Only a pause whose own edge touches the kept word will do. Past any other cut lies its sound.
+    const room = (pause, touches) => pause && touches && pause[1] - pause[0] > time ? pause[1] - pause[0] : 0;
+    const left = room(before, prev?.[1] === before?.[0]), right = room(after, next?.[0] === after?.[1]);
+    if (right && right >= left) kept[j + 1] = [next[0] - time, next[1]];
+    else if (left) out[out.length - 1] = [prev[0], prev[1] + time];
+    else {
+      // An um on both sides. One beat in the middle of the pause is the best there is.
+      const inner = row.slice(1).map(beat => beats.get(beat).before).find(pause => pause && pause[1] - pause[0] > time);
+      const start = inner && (inner[0] + inner[1] - time) / 2;
+      out.push(...inner ? [[start, start + time]] : row);
+    }
+    i = j;
+  }
+  return out;
 }

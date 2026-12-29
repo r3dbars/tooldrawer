@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { ToolError } from "./errors.mjs";
 import { coded } from "./reasons.mjs";
-import { IN_CHECKOUT, reframeModel, reframeModels } from "./reframe-assets.mjs";
+import { IN_CHECKOUT, announceReframeModels, reframeModel, reframeModels } from "./reframe-assets.mjs";
 
 const HOST = "127.0.0.1";
 const CHUNK = 2 ** 20;
@@ -156,7 +156,7 @@ export async function startReframeServer({
   const secret = randomBytes(32).toString("base64url"), secretBytes = Buffer.from(secret);
   const stopped = new AbortController();
   const models = new Map(), active = new Set();
-  let told = false, closing = null, host, policy, workerBytes;
+  let told = false, closing = null, announced = null, host, policy, workerBytes;
 
   const failed = error => {
     if (told || stopped.signal.aborted || signal?.aborted) return;
@@ -168,7 +168,10 @@ export async function startReframeServer({
   // reframeModel has already done its own retries.
   function model(name) {
     if (!models.has(name)) {
-      const work = inJob(() => reframeModel(files.get(name), { offline, onProgress, signal: stopped.signal }));
+      const work = inJob(async () => {
+        await (announced ??= announceReframeModels([...files.values()], { offline, onProgress, signal: stopped.signal }));
+        return reframeModel(files.get(name), { offline, onProgress, signal: stopped.signal });
+      });
       work.catch(failed);
       models.set(name, work);
     }

@@ -181,11 +181,9 @@ button.dr-item:hover,.dr-item.kb{
   .dr-sheet .dr-ft{padding-block:5px}
 }
 @container drawer (max-height:190px){
-  .dr-sheet:focus-within .dr-ft{display:none}
   .dr-sheet .dr-body{padding-block:0}
-}
-/* A landscape keyboard can leave less room than the filter rows alone. */
-@container drawer (max-height:145px){
+  /* Scroll the whole sheet so the Browse all link stays reachable. */
+  .dr-ft a:focus-visible{outline-offset:-2px}
   .dr-sheet{overflow-y:auto;overscroll-behavior:contain}
   .dr-sheet .dr-body,.dr-sheet .dr-top{flex:none;overflow:visible}
 }

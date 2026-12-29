@@ -13,6 +13,7 @@ import {
   OVERLAP_MIN_SEC,
   alignTranscript,
   applySpeakerEdits,
+  attachToCorrected,
   attachTranscript,
   formatSpeakersJson,
   formatSpeakersSrt,
@@ -212,6 +213,7 @@ test("alignTranscript matches exact quadratic reference across seeded randomized
     const { maxNearestGapSec = 0.5, maxMergeGapSec = 2.0 } = options;
     if (!Array.isArray(transcriptSegments) || !transcriptSegments.length) return [];
     const sortedTurns = (turns || []).slice().sort((a, b) => a.start - b.start || a.end - b.end);
+    const cleanTurns = sortedTurns.every((t) => Number.isFinite(t.start) && Number.isFinite(t.end) && t.end >= t.start);
     const labelById = new Map();
     for (const t of sortedTurns) {
       if (t.speakerId != null && t.speakerId !== "" && !labelById.has(t.speakerId)) {
@@ -255,6 +257,7 @@ test("alignTranscript matches exact quadratic reference across seeded randomized
         }
         if (bestTurn && bestDist <= maxNearestGapSec) chosenId = bestTurn.speakerId;
       }
+      chosenId = seg.saidBy ?? chosenId;
       return {
         speakerId: chosenId,
         speaker: assignedSpeakerLabel(chosenId, labelById),
@@ -283,12 +286,23 @@ test("alignTranscript matches exact quadratic reference across seeded randomized
         Number.isFinite(item.start) &&
         Number.isFinite(item.end) &&
         (!prev || (Number.isFinite(prev.start) && Number.isFinite(prev.end)));
-      if (prev && prev.speakerId === item.speakerId && gap <= maxMergeGapSec && !otherIntervened && finiteBounds) {
+      // The detected turn this was said in: most overlap, else nearest, else earliest.
+      let home = null;
+      if (cleanTurns) {
+        for (const t of sortedTurns) {
+          if (t.speakerId !== item.speakerId) continue;
+          const reach = (x) => Math.min(item.end, x.end) - Math.max(item.start, x.start);
+          if (!home || reach(t) > reach(home)) home = t;
+        }
+      }
+      const sameTurn = !prev || home === prev.home || (home && prev.home && home.start - prev.home.end < 0.5);
+      if (prev && prev.speakerId === item.speakerId && gap <= maxMergeGapSec && sameTurn && !otherIntervened && finiteBounds) {
+        prev.home = home;
         prev.start = Math.min(prev.start, item.start);
         prev.end = Math.max(prev.end, item.end);
         prev.text = prev.text ? `${prev.text} ${item.text}` : item.text;
       } else {
-        merged.push({ ...item });
+        merged.push({ ...item, home });
       }
     }
     const out = merged.map((b, idx) => {
@@ -596,8 +610,8 @@ test("a pause by one speaker must not leave the last word flashing in a separate
     { start: 4.07, end: 5.43, text: "Later, 7 > 4." },
   ];
   const aligned = alignTranscript(turns, captions);
-  assert.deepEqual(aligned.map(t => t.speaker), ["Host"]);
-  assert.deepEqual(aligned[0].cues, captions);
+  assert.deepEqual(aligned.map(t => t.speaker), ["Host", "Host"]);
+  assert.deepEqual(aligned.flatMap(t => t.cues), captions);
   assert.match(formatSpeakersVtt({ turns: aligned }), /00:00:01\.300 --> 00:00:03\.180\n<v Host>Café &amp; tea 2 &lt; 5\./);
   assert.match(formatSpeakersSrt({ turns: aligned }), /00:00:04,070 --> 00:00:05,430\nHost: Later, 7 > 4\./);
   const one = [{ start: 1.3, end: 3.18, text: "Hello." }];
@@ -786,4 +800,81 @@ test("subtitle wrap, escape, cue numbering, and TXT sanitizing stay valid", () =
     parsed.speakers.map((s) => s.id),
     ["speaker_1", "speaker_2"],
   );
+});
+
+const say = (speakerId, start, end) => ({ speakerId, speaker: speakerId, start, end });
+const line = (start, end, text) => ({ start, end, text });
+const heard = (turns) => turns.map((t) => [t.speakerId, t.text]);
+
+test("a sentence that starts over somebody else stays whole and goes to the person who says it", () => {
+  // Times from a recording of two people who keep talking over each other.
+  const turns = [say("a", 0.76, 4.62), say("b", 3.37, 7.5), say("a", 7.87, 12.26), say("b", 11.05, 15.2)];
+  const lines = [
+    line(0.8, 4.62, "If the train is late again we should start without them."),
+    line(3.42, 7.51, "The new sign looks good from the road, but the lights are too bright."),
+    line(7.91, 12.27, "Somebody left the back door open, so the whole room was freezing."),
+    line(11.07, 15.23, "The survey had four hundred answers, and nearly half asked for a shorter form."),
+  ];
+  const aligned = alignTranscript(turns, lines);
+  assert.deepEqual(heard(aligned), lines.map((l, i) => ["ab"[i % 2], l.text]));
+  for (const format of [formatSpeakersTxt, formatSpeakersJson]) {
+    for (const l of lines) assert.ok(format({ durationSec: 16, turns: aligned }).includes(l.text));
+  }
+
+  // Both cover the short sentence. It belongs to the one who starts and stops with it.
+  const inside = [say("a", 0, 20), say("b", 5, 8)];
+  assert.deepEqual(heard(alignTranscript(inside, [line(5.1, 7.9, "We tried that in June.")])), [["b", "We tried that in June."]]);
+  // A short "yes" from somebody else does not cut the sentence it falls in.
+  assert.deepEqual(heard(alignTranscript([say("a", 0, 9), say("b", 4, 4.4)], [line(0, 9, "One two three four five.")])), [["a", "One two three four five."]]);
+  // A word on its own says nothing about where a sentence starts and stops.
+  assert.deepEqual(heard(alignTranscript(inside, [line(5.1, 5.4, "budget")])), [["a", "budget"]]);
+  // A line that holds an answer from a second person is still cut.
+  assert.deepEqual(
+    heard(alignTranscript([say("a", 0, 9), say("b", 9.1, 9.9)], [line(0, 10, "Did you lock the door before you went home last night? Yes.")])).map(([id]) => id),
+    ["a", "b"],
+  );
+});
+
+test("separate turns by one speaker stay separate when a transcript is attached", () => {
+  const turns = [say("a", 0.3, 4.1), say("a", 4.5, 8.9), say("a", 9.2, 13)];
+  const lines = [line(0.3, 4.5, "First sentence here."), line(4.5, 9.2, "Second sentence here."), line(9.2, 13, "Third sentence here.")];
+  // The lines touch, as many programs write them, but the turns do not.
+  assert.deepEqual(heard(alignTranscript(turns, lines)), lines.map((l) => ["a", l.text]));
+  // Many tiny lines inside one turn are still one turn, and a breath does not break a sentence.
+  const words = "We walked the route and the gate was locked.".split(" ").map((text, i) => line(i * 0.5, i * 0.5 + 0.4, text));
+  const joined = "We walked the route and the gate was locked.";
+  assert.deepEqual(heard(alignTranscript([say("a", 0, 5)], words)), [["a", joined]]);
+  assert.deepEqual(heard(alignTranscript([say("a", 0, 1.9), say("a", 2.2, 5)], words)), [["a", joined]]);
+});
+
+test("corrected turns keep their speaker when a transcript arrives or is replaced", () => {
+  const detected = {
+    durationSec: 20,
+    speakers: [{ id: "a", label: "Speaker 1" }, { id: "b", label: "Speaker 2" }],
+    turns: [say("a", 0, 3), say("b", 3.3, 6), say("a", 6.3, 9), say("b", 8, 12), say("a", 13, 19)].map((t, i) => ({ ...t, id: `turn_${i + 1}` })),
+  };
+  const lines = [line(0, 3, "One."), line(3.3, 6, "Two."), line(6.3, 9, "Three three."), line(8, 12, "Four four."), line(13, 19, "Five.")];
+  // Row 2 goes to the first speaker. Rows 3 and 4 overlap and swap places.
+  const first = attachToCorrected({ detected, shown: detected }, { turnOverrides: { turn_2: "a", turn_3: "b", turn_4: "a" } }, lines);
+  const shown = applySpeakerEdits(first.shown, first).turns;
+  assert.deepEqual(heard(shown), [["a", "One."], ["a", "Two."], ["b", "Three three."], ["a", "Four four."], ["a", "Five."]]);
+  assert.deepEqual(detected.turns.map((t) => t.speakerId), ["a", "b", "a", "b", "a"], "Undo needs the detected turns unchanged");
+
+  // A correction made to a row, then a transcript with other line breaks.
+  const again = attachToCorrected(first, { turnOverrides: { turn_5: "b" } }, [...lines.slice(0, 4), line(13, 16, "Five and"), line(16, 19, "a half.")]);
+  assert.deepEqual(heard(applySpeakerEdits(again.shown, again).turns), [["a", "One."], ["a", "Two."], ["b", "Three three."], ["a", "Four four."], ["b", "Five and a half."]]);
+
+  // A line outside every detected turn has only the person's correction to go by.
+  const quiet = { ...detected, turns: detected.turns.slice(0, 1) };
+  const unknown = attachToCorrected({ detected: quiet, shown: quiet }, {}, [lines[0], line(15, 17, "A faint line.")]);
+  assert.equal(unknown.shown.turns[1].speakerId, null);
+  const kept = attachToCorrected(unknown, { turnOverrides: { turn_2: "a" } }, [lines[0], line(15, 17.2, "A faint line.")]);
+  assert.deepEqual(heard(applySpeakerEdits(kept.shown, kept).turns).at(-1), ["a", "A faint line."]);
+
+  // Correcting the end of a long turn leaves its start alone.
+  const long = { ...detected, turns: [{ ...say("a", 0, 20), id: "turn_1" }, { ...say("b", 5, 8), id: "turn_2" }] };
+  const parts = [line(0, 4.9, "Start here."), line(5, 8, "Middle here."), line(8.1, 20, "End here.")];
+  const cut = attachToCorrected({ detected: long, shown: long }, {}, parts);
+  const moved = attachToCorrected(cut, { turnOverrides: { turn_3: "b" } }, parts);
+  assert.deepEqual(heard(applySpeakerEdits(moved.shown, moved).turns), [["a", "Start here."], ["b", "Middle here."], ["b", "End here."]]);
 });

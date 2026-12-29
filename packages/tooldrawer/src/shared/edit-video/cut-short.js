@@ -77,11 +77,14 @@ export async function missingMp4Audio(bytes, size = bytes.length, read) {
 }
 
 async function mp4Cut(read, size, audioOnly = false) {
+  let indexed = false;
   for (let at = 0; at + 8 <= size;) {
     const { type, head, length } = boxAt(await read(at, 16), 0, size - at), end = at + length;
     // An index at the front can be whole when the video after it is not. Without
     // one yet, or between fragments, the box that was cut is the proof.
-    if (end > size) return !audioOnly && (type === "mdat" || type === "moof" || type === "moov");
+    // Sound alone only needs that before the index: a file cut before one can never play.
+    if (end > size) return (!audioOnly || !indexed) && (type === "mdat" || type === "moof" || type === "moov");
+    indexed ||= type === "moov";
     if (type === "moov" && length - head <= MAX_INDEX) {
       const index = await read(at + head, length - head);
       for (const box of boxesIn(index)) {

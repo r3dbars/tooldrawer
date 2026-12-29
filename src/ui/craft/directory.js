@@ -57,7 +57,7 @@ export function installDirectory() {
   let lastMatched = catalog.length;
   let lastClearMatch = null;
   let lastQuery = "";
-  let enterRevision = 0;
+  let enterRevision = 0, queryRevision = 0;
 
   function loadIntent() {
     if (intentMod || intentPending) return intentPending;
@@ -246,14 +246,21 @@ export function installDirectory() {
   search.addEventListener("blur", () => { enterRevision++; });
   search.addEventListener("input", () => {
     enterRevision++;
+    queryRevision++;
     showAll = false;
     loadIntent();
     render();
   });
 
-  search.addEventListener("change", () => {
+  search.addEventListener("change", async () => {
     const q = search.value.trim();
     if (!q) return;
+    // Enter can commit a query before the lazy ranker finds its first hit.
+    // A quick hit can already navigate, so report that one synchronously.
+    if (!lastMatched && intentPending) {
+      const revision = queryRevision, category = activeCat;
+      if (!await intentPending || revision !== queryRevision || category !== activeCat || lastQuery !== q) return;
+    }
     metric("action_taken", lastMatched ? "search_hit" : "search_empty", {
       matches: lastMatched,
       intent: classifyIntent(q),

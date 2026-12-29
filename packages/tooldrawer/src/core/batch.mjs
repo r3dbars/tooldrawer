@@ -18,7 +18,7 @@ import { noteFirstFailure } from "./diagnostics.mjs";
 import { ToolError, batchStorageHint, inputError, serializeError } from "./errors.mjs";
 import { assertOutputFolder, atomicWriteFile, ensureReadableFile, hashFile, localPath, publishNew, unsupportedLink } from "./io.mjs";
 import { BATCH_REASONS, batchItemReceipt } from "./receipt.mjs";
-import { shortSpeechWarning, SPELLING_NOTE } from "./speech-warning.mjs";
+import { isNoSpeech, noSpeechCount, shortSpeechWarning, SPELLING_NOTE } from "./speech-warning.mjs";
 import { step as stage } from "./stage.mjs";
 
 export const MANIFEST_NAME = "tooldrawer-batch.json";
@@ -334,7 +334,7 @@ function describeError(err, tool, stagedDir, target, reason) {
     const shown = stagedDir ? String(text).replaceAll(stagedDir, dirname(target)) : String(text);
     return shown.length > MAX_ERROR_TEXT ? `${shown.slice(0, MAX_ERROR_TEXT - 1)}…` : shown;
   };
-  return { step: tool, code, reason, message: tidy(message), hint: tidy(hint ?? batchStorageHint(code)) };
+  return { step: tool, code, reason, message: tidy(message), hint: tidy(err?.hint ?? batchStorageHint(code) ?? hint) };
 }
 
 // The output drive can fill up before the first manifest even exists.
@@ -634,9 +634,15 @@ async function processBatch({
       const succeeded = items.filter((item) => item.status === "succeeded").length;
       const failed = items.filter((item) => item.status === "failed").length;
       const pending = items.filter((item) => item.status === "pending").length;
+      const warned = items.map(item => item.outputs.map(o => o.warning).filter(Boolean));
+      const silent = warned.filter(list => list.some(isNoSpeech)).length;
+      const warnings = [
+        warned.some(list => list.some(text => !isNoSpeech(text))) && "Check the manifest for voiceovers with skipped or spelled-out words.",
+        silent > 0 && noSpeechCount(silent),
+      ].filter(Boolean);
       return {
         ...(omitted.files || omitted.folders ? { omitted } : {}),
-        ...items.some(item => item.outputs.some(o => o.warning)) && { warning: "Check the manifest for voiceovers with skipped or spelled-out words." },
+        ...(warnings.length && { warning: warnings.join(" ") }),
         ok: succeeded === items.length, total: items.length, succeeded, failed,
         skipped: items.filter((item) => item.skipped).length,
         ...(pending ? { pending } : {}),

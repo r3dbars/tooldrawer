@@ -148,6 +148,10 @@ test("mono preserves speech from an inverted stereo pair without discarding ordi
   right = left.map(value => -value);
   right[4] = 0.5;
   assert.deepEqual(await mono(file, 48000), Float32Array.of(0, 0, 0, 0, 0.125));
+  // Clean Up Audio asks for both sides, so a voice on one of them keeps its place and its level.
+  right = new Float32Array(5);
+  const kept = await mono(file, 48000, Infinity, "", undefined, true);
+  assert.deepEqual([0, 1].map(c => kept.getChannelData(c)), [left, right]);
 });
 
 test("mono rejects files over 200 MB before reading file bytes", async () => {
@@ -311,11 +315,11 @@ test("Clean Audio applies equal-loudness gain, keeps the clock steady during a s
   };
 
   await soundTool(ctx, new File([new Uint8Array(16)], "fictional-memo.wav"));
-  const [compare, deck, , more] = shown;
+  const [compare, deck, , next] = shown;
   const [beforeBtn, afterBtn] = compare.children;
   const player = deck.children.find((c) => c.tagName === "AUDIO");
   const resultNote = deck.children.find((c) => c.tagName === "SPAN");
-  const [editBtn] = more.children[1].children;
+  const [editBtn] = next.children;
 
   // Simulate already-loaded mono clean preview paused at 1.75 s (readyState = 4).
   player.readyState = 4;
@@ -367,15 +371,16 @@ test("Clean Audio applies equal-loudness gain, keeps the clock steady during a s
   // Silent output warning is preserved across switches and Shorten pauses with no cuts.
   globalThis.__cleanAudioMock = { scale: 0, voice: 0 };
   await soundTool(ctx, new File([new Uint8Array(16)], "fictional-silent.wav"));
-  const [silentCompare, silentDeck, , silentMore] = shown;
+  const [silentCompare, silentDeck, silentKeys, silentNext] = shown;
   const [silentOrigBtn, silentCleanBtn] = silentCompare.children;
   const silentNote = silentDeck.children.find((c) => c.tagName === "SPAN");
-  const [silentEditBtn] = silentMore.children[1].children;
+  const [silentEditBtn, silentTranscribe] = silentNext.children;
 
-  assert.equal(silentMore.children[1].children[1].disabled, true);
+  assert.equal(silentTranscribe.disabled, true);
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
   silentOrigBtn.onclick();
-  assert.equal(silentMore.children[1].children[1].disabled, false);
+  assert.equal(silentTranscribe.disabled, true, "Transcribe always takes the cleaned one");
+  assert.equal(silentKeys.firstChild.firstChild.textContent, "Save clean WAV");
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
   silentCleanBtn.onclick();
   assert.match(silentNote.textContent, /cleaned track sounds silent/);
@@ -409,7 +414,7 @@ test("Clean Up Audio rejects silent and partial examples but allows the same rec
   assert.equal(shown, 3);
 });
 
-test("streamed cleanup passes the stored WAV, never the display peaks or an oversized file", async t => {
+test("a stored recording saves, shortens and transcribes its own WAV, never the display peaks or an oversized file", async t => {
   const { checkReports } = await import("./reports.mjs");
   const { MAX_FILE_MB } = await import("../src/tools/limits.js");
   const { encodeWav } = await import("../src/tools/encode-wav.js");
@@ -421,10 +426,14 @@ test("streamed cleanup passes the stored WAV, never the display peaks or an over
   });
   const track = value => ({
     file: new File([encodeWav([new Int16Array(4800).fill(value)], 48000)], "track.wav", { type: "audio/wav" }),
-    peaks: [0.1],
+    peaks: [0.1], frames: 4800, seconds: 0.1,
   });
-  const clean = track(4231), original = track(8000);
-  globalThis.__streamedClean = { clean, original, gain: 1, silent: false };
+  const clean = track(4231), original = track(8000), shortened = track(1200), speech = [];
+  globalThis.__streamedClean = {
+    clean, original, gain: 1, silent: false,
+    async shorten() { this.shortened = shortened; return { audio: shortened.peaks, cuts: 1, removedSeconds: 2 }; },
+    async speech(name) { speech.push(name); return this[name].file; },
+  };
   const input = new File([], "fictional-long-voice.wav");
   Object.defineProperty(input, "size", { value: MAX_AUDIO_FILE_BYTES + 1 });
   const opened = [];
@@ -435,20 +444,24 @@ test("streamed cleanup passes the stored WAV, never the display peaks or an over
     show: (...nodes) => { shown = nodes; }, openLocal: (id, file) => opened.push({ id, file }),
   };
   await soundTool(ctx, input);
-  const [compare, , , more] = shown;
-  const [transcribe] = more.children[1].children;
-  assert.deepEqual(more.children[1].children.map(node => node.textContent), ["Transcribe"]);
+  const [compare, , keys, next] = shown;
+  const [edit, transcribe] = next.children;
+  assert.deepEqual(next.children.map(node => node.textContent), ["Shorten pauses", "Transcribe"]);
   await transcribe.onclick();
   await compare.children[0].onclick();
   await transcribe.onclick();
-  for (const [index, name, track] of [[0, "clean", clean], [1, "original", original]]) {
+  await edit.onclick();
+  assert.equal(keys.firstChild.firstChild.textContent, "Save shortened WAV");
+  await transcribe.onclick();
+  assert.deepEqual(speech, ["clean", "clean", "shortened"], "listening to Original changes nothing");
+  for (const [index, name, track] of [[0, "clean", clean], [1, "clean", clean], [2, "shortened", shortened]]) {
     assert.equal(opened[index].id, "transcribe");
     assert.equal(opened[index].file.name, `fictional-long-voice-${name}.wav`);
     assert.deepEqual(await opened[index].file.arrayBuffer(), await track.file.arrayBuffer());
   }
-  Object.defineProperty(clean.file, "size", { value: MAX_FILE_MB * 2 ** 20 + 1 });
+  clean.frames = MAX_FILE_MB * 2 ** 19 + 1;
   await soundTool(ctx, input);
-  assert.equal(shown.length, 3, "playback and save remain without More options");
+  assert.deepEqual(shown[3].children.map(node => node.textContent), ["Shorten pauses"]);
   assert.match(shown[1].children.find(node => node.className === "note").textContent, /split it/);
 });
 
@@ -660,7 +673,7 @@ test("Music only playback still hands the full voice to cleanup and the clean WA
   };
   ctx.tool = { id: "clean-audio" };
   await soundTool(ctx, opened[0].file);
-  const transcribe = shown[3].children[1].children[1];
+  const transcribe = shown[3].children[1];
   const stale = transcribe.onclick();
   ctx.activation = 1;
   await stale;
@@ -719,8 +732,8 @@ test("leaving during Shorten pauses keeps the previous recording selected and al
   const interrupts = [];
   run.ctx.onInterrupt = fn => interrupts.push(fn);
   await run.done;
-  const [tabs, , , more] = run.shown[0];
-  const edit = more.children[1].children[0];
+  const [tabs, , , next] = run.shown[0];
+  const edit = next.children[0];
   const pending = edit.onclick();
   run.ctx.activation = 1;
   interrupts.forEach(fn => fn());
@@ -731,40 +744,61 @@ test("leaving during Shorten pauses keeps the previous recording selected and al
   assert.equal(tabs.children[2].ariaPressed, "true");
 });
 
-test("changing recordings releases Transcribe immediately and abandons the first handoff even after switching back", async () => {
-  const opened = [], run = job(speechWithHum(3));
+// Talk with a pause long enough to shorten.
+function talkWithPause() {
+  const pcm = speechWithHum(4);
+  return pcm.fill(0, 48000, 3 * 48000);
+}
+
+test("choosing another version releases Transcribe at once and drops the first handoff, and Original does neither", async () => {
+  const opened = [], run = job(talkWithPause());
   run.ctx.openLocal = (id, file) => opened.push(file.name);
   await run.done;
-  const [tabs, , , more] = run.shown[0];
-  const send = more.children[1].children[1];
-  const pending = send.onclick();
+  const [tabs, , , next] = run.shown[0], [edit, send] = next.children;
+  let pending = send.onclick();
   assert.equal(send.disabled, true);
   tabs.children[0].onclick();
-  const blocked = send.disabled;
-  tabs.children[1].onclick();
   await pending;
-  assert.deepEqual({ blocked, opened }, { blocked: false, opened: [] });
+  assert.deepEqual(opened, ["fictional-porch-clean.wav"], "the clean one goes, whatever is playing");
+  await edit.onclick();
+  pending = send.onclick();
+  assert.equal(send.disabled, true);
+  tabs.children[1].onclick();
+  assert.equal(send.disabled, false);
+  tabs.children[2].onclick();
+  await pending;
+  assert.equal(opened.length, 1);
   await send.onclick();
-  assert.deepEqual(opened, ["fictional-porch-clean.wav"]);
+  assert.deepEqual(opened.slice(1), ["fictional-porch-shortened.wav"]);
 });
 
-test("switching away and back while preparing a WAV cancels its download", async t => {
+test("Save keeps the clean or the shortened recording while Original plays, and a changed choice cancels it", async t => {
   const { checkReports } = await import("./reports.mjs");
   const { setHostSave } = await import("../src/tools/controls.js");
   checkReports(t, "clean-audio");
   const saved = [];
   setHostSave(async file => { saved.push(file); return true; });
   t.after(() => setHostSave(undefined));
-  const run = job(speechWithHum(3));
+  const run = job(talkWithPause());
   await run.done;
-  const [tabs, , keys] = run.shown[0];
-  const save = keys.firstChild.listeners.click[0];
-  const pending = save();
-  tabs.children[0].onclick();
-  tabs.children[1].onclick();
-  await pending;
-  assert.equal(saved.length, 0);
+  const [tabs, , keys, next] = run.shown[0], [original, cleaned] = tabs.children;
+  const key = keys.firstChild, save = key.listeners.click[0], label = () => key.firstChild.textContent;
+  await original.onclick();
+  assert.equal(original.ariaPressed, "true");
+  assert.equal(label(), "Save clean WAV");
   await save();
-  assert.equal(saved.length, 1);
-  assert.ok((await wavBytes(saved[0])).equals(await wavBytes(run.files[0])));
+  assert.ok((await wavBytes(saved[0])).equals(await wavBytes(run.files[0])), "the file is the cleaned one");
+  await next.children[0].onclick();
+  await original.onclick();
+  assert.equal(label(), "Save shortened WAV");
+  await save();
+  assert.ok(saved[1].size < saved[0].size);
+  assert.equal(saved[1].name, "fictional-porch-shortened.wav");
+  const pending = save();
+  cleaned.onclick();
+  tabs.children[2].onclick();
+  await pending;
+  assert.equal(saved.length, 2);
+  await save();
+  assert.equal(saved.length, 3);
 });

@@ -1,9 +1,10 @@
-import { el, line, button, encodePng, outputName, save, focusIfLost } from "./controls.js";
-import { imageCompare } from "../ui/components/image-compare.js";
+import { el, line, button, save, focusIfLost } from "./controls.js";
+import { outputName } from "./output-name.js";
+import { encodePng } from "./encode-png.js";
 import { cutoutOnGpu, infer } from "./inference.js";
 import { isAlphaSilhouette } from "./cutout-interior.js";
 import { MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
-import { limitedDevice } from "./device.js";
+import { handheld, limitedDevice } from "./device.js";
 import { heifDisplaySize, looksLikeHeif, shouldDecodeHevc } from "./heif.js";
 import { loadCheck } from "./load-check.js";
 import { control, reportError } from "../ui/metrics.js";
@@ -141,6 +142,11 @@ async function decodePhoto(file, peek, maxSide, job) {
   throw unreadablePhoto(first);
 }
 
+// The before and after view. It loads beside the job, and a picture is whole without it.
+export const compareView = tool => import("../ui/components/image-compare.js").catch(error => {
+  reportError("network", error, { tool, fallback: true, err_site: "lazy_chunk" });
+});
+
 // Free a canvas's pixel memory now instead of waiting for garbage collection.
 export function release(canvas) {
   if (canvas) canvas.width = canvas.height = 0;
@@ -197,8 +203,8 @@ function isHeicOrAvif(source, bytes) {
   return /^image\/(heic|heif|avif)/i.test(source?.type || "") || /\.(heic|heif|avif)$/i.test(source?.name || "");
 }
 
-// Image Upscaler's limit in words, for both of its messages.
-export const UPSCALE_LIMIT = `up to ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} px per side and ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total`;
+// How many pixels Image Upscaler takes on this device.
+export const upscalePixels = () => handheld() ? MAX_UPSCALE_PIXELS : MAX_UPSCALE_SIDE ** 2;
 
 // Check a photo's size from its header first, so an oversized image is turned
 // away before it is decoded into memory. Decoding checks again afterwards.
@@ -212,13 +218,13 @@ function precheck(source, bytes, validateSize, maxPixels) {
   // When a tool only accepts small crops (such as Image Upscaler) and the
   // header did not expose dimensions, reject large HEIC/AVIF or huge
   // unknown-header files before decoding them into mobile RAM.
-  if (maxPixels > 0 && maxPixels <= 1e6 && source?.size > 0) {
+  if (maxPixels <= MAX_UPSCALE_SIDE ** 2 && source?.size > 0) {
     const limited = limitedDevice();
     const heicAvif = isHeicOrAvif(source, bytes);
     const limit = heicAvif ? (limited ? 1e6 : 2e6) : limited ? 2e6 : Infinity;
     if (source.size > limit) {
       throw Object.assign(
-        new Error(`This photo is too large to upscale on this device. Try a smaller crop as JPG, PNG, WebP or HEIC (${UPSCALE_LIMIT}).`),
+        new Error("This photo is too large to upscale on this device. Try a smaller crop."),
         { code: "too_large" },
       );
     }
@@ -254,10 +260,8 @@ async function refuseCutOff(source, bytes, job) {
   throw e;
 }
 
-// `apart` draws on a canvas that is not part of the page and stays out of GPU
-// memory. When a driver or the browser restarts the GPU, it keeps its picture
-// and every canvas element is cleared.
-export async function raster(source, validateSize, { maxSide = 3200, maxPixels, apart, job } = {}) {
+// Read the start of a photo and turn away one that is too big or half copied.
+async function readHeader(source, validateSize, { maxPixels, job }) {
   if (!source) throw unreadablePhoto(null, "bad_format");
   // Share one bounded read across size checks, format checks and decoding.
   let header;
@@ -267,6 +271,25 @@ export async function raster(source, validateSize, { maxSide = 3200, maxPixels, 
   }
   precheck(source, header, validateSize, maxPixels);
   await refuseCutOff(source, header, job);
+  return header;
+}
+
+// Say what is wrong with a photo while the model is still downloading. The
+// decoded picture is let go at once, so a phone never holds it during the wait.
+export async function checkPhoto(source, validateSize, { maxPixels, job } = {}) {
+  const header = await readHeader(source, validateSize, { maxPixels, job });
+  // HEIC can take a decoder of its own and a lot of memory. Open it once, later.
+  if (isHeicOrAvif(source, header)) return;
+  const image = await decodePhoto(source, header, 0, job);
+  try { validateSize?.(image.naturalWidth ?? image.width, image.naturalHeight ?? image.height); }
+  finally { image.close?.(); }
+}
+
+// `apart` draws on a canvas that is not part of the page and stays out of GPU
+// memory. When a driver or the browser restarts the GPU, it keeps its picture
+// and every canvas element is cleared.
+export async function raster(source, validateSize, { maxSide = 3200, maxPixels, apart, job } = {}) {
+  const header = await readHeader(source, validateSize, { maxPixels, job });
   const canvas = apart ? new OffscreenCanvas(1, 1) : el("canvas");
   const image = await decodePhoto(source, header, maxSide, job);
   try {
@@ -288,6 +311,8 @@ export async function raster(source, validateSize, { maxSide = 3200, maxPixels, 
       throw e;
     }
     c.drawImage(image, 0, 0, canvas.width, canvas.height);
+    // A JPG or HEIC lost its exact pixels already, so a copy of it need not be a huge PNG.
+    canvas.lossy = !!header && (header[0] === 0xff || looksLikeHeif(header));
     return canvas;
   } catch (error) {
     release(canvas);
@@ -297,8 +322,11 @@ export async function raster(source, validateSize, { maxSide = 3200, maxPixels, 
   }
 }
 
+// At full size nobody can tell it from the PNG, at a twentieth of the bytes. A PNG ignores it.
+const JPG_QUALITY = .92;
 // Export never consumes the canvas. It may still be the enhanced comparison layer.
-export async function png(canvas) {
+// `type` can also be image/jpeg, for a picture with nothing see-through.
+export async function png(canvas, type = "image/png") {
   if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof (canvas.convertToBlob ?? canvas.toBlob) !== "function") {
     const e = new Error("Image too large to export.");
     reportOnce("output", fault("encode_failed"), {}, e);
@@ -308,8 +336,8 @@ export async function png(canvas) {
   // too, which never calls back. Safari encodes a page canvas on the page's
   // own thread and freezes it, so try a worker first.
   const blob = canvas.convertToBlob
-    ? await canvas.convertToBlob()
-    : await encodePng(canvas) ?? await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    ? await canvas.convertToBlob({ type, quality: JPG_QUALITY })
+    : await encodePng(canvas, type, JPG_QUALITY) ?? await new Promise((resolve) => canvas.toBlob(resolve, type, JPG_QUALITY));
   if (!blob?.size) {
     const e = new Error("Image too large to export.");
     reportOnce("output", fault("encode_failed"), {}, e);
@@ -318,8 +346,8 @@ export async function png(canvas) {
   return blob;
 }
 
-export async function pngAndRelease(canvas) {
-  try { return await png(canvas); }
+export async function pngAndRelease(canvas, type) {
+  try { return await png(canvas, type); }
   finally { if (canvas) release(canvas); }
 }
 // Draw finished pixels on a canvas and free the originals.
@@ -338,6 +366,16 @@ function paint(pixels) {
     return canvas;
   } finally {
     pixels.close?.();
+  }
+}
+// A copy outside GPU memory, or nothing when there is no room for one.
+function offGpu(pixels) {
+  try {
+    const canvas = new OffscreenCanvas(pixels.width, pixels.height);
+    canvas.getContext("2d", { willReadFrequently: true }).drawImage(pixels, 0, 0);
+    return canvas;
+  } catch {
+    return null;
   }
 }
 // Look from the middle down, then from the top, without copying the full photo.
@@ -387,20 +425,24 @@ async function flatten(pic, color) {
     release(canvas);
   }
 }
-// The upscaler takes at most MAX_UPSCALE_SIDE and MAX_UPSCALE_PIXELS.
+// The upscaler takes at most MAX_UPSCALE_SIDE and upscalePixels().
 // A larger cutout would be shrunk before upscaling, so the result could come
 // out smaller than the cutout itself: offer the handoff only up to that side.
 // Within that, report the exact size it is resized to before the person taps.
 export function upscaleOffer(width, height) {
   if (!(width > 0 && height > 0) || Math.max(width, height) > MAX_UPSCALE_SIDE) return null;
-  const scale = Math.min(1, Math.sqrt(MAX_UPSCALE_PIXELS / (width * height)));
+  const scale = Math.min(1, Math.sqrt(upscalePixels() / (width * height)));
   return { scale, w: Math.max(1, Math.floor(width * scale)), h: Math.max(1, Math.floor(height * scale)) };
 }
 
 // The command menu (../ui/craft/actions.js) finds the button by these words.
 export const colorSaveLabel = color => `Save with ${color} background`;
 
+// The background picked last, so the next photo starts with it.
+let background = 0;
+
 export async function cutout(ctx, file) {
+  const view = compareView("cutout");
   // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
   // largest canvas Safari allows.
   let source;
@@ -417,7 +459,9 @@ export async function cutout(ctx, file) {
   // `pic` is the cutout on screen, `blob` its PNG and `input` the photo as a
   // PNG. The GPU returns pixels, so its picture shows before either is encoded.
   // `subject` says whether there is anything to see in it.
-  let pic, blob, input, before, subject;
+  // `spare` is the GPU's cutout in ordinary memory, until its PNG is made. A GPU
+  // restart in between clears `pic`, and there would be nothing left to save.
+  let pic, blob, input, before, subject, spare;
   const pixels = await cutoutOnGpu(ctx, original).catch((e) => {
     release(original);
     throw e;
@@ -427,10 +471,12 @@ export async function cutout(ctx, file) {
   if (pixels) {
     before = original;
     ctx.cleanup(() => release(before));
+    spare = offGpu(pixels);
+    ctx.cleanup(() => release(spare));
     pic = paint(pixels);
-    subject = solid(pic);
+    subject = solid(spare ?? pic);
     // With the photo blank too, the GPU restarted and nothing said so.
-    if (!subject && !solid(original)) pic = before = null;
+    if (!subject && !solid(original)) pic = before = spare = null;
     else ctx.measure?.("cutout_images", 1, 0);
   }
   if (!pic) {
@@ -454,6 +500,7 @@ export async function cutout(ctx, file) {
     subject = solid(pic);
   }
   ctx.cleanup(() => release(pic));
+  const { imageCompare } = await view ?? {};
   ctx.signal.throwIfAborted();
   if (!subject) {
     const photo = before || await raster(input, undefined, { maxSide: 4096, apart: true });
@@ -464,6 +511,7 @@ export async function cutout(ctx, file) {
         c.clearRect(0, 0, width, height);
         c.drawImage(photo, 0, 0);
         blob = input; // On GPU, encode the restored canvas when the preview is ready.
+        spare = null;
         subject = true;
       }
     } finally {
@@ -473,17 +521,21 @@ export async function cutout(ctx, file) {
   pic.setAttribute("role", "img");
   pic.setAttribute("aria-label", "Transparent cutout");
   // The divider starts at the left, so the whole cutout shows until someone drags it.
-  const compare = imageCompare(null, pic, false, null, {
+  const compare = imageCompare?.(null, pic, true, null, {
     names: ["Original", "Cutout"], start: 0, label: "Reveal original photo",
     onReveal: split => { if (split > 0) loadOriginal(); },
-  });
+  }) ?? el("div");
+  if (!imageCompare) {
+    compare.append(compare.frame = el("div", "enlargement alpha"));
+    compare.frame.append(pic);
+  }
   const stage = compare.frame;
   stage.classList.add("checker");
   // The pressed button is gone when the result appears: the shell moves focus
   // here, so a screen reader names the result instead of staying silent.
   stage.tabIndex = 0;
   stage.setAttribute("aria-label", "Cutout preview");
-  watchSlider(stage, "vision.cutout_compare", "cutout");
+  if (imageCompare) watchSlider(stage, "vision.cutout_compare", "cutout");
   // Defer a second full-size decode until a comparison starts.
   let loading = false;
   async function loadOriginal() {
@@ -507,11 +559,11 @@ export async function cutout(ctx, file) {
       loading = false;
     }
   }
-  stage.addEventListener("pointerdown", loadOriginal, { once: true });
+  if (imageCompare) stage.addEventListener("pointerdown", loadOriginal, { once: true });
   const swatches = ["Transparent", "White", "Dark"].map((text, i) =>
     button(text, () => {
       control("vision.cutout_background", { tool: "cutout", index: i });
-      preview(i);
+      preview(background = i);
     }),
   );
   const feedback = el("div", "note");
@@ -571,11 +623,11 @@ export async function cutout(ctx, file) {
     feedback.textContent = "";
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
   }
-  preview(0);
+  preview(background);
   // It always receives the transparent cutout, never the preview background.
   const offer = upscaleOffer(width, height);
   const { scale, w, h } = offer || {};
-  const upscale = offer && button(scale === 1 ? "Upscale transparent PNG" : "Resize to " + w + " × " + h + " and upscale transparent PNG", async () => {
+  const upscale = offer && button(scale === 1 ? "Upscale transparent PNG" : `Upscale to ${4 * w} × ${4 * h}`, async () => {
     const revision = ctx.activation;
     upscale.disabled = true;
     try {
@@ -622,9 +674,11 @@ export async function cutout(ctx, file) {
   if (!subject) notes.push("No clear subject found. Try a photo where the subject stands out.");
   // Encode once the picture is up, so a save has it ready. A failed attempt
   // reports itself and is tried again by the save.
-  const encoded = () => blob ??= png(pic).then((made) => {
+  const encoded = () => blob ??= png(spare ?? pic).then((made) => {
     // A PNG of a picture that has gone is not the picture.
-    if (subject && !inactive() && !solid(pic)) throw fault("encode_failed");
+    if (subject && !inactive() && !solid(spare ?? pic)) throw fault("encode_failed");
+    release(spare);
+    spare = null;
     return made;
   }).catch((e) => {
     blob = null;

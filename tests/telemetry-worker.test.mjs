@@ -203,6 +203,11 @@ test("collector rejections are counted by reason and summarised at most once a m
   assert.equal((await collect(badCardOrigin, { ...env, MCP_SESSION_KEY: "k".repeat(32) }, ctx, true)).status, 403);
   const badMsg = { ...valid(), event: "error", action: "ui", err_msg: "mail avery@example.com" };
   assert.equal((await collect(eventsRequest([valid(), { bad: true }, badMsg]), env, ctx)).status, 202);
+  // Probes skip counters. Exercise the real counters only in this mocked collector.
+  const links = [valid(), { ...valid(), basic: false }, { ...valid(), basic: true }];
+  for (const e of links) e.call_link = "no_result";
+  const reply = await collect(eventsRequest(links), env, ctx);
+  assert.equal(reply.headers.get("X-Accepted-Events"), "3");
   // Probes are never counted.
   await collect(eventsRequest("{"), { ...env, PROBE: "audit" }, ctx);
   await collect(eventsRequest("{"), { ...env, PROBE: "smoke" }, ctx);
@@ -210,7 +215,7 @@ test("collector rejections are counted by reason and summarised at most once a m
 
   assert.deepEqual(collectorRejectStats(), {
     web_schema: 1, web_size: 1, web_origin: 1, web_type: 1, web_rate: 1, web_config: 1, panel_ticket: 1, panel_origin: 1,
-    dropped_events: 2, msg_stripped: 1,
+    dropped_events: 2, msg_stripped: 1, basic_stripped: 1,
   });
   assert.equal(bodies.filter((b) => b.body.includes("td_collector_rejects")).length, 0, "nothing before a minute passes");
 

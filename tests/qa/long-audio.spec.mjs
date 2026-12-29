@@ -101,6 +101,7 @@ test("@transcribe @mic a recording stops itself at the limit and transcribes the
   const output = page.locator("#tx-output");
   await page.locator("#tx-sampleBtn").click();
   await expect(output).toContainText(/your country/i, { timeout: 120_000 });
+  await page.getByRole("button", { name: "Start over" }).click();
   const record = page.locator("#tx-recBtn");
   await record.click();
   await expect(record).toHaveAccessibleName("Stop recording");

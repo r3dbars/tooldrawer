@@ -100,6 +100,8 @@
 }
 /* The drawer stretches every button beside a primary one. These keep their own width. */
 .studio .ev .rail.ev-helpers > .studio-btn { flex: none; margin: 0 }
+/* Used up, Clean up video looks like the keys beside it. The website has its own quiet style. */
+.studio .ev .ev-helpers > .primary:disabled { color: var(--text); background: var(--card-2); border-color: var(--line); box-shadow: none }
 .ev-note { font: 500 14px/1.4 var(--sans); min-height: 1.4em; color: var(--soft); overflow-wrap: anywhere }
 /* The words scroll on their own, so the video and the keys stay in reach. */
 .studio .ev-text {
@@ -155,6 +157,32 @@
 .studio .ev-tools > .ev-delete { min-width: 104px }
 .studio .ev-tools > .ev-delete:enabled { border-color: var(--pale) }
 .studio .ev-tools .td-keys { --height: 52px; --travel: 5px; flex: 0 1 210px; min-width: 0; margin: 0 0 0 auto; padding: 0; background: none }
+/* The keys stay in view while the words run past the window. A low window has no
+   room for that. While a video is made, the progress takes their place. */
+@media (min-height: 500px) {
+  .studio .ev-tools {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    margin-inline: -6px;
+    padding: 10px 6px max(12px, env(safe-area-inset-bottom));
+    background: var(--card);
+    box-shadow: 0 -1px var(--hair, var(--line));
+  }
+  .standalone .ev-tools { background: light-dark(#fff, #0f1014) }
+  .studio:has(> .activity:not([hidden]) progress:not([hidden])) .ev-tools { position: static }
+  /* A control reached by keyboard stops above them. */
+  html:has(.ev-tools) { scroll-padding-bottom: 84px }
+  .studio .ev-tools button { scroll-margin-bottom: -84px }
+  /* Safari on an iPhone floats its own bar over the bottom of the page. The keys sit
+     above it on a taller base, which reaches under what follows and adds no space. */
+  @supports (-webkit-touch-callout: none) {
+    @media (max-width: 640px) {
+      .standalone .ev-tools { padding-bottom: 96px; margin-bottom: -84px }
+      .standalone .activity, .standalone .ev > .tx-next { position: relative; z-index: 3 }
+    }
+  }
+}
 .ev-hint { text-wrap: pretty }
 @media (hover: hover) {
   .ev-text [data-i]:not(.now):hover { background: var(--hover) }
@@ -183,6 +211,12 @@
 .cc-stage { --limit: min(435px, var(--panel-height) * .49); width:min(100%,calc(var(--limit) * var(--ratio,1))); aspect-ratio:var(--ratio,1); position:relative; margin:auto; overflow:hidden; border-radius:14px; cursor:pointer; background:black }
 .cc-frame { position:absolute; inset:0 }
 .studio .cc-stage :is(video,canvas) { position:absolute; inset:0; width:100%; height:100%; max-height:none; border-radius:0 }
+.cc-grip {
+  position:absolute; top:calc(var(--at) * 100%); left:50%; transform:translate(-50%,-50%); min-width:44px; min-height:44px;
+  border-radius:8px; cursor:ns-resize; touch-action:pinch-zoom; user-select:none; -webkit-user-select:none
+}
+/* Seen on any picture, light or dark. */
+.studio .cc-grip:focus-visible { outline:2px solid #a9b9ff; outline-offset:0; box-shadow:0 0 0 4px #050506 }
 .studio .cc-media .playback { margin-top:8px }
 .cc-media { min-width:0; align-self:center }
 .studio .cc-media .rail { flex-wrap:nowrap; gap:6px }
@@ -284,6 +318,13 @@
   .cc-tall .cc-options { align-self:stretch; grid-template-rows:minmax(0,1fr) auto; padding-top:4px }
   .cc-tall button.cc-pick { display:flex; flex-direction:column }
   .cc-tall .cc-face { flex:1; width:100%; aspect-ratio:auto }
+  /* On a sideways phone the picture is too low for that. Each sample keeps its own shape. */
+  @media (max-height:560px) {
+    .cc-tall .cc-grid { grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:auto; gap:8px }
+    .cc-tall .cc-face { flex:none; aspect-ratio:2.6 }
+    /* The list takes the room the styles leave, so Save stays put between the two. */
+    .cc-tall .cc-transcript { min-height:0 }
+  }
 }
 @container (max-width:519px) {
   .cc-stage { --limit:clamp(180px,calc(var(--panel-height) * .40),355px) }
@@ -305,10 +346,11 @@
     aspect-ratio:auto
   }
   .cc-keyboard .cc-frame {
-    inset:auto; left:50%; top:74%; transform:translate(-50%,-74%);
+    --tall:calc(100cqw / var(--ratio));
+    inset:auto; left:0; top:clamp(100% - var(--tall),50% - var(--at) * var(--tall),0px);
     width:100%; aspect-ratio:var(--ratio)
   }
-  .cc-keyboard.cc-tall .cc-frame { top:50%; transform:translate(-50%,var(--band)) }
+  .cc-keyboard .cc-grip { pointer-events:none }
   .studio .cc-keyboard :is(.cc-modes,.cc-options) { display:none }
   .cc-keyboard .cc-sheet { display:block }
   .cc-keyboard .cc-edit { height:max(122px,calc(var(--visible) * .66 - 84px)) }

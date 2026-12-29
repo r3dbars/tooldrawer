@@ -617,3 +617,17 @@ test("a job stopped while its model loads reports no runtime, and one stopped wh
   assert.deepEqual(rows.map(r => [r.err_code, r.stage, r.runtime]),
     [["cancelled", "model_session", undefined], ["cancelled", "model_infer", "ort-node-1-31-1"]]);
 });
+
+test("stopping one server leaves another server's report alone", async t => {
+  const rows = await reporting(t);
+  const { reportStopped } = await import("../src/core/diagnostics.mjs");
+  const first = new Set(), second = new Set();
+  let finish;
+  const gate = new Promise(resolve => { finish = resolve; });
+  const jobs = [first, second].map(open => measure("cutout", "0.12.0", "other", false, () => gate, open));
+  await reportStopped("cancelled", first);
+  finish(0);
+  await Promise.all(jobs);
+  assert.deepEqual(rows.map(row => [row.ok, row.err_code]), [[false, "cancelled"], [true, undefined]]);
+  assert.equal(first.size + second.size, 0);
+});

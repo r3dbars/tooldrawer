@@ -7,6 +7,7 @@ import { state } from "./app.js";
 
 import { installHostDownloads } from "./host-download.js";
 import { watchPanel } from "./panel-app.js";
+import "./space-key.js";
 import { panelEvent, reportError, onDiagnostic, diagnosticSummary } from "./metrics.js";
 import { hostApp } from "../telemetry/host-app.js";
 import { canCompile } from "../tools/capabilities.js";

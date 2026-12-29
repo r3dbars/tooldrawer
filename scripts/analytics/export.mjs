@@ -10,7 +10,7 @@ import { isDiagnostic } from "./diagnostic-events.mjs";
 export const LOAD_LABELS = Object.freeze(["model_rev", "model_variant", "runtime"]);
 
 const keys = [
-  "release", "audit_release", "app_build", "rate_pct", "save_only", "stalls", "missing_events", "surface", "client", "player", "reused", "chunks", "tool", "action", "run", "workflow", "call_id", "retry_of",
+  "release", "audit_release", "debug", "app_build", "rate_pct", "save_only", "stalls", "missing_events", "surface", "client", "player", "reused", "chunks", "tool", "action", "run", "workflow", "call_id", "retry_of",
   "session_evidence", "route", "outcome", "top_match", "batch", "intent", "intent_source", "missing_capability",
   "$mcp_session_id", "$mcp_client_name", "$mcp_tool_name", "$mcp_is_error", "$mcp_error_type",
   "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
@@ -42,6 +42,7 @@ export function loadJoin(previous = false) {
     LOAD_LABELS.map(pick).join(",\n"),
     "FROM events",
     "WHERE event = 'td_model_load' AND properties.`load` IS NOT NULL",
+    "  AND " + ADOPTION_SQL,
     "  AND timestamp >= " + windowStart(previous) + " - INTERVAL 1 DAY",
     "  AND timestamp < " + windowEnd(previous),
     "GROUP BY load_id",

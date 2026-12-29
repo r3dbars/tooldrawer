@@ -143,7 +143,7 @@ test("@mcp @connectors @run-outcome the host learns how a panel run ended, then 
   expect(shared.structuredContent).toMatchObject({ text: radio });
   await frame.locator("#v-editor").press("Escape");
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   await expect.poll(async () => (await outcomes(page)).at(-1).structuredContent.tooldrawer_run.saved).toBe("yes");
   const last = (await outcomes(page)).at(-1);

@@ -10,7 +10,7 @@ import { JUDGE } from "../../scripts/proof/proofs/iphone-six.mjs";
 import { models } from "../../src/tools/model-manifest.js";
 import { compactBucket, noisePath } from "../../src/tools/model-storage.js";
 import { capture } from "./capture-metrics.mjs";
-import { previewDigest } from "./clean-preview.mjs";
+import { originalWav, previewDigest } from "./clean-preview.mjs";
 import { download, expect, test } from "./fixture.mjs";
 
 const { npm, files } = models.rnnoise;
@@ -131,7 +131,8 @@ test("@site @clean-audio @retry @error Cancel, reject damaged model copies, retr
     const clean = await download(page, save, /street-clean\.wav$/);
     expect(await previewDigest(studio.locator("audio"), "clean")).toEqual([...createHash("sha256").update(clean.subarray(44)).digest()]);
     await button("Original").click();
-    const original = await download(page, button("Save original WAV"), /street-original\.wav$/);
+    await expect(button("Original")).toHaveAttribute("aria-pressed", "true");
+    const original = await originalWav(studio.locator("audio"));
     const checks = JUDGE["clean-audio"]({ clean: wavStats(clean), original: wavStats(original) });
     expect(checks).toHaveLength(5);
     expect(checks.filter(c => !c.pass)).toEqual([]);

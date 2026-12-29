@@ -507,7 +507,7 @@ async function runBuild({ force = false } = {}) {
     const sameEdition = allLiveIds.every(id => dirSet.has(id));
     const dirModels = {};
     if (dirSet.has("voice")) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
-    if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
+    if (dirSet.has("transcribe") || dirSet.has("identify-speakers")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
     if (dirSet.has("cutout")) Object.assign(dirModels, { "ormbg-ONNX": modelFilesRaw["ormbg-ONNX"], "IS-Net": modelFilesRaw["IS-Net"] });
     if (dirSet.has("clean-audio")) dirModels.rnnoise = modelFilesRaw.rnnoise;
     const dirManifest = manifestPlugin(dirModels, "directory", { packDrawers: true });
@@ -550,7 +550,7 @@ async function runBuild({ force = false } = {}) {
       return Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
-        define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
+        define: { ...define, __SITE_BUILD__: "undefined", __CARD_BUILD__: "true", __FLUX_DEV__: "false", __FLUX_BETA__: "false", __APP_BUILD__: JSON.stringify(appBuild) },
         plugins: [
           inlineVersion,
           focused ? dirManifest : compactChatManifest,
@@ -656,7 +656,8 @@ async function runBuild({ force = false } = {}) {
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
     const theme = minifyCss(["apps", "picker", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
       .replace(/\.standalone(?![\w-])/g, ".td-theme");
-    const panelCss = css + theme;
+    // A chat app shows the panel at its own address, which has no /fonts folder.
+    const panelCss = patch(css, "src/ui/template.html", "url(/fonts/", "url(https://tooldrawer.app/fonts/") + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
     const styleTag = /<style>[\s\S]*?<\/style>/;
     const shell = compactHtml(tpl.replace(styleTag, "<style></style>"))

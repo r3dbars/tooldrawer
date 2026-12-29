@@ -133,6 +133,9 @@ test("a long transcript gives counts, and its receipt is no longer than a short 
 test("a recording without speech says zero", () => {
   const receipt = receiptFor("transcribe", { ...RESULTS.transcribe, text: "", segments: [], srt: "", vtt: "WEBVTT\n" });
   assert.deepEqual([receipt.segmentCount, receipt.wordCount], [0, 0]);
+  const warning = "No speech was found, so this file is empty.";
+  assert.equal(receiptFor("transcribe", { ...RESULTS.transcribe, segments: [], warning }).warning, warning);
+  assert.ok(!("warning" in receiptFor("transcribe", { ...RESULTS.transcribe, warning: SECRET })));
 });
 
 test("speech keeps its take ID, and its warning does not quote the script", () => {

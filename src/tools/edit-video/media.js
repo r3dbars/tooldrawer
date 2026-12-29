@@ -18,6 +18,8 @@ const RATE = 16000, FADE = 0.006, JITTER = 0.005, NEARBY = 2;
 // the download.
 const FORMATS = [MP4, QTFF, MATROSKA, WEBM];
 // `code` is one of the fixed labels in src/telemetry/vocab.js.
+// The file itself could not be read, or there was no memory. Neither means it is damaged.
+const UNREAD = /^(NotReadable|NotFound|NotAllowed|Security|Abort|Range)Error$/;
 const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
 
 async function open(file, { allowSilent = false } = {}) {
@@ -277,6 +279,26 @@ export function planReads(ranges, nearby = NEARBY) {
 
 // Kept stretches of `file`, joined into one new video. `scratch` names the
 // stored file behind the blob, or is null when the blob is in memory.
+// Reads the same few seconds again on their own. Low memory can also stop a
+// decoder, but then the second try works, because nothing else is running.
+async function stillBroken(file, kind, at) {
+  const input = new Input({ source: new BlobSource(file), formats: FORMATS });
+  try {
+    const track = await (kind === "sound" ? input.getPrimaryAudioTrack() : input.getPrimaryVideoTrack());
+    const samples = new (kind === "sound" ? AudioSampleSink : VideoSampleSink)(track).samples(at, at + 10);
+    try {
+      for await (const sample of samples) sample.close();
+      return false;
+    } catch (error) {
+      return !UNREAD.test(error?.name);
+    }
+  } catch {
+    return false;
+  } finally {
+    input.dispose();
+  }
+}
+
 export async function exportVideo(file, kept, { onProgress = () => {}, signal, overlay } = {}) {
   signal?.throwIfAborted();
   const { input, video, audio, length, shape, format } = await openVideo(file, { allowSilent: Boolean(overlay), preferSoftware: !overlay });
@@ -288,7 +310,20 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
   };
   const cancel = () => halt(signal.reason);
   signal?.addEventListener("abort", cancel, { once: true });
-  let output, store, tasks = [];
+  let output, store, tasks = [], broken;
+  // Remembers where reading stopped, to tell a damaged file from a failed save.
+  async function* reading(kind, samples, from) {
+    let at = from;
+    try {
+      for await (const sample of samples) {
+        at = Math.max(from, sample.timestamp);
+        yield sample;
+      }
+    } catch (error) {
+      if (!stop.signal.aborted && !error?.plain) broken ??= { error, kind, at };
+      throw error;
+    }
+  }
   try {
     signal?.throwIfAborted();
     const ranges = tidyRanges(kept, length), total = keptLength(ranges), runs = planReads(ranges);
@@ -378,7 +413,7 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
       for (const { from, to, pieces } of runs) {
         let last = null, start = from;
         try {
-          for await (const sample of sink.samples(from, to)) {
+          for await (const sample of reading("picture", sink.samples(from, to), from)) {
             const shown = last;
             last = sample;
             try {
@@ -439,7 +474,7 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
             if (++filled === block) await push();
           }
         };
-        for await (const sample of timedSamples(audio, run.from, run.to)) {
+        for await (const sample of reading("sound", timedSamples(audio, run.from, run.to), run.from)) {
           let source, start;
           try {
             stop.signal.throwIfAborted();
@@ -494,6 +529,10 @@ export async function exportVideo(file, kept, { onProgress = () => {}, signal, o
     await store?.discard();
     signal?.throwIfAborted();
     if (error?.name === "QuotaExceededError") throw plain("There is not enough free space to save this video. Free some space and try again.", "quota_exceeded", error);
+    if (broken?.error === error && !UNREAD.test(error?.name) && await stillBroken(file, broken.kind, broken.at)) {
+      signal?.throwIfAborted();
+      throw plain("Part of this video is damaged, so it can't be saved. Try another copy.", "decode_failed", error);
+    }
     throw error;
   } finally {
     signal?.removeEventListener("abort", cancel);

@@ -1,6 +1,6 @@
 import { imageGenerator } from "../tools/image-generator-meta.js";
 import { guideLinkText, pageData, renderGuide, renderGuideFacts } from "../guides.js";
-import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
+import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml, inToolAbove } from "../search-pages.js";
 import { HOSTED_MCP_URL, AGENT_COMMANDS, LOCAL_PREFETCH, INSTALL_PATH, SETUP, listed } from "../connectors.js";
 import { FIRST_DOWNLOAD } from "../setup-prompt.js";
 import registry from "../../server.json" with { type: "json" };
@@ -195,16 +195,19 @@ const SEARCH_CSS = `<style>
 @media print{.sp-hero,#search-page{max-width:none}}
 </style>`;
 
+const ANSWER_FIRST_CSS = SEARCH_CSS.replaceAll("#search-page", ":is(#search-page,#search-first)");
+
 const TOOL_BY_ID = new Map(LIVE_TOOLS.map((tool) => [tool.id, tool]));
 // A command wraps between its parts, never at the hyphens inside an option.
 const codeWords = (code) => escapeHtml(code).replace(/\S+/g, '<span class="word">$&</span>');
 const searchText = (text) => linkedHtml(text, escapeHtml);
+const stepText = (text) => searchText(inToolAbove(text));
 
 function searchSection({ h, p = [], steps, list, code, after }) {
   const items = steps || list;
   const tag = steps ? "ol" : "ul";
   return `<section><h2>${escapeHtml(h)}</h2>${p.map((text) => `<p>${searchText(text)}</p>`).join("")}${
-    items ? `<${tag}>${items.map((text) => `<li>${searchText(text)}</li>`).join("")}</${tag}>` : ""
+    items ? `<${tag}>${items.map((text) => `<li>${stepText(text)}</li>`).join("")}</${tag}>` : ""
   }${code ? `<pre tabindex="0"><code>${codeWords(code)}</code></pre>` : ""}${after ? `<p>${searchText(after)}</p>` : ""}</section>`;
 }
 
@@ -216,9 +219,12 @@ function searchBody(page) {
   const name = escapeHtml(websiteApps[page.tool] || tool.name);
   const faq = page.faq.map(({ q, a }) => `<h3>${escapeHtml(q)}</h3><p>${searchText(a)}</p>`).join("");
   const related = page.related.map((path) => `<a href="${escapeHtml(path)}">${escapeHtml(guideLinkText(path))}</a>`).join("");
+  const sections = page.sections.map(searchSection);
+  // The answer goes above the tool when the tool alone cannot give it.
+  const first = page.answerFirst ? `<div id="search-first" data-search-page="${page.tool}">${sections.shift()}</div>\n` : "";
   parts = {
-    hero: `<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.lede)}</p></header>\n`,
-    article: `\n<article id="search-page" data-search-page="${page.tool}" aria-label="About ${name}">${page.sections.map(searchSection).join("")}
+    hero: `<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.lede)}</p></header>\n${first}`,
+    article: `\n<article id="search-page" data-search-page="${page.tool}" aria-label="About ${name}">${sections.join("")}
       <section><h2>Questions</h2>${faq}</section>
       <section><h2>Tool details</h2>
         <p><a href="${escapeHtml(tool.path)}" target="_blank" rel="noopener">${name}</a> runs for free on your device. No account needed.</p>
@@ -272,7 +278,7 @@ function searchHead(page, tool, origin) {
 <link rel="alternate" type="text/markdown" href="${escUrl}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(ld).replaceAll("<", "\\u003c")}</script>
-${NO_JS_STYLE}${SEARCH_CSS}`;
+${NO_JS_STYLE}${page.answerFirst ? ANSWER_FIRST_CSS : SEARCH_CSS}`;
 }
 
 /** The HTML for a task page, or null when the path is not one. */
@@ -687,47 +693,73 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>Basic diagnostics never include your text, audio, file contents, filenames, links, search words, error messages, which buttons or controls you use, voice choices, feedback or the chat app’s own request IDs. No cookies are set. On the website a random visit ID in tab storage groups events for up to 30 minutes. While a tool runs on the website, a small note in tab storage holds the tool, a random run ID, its step, model and backend, so the next load in that tab can tell a run that stopped unexpectedly from one you closed; it is removed when the run ends. A card uses random IDs that last only as long as the card. When a card’s run starts and ends, its report also carries a random ID that ToolDrawer’s server created for the request that opened the card, so we can tell which request led to which run. That ID is made by our server, holds no text, account or personal details, is kept only in the card’s memory and is never sent when basic diagnostics are off. A card’s run start also says, as one fixed reason, whether it carries that ID or why not, such as no request, an edited request or another tool.</p>
     <label><input id="basic-choice" type="checkbox"> Send basic diagnostics from this browser</label>
     <p id="basic-state" role="status"></p>
-    <p>Turning this off stops reports right away, clears the visit ID and stores a plain off setting in this browser. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
+    <p>Turning this off stops reports on this page right away. When your browser allows it, ToolDrawer clears the visit ID and saves a plain off setting for this browser. When you turn reporting back on, ToolDrawer updates a counter in this browser. Other tabs use it to discard reports queued before you turned reporting off. The counter is never sent. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
     <h3 id="detailed">Detailed usage (opt-in)</h3>
     <p>When you turn this on, ToolDrawer also sends which buttons and controls you use, file selections, drops, paste and edit activity, feedback, return-day buckets, model and voice settings, experiment variant, local quality counts (never inputs), delivery gaps, a storage quota band (under 1 GB, 1 GB, 10 GB or 100 GB and up) and coarse GPU memory-limit bands. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Error reports include the step, error type and code. Error messages stay on your device. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share detailed usage and error reports from this browser</label>
     <p id="usage-state" role="status"></p>
-    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. Turn this off to stop detailed reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy in the card and include the same details for that card. Some hosts prevent reporting.</p>
+    <p>When storage is available, this browser saves your choice and the last active UTC day for return-day buckets. Turn this off to stop detailed reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy in the card and include the same details for that card. Some hosts prevent reporting.</p>
     <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy report leaves out error messages and puts the report on your clipboard. You decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
     <script>
       (() => {
         const key = "td-metrics-v1", off = "td-basic-v1";
         const basic = document.getElementById("basic-choice"), box = document.getElementById("usage-choice");
-        const signal = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
         function unavailable() {
+          window.tdReportsBlocked = true;
           basic.checked = box.checked = false;
           basic.disabled = box.disabled = true;
-          document.getElementById("usage-state").textContent = "Storage unavailable. Reports are off.";
+          document.getElementById("basic-state").textContent = "";
+          document.getElementById("usage-state").textContent =
+            "Reports are off on this page. Your browser couldn’t confirm the change. Other tabs and future visits may still send reports.";
         }
         function show() {
-          box.checked = localStorage.getItem(key) === "on";
-          basic.checked = box.checked || (!signal && localStorage.getItem(off) !== "off");
-          document.getElementById("basic-state").textContent = signal && !box.checked ?
-            "Your browser signals Global Privacy Control or Do Not Track, so basic diagnostics are off." : "";
-        }
-        try { show(); } catch { unavailable(); }
-        basic.disabled ||= signal;
-        // Listeners run before metrics.js syncs, so storage is current when it reads it.
-        basic.onchange = () => {
+          if (window.tdReportsBlocked) return;
           try {
-            if (basic.checked) localStorage.removeItem(off);
-            else {
-              localStorage.setItem(off, "off");
-              localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); localStorage.removeItem("td-debug");
-              sessionStorage.removeItem(key);
-            }
-            show();
+            const signal = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1" || globalThis.doNotTrack === "1";
+            const allowed = localStorage.getItem(off) !== "off";
+            box.checked = allowed && localStorage.getItem(key) === "on";
+            basic.checked = box.checked || (allowed && !signal);
+            basic.disabled = signal && !box.checked;
+            document.getElementById("basic-state").textContent = basic.disabled ?
+              "Your browser signals Global Privacy Control or Do Not Track, so basic diagnostics are off." : "";
           } catch { unavailable(); }
-        };
-        box.onchange = () => {
+        }
+        show();
+        window.addEventListener("storage", show);
+        window.addEventListener("focus", show);
+        window.addEventListener("pageshow", show);
+        document.addEventListener?.("visibilitychange", show);
+        // Verify the choice before metrics.js reads it, including stores that silently ignore writes.
+        basic.onchange = box.onchange = event => {
+          const choice = event.target, checked = choice.checked;
           try {
-            if (box.checked) { localStorage.removeItem(off); localStorage.setItem(key+"-epoch", crypto.randomUUID()); localStorage.setItem(key,"on"); }
-            else { localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); sessionStorage.removeItem(key); }
+            // A partial opt-out may have left an older detailed preference behind.
+            if (!checked || choice === basic) {
+              if (choice === basic && !checked) localStorage.setItem(off, "off");
+              localStorage.removeItem(key);
+              localStorage.removeItem(key+"-epoch");
+              localStorage.removeItem("td-report-day");
+              if (choice === basic) localStorage.removeItem("td-debug");
+              sessionStorage.removeItem(key);
+              if (localStorage.getItem(key) !== null || (choice === basic && !checked && localStorage.getItem(off) !== "off")) return unavailable();
+            } else {
+              const epoch = crypto.randomUUID();
+              localStorage.setItem(key+"-epoch", epoch);
+              localStorage.setItem(key,"on");
+              if (localStorage.getItem(key+"-epoch") !== epoch || localStorage.getItem(key) !== "on") return unavailable();
+            }
+            if (checked) {
+              // A suspended tab can resume before it receives the off event.
+              if (localStorage.getItem(off) === "off") {
+                const counter = off + "-generation";
+                const next = Number(localStorage.getItem(counter)) + 1;
+                if (!Number.isSafeInteger(next) || next < 1) return unavailable();
+                localStorage.setItem(counter, String(next));
+                if (localStorage.getItem(counter) !== String(next)) return unavailable();
+              }
+              localStorage.removeItem(off);
+              if (localStorage.getItem(off) !== null) return unavailable();
+            }
             show();
           } catch { unavailable(); }
         };
@@ -763,7 +795,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <p>Microphone access is only requested if you explicitly press Record inside Speech to Text. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
     </details>
     <details class="topic"><summary>7. Sharing results with chat</summary>
-    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. When a run ends, the card also tells the assistant, where the chat app supports it, which tool ran, whether it worked, failed or was cancelled, roughly how long it took, the kind of result and whether you saved it. Never your text, files, file names or results. Turning off Card diagnostics, or sending Global Privacy Control or Do Not Track, stops this too. Your provider’s privacy policy applies to what you share.</p>
+    <p>When a chat card asks before saving, choosing <strong>Save</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. When a run ends, the card also tells the assistant, where the chat app supports it, which tool ran, whether it worked, failed or was cancelled, roughly how long it took, the kind of result and whether you saved it. Never your text, files, file names or results. Turning off Card diagnostics, or sending Global Privacy Control or Do Not Track, stops this too. Your provider’s privacy policy applies to what you share.</p>
     </details>
     <details class="topic"><summary>8. Infrastructure</summary>
     <p>The static web shell and stateless MCP endpoint (<code>`,

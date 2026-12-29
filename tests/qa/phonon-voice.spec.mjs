@@ -118,7 +118,7 @@ test("@voice Phonon 31M lists all 42 voices, loads pinned Q8, speaks and switche
       return btn.classList.contains("is-playing") && !wavBtn.disabled;
     }, null, { timeout: 120_000 });
 
-    const harperWav = await download(page, page.locator("#v-wavBtn"), /tooldrawer-phonon_harper\.wav$/);
+    const harperWav = await download(page, page.locator("#v-wavBtn"), /-harper\.wav$/);
     expect(wav(harperWav)).toBeGreaterThan(3);
     mkdirSync("dist/phonon-compare", { recursive: true });
     writeFileSync("dist/phonon-compare/qa-browser-harper.wav", harperWav);
@@ -141,7 +141,7 @@ test("@voice Phonon 31M lists all 42 voices, loads pinned Q8, speaks and switche
       const wavBtn = document.querySelector("#v-wavBtn");
       return btn.classList.contains("is-playing") && !wavBtn.disabled;
     }, null, { timeout: 60_000 });
-    const tillyWav = await download(page, page.locator("#v-wavBtn"), /tooldrawer-phonon_tilly\.wav$/);
+    const tillyWav = await download(page, page.locator("#v-wavBtn"), /-tilly\.wav$/);
     expect(wav(tillyWav)).toBeGreaterThan(3);
     if (process.env.QA_PHONON_ALL === "1") {
       const { createHash } = await import("node:crypto");
@@ -152,7 +152,7 @@ test("@voice Phonon 31M lists all 42 voices, loads pinned Q8, speaks and switche
         await page.locator(".voices summary").click();
         await page.locator("#v-keys .key").getByText(voice.name, { exact: true }).click();
         await expect(page.locator("#v-voiceMeta")).toHaveText(voice.name);
-        const bytes = await download(page, page.locator("#v-wavBtn"), new RegExp("tooldrawer-" + voice.id + "[.]wav$"));
+        const bytes = await download(page, page.locator("#v-wavBtn"), new RegExp("-" + voice.name.replaceAll(" ", "-") + "[.]wav$", "i"));
         expect(wav(bytes), voice.name).toBeGreaterThan(3);
         clips.add(digest(bytes));
       }

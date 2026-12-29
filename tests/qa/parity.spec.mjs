@@ -11,6 +11,7 @@ import { REMOVE_MUSIC_ASSETS } from "../../src/tools/remove-music/assets.js";
 import { ENDPOINTS } from "../../scripts/bench/mcp-perf-server.mjs";
 import { VARIANTS } from "../../scripts/parity/cases.mjs";
 import { editedProblems, findMomentsProblems, identifySpeakersProblems, reframedProblems, removeMusicProblems } from "../../scripts/parity/media.mjs";
+import { reportFromList } from "../../scripts/parity/moments-list.mjs";
 import { encoderRecord, watchEncoder } from "../../scripts/parity/encoder.mjs";
 
 // The browser half of `npm run parity` (scripts/parity/run.mjs). Each case runs on the standalone
@@ -108,7 +109,7 @@ async function card(page, request, name, args, path = "/mcp") {
   const save = async (button) => {
     const before = await page.evaluate(() => window.saves.length);
     await button.click();
-    await frame.getByRole("button", { name: "Save via chat app" }).click({ timeout: 180_000 }); // a video is made first
+    await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click({ timeout: 180_000 }); // a video is made first
     await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 180_000 }).toBe(before + 1);
     const file = await page.evaluate(n => window.saves[n], before);
     return { name: decodeURIComponent(file.uri.split("/").pop()), bytes: file.blob ? Buffer.from(file.blob, "base64") : Buffer.from(file.text) };
@@ -172,8 +173,6 @@ const RUN = {
       } else {
         await expect(root.getByText(/Lower Detail if letters change/)).toBeVisible();
         const detail = root.getByRole("slider", { name: "Detail" });
-        await expect(detail).toHaveValue("50");
-        await detail.press("End");
         await expect(detail).toHaveValue("100");
       }
       return save(btn(root, "Save PNG"));
@@ -228,9 +227,11 @@ const RUN = {
   "find-moments": {
     async run({ root, save, input }) {
       await root.locator("input[type=file]").first().setInputFiles(input);
-      await expect(btn(root, "Save JSON")).toBeEnabled({ timeout: 300_000 });
+      await expect(btn(root, "Save list")).toBeEnabled({ timeout: 300_000 });
       await ready(root);
-      return save(btn(root, "Save JSON"));
+      const { bytes } = await save(btn(root, "Save list"));
+      const report = reportFromList(bytes, await root.locator(".fm-video").evaluate(v => v.duration));
+      return { name: "moments.json", bytes: Buffer.from(JSON.stringify(report)) };
     },
     async check(file) {
       expect(await findMomentsProblems(file)).toEqual([]);

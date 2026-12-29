@@ -4,8 +4,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { realUpscale, tilePlan, webUpscaler } from "../src/tools/real-upscale.js";
+import { keepColor, realUpscale, tilePlan, webUpscaler } from "../src/tools/real-upscale.js";
 import { compactScript } from "../src/tools/compact-worker.js";
+import { colorScript } from "../src/tools/last-steps.js";
 import { downloadPinned } from "../src/tools/pinned-download.js";
 import { CHECK, upscaleGpu, upscaleGpuScript } from "../src/tools/upscale-gpu.js";
 
@@ -58,9 +59,13 @@ test("the CPU path joins the same picture from its tiles", async () => {
 test("the website's CPU worker program stands alone", t => {
   globalThis.__SITE_BUILD__ = true;
   t.after(() => { delete globalThis.__SITE_BUILD__; });
-  const program = compactScript(4), scope = {};
-  new Function("self", program)(scope);
-  assert.equal(typeof scope.onmessage, "function");
+  const program = compactScript(4, colorScript());
+  // With the last step on color, and without it when that code could not load.
+  for (const code of [program, compactScript(4)]) {
+    const scope = {};
+    new Function("self", code)(scope);
+    assert.equal(typeof scope.onmessage, "function");
+  }
   assert.ok([webUpscaler.url, webUpscaler.object, "function tilePlan", "function downloadPinned"].every(part => program.includes(part)));
 });
 
@@ -118,7 +123,7 @@ function worker({ check = CHECK, create, cached = true, network, down = () => fa
   const source = upscaleGpu.toString().replace(/await import\(/g, "await __import(");
   const copy = new Function("fetch", "return " + downloadPinned.toString())(fetch);
   new Function("self", "__import", "fetch", "WebAssembly", "return (" + source + ")")(self, async url => (asked.push(url.split("/").at(-1)), ort), fetch, wasm)(
-    { url: "https://example.test/model.onnx", object: "https://ours.test/model.bin", integrity, bytes: 5000, runtime: "runtime@1", builds: [{ module: "small.mjs", wasm: "small.wasm", bytes: 20000 }, { module: "usual.mjs", wasm: "usual.wasm", bytes: 20000 }], check: CHECK }, load, tilePlan, copy);
+    { url: "https://example.test/model.onnx", object: "https://ours.test/model.bin", integrity, bytes: 5000, runtime: "runtime@1", builds: [{ module: "small.mjs", wasm: "small.wasm", bytes: 20000 }, { module: "usual.mjs", wasm: "usual.wasm", bytes: 20000 }], check: CHECK }, load, tilePlan, copy, keepColor);
   return { self, posted, shapes, fetched, asked, gpu, scopes, sessions: () => sessions, counts: () => ({ live, released, sessions }), options: () => options, send: data => self.onmessage({ data }) };
 }
 
@@ -145,7 +150,7 @@ test("a preload answers once the GPU is ready, and again when it already was", a
   const w = worker();
   await w.send({ preload: true });
   await w.send({ preload: true });
-  assert.deepEqual(w.posted, [{ status: "Loading model…" }, { loaded: true, cache: true }, { loaded: true, cache: true }]);
+  assert.deepEqual(w.posted, [{ status: "Preparing model…" }, { loaded: true, cache: true }, { loaded: true, cache: true }]);
   assert.equal(w.shapes.length, 1);
 });
 
@@ -245,9 +250,12 @@ test("wrong numbers and a missing device both stop before a photo is enlarged", 
 });
 
 test("the worker program stands alone, on the runtime the Background Remover uses", () => {
-  const program = upscaleGpuScript(), scope = {};
-  new Function("self", program)(scope);
-  assert.equal(typeof scope.onmessage, "function");
+  const program = upscaleGpuScript(colorScript());
+  for (const code of [program, upscaleGpuScript()]) {
+    const scope = {};
+    new Function("self", code)(scope);
+    assert.equal(typeof scope.onmessage, "function");
+  }
   const [mine, theirs] = ["upscale-gpu.js", "cutout-gpu.js"].map(file => readFileSync(new URL("../src/tools/" + file, import.meta.url), "utf8"));
   const shared = code => [/onnxruntime-web@[\w.-]+/, /ort\.jspi\.min\.mjs/, /ort\.webgpu\.min\.mjs/, /\[0, 97, 115, 109[\d, ]+\]/].map(part => code.match(part)?.[0]);
   assert.deepEqual(shared(mine), shared(theirs));
@@ -350,7 +358,7 @@ test("a GPU failure sends the same photo to the CPU, and the page stays there", 
     await assert.rejects(enlargePhoto(context(), input), { stage: "model_fetch" });
   });
   await t.test("Cancel during the download stops the worker, and the CPU does not start it again", async t => {
-    const made = workers(t, [{ status: "Loading model…", transfer: { received: 1, total: 2 } }]), stop = new AbortController();
+    const made = workers(t, [{ status: "Downloading model…", transfer: { received: 1, total: 2 } }]), stop = new AbortController();
     const job = enlargePhoto({ ...context(), signal: stop.signal, status: () => stop.abort() }, input);
     await assert.rejects(job, { name: "AbortError" });
     assert.deepEqual(made.map(w => [w.sent.length, w.dead]), [[1, true]]);

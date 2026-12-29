@@ -3,7 +3,7 @@
 // derived from what a person typed, picked, recorded or linked.
 // Control IDs live in ./controls/index.js. Import them from there so bundles
 // that only classify errors do not carry the control registry.
-import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { KOKORO_VOICE_IDS } from "../tools/kokoro-voices.js";
 import { PHONON_VOICE_IDS } from "../tools/phonon-voice-ids.js";
 import { MODEL_REVS, SOURCE_REVS, RUNTIME_LABELS } from "./model-labels.js";
 
@@ -137,7 +137,7 @@ export const VIA_LABELS = [
 // Voice labels the speech tools ship. Device voices are always "device": a
 // system voice name can be personal and never becomes a label.
 export const VOICE_IDS = [
-  ...KOKORO_VOICES.map((v) => v.id),
+  ...KOKORO_VOICE_IDS,
   ...PHONON_VOICE_IDS,
   "quick_luna", "quick_jasper", "quick_rosie", "quick_bruno",
   "device", "other",
@@ -198,7 +198,8 @@ export function modelLabels(repo, model_variant, runtime) {
 // for how long ago that run started (`elapsed_band`). Such a run never says
 // `read` or `decode`. A run that ends while opening the input can report
 // those stages on run_finished.
-export const RUN_MARK_STAGES = ["work", "load", "read", "decode", "infer", "output"];
+export const ACTIVE_RUN_STAGES = ["work", "load", "infer", "output"];
+export const RUN_MARK_STAGES = [...ACTIVE_RUN_STAGES, "read", "decode"];
 export const NAV_TYPES = ["reload", "navigate", "back_forward", "other"];
 export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", "over_30m"];
 // Why a card's run does or does not carry the server's random call ID
@@ -237,18 +238,35 @@ export { MAX_MSG, scrubMessage, isScrubbedMessage };
 
 const NAME_SET = new Set(ERROR_NAMES);
 
+// A thrown value may be a proxy or have changing getters. Only use the
+// primitive we checked, and let one unreadable property fail independently.
+function readErrorField(value, key) {
+  try { return value?.[key]; } catch { return undefined; }
+}
+
 export function errorName(err) {
-  const n = err?.name;
-  if (typeof n === "string" && NAME_SET.has(n)) return n;
-  if (err && typeof err === "object" && err.constructor?.name && NAME_SET.has(err.constructor.name)) return err.constructor.name;
-  return "other";
+  const name = readErrorField(err, "name");
+  if (NAME_SET.has(name)) return name;
+  if (!err || typeof err !== "object") return "other";
+  const ctor = readErrorField(err, "constructor");
+  const fallback = readErrorField(ctor, "name");
+  return NAME_SET.has(fallback) ? fallback : "other";
+}
+
+function errorMessage(err) {
+  const message = readErrorField(err, "message");
+  return typeof message === "string" ? message : "";
+}
+
+function readStatus(err, message) {
+  const s = readErrorField(err, "status") ?? readErrorField(readErrorField(err, "response"), "status");
+  if (Number.isInteger(s) && s >= 100 && s <= 599) return s;
+  const m = /\b(?:http|status)[ :]*([1-5]\d\d)\b/i.exec(message);
+  return m ? Number(m[1]) : undefined;
 }
 
 export function errorStatus(err) {
-  const s = err?.status ?? err?.response?.status;
-  if (Number.isInteger(s) && s >= 100 && s <= 599) return s;
-  const m = /\b(?:http|status)[ :]*([1-5]\d\d)\b/i.exec(String(err?.message || ""));
-  return m ? Number(m[1]) : undefined;
+  return readStatus(err, errorMessage(err));
 }
 
 function httpCode(status) {
@@ -339,31 +357,34 @@ const NAME_RULES = {
 // supported. A media element's `error` is a MediaError with only this number
 // and an often empty, browser-worded message.
 const MEDIA_CODES = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format" };
-export const mediaErrorCode = (code) => MEDIA_CODES[code] || "media_failed";
+export const mediaErrorCode = code => Number.isInteger(code) && Object.hasOwn(MEDIA_CODES, code) ? MEDIA_CODES[code] : "media_failed";
 
 export function classifyError(err) {
-  if (err == null) return "unknown";
-  const status = errorStatus(err);
+  return errorFields(err).err_code;
+}
+
+function classify(name, code, status, message) {
   const http = httpCode(status);
   if (http) return http;
-  const message = String(err.message ?? (typeof err === "string" ? err : ""));
-  const name = errorName(err);
-  if (typeof err.code === "string" && ERROR_CODES.includes(err.code)) return err.code;
-  if (name === "MediaError" && typeof err.code === "number") return mediaErrorCode(err.code);
+  if (typeof code === "string" && ERROR_CODES.includes(code)) return code;
+  if (name === "MediaError" && typeof code === "number") return mediaErrorCode(code);
   if (name === "AbortError" && /cancel/i.test(message)) return "cancelled";
   if (globalThis.navigator && globalThis.navigator.onLine === false && /fetch|network|load/i.test(message)) return "offline";
-  for (const [re, code] of MESSAGE_RULES) if (re.test(message)) return code;
-  return NAME_RULES[name] || "unknown";
+  for (const [re, cause] of MESSAGE_RULES) if (re.test(message)) return cause;
+  return Object.hasOwn(NAME_RULES, name) ? NAME_RULES[name] : "unknown";
 }
 
 // Bounded fields for any caught error. `detail` adds the scrubbed message for
 // local Diagnostics only. Never include that message in a report.
 export function errorFields(err, { detail = false } = {}) {
-  const fields = { err_name: errorName(err), err_code: classifyError(err) };
-  const status = errorStatus(err);
+  const name = errorName(err);
+  const message = errorMessage(err);
+  const status = readStatus(err, message);
+  const text = typeof err === "string" ? err : message;
+  const fields = { err_name: name, err_code: classify(name, readErrorField(err, "code"), status, text) };
   if (status) fields.status = status;
   if (detail) {
-    const msg = scrubMessage(typeof err === "string" ? err : err?.message);
+    const msg = scrubMessage(text);
     if (msg) fields.err_msg = msg;
   }
   return fields;

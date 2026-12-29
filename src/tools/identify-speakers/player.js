@@ -6,8 +6,7 @@ import { assetBase } from "../asset-base.js";
 import { nextTask } from "../controls.js";
 import { resampleMono } from "../mono.js";
 import { invertedStereo, mixRecording } from "../stereo-pair.js";
-import { recordingProblem } from "../wav-input.js";
-import { audioFallback, mayBeMp4 } from "../mp4-audio.js";
+import { mayBeMp4, recordingProblem, rescueAudio } from "../wav-input.js";
 import { videoWorker } from "../video-worker.js";
 import { workerLoad } from "../worker-load.js";
 import { SAMPLE_RATE, formatClock, formatSpeakersTxt, resamplePcmLinear } from "./core.js";
@@ -335,7 +334,7 @@ export async function decodeMediaTo16k(file, signal, status) {
       signal?.throwIfAborted();
       const retry = canRetry ? await file.arrayBuffer().catch(() => null) : null;
       signal?.throwIfAborted();
-      const adts = retry ? audioFallback(retry) : null;
+      const adts = retry ? await rescueAudio(retry, { signal }) : null;
       if (!adts) {
         throw Object.assign(
           new Error("Could not decode audio from this file. Try WAV, MP3, M4A, MP4, MOV or WebM."),
@@ -709,7 +708,8 @@ export function runDiarizationInWorker(pcm16k, ctx) {
           if (data.stage === "download") load.fetching(data.transfer);
           if (data.stage === "session") load.fetched();
           if (data.stage === "analyze") load.ready();
-          ctx.status(data.label || "Finding speakers…", data.fraction, data.transfer);
+          // The bar shows the whole job, so the download fills only its share of it.
+          ctx.status(data.label || "Finding speakers…", data.fraction, data.transfer && { received: data.fraction, total: 1 });
         }
         return;
       }

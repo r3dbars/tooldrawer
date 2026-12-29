@@ -71,7 +71,6 @@ for (const { id, path } of DRAWERS) {
       await expect.poll(() => audio.evaluate(a => a.currentTime)).toBe(0);
       const length = wav(await save("Save clean WAV", /\.wav$/));
       expect(length).toBeCloseTo(await audio.evaluate(a => a.duration), 2);
-      await p.getByText("More options", { exact: true }).click();
       await click("Shorten pauses");
       await expect(button(p, "Shortened")).toHaveAttribute("aria-pressed", "true");
       const shortened = wav(await save("Save shortened WAV", /\.wav$/));
@@ -200,23 +199,20 @@ for (const [id, message] of [
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
     await page.goto("/" + id);
-    const studio = panel(page), retry = button(studio, "Choose another");
+    const studio = panel(page), pick = studio.locator(".pick");
     const press = key => page.keyboard.press(key);
     await button(studio, "Try a sample").focus();
     await press("Shift+Tab");
-    await expectFocusRing(studio.locator(".pick"));
+    await expectFocusRing(pick);
     const picker = page.waitForEvent("filechooser");
     await press("Enter");
     await (await picker).setFiles({ name: "broken.wav", mimeType: "audio/wav", buffer: Buffer.from("incomplete") });
     await expect(studio.locator(".readout")).toContainText(message);
-    await expectFocusRing(retry);
-    await press("Shift+Tab");
-    await expectFocusRing(button(studio, "Try a sample"));
-    await press("Tab");
-    await expectFocusRing(retry);
+    await expect(button(studio, "Choose another")).toBeHidden();
+    await expectFocusRing(pick);
     const replacement = page.waitForEvent("filechooser");
     await press("Enter");
     await (await replacement).setFiles([]);
-    await expectFocusRing(retry);
+    await expectFocusRing(pick);
   });
 }

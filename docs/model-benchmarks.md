@@ -155,7 +155,7 @@ The shipped models already do so well on the fixtures above (WER 0 on clean spee
 | `cutout-hard` | Background Remover | A subject with 160–220 hair-like strokes 1–3 px wide, on plain and busy ground, and a flat cartoon dog with dark eyes and nose | IoU, alpha MAE, boundary F-score (2 px tolerance) and false holes: holes cut through the subject, gated at 0 on the dog |
 | `upscale` | Image Upscaler in chat panels and the command line | Shapes and lines of text drawn at 960 × 720, then shrunk to 240 × 180 by averaging each 4 × 4 block; text-heavy and shape-heavy | PSNR on luminance against the drawing, and its gain in dB over the smooth 4× enlargement the panel starts from (3 px border left out) |
 
-`upscale` runs the app's own worker program (`compactScript`) and the panel's default RGB blend at Detail 50 in [photos.js](../src/tools/photos.js).
+`upscale` runs the app's own worker program (`compactScript`) and the panel's default RGB blend at Detail 100 in [photos.js](../src/tools/photos.js). Rows saved before December 28, 2026 used Detail 50.
 
 Every run appends [score records](agent-loop.md#score-records) to `dist/scores/<commit>.jsonl`: check `bench.<task>` for the shipped adapter, with the thresholds in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs), and `bench.<task>.<adapter>` for a candidate, without them. A failed row records `completed` as fail and each gate as skip. A row that finished but left a gated metric without a value (a case it did not produce, or not a number) records that gate as fail.
 
@@ -429,7 +429,7 @@ That time predates the denoiser's [SIMD layer](local-runtime-plan.md#the-denoise
 
 The website, chat panels and the command line share Real-ESRGAN General x4v3 in an [ONNX conversion](https://huggingface.co/CoderViking/realesr-general-x4v3-onnx/tree/c6a971706797c7502945a2b4c4274fce4900d4ab), BSD-3-Clause, 4.9 MB, 4×. The pin and tiling live in [real-upscale.js](../src/tools/real-upscale.js). [The website picks GPU or CPU](local-runtime-plan.md#how-image-upscaler-picks-gpu-or-cpu-exists) for each visit. Chat panels and the CLI stay on the CPU. On an isolated page a computer can use up to four threads.
 
-All three surfaces accept up to 600,000 pixels. At that limit each RGBA buffer of the result takes 38.4 MB at 4×, and several exist at once during comparison and export. Speed, memory and battery use on a physical phone are unmeasured.
+On a computer, the website and chat accept up to 1,024 × 1,024 pixels. Phones, tablets and the command line stop at 600,000. At those limits each RGBA buffer of the result takes 67.1 MB and 38.4 MB at 4×, and several exist at once during comparison and export. Speed, memory and battery use on a physical phone are unmeasured.
 
 The [browser tests](browser-qa.md#photo-upscaler) cover downloaded results and host consent. Check halos and text manually.
 

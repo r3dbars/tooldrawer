@@ -343,6 +343,102 @@ describe("batch", () => {
     assert.match(stdout, /1 of 100 done · 1 failed · 98 not started/);
   });
 
+  it("names the files that failed and why, up to five, and what to do", async () => {
+    const args = ["batch", "videos", "--steps", "clean-audio", "-o", "/out"];
+    const bad = (n, error = {}, reason = "corrupt_input") => ({
+      inputPath: `/in/bad-${n}.mp3`, status: "failed", reason,
+      error: { step: "clean-audio", code: "invalid_input", reason, message: "Could not read the audio in this file.", hint: "Try another file.", ...error },
+    });
+    const tell = async (items, extra = []) => {
+      const result = { ...summary, ok: false, succeeded: 100 - items.length, failed: items.length, items, firstFailure: { file: "bad-1.mp3", path: "/in/bad-1.mp3", step: "clean-audio", code: "invalid_input" } };
+      return run([...args, ...extra], { runBatch: async () => result });
+    };
+    const one = await tell([bad(1)]);
+    assert.equal(one.stderr, "Failed: bad-1.mp3 (clean-audio): Could not read the audio in this file.\nFix or remove it, then run the same command again. Finished files are kept.\n");
+    assert.equal(one.stdout, "/out\n99 of 100 done · 1 failed\nFull list: /out/manifest.json\n");
+    assert.match((await tell([bad(1)], ["-q"])).stderr, /^Error: 1 of 100 files failed\.\nFailed: bad-1\.mp3 /);
+
+    const many = (await tell(Array.from({ length: 17 }, (_, i) => bad(i + 1)))).stderr;
+    assert.equal(many.match(/^Failed: /gm).length, 5);
+    assert.match(many, /\nand 12 more\nFix or remove them, /);
+
+    // The full path is in the list. A problem that is not the file's keeps its own fix, and system text stays out.
+    assert.match((await tell([bad(1, { message: "This file is empty: /in/bad-1.mp3" }, "empty_input")])).stderr, /: This file is empty\.\n/);
+    assert.match((await tell([bad(1, { code: "network_error", hint: "Check your connection." }, "step_failed")])).stderr, /\nCheck your connection\.\n/);
+    assert.doesNotMatch((await tell([bad(1, { code: "error", message: "avcodec: secret" }, "step_failed")])).stderr, /avcodec/);
+
+    const { firstFailure } = JSON.parse((await tell([bad(1)], ["--json"])).stdout);
+    assert.deepEqual([firstFailure.path, firstFailure.message], ["/in/bad-1.mp3", "Could not read the audio in this file."]);
+    // The reply for an agent gives the reason without a path or a system's own words.
+    const reason = async (error) => JSON.parse((await tell([bad(1, error)], ["--json"])).stdout).firstFailure.message;
+    assert.equal(await reason({ message: "A file this batch did not make is in the way: /out/private.png" }), "A file this batch did not make is in the way.");
+    assert.equal(await reason({ message: "Could not open /in/private.mp3 today." }), undefined);
+    assert.equal(await reason({ code: "ENOENT", message: "avcodec: secret" }), undefined);
+  });
+
+  it("says in words that the drive is full, and keeps the code", async (t) => {
+    const standIn = globalThis.standIn;
+    t.after(() => { globalThis.standIn = standIn; });
+    for (const code of ["ENOSPC", "EDQUOT"]) {
+      globalThis.standIn = () => { throw Object.assign(new Error(`${code}: no space left on device, write`), { code }); };
+      for (const args of [["clean-audio", "a.wav"], ["upscale", "a.png"], ["edit-video", "a.mp4"], ["reframe-video", "a.mp4"]]) {
+        const { stderr } = await run([...args, "-q"]);
+        assert.equal(stderr, "Error: There is not enough space to save this file.\nHint: Free up space or choose another drive, then try again.\n");
+        assert.equal((await json([...args, "--json"])).body.error.code, code);
+      }
+    }
+  });
+
+  it("names the recordings that had no speech", async () => {
+    const outputs = [{ tool: "transcribe", path: "/out/silent.srt", bytes: 0, warning: "No speech was found, so this file is empty." }];
+    const items = [{ inputPath: "/in/silent.wav", status: "succeeded", reason: "ok", outputs }, { inputPath: "/in/talk.wav", status: "succeeded", reason: "ok" }];
+    const result = { ...summary, total: 2, succeeded: 2, skipped: 0, items, warning: "No speech was found in 1 file. The manifest says which." };
+    const args = ["batch", "in", "--steps", "transcribe", "-o", "/out"], io = { runBatch: async () => result };
+    const { code, stdout } = await run(args, io);
+    assert.equal(code, 0);
+    assert.match(stdout, /\n2 of 2 done · no speech in 1: silent\.wav\n/);
+    const { body } = await json([...args, "--json"], io);
+    assert.equal(body.warning, result.warning);
+    assert.equal(body.items[0].outputs[0].warning, outputs[0].warning);
+  });
+
+  it("shows one download total for the files of a tool, and starts again for the next", async (t) => {
+    const { createProgressLogger } = await import("../src/cli-runtime.mjs");
+    const lines = [];
+    let now = 0;
+    t.mock.method(performance, "now", () => now += 2000);
+    const log = createProgressLogger((line) => lines.push(line));
+    const MB = 2 ** 20;
+    const file = (fileName, total) => ({ modelKey: "words", fileName, total: total * MB });
+    log({ stage: "download", downloads: [file("a.onnx", 8), file("b.onnx", 20)] });
+    log({ ...file("a.onnx", 8), loaded: 7 * MB });
+    log({ ...file("a.onnx", 8), loaded: 8 * MB });
+    log({ ...file("b.onnx", 20), loaded: 20 * MB });
+    log({ stage: "download", downloads: [file("c.onnx", 4)] });
+    log({ ...file("c.onnx", 4), loaded: MB });
+    assert.deepEqual(lines, [
+      "Downloading the model, first use only: 7 of 28 MB (25%)",
+      "Downloading the model, first use only: 28 of 28 MB (100%)",
+      "Downloading the model, first use only: 1.0 of 4.0 MB (25%)",
+    ]);
+  });
+
+  it("prints one line per file and step, and percents only for a long step", async (t) => {
+    const { createProgressLogger } = await import("../src/cli-runtime.mjs");
+    const lines = [];
+    let now = 0;
+    t.mock.method(performance, "now", () => now);
+    const log = createProgressLogger((line) => lines.push(line));
+    const tell = (item, message, progress) => log({ stage: "decode", message: `[${item}/2] a.wav: ${message}`, progress, batch: { item, step: 1, tool: "clean-audio" } });
+    tell(1, "clean-audio");
+    tell(1, "Decoding", 0);
+    tell(1, "Done", 1);
+    tell(2, "clean-audio");
+    now = 6000;
+    tell(2, "Decoding", 0.5);
+    assert.deepEqual(lines, ["[1/2] a.wav: clean-audio", "[2/2] a.wav: clean-audio", "[decode] [2/2] a.wav: Decoding (50%)"]);
+  });
+
   it("exits 1 when fail-fast stops before any file succeeds", async () => {
     const { code, body } = await batch(["videos", "--steps", "transcribe", "-o", "/out", "--fail-fast"], {
       ...summary, ok: false, succeeded: 0, failed: 1, skipped: 0, pending: 99,
@@ -354,7 +450,7 @@ describe("batch", () => {
 
   it("counts files an earlier run finished once in the summary for people", async () => {
     const { stdout } = await run(["batch", "videos", "--steps", "transcribe", "-o", "/out"], { runBatch: async () => ({ ...summary, skipped: 98 }) });
-    assert.match(stdout, /^\/out\n100 of 100 done · 98 already finished\nManifest: \/out\/manifest\.json\n$/);
+    assert.match(stdout, /^\/out\n100 of 100 done · 98 already finished\nFull list: \/out\/manifest\.json\n$/);
   });
 
   it("says what a folder scan left out and passes on a warning", async () => {
@@ -362,7 +458,9 @@ describe("batch", () => {
     const { body } = await batch(["videos", "--steps", "transcribe", "-o", "/out"], extra);
     assert.deepEqual(body, extra);
     const { stdout } = await run(["batch", "videos", "--steps", "transcribe", "-o", "/out"], { runBatch: async () => extra });
-    assert.match(stdout, /3 unsupported files and 2 subfolders left out/);
+    assert.match(stdout, /3 files left out: not a type these tools open · 2 subfolders left out/);
+    const one = await run(["batch", "videos", "--steps", "transcribe", "-o", "/out"], { runBatch: async () => ({ ...summary, omitted: { files: 1, folders: 0 } }) });
+    assert.match(one.stdout, /100 of 100 done · 1 file left out: not a type these tools open\n/);
     assert.match(stdout, /Check the manifest\./);
   });
 
@@ -373,6 +471,60 @@ describe("batch", () => {
     assert.equal(code, 1);
     assert.equal(body.error.code, "aborted");
     assert.match(body.error.hint, /same command again/);
+  });
+
+  it("says what to run when a tool for one file is given two, without repeating their names", async () => {
+    for (const { cliName } of LOCAL_TOOLS.filter((tool) => tool.cliName !== "speak")) {
+      const { code, stdout } = await run([cliName, "private-one.wav", "private-two.wav", "--json"]);
+      const { error } = JSON.parse(stdout);
+      assert.equal(code, 2, cliName);
+      assert.equal(error.code, "invalid_input");
+      assert.equal(error.message, `${cliName} takes one file at a time.`);
+      assert.match(error.hint, new RegExp(`tooldrawer batch \\S+ \\S+ --steps ${cliName} -o finished`));
+      assert.match(error.hint, /put quotes around it/);
+      assert.doesNotMatch(stdout, /private/);
+    }
+  });
+
+  it("says when nothing was changed or found, and writes long times as minutes", async (t) => {
+    const standIn = globalThis.standIn;
+    t.after(() => { globalThis.standIn = standIn; });
+    globalThis.standIn = (name, options) => ({ ...standIn(name, options), durationSec: 852, bytes: 81_788_928 });
+    assert.match((await run(["clean-audio", "talk.wav", "-o", "a.wav", "--shorten-pauses"])).stdout, /^a\.wav\n14:12 · 78 MB · no pause was long enough to shorten\n$/);
+    assert.doesNotMatch((await run(["clean-audio", "talk.wav", "-o", "a.wav"])).stdout, /pause/);
+    assert.match((await run(["edit-video", "a.mp4", "-o", "b.mp4"])).stdout, /\n14:12 · /);
+    globalThis.standIn = (name, options) => ({ ...standIn(name, options), durationSec: 3725, moments: [{ start: 58, end: 62.4, peakSec: 61, score: 0.4, confidence: "high", rank: 1 }] });
+    assert.match((await run(["find-moments", "a.mp4", "-q", "a dog"])).stdout, /1:02:05[^]*#1 {2}58\.0s-1:02 \(peak 1:01\)/);
+    globalThis.standIn = (name, options) => ({ ...standIn(name, options), matchCount: 0, moments: [], mode: options.highlights ? "highlights" : options.imagePath ? "image" : "query" });
+    const none = await run(["find-moments", "a.mp4", "-q", "a dog"]);
+    assert.equal(none.code, 0);
+    assert.match(none.stdout, /\nNothing in this video matched\. Try other words, or --highlights to see the busiest parts\./);
+    assert.match((await run(["find-moments", "a.mp4", "--highlights"])).stdout, /Nothing stood out in this video/);
+    assert.doesNotMatch((await run(["find-moments", "a.mp4", "-q", "a dog", "--quiet"])).stdout, /Nothing/);
+  });
+
+  it("does not claim to have removed music when it found almost none", async (t) => {
+    const standIn = globalThis.standIn;
+    t.after(() => { globalThis.standIn = standIn; });
+    for (const [musicRemovedDb, words] of [[0, "almost no music was found in this recording"], [0.49, "almost no music was found in this recording"], [0.5, "music removed"], [14.2, "music removed"]]) {
+      globalThis.standIn = (name, options) => ({ ...standIn(name, options), musicRemovedDb, videoCopied: false });
+      const { stdout } = await run(["remove-music", "talk.wav", "-o", "voice.wav"]);
+      assert.ok(stdout.endsWith(` · ${words}\n`), stdout);
+      assert.equal(JSON.parse((await run(["remove-music", "talk.wav", "-o", "voice.wav", "--json", "--full"])).stdout).musicRemovedDb, musicRemovedDb);
+    }
+  });
+
+  it("says a stopped tool saved nothing, without calling it an error", async (t) => {
+    const standIn = globalThis.standIn;
+    t.after(() => { globalThis.standIn = standIn; });
+    globalThis.standIn = (_, { signal }) => signal.throwIfAborted();
+    const io = { signal: AbortSignal.abort() };
+    for (const { cliName } of LOCAL_TOOLS) {
+      const args = [cliName, cliName === "speak" ? "Hello." : "a.mp4"];
+      const { code, stderr } = await run([...args, "--quiet"], io);
+      assert.deepEqual([code, stderr], [1, "Stopped. Nothing was saved.\n"], cliName);
+      assert.equal((await json([...args, "--json"], io)).body.error.code, "aborted");
+    }
   });
 
   it("cleans real files through the real runner, reports one bad file and resumes", async (t) => {

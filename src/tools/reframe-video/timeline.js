@@ -69,7 +69,7 @@ export const cutLine = (cuts, i) => i < 0 ? "Start of the video." : i >= cuts.le
  * Map a planner segment to display metadata for the timeline block.
  * Pure & deterministic. Never returns jargon ("shot", "track", "keyframe").
  */
-export function describeSegment(segment, index, total, facesAtFn) {
+export function describeSegment(segment, index, total, facesAtFn, who = "speaker") {
   const layout = segment?.layout ?? "fit";
   const targets = Array.isArray(segment?.targets) ? segment.targets : [];
   const why = segment?.why;
@@ -102,7 +102,7 @@ export function describeSegment(segment, index, total, facesAtFn) {
     } else {
       kind = "single";
       label = "Follow";
-      phrase = "Follow speaker";
+      phrase = "Follow " + who;
       if (targets.length === 1 && typeof facesAtFn === "function") {
         let faces = facesAtFn((start + end) / 2) || [];
         if (faces.length < 2 || !faces.some(f => f.trackId === targets[0])) {
@@ -244,12 +244,14 @@ export function stripLeft(left, width, tape, a, b, how) {
  * Create the segmented scene timeline and docked scrub rail.
  * `onSeek(seconds)` moves playback. `onSelectSection(index, segment)` fires on explicit
  * section selection. `onJump(line)` receives the status text after `jump(step)`.
+ * `who` is the word after Follow: speaker, person or subject.
  */
 export function createTimeline({
   onSeek,
   onSelectSection = () => {},
   onJump = () => {},
   playing = () => false,
+  who,
 }) {
   const life = new AbortController();
   const on = (target, type, fn, opts) => target.addEventListener(type, fn, { signal: life.signal, ...opts });
@@ -286,11 +288,7 @@ export function createTimeline({
   node.append(strip, scrubRow);
 
   const clock = el("span", "timecode");
-  const badge = el("span", "rf-tl-badge");
-  badge.setAttribute("aria-hidden", "true");
-  const badgeWord = el("span", "rf-badge-word"), badgeCount = el("span", "rf-badge-count");
-  badge.append(badgeWord, badgeCount);
-  // The longest text a counter can get. The styles keep room for it, so 9 becoming 10
+  // The longest text the clock can get. The styles keep room for it, so 9 becoming 10
   // never moves the keys beside it.
   const room = (node, text) => { if (node.getAttribute("data-room") !== text) node.setAttribute("data-room", text); };
 
@@ -384,22 +382,6 @@ export function createTimeline({
   const back = key("Previous cut", "M18 6 10 12l8 6zM6 5v14", -1);
   const next = key("Next cut", "m6 6 8 6-8 6zM18 5v14", 1);
 
-  function updateBadge() {
-    const total = segments.length;
-    if (total <= 0) {
-      badgeWord.textContent = "";
-      badgeCount.textContent = "";
-    } else if (total === 1) {
-      badgeWord.textContent = "";
-      badgeCount.textContent = "1 section";
-    } else {
-      const shown = activeIndex >= 0 ? activeIndex + 1 : 1;
-      badgeWord.textContent = "Section ";
-      badgeCount.textContent = `${shown} / ${total}`;
-    }
-    room(badgeCount, total > 1 ? `${total} / ${total}` : "");
-  }
-
   function setActive(index) {
     const valid = segments.length > 0 ? Math.max(0, Math.min(segments.length - 1, index)) : -1;
     if (valid === activeIndex) return;
@@ -414,7 +396,6 @@ export function createTimeline({
       cur.setAttribute("aria-selected", "true");
       cur.tabIndex = 0;
     }
-    updateBadge();
   }
 
   function updateVisualTime(seconds) {
@@ -610,7 +591,7 @@ export function createTimeline({
 
     const total = segments.length;
     segNodes = segments.map((seg, i) => {
-      const info = describeSegment(seg, i, total, facesAtFn);
+      const info = describeSegment(seg, i, total, facesAtFn, who);
       const block = el("div", "rf-seg");
       block.setAttribute("role", "option");
       block.tabIndex = -1;
@@ -647,8 +628,6 @@ export function createTimeline({
     if (segments.length) {
       setActive(segmentIndexAt(segments, now));
       if (hadFocus) segNodes[activeIndex]?.focus?.({ preventScroll: true });
-    } else {
-      updateBadge();
     }
     updateVisualTime(now);
     if (edges && !away) follow("show");
@@ -657,7 +636,6 @@ export function createTimeline({
   return {
     node,
     clock,
-    badge,
     back,
     next,
     get activeIndex() { return activeIndex; },

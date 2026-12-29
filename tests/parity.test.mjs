@@ -503,7 +503,8 @@ test("the second cases bring what the short ones cannot show", async () => {
   assert.ok(VOICE_SCRIPT.match(/[.?!]/g).length >= 5 && VOICE_SCRIPT.length > 220);
   assert.notEqual(SECOND_CASES.voice.input.voice, PARITY_CASES.voice.input.voice);
   // A compressed recording at another rate, so every surface decodes and resamples.
-  for (const tool of ["transcribe", "clean-audio"]) assert.equal(SECOND_CASES[tool].input.file, "recording.mp3");
+  assert.equal(SECOND_CASES.transcribe.input.file, "recording.mp3");
+  assert.equal(SECOND_CASES["clean-audio"].input.file, "recording-mono.mp3");
   const p = await plan({ tools: ["voice", "cutout"] });
   const noDirectory = SURFACES.filter(s => s !== "directory");
   assert.deepEqual(p.cases.map(c => c.id + " " + c.surfaces.join(",")).sort(), ["cutout", "voice", "voice+second"].map(id => id + " " + noDirectory.join(",")));

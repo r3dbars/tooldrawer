@@ -24,14 +24,25 @@ for (const height of [568, 225]) {
     await expect(page.locator("#pull")).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await expect(page.locator("#end-tools a")).toHaveCount(8);
+    // A stable scrollbar gutter can reserve part of the 320px viewport.
+    // Controls must fit in the space actually available to the page.
+    const layout = await page.evaluate(() => {
+      const root = document.documentElement;
+      return { viewport: innerWidth, width: root.getBoundingClientRect().width,
+        page: root.scrollWidth, body: document.body.clientWidth, content: document.body.scrollWidth };
+    });
+    expect(layout.viewport).toBe(320);
+    expect(layout.width).toBeLessThanOrEqual(layout.viewport);
+    expect(layout.page).toBe(layout.width);
+    expect(layout.body).toBe(layout.width);
+    expect(layout.content).toBe(layout.width);
     const clipped = await page.locator(
       "#mascot, .transcribe .or, .ch button, .ch a[href], #end-tools a > span"
     ).evaluateAll(nodes => nodes.filter(el => {
       const rect = el.getBoundingClientRect();
-      return rect.width && (rect.left < -0.5 || rect.right > innerWidth + 0.5);
+      return rect.width && (rect.left < -0.5 || rect.right > document.documentElement.getBoundingClientRect().right + 0.5);
     }).map(el => el.id || el.className || el.innerText));
     expect(clipped).toEqual([]);
-    expect(await page.evaluate(() => document.body.scrollWidth)).toBe(320);
     for (const selector of [".voice .listen", ".transcribe .hear", ".clean .pick:last-child", ".end .catalog"]) {
       const control = page.locator(selector).first();
       await control.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
@@ -252,6 +263,39 @@ test("@site @keyboard skipping the first visit hands focus to the drawer button"
 // A window this short is a computer zoomed to 400%, so it has a mouse and no touch.
 test.describe("a zoomed computer window", () => {
   test.use({ hasTouch: false });
+  for (const [width, height] of [[320, 180], [360, 200]]) {
+    test(`@site @keyboard the next poster leaves Open Text to Speech clear at ${width}×${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await ready(page);
+      const link = page.locator("#voice .go");
+      await page.locator("#tools .catalog").focus();
+      await page.keyboard.press("Tab");
+      await expectFocusInView(link);
+      await page.keyboard.press("Tab");
+      await expectFocusInView(page.locator("#voice .who").first());
+      await page.keyboard.press("Shift+Tab");
+      await expectFocusInView(link);
+    });
+  }
+
+  for (const [width, height] of [[320, 225], [320, 180], [360, 200]]) {
+    test(`@site @keyboard plain poster links clear adjacent sections at ${width}×${height}`, async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setViewportSize({ width, height });
+      await ready(page);
+      await page.locator("#tools .catalog").focus();
+      const links = ["voice", "transcribe", "clean", "cutout", "upscale"];
+      for (const id of links) {
+        await page.keyboard.press("Tab");
+        await expectFocusInView(page.locator("#" + id + " .go"));
+      }
+      for (const id of links.slice(0, -1).reverse()) {
+        await page.keyboard.press("Shift+Tab");
+        await expectFocusInView(page.locator("#" + id + " .go"));
+      }
+    });
+  }
+
   test("@site @keyboard Tab scrolls through a tall poster in a short window", async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 225 });
     await ready(page);

@@ -113,7 +113,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
   }
 
   function flashCopied(btn) {
-    tick(true);
+    tick();
     clearTimeout(btn._t);
     const label = btn.querySelector("[data-label]");
     if (label) {
@@ -153,7 +153,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     state.modalOpen = true;
     sheetClosed = sheetOpened(closeAddModal);
     lastFocus = document.activeElement === document.body ? document.querySelector(".topbar [data-open-add]") : document.activeElement;
-    tick(true);
+    tick();
     renderModalStatic();
     setHost(host || modalHost);
     modalEl.hidden = false;
@@ -221,7 +221,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
       const b = closest(e.target, "button[data-host]");
       if (!b || b.dataset.host === modalHost) return;
       if (HOSTS[b.dataset.host]) control("extras.add_host_" + b.dataset.host);
-      tick(true);
+      tick();
       setHost(b.dataset.host);
     });
 
@@ -260,7 +260,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
         }
         return;
       }
-      if (closest(e.target, ".app-key,[data-open-host]")) tick(true);
+      if (closest(e.target, ".app-key,[data-open-host]")) tick();
     });
 
     document.addEventListener(

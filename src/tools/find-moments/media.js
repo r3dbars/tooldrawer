@@ -4,26 +4,25 @@
 import {
   Input,
   BlobSource,
-  MP4,
-  QTFF,
-  MATROSKA,
-  WEBM,
   Output,
   BufferTarget,
   Mp4OutputFormat,
   WebMOutputFormat,
   Conversion,
+  EncodedPacketSink,
   VideoSample,
 } from "mediabunny";
 import { assetBase } from "../asset-base.js";
 import { openHeic } from "../heic-lazy.js";
 import { videoWorker } from "../video-worker.js";
 import { CLIP_SIZE, rgbToClipTensor } from "./core.js";
+import { FORMATS, readPictures } from "./pictures.js";
+import { cutBetween } from "./scene.js";
 
-import { loadVideoMetadata, seekVideo } from "./scan.js";
+import { loadVideoMetadata, shownTime } from "./scan.js";
+export { fileSpan, pictureSince, pictureAt } from "./pictures.js";
 export { loadVideoMetadata, seekVideo, tryDecodeAudioRms } from "./scan.js";
 
-const FORMATS = [MP4, QTFF, MATROSKA, WEBM];
 const build = typeof __APP_BUILD__ === "undefined" ? "" : "?v=" + encodeURIComponent(__APP_BUILD__);
 
 export function resolveOrigin() {
@@ -212,6 +211,81 @@ async function clipVideoOptions(track, file, player, signal) {
   } };
 }
 
+// A picture that stays on longer than this is written again, at an even pace, until the next one.
+const HOLD = 0.25;
+
+/** The picture again, evenly spread over the time until the next one. */
+function repeats(picture, until) {
+  const from = picture.timestamp, count = Math.ceil((until - from) / HOLD - 0.01), step = (until - from) / count;
+  return Array.from({ length: Math.max(0, count - 1) }, (_, i) => {
+    const again = picture.clone();
+    again.setTimestamp(from + (i + 1) * step);
+    again.setDuration(step);
+    return again;
+  });
+}
+
+/** Whether a picture stays on for long anywhere from `first` to `end`. */
+async function hasHolds(sink, first, start, end) {
+  const times = [];
+  let past = 0;
+  // Packets come in decoding order, where one from after the end can be ahead of some from before it.
+  for await (const { timestamp } of sink.packets(first, undefined, { metadataOnly: true })) {
+    if (timestamp < end) times.push(Math.max(start, timestamp));
+    else if (++past > 16) break;
+  }
+  times.sort((a, b) => a - b);
+  return times.some((time, i) => (times[i + 1] ?? end) - time > HOLD);
+}
+
+/**
+ * A picture can stay on screen for longer than the file says. When the one at a clip's start or end
+ * does, this gives the options that keep it on: the clip then reads from where its first picture
+ * begins, moves that picture to zero and leaves out the sound up to the clip's own start.
+ *
+ * Pictures that stay on are also written again every quarter second. After a long wait Chrome can miss
+ * the next picture while it plays, or show it seconds early, and leave the one before it on to the end.
+ */
+async function keepHeldPictures(input, track, start, clipEnd) {
+  const sink = new EncodedPacketSink(track), at = time => sink.getPacket(time, { metadataOnly: true });
+  const end = Math.min(clipEnd, await input.computeDuration()), first = await at(start), last = await at(end - 0.001);
+  // Just inside the first picture. A hair before it lets in the picture before that one too, and with
+  // two pictures at zero Safari starts the clip at the third.
+  const from = first && first.timestamp + first.duration < start - 0.001 ? first.timestamp + Math.min(0.0005, first.duration / 2) : start;
+  const late = start - from;
+  if (!late && !(last && end - last.timestamp - last.duration > 0.1) && !await hasHolds(sink, first ?? undefined, start, end)) return;
+  const move = sample => { if (late) sample.setTimestamp(Math.max(0, sample.timestamp - late)); };
+  let before;
+  const done = () => {
+    before?.close();
+    before = null;
+  };
+  return {
+    done,
+    trim: { start: from, end },
+    pictures(sample) {
+      const ends = sample.timestamp + from > last.timestamp - 0.002;
+      move(sample);
+      const out = before ? repeats(before, sample.timestamp) : [];
+      done();
+      if (!ends) {
+        before = sample.clone();
+        return [...out, sample];
+      }
+      const more = repeats(sample, end - start);
+      sample.setDuration((more[0]?.timestamp ?? end - start) - sample.timestamp);
+      return [...out, sample, ...more];
+    },
+    sound: late ? sample => {
+      const skip = Math.max(0, Math.round((late - sample.timestamp) * sample.sampleRate));
+      if (skip >= sample.numberOfFrames) return null;
+      const kept = skip ? sample.trim(skip, sample.numberOfFrames) : sample;
+      move(kept);
+      return kept;
+    } : undefined,
+  };
+}
+
 export async function trimMomentClip(file, startSec, endSec, signal, player) {
   signal?.throwIfAborted();
   if (!(endSec > startSec)) return null;
@@ -223,7 +297,7 @@ export async function trimMomentClip(file, startSec, endSec, signal, player) {
       format: useMp4 ? new Mp4OutputFormat() : new WebMOutputFormat(),
       target: new BufferTarget(),
     });
-    let conversion = null;
+    let conversion = null, held = null;
     const onAbort = () => {
       conversion?.cancel?.().catch?.(() => {});
     };
@@ -245,14 +319,22 @@ export async function trimMomentClip(file, startSec, endSec, signal, player) {
       // earlier edit. Copy packets only if every track fits inside the cut.
       const whole = startSec === 0 && start <= await input.getFirstTimestamp() &&
         end >= await input.computeDuration();
+      // A file whose times cannot be read can still be cut.
+      held = whole ? null : await keepHeldPictures(input, video, start, end).catch(() => null);
+      const colors = whole ? undefined : await clipVideoOptions(video, file, player, signal);
       signal?.throwIfAborted();
       conversion = await Conversion.init({
         input,
         output,
-        trim: { start, end },
+        trim: held?.trim ?? { start, end },
         copy: whole ? {} : false,
         showWarnings: false,
-        video: whole ? undefined : await clipVideoOptions(video, file, player, signal),
+        video: held ? { process: sample => !colors ? held.pictures(sample) : Promise.all(held.pictures(sample).map(async picture => {
+          const shown = await colors.process(picture);
+          if (shown !== picture && picture !== sample) picture.close();
+          return shown;
+        })) } : colors,
+        audio: held?.sound && { process: held.sound },
       });
       signal?.throwIfAborted();
       // A conversion with just the soundtrack (or just the picture) is
@@ -273,37 +355,128 @@ export async function trimMomentClip(file, startSec, endSec, signal, player) {
       // Try next container format.
     } finally {
       signal?.removeEventListener("abort", onAbort);
+      held?.done();
       input.dispose();
     }
   }
   return null;
 }
 
-export async function captureFramePng(url, timeSec, signal) {
+/**
+ * The time of the first picture after the cut between two times, or null when there is none. Reads
+ * the file itself, so playback goes on, and gives the exact pictures a trim keeps.
+ */
+export function findCut(file, fromSec, toSec, sceneLast, signal) {
+  return readPictures(file, async (sink, origin) => {
+    const g = smallCanvas(), pictures = [];
+    for await (const sample of sink.samples(origin + fromSec, origin + toSec + 0.001)) {
+      sample.draw(g, 0, 0, 32, 32);
+      pictures.push({ t: sample.timestamp - origin, pixels: g.getImageData(0, 0, 32, 32).data });
+      sample.close();
+      signal?.throwIfAborted();
+    }
+    return cutBetween(pictures, sceneLast);
+  });
+}
+
+function smallCanvas() {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 32;
+  return canvas.getContext("2d");
+}
+
+/** Moves a paused player, and gives a small copy of the picture it then shows, like findCut's. */
+export async function showAt(video, time, signal) {
+  video.currentTime = time;
+  if (video.seeking) await seekEnd(video, signal);
+  const g = smallCanvas();
+  g.drawImage(video, 0, 0, 32, 32);
+  return g.getImageData(0, 0, 32, 32).data;
+}
+
+/**
+ * In a video that keeps a picture up for long, a jump in Safari's engine can leave the old picture up for
+ * good. A second jump inside the new picture shows it. `since(t)` is that picture's start in player time,
+ * or null for ordinary video. `time` is where the player is or is going back to.
+ */
+export function watchJumps(player, since, signal) {
+  let going, busy;
+  const near = t => Math.abs(player.currentTime - t) < (player.paused ? 0.001 : 0.25);
+  const go = async t => {
+    player.currentTime = t;
+    if (player.seeking) await seekEnd(player, signal);
+  };
+  async function check() {
+    for (let tries = 0; tries < 5; tries++) {
+      let t = player.currentTime;
+      going = undefined;
+      let from = shownTime(player) === null ? await since(t) : null;
+      // pictureSince looks 1 ms ahead. A paused player just before a cut shows the picture before it.
+      if (from > t && player.paused) from = await since(from - 0.002);
+      if (player.seeking) return; // Its end starts a new check.
+      if (!near(t)) continue;
+      if (from == null || (player.paused && from > t)) return;
+      going = t;
+      await go(from + 0.001);
+      // Someone may have moved the player meanwhile. Then that place is the one to check.
+      if (!near(from + 0.001)) continue;
+      t = Math.max(t, from + 0.002);
+      await go(t);
+      if (near(t)) return;
+    }
+  }
+  player.addEventListener("seeked", () => {
+    busy ??= check().catch(() => {}).finally(() => { going = busy = undefined; });
+  }, { signal });
+  return {
+    get time() { return going ?? player.currentTime; },
+    async done() {
+      if (player.seeking) await seekEnd(player, signal);
+      await busy;
+    },
+  };
+}
+
+/**
+ * Saves the picture the player shows, and says when in the file it is. Drawing
+ * leaves playback alone. A hidden second copy of the video would too, but in
+ * Safari's engine the first picture drawn from one is blank.
+ */
+export async function captureFramePng(video, signal) {
   signal?.throwIfAborted();
-  // Keep the player's position and playback independent of the export. A
-  // second element can seek the same local file without copying its bytes.
-  const video = document.createElement("video");
-  video.muted = video.playsInline = true;
-  video.preload = "auto";
+  if (video.seeking) await seekEnd(video, signal);
+  if (!(video.readyState >= 2 && video.videoWidth > 0)) throw new Error("No picture to save yet.");
+  const time = video.currentTime;
   const canvas = document.createElement("canvas");
   let encoded;
   try {
-    const { width, height } = await loadVideoMetadata(video, url, signal);
-    await seekVideo(video, timeSec, signal);
-    signal?.throwIfAborted();
-    canvas.width = width;
-    canvas.height = height;
-    canvas.getContext("2d").drawImage(video, 0, 0, width, height);
-    // toBlob takes its snapshot synchronously. Release the decoder and
-    // canvas now, even if the encoder takes a while to call back.
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    // toBlob takes its snapshot synchronously, so the canvas can go now.
     encoded = new Promise(resolve => canvas.toBlob(resolve, "image/png"));
   } finally {
     canvas.width = canvas.height = 0;
-    video.removeAttribute("src");
-    video.load();
   }
   const blob = await encoded;
   signal?.throwIfAborted();
-  return blob;
+  if (!blob) throw new Error("No frame to save");
+  return { blob, time };
+}
+
+/** Until a seek lands, the player still holds the picture from before it. */
+function seekEnd(video, signal) {
+  return new Promise((resolve, reject) => {
+    const settled = new AbortController();
+    const finish = (done, value) => {
+      clearTimeout(timer);
+      settled.abort();
+      done(value);
+    };
+    const timer = setTimeout(finish, 5000, reject, new Error("The seek did not finish."));
+    const once = { signal: settled.signal };
+    video.addEventListener("seeked", () => { if (!video.seeking) finish(resolve); }, once);
+    video.addEventListener("error", () => finish(reject, new Error("Could not decode this frame.")), once);
+    signal?.addEventListener("abort", () => finish(reject, signal.reason), once);
+  });
 }

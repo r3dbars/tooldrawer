@@ -549,6 +549,32 @@ export async function inspectCachedAsset(modelKey, fileName, { preferCompact = f
   return inspectCachedCopies(copies, options);
 }
 
+// Tell the progress line which files are about to be fetched, so it can show one
+// total for the tool. Only sizes are compared here. Loading a file checks its hash.
+export async function announceDownloads(files, { preferCompact = false, offline, onProgress, signal } = {}) {
+  if (offline || !onProgress) return;
+  const downloads = [];
+  for (const [modelKey, fileName] of files) {
+    const { status } = await inspectCachedAsset(modelKey, fileName, { preferCompact, sizeOnly: true, signal });
+    const { bytes, compact } = modelFor(modelKey).files[fileName];
+    if (status === "missing" || status === "corrupt") downloads.push({ modelKey, fileName, total: preferCompact && compact ? compact.bytes : bytes });
+  }
+  if (downloads.length) onProgress({ stage: "download", downloads });
+}
+
+// What every failed download says, whichever file or host it was. The original
+// words, the file and the address stay in the details.
+export function downloadFailure(err, { modelKey, fileName, canResume = true } = {}) {
+  if (err?.code !== "network_error" || !err.errCode || err.errCode === "offline" || err.message === DOWNLOAD_FAILED) return err;
+  err.details = { ...err.details, modelKey, fileName, cause: err.message };
+  err.message = DOWNLOAD_FAILED;
+  err.hint = BAD_BYTES.has(err.errCode) ? "The file arrived damaged. Run the same command again to fetch a fresh copy."
+    : err.status ? "The download server is not answering as it should. Wait a few minutes and run the same command again."
+    : `Check your internet connection and run the same command again.${canResume ? " It carries on where it stopped." : ""}`;
+  return err;
+}
+const DOWNLOAD_FAILED = "The model for this tool could not be downloaded.";
+
 export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args, { key: args[0], file: args[1] }); }
 async function fetchAssetImpl(
   modelKey,
@@ -612,6 +638,8 @@ async function fetchAssetImpl(
 // a run can say why it did not use the compact or gzip file. Earlier failures
 // stay on the final error's details when every path fails.
 async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, onProgress, signal) {
+  // Files fetched side by side are all named before the first byte arrives.
+  onProgress?.({ stage: "download", downloads: [{ modelKey, fileName, total: preferCompact && file.compact ? file.compact.bytes : file.bytes }] });
   const fallbacks = [];
   const options = { modelKey, fileName, onProgress, signal };
   const entry = modelFor(modelKey);
@@ -701,7 +729,7 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
     failure.fallbacks = fallbacks;
     if (failure.details && typeof failure.details === "object") failure.details = { ...failure.details, fallbacks };
   }
-  throw failure;
+  throw downloadFailure(failure, { modelKey, fileName, canResume: Boolean(cacheDir) });
 }
 
 // A user-configured cache directory may also contain unrelated files.

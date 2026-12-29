@@ -72,20 +72,20 @@ test("a late Copy failure cannot interrupt editing or select text after disposal
 test("in chat a failed replacement keeps Retry and its explanation above the old transcript", async t => {
   const panel = await exportPanel(t);
   const { $, drop, heard } = panel;
-  const result = $("#tx-result"), error = $("#tx-err"), retry = $("#tx-recovery");
+  const result = $("#tx-result"), error = $("#tx-err"), retry = $("#tx-recovery"), trouble = error.parentNode;
   panel.failure = "Model stopped";
   await drop(note());
   assert.equal($("#tx-output").textContent, heard);
   assert.equal(retry.hidden, false);
   assert.ok(error.nextElementSibling === retry);
-  assert.ok(retry.nextElementSibling === result);
+  assert.ok(trouble.nextElementSibling === result);
   panel.failure = null;
   panel.heard = "The blue train leaves at noon.";
   await drop(note());
   assert.equal($("#tx-output").textContent, panel.heard);
   assert.equal(error.hidden, true);
   assert.equal(retry.hidden, true);
-  assert.ok(result.nextElementSibling === error, "Send errors belong next to the result again");
+  assert.ok(result.nextElementSibling === trouble, "Send errors belong next to the result again");
 });
 
 test("Retry and Cancel restore the transcript without letting an earlier Copy finish the new attempt", async t => {
@@ -175,6 +175,13 @@ test("a late Copy or TXT reply respects the next control and a background chat p
     assert.ok(document.activeElement === expected, "a refused save must not lose or steal focus");
   }
   let legacyCopies = 0;
+  const create = document.createElement;
+  document.createElement = tag => {
+    const box = create(tag), remove = box.remove.bind(box);
+    box.focus = () => { document.activeElement = box; };
+    box.remove = () => { remove(); document.activeElement = document.body; };
+    return box;
+  };
   document.execCommand = () => { legacyCopies++; return false; };
   for (const [foreground, active] of [[true, txt], [false, document.body]]) {
     document.hasFocus = () => true;
@@ -215,4 +222,32 @@ test("Send can finish independently and leaving the panel silences a late Copy s
   assert.equal(copy.classList.contains("done"), false);
   assert.equal($("#tx-status").textContent, "");
   assert.equal(copy.disabled, false);
+});
+
+test("Copy, Save TXT and Send give every timed part in order, lit or not", async t => {
+  const sent = [], saved = [];
+  const { $, copy, txt, writes } = await exportPanel(t, { host: { isConnected: () => true, onSendToHost: async message => { sent.push(message); return true; } } });
+  t.after(() => setHostSave(undefined));
+  setHostSave(async blob => { saved.push(await blob.text()); return true; });
+  const words = "[00:00] One.\n\n[00:24] Two.\n\n[01:10] Three.";
+  $("#tx-edit").click();
+  $("#tx-editor").value = words;
+  $("#tx-edit").click();
+  // The middle part is being spoken.
+  const audio = Object.assign($("#tx-original"), { readyState: 4, currentTime: 30, ended: false });
+  audio.dispatchEvent({ type: "timeupdate" });
+  assert.equal($("#tx-output").children.filter(part => part.classList.contains("tx-lit")).length, 1);
+  copy.click();
+  writes[0].resolve();
+  await flush();
+  txt.click();
+  await flush();
+  $("#tx-sendBtn").click();
+  await flush();
+  assert.equal($("#tx-output").textContent, words);
+  assert.deepEqual(writes.map(w => w.text), [words]);
+  assert.deepEqual(saved, [words + "\n"]);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].structured.transcript, words);
+  assert.equal(sent[0].summary, "Local transcript from ToolDrawer:\n\n" + words);
 });

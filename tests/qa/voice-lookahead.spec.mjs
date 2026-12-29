@@ -157,7 +157,7 @@ async function finish(page, frame, texts, requested = texts) {
     if (i) expect(x.at).toBeCloseTo(log[i - 1].at + log[i - 1].seconds, 3);
   }
   await app.locator("#v-wavBtn").click();
-  await app.getByRole("button", { name: "Save via chat app" }).click();
+  await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForFunction(() => window.saves.length, null, { timeout: 20_000 });
   const wav = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
   expect(decode(wav)).toEqual(texts.map(t => ({ level: level(t), seconds: seconds(t) })));
@@ -263,7 +263,7 @@ const idle = async (page, ms = 1000) => {
   await page.waitForTimeout(ms);
   await page.waitForFunction(() => requests.length === results);
 };
-const heard = (texts, voice) => texts.map(t => ({ level: level(t, voice), seconds: seconds(t) }));
+const heard = (texts, voice, speed = 1) => texts.map(t => ({ level: level(t, voice), seconds: seconds(t) / speed }));
 const save = page => download(page, page.locator("#v-wavBtn"), /\.wav$/);
 const saved = async page => decode(await save(page));
 async function pickVoice(page, name) {
@@ -290,12 +290,12 @@ const setHidden = (page, hidden) => page.evaluate(hidden => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => hidden ? "hidden" : "visible" });
   document.dispatchEvent(new Event("visibilitychange"));
 }, hidden);
-async function playAll(page, texts, voice) {
+async function playAll(page, texts, voice, speed) {
   await page.evaluate(() => { schedule.length = 0; });
   await page.locator("#v-playBtn").click();
   await expect(page.locator("#v-wavBtn")).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator("#v-err")).toBeHidden();
-  expect(await saved(page)).toEqual(heard(texts, voice));
+  expect(await saved(page)).toEqual(heard(texts, voice, speed));
 }
 // Every report the page sends, basic ones included.
 async function reports(page) {
@@ -436,14 +436,22 @@ test("@voice undoing a sample brings back the draft's early render", async ({ pa
   expect(await asked(page)).toEqual(sentences);
 });
 
-test("@voice a speed change neither renders again nor changes the file", async ({ page }) => {
+test("@voice a speed change renders nothing again, and the file is what was heard at that speed", async ({ page }) => {
   await openSite(page, 0.05, true);
   await write(page, script);
   await expect.poll(() => page.evaluate(() => results)).toBe(1);
   for (let i = 0; i < 3; i++) await page.locator("#v-speed").click();
+  await expect(page.locator("#v-speed")).toHaveAccessibleName("Playback speed: 0.8×");
   await idle(page);
   expect(await asked(page)).toEqual([first]);
-  await playAll(page, sentences);
+  // The file has every sentence once, in order, each as long as 0.8× makes it.
+  await playAll(page, sentences, undefined, 0.8);
+  expect(await page.evaluate(() => schedule.map(x => x.seconds))).toEqual(sentences.map(t => seconds(t) / 0.8));
+  expect(await asked(page)).toEqual(sentences);
+  // Back at 1×, the same take saves at its own length. Still nothing renders again.
+  await page.locator("#v-speed").click();
+  await expect(page.locator("#v-speed")).toHaveAccessibleName("Playback speed: 1×");
+  expect(await saved(page)).toEqual(heard(sentences));
   expect(await asked(page)).toEqual(sentences);
 });
 

@@ -19,6 +19,7 @@ test("a picture Chrome skips is read from the file, and the player gets a time w
     close() { closed.push(this); }
   };
   const video = {
+    paused: true,
     duration: 9.3,
     get currentTime() { return this.time ?? 0; },
     set currentTime(time) { this.time = time; queueMicrotask(() => this.onseeked()); },
@@ -43,4 +44,92 @@ test("a picture Chrome skips is read from the file, and the player gets a time w
   const plain = await scan({ pictureAt: async () => null });
   assert.deepEqual(drawn, [0, 3.3, 3.3, 3.3, 6.3, 9, 9, 9]);
   assert.ok(plain.every(f => !("at" in f)));
+});
+
+test("a player that cannot say what it shows is not trusted while a picture stays up", async t => {
+  const before = { document: globalThis.document, VideoFrame: globalThis.VideoFrame };
+  t.after(() => { for (const [name, was] of Object.entries(before)) if (was) globalThis[name] = was; else delete globalThis[name]; });
+  const drawn = [], context = { drawImage: () => drawn.push("player"), getImageData: () => ({ data: new Uint8ClampedArray(224 * 224 * 4) }) };
+  globalThis.document = { createElement: () => ({ getContext: () => context }) };
+  // Safari's engine gives a picture the time the player is at.
+  globalThis.VideoFrame = class { constructor(video) { this.timestamp = Math.round(video.currentTime * 1e6); } close() {} };
+  const video = { paused: true, duration: 9 };
+  Object.defineProperty(video, "currentTime", { get() { return this.time ?? 0; }, set(time) { this.time = time; queueMicrotask(() => this.onseeked()); } });
+  const options = {
+    encode: (_, count) => ({ dim: 1, embeddings: new Float32Array(count) }),
+    pictureAt: async time => { read.push(time); return { from: since(time), sample: { draw: () => drawn.push(since(time)), close() { closed.push(since(time)); } } }; },
+  };
+  // New pictures up to 4 s, then one each at 4 and 6.9 s.
+  const since = time => time >= 6.9 ? 6.9 : time >= 4 ? 4 : Math.floor(time * 30) / 30, read = [], closed = [];
+  const frames = await scanFrames(null, video, [1.51, 4.1, 4.5, 5.5, 6.5, 7.5, 8.5], 1, { ...options, pictureSince: async time => since(time) });
+  assert.deepEqual(drawn, ["player", "player", 4, 4, 4, 6.9, 6.9]);
+  assert.deepEqual([read, closed], [[4.5, 7.5], [4, 6.9]], "each held picture is read once, and let go");
+  assert.ok(frames.every(f => !("at" in f)), "the page itself brings the player to the right picture");
+  drawn.length = 0;
+  await scanFrames(null, video, [1.5, 5.5], 1, options);
+  assert.deepEqual(drawn, ["player", "player"]);
+  // One that cannot be read leaves what the player shows.
+  await scanFrames(null, video, [5.5, 6.5], 1, { ...options, pictureAt: async () => null, pictureSince: async time => since(time) });
+  assert.deepEqual(drawn, Array(4).fill("player"));
+});
+
+/** A player that takes a moment to jump. `went` lists where it was sent. */
+function jumper() {
+  const player = new EventTarget(), went = [];
+  let at = 0;
+  Object.assign(player, { paused: true, seeking: false, went });
+  Object.defineProperty(player, "currentTime", { get: () => at, set(time) {
+    went.push(Number(time.toFixed(3)));
+    at = time;
+    player.seeking = true;
+    setTimeout(() => { if (at === time) { player.seeking = false; player.dispatchEvent(new Event("seeked")); } }, 2);
+  } });
+  return player;
+}
+
+test("a jump into a held picture goes by where that picture starts, and says the wanted time throughout", async t => {
+  const was = globalThis.VideoFrame;
+  t.after(() => { if (was) globalThis.VideoFrame = was; else delete globalThis.VideoFrame; });
+  let offset = 0;
+  globalThis.VideoFrame = class { constructor(video) { this.timestamp = (video.currentTime - offset) * 1e6; } close() {} };
+  const { watchJumps } = await import("../src/tools/find-moments/media.js");
+  let slow;
+  const since = async time => (await slow, time >= 20 ? 20 : time >= 10 ? 10 : null);
+  const player = jumper(), stop = new AbortController(), jumps = watchJumps(player, since, stop.signal), times = new Set();
+  const timer = setInterval(() => times.add(jumps.time), 0);
+  player.currentTime = 25;
+  await jumps.done();
+  clearInterval(timer);
+  assert.deepEqual(player.went, [25, 20.001, 25]);
+  assert.deepEqual([...times], [25]);
+  // Ordinary pictures are left alone.
+  player.currentTime = 5;
+  await jumps.done();
+  assert.deepEqual(player.went.splice(0), [25, 20.001, 25, 5]);
+  // Someone moves the line while the player is on its way. That place wins, and is made right too.
+  player.addEventListener("seeked", () => setTimeout(() => { player.currentTime = 12; }, 1), { once: true });
+  player.currentTime = 25;
+  await new Promise(done => setTimeout(done, 40));
+  await jumps.done();
+  assert.equal(player.currentTime, 12);
+  assert.deepEqual(player.went.slice(-2), [10.001, 12]);
+  // A quick second jump that lands while the first is still being looked up is made right too.
+  player.went.length = 0;
+  slow = new Promise(done => setTimeout(done, 20));
+  player.addEventListener("seeked", () => { player.currentTime = 25; }, { once: true });
+  player.currentTime = 5;
+  await new Promise(done => setTimeout(done, 40));
+  await jumps.done();
+  assert.deepEqual(player.went, [5, 25, 20.001, 25]);
+  // Chrome says which picture it shows, and is not sent anywhere.
+  offset = 1;
+  player.went.length = 0;
+  player.currentTime = 25;
+  await jumps.done();
+  assert.deepEqual(player.went, [25]);
+  offset = 0;
+  player.currentTime = 20;
+  await jumps.done();
+  assert.deepEqual(player.went, [25, 20], "nor when it is right at the start of a picture");
+  stop.abort();
 });

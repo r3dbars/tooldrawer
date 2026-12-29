@@ -107,7 +107,9 @@ export function subtitles(rows, vtt = false) {
   return (
     (vtt ? "WEBVTT\n\n" : "") +
     rows
-      .filter((r) => r.text.trim())
+      // A blank payload line ends the cue in both formats.
+      .map(r => ({ ...r, text: r.text.trim().replace(/\r\n?/g, "\n").replace(/\n(?:[^\S\n]*\n)+/g, "\n") }))
+      .filter(r => r.text)
       .map(
         (r, i) =>
           i +
@@ -117,7 +119,7 @@ export function subtitles(rows, vtt = false) {
           " --> " +
           timestamp(r.end, sep) +
           "\n" +
-          (vtt ? escapeVttPayload(r.text.trim()) : r.text.trim()) +
+          (vtt ? escapeVttPayload(r.text) : r.text) +
           "\n",
       )
       .join("\n")

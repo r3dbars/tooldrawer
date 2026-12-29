@@ -112,6 +112,8 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
   .js:not(.flat) .ch:is(.device,.ask)>.pin{min-height:520px}
 }
 @media(max-width:519px) and (max-height:519px) and (min-aspect-ratio:1/1){
+  /* Keep the following poster from covering the voice controls when 2.2 screens are shorter than the pin. */
+  .js:not(.flat) .ch.voice{min-height:520px}
   .js:not(.flat) .ch:is(.voice,.transcribe,.clean,.cutout,.upscale,.end)>.pin{min-height:520px}
   .js:not(.flat) .ch:is(.voice,.transcribe,.clean,.cutout,.upscale)>.pin>.foot{translate:none;bottom:18px}
   .ch:is(.voice,.transcribe,.clean)>.pin>.foot{display:flex;flex-direction:column-reverse;align-items:stretch;gap:8px}
@@ -120,4 +122,12 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
   .ch.voice .line{height:auto}
   .ch.transcribe .play{align-self:flex-start}
   .ch.clean .talk{width:calc(100vw - 2 * var(--edge));line-height:1.4}
+}
+/* The plain posters shrink with the window. Lifting their links by the
+   difference from 520px can put them inside the previous section. */
+@media(max-width:519px) and (max-height:519px) and (min-aspect-ratio:1/1) and (prefers-reduced-motion:reduce){
+  .flat .ch:is(.voice,.cutout,.upscale)>.pin>.foot{translate:none}
+  .flat .ch.voice>.pin>.foot{position:static;margin:0 var(--edge) 20px}
+  .flat .ch.cutout>.pin{min-height:calc(100svh + var(--foot))}
+  .flat .ch.upscale>.pin{min-height:520px}
 }

@@ -78,7 +78,7 @@ for (const panel of [false, true]) {
         } else expect(full.center).toBe(255);
         if (upscale && index === 1) {
           await root.getByRole("spinbutton").fill("317");
-          const resized = await matchPreview(preview, () => save("Save PNG", "flower-upscaled.png"), { width: 317 });
+          const resized = await matchPreview(preview, () => save("Save PNG", "flower-upscaled-317.png"), { width: 317 });
           expect(resized.size).toEqual([317, 319]);
         }
       }

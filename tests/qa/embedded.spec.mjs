@@ -10,6 +10,7 @@ import { canvasLook, checkReframed, chooseRight, reframeReady, savedVideo, who, 
 import { reopenVideoSample, routeVideoRuntime } from "./helpers/video.mjs";
 import { standInSpeech } from "./helpers/video-stand-in.mjs";
 import { test, expect, expectFocusRing, tabTo, rpc, wav, download, localMedia } from "./fixture.mjs";
+import { momentsFromList } from "../../scripts/parity/moments-list.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
@@ -18,10 +19,10 @@ const calls = [
   ["reframe_video", "reframe-video", "Reframe Video", "Choose a video"],
   ["find_moments", "find-moments", "Find Video Moments", "Choose a video"],
   ["identify_speakers", "identify-speakers", "Identify Speakers", "Choose a recording"],
-  ["remove_music", "remove-music", "Remove Background Music", "Choose file"],
+  ["remove_music", "remove-music", "Remove Background Music", "Choose a recording"],
   ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
-  ["clean_audio", "clean-audio", "Clean Up Audio", "Choose file"],
+  ["clean_audio", "clean-audio", "Clean Up Audio", "Choose a recording"],
   ["cutout", "cutout", "Background Remover", "Choose a photo"],
   ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
 ];
@@ -309,6 +310,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
       const original = await panel.locator("#tx-editor").inputValue();
       await panel.locator("#tx-editor").fill("Discard synthetic-cedar");
       await panel.locator("#tx-edit-cancel").click();
+      await app.getByRole("dialog", { name: "Unsaved edits" }).getByRole("button", { name: "Lose them" }).click();
       await panel.locator("#tx-edit").click();
       await expect(panel.locator("#tx-editor")).toHaveValue(original);
       await panel.locator("#tx-editor").fill(original + " Reviewed.\n\n[00:05] Added after review.");
@@ -345,7 +347,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
       const save = {
         "add-captions": "Save video",
         "clean-audio": "Save clean WAV",
-        "find-moments": "Save JSON",
+        "find-moments": "Save list",
         "identify-speakers": "Save JSON",
         "remove-music": "Save voice WAV",
         cutout: "Save transparent PNG",
@@ -354,7 +356,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => !["voice", "edi
       await click(save[id]);
     }
     expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
-    await app.getByRole("button", { name: "Save via chat app" }).click();
+    await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
     await expect.poll(() => events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
     await expect.poll(() => page.evaluate(() => window.outcomes?.at(-1)?.structuredContent?.tooldrawer_run))
@@ -432,7 +434,7 @@ const MEDIA_TOOL_STUBS = {
   "find-moments": {
     call: "find_moments",
     worker: "moments-worker.js",
-    save: "Save JSON",
+    save: "Save list",
     code: `let frameCursor = 0;
     self.onmessage = (event) => {
       const { id, type, count } = event.data || {};
@@ -556,11 +558,11 @@ for (const [id, spec] of Object.entries(MEDIA_TOOL_STUBS)) {
 
     await panel.getByRole("button", { name: spec.save, exact: true }).click();
     expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
-    await frame.getByRole("button", { name: "Save via chat app" }).click();
+    await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
     await expect.poll(() => events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
     await expect.poll(() => page.evaluate(() => window.outcomes?.at(-1)?.structuredContent?.tooldrawer_run))
-      .toMatchObject({ tool: id, status: "ok", saved: "yes", output_kind: id === "remove-music" ? "audio" : "file" });
+      .toMatchObject({ tool: id, status: "ok", saved: "yes", output_kind: { "remove-music": "audio", "find-moments": "text" }[id] ?? "file" });
     for (const event of events) expect(validEvent(event), JSON.stringify(event)).toBe(true);
     const start = events.find(e => e.event === "run_started" && e.tool === id);
     expect(start?.call_id).toBe(call);
@@ -573,6 +575,10 @@ for (const [id, spec] of Object.entries(MEDIA_TOOL_STUBS)) {
     if (id === "remove-music") {
       expect(file.uri).toMatch(/^file:\/\/\/.+\.wav$/i);
       expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
+    } else if (id === "find-moments") {
+      expect(file.uri).toMatch(/^file:\/\/\/.+-moments\.csv$/i);
+      expect(file.mimeType).toBe("text/csv");
+      expect(momentsFromList(file.text).length).toBeGreaterThan(0);
     } else {
       expect(file.uri).toMatch(/^file:\/\/\/.+\.json$/i);
       expect(file.mimeType).toBe("application/json");
@@ -582,6 +588,90 @@ for (const [id, spec] of Object.entries(MEDIA_TOOL_STUBS)) {
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
   });
 }
+
+test("@mcp @find-moments @keyboard saving a clip asks in view and gives the key back", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.context().route(/^https:\/\/tooldrawer\.app\/(?:media-tools-local-|edit-video-runtime\/)/, async route => {
+    const { pathname, search } = new URL(route.request().url());
+    if (pathname.endsWith("/moments-worker.js")) return route.fulfill({
+      contentType: "text/javascript",
+      body: MEDIA_TOOL_STUBS["find-moments"].code,
+      headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", "cross-origin-embedder-policy": "require-corp" },
+    });
+    await route.fulfill({ response: await request.get(pathname + search) });
+  });
+  await connect(page, request, true);
+  // The card is as tall as its content, so the chat shows only a part of it.
+  await page.evaluate(() => {
+    window.fitToContent = true;
+    document.querySelector("iframe").style.height = Math.ceil(window.heights.at(-1) || 900) + "px";
+  });
+  await callTool(page, request, "find_moments");
+  const app = page.frameLocator("iframe"), panel = app.locator('main[data-panel="find-moments"]');
+  const key = name => panel.getByRole("button", { name, exact: true });
+  const dialog = app.getByRole("dialog", { name: "Save file" });
+  const close = dialog.getByRole("button", { name: /^(Cancel|Close)$/ }), confirm = dialog.getByRole("button", { name: "Save", exact: true });
+  const files = () => page.evaluate(() => window.saves.length);
+  await key("Try a sample").click();
+  await expect(key("Save clip")).toBeVisible({ timeout: 120_000 });
+  expect(await page.evaluate(() => document.querySelector("iframe").offsetHeight)).toBeGreaterThan(800);
+
+  let sent = 0;
+  for (const [name, edge] of [["Save frame", "start"], ["Save clip", "end"]]) {
+    await tabTo(page, key(name));
+    // The key sits at an edge of the part a person can see.
+    await key(name).evaluate((node, block) => node.scrollIntoView({ block, behavior: "instant" }), edge);
+    for (const leave of ["Space", "Escape"]) {
+      await page.keyboard.press("Space");
+      await expectFocusRing(close);
+      await expect(dialog).toBeInViewport({ ratio: 0.99 });
+      await page.keyboard.press(leave);
+      await expect(dialog).toBeHidden();
+      await expectFocusRing(key(name));
+    }
+    expect(await files(), "Cancel and Escape send nothing").toBe(sent);
+
+    await page.evaluate(() => { window.refuseDownload = true; });
+    await page.keyboard.press("Space");
+    await expectFocusRing(close);
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(dialog).toContainText("The save did not finish");
+    await page.keyboard.press("Escape");
+    await expectFocusRing(key(name));
+    sent = await files();
+    await page.evaluate(() => { window.refuseDownload = false; });
+
+    await page.keyboard.press("Space");
+    await expectFocusRing(close);
+    await page.keyboard.press("Tab");
+    await expectFocusRing(confirm);
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expectFocusRing(key(name));
+    expect(await files()).toBe(++sent);
+  }
+
+  // The chat opens another tool while it still has the file. Nothing pulls the keyboard back.
+  await page.evaluate(() => { window.stallDownload = true; });
+  await page.keyboard.press("Space");
+  await expectFocusRing(close);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect.poll(files).toBe(++sent);
+  await callTool(page, request, "cutout");
+  await expect(app.locator('main[data-panel="cutout"]')).toBeVisible();
+  await expect(dialog).toBeHidden();
+  expect(await app.locator("body").evaluate(() => !!document.activeElement.closest('[data-panel="find-moments"]'))).toBe(false);
+  await page.evaluate(() => { window.stallDownload = false; });
+  await callTool(page, request, "find_moments");
+  await expect(key("Save clip")).toBeEnabled();
+  await key("Save clip").click();
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  expect(await files()).toBe(++sent);
+});
 
 async function openEditVideo(page, request, host = "Claude", policy = "") {
   // The panel asks the website for its worker. Answer from this build and check
@@ -670,7 +760,7 @@ test("@mcp @host-output @edit-video cuts the sample and hands over a shorter MP4
   await button("Shorten pauses").click();
   await expect(button("Undo")).toBeEnabled();
   await button("Save video").click();
-  await page.frameLocator("iframe").getByRole("button", { name: "Save via chat app" }).click({ timeout: 180_000 });
+  await page.frameLocator("iframe").getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click({ timeout: 180_000 });
   await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(1);
   const saved = await page.evaluate(async () => {
     const { uri, mimeType, blob } = window.saves[0];
@@ -743,7 +833,7 @@ test("@mcp @embedded @host-output @reframe-video reframes the sample and tells t
   await chooseRight(panel);
   await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   await button("Save video").click();
-  await app.getByRole("button", { name: "Save via chat app" }).click({ timeout: REFRAME_SAVE });
+  await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click({ timeout: REFRAME_SAVE });
   await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(1);
   const { uri, blob } = await page.evaluate(() => window.saves[0]);
   expect(uri).toMatch(VERTICAL_NAME);
@@ -818,6 +908,31 @@ test("Restricted @mcp @transcribe @connectors WebAssembly blocked by chat offers
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
+test("@clean-audio @mcp In a card taller than the chat, the save question opens where the person can see it", async ({ page, request }) => {
+  await connect(page, request, true);
+  await callTool(page, request, "clean_audio");
+  const app = page.frameLocator("iframe");
+  await app.getByRole("button", { name: "Try a sample" }).click();
+  const save = app.getByRole("button", { name: "Save clean WAV" }), dialog = app.getByRole("dialog", { name: "Save file" });
+  await save.waitFor({ timeout: 30_000 });
+  // The chat app gives the card all the height it wants and scrolls the conversation instead.
+  await page.locator("iframe").evaluate(frame => { frame.style.height = "3000px"; frame.style.marginBottom = "600px"; });
+  const { height } = page.viewportSize();
+  for (const place of ["start", "center", "end"]) {
+    await save.evaluate((key, block) => key.scrollIntoView({ block }), place);
+    await save.click();
+    // It settles one frame after it opens, once the card knows which part of it shows.
+    await expect.poll(async () => {
+      const box = await dialog.boundingBox();
+      return box.y >= 0 && box.y + box.height <= height;
+    }, { message: "key at the " + place, timeout: 2000 }).toBe(true);
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(save).toBeFocused();
+  }
+});
+
 test("@clean-audio @keyboard @mcp Retry, Escape and a refused save keep the cleaned recording accessible", async ({ page, request }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await connect(page, request, true);
@@ -827,8 +942,8 @@ test("@clean-audio @keyboard @mcp Retry, Escape and a refused save keep the clea
   const play = panel.getByRole("button", { name: "Play", exact: true });
   const save = panel.getByRole("button", { name: "Save clean WAV" });
   const dialog = app.getByRole("dialog", { name: "Save file" });
-  const close = dialog.getByRole("button", { name: "Close" });
-  const confirm = dialog.getByRole("button", { name: "Save via chat app" });
+  const close = dialog.getByRole("button", { name: /^(Cancel|Close)$/ });
+  const confirm = dialog.getByRole("button", { name: "Save", exact: true });
   const press = key => page.keyboard.press(key);
   const openSave = async () => {
     await expectFocusRing(save);
@@ -858,7 +973,7 @@ test("@clean-audio @keyboard @mcp Retry, Escape and a refused save keep the clea
   await page.evaluate(() => { window.refuseDownload = true; });
   await openSave();
   await press("Enter");
-  await expect(dialog).toContainText("Download did not finish");
+  await expect(dialog).toContainText("The save did not finish");
   await expectFocusRing(close);
   await press("Enter");
   await expect(dialog).toBeHidden();
@@ -911,15 +1026,17 @@ for (const [tool, call, format] of [["cutout", "cutout", "PNG"], ["transcribe", 
     for (const refuse of [true, false]) {
       await page.evaluate(value => { window.refuseDownload = value; }, refuse);
       await press("Enter");
-      await expectFocusRing(button("Close"));
+      await expectFocusRing(button("Cancel"));
       await press("Tab");
-      await expectFocusRing(button("Save via chat app"));
+      await expectFocusRing(button("Save"));
       await press("Enter");
       if (refuse) {
-        await expect(dialog.getByRole("status")).toContainText("Download did not finish");
+        await expect(dialog.locator("#save-explanation")).toContainText("The save did not finish");
         await expectFocusRing(button("Close"));
         await expect(button("Close")).toBeInViewport({ ratio: 0.99 });
         if (text) {
+          await press("Shift+Tab");
+          await expectFocusRing(dialog.getByRole("link", { name: "Download" }));
           await press("Shift+Tab");
           await expectFocusRing(dialog.getByRole("textbox", { name: "Result to copy" }));
         }
@@ -1104,7 +1221,7 @@ test("@mcp @transcribe @connectors Grok Bot transcribes the sample and a chosen 
   await expect(panel.locator("#tx-err")).toBeHidden();
   await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
   // A blob worker from this opaque card has no Web Crypto: native SRI, no byte counts.
-  expect(progress, progress.join(" | ")).toContain("Loading speech model…");
+  expect(progress, progress.join(" | ")).toContain("Downloading model…");
   // A blob worker on desktop: the pinned script is fetched, not inserted.
   expect(scripts).toEqual(["fetch"]);
   expect(calls.filter(url => /\.wasm|transformers|huggingface\.co|cdn\.jsdelivr/.test(url))).toEqual([]);
@@ -1186,9 +1303,10 @@ test("@mcp @transcribe @connectors @mic Grok Bot iPhone records through the phon
   await (await chooser).setFiles(fileURLToPath(new URL("../../public/examples/jfk.wav", import.meta.url)));
   await expect(panel.locator("#tx-output")).toHaveText(/my fellow Americans,? ask not what your country can do for you/i, { timeout: 240_000 });
   await expect(panel.getByText(/recording\.wav/)).toBeVisible();
-  // Later taps go straight to the capture screen.
+  // Record asks once about the words nobody copied. Later taps go straight to the capture screen.
   const again = page.waitForEvent("filechooser");
   await panel.locator("#tx-recBtn").click();
+  await page.frameLocator("iframe").getByRole("dialog", { name: "Record again" }).getByRole("button", { name: "Record again" }).click();
   await again;
 });
 
@@ -1254,6 +1372,55 @@ test("@mcp @transcribe @connectors Grok Bot iPhone transcribes the sample inside
   expect(scripts).toEqual(["script"]);
   expect(calls.filter(url => /\.wasm|transformers|huggingface\.co|cdn\.jsdelivr/.test(url))).toEqual([]);
   await test.info().attach("longest-main-thread-gap.txt", { body: Math.round(longest) + " ms" });
+});
+
+// The card runs the model itself here, so Cancel cannot end a worker: the load has to stop.
+// This card shares the page's origin, so it has the browser's real storage, opened late.
+test("@mcp @transcribe @connectors @telemetry Grok Bot iPhone cancelled while storage opens downloads nothing, and the next try works", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "iPhone" });
+    if (self === top) {
+      const srcdoc = Object.getOwnPropertyDescriptor(self.HTMLIFrameElement.prototype, "srcdoc");
+      Object.defineProperty(self.HTMLIFrameElement.prototype, "srcdoc", { ...srcdoc, set(html) {
+        this.setAttribute("sandbox", "allow-scripts allow-same-origin");
+        srcdoc.set.call(this, html);
+      } });
+      return;
+    }
+    const open = caches.open.bind(caches), { match } = Cache.prototype;
+    window.storage = { opening: 0, opened: 0, reads: 0 };
+    const gate = new Promise(resolve => { window.openStorage = resolve; });
+    Object.defineProperty(caches, "open", { configurable: true, value: async name => {
+      window.storage.opening++;
+      await gate;
+      const cache = await open(name);
+      window.storage.opened++;
+      return cache;
+    } });
+    Cache.prototype.match = function (...args) { window.storage.reads++; return match.apply(this, args); };
+  });
+  const { panel, calls } = await openGrokTranscribe(page, request, true);
+  const events = await capture(page);
+  const models = () => calls.filter(url => url.startsWith("https://models.tooldrawer.app/"));
+  const storage = () => panel.evaluate(() => ({ ...window.storage }));
+  await panel.locator("#tx-sampleBtn").click();
+  await expect.poll(async () => (await storage()).opening, { timeout: 30_000 }).toBe(3);
+  await panel.locator("#tx-cancel").click();
+  await panel.evaluate(() => window.openStorage());
+  await expect.poll(async () => (await storage()).opened).toBe(3);
+  await page.waitForTimeout(1000);
+  expect(await storage(), "nothing is read after Cancel").toEqual({ opening: 3, opened: 3, reads: 0 });
+  expect(models(), "nothing is downloaded after Cancel").toEqual([]);
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  expect(events.filter(e => e.err_code || e.action === "cache_miss" || e.action === "model_cache")).toEqual([]);
+
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-output")).toHaveText(JFK, { timeout: 240_000 });
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  expect(models()).toHaveLength(3);
+  expect(new Set(models()).size, "each file once").toBe(3);
+  expect(events.filter(e => e.err_code || e.action === "model_cache")).toEqual([]);
 });
 
 // Hold the built-in sample so a chat transcription stays in progress.
@@ -1355,6 +1522,180 @@ test("@mcp @transcribe @keyboard Grok Bot arrow keys move the chat panel recordi
   await expect.poll(() => audio.evaluate(a => a.currentTime)).toBe(0);
 });
 
+// A card keeps Record beside a finished transcript, so its replay can start again while the browser asks for the microphone.
+test("@mcp @transcribe @mic a replay started during the chat's microphone prompt stops before recording, and Cancel keeps the transcript", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "Claude");
+  release();
+  await panel.locator("#tx-sampleBtn").click();
+  const output = panel.locator("#tx-output"), record = panel.locator("#tx-recBtn"), play = panel.locator("#tx-play");
+  await expect(output).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+  const words = await output.innerText();
+  await panel.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
+      window.grant = () => {
+        window.source = new AudioContext().createMediaStreamDestination();
+        resolve(window.source.stream);
+      };
+    });
+  });
+  const track = () => panel.evaluate(() => window.source.stream.getTracks()[0].readyState);
+  // The slider follows both ways a card can play: its audio element and Web Audio.
+  const position = () => panel.locator("#tx-listen input").evaluate(el => el.valueAsNumber);
+  await record.click();
+  await expect(panel.locator("#tx-progLabel")).toContainText("Waiting for microphone");
+  await play.click();
+  await expect(play).toHaveAttribute("aria-label", "Pause recording");
+  await expect.poll(position).toBeGreaterThan(.1);
+  await panel.evaluate(() => window.grant());
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await expect(play).toHaveAttribute("aria-label", "Play recording");
+  const stopped = await position();
+  await page.waitForTimeout(500);
+  expect(await position()).toBe(stopped);
+  expect(await track()).toBe("live");
+  await panel.locator("#tx-cancel").click();
+  await expect(record).toHaveAccessibleName("Start recording");
+  expect(await track()).toBe("ended");
+  await expect(output).toBeVisible();
+  expect(await output.innerText()).toBe(words);
+  await play.click();
+  await expect.poll(position).toBeGreaterThan(stopped);
+  await panel.evaluate(() => window.source.context.close());
+});
+
+// Each press of Record gets a prompt the test answers later, in any order. A take holds the synthetic
+// speech named for its prompt, so words from the wrong one show up in the transcript.
+async function holdMicrophone(panel, takes) {
+  await panel.evaluate(async (_panel, takes) => {
+    const speech = await Promise.all(takes.map(async path => (await fetch("https://tooldrawer.app/examples/" + path)).blob()));
+    window.prompts = [];
+    window.recorders = [];
+    navigator.mediaDevices.getUserMedia = () => new Promise((resolve, reject) => {
+      const n = window.prompts.length;
+      window.prompts.push({
+        track: null,
+        grant() {
+          const { stream } = new AudioContext().createMediaStreamDestination();
+          stream.take = n;
+          this.track = stream.getTracks()[0];
+          resolve(stream);
+        },
+        deny() { reject(new DOMException("Permission denied", "NotAllowedError")); },
+      });
+    });
+    window.MediaRecorder = class {
+      constructor(stream) { this.take = stream.take; this.state = "inactive"; }
+      start() { this.state = "recording"; window.recorders.push(this.take); }
+      stop() {
+        this.state = "inactive";
+        queueMicrotask(() => { this.ondataavailable({ data: speech[this.take] }); this.onstop(); });
+      }
+    };
+  }, takes);
+  return {
+    answer: (n, how) => panel.evaluate((_panel, [n, how]) => window.prompts[n][how](), [n, how]),
+    prompts: () => panel.evaluate(() => window.prompts.length),
+    recorders: () => panel.evaluate(() => window.recorders),
+    tracks: () => panel.evaluate(() => window.prompts.map(p => p.track?.readyState ?? null)),
+  };
+}
+async function savedText(page, panel, n) {
+  await panel.locator("#tx-txtBtn").click();
+  await page.frameLocator("iframe").getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(n);
+  const { text, blob } = await page.evaluate(() => window.saves.at(-1));
+  return text ?? Buffer.from(blob, "base64").toString();
+}
+
+test("@mcp @transcribe @mic a late yes to a cancelled chat microphone prompt never records, and only the new take is saved", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "Claude");
+  release();
+  const mic = await holdMicrophone(panel, ["jfk.wav", "speech/v1/af_heart-draft.mp3"]);
+  const record = panel.locator("#tx-recBtn"), cancel = panel.locator("#tx-cancel"), waiting = panel.locator("#tx-progLabel");
+  await record.click();
+  await expect(waiting).toContainText("Waiting for microphone");
+  // One prompt at a time: Record rests until the chat answers, even for a press that reaches it.
+  await expect(record).toBeDisabled();
+  await record.dispatchEvent("click");
+  expect(await mic.prompts()).toBe(1);
+  await cancel.click();
+  await expect(record).toBeEnabled();
+  await record.click();
+  await expect(waiting).toContainText("Waiting for microphone");
+  expect(await mic.prompts()).toBe(2);
+  // The first prompt is answered now. Its microphone goes off, and the panel still waits for the second.
+  await mic.answer(0, "grant");
+  await expect.poll(mic.tracks).toEqual(["ended", null]);
+  expect(await mic.recorders()).toEqual([]);
+  await expect(record).toHaveAccessibleName("Start recording");
+  await expect(waiting).toContainText("Waiting for microphone");
+  await mic.answer(1, "grant");
+  await expect(record).toHaveAccessibleName("Stop recording");
+  expect(await mic.tracks()).toEqual(["ended", "live"]);
+  await record.click();
+  const output = panel.locator("#tx-output");
+  await expect(output).toContainText(/Friday/i, { timeout: 120_000 });
+  expect(await mic.recorders()).toEqual([1]);
+  expect(await mic.tracks()).toEqual(["ended", "ended"]);
+  const words = (await output.innerText()).replace(/\s+/g, " ").trim(), text = await savedText(page, panel, 1);
+  expect(text).toMatch(/Friday/i);
+  expect(text).not.toMatch(/country/i);
+  expect(words).toContain(text.replace(/\s+/g, " ").trim().slice(0, 40));
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  await expect(panel.locator("#tx-recovery")).toBeHidden();
+});
+
+test("@mcp @transcribe @mic a late no in chat leaves the new prompt alone, and a real no keeps the last transcript", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "Claude");
+  release();
+  const mic = await holdMicrophone(panel, ["speech/v1/af_heart-draft.mp3", "jfk.wav", "jfk.wav", "jfk.wav"]);
+  const app = page.frameLocator("iframe"), error = panel.locator("#tx-err"), output = panel.locator("#tx-output");
+  const record = panel.locator("#tx-recBtn"), cancel = panel.locator("#tx-cancel"), waiting = panel.locator("#tx-progLabel");
+  await record.click();
+  await mic.answer(0, "grant");
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await record.click();
+  await expect(output).toContainText(/Friday/i, { timeout: 120_000 });
+  const words = await output.innerText(), text = await savedText(page, panel, 1);
+  expect(text).toMatch(/Friday/i);
+  // The words are saved, so recording again needs no question.
+  await record.click();
+  await expect(waiting).toContainText("Waiting for microphone");
+  await cancel.click();
+  await record.click();
+  await expect(waiting).toContainText("Waiting for microphone");
+  expect(await mic.prompts()).toBe(3);
+  await mic.answer(1, "deny");
+  await page.waitForTimeout(300);
+  await expect(error).toBeHidden();
+  await expect(waiting).toContainText("Waiting for microphone");
+  await expect(record).toBeDisabled();
+  await mic.answer(2, "deny");
+  await expect(error).toHaveText("Microphone access blocked. Allow it in your app or browser, or choose a file.");
+  await expect(record).toHaveAccessibleName("Start recording");
+  await expect(record).toBeEnabled();
+  await expect(panel.locator("#tx-pickBtn")).toBeEnabled();
+  expect(await mic.recorders()).toEqual([0]);
+  // Nothing was recorded, so the transcript, its recording and the saved file are the first take's.
+  expect(await output.innerText()).toBe(words);
+  await expect(panel.locator("#tx-recovery")).toBeHidden();
+  expect(await savedText(page, panel, 2)).toBe(text);
+  // Allowing it afterwards works at the next press, and the message goes.
+  await record.click();
+  await expect(error).toBeHidden();
+  await mic.answer(3, "grant");
+  await expect(record).toHaveAccessibleName("Stop recording");
+  expect(await mic.recorders()).toEqual([0, 3]);
+  await record.click();
+  await expect(output).toContainText(/country/i, { timeout: 120_000 });
+  await expect(output).not.toContainText(/Friday/i);
+  expect(await savedText(page, panel, 3)).toMatch(/country/i);
+  await expect(app.getByRole("dialog")).toHaveCount(0);
+});
+
 test("@mcp @transcribe @mic stopping a chat transcription keeps the recording for Transcribe again", async ({ page, request, context }) => {
   await context.grantPermissions(["microphone"]);
   const { panel, release: releaseSample } = await openHeldTranscribe(page, request, "ChatGPT");
@@ -1378,7 +1719,7 @@ test("@mcp @transcribe @mic stopping a chat transcription keeps the recording fo
   });
   const app = page.frameLocator("iframe");
   const record = panel.locator("#tx-recBtn"), recovery = panel.locator("#tx-recovery");
-  const loading = () => expect(panel.locator("#tx-progLabel")).toHaveText(/Loading speech model|Preparing transcription/, { timeout: 30_000 });
+  const loading = () => expect(panel.locator("#tx-progLabel")).toHaveText(/Downloading model|Preparing model/, { timeout: 30_000 });
   await record.click();
   await expect(record).toHaveAccessibleName("Stop recording");
   await record.click();
@@ -1566,10 +1907,10 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   await expect.poll(position).toBeGreaterThan(1);
   await expect.poll(() => events.some(e => e.action === "seek")).toBe(true);
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   const file = await page.evaluate(() => window.saves[0]);
-  expect(file.uri).toContain("af_nova.wav");
+  expect(file.uri).toMatch(/-nova\.wav$/);
   const bytes = Buffer.from(file.blob, "base64");
   expect(wav(bytes)).toBeGreaterThan(3);
   const scheduled = await play.evaluate(async () => {
@@ -1639,10 +1980,10 @@ for (const [opaque, host] of [[true, "Restricted"], [false, "Restricted"], [fals
   await expect(frame.locator("#v-waveBox")).toBeVisible();
   await frame.locator("#v-wavBtn").click();
   expect(await page.evaluate(() => window.saves)).toHaveLength(0);
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   const file = await page.evaluate(() => window.saves[0]);
-  expect(file.uri).toContain("af_nova.wav");
+  expect(file.uri).toMatch(/-nova\.wav$/);
   const bytes = Buffer.from(file.blob, "base64");
   expect(wav(bytes)).toBeGreaterThan(1);
   await test.info().attach("Nova-red-kite.wav", { body: bytes, contentType: "audio/wav" });
@@ -1796,7 +2137,7 @@ for (const ahead of [false, true]) test("@voice @mcp @connectors opaque card spe
   // The retry imported a separate copy of the library, and only once.
   expect(runtimes.map(url => new URL(url).search)).toEqual(["", "?session=1"]);
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   const bytes = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
   expect(wav(bytes)).toBeGreaterThan(1);
@@ -1873,7 +2214,7 @@ test("@e2e @voice @mcp simulated Links-only host recovers when the speech frame 
   await site.locator("#v-playBtn").click();
   await expect.poll(() => site.locator("#v-wave").getAttribute("aria-valuenow").then(Number),
     { timeout: 120_000 }).toBeGreaterThan(0.05);
-  expect(wav(await download(site, site.locator("#v-wavBtn"), /am_michael\.wav$/))).toBeGreaterThan(1);
+  expect(wav(await download(site, site.locator("#v-wavBtn"), /-michael\.wav$/))).toBeGreaterThan(1);
   await site.close();
 });
 
@@ -2120,7 +2461,7 @@ test("@voice @mcp edited narration replaces the original speech in the host WAV"
   await editor.press("Escape");
   await expect(frame.locator("#v-reader")).toHaveText(revision);
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   const buffer = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
   expect(wav(buffer)).toBeGreaterThan(1);
@@ -2146,10 +2487,10 @@ test("@voice @mcp a built-in story plays and exports without loading the speech 
   await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause");
   await expect(frame.locator("iframe")).toHaveCount(0);
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   const file = await page.evaluate(() => window.saves[0]);
-  expect(file.uri).toContain("bm_george.wav");
+  expect(file.uri).toMatch(/-george\.wav$/);
   expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(10);
 });
 
@@ -2193,7 +2534,7 @@ test("@voice @mcp a recorded chat example plays and saves without starting a spe
   await frame.locator("#v-playBtn").click();
   await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause");
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   const audio = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
   expect(wav(audio)).toBeGreaterThan(6);
@@ -2216,7 +2557,7 @@ for (const refused of [false, true]) test(`@voice @mcp a save waits for a pendin
   await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
   await frame.locator("#v-editor").press("Escape");
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   await expect(frame.locator("dialog.host-save")).toHaveCount(0);
   await page.waitForTimeout(650); // past the 250 ms outcome delay
@@ -2260,7 +2601,7 @@ test("@voice @transcribe @mcp a late Send reply cannot replace a newer share fro
   await expect(frame.locator("#tx-sendBtn")).toBeEnabled();
   await page.evaluate(() => window.confirmSend());
   await frame.locator("#tx-txtBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.outcomes?.at(-1)?.structuredContent.tooldrawer_run.saved)).toBe("yes");
   const last = await page.evaluate(() => window.outcomes.at(-1).structuredContent);
   expect(last.transcript).toBe(await page.evaluate(() => window.saves[0].text.trim()));
@@ -2344,7 +2685,7 @@ test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and c
   await frame.locator("#v-playBtn").click();
   await expect.poll(()=>events.some(e=>e.action==="started")).toBe(true);
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button",{name:"Save via chat app"}).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await frame.locator("#v-reader").click();
   await frame.locator("#v-sendBtn").click();
   await expect.poll(()=>events.some(e=>e.action==="context_sent")).toBe(true);
@@ -2390,7 +2731,7 @@ async function playAfterConsent(page, request) {
 test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and confirms a fresh retry", async ({page,request}) => {
   const {frame, events, ingest, rows, errors} = await playAfterConsent(page, request);
   const dialog = frame.getByRole("dialog");
-  const confirm = dialog.getByRole("button",{name:"Save via chat app"});
+  const confirm = dialog.getByRole("button", { name: "Save", exact: true });
   const saves = () => events.filter(e=>e.event==="export");
   const submitted = ["requested","dialog_opened","approved","host_requested"];
   await page.clock.install();
@@ -2399,7 +2740,7 @@ test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and
   const first = await download(page, dialog.getByRole("link", { name: "Download directly" }), /\.wav$/);
   expect(wav(first)).toBeGreaterThan(1);
   expect(await page.evaluate(() => window.saves.length)).toBe(0);
-  await expect(dialog).toContainText("Allow this chat app");
+  await expect(dialog).toContainText("The chat app gets the file to save it.");
   await confirm.click();
   await page.waitForFunction(()=>window.saves.length===1);
   await page.clock.fastForward(61000);
@@ -2409,9 +2750,9 @@ test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and
   // The file is already here. Try saving it before asking the person to
   // recreate it in a browser. Enter must still dismiss the dialog.
   await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
-  await expect(dialog.locator("#save-explanation")).toContainText("Download directly");
-  await expect(dialog.getByRole("link")).toHaveText(["Download directly", "Open tool"]);
-  const direct = dialog.getByRole("link", { name: "Download directly" });
+  await expect(dialog.locator("#save-explanation")).toContainText("Try Download.");
+  await expect(dialog.getByRole("link")).toHaveText(["Download", "Open tool"]);
+  const direct = dialog.getByRole("link", { name: "Download" });
   const file = await download(page, direct, /\.wav$/);
   expect(file.equals(first)).toBe(true);
   expect(file.equals(Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64"))).toBe(true);
@@ -2440,10 +2781,10 @@ test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and
 test("@voice @mcp @telemetry ChatGPT late consent links the Worker offer to one Voice run through playback, WAV and send", async ({page,request}) => {
   const {rows, ingest, frame, events, call} = await playAfterConsent(page, request);
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button",{name:"Save via chat app"}).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(()=>page.evaluate(()=>window.saves.length)).toBe(1);
   const file = await page.evaluate(()=>window.saves[0]);
-  expect(file.uri).toContain("af_nova.wav");
+  expect(file.uri).toMatch(/-nova\.wav$/);
   expect(wav(Buffer.from(file.blob,"base64"))).toBeGreaterThan(1);
   await frame.locator("#v-reader").click();
   await frame.locator("#v-sendBtn").click();
@@ -3077,7 +3418,7 @@ test("@mcp @voice cached Kokoro converts once and the next card reuses verified 
       expect(weights).toEqual(corrupt
         ? ["patch","https://models.tooldrawer.app/v1/"+q8.sha256+".bin.gz"] : ["patch"]);
       await frame.locator("#v-wavBtn").click();
-      await frame.getByRole("button", {name:"Save via chat app"}).click();
+      await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
       await expect.poll(()=>page.evaluate(()=>window.saves.length)).toBe(1);
       const audio = Buffer.from(await page.evaluate(()=>window.saves[0].blob),"base64");
       expect(wav(audio)).toBeGreaterThan(1);
@@ -3181,10 +3522,10 @@ for (const large of [false, true]) {
     });
     await save.click();
     const dialog = frame.locator("dialog.host-save");
-    await expect(dialog).toContainText(large ? "32 MiB" : "This chat cannot save files");
-    await dialog.getByRole("link").click();
+    await expect(dialog).toContainText(large ? "32 MiB" : "This chat app can’t save files");
+    await dialog.getByRole("link").last().click();
     await expect.poll(() => page.evaluate(() => window.opened)).toEqual(["https://tooldrawer.app/voice"]);
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: large ? "Cancel" : "Close" }).click();
     await expect.poll(() => events.filter(e => e.action === action).length).toBe(1);
     expect(events.some(e => e.action === "host.open_link")).toBe(false);
     if (!large) {

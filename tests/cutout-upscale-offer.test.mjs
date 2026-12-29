@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upscaleOffer } from "../src/tools/local-vision.js";
+import { upscaleOffer, upscalePixels } from "../src/tools/local-vision.js";
 
 // Background Remover offers "Upscale transparent PNG" only when the upscaler
 // would not shrink the cutout first: at most 1,024 px on the long side.
@@ -12,7 +12,21 @@ test("cutout offers the upscaler only up to 1,024 px on the long side", () => {
   assert.deepEqual(upscaleOffer(400, 1024), { scale: 1, w: 400, h: 1024 });
 });
 
-test("a cutout within 1,024 px but over 600,000 pixels says the size it is resized to", () => {
+// Run `check` as if on a phone.
+function onPhone(t, check) {
+  const real = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "iPhone", platform: "iPhone", maxTouchPoints: 5 } });
+  t.after(() => real ? Object.defineProperty(globalThis, "navigator", real) : delete globalThis.navigator);
+  return check();
+}
+
+test("on a computer every cutout within 1,024 px goes to the upscaler at its own size", () => {
+  assert.equal(upscalePixels(), 1024 * 1024);
+  for (const [w, h] of [[800, 800], [1024, 768], [1024, 1024]]) assert.deepEqual(upscaleOffer(w, h), { scale: 1, w, h });
+});
+
+test("on a phone a cutout within 1,024 px but over 600,000 pixels says the size it is resized to", t => onPhone(t, () => {
+  assert.equal(upscalePixels(), 600000);
   const offer = upscaleOffer(1024, 768);
   assert.ok(offer.scale < 1);
   assert.deepEqual([offer.w, offer.h], [894, 670]);
@@ -21,7 +35,7 @@ test("a cutout within 1,024 px but over 600,000 pixels says the size it is resiz
   assert.ok(offer.w * 4 > 1024 * 2.6);
   const square = upscaleOffer(1024, 1024);
   assert.deepEqual([square.w, square.h], [774, 774]);
-});
+}));
 
 test("an empty image is never offered", () => {
   for (const [w, h] of [[0, 0], [0, 10], [10, 0], [NaN, 10]]) assert.equal(upscaleOffer(w, h), null);

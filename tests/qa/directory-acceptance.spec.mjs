@@ -8,6 +8,7 @@ import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 import plugin from "../../plugin/plugin.json" with { type: "json" };
 import { test, expect, wav, localMedia } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
+import { momentsFromList } from "../../scripts/parity/moments-list.mjs";
 
 // Directory acceptance in a simulated chat host at phone width. Each case loads
 // the resource its submission serves (the focused /mcp/claude build for Claude,
@@ -136,7 +137,7 @@ async function launch(page, request, host, name, args = {}) {
     const before = await page.evaluate(() => window.saves.length);
     await click(label);
     expect(await page.evaluate(() => window.sent.length), "save must not share with chat").toBe(0);
-    await ctx.app.getByRole("button", { name: "Save via chat app" }).click({ timeout });
+    await ctx.app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click({ timeout });
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(before + 1);
     const file = await page.evaluate(() => window.saves.at(-1));
     await test.info().attach(file.uri.split("/").pop(), file.text != null ? { body: file.text } :
@@ -236,14 +237,14 @@ async function sampleExport(t, label) {
 
 const REVIEW = {
   async find_moments(page, t) {
-    const file = await sampleExport(t, "Save JSON");
-    const data = JSON.parse(file.text ?? file.bytes.toString());
-    expect(data.sampledFrames).toBeGreaterThan(0);
-    expect(data.moments.length).toBeGreaterThan(0);
-    for (const m of data.moments) {
+    const file = await sampleExport(t, "Save list");
+    const moments = momentsFromList(file.text ?? file.bytes);
+    const length = await t.panel.locator(".fm-video").evaluate(v => v.duration);
+    expect(moments.length).toBeGreaterThan(0);
+    for (const m of moments) {
       expect(m.start).toBeGreaterThanOrEqual(0);
       expect(m.end).toBeGreaterThan(m.start);
-      expect(m.end).toBeLessThanOrEqual(data.durationSec + 0.01);
+      expect(m.end).toBeLessThanOrEqual(length + 0.01);
     }
   },
   async identify_speakers(page, t) {
@@ -435,9 +436,9 @@ for (const host of [{ ...HOSTS.claude, path: "/mcp" }, HOSTS.chatgpt]) {
     await click("Cleaned");
     await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeGreaterThan(seconds - 7);
     await click("Save clean WAV");
-    await expect(app.getByRole("button", { name: "Save via chat app" })).toHaveCount(0);
+    await expect(app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
     const pending = page.waitForEvent("download");
-    await app.getByText("Download directly", {exact:true}).click();
+    await app.getByRole("link", { name: "Download", exact: true }).click();
     const file = await open(await (await pending).path());
     try {
       const bytes = seconds * 48000 * 2;

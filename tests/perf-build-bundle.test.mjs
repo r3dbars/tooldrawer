@@ -203,6 +203,8 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     assert.ok(cssText.includes(".studio") && cssText.includes(".transport"), `${name} decompressed CSS incomplete`);
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
     assert.equal(scripts.length, 2, `${name} should have style loader + inline app script`);
+    assert.match(cssText, /url\("?https:\/\/tooldrawer\.app\/fonts\/inter\.woff2/, `${name} must load the font from the site: a chat app has none`);
+    assert.doesNotMatch(cssText, /url\("?\/fonts\//, `${name} asks the chat app for a font`);
     // embedded.js reads globalThis.toolDrawerStyles. A top-level const would not
     // be visible there, so the panel would report its unstyled 0 px height first.
     assert.match(scripts[0], /^globalThis\.toolDrawerStyles=/, `${name} style loader must publish its promise`);
@@ -217,6 +219,7 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   // Focused directory build excludes non-directory Kokoro voice manifest while keeping all directoryIds.
   if (!directoryIds.includes("voice")) {
     assert.ok(!gen.DIRECTORY_HTML.includes("voices/af_heart.bin"), "DIRECTORY_HTML should omit unused Kokoro manifest entries");
+    assert.ok(!gen.UI_HTML.includes("phonon-voices/resolve") && !gen.UI_HTML.includes("Fairy Godmother"), "UI_HTML should omit the trial voices, which only the website offers");
     assert.ok(!gen.DIRECTORY_HTML.includes("phonon.js") && !gen.DIRECTORY_HTML.includes("kitten.js"), "DIRECTORY_HTML should omit unused narration voices");
     assert.ok(gen.DIRECTORY_HTML.length < gen.UI_HTML.length - 50_000, "DIRECTORY_HTML should prune non-directory tools");
   }
@@ -259,7 +262,7 @@ test("tool pages preload the chunk each dynamic import names", async () => {
   const sources = [gen.TOOLS_JS, ...Object.values(gen.CHUNKS)];
   const entry = name => Object.keys(gen.CHUNKS).find(path =>
     RegExp(`export\\{[^}]*\\bas ${name}\\b`).test(gen.CHUNKS[path]) && sources.some(code => code.includes(`import(".${path}")`)));
-  for (const [route, name] of [["/voice", "createVoiceTool"], ["/transcribe", "createTranscribeTool"], ["/clean-audio", "mountDrawer"], ["/cutout", "mountDrawer"], ["/upscale", "mountDrawer"]]) {
+  for (const [route, name] of [["/voice", "siteVoiceTool"], ["/transcribe", "createTranscribeTool"], ["/clean-audio", "mountDrawer"], ["/cutout", "mountDrawer"], ["/upscale", "mountDrawer"]]) {
     const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
     // The tool's own code loads at full priority. The help code can wait.
     for (const link of [`href="${entry(name)}">`, `href="${entry("layoutGuide")}" fetchpriority="low">`])

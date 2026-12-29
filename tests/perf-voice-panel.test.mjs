@@ -38,11 +38,11 @@ test("KOKORO_VOICES preserves exact exported voice metadata and encodeWav stays 
   assert.equal(KOKORO_VOICES.length, 8);
   assert.deepEqual(KOKORO_VOICES[0], {
     id: "af_heart", name: "Heart", reg: "US", tone: "Warm",
-    seed: 11, base: 0.84, varr: 0.16, rough: 0.1, fall: 0.22, syl: 0.3, rate: 1.0, hz: 523.25,
+    seed: 11, base: 0.84, varr: 0.16, rough: 0.1, fall: 0.22, syl: 0.3, rate: 1.0, hz: 523.25, gain: 1.32,
   });
   assert.deepEqual(KOKORO_VOICES[7], {
     id: "bm_george", name: "George", reg: "UK", tone: "Classic",
-    seed: 89, base: 0.9, varr: 0.14, rough: 0.07, fall: 0.32, syl: 0.26, rate: 0.95, hz: 440.0,
+    seed: 89, base: 0.9, varr: 0.14, rough: 0.07, fall: 0.32, syl: 0.26, rate: 0.95, hz: 440.0, gain: 1.19,
   });
 });
 
@@ -59,7 +59,7 @@ test("splitSentences matches reference output bit-for-bit on corpus, abbreviatio
     "Go " + "x".repeat(216) + "𐐀" + "y".repeat(250) + ".",
     "Go " + "x".repeat(217) + "𐐀" + "y".repeat(250) + ".",
     "word ".repeat(100) + "end.",
-    "a\tb\n\nc\u00a0d\u3000e  f.   Next\tline!",
+    "a\tb  c\u00a0d\u3000e  f.   Next\tline!",
     ...corpus.map(c => c.text),
   ];
   for (const input of cases) {

@@ -6,12 +6,14 @@
 import { decodeTranscript, isWebVtt, subtitleBlocks, subtitleText } from "../formats.js";
 import {
   assignSegmentsToSpeakers,
+  assignedSpeakerLabel,
   buildInterveneIndex,
   hasInterveningTurn,
   isDisjointCleanIntervals,
   prepareTurnIndex,
   segmentTimes,
   subtractDisjointIntervals,
+  turnFinder,
 } from "./align.js";
 
 export const OVERLAP_MIN_SEC = 0.25;
@@ -20,6 +22,12 @@ export const CAPTION_MAX_SEC = 6.0;
 export const CAPTION_MAX_CHARS = 84;
 export const CAPTION_MAX_LINE = 42;
 const DEFAULT_FRAME_HOP_SEC = 0.01;
+// A phrase stays whole when one speaker talks through this much of it and
+// nobody else has this long to themselves inside it.
+const PHRASE_COVER = 0.9;
+const PHRASE_OTHER_SEC = 0.5;
+// A breath in the middle of a sentence does not start a new turn.
+const BREATH_SEC = 0.5;
 
 // Okabe-Ito high-separation colorblind-safe 8-speaker palette.
 export const SPEAKER_PALETTE = Object.freeze([
@@ -462,19 +470,13 @@ export function splitToCaptionCues(seg, maxDurationSec = CAPTION_MAX_SEC, maxCha
 
 function uniqueInteriorCuts(start, end, turns) {
   const cuts = [];
-  let firstTurn, changesSpeaker = false;
   for (let i = 0; i < turns.length; i++) {
     const ts = turns[i].start;
     const te = turns[i].end;
-    if (!(ts < end && te > start && ts < te)) continue;
-    firstTurn ??= turns[i];
-    if (turns[i].speakerId !== firstTurn.speakerId) changesSpeaker = true;
     if (ts > start && ts < end) cuts.push(ts);
     if (te > start && te < end) cuts.push(te);
   }
-  // A pause or a little silence at the end of a supplied cue can otherwise
-  // turn the last word into a separate, fraction-of-a-second subtitle.
-  if (!changesSpeaker || !cuts.length) return null;
+  if (!cuts.length) return null;
   cuts.sort((a, b) => a - b);
   const uniq = [start];
   for (let i = 0; i < cuts.length; i++) {
@@ -482,6 +484,44 @@ function uniqueInteriorCuts(start, end, turns) {
   }
   if (end > uniq[uniq.length - 1]) uniq.push(end);
   return uniq.length > 2 ? uniq : null;
+}
+
+/**
+ * The one speaker who says this whole phrase, or null when it runs across a
+ * change of speaker. People talk over each other, so more than one can cover
+ * the phrase. Then it belongs to the one who starts and stops closest to it.
+ */
+function wholePhraseSpeaker(start, end, turns) {
+  const bySpeaker = new Map();
+  const spoken = [];
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i];
+    const part = [Math.max(start, t.start), Math.min(end, t.end)];
+    spoken.push(part);
+    if (!speakerIdPresent(t.speakerId)) continue;
+    const own = bySpeaker.get(t.speakerId);
+    if (!own) bySpeaker.set(t.speakerId, { parts: [part], from: t.start, to: t.end });
+    else {
+      own.parts.push(part);
+      own.from = Math.min(own.from, t.start);
+      own.to = Math.max(own.to, t.end);
+    }
+  }
+  const length = (parts) => parts.reduce((sum, [a, b]) => sum + b - a, 0);
+  // Pauses belong to nobody, so measure against the time somebody is talking.
+  const total = length(mergeIntervals(spoken));
+  let best = null;
+  let bestDistance = Infinity;
+  for (const [id, { parts, from, to }] of bySpeaker) {
+    const own = length(mergeIntervals(parts));
+    if (own < total * PHRASE_COVER || total - own >= PHRASE_OTHER_SEC) continue;
+    const distance = Math.abs(start - from) + Math.abs(end - to);
+    if (distance < bestDistance - 1e-6) {
+      best = id;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 function splitTextByWeights(text, weights) {
@@ -512,7 +552,10 @@ function splitTextByWeights(text, weights) {
 
 /**
  * Split a phrase that crosses a speaker change so words are not attributed to
- * only the speaker with max overlap. Same-speaker fragments merge later.
+ * only the speaker with max overlap. A phrase one speaker says from start to
+ * end stays whole and names that speaker in `saidBy`, even when somebody else
+ * talks over it. Same-speaker fragments merge later. A segment that already
+ * names the turn it was heard in (`said`) is left alone.
  */
 export function splitTranscriptAtTurns(segments, sortedTurns) {
   if (!Array.isArray(segments) || !segments.length || !sortedTurns?.length) return segments || [];
@@ -521,11 +564,29 @@ export function splitTranscriptAtTurns(segments, sortedTurns) {
     const seg = segments[i];
     const { start, end } = segmentTimes(seg);
     const text = String(seg.text || "").replace(/\s+/g, " ").trim();
-    if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    if (seg.said || !text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
       out.push(seg);
       continue;
     }
-    const cuts = uniqueInteriorCuts(start, end, sortedTurns);
+    const inside = [];
+    for (let k = 0; k < sortedTurns.length; k++) {
+      const t = sortedTurns[k];
+      if (t.start >= end) break;
+      if (t.end > start && t.start < t.end) inside.push(t);
+    }
+    // A pause or a little silence at the end of a supplied cue can otherwise
+    // turn the last word into a separate, fraction-of-a-second subtitle.
+    if (!inside.some((t) => t.speakerId !== inside[0].speakerId)) {
+      out.push(seg);
+      continue;
+    }
+    // One word is too short to tell two people apart by where it starts and stops.
+    const saidBy = text.includes(" ") ? wholePhraseSpeaker(start, end, inside) : null;
+    if (saidBy != null) {
+      out.push({ ...seg, saidBy });
+      continue;
+    }
+    const cuts = uniqueInteriorCuts(start, end, inside);
     if (!cuts) {
       out.push(seg);
       continue;
@@ -630,25 +691,38 @@ export function alignTranscript(turns, transcriptSegments, options = {}) {
   const turnIndex = prepareTurnIndex(sortedTurns);
   const { cleanTurns, tStart, tEnd } = turnIndex;
   const splitSegments = splitTranscriptAtTurns(transcriptSegments, sortedTurns);
-  const assigned = assignSegmentsToSpeakers(
-    sortedTurns,
-    turnIndex,
-    splitSegments,
-    labelById,
-    maxNearestGapSec,
-  );
+  const assigned = assignSegmentsToSpeakers(sortedTurns, turnIndex, splitSegments, labelById, maxNearestGapSec);
+
+  for (let i = 0; i < assigned.length; i++) {
+    const { said, saidBy = said?.speakerId } = splitSegments[i];
+    if (said) assigned[i].home = said;
+    if (said || saidBy != null) {
+      assigned[i].speakerId = saidBy;
+      assigned[i].speaker = assignedSpeakerLabel(saidBy, labelById);
+    }
+  }
+  const homeOf = cleanTurns ? turnFinder(sortedTurns) : () => null;
 
   // Chronological order keeps merged turn bounds monotonic and preserves every word.
   assigned.sort((a, b) => a.start - b.start || a.end - b.end);
 
-  // Merge adjacent segments assigned to the same speaker when no other speaker intervenes,
-  // preserving individual aligned segments for caption-sized SRT/VTT export.
-  const merged = [];
+  // Merge adjacent segments of the same detected turn when no other speaker intervenes.
+  // Separate turns stay separate, so each one can still be given to somebody else.
+  // Preserve individual aligned segments for caption-sized SRT/VTT export.
+  const merged = [], wordless = [];
   let interveneIndex = null;
   for (let i = 0; i < assigned.length; i++) {
     const item = assigned[i];
+    // A turn heard without words keeps its row, and does not break the sentence it falls in.
+    if (item.home && !item.text) {
+      wordless.push({ ...item, textParts: [], segments: [] }); continue;
+    }
     const prev = merged[merged.length - 1];
     const gap = prev ? item.start - prev.end : Infinity;
+    const home = item.home ?? homeOf(item);
+    const sameTurn =
+      !prev || home === prev.home ||
+      (home && prev.home && home.start - prev.home.end < BREATH_SEC && !/[.?!…]["'”’)\]]*$/.test(prev.textParts.at(-1) ?? ""));
     let otherIntervened = false;
     if (
       prev &&
@@ -684,6 +758,7 @@ export function alignTranscript(turns, transcriptSegments, options = {}) {
       prev &&
       prev.speakerId === item.speakerId &&
       gap <= maxMergeGapSec &&
+      sameTurn &&
       !otherIntervened &&
       finiteBounds
     ) {
@@ -691,17 +766,21 @@ export function alignTranscript(turns, transcriptSegments, options = {}) {
       prev.end = Math.max(prev.end, item.end);
       if (prev.textParts.length > 0 || item.text) prev.textParts.push(item.text);
       prev.segments.push({ start: item.start, end: item.end, text: item.text });
+      prev.home = home;
     } else {
       merged.push({
         speakerId: item.speakerId,
         speaker: item.speaker,
         start: item.start,
         end: item.end,
+        home,
         textParts: item.text ? [item.text] : [],
         segments: [{ start: item.start, end: item.end, text: item.text }],
       });
     }
   }
+
+  if (wordless.length) merged.push(...wordless), merged.sort((a, b) => a.start - b.start || a.end - b.end);
 
   // Finalize ids, durations, caption cues, and overlap flags between the output aligned turns themselves.
   const alignedTurns = merged.map((block, idx) => {
@@ -863,4 +942,59 @@ export function applySpeakerEdits(result, edits = {}) {
     speakers,
     turns: nextTurns,
   };
+}
+
+/**
+ * Attach a transcript to turns somebody has already corrected. `detected` holds the turns
+ * the words are matched to, `shown` the rows on screen, which are the same turns or an
+ * earlier transcript. Rows are rebuilt around the words, so the corrections are carried
+ * over by time, not by row number. Words heard in one detected turn carry its place in
+ * `detected.turns` as `turn`, and stay with whoever has that turn. Returns the next `detected`, `shown` and `turnOverrides`.
+ */
+export function attachToCorrected({ detected, shown }, edits, segments) {
+  const { merges = {}, turnOverrides = {} } = edits || {};
+  const said = applySpeakerEdits(shown, { merges, turnOverrides }).turns;
+  const corrected = said
+    .map((turn, i) => ({ start: turn.start, end: turn.end, was: shown.turns[i].speakerId, now: turn.speakerId, id: turn.id }))
+    .filter((row, i) => speakerIdPresent(turnOverrides[row.id] ?? turnOverrides[String(i)]));
+
+  // Move the corrected part of each detected turn, so the words land on the right person.
+  const turns = [];
+  const pieces = [];
+  for (const turn of detected.turns) {
+    let from = turn.start;
+    const own = [];
+    pieces.push(own);
+    const piece = (end, speakerId) => {
+      if (end > from) own.push({ ...turn, start: from, end, durationSec: round3(end - from), speakerId });
+      from = Math.max(from, end);
+    };
+    for (const row of corrected) {
+      if (row.was !== turn.speakerId || row.end <= from || row.start >= turn.end) continue;
+      if (row.start - from >= OVERLAP_MIN_SEC) piece(row.start, turn.speakerId);
+      piece(turn.end - row.end < OVERLAP_MIN_SEC ? turn.end : row.end, row.now);
+    }
+    piece(turn.end, turn.speakerId);
+    turns.push(...own);
+  }
+  turns.sort((a, b) => a.start - b.start || a.end - b.end);
+  turns.forEach((turn, i) => (turn.id = `turn_${i + 1}`));
+  const nextDetected = applySpeakerEdits({ ...detected, turns }, { merges });
+  const place = new Map(turns.map((turn, i) => [turn, nextDetected.turns[i]]));
+  const shared = (piece, seg) => Math.min(piece.end, seg.end) - Math.max(piece.start, seg.start);
+  const nextShown = attachTranscript(nextDetected, segments.map((seg) => {
+    const own = pieces[seg.turn];
+    return own?.length ? { ...seg, said: place.get(own.reduce((a, b) => (shared(b, seg) > shared(a, seg) ? b : a))) } : seg;
+  }));
+
+  // Words outside every detected turn have only the correction to go by.
+  const nextOverrides = {};
+  for (const row of corrected) {
+    for (const turn of nextShown.turns) {
+      const overlap = Math.min(turn.end, row.end) - Math.max(turn.start, row.start);
+      const same = turn.speakerId === row.was || !speakerIdPresent(turn.speakerId) || !speakerIdPresent(row.was);
+      if (same && turn.speakerId !== row.now && overlap > (turn.end - turn.start) / 2) nextOverrides[turn.id] = row.now;
+    }
+  }
+  return { detected: nextDetected, shown: nextShown, turnOverrides: nextOverrides };
 }

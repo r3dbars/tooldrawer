@@ -6,6 +6,7 @@ import { validEvent } from "../../src/worker/event-schema.js";
 import { models } from "../../src/tools/model-manifest.js";
 import { wavFile } from "./helpers/audio.mjs";
 import { webUpscaler } from "../../src/tools/real-upscale.js";
+import { cachedModel } from "../../src/tools/cached-model.js";
 import { readFile } from "node:fs/promises";
 
 const CDN = /^https:\/\/cdn\.jsdelivr\.net\//;
@@ -257,3 +258,59 @@ test("@embedded @cutout @upscale @error a card whose code hosts are blocked says
     await expect(panel.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
   }
 });
+
+// The browser's own Cache Storage, opened late. The page runs the function from its
+// source, the way the tools' workers get it, against a file from a stand-in address.
+for (const outcome of ["opens", "is missing", "is denied"]) {
+  test("@transcribe @telemetry @error a load cancelled before its storage " + outcome + " reports and downloads nothing, and Retry works", async ({ page }) => {
+    const url = "https://models.tooldrawer.app/v1/cancel-example.bin", body = Buffer.from("a small stand-in model");
+    let served = 0;
+    await page.context().route(url, route => {
+      served++;
+      return route.fulfill({ body, headers: { "access-control-allow-origin": "*" } });
+    });
+    await page.goto("/health");
+    const seen = await page.evaluate(async ({ source, url, outcome }) => {
+      const load = (0, eval)("(" + source + ")"), bucket = "cancel-example";
+      const text = "a small stand-in model", size = text.length;
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+      const integrity = "sha256-" + btoa(String.fromCharCode(...digest));
+      const open = caches.open.bind(caches), { match } = Cache.prototype;
+      let reads = 0, loads = 0, release;
+      Cache.prototype.match = function (...args) { reads++; return match.apply(this, args); };
+      const gate = new Promise(resolve => { release = resolve; });
+      const hold = async name => {
+        await gate;
+        if (outcome === "is denied") throw new DOMException("Denied", "SecurityError");
+        return outcome === "opens" ? open(name) : undefined;
+      };
+      const run = async (signal, notes) => {
+        try {
+          const bytes = await load(url, integrity, size, signal, async () => {
+            loads++;
+            return new Uint8Array(await (await fetch(url, { signal })).arrayBuffer());
+          }, bucket, note => notes.push(note.stage));
+          return new TextDecoder().decode(bytes);
+        } catch (error) { return error.name; }
+      };
+      Object.defineProperty(caches, "open", { configurable: true, value: hold });
+      const stop = new AbortController(), notes = [];
+      const pending = run(stop.signal, notes);
+      stop.abort();
+      release();
+      const cancelled = { result: await pending, notes, reads, loads };
+      // The person tries again, then once more with the file saved.
+      delete caches.open;
+      const retryNotes = [], savedNotes = [];
+      const retry = await run(new AbortController().signal, retryNotes);
+      const saved = await run(new AbortController().signal, savedNotes);
+      return { cancelled, retry, retryNotes, saved, savedNotes, loads };
+    }, { source: cachedModel.toString(), url, outcome });
+    const text = body.toString();
+    expect(seen).toEqual({
+      cancelled: { result: "AbortError", notes: [], reads: 0, loads: 0 },
+      retry: text, retryNotes: ["cache_miss"], saved: text, savedNotes: ["cache_hit"], loads: 1,
+    });
+    expect(served).toBe(1);
+  });
+}

@@ -64,7 +64,7 @@ test("host download preserves binary bytes across chunks and a padded tail", asy
   const saved = save(new Blob([bytes]), "sample.bin");
   assert.equal(reads.length, 0);
   assert.equal(downloads.length, 0);
-  await click("Save via chat app");
+  await click("Save");
   assert.equal(await saved, true);
   assert.equal(notice.textContent, "Saved");
   t.mock.timers.tick(2000);
@@ -79,7 +79,7 @@ test("host download preserves binary bytes across chunks and a padded tail", asy
 test("closing host consent cancels without reading or sharing the file", async t => {
   const { reads, downloads, click, notice } = setupHost(t);
   const saved = save(new Blob([Buffer.of(0, 255)]), "sample.bin");
-  click("Close");
+  click("Cancel");
   assert.equal(await saved, false);
   assert.equal(notice.textContent, "");
   assert.equal(reads.length, 0);
@@ -100,8 +100,8 @@ for (const action of ["close", "host", "click", "contextmenu", "dragstart", "aux
     if (used) link["on" + action]();
     t.mock.timers.tick(61000);
     assert.deepEqual(revoked, [], "link must work while dialog is open");
-    if (action === "host") await click("Save via chat app");
-    else click("Close");
+    if (action === "host") await click("Save");
+    else click("Cancel");
     assert.equal(await saved, action === "host");
     assert.equal(downloads.length, action === "host" ? 1 : 0);
     assert.deepEqual(revoked, used ? [] : ["blob:original"]);
@@ -124,7 +124,7 @@ test("stopping during the first chunk aborts the read and skips the host", async
     }
   };
   const saved = save(new Blob([new Uint8Array(4 * 1024 * 1024)]), "sample.bin");
-  const encoding = click("Save via chat app");
+  const encoding = click("Save");
   assert.equal(reads.length, 1);
   click("Stop waiting");
   assert.equal(await saved, false);
@@ -148,7 +148,7 @@ test("stopping after two chunks never dispatches a partial or late file", async 
     abort() { this.onabort(); }
   };
   const saved = save(new Blob([new Uint8Array(7 * 1024 * 1024)]), "sample.bin");
-  const encoding = click("Save via chat app");
+  const encoding = click("Save");
   await waiting;
   click("Stop waiting");
   await encoding;
@@ -164,7 +164,7 @@ test("large binary preflight warns and exposes only the tool URL before any read
   const saved = save(blob, "synthetic.wav");
   assert.match(notes.join(""), /55 MiB.*extra memory/);
   assert.equal(links[0].href, "https://tooldrawer.app/clean-audio");
-  click("Close");
+  click("Cancel");
   assert.equal(await saved, false);
   assert.deepEqual(reads, []);
   assert.deepEqual(downloads, []);
@@ -178,7 +178,7 @@ for (const mode of ["missing", "refused"]) {
     test(mode + " host download preserves " + name + " for manual copy", async t => {
       const { fields, downloads, click } = setupHost(t, mode);
       const saved = save(new Blob([text], { type }), name);
-      if (mode === "refused") await click("Save via chat app");
+      if (mode === "refused") await click("Save");
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(fields[0].readOnly, true);
       assert.equal(fields[0].value, text);

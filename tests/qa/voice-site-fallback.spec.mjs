@@ -46,8 +46,8 @@ async function restricted(page, reopened = false) {
     };
     Object.defineProperty(window, "speechSynthesis", { value: synth });
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
-    const { createVoiceTool } = await import(new URL(path, document.baseURI).href);
-    window.tool = createVoiceTool({
+    const { siteVoiceTool } = await import(new URL(path, document.baseURI).href);
+    window.tool = (await siteVoiceTool())({
       container, appEl: document.body, isStandalone: () => true,
       browserLink: () => Object.assign(document.createElement("a"), { href: "https://tooldrawer.app/voice" }),
     });

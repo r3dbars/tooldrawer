@@ -19,22 +19,22 @@ test("the same photo can replace a text search and cancelling keeps the result",
   const photo = info.outputPath("reference.png");
   const frame = await download(page, button("Save frame"), /\.png$/);
   await writeFile(photo, frame);
-  const save = () => download(page, button("Save JSON"), /\.json$/);
+  const save = () => download(page, button("Save list"), /\.csv$/);
   await choose({ name: "empty.png", mimeType: "image/png", buffer: Buffer.alloc(0) });
   await expect(panel.getByText("Empty file. Choose another copy.")).toBeVisible();
   await choose({ name: "partial.png", mimeType: "image/png", buffer: frame.subarray(0, -12) });
   await expect(panel.getByText(/PNG is incomplete/)).toBeVisible();
-  await expect(button("Save JSON")).toBeEnabled();
+  await expect(button("Save list")).toBeEnabled();
   await expect(summary).not.toContainText("for reference photo");
   await choose(photo);
   await expect(matching).toContainText("Matching photo");
   const first = await save();
-  expect(JSON.parse(first).mode).toBe("image");
+  expect(first.toString()).toContain("visual match");
 
   await panel.locator(".fm-query").fill("a person");
   await button("Find").click();
   await expect(matching).toHaveCount(0);
-  await expect(summary).toHaveText(/moments? found|No close matches/);
+  await expect(summary).toHaveText(/moments? found|No clear match/);
   await choose(photo);
   await expect(matching).toContainText("Matching photo");
   await expect(panel.locator(".fm-query")).toHaveValue("");

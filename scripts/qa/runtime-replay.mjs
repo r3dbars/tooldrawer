@@ -5,9 +5,9 @@
 // on macOS. Use a fresh browser profile. Keep the command's network guards in
 // place. This only supplies Chrome's runtime files. See docs/browser-qa.md.
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, constants, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -35,6 +35,28 @@ export function readRuntime(folder, { path, bytes, sha256 }) {
   } finally {
     closeSync(fd);
   }
+}
+
+// The bytes for the exact version a page asked for, checked before any model
+// can run on them. A set cache folder is read-only. Without one, the first use
+// downloads the pinned file into `saved`.
+export async function pinnedRuntime(path, { folder = process.env.RUNTIME_CACHE, saved = "dist/qa-runtimes", get = fetch } = {}) {
+  const pin = pins.find(item => item.path === path);
+  if (!pin) throw Error("Unpinned runtime " + path);
+  if (folder) return readRuntime(folder, pin);
+  try { return readRuntime(saved, pin); }
+  catch (e) { if (e.code !== "ENOENT") throw e; }
+  const url = "https://" + hosts[0] + path;
+  const response = await get(url);
+  if (!response.ok) throw Error("Runtime download failed " + response.status + " " + path);
+  const body = Buffer.from(await response.arrayBuffer());
+  if (body.length !== pin.bytes || sha(body) !== pin.sha256) throw Error("Wrong runtime digest " + path);
+  mkdirSync(saved, { recursive: true });
+  // Two tests may fetch the same file at once. Neither may read half of it.
+  const file = join(saved, sha(url)), part = file + "." + randomUUID();
+  writeFileSync(part, body);
+  renameSync(part, file);
+  return body;
 }
 
 // In an opaque card, engine-runtime.js retries a failed GPU session by

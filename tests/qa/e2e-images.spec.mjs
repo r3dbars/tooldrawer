@@ -3,6 +3,7 @@ import { intercepted, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/event-schema.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
+import { writeImageReceipt } from "./image-receipt.mjs";
 import { readFile } from "node:fs/promises";
 
 // End to end for the image tools, Cutout and Upscale. Each runs on the website
@@ -18,6 +19,11 @@ const PROD = process.env.E2E_PROD === "1";
 const PROD_BASE = "https://tooldrawer.app";
 const AUDIT = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": process.env.QA_RUN };
 if (PROD) test.use({ baseURL: PROD_BASE });
+
+const captured = [];
+test.afterEach(async ({}, info) => {
+  if (PROD) await writeImageReceipt(process.env.E2E_OUT, info, captured.splice(0));
+});
 
 // Never sent: the file name or the extension.
 const CANARY = "canary-private-7731";
@@ -186,6 +192,7 @@ async function record(page) {
       const report = { raw, ticket: body.ticket, events: (body.events ?? body).map((e) => withoutAuditMark(e, PROD)) };
       reports.push(report);
       if (PROD) {
+        captured.push(report);
         report.pending = true;
         // Deliver for real, labelled as an audit probe, and keep the verdict.
         try {
@@ -310,7 +317,7 @@ async function card(page, request, id, mcpName) {
   const save = async (button, suffix) => {
     const before = await page.evaluate(() => window.saves.length);
     await button.click();
-    await app.getByRole("button", { name: "Save via chat app" }).click();
+    await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length), { timeout: 60_000 }).toBe(before + 1);
     const file = await page.evaluate((n) => window.saves[n], before);
     expect(file.uri.toLowerCase()).toMatch(suffix);
@@ -332,10 +339,12 @@ async function card(page, request, id, mcpName) {
 // ---- Shared drawer steps.
 async function ready(root, timeout = 180_000) {
   // The website can hide the native progress bar while inference is still running.
-  await expect(root.getByRole("button", { name: /^Save (transparent )?PNG$/ })).toBeEnabled({ timeout });
+  await expect(saveKey(root)).toBeEnabled({ timeout });
   await expect(root.locator(".readout")).toHaveText("", { timeout: 10_000 });
 }
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
+// Image Upscaler saves a JPG as a JPG.
+const saveKey = root => root.getByRole("button", { name: /^Save (transparent )?(PNG|JPG)$/ });
 
 if (!PROD) test("@upscale @mcp a silent upscaler runtime host still yields a saved 4× card image", async ({ page, request }) => {
   test.setTimeout(120_000);
@@ -452,7 +461,7 @@ const TOOLS = {
         await expect(root.getByLabel("Zoom level")).toHaveText("2×");
       } else {
         const detail = root.getByRole("slider", { name: "Detail" });
-        await expect(detail).toHaveValue("50");
+        await expect(detail).toHaveValue("100");
         await nudge(detail, ["ArrowLeft", "ArrowLeft"]);
         const box = await detail.boundingBox();
         await page.mouse.click(box.x + box.width * 0.8, box.y + box.height / 2);
@@ -473,7 +482,7 @@ const TOOLS = {
       await width.blur();
       await expect(btn(root, "Save PNG")).toBeEnabled();
       await expect(root).toContainText("× 180 px");
-      const small = await save(btn(root, "Save PNG"), /toy-upscaled\.png$/);
+      const small = await save(btn(root, "Save PNG"), /toy-upscaled-240\.png$/);
       expect(pngSize(small)).toEqual({ width: 240, height: 180 });
       const big = await pixels(page, full);
       expect(big.at(big.width / 2, big.height / 2)[3]).toBe(255);
@@ -534,18 +543,13 @@ async function delivered(surf, from, label) {
   const reports = sent.filter((r) => r.status !== 429 && r.status !== 503);
   const events = reports.flatMap((r) => r.events);
   if (PROD) {
+    for (const report of sent) report.label = label;
     const refused = sent.length - reports.length;
     if (refused) test.info().annotations.push({ type: "refused", description: label + ": " + refused + " batches refused and retried" });
     // A report cut off by navigation never got an answer; PostHog settles it.
     for (const r of reports.filter((r) => r.status !== undefined)) {
       expect(r.status, label).toBe(202);
       expect(r.accepted, label + " accepted").toBe(r.events.length);
-    }
-    if (process.env.E2E_OUT) {
-      const { appendFile } = await import("node:fs/promises");
-      await appendFile(process.env.E2E_OUT, events.map((e) => JSON.stringify({ label, id: e.id, event: e.event,
-        action: e.action, tool: e.tool, visit: e.visit, basic: !!e.basic, surface: e.surface,
-        ttfv_ms: e.ttfv_ms, model_id: e.model_id })).join("\n") + "\n");
     }
     return;
   }
@@ -771,7 +775,8 @@ for (const id of Object.keys(TOOLS)) {
       await root.locator('input[type="file"]').setInputFiles({ ...whole, buffer });
       await expect(root.locator(".readout")).toContainText("Could not open");
       await expect(root.getByRole("button", { name: /^Save/ })).toHaveCount(0);
-      await expect(btn(root, "Choose another")).toBeVisible();
+      await expect(btn(root, "Choose another")).toBeHidden();
+      await expect(root.locator(".pick")).toBeVisible();
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
   });
@@ -797,7 +802,7 @@ for (const id of Object.keys(TOOLS)) {
       };
     });
     await save.click();
-    const message = root.getByText("Could not save this PNG. Try again.", { exact: true });
+    const message = root.getByText(`Could not save this ${cutout ? "PNG" : "photo"}. Try again.`, { exact: true });
     await expect(message).toBeVisible();
     expect(downloads).toBe(0);
     expect(await preview.evaluate(c => c.toDataURL()) === before, "unchanged preview").toBe(true);
@@ -813,7 +818,7 @@ for (const id of Object.keys(TOOLS)) {
     leaks(web.log.reports.map(r => r.raw));
   });
 
-  for (const format of ["PNG", "JPEG"]) test(`@e2e @${id} @error a ${format} that is still copying is refused, and Choose another takes the finished file`, { tag: ["@site", "@embedded"] }, async ({ page, request }) => {
+  for (const format of ["PNG", "JPEG"]) test(`@e2e @${id} @error a ${format} that is still copying is refused, and the first screen takes the finished file`, { tag: ["@site", "@embedded"] }, async ({ page, request }) => {
     test.skip(PROD, "local only");
     test.setTimeout(300_000);
     const whole = format === "JPEG" ? await picture(page, "subject", 360, 270, "image/jpeg") : (await tool.files(page))[0];
@@ -825,7 +830,7 @@ for (const id of Object.keys(TOOLS)) {
       await expect(root.locator(".readout")).toHaveText("This " + format + " is incomplete. If it is still copying or downloading, wait for it to finish, then choose it again.");
       await expect(root.getByRole("button", { name: /^Save/ })).toHaveCount(0);
       const chooser = page.waitForEvent("filechooser");
-      await btn(root, "Choose another").click();
+      await root.locator(".pick").click();
       return { root, chooser: await chooser };
     };
     const web = await website(page, id);
@@ -834,10 +839,10 @@ for (const id of Object.keys(TOOLS)) {
     await ready(root);
     const { width, height } = format === "JPEG" ? { width: 360, height: 270 } : pngSize(whole.buffer);
     const scale = id === "upscale" ? 4 : 1;
-    const saved = await web.save(root.getByRole("button", { name: /^Save (transparent )?PNG$/ }), /\.png$/);
-    expect(pngSize(saved)).toEqual({ width: width * scale, height: height * scale });
+    const saved = await web.save(saveKey(root), id === "upscale" && format === "JPEG" ? /\.jpg$/ : /\.png$/);
+    const recovered = await pixels(page, saved);
+    expect([recovered.width, recovered.height]).toEqual([width * scale, height * scale]);
     if (format === "JPEG") {
-      const recovered = await pixels(page, saved);
       const [r, g, , a] = recovered.at(180 * scale, 177 * scale);
       expect(a, "the lower half of the orange subject is present").toBeGreaterThan(230);
       expect(r - g).toBeGreaterThan(60);

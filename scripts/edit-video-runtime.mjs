@@ -13,7 +13,7 @@
 // real transcripts, then copy the hash the error prints.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -135,7 +135,10 @@ export function writeRuntime(files, out = OUT) {
   for (const [name, data] of Object.entries(files)) {
     if (data.length > MAX_ASSET_BYTES) throw Error(`${name} is ${data.length} bytes. Cloudflare takes at most ${MAX_ASSET_BYTES} for one asset.`);
   }
+  // Strip the CLI build's trailing separator so lstat checks the link itself.
+  out = path.resolve(out);
   mkdirSync(out, { recursive: true });
+  if (lstatSync(out).isSymbolicLink()) throw Error("Refusing to clean a video runtime folder that is a symlink.");
   for (const name of readdirSync(out)) if (!(name in files)) rmSync(path.join(out, name), { recursive: true });
   for (const [name, data] of Object.entries(files)) {
     const file = path.join(out, name);

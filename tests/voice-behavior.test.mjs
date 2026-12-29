@@ -74,6 +74,7 @@ function open(t, { chat = false, accepts, seconds = 1, hold = () => false, fail 
       $("#v-wavBtn").click();
       await until(() => wav || !$("#v-err").hidden);
       assert.ok(wav, `no file: ${$("#v-err").textContent}`);
+      this.wav = wav;
       return heard(new Int16Array(await wav.slice(44).arrayBuffer()));
     },
   };
@@ -113,6 +114,23 @@ test("sentences reused in another order are cut at their exact ends", async t =>
   page.tool.applyInput({ text: "The third line. The second line." });
   assert.deepEqual(await page.saved(), ["af_heart: The third line.", "af_heart: The second line."]);
   assert.equal(page.asked.length, 3);
+});
+
+test("the file has the speed on the key, with each sentence in its place", async t => {
+  const page = open(t);
+  page.tool.applyInput({ text: "The first line. The second line." });
+  await page.play();
+  const speed = page.$("#v-speed");
+  for (const [rate, seconds] of [[1.25, 0.8], [0.8, 1.25], [1, 1]]) {
+    speed.value = String(rate);
+    speed.dispatchEvent({ type: "change" });
+    await page.saved();
+    const pcm = new Int16Array(await page.wav.slice(44).arrayBuffer());
+    assert.equal(pcm.length, 2 * seconds * RATE);
+    assert.ok(pcm.subarray(0, seconds * RATE).every(value => value === sampleFor("af_heart: The first line.")));
+    assert.ok(pcm.subarray(seconds * RATE).every(value => value === sampleFor("af_heart: The second line.")));
+  }
+  assert.equal(page.asked.length, 2, "no sentence is spoken again");
 });
 
 test("each voice in the picker speaks every sentence itself", async t => {
@@ -185,9 +203,11 @@ test("a script starts on its first sentence, and each later one joins when it is
 });
 
 test("a graphics card failure never leaves two kinds of speech in one file, and the next visit skips the card", async t => {
-  const stored = new Map();
-  globalThis.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
-  t.after(() => { delete globalThis.localStorage; });
+  const stored = new Map([["td-metrics-v1", "on"]]); // Reporting stays allowed, as in checkReports.
+  const own = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value:
+    { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) } });
+  t.after(() => own ? Object.defineProperty(globalThis, "localStorage", own) : delete globalThis.localStorage);
   const visit = async () => {
     const page = open(t, { fail: name => name === "af_heart: The second line. (GPU)" && "Invalid voice output" });
     navigator.gpu = { requestAdapter: async () => ({ features: new Set(), info: { vendor: "nvidia" } }) };

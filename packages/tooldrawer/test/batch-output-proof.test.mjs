@@ -404,6 +404,7 @@ describe("CLI batch real non-speech folder workflow", () => {
       step: "upscale",
       code: "invalid_input",
       reason: "output_conflict",
+      message: "A file this batch did not make is in the way.",
     });
     const manifestCorrupt = await readManifest(afterCorrupt.body.manifestPath);
     assert.match(itemFor(manifestCorrupt, dialPath).error.message, /did not make is in the way/);

@@ -343,6 +343,7 @@ details[open]>summary::after{rotate:225deg;margin-bottom:-4px}
 .tx-deck-acts{display:flex;align-items:center;gap:4px}
 .tx-out .tx-at{font:inherit;color:var(--soft);background:none;border:0;border-radius:4px;padding:6px 2px;margin:-6px -2px;cursor:pointer;text-decoration:underline;text-underline-offset:3px;font-variant-numeric:tabular-nums}
 .tx-out .tx-at:hover{color:var(--text)}
+.tx-out .tx-lit,.tx-out .tx-lit *{color:var(--pale)}
 .tx-out{
   font:400 17px/1.55 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;
   max-height:220px;overflow-y:auto;-webkit-user-select:text;user-select:text;
@@ -350,6 +351,16 @@ details[open]>summary::after{rotate:225deg;margin-bottom:-4px}
 .td-recovery{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin-top:10px;font-size:13px}
 .td-recovery span{flex-basis:100%;text-align:center;color:var(--mute)}
 .td-recovery button{min-height:44px}
+/* Set apart, so a thumb aiming at Transcribe it cannot throw the recording away. */
+#tx-discard{margin-left:16px;padding-inline:12px}
+/* A failed file keeps Retry in the box with the reason. A kept recording has a panel of its own. */
+.tx-trouble{display:contents}
+.tx-trouble[data-source=file]:has(#tx-recovery:not([hidden])>#tx-discard[hidden]){
+  display:flex;align-items:center;gap:12px;padding:8px 8px 8px 12px;border-radius:12px;background:var(--card-2);
+  .err{flex:1;margin:0;padding:0;background:none;border:0;box-shadow:none}
+  .td-recovery{margin:0}
+  .td-recovery span{display:none}
+}
 .td-recovery.td-boot-recovery{margin:0 var(--pad) 18px;padding:20px;border-radius:14px;background:var(--field);box-shadow:inset 0 0 0 1px var(--line);justify-content:flex-start;gap:0 14px;font-size:14px}
 .td-recovery.td-boot-recovery strong{flex-basis:100%;margin-bottom:4px;font:620 15px/1.35 var(--sans);color:var(--text)}
 .td-recovery.td-boot-recovery span{margin-bottom:16px;text-align:left;text-wrap:pretty;line-height:1.45;color:var(--soft)}
@@ -367,7 +378,7 @@ body.standalone{--sans:InterLocal,-apple-system,BlinkMacSystemFont,"Helvetica Ne
   margin:0 auto;width:100%;max-width:832px;font-family:var(--sans);color:var(--text);
   -webkit-font-smoothing:antialiased;
 }
-.topbar{height:80px;margin-bottom:clamp(10px,3vw,36px);border-bottom:1px solid var(--line)}
+.topbar{min-height:80px;flex-wrap:wrap;row-gap:4px;margin-bottom:clamp(10px,3vw,36px);border-bottom:1px solid var(--line)}
 @media(max-height:710px){.topbar{border:none;margin-bottom:0}}
 .topbar,.tb-brand,.tb-right,.tb-back,.standalone-bar,.sb-left,.sb-right,.add-btn{display:flex;align-items:center}
 .topbar,.standalone-bar{justify-content:space-between}
@@ -522,7 +533,7 @@ body.standalone .dropzone{display:grid}
 @media (max-width:560px){
   body.standalone{--gutter:12px;padding-bottom:calc(80px + env(safe-area-inset-bottom))}
   .app .reader,.app .editor{font-size:16px;padding:11px 12px}
-  .topbar{height:68px;padding:0 5px}
+  .topbar{min-height:68px;padding:0 5px}
   .tb-brand{font-size:21px}
   .tb-link{display:none}
   .add-btn{height:44px;padding:0 12px}
@@ -610,6 +621,7 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
 .add-install:hover{text-decoration:underline}
 /* Keep the whole URL on one line on the narrowest phones. */
 @media(max-width:360px){.screen .led{display:none}.screen code{font-size:11.5px}}
+.sheet:has(>.sh-hd){scroll-padding-top:84px}
 .sheet .sh-ft{font:400 13px/1.4 var(--sans);padding-bottom:calc(18px + env(safe-area-inset-bottom))}
 .screen code{white-space:normal;overflow-wrap:anywhere}
 @media(hover:hover){
@@ -634,7 +646,7 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   .transport .wav svg{width:20px;height:20px}
 
   .intro p{clear:both}
-  .topbar{height:58px}
+  .topbar{min-height:58px}
   .intro{padding-block:10px}
   body.standalone .hd{padding-block:7px}
   .chips{margin-top:8px}
@@ -673,7 +685,7 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
 }
 @media(max-width:560px) and (max-height:680px), (min-width:561px) and (max-height:710px){
   body.standalone{--gutter:clamp(12px,3vw,24px)}
-  .topbar{height:56px}
+  .topbar{min-height:56px}
   :where(.standalone) .intro{padding:6px 3px 10px}
   :where(.standalone) .intro p{margin-top:0}
   .tb-back{min-height:44px;margin:0}

@@ -40,6 +40,18 @@ describe("local discovery precision and recall", () => {
     }
   });
 
+  it("says how to see every tool when a search finds none", async () => {
+    let shown = "";
+    assert.equal(await runCli(["list", "--query", "zzzz"], { stdout: { write: (text) => { shown += text; } }, stderr: { write() {} } }), 0);
+    assert.equal(shown, `No tool matched “zzzz”. Run \`tooldrawer list\` to see all ${LOCAL_TOOLS.length}.\n`);
+  });
+
+  it("takes everyday words only as the whole query", () => {
+    for (const query of ["cut", "words", "talking", "cut video to 30 seconds", "silence in my photo", "who is talking in this photo"]) {
+      assert.deepEqual(searchLocalTools(query).matches, [], query);
+    }
+  });
+
   it("refuses unsupported file and media jobs instead of offering loosely related tools", () => {
     const unsupportedQueries = [
       "convert png to jpg",
@@ -158,6 +170,12 @@ describe("local discovery precision and recall", () => {
       ["vocal isolation", "remove-music"],
       ["super resolution", "upscale"],
       ["subtitles", "transcribe"],
+      // Everyday words for a job
+      ["filler words", "edit-video"],
+      ["silence", "edit-video"],
+      ["cut video", "edit-video"],
+      ["who is talking", "identify-speakers"],
+      ["reels", "reframe-video"],
       // Single-word and short misspellings
       ["transcibe", "transcribe"],
       ["transcirbe", "transcribe"],

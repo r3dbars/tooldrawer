@@ -73,7 +73,7 @@ async function openPanel(page, request, name, { policy = "none", opaque = false,
     async save(label) {
       await panel.getByRole("button", { name: label, exact: true }).click();
       expect(await page.evaluate(() => [window.saves.length, window.sent.length]), "nothing leaves before consent").toEqual([0, 0]);
-      await app.getByRole("button", { name: "Save via chat app" }).click();
+      await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
       await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
       return Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
     },

@@ -2,7 +2,8 @@
 // them, save the video without them. This file is the panel. The video itself is
 // handled by edit-video/media.js and the speech models by edit-video/analyze.js,
 // which load once someone has chosen a video.
-import { el, button, line, followWords, outputName, save, scrollSafe } from "./controls.js";
+import { el, button, line, followWords, save, scrollSafe } from "./controls.js";
+import { outputName } from "./output-name.js";
 import { nextSteps, resultFile } from "./next-steps.js";
 import { mediaError, playFailed, trackScrub } from "./transport.js";
 import { actionKey, glyph } from "../ui/components/controls.js";
@@ -22,7 +23,7 @@ import { MAX_VIDEO_MINUTES } from "./limits.js";
 
 const RATE = 16000, LIMIT = MAX_VIDEO_MINUTES * 60;
 const fail = (message, code) => Object.assign(new Error(message), { code, plain: true });
-export const tooLong = () => fail(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, "too_large");
+export const tooLong = () => fail(`This video is over ${MAX_VIDEO_MINUTES} minutes. Trim it, or choose a shorter one.`, "too_large");
 // Reports a failure to read or save the video at its own stage and passes it on.
 // The mark stops the drawer, which shows the message, from reporting it again.
 export const failedAt = (stage, site, signal) => error => {
@@ -69,14 +70,18 @@ export async function run(ctx, files) {
   signal.throwIfAborted();
   const { pcm, length, ratio } = await readSound(media, file, ctx).catch(failedAt("input_decode", { err_site: "video_read" }, signal));
   let found = sampleTimings(file), held = 0;
+  if (found) ctx.usedModel = false;
   if (!found) {
     const { analyze } = await import("./edit-video/analyze.js");
     const result = await analyze(pcm, data => {
       // A late message from cancelled work must not touch the page.
       if (signal.aborted) return;
-      if (data.type === "words") ctx.status("Reading the words…", data.fraction);
-      if (data.type === "progress") ctx.status(data.label, data.fraction, data.transfer);
+      // The sound took the first 4% of the bar.
+      const fraction = 0.04 + 0.95 * data.fraction;
+      if (data.type === "words") ctx.status("Reading the words…", fraction);
+      if (data.type === "progress") ctx.status(data.label, fraction, data.transfer);
     }, signal);
+    ctx.usedModel = true;
     signal.throwIfAborted();
     found = result.pieces;
     held = result.held ?? 0;
@@ -463,7 +468,6 @@ export function videoEditor(ctx, { file, media, pieces, length, held, ratio, tim
   tools.setAttribute("role", "toolbar");
   tools.setAttribute("aria-label", "Edit");
   tools.append(remove, back, again, keys);
-  if (sampleTimings(file)) root.append(el("p", "note", "This sample is already timed. Your own video is analyzed on this device."));
   root.append(stage, deck, helpers, note, words, hint, tools, ...(next ? [next] : []));
   // Say so only when there is a second or more somebody might expect to go.
   const ends = pieces[0]?.cutStart >= 1 || length - pieces.at(-1)?.cutEnd >= 1;

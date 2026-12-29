@@ -15,7 +15,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { missingRuntime, ToolError } from "./errors.mjs";
-import { VIDEO_MODELS, videoModel } from "./video-assets.mjs";
+import { VIDEO_MODELS, announceVideoModels, videoModel } from "./video-assets.mjs";
 
 const HOST = "127.0.0.1";
 const CHUNK = 2 ** 20;
@@ -109,7 +109,7 @@ export async function startVideoServer({ tool, offline = false, signal, onProgre
   const secret = randomBytes(32).toString("base64url"), secretBytes = Buffer.from(secret);
   const stopped = new AbortController();
   const models = new Map(), active = new Set();
-  let failure = null, closing = null, host, policy, workerBytes;
+  let failure = null, closing = null, announced = null, host, policy, workerBytes;
 
   const failed = error => {
     if (!stopped.signal.aborted && !signal?.aborted) failure ??= error;
@@ -119,7 +119,10 @@ export async function startVideoServer({ tool, offline = false, signal, onProgre
   // videoModel has already done its own retries.
   function model(index) {
     if (!models.has(index)) {
-      const work = inJob(async () => videoModel(VIDEO_MODELS[index], { tool, offline, onProgress, signal: stopped.signal }));
+      const work = inJob(async () => {
+        await (announced ??= announceVideoModels({ tool, offline, onProgress, signal: stopped.signal }));
+        return videoModel(VIDEO_MODELS[index], { tool, offline, onProgress, signal: stopped.signal });
+      });
       work.catch(failed);
       models.set(index, work);
     }
