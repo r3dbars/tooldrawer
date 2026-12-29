@@ -115,7 +115,7 @@ test("@e2e @voice website: dismissing Clear cache keeps the take, its WAV and th
   await page.getByRole("button", { name: "How it works" }).click();
   const clear = page.locator("#clearCacheBtn");
   await clear.click();
-  await page.getByRole("dialog", { name: "discard Text to Speech audio" }).getByRole("button", { name: "Keep them" }).click();
+  await page.getByRole("group", { name: "discard Text to Speech audio" }).getByRole("button", { name: "Keep them" }).click();
   await expect(clear).toBeEnabled();
   await expect(clear).toHaveText("Clear cache");
   await page.getByRole("dialog", { name: "How it works" }).getByRole("button", { name: "Close" }).click();
@@ -155,7 +155,7 @@ test("@e2e @voice website: select the smaller model, change the script and expor
   clean(events, "lighthouse");
 });
 
-test("@e2e @voice website: Try again brings the other tools back after the list failed to load", async ({ page }) => {
+test("@e2e @voice website: Load tools again brings the other tools back after the list failed to load", async ({ page }) => {
   const events = await website(page, "/voice");
   await expect(page.locator("#v-playBtn")).toBeVisible();
   await page.route("**/chunk-*.js", route => route.fulfill({ status: 404 }));
@@ -168,7 +168,7 @@ test("@e2e @voice website: Try again brings the other tools back after the list 
   const failed = page.locator("#drawerSheet .dr-failed"), rows = page.locator("#drawerList .dr-item[data-tool]");
   await expect(failed).toContainText("The other tools didn’t load.");
   await expect(rows).toHaveCount(1);
-  const retry = failed.getByRole("button", { name: "Try again" });
+  const retry = failed.getByRole("button", { name: "Load tools again" });
   const retries = () => controls(events, "app.drawer_retry");
   // Focus can warm the catalog before Enter opens the drawer.
   const initial = attempts;

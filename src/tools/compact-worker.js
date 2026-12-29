@@ -191,8 +191,7 @@ export function compactWorker(model, loadCached, enlargeTiles, threads = 1, resi
       stage = "model_infer";
       const { ort, session } = ready;
       const result = await enlargeTiles(input, ort, resize ? sessionFor : session, (tile, total) =>
-        !model.runtimeBytes ? tell("Enlarging · " + tile + " of " + total, (tile - 1) / total)
-          : total > 1 ? tell("Enlarging photo", (tile - 1) / total)
+        !model.runtimeBytes || total > 1 ? tell("Enlarging photo", (tile - 1) / total)
           : tell("Enlarging photo", undefined, input.width * input.height / (256 * 256)));
       self.postMessage({ result }, [result.buffer]);
     } catch (e) {

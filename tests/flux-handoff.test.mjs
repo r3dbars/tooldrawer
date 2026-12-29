@@ -95,10 +95,10 @@ test("the private site hands the last finished PNG to compatible photo tools onl
   const target = document.getElementById("tool-panels").querySelectorAll("main").at(-1);
   const waitForFailure = count => t.waitFor(() => {
     assert.equal(decoded.length, count);
-    assert.match(target.textContent, /Could not finish processing/);
+    assert.match(target.textContent, /hit a problem and stopped/);
   });
   await waitForFailure(1);
-  const retry = target.querySelectorAll("button").find(b => b.textContent === "Retry");
+  const retry = target.querySelectorAll("button").find(b => / again$/.test(b.textContent));
   assert.equal(retry.hidden, false);
   retry.click();
   await waitForFailure(2);
@@ -146,7 +146,7 @@ test("the private site hands the last finished PNG to compatible photo tools onl
   setActiveTab("generate-image");
   assert.equal(await cutout.onclick(), true);
   assert.equal(state.activeTab, "cutout");
-  await t.waitFor(() => assert.match(panels.querySelectorAll("main").at(-1).textContent, /Could not finish processing/));
+  await t.waitFor(() => assert.match(panels.querySelectorAll("main").at(-1).textContent, /hit a problem and stopped/));
   assert.equal(decoded.length, 3);
   assert.deepEqual(await decoded.at(-1).bytes(), await large.blob.bytes());
   setActiveTab("generate-image");

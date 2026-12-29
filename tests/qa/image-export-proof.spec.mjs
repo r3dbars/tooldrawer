@@ -525,7 +525,7 @@ async function persistEvidence(name, content) {
 const btn = (root, name) => root.getByRole("button", { name, exact: true });
 
 async function waitReady(root, button, audit) {
-  const retry = btn(root, "Retry");
+  const retry = btn(root, / again$/);
   await expect(button.or(retry)).toBeVisible({ timeout: 180_000 });
   expect(audit.liveSiteBlocked, "uncached requests").toEqual([]);
   await expect(retry).toBeHidden();

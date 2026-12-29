@@ -32,8 +32,8 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
     padding: var(--pad) var(--pad) 12px;
   }
   #intro :is(h1, h2) {
-    font-size: clamp(17px, 4vw, 21px);
-    font-weight: 610;
+    font-size: clamp(18px, 4vw, 20px);
+    font-weight: 560;
     letter-spacing: -.035em;
   }
   #intro { padding: 0; flex: 1; min-width: 0 }
@@ -58,7 +58,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   #intro #toolSwitchIcon img { position: static; width: 100%; height: 100%; object-fit: contain; filter: none }
   #intro #toolSwitchName { white-space: normal; text-align: left; line-height: 1.15 }
   #intro p:not(:empty), #tx-formats {
-    font: 400 15px/1.5 var(--sans); color: var(--soft); letter-spacing: -.012em;
+    font: 400 14px/1.5 var(--sans); color: var(--soft); letter-spacing: -.012em;
   }
   #intro p:not(:empty) { display: block; margin-top: 14px }
   /* The line says what the tool does. It goes once a file is open. */
@@ -134,7 +134,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
     margin-bottom: 20px;
     text-align: left;
     color: var(--soft);
-    font: 400 15px/1.5 var(--sans);
+    font: 400 14px/1.5 var(--sans);
     letter-spacing: -.012em;
   }
   #tx-formats {
@@ -164,7 +164,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   #tx-output { max-height: max(220px, 100svh - 536px) }
   .tx-trouble[data-source="file"]:has(#tx-recovery:not([hidden]) > #tx-discard[hidden]) {
     box-shadow: inset 0 0 0 1px var(--line-strong);
-    #tx-retry { padding: 0 24px; border-radius: 12px; background: var(--field); font: 500 14px var(--sans) }
+    #tx-retry { padding: 0 12px; border-radius: 12px; background: var(--field); font: 500 14px var(--sans) }
   }
   #tx-progDeck {
     gap: 12px;
@@ -226,7 +226,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
 .standalone #app.recording .tx-sub {
   grid-area: 1 / 1;
   color: var(--text);
-  font-weight: 550;
+  font-weight: 560;
 }
 .standalone #app.recording .meter {
   grid-area: 1 / 2;
@@ -238,6 +238,14 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
 .standalone #app.recording .meter i { background: var(--pale); max-height: 22px }
 .standalone #app.recording #tx-cancel { color: var(--soft); padding-bottom: 12px }
 
+/* The name of the job needs the width, so it goes under the reason. */
+@media (max-width: 480px) {
+  .standalone [data-panel="transcribe"] .tx-trouble[data-source="file"]:has(#tx-recovery:not([hidden]) > #tx-discard[hidden]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    #tx-retry { width: 100%; justify-content: center }
+  }
+}
 @media (max-width: 380px) {
   .standalone [data-panel="transcribe"] .tx-foot { font-size: 12px }
   .standalone [data-panel="transcribe"] .tx-actions .cap svg { display: block; width: 16px }
@@ -269,7 +277,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
 #tx-help #tool-guide { margin: 0; padding: 0; border: none; font: inherit; color: var(--soft) }
 #tx-help #tool-guide :is(details:not(.guide-links), nav) { display: none }
 #tx-help #tool-guide h2 { font-size: 20px; margin-bottom: 8px }
-#tx-help #tool-guide h3 { font-size: 15px }
+#tx-help #tool-guide h3 { font-size: 14px }
 #tx-help #tool-guide li { margin-block: 8px }
 #tx-help > p { margin: 8px 0; color: var(--td-quiet); font-size: 13px }
 #tx-help .sb-left {
@@ -287,7 +295,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
 .standalone .saved-models ul { margin: 14px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--td-line) }
 .standalone .saved-models ul:empty { display: none }
 .standalone .saved-models li { margin: 0; padding: 14px 0 0; border: 0 }
-.standalone .saved-models li strong { display: block; margin-bottom: 3px; font-weight: 600 }
+.standalone .saved-models li strong { display: block; margin-bottom: 3px; font-weight: 560 }
 .standalone .saved-models li .note { margin: 0 0 2px }
 .standalone .saved-models .rail { display: flex; gap: 8px; margin-top: 12px }
 .standalone .saved-models .rail button { flex: 1; margin: 0 }
@@ -335,7 +343,7 @@ body.standalone:has(main[data-panel]:not([data-panel="home"], [hidden])) {
   min-height: 8lh;
   padding: 8px 10px;
   resize: vertical;
-  font: 400 17px/1.55 var(--sans);
+  font: 400 16px/1.55 var(--sans);
   color: var(--td-ink);
   background: var(--td-paper);
   border: 1px solid var(--td-line);

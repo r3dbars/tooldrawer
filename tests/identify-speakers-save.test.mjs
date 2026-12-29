@@ -137,7 +137,7 @@ test("identify-speakers save and unsaved-edit protection", async (suite) => {
   await suite.test("a recording becomes named turns, and every saved file holds them", async t => {
     const h = await openHarness(t);
     await h.load("dialogue.wav");
-    assert.doesNotMatch(h.container.textContent, /Could not finish processing/);
+    assert.doesNotMatch(h.container.textContent, /hit a problem and stopped/);
     h.renameFirst("Host");
     const second = h.container.querySelectorAll(".is-chip-name")[1];
     second.value = "Guest";

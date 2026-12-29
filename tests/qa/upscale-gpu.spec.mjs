@@ -53,7 +53,7 @@ async function enlarge(page) {
   expect(await studio.locator(".compare-frame").evaluate(e => e.offsetWidth)).toBe(332);
   await expect(studio.getByLabel("Zoom level")).toHaveText("4×");
   const png = await download(page, save, /\.png$/);
-  await expect(studio.getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+  await expect(studio.getByRole("button", { name: / again$/ })).toBeHidden();
   return png.toString("base64");
 }
 // Compare saved pictures level by level, where they are not clear.

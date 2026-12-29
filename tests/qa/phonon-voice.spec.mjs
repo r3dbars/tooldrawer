@@ -91,8 +91,8 @@ test("@voice Phonon 31M lists all 42 voices, loads pinned Q8, speaks and switche
     // Open the voice picker and confirm all 42 Phonon voices + section headings are present.
     await page.locator(".voices summary").click();
     await expect(page.locator("#v-keys .quick-label")).toContainText([
-      "Natural voices · US",
-      "Natural voices · UK",
+      "Natural US voices",
+      "Natural UK voices",
       "Character voices",
       "Quick voices",
     ]);

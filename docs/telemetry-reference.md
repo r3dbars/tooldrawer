@@ -653,14 +653,14 @@ When a local model fails to load, the shared engine picks the message from the f
 
 | Codes | Message |
 | --- | --- |
-| `fetch_failed`, `offline`, `timeout`, `stalled`, `connection_reset`, `dns_failed`, `tls_failed`, `http_408`, `http_429`, `http_5xx` and the listed 5xx codes | "Could not download the local model. Check your connection and try again." |
+| `fetch_failed`, `offline`, `timeout`, `stalled`, `connection_reset`, `dns_failed`, `tls_failed`, `http_408`, `http_429`, `http_5xx` and the listed 5xx codes | "The model couldn’t download. Check your connection and try again." |
 | `truncated` | "The model download was interrupted. Check your connection and try again." |
 | Other `http_4*` | "The model server refused the download. Try again later." |
-| `cors_blocked`, `csp_blocked`, `blocked_by_client`, `redirect_blocked`, `sandbox_blocked`, `security_error` | "This view blocked the model download. Open the tool in your browser." |
-| `module_load_failed` | "Could not load the model code. Retry or open the tool in your browser." |
+| `cors_blocked`, `csp_blocked`, `blocked_by_client`, `redirect_blocked`, `sandbox_blocked`, `security_error` | "This chat blocked the model download. Open the tool in your browser." |
+| `module_load_failed` | "Part of the model couldn’t load. Try again, or open the tool in your browser." |
 | `hash_mismatch`, `size_mismatch` | "The model download was damaged. Try again." |
 | Storage quota | "There isn’t enough browser storage for the model. Free up space and try again." No code. |
-| Anything else | "The local model stopped. Retry or open the tool in your browser." Code shown unless `unknown`. |
+| Anything else | "The model stopped. Try again, or open the tool in your browser." Code shown unless `unknown`. |
 
 Frame errors and stall messages keep their own wording with no code. Retry and GPU-to-CPU decisions still use the older broad network check, so behavior did not change.
 

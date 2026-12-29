@@ -55,7 +55,7 @@ for (const [id, bucket, first, second, save] of [
       if (id === "remove-music" && as === "two") await page.getByRole("dialog").getByRole("button", { name: "Replace tracks", exact: true }).click();
       await expect(panel.locator(".filename")).toContainText(as, { timeout: 60_000 });
       await expect(panel.getByRole("button", { name: "Cancel", exact: true })).toBeHidden({ timeout: 120_000 });
-      await expect(panel.getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+      await expect(panel.getByRole("button", { name: / again$/ })).toBeHidden();
       // The save has its own short limit, so it starts only once the job is done.
       await expect(button).toBeEnabled({ timeout: 120_000 });
       await expect(panel.getByRole("button", { name: "Cancel", exact: true })).toBeHidden();

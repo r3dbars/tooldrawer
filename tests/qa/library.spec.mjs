@@ -102,7 +102,7 @@ for (const focused of [true, false]) {
       await expect(main.locator(".lib-open strong").nth(0)).toHaveText("Make a voiceover from a script");
       await expect(main.locator(".lib-open strong").nth(2)).toHaveText("Remove a photo background");
     }
-    await expect(main).toContainText("No extra subscription");
+    await expect(main).toContainText("Choose files here to process them on your device.");
     // The active filter's underline is a straight line, not an arc under "All".
     expect(await main.locator(".lib-filters button").evaluateAll(tabs => tabs.map(tab => {
       const s = getComputedStyle(tab);
@@ -131,7 +131,7 @@ for (const focused of [true, false]) {
       await search.press("Enter");
       await expect(main).toHaveAttribute("data-panel", "home");
     } else {
-      await expect(main.locator(".lib-open").first()).toContainText("English voices · WAV");
+      await expect(main.locator(".lib-open").first()).toContainText("English voices, WAV");
     }
     await search.fill("voice memo");
     await main.getByRole("button", { name: "Favorite Speech to Text" }).click();

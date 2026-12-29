@@ -29,7 +29,7 @@ export function placeMarker(span, pin, m, duration, clipTime) {
   span.style.left = `${startPct.toFixed(2)}%`;
   span.style.width = `${Math.max(0.8, endPct - startPct).toFixed(2)}%`;
   pin.setAttribute("aria-label", `Jump to moment ${m.rank} at ${clipTime(m.start)} (${m.reason})`);
-  pin.title = `${clipTime(m.start)} · ${m.reason}`;
+  pin.title = `Moment ${m.rank}, ${clipTime(m.start)}`;
 }
 
 /** Draws a stretch and a pin for every moment. Returns them in the same order. `pick` gets the index of a pressed pin. */

@@ -83,7 +83,7 @@ test("@site @desktop Image Generator drops the accepted download offer and keeps
   const stages = [
     [{ transfer: { received: total / 2, total } }, "Downloading model. Cancel to resume later."],
     [{ status: "Reading your description…", ready: true, revision }, "Reading your description…"],
-    [{ status: "Drawing · Step 2 of 4" }, "Drawing · Step 2 of 4"],
+    [{ status: "Drawing, step 2 of 4" }, "Drawing, step 2 of 4"],
     [{ status: "Finishing image…" }, "Finishing image…"],
   ];
   for (const [message, words] of stages) {
@@ -94,7 +94,7 @@ test("@site @desktop Image Generator drops the accepted download offer and keeps
     expect(await cancel.boundingBox()).toEqual(place);
   }
   await reply(page, drawn(512, 512));
-  await expect(status(page)).toHaveText("512 × 512 PNG · Created on this device with the 4.04 GB model");
+  await expect(status(page)).toHaveText("512 × 512 PNG. Created on this device with the 4.04 GB model");
   await expect(button(page, "Generate image")).toBeEnabled();
 });
 
@@ -193,7 +193,7 @@ test("@site @desktop Clear cache deletes a saved image model after a beta ends, 
   const clear = page.locator("#clearCacheBtn"), line = page.locator("#cacheInfo");
   const press = async answer => {
     await clear.click();
-    const box = page.getByRole("dialog", { name: "including the image model" });
+    const box = page.getByRole("group", { name: "including the image model" });
     await box.getByRole("button", { name: answer, exact: true }).click();
     await expect(box).toHaveCount(0);
     await expect(clear).toBeEnabled({ timeout: 15_000 });

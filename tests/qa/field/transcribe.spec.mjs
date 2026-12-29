@@ -312,7 +312,7 @@ test("@transcribe @error Retry replaces a broken cached sample and the next visi
   await sample.click();
   await expect(page.locator("#tx-err")).toContainText("Could not read");
   expect(requests).toBe(0);
-  await page.locator("#tx-recovery").getByRole("button", { name: "Retry" }).click();
+  await page.locator("#tx-recovery").getByRole("button", { name: / again$/ }).click();
   await expect(output).toContainText(/your country/i, { timeout: 90_000 });
   await expect(page.locator("#tx-recovery")).toBeHidden();
   expect(requests).toBe(1);

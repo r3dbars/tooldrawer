@@ -29,7 +29,7 @@ export const header = `
       <a class="wide" href="#ask">Use it in ChatGPT or Claude</a>
       <a class="ic github" href="${REPO}" aria-label="Source code on GitHub">${app.github}</a>
       <button class="ic" id="snd" aria-pressed="false" aria-label="Sounds">${icon.sound}</button>
-      <button class="pill" id="pull" aria-expanded="false" aria-controls="drawer" aria-label="Open the tool drawer"><span>Open</span><span>Close</span></button>
+      <button class="pill" id="pull" aria-expanded="false" aria-controls="drawer" aria-label="Tools. Open the tool drawer"><span>Tools</span><span>Close</span></button>
     </nav>
   </div>
   <nav id="drawer" aria-label="Featured tools and directory" inert>

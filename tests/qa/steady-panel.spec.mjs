@@ -59,7 +59,7 @@ test("a save says so on the pressed button and a second photo steps in front of 
   await over();
   await expect(studio.locator(".output")).toHaveCSS("opacity", "1");
   await studio.locator('input[type="file"]').setInputFiles({ ...broken, buffer: Buffer.alloc(0) });
-  await expect(box).toContainText("Empty file.");
+  await expect(box).toContainText("This file is empty.");
   await over();
 });
 

@@ -837,7 +837,7 @@ async function runBuild({ force = false } = {}) {
       return "/" + path.basename(hit[0]);
     };
     const { toolStyles, files: homeFiles, ...design } = await siteAssets(ui, minifyCss, appBuild, chunkOf);
-    const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + minifyCss(ui("atelier/guides.css")) + toolStyles;
+    const siteCss = css + minifyCss(ui("add-modal.css") + ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     // Initialize the modules immediately. src/ui/embedded.js waits for the
     // stylesheet before it builds the panel. Wrap the bundle in a

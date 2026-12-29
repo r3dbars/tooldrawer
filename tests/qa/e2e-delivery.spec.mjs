@@ -151,7 +151,7 @@ for (const { id } of liveTools) for (const surface of ["website", "card"]) {
 
       const completed = ended(SUCCESS);
       if (id !== "voice") network.blocked = false;
-      await press(root, id === "voice" ? /^(Try again|Play)/ : "Retry").click();
+      await press(root, id === "voice" ? /^(Read aloud again|Play)/ : / again$/).click();
       if (id === "voice") {
         await expect.poll(() => ended(FAILURE), { message: "the retry failed too", timeout: 180_000 }).toBe(2);
         if (!saves) return;

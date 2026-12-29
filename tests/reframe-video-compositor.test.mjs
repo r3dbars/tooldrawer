@@ -423,7 +423,7 @@ test("paintGuide highlights hovered faces and draws face label pills safely", ()
   // Speaking face ("a") gets a gold speaking dot inside its dark pill (in addition to 2 gold crop grips).
   assert.equal(hovered.fills.filter(f => f.color === "#a9b9ff").length, 3, "2 crop grips + 1 speaking dot");
 
-  // Hovering the active speaker appends " · Speaking" and uses a gold tint.
+  // Hovering the active speaker appends ", speaking" and uses a gold tint.
   const hoveredSpeaker = new RichCanvas(960, 540);
   paintGuide(hoveredSpeaker, sample, LAYOUTS.single, twoFaces, 960, 540, {
     selectedTrackId: "a",
@@ -431,7 +431,7 @@ test("paintGuide highlights hovered faces and draws face label pills safely", ()
     showFaceLabels: true,
   });
   assert.ok(hoveredSpeaker.fills.some(f => f.color === "rgba(169,185,255,0.16)"), "hovered chosen face gets gold tint");
-  assert.deepEqual(hoveredSpeaker.labels.map(l => l.text), ["Left · Speaking", "Right"]);
+  assert.deepEqual(hoveredSpeaker.labels.map(l => l.text), ["Left, speaking", "Right"]);
 
   // 3 faces and 4 faces positional pills.
   const three = new Canvas(960, 540);
@@ -582,7 +582,7 @@ test("createReframePlayer paints visible guide by default, tracks face hover, se
     assert.equal(guide.strokes.filter(s => s.color === "#ffffff" && s.dashed).length, 1, "pointerleave restores dashed face");
     guide.labels.length = 0;
     host.children[0].dispatch("focus");
-    assert.deepEqual(guide.labels.map(l => l.text), ["Left · Speaking", "Right"], "focus highlights active speaker label");
+    assert.deepEqual(guide.labels.map(l => l.text), ["Left, speaking", "Right"], "focus highlights active speaker label");
     guide.labels.length = 0;
     host.children[0].dispatch("blur");
     assert.deepEqual(guide.labels.map(l => l.text), ["Left", "Right"], "blur clears focus highlight");

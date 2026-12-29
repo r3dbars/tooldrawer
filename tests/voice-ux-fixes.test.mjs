@@ -163,7 +163,7 @@ test("standalone errors never tell browser users to open in a browser, while non
     cleanup();
   }
 
-  // Non-restricted chat error offers Try again + browser link
+  // Non-restricted chat error offers Read aloud again + browser link
   {
     let fail = true;
     const { container, tool, getWorkerCalls } = createVoiceHarness(t, {
@@ -185,14 +185,14 @@ test("standalone errors never tell browser users to open in a browser, while non
     assert.equal(errEl.hidden, false);
     assert.ok(errEl.querySelector("a"), "chat error should include browserLink()");
     const retryBtn = errEl.querySelector("button");
-    assert.ok(retryBtn, "chat error should include a Try again button");
-    assert.equal(retryBtn.textContent, "Try again");
+    assert.ok(retryBtn, "chat error should include a Read aloud again button");
+    assert.equal(retryBtn.textContent, "Read aloud again");
 
     const before = getWorkerCalls();
     fail = false;
     retryBtn.click();
     await flush(80);
-    assert.ok(getWorkerCalls() > before, "Try again button should retry synthesis");
+    assert.ok(getWorkerCalls() > before, "Read aloud again should retry synthesis");
     assert.equal(errEl.hidden, true);
   }
 });
@@ -305,9 +305,9 @@ test("words the voice cannot read are named before Play and never sent to the mo
 test("a one-word script never says it lasts 0:00, and the voice cards say the country once", async t => {
   const { container, tool } = createVoiceHarness(t);
   tool.applyInput({ text: "Hi" });
-  assert.equal(container.querySelector("#v-tot").textContent, "≈ 0:01");
+  assert.equal(container.querySelector("#v-tot").textContent, "About 0:01");
   const heart = container.querySelector("#v-keys").querySelectorAll(".key")[0];
-  assert.equal(heart.querySelector(".ktone").textContent, "Warm · US");
+  assert.equal(heart.querySelector(".ktone").textContent, "Warm, US");
   assert.equal(heart.getAttribute("aria-checked"), "true");
 });
 

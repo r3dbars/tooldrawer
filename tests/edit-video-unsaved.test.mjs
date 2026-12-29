@@ -212,10 +212,10 @@ test("retrying a transient replacement failure still guards surviving unsaved ed
   assert.equal(name(), "one.mp4");
   assert.equal(container.querySelector(".ev"), originalEditor);
   assert.equal(leaving(), true);
-  assert.equal(button("Retry").hidden, false);
+  assert.equal(button("Transcribe again").hidden, false);
 
   // Clicking Retry asks again because one.mp4's unsaved edits survived.
-  button("Retry").click();
+  button("Transcribe again").click();
   assert.match(dialog().textContent, /^Open another video and lose your edits\?/);
   answer("Keep editing");
   assert.equal(attempts, 1, "Keep editing cancels the retry");
@@ -224,7 +224,7 @@ test("retrying a transient replacement failure still guards surviving unsaved ed
 
   // Confirming Retry once the failure clears commits flaky.mp4 cleanly.
   fake.openVideo = goodOpen;
-  button("Retry").click();
+  button("Transcribe again").click();
   answer("Discard edits");
   await until(() => container.querySelector(".ev") !== originalEditor && !container.querySelector(".output").inert);
   assert.equal(name(), "flaky.mp4");

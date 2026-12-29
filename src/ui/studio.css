@@ -4,7 +4,7 @@
   display: grid;
   gap: 14px;
   grid-template-columns: minmax(0, 1fr);
-  font: 500 15px/1.4 var(--sans);
+  font: 500 14px/1.4 var(--sans);
   color: var(--text);
   --panel-height: 100vh;
   --edge: var(--line-strong);
@@ -83,7 +83,7 @@ body:not(.standalone) .studio {--drop: 4px}
   border-radius: 12px;
   background: var(--text);
   color: var(--card);
-  font: 600 16px/1.2 var(--sans);
+  font: 560 16px/1.2 var(--sans);
   letter-spacing: -.015em;
   text-wrap: balance;
 }
@@ -102,7 +102,7 @@ body:not(.standalone) .studio {--drop: 4px}
 }
 .pick small {
   display: block;
-  font: 480 14px/1.45 var(--sans);
+  font: 400 14px/1.45 var(--sans);
   text-wrap: balance;
   color: var(--mute);
   letter-spacing: -.01em;
@@ -119,7 +119,7 @@ body:not(.standalone) .studio {--drop: 4px}
   .output > [role=group] { flex-wrap: nowrap; padding: 4px; gap: 3px; background: var(--card-2); border-radius: 14px }
   .output > [role=group] button {
     min-width: 0; padding-inline: 2px; border: 1px solid transparent;
-    font: 550 clamp(13px, 4vw, 15px) var(--sans);
+    font: 560 14px var(--sans); border-radius: 10px;
     background: transparent; color: var(--mute); box-shadow: none;
   }
   .playback { padding: 8px 12px; background: var(--card-2); border-radius: 16px; gap: 6px }
@@ -176,7 +176,7 @@ body:not(.standalone) .studio {--drop: 4px}
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font: 610 14px var(--sans);
+  font: 560 14px var(--sans);
   color: var(--mute);
 }
 .studio .filename + button {
@@ -197,7 +197,7 @@ body:not(.standalone) .studio {--drop: 4px}
   color: var(--text);
   box-shadow: var(--raise);
   background: var(--card-2);
-  font: 600 14px/1.3 var(--sans);
+  font: 560 14px/1.3 var(--sans);
   letter-spacing: -0.015em;
   transition:
     filter 0.15s,
@@ -306,14 +306,13 @@ body:not(.standalone) .studio {--drop: 4px}
   gap:10px;
   background:var(--card-2);
   border:1px solid var(--line);
-  border-radius:14px;
+  border-radius:12px;
   padding:10px 12px;
 }
 .studio .activity:has(progress:not([hidden])) {
   position:sticky;
   bottom:max(10px,env(safe-area-inset-bottom));
   z-index:3;
-  box-shadow:0 6px 18px -9px #21104a55;
 }
 /* Nothing here answers until the job is done, so it looks that way. A job that ends at once doesn't blink. */
 .studio > :is(.intake, .output) { transition: opacity .15s }
@@ -334,7 +333,7 @@ body:not(.standalone) .studio {--drop: 4px}
   color:var(--text);
   background:var(--card-2);
   border:1px solid var(--line-strong);
-  font:550 14px var(--sans);
+  font:560 14px var(--sans);
   white-space:nowrap;
   box-shadow:0 5px 16px #0003;
   pointer-events:none;
@@ -432,7 +431,7 @@ html body #saveNotice.above:not(:empty) {
   width: 46px;
   height: 46px;
   padding: 0;
-  font: 700 18px/1 var(--sans);
+  font: 560 18px/1 var(--sans);
   border: 0;
   color: var(--card);
   background: var(--text);
@@ -450,7 +449,7 @@ html body #saveNotice.above:not(:empty) {
 .studio .playback .plot {
   position: relative;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: 12px;
   box-shadow: 0 0 0 1px var(--edge);
 }
 .studio .plot .needle {
@@ -479,7 +478,7 @@ html body #saveNotice.above:not(:empty) {
   border: 0;
   background: none;
   color: var(--purple-ink);
-  font: 620 14px/1.3 var(--sans);
+  font: 560 14px/1.3 var(--sans);
   letter-spacing: -.02em;
   justify-self: center;
   min-height: 44px;
@@ -512,7 +511,7 @@ html body #saveNotice.above:not(:empty) {
   color: var(--text);
   background: var(--card);
   border: 1px solid var(--line-strong);
-  border-radius: 20px;
+  border-radius: 18px;
 }
 .host-save .studio { padding: 16px }
 .host-save textarea.paper { min-height: 76px }
@@ -537,7 +536,7 @@ html body #saveNotice.above:not(:empty) {
 .host-save .rail .note { flex-basis: 100%; text-align: left }
 
 /* A short yes or no question, from components/ask.js. */
-.host-save.ask { box-sizing: border-box; background: light-dark(#fff, #0f1014); padding: 20px; border-radius: 18px; font: 400 15px/1.45 var(--sans) }
+.host-save.ask { box-sizing: border-box; background: light-dark(#fff, #0f1014); padding: 20px; font: 400 14px/1.45 var(--sans) }
 .host-save.ask::backdrop { background: #11111488 }
 .ask h2 { margin: 0 0 6px; font: 560 18px/1.3 var(--sans); text-wrap: balance }
 .ask p { margin: 0 0 18px; color: var(--mute) }
@@ -547,7 +546,7 @@ html body #saveNotice.above:not(:empty) {
   min-height: 46px;
   border: 0;
   border-radius: 12px;
-  font: 600 15px var(--sans);
+  font: 560 14px var(--sans);
   background: var(--card-2);
   color: var(--text);
   cursor: pointer;
@@ -560,9 +559,9 @@ html body #saveNotice.above:not(:empty) {
   min-width: 0;
   border-top: 1px solid var(--line);
   color: var(--text);
-  font: 500 15px/1.45 var(--sans);
+  font: 500 14px/1.45 var(--sans);
 }
-.quote-review summary { min-height: 44px; padding-block: 12px; font-weight: 600 }
+.quote-review summary { min-height: 44px; padding-block: 12px; font-weight: 560 }
 .quote-review small { display: block; color: var(--mute); font-size: 13px }
 .quote-review textarea.paper {
   display: block;
@@ -580,16 +579,16 @@ html body #saveNotice.above:not(:empty) {
   -webkit-user-select: text;
 }
 .quote-review :focus-visible { outline: 2px solid var(--pale); outline-offset: 2px }
-.quote-result { display: block; font-weight: 650 }
+.quote-result { display: block; font-weight: 560 }
 .quote-context { margin: 6px 0; color: var(--soft); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text }
 .quote-context mark { background: #a9b9ff; color: #050506; border-radius: 3px }
-.studio .photo-preview {display:block;width:100%;height:auto;max-width:540px;justify-self:center;border-radius:14px}
+.studio .photo-preview {display:block;width:100%;height:auto;max-width:540px;justify-self:center;border-radius:12px}
 .studio .photo-range {display:grid;align-items:center;grid-template-columns:66px minmax(0,1fr);gap:12px;min-height:44px}
 .studio .photo-range input {height:44px;margin:0}
 .studio .enlargement {
   overflow: auto;
   max-height: calc(var(--panel-height) * .45);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--well);
   overscroll-behavior: contain;
 }
@@ -608,15 +607,15 @@ html body #saveNotice.above:not(:empty) {
 .library button,.hd button.brand {cursor:pointer}
 .library button {background:none;border:0;padding:0;box-shadow:none;min-height:42px;color:var(--text)}
 .lib-filters {display:flex;gap:18px;border-bottom:1px solid var(--line)}
-.lib-filters button {font-weight:600;font-size:13px;color:var(--mute);border-radius:0;border-bottom:2px solid transparent}
+.lib-filters button {font-weight:560;font-size:13px;color:var(--mute);border-radius:0;border-bottom:2px solid transparent}
 .lib-filters button[aria-pressed=true] {border-color:var(--purple);color:var(--purple-ink)}
-.lib-results {max-height:374px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.lib-results {max-height:374px;overflow:auto;overscroll-behavior:contain}
 .library h3 {font-size:12px;color:var(--dim);margin:15px 0 3px}
 .lib-row {display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--line)}
 .library .lib-open {display:flex;align-items:center;flex:1;min-width:0;text-align:left;line-height:1.35}
 .lib-open strong,.lib-open small {display:block;overflow-wrap:anywhere}
 .lib-open small {margin-top:2px;font-size:12px}
-.library .lib-size {color:var(--mute);font-size:11px}
+.library .lib-size {color:var(--mute);font-size:12px}
 .library .lib-star {width:42px;font-size:19px;color:var(--dim)}
 .library :focus-visible {outline:2px solid var(--pale);outline-offset:-2px}
 .library summary {padding-top:14px;font-size:13px}
@@ -625,7 +624,7 @@ html body #saveNotice.above:not(:empty) {
 .hd button.brand {border:0;padding:0;background:none}
 
 .studio .photo-range:has(input[type=number]){grid-template-columns:auto auto 1fr;gap:8px}
-.photo-range input[type=number]{width:6em;flex:none;padding:6px;color:var(--text);background:var(--field);border:1px solid var(--line-strong);border-radius:8px;font:inherit}
+.photo-range input[type=number]{width:6em;flex:none;padding:6px;color:var(--text);background:var(--field);border:1px solid var(--line-strong);border-radius:12px;font:inherit}
 /* 16px on phones, so focusing the field does not zoom the page */
 @media (max-width:640px),(pointer:coarse){.photo-range input[type=number]{font-size:16px}}
 

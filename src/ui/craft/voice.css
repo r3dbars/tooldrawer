@@ -37,6 +37,18 @@
   color: var(--td-accent);
   text-decoration-color: var(--td-accent);
 }
+/* These boxes sit inside the card, so the fill alone marks them. Focus and the
+   picked voice keep their outline. */
+body.standalone #app [data-panel="voice"] {
+  & .script-sheet:not(:has(textarea:focus, :focus-visible)) { box-shadow: none }
+  & .voices summary, & .voice-row:not(:has([aria-checked="true"])) { border-color: transparent }
+  /* The list has 2px of room for outlines. Keep its cards on the card's edges. */
+  & #v-keys { margin-inline: -2px }
+  & #v-keys, & #v-reader, & #v-editor {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+}
 /* The card's outline and tint show the picked voice. */
 :where(body.standalone) #v-keys .key[aria-checked="true"] {
   background: none;

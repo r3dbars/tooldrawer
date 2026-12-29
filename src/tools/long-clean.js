@@ -9,7 +9,7 @@ import { MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB } from "./limits.js";
 
 // PEAK: samples behind one bar of the timeline.
 const RATE = 48000, SECONDS = 20, PEAK = 4800;
-const tooLong = () => Object.assign(new Error(`Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`), { code: "too_large" });
+const tooLong = () => Object.assign(new Error(`This recording is over ${MAX_CLEAN_AUDIO_HOURS} hours. Choose a shorter one, or trim it first.`), { code: "too_large" });
 
 // Chrome may smooth over small timestamp gaps in AAC. Each AAC access
 // unit decodes to one buffer. Use the container clock so gaps don't add

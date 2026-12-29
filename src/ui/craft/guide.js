@@ -26,8 +26,7 @@ function showHelpButton(guide) {
     dialog.setAttribute("aria-label", help.textContent);
     dialog.setAttribute("closedby", "any");
     dialog.innerHTML = `
-      <form method="dialog"><button class="x-btn" aria-label="Close" autofocus>${cross}</button></form>
-      <p>Clearing the cache removes downloaded files for all ToolDrawer tools. They’ll download again when needed.</p>`;
+      <form method="dialog"><button class="x-btn" aria-label="Close" autofocus>${cross}</button></form>`;
     help.onclick = openHelp;
     dialog.addEventListener("close", () => closed?.());
     // The first heading sits beside Close. Once it has gone, Close gets a strip that text passes under.

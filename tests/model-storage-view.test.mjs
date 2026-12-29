@@ -52,7 +52,7 @@ test("browser scope, measured bytes and unknown storage stay distinct from missi
     { ...ready, id: "e", label: "Sun", state: "missing" }], () => assert.fail("unexpected removal"));
   assert.match(root.textContent, /Checking storage/);
   await tick();
-  assert.match(root.textContent, /download it again.*Downloaded · 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
+  assert.match(root.textContent, /download it again.*Downloaded, 2 GB.*250 MB of 1 GB.*Storage unavailable.*Not yet verified/);
   assert.doesNotMatch(root.textContent, /Sun/);
   assert.equal(action("Remove Cloud"), undefined);
   assert.ok(action("Remove Moon"));
@@ -185,7 +185,7 @@ test("mixed inventory respects per-entry restrictions and leaves Clear cache int
   details.open = true;
   await details.ontoggle();
   assert.equal(details.find("button", "Remove Ink"), undefined);
-  assert.match(details.textContent, /Ink.*Individual removal unavailable/);
+  assert.match(details.textContent, /Ink.*can’t be removed on its own/);
   details.find("button", "Remove Sketch").onclick();
   const stale = details.find("button", "Remove model Sketch");
   events.dispatchEvent(new Event("click"));

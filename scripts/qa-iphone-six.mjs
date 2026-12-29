@@ -672,7 +672,7 @@ export const FLOWS = {
     // Stop waiting as soon as the panel gives up, or the page reloads because the phone ran out of memory.
     const found = $(".ev-text", '?.querySelector("[data-i]")'), says = $(".activity .readout", '?.textContent.trim() || ""');
     const stopped = `([...document.querySelectorAll(${JSON.stringify(main + " .activity button")})]
-      .some(b => b.textContent.trim() === "Retry" && b.getClientRects().length) || /can.t edit video/.test(${says}))`;
+      .some(b => / again$/.test(b.textContent) && b.getClientRects().length) || /can.t edit video/.test(${says}))`;
     await s.until(`!window.__six || ${found} || ${stopped}`, VIDEO_COLD, 1000);
     const state = await s.js(`return { reloaded: !window.__six, ready: !!(${found}), says: ${says} }`);
     if (state.reloaded) throw Error("the page reloaded during the analysis");
@@ -744,7 +744,7 @@ export const FLOWS = {
     row.step = "preview ready";
     const says = $(".activity .readout", '?.textContent.trim() || ""');
     const stopped = `([...document.querySelectorAll(${JSON.stringify(main + " .activity button")})]
-      .some(b => b.textContent.trim() === "Retry" && b.getClientRects().length) || /can.t save/.test(${says}))`;
+      .some(b => / again$/.test(b.textContent) && b.getClientRects().length) || /can.t save/.test(${says}))`;
     await s.until(`!window.__six || ${$(".rf")} || ${stopped}`, 2 * 60000, 500);
     const state = await s.js(`return { reloaded: !window.__six, ready: !!${$(".rf")}, says: ${says} }`);
     if (state.reloaded) throw Error("the page reloaded while the sample was opening");

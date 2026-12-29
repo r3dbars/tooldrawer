@@ -154,14 +154,14 @@ export function renderChunkRecovery(
     : switching
       ? `ToolDrawer may have updated. Reload to open ${toolLabel || "this tool"}. Unsaved work in this tab will be lost.`
       : embedded && !canReload
-        ? "This tool couldn\u2019t finish loading. Try again, or reopen the panel."
+        ? "The connection may have dropped. Load it again, or reopen the panel."
         : "ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";
 
   const action = doc.createElement("button");
   action.type = "button";
   action.className = "hw-btn primary";
   if (onRetry && (!canReload || (embedded && !switching))) {
-    action.textContent = "Try again";
+    action.textContent = "Load again";
     action.addEventListener("click", () => onRetry());
   } else {
     action.textContent = "Reload";

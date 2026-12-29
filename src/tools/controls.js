@@ -291,7 +291,7 @@ export function actions(ctx, area, name) {
       if (attempt !== revision) return;
       area.hidden = false;
       area.select();
-      copy.textContent = "Select & copy";
+      copy.textContent = "Select and copy";
     }
     timer = setTimeout(resetCopy, 1800);
   });

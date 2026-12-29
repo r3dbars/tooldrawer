@@ -1359,8 +1359,10 @@ const panelDisclosure = " Share tool use, in more detail than card diagnostics: 
 function syncPanelControls() {
   for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();
   if (diagnosticButton) {
-    diagnosticHeading.textContent = "Card diagnostics · " + (visit ? "on" : "off");
+    diagnosticHeading.textContent = "Card diagnostics: " + (visit ? "on" : "off");
     diagnosticButton.textContent = visit ? "Turn off diagnostics" : "Turn on diagnostics";
+    // The heading already shows it. This tells a screen reader.
+    diagnosticStatus.className = "sr-only";
     diagnosticStatus.textContent = visit ? "Diagnostics on" : "Diagnostics off";
   }
 }
@@ -1376,7 +1378,10 @@ function setPanelReporting(on, limited = false) {
   enable(on);
   if (keep && visit) binding = keep;
   syncPanelControls();
-  if (on && !visit && diagnosticStatus) diagnosticStatus.textContent = "Couldn’t start diagnostics in this card.";
+  if (on && !visit && diagnosticStatus) {
+    diagnosticStatus.className = "";
+    diagnosticStatus.textContent = "Couldn’t start diagnostics in this card.";
+  }
   metric("page_viewed", "panel");
   if (capabilities) metric("host", "connected", capabilities);
   // The tool opened before reporting started. Name it once for this view.

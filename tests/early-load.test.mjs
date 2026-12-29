@@ -360,7 +360,7 @@ test("a lost connection reads the same in the Audio Enhancer, and the next try d
   t.after(() => { globalThis.fetch = real; });
   globalThis.fetch = async (url) => { asked.push(String(url)); throw new TypeError("Failed to fetch"); };
   const ctx = { signal: new AbortController().signal, status() {} };
-  const wanted = { message: /^Could not download the local model\. Check your connection.*\(Code: fetch_failed\)$/ };
+  const wanted = { message: /^The model couldn’t download\. Check your connection.*\(Code: fetch_failed\)$/ };
   await assert.rejects(prepareNoise(ctx), wanted);
   const first = asked.length;
   assert.ok(first > 0);

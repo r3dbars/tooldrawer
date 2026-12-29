@@ -202,7 +202,7 @@ export function installHostDownloads(app, state = {}) {
         // The host protocol still requires a single base64 string. Warn
         // before allocating that copy and offer a low-memory alternative.
         if (!isText && blob.size >= 32 * 1024 * 1024) {
-          message.append(" This " + Math.ceil(blob.size / 1048576) + " MiB file needs extra memory. To save outside chat, rerun in ");
+          message.append(" This " + Math.ceil(blob.size / 1e6) + " MB file needs extra memory. To save outside chat, rerun in ");
           const large = browserLink(app, document.querySelector("main:not([hidden])").dataset.panel, state.browserQuery);
           large.setAttribute("data-td-control", "delivery.large_file_browser");
           message.append(large, ".");

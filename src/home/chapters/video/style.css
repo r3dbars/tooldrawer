@@ -13,7 +13,7 @@
 
 /* What the host says. In the quiet layout the ums are crossed out. In the held one they are 3D letters, and these only keep their place. */
 .video .talk{grid-area:2/1/3/3;max-width:calc(17*var(--word))}
-.video .lines{font-size:var(--word);line-height:1.34;letter-spacing:-.04em;font-weight:540;text-wrap:balance}
+.video .lines{font-size:var(--word);line-height:1.34;letter-spacing:-.04em;font-weight:560;text-wrap:balance}
 .video .lines del{color:var(--hot);text-decoration-thickness:.09em}
 .video :is(.hole,.lines br){display:none}
 .video .count{margin-top:.7em}
@@ -26,8 +26,7 @@
 .video .play{min-width:118px}
 .video .play svg+svg,.video .play.on svg:first-child{display:none}
 .video .play.on svg+svg{display:block}
-.video .listen{grid-area:3/1/4/3;place-self:start;min-height:64px;min-width:15.400em;padding:0 26px;gap:12px;border-radius:16px;font-size:clamp(18px,1.350vw,25px)}
-.video .listen svg{width:1.300em;height:1.300em}
+.video .listen{grid-area:3/1/4/3;place-self:start;min-width:15.400em}
 
 /* The finished clip. A unit of cqw is a hundredth of its width. */
 .video .clip{position:relative;container-type:size;grid-column:3;grid-row:1/4;justify-self:center;align-self:end;width:min(100%,calc(66svh*9/16));aspect-ratio:9/16}
@@ -62,7 +61,7 @@
 .video .side{margin-top:16px}
 /* On a phone or a tablet the tool can't run, so there is no link. The small print says which tool it is and what it needs. */
 .video :is(.which,.where){display:none}
-@media(pointer:coarse){.video .go{display:none}.video .which{display:block;font-weight:600;color:var(--ink)}.video .where{display:inline}}
+@media(pointer:coarse){.video .go{display:none}.video .which{display:block;font-weight:560;color:var(--ink)}.video .where{display:inline}}
 
 @media(max-width:699px),(max-aspect-ratio:1/1){
   .video>.pin{display:flex;flex-direction:column;gap:30px}
@@ -161,7 +160,7 @@
     .lines{--step:1.280em}
     .count{max-width:10.5em;text-wrap:balance} /* so that no line of it is long enough to run into the host */
     .near{width:calc(66*var(--v));left:calc(50% - 19*var(--v));top:calc(100svh - var(--foot) - 58px - 57.5*var(--v))}
-    .listen{left:0;right:0;margin-inline:auto;width:max-content;bottom:calc(var(--foot) - 4px);min-height:58px;min-width:15.600em}
+    .listen{left:0;right:0;margin-inline:auto;width:max-content;bottom:calc(var(--foot) - 4px);min-width:15.600em}
     .foot{gap:14px}
     .side{flex-flow:row;gap:10px}
     .side .play{flex:none}
@@ -169,7 +168,7 @@
     .act:last-child .side .play{min-width:15.600em}
   }
   @media(max-width:379px){
-    .side .btn{font-size:15px;padding:0 11px;min-width:0}
+    .side .btn{font-size:14px;padding:0 11px;min-width:0}
   }
   /* A short phone: the name of the tool and what it does run on in one line, and the rest of the height is for the picture. */
   @media(max-width:699px) and (max-height:759px){
@@ -215,7 +214,7 @@
     @media(pointer:coarse){.foot .small,.which{display:block}.which::after{content:none}.does{display:none}}
   }
   /* The smallest of those: the words end above the button, and the button ends beside the clip. */
-  @media(max-height:339px) and (min-aspect-ratio:1/1){--top:84px;--big:36px;--low:12px;.talk{--y:calc(var(--below) + 10px)}.count{margin-top:.2em;font-size:14.5px}.side .btn{font-size:15px;padding:0 12px;min-width:0;min-height:46px}}
+  @media(max-height:339px) and (min-aspect-ratio:1/1){--top:84px;--big:36px;--low:12px;.talk{--y:calc(var(--below) + 10px)}.count{margin-top:.2em;font-size:14px}.side .btn{font-size:14px;padding:0 12px;min-width:0;min-height:46px}}
   /* The clip meets the pattern, and the words change lines. So both stand on whole cells of it, and nothing is ever half a pixel off. */
   @supports(width:round(1px,1px)){
     .clip{width:round(var(--w),var(--cell));height:round(var(--h),var(--cell));left:round(var(--l),var(--cell));top:round(var(--t),var(--cell))}

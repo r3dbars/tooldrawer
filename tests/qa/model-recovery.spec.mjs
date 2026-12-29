@@ -62,7 +62,7 @@ for (const id of ["cutout", "upscale"]) {
     const blocked = route => route.abort("namenotresolved");
     await context.route(MODELS, blocked);
     await sample(page, id);
-    const panel = studio(page, id), retry = panel.getByRole("button", { name: "Retry", exact: true });
+    const panel = studio(page, id), retry = panel.getByRole("button", { name: / again$/ });
     await expect(retry).toBeVisible({ timeout: 60_000 });
     await expect(panel.getByRole("status")).toHaveText("The model couldn’t download. Check your connection, then try again.");
     await context.unroute(MODELS, blocked);
@@ -96,7 +96,7 @@ test("@cutout @error a damaged saved model is replaced without the person notici
     if (later) await expect.poll(() => savedBytes(page, bucket, url), { timeout: 30_000 }).toBe(undefined);
     await studio(page, "cutout").locator(".intake .example").click();
     const png = await savedPng(page, "cutout");
-    await expect(studio(page, "cutout").getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+    await expect(studio(page, "cutout").getByRole("button", { name: / again$/ })).toBeHidden();
     realResult("cutout", png);
     expect(await savedBytes(page, bucket, url)).toBeGreaterThan(40e6);
   }
@@ -291,8 +291,8 @@ test("@embedded @cutout @upscale @error a card whose code hosts are blocked says
     const panel = page.frameLocator("iframe").locator(".studio:visible");
     await panel.locator(".intake .example").click();
     await expect(panel.getByRole("status").first()).toHaveText(
-      "Could not load the model code. Retry or open the tool in your browser. (Code: module_load_failed)", { timeout: 60_000 });
-    await expect(panel.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+      "Part of the model couldn’t load. Try again, or open the tool in your browser. (Code: module_load_failed)", { timeout: 60_000 });
+    await expect(panel.getByRole("button", { name: / again$/ })).toBeVisible();
   }
 });
 

@@ -48,6 +48,7 @@ async function clearLeftovers([name, clear]) {
 //   photo that will not work is turned away at once.
 // warm: the worker its jobs use. While the tool is open, it loads the runtime
 //   and, from weights this device already cached, the model itself.
+// again: what Retry says. It names the job.
 // promised: the sample that homepage demo links (#example) and task pages name.
 // A video tool also has supported (can this browser read and write video, asked
 //   before a video is chosen), its verb, and leftovers (the folder and how to clear it).
@@ -57,41 +58,42 @@ export const needs = {
     open: async (ctx, [file]) => { return (await import("./photos.js")).upscale(ctx, file); },
     check: async (ctx, [file]) => (await import("./photos.js")).checkUpscale(ctx, file),
     warm: "upscale",
-    promised: "Upscale the butterfly sample",
+    promised: "Upscale the butterfly sample", again: "Upscale again",
   },
   cutout: {
     open: async (ctx, [file]) => { return (await import("./local-vision.js")).cutout(ctx, file); },
     check: async (ctx, [file]) => (await import("./local-vision.js")).checkPhoto(file, undefined, { job: ctx }),
     warm: "cutout",
-    promised: "Cut out the daisy sample",
+    promised: "Cut out the daisy sample", again: "Cut out again",
   },
   "clean-audio": {
     open: async (ctx, [file]) => { return (await import("./sound.js")).soundTool(ctx, file); },
-    promised: "Clean the noisy clip sample",
+    promised: "Clean the noisy clip sample", again: "Clean again",
   },
   "edit-video": {
     open: async (ctx, files) => (await import("./edit-video.js")).run(ctx, files),
-    supported: canEditVideo, verb: "edit", leftovers: editedVideos,
+    supported: canEditVideo, verb: "edit", again: "Transcribe again", leftovers: editedVideos,
   },
   "add-captions": {
     open: async (ctx, files) => (await import("./edit-video/captions.js")).runCaptions(ctx, files),
-    supported: canEditVideo, verb: "edit", leftovers: editedVideos,
+    supported: canEditVideo, verb: "edit", again: "Transcribe again", leftovers: editedVideos,
   },
   "reframe-video": {
     open: async (ctx, files) => (await import("./reframe-video.js")).runReframe(ctx, files),
-    supported: canReframeVideo, verb: "reframe",
+    supported: canReframeVideo, verb: "reframe", again: "Reframe again",
     leftovers: [REFRAME_FOLDER, async () => (await import("./reframe-video.js")).clearReframeLeftovers()],
   },
   "find-moments": {
     open: async (ctx, files) => (await import("./find-moments.js")).runFindMoments(ctx, files),
-    supported: () => ({ ok: true }), verb: "search", leftovers: ["find-moments", async () => {}],
+    supported: () => ({ ok: true }), verb: "search", again: "Read video again", leftovers: ["find-moments", async () => {}],
   },
   "identify-speakers": {
     open: async (ctx, files) => (await import("./identify-speakers.js")).runIdentifySpeakers(ctx, files),
-    beside: /\.(json|srt|vtt)$/i,
+    beside: /\.(json|srt|vtt)$/i, again: "Identify again",
   },
   "remove-music": {
     open: async (ctx, files) => (await import("./remove-music.js")).runRemoveMusic(ctx, files),
+    again: "Separate again",
   },
 };
 
@@ -118,7 +120,7 @@ export function mountDrawer(tool, options) {
   const { container, onStatus } = options;
   let preparation, oneBar;
   let pick = el("input"), pickerTimer, warmTimer;
-  const { open, check, warm: key, promised, supported: videoTool, verb, leftovers, beside } = needs[tool.id];
+  const { open, check, warm: key, promised, supported: videoTool, verb, leftovers, beside, again = "Run again" } = needs[tool.id];
   // This chat can never run the tool. Say so before anyone looks for a file.
   const blocked = typeof __SITE_BUILD__ === "undefined" && !canCompile() && !options.isStandalone();
   const BLOCKED = "This chat blocks on-device processing. Open ";
@@ -199,7 +201,7 @@ export function mountDrawer(tool, options) {
       // Cancel hides itself. Keep keyboard focus on the next step.
       (retry.hidden ? (face.hidden ? resultFocus() || clear : hero) : retry).focus({preventScroll:true});
     }),
-    retry = button("Retry", null),
+    retry = button(again, null),
     clear = button("Start over", clean ? () => {
       if (clear.disabled) return;
       outcome("audio_control", tool.id)("start_over");
@@ -265,7 +267,8 @@ export function mountDrawer(tool, options) {
   // unsaved: set by a result that something would be lost with, through ctx.guard.
   // usedModel: a job here has loaded the model, so its download is behind us.
   // above: the box is about another file, so it stays over the result until the next action.
-  let usedModel = false, job, above = false, replacingJob = null, resultController = null, unsaved, tidied = false, resultEpoch = 0,
+  // retryLabel: set by a failure whose next step is a download, not the job.
+  let retryLabel, usedModel = false, job, above = false, replacingJob = null, resultController = null, unsaved, tidied = false, resultEpoch = 0,
     urls = [],
     disposers = [],
     brief;
@@ -280,7 +283,7 @@ export function mountDrawer(tool, options) {
     // The first screen is already the start. The space stays, so Retry does not move to where
     // Cancel was and a second press on Cancel does nothing.
     clear.style.visibility = face.hidden ? "" : "hidden";
-    retry.textContent = another ? "Choose another" : "Retry";
+    retry.textContent = another ? "Choose another" : retryLabel || again;
     head.hidden = !face.hidden && retry.hidden;
     progress.hidden = cancel.hidden = !busy;
     face.inert = busy;
@@ -325,7 +328,7 @@ export function mountDrawer(tool, options) {
     job?.abort();
     job = null;
     if (quiet) warn();
-    else warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
+    else warn("Stopped.");
   }
   const ask = editGuard(tool.id);
   function ifDiscarded(action, go) {
@@ -499,7 +502,7 @@ export function mountDrawer(tool, options) {
       },
     };
     if (!reporting()) ctx.measure = undefined;
-    ctx.status("Opening locally…");
+    ctx.status("Opening…");
     // On the website a GPU can finish a photo in a tenth of a second. Progress
     // that comes and goes that fast only flashes and moves the page twice, so
     // give a job a moment first. A message or a download already on screen stays.
@@ -560,7 +563,7 @@ export function mountDrawer(tool, options) {
           cause = await m.unreadFile(given) ?? e;
           return m.drawerRecovery;
         }).catch(() => () =>
-          ({ message: "Could not load this tool. Check your connection, then choose Retry.", stage: "network" }));
+          ({ message: "This tool couldn’t load. Check your connection, then try again.", retry: "Load again", stage: "network" }));
         if (signal.aborted || job !== local) return;
         const beforeResult = opening && !committed;
         const recovery = advise?.(cause, {
@@ -580,8 +583,9 @@ export function mountDrawer(tool, options) {
           { stage, warm: ctx.warm }, cause);
         local.abort();
         if (!exporting) recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
-        if (blocked) unavailable("Local processing blocked. Open ");
+        if (blocked) unavailable(options.isStandalone() ? "This browser blocks on-device processing. Open " : BLOCKED);
         else {
+          retryLabel = recovery.retry;
           if (recovery.action === "replace") retry.onclick = null;
           if (recovery.action === "pick") retry.onclick = choose;
           if (recovery.action === "refresh_sample") retry.onclick = () => openFiles([], { sample: true, again: true, refreshSample: true });
@@ -632,7 +636,7 @@ export function mountDrawer(tool, options) {
         retry.onclick = null;
         fileRejected(tool.id, "empty_input");
       }
-      return refuse("Empty file. Choose another copy.");
+      return refuse("This file is empty. Choose another copy.");
     }
     const own = KEEP[tool.id];
     if (own && face.hidden && !job && !confirmed && !again && unsaved?.()) {
@@ -671,7 +675,7 @@ export function mountDrawer(tool, options) {
       interrupt();
       body.querySelectorAll("video,audio").forEach((m) => m.pause?.());
     }
-    retry.onclick = null;
+    retryLabel = undefined;
     retry.onclick = () => {
       openFiles(files, { sample, again: true, via });
     };

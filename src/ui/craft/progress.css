@@ -1,6 +1,6 @@
 :where(body.standalone) .studio .activity {
-  border-color: var(--td-line);
+  border-color: light-dark(var(--td-line), transparent);
   border-radius: var(--td-radius);
-  background: var(--td-paper);
+  background: var(--field);
   color: var(--td-ink);
 }

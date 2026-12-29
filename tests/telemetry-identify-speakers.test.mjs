@@ -287,7 +287,7 @@ test("detailed telemetry: post-ready worker failure never forwards raw worker er
   h.drawer.acceptFiles([audioClip("CanarySecretPath-9912.wav")]);
   await until(() => h.entries.some((e) => e.event === "run_finished" && e.action === "failed"), "worker failure");
 
-  assert.match(h.notice().textContent, /stopped.*Retry.*same file/);
+  assert.match(h.notice().textContent, /stopped.*again.*same file/);
   assert.doesNotMatch(JSON.stringify([h.notice().textContent, h.entries]), /CanarySecretPath/);
   const sent = flushEvents();
   const errors = sent.filter((e) => e.event === "error");
@@ -341,7 +341,7 @@ test("telemetry: failure -> in-visit Retry recovery -> browser save covers failu
 
   // Attempt 2: Retry succeeds and user saves JSON.
   fake.runDiarizationInWorker = createWorkerLoadDiarizer({ cached: true });
-  h.findBtn("Retry").click();
+  h.findBtn("Download again").click();
   await until(() => h.container.querySelector(".is-root") && !h.container.querySelector(".output").inert, "retry succeeded");
 
   h.findBtn("Save JSON").click();
@@ -466,7 +466,7 @@ test("telemetry: initial-drop transcript read and parse failures report input_re
     "initial parse failure",
   );
   assert.match(h.notice().textContent, /JSON.*SRT.*VTT.*recording alone/);
-  assert.equal(h.findBtn("Retry").hidden, true);
+  assert.equal(h.findBtn("Identify again").hidden, true);
   assert.doesNotMatch(JSON.stringify([h.notice().textContent, h.entries]), /Canary/);
 
   const sent = flushEvents();

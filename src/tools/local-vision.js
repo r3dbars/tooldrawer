@@ -147,6 +147,9 @@ export const compareView = tool => import("../ui/components/image-compare.js").c
   reportError("network", error, { tool, fallback: true, err_site: "lazy_chunk" });
 });
 
+// A picture's size, as people read it.
+export const dimensions = (w, h) => w.toLocaleString("en-US") + " × " + h.toLocaleString("en-US");
+
 // Free a canvas's pixel memory now instead of waiting for garbage collection.
 export function release(canvas) {
   if (canvas) canvas.width = canvas.height = 0;
@@ -554,7 +557,7 @@ export async function cutout(ctx, file) {
     } catch {
       if (ctx.signal.aborted) return;
       compare.reveal(0);
-      feedback.textContent = "Comparison unavailable. Try again.";
+      feedback.textContent = "Could not open the original photo. Drag the divider to try again.";
     } finally {
       loading = false;
     }
@@ -627,7 +630,7 @@ export async function cutout(ctx, file) {
   // It always receives the transparent cutout, never the preview background.
   const offer = upscaleOffer(width, height);
   const { scale, w, h } = offer || {};
-  const upscale = offer && button(scale === 1 ? "Upscale transparent PNG" : `Upscale to ${4 * w} × ${4 * h}`, async () => {
+  const upscale = offer && button(scale === 1 ? "Upscale transparent PNG" : "Upscale to " + dimensions(4 * w, 4 * h), async () => {
     const revision = ctx.activation;
     upscale.disabled = true;
     try {
@@ -670,7 +673,7 @@ export async function cutout(ctx, file) {
   saves.setAttribute("aria-label", "Save");
   // Say so when a photo larger than 4096 px was reduced, or when the model found nothing to keep.
   const notes = [];
-  if (width < source.w || height < source.h) notes.push(`Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`);
+  if (width < source.w || height < source.h) notes.push(`Saved at ${dimensions(width, height)}. Your photo is ${dimensions(source.w, source.h)}.`);
   if (!subject) notes.push("No clear subject found. Try a photo where the subject stands out.");
   // Encode once the picture is up, so a save has it ready. A failed attempt
   // reports itself and is tried again by the save.

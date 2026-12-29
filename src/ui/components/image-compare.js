@@ -41,7 +41,7 @@ const CSS = `
   left: 10px;
   border-radius: 8px;
   padding: 5px 9px;
-  font: 550 12px/1.3 var(--sans);
+  font: 560 12px/1.3 var(--sans);
   color: white;
   background: #101013bf;
 }
@@ -72,17 +72,17 @@ const CSS = `
   background: var(--blue);
   color: white;
   border-radius: 50%;
-  font: 600 22px/34px var(--sans);
-  text-align: center;
   width: 34px;
+  height: 34px;
   box-shadow: 0 1px 6px #0005;
 }
+.compare-divider svg { display: block; pointer-events: none }
 .compare-divider:focus-visible { outline: 0 }
 .compare-divider:focus-visible span { outline: 3px solid white; box-shadow: 0 0 0 5px #161616 }
 
 /* Under a compared picture: its zoom keys, and the size to save it at. Chat has neither. */
 .compare-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 6px; margin-top: 10px }
-.compare-tools output { font: 550 14px var(--sans); min-width: 44px; text-align: center }
+.compare-tools output { font: 560 14px var(--sans); min-width: 44px; text-align: center }
 .studio .compare-tools button.studio-btn { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; font-size: 20px }
 .studio .compare-tools button:last-of-type { margin-left: 6px; font-size: 14px }
 .compare-tools .photo-range { flex: 1 0 100% }
@@ -161,7 +161,9 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
   divider.setAttribute("aria-description", "Use the arrow keys to move the divider." + (onZoom ? " When zoomed in, hold Shift and use the arrow keys to pan." : ""));
   divider.setAttribute("aria-valuemin", "0");
   divider.setAttribute("aria-valuemax", "100");
-  divider.append(el("span", "", "‹ ›"));
+  const handle = el("span");
+  handle.innerHTML = `<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 11-6 6 6 6M22 11l6 6-6 6"/></svg>`;
+  divider.append(handle);
   // The words sit over the picture, beside it when it is too narrow for both, or above it when it is too low.
   const labels = [], words = el("div", "compare-labels"), layers = [], images = [original, enhanced];
   names.forEach((name, i) => {

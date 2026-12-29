@@ -112,11 +112,11 @@ test("a chosen file that has moved or been deleted is asked for again, without R
 test("an uploaded file with a sample name keeps its own label, including after edits", async t => {
   const { $, drop } = openPanel(t, { site: true });
   await drop(new File([note()], "podcast-sample.mp3", { type: "audio/mpeg" }));
-  assert.equal($("#tx-meta").textContent, "podcast-sample.mp3 · 5 words");
+  assert.equal($("#tx-meta").textContent, "podcast-sample.mp35 words");
   $("#tx-edit").click();
   $("#tx-editor").value = "Check the map.";
   $("#tx-edit").click();
-  assert.equal($("#tx-meta").textContent, "podcast-sample.mp3 · 3 words");
+  assert.equal($("#tx-meta").textContent, "podcast-sample.mp33 words");
 });
 
 test("the file warning names audio and video and leaves a previous transcript available", async t => {
@@ -231,7 +231,7 @@ test("a long file name keeps its word count, and both parts are plain text", asy
   await drop(new File([new Uint8Array(4000)], name, { type: "audio/wav" }));
   const [label, count] = $("#tx-meta").children;
   assert.equal(label.textContent, name);
-  assert.equal(count.textContent, ` · ${heard.split(/\s+/).length} words`);
+  assert.equal(count.textContent, `${heard.split(/\s+/).length} words`);
   assert.equal($("#tx-meta").title, name);
 });
 
@@ -311,7 +311,7 @@ test("a long transcript's word count has a comma", async t => {
   const panel = openPanel(t, { site: true });
   panel.heard = "word ".repeat(11173);
   await panel.drop(note());
-  assert.equal(panel.$("#tx-meta").textContent, "note.mp3 · 11,173 words");
+  assert.equal(panel.$("#tx-meta").textContent, "note.mp311,173 words");
 });
 
 test("a microphone that goes away leaves its recording transcribed, and says how much was kept", async t => {
@@ -633,7 +633,7 @@ for (const site of [true, false]) test(`Retry never runs the last file once anot
   const long = new File(["sound"], "long.wav", { type: "audio/wav" });
   Object.defineProperty(long, "size", { value: 501 * 2 ** 20 });
   const refused = [
-    [new File([], "empty.wav", { type: "audio/wav" }), /^Empty file\./],
+    [new File([], "empty.wav", { type: "audio/wav" }), /^This file is empty\./],
     [new File(["words"], "draft.txt", { type: "text/plain" }), /^Choose an audio or video file/],
     [long, /^This file is over 500 MB\./],
   ];

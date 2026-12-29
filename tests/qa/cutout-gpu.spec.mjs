@@ -60,7 +60,7 @@ async function checked(page) {
   const save = studio.getByRole("button", { name: "Save transparent PNG", exact: true });
   const result = await alphas(page, await download(page, save, /-cutout\.png$/));
   expect(result).toEqual({ unclean: 0, size: [900, 600], ball: 255, edge: 255, wall: 0, strip: 0 });
-  await expect(studio.getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+  await expect(studio.getByRole("button", { name: / again$/ })).toBeHidden();
   return studio;
 }
 
@@ -311,7 +311,7 @@ test("@cutout @error blocked code hosts stay quiet on open, then the job says wh
   await page.goto("/cutout");
   test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
   const studio = page.locator('main[data-panel="cutout"] .studio');
-  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  const retry = studio.getByRole("button", { name: / again$/ });
   // Opening the page tries the GPU, then the CPU, each from both hosts.
   await expect.poll(() => [runtime.length, library.length], { timeout: 90_000 }).toEqual([2, 2]);
   await expect(page.locator(".open-download")).toBeHidden();
@@ -319,7 +319,7 @@ test("@cutout @error blocked code hosts stay quiet on open, then the job says wh
   await expect(studio).not.toContainText("Could not load");
 
   await studio.locator('input[type="file"]').setInputFiles(await photo(page));
-  await expect(studio.getByRole("status")).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
+  await expect(studio.getByRole("status")).toHaveText("This tool couldn’t load. Check your connection, then try again.");
   await expect(retry).toBeVisible();
   expect(library.length, "the job requests the library again").toBeGreaterThan(2);
   expect(runtime.length, "the job goes straight to the CPU").toBe(2);

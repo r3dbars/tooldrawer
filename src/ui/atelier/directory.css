@@ -19,7 +19,7 @@ a {
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  margin: 0 0 14px;
+  margin: 18px 0 14px;
 }
 
 .dir-total {
@@ -164,7 +164,7 @@ button {
   padding: 3px 7px;
   border-radius: 6px;
   font:
-    500 11px/1 ui-monospace,
+    500 12px/1 ui-monospace,
     "SF Mono",
     Menlo,
     monospace;
@@ -217,7 +217,7 @@ button {
 }
 .dir-cat .dir-n {
   font:
-    500 11px/1 ui-monospace,
+    500 12px/1 ui-monospace,
     "SF Mono",
     Menlo,
     monospace;
@@ -244,10 +244,6 @@ button {
   flex-wrap: wrap;
   gap: 10px 14px;
   margin: 0 0 14px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--wash);
-  box-shadow: inset 0 0 0 1px var(--line);
   font-size: 14px;
   color: var(--ink);
 }
@@ -291,17 +287,13 @@ button {
   min-height: 0;
   margin-inline: -12px;
   padding: 10px 12px;
-  gap: 12px;
-  border: 0;
+  gap: 14px;
   border-radius: 12px;
-  background: transparent;
-  box-shadow: none;
   transition: none;
   -webkit-tap-highlight-color: transparent;
 }
 .tool.is-top {
   background: var(--wash);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 .tool:focus-visible {
   outline-offset: 0;
@@ -312,7 +304,7 @@ button {
 }
 
 .tool img {
-  width: clamp(48px, 14vw, 58px);
+  width: 52px;
   height: auto;
   aspect-ratio: 1;
   object-fit: contain;
@@ -333,28 +325,6 @@ button {
   color: var(--muted);
 }
 
-@media (min-width: 760px) {
-  :root {
-    --page: 920px;
-  }
-  .grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px 14px;
-  }
-  .tool {
-    margin-inline: 0;
-    padding: 12px 14px;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 55%, transparent);
-    background: color-mix(in srgb, var(--wash) 35%, transparent);
-  }
-  .tool.is-top {
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
-  }
-  .tool img {
-    width: 64px;
-  }
-}
-
 @media (hover: hover) {
   .tool:hover,
   .dir-cat[aria-pressed="false"]:hover,
@@ -364,9 +334,6 @@ button {
     background: var(--wash);
     color: var(--ink);
     transform: none;
-  }
-  .tool:hover {
-    box-shadow: inset 0 0 0 1px var(--line);
   }
   .dir-note-btn:hover,
   .dir-more-btn:hover {
@@ -438,9 +405,6 @@ button {
 }
 
 @media (max-width: 479px) {
-  .title {
-    margin-bottom: 8px;
-  }
   .dir-cat {
     padding: 0 11px;
   }

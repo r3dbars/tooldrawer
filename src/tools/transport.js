@@ -130,7 +130,7 @@ export function waveform(data, bars = 120) {
 }
 
 // Use the same media element as the audio clock for seeking and playback.
-export function transport(media, plot = el("div", "plot"), { onTime, onControl, holdClock } = {}) {
+export function transport(media, plot = el("div", "plot"), { onTime, onControl, holdClock, note } = {}) {
   media.controls = false;
   watchPlayback(media);
   const deck = el("div", "playback"),
@@ -225,7 +225,9 @@ export function transport(media, plot = el("div", "plot"), { onTime, onControl, 
     length: () => holdClock?.() ? NaN : media.duration,
     go: (seconds) => { media.currentTime = seconds; time(); },
   });
-  const bar = line(play, readout);
+  // A note sits beside the clock, so a message never moves the keys below the player.
+  if (note) note.style.cssText = "flex:1;min-width:0;text-wrap:balance";
+  const bar = note ? line(play, note, readout) : line(play, readout);
   if (marker) {
     // Translate by a percentage of the plot width without measuring it on resize.
     // The box stops short by the needle's own 2px, so the needle still shows at the end.

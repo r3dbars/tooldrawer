@@ -65,9 +65,9 @@ export function describeSpeakerFailure(error) {
   const code = err.code || (err.name === "AbortError" ? "aborted" : fallback);
   let message = err.message || "Could not identify speakers in this recording.";
   if (code === "hash_mismatch" || code === "size_mismatch" || code === "truncated") {
-    message = "The speaker model download was interrupted or damaged. Choose Retry to try again.";
+    message = "The speaker model download was interrupted or damaged. Run it again to download a fresh copy.";
   } else if (code === "timeout" || code === "fetch_failed") {
-    message = "Could not download the speaker model. Check your connection and choose Retry.";
+    message = "Could not download the speaker model. Check your connection, then run it again.";
   } else if (code === "not_supported") {
     message = "This browser cannot verify on-device model downloads.";
   }

@@ -165,7 +165,7 @@ function editor(ctx, file, words, length) {
     preview();
   };
   video.onerror = () => {
-    if (!disposed) message.textContent = "Could not preview this video. Try an MP4 copy.";
+    if (!disposed) message.textContent = "This browser can’t play this video. Try an MP4 copy.";
   };
   video.src = ctx.url(file);
 
@@ -341,7 +341,7 @@ function editor(ctx, file, words, length) {
       const ok = await saving;
       if (stale()) return;
       if (ok) saved = wanted;
-      else message.textContent = "Press Save video to try again.";
+      else message.textContent = "Not saved yet. Press Save video to try again.";
     } catch {
       if (!stale()) message.textContent = "The download was blocked. Press Save video to try again.";
     }

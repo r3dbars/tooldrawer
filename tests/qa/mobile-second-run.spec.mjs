@@ -461,7 +461,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
 
     // 1. Empty file is rejected plainly with intake intact.
     await input.setInputFiles({ name: "empty.png", mimeType: "image/png", buffer: Buffer.alloc(0) });
-    await expect(status).toContainText("Empty file. Choose another copy.");
+    await expect(status).toContainText("This file is empty. Choose another copy.");
     await expect(studio.locator(".pick")).toBeVisible();
     const emptyLayout = await measureLayoutAndTargets(main, ".studio .intake button.pick, .studio .intake button.example", {
       maxWidth: 320,
@@ -488,7 +488,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     const sampleRoute = (route) => (++sampleAttempts === 1 ? route.abort("connectionreset") : route.continue());
     await page.route("**/art/drawer.webp", sampleRoute);
     await btn("Try a sample").tap();
-    await expect(btn("Retry")).toBeVisible({ timeout: 15_000 });
+    await expect(btn(/ again$/)).toBeVisible({ timeout: 15_000 });
     expect(sampleAttempts).toBe(1);
     await expect(status).toHaveText(/could not open the example/i);
     await expect(btn("Save transparent PNG")).toBeHidden();
@@ -500,7 +500,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     });
     expect(fetchFailLayout.issues, "failed sample fetch controls at 320px").toEqual([]);
 
-    await btn("Retry").tap();
+    await btn(/ again$/).tap();
     await expect(btn("Save transparent PNG")).toBeEnabled({ timeout: 150_000 });
     await expect(studio.locator(".readout")).toHaveText("", { timeout: 10_000 });
     expect(sampleAttempts).toBe(2);
@@ -516,14 +516,14 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await (await chooser).setFiles(DAISY_PATH);
     await btn("Cancel").tap({ timeout: 5000 });
     await expect(studio.locator(".readout")).toContainText("Stopped");
-    await expect(btn("Retry")).toBeVisible();
+    await expect(btn(/ again$/)).toBeVisible();
     const cancelLayout = await measureLayoutAndTargets(main, ".studio button", {
       maxWidth: 320,
       minTarget: MIN_PRIMARY_TARGET,
     });
     expect(cancelLayout.issues, "cancel recovery controls at 320px").toEqual([]);
 
-    await btn("Retry").tap();
+    await btn(/ again$/).tap();
     await expect(btn("Save transparent PNG")).toBeEnabled({ timeout: 150_000 });
     await expect(studio.locator(".readout")).toHaveText("", { timeout: 10_000 });
     await expect(studio.locator(".filename")).toHaveText("daisy.png");
@@ -685,7 +685,7 @@ test.describe("@mobile emulated narrow web and simulated mobile card second-run 
     await expect(btn("Save transparent PNG")).toBeEnabled({ timeout: 150_000 });
     await expect(studio.locator(".readout")).toHaveText("", { timeout: 10_000 });
     await expect(studio.locator(".filename")).toHaveText("daisy.png");
-    await expect(btn("Retry")).toBeHidden();
+    await expect(btn(/ again$/)).toBeHidden();
 
     const secondCardLayout = await measureLayoutAndTargets(main, '.studio button, .studio input[type="range"]', {
       maxWidth: 390,

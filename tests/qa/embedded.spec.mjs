@@ -736,8 +736,8 @@ test("@mcp @edit-video a failed editor download explains Retry and keeps the cho
   const editor = /\/edit-video-local-[a-f0-9]+\.js$/;
   await page.route(editor, route => route.abort("internetdisconnected"), { times: 1 });
   await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
-  await expect(panel.locator(".readout")).toContainText("Check your connection, then choose Retry.");
-  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(panel.locator(".readout")).toContainText("Check your connection, then try again.");
+  await panel.getByRole("button", { name: / again$/ }).click();
   await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
 });
 
@@ -958,7 +958,7 @@ test("@clean-audio @keyboard @mcp Retry, Escape and a refused save keep the clea
     status: 503, headers: { "access-control-allow-origin": "*" },
   }), { times: 1 });
   await panel.getByRole("button", { name: "Try a sample" }).press("Enter");
-  await expectFocusRing(panel.getByRole("button", { name: "Retry" }));
+  await expectFocusRing(panel.getByRole("button", { name: / again$/ }));
   await press("Enter");
   await expect(play).toBeFocused({ timeout: 30_000 });
   await press("Tab");
@@ -1094,7 +1094,7 @@ test("@mcp @connectors @restricted-copy Grok Bot says what plays here, its real 
   const library = frame.locator('main[data-panel="home"]');
   await expect(library).toContainText("Text to Speech and Speech to Text work in this chat.");
   const row = id => library.locator(".lib-row", { has: frame.locator(`[data-pin="${id}"]`) }).locator(".lib-open");
-  await expect(row("voice")).toContainText("Listen here · WAV on the website");
+  await expect(row("voice")).toContainText("Listen here, WAV on the website");
   await expect(row("voice")).toContainText("First use downloads about 62 MB");
   await expect(row("transcribe")).toContainText("Text to copy");
   await expect(row("transcribe")).toContainText("First use downloads about 21 MB");
@@ -1167,7 +1167,7 @@ test("@mcp @connectors @restricted-copy a chat that runs the models keeps its do
   await expect(frame.locator("#v-keep")).toHaveCount(0);
   await openVoiceLibrary(frame);
   const library = frame.locator('main[data-panel="home"]');
-  await expect(library).toContainText("Text to Speech · English voices · WAV");
+  await expect(library).toContainText("Text to Speech · English voices, WAV");
   await expect(library).toContainText("First use downloads about 32–35 MB");
   await expect(library).not.toContainText("not in this chat");
   await callTool(page, request, "cutout");
@@ -2244,7 +2244,7 @@ async function voiceRetryPanel(page, request, { phone = false, immediate = false
   const frame = await restrictedVoice(page, request, false, false, phone ? "Grok Bot" : "Restricted");
   await frame.locator("#v-playBtn").click();
   const alt = frame.locator("#v-alternate"), retry = alt.locator(".retry"), listen = alt.locator(".preview");
-  await expect(retry).toHaveText(phone ? "Try selected voice" : "Try again");
+  await expect(retry).toHaveText(phone ? "Try selected voice" : "Read aloud again");
   if (phone) {
     await retry.focus();
     // Grok retries the selected voice inline, without requesting an engine frame.
@@ -3289,7 +3289,7 @@ for (const [host,client,stripped,audit = false] of [["Grok Bot","grok",false,tru
   await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
     jsonrpc:"2.0",method:"ui/notifications/tool-result",params
   },"*"),result);
-  const summary = frame.getByText("Card diagnostics · on",{exact:true});
+  const summary = frame.getByText("Card diagnostics: on",{exact:true});
   await expect(summary).toBeInViewport();
   expect((await summary.boundingBox()).y).toBeLessThan((await frame.locator("#v-reader").boundingBox()).y);
   await summary.click();
@@ -3324,7 +3324,7 @@ for (const [host,client,stripped,audit = false] of [["Grok Bot","grok",false,tru
   },"*"),result);
   await frame.locator("#v-playBtn").click();
   await page.waitForTimeout(600);
-  await expect(frame.getByText("Card diagnostics · off",{exact:true})).toBeVisible();
+  await expect(frame.getByText("Card diagnostics: off",{exact:true})).toBeVisible();
   expect(statuses).toHaveLength(before);
   const rows = worker.rows.filter(r=>r.event.startsWith("td_"));
   expect(rows.filter(r=>r.event==="td_host" && r.properties.action==="connected")).toHaveLength(1);
@@ -3350,7 +3350,7 @@ for (const signal of ["globalPrivacyControl","doNotTrack"]) test("@telemetry sig
     jsonrpc:"2.0",method:"ui/notifications/tool-result",params
   },"*"),result);
   const frame = page.frameLocator("iframe");
-  await expect(frame.getByText("Card diagnostics · off",{exact:true})).toBeVisible();
+  await expect(frame.getByText("Card diagnostics: off",{exact:true})).toBeVisible();
   await frame.locator("#v-playBtn").click();
   await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause");
   await page.waitForTimeout(600);
@@ -3485,7 +3485,7 @@ test("@mcp home result opens the library in a simulated Codex host", async ({ pa
   const app = page.frameLocator("iframe");
   await expect(app.locator('main[data-panel="home"]')).toBeVisible();
   // The status is built from text nodes: a bold label, then plain text.
-  await expect(app.locator("#statusText")).toHaveText("On device · Free");
+  await expect(app.locator("#statusText")).toHaveText("On device, free");
   await expect(app.locator("#statusText b")).toHaveText("On device");
   await app.getByText("Make a voiceover from a script", { exact: true }).click();
   await expect(app.locator("#v-playBtn")).toBeVisible();

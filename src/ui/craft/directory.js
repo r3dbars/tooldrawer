@@ -235,14 +235,6 @@ export function installDirectory() {
     return [...grid.querySelectorAll("a.tool:not([hidden])")];
   }
 
-  function columnCount(list) {
-    if (list.length < 2) return 1;
-    const top0 = list[0].getBoundingClientRect().top;
-    let cols = 1;
-    while (cols < list.length && Math.abs(list[cols].getBoundingClientRect().top - top0) < 8) cols++;
-    return cols;
-  }
-
   search.addEventListener("blur", () => { enterRevision++; });
   search.addEventListener("input", () => {
     enterRevision++;
@@ -365,12 +357,10 @@ export function installDirectory() {
     const vis = visibleCards();
     const idx = vis.indexOf(card);
     if (idx < 0) return;
-    const cols = columnCount(vis);
     let next = idx;
-    if (e.key === "ArrowRight") next = Math.min(vis.length - 1, idx + 1);
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = Math.min(vis.length - 1, idx + 1);
     else if (e.key === "ArrowLeft") next = Math.max(0, idx - 1);
-    else if (e.key === "ArrowDown") next = Math.min(vis.length - 1, idx + cols);
-    else if (e.key === "ArrowUp") next = idx - cols;
+    else if (e.key === "ArrowUp") next = idx - 1;
     else if (e.key === "Home") next = 0;
     else if (e.key === "End") next = vis.length - 1;
     e.preventDefault();

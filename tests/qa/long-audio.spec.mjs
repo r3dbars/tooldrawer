@@ -50,7 +50,7 @@ for (const tool of ["transcribe", "clean-audio", "identify-speakers", "remove-mu
     const file = panel.locator(speech ? "#tx-file" : '.studio input[type="file"]');
     const wav = longWav(4);
     await file.setInputFiles({ name: "empty.wav", mimeType: "audio/wav", buffer: Buffer.alloc(0) });
-    await expect(panel.getByText("Empty file. Choose another copy.")).toBeVisible();
+    await expect(panel.getByText("This file is empty. Choose another copy.")).toBeVisible();
     await file.setInputFiles({ name: "no-samples.wav", mimeType: "audio/wav", buffer: longWav(0) });
     await expect(panel.getByText(/This WAV has no audio samples/)).toBeVisible();
     const damaged = Buffer.from(wav);
@@ -139,7 +139,7 @@ test("@clean-audio a recording past two hours is refused with a clear limit", as
   const path = testInfo.outputPath("fictional-long-walk.wav");
   await writeFile(path, longWav(7201, 4000));
   await studio.locator('input[type="file"]').setInputFiles(path);
-  await expect(studio.getByText("Choose a recording up to 2 hours long to clean.")).toBeVisible({ timeout: 60_000 });
+  await expect(studio.getByText("This recording is over 2 hours. Choose a shorter one, or trim it first.")).toBeVisible({ timeout: 60_000 });
   await expect(studio.getByRole("button", { name: "Cleaned", exact: true })).toHaveCount(0);
 });
 

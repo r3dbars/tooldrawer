@@ -190,7 +190,7 @@ export const SEARCH_PAGES = [
         ],
       },
       {
-        h: "Good to know before you start",
+        h: "Before you start",
         list: [
           `The first use downloads a ${DOWNLOAD_SIZE.transcribe} speech model. After that it opens from your device.`,
           "It understands English. Loud rooms and people talking over each other cause mistakes, so check names, dates and amounts.",
@@ -246,7 +246,7 @@ export const SEARCH_PAGES = [
     faq: [
       { q: "Can I put the subject on a different photo?", a: "Yes. Save the transparent PNG and layer it over the other photo in an image editor. This page offers transparent, white and dark backgrounds." },
       { q: "Can I get a white background instead?", a: "Yes. Pick White under Background, then choose Save with white background. See [how to check a product photo](/product-photo) for leftover shadows." },
-      { q: "Is there a watermark or size limit?", a: "There is no watermark. Photos larger than 4,096 pixels on the longest side are scaled down." },
+      { q: "Does the saved photo have a watermark?", a: "No. Nothing is added to the PNG." },
     ],
     related: ["/portrait-cutout", "/transparent-sticker", "/upscale-small-image"],
   },
@@ -686,7 +686,6 @@ export const SEARCH_PAGES = [
     ],
     faq: [
       { q: "How do I remove background music from audio for free?", a: "Open the clip in Remove Background Music and choose Voice only to hear the speech. Choose Save voice WAV to keep that track. No upload or account is required." },
-      { q: "How much audio can I separate at once?", a: `Choose one file up to ${MAX_BROWSER_AUDIO_MB} MB. The time limit is ${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop and ${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones and tablets.` },
       { q: "Can I transcribe just the voice?", a: "Yes. For English speech, open More options and choose Transcribe. If a fan or hiss is still behind the voice, choose Clean up voice first and transcribe from there. Check the words where the music was loudest." },
     ],
     related: ["/remove-music-from-video", "/transcribe"],
@@ -963,7 +962,7 @@ function workflowPages() {
       title: "Check a House Number in a Voice Memo Transcript | ToolDrawer",
       h1: "How can I check an address in a voice memo for free?",
       description: "Find a street name in a voice memo on your device. Replay the original number, check for corrections and copy the address you confirmed.",
-      lede: "Choose the English voice memo and find the street in the transcript. Replay the number in the original audio before copying it. Was it eighteen or eighty?",
+      lede: "Choose the English voice memo and find the street in the transcript. Replay the number in the original audio before copying it.",
       sections: [
         { h: "Which numbers went wrong", p: [
           "In a test with eight preset voices and fourteen house numbers, the transcript got 108 of 112 numbers right. “Eighteen” became “a teen” twice and “eighty” became “A. T.” twice.",

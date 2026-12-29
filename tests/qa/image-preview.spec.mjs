@@ -51,7 +51,7 @@ for (const panel of [false, true]) {
           await expect(preview).toBeHidden();
         }
         await root.locator('input[type="file"]').setInputFiles(file);
-        await expect(preview.or(button("Retry"))).toBeVisible({ timeout: 120_000 });
+        await expect(preview.or(button(/ again$/))).toBeVisible({ timeout: 120_000 });
         await expect(preview, await root.locator(".readout").innerText()).toBeVisible();
         if (!upscale && index === 1) {
           await root.getByRole("slider", { name: "Reveal original photo" }).press("End");

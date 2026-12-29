@@ -228,7 +228,7 @@ for (const id of ["cutout", "upscale"]) for (const [label, host] of [
   test(`@mcp @embedded @${id} a chat ${label} offers the website`, async ({ page, request, modelOrigin }) => {
     const { panel } = await openPanel(page, request, id, { ...host, modelOrigin });
     await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
-    await expect(panel.locator(".readout")).toContainText("Local processing blocked.", { timeout: 60_000 });
+    await expect(panel.locator(".readout")).toContainText("blocks on-device processing.", { timeout: 60_000 });
     await expect(panel.locator(".readout a")).toHaveAttribute("href", "https://tooldrawer.app/" + id);
     expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
   });
@@ -295,7 +295,7 @@ test("@mcp @embedded @edit-video the video worker starts where only blob workers
   await expect(status.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/edit-video");
   await expect(status).toContainText("in your browser");
   await expect(status).not.toContainText("Check your connection");
-  await panel.getByRole("button", { name: "Retry", exact: true }).click();
+  await panel.getByRole("button", { name: / again$/ }).click();
   await expect(panel.locator(".ev-text")).toContainText("Quick update", { timeout: 60_000 });
   await expect(status.getByRole("link")).toHaveCount(0);
 });

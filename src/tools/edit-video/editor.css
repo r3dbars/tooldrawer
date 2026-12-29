@@ -100,8 +100,8 @@
 }
 /* The drawer stretches every button beside a primary one. These keep their own width. */
 .studio .ev .rail.ev-helpers > .studio-btn { flex: none; margin: 0 }
-/* Used up, Clean up video looks like the keys beside it. The website has its own quiet style. */
-.studio .ev .ev-helpers > .primary:disabled { color: var(--text); background: var(--card-2); border-color: var(--line); box-shadow: none }
+/* Clean up video goes quiet once Save leads. Its height stays. */
+.studio .ev .rail.ev-helpers > :first-child { min-height: 47px }
 .ev-note { font: 500 14px/1.4 var(--sans); min-height: 1.4em; color: var(--soft); overflow-wrap: anywhere }
 /* The words scroll on their own, so the video and the keys stay in reach. */
 .studio .ev-text {
@@ -115,7 +115,7 @@
   border-radius: 14px;
   background: var(--field);
   box-shadow: inset 0 0 0 1px var(--line);
-  font: 400 18px/1.75 var(--sans);
+  font: 400 16px/1.85 var(--sans);
   color: var(--text);
   caret-color: var(--pale);
   cursor: text;
@@ -141,7 +141,7 @@
 }
 .ev-text .cut { text-decoration: line-through 1.5px; color: var(--dim); cursor: pointer }
 .ev-text .cut.now { background: none }
-.ev-text .cut.pause { background: none; box-shadow: inset 0 0 0 1px var(--line) }
+.ev-text .cut.pause { background: none }
 .ev-tools { display: flex; align-items: center; gap: 6px }
 .studio .ev-tools > .studio-btn {
   display: inline-flex;
@@ -151,7 +151,9 @@
   min-width: 48px;
   min-height: 48px;
 }
-.ev-tools svg { width: 19px; height: 19px }
+.ev-tools svg { width: 18px; height: 18px }
+/* Undo and Redo are plain icons, as in Add Captions. */
+.studio .ev-tools > .studio-btn[aria-label] { background: none; border-color: transparent; box-shadow: none }
 .studio .ev > .tx-next { margin-top: 2px }
 /* Wide enough for both names, so the key never moves under a thumb. */
 .studio .ev-tools > .ev-delete { min-width: 104px }
@@ -189,11 +191,11 @@
 }
 @media (max-width: 480px) {
   .studio .ev { --stage: min(calc(var(--panel-height) * .27), 230px) }
-  .studio .ev-text { max-height: max(216px, calc(var(--panel-height) * .73 - 302px)); font-size: 17px }
+  .studio .ev-text { max-height: max(216px, calc(var(--panel-height) * .73 - 302px)) }
   /* Clean up video gets a row to itself, with its two halves side by side below. */
   .studio .ev .rail.ev-helpers { gap: 8px }
   .studio .ev .rail.ev-helpers > .studio-btn { flex: 1 1 0; padding-inline: 6px }
-  .studio .ev .rail.ev-helpers > .primary { flex-basis: 100% }
+  .studio .ev .rail.ev-helpers > :first-child { flex-basis: 100% }
   /* Two lines, so a longer message does not push the words down. */
   .studio .ev-note { min-height: 2.8em; display: grid; align-content: center }
   .studio .ev-tools { flex-wrap: wrap; gap: 8px 4px }
@@ -220,13 +222,13 @@
 .studio .cc-media .playback { margin-top:8px }
 .cc-media { min-width:0; align-self:center }
 .studio .cc-media .rail { flex-wrap:nowrap; gap:6px }
-.cc-media .timecode { white-space:nowrap; font-size:11px }
+.cc-media .timecode { white-space:nowrap }
 .cc-media .scrub { min-width:0 }
 .cc-options { min-width:0; align-self:center; display:grid; gap:12px; font-size:14px }
 .cc-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 9px }
 .cc button.cc-pick,.cc button.cc-color { padding:0; color:inherit; border:0; margin:0; background:none; cursor:pointer; font:inherit; border-radius:9px }
-.cc button.cc-pick { font-size:12px; font-weight:550 }
-.cc-face { display:grid; place-items:center; background:linear-gradient(125deg,#383941,#1d1c22); border-radius:9px; overflow:hidden; margin-bottom:5px; aspect-ratio:2.15; position:relative }
+.cc button.cc-pick { font-size:12px; font-weight:500 }
+.cc-face { display:grid; place-items:center; background:#2a2a31; border-radius:9px; overflow:hidden; margin-bottom:5px; aspect-ratio:2.15; position:relative }
 .studio .cc-face canvas { position:absolute; width:100%; max-height:none }
 .cc-pick[aria-pressed=true] .cc-face { outline:3px solid var(--blue); outline-offset:1px }
 /* Touch areas are wider than what they show. These end where the drawing does. */
@@ -258,14 +260,14 @@
   padding:0 4px; min-width:0; min-height:44px; border:0; border-radius:10px;
   margin:0; background:transparent; box-shadow:none; color:var(--mute)
 }
-.cc-modes svg, .cc-history svg { width:17px; height:17px }
+.cc-modes svg, .cc-history svg { width:18px; height:18px }
 .cc-options,.cc-edit { grid-area:2 / 1; min-width:0 }
 .cc-editing .cc-options { visibility:hidden }
 .cc-edit { position:relative; display:flex; flex-direction:column; min-height:0; align-self:stretch }
 .cc-edit-head,.cc-history { display:flex; align-items:center }
 .cc-edit-head { justify-content:space-between; margin-top:-6px }
 .cc-history { margin-right:-13px }
-.cc-hint { font-size:14px; font-weight:600; color:var(--soft) }
+.cc-hint { font-size:14px; font-weight:560; color:var(--soft) }
 .cc button.cc-history-key,.cc button.cc-stamp {
   display:flex; align-items:center; justify-content:center; padding:0; margin:0; min-width:44px; height:44px;
   background:transparent; box-shadow:none; color:var(--text); border:0; border-radius:9px
@@ -285,7 +287,7 @@
 .cc-row.cc-now { background:color-mix(in srgb,var(--accent) 8%,transparent) }
 .cc-row:has(textarea:focus) { border-color:var(--accent); background:var(--field) }
 .cc button.cc-stamp {
-  gap:4px; padding-inline:5px; font:550 12px/1 var(--sans); font-variant-numeric:tabular-nums; color:var(--mute)
+  gap:4px; padding-inline:5px; font:500 12px/1 var(--sans); font-variant-numeric:tabular-nums; color:var(--mute)
 }
 .cc-stamp svg { width:12px; height:12px; fill:currentColor; stroke-width:2.5 }
 .cc-stamp.cc-playing .cc-start,.cc-stamp:not(.cc-playing) .cc-pause { display:none }
@@ -294,7 +296,7 @@
 .studio .cc-copy :is(.cc-mirror,textarea) {
   grid-area:1/1; margin:0; border:0; box-shadow:none; background:transparent;
   width:100%; min-width:0; min-height:44px; padding:10px 0;
-  font:400 17px/1.45 var(--sans); letter-spacing:normal; text-align:start;
+  font:400 16px/1.5 var(--sans); letter-spacing:normal; text-align:start;
   overflow-wrap:anywhere; white-space:pre-wrap; word-break:normal
 }
 .studio .cc-copy textarea {

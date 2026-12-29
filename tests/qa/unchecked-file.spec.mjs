@@ -69,7 +69,7 @@ for (const [surface, open] of [["site", website], ["embedded", panel]]) for (con
     const pick = () => root.locator(id === "transcribe" ? "#tx-file" : 'input[type="file"]').first().setInputFiles(file);
     const done = id === "transcribe" ? root.locator("#tx-txtBtn") : root.getByRole("button", { name: save }).first();
     return { root, pick, done, cancel: root.getByRole("button", { name: /^(Cancel|Stop)/ }).filter({ visible: true }).first(),
-      retry: root.getByRole("button", { name: "Retry", exact: true }).filter({ visible: true }).first() };
+      retry: root.getByRole("button", { name: / again$/ }).filter({ visible: true }).first() };
   };
   const send = route => localMedia(route) ?? route.fallback();
 
@@ -124,9 +124,9 @@ for (const [surface, open] of [["site", website], ["embedded", panel]])
       const size = Object.getOwnPropertyDescriptor(Blob.prototype, "size");
       Object.defineProperty(File.prototype, "size", { get() { return this.name === "long.wav" ? 501 * 2 ** 20 : size.get.call(this); } });
     });
-    const retry = root.getByRole("button", { name: "Retry", exact: true });
+    const retry = root.getByRole("button", { name: / again$/ });
     for (const [name, mimeType, text, message] of [
-      ["empty.wav", "audio/wav", "", "Empty file. Choose another copy."],
+      ["empty.wav", "audio/wav", "", "This file is empty. Choose another copy."],
       ["draft.txt", "text/plain", "words", "Choose an audio or video file such as MP3, WAV, M4A, MP4, MOV or WebM."],
       ["long.wav", "audio/wav", "sound", "This file is over 500 MB. Choose a shorter recording or an audio-only copy."],
     ]) {
@@ -161,6 +161,6 @@ for (const [surface, open] of [["site", website], ["embedded", panel]]) for (con
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }, { ...file, buffer: undefined, data: file.buffer.toString("base64") });
   await expect(root.getByText(speech ? "Could not read the file. Try choosing it again." : `Could not read ${file.name}. Choose it again.`).first()).toBeVisible({ timeout: 30_000 });
-  await expect(root.getByRole("button", { name: "Retry", exact: true }).filter({ visible: true })).toHaveCount(0);
+  await expect(root.getByRole("button", { name: / again$/ }).filter({ visible: true })).toHaveCount(0);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

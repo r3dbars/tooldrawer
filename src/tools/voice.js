@@ -338,8 +338,8 @@ export function createVoiceTool({
       <button type="button" class="ghost" id="v-options" aria-controls="v-model" aria-expanded="false" hidden>Advanced settings</button>
       <select id="v-model" aria-label="Voice model and download size" hidden>
         <option value="auto">Choose automatically</option>
-        <option value="fast">WebGPU · 32 MB</option>
-        <option value="small">CPU · 35 MB</option>
+        <option value="fast">Graphics chip, 32 MB</option>
+        <option value="small">Processor, 35 MB</option>
       </select>
     </details>
 
@@ -362,7 +362,7 @@ export function createVoiceTool({
     <section class="studio" id="v-alternate" hidden>
       <p class="note reason" role="status"></p>
       <div class="rail">
-        <button type="button" class="studio-btn retry">Try again</button>
+        <button type="button" class="studio-btn retry">Read aloud again</button>
         <span class="browser"></span>
         <button type="button" class="studio-btn primary preview" style="flex-basis:100%" hidden></button>
       </div>
@@ -870,7 +870,7 @@ export function createVoiceTool({
     if (totSec !== lastTotSec || approx !== lastApprox) {
       lastTotSec = totSec;
       lastApprox = approx;
-      totEl.textContent = lastTotStr = (approx ? "≈ " : "") + fmtSec(totSec);
+      totEl.textContent = lastTotStr = (approx ? "About " : "") + fmtSec(totSec);
       timeChanged = true;
     }
     const now = Math.min(curTotal, Math.floor(playT * 10) / 10);
@@ -2014,7 +2014,7 @@ export function createVoiceTool({
             const retry = ce("button");
             retry.type = "button";
             retry.className = "hw-btn";
-            retry.textContent = "Try again";
+            retry.textContent = "Read aloud again";
             retry.onclick = () => {
               press("retry");
               showError("");
@@ -2230,8 +2230,8 @@ export function createVoiceTool({
   const hearEls = [];
   const keysFrag = document.createDocumentFragment();
   const sectionLabels = new Map([
-    [trialVoices.find(x => x.group === "us"), "Natural voices · US"],
-    [trialVoices.find(x => x.group === "uk"), "Natural voices · UK"],
+    [trialVoices.find(x => x.group === "us"), "Natural US voices"],
+    [trialVoices.find(x => x.group === "uk"), "Natural UK voices"],
     [trialVoices.find(x => x.group === "char"), "Character voices"],
     [QUICK_VOICES[0], "Quick voices"],
   ]);
@@ -2243,7 +2243,7 @@ export function createVoiceTool({
     setAttr(b, "aria-label", `${v.name}, ${v.reg}, ${v.tone}`);
     b.innerHTML =
       `<span class="kname">${v.name}</span>` +
-      `<span class="ktone">${v.tone}<span class="kreg"> · ${v.reg}</span></span>`;
+      `<span class="ktone">${v.tone}<span class="kreg">, ${v.reg}</span></span>`;
     bind(b, "click", () => {
       cue("pick");
       selectVoice(v);
@@ -2313,7 +2313,7 @@ export function createVoiceTool({
     }
     if (typeof __SITE_BUILD__ !== "undefined") voiceMeta.dataset.engine = engineKey(v);
     voiceMeta.textContent = v.name;
-    voiceTone.textContent = v.tone;
+    voiceTone.textContent = `${v.tone}, ${v.reg}`;
   }
 
   setVoiceUI(curVoice);
@@ -2403,7 +2403,7 @@ export function createVoiceTool({
   function syncSpeedHint() {
     if (typeof __SITE_BUILD__ !== "undefined") {
       const hint = curTotal
-        ? `${activeTake ? "" : "≈ "}${fmt(curTotal / playSpeed)} at ${playSpeed}×`
+        ? `${activeTake ? "" : "About "}${fmt(curTotal / playSpeed)} at ${playSpeed}×`
         : "Playback speed";
       rateNote.hidden = playSpeed === 1 || transport.hidden || wavBtn.hidden;
       if (hint !== lastSpeedHint) {
@@ -2477,7 +2477,7 @@ export function createVoiceTool({
       }
     } catch (err) {
       failed("export", err);
-      if (revision === actionRevision) showError("Couldn’t save the WAV file. Try again.", "save");
+      if (revision === actionRevision) showError("Couldn’t save the WAV file. Press Save again.", "save");
     } finally {
       if (revision === actionRevision) {
         saving = false;
@@ -2516,7 +2516,7 @@ export function createVoiceTool({
         flashDone(sendBtn);
       } else {
         // sendSilentContext() in app.js reports the reason itself.
-        showError("Couldn’t send to chat. Try again or copy the script.");
+        showError("Couldn’t send to chat. Press Send again, or copy the script.");
         revealSendError(errEl);
       }
     }
@@ -2543,7 +2543,7 @@ export function createVoiceTool({
         editor.focus();
         editor.select();
         showError("Copy blocked. Use your device’s Copy command on the selected text.", "copy");
-      } else showError("Clipboard copy blocked by browser.", "copy");
+      } else showError("Your browser blocked the copy. Select the text and copy it yourself.", "copy");
     } finally {
       if (revision === actionRevision) {
         copying = false;

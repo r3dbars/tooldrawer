@@ -145,7 +145,7 @@ export function createTranscribeTool({
           <span class="tx-sub">Recording <span id="tx-recTime" role="timer">0:00</span></span>
           ${site ? `<p id="tx-formats">Turn English audio or video into text you can copy or save.</p>` : `
             <div class="tx-intake-copy">
-              <span id="tx-formats">Audio or video · English</span>
+              <span id="tx-formats">English audio or video</span>
               <small class="tx-size">About ${DOWNLOAD_SIZE.transcribe} on first use</small>
               ${sample}
             </div>`}
@@ -163,7 +163,7 @@ export function createTranscribeTool({
       <div id="tx-draft" class="tx-out" hidden></div>
       <div class="tx-deck" id="tx-result" role="region" aria-label="Transcript" hidden>
         <div class="tx-deck-bar">
-          <span class="tx-deck-meta" id="tx-meta"></span>
+          <span class="tx-deck-meta" id="tx-meta" style="gap:12px"></span>
           <div class="tx-edit-actions">
             <button type="button" class="ghost" id="tx-edit-cancel" hidden>Cancel edit</button>
             <button type="button" class="ghost" id="tx-edit">Edit text</button>
@@ -407,7 +407,7 @@ export function createTranscribeTool({
   }
   function updateMeta() {
     const count = lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
-    showMeta(lastLabel, ` · ${count.toLocaleString("en-US")} ${count === 1 ? "word" : "words"}`);
+    showMeta(lastLabel, `${count.toLocaleString("en-US")} ${count === 1 ? "word" : "words"}`);
     actionsDisabled = !count || !editor.hidden;
     resetExports();
     for (const button of nextTools.children) button.disabled = actionsDisabled;
@@ -572,7 +572,7 @@ export function createTranscribeTool({
     showKept();
     if (!take) return;
     keptNote.textContent = take.kind ? recordingNote : take.blob ? "Your file is still here" : "";
-    retryBtn.textContent = !take.kind ? "Retry" : take.unheard ? "Transcribe it" : recordingRetry;
+    retryBtn.textContent = take.unheard ? "Transcribe it" : recordingRetry;
     discardBtn.hidden = !take.kind;
   }
   // Out of sight while a file is transcribed or the browser asks for the microphone.
@@ -791,9 +791,9 @@ export function createTranscribeTool({
         if (meter) setProgress(0, "Transcribing", "Transcribing", totalChunks > 1
           ? { fraction: (before + processed) / durationSec } : { singlePassUnits: durationSec });
         else setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
-          ? `Transcribing · ${shown + 1} of ${totalChunks}`
+          ? `Transcribing part ${shown + 1} of ${totalChunks}`
           : "Transcribing…", "Transcribing");
-        onStatus?.({ strong: "Transcribing", rest: ` · ${shown + 1}/${totalChunks}` });
+        onStatus?.({ strong: "Transcribing", rest: totalChunks > 1 ? ` part ${shown + 1} of ${totalChunks}` : "" });
       };
       const flush = () => {
         for (; texts[shown] !== undefined; shown++) {
@@ -875,7 +875,7 @@ export function createTranscribeTool({
                 const mb = Math.round(event.transfer?.received / 1e6 || event.mb || 0);
                 const label = loadTitle(event);
                 // A card without Web Crypto checks the download natively, with no byte counts.
-                setProgress(8 + Math.min(35, mb), label + (mb ? ` · ${mb} MB` : "…"), label);
+                setProgress(8 + Math.min(35, mb), label + (mb ? ` ${mb} MB` : "…"), label);
                 onStatus?.({ strong: label });
               }
             } : undefined);
@@ -1120,7 +1120,7 @@ export function createTranscribeTool({
       offerAgain(null);
       replacementError(message);
     };
-    if (file.size === 0) return refuse("empty_input", "Empty file. Choose another copy.");
+    if (file.size === 0) return refuse("empty_input", "This file is empty. Choose another copy.");
     if (!looksLikeMedia(file)) {
       control("file_unsupported");
       return refuse("unsupported_format", "Choose an audio or video file such as MP3, WAV, M4A, MP4, MOV or WebM.");

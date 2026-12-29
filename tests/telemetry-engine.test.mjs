@@ -70,7 +70,7 @@ test("only real network codes ask the person to check their connection", () => {
   // Wording that used to count as a connection problem.
   assert.doesNotMatch(modelError(new Error("Forbidden")), connection);
   assert.doesNotMatch(modelError(new TypeError("Importing a module script failed.")), connection);
-  assert.match(modelError(new TypeError("Importing a module script failed.")), /model code.*module_load_failed/);
+  assert.match(modelError(new TypeError("Importing a module script failed.")), /model couldn’t load.*module_load_failed/);
   // A website page is already in the browser: never send the person there.
   for (const error of [new TypeError("Importing a module script failed."), new Error("Refused to load because it violates the Content Security Policy"), new Error("Something odd")])
     assert.doesNotMatch(modelError(error, true), /in your browser/i);
@@ -81,12 +81,12 @@ test("only real network codes ask the person to check their connection", () => {
   // A chat panel that appends its own browser link names the browser only once.
   for (const error of [new TypeError("Importing a module script failed."), new Error("Refused to load because it violates the Content Security Policy"), new Error("Something odd")])
     assert.doesNotMatch(modelError(error, "linked"), /in your browser|content blocker/i);
-  assert.match(modelError(new Error("Refused to load because it violates the Content Security Policy"), "linked"), /^This view blocked the model download\. \(Code: csp_blocked\)$/);
+  assert.match(modelError(new Error("Refused to load because it violates the Content Security Policy"), "linked"), /^This chat blocked the model download\. \(Code: csp_blocked\)$/);
   assert.match(modelError(Object.assign(new Error("Corrupt model download: checksum mismatch"), { code: "hash_mismatch" })), /damaged/);
   assert.match(modelError(new Error("Refused to load because it violates the Content Security Policy")), /blocked.*csp_blocked/);
   assert.match(modelError(Object.assign(new Error("Write failed"), { name: "QuotaExceededError" })), /Free up space/);
   assert.equal(modelError(Object.assign(new Error("Voice frame did not respond"), { name: "VoiceFrameTimeout" })),
-    "The local model stopped. Retry or open the tool in your browser.");
+    "The model stopped. Try again, or open the tool in your browser.");
   // A frame's generic load error is not a network claim.
   assert.equal(failureCode(Object.assign(new Error("Could not run Kokoro in this chat."), { name: "VoiceLoadError" })), "unknown");
   // Only a fixed code is ever quoted, never the raw message.
@@ -215,7 +215,7 @@ test("a worker crash reports the worker event and tags the worded error", async 
   }, { gpu: null });
   const engine = createEngine("voice");
   await assert.rejects(engine.run(voice), error => {
-    assert.match(modelError(error), /local engine stopped/);
+    assert.match(modelError(error), /stopped partway.*Close other tabs/);
     assert.equal(error.stage, "worker");
     assert.equal(error.code, "worker_crashed");
     return true;

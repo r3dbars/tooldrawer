@@ -72,7 +72,7 @@ test("studio keeps an existing result intact when an invalid drop arrives", (t) 
 
   // Empty file warns without wiping the current result.
   drawer.acceptFiles([new File([], "empty.png", { type: "image/png" })], { via: "drop" });
-  assert.equal(notice.textContent, "Empty file. Choose another copy.");
+  assert.equal(notice.textContent, "This file is empty. Choose another copy.");
   assert.equal(face.hidden, true);
   assert.equal(body.children[0], resultNode);
 });
@@ -401,7 +401,7 @@ test("retrying a transient replacement failure preserves Run 1 until retry succe
   await flush();
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "ok-1:one.png");
-  assert.match(notice.textContent, /previous result.*stopped.*Retry.*new file/);
+  assert.match(notice.textContent, /previous result.*stopped.*new file again/);
   assert.equal(retry.hidden, false);
 
   // Attempt 3 (first Retry) also fails -> Run 1 STILL preserved (retry must not pre-reset).
@@ -570,7 +570,7 @@ test("website meter mode defers replacement commit until meter finishes and clea
   // BOTH pre-2 and post-2 staged disposers run, blob:mock-2 is revoked, Run 1 survives!
   drawer.acceptFiles([new File(["2"], "fail-after-show.png")], { via: "drop" });
   await until(() => !body.inert);
-  assert.match(notice.textContent, /previous result.*Retry.*new file/);
+  assert.match(notice.textContent, /previous result.*new file again/);
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "site-1:one.png");
   assert.equal(body.inert, false);
@@ -664,7 +664,7 @@ test("step export after a failed replacement clears stale Retry, keeps Cancel fo
   await flush();
   assert.equal(retry.hidden, true, "stale replacement Retry must not reappear after failing export");
   assert.equal(document.activeElement, focusTarget, "the original result remains reachable");
-  assert.equal(notice.textContent, "Could not finish this step. Your result is still here. Try again.");
+  assert.equal(notice.textContent, "That step didn’t finish. Your result is still here, so press the same button again.");
   assert.equal(fileName.textContent, "one.png");
 
   // A succeeding Save PNG step after a failed replacement must not emit a bogus first_result TTFV.
@@ -731,7 +731,7 @@ test("chat panel post-show failure and mid-export invalid replacement both prese
   assert.equal(fileName.textContent, "one.png");
   assert.equal(body.children[0].textContent, "chat-1:one.png");
   assert.equal(body.inert, false);
-  assert.match(notice.textContent, /previous result.*Retry.*new file/);
+  assert.match(notice.textContent, /previous result.*new file again/);
   assert.deepEqual(disposals, ["pre-2", "post-2"]);
   assert.deepEqual(revoked, ["blob:mock-2"]);
 
@@ -924,7 +924,7 @@ test("late async Run 1 cleanup/url/guard never leaks into Run 2, step abort spar
 
   drawer.acceptFiles([new File(["0"], "first-crash.png")], { via: "drop" });
   await until(() => !body.inert);
-  assert.match(notice.textContent, /Retry.*same file/);
+  assert.match(notice.textContent, /again.*same file/);
   assert.equal(face.hidden, false);
   assert.equal(body.children.length, 0);
   assert.deepEqual(disposals, ["pre:first-crash.png", "post:first-crash.png"]);

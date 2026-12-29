@@ -49,7 +49,7 @@
   }
   /* Only the exposed underside changes. The moving cap keeps its solid face. */
   .standalone .transport.td-keys button:is([data-key=primary],[data-key=play],[data-key=file]) {
-    font-weight: 600;
+    font-weight: 560;
     letter-spacing: -0.015em;
   }
   @media (forced-colors: none) {

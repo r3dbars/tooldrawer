@@ -82,7 +82,7 @@ test("@mobile the picker holds its size while the list loads, and offers it agai
   await expect(sheet.locator(".dr-failed")).toBeVisible();
   await expect(rows).toHaveCount(1);
   fail = false;
-  await sheet.getByRole("button", { name: "Try again" }).click();
+  await sheet.getByRole("button", { name: "Load tools again" }).click();
   await expect(rows).toHaveCount(liveTools.length);
   await expect(sheet.locator(".dr-failed")).toHaveCount(0);
   await expect(sheet.locator("button[data-cat]")).toHaveCount(4);

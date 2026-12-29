@@ -72,7 +72,7 @@ export default ({ S, sound, still, dissolve, tell }) => {
   /* ---------- open and shut ---------- */
   const say = () => {
     button.setAttribute('aria-expanded', D.open);
-    button.setAttribute('aria-label', D.open ? 'Close the tool drawer' : 'Open the tool drawer');
+    button.setAttribute('aria-label', D.open ? 'Close the tool drawer' : 'Tools. Open the tool drawer');
     drawer.inert = !D.open;
     shade.style.pointerEvents = D.open ? '' : 'none';
     suit({ open: D.open, deep: D.size?.rows > 1 });

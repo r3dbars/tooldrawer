@@ -162,7 +162,7 @@ test("large binary preflight warns and exposes only the tool URL before any read
   const blob = new Blob([], { type: "audio/wav" });
   Object.defineProperty(blob, "size", { value: 55 * 1024 * 1024 });
   const saved = save(blob, "synthetic.wav");
-  assert.match(notes.join(""), /55 MiB.*extra memory/);
+  assert.match(notes.join(""), /58 MB.*extra memory/);
   assert.equal(links[0].href, "https://tooldrawer.app/clean-audio");
   click("Cancel");
   assert.equal(await saved, false);

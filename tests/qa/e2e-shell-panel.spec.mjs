@@ -144,7 +144,7 @@ for (const host of HOSTS) {
     await expect(main).toHaveAttribute("data-panel", "home");
 
     // 1. Basic card diagnostics start on their own with the ticket.
-    await expect(frame.getByText("Card diagnostics · on", { exact: true })).toBeVisible();
+    await expect(frame.getByText("Card diagnostics: on", { exact: true })).toBeVisible();
     await expect.poll(() => events.map(e => e.event + ":" + e.action)).toEqual(expect.arrayContaining([
       "page_viewed:panel", "host:connected", "panel:mount", "panel:handshake_ok", "panel:mode", "panel:ticket", "tool_opened:library",
     ]));
@@ -290,9 +290,9 @@ for (const host of HOSTS) {
       session_evidence: "continued", $mcp_tool_name: "open_tool", tool: "home", outcome: "panel_offered" });
 
     // 5. Card diagnostics off stops every report from this card, detailed included.
-    await frame.getByText("Card diagnostics · on", { exact: true }).click();
+    await frame.getByText("Card diagnostics: on", { exact: true }).click();
     await frame.getByRole("button", { name: "Turn off diagnostics" }).click();
-    await expect(frame.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
+    await expect(frame.getByText("Card diagnostics: off", { exact: true })).toBeVisible();
     const off = events.length;
     await frame.locator("#toolSwitch").click();
     await page.keyboard.press("Escape");
@@ -313,7 +313,7 @@ for (const signal of ["globalPrivacyControl", "doNotTrack"]) for (const host of 
     const frame = await connect(page, request, host);
     const events = await capture(page);
     await deliver(page, "tool-result", home);
-    await expect(frame.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
+    await expect(frame.getByText("Card diagnostics: off", { exact: true })).toBeVisible();
     const main = frame.getByRole("main");
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
     await main.getByRole("button", { name: "All", exact: true }).click();

@@ -368,7 +368,7 @@ test("renderChunkRecovery builds accessible recovery UI, deduplicates alerts, an
   assert.equal(dismissed, true);
   assert.equal(container.children.length, 1);
 
-  // Embedded non-HTTP host offers Try again calling onRetry.
+  // Embedded non-HTTP host offers Load again calling onRetry.
   let retried = 0;
   const embBox = renderChunkRecovery(container, {
     toolLabel: "Speech to Text",
@@ -378,7 +378,7 @@ test("renderChunkRecovery builds accessible recovery UI, deduplicates alerts, an
     win,
     doc,
   });
-  assert.equal(embBox.children[2].textContent, "Try again");
+  assert.equal(embBox.children[2].textContent, "Load again");
   embBox.children[2].click();
   assert.equal(retried, 1);
 });

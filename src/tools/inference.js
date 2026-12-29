@@ -91,7 +91,7 @@ export function inference(model, threads, repair, finish, second) {
           if (self.tdMeasured || p.status !== "progress" || !p.loaded) return;
           sizes.set(p.file, p.loaded);
           const mb = Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6);
-          self.postMessage({ status: "Double-checking with a second model · " + mb + " MB" });
+          self.postMessage({ status: "Double-checking with a second model, " + mb + " MB" });
         },
       }).catch(async (e) => {
         checker = null;
@@ -168,7 +168,7 @@ export function inference(model, threads, repair, finish, second) {
             sizes.set(p.file, p.loaded);
             self.postMessage({
               status:
-                "Preparing model · " +
+                "Preparing model, " +
                 Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
                 " MB",
             });
@@ -588,7 +588,7 @@ export async function infer(ctx, type, input) {
       done = true;
       const info = { name: "DataCloneError", code: "worker_failed" };
       if (!cold.fail(info, "worker")) report("worker", info, tags);
-      reject(markReported(Object.assign(new Error("Could not read the local result. Try again."), { code: "worker_failed", stage: "worker" })));
+      reject(markReported(Object.assign(new Error("The result couldn’t be read. Try again."), { code: "worker_failed", stage: "worker" })));
     };
     arm();
     main.onerror = blocked;

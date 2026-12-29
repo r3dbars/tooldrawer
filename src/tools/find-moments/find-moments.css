@@ -66,12 +66,11 @@
   background: transparent;
   color: var(--fm-ink);
   /* 16px keeps iOS from zooming the page when the field is tapped. */
-  font: 450 16px/1.3 var(--sans);
+  font: 400 16px/1.3 var(--sans);
 }
 
 .fm-query::placeholder {
   color: var(--fm-muted);
-  font-weight: 450;
 }
 
 .fm-photo-btn {
@@ -82,9 +81,9 @@
   min-width: 44px;
   min-height: 44px;
   padding: 0;
-  border: 1px solid var(--fm-line);
-  border-radius: 10px;
-  background: var(--fm-surface);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
   color: var(--fm-ink);
   transition: background-color 0.15s, border-color 0.15s;
 }
@@ -133,7 +132,7 @@
   border: 1px solid var(--fm-line-strong);
   background: var(--fm-surface);
   color: var(--fm-ink);
-  font: 600 14px/1 var(--sans);
+  font: 560 14px/1 var(--sans);
   white-space: nowrap;
   transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
@@ -142,10 +141,10 @@
   background: var(--hover, rgba(0, 0, 0, 0.05));
 }
 
+/* Tinted, not filled: Find beside it is the main button. */
 .fm-chip[aria-pressed="true"] {
-  border-color: var(--blue);
-  background: var(--blue);
-  color: #fff;
+  border-color: var(--fm-accent);
+  background: var(--fm-tint);
 }
 
 .fm-ref-chip {
@@ -156,7 +155,7 @@
   border-radius: 10px;
   border: 1px solid var(--fm-accent);
   background: var(--fm-tint);
-  font: 550 13px/1.2 var(--sans);
+  font: 500 13px/1.2 var(--sans);
   color: var(--fm-ink);
   max-width: 100%;
 }
@@ -195,7 +194,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--fm-muted);
-  font: 700 18px/1 var(--sans);
+  font: 400 18px/1 var(--sans);
 }
 
 /* ---- Video player + pinned timeline ---- */
@@ -240,9 +239,8 @@ body:not(.standalone) .fm-video-box {
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
-  padding: 6px 10px;
+  padding: 6px 12px 6px 6px;
   border-radius: 12px;
-  border: 1px solid var(--fm-line);
   background: var(--fm-surface);
 }
 
@@ -254,8 +252,8 @@ body:not(.standalone) .fm-video-box {
   height: 44px;
   border: 0;
   border-radius: 99px;
-  background: var(--purple, #5b2ee5);
-  color: var(--on-purple, #fff);
+  background: light-dark(#dcdce1, #333336);
+  color: var(--fm-ink);
   flex: none;
 }
 
@@ -395,7 +393,7 @@ body:not(.standalone) .fm-video-box {
 /* ---- Summary, clip window & empty states ---- */
 .fm-summary {
   overflow-wrap: anywhere;
-  font: 550 13px/1.4 var(--sans);
+  font: 500 14px/1.4 var(--sans);
   color: var(--fm-muted);
 }
 
@@ -410,7 +408,7 @@ body:not(.standalone) .fm-video-box {
 }
 
 .fm-pad-label {
-  font: 550 12px/1 var(--sans);
+  font: 500 12px/1 var(--sans);
   color: var(--fm-muted);
   margin: 0 6px 0 8px;
 }
@@ -445,7 +443,6 @@ body:not(.standalone) .fm-video-box {
 .fm-empty {
   padding: 18px 16px;
   border-radius: 14px;
-  border: 1px dashed var(--fm-line-strong);
   background: var(--fm-surface);
   color: var(--fm-muted);
   font: 500 14px/1.45 var(--sans);
@@ -456,7 +453,7 @@ body:not(.standalone) .fm-video-box {
 .fm-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 4px;
 }
 
 .fm-card {
@@ -465,20 +462,16 @@ body:not(.standalone) .fm-video-box {
   gap: 8px;
   padding: 8px;
   border-radius: 14px;
-  border: 1px solid var(--fm-line);
-  background: var(--fm-field);
-  transition: border-color 0.15s, background-color 0.15s, box-shadow 0.15s;
+  transition: background-color 0.15s;
 }
 
 .fm-card:hover {
-  border-color: var(--fm-line-strong);
   background: var(--fm-surface);
 }
 
 .fm-card.is-selected {
-  border-color: var(--fm-accent);
-  background: color-mix(in srgb, var(--fm-tint) 65%, var(--fm-field));
-  box-shadow: 0 0 0 1px var(--fm-accent);
+  background: var(--fm-tint);
+  box-shadow: inset 0 0 0 1px var(--fm-accent);
 }
 
 .fm-card-main {
@@ -490,7 +483,7 @@ body:not(.standalone) .fm-video-box {
   min-height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 10px;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -506,7 +499,7 @@ body:not(.standalone) .fm-video-box {
   position: relative;
   width: 112px;
   aspect-ratio: 16 / 9;
-  border-radius: 9px;
+  border-radius: 6px;
   overflow: hidden;
   background: #141418;
   flex: none;
@@ -520,22 +513,8 @@ body:not(.standalone) .fm-video-box {
 }
 
 .fm-rank {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 99px;
-  background: rgba(15, 13, 22, 0.8);
-  color: #fff;
-  font: 700 11px/22px var(--sans);
-  text-align: center;
-}
-
-.fm-card.is-selected .fm-rank {
-  background: var(--blue);
-  color: #fff;
+  font: 400 13px/1.2 var(--sans);
+  color: var(--fm-muted);
 }
 
 .fm-card-body {
@@ -552,7 +531,7 @@ body:not(.standalone) .fm-video-box {
 }
 
 .fm-time {
-  font: 600 14px/1.2 var(--sans);
+  font: 560 14px/1.2 var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--fm-ink);
 }
@@ -562,7 +541,7 @@ body:not(.standalone) .fm-video-box {
   align-items: center;
   padding: 3px 8px;
   border-radius: 99px;
-  font: 600 12px/1.2 var(--sans);
+  font: 500 12px/1.2 var(--sans);
   background: var(--fm-surface);
   color: var(--fm-muted);
   border: 1px solid var(--fm-line);

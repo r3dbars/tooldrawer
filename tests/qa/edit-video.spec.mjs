@@ -129,7 +129,7 @@ async function open(page, worker = answer) {
 test("@edit-video cuts the filler and the still pause, and the saved file holds only what was kept", async ({ page }) => {
   const { panel, button, note, cut } = await open(page);
   await expect(note).toHaveText("Found 1 filler and 1 long pause.");
-  await expect(panel.locator(".ev-text")).toContainText("Welcome um, back 1.7s everybody today. 1.2s · review Goodbye.");
+  await expect(panel.locator(".ev-text")).toContainText("Welcome um, back 1.7s everybody today. 1.2s review Goodbye.");
   await expect(panel.locator(".ev-hint")).toContainText("Left 1 possible cut alone to protect speech.");
   await button("Remove fillers").click();
   await expect(cut).toHaveText(["um,"]);
@@ -373,12 +373,12 @@ test("@edit-video @error a cancelled or failed analysis can be tried again", asy
   await page.context().unroute(RUNTIME);
   await page.context().route(RUNTIME, script(failing));
   await choose();
-  await expect(panel.getByText("The model stopped. Choose Retry to use the same file.")).toBeVisible();
+  await expect(panel.getByText("The model stopped. Run it again with the same file.")).toBeVisible();
   await expect(panel.locator(".ev")).toHaveCount(0);
 
   await page.context().unroute(RUNTIME);
   await page.context().route(RUNTIME, script(answer));
-  await button("Retry").click();
+  await button(/ again$/).click();
   await expect(note).toHaveText("Found 1 filler and 1 long pause.");
 });
 

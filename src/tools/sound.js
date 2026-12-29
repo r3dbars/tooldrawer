@@ -14,6 +14,7 @@ import { firstValue, outcome, reportError, modelTimer, setBackend } from "../ui/
 import { drawerDiagnostic, modelLabels } from "../telemetry/vocab.js";
 import { markReported } from "../telemetry/reported.js";
 import { actionKey } from "../ui/components/controls.js";
+import { formatTime } from "../ui/components/clock.js";
 import { deliveredImport, forgetImport } from "./verified-import.js";
 import { loadDenoiser } from "./denoise-simd.js";
 import { MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB } from "./limits.js";
@@ -826,16 +827,18 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
         return;
       }
       shortened = version(audio, "shortened");
-      shortened.summary = removedSeconds.toFixed(1) + " s shorter.";
+      shortened.summary = (removedSeconds < 60 ? removedSeconds.toFixed(1) + " seconds" : formatTime(removedSeconds)) + " shorter.";
     } else report("shorten");
     compare.append(shorter);
     choose(shortened);
-    edit.textContent = "Undo";
+    edit.textContent = "Restore pauses";
     syncResult(shortened);
   });
   const plot = el("div", "plot");
   plot.append(display);
   const deck = transport(player, plot, {
+    // A warning there from the start gets its own line, with room for all of it.
+    note: hint ? null : result,
     holdClock: () => !!pending,
     onControl(action) {
       // Safari needs resume inside the tap, before the asynchronous play event.
@@ -845,7 +848,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
   });
   if (stored) player.volume = Math.min(1, 1 / originalGain);
   player.src = clean.src = ctx.url(await clean.file());
-  deck.append(result);
+  if (hint) deck.append(result);
   // Streamed results already have a complete WAV. Never re-encode the
   // waveform peaks.
   let transfer;
@@ -865,7 +868,7 @@ async function showClean(ctx, source, out, pcm, originalGain, silent, stored) {
       report("transcribe_" + chosen.name, chosen.timing());
       ctx.openLocal("transcribe", file, current);
     } catch {
-      if (current()) result.textContent = "Couldn’t open the recording. Try again or save the WAV.";
+      if (current()) result.textContent = "Could not open the recording. Try again or save the WAV.";
     } finally {
       if (transfer === attempt) resetTransfer();
     }
@@ -939,7 +942,7 @@ export async function soundTool(ctx, file) {
       if (!ctx.isSample && typeof HTMLMediaElement !== "undefined" && await needsStreaming(file, ctx.signal)) return null;
       ctx.signal.throwIfAborted();
       try {
-        const samples = await mono(file, 48000, CLEAN_MAX_SECONDS, `Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`, ctx.signal, !ctx.isSample);
+        const samples = await mono(file, 48000, CLEAN_MAX_SECONDS, `This recording is over ${MAX_CLEAN_AUDIO_HOURS} hours. Choose a shorter one, or trim it first.`, ctx.signal, !ctx.isSample);
         // A truncated MP3 can still decode. Even the shorter example has
         // over 4.5 seconds of audio. A person's own file may be short or quiet.
         if (ctx.isSample && (samples.length < 4.5 * 48000 || !samples.some(v => Number.isFinite(v) && Math.abs(v) > 1e-4))) {

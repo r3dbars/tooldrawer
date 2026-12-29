@@ -27,7 +27,7 @@ async function checkCacheConfirmation(page, src) {
   const clearWith = async accept => {
     await clear.click();
     // The app checks saved models before the box opens. The click below waits for it.
-    const box = page.getByRole("dialog", { name: "discard Text to Speech audio" });
+    const box = page.getByRole("group", { name: "discard Text to Speech audio" });
     await box.getByRole("button", { name: accept ? "Clear" : "Keep them" }).click();
     await expect(box).toHaveCount(0);
   };

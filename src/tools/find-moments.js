@@ -452,9 +452,9 @@ export async function runFindMoments(ctx, files) {
         const clip = await makeClip(m, stop.signal).catch(() => null);
         if (stop.signal.aborted) return;
         if (clip) await save(clip.blob, clip.name, saveAllBtn);
-        else missed.push("#" + m.rank);
+        else missed.push(m.rank);
       }
-      if (missed.length) say(`Could not save ${missed.join(", ")}. Try Save frame or Copy timestamps.`);
+      if (missed.length) say(`Could not save moment${missed.length > 1 ? "s" : ""} ${missed.join(", ")}. Try Save frame or Copy timestamps.`);
     } catch {
       say("Could not save these clips. Try Save clip.");
     } finally {
@@ -799,7 +799,7 @@ export async function runFindMoments(ctx, files) {
     // Someone may have typed words that are said in the video, so say what a search looks at.
     if (state.mode === "query" && (state.moments[0]?.confidence ?? "low") === "low") summaryText.textContent = "No clear match. It looks at pictures, not speech.";
     else if (count) summaryText.textContent = `${count} ${best ? "best " : ""}${count === 1 ? "moment" : "moments"} found`;
-    else if (best) summaryText.textContent = "No standout moments detected";
+    else if (best) summaryText.textContent = "No standout moments found";
     else summaryText.textContent = "No close visual match for this photo";
 
     copyBtn.disabled = count === 0;
@@ -838,8 +838,7 @@ export async function runFindMoments(ctx, files) {
       const thumbImg = el("img", "fm-thumb");
       thumbImg.src = frames[m.frameIndex]?.thumb || "";
       thumbImg.alt = `Frame at ${clipTime(m.peakSec)}`;
-      const rankBadge = el("span", "fm-rank", `#${m.rank}`);
-      thumbWrap.append(thumbImg, rankBadge);
+      thumbWrap.append(thumbImg);
 
       const body = el("div", "fm-card-body");
       const top = el("div", "fm-card-top");
@@ -847,7 +846,7 @@ export async function runFindMoments(ctx, files) {
       top.append(timeRange);
       // The order already ranks the moments. Only a doubtful match needs a word.
       if (state.mode !== "highlights" && m.confidence === "low") top.append(el("span", "fm-badge", m.reason));
-      body.append(top);
+      body.append(top, el("span", "fm-rank", `Moment ${m.rank}`));
 
       mainBtn.append(thumbWrap, body);
 
@@ -948,7 +947,7 @@ export async function runFindMoments(ctx, files) {
         reportError("input_decode", { code: kind ? "truncated" : "empty_input" }, { tool: "find-moments" });
         searchNote.textContent = kind
           ? `This ${kind} is incomplete. Wait for the copy or download to finish, then choose it again.`
-          : "Empty file. Choose another copy.";
+          : "This file is empty. Choose another copy.";
         return;
       }
       const { pixels, preview } = await rasterReferenceImage(photoFile, actions.signal);

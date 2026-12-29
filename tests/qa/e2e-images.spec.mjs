@@ -381,7 +381,7 @@ async function intake(page, root, files) {
   // The run is still opening: stop it, then retry the same files.
   await btn(root, "Cancel").click({ timeout: 5000 });
   await expect(root.locator(".readout")).toContainText("Stopped");
-  await btn(root, "Retry").click();
+  await btn(root, / again$/).click();
   await ready(root);
 }
 
@@ -682,7 +682,7 @@ for (const id of Object.keys(TOOLS)) {
     await delivered(surf, mark, id + " card detailed");
 
     // 3. Card diagnostics off: this card sends nothing more, even for a new result.
-    const summary = surf.app.getByText("Card diagnostics · on", { exact: true });
+    const summary = surf.app.getByText("Card diagnostics: on", { exact: true });
     await summary.click();
     await surf.app.getByRole("button", { name: "Turn off diagnostics" }).click();
     await expect(surf.app.getByText("Diagnostics off", { exact: true })).toBeVisible();
@@ -713,7 +713,7 @@ for (const id of Object.keys(TOOLS)) {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     const surf = await card(page, request, id, tool.mcp);
     root = await surf.open();
-    await expect(surf.app.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
+    await expect(surf.app.getByText("Card diagnostics: off", { exact: true })).toBeVisible();
     await root.locator('input[type="file"]').setInputFiles(files);
     await ready(root);
     await surf.log.quiet();

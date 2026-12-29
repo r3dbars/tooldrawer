@@ -348,14 +348,14 @@ async function card(page, request, name, args = {}) {
   const frame = await host(page, request);
   const reports = await sink(page, worker);
   await deliver(page, result);
-  await expect(frame.getByText("Card diagnostics · on", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(frame.getByText("Card diagnostics: on", { exact: true })).toBeVisible({ timeout: 15_000 });
   return { frame, reports, worker, result };
 }
 // Turn the card's basic diagnostics off with its own switch.
 async function cardOff(frame) {
-  await frame.getByText("Card diagnostics · on", { exact: true }).click();
+  await frame.getByText("Card diagnostics: on", { exact: true }).click();
   await frame.getByRole("button", { name: "Turn off diagnostics" }).click();
-  await expect(frame.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
+  await expect(frame.getByText("Card diagnostics: off", { exact: true })).toBeVisible();
 }
 async function hostSave(page, frame) {
   await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
@@ -603,7 +603,7 @@ test("@e2e @clean-audio website: a noisy synthetic recording cleans, compares an
   await studio.locator(".scrub").press("ArrowRight");          // seek
   await button("Cleaned").click();                             // compare_clean
   await button("Shorten pauses").click();                      // shorten
-  await studio.getByRole("button", { name: /^Undo/ }).click();  // undo_shorten
+  await studio.getByRole("button", { name: "Restore pauses", exact: true }).click();  // undo_shorten
   await download(page, button("Save clean WAV"), /\.wav$/);     // save_clean
   const scrub = studio.locator(".scrub");
   await scrub.press("End");
@@ -696,7 +696,7 @@ for (const signal of ["card switch", "globalPrivacyControl", "doNotTrack"]) test
   if (signal === "card switch") {
     await cardOff(frame);
     await page.waitForTimeout(1500);
-  } else await expect(frame.getByText("Card diagnostics · off", { exact: true })).toBeVisible({ timeout: 15_000 });
+  } else await expect(frame.getByText("Card diagnostics: off", { exact: true })).toBeVisible({ timeout: 15_000 });
   const before = signal === "card switch" ? reports.bodies.length : 0;
   await frame.locator("#tx-sampleBtn").click();
   await expect(frame.locator("#tx-output")).toContainText(/your country/i, { timeout: 240_000 });

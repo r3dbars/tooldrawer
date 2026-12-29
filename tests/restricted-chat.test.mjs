@@ -125,7 +125,7 @@ test("the library promises only what this chat can do", t => {
 
   const grok = rows({ grok: true, saves: false });
   assert.match(grok.panel.textContent, /Text to Speech and Speech to Text work in this chat\./);
-  assert.ok(grok.row("voice").includes("Listen here · WAV on the website"));
+  assert.ok(grok.row("voice").includes("Listen here, WAV on the website"));
   assert.ok(grok.row("voice").includes("First use downloads about " + size), grok.row("voice"));
   assert.ok(grok.row("transcribe").includes("Text to copy"));
   for (const id of ["cutout", "upscale", "clean-audio", "edit-video"]) {
@@ -134,14 +134,14 @@ test("the library promises only what this chat can do", t => {
   }
 
   const saving = rows({ grok: true, saves: true });
-  assert.ok(saving.row("voice").includes("English voices · WAV") && saving.row("voice").includes(size));
+  assert.ok(saving.row("voice").includes("English voices, WAV") && saving.row("voice").includes(size));
 
   // Another chat that blocks WebAssembly may still play speech in a frame of its own.
   const other = rows({ grok: false, saves: false });
-  assert.ok(other.row("voice").includes("English voices · WAV") && other.row("voice").includes("32–35 MB"));
+  assert.ok(other.row("voice").includes("English voices, WAV") && other.row("voice").includes("32–35 MB"));
   assert.ok(other.row("cutout").includes("Runs on the website"));
 
   const open = rows(undefined);
-  assert.ok(open.row("voice").includes("English voices · WAV") && open.row("voice").includes("32–35 MB"));
+  assert.ok(open.row("voice").includes("English voices, WAV") && open.row("voice").includes("32–35 MB"));
   assert.ok(open.row("cutout").includes("First use downloads about 30 MB"));
 });

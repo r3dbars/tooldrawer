@@ -94,7 +94,7 @@ export function cutoutGpu(file, loadCached, toFloat, second, finish) {
       bytes.set(value, at);
       at += value.length;
       const mb = Math.ceil(at / 1e6);
-      if (!self.tdMeasured && mb !== shown) self.postMessage({ status: "Downloading model · " + (shown = mb) + " MB" });
+      if (!self.tdMeasured && mb !== shown) self.postMessage({ status: "Downloading model, " + (shown = mb) + " MB" });
     }
   }
 

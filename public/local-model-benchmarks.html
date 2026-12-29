@@ -26,8 +26,9 @@
 *{box-sizing:border-box}main{width:min(100%,var(--page));margin:auto;padding:var(--top) var(--pad) 0;overflow-wrap:anywhere}
 main a{color:inherit;text-decoration-color:var(--pale);text-decoration-thickness:1px;text-underline-offset:3px}main a:hover{text-decoration-thickness:2px}
 h1{margin:18px 0 14px;font-size:clamp(28px,6vw,34px);line-height:1.15;letter-spacing:-.035em;font-weight:560;text-wrap:balance}p{text-wrap:pretty}
-h2{margin:42px 0 8px;font-size:18px;line-height:1.3;letter-spacing:-.025em;font-weight:560}p{margin:12px 0}table{width:100%;border-collapse:collapse;font-size:clamp(14px,2.6vw,16px);font-variant-numeric:tabular-nums}
-td,th{padding:10px 0;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--dim);font-size:14px;font-weight:500}small{color:var(--dim);font-size:14px}
+h2{margin:42px 0 8px;font-size:18px;line-height:1.3;letter-spacing:-.025em;font-weight:560}p{margin:12px 0}table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:clamp(14px,2.6vw,16px);font-variant-numeric:tabular-nums}
+td,th{padding:10px 0 10px 8px;vertical-align:bottom;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{padding-left:0;text-align:left}th{color:var(--dim);font-size:14px;font-weight:500}dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 12px;margin:22px 0;font-size:14px;line-height:1.5}dt{color:var(--dim)}dd{margin:0}
+@media(max-width:560px){dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
 code{font:14px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace}pre{margin:14px 0;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:12px;white-space:pre-wrap}
 </style>
 </head>
@@ -36,7 +37,7 @@ code{font:14px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace}pre{margin:14
 <main>
 <h1>How well do local AI models handle speech and photos?</h1>
 <p>On our test Mac, Moonshine transcribed clean speech in a fraction of the time Whisper took. Add loud noise and Whisper missed fewer words. Both struggled when multiple people spoke at once.</p>
-<p><small>Apple M5 Max · macOS 27 · Chrome 159 · Single CPU thread · Synthetic inputs · <time datetime="2026-12-21">21 December 2026</time></small></p>
+<dl><div><dt>Computer</dt><dd>Apple M5 Max</dd></div><div><dt>System</dt><dd>macOS 27</dd></div><div><dt>Browser</dt><dd>Chrome 159</dd></div><div><dt>Processor</dt><dd>Single CPU thread</dd></div><div><dt>Inputs</dt><dd>Synthetic</dd></div><div><dt>Tested</dt><dd><time datetime="2026-12-21">December 21, 2026</time></dd></div></dl>
 <h2>Transcribe English speech</h2>
 <p>Both models transcribed the clean and moderately noisy samples without a word error. Here’s what happened when the noise was as loud as the speech.</p>
 <table><thead><tr><th>Model</th><th>Repeat time</th><th>Word error rate</th></tr></thead>
@@ -49,7 +50,7 @@ code{font:14px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace}pre{margin:14
 <p><a href="/voice">Listen to Kokoro</a> with your own script.</p>
 <h2>Remove noise from speech</h2>
 <p>We added noise to a clean reference and measured how much the signal improved after aligning the output with the original. Higher gains are better on this measure.</p>
-<table><thead><tr><th>Model</th><th>Repeat</th><th>10 dB input</th><th>0 dB input</th></tr></thead>
+<table><thead><tr><th>Model</th><th>Repeat time</th><th>10 dB input</th><th>0 dB input</th></tr></thead>
 <tbody><tr><td>RNNoise</td><td>213 ms</td><td>4.8 dB</td><td>11.4 dB</td></tr><tr><td>Jitsi</td><td>41 ms</td><td>5.1 dB</td><td>9.6 dB</td></tr></tbody></table>
 <p><a href="/clean-audio">Compare original and cleaned speech</a> and listen for missing consonants.</p>
 <h2>Remove a photo background</h2>

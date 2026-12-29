@@ -1,6 +1,6 @@
 import { el, button, line, nextTask, save, scrollSafe } from "./controls.js";
 import { outputName } from "./output-name.js";
-import { checkPhoto, compareView, raster, png, pngAndRelease, release, upscalePixels } from "./local-vision.js";
+import { checkPhoto, compareView, dimensions as sizeOf, raster, png, pngAndRelease, release, upscalePixels } from "./local-vision.js";
 import { nextSteps, resultFile } from "./next-steps.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_SIDE } from "./limits.js";
 import { enlargePhoto } from "./inference.js";
@@ -200,7 +200,7 @@ async function enlarge(ctx, file, step) {
     // Written out, not `web`, so the build can leave the view out of chat panels.
     const comparison = typeof __SITE_BUILD__ !== "undefined" && imageCompare?.(source, photo, alpha, on => tap(ctx, "photos.upscale_zoom", { on }));
     const note = el("div", "note", web ? "" :
-      width + " × " + height + " → " + photo.width + " × " + photo.height + " px. Check fine edges and lettering at full size. Lower Detail if letters change.");
+      "Enlarged from " + sizeOf(width, height) + " to " + sizeOf(photo.width, photo.height) + " px. Check fine edges and lettering at full size. Lower Detail if letters change.");
     note.hidden = web;
     // A GPU restart silently clears even a software-backed page canvas.
     // The website has one finished file. Chat can redraw any Detail setting.

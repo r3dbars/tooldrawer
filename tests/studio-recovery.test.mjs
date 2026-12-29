@@ -56,7 +56,7 @@ test("a file with a video's name that cannot be read is called damaged, and any 
   assert.match(said("a-very-long-name-for-a-holiday-video.mp4"), /^a-very-long-nam….*\.mp4 is damaged/);
   assert.equal(said("clip.avi"), "Could not open clip.avi. Choose an MP4, MOV or WebM file.");
   // A healthy video in a format this browser cannot play is not damaged.
-  assert.equal(said("clip.mp4", "This browser cannot play this video. Try an MP4, MOV or WebM file."), "Could not open clip.mp4. Choose an MP4, MOV or WebM file.");
+  assert.equal(said("clip.mp4", "This browser cannot play this video. Try an MP4, MOV or WebM file."), "Could not open clip.mp4. This browser may not support its format. Try another MP4 copy.");
   assert.equal(said("clip.mp4", "This browser cannot read the picture in this video. Try an MP4 copy."), "This browser cannot read the picture in this video. Try an MP4 copy.");
 });
 
@@ -77,7 +77,7 @@ test("only reviewed copy survives an error, including a truncated video and mode
   const download = drawerRecovery(model, file);
   assert.match(download.message, /Check your connection.*fetch_failed/);
   const sample = drawerRecovery(privateError({ code: "worker_failed" }), { ...file, source: "sample" });
-  assert.match(sample.message, /Retry.*sample/);
+  assert.match(sample.message, /stopped.*Run the sample again/);
   assert.equal(sample.browser, true);
   const save = drawerRecovery(privateError({ code: "worker_crashed" }), { ...file, source: "step" });
   assert.match(save.message, /result is still here/);
@@ -85,11 +85,19 @@ test("only reviewed copy survives an error, including a truncated video and mode
   const spoiled = { code: "decode_failed", message: "Part of this video is damaged, so it can't be saved. Try another copy." };
   assert.equal(drawerRecovery(spoiled, { ...file, source: "step" }).message, spoiled.message);
   const damaged = drawerRecovery(privateError({ stage: "model_decode", code: "unsupported_format" }), file);
-  assert.match(damaged.message, /model.*Retry.*same file/);
+  assert.match(damaged.message, /model.*Run it again.*same file/);
   assert.equal(damaged.action, undefined);
   const unknown = drawerRecovery(privateError({ code: privateText, name: privateText }), file);
-  assert.match(unknown.message, /Retry.*same file/);
+  assert.match(unknown.message, /Run it again.*same file/);
   assert.doesNotMatch(JSON.stringify([download, sample, save, damaged, unknown]), /orchid-canary|secret.wav|example.com/);
+});
+
+test("a stopped worker offers the browser as well as Retry in the tools a chat app can block", () => {
+  for (const id of ["identify-speakers", "remove-music"]) for (const source of ["file", "sample"]) {
+    const { message, browser } = drawerRecovery({ code: "worker_failed", stage: "worker" }, { id, noun: "recording", source });
+    assert.match(message, /stopped.*again/);
+    assert.equal(browser, true, id);
+  }
 });
 
 test("distinguishes a missing audio track from quiet speech without echoing unknown text", () => {
@@ -118,7 +126,7 @@ test("a server that answers 500 or above is our problem, and a lost connection k
       assert.equal(missing.action, undefined);
       assert.equal(drawerRecovery({ status, sample: true }, { ...options, source: "sample" }).action, "refresh_sample");
     }
-    assert.match(drawerRecovery({ status: 503, sample: true }, options).message, /^Sample unavailable/);
+    assert.match(drawerRecovery({ status: 503, sample: true }, options).message, /^The sample couldn/);
   }
   const photo = Object.assign(new Error("Model download failed with HTTP 500"), { status: 500 });
   await wordLoadFailure(photo);
@@ -133,14 +141,14 @@ test("offline startup asks for reconnection, while a crash keeps its own recover
   t.after(() => online ? Object.defineProperty(navigator, "onLine", online) : delete navigator.onLine);
   Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
   for (const error of [worker, model, { code: "offline" }]) {
-    assert.match(drawerRecovery(error, options).message, /offline.*Reconnect.*Retry/);
+    assert.match(drawerRecovery(error, options).message, /offline.*Reconnect.*again/);
   }
   assert.match(drawerRecovery({ ...model, status: 404 }, options).message, /unavailable/);
   assert.match(drawerRecovery({ stage: "worker", code: "worker_crashed" }, options).message, /Close other tabs/);
   assert.match(drawerRecovery(worker, { ...options, source: "step" }).message, /result is still here/);
   const sample = drawerRecovery(worker, { ...options, source: "sample" });
   assert.equal(sample.browser, true);
-  assert.match(sample.message, /Retry.*sample/);
+  assert.match(sample.message, /sample again/);
 });
 
 test("empty selections give the card a failed outcome without starting the tool", async t => {
@@ -152,7 +160,7 @@ test("empty selections give the card a failed outcome without starting the tool"
   t.after(onDiagnostic(row => rows.push(row)));
   drawer.acceptFiles([new File([], "orchid-canary.png")]);
   assert.equal(calls, 0);
-  assert.equal(notice.textContent, "Empty file. Choose another copy.");
+  assert.equal(notice.textContent, "This file is empty. Choose another copy.");
   assert.equal(retry.hidden, true);
   assert.ok(rows.some(row => row.event === "error" && row.fields.err_code === "empty_input"));
   assert.equal(latestOutcome()?.err_code, "empty_input");
@@ -260,9 +268,9 @@ test("a file that still opens, or is slow to answer, keeps the tool's own explan
 });
 
 for (const [id, failure, advice] of [
-  ["identify-speakers", { stage: "worker", code: "worker_failed" }, /stopped.*Retry.*same file/],
-  ["upscale", { stage: "worker", code: "worker_crashed" }, /stopped.*Retry.*same file/],
-  ["remove-music", { stage: "worker", code: "worker_failed", importFailed: true }, /Could not load this tool.*Retry.*same file/],
+  ["identify-speakers", { stage: "worker", code: "worker_failed" }, /stopped.*again.*same file/],
+  ["upscale", { stage: "worker", code: "worker_crashed" }, /stopped.*again.*same file/],
+  ["remove-music", { stage: "worker", code: "worker_failed", importFailed: true }, /Could not load this tool.*again.*same file/],
   ["identify-speakers", { stage: "model_fetch", code: "fetch_failed", status: 404 }, /model file is unavailable/],
 ]) {
   test(id + " retries " + failure.code + " with the original file and no private error text", async t => {

@@ -177,7 +177,7 @@ export function setupStudio(t, toolOverrides = {}, options = {}) {
   const body = studio.querySelector(".output");
   const notice = studio.querySelector(".note");
   const fileName = studio.querySelector(".filename");
-  const retry = studio.querySelectorAll("button").find((b) => b.textContent === "Retry");
+  const retry = studio.querySelectorAll("button").find((b) => / again$/.test(b.textContent));
   return { drawer, studio, face, body, notice, fileName, retry, revoked, statuses };
 }
 

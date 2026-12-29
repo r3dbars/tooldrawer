@@ -1,5 +1,6 @@
 import { markModelUse } from "./model-use.js";
 import { ask } from "./components/ask.js";
+import { glyph } from "./components/controls.js";
 import { loadModel, showModelNote, refreshModelNote, stopModelDownloads, forgetOffline } from "./model-note.js";
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
@@ -68,6 +69,7 @@ export const state = {
   // Handed over by the entry file through boot().
   syncPage: undefined,
   grokVoice: undefined,
+  askHere: undefined, // website only: asks inside the dialog that holds the button
 };
 
 const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
@@ -405,10 +407,11 @@ function offerFeedback(panel, id) {
     label.setAttribute("aria-live", "polite");
     box.append(label);
     let voted = false;
-    for (const [action, glyph, name] of [["helpful", "👍", "Helpful"], ["unhelpful", "👎", "Not helpful"]]) {
+    for (const [action, path, name] of [["helpful", "M7 11v9H4v-9h3Zm0 0 4-8q2.5 0 2.5 3v3h5q2 0 1.6 2l-1.3 6.5Q18.4 20 17 20H7", "Helpful"],
+      ["unhelpful", "M7 13V4H4v9h3Zm0 0 4 8q2.5 0 2.5-3v-3h5q2 0 1.6-2l-1.3-6.5Q18.4 4 17 4H7", "Not helpful"]]) {
       const b = document.createElement("button");
       b.type = "button";
-      b.textContent = glyph;
+      b.innerHTML = glyph(path);
       b.setAttribute("aria-label", name);
       b.title = name;
       b.addEventListener("click", () => {
@@ -606,7 +609,7 @@ export async function clearDownloads(button) {
     (audio ? " and discard Text to Speech audio?" : "?");
   const text = (audio ? "Save any WAV you want to keep first. " : saved ? "Saved pictures stay. " : "") +
     "Models will download again when needed.";
-  if ((audio || saved) && !await ask(title, text, "Clear", "Keep them")) {
+  if ((audio || saved) && !await (state.askHere?.(button, title, text, "Clear", "Keep them") ?? ask(title, text, "Clear", "Keep them"))) {
     control("app.clear_cache_cancel");
     return;
   }
@@ -693,7 +696,7 @@ export function showLibrary() {
   introEl.querySelector("h1, h2").setAttribute("aria-label", "All tools");
   introEl.querySelector("p").textContent = "";
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
-  setStatus({ strong: "On device", rest: " · Free" });
+  setStatus({ strong: "On device", rest: ", free" });
   hostNotice("ToolDrawer opened");
   home.onActivate();
 }

@@ -780,9 +780,9 @@ test("@reframe-video @error a cancelled analysis can be replaced by another vide
   await choose(WIDE_CLIP);
   await expect(panel.getByRole("progressbar")).toBeVisible();
   await button("Cancel").click();
-  await expect(panel.locator(".readout")).toContainText("Stopped. You can try again.");
+  await expect(panel.locator(".readout")).toContainText("Stopped.");
   await expect(button("Cancel")).toBeHidden();
-  await expect(button("Retry")).toBeVisible();
+  await expect(button(/ again$/)).toBeVisible();
   await expect(panel.locator(".rf")).toHaveCount(0);
   await button("Try a sample").click();
   await reframeReady(panel, 60_000);

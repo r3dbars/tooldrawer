@@ -116,7 +116,7 @@ test("Identify Speakers turns a recording into named turns and saves them in eve
   const panel = page.locator('main[data-panel="identify-speakers"]');
   await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
   await expect(panel.locator(".is-chip")).toHaveCount(2, { timeout: 120_000 });
-  await expect(panel.getByText("Could not finish processing")).toHaveCount(0);
+  await expect(panel.getByText("hit a problem and stopped")).toHaveCount(0);
   const names = panel.locator(".is-chip-name");
   for (const [i, name] of ["Host", "Guest"].entries()) {
     await names.nth(i).fill(name);
@@ -152,7 +152,7 @@ test("Identify Speakers stops before reading an ambiguous selection", { tag: "@i
   for (const files of [[recording, recording], [text, recording, text]]) {
     await panel.locator(".studio input[type=file]").first().setInputFiles(files);
     await expect(panel.getByText(/Choose one recording.*one transcript/)).toBeVisible();
-    await expect(panel.getByRole("button", { name: "Retry" })).toBeHidden();
+    await expect(panel.getByRole("button", { name: / again$/ })).toBeHidden();
     await expect(panel.locator(".is-root")).toBeHidden();
   }
 });

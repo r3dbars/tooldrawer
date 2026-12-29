@@ -186,7 +186,7 @@ test("Cancelling during video search setup discards the prepared frames", { tag:
   const frames = Array(5).fill("frame");
   await expect.poll(() => page.evaluate(() => window.scanLog)).toEqual(frames);
   await panel.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(panel.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  await expect(panel.getByRole("button", { name: / again$/ })).toBeVisible();
   expect(await page.evaluate(() => window.scanLog)).toEqual([...frames, "stop"]);
   await expect(panel.locator(".fm")).toHaveCount(0);
 });
@@ -551,7 +551,7 @@ test("one key saves every found clip, counts them and can be cancelled", { tag: 
   await all.click();
   await expect(all).toHaveText(`Save all ${count} clips`, { timeout: 30_000 });
   await saysSaved(all);
-  await expect(panel.locator(".fm-saves .fm-clip-note")).toHaveText("Could not save #1. Try Save frame or Copy timestamps.");
+  await expect(panel.locator(".fm-saves .fm-clip-note")).toHaveText("Could not save moment 1. Try Save frame or Copy timestamps.");
   await expect.poll(() => names.length).toBe(count * 2 - 1);
 
   // One clip needs no second key.

@@ -730,7 +730,7 @@ export function runDiarizationInWorker(pcm16k, ctx) {
     worker.onerror = (event) => {
       event.preventDefault?.();
       const err = Object.assign(
-        new Error(event?.message || "Speaker analysis worker failed. Choose Retry to try again."),
+        new Error(event?.message || "Finding speakers stopped early. Run it again with the same file."),
         { code: "worker_failed", stage: "worker" },
       );
       finish(reject, err);

@@ -44,8 +44,8 @@ const instructions = /* @__PURE__ */ new Set([
   "Could not save this photo. Try again.",
   "This browser cannot decode audio files.",
   "This browser cannot decode audio locally.",
-  `Choose a recording up to ${MAX_CLEAN_AUDIO_HOURS} hours long to clean.`,
-  ...[MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES].map(n => `Choose a recording under ${n} minutes to separate on this device.`),
+  `This recording is over ${MAX_CLEAN_AUDIO_HOURS} hours. Choose a shorter one, or trim it first.`,
+  ...[MAX_REMOVE_MUSIC_MINUTES, MAX_REMOVE_MUSIC_PHONE_MINUTES].map(n => `This recording is over ${n} minutes. Choose a shorter one, or trim it first.`),
 ]);
 
 // Parser errors can include transcript text. Only show a known instruction.
@@ -87,7 +87,7 @@ function fileAdvice(id, noun, { code, name, message, pixels }, file) {
   // The name is right, so the kind of file is not what to change. Nothing in it could be read.
   if (/\.(mp4|mov|m4v|webm)$/i.test(file) && message?.startsWith("This file could not be opened."))
     return file + " is damaged or not really a video. Try another copy.";
-  if (noun === "video") return opened + "Choose an MP4, MOV or WebM file.";
+  if (noun === "video") return opened + (/\.(mp4|mov|m4v|webm)$/i.test(file) ? "This browser may not support its format. Try another MP4 copy." : "Choose an MP4, MOV or WebM file.");
   if (noun === "recording") return id === "identify-speakers"
     ? opened + "Try WAV, MP3, M4A, MP4, MOV or WebM."
     : "No readable audio in " + (file || "this recording") + ". Try WAV, MP3 or a video with AAC audio.";
@@ -104,15 +104,19 @@ export async function unreadFile(files, wait = 2000) {
   try { return await Promise.race([read, late]); } finally { clearTimeout(timer); }
 }
 
+// What the retry key says when the next step is not the tool's own job.
+const DOWNLOAD = "Download again", SAMPLE = "Open sample again";
+const LOAD = "Load again";
+
 // Keep the instruction and the button's action together. A step (such as
 // saving) has its own control, so it must never offer to restart the file.
 export function drawerRecovery(error, { id, noun, source, replacing, videoTool, fileName }) {
   const { code, name, message, stage, status } = error ?? {};
   const step = source === "step";
   const file = fileName && shortName(fileName);
-  const again = source === "sample" ? "Choose Retry to run the sample again."
-    : replacing ? "Choose Retry to process the new file."
-    : "Choose Retry to use the same file.";
+  const again = source === "sample" ? "Run the sample again."
+    : replacing ? "Run the new file again."
+    : "Run it again with the same file.";
   const worker = code === "worker_failed" || code === "worker_crashed" || stage === "worker";
   if (worker || code === "stalled" || name === "TimeoutError" || name === "VoiceFrameTimeout") {
     const next = step ? "Your result is still here. Try that step again." : again;
@@ -125,39 +129,41 @@ export function drawerRecovery(error, { id, noun, source, replacing, videoTool, 
         : "Could not load this tool. " + again + " If it still won’t load, try later.";
       return { message: advice, stage: "worker", browser: link };
     }
-    return { message: "Processing stopped. " + hint + next, stage: worker ? "worker" : "run", browser: worker && link };
+    return { message: (worker ? "This tool stopped partway. " : "This tool stopped responding. ") + hint + next, stage: worker ? "worker" : "run", browser: worker && link };
   }
   if (code === "quota_exceeded" || name === "QuotaExceededError")
-    return { message: "There isn’t enough storage. Free some space and try again." };
+    return { message: "This browser is out of storage. Free some space on this device, then run it again." };
   // No file has been read yet, so a smaller one would not help.
   if (code === "out_of_memory" && stage === "model_session")
     return { message: "The model stopped. Close other tabs to free up memory. " + again };
   if (code === "out_of_memory" || code === "webgpu_oom")
     return { message: "There isn’t enough memory. Close other tabs or try a smaller file." };
-  if (step) return { message: instructions.has(message) ? message : "Could not finish this step. Your result is still here. Try again." };
-  if (error?.[modelNotice]) return { message: error[modelNotice] };
+  if (step) return { message: instructions.has(message) ? message : "That step didn’t finish. Your result is still here, so press the same button again." };
+  // Anything but a model that stopped means the download has to happen again.
+  if (error?.[modelNotice]) return { message: error[modelNotice], retry: / stopped\./.test(error[modelNotice]) ? undefined : DOWNLOAD };
   if (/^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(name))
     return { message: "Could not read " + (file || "this " + noun) + ". Choose it again.", action: "pick", browser: true, stage: "input_read" };
-  if (status >= 500 && !error.sample) return { message: DOWNLOADS_DOWN };
+  if (status >= 500 && !error.sample) return { message: DOWNLOADS_DOWN, retry: DOWNLOAD };
   if (!error?.sample && stage === "model_fetch" && (status === 404 || status === 410))
     return { message: "A model file is unavailable. Try again later." };
   if (!error?.sample && (code === "offline" || (stage === "model_fetch" && !status && globalThis.navigator?.onLine === false)))
-    return { message: "You’re offline. Reconnect, then choose Retry." };
+    return { message: "You’re offline. Reconnect, then try again." };
   const lost = /^(Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|Runtime download failed)$/i.test(message);
   const failedImport = /dynamically imported module|Importing a module script failed/i.test(message) || (videoTool && lost);
   if (failedImport || lost) return {
-    message: (error?.sample && !failedImport ? "Could not open the example." : "Could not load this tool.") + " Check your connection, then choose Retry.",
+    message: (error?.sample && !failedImport ? "The sample couldn’t download." : "This tool couldn’t load.") + " Check your connection, then try again.",
+    retry: error?.sample && !failedImport ? SAMPLE : LOAD,
     stage: failedImport ? "network" : "run",
   };
   // Some examples are downloaded as files and decoded later, in the tool.
   // Retry should fetch a fresh example even when the download itself succeeded.
   const decodeFailed = code === "decode_failed" || name === "EncodingError";
   if (error?.sample || (source === "sample" && decodeFailed && !/^model_/.test(stage)))
-    return { message: "Sample unavailable. Choose Retry or pick a file.", action: "refresh_sample" };
+    return { message: "The sample couldn’t open. Open it again, or choose your own file.", retry: SAMPLE, action: "refresh_sample" };
   if (code === "hash_mismatch" || code === "size_mismatch" || (stage === "model_fetch" && code === "truncated"))
-    return { message: "The model download was incomplete. Choose Retry to download it again." };
+    return { message: "The model download was incomplete. Download it again to carry on.", retry: DOWNLOAD };
   if (stage === "model_fetch" || code === "fetch_failed" || code === "offline")
-    return { message: "Could not download the model. Check your connection, then choose Retry." };
+    return { message: "The model couldn’t download. Check your connection, then try again.", retry: DOWNLOAD };
   // A model can also have an unsupported format. Changing the input cannot fix it.
   if (/^model_/.test(stage)) return { message: "The model stopped. " + again };
   if (code === "unsupported_format" || code === "too_large" || code === "empty_input" || (id === "identify-speakers" && code === "bad_format"))
@@ -165,5 +171,5 @@ export function drawerRecovery(error, { id, noun, source, replacing, videoTool, 
   if (decodeFailed || name === "HeicUnsupportedError" || message === photoAdvice)
     return { message: fileAdvice(id, noun, error, file), action: "pick", stage: "input_decode" };
   if (instructions.has(message)) return { message };
-  return { message: "Could not finish processing. " + again };
+  return { message: "This tool hit a problem and stopped. " + again };
 }

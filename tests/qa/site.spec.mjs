@@ -95,7 +95,7 @@ test("@transcribe protect corrections when changing recordings and restore repla
   await page.locator("#tx-edit").click();
   await editor.fill(corrected);
   await file.setInputFiles({ name: "empty.wav", mimeType: "audio/wav", buffer: Buffer.alloc(0) });
-  await expect(page.locator("#tx-err")).toContainText("Empty file. Choose another copy. Your previous transcript is still here.");
+  await expect(page.locator("#tx-err")).toContainText("This file is empty. Choose another copy. Your previous transcript is still here.");
   await expect(dialog).toBeHidden();
   await expect(editor).toHaveValue(corrected);
   await expect(page.locator("#tx-original")).toHaveAttribute("src", original);

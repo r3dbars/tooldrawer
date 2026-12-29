@@ -91,7 +91,7 @@ test("@site @clean-audio @retry @error Cancel, reject damaged model copies, retr
     const studio = page.locator('main[data-panel="clean-audio"] .studio');
     const button = name => studio.getByRole("button", { name, exact: true });
     const choose = () => studio.locator('input[type="file"]').setInputFiles("public/examples/street.m4a");
-    const save = button("Save clean WAV"), retry = button("Retry");
+    const save = button("Save clean WAV"), retry = button(/ again$/);
     const expected = [{ url: baseURL + noisePath + pin.sha256, size: pin.bytes, sha256: pin.sha256 }];
 
     await expect(page.getByRole("button", { name: "Cancel model download" })).toBeVisible();

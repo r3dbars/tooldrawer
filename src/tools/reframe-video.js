@@ -620,7 +620,7 @@ export function reframeEditor(ctx, { file, media, analysis, start = 0, length, f
     if (!split) panel = 0;
     secName.textContent = `Section ${sectionNumber(segment)} of ${edits.segments.length}`;
     const span = segment.end - segment.start;
-    secTime.textContent = `${formatClipTime(segment.start, span)}–${formatClipTime(segment.end, span)}`;
+    secTime.textContent = `${formatClipTime(segment.start, span)} – ${formatClipTime(segment.end, span)}`;
     editedBadge.hidden = !segment.edited;
     // These stay pressable, so a tap can say why nothing happens. A phone has no hover.
     for (const [value, node] of layouts) {

@@ -348,6 +348,10 @@ export function videoEditor(ctx, { file, media, pieces, length, held, ratio, tim
       node.disabled = list.every(piece => piece.cut);
     }
     keep.disabled = edits.empty;
+    // One filled key at a time. Clean up leads until something is cut, then Save does.
+    const cleaned = edits.changed || clean.hidden;
+    clean.classList.toggle("primary", !cleaned);
+    keep.dataset.key = cleaned ? "primary" : "secondary";
     if (next) for (const node of next.children) node.disabled = edits.empty;
   }
   root.addEventListener("keydown", event => {

@@ -131,7 +131,7 @@ function createDrawerView(state, chatRow) {
   function rowNode(t, i) {
     const active = t.id === state.activeTab;
     const here = site ? {} : chatRow(t.id);
-    const spec = !site && (here.blocked ? "On the website" : [t.model, here.size || t.size].filter(Boolean).join(" \u00b7 "));
+    const spec = !site && (here.blocked ? "On the website" : `${here.size || t.size} download`);
     const key = t.id;
     let entry = rowCache.get(key);
     if (!entry || entry.spec !== spec) {
@@ -246,7 +246,7 @@ function createDrawerView(state, chatRow) {
     if (missing) {
       const note = document.createElement("div");
       note.className = "dr-failed";
-      note.innerHTML = '<b>The other tools didn\u2019t load.</b>Check your connection, then try again.<button type="button" data-retry-tools>Try again</button>';
+      note.innerHTML = '<b>The other tools didn\u2019t load.</b>Check your connection, then load them again.<button type="button" data-retry-tools>Load tools again</button>';
       frag.appendChild(note);
     }
 
@@ -452,7 +452,7 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     });
   }
 
-  // Also runs again from Try again, so it keeps what was typed.
+  // Also runs again from Load tools again, so it keeps what was typed.
   function showTools() {
     const populate = () => {
       if (!state.drawerOpen) return;

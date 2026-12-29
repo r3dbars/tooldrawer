@@ -89,7 +89,8 @@ test("the clear button shows only with a search and brings every tool back", t =
   clear.onclick();
   assert.equal(input.value, "");
   assert.equal(clear.hidden, true);
-  assert.equal(panel.querySelector("h3").textContent, "Start here");
+  assert.equal(panel.querySelectorAll(".lib-open").length, startingTools.length);
+  assert.equal(panel.querySelector("h3"), null);
   assert.ok(focused === input);
   assert.deepEqual(titles(), before);
   assert.deepEqual(actions.map(e => e.action), ["library.search", "library.search_clear"]);

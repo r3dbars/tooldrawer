@@ -115,7 +115,7 @@ function seekFrame(video, timeSec, signal) {
     // index it at the requested time or offer it as a matching picture.
     const failed = () => {
       cleanup();
-      reject(Object.assign(new Error("Could not decode frames from this video."), { code: "decode_failed" }));
+      reject(Object.assign(new Error("Could not read the pictures in this video. Try an MP4 copy."), { code: "decode_failed" }));
     };
     const timer = setTimeout(failed, SEEK_TIMEOUT_MS);
     video.onseeked = () => {

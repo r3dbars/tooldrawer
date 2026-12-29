@@ -76,7 +76,7 @@ for (const { id, path } of DRAWERS) {
       const shortened = wav(await save("Save shortened WAV", /\.wav$/));
       expect(shortened).toBeLessThan(length - 1);
       await expect.poll(() => audio.evaluate(a => a.duration)).toBeCloseTo(shortened, 2);
-      await click("Undo");
+      await click("Restore pauses");
       await expect(button(p, "Cleaned")).toHaveAttribute("aria-pressed", "true");
     }
     if (id === "add-captions") {
@@ -130,7 +130,7 @@ test("@cutout @craft only a job that takes a moment shows its progress", async (
   await page.evaluate(() => { window.__decodeDelay = 5000; });
   await p.locator('input[type="file"]').setInputFiles(file);
   await expect(cancel).toBeVisible({ timeout: 2000 });
-  await expect(p.locator(".readout")).toContainText("Opening locally");
+  await expect(p.locator(".readout")).toContainText("Opening");
   await cancel.click();
   await expect(p.locator(".readout")).toContainText("Stopped");
   await expect(cancel).toBeHidden();
@@ -159,7 +159,7 @@ test("@transcribe @keyboard Retry, the finished transcript and a blocked TXT dow
   await press("Enter");
   await expect(error).toHaveRole("alert");
   await expect(error).toContainText(/sample/i);
-  await expectFocusRing(button(page, "Retry"));
+  await expectFocusRing(button(page, / again$/));
   await press("Space");
   await expect(result).toBeFocused({ timeout: 90_000 });
   await expect(result).toContainText(/red kite.*ocean/is);

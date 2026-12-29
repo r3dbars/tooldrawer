@@ -20,10 +20,14 @@
   --blue: #3f55ff;
   --pale: #a9b9ff;
   --lip: #ff5428;
-  --page: 700px;
+  --page: 712px;
   --pad: 32px;
   --top: 28px;
   background: var(--bg);
+  /* The gutter stays on short pages too, so the header never steps sideways. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--edge) transparent;
+  scrollbar-gutter: stable;
 }
 body {
   margin: 0;
@@ -36,14 +40,14 @@ body {
 :focus-visible { outline: 2px solid var(--pale); outline-offset: 3px; border-radius: 4px; }
 ::selection { background: color-mix(in srgb, var(--blue) 55%, transparent); color: #fff; }
 
-/* Header and footer */
+/* Header and footer. src/ui/atelier/project.css puts the bar above a tool in the same place. */
 .top, .foot {
   box-sizing: border-box;
   width: min(100%, var(--page));
   margin: 0 auto;
   padding-inline: max(var(--pad), env(safe-area-inset-left)) max(var(--pad), env(safe-area-inset-right));
 }
-.top { padding-top: calc(48px + env(safe-area-inset-top)); }
+.top { padding-top: calc(18px + env(safe-area-inset-top)); }
 .top nav { display: flex; align-items: center; gap: 6px; }
 .top a {
   display: inline-flex;
@@ -52,7 +56,7 @@ body {
   min-height: 44px;
   color: var(--fg);
   font-size: 14px;
-  font-weight: 580;
+  font-weight: 560;
   letter-spacing: -.02em;
   white-space: nowrap;
   text-decoration: none;
@@ -81,7 +85,7 @@ body {
 }
 @media (max-width: 639px) {
   :root { --pad: 20px; --top: 20px; }
-  .top { padding-top: calc(24px + env(safe-area-inset-top)); }
+  .top { padding-top: calc(12px + env(safe-area-inset-top)); }
 }
 @media (max-width: 500px) {
   .foot-links { gap: 0 16px; }

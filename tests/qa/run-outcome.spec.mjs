@@ -199,7 +199,7 @@ test("@mcp @connectors @run-outcome a card with Card diagnostics on tells the ho
   named("diagnostics-off");
   // Control: a card with a ticket shows the switch, on by default, and its run's outcome arrives.
   let frame = await connect(page, request, CONTEXT, await ticketedCall("read_aloud", { text: radio, voice: "af_nova" }));
-  const heading = state => frame.getByText("Card diagnostics · " + state, { exact: true });
+  const heading = state => frame.getByText("Card diagnostics: " + state, { exact: true });
   await expect(heading("on")).toBeVisible();
   await frame.locator("#v-playBtn").click();
   await expect.poll(async () => (await outcomes(page)).length, { timeout: 60000 }).toBeGreaterThan(0);

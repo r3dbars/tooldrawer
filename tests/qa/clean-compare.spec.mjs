@@ -568,7 +568,7 @@ for (const [name, stop] of [
   ["Cancel", async ({ get }) => {
     await get("Cancel").click();
     await expect(get("Cleaned")).toHaveCount(0);
-    await expect(get("Retry")).toBeVisible();
+    await expect(get(/ again$/)).toBeVisible();
     await expect(get("Start over")).toBeHidden();
   }],
   // Choosing a second recording replaces the job without pressing anything first.

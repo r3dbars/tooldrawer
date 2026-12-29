@@ -746,7 +746,7 @@ export async function runRemoveMusic(ctx, files) {
   let decoded = await decodeStereoAudio(
     file,
     maxSeconds,
-    `Choose a recording under ${maxMinutes} minutes to separate on this device.`,
+    `This recording is over ${maxMinutes} minutes. Choose a shorter one, or trim it first.`,
     ctx.signal,
     { status: ctx.status },
   );
@@ -796,7 +796,7 @@ export async function runRemoveMusic(ctx, files) {
     music: waveform(stereoWaveformData(separated.musicL, separated.musicR), 120),
   };
 
-  // 2. Active waveform + shared scrub transport backed by 3-bus Web Audio.
+  // Active waveform + shared scrub transport backed by 3-bus Web Audio.
   const player = el("audio");
   player.playsInline = true;
   const display = line(plots.voice);
@@ -841,10 +841,10 @@ export async function runRemoveMusic(ctx, files) {
 
   let activeTab = "voice";
 
-  // 1. 3-way A/B/C toggle: Voice only (default) | Original | Music only.
+  // 3-way toggle, Original first as in Clean Up Audio. Voice only is the default.
   const tabButtons = {
-    voice: button("Voice only", () => selectTab("voice")),
     original: button("Original", () => selectTab("original")),
+    voice: button("Voice only", () => selectTab("voice")),
     music: button("Music only", () => selectTab("music")),
   };
   tabButtons.voice.ariaPressed = "true";
@@ -854,27 +854,29 @@ export async function runRemoveMusic(ctx, files) {
   const tabs = el("div", "rm-tabs");
   tabs.setAttribute("role", "group");
   tabs.setAttribute("aria-label", "Compare tracks");
-  tabs.append(tabButtons.voice, tabButtons.original, tabButtons.music);
+  tabs.append(tabButtons.original, tabButtons.voice, tabButtons.music);
   bindGroupArrows(tabs);
 
+  // Calm low-voice notice (aria-live="polite"), populated AFTER mounting in DOM
+  // so screen readers reliably announce it.
+  const warningText = metrics.lowVoiceWarning
+    ? "Little or no voice was found. Check Original or Music only before saving."
+    : "";
+  const notice = el("span", "note");
+  notice.setAttribute("aria-live", "polite");
+
   const deck = transport(player, plot, {
+    // The warning gets its own line, with room for all of it.
+    note: warningText ? null : notice,
     onControl(action) {
       if (action === "play") engine.resume();
       report(action);
     },
   });
+  if (warningText) deck.append(notice);
   deck.querySelector(".round")?.setAttribute("data-focus-result", "");
 
-  // 3. Calm low-voice notice (aria-live="polite"), populated AFTER mounting in DOM
-  // so screen readers reliably announce it.
-  const warningText = metrics.lowVoiceWarning
-    ? "Little or no voice was found. Check Original or Music only before saving."
-    : "";
-  const notice = el("p", "rm-notice");
-  notice.setAttribute("aria-live", "polite");
-  deck.append(notice);
-
-  // 4. Visible 1-click Save voice WAV (primary) + Save music WAV (secondary).
+  // Visible 1-click Save voice WAV (primary) + Save music WAV (secondary).
   // A failure is said here, beside the keys. The tracks stay ready to save again.
   const saved = new Set();
   const exportStem = async (stem, eventName) => {
@@ -927,7 +929,7 @@ export async function runRemoveMusic(ctx, files) {
     } catch (error) {
       if (gone || ctx.signal.aborted || activation !== ctx.activation) return null;
       reportError("output", error, { tool: TOOL_ID });
-      notice.textContent = "Couldn’t prepare the voice WAV. Try again or save the voice track.";
+      notice.textContent = "Could not prepare the voice WAV. Try again or save the voice track.";
       return null;
     }
   });
@@ -936,7 +938,7 @@ export async function runRemoveMusic(ctx, files) {
   const more = next && el("details", "more");
   if (more) {
     const moreBody = el("div", "rm-more-body");
-    moreBody.append(el("p", "rm-stats", "Continue with Voice only"), next);
+    moreBody.append(next);
     more.ontoggle = () => { if (more.open) report("more_opened"); };
     more.append(el("summary", "", "More options"), moreBody);
   }

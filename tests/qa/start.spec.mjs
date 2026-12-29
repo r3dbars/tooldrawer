@@ -365,7 +365,7 @@ test.describe("keyboard access to homepage examples at high zoom", () => {
       await page.keyboard.press("Enter");
       await expect(play).toHaveText("Stop");
       await page.keyboard.press("Enter");
-      await expect(play).toHaveText("Hear it without");
+      await expect(play).toHaveText("Hear it without the ums");
     });
 
     test(`@site @keyboard the lens and video controls stay in view with motion set to ${reducedMotion}`, async ({ page }) => {

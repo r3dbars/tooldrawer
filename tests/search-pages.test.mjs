@@ -339,7 +339,7 @@ test("a browser gets a small 404 page and other clients keep the short reply", a
   assert.deepEqual(Object.keys(websiteApps).filter(id => !body.includes(`<a href="/${id}">`)), []);
   assert.match(await (await get("/youtube-transcript", { headers: { accept: "text/html" } })).text(), /no longer has YouTube Transcript/);
   const unknown = await (await get("/<b>nope", { headers: { accept: "text/html" } })).text();
-  assert.ok(!unknown.includes("nope") && unknown.includes("Nothing lives at this address."));
+  assert.ok(!unknown.includes("nope") && unknown.includes("The address may be mistyped, or the page may have moved."));
   // The whole row opens the tool, not only its name.
   assert.match(unknown, /<li><a href="\/voice"><img src="\/art\/tools\/voice\.svg\?v=2"[^>]*><span><strong>Text to Speech<\/strong> [^<]+<\/span><\/a><\/li>/);
   for (const accept of [undefined, "*/*", "application/json"]) {

@@ -146,7 +146,7 @@ test("@cutout a 12 MP phone photo keeps its size and a larger one says it was re
 
   await main.getByRole("button", { name: "Start over", exact: true }).click();
   await main.locator('input[type="file"]').setInputFiles(await photo(page, 5200, 2600));
-  await expect(main.getByText("Saved at 4096 × 2048. Your photo is 5200 × 2600.", { exact: true })).toBeVisible({ timeout: 200_000 });
+  await expect(main.getByText("Saved at 4,096 × 2,048. Your photo is 5,200 × 2,600.", { exact: true })).toBeVisible({ timeout: 200_000 });
   expect(png(await download(page, save, /-cutout\.png$/))).toEqual({ width: 4096, height: 2048 });
 });
 

@@ -318,7 +318,7 @@ test("Clean Audio applies equal-loudness gain, keeps the clock steady during a s
   const [compare, deck, , next] = shown;
   const [beforeBtn, afterBtn] = compare.children;
   const player = deck.children.find((c) => c.tagName === "AUDIO");
-  const resultNote = deck.children.find((c) => c.tagName === "SPAN");
+  const resultNote = deck.children[1].children.find((c) => c.className === "note");
   const [editBtn] = next.children;
 
   // Simulate already-loaded mono clean preview paused at 1.75 s (readyState = 4).
@@ -356,9 +356,9 @@ test("Clean Audio applies equal-loudness gain, keeps the clock steady during a s
   assert.equal(gains[0].gain.value, 0);
   assert.ok(gains[1].gain.value > 0.5 && gains[1].gain.value < 0.7, `expected matched gain ~0.6, got ${gains[1].gain.value}`);
 
-  // Shorten pauses shows "X.X s shorter", then clears it on Cleaned/Original and restores on Shortened.
+  // Shorten pauses shows "X.X seconds shorter", then clears it on Cleaned/Original and restores on Shortened.
   await editBtn.onclick();
-  assert.match(resultNote.textContent, /^\d+\.\d s shorter\.$/);
+  assert.match(resultNote.textContent, /^\d+\.\d seconds shorter\.$/);
   const savedText = resultNote.textContent;
   const shorterBtn = compare.children[2];
   afterBtn.onclick();
@@ -373,7 +373,7 @@ test("Clean Audio applies equal-loudness gain, keeps the clock steady during a s
   await soundTool(ctx, new File([new Uint8Array(16)], "fictional-silent.wav"));
   const [silentCompare, silentDeck, silentKeys, silentNext] = shown;
   const [silentOrigBtn, silentCleanBtn] = silentCompare.children;
-  const silentNote = silentDeck.children.find((c) => c.tagName === "SPAN");
+  const silentNote = silentDeck.children.find((c) => c.className === "note");
   const [silentEditBtn, silentTranscribe] = silentNext.children;
 
   assert.equal(silentTranscribe.disabled, true);
@@ -644,7 +644,7 @@ test("Music only playback still hands the full voice to cleanup and the clean WA
   tabs.children[2].onclick();
   const row = more.children[1].children.find(node => node.className === "tx-next");
   assert.deepEqual(row.children.map(node => node.textContent), ["Clean up voice", "Transcribe", "Identify speakers"]);
-  const notice = deck.children.find(node => node.className === "rm-notice");
+  const notice = deck.children[1].children.find(node => node.className === "note");
   const unavailable = t.mock.method(File.prototype, "slice", () => { throw new DOMException("Unavailable", "NotReadableError"); });
   await row.children[0].onclick();
   unavailable.mock.restore();

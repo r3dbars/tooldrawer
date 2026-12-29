@@ -21,7 +21,7 @@ test("the same photo can replace a text search and cancelling keeps the result",
   await writeFile(photo, frame);
   const save = () => download(page, button("Save list"), /\.csv$/);
   await choose({ name: "empty.png", mimeType: "image/png", buffer: Buffer.alloc(0) });
-  await expect(panel.getByText("Empty file. Choose another copy.")).toBeVisible();
+  await expect(panel.getByText("This file is empty. Choose another copy.")).toBeVisible();
   await choose({ name: "partial.png", mimeType: "image/png", buffer: frame.subarray(0, -12) });
   await expect(panel.getByText(/PNG is incomplete/)).toBeVisible();
   await expect(button("Save list")).toBeEnabled();

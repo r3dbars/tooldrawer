@@ -18,7 +18,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   container: is-view / inline-size;
-  gap: 12px;
+  gap: 16px;
   min-width: 0;
   border-radius: 16px;
   transition: outline-color 0.14s ease;
@@ -45,7 +45,7 @@
 /* A long name gets more room. The wave below moves with the timeline. */
 @media (min-width: 641px) {
   .studio .is-player-card {
-    --is-lane-label-w: clamp(84px, calc(var(--is-name-length, 9) * 6.4px + 26px), 150px);
+    --is-lane-label-w: clamp(84px, calc(var(--is-name-length, 9) * 7px + 26px), 150px);
   }
 }
 
@@ -54,9 +54,7 @@
   display: grid;
   gap: 4px;
   padding: 8px 8px 8px 0;
-  border-radius: 12px;
-  background: var(--is-surface-2);
-  border: 1px solid var(--is-border);
+  border: 1px solid transparent;
   overflow: hidden;
   min-width: 0;
 }
@@ -79,7 +77,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--soft);
-  font: 600 11px/1.2 var(--sans);
+  font: 560 12px/1.2 var(--sans);
 }
 
 .studio .is-lane-dot {
@@ -170,7 +168,7 @@
   position: relative;
   display: block;
 }
-.studio .is-player-card .plot { margin: 0 9px 0 calc(var(--is-lane-label-w) + 7px) }
+.studio .is-player-card .plot { margin: 0 9px 0 calc(var(--is-lane-label-w) + 7px); background: none; box-shadow: none; border-radius: 0 }
 .studio .is-player-card .rail {
   position: absolute;
   inset: 0 auto 0 0;
@@ -182,14 +180,14 @@
   gap: 5px;
 }
 /* A time over an hour takes a second line. */
-.studio .is-player-card .timecode { margin: 0; max-width: 78px; font-family: var(--sans); font-size: 11px; line-height: 1.3; text-align: center; white-space: normal }
+.studio .is-player-card .timecode { margin: 0; max-width: 78px; font-family: var(--sans); font-size: 12px; line-height: 1.3; text-align: center; white-space: normal }
 .studio .is-player-card .round { width: 44px; height: 44px }
 
 /* ---- Speaker chips bar ---- */
 .studio .is-speakers {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
+  gap: 16px 24px;
   min-width: 0;
 }
 
@@ -199,17 +197,11 @@
   grid-template-rows: auto auto;
   align-items: center;
   gap: 4px 8px;
-  padding: 10px 10px 9px;
-  border-radius: 14px;
-  background: var(--is-surface);
-  border: 1px solid var(--is-border);
   min-width: 0;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.studio .is-chip.is-speaking {
+.studio .is-chip.is-speaking .is-chip-name {
   border-color: var(--is-accent);
-  box-shadow: 0 0 0 1px var(--is-tint);
 }
 
 .studio .is-chip-dot {
@@ -218,7 +210,6 @@
   border-radius: 999px;
   background: var(--spk-color, #0072B2);
   flex: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--spk-color, #0072B2) 22%, transparent);
 }
 
 .studio .is-chip-name {
@@ -230,7 +221,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--text);
-  font: 620 14px/1.2 var(--sans);
+  font: 560 14px/1.2 var(--sans);
   letter-spacing: -0.01em;
   text-overflow: ellipsis;
   transition: background-color 0.14s ease, border-color 0.14s ease;
@@ -262,7 +253,7 @@
   border: 1px solid var(--is-border-strong);
   background: var(--is-surface-2);
   color: var(--text);
-  font: 600 13px/1 var(--sans);
+  font: 560 13px/1 var(--sans);
   cursor: pointer;
   flex: none;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -295,6 +286,8 @@
 }
 
 .studio .is-chip-stats {
+  display: flex;
+  gap: 12px;
   font: 500 12px/1.2 var(--sans);
   color: var(--mute);
   font-variant-numeric: tabular-nums;
@@ -351,7 +344,7 @@
 }
 
 .studio .is-summary {
-  font: 520 13px/1.3 var(--sans);
+  font: 500 13px/1.3 var(--sans);
   color: var(--mute);
   font-variant-numeric: tabular-nums;
 }
@@ -414,7 +407,7 @@
   gap: 3px 12px;
   width: 100%;
   color: var(--text);
-  font: 550 14px/1.35 var(--sans);
+  font: 560 14px/1.35 var(--sans);
   text-align: left;
 }
 .studio .is-words .studio-btn {
@@ -435,12 +428,10 @@
 .studio .is-turns {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
   max-height: clamp(220px, 46vh, 420px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px;
-  margin-inline: -2px;
+  margin-inline: -8px;
   scrollbar-width: thin;
   scrollbar-color: var(--is-border-strong) transparent;
 }
@@ -455,13 +446,17 @@ body:not(.standalone) .studio .is-turns {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
   gap: 8px 10px;
-  padding: 9px 11px;
-  border-radius: 12px;
-  background: var(--is-surface);
-  border: 1px solid var(--is-border);
-  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  padding: 8px;
+  transition: background-color 0.14s ease;
   min-width: 0;
   cursor: pointer;
+}
+
+.studio .is-turn:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: auto 8px 0;
+  border-bottom: 1px solid var(--is-border);
 }
 
 .studio .is-turn:hover {
@@ -470,21 +465,20 @@ body:not(.standalone) .studio .is-turns {
 
 .studio .is-turn.is-active {
   background: var(--is-tint);
-  border-color: var(--is-accent);
 }
 
 /* Lies over the row, so nothing moves when it comes and goes. */
 .studio .is-turn-stop {
   position: absolute;
-  top: 8px;
-  right: 11px;
+  top: 7px;
+  right: 8px;
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   border: 1px solid var(--is-accent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--blue) 18%, var(--is-surface));
+  background: color-mix(in srgb, var(--blue) 18%, var(--is-surface-2));
   color: var(--is-accent);
   pointer-events: none;
 }
@@ -494,29 +488,23 @@ body:not(.standalone) .studio .is-turns {
 
 .studio .is-turn-badge {
   appearance: none;
-  width: calc(var(--is-name-length, 9) * 1ch + 34px);
+  width: calc(var(--is-name-length, 9) * 1ch + 44px);
   min-width: 0;
-  max-width: 140px;
+  max-width: 150px;
   height: 30px;
-  padding: 0 22px 0 9px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--spk-color, #6b7280) 40%, var(--is-border));
+  padding: 0 22px 0 24px;
+  border-radius: 8px;
+  border: 1px solid var(--is-border);
   background:
-    color-mix(in srgb, var(--spk-color, #6b7280) 14%, var(--is-surface))
+    radial-gradient(circle at 13px 50%, var(--spk-color, #6b7280) 4px, transparent 4.5px),
+    var(--is-surface-2)
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E")
     right 7px center / 10px 10px no-repeat;
   color: var(--text);
-  font: 600 12.5px/1.35 var(--sans);
+  font: 560 13px/1.35 var(--sans);
   cursor: pointer;
   text-overflow: ellipsis;
 }
-@supports (field-sizing: content) {
-  .studio .is-turn-badge {
-    width: auto;
-    field-sizing: content;
-  }
-}
-
 .studio .is-turn-content {
   display: grid;
   gap: 4px;
@@ -556,7 +544,7 @@ body:not(.standalone) .studio .is-turns {
 
 .studio .is-turn-time {
   white-space: nowrap;
-  font: 550 13px/1.2 var(--sans);
+  font: 560 13px/1.2 var(--sans);
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
@@ -575,13 +563,13 @@ body:not(.standalone) .studio .is-turns {
   border-radius: 999px;
   background: var(--is-tint);
   color: var(--is-accent);
-  font: 600 11px/1 var(--sans);
+  font: 560 12px/1 var(--sans);
   letter-spacing: 0.01em;
 }
 
 .studio .is-turn-text {
   margin: 0;
-  font: 430 14px/1.45 var(--sans);
+  font: 400 14px/1.45 var(--sans);
   color: var(--soft);
   overflow-wrap: anywhere;
   user-select: text;
@@ -590,7 +578,7 @@ body:not(.standalone) .studio .is-turns {
 
 .studio .is-empty {
   padding: 16px 14px;
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--is-surface-2);
   border: 1px solid var(--is-border);
   color: var(--soft);
@@ -732,12 +720,15 @@ body:not(.standalone) .studio .is-turns {
     max-width: 100%;
   }
 
-  /* Room for the stop mark. A long name shrinks first. */
-  .studio .is-turn:has(.is-turn-stop) .is-turn-play {
+  /* Room for the stop mark, kept while it is away so nothing moves. A long name shrinks first. */
+  .studio .is-turn-play {
     padding-right: 40px;
   }
 }
 @media (max-width: 360px) {
+  .studio .is-turn:not(:has(.is-turn-stop)) .is-turn-play {
+    padding-right: 0;
+  }
   .studio .is-turn:has(.is-turn-stop) .is-turn-dur {
     display: none;
   }

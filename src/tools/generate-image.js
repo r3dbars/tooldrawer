@@ -1,6 +1,7 @@
 import { fluxActivity } from "../ui/flux-activity.js";
 import { imageEvent } from "./image-events.js";
 import { imageComposition } from "./image-composition.js";
+import { dimensions } from "./local-vision.js";
 import { cutoutHandoff } from "./flux-cutout-handoff.js";
 import { el, editor, button, line, save } from "./controls.js";
 import { MAX_UPSCALE_MB, MAX_UPSCALE_PIXELS, MAX_UPSCALE_SIDE } from "./limits.js";
@@ -178,9 +179,9 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
   const chooser = el("select", "studio-btn");
   chooser.setAttribute("aria-label", "Image model");
   for (const [value, name] of [
-    ["q4", "Standard · " + fluxCompact.q4.size],
-    ["q8", "Larger · " + fluxCompact.q8.size],
-    ["original", "Original · 16 GB"],
+    ["q4", "Standard, " + fluxCompact.q4.size],
+    ["q8", "Larger, " + fluxCompact.q8.size],
+    ["original", "Original, 16 GB"],
   ]) {
     const option = el("option", "", name);
     option.value = value;
@@ -500,7 +501,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
             " MB received this time" : "";
         if (received || remaining) {
           if (transfer.children[1] !== estimate) transfer.append(estimate);
-          estimate.textContent = [received, remaining].filter(Boolean).join(" · ");
+          estimate.textContent = [received, remaining].filter(Boolean).join(". ");
           if (remaining) stale = setTimeout(() => { estimate.textContent = received; }, 15000);
         } else estimate.textContent = "";
         return;
@@ -610,7 +611,7 @@ export function createImageTool({ container, onBusyChange, openLocal, onImageEve
       else offer(model.download, true, deviceMessage);
       const missing = data.total - data.stored;
       note.textContent = data.blob
-        ? (data.width ?? data.size) + " × " + (data.height ?? data.size) + " PNG · " + model.created
+        ? dimensions(data.width ?? data.size, data.height ?? data.size) + " PNG. " + model.created
         : data.ready
           ? (model.compact ? "Model ready. " : "Ready to generate for free. ") + privacyNote()
           : complete

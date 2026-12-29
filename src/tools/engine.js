@@ -522,7 +522,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
             finish(stopped);
           }
         };
-        worker.onmessageerror = () => finish(Object.assign(err("Could not read the local result. Try again."), { code: "worker_failed" }));
+        worker.onmessageerror = () => finish(Object.assign(err("The result couldn’t be read. Try again."), { code: "worker_failed" }));
         worker.onmessage = ({ data }) => {
           if (!live()) return;
           if (data?.type === "td") noteFrom(data);
@@ -789,10 +789,11 @@ export function loadTitle({ transfer, mb, phase }) {
 // report has it.
 export function modelError(err, inBrowser = false, noun = "model") {
   const m = String(err?.message ?? "");
-  if (/stalled|local engine stopped/i.test(m)) return m;
+  if (/local engine stopped/i.test(m)) return "The model stopped partway. Close other tabs to free up memory, then try again.";
+  if (/stalled/i.test(m)) return m;
   const code = failureCode(err);
-  const retry = inBrowser ? " Try again." : " Retry or open the tool in your browser.";
-  if (FRAME_ERRORS.has(err?.name)) return localMsg("model stopped." + retry);
+  const retry = inBrowser ? " Try again." : " Try again, or open the tool in your browser.";
+  if (FRAME_ERRORS.has(err?.name)) return "The model stopped." + retry;
   if (err?.name === QUOTA || code === "quota_exceeded" || /quota|storage full|not enough (disk )?space/i.test(m))
     return "There isn’t enough browser storage for the model. Free up space and try again.";
   const ref = inBrowser === true ? "" : " (Code: " + code + ")";
@@ -808,11 +809,11 @@ export function modelError(err, inBrowser = false, noun = "model") {
     return "The " + noun + " stopped. Try again.";
   }
   if (err?.cacheRemoved && globalThis.navigator?.onLine === false) return "The saved model was damaged. Reconnect and try again." + ref;
-  if (CONNECTION.has(code)) return connMsg("Could not download the local model.") + ref;
+  if (CONNECTION.has(code)) return connMsg("The model couldn’t download.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;
-  if (BLOCKED.has(code)) return "This view blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.") + ref;
-  if (code === "module_load_failed") return "Could not load the model code." + retry + ref;
+  if (BLOCKED.has(code)) return "This chat blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.") + ref;
+  if (code === "module_load_failed") return "Part of the model couldn’t load." + retry + ref;
   if (code === "hash_mismatch" || code === "size_mismatch") return "The model download was damaged. Try again." + ref;
-  return localMsg("model stopped." + retry) + (code === "unknown" ? "" : ref);
+  return "The model stopped." + retry + (code === "unknown" ? "" : ref);
 }

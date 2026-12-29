@@ -361,7 +361,7 @@ body:not(.standalone) .studio .rf { --stage: min(calc(var(--panel-height) * .56)
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 4px 12px;
   min-width: 0;
   margin-top: -6px; /* pulls cleanly under the 44px scrub touch box without overlapping it */
 }
@@ -437,20 +437,12 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 .studio .rf [aria-disabled="true"] { opacity: .55; cursor: default }
 .studio .rf .rf-group:has([aria-pressed]) .studio-btn:not([aria-pressed="true"]) { color: var(--soft) }
 
-/* ---- Section Inspector Card ---- */
+/* ---- Section inspector. No box of its own: the groups inside already have one. ---- */
 .rf-inspector {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card-2);
-}
-.rf-inspector .rf-group {
-  border: 1px solid var(--line);
-  background: light-dark(#e9e9ed, #151517);
 }
 /* The words wrap beside the keys and never push them down. Two lines fit in a key's height. */
 .rf-sec-head {
@@ -468,7 +460,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   min-width: 0;
 }
 .rf-sec-name {
-  font: 600 13.5px/1.2 var(--sans);
+  font: 560 14px/1.2 var(--sans);
   letter-spacing: -0.015em;
   color: var(--text);
   white-space: nowrap;
@@ -487,7 +479,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   border-radius: 99px;
   background: color-mix(in srgb, var(--blue) 18%, transparent);
   color: light-dark(#1b22c4, #a9b9ff);
-  font: 600 11.5px/1.2 var(--sans);
+  font: 560 12px/1.2 var(--sans);
   white-space: nowrap;
 }
 .rf-history {
@@ -519,7 +511,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
   border-color: var(--line);
   background: var(--card);
   color: var(--soft);
-  font: 550 13px/1.2 var(--sans);
+  font: 560 13px/1.2 var(--sans);
   box-shadow: none;
   white-space: nowrap;
 }
@@ -546,7 +538,7 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 .rf-frame-row { margin-left: auto }
 .rf-sub-label {
   flex: none;
-  font: 550 12.5px/1.2 var(--sans);
+  font: 500 13px/1.2 var(--sans);
   color: var(--mute);
   white-space: nowrap;
 }
@@ -608,9 +600,6 @@ body:not(.standalone) .studio .rf .td-keys [data-key=primary] { --face: var(--te
 }
 @container (max-width: 300px) {
   .studio .rf .rf-apply-all { flex: 1 0 100% }
-}
-@container (max-width: 380px) {
-  .rf-cuts { gap: 4px 6px }
 }
 /* The name and the time take two lines beside the keys. "Edited" shrinks to a dot after
    the time, still read out, so an edit moves nothing. */

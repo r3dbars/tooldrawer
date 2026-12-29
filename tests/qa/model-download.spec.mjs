@@ -92,7 +92,7 @@ test("@site @upscale single-pass progress shows a percentage, announces estimate
   await studio.getByRole("button", { name: "Cancel" }).click();
   await expect(studio.locator(".work-progress")).toHaveCount(0);
   await expect(studio.locator(".readout")).toContainText("Stopped");
-  await studio.getByRole("button", { name: "Retry" }).click();
+  await studio.getByRole("button", { name: / again$/ }).click();
   await expect(bar).toHaveAttribute("aria-valuetext", /^estimated \d{1,2}%$/);
   await expect(studio.getByRole("button", { name: "Save PNG" })).toBeVisible({ timeout: 90000 });
   await expect(studio.locator(".work-progress")).toHaveCount(0);

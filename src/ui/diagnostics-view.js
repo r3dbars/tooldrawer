@@ -62,7 +62,7 @@ export function headerLines(s = {}) {
     "visit " + (plain(s.visit) ?? "none"),
     "view " + (plain(s.view) ?? "none"),
   ];
-  return [what.join(" · "), how.join(" · ")];
+  return [what.join(", "), how.join(", ")];
 }
 
 // Entries recorded after a Clear. The marker is the newest entry at the time
@@ -79,7 +79,7 @@ export const errorEntries = log => log.filter(e => e.event === "error");
 // scrubbed message when the log has one.
 export function formatError(e) {
   const f = e.fields || {};
-  const head = [seconds(e.t), label(e.action), value("err_name", f.err_name) ?? "Error", value("err_code", f.err_code) ?? "unknown"].join(" · ");
+  const head = [seconds(e.t), label(e.action), value("err_name", f.err_name) ?? "Error", value("err_code", f.err_code) ?? "unknown"].join(", ");
   const context = [
     f.status !== undefined ? "status " + value("status", f.status) : undefined,
     f.model_id ? "model " + value("model_id", f.model_id) : undefined,
@@ -89,7 +89,7 @@ export function formatError(e) {
     f.online === false ? "offline" : undefined,
     f.fallback ? "fallback" : undefined,
     e.sent ? "sent" : "local only",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(", ");
   const msg = value("err_msg", f.err_msg);
   return [head, context, ...(msg ? ["message: " + msg] : [])];
 }
@@ -129,7 +129,7 @@ export function formatModelLoad(l) {
     seconds(l.t), l.model_id, l.backend, l.attempt ? "try " + l.attempt : undefined,
     l.cache === true ? "cached" : l.cache === false ? "downloaded" : undefined,
     result + (l.load_ms !== undefined ? " in " + ms(l.load_ms) : ""),
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(", ");
   const steps = l.stages.map(s => s.stage + (s.ms !== undefined ? " " + ms(s.ms) : "")).join(" > ");
   return [head, steps];
 }
@@ -157,7 +157,7 @@ export function buildReport(entries, summary, { now, wall, cleared = false } = {
   const out = ["ToolDrawer diagnostics report", ...headerLines(summary)];
   if (Number.isFinite(now) && Number.isFinite(wall)) {
     const opened = new Date(wall - now);
-    if (!Number.isNaN(opened.getTime())) out.push("Page opened " + opened.toISOString().slice(0, 19) + "Z · now +" + seconds(now));
+    if (!Number.isNaN(opened.getTime())) out.push("Page opened " + opened.toISOString().slice(0, 19) + "Z, now +" + seconds(now));
   }
   out.push("Entries " + log.length + (cleared ? " since Clear" : ""), "", "Errors (" + errors.length + ")");
   if (!errors.length) out.push("  none");
@@ -175,18 +175,18 @@ const CSS = `
 .tdd p{margin:0 0 6px}
 .tdd .tdd-note{color:var(--mute,currentColor)}
 .tdd .tdd-head{font:500 12px/1.45 var(--mono,ui-monospace,monospace);overflow-wrap:anywhere;margin:0 0 10px}
-.tdd h3{font:600 13px/1.3 var(--sans,inherit);margin:12px 0 4px}
+.tdd h3{font:560 13px/1.3 var(--sans,inherit);margin:12px 0 4px}
 .tdd ol{list-style:none;margin:0;padding:0}
 .tdd li{font:400 12px/1.4 var(--mono,ui-monospace,monospace);overflow-wrap:anywhere;padding:4px 0;border-top:1px solid var(--line,#8884)}
 .tdd li span{display:block}
 .tdd li span+span{color:var(--mute,currentColor)}
 .tdd .tdd-empty{font-size:12px;color:var(--mute,currentColor)}
 .tdd details{margin-top:10px}
-.tdd summary{cursor:pointer;padding:12px 0;font-weight:600}
+.tdd summary{cursor:pointer;padding:12px 0;font-weight:560}
 .tdd .tdd-events{max-height:18rem;overflow:auto;overscroll-behavior:contain}
 .tdd .tdd-events li{white-space:pre-wrap}
 .tdd .tdd-keys{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.tdd .tdd-keys button{flex:1 1 120px;min-height:44px;border:1px solid var(--line,#8886);border-radius:12px;background:transparent;color:inherit;font:600 14px var(--sans,inherit);cursor:pointer;touch-action:manipulation}
+.tdd .tdd-keys button{flex:1 1 120px;min-height:44px;border:1px solid var(--line,#8886);border-radius:12px;background:transparent;color:inherit;font:560 14px var(--sans,inherit);cursor:pointer;touch-action:manipulation}
 .tdd .tdd-keys button:focus-visible,.tdd summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .tdd textarea{width:100%;min-height:8rem;margin-top:8px;font:400 12px/1.4 var(--mono,ui-monospace,monospace);color:inherit;background:transparent;border:1px solid var(--line,#8886);border-radius:8px}
 .tdd [role=status]{font-size:12px;min-height:1.4em;margin-top:6px}

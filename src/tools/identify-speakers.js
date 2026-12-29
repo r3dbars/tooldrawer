@@ -351,8 +351,9 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
   inlineNote.hidden = true;
   inlineNote.setAttribute("role", "status");
 
-  const showInlineNote = (msg) => {
-    if (root.firstChild === inlineNote) words.last().after(inlineNote);
+  // Under the keys that were pressed, so a message never moves them.
+  const showInlineNote = (msg, under = words.last()) => {
+    if (msg && root.firstChild) under.after(inlineNote);
     inlineNote.textContent = msg;
     inlineNote.hidden = !msg;
   };
@@ -443,6 +444,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     } catch {
       if (attempt !== copyAttempt || disposed) return;
       copyLabel.textContent = "Copy failed";
+      showInlineNote("Your browser blocked copying. Use Save TXT to keep the turns.", exportBar);
     }
     copyTimer = setTimeout(resetCopy, 1800);
   }, true);
@@ -471,7 +473,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
 
   const failSave = (saveSeq, saveRevision, saveMutation, saveActivation) => {
     if (!isStaleSave(saveRevision, saveMutation, saveActivation) && completedSaveSeq < saveSeq) {
-      showInlineNote("Could not save that file. Try again or use Copy.");
+      showInlineNote("Saving is blocked here. Use Copy instead.", exportBar);
     }
     return false;
   };
@@ -564,11 +566,8 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
 
   // Tell the stylesheet how long each name is, so labels take the room they need.
   const fitNames = () => {
-    playerCard.style.setProperty("--is-name-length", Math.max(0, ...current.speakers.map((s) => s.label.length)));
-    for (const row of turnsContainer.querySelectorAll(".is-turn")) {
-      const label = current.speakers.find((s) => s.id === row.dataset.speakerId)?.label || "Unknown";
-      row.style.setProperty("--is-name-length", label.length);
-    }
+    const longest = Math.max(7, ...current.speakers.map((s) => s.label.length));
+    for (const box of [playerCard, turnsContainer]) box.style.setProperty("--is-name-length", longest);
   };
 
   // Update labels in place on speaker rename so DOM, scroll position, and focus stay completely undisturbed.
@@ -587,7 +586,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
       if (nameEl) nameEl.textContent = label;
       for (const blk of lane.querySelectorAll(".is-lane-block")) {
         const range = blk.dataset.rangeText || "";
-        blk.title = `${label} · ${range}`;
+        blk.title = `${label}, ${range}`;
         blk.setAttribute("aria-label", `Play ${label} from ${range}`);
       }
     }
@@ -730,7 +729,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
           if (t.id === activeTurnId) block.classList.add("is-active");
           const rangeText = `${formatTime(t.start)} – ${formatTime(t.end)}`;
           block.dataset.rangeText = rangeText;
-          block.title = `${spk.label} · ${rangeText}`;
+          block.title = `${spk.label}, ${rangeText}`;
           block.setAttribute("aria-label", `Play ${spk.label} from ${rangeText}`);
           block.onclick = () => playTurn(t);
           laneTrack.append(block);
@@ -807,7 +806,9 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
 
       const meta = el("div", "is-chip-meta");
       const sharePct = Math.round(spk.share * 100);
-      meta.append(el("span", "is-chip-stats", `${formatDurationShort(spk.speakingSec)} · ${sharePct}%`));
+      const stats = el("span", "is-chip-stats");
+      stats.append(el("span", "", formatDurationShort(spk.speakingSec)), el("span", "", `${sharePct}%`));
+      meta.append(stats);
 
       if (current.speakers.length > 1) {
         const mergeSel = el("select", "is-chip-merge");
@@ -842,8 +843,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     // 3. Summary & Undo button visibility
     const spkWord = current.speakerCount === 1 ? "speaker" : "speakers";
     const turnWord = current.turns.length === 1 ? "turn" : "turns";
-    const alignedTag = current.transcriptAligned ? " · Transcript aligned" : "";
-    summary.textContent = `${current.speakerCount} ${spkWord} · ${current.turns.length} ${turnWord} · ${formatTime(current.durationSec)}${alignedTag}`;
+    summary.textContent = `${current.speakerCount} ${spkWord}, ${current.turns.length} ${turnWord}`;
 
     syncUndo();
     same.sync(current.speakers);
