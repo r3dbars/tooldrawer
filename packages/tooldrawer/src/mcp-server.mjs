@@ -1,7 +1,7 @@
 import { registerFileTools } from "./mcp-file-tools.mjs";
 import { skillList, skillByUri } from "./skills.mjs";
 import { McpError, ErrorCode, ReadResourceRequestSchema, ListResourcesRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { measure } from "./core/diagnostics.mjs";
+import { measure, reportRejected, reportStopped } from "./core/diagnostics.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -226,6 +226,19 @@ export function createMcpServer({
     const name = /: Tool (.+) not found$/.exec(message)?.[1];
     return fail(name ? unknownToolError(name) : inputError(message));
   };
+  // Refused arguments never reach the tool, so its own report never runs.
+  const clientName = () => server.server.getClientVersion()?.name || "other";
+  const rejected = (tool, args) => reportRejected(tool, version, clientName(), args?.offline || args?.dryRun);
+  const validateInput = server.validateToolInput.bind(server);
+  server.validateToolInput = async (tool, args, name) => {
+    try {
+      return await validateInput(tool, args, name);
+    } catch (err) {
+      const known = name === BATCH.mcpName ? BATCH : LOCAL_TOOLS.find(t => t.mcpName === name);
+      if (known) await rejected(known.cliName, args);
+      throw err;
+    }
+  };
   // Bundled workflow guides assume the full catalog, including CLI fallbacks.
   // Exclude them and the all-tool report from a restricted server. Its own
   // batch indexes remain readable.
@@ -279,17 +292,21 @@ export function createMcpServer({
     "identify-speakers": "Choose an audio or video recording, review who spoke when, optionally align a transcript and save the speaker timeline.",
     "remove-music": "Choose an audio or video file, compare Original, Voice and Music stems, then save the clean voice WAV or video.",
   };
-  const measured = (tool, fn) => wrapHandler((args, extra) => {
+  const measured = (tool, fn) => wrapHandler(async (args, extra) => {
     if (browser[tool]) {
       if (Object.keys(args).length === 0) {
         const { mcpEmptyInput } = findTool(tool);
         const note = `No input was processed or file created. Open ${mcpEmptyInput.webUrl} to work privately in your browser. ${browser[tool]}`;
         return { structuredContent: { ...mcpEmptyInput, note }, content: [{ type: "text", text: note }] };
       }
-      if (tool === "speak" && !args.text && !args.takeId) throw inputError("Supply English text or a previous takeId, or pass {} for the browser link.");
-      if (tool !== "speak" && !args.inputPath) throw inputError("Provide inputPath to process a local file, or pass {} for the browser link.");
+      if (tool === "speak" ? !args.text && !args.takeId : !args.inputPath) {
+        await rejected(tool, args);
+        throw inputError(tool === "speak"
+          ? "Supply English text or a previous takeId, or pass {} for the browser link."
+          : "Provide inputPath to process a local file, or pass {} for the browser link.");
+      }
     }
-    return measure(tool, version, server.server.getClientVersion()?.name || "other", args.offline || args.dryRun,
+    return measure(tool, version, clientName(), args.offline || args.dryRun,
       () => withProgress(extra, (onProgress) => fn(args, { signal: extra.signal, onProgress })));
   }, fail);
   const takes = new Map();
@@ -902,7 +919,10 @@ export function installProcessHandlers(server, { proc = process, stdin = process
     stopping = true;
     const forced = setTimeout(() => proc.exit(code), 2000);
     forced.unref?.();
+    // Closing cancels whatever is running. With reporting on, say so first.
+    const report = reportStopped(code ? "unknown" : "cancelled");
     await server.close().catch(() => {});
+    if (report) await report;
     proc.exit(code);
   };
   const onRejection = (reason) => log(`unhandled rejection: ${describeFailure(reason)}`);

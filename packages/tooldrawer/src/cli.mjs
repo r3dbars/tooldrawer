@@ -140,12 +140,25 @@ async function readStreamText(stream, signal, onWait) {
 }
 
 // The first signal lets a job close files, release locks and report cancellation.
-// A second signal forces an exit even if a job is stuck.
-async function cancelOnSignal(run) {
+// A second signal forces an exit even if a job is stuck. One Ctrl-C under npx
+// arrives twice, from the terminal and from npm, so an echo of the first one
+// does not count.
+const SIGNAL_ECHO_MS = 500;
+async function cancelOnSignal(run, reportStopped) {
   const controller = new AbortController();
+  let first, leaving = false;
   const stop = (_name, number) => {
-    if (controller.signal.aborted) process.exit(128 + number);
-    controller.abort();
+    if (!controller.signal.aborted) {
+      first = performance.now();
+      controller.abort();
+      return;
+    }
+    if (performance.now() - first < SIGNAL_ECHO_MS) return;
+    const leave = () => process.exit(128 + number);
+    const report = !leaving && reportStopped();
+    leaving = true;
+    if (report) void report.finally(leave);
+    else leave();
   };
   for (const name of ["SIGINT", "SIGTERM"]) process.on(name, stop);
   try {
@@ -746,12 +759,13 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   const runtime = await import("./cli-runtime.mjs");
   const tool = LOCAL_TOOLS.find(t => t.cliName === first);
   const skip = (first === "batch" && argv.includes("--dry-run")) || (!tool && first !== "batch") || argv.some(x => ["--help","-h","--offline"].includes(x));
-  const run = () => runtime.trackDelivery(() => {
-    const prepares = first === "cache" && argv.some(arg => arg.toLowerCase() === "prepare");
-    if (io.signal || (!tool && first !== "batch" && !prepares)) return executeCli(argv, io, runtime);
-    return cancelOnSignal(signal => executeCli(argv, { ...io, signal }, runtime));
-  });
-  return skip ? run() : runtime.measure(tool?.cliName ?? "batch", VERSION, null, false, run);
+  const execute = (job) => runtime.trackDelivery(() => executeCli(argv, job, runtime));
+  const run = (job) => skip ? execute(job)
+    : runtime.measure(tool?.cliName ?? "batch", VERSION, null, false, () => execute(job));
+  const prepares = first === "cache" && argv.some(arg => arg.toLowerCase() === "prepare");
+  if (io.signal || (!tool && first !== "batch" && !prepares)) return run(io);
+  // The report goes out while signals are still handled, or an echo would cut it off.
+  return cancelOnSignal(signal => run({ ...io, signal }), runtime.reportStopped);
 }
 
 async function executeCli(args, io, runtime = {}) {

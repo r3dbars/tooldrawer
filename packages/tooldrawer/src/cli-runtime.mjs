@@ -3,7 +3,7 @@ import { formatBytes } from "./core/io.mjs";
 
 export { formatBytes };
 export { ensureReadableFile } from "./core/io.mjs";
-export { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
+export { deliveryFields, measure, noteFailure, reportStopped, trackDelivery } from "./core/diagnostics.mjs";
 export { receiptFor, batchItemReceipt, withoutBytes } from "./core/receipt.mjs";
 
 export function createProgressLogger(logErr, quiet) {

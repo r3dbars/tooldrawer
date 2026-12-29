@@ -228,6 +228,21 @@ describe("edit-video command", () => {
     child.kill("SIGINT");
     assert.equal((await done).code, 130);
   });
+
+  // npm passes Ctrl-C on to a command the terminal has already told.
+  it("treats a repeated signal as one stop under npx", { skip: process.platform === "win32" && "needs POSIX SIGTERM/SIGINT" }, async () => {
+    const input = await video("slow.mp4");
+    await Promise.all([".started", ".cleaned"].map((end) => rm(input + end, { force: true })));
+    const { child, done } = start(["edit-video", input, "--json"]);
+    assert.ok(await until(() => existsSync(input + ".started")));
+    child.kill("SIGINT");
+    await delay(30);
+    child.kill("SIGINT");
+    const { code, stdout } = await done;
+    assert.equal(code, 1);
+    assert.equal(JSON.parse(stdout).error.code, "aborted");
+    assert.ok(existsSync(input + ".cleaned"));
+  });
 });
 
 describe("edit_video over MCP", () => {

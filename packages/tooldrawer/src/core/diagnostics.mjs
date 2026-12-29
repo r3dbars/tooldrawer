@@ -4,6 +4,7 @@ import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, release } from "node:os";
 import { join } from "node:path";
 import { getCacheDir } from "./cache-dir.mjs";
+import { inputError } from "./errors.mjs";
 import { errorCode } from "./reasons.mjs";
 import { FALLBACK_REASONS } from "../shared/fallback.js";
 import { modelIdentity } from "./model-identity.mjs";
@@ -200,6 +201,19 @@ export function qaHeaders() {
   return {"X-ToolDrawer-Probe":"audit", ...(run ? {"X-ToolDrawer-QA-Run":run} : {})};
 }
 
+// Runs whose report has not gone out yet. A process that is about to exit
+// reports them first, as cancelled unless it says otherwise. Returns undefined when there is nothing to
+// send, so with reporting off an exit is never delayed.
+const open = new Set();
+export function reportStopped(code = "cancelled") {
+  return open.size ? Promise.all([...open].map(send => send(code))) : undefined;
+}
+
+// A call refused before its tool ran: a fixed code, never the arguments.
+export async function reportRejected(tool, version, client, offline) {
+  await measure(tool, version, client, offline, async () => { throw inputError("Refused."); }).catch(() => {});
+}
+
 export async function measure(tool, version, client, offline, run) {
   const mode = process.env.TOOLDRAWER_DIAGNOSTICS;
   if (offline || /^(1|true)$/i.test(process.env.DO_NOT_TRACK) || !["1","lab","audit"].includes(mode)) return run();
@@ -212,6 +226,9 @@ export async function measure(tool, version, client, offline, run) {
     os:["linux","darwin","win32"].includes(process.platform) ? process.platform : "other",
     hits:0, attempts:0, bytes:0, download_ms:0, ok:false, ...cohort()};
   const steps = {};
+  let sent;
+  const send = stopped => sent ??= sendRow(row, steps, { mode, headers, audit, start, stopped });
+  open.add(send);
   try {
     const result = await active.run(row, () => trackStages(steps, run));
     row.ok = typeof result === "number" ? result === 0 : !result?.isError && result?.structuredContent?.ok !== false;
@@ -221,37 +238,48 @@ export async function measure(tool, version, client, offline, run) {
     steps.stage = failedStage(err) ?? steps.stage;
     throw err;
   } finally {
-    row.ms = Math.round(performance.now() - start);
-    // A failed run always names a fixed code and the step it failed in; a
-    // successful one names neither.
-    if (row.ok) delete row.err_code;
-    else {
-      row.err_code ??= "unknown";
-      row.stage = steps.stage ?? STAGE_OF_CODE[row.err_code] ?? "run";
-    }
-    // A batch can load thousands of assets. Keep the collector's existing bounds.
-    if (tool === "batch") {
-      row.hits = Math.min(row.hits, 1000);
-      row.attempts = Math.min(row.attempts, 1000);
-      row.bytes = Math.min(row.bytes, 2 ** 32);
-      row.download_ms = Math.min(row.download_ms, 86400000);
-      row.ms = Math.min(row.ms, 86400000);
-    }
-    try {
-      row.return_band = await returnBand(getCacheDir(), Date.now(), !!headers["X-ToolDrawer-Probe"] || mode === "lab").catch(() => "unknown");
-      const body = JSON.stringify(row);
-      if (mode === "lab") {
-        const directory = join(homedir(), ".local/share/tooldrawer-qa");
-        await mkdir(directory, {recursive:true, mode:0o700});
-        await appendFile(join(directory, "cli-lab.jsonl"),
-          JSON.stringify({...row, at: Date.now(), ...(audit ? {qa_run: audit} : {})})+"\n", {mode:0o600});
-      } else {
-        await fetch("https://tooldrawer.app/api/local-events", {method:"POST", body,
-          headers:{"Content-Type":"application/json", ...headers},
-          redirect:"error",signal:AbortSignal.timeout(1200)});
-      }
-    } catch { /* Diagnostics must never change tool output or exit status. */ }
+    await send();
+    open.delete(send);
   }
+}
+
+async function sendRow(live, steps, { mode, headers, audit, start, stopped }) {
+  // A stopped job can still change its own row while this one is on its way.
+  const row = {...live};
+  if (stopped) {
+    row.ok = false;
+    row.err_code ??= stopped;
+  }
+  row.ms = Math.round(performance.now() - start);
+  // A failed run always names a fixed code and the step it failed in; a
+  // successful one names neither.
+  if (row.ok) delete row.err_code;
+  else {
+    row.err_code ??= "unknown";
+    row.stage = steps.stage ?? STAGE_OF_CODE[row.err_code] ?? "run";
+  }
+  // A batch can load thousands of assets. Keep the collector's existing bounds.
+  if (row.tool === "batch") {
+    row.hits = Math.min(row.hits, 1000);
+    row.attempts = Math.min(row.attempts, 1000);
+    row.bytes = Math.min(row.bytes, 2 ** 32);
+    row.download_ms = Math.min(row.download_ms, 86400000);
+    row.ms = Math.min(row.ms, 86400000);
+  }
+  try {
+    row.return_band = await returnBand(getCacheDir(), Date.now(), !!headers["X-ToolDrawer-Probe"] || mode === "lab").catch(() => "unknown");
+    const body = JSON.stringify(row);
+    if (mode === "lab") {
+      const directory = join(homedir(), ".local/share/tooldrawer-qa");
+      await mkdir(directory, {recursive:true, mode:0o700});
+      await appendFile(join(directory, "cli-lab.jsonl"),
+        JSON.stringify({...row, at: Date.now(), ...(audit ? {qa_run: audit} : {})})+"\n", {mode:0o600});
+    } else {
+      await fetch("https://tooldrawer.app/api/local-events", {method:"POST", body,
+        headers:{"Content-Type":"application/json", ...headers},
+        redirect:"error",signal:AbortSignal.timeout(1200)});
+    }
+  } catch { /* Diagnostics must never change tool output or exit status. */ }
 }
 
 const CHECK_STATUSES = new Set(["ok", "warn", "fail", "skipped"]);
