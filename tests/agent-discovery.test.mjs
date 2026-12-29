@@ -210,19 +210,19 @@ test("the local video command edits a file and the hosted call only opens the ed
   for (const name of ["tooldrawer", VIDEO_SKILL]) {
     const text = await (await get(skillPath(name))).text();
     assert.ok(text.includes("schema edit-video"), name + " checks the installed version first");
-    for (const need of [/Google Chrome/, /580 MB/, /30 minutes/, /ffmpeg/, /No published version has it yet|isn’t published yet/, /analyzeOnly/]) assert.match(text, need, name);
+    for (const need of [/Google Chrome/, /580 MB/, /30 minutes/, /ffmpeg/, /0\.12\.0 or later/, /analyzeOnly/]) assert.match(text, need, name);
   }
 });
 
 test("every page that offers the local video command says which version can cut chosen words", { skip: !generated && "run npm run build:ui first" }, async () => {
-  const scope = "The local command cuts ums and long pauses. Cutting chosen words by number needs a newer command-line version that isn’t published yet. To pick words on screen, use the panel or the browser.";
+  const scope = "The local command cuts ums and long pauses. Cutting chosen words by number needs tooldrawer 0.12.0 or later. To pick words on screen, use the panel or the browser.";
   for (const page of ["/llms.txt", "/llms-full.txt", "/edit-video.md"]) {
     const text = await (await get(page)).text();
     assert.ok(text.includes(LOCAL_CLI_EXAMPLES["edit-video"]), page);
     assert.ok(text.includes(scope), page);
   }
   const index = await (await get("/llms.txt")).text();
-  assert.match(index, /`edit-video [^`]+` \(0\.8\.0 or later; cutting chosen words isn’t in a published version yet\)/);
+  assert.match(index, /`edit-video [^`]+` \(0\.8\.0 or later; cutting chosen words needs 0\.12\.0\)/);
   assert.match(index, /`edit-video` needs tooldrawer 0\.8\.0 or later/);
   const entry = (await (await get("/tools.json")).json()).tools.find((tool) => tool.id === "edit-video");
   assert.ok(entry.localRecipe.check.includes(scope) && entry.howToOpen.includes(scope));

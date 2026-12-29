@@ -1298,7 +1298,7 @@ function workflowPages() {
           "The files grew from 7 to 15 KB up to 70 to 178 KB. For a 3× example, compare [a 224-pixel macaw](/examples/macaw.webp) with [the 672-pixel version](/examples/macaw-3x.webp).",
         ] },
         { h: "Set the same width in a terminal", code: "npx -y tooldrawer upscale thumb.png --width 640 -o thumb-640.png",
-          after: "Version 0.11.1 of the terminal command stops at 3×, or 960 pixels for this thumbnail. For the full 4× enlargement, save the image from this page." },
+          after: "Versions of the terminal command before 0.12.0 stop at 3×, or 960 pixels for this thumbnail." },
       ],
       faq: [
         { q: "Will my thumbnail fit?", a: "Start with a file up to 12 MB, 600,000 pixels in total and 1,024 pixels per side. A 1,024 × 576 thumbnail fits. A 1,280 × 720 thumbnail is too wide." },

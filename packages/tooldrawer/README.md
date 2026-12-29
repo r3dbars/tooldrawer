@@ -229,7 +229,7 @@ To update existing guides alone, preview with `tooldrawer install --refresh-skil
 
 Some agents use an image generator for edits unless you explicitly choose another tool. Attach a photo the agent can read locally, then ask “Use ToolDrawer locally to remove the background from this photo. Keep the original subject and save a transparent PNG.” Check the edges and any faces against the original. Installing the skill leaves the agent’s image editing defaults alone.
 
-Check `skills[]` in the `install --dry-run --json` reply for the exact files your version will write. With default settings, versions 0.11.0 and 0.11.1 put the skill for Codex, Gemini CLI, Cursor and VS Code in `~/.agents/skills/tooldrawer/SKILL.md`. This checkout also writes native copies under `~/.codex/skills`, `~/.gemini/skills` and `~/.cursor/skills` for the corresponding client. Cursor can sync its copy to Cloud Agents. Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Claude Desktop gets the MCP server only.
+Check `skills[]` in the `install --dry-run --json` reply for the exact files your version will write. With default settings, versions 0.11.0 and 0.11.1 put the skill for Codex, Gemini CLI, Cursor and VS Code in `~/.agents/skills/tooldrawer/SKILL.md`. Versions 0.12.0 and later also write native copies under `~/.codex/skills`, `~/.gemini/skills` and `~/.cursor/skills` for the corresponding client. Cursor can sync its copy to Cloud Agents. Claude Code uses `~/.claude/skills/tooldrawer/SKILL.md`. Claude Desktop gets the MCP server only.
 
 The installed guide and local MCP instructions tell agents to call local MCP tools on files they already have, and not to use ToolDrawer for PDFs, Office, translation, writing, GIFs, trim-to-time, compress, pitch-shift or generating images or music. To remove a guide, delete its installed file after checking for personal edits. Removing a shared guide affects all agents reading it.
 
@@ -354,6 +354,8 @@ Reporting is off by default. Set `TOOLDRAWER_DIAGNOSTICS=1` for the CLI or
 the local MCP server to send one anonymous summary per tool attempt to
 `https://tooldrawer.app/api/local-events`. Remove the setting to stop.
 `--offline`, MCP offline requests and `DO_NOT_TRACK=1` or `DO_NOT_TRACK=true` suppress reporting.
+A job you stop with Ctrl-C reports `cancelled`, and an MCP call refused for its
+arguments reports `invalid_input`. Neither includes what you typed.
 Reports include the command, CLI or MCP, recognized MCP client family, OS,
 package version, success, a fixed error code when a run fails (such as
 `http_503` or `invalid_input`), a fixed reason when a model download fell

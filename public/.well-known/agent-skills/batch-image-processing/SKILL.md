@@ -12,7 +12,7 @@ Use only the chosen files. Confirm the output folder and permission to run downl
 ## Pick the steps
 
 - `cutout` removes the background.
-- `upscale,cutout` enlarges small images (up to 3× in 0.11.1), then removes the background. Each input must fit within 1,024 pixels per side and 600,000 pixels in total. Leave larger images out of this run.
+- `upscale,cutout` enlarges small images (up to 4×, or 3× before 0.12.0), then removes the background. Each input must fit within 1,024 pixels per side and 600,000 pixels in total. Leave larger images out of this run.
 
 ## Use the local MCP tool
 

@@ -187,8 +187,8 @@ export const guides = {
     summary: "Enlarge a small image up to 4× for free on your device. You can set the exact width and keep the background transparent. No account needed.",
     input: "Small JPG, PNG, WebP or HEIC",
     output: "PNG up to 4× the original width and height",
-    // Machine-readable copy only. npm still serves 0.11.1, which stops at 3×.
-    agentNote: "Enlarges up to 4× on the website and in chat. The terminal command stops at 3× in version 0.11.1.",
+    // Machine-readable copy only. Older installed copies stop at 3×.
+    agentNote: "Enlarges up to 4×. Versions of the terminal command before 0.12.0 stop at 3×.",
     limit: `Use up to ${MAX_UPSCALE_PIXELS.toLocaleString("en-US")} pixels total, ${MAX_UPSCALE_SIDE.toLocaleString("en-US")} pixels per side and ${MAX_UPSCALE_MB} MB. New detail is an estimate, so check lettering against the original.`,
     linkText: "Enlarge a small photo",
     title: "Enlarge a Small Image up to 4× for Free",
