@@ -656,8 +656,9 @@ async function runBuild({ force = false } = {}) {
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
+    // Every page with this theme has its class on the body, so as an ancestor `:root` matches the same elements at the same strength.
     const theme = minifyCss(["apps", "picker", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
-      .replace(/\.standalone(?![\w-])/g, ".td-theme");
+      .replace(/(^|[{},])\.standalone(?= )/g, "$1:root").replace(/\.standalone(?![\w-])/g, ".td-theme");
     // A chat app shows the panel at its own address, which has no /fonts folder.
     const panelCss = patch(css, "src/ui/template.html", "url(" + inter.url, "url(https://tooldrawer.app" + inter.url) + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
