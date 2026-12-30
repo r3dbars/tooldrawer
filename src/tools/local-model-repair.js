@@ -34,7 +34,7 @@ async function intact(response, pin) {
   return digest === (response.headers.has("x-tooldrawer-decoded") ? pin.compact?.decoded : pin.sha256);
 }
 
-export async function repairFiles({ cache, storage, bucket, files, check, signal, progress }) {
+export async function repairFiles({ cache, storage, bucket, files, check, signal, progress, markChanged }) {
   let repaired = 0;
   for (const [url, { pin, targets }] of files) {
     await check(url);
@@ -53,6 +53,7 @@ export async function repairFiles({ cache, storage, bucket, files, check, signal
     // An active job, cancellation or concurrent refill invalidates consent.
     await check(url);
     await cache.put(url, new Response(data, { headers: { "Content-Length": String(pin.bytes) } }));
+    markChanged?.();
     if (!await intact(await storage.match(url, { cacheName: bucket }), pin)) throw Error();
     repaired++;
   }

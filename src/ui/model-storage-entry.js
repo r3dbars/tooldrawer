@@ -21,6 +21,8 @@ export function installModelStorage({ listLocalModels, removeModel, repairModel,
   }
 
   details.ontoggle = async () => {
+    // Clear cache hides its button while asking and disables it while working.
+    if (clear.hidden || clear.disabled) details.open = false;
     reset();
     if (!details.open) return;
     const request = revision;
@@ -47,6 +49,7 @@ export function installModelStorage({ listLocalModels, removeModel, repairModel,
     reset();
   }
   clear.addEventListener("click", collapse, true);
+  document.addEventListener("td-cache-cleared", collapse);
   const closeHelp = event => {
     if (event.target.contains(details)) collapse();
   };
@@ -54,6 +57,7 @@ export function installModelStorage({ listLocalModels, removeModel, repairModel,
   return () => {
     collapse();
     clear.removeEventListener("click", collapse, true);
+    document.removeEventListener("td-cache-cleared", collapse);
     document.removeEventListener("close", closeHelp, true);
     details.remove();
   };

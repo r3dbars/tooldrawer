@@ -220,9 +220,11 @@ test("blob-blocked CSP MediaError falls back to Web Audio without reporting an e
   assert.equal(seek.getAttribute("aria-valuetext"), "0:03 of 0:11");
 
   // Seek forward +5s via ArrowRight while playing: restarts source at new offset without spurious pause/play.
+  bound.audio.playbackRate = 1.5;
   seek.onkeydown({ key: "ArrowRight", preventDefault() {}, repeat: false });
   assert.equal(contexts[0].sources[0].stopped, true);
   assert.equal(contexts[0].sources.length, 2);
+  assert.equal(contexts[0].sources[1].playbackRate.value, 1.5);
   assert.equal(Math.round(contexts[0].sources[1].startedAt.offset * 10) / 10, 8.2);
   assert.deepEqual(events, ["play"]);
   assert.equal(seek.getAttribute("aria-valuetext"), "0:08 of 0:11");
@@ -231,7 +233,7 @@ test("blob-blocked CSP MediaError falls back to Web Audio without reporting an e
   contexts[0].currentTime = 4.2; // +1s since seek
   bound.audio.pause();
   assert.equal(bound.audio.paused, true);
-  assert.equal(Math.round(bound.audio.currentTime * 10) / 10, 9.2);
+  assert.equal(Math.round(bound.audio.currentTime * 10) / 10, 9.7);
   assert.equal(play.classList.contains("playing"), false);
   assert.equal(play.getAttribute("aria-label"), "Play recording");
   assert.deepEqual(events, ["play", "pause"]);
@@ -241,7 +243,8 @@ test("blob-blocked CSP MediaError falls back to Web Audio without reporting an e
   await flush();
   assert.equal(contexts[0].decodes, 1, "reuses decoded AudioBuffer");
   assert.equal(contexts[0].sources.length, 3);
-  assert.equal(Math.round(contexts[0].sources[2].startedAt.offset * 10) / 10, 9.2);
+  assert.equal(Math.round(contexts[0].sources[2].startedAt.offset * 10) / 10, 9.7);
+  assert.equal(contexts[0].sources[2].playbackRate.value, 1.5);
   assert.deepEqual(events, ["play", "pause", "play"]);
 
   // Natural end: emits pause (with audio.ended === true) then ended, matching HTMLMediaElement.

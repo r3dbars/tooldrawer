@@ -19,7 +19,7 @@ export function transcript(words, video, play, update, keep) {
   if (typeof ResizeObserver === "function") new ResizeObserver(fade).observe(list);
   if (rows.length > 40) list.classList.add("cc-long");
   const past = [], future = [];
-  let current, listening, group, lastWord;
+  let current, listening, group, lastWord, composing;
   const back = historyKey("Undo", "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3", past, future);
   const next = historyKey("Redo", "m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3", future, past);
   const tools = el("div", "cc-history");
@@ -42,7 +42,7 @@ export function transcript(words, video, play, update, keep) {
     return key;
   }
   function travel(from, to) {
-    if (!from.length) return;
+    if (composing || !from.length) return;
     group = null;
     const { row, text, caret } = from.pop();
     const { field } = row;
@@ -53,13 +53,15 @@ export function transcript(words, video, play, update, keep) {
     if (list.contains(document.activeElement)) field.focus({ preventScroll: true });
     reveal(row);
   }
-  function input(row) {
+  function input(row, composition) {
     const now = performance.now();
-    if (group?.row !== row || now - group.time > 1000) {
-      past.push({ row, text: row.text, caret: row.caret ?? row.text.length });
+    const separate = row.deleteRange || composition;
+    if (separate || group?.row !== row || now - group.time > 1000) {
+      past.push(composition ?? { row, text: row.text, caret: row.caret ?? row.text.length });
       if (past.length > 100) past.shift();
     }
-    group = { row, time: now };
+    group = separate ? null : { row, time: now };
+    row.deleteRange = false;
     future.length = 0;
     apply(row);
   }
@@ -75,11 +77,12 @@ export function transcript(words, video, play, update, keep) {
     row.mirror.textContent = row.text + "\u200b";
     fade();
     lastWord = null;
-    back.disabled = !past.length;
-    next.disabled = !future.length;
+    back.disabled = !!composing || !past.length;
+    next.disabled = !!composing || !future.length;
     const revised = rows.flatMap(r => r.words);
     hint.textContent = revised.length ? "Transcript" : "Add text to save";
     update(revised);
+    if (composing && keep) keep.disabled = true;
     seekCaret(row);
   }
 
@@ -172,6 +175,9 @@ export function transcript(words, video, play, update, keep) {
     field.onblur = () => { group = null; };
     field.onbeforeinput = e => {
       row.caret = field.selectionStart;
+      // Undo a word or selection deletion separately from typing on either side.
+      row.deleteRange = !e.isComposing && /^delete/.test(e.inputType) &&
+        (field.selectionEnd > row.caret || /^deleteWord/.test(e.inputType));
       if (e.isComposing || !e.cancelable) return;
       if (e.inputType === "insertLineBreak") { e.preventDefault(); field.blur(); }
       if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
@@ -180,7 +186,22 @@ export function transcript(words, video, play, update, keep) {
         else travel(future, past);
       }
     };
-    field.oninput = () => { input(row); reveal(row); };
+    field.addEventListener("compositionstart", () => {
+      composing = { row, text: row.text, caret: field.selectionStart };
+      back.disabled = next.disabled = true;
+      if (keep) keep.disabled = true;
+    });
+    field.addEventListener("compositionend", () => {
+      const before = composing;
+      composing = null;
+      if (before && before.text !== field.value) input(row, before);
+      else apply(row);
+    });
+    field.oninput = () => {
+      if (composing) apply(row);
+      else if (row.text !== field.value) input(row);
+      reveal(row);
+    };
     field.onkeydown = e => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); group = null; leaveField(field); }

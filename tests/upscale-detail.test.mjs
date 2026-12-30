@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { checkReports } from "./reports.mjs";
 import { setHostSave } from "../src/tools/controls.js";
 import { executionBlocked } from "../src/tools/inference.js";
 import { upscale } from "../src/tools/photos.js";
@@ -20,9 +21,9 @@ registerHooks({ resolve(specifier, context, next) {
 const W = 8, H = 6;
 // How solid one column of the photo is. 255 leaves nothing see-through.
 let solid = 90;
-class El {
-  dispatchEvent() {}
+class El extends EventTarget {
   constructor(tag) {
+    super();
     Object.assign(this, { tagName: tag.toUpperCase(), children: [], style: { setProperty() {} }, attributes: {}, listeners: {},
       value: "", disabled: false, classList: { toggle() { return false; } } });
   }
@@ -37,7 +38,10 @@ class El {
   append(...nodes) { this.children.push(...nodes); }
   focus() { document.activeElement = this; }
   setAttribute(k, v) { this.attributes[k] = String(v); }
-  addEventListener(type, fn) { this.listeners[type] = fn; }
+  addEventListener(type, fn) {
+    super.addEventListener(type, fn);
+    this.listeners[type] ??= fn;
+  }
   contains(node) { return this.children.includes(node); }
   getContext() {
     // A photo with a see-through column.
@@ -228,6 +232,52 @@ test("a failed automatic PNG encode can be retried, but a cleared canvas never r
   await save.onclick();
   assert.deepEqual(file(), ["kite-upscaled.png", expected]);
   assert.equal(attempts, 2);
+});
+
+test("a context lost before PNG capture cannot supply a blank fallback", async () => {
+  const { png } = await import("../src/tools/local-vision.js");
+  for (const offscreen of [false, true]) {
+    let lost = true;
+    const canvas = Object.assign(new El("canvas"), {
+      width: 1, height: 1, getContext: () => ({ isContextLost: () => lost }),
+    });
+    if (offscreen) canvas.convertToBlob = async () => new Blob(["blank"]);
+    const pending = png(canvas);
+    lost = false;
+    canvas.dispatchEvent(new Event("contextrestored"));
+    await assert.rejects(pending, /Could not save this photo/);
+  }
+});
+
+for (const captured of [false, true]) test("a PNG retry during a canvas reset " +
+  (captured ? "keeps the worker snapshot" : "never saves or caches cleared pixels"), async t => {
+  checkReports(t, "upscale");
+  t.mock.method(El.prototype, "toBlob", done => done(null), { times: 1 });
+  const { shown, file, steps } = await mount(t, { site: true, result: rgb });
+  await new Promise(setImmediate); // The automatic snapshot failed.
+  const photo = shown[0].frame.children[1].children[0], save = shown[2].children[0];
+  const expected = photo.pixels.slice();
+  t.mock.method(Worker.prototype, "postMessage", function () {
+    photo.pixels.fill(0);
+    photo.dispatchEvent(new Event("contextlost"));
+    globalThis.createImageBitmap = async blob => ({
+      width: photo.width, height: photo.height, pixels: new Uint8ClampedArray(await blob.arrayBuffer()),
+    });
+    photo.dispatchEvent(new Event("contextrestored"));
+    this.onmessage({ data: captured ? new Blob([expected], { type: "image/png" }) : null });
+  });
+  if (captured) {
+    await save.onclick();
+    assert.deepEqual(file(), ["kite-upscaled.png", expected]);
+    await t.waitFor(() => assert.ok(photo.pixels[3]));
+    assert.deepEqual(photo.pixels, expected);
+    assert.ok(shown[1].hidden);
+  } else {
+    await assert.rejects(save.onclick(), /Could not save this photo/);
+    await assert.rejects(save.onclick(), /no longer available/);
+    assert.equal(file(), undefined);
+    assert.deepEqual(steps, []);
+  }
 });
 
 test("losing the preview after a failed snapshot cannot produce an empty download", async t => {

@@ -12,9 +12,13 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.includes("rnnoise-wasm")) return { shortCircuit: true, url: "mock:rnnoise-clean-audio" };
     if (specifier === "./verified-import.js") return { shortCircuit: true, url: "mock:verified-import-clean-audio" };
+    if (specifier === "mediabunny") return { shortCircuit: true, url: "mock:unused-decoder" };
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
+    // The stereo recording reaches long-clean.js already decoded.
+    if (url === "mock:unused-decoder") return { shortCircuit: true, format: "module",
+      source: "export let Input, BlobSource, ALL_FORMATS, AudioBufferSink, EncodedPacketSink;" };
     if (url === "mock:verified-import-clean-audio") {
       return {
         shortCircuit: true,
@@ -473,14 +477,14 @@ function speechWithHum(seconds, pitch = 20) {
 }
 
 // One job with its own signal, as studio.js gives each file.
-function job(pcm) {
+function job(pcm, right) {
   const controller = new AbortController(), files = [], shown = [];
   let decoded = false;
   globalThis.OfflineAudioContext = class {
     decodeAudioData() {
       const samples = decoded ? null : pcm.slice();
       decoded = true;
-      return Promise.resolve({ numberOfChannels: 1, length: pcm.length, getChannelData: () => samples });
+      return Promise.resolve({ numberOfChannels: right ? 2 : 1, length: pcm.length, getChannelData: c => c ? right : samples });
     }
   };
   const ctx = {
@@ -496,6 +500,75 @@ function job(pcm) {
   return { ctx, controller, files, shown, done: soundTool(ctx, new File([new Uint8Array(16)], "fictional-porch.wav")) };
 }
 const wavBytes = async file => Buffer.from(await file.arrayBuffer());
+
+test("Web Audio keeps both stored tracks at the chosen speed across a seek", { timeout: 5000 }, async t => {
+  const { checkReports } = await import("./reports.mjs");
+  checkReports(t, "clean-audio");
+  const { AudioContext, OfflineAudioContext } = globalThis;
+  t.after(() => {
+    Object.assign(globalThis, { AudioContext, OfflineAudioContext });
+    delete globalThis.__SITE_BUILD__;
+  });
+  globalThis.__SITE_BUILD__ = true; // Use the real stored WAV player.
+  const live = new Set();
+  let now = 0, queued;
+  globalThis.AudioContext = class {
+    state = "running";
+    get currentTime() { return now; }
+    createChannelSplitter() { return { connect() {} }; }
+    createGain() { return { gain: { setTargetAtTime() {} }, connect() {} }; }
+    createBuffer(_, length) { return { length, getChannelData: () => new Float32Array(length) }; }
+    createBufferSource() {
+      return {
+        playbackRate: { value: 1 }, connect() {}, disconnect() {}, stop() { live.delete(this); },
+        start(when) { this.when = when; live.add(this); if (live.size === 4) queued?.(); },
+      };
+    }
+  };
+  // Two windows, each with Cleaned and Original starting together.
+  async function schedule() {
+    if (live.size < 4) await new Promise(resolve => { queued = resolve; });
+    return [...live].map(node => [node.when, node.playbackRate.value]);
+  }
+  const left = speechWithHum(12), run = job(left, speechWithHum(12, 31));
+  run.ctx.cleanup = fn => t.after(fn);
+  await run.done;
+  const player = run.shown[0][1].children.find(node => node.tagName === "AUDIO");
+  t.after(() => { player.pause(); player.dispatch("emptied"); });
+  player.error = { code: 4 };
+  player.dispatch("error");
+  player.playbackRate = 1.25;
+  await player.play();
+  await schedule();
+  now = 1;
+  assert.equal(player.currentTime, 1.25);
+  player.currentTime = 3;
+  assert.deepEqual(await schedule(), [[1, 1.25], [1, 1.25], [5, 1.25], [5, 1.25]]);
+  assert.equal([...live].at(-1).buffer.length, left.length - 8 * 48000);
+  now = 3;
+  assert.equal(player.currentTime, 5.5);
+  player.playbackRate = 0.8;
+  assert.deepEqual(await schedule(), [[3, 0.8], [3, 0.8], [9.25, 0.8], [9.25, 0.8]]);
+  assert.equal([...live].at(-1).buffer.length, left.length - 10.5 * 48000);
+  run.shown[0][0].children[0].onclick(); // Original
+  player.currentTime = 0;
+  now += 0.25; // Still waiting for the seek at 0.8×.
+  const second = Promise.withResolvers(), [wav] = run.files;
+  const cuts = t.mock.method(wav, "slice", function (from, to) {
+    if (from > 44) second.resolve();
+    return Blob.prototype.slice.call(this, from, to);
+  });
+  player.playbackRate = 1.5;
+  assert.equal(player.currentTime, 0);
+  await second.promise;
+  now += 5 / 1.5 + 0.25;
+  for (const node of live) { live.delete(node); node.onended(); }
+  assert.equal(cuts.mock.callCount(), 2);
+  assert.equal(player.currentTime, 5);
+  const next = now + 5 / 1.5;
+  assert.deepEqual(await schedule(), [[now, 1.5], [now, 1.5], [next, 1.5], [next, 1.5]]);
+  assert.equal([...live].at(-1).buffer.length, left.length - 10 * 48000);
+});
 
 // What the whole recording gives when the mix runs in one go.
 function wantedSamples(pcm, scale, voice) {
@@ -607,6 +680,98 @@ test("infinite and missing samples in a float file count as silence, not the end
   assert.ok(most <= 1, `samples differ by up to ${most}`);
   assert.ok(wanted.subarray(-96000).some(v => v), "speech must follow the damage");
 });
+
+for (const tool of ["clean-audio", "remove-music"]) {
+  test(`${tool} replays from zero while the audio device is still suspending at the end`, async t => {
+    const before = globalThis.AudioContext, decoder = globalThis.OfflineAudioContext;
+    t.after(() => { globalThis.AudioContext = before; globalThis.OfflineAudioContext = decoder; });
+    let audio;
+    const starts = [];
+    globalThis.AudioContext = class {
+      constructor() { audio = this; }
+      state = "running";
+      currentTime = 0;
+      // The state still reads "running" until the queued suspend completes.
+      async suspend() { await Promise.resolve(); this.state = "suspended"; }
+      async resume() { await Promise.resolve(); this.state = "running"; }
+      async close() { this.state = "closed"; }
+      createGain() { return { gain: { setValueAtTime() {}, setTargetAtTime() {} }, connect() {} }; }
+      createChannelSplitter() { return { connect() {} }; }
+      createBuffer(channels, length, rate) { return { duration: length / rate, copyToChannel() {} }; }
+      createBufferSource() {
+        return {
+          connect() {}, disconnect() {}, stop() {},
+          start(when, offset) { this.offset = offset; starts.push(this); },
+        };
+      }
+    };
+
+    let player;
+    if (tool === "clean-audio") {
+      const { checkReports } = await import("./reports.mjs");
+      checkReports(t, tool);
+      const run = job(speechWithHum(2));
+      run.ctx.cleanup = fn => t.after(fn);
+      await run.done;
+      player = run.shown[0][1].children.find(node => node.tagName === "AUDIO");
+      player.error = { code: 4 };
+      player.dispatch("error"); // Host blocks blob media.
+    } else {
+      const { createThreeBusPlayer } = await import("../src/tools/remove-music.js");
+      const voice = Float32Array.from({ length: 88200 }, (_, i) => 0.3 * Math.sin(i / 28));
+      const music = voice.map((_, i) => 0.1 * Math.cos(i / 12));
+      const mix = voice.map((v, i) => v + music[i]);
+      player = new FakeNode("audio");
+      createThreeBusPlayer({ cleanup: fn => t.after(fn) }, player, {
+        voiceL: voice, voiceR: voice, musicL: music, musicR: music, origL: mix, origR: mix,
+      });
+    }
+
+    await player.play();
+    audio.currentTime = player.duration;
+    starts.splice(0)[0].onended();
+    player.currentTime = 0.5;
+    await player.play();
+    assert.equal(audio.state, "running");
+    assert.deepEqual(starts.map(s => s.offset), tool === "clean-audio" ? [0.5] : [0.5, 0.5, 0.5]);
+    player.pause();
+    starts.length = 0;
+    const pending = player.play();
+    player.pause();
+    await pending;
+    assert.equal(player.paused, true);
+    assert.equal(starts.length, 0);
+    assert.equal(audio.state, "suspended");
+    if (tool === "clean-audio") {
+      const resume = player.play();
+      player.currentTime = player.duration;
+      await resume;
+      assert.ok(player.paused && player.ended);
+      assert.equal(starts.length, 0);
+    }
+    await player.play();
+    for (const timing of ["after suspend", "before suspend", "inside ended"]) {
+      let replay;
+      if (timing === "inside ended") player.addEventListener("ended", () => { replay = player.play(); });
+      audio.currentTime += player.duration;
+      const [source] = starts.splice(0);
+      source.onended();
+      if (timing === "after suspend") {
+        await Promise.resolve();
+        assert.equal(audio.state, "suspended");
+        assert.equal(player.ended, true);
+        assert.equal(player.currentTime, player.duration);
+      }
+      await (timing === "inside ended" ? replay : player.play());
+      assert.equal(audio.state, "running", timing);
+      assert.equal(player.ended, false);
+      assert.equal(player.paused, false);
+      assert.deepEqual(starts.map(s => s.offset), tool === "clean-audio" ? [0] : [0, 0, 0]);
+      audio.currentTime += 0.25;
+      assert.equal(player.currentTime, 0.25);
+    }
+  });
+}
 
 // Drive both panels on the stand-in page with distinct tracks and a marked
 // pause. Mock inference and decoding, then reopen both actual WAV exports.

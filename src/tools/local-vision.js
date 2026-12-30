@@ -90,7 +90,9 @@ async function decodePhoto(file, peek, maxSide, job) {
   if (typeof ImageDecoder === "function" && file instanceof Blob && looksLikeHeif(peek)) {
     let decoder;
     try {
-      decoder = new ImageDecoder({ data: file.stream(), type: file.type || "image/heic" });
+      let type = file.type || "image/heic";
+      if (type === "application/octet-stream" && shouldDecodeHevc(peek)) type = "image/heic";
+      decoder = new ImageDecoder({ data: file.stream(), type });
       const { image } = await decoder.decode();
       if (first) reportOnce("input_decode", first, { fallback: true });
       return image;
@@ -338,11 +340,22 @@ export async function png(canvas, type = "image/png") {
   // Only an OffscreenCanvas has convertToBlob. Firefox gives it an old toBlob
   // too, which never calls back. Safari encodes a page canvas on the page's
   // own thread and freezes it, so try a worker first.
-  const blob = canvas.convertToBlob
-    ? await canvas.convertToBlob({ type, quality: JPG_QUALITY })
-    : await encodePng(canvas, type, JPG_QUALITY) ?? await new Promise((resolve) => canvas.toBlob(resolve, type, JPG_QUALITY));
+  let blob, cleared = canvas.getContext?.("2d")?.isContextLost?.();
+  if (!cleared && canvas.convertToBlob) blob = await canvas.convertToBlob({ type, quality: JPG_QUALITY });
+  else if (!cleared) {
+    // A reset while the worker runs leaves a blank canvas even after the
+    // context returns. Keep a good worker snapshot, but never reread that canvas.
+    const lost = () => { cleared = true; };
+    canvas.addEventListener?.("contextlost", lost);
+    try { blob = await encodePng(canvas, type, JPG_QUALITY); }
+    finally { canvas.removeEventListener?.("contextlost", lost); }
+    if (!blob) {
+      cleared ||= canvas.getContext?.("2d")?.isContextLost?.();
+      if (!cleared) blob = await new Promise(resolve => canvas.toBlob(resolve, type, JPG_QUALITY));
+    }
+  }
   if (!blob?.size) {
-    const e = new Error("Image too large to export.");
+    const e = new Error(cleared ? "Could not save this photo. Try again." : "Image too large to export.");
     reportOnce("output", fault("encode_failed"), {}, e);
     throw e;
   }
@@ -420,10 +433,9 @@ async function flatten(pic, color) {
     c.fillStyle = color;
     c.fillRect(0, 0, canvas.width, canvas.height);
     c.drawImage(pic, 0, 0);
-    const made = await png(canvas);
-    // It was filled edge to edge, so a clear one was cleared by a GPU restart.
+    // Check before capture. A reset after the worker took its copy is harmless.
     if (!solid(canvas)) throw fault("encode_failed");
-    return made;
+    return await png(canvas);
   } finally {
     release(canvas);
   }
@@ -465,12 +477,14 @@ export async function cutout(ctx, file) {
   // `spare` is the GPU's cutout in ordinary memory, until its PNG is made. A GPU
   // restart in between clears `pic`, and there would be nothing left to save.
   let pic, blob, input, before, subject, spare;
+  let originalLost = false;
+  original.addEventListener?.("contextlost", () => { originalLost = true; }, { once: true });
   const pixels = await cutoutOnGpu(ctx, original).catch((e) => {
     release(original);
     throw e;
   });
   // Read the file again, for when a GPU restart cleared the canvas with the photo.
-  const reread = () => raster(file, undefined, { maxSide: 4096, apart: true });
+  const reread = () => raster(file, undefined, { maxSide: 4096, apart: typeof OffscreenCanvas === "function" });
   if (pixels) {
     before = original;
     ctx.cleanup(() => release(before));
@@ -483,7 +497,7 @@ export async function cutout(ctx, file) {
     else ctx.measure?.("cutout_images", 1, 0);
   }
   if (!pic) {
-    if (pixels || ctx.gpuFailed) {
+    if (pixels || ctx.gpuFailed || originalLost) {
       release(original);
       original = await reread();
     }
@@ -677,13 +691,14 @@ export async function cutout(ctx, file) {
   if (!subject) notes.push("No clear subject found. Try a photo where the subject stands out.");
   // Encode once the picture is up, so a save has it ready. A failed attempt
   // reports itself and is tried again by the save.
-  const encoded = () => blob ??= png(spare ?? pic).then((made) => {
-    // A PNG of a picture that has gone is not the picture.
-    if (subject && !inactive() && !solid(spare ?? pic)) throw fault("encode_failed");
+  const encoded = () => blob ??= (async () => {
+    const source = spare ?? pic;
+    if (subject && !inactive() && !solid(source)) throw fault("encode_failed");
+    const made = await png(source);
     release(spare);
     spare = null;
     return made;
-  }).catch((e) => {
+  })().catch((e) => {
     blob = null;
     throw e;
   });

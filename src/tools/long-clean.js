@@ -358,16 +358,21 @@ async function speech(stored, only) {
 // Original play together, each into its own gain, and share one clock across seeks
 // and switches. Shortened has another timeline and plays alone.
 function streamComparison(result) {
-  return (audio, gains, mode, offset, ended, failed) => {
+  return (audio, gains, mode, offset, ended, failed, speed = 1) => {
     const tracks = mode === "shortened" ? [result.shortened] : [result.clean, result.original];
     const pending = new Set(), { frames: length } = tracks[0];
     let stopped = false, cursor = Math.floor(offset * RATE), when = audio.currentTime;
+    let origin = when, through = offset;
     async function enqueue() {
       if (stopped || cursor >= length) return;
       const start = cursor, end = cursor = Math.min(length, start + RATE * 5);
       const parts = await Promise.all(tracks.map(stored => cut(stored, start, end).arrayBuffer()));
       if (stopped) return;
-      when = Math.max(when, audio.currentTime);
+      const now = audio.currentTime;
+      if (now > when) {
+        offset = through;
+        origin = when = now;
+      }
       parts.forEach((part, k) => {
         const { channels } = tracks[k], pcm = new Int16Array(part);
         const buf = audio.createBuffer(channels, end - start, RATE), scale = (k ? result.gain : 1) / 32768;
@@ -377,6 +382,7 @@ function streamComparison(result) {
         }
         const node = audio.createBufferSource();
         node.buffer = buf;
+        if (node.playbackRate) node.playbackRate.value = speed;
         node.connect(gains[k]);
         pending.add(node);
         node.onended = () => {
@@ -384,14 +390,19 @@ function streamComparison(result) {
           node.disconnect();
           if (stopped || k) return;
           if (end === length) ended();
-          else enqueue().catch(failed);
+          else queue = queue.then(enqueue).catch(failed);
         };
         node.start(when);
       });
-      when += (end - start) / RATE;
+      through = end / RATE;
+      when += (end - start) / (RATE * speed);
     }
-    enqueue().then(enqueue).catch(failed);
+    let queue = enqueue().then(enqueue).catch(failed);
     return {
+      get currentTime() {
+        const now = audio.currentTime;
+        return now < when ? offset + (now - origin) * speed : through;
+      },
       stop() {
         stopped = true;
         for (const node of pending) { node.stop(); node.disconnect(); }

@@ -308,9 +308,18 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
     if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
   });
   window.addEventListener("paste", event => {
-    const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
-    if (event.target.closest?.('input,textarea,[contenteditable]')) return;
-    if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
+    if (event.defaultPrevented || closest(event.target, "input,textarea,select,[contenteditable]")) return;
+    if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]")) return;
+    const accept = toolById(state.activeTab)?.accept?.split(",") ?? [];
+    const files = Array.from(event.clipboardData?.files || []).filter(({ type, name }) => {
+      if (!type || type === "application/octet-stream") {
+        const ext = /\.(jpe?g|png|webp|heic|heif)$/i.exec(name)?.[1].toLowerCase();
+        if (!ext) return false;
+        type = "image/" + (ext === "jpg" ? "jpeg" : ext);
+      }
+      return type.startsWith("image/") && (accept.includes("image/*") || accept.includes(type));
+    });
+    if (!files.length) return;
     event.preventDefault();
     control("app.page_paste", { tool: state.activeTab, count: files.length });
     state.mountedTools.get(state.activeTab)?.acceptFiles(files, { via: "paste" });

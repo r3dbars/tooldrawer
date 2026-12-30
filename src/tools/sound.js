@@ -139,6 +139,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
   const currentTime = () => {
     const dur = durationFor(mode);
     if (!playing || !audioCtx) return Math.min(dur, Math.max(0, offset));
+    if (stored && source) return Math.min(dur, source.currentTime);
     return Math.min(dur, offset + Math.max(0, (audioCtx.currentTime - startCtxTime) * speed));
   };
   const fire = (type) => {
@@ -202,7 +203,6 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
   const startNode = (myGen) => {
     if (stored) {
       setGains(mode === "original" ? 1 : 0);
-      startCtxTime = audioCtx.currentTime;
       source = stored.stream(audioCtx, gains, mode, offset, () => {
         if (myGen !== gen || !playing) return;
         offset = durationFor(mode);
@@ -210,12 +210,12 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
         ended = true;
         fire("pause");
         fire("ended");
-        audioCtx.suspend().catch(() => {});
+        if (myGen === gen) audioCtx.suspend().catch(() => {});
       }, error => {
         if (myGen !== gen) return;
         fbPause();
         playFailed(error);
-      });
+      }, speed);
       return;
     }
     const buf = mode === "shortened" ? shortBuf : pairBuf;
@@ -239,7 +239,7 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
       ended = true;
       fire("pause");
       fire("ended");
-      if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
+      if (myGen === gen && audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
     };
     node.start(0, startAt);
   };
@@ -247,14 +247,22 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
     if (playing) return Promise.resolve();
     if (!hasWebAudio()) return Promise.reject(Object.assign(new Error("AudioContext unavailable"), { name: "NotSupportedError" }));
     const dur = durationFor(mode);
-    if (offset >= dur - 0.01) offset = 0;
+    const replay = offset >= dur - 0.01;
+    if (replay) offset = 0;
     ended = false;
     try { ensureGraph(); } catch (err) { return Promise.reject(err); }
     const myGen = ++gen;
-    const resuming = audioCtx.state !== "running" && typeof audioCtx.resume === "function"
+    // A pending suspend can still show "running" after a seek or pause.
+    const resuming = typeof audioCtx.resume === "function"
       ? Promise.resolve(audioCtx.resume()) : Promise.resolve();
     return resuming.then(() => {
       if (myGen !== gen || !active) return;
+      if (offset >= durationFor(mode)) {
+        fbPause();
+        ended = true;
+        fire("ended");
+        return;
+      }
       playing = true;
       startNode(myGen);
       fire("play");
@@ -262,13 +270,13 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
     });
   };
   const fbPause = () => {
+    gen++;
+    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
     if (!playing) return;
     offset = currentTime();
-    gen++;
     stopNode();
     playing = false;
     fire("pause");
-    if (audioCtx && audioCtx.state !== "closed") audioCtx.suspend?.().catch(() => {});
   };
   const fbSeek = (t) => {
     const dur = durationFor(mode);
@@ -321,8 +329,13 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
             offset = currentTime();
             startCtxTime = audioCtx.currentTime;
           }
+          // Stored windows already have start times at the old speed.
+          const reschedule = stored && playing && next !== speed && offset < durationFor(mode);
           speed = next;
-          if (source?.playbackRate) source.playbackRate.value = next;
+          if (reschedule) {
+            stopNode();
+            startNode(++gen);
+          } else if (source?.playbackRate) source.playbackRate.value = next;
           fire("ratechange");
         },
       },
