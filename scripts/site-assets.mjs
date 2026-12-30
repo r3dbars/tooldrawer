@@ -9,6 +9,13 @@ import { minify } from "terser";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const sha12 = text => crypto.createHash("sha256").update(text).digest("hex").slice(0, 12);
 
+function fontAsset(name) {
+  const data = fs.readFileSync(path.join(root, "public/fonts", name + ".woff2"));
+  const file = `fonts/${name}-${sha12(data)}.woff2`;
+  return { file, url: "/static/" + file, data };
+}
+export const inter = fontAsset("inter"), interDisplay = fontAsset("inter-display");
+
 // Keep presentation assets in the same versioned build as the tool bundles.
 export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
   const read = file => ui("atelier/" + file);
@@ -40,7 +47,7 @@ export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
     return code.length < raw.length ? code : raw;
   };
   const start = await compact("start.js");
-  const { files, tour, plain, ...home } = await buildHome();
+  const { files, tour, plain, ...home } = await buildHome(interDisplay.url);
   const tourVersion = sha12(tour), plainVersion = sha12(plain);
   const info = await compact("info.js"), infoVersion = sha12(info);
   const pagesClient = (await compact("pages.js")).replaceAll("SITE_INFO_VERSION", infoVersion);
@@ -48,8 +55,10 @@ export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
 
   // The static pages link this file, and the Worker pages carry it inline.
   const page = minifyCss(fs.readFileSync(path.join(root, "public/page/page.css"), "utf8"));
+  if (!page.includes(`url(${inter.url})`)) throw Error(`Update public/page/page.css and the static HTML preloads to ${inter.url}`);
 
   return {
+    font: inter.url, displayFont: interDisplay.url,
     home, files, tourVersion, plainVersion, infoVersion, startVersion,
     pagesClient, pagesJsVersion,
     assets: {

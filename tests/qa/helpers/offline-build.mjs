@@ -30,7 +30,8 @@ export async function secondBuild(dir) {
       const req = new Request(url);
       if (CHUNK_PATHS.includes(url.pathname) || url.pathname.startsWith("/static/")) {
         const file = await files.fetch(req);
-        res.writeHead(file.status, { "content-type": url.pathname.endsWith(".js") ? "text/javascript" : "application/json" });
+        const type = url.pathname.endsWith(".woff2") ? "font/woff2" : url.pathname.endsWith(".js") ? "text/javascript" : "application/json";
+        res.writeHead(file.status, { "content-type": type });
         return res.end(Buffer.from(await file.arrayBuffer()));
       }
       const answer = await worker.fetch(req, { ASSETS }, { waitUntil() {} });

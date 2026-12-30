@@ -133,6 +133,24 @@ test("after an install every tool page and script opens with the network cut", a
   await assert.rejects(sw.ask("/privacy", page), /Failed to fetch/);
 });
 
+test("a restarted tool loads the exact preloaded font offline", async () => {
+  const d = device();
+  await d.start().install();
+  d.online = false;
+  const sw = d.start();
+  const html = await (await sw.ask("/voice", page)).text();
+  const font = html.match(/as="font" href="([^"]+)"/)[1];
+  const bytes = readFileSync(new URL("public/fonts/inter.woff2", root));
+  assert.equal(font, `/static/fonts/inter-${sha(bytes).slice(0, 12)}.woff2`);
+  assert.deepEqual(d.asked.filter(url => url.endsWith(".woff2")), [SITE + font]);
+  const css = await (await sw.ask("/tools.css?v=" + gen.CSS_VERSION)).text();
+  assert.ok(css.includes(`url(${font})`));
+  assert.deepEqual(Buffer.from(await (await sw.ask(font)).arrayBuffer()), bytes);
+  assert.equal(sw.ask("https://example.com" + font), undefined);
+  d.stores.get(d.shells()[0]).get(SITE + font).bytes[0] ^= 1;
+  await assert.rejects(sw.ask(font), /Failed to fetch/);
+});
+
 test("reports, files, models and other methods are never touched", async () => {
   const d = device(), sw = d.start();
   await sw.install();

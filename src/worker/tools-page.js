@@ -3,6 +3,7 @@ import { toolsFooter, siteHeader } from "../site-shell.js";
 import { categoriesFor } from "../tools/categories.js";
 import { desktopBeta } from "../website.js";
 import { siteTools as publishedTools, toolIllustration } from "./site-tools.js";
+import { DESIGN } from "./html.generated.js";
 import { toolPrefetch } from "./landing.js";
 
 const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
@@ -29,7 +30,7 @@ export function renderToolsPage(origin, beta = true) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
+<link rel="preload" as="font" href="${DESIGN.font}" type="font/woff2" crossorigin fetchpriority="high">
 <meta name="theme-color" content="#050506">
 <title>${escape(TOOLS_TITLE)}</title>
 <meta name="description" content="${escape(TOOLS_DESCRIPTION)}">

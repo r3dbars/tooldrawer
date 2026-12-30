@@ -362,7 +362,7 @@ function makeOriginPageRenderer({ title, description, pathname, bodyParts }) {
   const midPrefix = `${shareImage}">
 <meta property="og:image:alt" content="${ESC_SHARE_ALT}">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
+<link rel="preload" as="font" href="${build.DESIGN.font}" type="font/woff2" crossorigin>
 <meta name="twitter:title" content="${escTitle}">
 <meta name="twitter:description" content="${escDescription}">
 ${SHELL_HEAD}

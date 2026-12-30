@@ -1,6 +1,7 @@
 // Regression tests for site script delivery, Brotli-11 wire savings,
 // deploy-transition resilience under max-age=300 HTML, and cold/warm tool prefetch.
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -53,6 +54,27 @@ function headersForStaticPath(rules, pathname) {
   return out;
 }
 
+function fontUrl(name) {
+  const bytes = readFileSync(path.join(PUBLIC_DIR, "fonts", name + ".woff2"));
+  const version = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+  return `/static/fonts/${name}-${version}.woff2`;
+}
+
+function checkFont(html, css, url) {
+  const links = html.match(/<link [^>]*as="font"[^>]*>/g) ?? [];
+  assert.equal(links.length, 1);
+  const [link] = links;
+  assert.ok(link.includes(`href="${url}"`) && link.includes("crossorigin"), link);
+  assert.ok(css.includes(`url(${url})`), url);
+}
+
+test("static pages preload the same immutable Inter file as the shared stylesheet", () => {
+  const css = readFileSync(path.join(PUBLIC_DIR, "page/page.css"), "utf8");
+  for (const file of ["install.html", "local-models.html", "local-model-benchmarks.html"]) {
+    checkFont(readFileSync(path.join(PUBLIC_DIR, file), "utf8"), css, fontUrl("inter"));
+  }
+});
+
 test("public/_headers gives static bundles and chunks immutable caching and baseline security headers", () => {
   const rules = parseHeaders(readFileSync(HEADERS_PATH, "utf8"));
   for (const samplePath of ["/static/0123456789ab/guides/voice.json", "/chunk-abcdefgh.js"]) {
@@ -74,6 +96,9 @@ test("public/_headers gives static bundles and chunks immutable caching and base
   assert.equal(font.get("cache-control"), "public, max-age=31536000, immutable");
   assert.equal(font.get("access-control-allow-origin"), "*");
   assert.equal(font.get("cross-origin-resource-policy"), "cross-origin");
+  for (const name of ["inter", "inter-display"]) {
+    assert.deepEqual([...headersForStaticPath(rules, fontUrl(name))], [...font]);
+  }
   const engine = headersForStaticPath(rules, "/voice-engine.html");
   assert.equal(engine.get("x-frame-options"), null);
   assert.equal(engine.get("cross-origin-opener-policy"), null);
@@ -108,6 +133,10 @@ test(
     assert.equal(homeWarm.status, 304);
     assert.equal(await homeWarm.text(), "");
     const homeHtml = await homeRes.text();
+    checkFont(homeHtml, homeHtml, fontUrl("inter-display"));
+    for (const name of ["inter", "inter-display"]) {
+      assert.deepEqual(readFileSync(path.join(PUBLIC_DIR, fontUrl(name))), readFileSync(path.join(PUBLIC_DIR, "fonts", name + ".woff2")));
+    }
     assert.ok(homeHtml.includes(`<link rel="canonical" href="${ORIGIN}/">`));
     assert.ok(homeHtml.includes("<title>"));
     assert.ok(homeHtml.includes('<meta name="description"'));
@@ -142,6 +171,7 @@ test(
         assert.equal(await warmSupport.text(), "", `${route} warm 304 body`);
       }
       const html = await res.text();
+      checkFont(html, html, fontUrl("inter"));
       assert.ok(html.includes(`<link rel="canonical" href="${ORIGIN}${canonicalPath}">`), `${route} canonical ${canonicalPath}`);
       assert.ok(html.includes("<title>"), `${route} title`);
       assert.ok(html.includes('<meta name="description"'), `${route} meta description`);

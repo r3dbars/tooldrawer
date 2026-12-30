@@ -23,7 +23,7 @@ const PREFIX = "td-offline-", SHELLS = PREFIX + "shell-", SHELL = SHELLS + BUILD
 const DONE = "/td-offline-complete", HASH = "x-td-sha256";
 // An old shell must not reopen a generator preview after its route closes.
 const offlinePage = path => path !== "/generate-image" && /^\/[a-z0-9-]+$/.test(path);
-const FILE = /^\/(?:(?:chunk|edit-video-local|media-tools-local)-[\w-]+\.js|tools\.(?:js|css)|guides\.js|static\/[0-9a-f]+\/guides\/[\w-]+\.json|fonts\/[\w-]+\.woff2)$/;
+const FILE = /^\/(?:(?:chunk|edit-video-local|media-tools-local)-[\w-]+\.js|tools\.(?:js|css)|guides\.js|static\/[0-9a-f]+\/guides\/[\w-]+\.json|static\/fonts\/[\w-]+-[0-9a-f]{12}\.woff2|fonts\/[\w-]+\.woff2)$/;
 const origin = self.location.origin;
 
 async function digest(bytes) {
