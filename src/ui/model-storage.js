@@ -42,7 +42,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
   };
   const writable = typeof removeModel === "function";
   view.append(el("p", "note", writable
-      ? "You can check sizes without downloading models. Removing a model keeps your saved files. A tool may need to download it again."
+      ? "Removing a model keeps your saved files. A tool may need to download it again."
       : "You can check saved models here. Individual removal is unavailable."),
     status, summary, list, retry);
   container.replaceChildren(view);
@@ -66,11 +66,11 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
       // Rounding both numbers to the same GB value would suggest completion.
       amount = amount === size(total) ? stored + " of " + total + " bytes" : amount + " of " + size(total);
     }
-    item.append(el("p", "note", states[state] + (known ? " · " + amount : "")));
+    item.append(el("p", "note", states[state] + (known ? ", " + amount : "")));
     if (entry.otherCopy) {
       const copy = entry.otherCopy;
-      const extra = copy.sizeUnknown ? "" : " · " + size(copy.stored);
-      item.append(el("p", "note", "Other version · " + states[copy.state] + extra));
+      const extra = copy.sizeUnknown ? "" : ", " + size(copy.stored);
+      item.append(el("p", "note", "Other version: " + states[copy.state].toLowerCase() + extra));
     }
     if (others.length) {
       const share = entry.sharedBytes && !entry.sizeUnknown ? size(entry.sharedBytes) + " shared" : "Files shared";
@@ -116,7 +116,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
     const actions = choices.length && line(...choices);
     if (actions) item.append(actions);
     else if (known && writable) {
-      item.append(el("span", "note", entry.shared ? "Shared files are kept for other tools." : "Individual removal unavailable"));
+      item.append(el("span", "note", entry.shared ? "Shared files are kept for other tools." : "This model can’t be removed on its own."));
     }
     return item;
   }
@@ -180,6 +180,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
         if (failure || remaining?.state === "unknown" || (target.repair && !remaining)) {
           message = failure === "busy" ? "A tool or download is busy. Try again when it finishes." :
             failure === "cancelled" ? "Repair stopped. Completed files are kept." :
+            failure === "quota_exceeded" ? "There isn’t enough storage. Free some space and try again." :
             failure === "stale" ? "Storage changed. Check the list before trying again." : unconfirmed;
           retry.hidden = false;
         } else if (target.repair) {
@@ -201,7 +202,7 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
       say(message || (saved.length ? "Storage checked." : "No models saved in this browser."), !message && saved.length);
     } catch {
       if (!current()) return;
-      say(target ? unconfirmed : "Couldn’t check storage. Try again.");
+      say(target ? unconfirmed : "Couldn’t check storage. If checking again doesn’t help, reload the page.");
       retry.hidden = false;
     } finally {
       list.setAttribute("aria-busy", "false");

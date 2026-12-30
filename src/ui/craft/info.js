@@ -1,8 +1,6 @@
 export { control, metric, reportError, startMetrics } from "../metrics.js";
-import { installSkip } from "./skip.js";
 import { installFeedback } from "./feedback.js";
 
-installSkip();
 if (location.pathname !== "/") {
   installFeedback(document.querySelector("footer .foot-links") || document.querySelector("footer"));
 }

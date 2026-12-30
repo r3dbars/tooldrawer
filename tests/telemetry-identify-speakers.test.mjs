@@ -287,7 +287,7 @@ test("detailed telemetry: post-ready worker failure never forwards raw worker er
   h.drawer.acceptFiles([audioClip("CanarySecretPath-9912.wav")]);
   await until(() => h.entries.some((e) => e.event === "run_finished" && e.action === "failed"), "worker failure");
 
-  assert.match(h.notice().textContent, /stopped.*Retry.*same file/);
+  assert.match(h.notice().textContent, /stopped.*again.*same file/);
   assert.doesNotMatch(JSON.stringify([h.notice().textContent, h.entries]), /CanarySecretPath/);
   const sent = flushEvents();
   const errors = sent.filter((e) => e.event === "error");
@@ -341,7 +341,7 @@ test("telemetry: failure -> in-visit Retry recovery -> browser save covers failu
 
   // Attempt 2: Retry succeeds and user saves JSON.
   fake.runDiarizationInWorker = createWorkerLoadDiarizer({ cached: true });
-  h.findBtn("Retry").click();
+  h.findBtn("Download again").click();
   await until(() => h.container.querySelector(".is-root") && !h.container.querySelector(".output").inert, "retry succeeded");
 
   h.findBtn("Save JSON").click();
@@ -466,7 +466,7 @@ test("telemetry: initial-drop transcript read and parse failures report input_re
     "initial parse failure",
   );
   assert.match(h.notice().textContent, /JSON.*SRT.*VTT.*recording alone/);
-  assert.equal(h.findBtn("Retry").hidden, true);
+  assert.equal(h.findBtn("Identify again").hidden, true);
   assert.doesNotMatch(JSON.stringify([h.notice().textContent, h.entries]), /Canary/);
 
   const sent = flushEvents();
@@ -590,14 +590,14 @@ test("opt-out preservation: GPC, DNT, and website off switch emit zero outbound 
       const host = installHost(t, { handler: (c) => c.resolve({ isError: false }) });
       h.findBtn("Save JSON").click();
       await settle();
-      h.dialogBtn("Close", h.hostSaveDialog()).click();
+      h.dialogBtn("Cancel", h.hostSaveDialog()).click();
       await settle();
       h.assertProtected(`host decline keeps edits under ${label}`);
 
       // Host confirmation clears edits under opt-out.
       h.findBtn("Save JSON").click();
       await settle();
-      h.dialogBtn("Save via chat app", h.hostSaveDialog()).click();
+      h.dialogBtn("Save", h.hostSaveDialog()).click();
       await until(() => host.calls.length === 1, "host downloadFile under opt-out");
       await settle();
       h.assertNotProtected(`host confirm clears edits under ${label}`);

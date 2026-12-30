@@ -12,7 +12,7 @@ If the video still has ums, pauses or mistakes in it, [cut those first in Remove
 2. Play the vertical preview. Select a section on the timeline to jump to it.
 3. If the frame follows the wrong person, pick someone else under **Person**, or open **Framing** and select a face in the wide shot. Switch back to **Preview** to check the crop.
 4. Choose a layout for the selected section.
-   - **Follow speaker** keeps one person in the frame and moves to the next speaker.
+   - **Follow speaker** keeps one person in the frame and moves to the next speaker. It says **Follow person** when there is no sound to go by, and **Follow subject** when nobody is in the video.
    - **Split screen** stacks two people. It needs two people in the picture.
    - **Whole picture** keeps the whole picture over a blurred copy of itself.
 5. Use **Apply to all** to repeat that layout where it fits. **Undo** and **Redo** let you compare changes. **Reset** returns to the automatic framing.

@@ -1,17 +1,29 @@
+html {
+  scrollbar-width:thin; scrollbar-color:light-dark(#cdcdcf,#2a2b33) transparent; scrollbar-gutter:stable;
+}
 /* The bar above a tool. public/page/page.css has the same bar for the other pages. */
-#topbar .tb-right:has(.feedback-link) { display:flex; align-items:center; gap:6px; flex-wrap:nowrap }
+#topbar .tb-right:has(.feedback-link) { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
 #topbar :is(.github,.feedback-link,.add-btn) {
   display:inline-flex; align-items:center; justify-content:center; min-height:44px;
-  font-size:14px; font-weight:580; text-decoration:none; white-space:nowrap;
+  font-size:14px; font-weight:560; text-decoration:none; white-space:nowrap;
   letter-spacing:-.02em; border-radius:12px;
 }
 #topbar .github { width:44px }
-#topbar .feedback-link { padding:0 12px; background:#191a20; color:#f7f7f8 }
-#topbar .feedback-link:hover { background:#292a32; color:#fff }
+#topbar :is(.feedback-link,.add-btn) { padding:0 12px; background:#191a20; color:#f7f7f8 }
+#topbar :is(.feedback-link,.add-btn):hover { background:#292a32; color:#fff }
 #topbar .td-wordmark { width:152px; height:auto; display:block }
 #topbar .tb-brand { flex:none; width:auto }
+/* Links from the left edge, like the other pages. The id is doubled to beat craft/transcript.css. */
+#standaloneBar#standaloneBar { padding-inline:0; gap:0 20px }
+#standaloneBar#standaloneBar .sb-right { gap:0 20px; margin-right:auto }
+#standaloneBar#standaloneBar :is(.sb-link,#td-actions) { font-size:13px }
+@media(max-width:560px) {
+  /* The panel reaches 8px past the text edge of the other pages. */
+  #topbar, #standaloneBar#standaloneBar { padding-inline:8px }
+  #standaloneBar#standaloneBar, #standaloneBar#standaloneBar .sb-right { column-gap:16px }
+}
+@media(max-width:359px) { #standaloneBar#standaloneBar, #standaloneBar#standaloneBar .sb-right { column-gap:10px } }
 @media(max-width:500px) {
-  #topbar { padding-inline:0 }
   #topbar .td-wordmark { width:clamp(86px,28vw,126px) }
   #topbar .tb-right:has(.feedback-link) { gap:4px }
   #topbar .tb-right:has(.feedback-link) :is(.feedback-link,.add-btn) {

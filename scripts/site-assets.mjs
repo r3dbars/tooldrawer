@@ -1,3 +1,4 @@
+import { fluxBetaEnabled } from "./build-cache.mjs";
 import { buildHome } from "./build-home.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -27,7 +28,8 @@ export async function siteAssets(ui, minifyCss, appBuild, chunkOf) {
       builder.onResolve({ filter: /\/tools\/intent\.js$/ }, () => ({ path: chunkOf("src/tools/intent.js"), external: true }));
     } }] : [],
     target: "browser", minify: true, write: false,
-    define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
+    define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild),
+      __FLUX_DEV__: JSON.stringify(process.env.TOOLDRAWER_FLUX_DEV === "1"), __FLUX_BETA__: JSON.stringify(fluxBetaEnabled(process.env)) },
   });
   if (!build.success) throw new AggregateError(build.logs, "Website bundle failed");
   const bundle = async file => (await build.outputs.find(o => o.path.endsWith("/" + file)).text()).replace(/<\/script/gi, "<\\/script");

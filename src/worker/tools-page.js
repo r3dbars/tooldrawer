@@ -1,5 +1,5 @@
 import { iconLinks, shareImage, shareImageAlt } from "../brand.js";
-import { siteFooter, siteHeader } from "../site-shell.js";
+import { toolsFooter, siteHeader } from "../site-shell.js";
 import { categoriesFor } from "../tools/categories.js";
 import { desktopBeta } from "../website.js";
 import { siteTools as publishedTools, toolIllustration } from "./site-tools.js";
@@ -67,6 +67,6 @@ ${siteTools.length >= 25 ? `<div class="dir-cats" id="dirCats" role="group" aria
 <div id="tools" class="grid">${cards}</div>
 <div class="dir-more" id="dirMore" hidden><button type="button" class="dir-more-btn" data-dir-show-all></button></div>
 </main>
-${siteFooter}
+${toolsFooter}
 </body></html>`;
 }

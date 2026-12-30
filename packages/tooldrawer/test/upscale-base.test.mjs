@@ -1,8 +1,12 @@
 // upscale's interpolated base: no models, no network. The model's tiles put
 // output pixel 4x+1.5 at the center of input pixel x, so the base must too.
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import { enlargeBase } from "../src/tools/upscale.mjs";
+import sharp from "sharp";
+import { enlargeBase, upscale } from "../src/tools/upscale.mjs";
 
 function image(width, height, paint) {
   const rgb = Buffer.alloc(width * height * 4);
@@ -63,4 +67,16 @@ describe("upscale base", () => {
       assert.deepEqual(wide.subarray(y * rowBytes, (y + 1) * rowBytes), expected, `row ${y}`);
     }
   });
+});
+
+it("a width past 4× names the picture's own width and the widest it can go", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "td-width-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const inputPath = join(dir, "dot.png");
+  await sharp({ create: { width: 20, height: 10, channels: 3, background: "#c33" } }).png().toFile(inputPath);
+  await assert.rejects(upscale({ inputPath, width: 81, offline: true }), {
+    code: "invalid_input", message: "This picture is 20 px wide, so 80 px is the widest it can go.",
+    hint: "Use a width of 80 or less, or leave it out for the full 4×.",
+  });
+  await assert.rejects(upscale({ inputPath, width: 0, offline: true }), { message: "Width must be an integer from 1 to 80." });
 });

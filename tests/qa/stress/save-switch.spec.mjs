@@ -58,7 +58,7 @@ test("@voice switching samples during WAV generation discards the old export and
   await expect(page.locator("#v-reader")).toContainText("ToolDrawer gives");
   expect(files).toEqual([]);
 
-  const bytes = await download(page, save, /^tooldrawer-am_adam\.wav$/);
+  const bytes = await download(page, save, /^tooldrawer-gives-you-free-ai-adam\.wav$/);
   wav(bytes);
   // Compare the actual PCM with every Adam sentence, independent of the filename.
   const expected = await page.evaluate(async () => {
@@ -69,6 +69,6 @@ test("@voice switching samples during WAV generation discards the old export and
   expect(expected.text).toContain("ToolDrawer gives");
   await expect(page.locator("#v-reader")).toHaveText(expected.text);
   expect(createHash("sha256").update(bytes.subarray(44)).digest("base64")).toBe(expected.hash);
-  expect(files).toEqual(["tooldrawer-am_adam.wav"]);
+  expect(files).toEqual(["tooldrawer-gives-you-free-ai-adam.wav"]);
   await expect(page.locator("#v-err")).toBeHidden();
 });

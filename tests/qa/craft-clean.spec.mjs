@@ -1,7 +1,8 @@
 import { test, expect, download, wav } from "./fixture.mjs";
+import { originalWav } from "./clean-preview.mjs";
 
 // Mix deterministic hiss into speech with a known pause. Check both tracks
-// exported by the real app so a gain reduction cannot pass as denoising.
+// of the real app so a gain reduction cannot pass as denoising.
 test("@craft @clean-audio the saved WAV reduces noise in a pause while preserving speech", async ({
   page,
 }) => {
@@ -40,7 +41,8 @@ test("@craft @clean-audio the saved WAV reduces noise in a pause while preservin
   await expect(get("Save clean WAV")).toBeEnabled({ timeout: 60000 });
   const after = await download(page, get("Save clean WAV"), /-clean\.wav$/);
   await get("Original").click();
-  const before = await download(page, get("Save original WAV"), /-original\.wav$/);
+  await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
+  const before = await originalWav(studio.locator("audio"));
   expect(wav(after)).toEqual(wav(before));
   // A missing flush frame moves the speech by 10 ms but leaves length and RMS intact.
   function correlation(lag) {

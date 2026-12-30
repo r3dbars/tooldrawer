@@ -362,6 +362,24 @@ describe("tooldrawer end-to-end verification", () => {
     assert.match((await runCliJson(["transcribe", file, "--json"])).text, /ask not what your country can do for you/i);
   });
 
+  it("2d. transcribe hears speech behind the faint sound a separation leaves, with a click at each edge", async () => {
+    const { samples } = await decodeAudioToMono(path.join(REPO_ROOT, "public/examples/jfk.wav"));
+    // The recognizer answers nothing to this whole clip, and the click hides where the voice starts.
+    const lead = 2 * 16000, clip = new Float32Array(lead + samples.length);
+    let seed = 7;
+    for (let i = 0; i < clip.length; i++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const w = 2 * Math.PI * i / 16000;
+      const tones = (0.6 + 0.4 * Math.sin(2 * w)) * (Math.sin(220 * w) + Math.sin(277 * w) + Math.sin(330 * w) + Math.sin(440 * w));
+      clip[i] = 0.00042 * tones + 0.000714 * (seed / 0x3fffffff - 1) + (i < lead ? 0 : samples[i - lead] / 2);
+    }
+    clip.fill(0.02, 0, 960);
+    clip.fill(0.02, clip.length - 160);
+    const file = path.join(tmpDir, "after-mixed-noise.wav");
+    await writeMonoWav(file, [clip], clip.length, 16000);
+    assert.match((await runCliJson(["transcribe", file, "--json"])).text, /ask not what your country can do for you/i);
+  });
+
   it("3. clean-audio (RNNoise WASM): denoises with zero lag and shortens long pauses", async () => {
     assert.ok(kiteWavParsed, "speak test must produce kite.wav first");
 

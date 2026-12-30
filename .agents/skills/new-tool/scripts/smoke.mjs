@@ -118,7 +118,7 @@ import { prepareCache } from "./packages/tooldrawer/src/core/prepare.mjs";
 import { modelIdentity } from "./packages/tooldrawer/src/core/model-identity.mjs";
 import { assets } from "./src/tools/label-note/assets.js";
 globalThis.fetch = () => { throw Error("Unexpected network"); };
-await assert.rejects(loadAssets({ offline: true }), /Label Note.*offline/);
+await assert.rejects(loadAssets({ offline: true }), error => /offline mode is on/.test(error.message) && /cache prepare label-note/.test(error.hint));
 mkdirSync("cache/label-note", { recursive: true });
 for (const { key, file, pin } of assets) {
   assert(modelIdentity(key, file, "cache").model_rev);

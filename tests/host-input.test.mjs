@@ -232,7 +232,7 @@ test("a fresh ChatGPT panel links the initial Read Aloud call to the first run a
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { app, state, inputs } = simulate(t);
   const { consent, started } = panelMetrics(t);
-  opened("voice");
+  opened("voice", "route");
   // The fallback reads window.openai first. The bridge then repeats the call without _meta.
   window.openai = readAloud("Initial script", CALL_A);
   t.mock.timers.tick(2500);
@@ -242,13 +242,18 @@ test("a fresh ChatGPT panel links the initial Read Aloud call to the first run a
   assert.deepEqual(inputs.map(item => item.text), ["Initial script"]);
   // Voice, then home to opt in, then back to the unchanged draft.
   state.activeTab = "home";
-  opened("home");
+  opened("home", "library");
+  assert.equal(posted.length, 0, "nothing reported before opt-in");
   consent(true);
   state.activeTab = "voice";
-  opened("voice");
+  opened("voice", "switch");
   const before = posted.length;
   assert.equal(started("voice"), CALL_A);
-  assert.ok(posted.slice(before).some(e => e.event === "host" && e.action === "linked" && e.call_id === CALL_A));
+  const events = posted.slice(before);
+  const start = events.find(e => e.event === "run_started");
+  assert.equal(start.call_link, "late_detailed");
+  assert.ok(start.run);
+  assert.ok(events.some(e => e.event === "host" && e.action === "linked" && e.call_id === CALL_A && e.run === start.run));
   app.ontoolresult({ structuredContent: window.openai.toolOutput });
   assert.equal(started("voice"), undefined, "a repeated bridge result cannot renew a used link");
 });
@@ -454,4 +459,26 @@ test("a repeated input cannot consume the current result's call reference", t =>
   app.ontoolresult({ structuredContent: { tab: "cutout" }, _meta: { "tooldrawer/call": CALL_B } });
   assert.equal(state.activeTab, "cutout");
   assert.equal(started("cutout"), CALL_B);
+});
+
+test("a later call that names no voice keeps the one in the card", t => {
+  const { app, inputs } = simulate(t);
+  const call = args => {
+    app.ontoolinput({ arguments: args });
+    app.ontoolresult({ structuredContent: { tab: "voice", text: "", ...args, webUrl: "https://tooldrawer.app/voice" } });
+  };
+  call({ text: "One", voice: "bm_george" });
+  call({ tool_id: "voice" });
+  call({ text: "Two" });
+  assert.deepEqual(inputs.map(({ text, voice }) => [text, voice]), [["One", "bm_george"], ["Two", undefined]]);
+});
+
+test("a call that cannot open says what to press, by the name on the screen", t => {
+  const { app, state, notices } = simulate(t);
+  state.activeTab = "cutout";
+  app.ontoolresult({ isError: true, content: [] });
+  assert.equal(notices.at(-1), "Couldn’t open that tool. Press Background Remover above to pick another.");
+  state.activeTab = "home";
+  app.ontoolresult({ isError: true, content: [] });
+  assert.equal(notices.at(-1), "Couldn’t open that tool. Pick one below.");
 });

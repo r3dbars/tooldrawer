@@ -23,6 +23,7 @@ for (const id of ["identify-speakers", "remove-music"]) {
       let attempts = 0;
       const modes = [];
       t.mock.method(globalThis, "fetch", async (url, { cache = "default" }) => {
+        if (url === "/api/events") return new Response(null, { status: 202 });
         const second = url.endsWith("/am_michael-draft.mp3");
         if (second === speakers) modes.push(cache);
         const failure = second === speakers ? failures[attempts++] : undefined;
@@ -55,7 +56,7 @@ for (const id of ["identify-speakers", "remove-music"]) {
       for (const failure of failures) {
         await until(() => !body.inert);
         assert.equal(files.length, 0, failure);
-        assert.match(notice.textContent, /(?:Sample unavailable|Could not open the example).*Retry/i);
+        assert.match(notice.textContent, /^The sample couldn’t (?:open|download).*again/);
         assert.equal(retry.hidden, false);
         retry.click();
       }
@@ -88,7 +89,8 @@ test("Clean Up Audio fetches a fresh sample after a failed decode, but asks for 
   const attempts = [];
   let requests = 0, picks = 0;
   const modes = [];
-  t.mock.method(globalThis, "fetch", async (_, { cache = "default" }) => {
+  t.mock.method(globalThis, "fetch", async (url, { cache = "default" }) => {
+    if (url === "/api/events") return new Response(null, { status: 202 });
     modes.push(cache);
     return new Response(["broken", "", "good", "good", "good"][requests++]);
   });
@@ -115,7 +117,7 @@ test("Clean Up Audio fetches a fresh sample after a failed decode, but asks for 
   for (const failure of ["broken", "empty"]) {
     await until(() => !body.inert);
     assert.equal(retry.hidden, false, failure);
-    assert.match(notice.textContent, /Sample unavailable.*Retry/, failure);
+    assert.match(notice.textContent, /^The sample couldn’t open.*again/, failure);
     retry.click();
   }
   await until(() => !body.inert);

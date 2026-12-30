@@ -102,7 +102,7 @@ for (const focused of [true, false]) {
       await expect(main.locator(".lib-open strong").nth(0)).toHaveText("Make a voiceover from a script");
       await expect(main.locator(".lib-open strong").nth(2)).toHaveText("Remove a photo background");
     }
-    await expect(main).toContainText("No extra subscription");
+    await expect(main).toContainText("Choose files here to process them on your device.");
     // The active filter's underline is a straight line, not an arc under "All".
     expect(await main.locator(".lib-filters button").evaluateAll(tabs => tabs.map(tab => {
       const s = getComputedStyle(tab);
@@ -131,7 +131,7 @@ for (const focused of [true, false]) {
       await search.press("Enter");
       await expect(main).toHaveAttribute("data-panel", "home");
     } else {
-      await expect(main.locator(".lib-open").first()).toContainText("English voices · WAV");
+      await expect(main.locator(".lib-open").first()).toContainText("English voices, WAV");
     }
     await search.fill("voice memo");
     await main.getByRole("button", { name: "Favorite Speech to Text" }).click();
@@ -194,7 +194,7 @@ test("@workflow transparent cutout to a resized upscale preserves alpha", async 
   await width.fill("0");
   await expect(main.getByRole("button", { name: "Save PNG" })).toBeDisabled();
   await width.fill("320");
-  const data = await download(page, main.getByRole("button", { name: "Save PNG" }), /-upscaled\.png$/);
+  const data = await download(page, main.getByRole("button", { name: "Save PNG" }), /-upscaled-320\.png$/);
   expect(data.readUInt32BE(16)).toBe(320);
   expect(data.readUInt32BE(20)).toBe(Math.round(320 * 440 / 680));
   const alpha = await page.evaluate(async base64 => {

@@ -1,4 +1,6 @@
 import { isAlphaSilhouette, restoreInterior } from "../shared/cutout-interior.js";
+import { cleanEdges } from "../shared/cutout-edges.js";
+import { solidArtwork } from "../shared/cutout-flat.js";
 import ort from "../core/ort.mjs";
 import { step as stageStep } from "../core/stage.mjs";
 import sharp from "sharp";
@@ -115,12 +117,14 @@ async function getSession({ offline = false, signal, onProgress } = {}) {
       onProgress:
         typeof onProgress === "function"
           ? (event) => {
-              const { loaded, total } = event;
+              const { loaded, total, modelKey, fileName } = event;
               if (loaded === undefined) return onProgress(event);
               const frac = total > 0 ? Math.min(1, loaded / total) : 0;
               onProgress({
                 stage: "model",
                 message: "Downloading background removal model",
+                modelKey,
+                fileName,
                 loaded,
                 total,
                 progress: 0.05 + frac * 0.3,
@@ -166,14 +170,19 @@ function getSecondSession({ offline, signal, onProgress }) {
       preferCompact: true,
       onProgress:
         typeof onProgress === "function"
-          ? ({ loaded, total }) =>
+          ? (event) => {
+              const { loaded, total, modelKey, fileName } = event;
+              if (loaded === undefined) return onProgress(event);
               onProgress({
                 stage: "second-model",
                 message: "Downloading a second model to double-check",
+                modelKey,
+                fileName,
                 loaded,
                 total,
                 progress: 0.6 + (total > 0 ? Math.min(1, loaded / total) : 0) * 0.15,
-              })
+              });
+            }
           : undefined,
     });
     // Without the arena the FP32 run peaks about 0.6 GB lower, at the same speed.
@@ -376,7 +385,13 @@ export async function cutout({
     const predicted = maskFull[i] < 5 ? 0 : maskFull[i] > 250 ? 255 : maskFull[i];
     origRgba[p] = alpha === 255 ? predicted : Math.round((alpha * predicted) / 255);
   }
-  if (opaque && !solidBackground) restoreInterior(origRgba, width, height);
+  // The same last steps, in the same order, as src/tools/last-steps.js.
+  // Mixed colors can land outside 0 to 255, so write through a clamped view.
+  const clamped = new Uint8ClampedArray(origRgba.buffer, origRgba.byteOffset, origRgba.length);
+  if (opaque && !solidBackground && !solidArtwork(clamped, width, height)) {
+    restoreInterior(clamped, width, height);
+    cleanEdges(clamped, width, height);
+  }
 
   let transparentCount = 0;
   let strictMinX = width;

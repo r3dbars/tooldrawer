@@ -61,7 +61,7 @@ Append `--preflight` to stop before Safari. Preflight checks the device setting,
 | Remove Fillers & Pauses | MP4 | Untested | Untested |
 | Add Captions | MP4 | Untested | Untested |
 | Reframe Video | MP4 | Untested | Untested |
-| Find Video Moments | Ranked JSON | Untested | Untested |
+| Find Video Moments | Ranked CSV list | Untested | Untested |
 | Identify Speakers | Speakers and turns JSON | Untested | Untested |
 | Remove Background Music | Voice WAV | Untested | Untested |
 
@@ -81,7 +81,7 @@ The table describes automated coverage. Read `dist/private-iphone/<sha>/<run>/re
 | Remove Fillers & Pauses | MP4 as long as the panel says and at least 1.5 s shorter than the sample, picture and sound ending together, no quiet stretch of 1.5 s, both “ums” gone and all four spoken lines whole |
 | Add Captions | MP4 of the sample's 4.6 seconds, picture and sound ending together, with the gold highlight drawn into the picture |
 | Reframe Video | MP4 at 720 × 1280 and the sample's full 10 seconds, with audible sound, showing only the right person at three moments: one scene changed by a tap and two framed automatically |
-| Find Video Moments | Saved JSON includes at least one ranked moment |
+| Find Video Moments | Saved CSV includes at least one ranked moment |
 | Identify Speakers | Saved JSON includes at least one speaker and one turn |
 | Remove Background Music | Non-silent 16-bit PCM voice WAV at 44.1 kHz |
 

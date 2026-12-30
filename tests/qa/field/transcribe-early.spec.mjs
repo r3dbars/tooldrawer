@@ -137,6 +137,7 @@ test("@transcribe @mic a long take is mostly heard before Stop, with the same tr
     window.phase = "recording";
   }, buffer.toString("base64"));
   const record = page.locator("#tx-recBtn");
+  await page.locator("#tx-again").click(); // The first transcript took the place of Record.
   await record.click();
   await expect(record).toHaveAccessibleName("Stop recording");
   await page.clock.fastForward(20_000);

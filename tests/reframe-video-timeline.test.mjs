@@ -198,7 +198,8 @@ const {
   stripLeft,
   createTimeline,
 } = await import("../src/tools/reframe-video/timeline.js");
-const { withTime, keepAwake, frozenText, openingText, sectionPeople } = await import("../src/tools/reframe-video.js");
+const { keepAwake } = await import("../src/tools/keep-awake.js");
+const { withTime, frozenText, layoutText, openingText, sectionPeople } = await import("../src/tools/reframe-video.js");
 const { createWork } = await import("../src/tools/reframe-video/analyze.js");
 
 const JARGON = /\b(shot|track|keyframe)s?\b/i;
@@ -382,18 +383,15 @@ test("placeMarks, nextCut, and cutLine preserve V1 semantics", () => {
   assert.doesNotMatch(cutLine(cuts, 2), JARGON);
 });
 
-// ---- 5. createTimeline DOM contract, .rf-tl-badge, empty & single states ----
+// ---- 5. createTimeline DOM contract, empty & single states ----
 
-test("createTimeline builds frozen DOM contract with .rf-tl-badge and handles empty/single/multi states", t => {
+test("createTimeline builds frozen DOM contract and handles empty/single/multi states", t => {
   installFakeDom(t);
   const seeks = [];
   const tl = createTimeline({ onSeek: s => seeks.push(s) });
 
   assert.equal(tl.node.className, "rf-line");
   assert.equal(tl.clock.className, "timecode");
-  assert.ok(tl.badge.classList.contains("rf-tl-badge"));
-  assert.ok(!tl.badge.classList.contains("rf-badge"), "must use .rf-tl-badge, never .rf-badge");
-  assert.equal(tl.badge.getAttribute("aria-hidden"), "true");
   assert.equal(tl.activeIndex, -1);
   assert.equal(tl.back.disabled, true);
   assert.equal(tl.next.disabled, true);
@@ -416,7 +414,6 @@ test("createTimeline builds frozen DOM contract with .rf-tl-badge and handles em
   tl.set([], [], 0);
   assert.equal(tl.activeIndex, -1);
   assert.equal(track.children.length, 0);
-  assert.equal(tl.badge.textContent, "");
   assert.equal(tl.back.disabled, true);
   assert.equal(tl.next.disabled, true);
   tl.select(0);
@@ -426,7 +423,6 @@ test("createTimeline builds frozen DOM contract with .rf-tl-badge and handles em
   // Single section video.
   tl.set([{ start: 0, end: 8, layout: "fit", targets: [] }], [], 8);
   assert.equal(tl.activeIndex, 0);
-  assert.equal(tl.badge.textContent, "1 section");
   assert.equal(tl.back.disabled, true);
   assert.equal(tl.next.disabled, true);
   assert.equal(track.children.length, 1);
@@ -448,13 +444,11 @@ test("createTimeline builds frozen DOM contract with .rf-tl-badge and handles em
   ];
   tl.set(segs, cuts, 10, twoFaces);
   assert.equal(tl.activeIndex, 0);
-  assert.equal(tl.badge.textContent, "Section 1 / 5");
-  assert.equal(tl.badge.querySelector(".rf-badge-word").textContent, "Section ");
-  // Both counters keep room for the longest text they will show, so 9 becoming 10 moves nothing.
-  const rooms = () => [tl.badge.querySelector(".rf-badge-count"), tl.clock].map(node => node.getAttribute("data-room"));
-  assert.deepEqual(rooms(), ["5 / 5", "0:10 / 0:10"]);
+  // The clock keeps room for the longest text it will show, so 9 becoming 10 moves nothing.
+  const room = () => tl.clock.getAttribute("data-room");
+  assert.equal(room(), "0:10 / 0:10");
   tl.set(Array.from({ length: 12 }, (_, i) => ({ start: 60 * i, end: 60 * i + 60, layout: "fit", targets: [] })), [], 720);
-  assert.deepEqual([tl.badge.textContent, tl.clock.textContent, ...rooms()], ["Section 1 / 12", "0:00 / 12:00", "12 / 12", "12:00 / 12:00"]);
+  assert.deepEqual([tl.clock.textContent, room()], ["0:00 / 12:00", "12:00 / 12:00"]);
   tl.set(segs, cuts, 10, twoFaces);
   assert.equal(tl.back.disabled, false);
   assert.equal(tl.next.disabled, false);
@@ -499,7 +493,6 @@ test("createTimeline legacy 3-arg set(cuts, length, startEdited) guard works cle
   assert.equal(segs.length, 4);
   assert.equal(segs[0].getAttribute("data-edited"), "true");
   assert.equal(segs[2].getAttribute("data-edited"), "true");
-  assert.equal(tl.badge.textContent, "Section 1 / 4");
   tl.dispose();
 });
 
@@ -533,7 +526,6 @@ test("time(seconds) updates playhead with translateX, syncs active section, and 
   assert.equal(railFill.style.transform, "scaleX(0.35)");
   assert.equal(tl.clock.textContent, "0:03 / 0:10");
   assert.equal(seek.getAttribute("aria-valuetext"), "0:03 of 0:10");
-  assert.equal(tl.badge.textContent, "Section 2 / 4");
   assert.equal(track.children[0].getAttribute("aria-selected"), "false");
   assert.equal(track.children[0].tabIndex, -1);
   assert.equal(track.children[1].getAttribute("aria-selected"), "true");
@@ -541,7 +533,6 @@ test("time(seconds) updates playhead with translateX, syncs active section, and 
 
   tl.time(8.5);
   assert.equal(tl.activeIndex, 3);
-  assert.equal(tl.badge.textContent, "Section 4 / 4");
   assert.equal(track.children[3].getAttribute("aria-selected"), "true");
   assert.equal(track.children[3].tabIndex, 0);
 
@@ -1008,7 +999,7 @@ const changes = said => said.filter(({ label }, i) => label !== said[i - 1]?.lab
 test("the time left joins the label, and only when there is one", () => {
   assert.equal(withTime("Finding scenes and people…", "about 2 min left"), "Finding scenes and people, about 2 min left");
   assert.equal(withTime("Saving your video…", ""), "Saving your video…");
-  assert.equal(withTime("Getting ready…"), "Getting ready…");
+  assert.equal(withTime("Preparing model…"), "Preparing model…");
 });
 test("a steady job counts down in whole minutes, after 5 quiet seconds", () => {
   const said = saving({ seconds: 200 });
@@ -1084,6 +1075,20 @@ test("a speaker check that broke off says where", () => {
   assert.match(said(760), /^Couldn't tell who is speaking after 12:40\. Sections after that follow the largest face\./);
   assert.match(said(undefined), /^Couldn't tell who is speaking\. Each section follows the largest face\./);
   assert.equal(openingText({ hasSound: true, hasAudio: true, speakerChecked: true }, facts), "");
+});
+
+test("with nobody in the video, the words say what is followed instead", () => {
+  const said = (leads, only) => openingText({ hasSound: true, hasAudio: true }, { faces: false, leads, pairs: 0, only });
+  assert.equal(said(1, "single"), "No faces found. It follows the main object.");
+  assert.equal(said(1, "fit"), "No faces found, so the whole picture is shown.", "found, but too fast to follow");
+  assert.equal(said(0, "fit"), "No faces found, so the whole picture is shown.");
+  assert.equal(said(2, false), "No faces found, so sections follow their main object where there is one.");
+  const one = [{ layout: "single" }], two = [...one, ...one];
+  assert.equal(layoutText("follow", one, "subject"), "The section now follows the main object.");
+  assert.equal(layoutText("follow", two, "person"), "All 2 sections now follow the largest face.");
+  assert.equal(layoutText("follow", two), "All 2 sections now follow the speaker.");
+  const silent = describeSegment({ start: 0, end: 4, layout: "single", targets: ["solo"] }, 0, 1, () => [{ trackId: "solo", side: "left" }], "person");
+  assert.equal(silent.phrase, "Follow person");
 });
 
 // ---- 11. A crowd ----

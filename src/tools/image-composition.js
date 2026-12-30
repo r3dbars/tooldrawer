@@ -1,5 +1,5 @@
 import { button, el, line, resetPicker } from "./controls.js";
-import { imageSize } from "./local-vision.js";
+import { dimensions, imageSize } from "./local-vision.js";
 
 const types = ["image/jpeg", "image/png", "image/webp"];
 const unreadable = "Could not read that picture. Try another image.";
@@ -50,7 +50,7 @@ export function imageComposition(field, note, { editing = false, shapes = format
   const size = el("select", "studio-btn");
   size.setAttribute("aria-label", "Image dimensions");
   for (const [w, h, name] of shapes) {
-    const option = el("option", "", name + " · " + w + " × " + h);
+    const option = el("option", "", name + ", " + dimensions(w, h));
     option.value = w + "x" + h;
     size.append(option);
   }

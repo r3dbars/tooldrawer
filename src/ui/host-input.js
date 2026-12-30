@@ -74,7 +74,9 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   function launchFailed() {
     unlinkCall("other");
     metric("host", "launch_failed", {tool:"home"});
-    hostNotice("Couldn’t open that tool. Use Switch tool to choose another.", true);
+    // Name what is on the screen: the key above shows the open tool.
+    const open = state.activeTab !== "home" && toolById(state.activeTab)?.label;
+    hostNotice("Couldn’t open that tool. " + (open ? "Press " + open + " above to pick another." : "Pick one below."), true);
     return true;
   }
   // A link may have mounted before the host delivered its result. Only copy the
@@ -138,15 +140,15 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
     // Only the size of the supplied text, never the text.
     if (source) metric("host", source, {tool:id, call_id, ...(text ? { chars: text.length } : {})});
-    const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id
-      : id === "voice" && text ? KOKORO_VOICES[0].id : undefined;
+    // Without one, the card keeps the voice it has. It starts on the first.
+    const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id : undefined;
     let matched = false;
     if (source === "input") {
       track({ id, text, voice });
     } else if (source === "result") {
       const index = pending.findLastIndex(item => {
         if (item.empty) return !acceptsText;
-        if (item.id) return item.id === id && item.text === text && item.voice === voice;
+        if (item.id) return item.id === id && item.text === text && (!item.voice || item.voice === voice);
         return acceptsText && item.text.trim() === text;
       });
       if (index >= 0) {

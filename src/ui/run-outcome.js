@@ -3,6 +3,7 @@
 // names, transcripts or error messages. Sending the result itself stays an
 // explicit Send to chat. Hosts without ui/update-model-context get nothing.
 import { classifyError, ERROR_CODES, ERROR_STAGES, RUN_MARK_STAGES } from "../telemetry/vocab.js";
+import { privacySignal } from "../telemetry/basic.js";
 
 export const OUTCOME_STATUSES = ["ok", "failed", "cancelled"];
 export const MS_BANDS = ["under_1s", "1_5s", "5_30s", "30s_2m", "2_10m", "over_10m"];
@@ -89,6 +90,8 @@ export function outcomeContext(o, formats, shared) {
 let sink = null;
 let known = null;
 let latest = null;
+// Local only. A restored take can differ from the last run the chat heard about.
+let latestRun;
 let sentKey = "";
 let timer = null;
 let pendingShares = 0;
@@ -102,6 +105,8 @@ export function setOutcomeSink(fn, { isTool } = {}) {
 function deliver() {
   timer = null;
   if (!sink || !latest || pendingShares) return;
+  // Privacy can change during the delay or while Send to chat is pending.
+  if (privacySignal()) return cancelOutcomes();
   const key = JSON.stringify(latest);
   if (key === sentKey) return;
   sentKey = key;
@@ -125,17 +130,20 @@ function schedule() {
 }
 
 // Called by metrics.begin() when a run ends. In a card, only while Card diagnostics is on.
-export function runEnded(tool, result, { ms, info, err } = {}) {
+export function runEnded(tool, result, { ms, info, err, run } = {}) {
   try {
     const o = buildOutcome({ tool, result, ms, info, err, known });
     if (!o) return;
     latest = o;
+    latestRun = run;
     schedule();
   } catch {}
 }
 
 // Called when a save of this tool's result completed (browser or host save).
-export function resultSaved(tool, format) {
+export function resultSaved(tool, format, expected = latest, run) {
+  // Identity also protects cards without a reporting ticket or run IDs.
+  if (latest !== expected || latestRun !== run) return;
   try {
     if (!latest || latest.tool !== tool || latest.status !== "ok" || latest.saved === "yes") return;
     const kind = latest.output_kind ?? outputKindFor(format);
@@ -153,6 +161,7 @@ export function cancelOutcomes() {
   clearTimeout(timer);
   timer = null;
   latest = null;
+  latestRun = undefined;
   sentKey = "";
 }
 

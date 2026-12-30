@@ -106,7 +106,7 @@ function fillRoundedRect(ctx, x, y, w, h, r) {
 function faceLabel(index, count, { active, chosen, hovered }) {
   if (count >= 2) {
     const place = index === 0 ? "Left" : index === count - 1 ? "Right" : count === 3 ? "Middle" : `#${index + 1}`;
-    return active && hovered ? `${place} · Speaking` : place;
+    return active && hovered ? `${place}, speaking` : place;
   }
   if (active) return "Speaking";
   return chosen ? "Following" : "Person";

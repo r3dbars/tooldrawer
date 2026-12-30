@@ -7,11 +7,11 @@
 // was neither finished nor closed, the page died without a pagehide, which is
 // what a browser memory kill looks like. Chat cards never call this: they keep
 // nothing in web storage. Every storage failure degrades to doing nothing.
-import { BACKENDS, MODEL_IDS, NAV_TYPES, RUN_MARK_STAGES } from "../telemetry/vocab.js";
+import { BACKENDS, MODEL_IDS, NAV_TYPES, ACTIVE_RUN_STAGES } from "../telemetry/vocab.js";
+import { reportableTool } from "../telemetry/run-schema.js";
 
 export const RUN_MARKER_KEY = "td-run-v1";
 const MAX = 4;
-const LABEL = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const DAY = 86400000;
 
@@ -36,8 +36,8 @@ export function navType(perf = globalThis.performance) {
 // Keep only fields with the expected shape. Anything else drops the note.
 function valid(m, now) {
   if (!m || typeof m !== "object") return undefined;
-  if (typeof m.tool !== "string" || !LABEL.test(m.tool) || !UUID.test(m.run) || !UUID.test(m.visit)) return undefined;
-  if (!RUN_MARK_STAGES.includes(m.stage) || !Number.isFinite(m.at) || m.at > now || now - m.at > DAY) return undefined;
+  if (!reportableTool(m.tool, false) || !UUID.test(m.run) || !UUID.test(m.visit)) return undefined;
+  if (!ACTIVE_RUN_STAGES.includes(m.stage) || !Number.isFinite(m.at) || m.at > now || now - m.at > DAY) return undefined;
   const out = { tool: m.tool, run: m.run, visit: m.visit, stage: m.stage, at: m.at };
   if (MODEL_IDS.includes(m.model_id)) out.model_id = m.model_id;
   if (BACKENDS.includes(m.backend)) out.backend = m.backend;
@@ -88,7 +88,7 @@ export function runMarkers({ storage, now = () => Date.now() } = {}) {
     // The run moved on, or learned its model or backend.
     note(tool, run, fields) {
       update(tool, run, m => {
-        if (RUN_MARK_STAGES.includes(fields.stage)) m.stage = fields.stage;
+        if (ACTIVE_RUN_STAGES.includes(fields.stage)) m.stage = fields.stage;
         if (MODEL_IDS.includes(fields.model_id)) m.model_id = fields.model_id;
         if (BACKENDS.includes(fields.backend)) m.backend = fields.backend;
         if (Number.isInteger(fields.heap_pct)) m.heap_pct = fields.heap_pct;

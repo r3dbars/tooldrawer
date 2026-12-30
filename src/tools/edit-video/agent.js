@@ -20,7 +20,7 @@ const HEARD = 0.03, ANALYZED = 0.68, LOOKED = 0.7, SAVED = 0.99;
 // Every error that leaves here has a message fit to show, and a `code` from
 // src/telemetry/vocab.js. The browser's own wording stays in `cause`.
 const plain = (message, code, cause) => Object.assign(new Error(message, { cause }), { code, plain: true });
-const tooLong = () => plain(`Choose a video up to ${MAX_VIDEO_MINUTES} minutes long.`, "too_large");
+const tooLong = () => plain(`This video is over ${MAX_VIDEO_MINUTES} minutes. Trim it, or choose a shorter one.`, "too_large");
 const orElse = (message, code) => error => { throw error?.plain ? error : plain(message, code, error); };
 
 async function readVideoInfo(file) {
@@ -147,7 +147,7 @@ export async function run(file, { removeFillers = true, shortenPauses = true, ca
       while (index < scenes.length && scenes[index].end <= time) index++;
       const scene = scenes[index];
       const split = scene?.start <= time && scene.layout === "split";
-      paint(context, cueAt(cues, time, style), time, style, color, true, captionPosition(captions.position, split), captions);
+      paint(context, cueAt(cues, time, style), time, style, color, true, captionPosition(captions.position, split, context.canvas.width > context.canvas.height), captions);
     };
     const { blob, mp4, length: durationSec, width, height } = await exportVideo(file, [[0, length]], {
       overlay,

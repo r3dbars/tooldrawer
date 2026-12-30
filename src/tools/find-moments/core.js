@@ -402,6 +402,7 @@ function mergeTouchingMoments(items) {
     const prev = merged[merged.length - 1];
     if (prev && item.start <= prev.end + TOUCH_GAP_SEC + 1e-6) {
       prev.end = Math.max(prev.end, item.end);
+      prev.startT = Math.min(prev.startT ?? prev.start, item.startT ?? item.start);
       prev.endT = Math.max(prev.endT ?? prev.end, item.endT ?? item.end);
       prev.hitCount = (prev.hitCount ?? 0) + (item.hitCount ?? 0);
       if (compareMomentRank(item, prev) < 0) {
@@ -434,9 +435,36 @@ function getEmbedding(frame) {
   return frame.embedding ?? frame.emb;
 }
 
+// Some pictures, people talking above all, score well against any words. The
+// more of them a video has, the better the best score for something that is not
+// there. So each picture's score for plain words comes off its score for a search.
+// PLAIN_WORDS is the average of what encodeText returns for "a photo",
+// "a picture", "a video frame", "a person", "something", "an object", "a scene"
+// and "text", as signed bytes. Make it again if the model changes.
+const PLAIN_STEP = 0.00435664;
+export const PLAIN_WORDS = Int8Array.from(atob(
+  "AwD4BAMCAAMD/f79AAn7Cn8BAgb7+v36DQj/BAcA+/4AAAQE///6Av8BCQLx/f4A9P4E/vwFBP4E//n9/wUA/vwEBwEA/Qb/+/34/P0F/gX/A/3/A/0G/f382QABDP8BAwQG/gQAAwgGBP4F/v0BBgAB//7/Av0BA/4D/v/+AQD4/v4CBwYG/gD3/xz+/wF/BwL+//7//QD8D//3+fr/AgQB/fv8AAAD+gb6BQQIAP0B+vsHBAf+BP36BQICBAIA+wADAvIAAwAC9gX6/vz7+v/9+wf+/gT///7+Avr9+v8CBv4DBQgGBwL99gIA7ggG//7+/P0C+vr/+gQD/wj9+AvnBfz1//IDAgP6Av35AfwF//74//n/BvkHC/kA9woA/v76GQH/BggB+v4F/Qn6/Pv/AgYCAP0BBPkA/AEI/v/+A//3Af/9AP4E+gAFAwIBAAL5/fUA//4BAwoS/wUFBPgB/AD9/fH9/AT//wME/wUB9gUA//4A9gL+BAT6Bvz8+wcDA/b+/QECAf/6/gACBQUI+wACAgAA+gT7APwDBQH8+/sE/gMJAAX+/P//2wEA/AX8Av7+AgT9+/wB/v4A+QH/A/wE/wT///b8Bv/7+QP7/AD/AQICAfwEAAELAvwB/f7+8fn///8D/wL8BP4F+wIBBQEBAQEGBAkH//v5//g=",
+), (c) => c.charCodeAt(0));
+/**
+ * Added back so scores keep their scale. Plain words score 0.18 to 0.20 on an
+ * average picture. The rest keeps faint things that are there above the usual
+ * 0.16 floor, on show as possible instead of missing.
+ */
+const PLAIN_SCORE = 0.21;
+
+/** How much better a picture (unit length) fits a search than it fits plain words. */
+function textScore(emb, queryEmbed) {
+  const score = cosineSim(emb, queryEmbed);
+  if (emb.length !== PLAIN_WORDS.length) return score;
+  let plain = 0;
+  for (let i = 0; i < emb.length; i++) plain += emb[i] * PLAIN_WORDS[i];
+  return score - plain * PLAIN_STEP + PLAIN_SCORE;
+}
+
+// Below "medium" the search may well be for something that is not in the video.
 function queryConfidence(score) {
-  if (score >= 0.25) return "high";
-  if (score >= 0.20) return "medium";
+  if (score >= 0.305) return "high";
+  if (score >= 0.255) return "medium";
   return "low";
 }
 
@@ -493,7 +521,7 @@ export function rankQueryMoments(
   for (let i = 0; i < frames.length; i++) {
     const emb = getEmbedding(frames[i]);
     if (!isUsableEmbedding(emb)) continue;
-    const score = cosineSim(emb, queryEmbed);
+    const score = matchMode === "image" ? cosineSim(emb, queryEmbed) : textScore(emb, queryEmbed);
     if (!Number.isFinite(score)) continue;
     const t = Math.max(0, finiteNumber(frames[i].t, 0));
     if (t > lastT) lastT = t;
@@ -586,6 +614,7 @@ export function rankQueryMoments(
       confidence,
       reason: queryReason(confidence, matchMode),
       ...(trimmedQuery ? { query: trimmedQuery } : {}),
+      hitSec: g.startT,
       frameIndex: g.frameIndex,
     };
   });
@@ -822,9 +851,15 @@ export function rankHighlightMoments(
       score,
       confidence,
       reason: p.reason,
+      hitSec: p.t,
       frameIndex: p.frameIndex,
     };
   });
+}
+
+/** A ranked moment as people and agents get it, without the fields used only here. */
+export function publicMoment({ frameIndex: _frame, hitSec: _hit, ...moment }) {
+  return moment;
 }
 
 /** Formats seconds as `0:12`, `1:05`, or `1:02:05` for YouTube chapters. */
@@ -840,16 +875,21 @@ export function formatTimestamp(sec) {
   return `${totalMin}:${s}`;
 }
 
-/** Keep one chapter per displayed second, even when padding gives several hits the same start. */
+/**
+ * One line per displayed second. A line gives the first picture that matches
+ * (`hitSec`), not the start of the clip, which has extra seconds before it.
+ * Without search words it gives the number on the moment's card.
+ */
 export function formatChapters(moments) {
   if (!Array.isArray(moments) || !moments.length) return "";
-  const sorted = moments.slice().sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+  const at = m => m.hitSec ?? m.start ?? 0;
+  const sorted = moments.map((m, i) => ({ ...m, rank: m.rank ?? i + 1 })).sort((a, b) => at(a) - at(b));
   const chapters = new Map();
   const clean = value => String(value || "").replace(/\s+/g, " ").trim();
   for (const m of sorted) {
-    const time = formatTimestamp(m.start);
+    const time = formatTimestamp(at(m));
     if (!chapters.has(time)) chapters.set(time, new Set());
-    chapters.get(time).add(clean(m.label) || clean(m.query) || clean(m.reason) || "Moment");
+    chapters.get(time).add(clean(m.label) || clean(m.query) || `Moment ${m.rank}`);
   }
   return Array.from(chapters, ([time, labels]) => `${time} ${[...labels].join(" / ")}`).join("\n");
 }

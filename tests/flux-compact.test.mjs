@@ -381,7 +381,7 @@ test("the smallest model is the default and each choice discloses and removes on
   assert.ok(!p.button("Download 4.04 GB & generate"), "an accepted download is no longer offered");
   assert.ok(p.button("Generate image").disabled);
   job.reply({ blob: new Blob(["png"]), width: 1024, height: 1024, stored: true, ready: true, resident: true, model: "q4" });
-  assert.match(p.text(), /1024 × 1024 PNG · Created on this device with the 4\.04 GB model/);
+  assert.match(p.text(), /1,024 × 1,024 PNG\. Created on this device with the 4\.04 GB model/);
   assert.equal(p.model.disabled, false);
 
   const larger = await p.choose("q8");
@@ -435,7 +435,7 @@ test("both compact models send every selected size and keep the last full PNG af
       job.reply({ ...ready, width, height, blob, resident: true });
       assert.equal(view.hidden, false);
       assert.equal(view.href, p.find(n => n.alt === "Generated preview").src);
-      assert.ok(p.text().includes(width + " × " + height + " PNG"));
+      assert.ok(p.text().includes(width.toLocaleString("en-US") + " × " + height.toLocaleString("en-US") + " PNG"));
     }
   }
   const last = view.href;

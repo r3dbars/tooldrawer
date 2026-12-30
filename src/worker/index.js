@@ -686,8 +686,8 @@ const worker = {
     } catch (err) {
       try {
         const kind = serverRoute(url.pathname);
-        const recorded = kind === "mcp" && !!err && typeof err === "object" && observedRpcErrors.has(err);
-        observeServerError(env, ctx, kind, err, 500, "thrown", recorded);
+        const recorded = kind === "mcp" ? observedRpcErrors.get(request) : undefined;
+        observeServerError(env, ctx, kind, recorded ?? err, 500, "thrown", !!recorded);
       } catch {
         /* Reporting must never replace the original failure. */
       }

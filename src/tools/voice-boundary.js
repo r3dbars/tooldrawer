@@ -3,11 +3,10 @@
 // such as U.S., e.g. or i.e. A lone capital is an initial only when a name can
 // follow it: another initial, a lowercase word or a capitalised word that
 // rarely starts a sentence ("J. R. R. Tolkien", but "Plan B. Then we go."). "I." ends.
+// "approx. 5 km" and "10 in. wide" are short forms with more of the phrase after them.
+// One look at the text around the period, which \0 stands for: a token, a title or
+// date, a short form, an initial. No lookbehind: older iOS WebKit rejects it.
 export function continuesSentence(text, dotIndex) {
-  const rest = text.slice(dotIndex + 1);
-  if (text[dotIndex] !== "." || !/\S/.test(rest)) return false;
-  if (/^[\p{L}\p{N}]/u.test(rest)) return true;
-  const word = /[\p{L}.]*$/u.exec(text.slice(dotIndex > 24 ? dotIndex - 24 : 0, dotIndex))[0];
-  if (/^(?:[DM]rs?|Ms|Prof|St|vs|Jan|Feb|Mar|Apr|Aug|Sept?|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun|(?:\p{L}\.)+\p{L})$/u.test(word)) return true;
-  return /^(?!I$)\p{Lu}$/u.test(word) && /^\s+(?:\p{Lu}\.|\p{Ll}|(?!(?:Th(?:e(?:re|ir)?|[aei][nsty]|[eo]se)|He|Here?|I[fn]?|Its?|A[st]?|And?|O[nr]|Our|Now?|Wh(?:at|en|ere|ich|ile|o|y)|We|She|You|But|So|My|His|How)(?!\p{L}))\p{Lu}\p{Ll})/u.test(rest);
+  return text[dotIndex] === "." && /\0[\p{L}\p{N}]|(^|[^\p{L}.])([DM]rs?|Ms|Prof|St|vs|Jan|Feb|Mar|Apr|Ju[nl]|Aug|Sept?|Oct|Nov|Dec|Mon|Tue|Wed|Thu|Fri|Sat|Sun|(\p{L}\.)+\p{L})\0\s*\S|(\d ?(lbs?|in)|(^|\P{L})[Aa]pprox)\0\s+[\p{Ll}\p{N}$€£]|(^|[^\p{L}.])[^\P{Lu}I]\0\s+(\p{Lu}\.|\p{Ll}|(?!(Th(e(re|ir)?|[aei][nsty]|[eo]se)|[HW]e|Here?|I[fnt]?|Its|A[nst]?|And|O[nr]|Our|Now?|Wh(at|en|ere|ich|ile|o|y)|She|You|But|So|My|His|How)(?!\p{L}))\p{Lu}\p{Ll})/u
+    .test(text.substring(dotIndex - 24, dotIndex) + "\0" + text.substring(dotIndex + 1, dotIndex + 99));
 }

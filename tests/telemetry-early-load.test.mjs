@@ -45,7 +45,7 @@ function open(t) {
     },
   };
 }
-const LOADING = { status: "Loading the local model…" }, LOADED = { loaded: true, cache: false };
+const LOADING = { status: "Preparing model…" }, LOADED = { loaded: true, cache: false };
 const LOAD = ["start", "fetch_start", "cache_miss", "fetch_done", "session_created", "ready"];
 
 test("a model that loads on open and is never used is one load and nothing else", async (t) => {

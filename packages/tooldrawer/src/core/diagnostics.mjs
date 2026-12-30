@@ -226,17 +226,17 @@ export function qaHeaders() {
 // Runs whose report has not gone out yet. A process that is about to exit
 // reports them first, as cancelled unless it says otherwise. Returns undefined when there is nothing to
 // send, so with reporting off an exit is never delayed.
-const open = new Set();
-export function reportStopped(code = "cancelled") {
+const cliReports = new Set();
+export function reportStopped(code = "cancelled", open = cliReports) {
   return open.size ? Promise.all([...open].map(send => send(code))) : undefined;
 }
 
 // A call refused before its tool ran: a fixed code, never the arguments.
-export async function reportRejected(tool, version, client, offline) {
-  await measure(tool, version, client, offline, async () => { throw inputError("Refused."); }).catch(() => {});
+export async function reportRejected(tool, version, client, offline, open) {
+  await measure(tool, version, client, offline, async () => { throw inputError("Refused."); }, open).catch(() => {});
 }
 
-export async function measure(tool, version, client, offline, run) {
+export async function measure(tool, version, client, offline, run, open = cliReports) {
   const mode = process.env.TOOLDRAWER_DIAGNOSTICS;
   if (offline || /^(1|true)$/i.test(process.env.DO_NOT_TRACK) || !["1","lab","audit"].includes(mode)) return run();
   // Take the environment once, before a long-running job can change it.

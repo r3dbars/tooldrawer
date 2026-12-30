@@ -1,5 +1,6 @@
 import { markModelUse } from "./model-use.js";
 import { ask } from "./components/ask.js";
+import { glyph } from "./components/controls.js";
 import { loadModel, showModelNote, refreshModelNote, stopModelDownloads, forgetOffline } from "./model-note.js";
 // The ToolDrawer shell: the tool panels and their mount contract, the
 // switcher, opening and closing the drawer, and the host and telemetry glue.
@@ -68,6 +69,7 @@ export const state = {
   // Handed over by the entry file through boot().
   syncPage: undefined,
   grokVoice: undefined,
+  askHere: undefined, // website only: asks inside the dialog that holds the button
 };
 
 const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
@@ -147,8 +149,8 @@ export async function refreshCacheInfo(loadedTool) {
   if (site) refreshModelNote(loadedTool);
   if (!cacheInfoEl) return;
   try {
-    const mb = (await savedBytes() ?? (await navigator.storage.estimate()).usage) / 1e6;
-    // Some browsers give no figure. Only a measured zero is empty.
+    const mb = (await savedBytes() ?? (await navigator.storage?.estimate?.())?.usage) / 1e6;
+    // Some browsers give no figure or have no estimate at all. Only a measured zero is empty.
     cacheInfoEl.textContent =
       !(mb >= 0) ? "Local cache" : !mb ? "Local cache: empty" : mb < 1 ? "Local cache: <1 MB" : mb >= 1000 ? `Local cache: ${(mb / 1000).toFixed(1)} GB` : `Local cache: ${mb.toFixed(0)} MB`;
   } catch (err) {
@@ -373,7 +375,7 @@ export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}
   state.activeTab = tabId;
   opened(tabId, playSound ? "switch" : updateUrl && app ? "host" : "route");
   if ((directoryBuild && state.standalone) || (app && (prevId !== tabId || state.connected))) remember(tabId);
-  if (playSound) tick(true);
+  if (playSound) tick();
 
   syncSwitcher(tabId);
 
@@ -405,10 +407,11 @@ function offerFeedback(panel, id) {
     label.setAttribute("aria-live", "polite");
     box.append(label);
     let voted = false;
-    for (const [action, glyph, name] of [["helpful", "👍", "Helpful"], ["unhelpful", "👎", "Not helpful"]]) {
+    for (const [action, path, name] of [["helpful", "M7 11v9H4v-9h3Zm0 0 4-8q2.5 0 2.5 3v3h5q2 0 1.6 2l-1.3 6.5Q18.4 20 17 20H7", "Helpful"],
+      ["unhelpful", "M7 13V4H4v9h3Zm0 0 4 8q2.5 0 2.5-3v-3h5q2 0 1.6-2l-1.3-6.5Q18.4 4 17 4H7", "Not helpful"]]) {
       const b = document.createElement("button");
       b.type = "button";
-      b.textContent = glyph;
+      b.innerHTML = glyph(path);
       b.setAttribute("aria-label", name);
       b.title = name;
       b.addEventListener("click", () => {
@@ -482,7 +485,8 @@ export function ensureTool(id) {
         setBusy(on);
       },
       onModelUse: typeof __SITE_BUILD__ !== "undefined" ? on => markModelUse(id, on) : undefined,
-      onCacheChanged: () => refreshCacheInfo(id),
+      // `used` is false while this tool has not loaded its model yet.
+      onCacheChanged: (used = true) => refreshCacheInfo(used && id),
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id, state.browserQuery),
       copyText,
@@ -492,9 +496,10 @@ export function ensureTool(id) {
       canDownload: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => !!app?.getHostCapabilities()?.downloadFile,
       voiceLinkOpener: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => app?.getHostCapabilities()?.openLinks
         ? url => app.openLink({ url }, { timeout: 8000 }) : null,
-      onResult() {
+      // quiet: no result sound, for a voice that speaks for itself or an empty transcript.
+      onResult(quiet) {
         if (app && state.activeTab === id) hostNotice(def.label + " result ready");
-        if (typeof __SITE_BUILD__ !== "undefined" && state.activeTab === id && !["voice", "transcribe"].includes(id))
+        if (typeof __SITE_BUILD__ !== "undefined" && state.activeTab === id && !quiet)
           document.dispatchEvent(new Event("td-result"));
         nudge();
         offerFeedback(panel, id);
@@ -551,14 +556,14 @@ export function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
   const sound = document.getElementById("sound");
-  const audioTool = ["transcribe", "clean-audio"].includes(tabId);
-  const target = appEl.querySelector(!site && (tabId === "voice" || audioTool) ? ".hd" : ".tool-info");
+  const speech = tabId === "transcribe";
+  const target = appEl.querySelector(!site && (tabId === "voice" || speech) ? ".hd" : ".tool-info");
   target.classList.toggle("site-sound", site && isWebsiteApp(tabId));
   if (site) showModelNote(tabId, target, () => state.mountedTools.get(tabId));
   if (sound.parentElement !== target) target.append(sound);
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = (site ? websiteIntroFor(tabId) : audioTool ? "" : undefined) ?? def.blurb + ".";
+  introEl.querySelector("p").textContent = (site ? websiteIntroFor(tabId) : speech ? "" : undefined) ?? def.blurb + ".";
   switchIconEl.innerHTML = site && isWebsiteApp(tabId) ? websiteArt(tabId, { lazy: false }) : toolIcon(def.id);
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
   const ready = startingToolsCount();
@@ -604,13 +609,13 @@ export async function clearDownloads(button) {
     (audio ? " and discard Text to Speech audio?" : "?");
   const text = (audio ? "Save any WAV you want to keep first. " : saved ? "Saved pictures stay. " : "") +
     "Models will download again when needed.";
-  if ((audio || saved) && !await ask(title, text, "Clear", "Keep them")) {
+  if ((audio || saved) && !await (state.askHere?.(button, title, text, "Clear", "Keep them") ?? ask(title, text, "Clear", "Keep them"))) {
     control("app.clear_cache_cancel");
     return;
   }
   if (site) stopModelDownloads();
   control("app.clear_cache");
-  tick(true);
+  tick();
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Clearing…";
@@ -691,7 +696,7 @@ export function showLibrary() {
   introEl.querySelector("h1, h2").setAttribute("aria-label", "All tools");
   introEl.querySelector("p").textContent = "";
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
-  setStatus({ strong: "On device", rest: " · Free" });
+  setStatus({ strong: "On device", rest: ", free" });
   hostNotice("ToolDrawer opened");
   home.onActivate();
 }

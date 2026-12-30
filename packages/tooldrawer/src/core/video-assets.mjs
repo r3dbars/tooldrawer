@@ -3,7 +3,7 @@
 // src/tools/edit-video/{origins,clarity-origin}.json, copied into src/shared by
 // scripts/sync-cli-shared.mjs.
 import { setTimeout as delay } from "node:timers/promises";
-import { fetchAsset, originUrl } from "./assets.mjs";
+import { announceDownloads, fetchAsset, originUrl } from "./assets.mjs";
 import { inputError } from "./errors.mjs";
 import { step } from "./stage.mjs";
 import clarityOrigin from "../shared/edit-video-clarity-origin.json" with { type: "json" };
@@ -15,6 +15,9 @@ const FILES = Object.entries({ ...origins, ...clarityOrigin }).flatMap(([key, { 
 // [model key, file name], for `cache prepare` and `doctor`.
 export const VIDEO_FILES = FILES.map(({ key, name }) => [key, name]);
 export const CAPTION_FILES = VIDEO_FILES.filter(([key]) => key === "cohere-transcribe-2.0-nano-ONNX");
+
+// Tell the progress line every file this tool still has to fetch.
+export const announceVideoModels = ({ tool, ...options }) => announceDownloads(tool === "add-captions" ? CAPTION_FILES : VIDEO_FILES, options);
 
 // { url, sha256, bytes }, in the same order. `url` is the exact address the
 // browser worker asks for.

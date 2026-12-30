@@ -150,6 +150,17 @@ test("task pages render a self-canonical page with the working tool mounted", as
   }
 });
 
+test("a guide whose tool cannot give the answer puts the steps that can above it", async () => {
+  const html = await (await get("/local-subtitles")).text();
+  const at = ['id="search-hero"', 'id="search-first"', "<h2>Make the file</h2>", "--format", 'id="tool-panels"', 'id="search-page"', "<h2>What an SRT file looks like</h2>"].map(part => html.indexOf(part, html.indexOf("<body")));
+  assert.ok(at.every(i => i > 0));
+  assert.deepEqual([...at].sort((a, b) => a - b), at);
+  assert.equal(html.split("<h2>Make the file</h2>").length, 2);
+  for (const { path, answerFirst } of SEARCH_PAGES) {
+    if (!answerFirst) assert.ok(!(await (await get(path)).text()).includes("search-first"), path);
+  }
+});
+
 test("task pages escape and follow the request origin", async () => {
   const other = "https://preview.example";
   const html = await (await worker.fetch(new Request(other + "/free-transcription"), {})).text();
@@ -226,8 +237,7 @@ const links = html => [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map(m => 
 
 test("guides give the limits that apply before choosing a recording or passing it to another tool", () => {
   const music = SEARCH_PAGES.find(page => page.path === "/remove-background-music");
-  assert.match(music.lede, new RegExp(`${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones, tablets and narrow`));
-  assert.match(music.lede, new RegExp(`${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop`));
+  assert.match(music.lede, new RegExp(`${MAX_REMOVE_MUSIC_PHONE_MINUTES} minutes on phones and tablets or ${MAX_REMOVE_MUSIC_MINUTES} minutes on desktop`));
   const video = SEARCH_PAGES.find(page => page.path === "/video-dialogue");
   const captionStep = video.sections.find(s => s.after?.includes("](/add-captions)")).after;
   assert.ok(captionStep.includes(`${MAX_VIDEO_MINUTES} minutes`));
@@ -329,7 +339,7 @@ test("a browser gets a small 404 page and other clients keep the short reply", a
   assert.deepEqual(Object.keys(websiteApps).filter(id => !body.includes(`<a href="/${id}">`)), []);
   assert.match(await (await get("/youtube-transcript", { headers: { accept: "text/html" } })).text(), /no longer has YouTube Transcript/);
   const unknown = await (await get("/<b>nope", { headers: { accept: "text/html" } })).text();
-  assert.ok(!unknown.includes("nope") && unknown.includes("Nothing lives at this address."));
+  assert.ok(!unknown.includes("nope") && unknown.includes("The address may be mistyped, or the page may have moved."));
   // The whole row opens the tool, not only its name.
   assert.match(unknown, /<li><a href="\/voice"><img src="\/art\/tools\/voice\.svg\?v=2"[^>]*><span><strong>Text to Speech<\/strong> [^<]+<\/span><\/a><\/li>/);
   for (const accept of [undefined, "*/*", "application/json"]) {
@@ -354,15 +364,15 @@ test("the small image page explains all three limits before the picker", async (
   const html = await (await get(page.path)).text();
   const hero = html.split('id="search-hero"')[1].split("</header>")[0];
   for (const limit of ["600,000 pixels", "1,024 pixels per side", "12 MB"]) assert.ok(hero.includes(limit), limit);
-  assert.ok(html.includes("Save PNG"));
+  assert.ok(html.includes("saves as a JPG"));
   assert.ok(html.includes("Export width"));
 });
 
 test("audio and image guides describe the checks and exports available in the browser", async () => {
   for (const [path, details] of [
-    ["/remove-background-noise", ["separate noise sample", "Shorten pauses", "original timing", "48 kHz mono"]],
+    ["/remove-background-noise", ["separate noise sample", "Shorten pauses", "original timing", "48 kHz recording. Stereo stays stereo.", "saves one channel"]],
     ["/free-transcription", ["Short clips may have no timestamps", "Save TXT", "play the original"]],
-    ["/upscale", ["Export width", "2×", "4×", "Save PNG"]],
+    ["/upscale", ["Export width", "2×", "4×", "saves as a JPG"]],
   ]) {
     for (const suffix of ["", ".md"]) {
       const content = await (await get(path + suffix)).text();
@@ -382,7 +392,9 @@ test("each tool's main search page has a worked example in the initial HTML with
   ]) {
     const article = (await (await get(path)).text()).split('<article id="search-page"')[1].split("</article>")[0];
     const example = article.match(/<ol>([\s\S]*?)<\/ol>/)?.[1];
-    assert.ok(example?.includes(`href="/${tool}#example"`), path);
+    assert.match(example ?? "", /<a href="#tool-panels">in the tool above<\/a>/i, path);
+    assert.ok(!example.includes(`href="/${tool}`), path + " sends people to a second copy of the tool");
+    assert.ok((await (await get(path + ".md")).text()).includes(`](${origin}/${tool}#example)`), path + " Markdown keeps the full link");
     assert.ok(example.includes(check), path);
     assert.equal((await get("/" + tool)).status, 200);
   }
@@ -561,6 +573,11 @@ test("task answers, tool link and script help are present before the app starts"
     for (const [, href, label] of article.matchAll(/<a href="([^"]+)"[^>]*>(.*?)<\/a>/g)) {
       assert.ok(!destinations.has(href), path + " repeats " + href);
       destinations.add(href);
+      // Markdown has no tool above, so it links the tool itself.
+      if (href === "#tool-panels") {
+        assert.ok(md.includes(`](${origin}/${tool}#example)`), path);
+        continue;
+      }
       // A license file is an address in the tool facts, not a Markdown link.
       const link = href.startsWith("/licenses/") ? `${label} are at ${href}` : `[${readable(label)}](${origin}${href})`;
       assert.ok(md.includes(link), path + " links " + href);

@@ -99,8 +99,8 @@ test("Cancel stops the sample and leaves the panel ready to try again", async (t
   button("Cancel").onclick();
   assert.ok(signals.length && signals.every((s) => s.aborted), "every request was cancelled");
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(note(), "Stopped. You can try again.");
-  assert.equal(button("Retry").hidden, false);
+  assert.equal(note(), "Stopped.");
+  assert.equal(button("Transcribe again").hidden, false);
   assert.equal(find(".intake").hidden, false);
   assert.equal(statuses.at(-1), "Your video stays on this device");
 });

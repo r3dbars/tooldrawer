@@ -6,10 +6,12 @@
 // goes. scripts/pack-clarity.mjs writes that file.
 import { cachedModel } from "../cached-model.js";
 import { download, fault } from "./download.js";
+import { targetsFor } from "../origin-assets.js";
 import origin from "./clarity-origin.json" with { type: "json" };
 import graph from "./clarity-graph.json" with { type: "json" };
 
-const [{ repo, revision, files }] = Object.values(origin);
+const [[key, entry]] = Object.entries(origin);
+const { repo, revision, files } = entry;
 const [[path, file]] = Object.entries(files);
 
 export const CLARITY_CACHE = "td-edit-video-v1";
@@ -36,7 +38,7 @@ export async function loadClarity(signal, progress, note) {
   report(0);
   const integrity = "sha256-" + btoa(String.fromCharCode(...file.sha256.match(/../g).map(x => parseInt(x, 16))));
   const weights = await cachedModel(CLARITY_URL, integrity, file.bytes, signal,
-    () => download(CLARITY_URL, file, signal, fraction => report(fraction * DOWNLOAD_SHARE)), CLARITY_CACHE, note);
+    () => download(targetsFor(key, entry, path), file, signal, fraction => report(fraction * DOWNLOAD_SHARE)), CLARITY_CACHE, note);
   report(DOWNLOAD_SHARE);
   const model = await rebuildClarity(weights, graph, signal,
     fraction => report(DOWNLOAD_SHARE + fraction * (0.99 - DOWNLOAD_SHARE)));

@@ -88,7 +88,7 @@ test("host-download saves large binaries in chunks and preserves UTF-8 BOM on re
   // 7 MiB binary -> 3 chunks.
   const raw = Buffer.alloc(7 * 1024 * 1024 + 5, Buffer.of(1, 2, 3, 254, 255));
   const p1 = save(new Blob([raw], { type: "application/octet-stream" }), "big.bin");
-  await buttons.findLast(b => b.textContent === "Save via chat app").onclick();
+  await buttons.findLast(b => b.textContent === "Save").onclick();
   assert.equal(await p1, true);
   assert.equal(readSizes.length, 3);
   assert.equal(resources[0].blob, raw.toString("base64"));
@@ -97,7 +97,7 @@ test("host-download saves large binaries in chunks and preserves UTF-8 BOM on re
   const bomCsv = "\uFEFFName,Total\r\nCup,4.00";
   for (let i = 0; i < 2; i++) {
     const p = save(new Blob([bomCsv], { type: "text/csv;charset=utf-8" }), "a.csv");
-    await buttons.findLast(b => b.textContent === "Save via chat app").onclick();
+    await buttons.findLast(b => b.textContent === "Save").onclick();
     assert.equal(await p, true);
   }
   assert.equal(resources[1].text, bomCsv);

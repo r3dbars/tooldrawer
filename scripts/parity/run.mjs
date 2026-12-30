@@ -101,7 +101,7 @@ export async function main(argv = process.argv.slice(2), { log = s => process.st
   async function retain(c, reason) {
     if (again) return;
     const file = c.input.file;
-    const builtIn = file ? ["transcribe.wav", "recording.mp3", "clean-audio.wav", "cutout.png", "upscale.png",
+    const builtIn = file ? ["transcribe.wav", "recording.mp3", "recording-mono.mp3", "clean-audio.wav", "cutout.png", "upscale.png",
       "edit-video.mp4", "reframe-video.mp4", "find-moments.mp4"].includes(file) && !Object.hasOwn(PINNED_EXTERNAL_INPUTS, file)
       : c.tool === "voice";
     if (!builtIn && !opts["retain-external"]) {

@@ -12,7 +12,7 @@ async function inspect(page, bytes) {
     g.drawImage(bitmap, 0, 0);
     bitmap.close();
     const data = g.getImageData(0, 0, width, height).data;
-    let clear = 0, solid = 0, outside = 0, faint = 0, full = 0, near = 0, lowEdge = 0, highEdge = 0;
+    let clear = 0, solid = 0, outside = 0, faint = 0, full = 0, near = 0, soft = 0, pale = 0;
     for (let i = 3; i < data.length; i += 4) {
       if (data[i] === 0) clear++;
       else if (data[i] >= 250) solid++;
@@ -20,14 +20,14 @@ async function inspect(page, bytes) {
       if (data[i] > 250 && data[i] < 255) near++;
       if (data[i] === 255) full++;
       // Soft edges just inside each snap point must survive.
-      if (data[i] >= 5 && data[i] < 30) lowEdge++;
-      if (data[i] > 200 && data[i] <= 250) highEdge++;
+      if (data[i] >= 30 && data[i] <= 200) soft++;
+      if (data[i] > 200 && data[i] <= 250) pale++;
       // The single flower fits inside the central square. A cutout that
       // retains the scenery can still contain plenty of transparent pixels.
       const x = (i >> 2) % width;
       if (Math.abs(x - width / 2) > height / 2 && data[i] > 32) outside++;
     }
-    return { width, height, clear, solid, outside, faint, full, near, lowEdge, highEdge, total: width * height };
+    return { width, height, clear, solid, outside, faint, full, near, soft, pale, total: width * height };
   }, bytes.toString("base64"));
 }
 
@@ -72,8 +72,9 @@ test("@cutout @example the daisy sample saves a real transparent cutout", { tag:
   expect(result.faint, "faint background pixels").toBe(0);
   expect(result.near, "nearly opaque pixels left at 251 to 254").toBe(0);
   expect(result.full, "fully opaque daisy pixels").toBeGreaterThan(result.total * 0.15);
-  expect(result.lowEdge, "soft edge pixels at alpha 5 to 29").toBeGreaterThan(result.total * 0.0005);
-  expect(result.highEdge, "soft edge pixels at alpha 201 to 250").toBeGreaterThan(result.total * 0.0005);
+  // A drawing on one flat color: smooth edges, and petals you cannot see through.
+  expect(result.soft, "smooth edge pixels at alpha 30 to 200").toBeGreaterThan(result.total * 0.0005);
+  expect(result.pale, "faded petal pixels at alpha 201 to 250").toBeLessThan(result.total * 0.0005);
 });
 
 // Draw a synthetic photo: a round orange subject on a soft blue-green backdrop,
@@ -145,7 +146,7 @@ test("@cutout a 12 MP phone photo keeps its size and a larger one says it was re
 
   await main.getByRole("button", { name: "Start over", exact: true }).click();
   await main.locator('input[type="file"]').setInputFiles(await photo(page, 5200, 2600));
-  await expect(main.getByText("Saved at 4096 × 2048. Your photo is 5200 × 2600.", { exact: true })).toBeVisible({ timeout: 200_000 });
+  await expect(main.getByText("Saved at 4,096 × 2,048. Your photo is 5,200 × 2,600.", { exact: true })).toBeVisible({ timeout: 200_000 });
   expect(png(await download(page, save, /-cutout\.png$/))).toEqual({ width: 4096, height: 2048 });
 });
 
@@ -216,18 +217,17 @@ async function studioShot(page, width, height) {
   return { name: `shot-${width}x${height}.png`, mimeType: "image/png", buffer: Buffer.from(base64, "base64") };
 }
 
-// The upscaler shrinks anything over 1,024 px first, so its result could be
-// smaller than the cutout. The handoff appears only up to 1,024 px.
+// The upscaler refuses anything over 1,024 px. The handoff appears only up to 1,024 px.
 test("@cutout @upscale Upscale is offered only for a cutout up to 1,024 px", async ({ page }) => {
   test.setTimeout(400_000);
   await page.goto("/cutout");
   const main = page.getByRole("main").filter({ visible: true });
   await expect(main).toHaveAttribute("data-panel", "cutout");
   const save = main.getByRole("button", { name: "Save transparent PNG", exact: true });
-  const upscale = main.getByRole("button", { name: /upscale transparent PNG$/i });
+  const upscale = main.getByRole("button", { name: /^Upscale (transparent PNG|to )/ });
   for (const [width, height, label] of [
     [1025, 400, null],
-    [1024, 768, "Resize to 894 × 670 and upscale transparent PNG"],
+    [1024, 768, "Upscale transparent PNG"],
     [1600, 1200, null],
     [640, 480, "Upscale transparent PNG"],
   ]) {

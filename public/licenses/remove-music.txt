@@ -11,7 +11,10 @@ rostrumstudios exported the SCNet model weights to ONNX.
 SCNet: Sparse Compression Network for Music Source Separation, by Weinan Tong,
 Jiaxu Zhu, Jun Chen, Shiyin Kang, Tao Jiang, Yang Li, Zhiyong Wu and Helen Meng
 (ICASSP 2024): https://arxiv.org/abs/2401.13276
-Copyright (c) 2024 Weinan Tong and contributors
+The author confirmed that the MIT License covers the released weights, and that
+converted copies may be shared with credit:
+https://github.com/starrytong/SCNet/issues/35#issuecomment-4999873539
+Copyright (c) 2024 starrytong
 The MIT terms below apply.
 
 Libraries

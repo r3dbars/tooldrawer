@@ -96,7 +96,7 @@ Two rules in `src/tools/video-intent.js`, `wantsCaptionedVideo` and `wantsVertic
 
 The word model learns from the same kind of synthetic requests the sets hold, so it measures well on them. Real agent traffic may phrase things differently; the [monthly checks below](#monthly-chatgpt-and-claude-discovery-check) and `find_tool` telemetry are the outside view.
 
-The search boxes on the website and in the chat panel use `rankTools` in [src/tools/intent.js](../src/tools/intent.js): a few phrase rules, then the catalog ranker without the job vocabulary or the word model, to keep the browser bundles within their size budgets. A search moves the likely tools up and never hides one. It shows the message from `search-boundary.js` when no tool does the job, and "No clear match for this request." when the words only brush a tool's listing.
+The search boxes on the website and in the chat panel use `rankTools` in [src/tools/intent.js](../src/tools/intent.js): a few phrase rules, short job words in [box-words.js](../src/tools/box-words.js) that count only when they are the whole search ("vertical", "um"), then the catalog ranker without the job vocabulary or the word model, to keep the browser bundles within their size budgets. A search moves the likely tools up and never hides one. It shows the message from `search-boundary.js` when no tool does the job, and "No clear match for this request." when the words only brush a tool's listing.
 
 ## Task pages
 

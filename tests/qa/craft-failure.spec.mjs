@@ -44,14 +44,14 @@ test("@craft @cutout @error failed tool load keeps the file and offers a plain r
   });
 
   const status = studio.getByRole("status");
-  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  const retry = studio.getByRole("button", { name: / again$/ });
   await input.setInputFiles({
     name: "private-photo.webp",
     mimeType: "image/webp",
     buffer: await readFile(new URL("../../public/art/cutout.webp", import.meta.url)),
   });
 
-  await expect(status).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
+  await expect(status).toHaveText("This tool couldn’t load. Check your connection, then try again.");
   expect(blocked.length).toBeGreaterThan(0);
   await expect(studio.locator(".filename")).toHaveText("private-photo.webp");
   await expect(studio.locator("progress")).toBeHidden();
@@ -89,7 +89,7 @@ test("@craft @cutout @error a warm-up that cannot load its library stays quiet a
   await page.goto("/cutout");
   const studio = page.locator('main[data-panel="cutout"] .studio');
   const status = studio.getByRole("status");
-  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  const retry = studio.getByRole("button", { name: / again$/ });
   // The warm-up asks each code host once, by itself, shortly after the panel opens.
   await expect.poll(() => library.length).toBe(2);
   await expect(studio.locator(".intake .example")).toBeVisible();
@@ -97,7 +97,7 @@ test("@craft @cutout @error a warm-up that cannot load its library stays quiet a
   await expect(studio).not.toContainText("Could not load");
 
   await studio.locator(".intake .example").click();
-  await expect(status).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
+  await expect(status).toHaveText("This tool couldn’t load. Check your connection, then try again.");
   await expect(retry).toBeVisible();
   expect(library.length, "the job requests the library again").toBeGreaterThan(2);
   expect(weights).toEqual([]);
@@ -108,6 +108,6 @@ test("@craft @cutout @error an example that cannot be fetched is not blamed on t
   await page.goto("/cutout");
   const studio = page.locator('main[data-panel="cutout"] .studio');
   await studio.locator(".intake .example").click();
-  await expect(studio.getByRole("status")).toHaveText("Could not open the example. Check your connection, then choose Retry.");
-  await expect(studio.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+  await expect(studio.getByRole("status")).toHaveText("The sample couldn’t download. Check your connection, then try again.");
+  await expect(studio.getByRole("button", { name: / again$/ })).toBeVisible();
 });

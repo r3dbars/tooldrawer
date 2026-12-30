@@ -42,7 +42,7 @@ for (const { id } of liveTools) for (const card of [false, true]) {
       .sort((a, b) => a.seq - b.seq);
     await expect.poll(() => attempts().length, { timeout: 60_000 }).toBeGreaterThanOrEqual(2);
     expect(FAILURE).toContain(attempts()[1].action);
-    const name = id === "voice" ? /^(Try again|Play)/ : "Retry";
+    const name = id === "voice" ? /^(Read aloud again|Play)/ : / again$/;
     await root.getByRole("button", { name, exact: true }).filter({ visible: true }).first().click();
     await expect.poll(() => attempts().length, { timeout: 60_000 }).toBeGreaterThanOrEqual(4);
 

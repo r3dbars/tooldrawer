@@ -311,3 +311,12 @@ test("word timing keeps the pause before a short final word", () => {
   const together = timedSubtitleCues([...words, { ...last, start: 3.6, end: 3.83 }]);
   assert.deepEqual(together, [{ text: text + " noon.", start: 0, end: 3.83 }]);
 });
+
+test("blank lines in an edit cannot end a subtitle cue early", () => {
+  for (const vtt of [false, true]) {
+    const text = "שלום\r\n \t\r\n👩🏽‍💻\n\nCafe\u0301 & tea";
+    const file = subtitles([{ start: 1, end: 2, text }, { start: 2, end: 3, text: "Next" }], vtt);
+    const body = vtt ? "Cafe\u0301 &amp; tea" : "Cafe\u0301 & tea";
+    assert.ok(file.includes("\nשלום\n👩🏽‍💻\n" + body + "\n\n2\n"));
+  }
+});

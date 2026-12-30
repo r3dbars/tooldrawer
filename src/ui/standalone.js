@@ -1,5 +1,6 @@
 import { appEl, state, refreshCacheInfo } from "./app.js";
 import { modelInUse } from "./model-use.js";
+import { button as key, el, line } from "../tools/controls.js";
 import { invalidateModelNote } from "./model-note.js";
 import { deferModel } from "../tools/model-storage.js";
 import { boot } from "./boot.js";
@@ -139,6 +140,28 @@ function installAddDialog(options) {
   if (direct) open(direct[1]);
   return { close: () => dialog?.close(), resize: () => dialog?.resize() };
 }
+
+// One dialog at a time: inside How it works, the question takes the button's place.
+state.askHere = (button, title, text, yes, no) => {
+  const help = button.closest("dialog[open]");
+  return help && new Promise(resolve => {
+    const box = el("div", "studio ask-here"), done = answer => {
+      help.removeEventListener("close", closed);
+      box.remove();
+      button.hidden = false;
+      if (help.open) button.focus({ preventScroll: true });
+      resolve(answer);
+    };
+    const closed = () => done(false), keep = key(no, closed);
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", title);
+    box.append(el("strong", "", title), el("p", "note", text), line(keep, key(yes, () => done(true))));
+    help.addEventListener("close", closed);
+    button.hidden = true;
+    button.after(box);
+    keep.focus();
+  });
+};
 
 // Listen before the first tool opens and starts a worker.
 watchCode();

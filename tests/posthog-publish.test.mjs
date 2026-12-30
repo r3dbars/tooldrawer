@@ -31,9 +31,16 @@ test("the top dashboard answers what people do, without local, audit or debug tr
     for (const [, a] of q.matchAll(/properties\.action IN \(([^)]*)\)/g))
       for (const [, v] of a.matchAll(/'([a-z_]+)'/g)) assert.ok(eventSchema.actions.run_finished.includes(v), v);
   }
-  // Every trend chart carries the same exclusions, the Voice charts included.
-  for (const i of insights.filter(i => i.query.kind === "TrendsQuery"))
-    for (const s of i.query.series) assert.deepEqual(s.properties.slice(0, ADOPTION_FILTERS.length), ADOPTION_FILTERS, i.name);
+  // Check each read, including subqueries and definitions kept off the dashboards.
+  for (const i of [...insights, ...plan().parked]) {
+    if (i.query.kind === "TrendsQuery") {
+      for (const s of i.query.series) assert.deepEqual(s.properties.slice(0, ADOPTION_FILTERS.length), ADOPTION_FILTERS, i.name);
+      continue;
+    }
+    const sql = i.query.source.query;
+    const reads = sql.split(/\bFROM events\b/i).slice(1);
+    assert.ok(reads.length && reads.every(read => read.includes(ADOPTION_SQL)), i.name);
+  }
   assert.match(ADOPTION_SQL, /release != 'local'.*audit_release IS NULL.*debug.*toUnixTimestamp\(timestamp\)/);
 });
 

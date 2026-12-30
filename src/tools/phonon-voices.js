@@ -17,5 +17,6 @@ export const PHONON_VOICES = PACKED.split("\n").map((row, i) => {
     file: "voices/" + voiceId + ".safetensors",
     seed: 101 + i * 7,
     engine: "phonon",
+    gain: undefined, // Not measured: these stay at the model's own level.
   };
 });

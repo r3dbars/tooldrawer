@@ -16,7 +16,7 @@
 .transcribe li button:focus-visible i{scale:1.450}@media(hover:hover){.transcribe li:hover i{translate:2px 0;scale:1.450}}
 .transcribe .foot>:first-child .small{max-width:25em;text-wrap:balance}
 .transcribe .or{white-space:nowrap}.transcribe .play{display:flex;align-items:center;gap:14px}@media(max-width:699px) and (max-aspect-ratio:1/1){.transcribe .play{flex-direction:row-reverse;gap:12px}}
-@media(max-width:349px){.transcribe .play{gap:9px}.transcribe .play .hear{min-width:0;padding:0 12px;font-size:15px;gap:7px}}
+@media(max-width:349px){.transcribe .play{gap:9px}.transcribe .play .hear{min-width:0;padding:0 12px;font-size:14px;gap:7px}}
 /* The link is as tall as a finger needs, without moving. */
 .transcribe .go{padding-top:20px;margin-top:-10px;--ring:17px}
 /* As wide while it says "Stop". */
@@ -48,4 +48,4 @@
 @media(max-aspect-ratio:1/1) and (max-height:719px){.transcribe h2 br{display:none}}
 @media(max-height:519px),(max-aspect-ratio:1/1) and (max-height:619px){.transcribe .foot>:first-child .small{display:none}}
 /* The smallest phones on their side: the link keeps to one line, and the foot stays on the screen. */
-@media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:639px){.transcribe{--gap:1.2svh}.transcribe>.pin{min-height:max(310px,100svh)}.transcribe .in{padding-top:86px}.transcribe ol{margin-top:2.6svh}.transcribe .go{white-space:nowrap;font-size:15px}.transcribe>.pin>.foot{bottom:12px}}
+@media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:639px){.transcribe{--gap:1.2svh}.transcribe>.pin{min-height:max(310px,100svh)}.transcribe .in{padding-top:86px}.transcribe ol{margin-top:2.6svh}.transcribe .go{white-space:nowrap;font-size:14px}.transcribe>.pin>.foot{bottom:12px}}

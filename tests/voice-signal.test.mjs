@@ -37,6 +37,19 @@ test("out-of-range samples clip symmetrically and the waveform uses clipped valu
   assert.ok(peaks[0] <= 1);
 });
 
+test("a voice's fixed level moves every sample alike, and only its peaks bend, to -1 dB at most", () => {
+  const ramp = Float32Array.from({ length: 2001 }, (_, i) => (i - 1000) / 500);
+  for (const gain of [0.7, 1, 2]) {
+    const out = ints(packVoice(ramp, 24000, gain).audio);
+    ramp.forEach((v, i) => {
+      if (Math.abs(v * gain) <= 0.7) assert.ok(Math.abs(out[i] - v * gain * 32767) <= 1, `${v} at ${gain}`);
+      if (i) assert.ok(out[i] >= out[i - 1], "a louder sample never comes out quieter");
+    });
+    assert.ok(Math.max(...out.map(Math.abs)) <= 32767 * 10 ** (-1 / 20));
+  }
+  assert.deepEqual(ints(packVoice(Float32Array.of(3e38, -3e38), 24000, 2).audio), [29162, -29162]);
+});
+
 test("a short tail gets its own waveform bin averaged over its own samples", () => {
   for (const [length, bins] of [[1, 1], [95, 1], [96, 1], [97, 2], [100, 2], [192, 2], [193, 3]]) {
     const pcm = Float32Array.from({ length }, (_, i) => i < 96 ? 0.5 : 0.75);

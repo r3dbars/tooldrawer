@@ -15,7 +15,7 @@ export function openPanel(t, { site = false, decode = () => {}, host } = {}) {
   t.after(() => { panel.tool?.onDeactivate(); panel.tool?.dispose(); });
   createVoiceHarness(t, { chat: !site, workerBehavior(worker, { input }) {
     if (!input.prepare && panel.failure) worker.onmessage({ data: { error: panel.failure } });
-    else worker.onmessage({ data: { result: input.prepare ? {} : { text: panel.heard } } });
+    else worker.onmessage({ data: { result: input.prepare ? {} : { text: typeof panel.heard === "function" ? panel.heard(input) : panel.heard } } });
   } });
   // What this panel asks of a page and the voice panel does not.
   const create = document.createElement;

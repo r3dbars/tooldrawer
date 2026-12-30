@@ -4,7 +4,10 @@ import { createVoiceTool } from "../src/tools/voice.js";
 import { setHostSave } from "../src/tools/controls.js";
 import { checkReports } from "./reports.mjs";
 
-export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent, accepts = true, canSave = true } = {}) {
+// One browser tab's storage. Pass the same one twice to reload the page.
+export const tabStorage = () => { const kept = new Map(); return { kept, getItem: k => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: k => { kept.delete(k); } }; };
+
+export function createVoiceHarness(t, { chat = false, search = "", workerBehavior, grokVoice, sent, accepts = true, canSave = true, storage = tabStorage(), trialVoices, onResult } = {}) {
   const restore = [];
   const stub = (name, value) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
@@ -178,6 +181,7 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
     matchMedia: () => ({ matches: false }),
   };
   stub("window", win);
+  stub("sessionStorage", storage);
   stub("self", win);
   stub("top", chat ? {} : win);
   stub("location", loc);
@@ -206,14 +210,14 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
   const appEl = new El("div");
   const statuses = [];
   tool = createVoiceTool({
-    container, appEl, deviceSpeech,
+    container, appEl, deviceSpeech, trialVoices,
     onStatus: s => statuses.push(s),
     isConnected: () => chat,
     isStandalone: () => !chat,
     browserLink: () => { const a = new El("a"); a.textContent = "tooldrawer.app"; a.origin = loc.origin; return a; },
     isChatGPT: () => false,
     canDownload: () => canSave,
-    grokVoice,
+    grokVoice, onResult,
     voiceLinkOpener: () => () => {},
     onSendToHost: message => { sent?.push(message); return accepts; },
   });

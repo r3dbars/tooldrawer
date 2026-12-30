@@ -110,3 +110,49 @@ for (const end of ["cancelled", "failed"]) {
     ]);
   });
 }
+
+test("an empty file cannot take credit for a retained image", async t => {
+  let saved;
+  setHostSave(async (blob, _name, report, info) => {
+    report("requested", info);
+    saved = await blob.text();
+    report("host_confirmed", { ms: 1 });
+    return true;
+  });
+  t.after(() => setHostSave(undefined));
+  stubNeed(t, tool, async (ctx, [file]) => {
+    const button = document.createElement("button");
+    button.onclick = () => save(file, "result.png");
+    ctx.show(button);
+  });
+  const { drawer, body } = setupStudio(t);
+  t.after(() => drawer.dispose());
+  opened(tool, "route");
+  const rows = [];
+  t.after(onDiagnostic(({ event, action, fields }) => rows.push({ event, action, ...fields })));
+  drawer.acceptFiles([new File(["pixels"], "original.png", { type: "image/png" })]);
+  await until(() => body.children.length && !body.inert);
+  drawer.acceptFiles([new File([], "empty.png", { type: "image/png" })]);
+  body.children[0].click();
+  await until(() => saved !== undefined);
+  assert.equal(saved, "pixels");
+  const [first, rejected] = rows.filter(e => e.event === "run_started");
+  assert.equal(rows.find(e => e.event === "error").run, rejected.run);
+  assert.deepEqual(rows.filter(e => e.event === "export").map(e => [e.run, e.workflow]),
+    [[first.run, first.run], [first.run, first.run]]);
+  assert.deepEqual(rows.filter(e => e.event === "ttfv").map(e => e.run), [first.run]);
+  assert.doesNotMatch(JSON.stringify(rows), /pixels|original\.png|empty\.png/);
+});
+
+test("Retry after visible draft words cannot claim a second first value", t => {
+  const rows = capture(t);
+  inputGiven("transcribe", "drop");
+  const finish = begin("transcribe", "file");
+  firstValue("transcribe", "first_words");
+  finish("failed");
+  inputGiven("transcribe", "drop", { keep: true });
+  const retry = begin("transcribe", "file", { retry: true });
+  firstValue("transcribe", "first_words");
+  retry("ready");
+  assert.equal(rows.filter(e => e.event === "ttfv").length, 1);
+});

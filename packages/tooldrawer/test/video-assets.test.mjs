@@ -71,7 +71,13 @@ test("a failed or altered download never tries another host or keeps the file", 
   await assert.rejects(load({ waits }), { code: "network_error" });
   assert.deepEqual(urls, Array(3).fill(asset.url));
   answer = () => new Response(Buffer.alloc(body.length));
-  await assert.rejects(load({ waits }), /integrity/);
+  await assert.rejects(load({ waits }), (error) => {
+    assert.equal(error.message, "The model for this tool could not be downloaded.");
+    assert.match(error.hint, /arrived damaged/);
+    assert.match(error.details.cause, /integrity/, "the details keep what went wrong");
+    assert.ok(error.details.fileName);
+    return true;
+  });
   answer = () => new Response(null, { status: 404 });
   urls.length = 0;
   await assert.rejects(load({ waits }), { status: 404 });

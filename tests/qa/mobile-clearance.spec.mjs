@@ -1,5 +1,6 @@
 import { websiteApps } from "../../src/website.js";
 import { test, expect, rpc } from "./fixture.mjs";
+import { reframeReady } from "./helpers/reframe.mjs";
 import { routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
 
 // Simulated iOS 27 Safari floating bottom liquid-glass pill occlusion (~96px).
@@ -194,9 +195,18 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
       for (const id of Object.keys(websiteApps)) {
         await openTool(desktopPage, id);
         await expect(desktopPage.locator("body")).toHaveCSS("padding-bottom", "32px");
-        // Reframe shows two previews side by side.
-        await expect(desktopPage.locator("#app")).toHaveCSS("max-width", id === "reframe-video" ? "832px" : "648px");
+        // Every first screen is as wide as the next, so the top bar does not jump between tools.
+        await expect(desktopPage.locator("#app")).toHaveCSS("max-width", "648px");
       }
+
+      // Reframe Video makes room once there is a video, to show two previews side by side.
+      await openTool(desktopPage, "reframe-video");
+      const reframe = desktopPage.getByRole("main");
+      await expect(desktopPage.locator("#app")).toHaveCSS("max-width", "648px");
+      await reframe.getByRole("button", { name: "Try a sample", exact: true }).click();
+      await reframeReady(reframe, 60_000);
+      await expect(desktopPage.locator("#app")).toHaveCSS("max-width", "832px");
+      await expect(desktopPage.locator("body")).toHaveCSS("padding-bottom", "32px");
 
       await desktopPage.goto("/install", { waitUntil: "networkidle" });
       const installPad = await desktopPage.evaluate(() => parseFloat(getComputedStyle(document.querySelector("footer.foot")).paddingBottom));

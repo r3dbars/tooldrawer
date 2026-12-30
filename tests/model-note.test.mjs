@@ -26,7 +26,7 @@ class Element extends EventTarget {
     super();
     Object.assign(this, { tag, children: [], attributes: {}, className: "", text: "", hidden: false, isConnected: true, style: {} });
     const names = new Set();
-    this.classList = { contains: n => names.has(n), remove: n => names.delete(n), toggle: (n, on) => on ? names.add(n) : names.delete(n) };
+    this.classList = { contains: n => names.has(n), remove: (...all) => all.forEach(n => names.delete(n)), toggle: (n, on) => on ? names.add(n) : names.delete(n) };
   }
   get textContent() { return this.text + this.children.map(c => typeof c === "string" ? c : c.textContent).join(""); }
   set textContent(value) { this.children = []; this.text = value; }
@@ -61,7 +61,10 @@ function page(t, saved, tool = {}, id = "edit-video", engine) {
       const entries = buckets.get(name);
       return {
         keys: async () => [...entries.keys()].map(url => ({ url })),
-        delete: async r => entries.delete(r.url ?? r),
+        delete: async (r, { ignoreSearch } = {}) => {
+          const url = r.url ?? r, same = [...entries.keys()].filter(key => key === url || (ignoreSearch && key.split("?")[0] === url));
+          return same.map(key => entries.delete(key)).length > 0;
+        },
         match: async url => entries.get(url)?.clone(),
         put: async (url, response) => {
           if (url === storage.fullAt) throw new DOMException("Full", "QuotaExceededError");
@@ -207,6 +210,7 @@ test("captions needs all encoder parts and Delete clears those parts without tou
   await until(() => !remove.hidden);
   assert.doesNotMatch(note.textContent, /Ready/);
   entries.set(urls.at(-1), new Response(""));
+  entries.set(speech[0] + "?td-block=0", new Response(""));
   const complete = mount("add-captions");
   await until(() => complete.note.textContent.includes("Ready on this device"));
   await complete.remove.onclick();
@@ -293,4 +297,11 @@ test("a finished job clears the download size, even when a file could not be sav
   await until(() => !/580/.test(note.textContent));
   refreshModelNote("cleared");
   await until(() => /580 MB download/.test(note.textContent));
+});
+
+test("a job that never loaded the model leaves the download size in place", async t => {
+  const { note } = page(t);
+  refreshModelNote(undefined);
+  await new Promise(r => setTimeout(r, 20));
+  assert.match(note.textContent, /580 MB download/);
 });

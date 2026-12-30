@@ -79,6 +79,9 @@ export function openLoads(events) {
   return [...seen].filter(id => !ended.has(id));
 }
 
+// The browser increments before sending. Zero is never an emitted sequence.
+export const validSequence = seq => Number.isSafeInteger(seq) && seq > 0 && seq <= eventSchema.numeric.seq;
+
 // Coverage captures one page. Batches may arrive out of order, so join by
 // attempt and use the page sequence, not arrival time. Model preload and the
 // device snapshot belong to the page and need no run ID.
@@ -91,10 +94,10 @@ function runEvidence(events, id, surface, qaRun) {
   const byRun = new Map(starts.filter(samePage).map(s => [s.run, s]));
   // Repeated deliveries keep their event ID. A distinct start for the same
   // run is ambiguous even when both starts precede its only ending.
-  const ambiguous = starts.some(s => !samePage(s) || byRun.get(s.run).id !== s.id);
+  const ambiguous = starts.some(s => !validSequence(s.seq) || !samePage(s) || byRun.get(s.run).id !== s.id);
   const afterStart = e => {
     const start = byRun.get(e.run);
-    return samePage(e) && Number.isInteger(start?.seq) && Number.isInteger(e.seq) && e.seq > start.seq;
+    return samePage(e) && validSequence(start?.seq) && validSequence(e.seq) && e.seq > start.seq;
   };
   const reported = mine.filter(e => e.event === "run_finished" && samePage(e));
   const ends = reported.filter(afterStart);
@@ -116,7 +119,12 @@ function runEvidence(events, id, surface, qaRun) {
     if (starts.length && !afterStart(e)) return false;
     return !ends.length || successes.has(e.run);
   });
-  return { mine, starts, first, samePage, ambiguous, ends, successes, unpaired, conflicts, values, goodValue };
+  // A later batch may contain the earliest start or the snapshot itself.
+  const snaps = events.filter(e => e.event === "capability" && e.action === "snapshot");
+  const leads = first && snaps.some(s => samePage(s) && validSequence(s.seq) &&
+    starts.every(start => validSequence(start.seq) && s.seq < start.seq));
+  const capability = !first || !snaps.length ? "missing" : leads ? "ok" : "invalid";
+  return { mine, starts, capability, samePage, ambiguous, ends, successes, unpaired, conflicts, values, goodValue };
 }
 
 // Has one tool's page sent everything its sample will send? Every run it started has finished,
@@ -124,8 +132,8 @@ function runEvidence(events, id, surface, qaRun) {
 // model: the Voice example plays a recorded take while the model the panel prepares on open is
 // still loading. Closing the page then would cut that load off before its ready mark.
 export function settledWeb(events, id, { surface, qaRun } = {}) {
-  const { starts, samePage, ambiguous, unpaired, conflicts, goodValue } = runEvidence(events, id, surface, qaRun);
-  return starts.length > 0 && !ambiguous && !unpaired.length && !conflicts.length && goodValue
+  const { starts, capability, samePage, ambiguous, unpaired, conflicts, goodValue } = runEvidence(events, id, surface, qaRun);
+  return starts.length > 0 && capability === "ok" && !ambiguous && !unpaired.length && !conflicts.length && goodValue
     && openLoads(events.filter(samePage)).length === 0;
 }
 
@@ -147,14 +155,11 @@ function judgePage(tool, events, surface, qaRun) {
   //    a basic event with any field outside the contract is invalid, not trimmed.
   const rejected = events.filter(e => e.basic !== true || e.surface !== surface || !validRawEvent(e));
   set("valid", events.length && !rejected.length ? "ok" : events.length ? "invalid" : "missing", rejected.map(label));
-  const { mine, starts, first, samePage, ambiguous, ends, successes, unpaired, conflicts, values, goodValue } =
+  const { mine, starts, capability, samePage, ambiguous, ends, successes, unpaired, conflicts, values, goodValue } =
     runEvidence(events, id, surface, qaRun);
   set("tool_opened", mine.some(e => e.event === "tool_opened" && samePage(e)) ? "ok" : "missing");
   set("run_started", !starts.length ? "missing" : ambiguous ? "invalid" : "ok");
-  // The device snapshot of the first run's visit, queued ahead of that run's start.
-  const snaps = events.filter(e => e.event === "capability" && e.action === "snapshot");
-  const leads = snaps.some(s => samePage(s) && events.indexOf(s) < events.indexOf(first));
-  set("capability", !first || !snaps.length ? "missing" : leads ? "ok" : "invalid", leads || !first ? [] : ["capability/snapshot after run_started"]);
+  set("capability", capability, capability === "invalid" ? ["capability/snapshot order unverified"] : []);
   set("run_finished", !starts.length || !ends.length ? "missing" : unpaired.length ? "invalid" : "ok",
     unpaired.map(s => "unfinished/" + action(s)));
   const bad = ends.filter(e => !RUN_RESULTS.includes(e.action) || (FAILURE.includes(e.action) && !e.problem));

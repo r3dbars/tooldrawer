@@ -25,8 +25,7 @@ export function loadTool(id) {
         return;
       }
       if (id === "voice") {
-        const m = await import("./voice.js");
-        def.mount = m.createVoiceTool;
+        def.mount = await (await import("./voice.js")).siteVoiceTool();
         return;
       }
       if (id === "transcribe") {

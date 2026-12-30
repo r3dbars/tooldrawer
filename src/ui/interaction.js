@@ -9,6 +9,8 @@ export function install({ metric, reporting, control }) {
     doc.addEventListener("change", e => {
       if (!reporting() || !e.isTrusted) return;
       const el = e.target;
+      // Capture runs before the opt-out handler. Do not flush a batch with the opt-out itself.
+      if (el.matches?.("#basic-choice,#usage-choice,.td-panel-metrics")) return;
       if (el.type === "file" && el.files?.length)
         interaction("file_picked", {files:Math.min(1000, el.files.length)});
       else if (el.matches?.("select,input[type=checkbox],input[type=radio],input[type=range]"))
@@ -24,7 +26,7 @@ export function install({ metric, reporting, control }) {
     doc.addEventListener("click", e => {
       if (!reporting() || !e.isTrusted) return;
       const el = e.target.closest?.("a,button,[role=button]");
-      if (!el) return;
+      if (!el || el.closest?.("#td-panel-diagnostics")) return;
       interaction(el.tagName === "A" ? "link" : "button");
       // Named controls only: a developer label from data-td-control or the id.
       try {

@@ -73,17 +73,30 @@ test("typing and navigation keep the library open until Enter on a match or brow
 test("the clear button shows only with a search and brings every tool back", t => {
   const { panel, type } = openLibrary(t);
   const actions = [];
-  t.after(onDiagnostic(({ action }) => actions.push(action)));
+  t.after(onDiagnostic(({ action, fields }) => {
+    if (action?.startsWith("library.search")) actions.push({ action, fields });
+  }));
+  const titles = () => panel.querySelectorAll(".lib-open").map(row => row.textContent);
+  const before = titles();
+  assert.ok(before.length > 1);
   const clear = panel.querySelector(".dr-clear"), input = panel.querySelector("input");
-  input.focus = () => {};
+  let focused;
+  input.focus = () => { focused = input; };
   assert.equal(clear.hidden, true);
-  type("captions");
+  type("quarterly voice memo");
+  input.onchange();
   assert.equal(clear.hidden, false);
   clear.onclick();
   assert.equal(input.value, "");
   assert.equal(clear.hidden, true);
-  assert.equal(panel.querySelector("h3").textContent, "Start here");
-  assert.ok(actions.includes("library.search_clear"));
+  assert.equal(panel.querySelectorAll(".lib-open").length, startingTools.length);
+  assert.equal(panel.querySelector("h3"), null);
+  assert.ok(focused === input);
+  assert.deepEqual(titles(), before);
+  assert.deepEqual(actions.map(e => e.action), ["library.search", "library.search_clear"]);
+  assert.equal(actions[0].fields.chars, "quarterly voice memo".length);
+  assert.deepEqual(actions[1].fields, {});
+  assert.doesNotMatch(JSON.stringify(actions), /quarterly/i);
 });
 
 test("an empty list says whether the search or the list is empty", t => {

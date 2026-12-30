@@ -39,7 +39,7 @@
 //                             a video tool: Chrome cannot save an MP4 and FFmpeg lacks a
 //                             part. Only that tool's scenarios are then skipped.
 //   --npm-cache <dir>         npm cache for the install (use an empty dir for a cold install)
-//   --work-dir <dir>          Scratch directory (default: a new temp directory)
+//   --work-dir <dir>          Scratch directory with no existing cache (default: a new temp directory)
 //   --keep                    Keep the scratch directory (it is kept on failure)
 //   --report <file>           JSON report path (default: dist/local-package/report-<os>-<arch>.json)
 //
@@ -49,7 +49,7 @@
 import { readGitState } from "./loop/contracts.mjs";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -283,7 +283,17 @@ async function main() {
     npxCache: path.join(work, "npx-cache"),
     npxRun: path.join(work, "npx-run"),
   };
-  for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true });
+  // The corruption and clear checks must own the cache. Recursive mkdir would
+  // accept a link to shared QA models, and the empty-cache check is nonfatal.
+  await mkdir(work, { recursive: true });
+  if ((await lstat(work)).isSymbolicLink()) refuse("Choose a new --work-dir without a symlink.", import.meta);
+  try {
+    await mkdir(dirs.cache);
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    refuse("Choose a new --work-dir. Its cache folder already exists.", import.meta);
+  }
+  for (const dir of Object.values(dirs)) if (dir !== dirs.cache) await mkdir(dir, { recursive: true });
   const netLog = path.join(work, "network.jsonl");
   report.workDir = work;
   log(`ToolDrawer package verification on ${process.platform}-${process.arch}, Node ${process.version}`);

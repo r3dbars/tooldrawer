@@ -10,7 +10,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(setI
 function page(t) {
   const old = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", {
-    value: { createElement: tag => new Element(tag) },
+    value: { createElement: tag => new Element(tag), querySelector: () => null },
     configurable: true,
     writable: true,
   });
@@ -55,6 +55,83 @@ test("nextSteps is absent without openLocal, and a press opens the File it was g
   assert.equal(opened.length, 1);
   assert.equal(opened[0].id, "reframe-video");
   assert.equal(opened[0].payload, file);
+});
+
+test("a declined or failed export returns lost keyboard focus to the pressed key for retry", async t => {
+  page(t);
+  document.body = new Element("body");
+  document.hasFocus = () => true;
+  let task;
+  const opened = [], file = new File(["clip"], "clip.mp4");
+  const row = nextSteps({ openLocal: id => opened.push(id) }, [
+    { id: "add-captions", label: "Add captions" }, { id: "reframe-video", label: "Reframe" },
+  ], () => task.promise);
+  for (const key of row.children) {
+    key.focus = () => { if (!key.disabled) document.activeElement = key; };
+    key.focus();
+    task = Promise.withResolvers();
+    const pending = key.onclick();
+    assert.ok(key.disabled);
+    document.activeElement = document.body; // Chromium blurs a disabled key on the next frame.
+    if (key === row.children[0]) task.resolve(null);
+    else task.reject(new Error("export failed"));
+    await pending;
+    assert.equal(document.activeElement, key);
+    task = Promise.withResolvers();
+    const retry = key.onclick();
+    document.activeElement = document.body;
+    task.resolve(file);
+    await retry;
+    assert.equal(document.activeElement, document.body, "a successful handoff owns focus");
+  }
+  assert.deepEqual(opened, ["add-captions", "reframe-video"]);
+});
+
+test("a failed handoff leaves another focus target, dialog or newer request alone", async t => {
+  page(t);
+  document.body = new Element("body");
+  const tasks = [], controller = new AbortController();
+  let interrupt, modal = false, active = true;
+  document.hasFocus = () => active;
+  document.querySelector = selector => selector === "dialog[open]" && modal;
+  const ctx = { activation: 0, signal: controller.signal, onInterrupt(fn) { interrupt = fn; }, openLocal() {} };
+  const row = nextSteps(ctx, [{ id: "add-captions", label: "Add captions" }], () => {
+    const task = Promise.withResolvers();
+    tasks.push(task);
+    return task.promise;
+  });
+  const key = row.children[0];
+  key.focus = () => assert.fail("focus was taken back");
+  function start(focused = true) {
+    document.activeElement = focused ? key : document.body;
+    const pending = key.onclick();
+    document.activeElement = document.body;
+    return pending;
+  }
+  const late = start();
+  interrupt();
+  const newer = start(false);
+  tasks.shift().resolve(null);
+  await late;
+  assert.equal(key.disabled, true);
+  tasks.shift().resolve(null);
+  await newer;
+
+  for (const move of [
+    () => { document.activeElement = new Element("button"); },
+    () => { modal = true; },
+    () => { active = false; },
+    () => { ctx.activation++; },
+    () => interrupt(),
+    () => controller.abort(),
+  ]) {
+    const pending = start();
+    move();
+    tasks.shift().resolve(null);
+    await pending;
+    modal = false;
+    active = true;
+  }
 });
 
 test("a delayed handoff cannot reopen a tool after leaving or replacing the source", async t => {
@@ -144,4 +221,28 @@ test("a delayed tool load honors the last choice and the source that made the fi
   send("latest.png");
   await flush();
   assert.deepEqual(calls, ["latest.png"]);
+
+  // The second press comes before the first tool loads, but preparing its
+  // file takes longer. The shell hasn't received the second file yet.
+  const cleanup = toolById("clean-audio"), original = cleanup.mount;
+  t.after(() => { cleanup.mount = original; });
+  cleanup.mount = null;
+  state.activeTab = "remove-music";
+  state.mountedTools.set(state.activeTab, source);
+  const second = Promise.withResolvers();
+  const voice = new File(["voice"], "voice.wav", { type: "audio/wav" });
+  const row = nextSteps({
+    openLocal: (id, file, current) => withToolCode(id, () => calls.push(id), "panel", current),
+  }, [
+    { id: "clean-audio", label: "Clean up voice" },
+    { id: "transcribe", label: "Transcribe" },
+  ], step => step.id === "clean-audio" ? voice : second.promise);
+  const first = row.children[0].onclick();
+  await Promise.resolve(); // File ready, withToolCode still awaiting loadTool.
+  const pending = row.children[1].onclick();
+  await first;
+  await flush();
+  second.resolve(voice);
+  await pending;
+  assert.deepEqual(calls, ["latest.png", "transcribe"]);
 });

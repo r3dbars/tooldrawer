@@ -147,7 +147,7 @@ test("@transcribe @error Retry is offered for a file or the sample only when the
   let blocked = true;
   await context.route(/huggingface\.co|models\.tooldrawer\.app/, route => blocked ? route.abort() : route.fallback());
   await page.goto("/transcribe");
-  const recovery = page.locator("#tx-recovery"), retry = recovery.getByRole("button", { name: "Retry", exact: true });
+  const recovery = page.locator("#tx-recovery"), retry = recovery.getByRole("button", { name: / again$/ });
   await page.locator("#tx-sampleBtn").click();
   await expect(retry).toBeVisible({ timeout: 60_000 });
   await expect(recovery.getByRole("button", { name: "Discard" })).toBeHidden();

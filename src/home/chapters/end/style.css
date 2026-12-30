@@ -45,7 +45,7 @@
 .end li i{display:block;height:min(10.400*var(--v),48cqh)}
 .end li a>span{
   display:block;margin-top:calc(1*var(--v));text-wrap:balance;
-  font-size:clamp(15px,1.110vw,24px);line-height:1.200;letter-spacing:-.015em;font-weight:560;
+  font-size:clamp(14px,1.110vw,24px);line-height:1.200;letter-spacing:-.015em;font-weight:560;
   text-decoration:underline 1px transparent;text-underline-offset:.25em;
 }
 @media(hover:hover){.end li a:hover>span{text-decoration-color:currentColor}}
@@ -92,7 +92,7 @@
 @media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:950px){.end li br{display:inline}}
 @media(max-height:519px) and (min-aspect-ratio:1/1) and (max-width:600px){
   .end .do{gap:12px}
-  .end .do .btn{padding:0 14px;font-size:15px}
+  .end .do .btn{padding:0 14px;font-size:14px}
   .end ul{grid-template-columns:repeat(3,1fr) 1.300fr 1fr 1.600fr 1fr 1fr;column-gap:4px}
 }
 
@@ -175,18 +175,18 @@ html:not(.flat).js .end .plain{display:none}
 
 @media(max-width:699px) and (max-aspect-ratio:1/1){
   .end .do{flex-direction:row-reverse;align-items:center;gap:8px}
-  .end .do .btn{flex:1 1 0;font-size:clamp(14px,3.8vw,15px);padding-inline:8px;min-height:50px}
+  .end .do .btn{flex:1 1 0;font-size:14px;padding-inline:8px;min-height:50px}
 }
 
 @media(max-width:900px) and (min-aspect-ratio:1/1){
   .end .do{gap:10px}
-  .end .do .btn{font-size:15px;padding-inline:18px}
+  .end .do .btn{font-size:14px;padding-inline:18px}
 }
 
 /* On the narrowest phones the brush would touch the headline, so the tools are a little smaller and start lower. */
 @media(max-width:349px) and (max-aspect-ratio:1/1){
   .end ul{top:calc(var(--top) + var(--big) + 12px);left:6px;right:6px;grid-template-columns:72fr 112fr 84fr 84fr}
-  .end li a>span{font-size:12.5px}
+  .end li a>span{font-size:12px}
   .end li i{height:23cqh}
 }
 @media(max-width:519px) and (max-height:519px) and (min-aspect-ratio:1/1){

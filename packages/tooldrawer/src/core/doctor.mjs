@@ -139,7 +139,7 @@ export function scoreTool({
   platformOk = true,
   cacheWritable = true,
   diskLow = false,
-  runtime, freeBytes, missingBytes = 0, voice, inputTypes, scriptCaptions,
+  runtime, installed = runtime, freeBytes, missingBytes = 0, voice, inputTypes, scriptCaptions,
   native = undefined,
   video = undefined,
 } = {}) {
@@ -151,9 +151,9 @@ export function scoreTool({
   const noteWarn = (id, fix) => { warnings.push(id); if (fix) warningFixes.push(fix); };
 
   if (!nodeOk) noteBlock("node", `Install Node ${MIN_NODE} or newer.`);
+  const repair = installed && runtimeFix(tool, installed);
+  if (repair) noteBlock("runtime", repair);
   if (runtime) {
-    const repair = runtimeFix(tool, runtime);
-    if (repair) noteBlock("runtime", repair);
     if (freeBytes >= 0 && missingBytes > freeBytes) {
       noteBlock("disk", `Insufficient space. Make room for about ${Math.ceil(missingBytes / 1e6)} MB of model files or change TOOLDRAWER_CACHE_DIR.`);
     }
@@ -326,7 +326,8 @@ export async function runDoctor({
     site = DEFAULT_SITE;
     checkVideo = checkNative = null;
   }
-  const runtime = readOnly ? await runtimeCheck() : null;
+  const installed = await runtimeCheck();
+  const runtime = readOnly ? installed : null;
   const problems = [];
   const note = (check, status, message, hint = null) => problems.push({ check, status, message, hint });
   const inspectOne = async (key, file, opts = {}) => {
@@ -397,6 +398,7 @@ export async function runDoctor({
   const chromeBlocksDownload = (t) =>
     Boolean(VIDEO_CLI.has(t.tool) && support?.error && !supportsNativeVideo(t.tool, video.native) && !(t.tool === "reframe-video" && video.canReframeAac));
   for (const t of readOnly ? [] : missing) {
+    if (runtimeFix(t.tool, installed)) continue;
     const mb = sizes.get(t.tool);
     const sizeChecked = t.verified === null;
     note("models", "warn", `${t.tool}: ${sizeChecked ? t.found : t.verified} of ${t.files} model files ${sizeChecked ? "found" : "verified"} in the cache.`,
@@ -494,8 +496,8 @@ export async function runDoctor({
       : video,
   };
   const toolsReady = inventory.map(entry => {
-    const result = toolReadiness(entry, { ...scoreEnv, runtime, freeBytes });
-    if (readOnly && result.fix) note("tools", "warn", `${result.tool} (${result.models} models).`, result.fix);
+    const result = toolReadiness(entry, { ...scoreEnv, runtime, installed, freeBytes });
+    if ((readOnly || result.blockers.includes("runtime")) && result.fix) note("tools", "warn", `${result.tool} (${result.models} models).`, result.fix);
     return result;
   });
   const summary = summarizeTools(toolsReady);

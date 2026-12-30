@@ -1,7 +1,7 @@
 // The files Edit Video's worker loads by name (scripts/edit-video-runtime.mjs).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -25,6 +25,19 @@ test("the runtime is pinned, built with the UI and kept out of Git", () => {
 
 test("the Worker route serves every runtime file", () => {
   for (const name of FILES) assert.ok(videoRuntimeType("/edit-video-runtime/" + name), name);
+});
+
+test("writeRuntime refuses a linked output folder before cleaning it", t => {
+  const root = mkdtempSync(path.join(tmpdir(), "td-runtime-link-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const shared = mkdtempSync(path.join(root, "shared-"));
+  const out = path.join(root, "video-runtime");
+  writeFileSync(path.join(shared, "sentinel.bin"), "keep");
+  symlinkSync(shared, out, "junction");
+  // The CLI build supplies a directory URL with a trailing separator.
+  assert.throws(() => writeRuntime({ "worker.js": Buffer.from("one") }, out + path.sep), /symlink/);
+  assert.deepEqual(readdirSync(shared), ["sentinel.bin"]);
+  assert.equal(readFileSync(path.join(shared, "sentinel.bin"), "utf8"), "keep");
 });
 
 test("writeRuntime removes old files, skips unchanged ones and refuses an asset Cloudflare would", () => {

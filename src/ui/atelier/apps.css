@@ -70,7 +70,7 @@
     --tile: 42px;
   }
   .standalone .intro :is(h1, h2) {
-    font-size: clamp(17px, 4vw, 20px);
+    font-size: clamp(18px, 4vw, 20px);
     font-weight: 560;
     letter-spacing: -0.042em;
     line-height: 1.25;
@@ -159,7 +159,7 @@
   }
   .standalone .studio .pick {
     border-width: 1px;
-    border-radius: 14px;
+    border-radius: 12px;
   }
   .standalone .add-btn,
   .standalone .hw-btn.primary {
@@ -168,14 +168,6 @@
     border-radius: var(--control-radius);
     box-shadow: none;
   }
-  .standalone #topbar .add-btn {
-    padding-inline: 14px;
-    background: #191a20;
-    color: #a9b9ff;
-    font-weight: 580;
-    border: 0;
-  }
-  .standalone #topbar .add-btn:hover { background: #343437; }
   .standalone .app .hw-btn:not(.primary) {
     color: var(--text);
   }
@@ -237,8 +229,8 @@
   }
   .standalone .app .voices summary #v-voiceMeta {
     color: var(--text);
-    font-size: 15px;
-    font-weight: 550;
+    font-size: 14px;
+    font-weight: 560;
   }
   .standalone .v-avatar {
     stroke: var(--text);
@@ -273,10 +265,6 @@
   }
 
   /* Tool switcher, connection sheet and supporting copy. */
-  .standalone .dz-ring i {
-    background: var(--blue);
-    box-shadow: 0 0 0 4px light-dark(#c3cbff, #1b22c4);
-  }
   /* The same neutral box and type as an error in the other tools. The alert role announces it. */
   .standalone .err {
     margin-inline: var(--pad);
@@ -305,7 +293,7 @@
   }
   .standalone #tool-guide :is(h2, h3) {
     font-size: 16px;
-    font-weight: 550;
+    font-weight: 560;
     letter-spacing: -0.02em;
   }
   .standalone #tool-guide :is(summary, h3, nav a) {
@@ -338,13 +326,6 @@
   }
 }
 
-@media screen and (min-width: 600px) {
-  body.standalone:has(
-      :is([data-panel="voice"], [data-panel="transcribe"]):not([hidden])
-    ) {
-    --page-width: 624px;
-  }
-}
 /* A chat host resizes the frame to the reported height. Keep the padding
    stable when the frame crosses the compact player height threshold. */
 @media screen {
@@ -361,12 +342,9 @@
 }
 .model-note a { color: inherit; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap }
 .model-note a:hover { color: var(--text) }
-.model-note span { position: relative; display: inline-block; white-space: nowrap }
-/* The dot sits in the widened space before the size. When the size wraps, that
-   space stays on the first line and the clip hides the dot. */
-.model-note { clip-path: inset(-6px -6px -6px -4px) }
-.model-note i { word-spacing: .65em }
-.model-note span::before { content: "·"; position: absolute; left: -8px }
+.model-note span { display: inline-block; white-space: nowrap }
+/* A wide space sets the size apart. When the size wraps, the space stays behind. */
+.model-note i { word-spacing: .8em }
 /* A download size puts the upscaler status on a second line on narrow
    phones. Start it there so it doesn't jump across the panel. */
 @media (max-width: 360px) {
@@ -381,82 +359,6 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-
-.image-compare { position: relative; min-width: 0 }
-.compare-frame {
-  position: relative;
-  width: min(100%, calc(52vh * var(--ratio)));
-  aspect-ratio: var(--ratio);
-  margin-inline: auto;
-  isolation: isolate;
-  overflow: hidden;
-  border-radius: 14px;
-  background: var(--well);
-  touch-action: none;
-  user-select: none;
-  cursor: ew-resize;
-}
-.compare-frame.still { touch-action: pan-y pinch-zoom }
-.compare-frame.waiting .compare-side { clip-path: none }
-.studio .compare-frame.checker { display: block; padding: 0; min-height: 0; box-shadow: none; border-radius: 14px }
-.compare-frame.magnified { cursor: grab }
-.compare-frame.magnified:active { cursor: grabbing }
-.compare-side { position: absolute; inset: 0; pointer-events: none }
-.compare-side:first-child { clip-path: inset(0 calc(100% - var(--split)) 0 0) }
-.compare-side:nth-child(2) { clip-path: inset(0 0 0 var(--split)) }
-.studio .compare-side canvas { display: block; width: 100%; height: 100%; max-height: none; object-fit: fill; transform: var(--view) }
-.compare-labels {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  width: min(100%, calc(52vh * var(--ratio)));
-  transform: translateX(-50%);
-  pointer-events: none;
-}
-.compare-label {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  border-radius: 8px;
-  padding: 5px 9px;
-  font: 550 12px/1.3 var(--sans);
-  color: white;
-  background: #101013bf;
-}
-.compare-label:nth-child(2) { left: auto; right: 10px }
-.compare-labels.beside .compare-label { left: auto; right: calc(100% + 10px); background: var(--card-2); color: var(--text) }
-.compare-labels.beside .compare-label:nth-child(2) { left: calc(100% + 10px); right: auto }
-/* No room beside it either: one word under the other. */
-.compare-labels.stacked .compare-label:nth-child(2) { top: 42px }
-.compare-divider {
-  position: absolute;
-  inset-block: 0;
-  /* The circle stays whole inside the picture. The line goes all the way. */
-  left: clamp(21px, var(--split), calc(100% - 21px));
-  z-index: 1;
-  width: 48px;
-  transform: translateX(-50%);
-  display: grid;
-  place-items: center;
-  cursor: ew-resize;
-}
-.compare-frame::after { content:""; position:absolute; inset-block:0; left:calc(var(--split) - 1px); width:2px; pointer-events:none; background:white; box-shadow:0 0 4px #0009 }
-.compare-divider span {
-  position: relative;
-  background: var(--blue);
-  color: white;
-  border-radius: 50%;
-  font: 600 22px/34px var(--sans);
-  text-align: center;
-  width: 34px;
-  box-shadow: 0 1px 6px #0005;
-}
-.compare-divider:focus-visible { outline: 0 }
-.compare-divider:focus-visible span { outline: 3px solid white; box-shadow: 0 0 0 5px #161616 }
-.compare-tools { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:10px }
-.compare-tools output { font:550 14px var(--sans); min-width:44px; text-align:center }
-.studio .compare-tools button.studio-btn { flex:none; min-width:44px; min-height:44px; padding:0 12px; font-size:20px }
-.studio .compare-tools button:last-child { margin-left:6px; font-size:14px }
 
 /* A plain progress line, in chat and on the website. */
 .standalone .studio progress {
@@ -478,7 +380,7 @@
   background: var(--blue);
 }
 .standalone .studio progress:not([value]) {
-  background: linear-gradient(90deg, transparent, var(--blue), transparent) 0 0/40% 100% no-repeat
+  background: linear-gradient(var(--blue) 0 0) 0 0/40% 100% no-repeat
     light-dark(#dedede, #2a2b33);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -515,12 +417,12 @@
   gap: 3px 12px;
   width: 100%;
   color: var(--text);
-  font: 550 14px/1.35 var(--sans);
+  font: 560 14px/1.35 var(--sans);
   text-align: left;
   white-space: normal;
 }
 .td-meter > :nth-child(2) {
-  font: 450 13px/1.35 var(--sans);
+  font: 400 13px/1.35 var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--mute);
   white-space: nowrap;
@@ -577,7 +479,7 @@
   padding-inline: 10px;
   color: var(--text);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   font: 500 13px var(--sans);
 }
@@ -617,7 +519,7 @@ body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
   width: 44px;
   height: 44px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 0;
   background: transparent;
   color: var(--mute);
@@ -637,16 +539,16 @@ body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
   overflow-wrap: anywhere;
 }
 .standalone .work-progress [role=progressbar] { grid-column: 1 / -1; margin-top: 9px }
-.standalone .work-progress > :nth-child(2) { color: inherit; font-weight: 550 }
+.standalone .work-progress > :nth-child(2) { color: inherit; font-weight: 560 }
 .standalone .work-progress.is-open > :nth-child(2) {
   color: var(--mute);
-  font-weight: 450;
+  font-weight: 400;
   font-size: 12px;
 }
 .work-progress [role=progressbar]:not([aria-valuenow]) i {
   width: 34%;
   margin-inline: auto;
-  background: linear-gradient(90deg,transparent,var(--blue) 42% 58%,transparent);
+  border-radius: inherit;
 }
 @media (prefers-reduced-motion: no-preference) {
   .work-progress [role=progressbar]:not([aria-valuenow]) i {
@@ -662,8 +564,9 @@ body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
 .standalone [data-panel="transcribe"] #tx-progDeck:has(.td-meter) {
   min-height: 66px;
   padding: 7px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  background: var(--field);
+  border: 1px solid light-dark(var(--line), transparent);
+  border-radius: 12px;
   gap: 12px;
 }
 .standalone [data-panel="voice"] .deck-top:has(.work-progress) {
@@ -687,7 +590,7 @@ body.standalone #app .tool-info.site-sound:has(.remove-model:not([hidden])) {
   padding: 0 11px;
   font: 500 13px var(--sans);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: transparent;
   text-decoration: none;
 }

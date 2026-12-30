@@ -27,7 +27,7 @@ async function checkCacheConfirmation(page, src) {
   const clearWith = async accept => {
     await clear.click();
     // The app checks saved models before the box opens. The click below waits for it.
-    const box = page.getByRole("dialog", { name: "discard Text to Speech audio" });
+    const box = page.getByRole("group", { name: "discard Text to Speech audio" });
     await box.getByRole("button", { name: accept ? "Clear" : "Keep them" }).click();
     await expect(box).toHaveCount(0);
   };
@@ -58,6 +58,7 @@ test("@voice pause, resume, export while playing, finish and replay", async ({ p
   expect(wav(bytes)).toBeCloseTo(first.duration, 2);
   expect((await playing(page)).src).toBe(first.src);
   await page.locator("#v-speed").click({clickCount:2});
+  expect(wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/))).toBeCloseTo(first.duration / 1.5, 2);
   await page.waitForFunction(() => player.ended);
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
   await play(page);
@@ -337,15 +338,86 @@ test("@voice @mobile words the voice cannot read are named, skipped and never bl
 
   await page.locator("#v-editBtn").click();
   await editor.fill("Привет, как дела?");
-  await play(page);
-  await expect(error).toHaveText("This voice reads English text only.");
-  await expect(note).toBeHidden();
+  // Nothing here can be read, so there is nothing to play or save, and the note says why.
+  await expect(page.locator("#v-playBtn")).toBeDisabled();
+  await expect(page.locator("#v-wavBtn")).toBeDisabled();
+  await expect(note).toHaveText("This voice reads English text only.");
   expect((await media(page)).paused).toBe(true);
-  await page.locator("#v-editBtn").click();
   await editor.fill("All English again.");
+  await expect(note).toBeHidden();
   await expect(error).toBeHidden();
   await play(page);
   await playing(page);
+});
+
+test("@voice @mobile a pressed sentence is the one you edit, and Play starts at the fix", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A script being made plays as it comes, on the audio clock and not in the player. Note the speech lined up there.
+  await page.addInitScript(() => {
+    window.lined = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (at = 0, skip = 0, ...rest) {
+      if (this.context.sampleRate === 24000 && this.buffer?.duration >= 1) lined.push(this.buffer.duration - skip);
+      return start.call(this, at, skip, ...rest);
+    };
+  });
+  await open(page);
+  const editor = page.locator("#v-editor"), sentence = n => page.locator("#v-reader .sent").nth(n - 1);
+  const line = n => `Line ${n} tells of a small boat and the gulls that followed it.`;
+  const script = Array.from({ length: 30 }, (_, i) => line(i + 1)).join(" ").replace("Line 9 ", "\n\nLine 9 ");
+  await page.locator("#v-editBtn").click();
+  await editor.fill(script);
+  await editor.press("Escape");
+  await sentence(20).click();
+  await expect(editor).toBeFocused();
+  // Selected, and on screen: what is above it fills less than the box has scrolled past plus its height.
+  const spot = await editor.evaluate(el => {
+    const chosen = el.value.slice(el.selectionStart, el.selectionEnd), { value, scrollTop: top, clientHeight: box, selectionStart, selectionEnd } = el;
+    const down = end => { el.value = value.slice(0, end); return el.scrollHeight; };
+    const result = { chosen, start: down(selectionStart) - top, end: down(selectionEnd) - top, box };
+    el.value = value;
+    return result;
+  });
+  expect(spot.chosen).toBe(line(20));
+  expect(spot.start).toBeGreaterThan(20);
+  expect(spot.end).toBeLessThanOrEqual(spot.box);
+  await fits(page);
+
+  const short = Array.from({ length: 8 }, (_, i) => line(i + 1)).join(" ");
+  await editor.fill(short);
+  const before = wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/));
+  await page.locator("#v-editBtn").click();
+  await editor.fill(short.replace("Line 6 tells", "Line 6 speaks"));
+  // Every sentence that is lit from here on.
+  await page.evaluate(() => {
+    window.lit = [];
+    lined.length = mediaLog.length = 0;
+    const reader = document.querySelector("#v-reader");
+    new MutationObserver(() => {
+      const n = [...reader.querySelectorAll(".sent")].findIndex(s => s.classList.contains("active")) + 1;
+      if (n && lit.at(-1) !== n) lit.push(n);
+    }).observe(reader, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+  });
+  await play(page);
+  await expect(sentence(6)).toHaveClass(/active/, { timeout: 60_000 });
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  // It reads on from the fix to the end, and never lights a sentence before it.
+  await expect(sentence(8)).toHaveClass(/active/, { timeout: 60_000 });
+  expect(await page.evaluate(() => lit)).toEqual([6, 7, 8]);
+  await expect.poll(() => page.evaluate(() => {
+    const [m, s] = document.querySelector("#v-cur").innerText.split(":").map(Number);
+    return m * 60 + s;
+  })).toBeGreaterThan(before / 2);
+  // The file still holds every sentence.
+  await expect(page.locator("#v-wavBtn")).not.toHaveAttribute("data-saved", /.*/);
+  expect(Math.abs(wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/)) - before)).toBeLessThan(1.5);
+  // What was sounded is the last three sentences of eight, on whichever of the two it played.
+  const sounded = await page.evaluate(() => {
+    const player = mediaLog.find(x => x.event === "playing");
+    return lined.reduce((sum, x) => sum + x, 0) + (player ? player.duration - player.time : 0);
+  });
+  expect(sounded).toBeGreaterThan(before / 4);
+  expect(sounded).toBeLessThan(before / 2);
 });
 
 // Optional focused repro, using a sanitized local example. Never put customer text in a URL.
@@ -365,7 +437,7 @@ if (process.env.QA_TEXT_FILE) {
     for (let i = 0; i < ["1","1.25","1.5","0.8"].indexOf(process.env.QA_SPEED || "1"); i++) await page.locator("#v-speed").click();
     const seconds = wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/));
     await play(page);
-    expect((await playing(page)).duration).toBeCloseTo(seconds, 2);
+    expect((await playing(page)).duration).toBeCloseTo(seconds * Number(process.env.QA_SPEED || 1), 2);
     await info.attach("script-playback.png", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
     await play(page);
     await play(page);
@@ -383,7 +455,7 @@ test.describe("Touch playback", () => {
     const still = await save.boundingBox();
     await speed.tap();
     await expect(note).toBeVisible();
-    await expect(note).toHaveText("Saves at 1×");
+    await expect(note).toHaveText("Saves at 1.25×");
     const [n, s] = [await note.boundingBox(), await save.boundingBox()];
     expect(n.y + n.height).toBeLessThanOrEqual(s.y);
     expect(s).toEqual(still);

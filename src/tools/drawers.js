@@ -1,4 +1,4 @@
-import { MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_VIDEO_MINUTES } from "./limits.js";
+import { MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES, MAX_VIDEO_MINUTES } from "./limits.js";
 
 // Names a tool used before it took its current one. Saved prompts, host
 // payloads and searches can still use them, so they keep resolving.
@@ -72,8 +72,8 @@ export const DRAWERS = [
     keywords: "clean noise noisy mic denoise hiss podcast recording remove reduce reduction suppress static",
     examplePrompt: "Clean up a noisy voice memo",
     accept: media,
-    pick: "Choose file",
-    formats: "WAV, MP3, M4A or video",
+    pick: "Choose a recording",
+    formats: `WAV, MP3, M4A or video, up to ${MAX_CLEAN_AUDIO_HOURS} hours`,
   }),
   {
     ...drawer({
@@ -173,8 +173,8 @@ export const DRAWERS = [
       keywords: "remove music soundtrack vocal vocals instrumental isolate voice separate song stem karaoke dialogue background music",
       examplePrompt: "Remove the background music from my podcast recording and keep the voice",
       accept: media,
-      pick: "Choose file",
-      formats: `WAV, MP3, M4A or video, up to ${MAX_REMOVE_MUSIC_MINUTES} min`,
+      pick: "Choose a recording",
+      formats: `WAV, MP3, M4A or video, up to ${MAX_REMOVE_MUSIC_MINUTES} minutes`,
     }),
     size: DOWNLOAD_SIZE["remove-music"],
   },
@@ -189,8 +189,8 @@ export const DRAWERS = [
       examplePrompt: "Make this small photo bigger and sharper",
       accept: "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif",
       pick: "Choose a small photo",
-      // The limit is 600,000 pixels and 1,024 px a side. A size people can picture says it sooner.
-      formats: "JPG, PNG, WebP or HEIC, up to about 1,000 × 600 px",
+      // A phone's limit is 600,000 pixels. studio.js names a size people can picture there.
+      formats: "JPG, PNG, WebP or HEIC, up to 1,024 × 1,024 px",
     }),
   },
 ];

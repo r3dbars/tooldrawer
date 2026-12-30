@@ -172,7 +172,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
         dictionary = dict;
         graph = trial.graph;
         inferenceStart = performance.now();
-        const result = await speak(input.text, input.voice, voice, inferenceStart, () => weightWait, compact);
+        const result = await speak(input, voice, inferenceStart, () => weightWait, compact);
         if (!verified) throw Error("Unverified progressive voice");
         return result;
       } catch (error) {
@@ -207,10 +207,9 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
       await loaded;
     }
     if (input.prepare) return {};
-    const { text, voice } = input;
     const began = performance.now();
     try {
-      return await speak(text, voice, voiceTask, began);
+      return await speak(input, voiceTask, began);
     } catch (error) {
       if (!isAbort(error, signal)) recordError("model_infer", error, "kokoro", {backend:"javascript"});
       throw error;
@@ -263,7 +262,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
     timeline.mark("ready", {bytes_mb:files["onnx/model_quantized.onnx"].bytes / 1e6});
   }
 
-  async function speak(text, voice, voiceTask, began, weightWait, compact) {
+  async function speak({ text, voice, gain }, voiceTask, began, weightWait, compact) {
     if (!voices.has(voice)) {
       const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin"));
       voices.set(voice, floats(voiceBytes));
@@ -310,7 +309,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report,
       inferred = true;
       load?.mark("first_infer", compact ? {compact} : {}, performance.now() - began - (weightWait?.() ?? 0));
     }
-    const result = packVoice(samples, 24000);
+    const result = packVoice(samples, 24000, gain);
     // Words read letter by letter, for the card to show beside the script.
     // They go to the card only, never into a telemetry record.
     if (spelled.size) result.spelled = [...spelled.values()];

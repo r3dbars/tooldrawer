@@ -108,7 +108,7 @@ test("voice does not emit the panel mode event (panel-app.js owns it)", () => {
 
 test("voiceFailStage keeps the engine's stage and names the rest by how far the run got", () => {
   const offline = new TypeError("Failed to fetch");
-  assert.match(modelError(offline), /Could not download the local model/);
+  assert.match(modelError(offline), /The model couldn’t download/);
   assert.equal(errorFields(offline).err_code, "fetch_failed");
 
   assert.equal(voiceFailStage(Object.assign(new Error("x"), { stage: "model_verify" }), "load"), "model_verify");

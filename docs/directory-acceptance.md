@@ -22,7 +22,7 @@ In this checkout, `tools/list` returns **13 read-only calls** on `/mcp` (full) a
 | Remove Fillers & Pauses | edit_video | Try the sample in desktop Chrome. Remove fillers and shorten pauses. Reopen the MP4 or WebM: both “ums” are gone, the two-second pause is shorter, the length matches the panel, and picture and sound end together. |
 | Add Captions | add_captions | Use the sample in desktop Chrome. Edit a word and change the style. Check the first and last lines, the correction and speech timing in the saved video. |
 | Reframe Video | reframe_video | Try the sample in desktop Chrome, then a synthetic clip with two people, because the sample does not run the models. Change one scene to another face. Reopen the MP4 or WebM: it is 9:16, as long as the original, the frame follows the person talking, and picture and sound stay together. |
-| Find Video Moments | find_moments | Try the sample. Confirm Best moments ranks distinct scenes, run a text query and verify jumping to a thumbnail seeks the player and saving a frame or JSON matches the displayed timestamps. |
+| Find Video Moments | find_moments | Try the sample. Confirm Best moments ranks distinct scenes, run a text query and verify jumping to a thumbnail seeks the player and saving a frame or the list matches the displayed timestamps. |
 | Identify Speakers | identify_speakers | Try the sample. Play each speaker's voice sample, rename Speaker 1, verify turns update globally and reopen the saved JSON, SRT or VTT file. |
 | Remove Background Music | remove_music | Try the sample. Flip between Voice only, Original and Music only at the same timestamp, then reopen the saved voice WAV and confirm background music is reduced. |
 

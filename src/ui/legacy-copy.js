@@ -11,6 +11,9 @@ export function legacyCopy(text) {
     box.focus({ preventScroll: true });
     box.select();
     box.setSelectionRange(0, text.length);
+    // A dialog can make the box inert while clipboard permission is pending.
+    // Copy would then use the selection inside the dialog.
+    if (document.activeElement !== box) return false;
     return document.execCommand("copy");
   } finally {
     box.remove();

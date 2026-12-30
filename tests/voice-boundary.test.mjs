@@ -25,6 +25,16 @@ test("titles, initials and abbreviations continue the sentence", () => {
   }
 });
 
+test("a short form continues only when the phrase does", () => {
+  assert.equal(at("It is approx. 5 km."), true);
+  assert.equal(at("It is 10 in. wide."), true);
+  assert.equal(at("It weighs 3 lbs. and more."), true);
+  assert.equal(at("Due Jul. 4."), true);
+  assert.equal(at("It is 10 in. The rest is not."), false);
+  assert.equal(at("Five km approx. Then we left."), false);
+  assert.equal(at("He checked in. then he left."), false);
+});
+
 test("dots inside a token continue the sentence", () => {
   assert.equal(at("Pi is 3.14 today."), true);
   assert.equal(at("Visit example.com now."), true);

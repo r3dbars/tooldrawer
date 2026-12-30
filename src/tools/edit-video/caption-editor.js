@@ -1,6 +1,6 @@
 // A row stays put while you edit it, even when you change its punctuation.
 // Only that row is aligned again, always against the recording's original clock.
-import { button, el, followWords } from "../controls.js";
+import { button, el, followWords, leaveField } from "../controls.js";
 import { glyph } from "../../ui/components/controls.js";
 import { formatTime } from "../../ui/components/clock.js";
 import { captionRows, retimeWords } from "./caption-text.js";
@@ -13,6 +13,10 @@ export function transcript(words, video, play, update, keep) {
   const rows = captionRows(words).map(original => ({
     original, words: original, start: original[0].start, text: original.map(w => w.text).join(" "),
   }));
+  // Same as fadeMore in controls.js. Borrowing that one from the page would add it to every page.
+  const fade = () => list.classList.toggle("has-more", list.scrollHeight - list.clientHeight - list.scrollTop > 2);
+  list.addEventListener("scroll", fade, { passive: true });
+  if (typeof ResizeObserver === "function") new ResizeObserver(fade).observe(list);
   if (rows.length > 40) list.classList.add("cc-long");
   const past = [], future = [];
   let current, listening, group, lastWord;
@@ -69,6 +73,7 @@ export function transcript(words, video, play, update, keep) {
       row.words = retimeWords(bounded, row.text);
     }
     row.mirror.textContent = row.text + "\u200b";
+    fade();
     lastWord = null;
     back.disabled = !past.length;
     next.disabled = !future.length;
@@ -107,12 +112,14 @@ export function transcript(words, video, play, update, keep) {
     video.pause();
     const at = word?.start ?? row.start;
     // Step inside the word to avoid rounding the media clock to the prior one.
-    const until = Math.min(row.words[index + 1]?.start ?? Infinity, word?.end ?? at);
+    const until = Math.min(row.words[index + 1]?.start ?? row.end, word?.end ?? at);
     const time = at + Math.min(0.04, (until - at) / 2);
     if (Math.abs(video.currentTime - time) > 0.001) video.currentTime = time;
   }
   function reveal(row) {
     const box = list.getBoundingClientRect(), rect = row.node.getBoundingClientRect();
+    // The last 40 pixels fade out while there is more below.
+    const bottom = box.bottom - 40;
     if (rect.height > box.height && row.field === document.activeElement) {
       // Follow the caret, even if the mirror has a highlighted word in it.
       const text = document.createTreeWalker(row.mirror, NodeFilter.SHOW_TEXT);
@@ -123,9 +130,9 @@ export function transcript(words, video, play, update, keep) {
       range.setStart(node, offset);
       range.collapse(true);
       const caret = range.getBoundingClientRect();
-      if (caret.bottom > box.bottom) list.scrollTop += caret.bottom - box.bottom + 6;
+      if (caret.bottom > bottom) list.scrollTop += caret.bottom - bottom + 6;
       else if (caret.top < box.top) list.scrollTop += caret.top - box.top - 6;
-    } else if (rect.top < box.top || rect.bottom > box.bottom)
+    } else if (rect.top < box.top || rect.bottom > bottom)
       list.scrollTop += rect.top - box.top - Math.max(0, (box.height - rect.height) / 2);
   }
   function listen(row) {
@@ -176,7 +183,7 @@ export function transcript(words, video, play, update, keep) {
     field.oninput = () => { input(row); reveal(row); };
     field.onkeydown = e => {
       if (e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); field.blur(); }
+      if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); group = null; leaveField(field); }
       if (!(e.ctrlKey || e.metaKey) || e.altKey || !/^[zy]$/i.test(e.key)) return;
       e.preventDefault();
       if (e.shiftKey || e.key.toLowerCase() === "y") travel(future, past);

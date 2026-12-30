@@ -43,7 +43,7 @@ test("sfx keeps fresh noise per play and caches only the deterministic chime", a
     const sfx = await import("../src/ui/sfx.js?test=" + ++freshImports);
     sfx.setupSound({ defaultOn: true });
     for (let i = 0; i < 20; i++) {
-      sfx.tick(false);
+      sfx.tick();
       sfx.keySound(0.85, false);
       sfx.keySound(0.85, true, true);
     }
@@ -94,7 +94,7 @@ test("a failed drawer output switch releases the silent context and falls back o
     document: { documentElement: { dataset: { sound: "on" } } },
   });
   const sfx = await import("../src/ui/sfx.js?test=" + ++freshImports);
-  sfx.tick(true, () => true);
+  sfx.tick(() => true);
   assert.equal(sfx.getAudioContext(), null);
   assert.equal(contexts.length, 1);
   assert.equal(contexts[0].sinkId.type, "none");

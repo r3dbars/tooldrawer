@@ -54,7 +54,7 @@ const INSIDE = [
 const links = TOOLS.map(t => openTool(t.id).replace('<a ', `<a data-tool="${t.id}" data-name="${t.name.replace('&', '&amp;')}" `)).join('') + `<a class="go" data-tool="none" href="#tools">See what’s in it</a>`;
 
 export default `<section class="ch ask" id="ask" style="--hold:3"><div class="pin">
-<h2 data-in>Or just ask for it.</h2>
+<h2>Or just ask for it.</h2>
 <i class="place" aria-hidden="true"></i>
 <form class="box print" data-live>
 <p class="you" aria-hidden="true"><span class="typed"></span><i class="caret"></i><span class="rest"></span></p>
@@ -62,7 +62,7 @@ export default `<section class="ch ask" id="ask" style="--hold:3"><div class="pi
 <button class="btn hi play" type="button" aria-label="Play. George reads the article.">${icon.play}Play</button>
 <textarea class="field" rows="2" maxlength="120" aria-label="Ask for something" placeholder="What do you need done?" autocomplete="off" autocapitalize="sentences" enterkeyhint="send"></textarea>
 <div class="said mine"><p class="sent"></p><p class="they"></p>${links}</div>
-<p class="who"><span data-app="claude">${app.claude}Claude</span><span data-app="openai">${app.openai}ChatGPT</span></p>
+<p class="who"><span data-app="claude" role="img" aria-label="Claude">${app.claude}</span><span data-app="openai" role="img" aria-label="ChatGPT">${app.openai}</span></p>
 <button class="send" aria-label="Send">${icon.up}${icon.stop}</button>
 </form>
 <nav class="fronts" aria-label="Add ToolDrawer to your assistant" data-live>${FRONTS.map(([id, label]) => `<a class="front" href="#${id}">${label}</a>`).join('')}</nav>

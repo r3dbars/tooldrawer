@@ -52,15 +52,18 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
   await mkdir(dir, { recursive: true });
   const tmp = temporaryOutputPath(target);
   const file = await open(tmp, "wx", preserveMode ? 0o600 : mode);
-  let handedOff = false;
+  let handedOff = false, written = false;
   try {
     try {
       await file.writeFile(data);
       // Creation applies the umask. Restore existing permissions before publishing the replacement.
       if (preserveMode) await file.chmod(mode);
       if (sync) await file.sync().catch(() => {});
+      written = true;
     } finally {
-      await file.close();
+      // A second failure on close must not hide the original write error.
+      if (written) await file.close();
+      else await file.close().catch(() => {});
     }
     if (digest) {
       const got = await hashFile(tmp, signal);
@@ -227,14 +230,16 @@ export async function assertOutputFolder(dir) {
  * Returns the resolved target path.
  */
 export async function assertOutputPathAllowed(filePath, { overwrite = false, inputPaths = [] } = {}) {
-  const target = outputFilePath(filePath);
-  try {
-    if (await checkOutputTarget(target, { overwrite, inputPaths })) throw outputExistsError();
-  } catch (err) {
-    throw folderError(err);
-  }
-  await assertOutputFolder(dirname(target));
-  return target;
+  return step("output", async () => {
+    const target = outputFilePath(filePath);
+    try {
+      if (await checkOutputTarget(target, { overwrite, inputPaths })) throw outputExistsError();
+    } catch (err) {
+      throw folderError(err);
+    }
+    await assertOutputFolder(dirname(target));
+    return target;
+  });
 }
 
 /** Write a tool's result with the same guards as assertOutputPathAllowed.
@@ -305,7 +310,7 @@ async function copyBytes(source, copy, original, signal, preserve) {
 async function copyExclusive(from, to, original, signal, preserve) {
   signal?.throwIfAborted();
   const source = await open(from, readFlags);
-  let opened = false, version;
+  let opened = false, version, synced = false, closed = false;
   try {
     try {
       if (!sameVersion(original, await source.stat({ bigint: true }))) throw changedOutput();
@@ -333,14 +338,19 @@ async function copyExclusive(from, to, original, signal, preserve) {
         signal?.throwIfAborted();
         await copy.sync();
         signal?.throwIfAborted();
+        synced = true;
       } finally {
-        await copy.close();
+        if (synced) await copy.close();
+        else await copy.close().catch(() => {});
       }
+      closed = true;
     } finally {
-      await source.close();
+      if (closed) await source.close();
+      else await source.close().catch(() => {});
     }
     if (!sameVersion(original, await entry(from))) throw changedOutput();
     if (!sameVersion(version, await entry(to))) throw changedOutput();
+    signal?.throwIfAborted();
     return version;
   } catch (err) {
     if (opened) {

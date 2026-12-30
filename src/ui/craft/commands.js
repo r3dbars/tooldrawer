@@ -20,6 +20,9 @@ export function install() {
   installSkip();
   const cue = installFeedback();
   document.addEventListener("td-result", () => cue("success"));
+  // Nothing can play before a click or a dropped file's result. The file installs itself once.
+  const space = () => { import("../space-key.js").catch(() => {}); };
+  for (const type of ["click", "td-result"]) document.addEventListener(type, space, { once: true });
   const trigger = document.createElement("button");
   trigger.type = "button";
   trigger.id = "td-actions";
@@ -177,6 +180,8 @@ export function install() {
   input.oninput = filter;
   input.onkeydown = (e) => {
     if (!dialog.open || composing(e) || !["Enter", "ArrowUp", "ArrowDown", "Escape"].includes(e.key)) return;
+    // Shift extends the search selection, including with Ctrl or Command.
+    if (e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return;
     e.stopPropagation();
     e.preventDefault();
     if (e.key === "Escape") {

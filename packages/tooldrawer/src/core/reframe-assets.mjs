@@ -5,6 +5,7 @@
 import { REFRAME_FOLDER } from "./assets.mjs";
 import {
   IN_CHECKOUT,
+  announceOriginDownloads,
   expandOriginModels,
   fetchOriginModel,
   originCacheDir,
@@ -42,6 +43,9 @@ export async function reframeModels(origins) {
 export function reframeModel(model, options = {}) {
   return fetchOriginModel(REFRAME_FOLDER, "Reframe Video", model, { offlineHint: OFFLINE_HINT, ...options });
 }
+
+/** Tell the progress line every file that still has to be fetched. */
+export const announceReframeModels = (models, options) => announceOriginDownloads(REFRAME_FOLDER, models, options);
 
 /** Puts every model in the cache, one at a time to limit memory. Offline, it only checks that they are there. */
 export async function prepareReframeModels({ offline = false, signal, onProgress, origins, waits } = {}) {

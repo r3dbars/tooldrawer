@@ -25,7 +25,8 @@ async function photo(page, type = "image/png") {
     g.arc(450, 300, 180, 0, Math.PI * 2);
     g.fill();
     const bytes = new Uint8Array(await (await c.convertToBlob({ type })).arrayBuffer());
-    return btoa(String.fromCharCode(...bytes));
+    // One argument per byte can overflow the stack.
+    return btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(""));
   }, type);
   return { name: "ball.png", mimeType: type, buffer: Buffer.from(base64, "base64") };
 }
@@ -59,7 +60,7 @@ async function checked(page) {
   const save = studio.getByRole("button", { name: "Save transparent PNG", exact: true });
   const result = await alphas(page, await download(page, save, /-cutout\.png$/));
   expect(result).toEqual({ unclean: 0, size: [900, 600], ball: 255, edge: 255, wall: 0, strip: 0 });
-  await expect(studio.getByRole("button", { name: "Retry", exact: true })).toBeHidden();
+  await expect(studio.getByRole("button", { name: / again$/ })).toBeHidden();
   return studio;
 }
 
@@ -157,17 +158,32 @@ async function duringLoad(page, file, action) {
   }
 }
 
-for (const when of ["while the model loads", "once the picture is up"]) {
+for (const when of ["while the model loads", "once the picture is up", "before the PNG is made"]) {
   test(`@cutout a GPU restart ${when} never leaves a blank picture`, async ({ page, context }) => {
     const cdp = await context.newCDPSession(page), studio = studioOf(page);
     const restart = () => cdp.send("Browser.crashGpuProcess");
+    // Hold every PNG until the restart is over, so none is made from a picture still in GPU memory.
+    const holdPngs = () => page.evaluate(() => {
+      const ready = new Promise(resolve => { window.makePngs = resolve; });
+      const { toBlob } = HTMLCanvasElement.prototype, { convertToBlob } = OffscreenCanvas.prototype;
+      HTMLCanvasElement.prototype.toBlob = function (...args) { ready.then(() => toBlob.apply(this, args)); };
+      OffscreenCanvas.prototype.convertToBlob = function (...args) { return ready.then(() => convertToBlob.apply(this, args)); };
+    });
     if (when === "while the model loads") await duringLoad(page, undefined, restart);
     else {
       await page.goto("/cutout");
       test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
-      await choose(page);
+      const file = await photo(page);
+      if (when === "before the PNG is made") await holdPngs();
+      await choose(page, file);
       await expect(studio.locator(".checker canvas")).toBeVisible({ timeout: 150_000 });
+      const cleared = when === "before the PNG is made" && studio.locator(".checker canvas").first().evaluate(canvas =>
+        new Promise(resolve => canvas.addEventListener("contextlost", resolve, { once: true })).then(() => {}));
       await restart();
+      if (cleared) {
+        await cleared;
+        await page.evaluate(() => window.makePngs());
+      }
     }
     await checked(page);
     // The colored copy is made from the picture on the page.
@@ -295,7 +311,7 @@ test("@cutout @error blocked code hosts stay quiet on open, then the job says wh
   await page.goto("/cutout");
   test.skip(!await hasGpu(page), "Needs a hardware WebGPU adapter");
   const studio = page.locator('main[data-panel="cutout"] .studio');
-  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  const retry = studio.getByRole("button", { name: / again$/ });
   // Opening the page tries the GPU, then the CPU, each from both hosts.
   await expect.poll(() => [runtime.length, library.length], { timeout: 90_000 }).toEqual([2, 2]);
   await expect(page.locator(".open-download")).toBeHidden();
@@ -303,7 +319,7 @@ test("@cutout @error blocked code hosts stay quiet on open, then the job says wh
   await expect(studio).not.toContainText("Could not load");
 
   await studio.locator('input[type="file"]').setInputFiles(await photo(page));
-  await expect(studio.getByRole("status")).toHaveText("Could not load this tool. Check your connection, then choose Retry.");
+  await expect(studio.getByRole("status")).toHaveText("This tool couldn’t load. Check your connection, then try again.");
   await expect(retry).toBeVisible();
   expect(library.length, "the job requests the library again").toBeGreaterThan(2);
   expect(runtime.length, "the job goes straight to the CPU").toBe(2);

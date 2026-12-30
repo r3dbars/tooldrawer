@@ -144,7 +144,7 @@ for (const host of HOSTS) {
     await expect(main).toHaveAttribute("data-panel", "home");
 
     // 1. Basic card diagnostics start on their own with the ticket.
-    await expect(frame.getByText("Card diagnostics · on", { exact: true })).toBeVisible();
+    await expect(frame.getByText("Card diagnostics: on", { exact: true })).toBeVisible();
     await expect.poll(() => events.map(e => e.event + ":" + e.action)).toEqual(expect.arrayContaining([
       "page_viewed:panel", "host:connected", "panel:mount", "panel:handshake_ok", "panel:mode", "panel:ticket", "tool_opened:library",
     ]));
@@ -176,9 +176,19 @@ for (const host of HOSTS) {
     await main.getByRole("button", { name: "All", exact: true }).click();
     await main.getByRole("button", { name: "Favorite Speech to Text", exact: true }).click();
     const search = main.getByRole("searchbox");
+    const clear = main.getByRole("button", { name: "Clear search", exact: true });
+    const tools = main.locator(".lib-open");
+    const before = await tools.allTextContents();
+    expect(before.length).toBeGreaterThan(1);
+    await expect(clear).toBeHidden();
     await search.fill(SEARCH);
-    await search.blur();
-    await search.fill("");
+    await search.press("Tab");
+    await expect(clear).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await expect(clear).toBeHidden();
+    await expect(tools).toHaveText(before);
     await main.getByText("Copy diagnostics").click();
     await main.getByText("Diagnostics log").click();
     await frame.getByRole("button", { name: "Copy report" }).click();
@@ -241,7 +251,7 @@ for (const host of HOSTS) {
     expect(events.filter(e => ["issue", "error"].includes(e.event) && ["promise", "script"].includes(e.action))).toEqual([]);
     const controls = () => events.filter(e => e.event === "control").map(e => e.action);
     const expected = ["library.settings", "library.filter_favorites", "library.filter_recent", "library.filter_all",
-      "library.favorite", "library.search", "library.copy_diagnostics", "diagnostics.copy_report", "diagnostics.clear",
+      "library.favorite", "library.search", "library.search_clear", "library.copy_diagnostics", "diagnostics.copy_report", "diagnostics.clear",
       "library.recent_clear", "library.clear_downloads", "library.open_tool", "app.home", "extras.tool_switch",
       "app.drawer_category", "app.drawer_tool", "app.drawer_close", "app.switcher_key", "app.library",
       ...(host.links ? ["app.drawer_browse", "host.open_site"] : [])];
@@ -249,7 +259,13 @@ for (const host of HOSTS) {
     for (const id of controls()) expect(CONTROL_SET.has(id), id).toBe(true);
     const fav = events.find(e => e.action === "library.favorite");
     expect(fav).toMatchObject({ tool: "transcribe", on: true });
-    const searched = events.find(e => e.action === "library.search");
+    const searches = events.filter(e => e.event === "control" && e.action.startsWith("library.search"));
+    expect(searches.map(e => e.action)).toEqual(["library.search", "library.search_clear"]);
+    const [searched, reset] = searches;
+    expect(reset).toMatchObject({ surface: "panel", tool: "home" });
+    expect(reset.seq).toBeGreaterThan(searched.seq);
+    expect(reset.chars).toBeUndefined();
+    expect(reset.count).toBeUndefined();
     expect(searched).toMatchObject({ chars: SEARCH.length, count: expect.any(Number) });
     expect(events.find(e => e.action === "app.drawer_tool")).toMatchObject({ tool: expect.any(String), index: expect.any(Number) });
 
@@ -262,6 +278,7 @@ for (const host of HOSTS) {
     const n = await worker.ingest(events);
     const stored = worker.rows.filter(r => r.event.startsWith("td_"));
     expect(stored).toHaveLength(n);
+    expect(stored.filter(r => r.event === "td_control" && r.properties.action === "library.search_clear")).toHaveLength(1);
     expect(stored.filter(r => r.event === "td_control").map(r => r.properties.action)).toEqual(expect.arrayContaining(expected));
     expect(stored.filter(r => r.properties.basic === true).every(r => r.properties.mcp_family !== undefined || host.info === "some-client")).toBe(true);
     expect(stored.every(r => r.properties.client === host.client && r.properties.surface === "panel")).toBe(true);
@@ -273,9 +290,9 @@ for (const host of HOSTS) {
       session_evidence: "continued", $mcp_tool_name: "open_tool", tool: "home", outcome: "panel_offered" });
 
     // 5. Card diagnostics off stops every report from this card, detailed included.
-    await frame.getByText("Card diagnostics · on", { exact: true }).click();
+    await frame.getByText("Card diagnostics: on", { exact: true }).click();
     await frame.getByRole("button", { name: "Turn off diagnostics" }).click();
-    await expect(frame.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
+    await expect(frame.getByText("Card diagnostics: off", { exact: true })).toBeVisible();
     const off = events.length;
     await frame.locator("#toolSwitch").click();
     await page.keyboard.press("Escape");
@@ -296,7 +313,7 @@ for (const signal of ["globalPrivacyControl", "doNotTrack"]) for (const host of 
     const frame = await connect(page, request, host);
     const events = await capture(page);
     await deliver(page, "tool-result", home);
-    await expect(frame.getByText("Card diagnostics · off", { exact: true })).toBeVisible();
+    await expect(frame.getByText("Card diagnostics: off", { exact: true })).toBeVisible();
     const main = frame.getByRole("main");
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
     await main.getByRole("button", { name: "All", exact: true }).click();

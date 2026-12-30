@@ -45,11 +45,11 @@ test("worker stages reveal a fixed ornament and activity resumes it without adva
       assert.ok(+x <= 93 && +y <= 42);
     }
   }
-  update({ status: "Checking saved model · 42%" });
+  update({ status: "Checking saved model, 42%" });
   assert.equal(stage(), undefined);
   update({ status: "Download complete. Reading your description…" });
   assert.equal(stage(), "reading");
-  update({ status: "Drawing · Step 2 of 4" });
+  update({ status: "Drawing, step 2 of 4" });
   element.dataset.quiet = "true";
   update({});
   assert.equal(element.dataset.quiet, "true");
@@ -61,7 +61,7 @@ test("worker stages reveal a fixed ornament and activity resumes it without adva
   assert.equal(element.children[1], layers[0]);
   element.dataset.quiet = "true";
   stop();
-  update({ status: "Drawing · Step 4 of 4" });
+  update({ status: "Drawing, step 4 of 4" });
   assert.equal(element.hidden, true);
   assert.equal(element.children.length, 0);
   assert.equal(stage(), undefined);
@@ -88,11 +88,11 @@ test("ridges fill only from counts the engine reports", t => {
     .map(node => node.attributes.get("data-lit") ?? "-").join(" ");
   update({ status: "Reading your description…" });
   assert.equal(lit("far"), "- - - -");
-  update({ status: "Reading your description · 9/27" });
+  update({ status: "Reading your description, 9/27" });
   assert.equal(lit("far"), "done - - -");
   for (let i = 0; i < 9; i++) update({ activity: true });
   assert.equal(lit("far"), "done - - -");
-  update({ status: "Reading your description · 27/27" });
+  update({ status: "Reading your description, 27/27" });
   update({ status: "Reading your picture…" });
   assert.equal(lit("far"), "done done done done");
   update({ status: "Preparing image…" });
@@ -100,7 +100,7 @@ test("ridges fill only from counts the engine reports", t => {
   for (const [step, expected] of [
     [1, "now - - -"], [2, "done now - -"], [3, "done done now -"], [4, "done done done now"],
   ]) {
-    update({ status: `Drawing · Step ${step} of 4` });
+    update({ status: `Drawing, step ${step} of 4` });
     update({ activity: true });
     assert.equal(lit("near"), expected);
   }
@@ -113,7 +113,7 @@ test("passes expire without CSS events, including while motion is reduced", t =>
   const resting = () => element.attributes.has("data-rest");
   start();
   assert.equal(resting(), true);
-  update({ status: "Drawing · Step 1 of 4" });
+  update({ status: "Drawing, step 1 of 4" });
   assert.equal(resting(), false);
   t.mock.timers.tick(3000);
   update({ activity: true });
@@ -134,7 +134,7 @@ test("model checks cannot keep a previous attempt moving or showing completed wo
   const { element, start, update } = mount(t);
   const lit = () => element.children.filter(node => node.attributes.has("data-lit")).length;
   start();
-  update({ status: "Checking saved model · 42%" });
+  update({ status: "Checking saved model, 42%" });
   assert.ok(element.attributes.has("data-rest"));
   update({ status: "Download complete. Reading your description…" });
   assert.ok(!element.attributes.has("data-rest"));
@@ -146,7 +146,7 @@ test("model checks cannot keep a previous attempt moving or showing completed wo
   assert.ok(!element.attributes.has("data-stage"));
   assert.equal(lit(), 0);
   update({ status: "Reading your description…" });
-  update({ status: "Drawing · Step 3 of 4" });
+  update({ status: "Drawing, step 3 of 4" });
   assert.equal(lit(), 7);
   update({ status: "Reading your description…" });
   assert.equal(lit(), 0);
@@ -154,7 +154,7 @@ test("model checks cannot keep a previous attempt moving or showing completed wo
 
 test("stopping the scene clears pending timers across an immediate restart", t => {
   const { element, start, update, stop } = mount(t);
-  for (const phase of ["Drawing · Step 1 of 4", "Finishing image…", "Preparing image…"]) {
+  for (const phase of ["Drawing, step 1 of 4", "Finishing image…", "Preparing image…"]) {
     start();
     update({ status: phase });
     t.mock.timers.tick(3000);

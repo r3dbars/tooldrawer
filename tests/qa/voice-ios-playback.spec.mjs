@@ -188,7 +188,7 @@ test("@voice @mcp @connectors ChatGPT iOS WebView delayed gesture expiry preserv
 
   // Save WAV exports the preserved audio intact and matches the scheduled PCM.
   await frame.locator("#v-wavBtn").click();
-  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await frame.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
   const saved = await page.evaluate(() => window.saves[0]);
   const bytes = Buffer.from(saved.blob, "base64");

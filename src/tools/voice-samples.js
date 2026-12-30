@@ -24,16 +24,10 @@ function restorePeak(pcm, start) {
 }
 
 // The Quick MP3s can overshoot full scale when decoded, or end away from
-// zero. Keep one gain across sentences and preserve every seek boundary.
+// zero. packVoice bends the overshoot in with the rest of the voice's peaks.
 function finishQuickExample(pcm) {
-  let peak = 0;
   for (let i = 0; i < pcm.length; i++) {
     if (Math.abs(pcm[i]) === 1 && pcm[i - 1] !== pcm[i]) restorePeak(pcm, i);
-    peak = Math.max(peak, Math.abs(pcm[i]));
-  }
-  if (peak >= 1) {
-    const gain = .999 / peak;
-    for (let i = 0; i < pcm.length; i++) pcm[i] *= gain;
   }
   if (Math.abs(pcm[pcm.length - 1]) > .01) {
     const fade = Math.min(360, pcm.length); // 15 ms at 24 kHz
@@ -43,7 +37,8 @@ function finishQuickExample(pcm) {
 
 // Only bundled scripts have a recording. Never send a draft or its hash.
 // Keep sentence boundaries from the original Kokoro output for seek and replay.
-export async function recordedSpeech(voice, script, count, controller) {
+// The files hold each voice at its own level. `gain` evens them out, as it does live speech.
+export async function recordedSpeech(voice, script, count, controller, gain) {
   // Rosie and Bruno were recorded again to keep their last words. Browsers hold these
   // files for a year, so new audio needs a new folder. Panels already open still use v1.
   const v2 = voice === "quick_rosie" || voice === "quick_bruno";
@@ -123,7 +118,7 @@ export async function recordedSpeech(voice, script, count, controller) {
     const clips = lengths.map(n => {
       const start = offset;
       offset += n;
-      return packVoice(pcm.subarray(start, offset), 24000);
+      return packVoice(pcm.subarray(start, offset), 24000, gain);
     });
     if (controller.signal.aborted) return;
     // Never cache a corrupt or incomplete response.

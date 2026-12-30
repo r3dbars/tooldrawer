@@ -192,7 +192,7 @@ test.describe("tool latency", () => {
         await frame().evaluate(() => document.addEventListener("click", () => {
           window.__consent = performance.timeOrigin + performance.now();
         }, { capture: true, once: true }));
-        await root.getByRole("button", { name: "Save via chat app" }).click();
+        await root.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
         await page.waitForFunction(n => window.downloads.length > n, before, { timeout: 120_000 });
         const resource = await page.evaluate(() => window.downloads.at(-1)[0].resource);
         const ms = await page.evaluate(() => window.received) - await frame().evaluate(() => window.__consent);

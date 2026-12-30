@@ -110,15 +110,17 @@ test("a selection over fillers and pauses already removed leaves nothing of itse
   }
 });
 
-test("cleanup and single words cut on their own keep the beat beside a pause", () => {
-  const [pieces] = phrases(), edits = createEdits(pieces, 6);
+test("cleanup and single words cut on their own keep the length of the beat beside a pause", () => {
+  // The 115 ms between the pause and the um go to the word before the pause.
+  const [pieces] = phrases(), edits = createEdits(pieces, 6), first = [0, 1.245];
+  const kept = () => edits.kept.map(range => range.map(t => +t.toFixed(6)));
   edits.removeFillers();
   edits.shortenPauses();
-  assert.deepEqual(edits.kept, [[0, 1.13], [3.37, 3.485], [3.9, 6]]);
+  assert.deepEqual(kept(), [first, [3.9, 6]]);
   edits.cut(3);
-  assert.deepEqual(edits.kept, [[0, 1.13], [3.37, 3.485], [pieces[3].cutEnd, 6]]);
+  assert.deepEqual(kept(), [first, [pieces[3].cutEnd, 6]]);
   assert.deepEqual(edits.putBackRun(3), { words: 1, pauses: 0 });
-  assert.deepEqual(edits.kept, [[0, 1.13], [3.37, 3.485], [3.9, 6]]);
+  assert.deepEqual(kept(), [first, [3.9, 6]]);
 });
 
 test("a selection over an earlier one never brings its pause margin back", () => {
@@ -165,8 +167,10 @@ test("cuts keep the opening and the beat between two suggestions", () => {
   assert.deepEqual(keptRanges(pieces, 8), [[0, 8]]);
   pieces[0].cut = 1;
   assert.deepEqual(keptRanges(pieces, 8), [[0, 5], [5.3, 8]]);
+  // The beat between them moves to the far end of the pause, for one jump and not two.
   pieces[1].cut = 2;
-  assert.deepEqual(keptRanges(pieces, 8), [[0, 5], [5.3, 5.4], [6, 8]]);
+  assert.deepEqual(keptRanges(pieces, 8).map(range => range.map(t => +t.toFixed(6))), [[0, 5], [5.9, 8]]);
+  // With the next word deleted as well, only that word's sound lies there. The beat stays.
   pieces[2].cut = 3;
   assert.deepEqual(keptRanges(pieces, 8), [[0, 5], [5.3, 5.4], [6.5, 8]]);
 });

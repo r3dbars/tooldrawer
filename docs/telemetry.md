@@ -97,7 +97,7 @@ There are two levels. **Basic** diagnostics are on by default. **Detailed** repo
 
 What is stored:
 
-* Website basic keeps a random visit ID in `sessionStorage` (`td-metrics-v1`, scope `basic`) for up to 30 minutes. No cookies. Nothing in `localStorage`. Basic and detailed visits never share an ID.
+* Website basic keeps a random visit ID in `sessionStorage` (`td-metrics-v1`, scope `basic`) for up to 30 minutes. No cookies. Re-enabling reports after an opt-out increments a local counter (`td-basic-v1-generation`) so a suspended tab discards the old visit before storage events arrive. The counter is never sent. Basic and detailed visits never share an ID.
 * While a website run is active, `sessionStorage["td-run-v1"]` holds at most four small notes, one per tool: tool, random run and visit IDs, last stage, model and backend labels, a heap band, hidden and closed flags, and the start time. It is never sent as is. `run_finished` removes the note, turning reporting off removes them all, and the next page load reads and removes them. See [Runs that stop without finishing](telemetry-reference.md#runs-that-stop-without-finishing).
 * The website off switch is a plain flag: `localStorage["td-basic-v1"] = "off"`. It holds no ID. Turning basic off also removes the detailed keys, the return-day key and the session visit, and drops the unsent queue.
 * Detailed web consent is `td-metrics-v1 = on` with a random `td-metrics-v1-epoch` per consent period. Opting in removes the off flag. Unchecking detailed falls back to basic, unless basic is off.

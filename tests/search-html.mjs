@@ -36,10 +36,10 @@ function readPage(html) {
   collect("panel", "main[data-panel]", "data-panel");
   collect("modules", 'script[type="module"][src]', "src");
   collect("intro", "#search-hero p, #tool-guide p");
-  collect("steps", "#search-page ol li, #tool-guide ol li");
+  collect("steps", "#search-first ol li, #search-page ol li, #tool-guide ol li");
   collect("bullets", "#search-page ul li");
-  collect("commands", "#search-page pre code");
-  collect("sections", "#search-page h2, #tool-guide h2");
+  collect("commands", "#search-first pre code, #search-page pre code");
+  collect("sections", "#search-first h2, #search-page h2, #tool-guide h2");
   collect("questions", "#search-page h3, #tool-guide h3");
   collect("paragraphs", "#search-page p, #tool-guide p");
   collect("labels", "#search-page dt, #tool-guide dt");

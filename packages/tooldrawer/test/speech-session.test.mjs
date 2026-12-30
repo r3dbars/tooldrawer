@@ -58,6 +58,33 @@ test("a cancelled waiter does not abort a shared load, and a later call can stil
   assert.equal(loads, 2);
 });
 
+for (const offline of [true, false]) {
+  test(`a cancelled offline=${offline} caller stops waiting for a different loading mode`, async () => {
+    let finish, loads = 0;
+    const session = voiceSessionCache(() => {
+      loads++;
+      return new Promise(resolve => { finish = resolve; });
+    });
+    const owner = session({ offline: !offline });
+    await Promise.resolve();
+    const controller = new AbortController();
+    const waiter = session({ offline, signal: controller.signal });
+    controller.abort();
+    const cancelled = assert.rejects(waiter, { name: "AbortError" });
+    // Keep the owner pending for a full turn. Cancellation must be independent of it.
+    const prompt = await Promise.race([
+      cancelled.then(() => true),
+      new Promise(resolve => setImmediate(resolve, false)),
+    ]);
+    finish({ session: "shared", initialCached: true });
+    await cancelled;
+    assert.equal((await owner).session, "shared");
+    assert.equal((await session({ offline })).warmSession, true);
+    assert.equal(loads, 1);
+    assert.equal(prompt, true);
+  });
+}
+
 test("a failed load is dropped so the next call can recover, with a per-voice offline hint", async () => {
   let loads = 0;
   const session = voiceSessionCache(async ({ voiceId }) => {

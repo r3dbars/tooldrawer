@@ -101,7 +101,7 @@ const studio = (id, file) => ({
   id, file,
   root: (page) => page.locator(`main[data-panel="${id}"]`),
   error: (page) => page.locator(`main[data-panel="${id}"] .readout .note`),
-  retry: (page) => page.locator(`main[data-panel="${id}"]`).getByRole("button", { name: "Retry", exact: true }),
+  retry: (page) => page.locator(`main[data-panel="${id}"]`).getByRole("button", { name: / again$/ }),
   sample: (page) => page.locator(`main[data-panel="${id}"] .example`),
   cancel: (page) => page.locator(`main[data-panel="${id}"]`).getByRole("button", { name: "Cancel", exact: true }),
   done: (page) => expect(page.locator(`main[data-panel="${id}"] .output > *`).first()).toBeVisible({ timeout: 90_000 }),

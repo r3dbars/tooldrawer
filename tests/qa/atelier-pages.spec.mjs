@@ -34,9 +34,20 @@ test("@site @mobile @atelier help links reach the policies and diagnostics at 32
   await page.setViewportSize({ width: 320, height: 680 });
   await page.goto("/support");
   const links = page.locator("footer").getByRole("link");
-  await expect(links).toHaveText(["Home", "Help", "Privacy", "Terms"]);
+  await expect(links).toHaveText(["Home", "All tools", "Help", "Privacy", "Terms"]);
+  // The sound key joins the row after the page has loaded.
+  await expect(page.locator(".foot .td-sound")).toBeVisible();
+  const lines = await page.locator(".foot-links > *").evaluateAll(all => all.map(item => {
+    const range = document.createRange();
+    range.selectNodeContents(item);
+    const box = item.getBoundingClientRect();
+    return { rows: item.matches("a") ? range.getClientRects().length : 1, left: box.left, right: box.right };
+  }));
+  expect(lines.map(line => line.rows), "no word breaks").toEqual(lines.map(() => 1));
+  lines.slice(1).forEach((line, i) => expect(line.left).toBeGreaterThanOrEqual(lines[i].right));
+  expect(lines.at(-1).right).toBeLessThanOrEqual(320);
   for (const [i, id] of ["help", "privacy", "terms"].entries()) {
-    await links.nth(i + 1).click();
+    await links.nth(i + 2).click();
     await expect(page.locator(`#${id}`)).toBeInViewport();
   }
   await page.goto("/support#usage");

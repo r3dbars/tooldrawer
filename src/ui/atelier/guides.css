@@ -34,8 +34,9 @@
 
   /* Input and output facts. */
   .standalone #tool-guide dl {
-    margin: 12px 0;
-    padding: 6px 12px;
+    margin: 16px 0;
+    border: 0;
+    background: none;
   }
   .standalone #tool-guide dl div {
     grid-template-columns: 4.6em minmax(0, 1fr);
@@ -55,8 +56,9 @@
 
   /* Example and limits. */
   .standalone #tool-guide details {
-    margin-top: 12px;
-    padding: 0 12px;
+    border-width: 1px 0 0;
+    border-radius: 0;
+    background: none;
   }
   .standalone #tool-guide details[open] {
     padding-bottom: 12px;
@@ -100,22 +102,10 @@
       background-color 0.12s ease,
       border-color 0.12s ease;
   }
-  .standalone #tool-guide nav a::after {
-    content: "→" / "";
-    margin-left: 6px;
-    color: var(--mute);
-    transition:
-      transform 0.12s ease,
-      color 0.12s ease;
-  }
   .standalone #tool-guide nav a:hover {
     background: var(--card-2);
     border-color: var(--line-strong);
     color: var(--text);
-  }
-  .standalone #tool-guide nav a:hover::after {
-    color: var(--text);
-    transform: translateX(2px);
   }
   .standalone #tool-guide nav a:active {
     background: var(--well);
@@ -151,23 +141,14 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
   }
-  .standalone #tool-guide nav a {
-    justify-content: space-between;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .standalone #tool-guide nav a:hover::after {
-    transform: none;
-  }
 }
 
 @media (prefers-contrast: more) {
-  .standalone #tool-guide :is(dl, details, nav a),
+  .standalone #tool-guide :is(details, nav a),
   .standalone .js-notice {
     border-color: var(--line-strong);
   }
-  .standalone #tool-guide :is(dt, nav a::after) {
+  .standalone #tool-guide dt {
     color: var(--soft);
   }
 }

@@ -51,7 +51,12 @@ async function openShell(t) {
   window.scrollTo = () => {};
   Object.assign(location, { pathname: "/transcribe", protocol: "https:" });
   globalThis.history = { pushState() {} };
-  globalThis.localStorage = globalThis.sessionStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} };
+  for (const key of ["localStorage", "sessionStorage"]) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: storage });
+  }
   return import("../src/ui/app.js"); // It reads the page when it loads.
 }
 
@@ -229,4 +234,26 @@ test("the cache line reserves empty for a measured zero", async t => {
     await refreshCacheInfo();
     assert.equal(line.textContent, label, "Storage estimate " + usage);
   }
+});
+
+test("a browser without a storage estimate gets a plain cache line, not an error report", async t => {
+  await openShell(t);
+  const { refreshCacheInfo } = await import("../src/ui/app.js?no-estimate");
+  const { diagnosticLog } = await import("../src/ui/metrics.js");
+  const line = document.getElementById("cacheInfo");
+  const errors = () => diagnosticLog().filter(entry => entry.event === "error" && entry.action === "storage");
+  const before = errors().length;
+  for (const storage of [undefined, {}]) {
+    line.textContent = "";
+    navigator.storage = storage;
+    await refreshCacheInfo();
+    assert.equal(line.textContent, "Local cache");
+  }
+  assert.equal(errors().length, before);
+
+  // An estimate that exists and fails is still reported.
+  navigator.storage = { estimate: async () => { throw new TypeError("Internal error"); } };
+  await refreshCacheInfo();
+  assert.equal(line.textContent, "Local cache");
+  assert.equal(errors().length, before + 1);
 });

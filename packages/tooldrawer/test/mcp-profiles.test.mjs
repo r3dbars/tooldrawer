@@ -86,3 +86,27 @@ test("browsing stays short, task queries include schemas, and callers can overri
   // Every bundled guide, then the readiness report.
   assert.equal((await client.listResources()).resources.length, skills.length + 1);
 });
+
+test("refused arguments are named in plain words, and their values are not repeated", async t => {
+  const { client, call } = await session(t);
+  assert.ok(client);
+  for (const [name, args, message] of [
+    ["run_batch", {}, "run_batch needs inputs, steps and outputDir."],
+    ["speak", { text: "Hi", speed: 9 }, "speed must be 0.5 to 2."],
+    ["transcribe", { inputPath: "a.wav", out: "b.txt" }, "transcribe has no field out. Use outputPath."],
+    ["transcribe", { inputPath: "a.wav", input_path: "b.txt" }, "transcribe has no field input_path. Use inputPath."],
+    ["run_batch", { inputs: ["a.wav"], steps: ["transcribe"], output: "b" }, "run_batch needs outputDir. run_batch has no field output. Use outputDir."],
+    ["speak", { text: "Hi", "/home/PRIVATE/a.wav": true }, "speak does not have one of the fields given."],
+    ["run_batch", { inputs: ["a.wav"], steps: ["transcribe"], outputDir: "b", dryRun: true, PRIVATE: 1 }, "Invalid batch preview arguments. Check the run_batch input schema."],
+    ["run_batch", { inputs: [], steps: ["transcribe"], outputDir: "" }, "inputs cannot be empty. outputDir cannot be empty."],
+    ["transcribe", { inputPath: "a.wav", format: "PRIVATE" }, "format must be one of json, text, srt, vtt."],
+    ["find_moments", { inputPath: "a.mp4", top: 1.5 }, "top must be a whole number."],
+    ["edit_video", { inputPath: "a.mp4", cuts: [{ from: "PRIVATE" }] }, "cuts[0].from must be a number."],
+  ]) {
+    const reply = await call(name, args);
+    assert.equal(reply.isError, true);
+    assert.deepEqual({ code: reply.structuredContent.error.code, message: reply.structuredContent.error.message }, { code: "invalid_input", message });
+    assert.ok(reply.structuredContent.error.hint, name);
+    assert.doesNotMatch(JSON.stringify(reply), /PRIVATE|MCP error|expected/);
+  }
+});

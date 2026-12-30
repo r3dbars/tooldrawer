@@ -58,12 +58,21 @@ test("Kokoro voices have unique ids, names and seeds, with a region from the id"
 
 test("the Worker and the CLI offer the same Kokoro voices, with the same default", async () => {
   const ids = KOKORO_VOICES.map((v) => v.id);
-  const rpc = async (method, params) => (await (await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), {}, {})).json()).result;
+  const reply = async (method, params) => (await worker.fetch(new Request("https://tooldrawer.app/mcp", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), {}, {})).json();
+  const rpc = async (method, params) => (await reply(method, params)).result;
   const readAloud = (await rpc("tools/list")).tools.find((tool) => tool.name === "read_aloud");
   assert.deepEqual(readAloud.inputSchema.properties.voice.enum, ids);
   assert.ok(readAloud.description.includes(`in ${ids.length} English voices`));
-  assert.equal((await rpc("tools/call", { name: "read_aloud", arguments: { text: "Hello" } })).structuredContent.voice, ids[0]);
+  assert.ok(readAloud.inputSchema.properties.voice.description.includes(`Default ${ids[0]}.`));
+  const speak = (voice) => rpc("tools/call", { name: "read_aloud", arguments: { text: "Hello", ...(voice === undefined ? {} : { voice }) } });
+  // A call that names no voice reports none, so an open card keeps the one picked there. Its link still gets the default.
+  const unnamed = (await speak()).structuredContent;
+  assert.equal("voice" in unnamed, false);
+  assert.equal(unnamed.webUrl, (await speak(ids[0])).structuredContent.webUrl);
+  assert.notEqual(unnamed.webUrl, (await speak(ids[1])).structuredContent.webUrl);
+  assert.equal((await speak(ids[1])).structuredContent.voice, ids[1]);
+  assert.match((await reply("tools/call", { name: "read_aloud", arguments: { text: "Hello", voice: "nobody" } })).error.message, new RegExp(`Omit it for ${ids[0]}\\.`));
   assert.deepEqual(CLI_VOICES.map((v) => v.id), ids);
   assert.equal(CLI_DEFAULT, ids[0]);
   for (const v of CLI_VOICES) {

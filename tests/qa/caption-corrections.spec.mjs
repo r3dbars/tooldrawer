@@ -31,12 +31,12 @@ function watchCaptions() {
   }
 }
 
-async function openCaptions(page) {
+async function openCaptions(page, words = WORDS) {
   await page.addInitScript(watchCaptions);
   await page.goto("/add-captions");
   const panel = page.locator('main[data-panel="add-captions"]'), cc = panel.locator(".cc");
   await panel.locator('input[type="file"]').setInputFiles([
-    { name: "clip.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ words: WORDS })) },
+    { name: "clip.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ words })) },
     { name: "clip.mp4", mimeType: "video/mp4", buffer: await readFile("public/examples/story.mp4") },
   ]);
   const button = name => cc.getByRole("button", { name, exact: true });
@@ -166,6 +166,19 @@ test("@add-captions @mobile the caption and active line stay above a simulated k
   await expect(button("Save video")).toBeEnabled();
 });
 
+test("@add-captions checking an edited word stays before the next overlapping sentence", async ({ page }) => {
+  const { cc, button, sentences, time } = await openCaptions(page, [
+    { text: "Wait.", start: 0.4, end: 0.7 },
+    { text: "Next.", start: 0.435, end: 1 },
+  ]);
+  await button("Edit text").click();
+  await sentences.first().fill("Café!");
+  await expect.poll(time).toBeGreaterThanOrEqual(0.4);
+  expect(await time()).toBeLessThan(0.435);
+  await expect(cc.locator(".cc-now mark")).toHaveText("Café!");
+  await expect.poll(() => page.evaluate(() => window.captions.preview.at(-1))).toBe("CAFÉ!");
+});
+
 test("@add-captions replay stops on the chosen line and normal playback continues", async ({ page }) => {
   const { cc, button, time } = await openCaptions(page);
   await button("Edit text").click();
@@ -193,7 +206,7 @@ test("@add-captions a silent clip needs timed words and saves captions without a
   const panel = page.locator('main[data-panel="add-captions"]'), pick = panel.locator('input[type="file"]');
   const button = name => panel.getByRole("button", { name, exact: true });
   await pick.setInputFiles(clip);
-  await expect(panel.locator(".readout")).toContainText("This video has no audio track");
+  await expect(panel.locator(".readout")).toContainText("This video has no sound.");
   await pick.setInputFiles([times, clip]);
   await expect(button("Save video")).toBeEnabled();
   await button("Start over").click();
@@ -268,3 +281,25 @@ function darkBelow(page, bytes, times) {
     }
   }, { data: bytes.toString("base64"), times });
 }
+
+test("@add-captions a long caption list fades out until its end, and the line being edited stays clear of the fade", async ({ page }) => {
+  await page.goto("/add-captions");
+  const panel = page.locator('main[data-panel="add-captions"]'), list = panel.locator(".cc-transcript");
+  const words = Array.from({ length: 24 }, (_, i) => ({ text: i % 2 ? "kite." : "Red", start: 0.1 + i * 0.18, end: 0.25 + i * 0.18 }));
+  await panel.locator('input[type="file"]').setInputFiles([
+    { name: "clip.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(words)) },
+    { name: "clip.mp4", mimeType: "video/mp4", buffer: await readFile("public/examples/story.mp4") },
+  ]);
+  await panel.getByRole("button", { name: "Edit text", exact: true }).click();
+  await expect(list).toHaveClass(/has-more/);
+  const lines = list.locator("textarea");
+  for (let i = 0; i < await lines.count(); i++) {
+    await lines.nth(i).focus();
+    await expect.poll(() => list.evaluate(box => {
+      const row = document.activeElement.closest(".cc-row").getBoundingClientRect(), { top, bottom } = box.getBoundingClientRect();
+      return row.top >= top - 1 && row.bottom <= bottom - (box.classList.contains("has-more") ? 39 : -1);
+    }), { message: "line " + (i + 1) }).toBe(true);
+  }
+  await list.evaluate(box => { box.scrollTop = box.scrollHeight; });
+  await expect(list).not.toHaveClass(/has-more/);
+});

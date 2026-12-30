@@ -362,8 +362,8 @@ test("a silent start or download says so, keeps its measured bytes and recovers"
   const worker = p.current();
   t.mock.timers.tick(30000);
   assert.match(note.textContent, quiet);
-  worker.reply({ status: "Checking saved model · 40%" });
-  assert.equal(note.textContent, "Checking saved model · 40%");
+  worker.reply({ status: "Checking saved model, 40%" });
+  assert.equal(note.textContent, "Checking saved model, 40%");
   t.mock.timers.tick(29999);
   assert.doesNotMatch(note.textContent, quiet);
   worker.reply({ transfer: { received: 1e9, total: 4e9 } });

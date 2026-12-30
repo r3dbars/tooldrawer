@@ -22,6 +22,8 @@ export function shownLength({ start, end, durationSec }) {
   return formatDurationShort(whole(end) - whole(start) || Math.min(durationSec, 0.4));
 }
 
+export const MOST_SPEAKERS = SPEAKER_PALETTE.length;
+
 export function exportKey(icon, label, onClick, primary) {
   const key = button("", onClick, primary);
   const mark = el("span", "is-key-mark");

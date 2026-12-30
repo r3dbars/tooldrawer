@@ -38,8 +38,8 @@ export default (S, c) => {
   };
   const slideOut = () => listen.animate({ translate: ['0 0', '0 -9px', '0 -9px', '0 0'], boxShadow: ['0 0 0 0 var(--hot)', '0 9px 0 0 var(--hot)', '0 9px 0 0 var(--hot)', '0 0 0 0 var(--hot)'], offset: [0, .3, .62, 1], easing: ['cubic-bezier(.2,1.3,.4,1)', 'linear', 'cubic-bezier(.5,0,.3,1)'] }, 820);
   const invite = (f, idle) => {
-    const text = isMessy() ? 'Hear it with the ums' : 'Hear it without';
-    name(listen, text); name(again, 'Play it');
+    const text = isMessy() ? 'Hear it with the ums' : 'Hear it without the ums';
+    name(listen, text); name(again, 'Play the clip');
     if (f.still || current > 0) return;
     if (asked && asked !== text) news = true; asked = text;
     next = pressed || voice.playing || !idle || f.enter < .97 ? Math.max(next, 1.6) : next - f.dt;

@@ -95,7 +95,7 @@ test("@transcribe protect corrections when changing recordings and restore repla
   await page.locator("#tx-edit").click();
   await editor.fill(corrected);
   await file.setInputFiles({ name: "empty.wav", mimeType: "audio/wav", buffer: Buffer.alloc(0) });
-  await expect(page.locator("#tx-err")).toContainText("Empty file. Choose another copy. Your previous transcript is still here.");
+  await expect(page.locator("#tx-err")).toContainText("This file is empty. Choose another copy. Your previous transcript is still here.");
   await expect(dialog).toBeHidden();
   await expect(editor).toHaveValue(corrected);
   await expect(page.locator("#tx-original")).toHaveAttribute("src", original);
@@ -126,9 +126,9 @@ test("@transcribe protect corrections when changing recordings and restore repla
   await page.locator("#tx-play").click();
   await expect.poll(() => page.locator("#tx-original").evaluate(a => a.currentTime)).toBeGreaterThan(0);
   await page.locator("#tx-play").click();
-  const replacement = page.waitForEvent("filechooser");
-  await page.locator("#tx-pickBtn").click();
-  await (await replacement).setFiles("public/examples/story.mp4");
+  // Start over would lose the correction too.
+  await page.getByRole("button", { name: "Start over" }).click();
+  await expect(dialog).toContainText("Start over and lose this transcript?");
   await dialog.getByRole("button", { name: "Keep editing" }).click();
   await page.locator("#tx-copyBtn").click();
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(corrected);
@@ -195,17 +195,19 @@ test("@transcribe @mic denied permission then simulated recording and stop", asy
   expect(await record.boundingBox()).toEqual(start);
   await expect(page.locator("#tx-recTime")).not.toHaveText("0:00");
   await record.click();
-  await expect(record).toHaveAccessibleName("Start recording");
   await expect(page.locator("#tx-result")).toBeVisible({ timeout: 90_000 });
+  await expect(record).toBeHidden();
   const take = page.locator("#tx-original");
   await expect(take).toHaveJSProperty("paused", true);
   await page.getByRole("button", { name: "Play recording" }).tap();
   await expect.poll(() => take.evaluate(el => el.currentTime)).toBeGreaterThan(.1);
+  // The test microphone only beeps, so there are no words to lose and Start over does not ask.
+  await page.locator("#tx-again").click();
+  await expect(take).toHaveJSProperty("paused", true);
   await record.click();
   await expect(record).toHaveAccessibleName("Stop recording");
-  await expect(take).toHaveJSProperty("paused", true);
   await page.locator("#tx-cancel").click();
-  await expect(page.locator("#tx-play")).toBeVisible();
+  await expect(record).toHaveAccessibleName("Start recording");
 });
 
 test("@mcp @voice real embedded resource, host input, context and tool result", async ({ page, request }) => {
@@ -291,13 +293,13 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
     !player.paused && player.currentSrc.startsWith("blob:") && player.currentTime > 0.1)).toBe(true);
   await app.locator("#v-playBtn").click();
   await app.locator("#v-wavBtn").click();
-  await app.getByRole("button", { name: "Close", exact: true }).last().click();
+  await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Cancel" }).click();
   expect(await page.evaluate(() => window.messages.some(m => m.method === "ui/download-file"))).toBe(false);
   await app.locator("#v-wavBtn").click();
-  await app.getByRole("button", { name: "Save via chat app" }).click();
+  await app.getByRole("dialog", { name: "Save file" }).getByRole("button", { name: "Save", exact: true }).click();
   await page.waitForFunction(() => window.messages.some(m => m.method === "ui/download-file"), null, { timeout: 10000 });
   const file = await page.evaluate(() => window.messages.find(m => m.method === "ui/download-file").params.contents[0].resource);
-  expect(file.uri).toContain("bm_george.wav");
+  expect(file.uri).toMatch(/-george\.wav$/);
   expect(await app.locator("#v-playBtn").evaluate(async () => {
     const bytes = await (await fetch(player.currentSrc)).arrayBuffer();
     const hash = await crypto.subtle.digest("SHA-256", bytes);

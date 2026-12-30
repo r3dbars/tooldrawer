@@ -15,15 +15,21 @@ button, select {
   border-radius: 12px;
   font: inherit;
   letter-spacing: inherit;
-  font-weight: 550;
+  font-weight: 560;
 }
-button { font-size: .91rem; padding: 4px 6px; }
+button { font-size: 14px; padding: 4px 6px; }
 button:hover, select:hover { background: var(--raised); }
 .tabs { display: grid; grid-template-columns: 1fr .9fr 1.65fr; gap: 6px; margin-bottom: 28px; }
 @media (min-width: 570px) {
   .tabs { grid-template-columns: 1fr 1fr 1.4fr; }
 }
-[aria-selected="true"], [aria-selected="true"]:hover { color: #fff; background: var(--blue); }
+/* Quiet tabs with the apps' own marks, so the white key is the one filled button. */
+.tabs button { white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--mid); background: none; border-color: var(--edge); }
+.tabs button:hover { background: var(--hover); }
+.tabs [aria-selected="true"] { color: var(--fg); background: var(--hover); border-color: var(--pale); }
+#tab-chatgpt::before, #tab-claude::before { content: ""; flex: none; width: 18px; height: 18px; }
+#tab-chatgpt::before { background: currentColor; mask: url(/art/apps/openai.svg) center / contain no-repeat; }
+#tab-claude::before { background: url(/art/apps/claude-color.svg) center / contain no-repeat; }
 section { scroll-margin-top: 32rem; }
 ol { padding: 0; list-style: none; counter-reset: step; }
 li { position: relative; padding-left: 35px; margin: 18px 0; }
@@ -39,7 +45,7 @@ li::before {
   color: var(--pale);
   background: var(--hover);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 560;
 }
 summary { padding: 10px 0; font-size: 14px; color: var(--mid); }
 summary:hover { color: var(--fg); }
@@ -79,9 +85,8 @@ code { font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 .copy { display: block; min-width: 120px; margin-top: 12px; }
 @media (max-width: 639px) { .copy { width: 100%; } }
 .copy[data-state] { color: var(--pale); }
-.note, .check, #listed { font-size: .9rem; color: var(--dim); }
-#privacy, #listed { border-top: 1px solid var(--line); margin-top: 28px; padding-top: 18px; }
-#listed { font-size: .8rem; padding-top: 6px; }
+.note, .check, #tools details, #listed { font-size: 14px; color: var(--dim); }
+#privacy, #tools { margin-top: 40px; }
 #mcp-url code { font-size: 13px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (forced-colors: active) {
@@ -94,17 +99,23 @@ code { font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
 #setup-prompt{font:inherit;color:var(--mid);margin:6px 0 18px}
 #agents>label{margin:0 0 20px}
 #prompt-details>summary,#chat-steps>summary{color:var(--fg)}
-#tools{border-top:1px solid var(--line);margin-top:28px;padding-top:22px}
-#tools h2{margin:0 0 6px;font-size:1.1rem;font-weight:580}
-table{width:100%;border-collapse:collapse;font-size:.9rem}
+#privacy h2,#tools h2{margin:0 0 6px;font-size:18px;font-weight:560}
+#tools details{margin-top:12px}
+table{position:relative;width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-weight:400;overflow-wrap:normal}
-thead th,th span{color:var(--dim);font-size:.8rem}
+thead th,th span{color:var(--dim);font-size:13px}
 th span{display:block}
-th a{display:inline-flex;align-items:center;min-height:24px}
+/* The whole row opens the tool. Its call names can still be selected. */
+tbody tr{position:relative}
+th a{display:inline-flex;align-items:center;min-height:24px;text-decoration:none}
+th a::after{content:"";position:absolute;inset:0}
+td code{position:relative;z-index:1}
+@media(hover:hover){tbody tr:hover{background:var(--panel);box-shadow:-12px 0 var(--panel),12px 0 var(--panel)}}
 th:last-child,td:last-child{padding-right:0}
 td code{font-size:13px;white-space:nowrap}
 /* On a phone, give both call names a full half-row below the tool and result. */
 @media(max-width:440px){
+  .tabs button{flex-direction:column;gap:4px;padding-block:8px}
   table,thead,tbody{display:block}
   tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:8px}
   thead th:first-child{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
@@ -112,4 +123,4 @@ td code{font-size:13px;white-space:nowrap}
   tbody td{padding:4px 0 10px}
   td code{white-space:normal;overflow-wrap:anywhere}
 }
-@media(max-width:375px){th,td{padding-right:8px}td code{font-size:11.5px}.tabs button{font-size:13px;padding-inline:3px}}
+@media(max-width:375px){th,td{padding-right:8px}td code{font-size:12px}.tabs button{font-size:13px;padding-inline:3px}}

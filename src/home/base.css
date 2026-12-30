@@ -10,19 +10,19 @@
 }
 @font-face{font-family:Inter;src:url(inter-display.woff2) format("woff2");font-weight:100 900;font-display:swap}
 *,*::before,*::after{box-sizing:border-box}
-html{-webkit-tap-highlight-color:transparent;scrollbar-gutter:stable;background:var(--bg);color-scheme:dark;scrollbar-color:#2b2d37 var(--bg);-webkit-text-size-adjust:100%;overflow-x:clip}
-body{margin:0;background:var(--bg);color:var(--ink);font:400 clamp(16.500px,1.180vw,21px)/1.500 Inter,"Helvetica Neue",Arial,sans-serif;font-optical-sizing:auto;letter-spacing:-.012em;-webkit-font-smoothing:antialiased;overflow-x:clip}
+html{-webkit-tap-highlight-color:transparent;scrollbar-gutter:stable;background:var(--bg);color-scheme:dark;scrollbar-width:thin;scrollbar-color:#2a2b33 var(--bg);-webkit-text-size-adjust:100%;overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 clamp(16px,1.180vw,21px)/1.500 Inter,"Helvetica Neue",Arial,sans-serif;font-optical-sizing:auto;letter-spacing:-.012em;-webkit-font-smoothing:antialiased;overflow-x:clip}
 h1,h2,h3,p,ul,ol,figure,blockquote,dl,dd{margin:0;padding:0}ul,ol{list-style:none}a{color:inherit;text-decoration:none}img,svg,canvas,video{display:block;max-width:100%}
 button{font:inherit;color:inherit;letter-spacing:inherit;border:0;background:none;padding:0;cursor:pointer;text-align:inherit;touch-action:manipulation}
 ::selection{background:var(--hot);color:#050506}
 :focus-visible{outline:2px solid var(--hot);outline-offset:4px;border-radius:4px}
 /* Type. h1 says what this is, h2 opens a chapter, .lead is the one sentence under it. */
 h1{font-size:clamp(28px,3.100vw,66px);line-height:1.06;letter-spacing:-.042em;font-weight:560;text-wrap:balance}
-h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;font-weight:580;text-wrap:balance}
-.lead{font-size:clamp(17px,1.500vw,29px);line-height:1.420;letter-spacing:-.02em;color:var(--dim);max-width:25em;text-wrap:pretty}
+h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;font-weight:560;text-wrap:balance}
+.lead{font-size:clamp(16px,1.500vw,29px);line-height:1.420;letter-spacing:-.02em;color:var(--dim);max-width:25em;text-wrap:pretty}
 /* .say is for words that are the material of a demo: a script, a transcript, a caption. .small is for limits and other honest small print. */
-.say{font-size:clamp(28px,3.700vw,80px);line-height:1.140;letter-spacing:-.045em;font-weight:540;text-wrap:pretty}
-.small{font-size:14.500px;line-height:1.450;letter-spacing:-.005em;color:var(--dim);max-width:34em}
+.say{font-size:clamp(28px,3.700vw,80px);line-height:1.140;letter-spacing:-.045em;font-weight:560;text-wrap:pretty}
+.small{font-size:14px;line-height:1.450;letter-spacing:-.005em;color:var(--dim);max-width:34em}
 .in{width:100%;max-width:var(--wide);margin-inline:auto;padding-inline:var(--gut)}
 /* The page sits on the stage. #stage is behind the text, #over is in front of it. */
 #stage,#over{position:fixed;left:0;top:0;pointer-events:none;image-rendering:pixelated;max-width:none}#stage{z-index:0}#over{z-index:6}
@@ -46,7 +46,7 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 /* A wide drawer: a front you press, and a tray that slides out from under it. Markup from slot() in parts/bits.mjs, movement by parts/slots.js.
    It shuts the way a good kitchen drawer does: quickly, then softly over the last bit. */
 .slot{position:relative}
-.front{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;min-height:76px;padding:12px 24px;border-radius:14px;background:var(--panel2);font-weight:560;font-size:clamp(17px,1.460vw,27px);line-height:1.250;letter-spacing:-.025em;transition:translate .24s var(--ease),background .2s,color .2s}
+.front{position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:18px;width:100%;min-height:76px;padding:12px 24px;border-radius:14px;background:var(--panel2);font-weight:560;font-size:clamp(16px,1.460vw,27px);line-height:1.250;letter-spacing:-.025em;transition:translate .24s var(--ease),background .2s,color .2s}
 .front::after{content:"";flex:none;width:44px;height:12px;border-radius:5px;background:var(--hot);transition:translate .24s var(--ease)}
 @media(hover:hover){.front:hover{background:#22242c}.front:hover::after{translate:0 3px}}
 .front:active{translate:0 2px}.front[aria-expanded=true]{background:var(--ink);color:#0a0a0c}
@@ -59,8 +59,8 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 :is(.slot.open,html:not(.js) .slot)>.tray{grid-template-rows:1fr;visibility:visible;transition:grid-template-rows .3s var(--ease),visibility 0s}
 /* A command or an address with a copy button. */
 .cmd{display:flex;align-items:center;gap:10px;min-height:54px;padding:0 7px 0 18px;border-radius:14px;background:var(--panel2);max-width:100%}.tray .cmd{background:#0a0a0c;color:#f7f7f8}
-.cmd code{flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;white-space:nowrap;font:500 15px/1.500 var(--mono);letter-spacing:-.01em}
-.cmd button{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 13px;border-radius:10px;font-weight:560;font-size:14.500px;color:#c6c8d2;transition:color .2s,background .2s}.cmd button svg{width:17px;height:17px}.cmd button:hover{color:#fff;background:#2a2c35}
+.cmd code{flex:1;min-width:0;overflow-x:auto;scrollbar-width:thin;white-space:nowrap;font:500 14px/1.500 var(--mono);letter-spacing:-.01em}
+.cmd button{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 13px;border-radius:10px;font-weight:560;font-size:14px;color:#c6c8d2;transition:color .2s,background .2s}.cmd button svg{width:17px;height:17px}.cmd button:hover{color:#fff;background:#2a2c35}
 /* HTML that S.print() lays on a 3D thing. */
 .print{position:absolute;left:0;top:0;transform-origin:0 0;backface-visibility:hidden}
 /* The foot of a tool chapter: the limit that matters, the link to the tool, and what the toy needs at the right. Markup from foot() in parts/bits.mjs. */
@@ -80,15 +80,15 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 #page::before{content:"";position:fixed;inset:0 0 auto;height:102px;z-index:5;background:linear-gradient(var(--bg) 52%,transparent);opacity:0;transition:opacity .3s;pointer-events:none}body:has(.hd:is(.on,.under)) #page::before{opacity:1}
 .hd::before{content:"";position:absolute;inset:0 0 auto;height:102px;background:linear-gradient(var(--bg) 52%,transparent);opacity:0;transition:opacity .3s;pointer-events:none}.hd.over:is(.on,.under)::before{opacity:1}
 .mark{opacity:0;translate:0 8px;transition:opacity .25s,translate .25s;pointer-events:none}.on .mark{opacity:1;translate:0 0;pointer-events:auto}.mark svg{width:146px;height:auto;overflow:visible}
-.hd nav{display:flex;align-items:center;gap:26px;margin-left:auto;font-size:15px;color:#b9bbc6}.hd nav a:hover,.hd nav button:hover{color:#fff}.hd .ic svg{width:20px;height:20px}.hd .ic{position:relative}.hd .ic::after{content:"";position:absolute;inset:-12px}
-.hd .pill{min-height:38px;padding:0 17px;font-size:15px;border-radius:11px}.hd nav .pill:hover{color:#0a0a0c}
+.hd nav{display:flex;align-items:center;gap:26px;margin-left:auto;font-size:14px;color:#b9bbc6}.hd nav a:hover,.hd nav button:hover{color:#fff}.hd .ic svg{width:20px;height:20px}.hd .ic{position:relative}.hd .ic::after{content:"";position:absolute;inset:-12px}
+.hd .pill{min-height:38px;padding:0 17px;font-size:14px;border-radius:11px}.hd.open nav .pill:hover{color:#0a0a0c}
 #snd .w1,#snd .w2{transition:opacity .2s;opacity:0}#snd[aria-pressed=true] .w1,#snd[aria-pressed=true] .w2{opacity:1}#snd[aria-pressed=true] .off{opacity:0}
 /* Footer */
-.ft{font-size:14.500px;color:var(--dim)}.ft .in{display:flex;flex-wrap:wrap;gap:14px 32px;justify-content:space-between;padding-block:30px 40px}.ft nav{display:flex;flex-wrap:wrap;gap:10px 26px}.ft :is(a,button):hover{color:#fff}
+.ft{font-size:14px;color:var(--dim)}.ft .in{display:flex;flex-wrap:wrap;gap:14px 32px;justify-content:space-between;padding-block:30px 40px}.ft nav{display:flex;flex-wrap:wrap;gap:10px 26px}.ft :is(a,button):hover{color:#fff}
 /* First visit */
 #gate{position:fixed;inset:0;z-index:8;display:none}.intro #gate{display:block}.lock{overflow:hidden}
-#enter{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;color:var(--dim);font-size:15px;outline:none;text-align:center}#hint{position:absolute;left:0;right:0;bottom:7.500%;transition:opacity .4s}#enter:focus-visible #hint{color:#fff}.keys #enter:focus-visible #hint{text-decoration:underline;text-underline-offset:6px}
-.gx{position:absolute;right:20px;bottom:20px;display:flex;gap:6px}.gx button{border-radius:11px;background:#131418;color:var(--dim);font-weight:560;font-size:13.500px;padding:9px 14px}.gx button:hover{color:#fff}
+#enter{position:absolute;inset:0;width:100%;height:100%;cursor:pointer;color:var(--dim);font-size:16px;outline:none;text-align:center}#hint{position:absolute;left:0;right:0;bottom:7.500%;transition:opacity .4s}#enter:focus-visible #hint{color:#fff}.keys #enter:focus-visible #hint{text-decoration:underline;text-underline-offset:6px}
+.gx{position:absolute;right:20px;bottom:20px;display:flex;gap:6px}.gx button{border-radius:11px;background:#131418;color:var(--dim);font-weight:560;font-size:14px;padding:9px 14px}.gx button:hover{color:#fff}
 .playing #hint{opacity:0}.playing.hush #hint{opacity:1}@media(min-width:700px){.hush #hint{bottom:2%}}.playing #enter{cursor:default}.hush #enter{cursor:pointer}
 .tap{display:none}@media(hover:none){.tap{display:inline}.click{display:none}}.hd{transition:opacity .8s .5s}.intro :is(#page,.hd){opacity:0;visibility:hidden;transition:none}
 .wipe{position:fixed;inset:0;z-index:30;background:var(--bg)}
@@ -99,7 +99,7 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
 @media(max-height:519px) and (min-aspect-ratio:1/1) and (hover:none){.on-phone{display:inline}.on-computer{display:none}}
 @media(min-width:700px) and (min-height:520px) and (hover:none) and (pointer:coarse){.on-tablet{display:inline}.on-computer.not-tablet{display:none}}
 /* On a very wide screen the small words and the buttons grow with the big ones. */
-@media(min-width:2000px){.small{font-size:19px}.btn,.go{font-size:21px}.btn{min-height:64px;padding:0 30px;border-radius:18px}.btn svg{width:22px;height:22px}#hint{font-size:19px}.hd nav{font-size:18px;gap:32px}.hd .pill{min-height:46px;padding:0 21px;font-size:18px;border-radius:13px}.hd .ic svg{width:24px;height:24px}}
+@media(min-width:2000px){.small{font-size:18px}.btn,.go{font-size:20px}.btn{min-height:64px;padding:0 30px;border-radius:18px}.btn svg{width:22px;height:22px}#hint{font-size:18px}.hd nav{font-size:18px;gap:32px}.hd .pill{min-height:46px;padding:0 21px;font-size:18px;border-radius:13px}.hd .ic svg{width:24px;height:24px}}
 /* A phone on its side is lower than a part. What you press comes up to where you can see it. */
 @media(max-height:519px) and (min-aspect-ratio:1/1){.ch>.pin>.foot,.ch>.pin>.in>.foot{translate:0 calc(100svh - 520px)}:is(.voice,.upscale) .foot .small{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.hd:is(.on,.under)::before{opacity:1}.ch:has(>.pin){height:auto}.ch>.pin{position:relative;height:auto;min-height:100svh}}
@@ -112,6 +112,8 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
   .js:not(.flat) .ch:is(.device,.ask)>.pin{min-height:520px}
 }
 @media(max-width:519px) and (max-height:519px) and (min-aspect-ratio:1/1){
+  /* Keep the following poster from covering the voice controls when 2.2 screens are shorter than the pin. */
+  .js:not(.flat) .ch.voice{min-height:520px}
   .js:not(.flat) .ch:is(.voice,.transcribe,.clean,.cutout,.upscale,.end)>.pin{min-height:520px}
   .js:not(.flat) .ch:is(.voice,.transcribe,.clean,.cutout,.upscale)>.pin>.foot{translate:none;bottom:18px}
   .ch:is(.voice,.transcribe,.clean)>.pin>.foot{display:flex;flex-direction:column-reverse;align-items:stretch;gap:8px}
@@ -120,4 +122,12 @@ h2{font-size:clamp(40px,6.100vw,132px);line-height:.98;letter-spacing:-.055em;fo
   .ch.voice .line{height:auto}
   .ch.transcribe .play{align-self:flex-start}
   .ch.clean .talk{width:calc(100vw - 2 * var(--edge));line-height:1.4}
+}
+/* The plain posters shrink with the window. Lifting their links by the
+   difference from 520px can put them inside the previous section. */
+@media(max-width:519px) and (max-height:519px) and (min-aspect-ratio:1/1) and (prefers-reduced-motion:reduce){
+  .flat .ch:is(.voice,.cutout,.upscale)>.pin>.foot{translate:none}
+  .flat .ch.voice>.pin>.foot{position:static;margin:0 var(--edge) 20px}
+  .flat .ch.cutout>.pin{min-height:calc(100svh + var(--foot))}
+  .flat .ch.upscale>.pin{min-height:520px}
 }

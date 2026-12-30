@@ -41,11 +41,10 @@ test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the t
 test("@transcribe replay and seek alongside Copy and Save TXT", async ({ page }) => {
   await page.goto("/transcribe");
   const record = page.locator("#tx-recBtn");
-  await page.evaluate(() => document.fonts.ready);
-  const original = await record.boundingBox();
   await page.locator("#tx-sampleBtn").tap();
   await expect(page.locator("#tx-output")).toContainText(/my fellow Americans.*what you can do for your country/i, { timeout: 120_000 });
-  expect(await record.boundingBox()).toEqual(original);
+  // The keys make room for the result.
+  await expect(record).toBeHidden();
   const result = page.locator("#tx-result");
   const audio = result.locator("#tx-original");
   const play = result.locator("#tx-play");
@@ -187,30 +186,73 @@ test("@transcribe @keyboard a paragraph's time plays the recording from there an
   expect((await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/)).toString()).toBe(shown + "\n");
 });
 
-test("@transcribe @mic replay started during a permission prompt stops before capture", async ({ page }) => {
-  await page.addInitScript(() => {
-    navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
-      window.grant = () => {
-        window.source = new AudioContext().createMediaStreamDestination();
-        resolve(source.stream);
-      };
-    });
-  });
+test("@transcribe @mobile Start over brings back Choose file and Record where they were", async ({ page }) => {
   await page.goto("/transcribe");
+  await page.evaluate(() => document.fonts.ready);
+  const pick = page.locator("#tx-pickBtn"), record = page.locator("#tx-recBtn"), result = page.locator("#tx-result");
+  const places = async () => [await pick.boundingBox(), await record.boundingBox()];
+  const before = await places();
   await page.locator("#tx-file").setInputFiles("public/examples/story.mp4");
   await expect(page.locator("#tx-output")).toContainText(/red kite/i, { timeout: 120_000 });
-  const record = page.locator("#tx-recBtn"), audio = page.locator("#tx-original");
-  await record.click();
-  await expect(page.locator("#tx-progLabel")).toContainText("Waiting for microphone");
-  await page.locator("#tx-play").click();
-  await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(.1);
-  await page.evaluate(() => grant());
-  await expect(record).toHaveAccessibleName("Stop recording");
-  expect(await audio.evaluate(el => el.paused)).toBe(true);
-  await page.locator("#tx-cancel").click();
-  await expect(page.locator("#tx-output")).toContainText(/red kite/i);
-  expect(await page.evaluate(() => source.stream.getTracks()[0].readyState)).toBe("ended");
-  await page.evaluate(() => source.context.close());
+  await expect(pick).toBeHidden();
+  const edit = page.locator("#tx-edit"), start = await edit.boundingBox();
+  await edit.click();
+  await expect(page.getByRole("button", { name: "Start over" })).toBeHidden();
+  // The same press saves the edit it started. Allow for the longer word.
+  const save = await edit.boundingBox();
+  expect(Math.abs(save.y - start.y)).toBeLessThan(1);
+  expect(save.x + save.width / 2).toBeGreaterThan(start.x);
+  expect(save.x + save.width / 2).toBeLessThan(start.x + start.width);
+  await edit.click();
+  await page.getByRole("button", { name: "Start over" }).click();
+  await expect(result).toBeHidden();
+  await expect(pick).toBeFocused();
+  expect(await places()).toEqual(before);
+  expect(await page.locator("#tx-original").evaluate(el => el.hasAttribute("src"))).toBe(false);
+});
+
+test("@transcribe the paragraph being spoken lights up in view, and a reader elsewhere is left alone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.goto("/transcribe");
+  await page.locator("#tx-file").setInputFiles({ name: "speech.wav", mimeType: "audio/wav", buffer: await longSpeech() });
+  const output = page.locator("#tx-output"), lit = output.locator(".tx-lit"), audio = page.locator("#tx-original");
+  await expect(output).toBeVisible({ timeout: 120_000 });
+  // Long paragraphs, so the box has to scroll. Their times stay.
+  const edit = page.locator("#tx-edit"), editor = page.locator("#tx-editor");
+  const [, first, second] = (await output.innerText()).match(/^(\[00:00\])[\s\S]*(\[00:2\d\])/);
+  await edit.click();
+  await editor.fill(`${first} ${"The ferry leaves at noon. ".repeat(20).trim()}\n\n${second} ${"The harbor is quiet now. ".repeat(20).trim()}`);
+  await edit.click();
+  await expect(lit).toHaveCount(0);
+  const at = Number(second.slice(4, 6));
+  const go = time => audio.evaluate((el, time) => { el.currentTime = time; }, time);
+  const top = () => output.evaluate(el => el.scrollTop);
+  const scrollY = await page.evaluate(() => window.scrollY);
+  // Saving keeps the place in the text, and the box holds still for a moment after any scroll.
+  await page.waitForTimeout(2700);
+  await go(2);
+  await expect(lit).toContainText("The ferry leaves");
+  expect(await top()).toBe(0);
+  await go(at + 1);
+  await expect(lit).toContainText("The harbor is quiet");
+  await expect.poll(top).toBeGreaterThan(100);
+  await expect(lit.getByRole("button")).toBeInViewport();
+  // Read the end, well away from the part being spoken, then let it change.
+  await go(2);
+  await expect(lit).toContainText("The ferry leaves");
+  await output.hover();
+  await page.mouse.wheel(0, 5000);
+  await page.waitForTimeout(2700);
+  const reading = await top();
+  await go(at + 1);
+  await expect(lit).toContainText("The harbor is quiet");
+  expect(await top()).toBe(reading);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+  // The colour never changes the words, and editing is still one press away.
+  await edit.click();
+  await expect(editor).toBeFocused();
+  await page.locator("#tx-edit-cancel").click();
+  await expect(lit).toContainText("The harbor is quiet");
 });
 
 test("@transcribe an upload keeps its filename and a blocked TXT download can be retried", async ({ page }) => {
@@ -270,7 +312,7 @@ test("@transcribe @error Retry replaces a broken cached sample and the next visi
   await sample.click();
   await expect(page.locator("#tx-err")).toContainText("Could not read");
   expect(requests).toBe(0);
-  await page.locator("#tx-recovery").getByRole("button", { name: "Retry" }).click();
+  await page.locator("#tx-recovery").getByRole("button", { name: / again$/ }).click();
   await expect(output).toContainText(/your country/i, { timeout: 90_000 });
   await expect(page.locator("#tx-recovery")).toBeHidden();
   expect(requests).toBe(1);

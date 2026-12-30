@@ -24,5 +24,5 @@ export default `<section class="ch voice" id="voice" style="--hold:1.2"><div cla
 <div class="air" aria-hidden="true" data-ok-overlap>${SHOUTS.map(shout).join('')}</div>
 </div>
 <div class="play" data-live aria-hidden="true"></div><div class="play" data-live aria-hidden="true"></div>
-${foot('voice', 'Words go in, a recording comes out. English&nbsp;only.', booth)}
+${foot('voice', 'Saves a WAV file. English&nbsp;only.', booth)}
 </div></section>`;

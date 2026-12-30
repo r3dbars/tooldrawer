@@ -257,9 +257,9 @@ test("save and transcribe carry the WAV encode time once; shorten carries the cu
   for (let i = 0; i < pcm.length; i++) if (i < 48000 || i >= 48000 * 3) pcm[i] = 0.3 * Math.sin(i / 20);
   const page = run({ pcm });
   await page.done;
-  const [, , keys, more] = page.shown();
+  const [, , keys, next] = page.shown();
   const download = keys.children[0];
-  const [edit, transcribe] = more.children[1].children;
+  const [edit, transcribe] = next.children;
 
   let entries = await logged(() => download.dispatch("click"));
   const saved = find(entries, "audio_control", "save_clean")[0].fields;

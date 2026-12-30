@@ -14,7 +14,7 @@
 .device .lead{margin-top:.55em;max-width:none}.device .lead span{display:inline-block}
 /* The invitation is a small drawer front with orange under it. Point at it and it slides open a little. The orange is part of the background, so that
    nothing else moves. */
-.device .dare{position:relative;display:grid;justify-items:center;margin-top:8px;padding:9px 10px 6px;font-weight:560;font-size:clamp(17px,1.500vw,25px);line-height:1.500;letter-spacing:-.015em;-webkit-tap-highlight-color:transparent}
+.device .dare{position:relative;display:grid;justify-items:center;margin-top:8px;padding:9px 10px 6px;font-weight:560;font-size:clamp(16px,1.500vw,25px);line-height:1.500;letter-spacing:-.015em;-webkit-tap-highlight-color:transparent}
 .device .dare:focus-visible{outline-offset:-2px}
 .device .line{grid-area:1/1;padding-bottom:8px;background:linear-gradient(var(--hot) 0 0) no-repeat 0 calc(1.5em + 2px)/100% 3px;transition:translate .22s var(--ease),background-size .22s var(--ease)}
 @media(hover:hover){.device .dare:hover .line{translate:0 -3px;background-size:100% 6px}}.device .dare:active .line{translate:0 2px;background-size:100% 1px;transition-duration:.06s}

@@ -8,6 +8,7 @@ import {
   IDENTIFY_SPEAKERS_FOLDER,
   PREPARE_TARGETS,
   REMOVE_MUSIC_FOLDER,
+  announceDownloads,
   fetchAsset,
   findCachedAsset,
   inspectCachedAsset,
@@ -172,15 +173,8 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   }
   if (Object.hasOwn(ORIGIN_PREPARE_TARGETS, tool)) {
     const [folder, title, pins] = ORIGIN_PREPARE_TARGETS[tool];
-    try {
-      const { files } = await prepareOriginModels(folder, title, pins, options);
-      return { tool, cacheDir, hashes: files.map(file => file.sha256) };
-    } catch (err) {
-      if (err?.errCode === "offline" && typeof err.hint === "string" && !err.hint.includes(`tooldrawer cache prepare ${tool}`)) {
-        err.hint = `While online, run \`tooldrawer cache prepare ${tool}\`, then try again offline.`;
-      }
-      throw err;
-    }
+    const { files } = await prepareOriginModels(folder, title, pins, options);
+    return { tool, cacheDir, hashes: files.map(file => file.sha256) };
   }
   if (tool === "reframe-video") {
     await checkBeforeDownload(tool, checkVideo, options);
@@ -194,6 +188,7 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
   const { files, voiceId } = assetsFor(tool, voice);
   if (video) await checkBeforeDownload(tool, checkVideo, options);
   const hashes = [];
+  await announceDownloads(files, { ...options, preferCompact: tool === "speak" && compact });
   for (const [model, file] of files) {
     const asset = await (video ? fetchVideoFile : fetchAsset)(model, file, { ...options, tool, voiceId, preferCompact: tool === "speak" && compact });
     signal?.throwIfAborted();

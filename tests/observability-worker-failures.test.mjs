@@ -6,6 +6,7 @@ import {
   DELIVERY_FAILURE_KINDS, deliveryFailureStats, flushPipelineCounts, forward, observeServerError, observeServerResponse,
   pipelineCountsPending,
 } from "../src/worker/observability.js";
+import { newQaRun } from "../src/telemetry/qa-run.js";
 import { ERROR_CODES } from "../src/telemetry/vocab.js";
 
 const SITE = "https://tooldrawer.app";
@@ -400,4 +401,48 @@ test("forward sends one 3-line Sentry envelope per failure, cancels upstream bod
   });
   assert.equal(isolated.filter(isSentry).length, 1, "valid error still sent after sibling build failure");
   assert.deepEqual(deliveryFailureStats(), { sentry_build: 1 });
+});
+
+test("Worker sinks share one validated read of exception fields even when getters change or throw", async t => {
+  const { sent } = network(t);
+  const c = ctx(), ae = usage();
+  const run = newQaRun();
+  const env = releaseEnv({ PROBE: "audit", PROBE_RUN: run, MCP_USAGE: ae });
+  const nested = { content: [PRIVATE_BITS], toString: () => "timeout" };
+  let names = 0, codes = 0;
+  observeServerError(env, c, "page", {
+    constructor: { get name() { return ++names <= 2 ? "TypeError" : nested; } },
+    get code() { return ++codes <= 2 ? "timeout" : nested; },
+  });
+  observeServerError(env, c, "asset", new Proxy({}, { get() { throw Error("synthetic"); } }));
+  await c.settle();
+  assertNoPrivate(JSON.stringify({ sent, points: ae.points }));
+  assert.deepEqual([names, codes], [1, 1]);
+  const expected = [["TypeError", "timeout"], ["other", "unknown"]];
+  assert.deepEqual(ae.points.map(p => [p.blobs[4], p.blobs[3]]), expected);
+  assert.ok(ae.points.every(p => p.blobs.at(-1) === run));
+  const pair = e => [e.err_name, e.err_code];
+  assert.deepEqual(sent.filter(isSentry).map(b => pair(envelope(b.body).item.tags)), expected);
+  assert.deepEqual(sent.filter(isPostHog).map(b => pair(JSON.parse(b.body).batch[0].properties)), expected);
+});
+
+test("MCP and Sentry use the same snapshot and rethrow the original exception", async t => {
+  const { sent } = network(t);
+  const { default: worker } = await import("../src/worker/index.js");
+  const { DEV_FAULT } = await import("../src/worker/dev-fault.js");
+  const c = ctx(), run = newQaRun();
+  let reads = 0;
+  const thrown = { get code() { return ++reads === 1 ? "timeout" : "cancelled"; } };
+  const env = releaseEnv({ MCP_POSTHOG: "on", [DEV_FAULT]() { throw thrown; } });
+  const request = new Request(SITE + "/mcp?td_probe=audit&td_qa_run=" + run, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+  await assert.rejects(worker.fetch(request, env, c), err => err === thrown);
+  await c.settle();
+  assert.equal(reads, 1);
+  const [row] = sent.filter(isPostHog).flatMap(b => JSON.parse(b.body).batch);
+  assert.equal(row.properties.qa_run, run);
+  assert.equal(row.properties.err_code, "timeout");
+  assert.equal(envelope(sent.find(isSentry).body).item.tags.err_code, "timeout");
 });

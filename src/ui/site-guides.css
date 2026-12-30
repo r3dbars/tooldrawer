@@ -1,8 +1,4 @@
 /* Tool pages only. atelier/apps.css and atelier/guides.css set the colors. */
-/* Give the audio icon, title, shortcut and All tools link space on one row. */
-@media screen and (min-width:600px){
-  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){max-width:624px}
-}
 /* Secondary reading after the interactive tool. */
 .js-notice {
   max-width: 832px;

@@ -1,4 +1,140 @@
-import { el, button } from "../../tools/controls.js";
+// The before and after view of a photo, with its styles. Loaded with import() when a photo's job
+// starts, so no page and no chat panel carries it before that. A panel fetches it as one file
+// (scripts/copy-check-asset.mjs): keep it free of imports.
+const CSS = `
+.image-compare { position: relative; min-width: 0 }
+.compare-frame {
+  position: relative;
+  width: min(100%, calc(var(--tall, 52vh) * var(--ratio)));
+  aspect-ratio: var(--ratio);
+  margin-inline: auto;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--well);
+  touch-action: none;
+  user-select: none;
+  cursor: ew-resize;
+}
+.compare-frame.still { touch-action: pan-y pinch-zoom }
+.compare-frame.waiting .compare-side { clip-path: none }
+.slim .compare-frame { overflow: visible; margin-block: 8px }
+.slim .compare-side { overflow: hidden; border-radius: inherit }
+.slim .compare-labels { position: relative; height: 36px }
+.compare-frame.magnified { cursor: grab }
+.compare-frame.magnified:active { cursor: grabbing }
+.compare-side { position: absolute; inset: 0; pointer-events: none }
+.compare-side:first-child { clip-path: inset(0 calc(100% - var(--split)) 0 0) }
+.compare-side:nth-child(2) { clip-path: inset(0 0 0 var(--split)) }
+.studio .compare-side canvas { display: block; width: 100%; height: 100%; max-height: none; object-fit: fill; transform: var(--view) }
+.compare-labels {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: min(100%, calc(var(--tall, 52vh) * var(--ratio)));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.compare-label {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  border-radius: 8px;
+  padding: 5px 9px;
+  font: 560 12px/1.3 var(--sans);
+  color: white;
+  background: #101013bf;
+}
+.compare-label:nth-child(2) { left: auto; right: 10px }
+.image-compare.low { padding-top: 36px }
+.low .compare-label { top: 0 }
+:is(.low, .beside) .compare-label { background: var(--card-2); color: var(--text) }
+.compare-frame.thin { overflow: visible }
+.compare-labels.beside .compare-label { left: auto; right: calc(100% + 10px) }
+.compare-labels.beside .compare-label:nth-child(2) { left: calc(100% + 10px); right: auto }
+/* No room beside it either: one word under the other. */
+.compare-labels.stacked .compare-label:nth-child(2) { top: 42px }
+.compare-divider {
+  position: absolute;
+  inset-block: 0;
+  /* The circle stays whole inside the picture. The line goes all the way. */
+  left: clamp(21px, var(--split), calc(100% - 21px));
+  z-index: 1;
+  width: 48px;
+  transform: translateX(-50%);
+  display: grid;
+  place-content: center;
+  cursor: ew-resize;
+}
+.compare-frame::after { content:""; position:absolute; inset-block:0; left:calc(var(--split) - 1px); width:2px; pointer-events:none; background:white; box-shadow:0 0 4px #0009 }
+.compare-divider span {
+  position: relative;
+  background: var(--blue);
+  color: white;
+  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  box-shadow: 0 1px 6px #0005;
+}
+.compare-divider svg { display: block; pointer-events: none }
+.compare-divider:focus-visible { outline: 0 }
+.compare-divider:focus-visible span { outline: 3px solid white; box-shadow: 0 0 0 5px #161616 }
+
+/* Under a compared picture: its zoom keys, and the size to save it at. Chat has neither. */
+.compare-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 14px 6px; margin-top: 10px }
+.compare-tools output { font: 560 14px var(--sans); min-width: 44px; text-align: center }
+.studio .compare-tools button.studio-btn { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; font-size: 20px }
+.studio .compare-tools button:last-of-type { margin-left: 6px; font-size: 14px }
+.compare-tools .photo-range { flex: 1 0 100% }
+@media (min-width: 560px) {
+  .compare-tools .photo-range { flex: 1 0 auto; order: -1 }
+}
+/* A lower picture on a laptop, so the Save key is on screen with it. */
+@media (min-width: 560px) and (min-height: 640px) {
+  .image-compare:has(.photo-range) { --tall: min(52vh, 100vh - 396px) }
+}
+`;
+let styled;
+function style() {
+  if (styled) return;
+  styled = el("style");
+  styled.textContent = CSS;
+  document.head?.append(styled);
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+function button(label, onclick) {
+  return Object.assign(el("button", "studio-btn", label), { type: "button", onclick });
+}
+
+// Put light squares behind a picture that would vanish on dark ones. Look at it in small blocks,
+// so a dark name beside a bright mark counts too, however thin its letters. A block that is all
+// dark is lost on dark squares, and one that is all white is lost on light ones.
+export function showDark(frame, picture) {
+  try {
+    const pen = el("canvas").getContext("2d");
+    pen.drawImage(picture, 0, 0, 300, 150);
+    const { data } = pen.getImageData(0, 0, 300, 150), solid = Array(450).fill(0), tone = [...solid];
+    for (let i = 0; i < data.length; i += 4) {
+      const n = i / 4, block = Math.floor(n / 3000) * 30 + Math.floor(n % 300 / 10);
+      const light = data[i] * .3 + data[i + 1] * .6 + data[i + 2] * .1;
+      solid[block] += data[i + 3];
+      tone[block] += data[i + 3] * (light < 64 ? 1 : light > 191 ? -1 : 0);
+    }
+    let seen = 0, lost = 0;
+    solid.forEach((all, block) => {
+      if (all < 500) return;
+      seen++;
+      if (Math.abs(tone[block]) > all * .9) lost += Math.sign(tone[block]);
+    });
+    frame.classList.toggle("inky", lost > seen / 5);
+  } catch { /* Pixels that cannot be read say nothing about the picture. */ }
+}
 
 // Clip the two view layers, never the export canvas. Positions are fractions
 // of the frame so rotation and resizing keep the same point in view.
@@ -10,6 +146,7 @@ import { el, button } from "../../tools/controls.js";
 export function imageCompare(original, enhanced, alpha, onZoom, {
   names = ["Original", "Enhanced"], start = 50, label: sliderLabel = "Compare original and enhanced", onReveal,
 } = {}) {
+  style();
   const root = el("div", "image-compare");
   const frame = el("div", "compare-frame" + (alpha ? " alpha" : ""));
   root.style.setProperty("--ratio", enhanced.width / enhanced.height);
@@ -24,8 +161,10 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
   divider.setAttribute("aria-description", "Use the arrow keys to move the divider." + (onZoom ? " When zoomed in, hold Shift and use the arrow keys to pan." : ""));
   divider.setAttribute("aria-valuemin", "0");
   divider.setAttribute("aria-valuemax", "100");
-  divider.append(el("span", "", "‹ ›"));
-  // The words sit over the picture, or beside it when it is too narrow for both.
+  const handle = el("span");
+  handle.innerHTML = `<svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 11-6 6 6 6M22 11l6 6-6 6"/></svg>`;
+  divider.append(handle);
+  // The words sit over the picture, beside it when it is too narrow for both, or above it when it is too low.
   const labels = [], words = el("div", "compare-labels"), layers = [], images = [original, enhanced];
   names.forEach((name, i) => {
     const layer = el("div", "compare-side");
@@ -38,6 +177,7 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
   });
   frame.append(divider);
   frame.classList.toggle("waiting", !original);
+  if (alpha) showDark(frame, enhanced);
   const toolbar = el("div", "compare-tools");
   const minus = button("−", () => zoomTo(scale / 2));
   const plus = button("+", () => zoomTo(scale * 2));
@@ -52,10 +192,15 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
   // Watching the panel too: turning a phone changes the room beside the picture.
   if (typeof ResizeObserver !== "undefined") {
     const observer = new ResizeObserver(() => {
-      const width = frame.offsetWidth, room = (root.clientWidth - width) / 2;
+      const width = frame.offsetWidth, height = frame.offsetHeight, room = (root.clientWidth - width) / 2;
       const beside = width > 0 && width < 220 && room >= 92;
       words.classList.toggle("beside", beside);
       words.classList.toggle("stacked", !beside && width > 0 && width < 170);
+      // On a low picture the words move out: above one with zoom, below one without.
+      root.classList.toggle("low", !!onZoom && height > 0 && height < 120);
+      root.classList.toggle("slim", !onZoom && height > 0 && height < 60);
+      // Too small to hold the round handle, so let it stick out.
+      frame.classList.toggle("thin", height > 0 && (height < 34 || width < 42));
     });
     observer.observe(root);
     observer.observe(frame);
@@ -114,13 +259,15 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
   };
   divider.onblur = () => frame.dispatchEvent(new Event("blur"));
   const points = new Map();
-  let mode;
+  let mode, tapped;
   const distance = ([a,b]) => Math.hypot(a.x-b.x, a.y-b.y);
   const point = e => ({x:e.clientX, y:e.clientY});
   frame.onpointerdown = e => {
     if (e.button !== 0 || points.size >= 2) return;
     frame.setPointerCapture(e.pointerId);
     points.set(e.pointerId, point(e));
+    // The handle jumps to a tap when the finger lifts: until then it may be a scroll, a pan or a pinch.
+    tapped = points.size === 1 && e.target !== divider.firstChild && point(e);
     if (points.size === 2 && onZoom) mode = "pinch";
     else if (divider.contains(e.target) || scale === 1) {
       mode = "split";
@@ -134,6 +281,7 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
     const rect = frame.getBoundingClientRect();
     const before = [...points.values()];
     points.set(e.pointerId, point(e));
+    if (tapped && distance([tapped, point(e)]) > 6) tapped = false;
     if (mode === "split") reveal(100*(e.clientX-rect.left)/rect.width);
     if (mode === "pinch") {
       const cx = ((before[0].x+before[1].x)/2-rect.left)/rect.width-.5;
@@ -148,8 +296,16 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
   };
   frame.onlostpointercapture = frame.onpointercancel = frame.onpointerup = e => {
     if (!points.delete(e.pointerId)) return;
+    const tap = tapped && e.type === "pointerup";
+    tapped = false;
+    if (tap) {
+      const rect = frame.getBoundingClientRect();
+      reveal(100*(e.clientX-rect.left)/rect.width);
+      // A click also puts the focus on the picture. The arrow keys move the handle.
+      divider.focus({preventScroll:true});
+    }
     if (mode === "pinch") onZoom?.(scale > 1);
-    if (mode === "split") {
+    if (tap || mode === "split") {
       // The browser took the touch to scroll the page, so nobody moved the divider.
       if (e.type === "pointercancel" && !onZoom) reveal(held);
       settled();
@@ -162,5 +318,7 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
     layers[0].append(image);
     frame.classList.remove("waiting");
   };
-  return Object.assign(root, { frame, reveal });
+  // `x` and `y` name the spot to bring to the middle, as fractions from the center.
+  const zoomIn = (next, [x, y]) => zoomTo(next, x * next / (next - 1), y * next / (next - 1), false);
+  return Object.assign(root, { frame, reveal, tools: toolbar, zoomIn });
 }

@@ -4,7 +4,7 @@
 // `note` (optional) receives bounded {type:"td"} notes in the shape engine.js
 // forwards: a cache_hit or cache_miss mark and storage errors this function
 // swallows. No imports, so a worker can pass `m => self.postMessage(m)`.
-// Cache hit or miss: exactly one model_load note per call has stage
+// Unless cancelled before the cache decision, one model_load note has stage
 // "cache_hit" or "cache_miss" and `fields.cache` true or false, so a caller
 // learns it with `n => n.kind === "model_load" && "cache" in n.fields && (hit = n.fields.cache)`.
 // A miss is also noted when the Cache API is unavailable. The return value is
@@ -24,7 +24,11 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
   let cache;
   try {
     if (globalThis.crypto?.subtle) cache = await globalThis.caches?.open(bucket);
-  } catch (error) { failed("model_cache", error, "cache_unavailable"); /* Sandboxed cards may deny even the getter. */ }
+  } catch (error) {
+    signal?.throwIfAborted();
+    failed("model_cache", error, "cache_unavailable"); // Sandboxed cards may deny even the getter.
+  }
+  signal?.throwIfAborted();
   async function download() {
     signal?.throwIfAborted();
     // A wrapped loader may not observe cancellation. Don't let it keep
@@ -107,6 +111,15 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
   };
   const hit = await saved();
   if (hit) return hit;
+  // A bucket evicted during the wait can leave us holding a detached
+  // cache. Reopen by name to see a refill and to save into the live bucket.
+  async function recheck() {
+    signal?.throwIfAborted();
+    try { cache = await globalThis.caches.open(bucket); }
+    catch (error) { failed("model_cache", error, "cache_unavailable"); }
+    signal?.throwIfAborted();
+    return (await saved()) || fresh();
+  }
   // Two cards opening concurrently should download once. A denied lock
   // falls back to an ordinary load, never retry an error from the loader.
   try {
@@ -117,7 +130,7 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
       const wait = signal ? AbortSignal.any([signal, limit]) : limit;
       return await locks.request("tooldrawer:" + integrity, { signal: wait }, async () => {
         entered = true;
-        return (await saved()) || fresh();
+        return recheck();
       });
     }
     if (!reportedDamage) return fresh();
@@ -125,8 +138,7 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
     if (entered) throw error;
   }
   // Without a lock a damaged snapshot may already have been replaced.
-  signal?.throwIfAborted();
-  return (await saved()) || fresh();
+  return recheck();
 }
 
 // The model libraries read their own Cache Storage copies without checking

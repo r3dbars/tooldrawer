@@ -427,6 +427,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     // within its own partition. Never use the HTTP cache for retries.
     const backup = stats?.backup;
     const reuse = !file.tried && !backup && !await (storage ??= canStore());
+    if (stopped(signal)) throw stopped(signal);
     file.tried = true;
     if (file.compact) {
       const decoded = await expand(file, reuse, signal);
@@ -605,58 +606,69 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
 
   // Each host gets 12 s for its headers. Four attempts (gzip, original,
   // source and one retry) stay inside the engine's 60 s stall limit.
-  async function transfer(file, targets, reuse, signal, retryLast = true) {
-    const initial = await connectAt(file, targets, 0, reuse, signal, retryLast, 0, null);
+  async function transfer(file, targets, reuse, caller, retryLast = true) {
+    const initial = await connectAt(file, targets, 0, reuse, caller, retryLast, 0, null);
     if (file.parts.length === 1) return initial.firstBlock;
 
+    // Cancelling the response can finish a pending read as EOF, or arrive
+    // while connectAt is still opening a replacement. Stop both paths.
+    const body = new AbortController();
+    const abort = () => body.abort(caller.reason);
+    if (caller?.aborted) abort();
+    else caller?.addEventListener("abort", abort, { once: true });
+    const detach = () => caller?.removeEventListener("abort", abort);
+    const signal = body.signal;
     let active = initial.br;
     let activeIdx = initial.idx;
     let pendingBlock = initial.firstBlock;
-    let nextIndex = pendingBlock ? 1 : 0;
+    let nextIndex = 0;
 
-    // Pull at most one verified block, recovering seamlessly on try 1 from any
-    // corrupt, truncated, stalled or misencoded block (block 0 or subsequent).
+    async function nextBlock() {
+      if (pendingBlock) {
+        const block = pendingBlock;
+        pendingBlock = null;
+        return block;
+      }
+      try {
+        return await active.readBlock();
+      } catch (error) {
+        await active.cancel(error);
+        if (signal.aborted) throw signal.reason;
+        const hasFallback = targets.slice(activeIdx + 1).some(t => nextIndex === 0 || t !== file.object + ".gz");
+        if (!hasFallback) throw error;
+        if (stats) {
+          stats.mirror_fallback = true;
+          stats.fallback_reason ??= hostFailure(error);
+        }
+        const recovered = await connectAt(file, targets, activeIdx + 1, false, signal, retryLast, nextIndex, error);
+        active = recovered.br;
+        activeIdx = recovered.idx;
+        return recovered.firstBlock;
+      }
+    }
+
     return new ReadableStream({
       async pull(stream) {
-        if (pendingBlock) {
-          const block = pendingBlock;
-          pendingBlock = null;
-          if (block.length) stream.enqueue(block);
-          if (!active.remaining) stream.close();
-          return;
-        }
         try {
-          const block = await active.readBlock();
+          const block = await nextBlock();
+          if (signal.aborted) throw signal.reason;
           nextIndex++;
           if (block.length) stream.enqueue(block);
-          if (!active.remaining) stream.close();
+          if (!active.remaining) {
+            detach();
+            stream.close();
+          }
         } catch (error) {
-          await active.cancel(error);
-          if (stopped(signal)) throw stopped(signal);
-          // Try remaining targets (and last-host retry if we haven't exhausted it).
-          const hasFallback = targets.slice(activeIdx + 1).some(t => nextIndex === 0 || t !== file.object + ".gz");
-          if (!hasFallback) {
-            if (stats && !stopped(signal)) stats.dropped = hostFailure(error);
-            throw error;
-          }
-          if (stats) {
-            stats.mirror_fallback = true;
-            stats.fallback_reason ??= hostFailure(error);
-          }
-          try {
-            const recovered = await connectAt(file, targets, activeIdx + 1, false, signal, retryLast, nextIndex, error);
-            active = recovered.br;
-            activeIdx = recovered.idx;
-            nextIndex++;
-            if (recovered.firstBlock.length) stream.enqueue(recovered.firstBlock);
-            if (!active.remaining) stream.close();
-          } catch (finalError) {
-            if (stats && !stopped(signal)) stats.dropped = hostFailure(finalError);
-            throw finalError;
-          }
+          detach();
+          if (stats && !signal.aborted) stats.dropped = hostFailure(error);
+          throw error;
         }
       },
-      cancel(reason) { return active.cancel(reason); },
+      cancel(reason) {
+        detach();
+        body.abort();
+        return active.cancel(reason);
+      },
     }, { highWaterMark: 0 });
   }
 }

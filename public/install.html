@@ -34,8 +34,7 @@
 <a class="feedback-link" href="mailto:hello@tooldrawer.app?subject=ToolDrawer%20feedback" title="I’d love to hear what you think">Feedback</a><a class="add-ai" href="/install">Add to AI</a></nav></header>
 <main>
   <h1>Add ToolDrawer to your AI</h1>
-  <p class="lede">Give your AI text to speech, transcription, audio cleanup, background removal, image upscaling, captions, video editing, video reframing, scene search, speaker labels and music removal. Free on your device. No ToolDrawer account or API key required.</p>
-  <p>In <strong>ChatGPT or Claude</strong>, the hosted connector opens a panel where you pick a file. Choose <strong>Agents &amp; terminal</strong> to work directly with files in a local folder.</p>
+  <p class="lede">Free on your device. No ToolDrawer account or API key required.</p>
   <div class="tabs" role="tablist" aria-label="Where will you use ToolDrawer?" hidden>
     <button type="button" role="tab" id="tab-chatgpt" aria-controls="chatgpt">ChatGPT</button>
     <button type="button" role="tab" id="tab-claude" aria-controls="claude">Claude</button>
@@ -70,14 +69,15 @@
     </details>
   </section>
   <div id="privacy">
-    <p>Ask “Open ToolDrawer Speech to Text to transcribe a voice memo.” Try the 11-second sample. The first run downloads about 21 MB. Replay the last line, compare it with the transcript and save the TXT file.</p>
-    <p class="note">No panel or connector access? <a href="/transcribe">Try Speech to Text in your browser</a> without signing in.</p>
-    <p class="note">Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device. Files attached to chat go to your chat provider.</p>
+    <h2>Try it</h2>
+    <p>Ask “Open ToolDrawer Speech to Text to transcribe a voice memo.” Try the 11-second sample. The first run downloads about 21 MB.</p>
+    <p>Ask your AI to open the tool first, then choose your file inside the tool. Your file stays on your device. Files attached to chat go to your chat provider.</p>
+    <p class="note">Can’t add it? <a href="/transcribe">Try Speech to Text in your browser</a> without signing in.</p>
   </div>
 
   <section id="agents">
     <h2>Agents &amp; terminal</h2>
-    <p class="note">Agents use a local MCP server (stdio). Terminal commands run directly. Both require Node.js 20.12 or newer.</p>
+    <p class="note">Works directly with files in a folder on your computer. Needs Node.js 20.12 or newer.</p>
     <label hidden>Use
       <select id="agent">
         <option value="any">Any coding agent</option>
@@ -250,7 +250,7 @@ npx -y --ignore-scripts tooldrawer@latest cache prepare transcribe</code></pre><
         <tr><th scope="row"><a href="/transcribe">Speech to Text</a> <span>English transcript</span></th><td><code>transcribe_audio</code></td><td><code>transcribe</code></td></tr>
         <tr><th scope="row"><a href="/clean-audio">Clean Up Audio</a> <span>WAV with less noise</span></th><td><code>clean_audio</code></td><td><code>clean_audio</code></td></tr>
         <tr><th scope="row"><a href="/cutout">Background Remover</a> <span>Transparent PNG</span></th><td><code>cutout</code></td><td><code>cutout</code></td></tr>
-        <tr><th scope="row"><a href="/upscale">Image Upscaler</a> <span>Larger PNG</span></th><td><code>upscale</code></td><td><code>upscale</code></td></tr>
+        <tr><th scope="row"><a href="/upscale">Image Upscaler</a> <span>Larger image</span></th><td><code>upscale</code></td><td><code>upscale</code></td></tr>
         <tr><th scope="row"><a href="/edit-video">Remove Fillers & Pauses</a> <span>Video without the ums and long pauses</span></th><td><code>edit_video</code></td><td><code>edit_video</code></td></tr>
         <tr><th scope="row"><a href="/add-captions">Add Captions</a> <span>Video with permanent captions</span></th><td><code>add_captions</code></td><td><code>add_captions</code></td></tr>
         <tr><th scope="row"><a href="/reframe-video">Reframe Video</a> <span>Vertical video that follows the speaker</span></th><td><code>reframe_video</code></td><td><code>reframe_video</code></td></tr>
@@ -260,16 +260,19 @@ npx -y --ignore-scripts tooldrawer@latest cache prepare transcribe</code></pre><
       </tbody>
     </table>
     <p class="note">In chat, the server at <code>https://tooldrawer.app/mcp</code> opens a panel where you choose the file. On your computer, the npm package runs a local server that lets your agent work on your files.</p>
-    <p class="note">Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses and downloads about 580 MB on first use. Use a Mac or Windows computer. Cutting chosen words by number needs tooldrawer 0.12.0 or later. To pick words on screen, open it in chat or on the website. Reframe Video needs the same setup. Its local command needs version 0.9.0 or later and downloads about 23 MB on first use.</p>
-    <p class="note">Find Video Moments, Identify Speakers and Remove Background Music need version 0.11.0 or later to run locally.</p>
-    <p class="note">For many files or several steps, your agent can call <code>run_batch</code>. For terminal examples, run <code>npx -y --ignore-scripts tooldrawer@latest batch --help</code>. Both batch options need version 0.9.0 or later.</p>
+    <details>
+      <summary>What video tools and batches need</summary>
+      <p>Remove Fillers & Pauses needs desktop Chrome. The local command cuts ums and long pauses and downloads about 580 MB on first use. Use a Mac or Windows computer. Cutting chosen words by number needs tooldrawer 0.12.0 or later. To pick words on screen, open it in chat or on the website. Reframe Video needs the same setup. Its local command needs version 0.9.0 or later and downloads about 23 MB on first use.</p>
+      <p>Find Video Moments, Identify Speakers and Remove Background Music need version 0.11.0 or later to run locally.</p>
+      <p>For many files or several steps, your agent can call <code>run_batch</code>. For terminal examples, run <code>npx -y --ignore-scripts tooldrawer@latest batch --help</code>. Both batch options need version 0.9.0 or later.</p>
+    </details>
   </section>
   <details id="listed"><summary>Project links</summary>
   <p>Listed on <a href="https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer" rel="noopener">Glama</a>, the <a href="https://registry.modelcontextprotocol.io/v0.1/servers/io.github.r3dbars%2Ftooldrawer/versions/latest" rel="noopener">MCP Registry</a> and <a href="https://www.npmjs.com/package/tooldrawer" rel="noopener">npm</a>. MIT license.</p>
   </details>
 </main>
 
-<footer class="foot"><div class="foot-links"><a href="/">Home</a><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a></div></footer>
+<footer class="foot"><div class="foot-links"><a href="/">Home</a><a href="/tools">All tools</a><a href="/support">Help</a><a href="/support#privacy">Privacy</a><a href="/support#terms">Terms</a></div></footer>
 <p id="copy-status" class="sr-only" role="status" aria-live="polite"></p>
 </body>
 </html>

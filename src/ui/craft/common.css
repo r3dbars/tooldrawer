@@ -61,11 +61,12 @@ button.td-sound {
     padding-block: 6px 0;
   }
   body.standalone #app [data-panel="voice"] :is(.voices, .deck, .transport) {
-    margin-block: 10px;
+    margin-block: 7px;
   }
-  /* The row under the keys brings its own space. */
+  /* Room for Cancel, in the row under the keys while the voice loads. The space
+     stays when it goes, so nothing moves. */
   body.standalone #app [data-panel="voice"] .transport {
-    margin-bottom: 0;
+    margin-bottom: 14px;
   }
   body.standalone #tool-guide[data-tool="voice"] {
     margin-top: 4px;

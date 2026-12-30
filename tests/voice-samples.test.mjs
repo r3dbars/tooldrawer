@@ -21,14 +21,14 @@ test("a loud recorded example keeps the same gain across sentences and fades a h
     async decodeAudioData() { return { getChannelData: () => decoded.slice() }; }
   };
   const listen = async () => {
-    const clips = await recordedSpeech("quick_jasper", "story", 2, new AbortController());
+    const clips = await recordedSpeech("quick_jasper", "story", 2, new AbortController(), 1);
     return clips.map(c => new Int16Array(c.audio.buffer));
   };
   const [first, last] = await listen();
   assert.equal(first.length, 600);
   assert.equal(last.length, 600);
-  assert.ok(last[50] > -32767 && last[50] < -32000);
-  assert.ok(Math.abs(first[10] * 2 + last[50]) <= 1);
+  assert.equal(first[10], 18021); // 0.55, untouched
+  assert.ok(last[50] > -29204 && last[50] < -28500, "the overshoot bends in under -1 dB");
   assert.equal(last[0], first[0]);
   assert.equal(last[100], first[0]);
   assert.ok(last[550] > 0 && last[550] < last[400]);

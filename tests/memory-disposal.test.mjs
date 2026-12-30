@@ -2,7 +2,7 @@
 // on a hidden tab. Stand-ins only; nothing is downloaded.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { encodePng } from "../src/tools/controls.js";
+import { encodePng } from "../src/tools/encode-png.js";
 import { analyzeSpeech } from "../src/tools/edit-video/precise.js";
 
 const RATE = 16000;

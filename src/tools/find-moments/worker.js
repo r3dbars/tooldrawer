@@ -3,6 +3,7 @@
 // No default exports.
 import { fetchFindMomentsAsset, FIND_MOMENTS_FILES, FIND_MOMENTS_ASSETS } from "./assets.js";
 import { libraryName } from "../video-libraries.js";
+import { describeFailure } from "../edit-video/failure.js";
 import { averageEmbeddings, CLIP_SIZE, createClipTokenizer, l2Normalize, queryPrompts } from "./core.js";
 
 // The npm package ships this same ESM bundle for its isolated local page.
@@ -49,6 +50,16 @@ export function serializeFailure(error, defaultStage) {
     stage,
     ...(error?.status ? { status: error.status } : {}),
   };
+}
+
+// The files are here, so a failure now is not the download's. The runtime does fetch its
+// own program while it starts, and a lost connection there still is.
+const LOST = /failed to fetch|load failed|networkerror|fetching of the wasm/i;
+function startFailure(error) {
+  const failure = error instanceof Error ? error : new Error(String(error));
+  failure.stage ??= LOST.test(failure.message) ? "model_fetch" : "model_session";
+  if (failure.stage === "model_session") failure.code = describeFailure(failure).code;
+  return failure;
 }
 
 export function createMomentsWorker({
@@ -103,7 +114,11 @@ export function createMomentsWorker({
     };
 
     const note = (event) => {
-      if (event?.stage === "cache_miss") downloading = true;
+      if (event?.stage !== "cache_miss" || downloading) return;
+      // Say so now. The first bytes can take a while.
+      downloading = true;
+      lastShown = -1;
+      reportDownload();
     };
 
     const [loadedOrt, modelBytes, tokenizerBytes] = await Promise.all([
@@ -121,9 +136,13 @@ export function createMomentsWorker({
     ort = loadedOrt;
     post({ type: "progress", stage: "model_session", fraction: 1 });
 
-    const tokenizerJson = JSON.parse(new TextDecoder().decode(tokenizerBytes));
-    tokenizer = createClipTokenizer(tokenizerJson);
-    session = await ort.InferenceSession.create(modelBytes, SESSION_OPTIONS);
+    try {
+      const tokenizerJson = JSON.parse(new TextDecoder().decode(tokenizerBytes));
+      tokenizer = createClipTokenizer(tokenizerJson);
+      session = await ort.InferenceSession.create(modelBytes, SESSION_OPTIONS);
+    } catch (error) {
+      throw startFailure(error);
+    }
     hasAttentionMask = session.inputNames.includes("attention_mask");
     makeDummyTensors();
 

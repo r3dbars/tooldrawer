@@ -5,7 +5,7 @@ async function cleanAudio(page) {
   const studio = page.locator('main[data-panel="clean-audio"] .studio');
   const button = name => studio.getByRole("button", { name, exact: true });
   const status = studio.getByRole("status");
-  const retry = button("Retry");
+  const retry = button(/ again$/);
   const save = button("Save clean WAV");
   async function startOver() {
     await button("Start over").click();
@@ -29,7 +29,7 @@ test("@retry @clean-audio interrupted sample retries the asset and exports a cle
   await button("Try a sample").click();
   await expect(retry).toBeVisible();
   expect(attempts).toBe(1);
-  await expect(status).toHaveText("Could not open the example. Check your connection, then choose Retry.");
+  await expect(status).toHaveText("The sample couldn’t download. Check your connection, then try again.");
   await expect(retry).toBeFocused();
   await expect(studio.locator("progress")).toBeHidden();
   await expect(save).toBeHidden();
@@ -55,9 +55,9 @@ test("@retry @clean-audio unsupported input produces no output and can be discar
   await expect(studio.locator(".filename *")).toHaveCount(0);
   await expect(studio.locator(".output")).toBeEmpty();
   await expect(save).toBeHidden();
-  await expect(retry).toBeVisible();
+  await expect(retry).toBeHidden();
   const picker = page.waitForEvent("filechooser");
-  await retry.click();
+  await studio.locator(".pick").click();
   await (await picker).setFiles("public/examples/story.mp4");
   await expect(save).toBeVisible({ timeout: 120_000 });
   await expect(studio.locator(".filename")).toHaveText("story.mp4");
