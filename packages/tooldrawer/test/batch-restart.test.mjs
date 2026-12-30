@@ -366,3 +366,44 @@ test("an unreadable file is reported as such before and during a run", {
   }
   assert.equal((await run()).succeeded, 1);
 });
+
+for (const rollback of [false, true]) test(`a late edit survives batch ${rollback ? "rollback without hard links" : "publication"} and restart`, async t => {
+  const { source, execute, run, manifest, outputDir } = await job(t, ["transcribe", "speak"]);
+  const partial = await run({ execute: async (step, options) => {
+    if (step.tool === "speak") throw new Error("Interrupted");
+    await execute(step, options);
+  } });
+  const [{ path }] = partial.items[0].outputs;
+  await writeFile(source, "two");
+  const editor = await fs.open(path, "r+");
+  const link = fs.link;
+  let attempted = false;
+  fs.link = async (from, to) => {
+    if (to !== path) return link(from, to);
+    if (attempted) throw Object.assign(new Error("No hard links"), { code: "ENOTSUP" });
+    attempted = true;
+    await editor.write("six", 0);
+    await editor.sync();
+    if (rollback) throw Object.assign(new Error("Full"), { code: "ENOSPC" });
+    return link(from, to);
+  };
+  syncBuiltinESMExports();
+  let result;
+  try { result = await run(); } finally {
+    fs.link = link;
+    syncBuiltinESMExports();
+    await editor.close();
+  }
+  assert.ok(attempted);
+  const backup = (await readdir(outputDir)).find(name => name.endsWith(".bak"));
+  assert.ok(backup);
+  const held = join(outputDir, backup);
+  assert.equal(await readFile(held, "utf8"), "six");
+  assert.equal(result.firstFailure?.reason, "output_conflict");
+  assert.ok((await readFile(manifest, "utf8")).includes(backup));
+  assert.equal((await run()).firstFailure?.reason, "output_conflict");
+  assert.equal(await readFile(held, "utf8"), "six");
+  if (!rollback) assert.equal(await readFile(path, "utf8"), "two");
+  await rename(held, join(outputDir, "saved-edit.txt"));
+  assert.equal((await run()).succeeded, 1);
+});

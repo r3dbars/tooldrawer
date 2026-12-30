@@ -388,3 +388,48 @@ test("an aborted second recovery cannot remove the lock being reclaimed by anoth
 test("Node file read restrictions count as permission denials", () => {
   assert.equal(nodeErrorCode({ code: "ERR_ACCESS_DENIED", permission: "FileSystemRead" }), "permission_denied");
 });
+
+test("a pending recovery excludes exit cleanup and normal owner cleanup", async t => {
+  const dir = await sandbox(t), file = join(dir, ".download-demo.lock");
+  let owner, unlock;
+  const done = new Promise(resolve => { unlock = resolve; });
+  const started = new Promise(resolve => {
+    owner = withModelLock(dir, "demo", undefined, () => { resolve(); return done; });
+  });
+  await started;
+  await withModelLock(dir, "demo.reap", undefined, async () => {
+    releaseModelLocks();
+    // Synchronous exit cleanup also releases guards held by this process.
+    await access(file);
+    await writeFile(join(dir, ".download-demo.reap.lock"), "another process", { flag: "wx" });
+    unlock();
+    await delay(30);
+    await access(file);
+    await rm(join(dir, ".download-demo.reap.lock"));
+  });
+  await owner;
+  await assert.rejects(access(file), { code: "ENOENT" });
+});
+
+test("cancellation during the final stale lock check leaves the lock intact", async t => {
+  const dir = await sandbox(t), file = join(dir, ".download-demo.lock");
+  await writeFile(file, "old");
+  await utimes(file, new Date(0), new Date(0));
+  const { default: fs } = await import("node:fs/promises");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const original = fs.stat, stop = new AbortController();
+  let checks = 0;
+  fs.stat = async (...args) => {
+    const info = await original(...args);
+    if (args[0] === file && ++checks === 2) stop.abort();
+    return info;
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(withModelLock(dir, "demo", stop.signal, () => assert.fail()), { name: "AbortError" });
+  } finally {
+    fs.stat = original;
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(file, "utf8"), "old");
+});

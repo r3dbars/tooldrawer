@@ -25,12 +25,13 @@ export async function pushLocalFileLink(content, filePath, mimeType, { bytes, sh
   if (typeof filePath !== "string" || !filePath) return;
   const abs = resolve(filePath);
   await step("output", async () => {
+    signal?.throwIfAborted();
     const file = await stat(abs).catch(throwUnavailableOutput);
     if (!file.isFile()) throwUnavailableOutput();
     if (typeof bytes === "number" && file.size !== bytes) outputChanged();
     // A new hard link or permission change also updates ctime. Require a stable read.
     let ctime = file.ctimeMs;
-    for (let left = sha256 ? 2 : 0; left; left--) {
+    for (let left = sha256 ? 3 : 0; left; left--) {
       const digest = await hashFile(abs, signal).catch(err => {
         signal?.throwIfAborted();
         throwUnavailableOutput(err);
@@ -42,6 +43,7 @@ export async function pushLocalFileLink(content, filePath, mimeType, { bytes, sh
       if (left === 1) outputChanged();
       ctime = current.ctimeMs;
     }
+    signal?.throwIfAborted();
     content.push({
       type: "resource_link",
       uri: pathToFileURL(abs).href,

@@ -111,13 +111,13 @@ describe("MCP calls", () => {
     let checks = 0;
     t.mock.method(fs, "stat", async (...args) => {
       const info = await originalStat(...args);
-      if (args[0] === outputPath && ++checks === 1) info.ctimeMs -= 1000;
+      if (args[0] === outputPath && ++checks <= 2) info.ctimeMs -= 1000 * checks;
       return info;
     });
     syncBuiltinESMExports();
     t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
     const retry = await call("transcribe", { ...args, offline: true });
-    assert.equal(checks, 3);
+    assert.equal(checks, 4);
     assert.equal(retry.structuredContent.path, outputPath);
     assert.equal(retry.content[1].uri, pathToFileURL(outputPath).href);
     assert.deepEqual(await readFile(outputPath), body);
@@ -173,7 +173,7 @@ describe("MCP calls", () => {
           controller.abort();
           if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
         }
-        return { path: outputPath };
+        return { path: outputPath, durationSec: 1 };
       },
     };
     await reconnect({ jobs });
@@ -183,6 +183,7 @@ describe("MCP calls", () => {
     const retry = await call("speak", args);
     assert.equal(written.length, 1, "retry should return the first path without a second render");
     assert.equal(retry.structuredContent.path, written[0]);
+    assert.equal(retry.structuredContent.durationSec, 1);
     const read = fs.readFile, other = noiseWav(1, 42);
     const digest = async file => createHash("sha256").update(await read(file)).digest("hex");
     assert.equal(retry.structuredContent.sha256, await digest(written[0]));
@@ -612,8 +613,8 @@ describe("MCP calls", () => {
             tool: "find-moments", inputPath: options.inputPath, outputPath: jsonPath, path: jsonPath,
             mode: "query", query: options.query, durationSec: 10, fps: 1, sampledFrames: 10, matchCount: 1,
             moments: [{ rank: 1, start: 1, end: 5, peakSec: 3, score: 0.4, confidence: "high", reason: "match", clipPath, thumbnailPath: thumbPath }],
-            exportedClips: [{ rank: 1, path: clipPath, start: 1, end: 5, bytes: 3 }],
-            thumbnails: [{ rank: 1, path: thumbPath, peakSec: 3, bytes: 3 }],
+            exportedClips: [{ rank: 1, path: clipPath, start: 1, end: 5, bytes: 3, sha256: digest("mp4") }],
+            thumbnails: [{ rank: 1, path: thumbPath, peakSec: 3, bytes: 3, sha256: digest("jpg") }],
             indexCached: false, bytes: 2, sha256: digest("{}"),
           };
         }
@@ -660,6 +661,13 @@ describe("MCP calls", () => {
         size: 3,
       });
       assert.equal(fm.structuredContent.thumbnails.length, 1);
+      for (const [file, original] of [[clipPath, "mp4"], [thumbPath, "jpg"]]) {
+        await writeFile(file, "xyz");
+        const changed = await cli.callTool({ name: "find_moments", arguments: { inputPath: clipPath, query: "red shoe" } });
+        assert.equal(changed.structuredContent.error.code, "output_changed");
+        assert.ok(!changed.content.some(item => item.type === "resource_link"));
+        await writeFile(file, original);
+      }
 
       const rm = await cli.callTool({ name: "remove_music", arguments: { inputPath: clipPath, stem: "both" } });
       assert.ok(!rm.isError, rm.content?.[0]?.text);
@@ -691,4 +699,12 @@ it("stopping a worker after the host aborts a call reports cancellation", async 
   controller.abort("private reason");
   jobs.stop();
   await assert.rejects(call, err => errorCode(err) === "cancelled");
+});
+
+it("cancellation takes priority over a missing secondary file", async () => {
+  const { pushLocalFileLink } = await import("../src/mcp-output.mjs");
+  const content = [];
+  await assert.rejects(pushLocalFileLink(content, "missing.jpg", "image/jpeg", { signal: AbortSignal.abort() }),
+    { name: "AbortError" });
+  assert.deepEqual(content, []);
 });

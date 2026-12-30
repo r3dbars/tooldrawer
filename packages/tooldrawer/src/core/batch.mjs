@@ -288,9 +288,15 @@ const inputChanged = (path) => inputError(
   { path, reason: "input_changed" },
 );
 
+function savedCopy(target, backup) {
+  return inputError("The previous output was kept separately.",
+    `Check the saved copy at ${join(dirname(target), backup)}. Move it before retrying.`,
+    { path: target, reason: "output_conflict" });
+}
+
 // Puts a finished file under its final name without replacing anything, except
 // an out-of-date file from an unfinished item that this batch made itself.
-async function publish(staged, target, replacing, signal) {
+async function publish(staged, target, replacing, signal, backup) {
   await mkdir(dirname(target), { recursive: true });
   if (replacing) {
     const now = await statOrNull(target);
@@ -300,24 +306,27 @@ async function publish(staged, target, replacing, signal) {
       if (!sameVersion(now, await statOrNull(target))) throw inTheWay(target);
       signal?.throwIfAborted();
       // Verify the entry we actually moved. A failed restore must survive workDir cleanup.
-      const held = join(dirname(target), `.tooldrawer-${randomUUID()}.bak`);
+      const held = join(dirname(target), backup);
+      let moved;
       await rename(target, held);
       try {
-        const moved = await statOrNull(held);
+        moved = await statOrNull(held);
         if (!moved?.isFile() || moved.dev !== now.dev || moved.ino !== now.ino ||
             (await hashFile(held, signal)).sha256 !== replacing ||
             !sameVersion(moved, await statOrNull(held))) throw inTheWay(target);
         signal?.throwIfAborted();
         await publishNew(staged, target, signal, inTheWay);
       } catch (err) {
-        try { await publishNew(held, target, undefined, inTheWay); }
-        catch {
-          throw inputError("Could not restore the previous output.", `Check the saved copy at ${held}.`,
-            { path: target, reason: "output_conflict" });
-        }
+        // Restore the original inode, never a snapshot of a file still open for edits.
+        try { await link(held, target); await unlink(held); }
+        catch { throw savedCopy(target, backup); }
         throw err;
       }
-      return unlink(held).catch(() => {});
+      // A writer with an open descriptor can still change the renamed file.
+      if (sameVersion(moved, await statOrNull(held).catch(() => null))) {
+        await unlink(held).catch(() => {});
+      }
+      return;
     }
   }
   signal?.throwIfAborted();
@@ -391,6 +400,12 @@ async function inspectItem({ inputPath, steps: planned, issue }, checkpoints, ke
     select(current);
     const info = await statOrNull(current.outputPath);
     const record = checkpoints.get(keyOf(current.outputPath));
+    if (typeof record?.backup === "string" && /^\.tooldrawer-[a-f0-9-]{36}\.bak$/.test(record.backup)) {
+      if (await statOrNull(join(dirname(current.outputPath), record.backup))) {
+        throw savedCopy(current.outputPath, record.backup);
+      }
+      delete record.backup;
+    }
     // Planning happens before the lock. Even an unfinished checkpoint
     // may only be replaced by the tool and format that created it.
     if (record && (record.tool !== current.tool || record.format !== (current.format ?? null))) {
@@ -704,24 +719,28 @@ async function processBatch({
         }
         const output = await hashFile(staged, signal);
         const key = keyOf(step.outputPath), earlier = checkpoints.get(key);
+        const backup = replacing && `.tooldrawer-${randomUUID()}.bak`;
         checkpoints.set(key, {
           tool: step.tool, format: step.format ?? null, input: { path: inputPath, ...input }, output, itemDone: false,
           ...(lastStep && { lastStep: true }),
           facts: outputFacts(reply, step),
-          ...(replacing && { replaces: replacing }),
+          ...(replacing && { replaces: replacing, backup }),
           ...(reply?.warning && { warning: shortSpeechWarning(reply.warning) }),
         });
         await saveOrStop("running");
         try {
           await checkSource(inputPath, before);
           if (originalPath !== inputPath) await checkSource(originalPath, original);
-          await stage("output", () => publish(staged, step.outputPath, replacing, signal));
+          await stage("output", () => publish(staged, step.outputPath, replacing, signal, backup));
           delete checkpoints.get(key).replaces;
         } catch (err) {
+          if (backup && await statOrNull(join(dirname(step.outputPath), backup))) throw savedCopy(step.outputPath, backup);
           if (earlier) checkpoints.set(key, earlier);
           else checkpoints.delete(key);
           throw err;
         }
+        if (backup && await statOrNull(join(dirname(step.outputPath), backup))) throw savedCopy(step.outputPath, backup);
+        delete checkpoints.get(key).backup;
         return output;
       } catch (err) {
         if (err && typeof err === "object") stagedAt.set(err, stagedDir);
