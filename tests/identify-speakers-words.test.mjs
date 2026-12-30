@@ -55,6 +55,29 @@ test("inconsistent text or incomplete word timing fails explicitly instead of di
   }
 });
 
+test("words with tied starts keep their times and order across a speaker change", () => {
+  const turns = [
+    { start: 0, end: 1.2, speakerId: "a", speaker: "A" },
+    { start: 1.2, end: 3, speakerId: "b", speaker: "B" },
+  ];
+  const words = [{ start: 1, end: 2, text: "Keep" }, { start: 1, end: 1.1, text: "going" }];
+  const result = attachTranscript({ durationSec: 3, turns }, parseTranscript({ text: "Keep going", words }));
+  assert.deepEqual(result.turns.map(t => [t.start, t.end, t.speakerId, t.text]),
+    [[1, 2, "b", "Keep"], [1, 1.1, "a", "going"]]);
+  for (const format of ["json", "txt", "srt", "vtt"])
+    assert.match(formatSpeakers(result, format), /Keep[\s\S]*going/);
+});
+
+test("a single word crossing two speaker changes belongs to the largest overlap", () => {
+  const turns = [
+    { start: 0, end: 1.2, speakerId: "a", speaker: "A" },
+    { start: 1.2, end: 1.9, speakerId: "b", speaker: "B" },
+    { start: 1.9, end: 3, speakerId: "c", speaker: "C" },
+  ];
+  const result = attachTranscript({ durationSec: 3, turns }, [{ start: 1, end: 2, text: "Good" }]);
+  assert.deepEqual(result.turns.map(t => [t.start, t.end, t.speakerId, t.text]), [[1, 2, "b", "Good"]]);
+});
+
 test("single-source transcripts retain phrase and word formats", () => {
   const segments = phrases(words);
   assert.deepEqual(parseTranscript({ segments }), segments);
