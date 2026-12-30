@@ -362,10 +362,12 @@ test("native caption previews keep the picture and subtitles after sound ends", 
   // under one frame, and under 1% of the speech just before it.
   const peak = part => part.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
   const aacFrame = 1024 * 16000 / Number(track.sample_rate);
-  const onlyPadding = (pcm, end) => pcm.length - end < aacFrame && peak(pcm.subarray(end)) < 0.01 * peak(pcm.subarray(end - 100, end));
+  const onlyPadding = (pcm, end) => pcm.length >= end && pcm.length - end < aacFrame &&
+    peak(pcm.subarray(end)) < 0.01 * peak(pcm.subarray(end - 100, end));
   assert.ok(peak(sound.subarray(-100)) > 0.05, "speech is still loud where the sound ends");
   assert.ok(onlyPadding(decoded, end), `${decoded.length - end} samples after the end, peak ${peak(decoded.subarray(end))}`);
-  // The same check must refuse real speech there, however short, and a long silence.
+  // Missing audio, extra speech and a long silence all fail the same check.
+  assert.equal(onlyPadding(sound.subarray(0, end - 1), end), false);
   assert.equal(onlyPadding(sound, end - 96), false);
   assert.equal(onlyPadding(Float32Array.from({ length: end + Math.ceil(aacFrame) }, (_, i) => sound[i] ?? 0), end), false);
 
