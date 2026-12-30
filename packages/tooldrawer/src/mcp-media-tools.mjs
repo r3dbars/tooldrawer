@@ -87,15 +87,15 @@ export function createMediaTools({
       handler: measured("find-moments", async ({ full, ...args }, { signal, onProgress }) => {
         return await enqueueInference(async () => {
           const result = await jobs.run("find-moments", { ...args, full: Boolean(full) }, { signal, onProgress });
-          const reply = await toolReply("find-moments", result, "application/json", { full });
+          const reply = await toolReply("find-moments", result, "application/json", { full, signal });
           if (Array.isArray(result?.exportedClips)) {
             for (const clip of result.exportedClips) {
-              await pushLocalFileLink(reply.content, clip?.path, "video/mp4", clip?.bytes);
+              await pushLocalFileLink(reply.content, clip?.path, "video/mp4", { ...clip, signal });
             }
           }
           if (Array.isArray(result?.thumbnails)) {
             for (const thumb of result.thumbnails) {
-              await pushLocalFileLink(reply.content, thumb?.path, "image/jpeg", thumb?.bytes);
+              await pushLocalFileLink(reply.content, thumb?.path, "image/jpeg", { ...thumb, signal });
             }
           }
           return reply;
@@ -147,7 +147,7 @@ export function createMediaTools({
             "identify-speakers",
             result,
             mimeForSpeakerFormat(fmt, result?.path ?? args.outputPath, mimeForTranscriptFormat),
-            { full },
+            { full, signal },
           );
         }, signal);
       }),
@@ -187,9 +187,9 @@ export function createMediaTools({
       handler: measured("remove-music", async ({ full, ...args }, { signal, onProgress }) => {
         return await enqueueInference(async () => {
           const result = await jobs.run("remove-music", { ...args, full: Boolean(full) }, { signal, onProgress });
-          const reply = await toolReply("remove-music", result, mimeForRemoveMusic(result), { full });
+          const reply = await toolReply("remove-music", result, mimeForRemoveMusic(result), { full, signal });
           if (typeof result?.musicPath === "string" && result.musicPath && result.musicPath !== result.path) {
-            await pushLocalFileLink(reply.content, result.musicPath, "audio/wav", result.musicBytes);
+            await pushLocalFileLink(reply.content, result.musicPath, "audio/wav", { bytes: result.musicBytes, sha256: result.musicSha256, signal });
           }
           return reply;
         }, signal);

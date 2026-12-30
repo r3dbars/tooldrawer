@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { inputError, ToolError } from "./core/errors.mjs";
 import { step } from "./core/stage.mjs";
 import { runBatchCall } from "./mcp-batch.mjs";
-import { resolveOutputPath } from "./core/io.mjs";
+import { hashFile, resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor, formatList, recordingFormats, IMAGES, EDIT_VIDEO } from "./core/composition.mjs";
 import { receiptFor, withoutBytes } from "./core/receipt.mjs";
@@ -75,19 +75,36 @@ function throwUnavailableOutput(err) {
   });
 }
 
+function outputChanged() {
+  throw new ToolError("The saved file changed before it could be returned.", {
+    code: "output_changed",
+    hint: "Check the output folder, then try again with a new filename.",
+  });
+}
+
 // Even a file with a known size can disappear between the worker finishing and the reply.
-async function pushLocalFileLink(content, filePath, mimeType, bytes) {
+async function pushLocalFileLink(content, filePath, mimeType, { bytes, sha256, signal }) {
   if (typeof filePath !== "string" || !filePath) return;
   const abs = resolve(filePath);
   await step("output", async () => {
     const file = await stat(abs).catch(throwUnavailableOutput);
     if (!file.isFile()) throwUnavailableOutput();
+    if (typeof bytes === "number" && file.size !== bytes) outputChanged();
+    if (sha256) {
+      const digest = await hashFile(abs, signal).catch(err => {
+        signal?.throwIfAborted();
+        throwUnavailableOutput(err);
+      });
+      if (digest.sha256 !== sha256) outputChanged();
+      const current = await stat(abs).catch(throwUnavailableOutput);
+      if (file.dev !== current.dev || file.ino !== current.ino || file.ctimeMs !== current.ctimeMs) outputChanged();
+    }
     content.push({
       type: "resource_link",
       uri: pathToFileURL(abs).href,
       name: basename(abs),
       mimeType,
-      size: typeof bytes === "number" ? bytes : file.size,
+      size: file.size,
     });
   });
 }
@@ -95,14 +112,19 @@ async function pushLocalFileLink(content, filePath, mimeType, bytes) {
 // A saved file is answered with a short receipt, so an agent never has to read a
 // transcript to keep one. Nothing saved, or full: true, returns the whole result.
 // `more` holds fields the short receipt leaves out but nobody should miss.
-async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more } = {}) {
+async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more, signal } = {}) {
   const whole = withoutBytes(rawResult);
   if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
   const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
   const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
 
   const content = [{ type: "text", text: JSON.stringify(structured) }];
-  await pushLocalFileLink(content, rawPath, mimeType, knownSize ?? whole.bytes);
+  await pushLocalFileLink(content, rawPath, mimeType, {
+    bytes: knownSize ?? whole.bytes,
+    // Speech was already verified from the bytes read for replay.
+    sha256: cliName === "speak" ? undefined : whole.sha256,
+    signal,
+  });
   return { structuredContent: structured, content };
 }
 
@@ -470,8 +492,13 @@ export function createMcpServer({
         // crossed that write, keep its receipt so an identical retry can find
         // the intact file even when the caller never received the generated name.
         const savedPath = resolve(raw?.path ?? raw?.outputPath ?? targetPath);
-        const wavBytes = await step("output", () => readFile(savedPath).catch(throwUnavailableOutput));
-        const hash = raw?.sha256 ?? sha256Hex(wavBytes);
+        const { wavBytes, hash } = await step("output", async () => {
+          const wavBytes = await readFile(savedPath).catch(throwUnavailableOutput);
+          const hash = sha256Hex(wavBytes);
+          if ((raw?.sha256 && raw.sha256 !== hash) ||
+              (typeof raw?.bytes === "number" && raw.bytes !== wavBytes.length)) outputChanged();
+          return { wavBytes, hash };
+        });
         const durationSec =
           typeof raw?.durationSec === "number"
             ? raw.durationSec
@@ -552,7 +579,7 @@ export function createMcpServer({
     measured("transcribe", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("transcribe", args, { signal, onProgress });
-        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full });
+        return await toolReply("transcribe", result, mimeForTranscriptFormat(transcriptFormat(args.format, args.outputPath)), { full, signal });
       }, signal);
     }),
   );
@@ -608,7 +635,7 @@ export function createMcpServer({
     measured("cutout", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("cutout", args, { signal, onProgress });
-        return await toolReply("cutout", result, "image/png", { full });
+        return await toolReply("cutout", result, "image/png", { full, signal });
       }, signal);
     }),
   );
@@ -663,7 +690,7 @@ export function createMcpServer({
     measured("clean-audio", async ({ full, ...args }, { signal, onProgress }) => {
       return await enqueueInference(async () => {
         const result = await jobs.run("clean-audio", args, { signal, onProgress });
-        return await toolReply("clean-audio", result, "audio/wav", { full });
+        return await toolReply("clean-audio", result, "audio/wav", { full, signal });
       }, signal);
     }),
   );
@@ -727,7 +754,7 @@ export function createMcpServer({
       }
       return await enqueueInference(async () => {
         const result = await jobs.run("edit-video", args, { signal, onProgress });
-        return await toolReply("edit-video", result, "video/mp4", { full });
+        return await toolReply("edit-video", result, "video/mp4", { full, signal });
       }, signal);
     }),
   );
@@ -767,7 +794,7 @@ export function createMcpServer({
     },
     measured("add-captions", async (args, { signal, onProgress }) => enqueueInference(async () => {
       const result = await jobs.run("add-captions", args, { signal, onProgress });
-      return toolReply("add-captions", result, "video/mp4", { full: args.full });
+      return toolReply("add-captions", result, "video/mp4", { full: args.full, signal });
     }, signal)),
   );
 
@@ -835,7 +862,7 @@ export function createMcpServer({
       return await enqueueInference(async () => {
         const result = await jobs.run("reframe-video", args, { signal, onProgress });
         const { resultNotice } = await import("./tools/reframe-video.mjs");
-        return await toolReply("reframe-video", result, "video/mp4", { full, more: resultNotice(result) });
+        return await toolReply("reframe-video", result, "video/mp4", { full, signal, more: resultNotice(result) });
       }, signal);
     }),
   );

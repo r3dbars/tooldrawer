@@ -111,6 +111,42 @@ describe("MCP calls", () => {
     assert.deepEqual(await readFile(outputPath), body);
   });
 
+  it("refuses changed files instead of sending stale output receipts or caching a replacement take", async t => {
+    const inputPath = path.join(dir, "station.wav"), outputPath = path.join(dir, "station.txt");
+    const musicPath = path.join(dir, "background.wav"), take = path.join(dir, "station-take.wav");
+    const digest = data => createHash("sha256").update(data).digest("hex");
+    const wav = noiseWav(1), other = noiseWav(1, 42);
+    assert.notEqual(digest(wav), digest(other));
+    await writeFile(inputPath, wav);
+    await writeFile(take, other);
+    await writeFile(musicPath, other);
+    const jobs = { stop() {} };
+    await reconnect({ jobs });
+    t.after(() => reconnect());
+    const changed = async (tool, args, result) => {
+      jobs.run = async () => result;
+      const reply = await call(tool, { ...args, offline: true });
+      assert.equal(reply.isError, true, tool);
+      assert.equal(reply.structuredContent.error.code, "output_changed");
+      assert.deepEqual(reply.content.map(item => item.type), ["text"]);
+      assert.doesNotMatch(JSON.stringify(reply), /station|background|file:\/\//i);
+    };
+    for (const edit of ["", "later"]) {
+      await writeFile(outputPath, edit);
+      await changed("transcribe", { inputPath, outputPath }, { outputPath, bytes: 5, sha256: digest("early") });
+    }
+    await changed("remove_music", { inputPath, stem: "both" }, {
+      path: inputPath, musicPath, musicBytes: wav.length, musicSha256: digest(wav),
+    });
+    const args = { text: "Tickets are ready.", outputPath: take };
+    await changed("speak", args, { path: take, sha256: digest(wav) });
+    let retried = false;
+    jobs.run = async () => { retried = true; return { path: take, sha256: digest(other) }; };
+    const reply = await call("speak", { ...args, offline: true });
+    assert.equal(retried, true);
+    assert.equal(reply.structuredContent.sha256, digest(other));
+  });
+
   it("recovers the saved WAV on retry if cancellation arrived after the write but before the reply", async (t) => {
     const controller = new AbortController();
     const written = [];
@@ -538,8 +574,9 @@ describe("MCP calls", () => {
     await writeFile(thumbPath, "jpg");
     await writeFile(jsonPath, "{}");
     await writeFile(txtPath, "Speaker 1: hi\n");
-    await writeFile(voicePath, "wav");
-    await writeFile(musicPath, "wav");
+    const digest = value => createHash("sha256").update(value).digest("hex");
+    await writeFile(voicePath, "lead");
+    await writeFile(musicPath, "music");
     const fakeJobs = {
       stop() {},
       async run(tool, options) {
@@ -551,22 +588,22 @@ describe("MCP calls", () => {
             moments: [{ rank: 1, start: 1, end: 5, peakSec: 3, score: 0.4, confidence: "high", reason: "match", clipPath, thumbnailPath: thumbPath }],
             exportedClips: [{ rank: 1, path: clipPath, start: 1, end: 5, bytes: 3 }],
             thumbnails: [{ rank: 1, path: thumbPath, peakSec: 3, bytes: 3 }],
-            indexCached: false, bytes: 2, sha256: "a".repeat(64),
+            indexCached: false, bytes: 2, sha256: digest("{}"),
           };
         }
         if (tool === "remove-music") {
           return {
             tool: "remove-music", inputPath: options.inputPath, outputPath: voicePath, path: voicePath,
             musicPath, stem: "both", videoCopied: false, durationSec: 1, sampleRate: 44100, channels: 2,
-            musicRemovedDb: 10, voiceRatio: 0.8, lowVoiceWarning: false, bytes: 4, sha256: "c".repeat(64),
-            musicBytes: 5, musicSha256: "d".repeat(64),
+            musicRemovedDb: 10, voiceRatio: 0.8, lowVoiceWarning: false, bytes: 4, sha256: digest("lead"),
+            musicBytes: 5, musicSha256: digest("music"),
           };
         }
         return {
           tool: "identify-speakers", inputPath: options.inputPath, outputPath: txtPath, path: txtPath,
           format: options.format, durationSec: 10, speakerCount: 1, turnCount: 1, overlapCount: 0,
           speakers: [{ id: "speaker_1", label: "Host", color: "#3b82f6", speakingSec: 9, share: 1, turnCount: 1 }],
-          transcriptAligned: false, bytes: 14, sha256: "b".repeat(64),
+          transcriptAligned: false, bytes: 14, sha256: digest("Speaker 1: hi\n"),
         };
       },
     };
