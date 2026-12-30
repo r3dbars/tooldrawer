@@ -226,6 +226,117 @@ test("native framing measures delayed pictures from the start of playback", asyn
   });
 });
 
+test("a saved vertical video keeps a flash and a beep together, and real delays stay", async t => {
+  if (!(await nativeSupport()).speakerTracking) return t.skip("needs FFmpeg with libx264, ffprobe, canvas, and npm run build:video-cli");
+  const { stdout: encoders } = await run("ffmpeg", ["-hide_banner", "-encoders"]);
+  if (!/\blibvpx\b/.test(encoders) || !/\blibopus\b/.test(encoders)) return t.skip("needs libvpx and libopus in this FFmpeg build");
+  const { inspectVideo } = await import("../src/core/native-reframe.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "reframe-sync-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ffmpeg = (...args) => run("ffmpeg", ["-v", "error", ...args], { encoding: "buffer", maxBuffer: 64 << 20 });
+  // Each starts one track late on a clock that does not start at zero. The flash and the beep are one moment.
+  // The sound before the beep is recorded silence, and must stay as long as it is.
+  // In the last one the sound plays on for 250 ms after the last picture, with a tone up to its end.
+  for (const [name, picture, sound, soundEnd] of [["sound first", 0.089, 0, 2], ["picture first", 0, 0.25, 2],
+    ["sound outlasts the picture", 0, 0.25, 2.25]]) await t.test(name, async t => {
+    const tail = soundEnd > picture + 2;
+    const file = end => join(dir, name + end), input = file(".webm"), output = file(".mp4"), flashAt = picture + 1;
+    await ffmpeg("-f", "lavfi", "-i", "color=black:s=160x90:r=25:d=2,drawbox=color=white:t=fill:enable='between(t,1,1.19)'",
+      "-f", "lavfi", "-i", `aevalsrc='0.6*sin(2*PI*1000*t)*(between(t,${flashAt - sound},${flashAt - sound + 0.2})${tail ? `+gte(t,${2.05 - sound})` : ""})':s=48000:d=${soundEnd - sound}`,
+      "-c:v", "libvpx", "-c:a", "libopus", file("-base.webm"));
+    await ffmpeg("-itsoffset", String(0.33 + picture), "-i", file("-base.webm"), "-itsoffset", String(0.33 + sound), "-i", file("-base.webm"),
+      "-map", "0:v", "-map", "1:a", "-c", "copy", input);
+    const { video } = await inspectVideo(input, t.signal);
+    assert.ok(Math.abs(video.pictureStart - picture) < 0.000002, String(video.pictureStart));
+    await writeExternalAnalysis(file(".json"), { width: video.width, height: video.height, duration: video.duration,
+      shots: [{ id: 0, start: 0, end: video.duration }], tracks: [] }, await videoSource(input), { overwrite: true });
+    const cli = async (...args) => JSON.parse((await run(process.execPath, [bin, "reframe-video", input, "--offline", "--json", "--full",
+      "--analysis-in", file(".json"), ...args], { env: { ...process.env, TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } })).stdout);
+    // Without a new video, the length is the original's: where its header says it ends, less where it really starts.
+    const probe = async (...args) => JSON.parse((await run("ffprobe", ["-v", "error", ...args, "-of", "json", input])).stdout);
+    const { format } = await probe("-show_entries", "format=duration");
+    const firsts = await Promise.all(["v:0", "a:0"].map(async stream =>
+      Number((await probe("-select_streams", stream, "-read_intervals", "%+#4", "-show_entries", "frame=pts_time")).frames[0].pts_time)));
+    const planned = await cli("--analyze-only");
+    assert.ok(Math.abs(planned.durationSec - (Number(format.duration) - Math.min(...firsts))) < 0.001, `plan says ${planned.durationSec}`);
+    assert.equal(existsSync(output), false);
+    const plan = await readFile(file(".json"));
+    const receipt = await cli("-o", output);
+    assert.deepEqual(await readFile(file(".json")), plan);
+    const times = async stream => JSON.parse((await run("ffprobe", ["-v", "error", "-select_streams", stream, "-show_entries",
+      "frame=pts_time", "-of", "json", output])).stdout).frames.map(frame => Number(frame.pts_time));
+    const { stdout: gray } = await ffmpeg("-i", output, "-map", "0:v", "-fps_mode", "passthrough", "-vf", "scale=8:8,format=gray", "-f", "rawvideo", "-");
+    const { stdout: raw } = await ffmpeg("-i", output, "-map", "0:a", "-ac", "1", "-ar", "48000", "-f", "f32le", "-");
+    const pictures = await times("v:0");
+    const blocks = JSON.parse((await run("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries",
+      "frame=pts_time,nb_samples", "-of", "json", output])).stdout).frames.map(f => ({ at: Number(f.pts_time), samples: Number(f.nb_samples) }));
+    const soundStart = blocks[0].at;
+    const pcm = new Float32Array(new Uint8Array(raw).buffer), loud = v => Math.abs(v) > 0.1;
+    const lit = pictures.findIndex((_, i) => gray[i * 64 + 36] > 128), heard = pcm.findIndex(loud);
+    assert.ok(lit >= 0 && heard >= 0, "the flash and the beep are both there");
+    // Counting samples only tells the time if none are missing. Each block must start where the last one ended.
+    let counted = 0;
+    for (const { at, samples } of blocks) {
+      assert.ok(Math.abs(at - soundStart - counted / 48000) < 1.5 / 48000, `a gap or overlap in the sound at ${at}`);
+      counted += samples;
+    }
+    assert.equal(pcm.length, counted, "every sample that was timed was decoded");
+    for (let i = 1; i < pictures.length; i++) {
+      assert.ok(Math.abs(pictures[i] - pictures[i - 1] - 0.04) < 0.000002, `a gap in the picture at ${pictures[i]}`);
+    }
+    const flash = pictures[lit], beep = soundStart + heard / 48000;
+    assert.equal(pictures.length, 50);
+    assert.ok(Math.abs(pictures[0] - picture) < 0.000002, "first picture at " + pictures[0]);
+    // AAC opens with one packet that only prepares the decoder. The real sound starts where that packet ends.
+    const { packets, streams } = JSON.parse((await run("ffprobe", ["-v", "error", "-show_entries",
+      "packet=codec_type,pts_time,duration_time:stream=codec_type,start_time,duration", "-of", "json", output])).stdout);
+    const opening = packets.find(p => p.codec_type === "audio"), soundAt = Number(opening.pts_time) + Number(opening.duration_time);
+    assert.ok(Math.abs(soundAt - sound) < 0.0002, "sound starts at " + soundAt);
+    const ends = Object.fromEntries(streams.map(s => [s.codec_type, Number(s.start_time) + Number(s.duration)]));
+    assert.ok(Math.abs(ends.video - picture - 2) < 0.001, "picture ends at " + ends.video);
+    assert.ok(Math.abs(ends.audio - soundEnd) < 0.001, "sound ends at " + ends.audio);
+    // With one, it is how long that video plays, to the end of its longer track.
+    assert.ok(Math.abs(receipt.durationSec - Math.max(ends.video, ends.audio)) < 0.001, `receipt says ${receipt.durationSec}`);
+    assert.ok(Math.abs(receipt.durationSec - Math.max(picture + 2, soundEnd)) < 0.001, `receipt says ${receipt.durationSec}`);
+    if (tail) {
+      const at = time => Math.round((time - soundStart) * 48000);
+      assert.ok(!pcm.subarray(at(1.3), at(2.04)).some(loud), "quiet before the closing tone");
+      for (let time = 2.06; time < 2.24; time += 0.01) assert.ok(pcm.subarray(at(time), at(time + 0.005)).some(loud), "closing tone at " + time);
+      const last = soundStart + pcm.findLastIndex(loud) / 48000;
+      assert.ok(Math.abs(last - soundEnd) < 0.002, "closing tone ends at " + last);
+    }
+    assert.ok(Math.abs(flash - flashAt) < 0.000002, "flash at " + flash);
+    // One track corrected without the other would move these 7 ms apart.
+    assert.ok(Math.abs(beep - flash) < 0.0002, `beep ${beep}, flash ${flash}`);
+  });
+});
+
+test("a WebM cut short is still refused when its length says there is more", async t => {
+  if (!(await nativeSupport()).speakerTracking) return t.skip("needs FFmpeg with libx264, ffprobe, canvas, and npm run build:video-cli");
+  const { stdout: encoders } = await run("ffmpeg", ["-hide_banner", "-encoders"]);
+  if (!/\blibvpx\b/.test(encoders) || !/\blibopus\b/.test(encoders)) return t.skip("needs libvpx and libopus in this FFmpeg build");
+  const { inspectVideo, pictureWhole } = await import("../src/core/native-reframe.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "reframe-cut-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const whole = join(dir, "whole.webm"), input = join(dir, "cut.webm"), plan = join(dir, "cut.json"), output = join(dir, "cut.mp4");
+  await run("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=4", "-f", "lavfi", "-i", "sine=d=4",
+    "-c:v", "libvpx", "-g", "10", "-c:a", "libopus", "-cluster_time_limit", "500", whole]);
+  // A picture that stops early, and a length neither track reaches, are both damage. Neither is a long sound track.
+  const full = { ...(await inspectVideo(whole, t.signal)).video }, check = (video, end) => pictureWhole(whole, video, end, 0.15, t.signal);
+  assert.equal(await check(full, 4), true);
+  assert.equal(await check(full, 2), false);
+  assert.equal(await check({ ...full, duration: 6 }, 4), false);
+  const bytes = await readFile(whole);
+  await writeFile(input, bytes.subarray(0, Math.floor(bytes.length / 2)));
+  const { video } = await inspectVideo(input, t.signal);
+  assert.ok(video.duration > 3.9, "the header still promises 4 s, not " + video.duration);
+  await writeExternalAnalysis(plan, { width: video.width, height: video.height, duration: video.duration,
+    shots: [{ id: 0, start: 0, end: video.duration }], tracks: [] }, await videoSource(input), { overwrite: true });
+  await assert.rejects(run(process.execPath, [bin, "reframe-video", input, "--offline", "--json", "--analysis-in", plan, "-o", output],
+    { env: { ...process.env, TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_VIDEO_ENGINE: "ffmpeg" } }), e => e.code === 2 && /The end of this video is missing/.test(e.stdout));
+  assert.equal(existsSync(output), false);
+});
+
 test("speaker scoring windows start on the same frames as uninterrupted 25 Hz decoding", async t => {
   if (!(await nativeSupport()).speakerTracking) return t.skip("needs FFmpeg with libx264, ffprobe, canvas, and npm run build:video-cli");
   const { scoringFrames } = await import("../src/core/native-reframe.mjs");
