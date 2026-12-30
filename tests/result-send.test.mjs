@@ -60,9 +60,10 @@ for (const tool of ["find-moments", "identify-speakers"]) {
       assert.ok(!entries.some(e => e.action === "copy_failed" || (e.event === "error" && e.action === "output")));
     });
     await suite.test("leaving and returning cancels Copy even when the result is unchanged", async t => {
-      const { copy, drawer } = await openResult(t, tool);
+      const { copy, drawer, entries } = await openResult(t, tool);
       const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
       const label = copy.textContent;
+      const copies = () => entries.filter(e => e.action === "copied").length;
       for (const blocked of [true, false]) {
         const attempt = copy.onclick();
         drawer.onDeactivate();
@@ -75,6 +76,7 @@ for (const tool of ["find-moments", "identify-speakers"]) {
         assert.equal(copy.disabled, false);
       }
 
+      assert.equal(copies(), 0);
       const retry = copy.onclick();
       assert.equal(writes.length, 3);
       writes[2].reject(new Error("Blocked"));
@@ -82,6 +84,7 @@ for (const tool of ["find-moments", "identify-speakers"]) {
       assert.match(writes[0].text, /\d+:\d\d/);
       assert.deepEqual(fallbacks, [writes[0].text]);
       assert.equal(copy.textContent, "Copied");
+      assert.equal(copies(), 1);
     });
 
     await suite.test("only the latest Copy can retry an unchanged result", async t => {

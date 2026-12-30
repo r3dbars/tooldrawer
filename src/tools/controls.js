@@ -253,7 +253,7 @@ export async function copyResult(text, target = "result", canFallback = () => tr
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
-      report("copied", {target});
+      if (isCurrent()) report("copied", {target});
       return;
     }
     clipboardError = new Error("Clipboard API unavailable");
