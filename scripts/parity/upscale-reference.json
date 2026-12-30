@@ -17,6 +17,10 @@
   "package": {
     "width": 960,
     "height": 720,
-    "sha256": "c96a63905cf139cabf7f650d28e92f851d90ab9d55e5eabc51486e7dffacd5c4"
+    "backends": {
+      "webgpu": "c96a63905cf139cabf7f650d28e92f851d90ab9d55e5eabc51486e7dffacd5c4",
+      "cpu": "074e6c0cc9f64e0451a6bb5b1d2f3a0f82eef125d9b96f36acc78969953c63c1",
+      "coreml": null
+    }
   }
 }

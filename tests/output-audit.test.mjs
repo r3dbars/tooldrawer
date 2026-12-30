@@ -10,8 +10,7 @@ import { auditFailure, auditManifest, auditRun, outputRequirements, saveFailure 
 import { PARITY_CASES, VARIANTS, pairsOf } from "../scripts/parity/cases.mjs";
 import { compareCase } from "../scripts/parity/compare.mjs";
 import { surfaceMatrix, surfacesOf } from "../scripts/parity/inventory.mjs";
-import { checkPhotoPair, pngDiff } from "../scripts/parity/photos.mjs";
-import reference from "../scripts/parity/upscale-reference.json" with { type: "json" };
+import { checkPhotoPair, referenceFor, pngDiff } from "../scripts/parity/photos.mjs";
 
 const expected = { commit: "a".repeat(40), runId: "audit12345" };
 const reportFor = (...cases) => ({ partial: false, dirty: false, at: "2026-01-01T00:00:00.000Z",
@@ -108,9 +107,9 @@ test("missing, duplicate, skipped and contradictory rows fail for their own reas
 test("upscale audits require pixel error on every shared 4× grid and still enforce each reference", () => {
   const c = PARITY_CASES.upscale;
   const outputs = Object.fromEntries(c.surfaces.map(s => [s, {
-    ...(reference[s] ?? reference.package), sizeMatch: true, pixelMatch: true,
+    ...referenceFor(s, "cpu"), sizeMatch: true, pixelMatch: true, ...(["cli", "local-mcp"].includes(s) && { backend: "cpu" }),
   }]));
-  const photos = { outputs, webDefault: { ...reference.web, backend: "wasm", size_equal: 1, pixel_mae: 0, ok: true } };
+  const photos = { outputs, webDefault: { ...referenceFor("web"), backend: "wasm", size_equal: 1, pixel_mae: 0, ok: true } };
   const pixel = { width: 1, height: 1, rgba: Uint8Array.of(0, 0, 0, 255) };
   const pairs = pairsOf(c.surfaces).map(pair => {
     const [a, b] = pair.split(":");
@@ -127,6 +126,13 @@ test("upscale audits require pixel error on every shared 4× grid and still enfo
     assert.ok(issues(report).includes(`upscale ${pair} invalid pixel_mae`));
     fields.pixel_mae = 0;
   }
+  // The report's own "match" cannot hide a hash from another route, or a route nobody measured.
+  for (const backend of ["webgpu", "coreml", null, "unknown"]) {
+    outputs.cli.backend = backend;
+    assert.ok(issues(report).includes("upscale invalid photo cli"), String(backend));
+  }
+  Object.assign(outputs.cli, referenceFor("cli", "webgpu"), { backend: "webgpu" });
+  assert.ok(!issues(report).includes("upscale invalid photo cli"));
   photos.outputs.web.sha256 = "0".repeat(64);
   assert.ok(issues(report).includes("upscale invalid photo web"));
 });

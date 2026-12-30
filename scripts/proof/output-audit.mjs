@@ -14,7 +14,7 @@ import { pairsOf, VARIANTS } from "../parity/cases.mjs";
 import { compareCase, limitFor, TOLERANCES, transcriptWords } from "../parity/compare.mjs";
 import { surfaceMatrix, surfacesOf } from "../parity/inventory.mjs";
 import { findMomentsProblems, identifySpeakersProblems, readWav, removeMusicProblems, sha256 } from "../parity/media.mjs";
-import reference from "../parity/upscale-reference.json" with { type: "json" };
+import { referenceFor } from "../parity/photos.mjs";
 
 const object = x => x !== null && typeof x === "object" && !Array.isArray(x);
 const positive = n => Number.isSafeInteger(n) && n > 0;
@@ -99,7 +99,7 @@ function checkPhotos(c, photos, issues) {
   const fingerprint = o => positive(o?.width) && positive(o.height) && typeof o.sha256 === "string" && /^[a-f0-9]{64}$/.test(o.sha256);
   for (const s of c.surfaces) {
     const o = outputs?.[s];
-    const target = s === "web" ? reference.web : ["cli", "local-mcp"].includes(s) ? reference.package : reference.panel;
+    const target = referenceFor(s, o?.backend);
     if (!fingerprint(o) || (c.tool === "upscale" && (o.sizeMatch !== true || o.pixelMatch !== true ||
       o.width !== target.width || o.height !== target.height || o.sha256 !== target.sha256))) issues.push(c.id + " invalid photo " + s);
   }
