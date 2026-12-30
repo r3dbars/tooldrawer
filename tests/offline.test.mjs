@@ -213,6 +213,23 @@ test("an install that stops halfway counts for nothing, and the next one goes on
   assert.deepEqual(d.asked.filter(url => had.includes(url)), []);
 });
 
+test("only a chunk pinned as empty can be saved and reopened with zero bytes", async () => {
+  const path = "/chunk-empty.js";
+  const build = hash => code.replace(/"\/chunk-[\w-]+\.js":"[0-9a-f]{64}"/, '"' + path + '":"' + hash + '",$&');
+  const network = url => url === path ? new Response("") : get(url);
+  const d = device(network), empty = build(sha(""));
+  assert.notEqual(empty, code);
+  await d.start(empty).install();
+  d.online = false;
+  const response = await d.start(empty).ask(path);
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), "");
+
+  const truncated = device(network);
+  await assert.rejects(truncated.start(build(sha("export{}"))).install(), /Wrong bytes for \/chunk-empty\.js/);
+  assert.deepEqual(truncated.shells(), []);
+});
+
 test("a file with other bytes is never saved", async () => {
   const wrong = device(path => path.startsWith("/tools.css") ? new Response("other") : get(path));
   await assert.rejects(wrong.start().install(), /Wrong bytes for \/tools\.css/);
