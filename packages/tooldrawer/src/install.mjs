@@ -22,6 +22,7 @@ import { VERSION } from "./version.mjs";
 
 const WINDOWS = process.platform === "win32";
 const START_TIMEOUT_MS = 180_000; // npx may download the package first
+const NPM_RETRY_CODE = /\b(?:ENOTCACHED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED)\b/;
 const inHome = (...parts) => join(homedir(), ...parts);
 
 // Clients this command can set up. `saved` is where a client keeps its servers
@@ -387,8 +388,8 @@ async function applyPlan(plan) {
         // Windows installs these commands as .cmd files, which need a shell. The arguments are fixed text.
         await promisify(execFile)(command, args, { ...options, shell: WINDOWS });
       }
-    } catch (err) {
-      throw new Error((err.stderr || err.stdout || err.message).trim().split("\n")[0]);
+    } catch {
+      throw new Error("The setup command failed. Check that the app can save its settings and try again.");
     } finally {
       if (mode !== null) await chmod(file, mode);
     }
@@ -442,7 +443,9 @@ async function checkServer(launch = OURS, cwd = homedir()) {
     return { ok: names.length > 0, version: server?.version, tools: names };
   } catch (err) {
     if (local?.signal.aborted) return { ok: false, message: "This copy did not respond within 10 seconds." };
-    return { ok: false, message: stderr.trim().split("\n")[0] || err.message };
+    // Only carry a known recovery code out of the subprocess diagnostics.
+    const code = !local && NPM_RETRY_CODE.exec([stderr, err?.code, err?.message].join("\n"))?.[0];
+    return { ok: false, message: code ? "npm reported " + code + "." : "The server did not return its list of tools." };
   } finally {
     await client.close().catch(() => {});
   }
@@ -592,7 +595,7 @@ export async function install({ client, configFile, skill = true, refreshSkill =
   const check = await checkServer({ ...OURS, env: npmEnv });
   if (!check.ok) {
     const reason = check.message ?? "it listed no tools.";
-    const hint = /\b(ENOTCACHED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED)\b/.test(reason)
+    const hint = NPM_RETRY_CODE.test(reason)
       ? `The setup is saved. Use the same npm cache as your client. When connected, run \`${LOCAL_PREFETCH}\` and repeat setup.`
       : `The setup is saved. Run \`${doctor}\` to find the cause.`;
     say(`It did not start: ${reason}\n${hint}`);

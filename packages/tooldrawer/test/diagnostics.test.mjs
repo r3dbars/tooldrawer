@@ -662,7 +662,7 @@ test("CLI offline and Do Not Track override opt-in before any report or day file
     delete process.env.DO_NOT_TRACK;
     await run(["--offline", ...args]);
     await run([...args, "--offline"]);
-    for (const dnt of ["1", "TrUe"]) {
+    for (const dnt of ["1", "TrUe", " 1 ", "\tTrUe\r\n"]) {
       process.env.DO_NOT_TRACK = dnt;
       await run(args);
     }

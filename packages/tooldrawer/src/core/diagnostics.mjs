@@ -238,7 +238,7 @@ export async function reportRejected(tool, version, client, offline, open) {
 
 export async function measure(tool, version, client, offline, run, open = cliReports) {
   const mode = process.env.TOOLDRAWER_DIAGNOSTICS;
-  if (offline || /^(1|true)$/i.test(process.env.DO_NOT_TRACK) || !["1","lab","audit"].includes(mode)) return run();
+  if (offline || /^(1|true)$/i.test(process.env.DO_NOT_TRACK?.trim()) || !["1","lab","audit"].includes(mode)) return run();
   // Take the environment once, before a long-running job can change it.
   const headers = qaHeaders();
   const audit = headers["X-ToolDrawer-QA-Run"];

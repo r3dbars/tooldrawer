@@ -1,7 +1,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AudioSample, Conversion, EncodedPacketSink, Input, InputAudioTrack, InputVideoTrack, VideoSample } from "mediabunny";
-import { captureFramePng, trimMomentClip } from "../src/tools/find-moments/media.js";
+import { captureFramePng, createWorkerClient, trimMomentClip } from "../src/tools/find-moments/media.js";
+
+test("a cancelled search never starts a worker or forwards late progress", async t => {
+  const original = globalThis.Worker;
+  t.after(() => {
+    if (original === undefined) delete globalThis.Worker;
+    else globalThis.Worker = original;
+  });
+  let worker, stops = 0;
+  globalThis.Worker = class {
+    constructor() { worker = this; }
+    postMessage() {}
+    terminate() { stops++; }
+  };
+  assert.throws(() => createWorkerClient(AbortSignal.abort()), { name: "AbortError" });
+  assert.equal(worker, undefined);
+
+  const controller = new AbortController();
+  const progress = [];
+  const client = createWorkerClient(controller.signal, data => progress.push(data.fraction));
+  const pending = client.call("init");
+  const deliver = worker.onmessage;
+  deliver({ data: { type: "progress", fraction: 0.1 } });
+  controller.abort();
+  client.terminate();
+  deliver({ data: { type: "progress", fraction: 0.9 } });
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(stops, 1);
+  assert.deepEqual(progress, [0.1]);
+});
 
 test("a delayed track excludes the picture exactly on the cut, without rounding nearby cuts", async t => {
   const ticks = 12288, first = 29491;

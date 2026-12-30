@@ -94,7 +94,12 @@ function checkParentTraversal(path) {
   for (const { index } of path.matchAll(/\/\.\.(?=\/|$)/g)) {
     if (!index) continue;
     const parent = resolve(path.slice(0, index));
-    const entry = lstatSync(parent, { throwIfNoEntry: false });
+    let entry;
+    try {
+      entry = lstatSync(parent, { throwIfNoEntry: false });
+    } catch {
+      throw inputError("Could not check a folder in the path.", "Use the direct path to the file or folder.");
+    }
     if (entry?.isSymbolicLink()) {
       throw inputError("The path goes up from a symbolic link.", "Use the direct path to the file or folder.");
     }

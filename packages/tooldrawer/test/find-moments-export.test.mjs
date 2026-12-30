@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { sha256 } from "../src/core/io.mjs";
 import { sampleTimestamps } from "../src/shared/find-moments/core.js";
-import { checkAndProbeVideo, indexCachePath, streamEncodeVideoFrames, writeIndexCache } from "../src/tools/find-moments-media.mjs";
+import { checkAndProbeVideo, exportFrameTimes, indexCachePath, streamEncodeVideoFrames, writeIndexCache } from "../src/tools/find-moments-media.mjs";
 import { findMoments } from "../src/tools/find-moments.mjs";
 
 function pixel(path) {
@@ -15,6 +15,33 @@ function pixel(path) {
     "-v", "error", "-i", path, "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
   ]);
 }
+
+test("frame lookup keeps FFmpeg output private and distinguishes a blocked command from bad video", {
+  skip: process.platform === "win32" && "uses a shell script in place of FFmpeg",
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-seek-"));
+  const before = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = before;
+    return rm(dir, { recursive: true, force: true });
+  });
+  process.env.PATH = dir;
+  const ffmpeg = join(dir, "ffmpeg");
+  const seek = signal => exportFrameTimes(join(dir, "canary.mp4"), [0], signal);
+  await assert.rejects(seek(), { code: "unsupported", exitCode: 4 });
+  await writeFile(ffmpeg, '#!/bin/sh\necho "canary metadata" >&2\nexit 1\n', { mode: 0o700 });
+  await assert.rejects(seek(), error => {
+    assert.equal(error.code, "invalid_input");
+    assert.match(error.hint, /plays/);
+    assert.doesNotMatch(error.message + error.hint, /canary|td-seek|Command failed/);
+    return true;
+  });
+  await assert.rejects(seek(AbortSignal.abort()), { name: "AbortError" });
+  await writeFile(ffmpeg, '#!/bin/sh\necho "frame:0 pts:0"\n');
+  assert.equal((await seek()).seeks.get(0).frame, 0);
+  await chmod(ffmpeg, 0o600);
+  await assert.rejects(seek(), { code: "unsupported", exitCode: 4 });
+});
 
 test("cached highlights export the ranked frames, including the last displayed frame", async t => {
   if (spawnSync("ffmpeg", ["-version"]).error) return t.skip("needs ffmpeg on PATH");
