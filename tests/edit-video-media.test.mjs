@@ -134,9 +134,16 @@ for (const [index, cancelAt] of captionSteps.entries()) {
       return Map.prototype.get.call(files, name);
     });
     // Only the track lookup after readback checks the saved file.
+    let last, beforeRelease;
     const getTrack = Input.prototype.getPrimaryVideoTrack;
     t.mock.method(Input.prototype, "getPrimaryVideoTrack", function(...args) {
-      if (steps.at(-1) === "readback") step("validation");
+      if (steps.at(-1) === "readback") {
+        step("validation");
+        if (cancelAt === "validation" && !beforeRelease) {
+          beforeRelease = settle().then(async () => [last, files.size, (await navigator.locks.query()).held.length]);
+          return beforeRelease.then(() => null);
+        }
+      }
       return getTrack.apply(this, args);
     });
     globalThis.OffscreenCanvas = NumberedCanvas;
@@ -149,12 +156,14 @@ for (const [index, cancelAt] of captionSteps.entries()) {
         canvas.number += 100;
       },
       onProgress(fraction) {
+        last = fraction;
         if (signal?.aborted) steps.push("progress after cancel");
         if (fraction === 1) step("completion");
       },
     });
 
     await assert.rejects(render(controller.signal), error => error === reason);
+    if (cancelAt === "validation") assert.deepEqual(await beforeRelease, [0.99, 0, 0]);
     assert.deepEqual(steps, captionSteps.slice(0, index + 1));
     assert.equal(files.size, 0);
     assert.deepEqual((await navigator.locks.query()).held, []);
