@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { captionWords } from "../src/core/caption-cache.mjs";
+import { subtitleWords } from "../src/core/subtitle-input.mjs";
+import { encodeWav } from "../src/shared/encode-wav.js";
+import { subtitles } from "../src/shared/formats.js";
 import { transcribe } from "../src/tools/transcribe.mjs";
 
 const noFfmpeg = spawnSync("ffmpeg", ["-version"]).status !== 0 && "needs ffmpeg on PATH";
 
-test("MP4 and M4V transcripts keep the half second before the audio track starts", { skip: noFfmpeg }, async t => {
+async function clockFolder(t) {
   const dir = await mkdtemp(join(tmpdir(), "td-transcribe-clock-"));
   const previous = process.env.TOOLDRAWER_CACHE_DIR;
   process.env.TOOLDRAWER_CACHE_DIR = dir;
@@ -18,7 +21,58 @@ test("MP4 and M4V transcripts keep the half second before the audio track starts
     else process.env.TOOLDRAWER_CACHE_DIR = previous;
     await rm(dir, { recursive: true, force: true });
   });
+  return dir;
+}
 
+async function timedVtt(t, words, samples = 16000) {
+  const dir = await clockFolder(t);
+  const inputPath = join(dir, "clip.wav"), outputPath = join(dir, "clip.vtt");
+  const wav = encodeWav([new Int16Array(samples)], 16000);
+  await writeFile(inputPath, Buffer.from(await wav.arrayBuffer()));
+  await captionWords(new Float32Array(samples), samples / 16000, async () => ({ words }), new AbortController().signal);
+  const result = await transcribe({ inputPath, outputPath, wordTimestamps: true, offline: true });
+  assert.equal(result.analysisCached, true);
+  assert.deepEqual(result.words, words);
+  assert.deepEqual(result.segments, words);
+  assert.equal(result.srt, subtitles(words));
+  assert.equal(await readFile(outputPath, "utf8"), result.vtt);
+  return result;
+}
+
+test("Add Captions can read submillisecond cues at both ends of a saved WebVTT track", async t => {
+  const result = await timedVtt(t, [
+    { text: "Go!", start: 0, end: 0.00025 },
+    { text: "Wait.", start: 0.00025, end: 0.5004999999999998 },
+    { text: "Now?", start: 0.5005, end: 0.50125 },
+    { text: "Yes.", start: 0.8, end: 0.99975 },
+    { text: "Done.", start: 0.99975, end: 1 },
+  ]);
+  assert.equal(result.durationSec, 1);
+  assert.match(result.vtt, /^WEBVTT\n\n1\n00:00:00\.000 --> 00:00:00\.001\n/);
+  assert.deepEqual(subtitleWords(result.vtt), [
+    { text: "Go!", start: 0, end: 0.001 },
+    { text: "Wait.", start: 0.001, end: 0.5 },
+    { text: "Now?", start: 0.501, end: 0.502 },
+    { text: "Yes.", start: 0.8, end: 0.999 },
+    { text: "Done.", start: 0.999, end: 1 },
+  ]);
+});
+
+test("two cues in a one-millisecond track share the available time without losing words", async t => {
+  const result = await timedVtt(t, [
+    { text: "Go!", start: 0, end: 0.000125 },
+    { text: "Stop.", start: 0.000125, end: 0.000375 },
+  ], 7);
+  assert.equal(result.durationSec, 0.001);
+  assert.deepEqual(subtitleWords(result.vtt), [
+    { text: "Go!", start: 0, end: 0.0005 },
+    { text: "Stop.", start: 0.0005, end: 0.001 },
+  ]);
+  assert.equal(result.vtt, "WEBVTT\n\n1\n00:00:00.000 --> 00:00:00.001\nGo! Stop.\n");
+});
+
+test("MP4 and M4V transcripts keep the half second before the audio track starts", { skip: noFfmpeg }, async t => {
+  const dir = await clockFolder(t);
   // Lossless silence makes the expected PCM exact, including the gap at the start.
   const mp4 = join(dir, "late.mp4"), m4v = join(dir, "late.M4V");
   execFileSync("ffmpeg", ["-v", "error", "-nostdin", "-f", "lavfi", "-i", "color=s=32x32:r=4:d=2",

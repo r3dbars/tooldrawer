@@ -9,7 +9,7 @@ import { finishedPieces } from "../core/finished.mjs";
 import { SPEECH_CPU } from "../core/speech-cpu.mjs";
 import { noSpeechWarning } from "../core/speech-warning.mjs";
 import { transcriptFormat } from "../core/transcript-format.mjs";
-import { subtitles } from "../shared/formats.js";
+import { subtitleMilliseconds, subtitles } from "../shared/formats.js";
 import { speechCuts, speechSpan } from "../shared/speech-cuts.js";
 import { captionLines, subtitleCues, timedSubtitleCues } from "../shared/subtitle-cues.js";
 
@@ -457,6 +457,32 @@ function transcriptTime(samples) {
   return samples === 0 ? 0 : Math.max(1, Math.round(samples / (SAMPLE_RATE / 1000))) / 1000;
 }
 
+// A positive word interval can round to a single instant on the WebVTT clock.
+function timedVttCues(captions, durationSec) {
+  const collapsed = ({ start, end }) => start < end && subtitleMilliseconds(start) === subtitleMilliseconds(end);
+  if (!captions.some(collapsed)) return captions;
+
+  const durationMs = subtitleMilliseconds(durationSec);
+  const count = Math.min(captions.length, durationMs);
+  const cues = [];
+  let previousEnd = 0;
+  for (let i = 0; i < count; i++) {
+    const cue = captions[i];
+    // Reserve one millisecond per remaining cue so the last one still fits.
+    const latestEnd = durationMs - (count - i - 1);
+    const start = Math.min(latestEnd - 1, Math.max(previousEnd, subtitleMilliseconds(cue.start)));
+    const end = Math.min(latestEnd, Math.max(start + 1, subtitleMilliseconds(cue.end)));
+    cues.push({ start: start / 1000, end: end / 1000, text: cue.text });
+    previousEnd = end;
+  }
+  // More cues than milliseconds. Rewrap the remaining words as one cue.
+  if (count < captions.length) {
+    const tail = captions.slice(count - 1).map(cue => cue.text).join(" ");
+    cues.at(-1).text = captionLines(tail.replaceAll("\n", " "));
+  }
+  return cues;
+}
+
 function renderTranscript(format, { text, segments, durationSec, srt, vtt, words }) {
   switch (format) {
     case "text":
@@ -595,14 +621,15 @@ export async function transcribe({
   }
 
   const { texts, segments, words, analysisCached } = await enqueueInference(wordTimestamps ? timedTranscript : chunkTranscript);
+  const durationSec = transcriptTime(samples);
   const captions = segments.map((segment) => ({ ...segment, text: captionLines(segment.text) }));
   const result = {
-    durationSec: transcriptTime(samples),
+    durationSec,
     text: texts.join(" "),
     ...(words && { version: 1, language: "en", words, analysisCached }),
     segments,
     srt: subtitles(captions, false),
-    vtt: subtitles(captions, true),
+    vtt: subtitles(words ? timedVttCues(captions, durationSec) : captions, true),
   };
 
   let resolvedOut = null;

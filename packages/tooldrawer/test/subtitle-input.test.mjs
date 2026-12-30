@@ -1,9 +1,39 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { subtitleWords } from "../src/core/subtitle-input.mjs";
+import { readWordTimes } from "../src/shared/caption-paint.js";
+import { phrases, subtitles } from "../src/shared/formats.js";
+import { timedSubtitleCues } from "../src/shared/subtitle-cues.js";
 import { parseTranscript } from "../src/shared/identify-speakers/format.js";
-import { subtitles } from "../src/shared/formats.js";
 import { formatSpeakersVtt, formatSpeakersSrt } from "../src/shared/identify-speakers/export.js";
+
+test("overlapping speech words round trip at the next cue's start without filling pauses", () => {
+  const words = readWordTimes([
+    { text: "Ready?", start: 0.25, end: 1.04 },
+    { text: "Set.", start: 1, end: 1.52 },
+    { text: "Go!", start: 1.5, end: 2 },
+    { text: "Again?", start: 3, end: 3.5 },
+  ], 4).map(Object.freeze);
+  const expected = [{ ...words[0], end: 1 }, { ...words[1], end: 1.5 }, words[2], words[3]];
+  for (const group of [phrases, timedSubtitleCues]) {
+    for (const vtt of [false, true]) {
+      const file = subtitles(group(words), vtt);
+      assert.deepEqual(subtitleWords(file), expected);
+      assert.deepEqual(parseTranscript(file), expected);
+    }
+  }
+});
+
+test("overlapping words share a cue if either side would round to zero duration", () => {
+  for (const [start, end] of [[0.5004, 1.25], [1.4998, 1.4999]]) {
+    const words = [{ text: "Wait.", start: 0.5, end: 1.5 }, { text: "Now!", start, end }];
+    for (const vtt of [false, true]) {
+      const file = subtitles(timedSubtitleCues(words), vtt);
+      assert.deepEqual(subtitleWords(file).map(w => w.text), ["Wait.", "Now!"]);
+      assert.deepEqual(parseTranscript(file), [{ text: "Wait. Now!", start: 0.5, end: 1.5 }]);
+    }
+  }
+});
 
 test("caption and speaker readers preserve Unicode and decode WebVTT escapes once, after tags", () => {
   const text = "Café & tea < 5 > 1. <i> &lt; 海";

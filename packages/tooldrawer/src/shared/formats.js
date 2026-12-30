@@ -4,17 +4,22 @@ export function phrases(words) {
   const out = [];
   for (const word of words) {
     const last = out.at(-1);
-    if (
-      !last ||
+    let split = !last ||
       word.start - last.end > 0.65 ||
       word.end - last.start > 4 ||
       last.text.length + word.text.length >= 40 ||
-      endsPhrase(last.text)
-    )
-      out.push({ ...word });
+      endsPhrase(last.text);
+    if (last && split && word.start < last.end) {
+      // The next word takes over at its start. Keep the words together
+      // if either cue would be empty on the subtitle clock.
+      const at = subtitleMilliseconds(word.start);
+      split = subtitleMilliseconds(last.start) < at && at < subtitleMilliseconds(word.end);
+      if (split) last.end = word.start;
+    }
+    if (split) out.push({ ...word });
     else {
       last.text += " " + word.text;
-      last.end = word.end;
+      last.end = Math.max(last.end, word.end);
     }
   }
   return out;
