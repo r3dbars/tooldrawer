@@ -96,6 +96,18 @@ export function runMarkers({ storage, now = () => Date.now() } = {}) {
         if (typeof fields.closed === "boolean") m.closed = fields.closed || undefined;
       });
     },
+    // Another page in this tab can consume the closed note while we are cached.
+    suspend(tool, run) {
+      const list = read();
+      const note = list.find(m => m.tool === tool && m.run === run);
+      if (!note) return;
+      note.closed = true;
+      write(list);
+      return () => {
+        delete note.closed;
+        write([...read().filter(m => m.tool !== tool), note]);
+      };
+    },
     finish(tool, run) {
       const list = read();
       const rest = list.filter(m => !(m.tool === tool && m.run === run));

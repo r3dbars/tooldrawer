@@ -61,6 +61,11 @@ export function coded(error, errCode, status) {
 
 // The fixed code for any error a command ends with.
 export function errorCode(err) {
+  // A throwing getter must never replace the failure the command returned.
+  try { return classifyError(err); } catch { return "unknown"; }
+}
+
+function classifyError(err) {
   const fixed = err?.errCode;
   if (CLI_ERROR_CODES.includes(fixed)) return fixed;
   const http = httpCode(err?.status ?? err?.details?.status);

@@ -209,3 +209,41 @@ test("Enter reports nothing for a blank search, while composing or after the wor
   await ranked();
   assert.deepEqual([counts(), chosen], [[], []]);
 });
+
+for (const [key, ime] of [["ArrowUp", { isComposing: true }], ["Escape", { keyCode: 229 }]]) {
+  test(`directory leaves ${key} to the IME after ranking replaces the focused result`, async t => {
+    const { grid, search, type, chosen } = directory(t);
+    const visible = () => grid.children.filter(card => !card.hidden);
+    grid.querySelectorAll = selector => selector === "a.tool:not([hidden])" ? visible() : [];
+    for (const el of [search, ...grid.children]) {
+      el.focus = () => { document.activeElement = el; };
+      el.closest = selector => selector === "a.tool" && el !== search ? el : null;
+    }
+    const press = (key, flags) => {
+      const event = Object.assign(new Event("keydown", { cancelable: true }), { key }, flags);
+      const target = document.activeElement;
+      Object.defineProperty(event, "target", { value: target });
+      (target === search ? search : grid).dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    search.focus();
+    type("transcirbe");
+    assert.ok(press("ArrowDown"));
+    assert.ok(document.activeElement === visible()[0]);
+    assert.notEqual(document.activeElement.dataset.tool, "transcribe");
+    await import("../src/tools/intent.js");
+    await nextTurn();
+    assert.equal(document.activeElement.dataset.tool, "transcribe");
+    assert.ok(document.activeElement.is(".is-top"));
+    assert.equal(press(key, ime), false);
+    assert.equal(document.activeElement.dataset.tool, "transcribe");
+    assert.ok(press("ArrowUp"));
+    assert.ok(document.activeElement === search);
+    assert.ok(press("ArrowDown"));
+    assert.equal(document.activeElement.dataset.tool, "transcribe");
+    assert.ok(press("Escape"));
+    assert.ok(document.activeElement === search);
+    assert.equal(search.value, "transcirbe");
+    assert.deepEqual(chosen, []);
+  });
+}

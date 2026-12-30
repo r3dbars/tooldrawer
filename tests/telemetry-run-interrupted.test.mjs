@@ -535,3 +535,50 @@ test("the reference lists exactly the error codes the collector accepts", () => 
   const table = reference.split("### Codes\n")[1].split("\n\nNew codes")[0];
   assert.deepEqual([...table.matchAll(/`([a-z0-9_]+)`/g)].map(m => m[1]).sort(), [...ERROR_CODES].sort());
 });
+
+function cachePage(session) {
+  const transition = type => window.dispatchEvent(Object.assign(new Event(type), { persisted: true }));
+  transition("pagehide");
+  // A second ToolDrawer page in this tab consumes closed notes on load.
+  const visit = JSON.parse(session.getItem("td-metrics-v1")).id;
+  assert.deepEqual(runMarkers({ storage: () => session }).recover(visit), []);
+  return () => transition("pageshow");
+}
+
+test("website: a restored run survives another page consuming its closed note", async t => {
+  const p = await page(t);
+  p.m.opened("transcribe", "route");
+  p.m.begin("transcribe", "sample");
+  p.m.modelTimer("moonshine").mark("start");
+  p.hide();
+  const before = p.session.getItem(RUN_MARKER_KEY);
+  cachePage(p.session)();
+  assert.equal(p.session.getItem(RUN_MARKER_KEY), before);
+  const next = await page(t, { session: p.session, nav: "reload" });
+  next.pagehide();
+  assert.deepEqual(next.named("run_interrupted").map(e => e.run), [JSON.parse(before)[0].run]);
+});
+
+for (const change of ["unchanged", "off", "off-on", "detailed"]) {
+  test("website: cached run completion with consent " + change, async t => {
+    const p = await page(t);
+    p.m.opened("transcribe", "route");
+    const finish = p.m.begin("transcribe", "sample");
+    const restore = cachePage(p.session);
+    const start = p.named("run_started")[0];
+    if (change === "off") p.local.setItem(BASIC_OFF_KEY, "off");
+    if (change === "off-on") p.local.setItem(BASIC_OFF_KEY + "-generation", "1");
+    if (change === "detailed") p.local.setItem("td-metrics-v1", "on");
+    const count = p.sent().length;
+    restore();
+    if (change !== "unchanged") assert.equal(p.session.getItem(RUN_MARKER_KEY), null);
+    finish("ready");
+    finish("ready");
+    p.pagehide();
+    assert.equal(p.named("run_closed").length, 0);
+    assert.deepEqual(p.named("run_finished").map(e => e.run), change === "unchanged" ? [start.run] : []);
+    assert.equal(p.session.getItem(RUN_MARKER_KEY), null);
+    if (change === "off") assert.equal(p.sent().length, count);
+    if (change !== "unchanged") assert.ok(p.sent().slice(count).every(e => e.visit !== start.visit));
+  });
+}
