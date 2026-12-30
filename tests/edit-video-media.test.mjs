@@ -39,6 +39,16 @@ test("a saved video holds exactly the kept moments, with sound and picture in st
   assert.equal(fake.open, 0, "every decoded frame was released");
 });
 
+test("a half-sample cut keeps the final source sample", async () => {
+  const { soundAt } = await save(await video(), [[0, 9600.5 / RATE], [7.5, 8]]);
+  assert.equal(soundAt(33600 / RATE), 8 * RATE - 1);
+});
+
+test("a half-sample join starts the next stretch on the same clock", async () => {
+  const { soundAt } = await save(await video({ seconds: 2 }), [[0, 0.12], [0.57, 0.95390625], [1, 1.5]]);
+  assert.equal(soundAt((24188 + 480) / RATE), RATE + 480);
+});
+
 test("a hundred cuts do not add up to drift", async () => {
   const kept = Array.from({ length: 100 }, (_, i) => [i * 0.2 + 0.0137, i * 0.2 + 0.1511]);
   inStep(await save(await video({ seconds: 20 }), kept), kept);
