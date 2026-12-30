@@ -174,6 +174,11 @@ test("a busy or unavailable lock prevents deletion, and local calls cannot overl
 test("a concurrent refill is reported and never deleted a second time", async () => {
   const f = fixture();
   f.put(compactBucket, webUpscaler);
+  let version = 0;
+  f.options.modelVersion = () => version;
+  f.options.onChange = () => version++;
+  const other = createModelStorage(f.options);
+  await other.listLocalModels();
   const open = f.options.storage.open;
   f.options.storage.open = bucket => {
     const cache = open(bucket);
@@ -185,6 +190,22 @@ test("a concurrent refill is reported and never deleted a second time", async ()
   };
   await f.listLocalModels();
   await assert.rejects(f.removeModel("upscale"), code("stale"));
+  await assert.rejects(other.removeModel("upscale"), code("stale"));
   assert.equal(f.deleted.length, 1);
   assert.ok(f.stores.get(compactBucket).has(webUpscaler.url));
+});
+
+test("closing the view during block enumeration keeps partial downloads", async () => {
+  const f = fixture(), controller = new AbortController();
+  const block = { url: extras[1].url + "?td-block=0", bytes: 4 };
+  f.put(videoBucket, extras[0]);
+  f.put(videoBucket, block);
+  await f.listLocalModels();
+  const open = f.options.storage.open;
+  f.options.storage.open = bucket => {
+    const cache = open(bucket);
+    return { ...cache, keys() { controller.abort(); return cache.keys(); } };
+  };
+  await assert.rejects(f.removeModel("edit-video", { signal: controller.signal }), code("cancelled"));
+  assert.ok(f.stores.get(videoBucket).has(block.url));
 });

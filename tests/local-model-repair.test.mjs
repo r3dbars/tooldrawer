@@ -250,3 +250,17 @@ test("a full cache reports quota and retry after reopening writes only the unfin
   assert.deepEqual(f.writes, [second, last]);
   assert.deepEqual(await Promise.all(f.urls.map(url => f.saved.get(url).clone().text())), f.data);
 });
+
+test("a same-size repair invalidates another view's removal confirmation", async t => {
+  const f = fixture(t);
+  f.saved.set(f.urls[0], response("wrong"));
+  let version = 0;
+  f.options.modelVersion = () => version;
+  f.options.onChange = () => version++;
+  const other = createModelStorage(f.options);
+  await other.listLocalModels();
+  await f.listLocalModels();
+  await f.repairModel("transcribe");
+  await assert.rejects(other.removeModel("transcribe"), failure("stale"));
+  assert.equal(await f.saved.get(f.urls[0]).clone().text(), "first");
+});

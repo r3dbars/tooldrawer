@@ -177,12 +177,11 @@ installModelStorage({
       ? { fluxBeta: true, inspectFlux: (await import("../tools/flux-inventory.js")).inspectFlux }
       : {};
     const inUse = () => modelInUse(state, appEl);
-    const storage = createModelStorage({ ...options, inUse, modelVersion });
+    const storage = createModelStorage({ ...options, inUse, modelVersion, onChange: modelRemoved });
     return {
       listLocalModels: storage.listLocalModels,
       async removeModel(id, callbacks) {
         const result = await storage.removeModel(id, callbacks);
-        modelRemoved(id);
         deferModel(id);
         invalidateModelNote(id);
         // Only release an idle engine. A full clear can discard finished audio.

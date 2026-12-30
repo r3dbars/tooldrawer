@@ -257,6 +257,12 @@ function pcmFallback(ctx, player, cleanSamples, originalSamples, rate = 48000, o
       ? Promise.resolve(audioCtx.resume()) : Promise.resolve();
     return resuming.then(() => {
       if (myGen !== gen || !active) return;
+      if (offset >= durationFor(mode)) {
+        fbPause();
+        ended = true;
+        fire("ended");
+        return;
+      }
       playing = true;
       startNode(myGen);
       fire("play");

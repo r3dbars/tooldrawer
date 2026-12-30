@@ -433,10 +433,9 @@ async function flatten(pic, color) {
     c.fillStyle = color;
     c.fillRect(0, 0, canvas.width, canvas.height);
     c.drawImage(pic, 0, 0);
-    const made = await png(canvas);
-    // It was filled edge to edge, so a clear one was cleared by a GPU restart.
+    // Check before capture. A reset after the worker took its copy is harmless.
     if (!solid(canvas)) throw fault("encode_failed");
-    return made;
+    return await png(canvas);
   } finally {
     release(canvas);
   }
@@ -692,13 +691,14 @@ export async function cutout(ctx, file) {
   if (!subject) notes.push("No clear subject found. Try a photo where the subject stands out.");
   // Encode once the picture is up, so a save has it ready. A failed attempt
   // reports itself and is tried again by the save.
-  const encoded = () => blob ??= png(spare ?? pic).then((made) => {
-    // A PNG of a picture that has gone is not the picture.
-    if (subject && !inactive() && !solid(spare ?? pic)) throw fault("encode_failed");
+  const encoded = () => blob ??= (async () => {
+    const source = spare ?? pic;
+    if (subject && !inactive() && !solid(source)) throw fault("encode_failed");
+    const made = await png(source);
     release(spare);
     spare = null;
     return made;
-  }).catch((e) => {
+  })().catch((e) => {
     blob = null;
     throw e;
   });

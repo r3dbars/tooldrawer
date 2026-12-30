@@ -40,7 +40,11 @@ test("a deleted caption word has its own undo step between corrections on the sa
     const video = new Element("video");
     video.currentTime = 0;
     let revised;
-    const { panel } = transcript(list, video, { parentElement: player }, words => { revised = words; });
+    const keep = new Element("button");
+    const { panel } = transcript(list, video, { parentElement: player }, words => {
+      revised = words;
+      keep.disabled = !words.length;
+    }, keep);
     const field = panel.querySelector("textarea");
     const [undo, redo] = panel.querySelectorAll(".cc-history-key");
     function edit(inputType, start, end, text, caret) {
@@ -70,9 +74,13 @@ test("a deleted caption word has its own undo step between corrections on the sa
       field.setSelectionRange(2, 5);
       field.dispatchEvent(new Event("compositionstart"));
       edit("insertCompositionText", 2, 5, "A あか kite!", 4);
+      assert.ok(undo.disabled && redo.disabled && keep.disabled);
+      undo.click();
+      assert.equal(field.value, "A あか kite!");
       now += 1200;
       edit("insertCompositionText", 2, 4, `A ${word} kite!`, 2 + word.length);
       field.dispatchEvent(new Event("compositionend"));
+      assert.equal(keep.disabled, false);
     }
     undo.click();
     compose("赤");

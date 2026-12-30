@@ -742,6 +742,13 @@ for (const tool of ["clean-audio", "remove-music"]) {
     assert.equal(player.paused, true);
     assert.equal(starts.length, 0);
     assert.equal(audio.state, "suspended");
+    if (tool === "clean-audio") {
+      const resume = player.play();
+      player.currentTime = player.duration;
+      await resume;
+      assert.ok(player.paused && player.ended);
+      assert.equal(starts.length, 0);
+    }
     await player.play();
     for (const timing of ["after suspend", "before suspend", "inside ended"]) {
       let replay;
