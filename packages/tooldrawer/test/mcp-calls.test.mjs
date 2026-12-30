@@ -106,7 +106,18 @@ describe("MCP calls", () => {
       await writeFile(outputPath, body, { flag: "wx" });
       return transcript;
     };
+    // Simulate one metadata change during verification.
+    const originalStat = fs.stat;
+    let checks = 0;
+    t.mock.method(fs, "stat", async (...args) => {
+      const info = await originalStat(...args);
+      if (args[0] === outputPath && ++checks === 1) info.ctimeMs -= 1000;
+      return info;
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
     const retry = await call("transcribe", { ...args, offline: true });
+    assert.equal(checks, 3);
     assert.equal(retry.structuredContent.path, outputPath);
     assert.equal(retry.content[1].uri, pathToFileURL(outputPath).href);
     assert.deepEqual(await readFile(outputPath), body);

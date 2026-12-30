@@ -28,14 +28,19 @@ export async function pushLocalFileLink(content, filePath, mimeType, { bytes, sh
     const file = await stat(abs).catch(throwUnavailableOutput);
     if (!file.isFile()) throwUnavailableOutput();
     if (typeof bytes === "number" && file.size !== bytes) outputChanged();
-    if (sha256) {
+    // A new hard link or permission change also updates ctime. Require a stable read.
+    let ctime = file.ctimeMs;
+    for (let left = sha256 ? 2 : 0; left; left--) {
       const digest = await hashFile(abs, signal).catch(err => {
         signal?.throwIfAborted();
         throwUnavailableOutput(err);
       });
       if (digest.sha256 !== sha256) outputChanged();
       const current = await stat(abs).catch(throwUnavailableOutput);
-      if (file.dev !== current.dev || file.ino !== current.ino || file.ctimeMs !== current.ctimeMs) outputChanged();
+      if (file.dev !== current.dev || file.ino !== current.ino || file.size !== current.size) outputChanged();
+      if (ctime === current.ctimeMs) break;
+      if (left === 1) outputChanged();
+      ctime = current.ctimeMs;
     }
     content.push({
       type: "resource_link",
