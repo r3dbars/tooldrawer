@@ -31,8 +31,8 @@ async function digest(bytes) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), b => b.toString(16).padStart(2, "0")).join("");
 }
 
-// video-runtime.js serves today's bytes even for another build's URL. Only that
-// route uses no-cache to signal a mismatch. Older workers may have saved one.
+// Older runtime routes served today's bytes at another build's URL with
+// no-cache. A previous service worker may have saved such a response.
 function staleRuntime(address, response) {
   if (!/\bno-(?:cache|store)\b/i.test(response.headers.get("cache-control") ?? "")) return false;
   const url = new URL(address, origin);
@@ -211,7 +211,7 @@ async function answerFile(request) {
   let response, failed;
   try { response = await fetch(request); } catch (error) { failed = error; }
   // After a release the site answers an older build's address with 404, or with
-  // today's file marked no-store (no-cache for the video runtime).
+  // today's file marked no-store (no-cache on older video runtime routes).
   const noStore = response?.ok && /no-store/i.test(response.headers.get("cache-control") ?? "");
   const stale = response?.ok && staleRuntime(request.url, response);
   if (response?.ok && !noStore && !stale) return response;

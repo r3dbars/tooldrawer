@@ -316,7 +316,7 @@ test("failed releases leave only one resumable shell alongside the complete buil
   }
 });
 
-// A stale video URL still returns 200, with the deployed build's bytes and no-cache.
+// Simulate the deployed route, including its check of pinned runtime URLs.
 const runtimeSite = build => path => path.startsWith("/edit-video-runtime/")
   ? videoRuntime(new URL(path, SITE), new Request(SITE + path), build, gen.VIDEO_LIBRARIES, () => new Response("worker " + build))
   : get(path);
@@ -386,6 +386,9 @@ test("a tab missing its exact script, worker or library cannot run another relea
   const replies = await Promise.all(paths.map(path => sw.ask(path)));
   assert.deepEqual(replies.map(r => r.ok), [false, false, false]);
   for (const reply of replies) assert.equal(await reply.text(), "");
+  // A previous deployment could still answer stale video URLs with 200 and its own bytes.
+  d.network = () => new Response("other build", { headers: { "cache-control": "public, no-cache" } });
+  for (const path of paths.slice(1)) assert.equal((await sw.ask(path)).status, 404);
 });
 
 test("Clear cache wins over a second tab's queued save and a restarted controller", async () => {
