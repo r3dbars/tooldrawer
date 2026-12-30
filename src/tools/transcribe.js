@@ -1455,14 +1455,14 @@ export function createTranscribeTool({
     const start = document.activeElement, foreground = document.hasFocus();
     const focused = start === button;
     // Some frames never report focus. Hold back only if it moved after the press.
-    const canSelect = () => revision === exportRevision && (!foreground || document.hasFocus()) &&
+    const canSelect = () => (!foreground || document.hasFocus()) &&
       [document.body, button, start].includes(document.activeElement);
     button.disabled = true;
     button.classList.remove("done");
     try {
       if (button === copyBtn) {
         showError("");
-        await copyResult(lastTranscript, "result", canSelect);
+        await copyResult(lastTranscript, "result", canSelect, () => revision === exportRevision);
       } else {
         const blob = new Blob([lastTranscript + "\n"], { type: "text/plain;charset=utf-8" });
         if (!await save(blob, outputName(lastFilename, "transcript.txt"))) return;

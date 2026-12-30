@@ -84,8 +84,29 @@ for (const tool of ["find-moments", "identify-speakers"]) {
       assert.equal(copy.textContent, "Copied");
     });
 
+    await suite.test("only the latest Copy can retry an unchanged result", async t => {
+      const h = await openResult(t, tool);
+      const { writes, fallbacks } = deferredClipboard();
+      const label = h.copy.textContent;
+      const first = h.copy.onclick();
+      assert.equal(h.copy.disabled, false);
+      const next = h.copy.onclick();
+      assert.equal(writes[0].text, writes[1].text);
+      writes[1].resolve();
+      await next;
+      assert.equal(h.copy.textContent, "Copied");
+      writes[0].reject(new Error("Blocked"));
+      await first;
+      assert.deepEqual(fallbacks, []);
+      assert.equal(h.copy.textContent, "Copied");
+      if (tool === "find-moments") h.findBtn("±5s").click();
+      else h.renameFirst("Presenter");
+      assert.equal(h.copy.textContent, label);
+    });
+
     await suite.test("a late refusal cannot copy the old text over an edited result", async t => {
       const h = await openResult(t, tool);
+      const label = h.copy.textContent;
       const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
       const first = h.copy.onclick();
       if (tool === "find-moments") {
@@ -94,6 +115,7 @@ for (const tool of ["find-moments", "identify-speakers"]) {
         h.container.querySelector(".fm-search").onsubmit(new Event("submit"));
         await settle();
       } else h.renameFirst("Presenter");
+      assert.equal(h.copy.disabled, false);
       const retry = h.copy.onclick();
       assert.notEqual(writes[0].text, writes[1].text);
       assert.match(writes[1].text, tool === "find-moments" ? /0:06 green kite/ : /00:00 - 00:03 Presenter/);
@@ -103,6 +125,15 @@ for (const tool of ["find-moments", "identify-speakers"]) {
       await first;
       assert.deepEqual(fallbacks, []);
       assert.equal(h.copy.textContent, "Copied");
+
+      // The edit itself must cancel the request, even without another tap.
+      const pending = h.copy.onclick();
+      if (tool === "find-moments") h.findBtn("Best moments").click();
+      else h.renameFirst("Guest");
+      writes[2].reject(new Error("Blocked"));
+      await pending;
+      assert.deepEqual(fallbacks, []);
+      assert.equal(h.copy.textContent, label);
     });
 
     await suite.test("refusal never turns Use Copy into another send", async t => {

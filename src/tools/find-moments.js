@@ -499,14 +499,20 @@ export async function runFindMoments(ctx, files) {
   const listEl = el("div", "fm-list");
   const exportBar = el("div", "fm-exports");
 
-  let copyTimer;
+  let copyTimer, copyAttempt = 0;
+  function resetCopy() {
+    clearTimeout(copyTimer);
+    copyBtn.textContent = "Copy timestamps";
+  }
   const copyBtn = button("Copy timestamps", async () => {
     const { signal } = actions;
     const snapshot = state.moments;
-    const isCurrent = () => !document.hidden && !signal.aborted && !wsSignal.aborted && snapshot === state.moments && copyBtn.isConnected;
     const chapters = formatChapters(snapshot);
     if (!chapters) return;
-    clearTimeout(copyTimer);
+    resetCopy();
+    const attempt = ++copyAttempt;
+    const isCurrent = () => attempt === copyAttempt && !document.hidden && !signal.aborted && !wsSignal.aborted &&
+      snapshot === state.moments && copyBtn.isConnected;
     try {
       await copyResult(chapters, "result", undefined, isCurrent);
       if (!isCurrent()) return;
@@ -515,7 +521,7 @@ export async function runFindMoments(ctx, files) {
       if (!isCurrent()) return;
       copyBtn.textContent = "Copy failed";
     }
-    copyTimer = setTimeout(() => { copyBtn.textContent = "Copy timestamps"; }, 1800);
+    copyTimer = setTimeout(resetCopy, 1800);
   });
 
   // Holds its width while it says Copied, so Save list stays put.
@@ -810,6 +816,7 @@ export async function runFindMoments(ctx, files) {
     say("");
     searchNote.textContent = "";
     saveListBtn.disabled = count === 0;
+    resetCopy();
     resetSend();
 
     listEl.replaceChildren();
@@ -897,8 +904,7 @@ export async function runFindMoments(ctx, files) {
     actions.abort();
     actions = new AbortController();
     photoInput = resetPicker(photoInput);
-    clearTimeout(copyTimer);
-    copyBtn.textContent = "Copy timestamps";
+    resetCopy();
   });
 
   function showBestMoments() {

@@ -46,12 +46,13 @@ test("Copy accepts one tap while pending and selects the focused transcript for 
 });
 
 test("a late Copy failure cannot interrupt editing or select text after disposal", async t => {
-  const { $, tool, copy, writes, selection } = await exportPanel(t);
+  const { $, tool, copy, writes, fallbacks, selection } = await exportPanel(t);
   copy.click();
   $("#tx-edit").click();
   $("#tx-editor").value = "The harbor opens at ten.";
   writes[0].reject(new Error("Blocked"));
   await flush();
+  assert.deepEqual(fallbacks, []);
   assert.deepEqual(selection, []);
   assert.equal($("#tx-err").hidden, true);
   assert.equal(copy.disabled, true);
@@ -62,6 +63,7 @@ test("a late Copy failure cannot interrupt editing or select text after disposal
   tool.dispose();
   writes[1].reject(new Error("Blocked"));
   await flush();
+  assert.deepEqual(fallbacks, []);
   assert.deepEqual(selection, []);
 });
 

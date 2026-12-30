@@ -6,6 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { deferredClipboard } from "./deferred-clipboard.mjs";
 import {
   audioClip,
   createStorage,
@@ -178,6 +179,23 @@ test("source scan: identify-speakers.js uses valid control IDs, valid copy targe
   }
 });
 
+test("a cancelled Copy cannot report an output error on the next tool", async t => {
+  const h = await openHarness(t);
+  const { flushEvents } = bootWebsiteMetrics(t, { mode: "detailed" });
+  await h.load();
+  const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+  const pending = h.findBtn("Copy").onclick();
+  h.drawer.onDeactivate();
+  opened("voice", "switch");
+  writes[0].reject(new DOMException("Blocked", "NotAllowedError"));
+  await pending;
+  const events = flushEvents();
+  assert.ok(events.some(e => e.event === "tool_opened" && e.tool === "voice"));
+  assert.deepEqual(fallbacks, []);
+  assert.ok(!events.some(e => e.event === "error" && e.action === "output"));
+  assert.ok(!events.some(e => e.action === "copy_failed"));
+});
+
 test("detailed telemetry: Copy (succeeded and failed) emits schema-valid target='result' and zero content", async (t) => {
   let failCopy = false;
   const h = await openHarness(t, {
@@ -208,6 +226,7 @@ test("detailed telemetry: Copy (succeeded and failed) emits schema-valid target=
   assert.ok(h.container.querySelectorAll("button").find((b) => b.textContent === "Copy failed"));
 
   const sent = flushEvents();
+  assert.ok(sent.some(e => e.event === "error" && e.action === "output" && e.tool === "identify-speakers"));
   const actions = sent.filter((e) => e.event === "action_taken" && (e.action === "copied" || e.action === "copy_failed"));
   assert.deepEqual(actions.map((e) => [e.action, e.target]), [
     ["copied", "result"],
