@@ -55,11 +55,12 @@ export function transcript(words, video, play, update, keep) {
   }
   function input(row) {
     const now = performance.now();
-    if (group?.row !== row || now - group.time > 1000) {
+    if (row.deleteRange || group?.row !== row || now - group.time > 1000) {
       past.push({ row, text: row.text, caret: row.caret ?? row.text.length });
       if (past.length > 100) past.shift();
     }
-    group = { row, time: now };
+    group = row.deleteRange ? null : { row, time: now };
+    row.deleteRange = false;
     future.length = 0;
     apply(row);
   }
@@ -172,6 +173,9 @@ export function transcript(words, video, play, update, keep) {
     field.onblur = () => { group = null; };
     field.onbeforeinput = e => {
       row.caret = field.selectionStart;
+      // Undo a word or selection deletion separately from typing on either side.
+      row.deleteRange = !e.isComposing && /^delete/.test(e.inputType) &&
+        (field.selectionEnd > row.caret || /^deleteWord/.test(e.inputType));
       if (e.isComposing || !e.cancelable) return;
       if (e.inputType === "insertLineBreak") { e.preventDefault(); field.blur(); }
       if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {

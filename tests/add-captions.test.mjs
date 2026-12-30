@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Element } from "./helpers.mjs";
 import { analyze } from "../src/tools/edit-video/analyze.js";
+import { transcript } from "../src/tools/edit-video/caption-editor.js";
 import { captionPosition, readWordTimes, paint, phrases, cueAt, styles } from "../src/tools/edit-video/caption-paint.js";
 import { finishCaption } from "../src/tools/edit-video/caption-text.js";
 
@@ -17,6 +19,50 @@ test("word timing handoff accepts seconds on the finished video and rejects stal
   for (const bad of [[], null, list.toReversed(), [{ text: "missing time" }], [{ ...list[0], start: -1 }],
     [{ ...list[0], end: NaN }], [{ ...list[0], text: " " }], [{ ...list[0], end: 4 }]]) {
     assert.throws(() => readWordTimes(bad, 3), { code: "unsupported_format" });
+  }
+});
+
+test("a deleted caption word has its own undo step between corrections on the same line", t => {
+  class CaptionNode extends Element {
+    getBoundingClientRect() { return { top: 0, bottom: 80, height: 80 }; }
+    contains(node) { return this.all().includes(node); }
+    setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
+  }
+  const page = globalThis.document;
+  globalThis.document = { createElement: tag => new CaptionNode(tag) };
+  t.after(() => { globalThis.document = page; });
+  t.mock.method(performance, "now", () => 100);
+  const player = new Element("div");
+  player.innerHTML = '<input class="scrub">';
+  // Delete the next word at the caret, or select "red " and press Backspace.
+  for (const [type, selectionEnd] of [["deleteWordForward", 2], ["deleteContentBackward", 6]]) {
+    const video = new Element("video");
+    video.currentTime = 0;
+    let revised;
+    const { panel } = transcript(list, video, { parentElement: player }, words => { revised = words; });
+    const field = panel.querySelector("textarea");
+    const [undo, redo] = panel.querySelectorAll(".cc-history-key");
+    function edit(inputType, start, end, text, caret) {
+      field.setSelectionRange(start, end);
+      field.onbeforeinput({ inputType, cancelable: true });
+      field.value = text;
+      field.setSelectionRange(caret, caret);
+      field.oninput({ inputType });
+    }
+    edit("insertText", 10, 11, "A red kite!", 11);
+    edit(type, 2, selectionEnd, "A kite!", 2);
+    const kite = { ...list[2], text: "kite!" };
+    assert.deepEqual(revised, [list[0], kite, list[3]]);
+    edit("insertText", 0, 1, "M kite!", 1);
+    edit("insertText", 1, 1, "My kite!", 2);
+    field.onkeydown({ key: "z", ctrlKey: true, preventDefault() {} });
+    assert.equal(field.value, "A kite!", type);
+    undo.click();
+    assert.equal(field.value, "A red kite!", type);
+    assert.deepEqual(revised, [list[0], list[1], kite, list[3]]);
+    assert.deepEqual(cueAt(phrases(revised), video.currentTime).word, list[1]);
+    redo.click();
+    assert.deepEqual(revised, [list[0], kite, list[3]]);
   }
 });
 
