@@ -77,6 +77,7 @@ export const needs = {
   "add-captions": {
     open: async (ctx, files) => (await import("./edit-video/captions.js")).runCaptions(ctx, files),
     supported: canEditVideo, verb: "edit", again: "Transcribe again", leftovers: editedVideos,
+    beside: f => /\.json$/i.test(f.name) || f.type === "application/json",
   },
   "reframe-video": {
     open: async (ctx, files) => (await import("./reframe-video.js")).runReframe(ctx, files),
@@ -89,7 +90,7 @@ export const needs = {
   },
   "identify-speakers": {
     open: async (ctx, files) => (await import("./identify-speakers.js")).runIdentifySpeakers(ctx, files),
-    beside: /\.(json|srt|vtt)$/i, again: "Identify again",
+    beside: f => /\.(json|srt|vtt)$/i.test(f.name), again: "Identify again",
   },
   "remove-music": {
     open: async (ctx, files) => (await import("./remove-music.js")).runRemoveMusic(ctx, files),
@@ -680,7 +681,7 @@ export function mountDrawer(tool, options) {
       openFiles(files, { sample, again: true, via });
     };
     inputGiven(tool.id, sample ? "sample" : via || "file", { keep: again });
-    const worked = beside && files.length > 1 ? [...files].filter(f => !beside.test(f.name)) : files;
+    const worked = beside && files.length > 1 ? [...files].filter(f => !beside(f)) : files;
     fileName.textContent = sample ? "Sample" : worked.length === 1 ? worked[0].name : files.length + " files";
     run(async (ctx) => {
       if (sample) {

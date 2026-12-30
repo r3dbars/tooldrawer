@@ -307,8 +307,8 @@ export async function raster(source, validateSize, { maxSide = 3200, maxPixels, 
     }
     validateSize?.(width, height);
     const scale = Math.min(1, maxSide / Math.max(width, height));
-    canvas.width = Math.ceil(width * scale);
-    canvas.height = Math.ceil(height * scale);
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
     const c = canvas.getContext("2d", apart && { willReadFrequently: true });
     if (!c) {
       const e = new Error("Could not allocate image memory. Try a smaller image.");

@@ -15,6 +15,7 @@ function picker(t) {
   const proto = Object.getPrototypeOf(list);
   const match = proto._m;
   proto._m = function (el, selector) {
+    if (selector === "button.dr-item.kb") return el.classList.contains("dr-item") && el.classList.contains("kb");
     if (selector.startsWith("button")) selector = selector.slice(6) || "button";
     if (selector === "[data-show-all]") return !!el.dataset.showAll;
     if (selector === "[data-more-rows]") return !!el.dataset.moreRows;
@@ -130,4 +131,37 @@ test("category counts distinguish matches from tools and Show in All focuses the
   click(list.querySelector(".dr-more-inline"));
   assert.equal(document.activeElement.dataset.tool, "clean-audio");
   assert.equal(document.activeElement.tabIndex, 0);
+});
+
+test("a category miss needs an explicit choice, which survives refresh until the query changes", t => {
+  const { rows, search, cats, click, key, refresh } = picker(t);
+  search.value = "remove hiss";
+  search.dispatchEvent({ type: "input" });
+  const images = cats.children.find(c => c.dataset.cat === "images");
+  click(images);
+  search.focus();
+  const opened = [];
+  for (const row of rows()) row.addEventListener("click", () => opened.push(row.dataset.tool));
+  refresh();
+  key(search, "Enter");
+  assert.deepEqual(opened, []);
+
+  key(search, "ArrowDown");
+  refresh();
+  assert.ok(document.activeElement === search);
+  key(search, "Enter");
+  assert.deepEqual(opened, [rows()[0].dataset.tool]);
+
+  search.value = "remove hiss ";
+  search.dispatchEvent({ type: "input" });
+  key(search, "Enter");
+  assert.equal(opened.length, 1);
+  const clear = document.getElementById("drawerClear");
+  clear.focus();
+  clear.click();
+  assert.ok(document.activeElement === search);
+  assert.equal(search.value, "");
+  assert.equal(clear.hidden, true);
+  assert.equal(images.getAttribute("aria-pressed"), "true");
+  assert.deepEqual(rows().filter(row => row.tabIndex === 0), [rows()[0]]);
 });

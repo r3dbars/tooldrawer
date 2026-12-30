@@ -163,7 +163,7 @@ function createDrawerView(state, chatRow) {
     parent.appendChild(ul);
   }
 
-  function renderDrawerList({ keepScroll = false } = {}) {
+  function renderDrawerList({ keepScroll = false, preserveSelection = false } = {}) {
     if (missing === "loading") return;
     // Moving cached buttons into the fragment drops focus before replaceChildren.
     const active = document.activeElement;
@@ -267,8 +267,10 @@ function createDrawerView(state, chatRow) {
       if (focused.cat && matched) return setDrawerKb(0, { focusItem: true });
       document.getElementById("drawerSearch").focus({ preventScroll: true });
     }
+    // A refresh can follow an explicit arrow choice even with no matches.
+    const chosen = preserveSelection && state.drawerKb >= 0;
     setDrawerKb(state.drawerKb, { scroll: false });
-    if (!matched) {
+    if (!matched && !chosen) {
       // Nothing to suggest, so Enter opens nothing until a row is chosen.
       drawerList.querySelector(".kb")?.classList.remove("kb");
       state.drawerKb = -1;
@@ -285,7 +287,7 @@ function createDrawerView(state, chatRow) {
   function expandWindow(minNeeded = state.drawerWindow + BROWSE_WINDOW) {
     if (!hasMoreBrowseRows()) return false;
     state.drawerWindow = Math.max(state.drawerWindow + BROWSE_WINDOW, minNeeded);
-    renderDrawerList({ keepScroll: true });
+    renderDrawerList({ keepScroll: true, preserveSelection: true });
     return true;
   }
 
@@ -750,5 +752,8 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
     );
   }
 
-  return { setupDrawer, openDrawer, closeDrawer, renderDrawerList };
+  return {
+    setupDrawer, openDrawer, closeDrawer,
+    renderDrawerList: options => renderDrawerList({ ...options, preserveSelection: true }),
+  };
 }
