@@ -1580,7 +1580,7 @@ export function createVoiceTool({
     inputGiven("voice", kind, { keep: retrying });
     const finish = begin("voice", script ? "sample" : "script", {
       warm: engine.ready, save_only: !autoPlay, retry: retrying || undefined, ...assignment,
-    });
+    }, { keepResult: takeCache.size > 0 });
     failedText = undefined;
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};

@@ -6,7 +6,7 @@ import { setHostSave } from "../src/tools/controls.js";
 // Named here so that `npm run check:fast -- --direct` picks this file for a change in voice.js.
 import { KOKORO_VOICES } from "../src/tools/voice.js";
 import { TakeCache } from "../src/tools/voice-takes.js";
-import { onDiagnostic } from "../src/ui/metrics.js";
+import { onDiagnostic, opened } from "../src/ui/metrics.js";
 import { createVoiceHarness, flush } from "./voice-harness.mjs";
 
 // The stand-in engine holds one sample value for a whole sentence, and each value names the
@@ -375,6 +375,41 @@ for (const line of ["first", "second"]) {
     assert.deepEqual(values.slice(1), [[starts[2].run, "first_audio", 200, true]]);
   });
 }
+
+test("saving an older WAV cannot take the first result from a script waiting for Retry", async t => {
+  let ms = 0, failing = false;
+  t.mock.method(performance, "now", () => ms);
+  streamAudio(t, () => ms / 1000);
+  const page = open(t, { fail: () => failing && "Failed to fetch" });
+  opened("voice", "route");
+  const starts = [], values = [];
+  t.after(onDiagnostic(({ event, action, fields }) => {
+    if (event === "run_started") starts.push(fields);
+    if (event === "ttfv") values.push([fields.run, action, fields.ttfv_ms]);
+  }));
+  const old = { text: "The old line." }, next = { text: "The new line. The new ending." };
+  page.tool.applyInput(old);
+  assert.deepEqual(await page.saved(), ["af_heart: The old line."]);
+  ms = 100;
+  failing = true;
+  page.tool.applyInput(next);
+  await page.play();
+  assert.equal(page.$("#v-err").hidden, false);
+  ms = 300;
+  failing = false;
+  page.tool.applyInput(old);
+  assert.deepEqual(await page.saved(), ["af_heart: The old line."]);
+  ms = 600;
+  page.tool.applyInput(next);
+  await page.play();
+  ms = 700;
+  page.draw();
+  assert.deepEqual(await page.saved(), ["af_heart: The new line.", "af_heart: The new ending."]);
+  const [original, failed, retry] = starts;
+  assert.equal(starts.length, 3);
+  assert.equal(retry.retry_of, failed.run);
+  assert.deepEqual(values, [[original.run, "export_ready", 0], [retry.run, "first_audio", 600]]);
+});
 
 test("Undo sample brings back the person's own words and voice", async t => {
   const page = open(t);
