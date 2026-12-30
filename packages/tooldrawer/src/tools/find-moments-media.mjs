@@ -492,7 +492,7 @@ export async function exportFrameTimes(inputPath, times, signal) {
       "-frames:v", "1", "-fps_mode", "passthrough", "-f", "null", "-",
     ], { signal, maxBuffer: 4 * 1024 * 1024 }).catch(err => {
       signal?.throwIfAborted();
-      if (err.code === "ENOENT") throw ffmpegMissingError();
+      if (err.code === "ENOENT" || err.code === "EACCES") throw ffmpegMissingError();
       throw unreadableVideo();
     });
     const frames = Array.from(stdout.matchAll(/^frame:\d+\s+pts:\s*(\d+)/gm), m => Number(m[1]));
