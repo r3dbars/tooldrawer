@@ -1454,9 +1454,15 @@ export function createTranscribeTool({
     const revision = exportRevision;
     const start = document.activeElement, foreground = document.hasFocus();
     const focused = start === button;
+    // Selecting other words can leave focus unchanged while Copy waits for permission.
+    const selection = button === copyBtn && window.getSelection?.();
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = selection || {};
+    const sameSelection = () => !selection || selection.isCollapsed ||
+      selection.anchorNode === anchorNode && selection.anchorOffset === anchorOffset &&
+      selection.focusNode === focusNode && selection.focusOffset === focusOffset;
     // Some frames never report focus. Hold back only if it moved after the press.
     const canSelect = () => (!foreground || document.hasFocus()) &&
-      [document.body, button, start].includes(document.activeElement);
+      [document.body, button, start].includes(document.activeElement) && sameSelection();
     button.disabled = true;
     button.classList.remove("done");
     try {
@@ -1485,7 +1491,7 @@ export function createTranscribeTool({
     } finally {
       if (revision === exportRevision) {
         button.disabled = false;
-        if (focused) focusIfLost(button);
+        if (focused && sameSelection()) focusIfLost(button);
       }
     }
   }
