@@ -57,6 +57,19 @@ async function page(t, { detailed = false, clock, search = "" } = {}) {
   return { m, window, events };
 }
 
+for (const detailed of [false, true]) test("direct errors discard unrecognized stages and context, detailed = " + detailed, async t => {
+  const { m, events } = await page(t, { detailed, search: "?td_probe=audit&td_qa_run=" + newQaRun() });
+  m.opened("voice", "route");
+  m.metric("error", "examplecanary", { err_code: "unknown" });
+  m.metric("error", "model_fetch", { breadcrumbs: "examplecanary", context: "examplecanary",
+    stack: "examplecanary", err_name: "TypeError", err_code: "fetch_failed", status: 503 });
+  const sent = events();
+  const direct = sent.find(e => e.event === "error" && e.action === "model_fetch");
+  assert.equal(direct?.err_code, "fetch_failed");
+  assert.equal(direct.status, 503);
+  assert.doesNotMatch(JSON.stringify(sent), /examplecanary/);
+});
+
 test("a media element's MediaError classifies by its number, never as unknown", () => {
   const want = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format", 0: "media_failed", 7: "media_failed" };
   for (const [code, expected] of Object.entries(want)) {

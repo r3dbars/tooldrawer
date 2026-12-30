@@ -614,3 +614,40 @@ for (const mode of ["ignore", "throw"]) test("detailed opt-out survives reload w
   next.flush();
   assert.ok(!next.events.some(e => !e.basic));
 });
+
+for (const cause of ["GPC", "DNT", "other tab"]) test(cause + " on cache restore discards a sleeping retry and suspended run", async t => {
+  const later = globalThis.setTimeout;
+  const retries = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) =>
+    ms === 1500 ? (retries.push(fn), fn) : later(fn, ms, ...args));
+  const local = store();
+  const { m, events, session, flush } = await page(t, { local, status: 429 });
+  const finish = m.begin("voice", "script");
+  assert.ok(events.some(e => e.event === "run_started"));
+  assert.ok(session.getItem("td-run-v1"));
+  const transition = type => window.dispatchEvent(Object.assign(new Event(type), { persisted: true }));
+  // Hide before the refusal settles so the retry is scheduled after the hide flush.
+  transition("pagehide");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(retries.length);
+  events.length = 0;
+
+  if (cause === "GPC") navigator.globalPrivacyControl = true;
+  if (cause === "DNT") navigator.doNotTrack = "1";
+  if (cause === "other tab") otherTab(local)("basic", false);
+  transition("pageshow");
+  assert.equal(session.getItem(key), null);
+  assert.equal(session.getItem("td-run-v1"), null);
+
+  // Even a stale timer callback after reporting resumes must leave the old visit behind.
+  navigator.globalPrivacyControl = false;
+  navigator.doNotTrack = "0";
+  if (cause === "other tab") otherTab(local)("basic", true);
+  window.dispatchEvent(new Event("focus"));
+  assert.equal(m.diagnosticSummary().reporting, "basic");
+  for (const retry of retries) retry();
+  await new Promise(resolve => setImmediate(resolve));
+  finish("ready");
+  flush();
+  assert.deepEqual(events, []);
+});

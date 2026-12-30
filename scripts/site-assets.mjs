@@ -1,3 +1,6 @@
+import { packSearchPathsModule } from "./compact-chat.mjs";
+import { SEARCH_PATHS } from "../src/search-paths.js";
+import { CONTROLS } from "../src/telemetry/controls/index.js";
 import { fluxBetaEnabled } from "./build-cache.mjs";
 import { buildHome } from "./build-home.mjs";
 import crypto from "node:crypto";
@@ -31,6 +34,17 @@ export async function siteAssets(ui, minifyCss, appBuild, outputs) {
   const build = await Bun.build({
     entrypoints: ["home/start.js", "ui/craft/pages.js", "ui/craft/info.js"].map(p => path.join(root, "src", p)),
     plugins: chunkOf ? [{ name: "shared-chunks", setup(builder) {
+      // Audit links need the task paths, never the guide titles.
+      builder.onLoad({ filter: /\/src\/search-paths\.js$/ }, () => ({
+        contents: packSearchPathsModule(SEARCH_PATHS), loader: "js",
+      }));
+      // These pages use the directory, sound and diagnostics controls only.
+      // Filter the validated list here, leaving tool panels and the collector untouched.
+      const controls = CONTROLS.filter(id => /^(atelier|extras|diagnostics)\./.test(id));
+      builder.onLoad({ filter: /\/src\/telemetry\/controls\/index\.js$/ }, () => ({
+        contents: `export const CONTROL_SET = new Set(${JSON.stringify(controls)})`,
+        loader: "js",
+      }));
       // Use the same versioned client for the directory and information pages.
       // The directory-only module imports the metrics instance that client starts.
       builder.onResolve({ filter: /\/(info|metrics)\.js$/ }, ({ importer }) => {
