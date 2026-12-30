@@ -158,6 +158,7 @@ export function privateStorage(t) {
   const missing = () => Object.assign(new Error("missing"), { name: "NotFoundError" });
   const handle = name => ({
     getFile: async () => Object.assign(new Blob([files.get(name)]), { lastModified: Date.now() }),
+    ...(files.syncHandle && { createSyncAccessHandle: async () => files.syncHandle }),
     async createWritable() {
       let data = new Uint8Array(0);
       return {

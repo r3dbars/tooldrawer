@@ -24,6 +24,25 @@ test("a save says so on the pressed button and a second photo steps in front of 
   await expect(studio.locator(".before")).toBeVisible();
   await inside();
 
+  // Cancel before the link and again after it. Each attempt can be retried at once.
+  for (const capture of [true, false]) {
+    await page.evaluate(early => {
+      window.cancelledDownload = new Promise(resolve => {
+        document.addEventListener("click", function cancel(event) {
+          if (!event.target.download) return;
+          document.removeEventListener("click", cancel, early);
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          resolve();
+        }, early);
+      });
+    }, capture);
+    await save.click();
+    await page.evaluate(() => window.cancelledDownload);
+    expect(await save.getAttribute("data-saved")).toBeNull();
+    expect(await page.locator("#saveNotice").textContent()).toBe("");
+  }
+
   const width = (await save.boundingBox()).width, download = page.waitForEvent("download");
   await save.click();
   await expect(save).toHaveAttribute("data-saved", "Saved");
