@@ -64,8 +64,8 @@ const COMPACT_ARRAY_ITEMS = {
       score: "number", confidence: "string", reason: "string",
       clipPath: "string", thumbnailPath: "string", query: "string",
     },
-    exportedClips: { rank: "number", path: "string", start: "number", end: "number", bytes: "number" },
-    thumbnails: { rank: "number", path: "string", peakSec: "number", bytes: "number" },
+    exportedClips: { rank: "number", path: "string", start: "number", end: "number", bytes: "number", sha256: "string" },
+    thumbnails: { rank: "number", path: "string", peakSec: "number", bytes: "number", sha256: "string" },
   },
   "identify-speakers": {
     speakers: {

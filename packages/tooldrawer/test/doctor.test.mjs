@@ -387,7 +387,7 @@ describe("doctor checks", () => {
     assert.equal(by["find-moments"].status, "unavailable");
     assert.deepEqual(by["find-moments"].blockers, ["ffmpeg"]);
     assert.match(by["find-moments"].fix, /Install ffmpeg/);
-    assert.match(formatDoctor(report), /find-moments: 2 of 2 model files found \(hashes are checked when it runs\) \(unavailable\)/);
+    assert.match(formatDoctor(report), /find-moments: 2 of 2 model files verified \(unavailable\)/);
     assert.doesNotMatch(JSON.stringify(report.tools), /\/home\/|\/Users\/|\\\\Users\\\\/);
   });
 
@@ -409,6 +409,19 @@ describe("doctor checks", () => {
     assert.equal(by["find-moments"].status, "unavailable");
     assert.match(formatDoctor(report), /\[FAIL\] edit-video: .* \(unavailable\)/);
     assert.doesNotMatch(JSON.stringify(report), /home\/example|Users\/priya/);
+  });
+
+  it("verifies offline video weights even when a damaged file has the expected length", async () => {
+    const { CAPTION_FILES: [[key, path]] } = await import("../src/core/video-assets.mjs");
+    const report = await runDoctor(options({
+      offline: true,
+      inspectAsset: async (model, file, { sizeOnly }) => ({
+        status: sizeOnly ? "found" : model === key && file === path ? "corrupt" : "verified",
+      }),
+    }));
+    for (const tool of ["edit-video", "add-captions"]) {
+      assert.equal(report.tools.find(row => row.tool === tool).status, "unavailable", tool);
+    }
   });
 
   it("treats a corrupt cache as unavailable and tells the agent to re-prepare", async () => {
