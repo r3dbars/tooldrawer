@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Sounds from code</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg: #e8ecf1; --card: #fff; --key: #f1f4f8; --edge: #cfd7e1; --ink: #15202e; --soft: #55637a; --bar: #a3b0c2; --on: #1d4ed8; --hot: #ff7a1a; }
+@media (prefers-color-scheme: dark) { :root { --bg: #10151c; --card: #1a212b; --key: #242d39; --edge: #34404f; --ink: #edf1f6; --soft: #9dabbd; --bar: #5d6c80; --on: #7ea6ff; --hot: #ff8c38; } }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+body.docked { padding-bottom: calc(260px + env(safe-area-inset-bottom)); }
+main, header, .in { max-width: 640px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: calc(24px + env(safe-area-inset-top)); }
+h1 { font-size: 28px; line-height: 1.15; letter-spacing: -.02em; margin: 0 0 6px; }
+header p { margin: 0 0 14px; color: var(--soft); }
+nav { position: sticky; top: 0; z-index: 2; background: var(--bg); padding-top: env(safe-area-inset-top); }
+nav .in { display: flex; gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+nav a { flex: 1 1 auto; min-height: 44px; display: grid; place-items: center; padding: 0 8px; border-radius: 10px; background: var(--card); border: 1px solid var(--edge); color: var(--ink); text-decoration: none; font-size: 15px; font-weight: 600; white-space: nowrap; }
+h2 { font-size: 21px; margin: 26px 0 10px; scroll-margin-top: calc(72px + env(safe-area-inset-top)); }
+article { background: var(--card); border: 1px solid var(--edge); border-radius: 16px; padding: 14px; margin-bottom: 10px; }
+h3 { margin: 0; font-size: 17px; }
+article p { margin: 1px 0 11px; color: var(--soft); font-size: 15px; }
+.keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+button { font: inherit; color: inherit; touch-action: manipulation; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.key { min-height: 68px; padding: 9px 4px 8px; border: 1px solid var(--edge); border-radius: 12px; background: var(--key); font-size: 14px; font-weight: 600; line-height: 1.2; }
+.key:active { transform: scale(.97); }
+.key[aria-pressed=true] { border-color: var(--on); box-shadow: inset 0 0 0 1px var(--on); }
+.key svg { display: block; width: calc(100% - 12px); height: 24px; margin: 0 auto 6px; }
+rect { fill: var(--bar); }
+rect.hot { fill: var(--hot); }
+:focus-visible { outline: 3px solid var(--on); outline-offset: 2px; }
+#dock { position: fixed; inset: auto 0 0; z-index: 3; background: var(--card); border-top: 1px solid var(--edge); box-shadow: 0 -8px 24px #0002; padding: 12px 0 calc(10px + env(safe-area-inset-bottom)); }
+.top { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.top strong { flex: 1; min-width: 0; line-height: 1.25; }
+.top button { min-height: 44px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--edge); background: var(--key); font-weight: 600; }
+#play { min-width: 80px; background: var(--on); border-color: var(--on); color: var(--card); }
+label { display: grid; grid-template-columns: 84px 1fr 58px; align-items: center; gap: 8px; font-size: 15px; }
+output { text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; font-size: 14px; }
+input[type=range] { width: 100%; height: 44px; margin: 0; accent-color: var(--on); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sounds from code</h1>
+  <p id="intro"></p>
+</header>
+<nav aria-label="Groups"><div class="in" id="jump"></div></nav>
+<main id="list"></main>
+<section id="dock" aria-label="Adjust this sound" hidden><div class="in">
+  <div class="top"><strong id="now"></strong><button id="reset" hidden>Reset</button><button id="play">Stop</button></div>
+  <div id="sliders">
+    <label>Pitch<input type="range" id="pitch" min="-12" max="12" step="1" value="0"><output></output></label>
+    <label>Brightness<input type="range" id="bright" min="-2" max="2" step="0.1" value="0"><output></output></label>
+    <label>Decay<input type="range" id="decay" min="-2" max="2" step="0.1" value="0"><output></output></label>
+  </div>
+</div></section>
+<script>
+const SOUNDS = __SOUNDS__, WASM = "__WASM__";
+const $ = id => document.getElementById(id), sliders = ["pitch", "bright", "decay"].map($);
+let engine, ctx, playing, current, frame, debounce;
+
+function load() {                                  // the synthesizer itself, about as big as a small photo thumbnail
+  try {
+    if (!WASM) return;
+    const bytes = Uint8Array.from(atob(WASM), c => c.charCodeAt(0)), M = Math;
+    const env = { sinf: M.sin, cosf: M.cos, expf: M.exp, powf: M.pow, tanhf: M.tanh, log10f: M.log10, log2f: M.log2, exp2f: x => 2 ** x };
+    return WebAssembly.instantiate(bytes, { env }).then(r => { engine = r.instance.exports; }).catch(() => {});
+  } catch {}
+}
+const ready = Promise.resolve(load());
+
+async function bufferFor(sound, variant) {
+  await ready;
+  if (!engine) {                                   // no WebAssembly: play the rendered file
+    const r = await fetch(`audio/${SOUNDS[sound].variants[variant].id}.mp3`);
+    if (!r.ok) throw new Error("missing audio file");
+    return ctx.decodeAudioData(await r.arrayBuffer());
+  }
+  const [p, b, d] = sliders.map(s => Number(s.value));
+  const n = engine.sfx_render(sound, variant, 2 ** (p / 12), 2 ** b, 2 ** d), buf = ctx.createBuffer(2, n, 48000);
+  buf.copyToChannel(new Float32Array(engine.memory.buffer, engine.sfx_left(), n), 0);
+  buf.copyToChannel(new Float32Array(engine.memory.buffer, engine.sfx_right(), n), 1);
+  return buf;
+}
+function stop() {
+  if (!playing) return;
+  const { src, gain, key } = playing; playing = null; cancelAnimationFrame(frame);
+  src.onended = null; gain.gain.setTargetAtTime(0, ctx.currentTime, .008); src.stop(ctx.currentTime + .06);
+  key.querySelectorAll(".hot").forEach(r => r.classList.remove("hot")); $("play").textContent = "Play";
+}
+let turn = 0;
+async function play() {
+  const { sound, variant, key } = current, mine = ++turn;
+  if (navigator.audioSession) navigator.audioSession.type = "playback";      // iPhone: play even with the silent switch on
+  ctx ||= new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" });
+  const awake = ctx.state === "running" ? null : ctx.resume();
+  let buf; try { buf = await bufferFor(sound, variant); await awake; } catch { $("now").textContent = "This sound could not load"; return; }
+  if (mine !== turn) return;
+  stop();
+  const src = ctx.createBufferSource(), gain = ctx.createGain(), t0 = ctx.currentTime;
+  src.buffer = buf; src.connect(gain).connect(ctx.destination); src.start();
+  playing = { src, gain, key }; src.onended = stop; $("play").textContent = "Stop";
+  const bars = key.querySelectorAll("rect");
+  (function tick() { const k = (ctx.currentTime - t0) / buf.duration * bars.length; bars.forEach((b, i) => b.classList.toggle("hot", i <= k)); frame = requestAnimationFrame(tick); })();
+}
+function show() {
+  const [p, b, d] = sliders.map(s => Number(s.value)), x = v => (2 ** v).toFixed(2).replace(/\.?0+$/, "") + "×";
+  [p ? `${p > 0 ? "+" : "−"}${Math.abs(p)} st` : "0 st", x(b), x(d)].forEach((t, i) => { sliders[i].nextElementSibling.value = t; sliders[i].setAttribute("aria-valuetext", t); });
+  $("reset").hidden = !(p || b || d);
+}
+function choose(sound, variant, key) {
+  if (current?.sound !== sound) sliders.forEach(s => s.value = 0);           // settings carry across the three versions of one sound
+  current?.key.setAttribute("aria-pressed", "false"); key.setAttribute("aria-pressed", "true");
+  current = { sound, variant, key }; $("dock").hidden = false; document.body.classList.add("docked");
+  $("now").textContent = `${SOUNDS[sound].name}: ${SOUNDS[sound].variants[variant].label}`; show(); play();
+}
+
+const groups = [...new Set(SOUNDS.map(s => s.group))], el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+$("intro").textContent = `${SOUNDS.length} sounds, three versions of each. No recordings: a small synthesizer works each one out as you tap.`;
+groups.forEach((g, i) => {
+  $("jump").append(el("a", { href: `#g${i}`, textContent: ["UI", "Product", "Physical"][i] }));
+  $("list").append(el("h2", { id: `g${i}`, textContent: g }));
+  SOUNDS.forEach((s, n) => {
+    if (s.group !== g) return;
+    const keys = el("div", { className: "keys" });
+    s.variants.forEach((v, k) => {
+      const key = el("button", { className: "key", type: "button" });
+      key.innerHTML = `<svg viewBox="0 0 104 24" preserveAspectRatio="none" aria-hidden="true">${[...v.bars].map((h, j) => { const y = Math.max(1.5, h * 2.6); return `<rect x="${j * 4 + .7}" y="${12 - y / 2}" width="2.6" height="${y}"/>`; }).join("")}</svg>`;
+      key.append(v.label); key.setAttribute("aria-label", `${s.name}: ${v.label}`); key.setAttribute("aria-pressed", "false");
+      key.onclick = () => choose(n, k, key); keys.append(key);
+    });
+    $("list").append(el("article", {}, el("h3", { textContent: s.name }), el("p", { textContent: s.about }), keys));
+  });
+});
+sliders.forEach(s => s.oninput = () => { show(); clearTimeout(debounce); debounce = setTimeout(play, 90); });
+$("play").onclick = () => playing ? stop() : play();
+$("reset").onclick = () => { sliders.forEach(s => s.value = 0); show(); play(); };
+ready.then(() => { if (!engine) { $("sliders").hidden = true; $("intro").textContent = `${SOUNDS.length} sounds, three versions of each. No recordings: every one was worked out by a small synthesizer.`; } });
+</script>
+</body>
+</html>
