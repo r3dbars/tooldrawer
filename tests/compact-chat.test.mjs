@@ -86,6 +86,58 @@ test("embedded scripts share strings without changing attributes, scopes or stan
   assert.equal(runInNewContext("("+JSON.parse(runInNewContext(packed))[3]+")()"), "a shared long constant");
 });
 
+test("chat shares built-ins without touching locals, properties, swappable functions or workers", () => {
+  const source = `
+    function worker(){ return Math.max(1, 2) + Math.min(3, 4) }
+    function local(document){ return document.title }
+    const input = {Math: 5, Promise, Object: {keys: 6}};
+    const seen = [${"Math.max(1, 2), new Uint8Array(3).length, new Promise(() => {}) instanceof Promise,".repeat(12)}
+      ${"typeof setTimeout, input.Math, input.Object.keys,".repeat(12)} input.Promise === Promise, local({title: "mine"})];
+    JSON.stringify([seen, worker.toString()])
+  `;
+  const packed = compactChat(source, CHAT_COMPACT_OPTIONS);
+  assert.ok(packed.length < source.length);
+  assert.match(packed, /[\w$]+=Math\b/);
+  assert.match(packed, /new [\w$]+\(3\)/);
+  assert.ok(!/[\w$]+=(?:document|setTimeout)\b/.test(packed), "a local name and a function a page may swap stay as written");
+  assert.ok(packed.includes("{return Math.max") || packed.includes("{ return Math.max"), "a worker keeps its own names");
+  const result = runInNewContext(packed);
+  assert.equal(result, runInNewContext(source));
+  assert.equal(runInNewContext("(" + JSON.parse(result)[1] + ")()"), 5);
+});
+
+test("shared built-ins keep method receivers, subclasses and every kind of local name", () => {
+  const source = `
+    const page = globalThis.page, seen = [];
+    class Failed extends Error { constructor(m) { super(m); this.kind = Object.prototype.toString.call(this) } }
+    ${"seen.push(document.which(), document?.which(), document.self === document, String.raw`a\\b`, String(7), Number.isInteger(3));".repeat(8)}
+    ${"seen.push(new Failed('x') instanceof Error, new Failed('x').kind, Object.keys({a: 1}).length, Array.from([1, 2], Number).length);".repeat(8)}
+    { const Array = {from: () => "block"}; seen.push(Array.from()) }
+    try { throw {now: () => "caught"} } catch (performance) { seen.push(performance.now()) }
+    (({navigator}) => seen.push(navigator))({navigator: "param"});
+    for (const Math of ["loop"]) seen.push(Math);
+    JSON.stringify(seen)
+  `;
+  const run = code => {
+    const document = { which() { return this === document } };
+    document.self = document;
+    return runInNewContext(code, { document });
+  };
+  const packed = compactChat(source, CHAT_COMPACT_OPTIONS);
+  assert.match(packed, /[\w$]+=document\b/);
+  assert.ok(!/[\w$]+=(?:Array|Math|navigator|performance)[,;]/.test(packed), "a name bound anywhere in the script is left alone");
+  assert.equal(run(packed), run(source));
+  assert.ok(JSON.parse(run(packed)).slice(0, 3).every(v => v === true));
+});
+
+test("the chat page carries no task page link text", async () => {
+  const html = JSON.parse((await import("../src/worker/html.generated.js")).UI_HTML_JSON);
+  for (const [route, [, title]] of Object.entries(SEARCH_PATHS)) {
+    // A title that is also a plain phrase in the interface proves nothing.
+    if (title.split(" ").length > 5) assert.ok(!html.includes(title), route);
+  }
+});
+
 test("embedded constant pool keeps the strict mode directive", () => {
   const source = '"use strict"; ["a shared long constant","a shared long constant","a shared long constant"]; (function(){return this})()';
   assert.equal(runInNewContext(compactChat(source)), undefined);
@@ -292,6 +344,13 @@ test("createChatPrunePlugin resolves chat swaps and keeps focused edition filter
   const shared = runPlugin({ sameEdition: true, focused: false });
   assert.equal(shared.resolve("../website.js", path.join(root, "src/tools/registry.js"))?.path, "chat-website");
   assert.equal(shared.resolve("../search-paths.js", path.join(root, "src/ui/boot.js"))?.path, "chat-search-paths");
+  // One importer left on the real module would ship every task page's link text.
+  const importers = ["ui", "tools"].flatMap(dir => fs.readdirSync(path.join(root, "src", dir)).map(name => `src/${dir}/${name}`))
+    .filter(name => name.endsWith(".js") && fs.readFileSync(path.join(root, name), "utf8").includes('"../search-paths.js"'));
+  assert.ok(importers.length > 1);
+  for (const importer of importers) {
+    assert.equal(shared.resolve("../search-paths.js", path.join(root, importer))?.path, "chat-search-paths", importer);
+  }
   const sharedEd = shared.resolve("../edition.js", path.join(root, "src/tools/registry.js"));
   assert.equal(sharedEd?.path, "chat-edition");
   assert.ok(shared.load(sharedEd)?.contents.includes("!!globalThis.__TD_DIR__"));

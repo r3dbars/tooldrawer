@@ -73,7 +73,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 
 ### The panel size budget
 
-The host fetches the whole panel through `resources/read` before anything shows, so every byte delays the first panel. [tests/perf-build-bundle.test.mjs](../tests/perf-build-bundle.test.mjs) holds our limit for both builds, `UI_HTML` and `DIRECTORY_HTML`. When it fails, first move the new code into a file the panel loads on demand, as the video tools and the [unfinished file checks](../scripts/copy-check-asset.mjs) do. Raise the limit last, with the reason in the commit message.
+The host fetches the whole panel through `resources/read` before anything shows, so every byte delays the first panel. [tests/perf-build-bundle.test.mjs](../tests/perf-build-bundle.test.mjs) holds our limit for both builds, `UI_HTML` and `DIRECTORY_HTML`. When it fails, first move the new code into a file the panel loads on demand, as the video tools and the [unfinished file checks](../scripts/copy-check-asset.mjs) do. Code that only the website uses belongs in the chat swaps in [compact-chat.mjs](../scripts/compact-chat.mjs), for every file that imports it. That script also gives repeated strings and built-in names one short constant, so writing `document` often costs little. Raise the limit last, with the reason in the commit message.
 
 ## How the panel talks to the host
 
