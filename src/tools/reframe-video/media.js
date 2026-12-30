@@ -6,6 +6,7 @@ import {
   Quality, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { speech } from "../edit-video/media.js";
+import { DECODE_INTERRUPTED } from "../check-text.js";
 import { checkWhole } from "../edit-video/cut-short.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
 import { MAX_REFRAME_MINUTES, previewLead } from "./support.js";
@@ -246,7 +247,8 @@ async function* pictures(video, signal, { from = 0, to = Infinity, zero = 0, onF
       signal?.throwIfAborted();
       if (error?.plain) throw error;
       const again = Math.max(start, last);
-      if (reclaimed(error) && restarts++ < RESTARTS) {
+      if (reclaimed(error)) {
+        if (++restarts > RESTARTS) throw plain(DECODE_INTERRUPTED, "decode_failed", error);
         start = again;
         continue;
       }
