@@ -27,7 +27,11 @@ function showHelpButton(guide) {
     dialog.setAttribute("closedby", "any");
     dialog.innerHTML = `
       <form method="dialog"><button class="x-btn" aria-label="Close" autofocus>${cross}</button></form>`;
-    help.onclick = openHelp;
+    help.onclick = () => {
+      // A click may leave focus elsewhere. Give the dialog its return target for Escape.
+      help.focus({ preventScroll: true });
+      openHelp();
+    };
     dialog.addEventListener("close", () => closed?.());
     // The first heading sits beside Close. Once it has gone, Close gets a strip that text passes under.
     dialog.addEventListener("scroll", () => dialog.classList.toggle("scrolled", dialog.scrollTop > 24), { passive: true });

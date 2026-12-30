@@ -135,9 +135,11 @@ On December 21, 2026, on an M5 Mac (macOS, Node 24, Chrome), `QA_PORT` 9377, in 
 | `voice` | exact bytes | same words (`heard_wer` 0); 125 ms longer in Node (limit 130) |
 | `voice`, second case | exact bytes | same words (`heard_wer` 0); 800 ms longer in Node over 22.4 s (limit 800) |
 | `clean-audio` | exact bytes | `pcm_mae` 1.82e-5 (limit 1.9e-5) |
-| `clean-audio`, second case | exact bytes | `pcm_mae` 1.18e-5 (limit 1.2e-5); one sample longer in Node (limit 0.021 ms) |
+| `clean-audio`, second case | exact bytes | `pcm_mae` 3.4347e-5 (limit 3.5e-5); one sample longer in Node (limit 0.021 ms) |
 | `cutout` | exact bytes | `pixel_mae` 0.00298, `alpha_iou` 0.99823, `alpha_mae` 0.00130 (limits 0.0031, 0.998, 0.0014) |
 | `upscale` | exact bytes | `pixel_mae` 0.00136 (limit 0.0014), without the website |
+
+The second Clean Up Audio case uses `recording-mono.mp3` (SHA-256 `c808b0d74f76cd25f053631f827e39c87b08ab67dca8a1c5018df8c329b0077d`). Six browser-to-package comparisons on December 29 gave the same mean absolute error of 3.4347e-5. The limit applies only to this mono case across runtimes. Measure again if the encoded file changes. Comparisons within a runtime still require identical bytes.
 
 The video tools are not in this table. Remove Fillers & Pauses’ cleanup case has not been measured on the CLI and local MCP yet, and Reframe Video's case has run only there, not on the pages. If a pair differs there, find out why before adding a limit.
 

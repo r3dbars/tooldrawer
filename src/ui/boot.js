@@ -10,6 +10,7 @@ import { TOOL_REGISTRY, toolById, toolByPath, loadTool, ensureCatalog, catalogRe
 import { releaseAll } from "../tools/warm.js";
 import { setupTapeKeys } from "./tape-keys.js";
 import { closest } from "./closest.js";
+import { restoreToolFocus } from "./focus.js";
 import { tick, setupSound } from "./sfx.js";
 import { FALLBACK_ORIGIN, escapeHtml, site } from "./drawer.js";
 import {
@@ -142,6 +143,17 @@ function setupPageDrop() {
   window.addEventListener("blur", hide);
 }
 
+function restoreLibraryFocus(traversal) {
+  // The website has a separate directory page with its own Back handler.
+  if (typeof __SITE_BUILD__ !== "undefined") return;
+  if (!directoryBuild || !state.standalone || state.activeTab !== "home") return;
+  // Picking a tool parks focus on the switcher. A hidden panel can also
+  // still own focus until the browser has laid out the library again.
+  const active = document.activeElement;
+  const previous = active === switchBtn || active?.closest("main[hidden]") ? active : null;
+  restoreToolFocus(appEl.querySelectorAll(".lib-open"), { traversal, previous });
+}
+
 let addDialog;
 
 function setupStandalone(installAddDialog) {
@@ -165,6 +177,7 @@ function setupStandalone(installAddDialog) {
     }
   }
   setupPageDrop();
+  restoreLibraryFocus(false);
   // Follow related links in the current drawer so Back restores unsaved work.
   document.getElementById("tool-guide")?.addEventListener("click", event => {
     if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -204,6 +217,7 @@ function setupStandalone(installAddDialog) {
       if (id !== state.activeTab) {
         setActiveTab(id, false, { updateUrl: false });
         if (leavingPanel) switchBtn.focus({ preventScroll: true });
+        restoreLibraryFocus(true);
       }
       syncTitle(id);
     };
@@ -305,7 +319,10 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
     if (document.hidden) releaseAll();
   });
   window.addEventListener("pageshow", event => {
-    if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
+    if (event.persisted) {
+      state.mountedTools.get(state.activeTab)?.onActivate?.();
+      restoreLibraryFocus(true);
+    }
   });
   window.addEventListener("paste", event => {
     if (event.defaultPrevented || closest(event.target, "input,textarea,select,[contenteditable]")) return;
@@ -326,7 +343,7 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
   });
   setupDrawer();
   setupResizeObservers();
-  if (embedded || directoryBuild) {
+  if (typeof __SITE_BUILD__ === "undefined" && (embedded || directoryBuild)) {
     const brand = appEl.querySelector(".hd .brand");
     const home = document.createElement("button");
     home.className = "brand";

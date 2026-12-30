@@ -1,8 +1,7 @@
 // Loaded only after a failure, so its wording adds nothing to a page's first load.
 import { AUDIO_ADVICE } from "./wav-input.js";
-import { DOWNLOADS_DOWN } from "./check-text.js";
+import { DECODE_INTERRUPTED, DOWNLOADS_DOWN, NO_AUDIO_TRACK } from "./check-text.js";
 import { TRANSCRIPT_ENCODING_ADVICE } from "./formats.js";
-import { NO_AUDIO_TRACK } from "./check-text.js";
 import {
   MAX_BROWSER_AUDIO_MB, MAX_CLEAN_AUDIO_HOURS, MAX_FILE_MB, MAX_REMOVE_MUSIC_MINUTES,
   MAX_REMOVE_MUSIC_PHONE_MINUTES, MAX_VIDEO_MINUTES,
@@ -138,6 +137,8 @@ export function drawerRecovery(error, { id, noun, source, replacing, videoTool, 
     return { message: "The model stopped. Close other tabs to free up memory. " + again };
   if (code === "out_of_memory" || code === "webgpu_oom")
     return { message: "There isn’t enough memory. Close other tabs or try a smaller file." };
+  if (id === "reframe-video" && code === "decode_failed" && message === DECODE_INTERRUPTED)
+    return { message, stage: step ? "export" : "input_decode" };
   if (step) return { message: instructions.has(message) ? message : "That step didn’t finish. Your result is still here, so press the same button again." };
   // Anything but a model that stopped means the download has to happen again.
   if (error?.[modelNotice]) return { message: error[modelNotice], retry: / stopped\./.test(error[modelNotice]) ? undefined : DOWNLOAD };

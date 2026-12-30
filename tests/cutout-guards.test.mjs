@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isAlphaSilhouette } from "../src/tools/cutout-interior.js";
-import { cutout } from "../src/tools/local-vision.js";
+import { cutout, raster } from "../src/tools/local-vision.js";
 import { heifHeader } from "./heif-build.mjs";
 import { setHostSave } from "../src/tools/controls.js";
 import { checkReports } from "./reports.mjs";
@@ -209,4 +209,33 @@ test("cutout adds a subtle border on the White stage and guards transparent PNG 
   cleanupFn();
   await transparentSave.onclick();
   assert.equal(feedback.textContent, "");
+});
+
+test("raster fits narrow JPEGs using the decoded EXIF orientation and nearest nonzero size", async t => {
+  setupCutoutEnv(t);
+  for (const [orientation, long, short, expected] of [
+    [1, 8000, 2, [4096, 1]],
+    [6, 8000, 2, [1, 4096]],
+    [8, 9000, 1, [1, 4096]],
+  ]) {
+    // Synthetic APP1 and SOF headers. The bitmap stand-in supplies the rotated pixels.
+    const header = Uint8Array.of(
+      0xff, 0xd8, 0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0,
+      73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0,
+      orientation, 0, 0, 0, 0, 0, 0, 0,
+      0xff, 0xc0, 0, 11, 8, 0, short, long >> 8, long & 255, 1, 1, 0x11, 0, 0xff, 0xd9,
+    );
+    const decoded = orientation === 1 ? [long, short] : [short, long];
+    let requested;
+    globalThis.createImageBitmap = async (_, options) => {
+      requested = options.imageOrientation;
+      return { width: decoded[0], height: decoded[1], close() {} };
+    };
+    const sizes = [];
+    const canvas = await raster(new Blob([header], { type: "image/jpeg" }),
+      (w, h) => sizes.push([w, h]), { maxSide: 4096 });
+    assert.equal(requested, "from-image");
+    assert.deepEqual(sizes, [[long, short], decoded]);
+    assert.deepEqual([canvas.width, canvas.height], expected);
+  }
 });

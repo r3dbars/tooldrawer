@@ -313,6 +313,21 @@ test("a denied lock still lets the library recheck and remove confirmed damage",
   }
 });
 
+test("an unreadable cache entry does not prevent repair of later files", async t => {
+  const { store, saved } = fixture(t);
+  const root = "https://huggingface.co/onnx-community/m/resolve/main/";
+  const files = { "a.json": { sha256: hash }, "b.onnx": { sha256: hash } };
+  saved.set(root + "a.json", new Response(bytes));
+  saved.set(root + "b.onnx", new Response(bytes.with(0, 99)));
+  const match = store.match;
+  store.match = async url => {
+    if (url === root + "a.json") throw new TypeError("Read failed");
+    return match(url);
+  };
+  assert.equal(await dropDamaged({ m: { files } }, "m"), true);
+  assert.deepEqual([...saved.keys()], [root + "a.json"]);
+});
+
 test("only a library's damaged files are dropped, and a decoded compact copy counts as good", async t => {
   const { saved } = fixture(t);
   const sha = b => createHash("sha256").update(b).digest("hex"), root = "https://huggingface.co/onnx-community/m/resolve/main/";

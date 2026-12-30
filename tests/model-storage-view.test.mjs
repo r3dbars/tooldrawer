@@ -286,11 +286,12 @@ test("disposing while the website chunk loads skips inventory entirely", async t
   assert.equal(root.textContent, "Clear cache");
 });
 
-test("website passes only the confirmed ID to the synthetic adapter", async t => {
+test("removing the last saved model keeps focus visible through the storage check", async t => {
   const { root } = website(t);
   const removed = [];
+  const recheck = Promise.withResolvers();
   const dispose = installModelStorage({
-    listLocalModels: async () => removed.length ? [] : [ready],
+    listLocalModels: async () => removed.length ? recheck.promise : [ready],
     removeModel: async id => { removed.push(id); },
   });
   const details = root.find("details");
@@ -298,9 +299,23 @@ test("website passes only the confirmed ID to the synthetic adapter", async t =>
   await details.ontoggle();
   details.find("button", "Remove Sketch").onclick();
   assert.deepEqual(removed, []);
-  await details.find("button", "Remove model Sketch").onclick();
+  const confirm = details.find("button", "Remove model Sketch");
+  confirm.focus();
+  const pending = confirm.onclick();
+  await tick();
   assert.deepEqual(removed, ["a"]);
-  assert.match(details.textContent, /Removed Sketch from this browser/);
+  const status = document.activeElement;
+  assert.equal(status.attributes.role, "status");
+  assert.equal(status.tabIndex, -1);
+  assert.equal(status.textContent, "Checking storage…");
+  assert.doesNotMatch(status.className, /\broutine\b/);
+  recheck.resolve([{ ...ready, state: "missing", stored: 0 }]);
+  await pending;
+  assert.equal(details.find("li"), undefined);
+  assert.ok(details.contains(status));
+  assert.equal(document.activeElement, status);
+  assert.doesNotMatch(status.className, /\broutine\b/);
+  assert.match(status.textContent, /Removed Sketch from this browser/);
   dispose();
 });
 

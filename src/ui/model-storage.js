@@ -167,7 +167,8 @@ export function mountModelStorage(container, { listLocalModels, removeModel, rep
         }
         if (!current()) return;
       }
-      say("Checking storage…", true);
+      // Keep the focused status visible while verifying a removal.
+      say("Checking storage…", !target || target.repair);
       const models = await listLocalModels();
       if (!current()) return;
       const saved = models.filter(model => model.state !== "missing");

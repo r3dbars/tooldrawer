@@ -133,11 +133,14 @@ export function installHostDownloads(app, state = {}) {
         } catch (error) {
           if (!dialog.open) return;
           report.error(error);
-          throw error;
+          message.textContent = reason + " ";
+          return offerBrowser();
         }
         if (!dialog.open) return;
         content.insertBefore(area, actions);
-      } else {
+      } else offerBrowser();
+
+      function offerBrowser() {
         message.append(local ? "Try Download. If nothing arrives, open the tool in your browser and run it there."
           : "Open the tool in a browser and run it there to save a copy.");
         const id = document.querySelector("main:not([hidden])").dataset.panel;

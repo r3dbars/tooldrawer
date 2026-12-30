@@ -10,6 +10,8 @@ import { Element } from "./helpers.mjs";
 
 function directory(t) {
   const grid = new Element("div"), search = new Element("input"), note = new Element("div");
+  t.mock.method(Element.prototype, "focus", function () { document.activeElement = this; });
+  note.contains = node => note.children.includes(node);
   const chosen = [];
   const cards = siteTools.map(({ id, name, tagline, category }) => {
     const card = new Element("a");
@@ -19,7 +21,8 @@ function directory(t) {
     return card;
   });
   grid.append(...cards); // The real directory arrives in the document in catalog order.
-  grid.querySelectorAll = selector => selector === "a.tool" ? cards : [];
+  grid.querySelectorAll = selector => selector === "a.tool" ? cards
+    : selector === "a.tool:not([hidden])" ? grid.children.filter(c => !c.hidden) : [];
   grid.appendChild = fragment => grid.replaceChildren(...fragment.children);
   const before = Object.getOwnPropertyDescriptor(globalThis, "document");
   globalThis.document = Object.assign(new EventTarget(), {
@@ -43,6 +46,23 @@ function directory(t) {
   }
   return { search, type, enter, browse, chosen, note, grid };
 }
+
+test("Enter ignores unmatched scripts and opens accented titles before and after ranking", async t => {
+  const { type, enter, chosen } = directory(t);
+  function check() {
+    const count = chosen.length;
+    type("該当なし");
+    enter();
+    assert.equal(chosen.length, count);
+    type("Spéech to Téxt");
+    enter();
+    assert.deepEqual(chosen.slice(count), ["transcribe"]);
+  }
+  check();
+  await import("../src/tools/intent.js");
+  await nextTurn();
+  check();
+});
 
 test("Enter on a bare filename opens nothing while search loads or after it resolves", async t => {
   const { type, enter, browse, chosen, note, grid } = directory(t);
@@ -146,6 +166,42 @@ function searches(t) {
 }
 const ranked = async () => { await import("../src/tools/intent.js"); await nextTurn(); };
 
+test("after a miss Shift+Down selects text and plain Down enters the tool list", async t => {
+  const { type, search, enter, chosen, grid, browse } = directory(t);
+  search.focus();
+  type("interview-take-2.wav");
+  await ranked();
+  browse();
+  const down = shiftKey => search.dispatchEvent(
+    Object.assign(new Event("keydown", { cancelable: true }), { key: "ArrowDown", shiftKey }));
+  assert.equal(down(true), true, "leave text selection to the browser");
+  assert.ok(document.activeElement === search);
+  enter();
+  assert.deepEqual(chosen, []);
+  assert.equal(down(false), false);
+  assert.ok(document.activeElement === grid.children[0]);
+});
+
+test("Clear search keeps focus when ranking confirms a miss", async t => {
+  const { type, search, note } = directory(t);
+  type("interview-take-2.wav");
+  note.querySelector("button").focus();
+  await ranked();
+  assert.ok(document.activeElement === note.querySelector("button"));
+  document.activeElement.click();
+  assert.equal(search.value, "");
+  assert.ok(document.activeElement === search);
+});
+
+test("a late match returns focus to search when Clear search disappears", async t => {
+  const { type, search, note } = directory(t);
+  type("transcirbe");
+  note.querySelector("button").focus();
+  await ranked();
+  assert.ok(note.hidden);
+  assert.ok(document.activeElement === search);
+});
+
 test("Enter alone reports an immediate match once, before it opens", async t => {
   const { counts, rows } = searches(t);
   const { type, enter, search, chosen, grid } = directory(t);
@@ -209,3 +265,41 @@ test("Enter reports nothing for a blank search, while composing or after the wor
   await ranked();
   assert.deepEqual([counts(), chosen], [[], []]);
 });
+
+for (const [key, ime] of [["ArrowUp", { isComposing: true }], ["Escape", { keyCode: 229 }]]) {
+  test(`directory leaves ${key} to the IME after ranking replaces the focused result`, async t => {
+    const { grid, search, type, chosen } = directory(t);
+    const visible = () => grid.children.filter(card => !card.hidden);
+    grid.querySelectorAll = selector => selector === "a.tool:not([hidden])" ? visible() : [];
+    for (const el of [search, ...grid.children]) {
+      el.focus = () => { document.activeElement = el; };
+      el.closest = selector => selector === "a.tool" && el !== search ? el : null;
+    }
+    const press = (key, flags) => {
+      const event = Object.assign(new Event("keydown", { cancelable: true }), { key }, flags);
+      const target = document.activeElement;
+      Object.defineProperty(event, "target", { value: target });
+      (target === search ? search : grid).dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    search.focus();
+    type("transcirbe");
+    assert.ok(press("ArrowDown"));
+    assert.ok(document.activeElement === visible()[0]);
+    assert.notEqual(document.activeElement.dataset.tool, "transcribe");
+    await import("../src/tools/intent.js");
+    await nextTurn();
+    assert.equal(document.activeElement.dataset.tool, "transcribe");
+    assert.ok(document.activeElement.is(".is-top"));
+    assert.equal(press(key, ime), false);
+    assert.equal(document.activeElement.dataset.tool, "transcribe");
+    assert.ok(press("ArrowUp"));
+    assert.ok(document.activeElement === search);
+    assert.ok(press("ArrowDown"));
+    assert.equal(document.activeElement.dataset.tool, "transcribe");
+    assert.ok(press("Escape"));
+    assert.ok(document.activeElement === search);
+    assert.equal(search.value, "transcirbe");
+    assert.deepEqual(chosen, []);
+  });
+}

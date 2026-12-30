@@ -263,15 +263,15 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
   const distance = ([a,b]) => Math.hypot(a.x-b.x, a.y-b.y);
   const point = e => ({x:e.clientX, y:e.clientY});
   frame.onpointerdown = e => {
-    if (e.button !== 0 || points.size >= 2) return;
+    if (e.button !== 0 || points.size >= (onZoom ? 2 : 1)) return;
     frame.setPointerCapture(e.pointerId);
+    if (!points.size) held = split;
     points.set(e.pointerId, point(e));
     // The handle jumps to a tap when the finger lifts: until then it may be a scroll, a pan or a pinch.
     tapped = points.size === 1 && e.target !== divider.firstChild && point(e);
     if (points.size === 2 && onZoom) mode = "pinch";
     else if (divider.contains(e.target) || scale === 1) {
       mode = "split";
-      held = split;
       divider.focus({preventScroll:true});
     } else mode = "pan";
   };
@@ -296,8 +296,15 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
   };
   frame.onlostpointercapture = frame.onpointercancel = frame.onpointerup = e => {
     if (!points.delete(e.pointerId)) return;
-    const tap = tapped && e.type === "pointerup";
+    const tap = tapped;
     tapped = false;
+    if (e.type !== "pointerup") {
+      // A scroll or rotation can interrupt either finger of a pinch.
+      points.clear();
+      mode = null;
+      if (split !== held) reveal(held);
+      return;
+    }
     if (tap) {
       const rect = frame.getBoundingClientRect();
       reveal(100*(e.clientX-rect.left)/rect.width);
@@ -305,11 +312,7 @@ export function imageCompare(original, enhanced, alpha, onZoom, {
       divider.focus({preventScroll:true});
     }
     if (mode === "pinch") onZoom?.(scale > 1);
-    if (tap || mode === "split") {
-      // The browser took the touch to scroll the page, so nobody moved the divider.
-      if (e.type === "pointercancel" && !onZoom) reveal(held);
-      settled();
-    }
+    if (tap || mode === "split") settled();
     mode = points.size ? "pan" : null;
   };
   paint();

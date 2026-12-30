@@ -93,9 +93,22 @@ function makePlayer(t, { elapsedTime = true, playImpl } = {}) {
   });
   const play = new FakeNode("button");
   const seek = new FakeNode("input");
+  // Both value and valueAsNumber use the same min=0 range constraints.
+  let position = 0;
+  Object.defineProperty(seek, "value", {
+    get() { return String(position); },
+    set(v) {
+      const bounded = Math.max(0, Math.min(Number(v), Number(this.max)));
+      if (this.step === "any") position = bounded;
+      else {
+        const step = Number(this.step) || 1;
+        position = Math.min(Math.round(bounded / step), Math.floor(this.max / step)) * step;
+      }
+    },
+  });
   Object.defineProperty(seek, "valueAsNumber", {
-    get() { return Number(this.value) || 0; },
-    set(v) { this.value = String(v); },
+    get() { return position; },
+    set(v) { this.value = v; },
   });
   const clock = new FakeNode("span");
   const canvas = new FakeNode("canvas");
@@ -266,6 +279,36 @@ test("blob-blocked CSP MediaError falls back to Web Audio without reporting an e
   assert.equal(listen.hidden, true);
   assert.deepEqual(diagnosticLog().slice(mark).filter(e => e.event === "error" && e.action === "playback"), []);
 });
+
+for (const estimate of [4, 12]) {
+  test(`review arrows and clock use the decoded 7.005 seconds after a ${estimate}-second estimate`, async t => {
+    fakeAudioContext(t, { duration: 7.005 });
+    const { bound, audio, seek, play, clock } = makePlayer(t);
+    bound.load(new Blob(["clip"]), estimate);
+    audio.error = { code: 4 };
+    audio.onerror();
+    await bound.audio.play();
+    assert.equal(Number(seek.max), 7.005);
+    assert.equal(seek.getAttribute("aria-valuetext"), "0:00 of 0:07");
+
+    const press = key => seek.dispatchEvent({ type: "keydown", key, preventDefault() {} });
+    press("ArrowRight");
+    press("ArrowRight");
+    assert.equal(seek.valueAsNumber, 7.005);
+    assert.equal(bound.audio.currentTime, 7.005);
+    assert.equal(bound.audio.ended, true);
+    assert.equal(play.getAttribute("aria-label"), "Play recording");
+    assert.equal(clock.textContent, "0:07 / 0:07");
+    assert.equal(seek.getAttribute("aria-valuetext"), "0:07 of 0:07");
+
+    press("ArrowLeft");
+    press("ArrowLeft");
+    assert.equal(bound.audio.currentTime, 0);
+    assert.equal(bound.audio.ended, false);
+    assert.equal(seek.getAttribute("aria-valuetext"), "0:00 of 0:07");
+    bound.clearAudio();
+  });
+}
 
 test("NotSupportedError on play() falls back to Web Audio seamlessly", async (t) => {
   const contexts = fakeAudioContext(t, { duration: 6 });
@@ -456,11 +499,69 @@ test("stale in-flight decode from recording A never overwrites recording B or it
   assert.equal(sources.length, 2);
   assert.equal(sources[1].buffer, bufD);
 
+  // Reload the same Blob after another input. Only the latest decode owns the cache.
+  for (const fail of [false, true]) {
+    const file = new Blob(["a"]);
+    const start = async () => {
+      bound.load(file, 5);
+      audio.error = { code: 4 };
+      audio.onerror();
+      play.onclick();
+      await flush();
+      return pending.at(-1);
+    };
+    const old = await start();
+    bound.load(new Blob(["b"]), 7);
+    const current = await start();
+    const count = sources.length;
+    if (fail) old.reject(new DOMException("late failure", "EncodingError"));
+    else old.resolve({ duration: 5 });
+    await flush();
+    bound.audio.pause();
+    play.onclick();
+    await flush();
+    assert.equal(sources.length, count, "wait for the current decode");
+    assert.equal(pending.at(-1), current, "resume must reuse the current decode");
+    const buffer = { duration: 5 };
+    current.resolve(buffer);
+    await flush();
+    assert.equal(sources.at(-1).buffer, buffer);
+    assert.deepEqual(shown, []);
+  }
+
   // Stray post-clear error event (after src attribute was removed) must be ignored.
   bound.clearAudio();
   audio.error = { code: 4, message: "Empty src attribute" };
   audio.onerror();
   assert.deepEqual(diagnosticLog().slice(mark).filter(e => e.event === "error" && e.action === "playback"), []);
+});
+
+test("arrow seeks stay within zero and sub-step recordings and reset on replacement", t => {
+  const { audio, seek, bound } = makePlayer(t);
+  const press = key => seek.onkeydown({ key, preventDefault() {} });
+  for (const duration of [0, 0.003, 12]) {
+    bound.load(new Blob(["sample"]), duration);
+    press("ArrowRight");
+    assert.equal(audio.currentTime, Math.min(5, duration));
+    assert.equal(seek.valueAsNumber, audio.currentTime);
+    press("ArrowLeft");
+    assert.equal(audio.currentTime, 0);
+  }
+  bound.clearAudio();
+});
+
+test("arrow seeks use a sub-step duration discovered by Web Audio", async t => {
+  fakeAudioContext(t, { duration: 0.004 });
+  const { audio, play, seek, bound } = makePlayer(t);
+  bound.load(new Blob(["sample"]), 0);
+  audio.error = { code: 4 };
+  audio.dispatch("error");
+  play.onclick();
+  await flush();
+  seek.onkeydown({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(bound.audio.currentTime, 0.004);
+  assert.equal(bound.audio.ended, true);
+  bound.clearAudio();
 });
 
 test("timestamp seek before first Play on readyState 0 (iOS Safari) applies once metadata loads", async (t) => {

@@ -58,6 +58,30 @@ test("a cancelled waiter does not abort a shared load, and a later call can stil
   assert.equal(loads, 2);
 });
 
+test("the last waiter stops loading and a late session cannot replace an immediate retry", async () => {
+  let signal, finish, released = 0;
+  const session = voiceSessionCache(opts => {
+    if (finish) return { modelHash: "fresh" };
+    signal = opts.signal;
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const a = new AbortController(), b = new AbortController();
+  const first = session({ signal: a.signal });
+  const second = session({ signal: b.signal });
+  await Promise.resolve();
+  a.abort();
+  await assert.rejects(first, { name: "AbortError" });
+  assert.ok(!signal?.aborted);
+  b.abort();
+  const retry = session();
+  finish({ modelHash: "late", engine: { active: { session: { async release() { released++; } } } } });
+  await assert.rejects(second, { name: "AbortError" });
+  assert.equal((await retry).modelHash, "fresh");
+  assert.equal(signal.aborted, true);
+  assert.equal(released, 1);
+  assert.equal((await session()).modelHash, "fresh");
+});
+
 for (const offline of [true, false]) {
   test(`a cancelled offline=${offline} caller stops waiting for a different loading mode`, async () => {
     let finish, loads = 0;

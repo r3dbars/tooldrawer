@@ -111,6 +111,18 @@ test("imageSize returns null cleanly on malformed JPEG segment length", () => {
   assert.equal(imageSize(malformed), null);
 });
 
+test("JPEG dimensions require a complete frame header with all declared components", () => {
+  for (const marker of [0xc0, 0xc2]) {
+    const header = Uint8Array.of(0xff, 0xd8, 0xff, marker, 0, 11, 8, 0, 20, 0, 30, 1, 1, 0x11, 0);
+    assert.deepEqual(imageSize(header), { width: 30, height: 20 });
+    assert.equal(imageSize(header.slice(0, -1)), null);
+    header[11] = 3;
+    assert.equal(imageSize(header), null);
+    // A short segment must not borrow the width from the next marker.
+    assert.equal(imageSize(Uint8Array.of(0xff, 0xd8, 0xff, marker, 0, 6, 8, 0, 1, 4, 0xff, 0xd9)), null);
+  }
+});
+
 test("upscale rejects huge HEIC photos before full decode", async () => {
   const bytes = heicHeader();
   const bigHeic = {

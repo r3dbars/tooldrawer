@@ -715,6 +715,19 @@ test("attachTranscript keeps original speakers and first-appearance labels witho
   assert.equal(edited.turns[0].speaker, "Host");
 });
 
+test("speaker exports keep combining marks with their letters and normalize line endings", () => {
+  const prefix = "x".repeat(CAPTION_MAX_LINE - 1);
+  const word = prefix + "e\u0301";
+  const text = word + "\r\nשלום\rمرحبا\n👩‍💻";
+  const result = { turns: [{ start: 0, end: 2, speaker: "أ", text }] };
+  const wrapped = prefix + "\ne\u0301 שלום مرحبا 👩‍💻";
+  assert.equal(formatSpeakersSrt(result), `1\n00:00:00,000 --> 00:00:02,000\nأ:\n${wrapped}\n`);
+  assert.equal(formatSpeakersVtt(result), `WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\n<v أ>${wrapped}\n`);
+  assert.equal(formatSpeakersTxt(result), `00:00 أ: ${word} שלום مرحبا 👩‍💻\n`);
+  assert.equal(wrapSubtitleLines("ب\u0650a", 1), "ب\u0650\na");
+  assert.equal(wrapSubtitleLines("👩‍💻a", 1), "👩‍💻\na");
+});
+
 test("subtitle wrap, escape, cue numbering, and TXT sanitizing stay valid", () => {
   assert.equal(CAPTION_MAX_LINE, 42);
   assert.equal(wrapSubtitleLines("short"), "short");
@@ -898,4 +911,51 @@ test("edited speaker exports keep a zero-duration word after its same-start neig
   const edited = applySpeakerEdits(attachTranscript({ turns }, segments), { renames: { a: "Host" } });
   assert.equal(JSON.parse(formatSpeakersJson(edited)).turns[0].text, "Keep going now");
   assert.equal(formatSpeakersTxt(edited), "00:01 Host: Keep going now\n");
+});
+
+test("renamed speakers follow split phrases and joined turns through transcript exports", () => {
+  const recording = {
+    durationSec: 4,
+    speakers: [
+      { id: "speaker_1", label: "Speaker 1" },
+      { id: "speaker_2", label: "Speaker 2" },
+    ],
+    turns: [
+      { speakerId: "speaker_1", speaker: "Speaker 1", start: 0, end: 2 },
+      { speakerId: "speaker_2", speaker: "Speaker 2", start: 2, end: 4 },
+    ],
+  };
+  const aligned = attachTranscript(recording, [
+    { start: 0, end: 1, text: "Welcome." },
+    { start: 1, end: 3, text: "Ready now? Yes indeed." },
+    { start: 3, end: 4, text: "Let's start." },
+  ]);
+  const renames = { speaker_1: "Host", speaker_2: "Guest" };
+  const edited = applySpeakerEdits(aligned, { renames });
+  const json = JSON.parse(formatSpeakersJson(edited));
+  assert.deepEqual(json.speakers.map(s => [s.id, s.label, s.turnCount]), [
+    ["speaker_1", "Host", 1],
+    ["speaker_2", "Guest", 1],
+  ]);
+  assert.deepEqual(json.turns.map(t => [t.speakerId, t.speaker, t.start, t.end, t.text]), [
+    ["speaker_1", "Host", 0, 2, "Welcome. Ready now?"],
+    ["speaker_2", "Guest", 2, 4, "Yes indeed. Let's start."],
+  ]);
+  assert.equal(formatSpeakersTxt(edited), "00:00 Host: Welcome. Ready now?\n00:02 Guest: Yes indeed. Let's start.\n");
+
+  // Each joined turn still has two independently labelled subtitle cues.
+  const payloads = text => text.trim().split(/\n\n+/)
+    .filter(block => block.includes("-->"))
+    .map(block => block.split("\n").slice(2).join("\n"));
+  assert.deepEqual(payloads(formatSpeakersSrt(edited)), [
+    "Host: Welcome.", "Host: Ready now?", "Guest: Yes indeed.", "Guest: Let's start.",
+  ]);
+  assert.deepEqual(payloads(formatSpeakersVtt(edited)), [
+    "<v Host>Welcome.", "<v Host>Ready now?", "<v Guest>Yes indeed.", "<v Guest>Let's start.",
+  ]);
+
+  const merged = applySpeakerEdits(aligned, { renames, merges: { speaker_2: "speaker_1" } });
+  assert.deepEqual(payloads(formatSpeakersSrt(merged)), [
+    "Host: Welcome.", "Host: Ready now?", "Host: Yes indeed.", "Host: Let's start.",
+  ]);
 });

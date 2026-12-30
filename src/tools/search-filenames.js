@@ -4,14 +4,14 @@ const extension = /\.(mp[34]|m4[av]|wav|ogg|flac|aac|opus|aiff?|mov|webm|mkv|avi
 
 const wrappers = new Map([
   ['"', '"'], ["'", "'"], ["`", "`"], ["“", "”"], ["‘", "’"], ["«", "»"],
-  ["「", "」"], ["『", "』"], ["(", ")"], ["[", "]"],
+  ["「", "」"], ["『", "』"], ["(", ")"], ["（", "）"], ["[", "]"],
 ]);
 
 // Decide before masking. A lone recording would otherwise become a search for
 // "wav". A whole quoted sentence may still be an instruction ending in a file.
 export function isBareFilename(query, catalog) {
   if (!query.includes(".")) return false;
-  const text = query.trim().replace(/[.,;:!?…。、；：！？]+$/, "");
+  const text = query.trim().replace(/[.,;:!?…。、，．،؛؟；：！？]+$/, "");
   const quoted = text.length > 1 && wrappers.get(text[0]) === text.at(-1);
   const name = quoted ? text.slice(1, -1).trim() : text;
   const suffix = name.match(extension);

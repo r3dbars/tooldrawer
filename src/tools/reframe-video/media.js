@@ -6,6 +6,7 @@ import {
   Quality, canEncodeAudio, canEncodeVideo,
 } from "mediabunny";
 import { speech } from "../edit-video/media.js";
+import { DECODE_INTERRUPTED } from "../check-text.js";
 import { checkWhole } from "../edit-video/cut-short.js";
 import { createScratch, drawRegion, paintFrame } from "./compositor.js";
 import { MAX_REFRAME_MINUTES, previewLead } from "./support.js";
@@ -200,12 +201,9 @@ export async function saveFormat(info, size) {
 // Decoded frames in order. Each is closed as soon as the loop moves on, stops or
 // fails, so clone one to keep it. Only errors from the decoder become
 // "decode_failed"; a model failing inside the loop keeps its own error.
-// Players step over a damaged frame, but a decoder here stops for good. Try once more
-// from the same place, then go on from the next key frame. The last good picture
-// stands until then, for 3 seconds or a twentieth of the video in all. Past that,
-// refuse: a video that froze unseen is worse than one that was not made.
-// A browser may also take back a decoder that sat idle while a model worked or the
-// tab was frozen. Nothing is damaged then, so nothing is skipped.
+// Retry a damaged frame once, then hold the last good picture until the next key frame.
+// Stop if holds total more than three seconds or 5% of the video, whichever is longer.
+// When the browser reclaims an idle decoder, retry in place or stop without skipping frames.
 // `zero` is the `start` of openVideo(). `from`, `to` and the frames handed over count
 // from there. Everything inside runs on the file's own clock.
 const DAMAGED = 40, RESTARTS = 3;
@@ -245,19 +243,18 @@ async function* pictures(video, signal, { from = 0, to = Infinity, zero = 0, onF
     } catch (error) {
       signal?.throwIfAborted();
       if (error?.plain) throw error;
-      const again = Math.max(start, last);
-      if (reclaimed(error) && restarts++ < RESTARTS) {
-        start = again;
+      start = Math.max(start, last);
+      if (reclaimed(error)) {
+        if (++restarts > RESTARTS) throw plain(DECODE_INTERRUPTED, "decode_failed", error);
         continue;
       }
       cause = error ?? new Error("Damaged");
       if (++tries > DAMAGED) throw refuse(error);
       if (last !== failed) {
         failed = last;
-        start = again;
         continue;
       }
-      const next = await keyAfter(video, again).catch(() => null);
+      const next = await keyAfter(video, start).catch(() => null);
       if (next && next.timestamp < to) start = next.timestamp;
       else if (last === -Infinity) throw refuse(error);
       else {

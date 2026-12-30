@@ -492,3 +492,20 @@ test("UI counts real reads before block verification, including expanded gzip by
     assert.deepEqual(reads.at(-1), ["weights", data.length, data.length, !!gzip]);
   }
 });
+
+test("an already cancelled retry with a falsy reason starts no shared download", async () => {
+  const data = Buffer.from("voice");
+  let calls = 0;
+  const scope = fixture(data, () => {
+    calls++;
+    return new Response(calls <= 2 ? "error" : data);
+  });
+  await assert.rejects(scope.fetch(url), { code: "hash_mismatch" });
+  assert.equal(calls, 2);
+  const signal = AbortSignal.abort(false);
+  await assert.rejects(scope.fetch(url, { signal }), reason => reason === false);
+  await new Promise(setImmediate);
+  assert.equal(calls, 2);
+  assert.equal(await (await scope.fetch(url)).text(), "voice");
+  assert.equal(calls, 3);
+});

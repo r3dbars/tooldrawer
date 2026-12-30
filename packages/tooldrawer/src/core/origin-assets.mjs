@@ -22,7 +22,7 @@ import {
   originUrlOf,
   resolveTransferAccounting,
 } from "../shared/delivery-policy.js";
-import { downloadFailure, fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, inspectCachedCopies, lookupCached, saveModel, sweepCacheDebris } from "./assets.mjs";
+import { cacheError, downloadFailure, fetchWithAllowedRedirects, getCacheDir, getFallbackCacheDirs, inspectCachedCopies, lookupCached, saveModel, sweepCacheDebris } from "./assets.mjs";
 import { assetLookup, download as measureDownload } from "./diagnostics.mjs";
 import { networkError, ToolError } from "./errors.mjs";
 import { atomicWriteFile, sha256, stderrLog } from "./io.mjs";
@@ -105,7 +105,7 @@ function keyAndFile(model) {
     : { modelKey: model.name, fileName: model.name };
 }
 
-async function transferTarget(model, target, state, { onProgress, signal }) {
+async function transferTarget(model, target, state, { onProgress, signal }, withoutRange) {
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
   signal?.addEventListener("abort", cancel, { once: true });
@@ -123,7 +123,7 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
     const canResume = !requestedGzip && state.checked > 0;
     const headers = requestedGzip
       ? {}
-      : { "accept-encoding": "identity", ...(canResume && { range: `bytes=${state.checked}-` }) };
+      : { "accept-encoding": "identity", ...(canResume && !withoutRange && { range: `bytes=${state.checked}-` }) };
     const response = await fetchWithAllowedRedirects(target.url, {
       signal: controller.signal,
       headers,
@@ -277,16 +277,23 @@ async function download(model, dir, options) {
       const isLast = i === targets.length - 1;
       // Skip mirror_gzip if we already have a verified raw prefix to resume.
       if (target.gzip && state.checked > 0) continue;
+      let withoutRange = false;
       for (let failures = 0, furthest = state.checked; ;) {
         try {
           state.wait = 0;
-          await transferTarget(model, target, state, options);
+          await transferTarget(model, target, state, options, withoutRange);
           if (partial) await unlink(partial).catch(() => {});
           if (dir) await sweepCacheDebris(dir);
           return { bytes: state.bytes, transfer: state.transfer, fallbacks };
         } catch (error) {
           lastError = error;
           if (signal?.aborted) throw error;
+          // A host can reject Range but serve the full file. Keep the verified
+          // prefix in case that response is interrupted too.
+          if (error.status === 416 && state.checked && !withoutRange) {
+            withoutRange = true;
+            continue;
+          }
           if (!isLast) {
             const next = targets[i + 1];
             if (next) fallbacks.push({ from: target.kind, to: next.kind, reason: fallbackReasonOf(error) });
@@ -342,7 +349,7 @@ export function fetchOriginModel(folder, _toolTitle, model, options = {}) {
         if (meanwhile) return done(meanwhile, true);
         const { bytes, transfer, fallbacks } = await get(dir);
         const path = await saveModel(dir, model.sha256, bytes).catch(error => {
-          if (!unwritable(error)) throw error;
+          if (options.requireSaved || !unwritable(error)) throw error;
           warnUnsaved(dir);
           return null;
         });
@@ -351,6 +358,7 @@ export function fetchOriginModel(folder, _toolTitle, model, options = {}) {
     } catch (error) {
       if (entered || signal?.aborted) throw error;
       if (unwritable(error)) {
+        if (options.requireSaved) throw cacheError(error, dir, model.bytes);
         warnUnsaved(dir);
         const { bytes, transfer, fallbacks } = await get(null);
         return done({ path: null, bytes, transfer, fallbacks }, false);
@@ -377,7 +385,7 @@ export async function prepareOriginModels(folder, toolTitle, pins, options = {})
   const files = [];
   await announceOriginDownloads(folder, expandOriginModels(pins), options);
   for (const model of expandOriginModels(pins)) {
-    const asset = await fetchOriginModel(folder, toolTitle, model, options);
+    const asset = await fetchOriginModel(folder, toolTitle, model, { ...options, requireSaved: true });
     const { cached } = asset, dir = originCacheDir(folder), name = model.sha256 + ".bin";
     let { path } = asset;
     // A fallback directory may disappear after preparation.

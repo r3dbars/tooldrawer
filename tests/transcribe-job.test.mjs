@@ -56,6 +56,7 @@ function open(t, { hear = (_, pcm) => say(pcm), decode = pcm => pcm, chat }) {
   set("caches", { open: async () => ({ keys: async () => SAVED }) });
   set("document", { createElement: tag => new Element(tag), hasFocus: () => false });
   set("cancelAnimationFrame", () => {});
+  set("getComputedStyle", () => ({}));
   set("OfflineAudioContext", class {
     async decodeAudioData(buffer) {
       const bytes = new Int8Array(buffer), read = new Float32Array(bytes.length);
@@ -189,6 +190,41 @@ test("a part that opens with faint music keeps its words, at the start and in th
   assert.equal($("#tx-output").textContent, "[00:00] Words.\n\n[00:22] Words.\n\n[00:44] Words.\n\n[01:06] Words.");
   // Parts with words are heard once: four parts, and two more tries for each of the two.
   assert.equal(heard.filter(s => s > 12).length, 8);
+});
+
+test("a missing audible part is flagged beside the words and announced without moving later times", async t => {
+  let tries = 0, recover = false, silent = false;
+  const { $, drop } = open(t, {
+    decode(pcm) {
+      // Leave the only pauses at the original cuts.
+      pcm.fill(silent ? 0 : 0.001, PART * RATE + 1280, 2 * PART * RATE - 1280);
+      if (!silent) pcm.fill(2 / 128, (PART + 4) * RATE, (2 * PART - 4) * RATE);
+      return pcm;
+    },
+    hear(_, pcm) {
+      if (!part(pcm)) return "";
+      if (part(pcm) === 2 && !recover) { tries++; return ""; }
+      return say(pcm);
+    },
+  });
+  await drop(recording(3));
+  assert.equal(tries, 4);
+  assert.equal($("#tx-output").textContent, transcript(3).replace("[00:22] Part 2, 22 seconds.\n\n", ""));
+  assert.match($("#tx-status").textContent, /incomplete.*00:22.*00:44/i);
+  assert.equal($("#tx-gap").hidden, false);
+  assert.equal($("#tx-gap").textContent, $("#tx-status").textContent);
+  assert.equal($("#tx-txtBtn").disabled, false);
+
+  recover = true;
+  await drop(recording(3));
+  assert.equal($("#tx-err").textContent, "");
+  assert.equal($("#tx-output").textContent, transcript(3));
+  assert.equal($("#tx-gap").hidden, true);
+  assert.equal($("#tx-status").textContent, "Transcript ready");
+  silent = true;
+  await drop(recording(3));
+  assert.equal($("#tx-gap").hidden, true);
+  assert.equal($("#tx-status").textContent, "Transcript ready");
 });
 
 test("music without a voice still says there is no speech, after a few tries at most", async t => {

@@ -38,6 +38,22 @@ test("SRT and WebVTT round trips preserve rounded times and zero-duration cues",
   }
 });
 
+test("speaker transcripts keep valid cues when another clock overflows milliseconds", () => {
+  const next = { start: 3600000, end: 3600001, text: "Next." };
+  for (const vtt of [false, true]) {
+    const first = { start: 0, end: 1, text: "First." };
+    for (const digits of [302, 306, 310]) {
+      const oversized = rows => subtitles(rows, vtt).replace("00:00:01", "9".repeat(digits) + ":00:01");
+      assert.throws(() => parseTranscript(oversized([first])), /Could not read timed cues/);
+      assert.deepEqual(parseTranscript(oversized([first, next])), [next]);
+    }
+  }
+  for (const cue of [{ ...next, end: 1e308 }, { ...next, start: 1e308, end: 1e308 }]) {
+    assert.throws(() => parseTranscript([cue]), RangeError);
+    assert.throws(() => parseTranscript(JSON.stringify({ segments: [cue] })), RangeError);
+  }
+});
+
 test("SRT and WebVTT skip blank cues and number the remaining cues consecutively", () => {
   const rows = [
     { start: 59.75, end: 60.005, text: " Minute " },

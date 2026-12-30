@@ -303,3 +303,14 @@ describe("batch item receipts", () => {
     assert.doesNotMatch(JSON.stringify(receipt), /secret/);
   });
 });
+
+it("reports an error for a cancelled batch with pending only", () => {
+  assert.equal(batchExitCode({ pending: 3 }), EXIT_CODES.ERROR);
+});
+
+it("drops unknown nested reasons from batch receipts", () => {
+  const error = { reason: "private", code: "invalid_input" };
+  const receipt = receiptFor("batch", { manifestPath: "manifest.json", firstFailure: error, items: [{ error }] });
+  assert.deepEqual(receipt.firstFailure, { code: error.code });
+  assert.deepEqual(receipt.items[0].error, { code: error.code });
+});

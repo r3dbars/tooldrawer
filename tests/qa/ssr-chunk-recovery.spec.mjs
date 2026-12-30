@@ -310,13 +310,18 @@ for (const direct of [true, false]) {
       await expect(cue).toHaveText(direct ? "Opening Speech to Text…" : "Opening…");
       await expect(cue).toBeVisible();
       await expect(cue).toBeInViewport();
-      if (!direct) expect((await toggle.boundingBox()).width).toBeCloseTo(width, 0);
+      if (!direct) {
+        expect((await toggle.boundingBox()).width).toBeCloseTo(width, 0);
+        await page.locator("#v-editBtn").press("Enter");
+        await expect(page.locator("#v-editor")).toBeFocused();
+      }
     } finally {
       await route.continue();
     }
     await expect(page.locator("#tx-pickBtn")).toBeVisible();
     await expect(page.locator("#tool-panels")).not.toHaveAttribute("aria-busy", "true");
     await expect(loading).toHaveCount(0);
+    if (!direct) await expect(toggle).toBeFocused();
   });
 }
 

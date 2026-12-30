@@ -13,6 +13,7 @@ import {
   assertOutputFolder,
   assertOutputPathAllowed,
   ensureReadableFile,
+  hashFile,
   localPath,
   resolveOutputPath,
   sha256,
@@ -433,8 +434,18 @@ export async function findMoments({
   if (thumbsDir) await assertOutputFolder(thumbsDir);
 
   // Validate the media before a missing model can mask an input error.
-  const [inputInfo, probe, pixels] = await stageStep("input_read", () => Promise.all([
-    stat(input),
+  const original = await stageStep("input_read", () => stat(input, { bigint: true }));
+  const checkVideo = () => stageStep("input_read", async () => {
+    signal?.throwIfAborted();
+    const current = await stat(input, { bigint: true }).catch(error => {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+    });
+    if (["dev", "ino", "size", "mtimeNs", "ctimeNs"].some(key => original[key] !== current?.[key])) {
+      throw inputError("The video changed while it was being read.",
+        "Run the search again once the file is complete.", { reason: "input_changed" });
+    }
+  });
+  const [probe, pixels] = await stageStep("input_read", () => Promise.all([
     checkAndProbeVideo(input, signal),
     resolvedImagePath ? readReferenceImage(resolvedImagePath) : null,
   ]));
@@ -454,16 +465,18 @@ export async function findMoments({
 
   const runtime = await loadRuntime({ offline, signal, onProgress, origins });
   signal?.throwIfAborted();
-  const cacheKey = {
+  // A replacement can have the same path, length and modification time. Read
+  // the bytes once for both engines, unless the caller opted out of the cache.
+  const cacheKey = noIndexCache ? null : {
     modelSha256: runtime.modelSha256,
     filePath: input,
-    size: inputInfo.size,
-    mtimeMs: inputInfo.mtimeMs,
+    videoSha256: (await stageStep("input_read", () => hashFile(input, signal))).sha256,
     fps: resolvedFps,
     startSec: rangeStart,
     endSec: rangeEnd,
   };
-  let cacheFile = indexCachePath({ ...cacheKey, engine: "browser" });
+  await checkVideo();
+  let cacheFile;
 
   // A warm server can reuse the model without another file lookup. Reading
   // cached highlights needs no inference, so leave the runtime unset then.
@@ -471,7 +484,8 @@ export async function findMoments({
   let indexCached = false;
   let frames = null;
 
-  if (!noIndexCache) {
+  if (cacheKey) {
+    cacheFile = indexCachePath({ ...cacheKey, engine: "browser" });
     const cached = await readIndexCache(cacheFile);
     if (cached?.frames?.length) {
       frames = cached.frames;
@@ -501,14 +515,15 @@ export async function findMoments({
       noteInference();
       if (runtime.identity) noteModel({ ...runtime.identity, runtime: RUNTIMES.videoChecks });
     } else {
-      cacheFile = indexCachePath(cacheKey);
-      if (!noIndexCache) {
+      if (cacheKey) {
+        cacheFile = indexCachePath(cacheKey);
         frames = (await readIndexCache(cacheFile))?.frames;
         indexCached = Boolean(frames);
       }
       if (!frames) frames = await nativeIndex(await runtime.native(), expectedTimestamps);
     }
-    if (!noIndexCache && !indexCached) {
+    if (cacheKey && !indexCached) {
+      await checkVideo();
       await writeIndexCache(cacheFile, { durationSec, fps: resolvedFps, frames, dim: frames[0].embedding.length });
     }
   }
@@ -707,6 +722,9 @@ export async function findMoments({
       };
     }
 
+    // All outputs are still staged. An edit during a scan or export must
+    // leave the previous clips and receipt together.
+    await checkVideo();
     return { ...receiptBase, ...writtenFileFields };
   });
   emitProgress(onProgress, { stage: "done", message: "Done", progress: 1 });

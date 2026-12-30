@@ -16,12 +16,38 @@
         grid-area: 2 / 1;
         margin: -44px var(--pad) 0;
         min-height: 44px;
-        /* Over the hint, which would take the tap. */
+        /* Over the hint, which would take the tap. The hint leaves 43px, so the
+           row starts 1px lower, clear of the tool switch. Nothing else moves. */
         position: relative;
+        top: 1px;
         z-index: 1;
       }
       & .model-note:has(~ .open-download:not([hidden])) { display: none }
     }
+  }
+}
+
+/* Put playback above the script so it cannot cover the voice picker on touch screens. */
+@media screen and (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
+  body.standalone #app [data-panel="voice"]:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    & > .transport { order: -2; position: static; z-index: auto; box-shadow: none }
+    & > .deck { order: -1 }
+    & .voice-row button { scroll-margin-bottom: 0 }
+  }
+}
+
+/* On short desktops the sticky keys cover the open picker. Keep the list
+   beside the script and waveform, with playback below both in tab order. */
+@media screen and (pointer: fine) and (min-width: 720px) and (max-height: 600px) {
+  body.standalone #app [data-panel="voice"]:not([hidden]):has(.voices[open]) {
+    display: grid;
+    grid-template-columns: 44% 56%;
+    & > .voices { grid-area: 1 / 2 / 3; margin-left: 0 }
+    & #v-keys { max-height: max(10rem, 100dvh - 330px) }
+    & > .transport { grid-column: 1 / -1; position: static; box-shadow: none }
+    & .voice-row button { scroll-margin-bottom: 0 }
   }
 }
 

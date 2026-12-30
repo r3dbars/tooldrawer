@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
+import timers from "node:timers/promises";
 import { planBatch } from "../src/core/batch-plan.mjs";
 import { MANIFEST_NAME, runBatch } from "../src/core/batch.mjs";
 
@@ -28,6 +29,22 @@ async function job(t, steps = ["clean-audio"]) {
   const planned = async () => (await planBatch({ inputs: [source], steps, outputDir }))[0].steps[0].outputPath;
   return { source, outputDir, manifest: join(outputDir, MANIFEST_NAME), execute, run, preview, planned };
 }
+
+test("a partial transcript warning survives batch resume without suggesting a voiceover issue", async t => {
+  const { run, execute } = await job(t, ["transcribe"]);
+  const warning = "Transcript may be incomplete. Check the recording for missing words.";
+  const first = await run({ execute: async (...args) => {
+    await execute(...args);
+    return { warning };
+  } });
+  const resumed = await run();
+  assert.equal(resumed.skipped, 1);
+  for (const result of [first, resumed]) {
+    assert.equal(result.items[0].outputs[0].warning, warning);
+    assert.match(result.warning, /transcript/i);
+    assert.doesNotMatch(result.warning, /voiceover/i);
+  }
+});
 
 // Only fail publication of a finished result. Staging and the lock still use the real disk.
 async function failLink(target, code, run) {
@@ -111,6 +128,37 @@ test("a different regular file at the manifest path is kept during a save", asyn
   await rm(manifest);
   await rename(old, manifest);
   assert.equal((await run()).succeeded, 1);
+});
+
+for (const dryRun of [false, true]) test("cancelling lock recovery preserves the old batch (preview=" + dryRun + ")", async t => {
+  const { run, outputDir, manifest } = await job(t);
+  await run();
+  const saved = await readFile(manifest);
+  const lock = join(outputDir, ".tooldrawer-batch.lock");
+  const owner = dryRun ? "" : JSON.stringify({ token: "previous", pid: 1, host: "elsewhere.example.com" });
+  await writeFile(lock, owner);
+  // Keep the partial lock inside its grace period even on a slow machine.
+  await utimes(lock, 0, dryRun ? new Date(Date.now() + 60_000) : 0);
+  const stop = new AbortController();
+  const delay = timers.setTimeout;
+  let elapsed = false;
+  // Cancel during heartbeat or truncated-lock recovery. Compress an ignored wait.
+  const mock = t.mock.method(timers, "setTimeout", async (ms, value, options) => {
+    const waiting = delay(10, value, options);
+    stop.abort();
+    await waiting;
+    elapsed = true;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(run({ dryRun, signal: stop.signal }), { name: "AbortError" });
+    assert.equal(elapsed, false);
+    assert.equal(await readFile(lock, "utf8"), owner);
+    assert.deepEqual(await readFile(manifest), saved);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("refuses a linked lock without reading, moving or deleting it", async t => {
@@ -433,4 +481,34 @@ test("an editor can still save through an old handle after an interrupted step i
   assert.equal((await run()).firstFailure?.reason, "output_conflict");
   await rename(join(outputDir, backup), join(outputDir, "saved-edit.txt"));
   assert.equal((await run()).skipped, 1);
+});
+
+test("a stale longer retry keeps a newer final file published before interruption", async t => {
+  const { source, run, manifest } = await job(t);
+  const steps = ["clean-audio", "transcribe"];
+  const [audio, transcript] = (await run({ steps })).items[0].outputs;
+  await rm(audio.path);
+  await writeFile(source, "two");
+  // Fail the shorter batch's last save after it publishes the new audio.
+  const move = fs.rename;
+  fs.rename = async (from, to) => {
+    if (to === manifest && JSON.parse(await readFile(from, "utf8")).summary.succeeded) {
+      throw Object.assign(new Error("Disk full"), { code: "ENOSPC" });
+    }
+    return move(from, to);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(run(), { code: "ENOSPC" });
+  } finally {
+    fs.rename = move;
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(audio.path, "utf8"), "two");
+  await writeFile(source, "three");
+  const retry = await run({ steps });
+  assert.equal(await readFile(audio.path, "utf8"), "two");
+  assert.equal(await readFile(transcript.path, "utf8"), "one");
+  assert.equal(retry.items[0].reason, "input_changed");
+  assert.equal((await run({ steps, dryRun: true })).items[0].reason, "input_changed");
 });

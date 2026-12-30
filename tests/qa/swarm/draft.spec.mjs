@@ -23,7 +23,11 @@ test("@voice @mobile Undo sample restores the original draft and voice after two
   await bella.click();
   await expect(bella).toBeChecked();
   await page.getByRole("button", { name: "Edit text", exact: true }).click();
-  await editor.fill(draft);
+  await editor.fill(draft.replace("blue", "red"));
+  const start = draft.indexOf("blue");
+  await editor.evaluate((el, at) => el.setSelectionRange(at, at + 3), start);
+  await page.keyboard.insertText("blue");
+  await expect(editor).toHaveValue(draft);
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await fits();
 
@@ -45,5 +49,9 @@ test("@voice @mobile Undo sample restores the original draft and voice after two
   await expect(voice).toContainText("Bella");
   await expect(bella).toBeChecked();
   await fits();
+  await page.getByRole("button", { name: "Edit text", exact: true }).click();
+  await expect(editor).toBeFocused();
+  await page.keyboard.insertText(" spiral");
+  await expect(editor).toHaveValue(draft.replace("blue", "blue spiral"));
   expect(modelRequests).toEqual([]);
 });
