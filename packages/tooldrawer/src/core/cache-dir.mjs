@@ -47,9 +47,9 @@ export async function ensureCacheDir(dir = getCacheDir()) {
 
 // Remove crash leftovers: atomic-write temps and interrupted `.part` files.
 // Lock files are left for withModelLock, which knows about heartbeats and hosts.
-export async function sweepCacheDebris(dir, { now = Date.now(), abandonedMs = CACHE_ABANDONED_MS } = {}) {
+export async function sweepCacheDebris(dir, { now = Date.now(), abandonedMs = CACHE_ABANDONED_MS, includeParts = true } = {}) {
   for (const name of await readdir(dir).catch(() => [])) {
-    const part = PART_RE.test(name);
+    const part = includeParts && PART_RE.test(name);
     const tmp = TMP_RE.exec(name);
     if (!part && !tmp) continue;
     if (tmp && Number(tmp[1]) === process.pid) continue;

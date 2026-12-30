@@ -148,6 +148,25 @@ test("a damaged start is thrown away and the whole file fetched", async (t) => {
   assert.deepEqual(calls, [["raw", MIB], ["raw", 0]]);
 });
 
+test("an interrupted restart keeps only the new prefix and reports the pinned size", async t => {
+  const dir = await sandbox(t);
+  await writeFile(join(dir, PART), Buffer.alloc(32, 1));
+  const calls = host(t, ({ call, from }) => call === 1
+    ? cut(8, { headers: { "content-length": "4" } })
+    : new Response(BODY.subarray(from), { status: 206, headers: { "content-length": "5" } }));
+  const seen = [];
+  const load = (offline = false) => fetchAsset("fixture", "weights", {
+    offline, onProgress: ({ loaded, total }) => loaded && seen.push([loaded, total]),
+  });
+  await assert.rejects(load(), { errCode: "truncated" });
+  assert.deepEqual(await readFile(join(dir, PART)), BODY.subarray(0, 8));
+  assert.deepEqual((await load()).bytes, BODY);
+  assert.deepEqual(seen, [[8, BODY.length], [BODY.length, BODY.length]]);
+  assert.deepEqual((await load(true)).bytes, BODY);
+  assert.deepEqual(calls, [["raw", 32], ["raw", 8]]);
+  assert.deepEqual(await readdir(dir), [DIGEST + ".bin"]);
+});
+
 test("a host that ignores Range, or answers another one, still gives the right file", async (t) => {
   for (const answer of [
     () => new Response(BODY),
@@ -175,12 +194,23 @@ test("a mirror outage falls back to the pinned origin file", async (t) => {
     [["mirror_gzip", "mirror", "mirror_http_5xx"], ["mirror", "origin", "mirror_http_5xx"]]);
 });
 
-test("cache clear removes an unfinished download, which cache status does not count", async (t) => {
+test("cache clear counts current partial downloads and leaves other revisions alone", async (t) => {
   const dir = await sandbox(t);
+  const retired = "a".repeat(64);
+  const old = ".download-" + retired + ".part";
+  const folder = join(dir, "remove-music");
+  await fs.mkdir(folder);
+  await writeFile(join(dir, old), "resume");
+  await writeFile(join(dir, retired + ".bin"), "keep");
+  await writeFile(join(folder, old), "other");
   await writeFile(join(dir, PART), "start");
   assert.equal((await listCache()).fileCount, 0);
-  assert.equal((await clearCache()).removedFiles, 1);
-  assert.deepEqual(await readdir(dir), []);
+  assert.deepEqual(await clearCache(), { cacheDir: dir, removedFiles: 1, freedBytes: 5 });
+  assert.deepEqual(await clearCache(), { cacheDir: dir, removedFiles: 0, freedBytes: 0 });
+  assert.equal(existsSync(join(dir, PART)), false);
+  assert.equal(await readFile(join(dir, old), "utf8"), "resume");
+  assert.equal(await readFile(join(dir, retired + ".bin"), "utf8"), "keep");
+  assert.equal(await readFile(join(folder, old), "utf8"), "other");
 });
 
 test("a cache that cannot be written is named once and the tool still gets its model", {
