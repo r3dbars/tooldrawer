@@ -143,7 +143,9 @@ test("a restarted tool loads the exact preloaded font offline", async () => {
   const bytes = readFileSync(new URL("public/fonts/inter.woff2", root));
   assert.equal(font, `/static/fonts/inter-${sha(bytes).slice(0, 12)}.woff2`);
   assert.deepEqual(d.asked.filter(url => url.endsWith(".woff2")), [SITE + font]);
-  const css = await (await sw.ask("/tools.css?v=" + gen.CSS_VERSION)).text();
+  const sheet = html.match(/rel="stylesheet" href="([^"]+)"/)[1];
+  assert.equal(sheet, "/tools.css?v=" + gen.CSS_VERSION);
+  const css = await (await sw.ask(sheet)).text();
   assert.ok(css.includes(`url(${font})`));
   assert.deepEqual(Buffer.from(await (await sw.ask(font)).arrayBuffer()), bytes);
   assert.equal(sw.ask("https://example.com" + font), undefined);
@@ -211,12 +213,30 @@ test("an install that stops halfway counts for nothing, and the next one goes on
   assert.deepEqual(d.asked.filter(url => had.includes(url)), []);
 });
 
-test("a file with other bytes, or a page of another build, is never saved", async () => {
+test("a file with other bytes is never saved", async () => {
   const wrong = device(path => path.startsWith("/tools.css") ? new Response("other") : get(path));
   await assert.rejects(wrong.start().install(), /Wrong bytes for \/tools\.css/);
-  const mixed = device(path => path === "/voice" ? new Response('<script src="/tools.js?v=000000000000">') : get(path));
-  await assert.rejects(mixed.start().install(), /another build/);
-  assert.deepEqual([...wrong.shells(), ...mixed.shells()], []);
+  assert.deepEqual(wrong.shells(), []);
+});
+
+test("install and refresh reject a page with a different script, stylesheet or font", async () => {
+  const html = await (await get("/voice")).text();
+  for (const url of ["/tools.js?v=" + gen.JS_VERSION, "/tools.css?v=" + gen.CSS_VERSION, gen.DESIGN.font]) {
+    const changed = html.replace(url, url.replace(/[0-9a-f]{12}/, "000000000000"));
+    assert.notEqual(changed, html, url);
+    const mixed = path => path === "/voice" ? new Response(changed) : get(path);
+    const d = device(mixed);
+    await assert.rejects(d.start().install(), /another build/, url);
+    assert.deepEqual(d.shells(), []);
+
+    d.network = get;
+    const sw = d.start();
+    await sw.install();
+    d.network = mixed;
+    await sw.send({ keep: [], page: "/voice" });
+    d.online = false;
+    assert.equal(sha(await (await d.start().ask("/voice", page)).text()), sha(html), url);
+  }
 });
 
 test("a damaged saved file is not used, and the next visit repairs it", async () => {
@@ -258,7 +278,8 @@ test("a shell that lost its completion marker cannot shadow the last complete pa
   const d = device();
   await d.start().install();
   const sw = d.start(other());
-  d.network = path => path === "/voice" ? new Response(`<script src="/tools.js?v=${gen.JS_VERSION}"></script>partial`) : get(path);
+  const partial = (await (await get("/voice")).text()) + "partial";
+  d.network = path => path === "/voice" ? new Response(partial) : get(path);
   await sw.install();
   await d.stores.get("td-offline-shell-ffffffffffff").delete("/td-offline-complete");
   d.online = false;

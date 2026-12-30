@@ -19,6 +19,7 @@ import { stillSaved } from "./offline.js";
 
 // scripts/build-html.mjs fills this in: { id, build, libraries, script, pages, files }.
 const BUILD = __OFFLINE_BUILD__;
+const PAGE_LINKS = Object.keys(BUILD.files).filter(url => url.startsWith("/tools.css?v=") || url.startsWith("/static/fonts/"));
 const PREFIX = "td-offline-", SHELLS = PREFIX + "shell-", SHELL = SHELLS + BUILD.id, CODE = PREFIX + "code-v1";
 const DONE = "/td-offline-complete", HASH = "x-td-sha256";
 // An old shell must not reopen a generator preview after its route closes.
@@ -74,9 +75,11 @@ async function savePage(cache, path) {
   const response = await fetch(path, { cache: "no-cache", credentials: "omit", headers: { accept: "text/html" } });
   if (response.status !== 200 || response.redirected) throw missing(response.status);
   const bytes = await response.arrayBuffer();
-  // During a release the site can already answer with another build's page, whose
-  // files are not in this bucket. Only a tool page names this script.
-  if (!new TextDecoder().decode(bytes).includes(`src="${BUILD.script}"`)) throw Error("Page is from another build");
+  // A font update can change both links without changing the script.
+  const html = new TextDecoder().decode(bytes);
+  if (!html.includes(`src="${BUILD.script}"`) || PAGE_LINKS.some(url => !html.includes(`href="${url}"`))) {
+    throw Error("Page is from another build");
+  }
   await write(cache, path, bytes, response.headers, await digest(bytes));
 }
 

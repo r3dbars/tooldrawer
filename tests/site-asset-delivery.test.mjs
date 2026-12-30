@@ -64,7 +64,9 @@ function checkFont(html, css, url) {
   const links = html.match(/<link [^>]*as="font"[^>]*>/g) ?? [];
   assert.equal(links.length, 1);
   const [link] = links;
-  assert.ok(link.includes(`href="${url}"`) && link.includes("crossorigin"), link);
+  assert.match(link, /\srel="preload"/);
+  assert.match(link, /\scrossorigin(?:="(?:anonymous)?")?(?=[\s>])/);
+  assert.ok(link.includes(` href="${url}"`), link);
   assert.ok(css.includes(`url(${url})`), url);
 }
 
