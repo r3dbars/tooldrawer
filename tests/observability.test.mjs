@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { collect, forward, observeRpc, tagReply, MCP_METHODS, methodLabel, rpcSummary } from "../src/worker/observability.js";
-import { audioControls, eventSchema, validEvent } from "../src/worker/event-schema.js";
+import { audioControls, eventSchema, stripUnsafeFields, validEvent } from "../src/worker/event-schema.js";
 
 const site = "https://tooldrawer.app";
 const request = (events, origin = site, method = "POST") =>
@@ -185,6 +185,40 @@ test("PostHog groups visits and Sentry receives only a typed fault with no join 
   assert.equal(validEvent({ ...event, stack: "canary" }), false);
 });
 
+test("only the unknown backend sentinel is mapped to the existing other label", () => {
+  for (const basic of [true, false]) {
+    const clean = backend => stripUnsafeFields({ ...event, ...(basic && { basic }), backend });
+    const row = clean("unknown");
+    assert.equal(row.backend, "other");
+    assert.ok(validEvent(row));
+    for (const b of eventSchema.options.backend) assert.equal(clean(b).backend, b);
+    for (const b of ["unlisted", ["unknown"], 1]) assert.equal(validEvent(clean(b)), false);
+  }
+});
+
+test("only panel starts can explain how a run links to its call", () => {
+  for (const basic of [true, false]) for (const surface of ["web", "panel"]) {
+    for (const start of [true, false]) {
+      const row = { ...event, ...(basic && { basic }), surface, call_link: "linked",
+        ...(start && { event: "run_started", action: "script" }) };
+      const allowed = start && surface === "panel";
+      assert.equal(validEvent(row), allowed);
+      stripUnsafeFields(row);
+      assert.equal(Object.hasOwn(row, "call_link"), allowed);
+      assert.ok(validEvent(row));
+    }
+  }
+});
+
+test("quality checks belong to the tool that counted the results", () => {
+  const quality = { ...event, event: "quality", action: "checked", items: 1, issues: 0 };
+  for (const [tool, check] of [["cutout", "cutout_holes"], ["upscale", "upscale_invalid_detail"],
+    ["edit-video", "edit_video_results"], ["add-captions", "add_captions_results"]]) {
+    assert.ok(validEvent({ ...quality, tool, check }), check);
+    assert.equal(validEvent({ ...quality, tool: "voice", check }), false, check);
+  }
+});
+
 test("every reporting action, category and numeric bound survives the event contract", async () => {
   const { actions, options, binary, numeric } = eventSchema;
   const examples = [];
@@ -193,13 +227,14 @@ test("every reporting action, category and numeric bound survives the event cont
       ...event, id: crypto.randomUUID(), event: name, action,
       ...(name === "control" && action.startsWith("image.") && {tool:"generate-image"}),
       ...(name === "audio_control" && {tool:Object.keys(audioControls).find(id => audioControls[id].includes(action))}),
-      ...(name === "quality" && {check:"cutout_images",items:1,issues:0}),
+      ...(name === "quality" && {tool:"cutout",check:"cutout_images",items:1,issues:0}),
       ...(name === "host" && action === "linked" && {surface:"panel",call_id:crypto.randomUUID()}),
     });
   }
   for (const [key, values] of Object.entries(options)) {
     // How a visit arrived belongs only on a website page view.
-    const base = ["ref_cat", "via"].includes(key) ? {...event, event: "page_viewed", action: "home", surface: "web"} : event;
+    const base = key === "call_link" ? { ...event, event: "run_started", action: "script", surface: "panel" }
+      : ["ref_cat", "via"].includes(key) ? {...event, event: "page_viewed", action: "home", surface: "web"} : event;
     for (const value of values) assert.ok(validEvent({...base, [key]: value}), key);
     assert.ok(!validEvent({...base, [key]: "unexpected"}));
   }

@@ -165,6 +165,20 @@ test("every live tool's chat card sends tool_opened and run events with basic di
   }
 });
 
+test("basic reports keep timing and gap counts without detailed counts or nested values", async t => {
+  const { m, events } = await page(t);
+  m.opened("voice", "route");
+  m.begin("voice", "script")("ready", {
+    words: 27, items: 1, issues: 0, chars: 70, count: 8, index: 1,
+    load_ms: 40, gaps: 2, gap_ms: 900, gap_max_ms: 600, audio_s: { value: 23 }, stalls: [1],
+  });
+  const end = events().find(e => e.event === "run_finished");
+  assert.ok(end.basic && validEvent(end));
+  assert.deepEqual([end.load_ms, end.gaps, end.gap_ms, end.gap_max_ms], [40, 2, 900, 600]);
+  for (const field of ["words", "items", "issues", "chars", "count", "index", "audio_s", "stalls"])
+    assert.equal(Object.hasOwn(end, field), false, field);
+});
+
 test("every live tool on the website sends tool_opened and run events by default", async t => {
   for (const id of LIVE) {
     await t.test(id, async t => {

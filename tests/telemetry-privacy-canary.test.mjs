@@ -363,7 +363,7 @@ function baseEvent(event, action, surface, basic) {
   const e = { event, action, tool: "voice", surface, edition: "full", visit: randomUUID(), id: randomUUID(),
     ...(surface === "panel" && { client: "claude" }), ...(basic && { basic: true }) };
   if (event.startsWith("run_") || ["voice_load", "feedback", "quality", "artifact"].includes(event)) e.run = randomUUID();
-  if (event === "quality") Object.assign(e, { check: eventSchema.options.check[0], items: 3, issues: 1 });
+  if (event === "quality") Object.assign(e, { tool: "cutout", check: "cutout_images", items: 3, issues: 1 });
   if (event === "audio_control") e.action = audioControls.voice[0];
   if (event === "host" && action === "linked") Object.assign(e, { surface: "panel", client: "claude", call_id: randomUUID(), run: randomUUID() });
   if (event === "error") Object.assign(e, { err_name: "TypeError", err_code: "fetch_failed" });

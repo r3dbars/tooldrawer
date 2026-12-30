@@ -495,6 +495,8 @@ for (const beta of [false, true]) for (const embedded of [false, true]) for (con
       p.m.metric("run_closed", stage, { run: randomUUID() });
       p.m.metric("run_interrupted", "reload", { run: randomUUID(), stage });
     }
+    p.m.metric("run_interrupted", "unlisted", { run: randomUUID(), stage: "work" });
+    p.m.metric("run_interrupted", "reload", { run: randomUUID(), stage: "unlisted" });
     if (embedded) p.m.metric("run_interrupted", "reload", { run: randomUUID(), stage: "work" });
     p.hide();
     assert.deepEqual(p.named("tool_opened").map(e => e.tool), [...allowed, "voice"]);

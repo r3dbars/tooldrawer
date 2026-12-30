@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STAGES } from "./vocab.js";
+import { ACTIVE_RUN_STAGES, NAV_TYPES, RUN_MARK_STAGES } from "./vocab.js";
 
 // Keep the browser allowlist small even on pages without the tool picker.
 // Tested against the collector's live catalog in telemetry-run-interrupted.
@@ -15,7 +15,8 @@ export const reportableTool = (id, panel) => tools.has(id) ||
 // reading or decoding input, but neither step is an active-run milestone.
 export function validRunFields(event, action, stage, panel) {
   if ((event === "run_hidden" || event === "run_closed") && !ACTIVE_RUN_STAGES.includes(action)) return false;
-  if (event === "run_interrupted" && panel) return false;
+  if (event === "run_interrupted" && (panel || !NAV_TYPES.includes(action))) return false;
+  if (stage !== undefined && !RUN_MARK_STAGES.includes(stage)) return false;
   if (stage !== "read" && stage !== "decode") return true;
   return event === "run_finished" && (action === "failed" || action === "timeout" || action === "cancelled");
 }
