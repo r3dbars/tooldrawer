@@ -11,6 +11,8 @@ import { PARITY_CASES, VARIANTS, pairsOf } from "../scripts/parity/cases.mjs";
 import { compareCase } from "../scripts/parity/compare.mjs";
 import { surfaceMatrix, surfacesOf } from "../scripts/parity/inventory.mjs";
 import { checkPhotoPair, referenceFor, pngDiff } from "../scripts/parity/photos.mjs";
+import reference from "../scripts/parity/upscale-reference.json" with { type: "json" };
+import { sha256, sharp } from "../scripts/parity/media.mjs";
 
 const expected = { commit: "a".repeat(40), runId: "audit12345" };
 const reportFor = (...cases) => ({ partial: false, dirty: false, at: "2026-01-01T00:00:00.000Z",
@@ -135,6 +137,95 @@ test("upscale audits require pixel error on every shared 4× grid and still enfo
   assert.ok(!issues(report).includes("upscale invalid photo cli"));
   photos.outputs.web.sha256 = "0".repeat(64);
   assert.ok(issues(report).includes("upscale invalid photo web"));
+});
+
+// Saves on disk as a real run leaves them. A white picture stands in for the website and GPU
+// save. The CPU's is one level off in one pixel, as rounding on another processor would be.
+async function upscaleRun(t, routes) {
+  const root = await mkdtemp(join(tmpdir(), "upscale-audit-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const c = PARITY_CASES.upscale, dir = join(root, "out", c.id), size = { width: 960, height: 720 };
+  await mkdir(dir, { recursive: true });
+  const white = Buffer.alloc(size.width * size.height * 4, 255), off = Buffer.from(white);
+  off[0] = 254;
+  const kept = structuredClone(reference);
+  t.after(() => Object.assign(reference, kept));
+  for (const s of ["web", "panel"]) reference[s] = { ...size, sha256: sha256(white) };
+  reference.package = { ...size, backends: { webgpu: sha256(white), cpu: sha256(off), coreml: null } };
+  const png = raw => sharp(raw, { raw: { ...size, channels: 4 } }).png().toBuffer();
+  const pictures = { webgpu: await png(white), cpu: await png(off) };
+  const json = (name, value) => writeFile(join(dir, name), JSON.stringify(value));
+  for (const s of ["web", "panel", "web-default"]) await writeFile(join(dir, s + ".png"), pictures.webgpu);
+  await json("web.meta.json", { ext: ".png", ms: 1, backend: "wasm" });
+  await json("panel.meta.json", { ext: ".png", ms: 1 });
+  await json("web-default.meta.json", { backend: "webgpu" });
+  for (const [s, route] of Object.entries(routes)) {
+    await writeFile(join(dir, s + ".png"), pictures[route]);
+    await json(s + ".backend.json", sessions(route));
+  }
+  const file = join(root, "report.json"), report = reportFor(await compareCase(c, dir));
+  report.at = new Date(Date.now() - 60000).toISOString();
+  await writeFile(file, JSON.stringify(report));
+  const audit = async () => {
+    const end = new Date(Date.now() + 1000);
+    await utimes(file, end, end);
+    const result = await auditRun(file, expected);
+    return { replayed: result.replayedCases, issues: result.issues.filter(s => s.startsWith("upscale ")) };
+  };
+  return { root, dir, report, json, audit };
+}
+// What the recorder writes when the CPU finishes after the faster routes are refused.
+const sessions = route => route === "cpu"
+  ? [...["webgpu", "coreml"].map(r => ({ route: r, created: false, runs: 0, failed: true })), { route, created: true, runs: 1, failed: false }]
+  : [{ route, created: true, runs: 2, failed: false }];
+
+test("both upscale backend records are required and checked on their own", async t => {
+  for (const route of ["webgpu", "cpu"]) {
+    const { dir, json, audit, report } = await upscaleRun(t, { cli: route, "local-mcp": route });
+    assert.deepEqual(await audit(), { replayed: 1, issues: [] }, route);
+    const [good] = sessions(route).slice(-1);
+    for (const s of ["cli", "local-mcp"]) {
+      const name = s + ".backend.json";
+      await rm(join(dir, name));
+      assert.deepEqual(await audit(), { replayed: 0, issues: ["upscale missing " + name] });
+      for (const bad of [[], {}, null, good, [null], [{ ...good, runs: 0 }], [{ ...good, failed: true }], [{ ...good, created: false }],
+        [{ ...good, runs: "2" }], [{ ...good, note: "extra" }], [{ status: "skipped" }, good], [{ ...good, route: undefined }]]) {
+        await json(name, bad);
+        assert.deepEqual(await audit(), { replayed: 0, issues: ["upscale invalid " + name] }, JSON.stringify(bad));
+      }
+      // A sound record that names another route does not match the report or the picture.
+      for (const other of ["webgpu", "cpu", "coreml"].filter(r => r !== route)) {
+        await json(name, [{ ...good, route: other }]);
+        const { replayed, issues } = await audit();
+        assert.equal(replayed, 0);
+        assert.ok(issues.includes("upscale saved photo or default differs"), other);
+      }
+      await json(name, sessions(route));
+    }
+    assert.deepEqual(await audit(), { replayed: 1, issues: [] });
+    assert.equal(report.cases[0].photos.outputs.cli.backend, route);
+  }
+});
+
+test("a command on the GPU and local MCP on the CPU each meet their own pin, and their pair still fails", async t => {
+  const { root, report, json, audit } = await upscaleRun(t, { cli: "webgpu", "local-mcp": "cpu" });
+  const [row] = report.cases, { outputs } = row.photos;
+  assert.deepEqual(["cli", "local-mcp"].map(s => [outputs[s].backend, outputs[s].pixelMatch]), [["webgpu", true], ["cpu", true]]);
+  const mixed = await audit();
+  assert.ok(!mixed.issues.some(s => /photo|backend/.test(s)), mixed.issues.join());
+  assert.ok(mixed.issues.includes("upscale cli:local-mcp invalid pixel_mae"));
+  assert.equal(row.pairs.find(p => p.pair === "cli:local-mcp").match, 0);
+  // The failed run is archived with both records.
+  await mkdir(join(root, "in"));
+  await copyFile(new URL("../scripts/parity/upscale-text.png", import.meta.url), join(root, "in", PARITY_CASES.upscale.input.file));
+  const { dir, omitted } = await saveFailure(join(root, "archive"), root, PARITY_CASES.upscale, report, "comparison failed");
+  assert.deepEqual(omitted, []);
+  const ffmpeg = !spawnSync("ffmpeg", ["-version"]).error;
+  assert.deepEqual((await auditFailure(dir)).issues, ffmpeg ? [] : ["input decode failed or ffmpeg unavailable"]);
+  // Swapping the two records cannot make either picture pass.
+  await json("cli.backend.json", sessions("cpu"));
+  await json("local-mcp.backend.json", sessions("webgpu"));
+  assert.ok((await audit()).issues.includes("upscale saved photo or default differs"));
 });
 
 test("reported success cannot hide missing extra saves or a metric beyond its own runtime limit", () => {

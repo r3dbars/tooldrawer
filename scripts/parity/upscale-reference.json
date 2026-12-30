@@ -7,19 +7,19 @@
   "web": {
     "width": 960,
     "height": 720,
-    "sha256": "6676dfe95c4205952b5563e493bd5fb3ba47da265981817349d257de875dc35e"
+    "sha256": "58b7f4a7aabb14cec2ede780d4f47bdd3304104930de29c0f767166008cb6e65"
   },
   "panel": {
     "width": 960,
     "height": 720,
-    "sha256": "6676dfe95c4205952b5563e493bd5fb3ba47da265981817349d257de875dc35e"
+    "sha256": "58b7f4a7aabb14cec2ede780d4f47bdd3304104930de29c0f767166008cb6e65"
   },
   "package": {
     "width": 960,
     "height": 720,
     "backends": {
-      "webgpu": "c96a63905cf139cabf7f650d28e92f851d90ab9d55e5eabc51486e7dffacd5c4",
-      "cpu": "074e6c0cc9f64e0451a6bb5b1d2f3a0f82eef125d9b96f36acc78969953c63c1",
+      "webgpu": "bbf667da0a9d1f7f570ac95785cc31f313b61fcccc97dc64cc4ae0d245761c1c",
+      "cpu": "967726abe00568421d5a690c93f959c65b16dbbe8279109b1f0f3dffaf091508",
       "coreml": null
     }
   }

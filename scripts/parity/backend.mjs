@@ -34,11 +34,17 @@ export function watchSessions(InferenceSession, save) {
   return () => { InferenceSession.create = create; };
 }
 
+// A record as watchSessions writes it, and nothing else.
+const session = s => s !== null && typeof s === "object" && Object.keys(s).sort().join() === "created,failed,route,runs" &&
+  typeof s.route === "string" && typeof s.created === "boolean" && typeof s.failed === "boolean" &&
+  Number.isSafeInteger(s.runs) && s.runs >= 0 && (s.created || !s.runs);
+
 // The package opens the next route only after giving up on the one before, so a saved picture came
 // from the last session asked for. Anything unclear is undefined, which no reference matches.
 export function finishedBackend(sessions) {
-  const last = Array.isArray(sessions) ? sessions.at(-1) : undefined;
-  if (last?.created === true && last.runs > 0 && last.failed === false && typeof last.route === "string") return last.route;
+  if (!Array.isArray(sessions) || !sessions.every(session)) return;
+  const last = sessions.at(-1);
+  if (last?.runs && !last.failed) return last.route;
 }
 
 if (process.env.PARITY_BACKEND) {
