@@ -376,7 +376,7 @@ export async function prepareOriginModels(folder, toolTitle, pins, options = {})
     const { cached } = asset, dir = originCacheDir(folder), name = model.sha256 + ".bin";
     let { path } = asset;
     // A fallback directory may disappear after preparation.
-    if (cached && !options.offline && path !== join(dir, name) && path !== join(getCacheDir(), name)) {
+    if (cached && path !== join(dir, name) && path !== join(getCacheDir(), name)) {
       options.signal?.throwIfAborted();
       path = await saveModel(dir, model.sha256, asset.bytes);
     }

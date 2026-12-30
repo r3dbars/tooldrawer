@@ -91,12 +91,25 @@ for (const loader of ["fetchAsset", "fetchOriginModel"]) {
   });
 }
 
-test("preparation survives removing the QA fallback", async t => {
+for (const offline of [true, false]) test(`preparation survives removing the QA fallback (offline=${offline})`, async t => {
   const { load, calls } = await fixture(t, "fetchOriginModel", () => assert.fail("network"));
   const qa = process.env.QA_MODEL_DIR;
   await fs.writeFile(join(qa, pin.sha256 + ".bin"), raw);
   process.env.TOOLDRAWER_CACHE_DIR = join(qa, "primary");
-  await prepareOriginModels("fixture", "Fixture", { losslessFixture: manifest.losslessFixture });
+  const prepare = () => prepareOriginModels("fixture", "Fixture", { losslessFixture: manifest.losslessFixture }, { offline });
+  const rename = fs.rename;
+  const mock = t.mock.method(fs, "rename", async (from, to) => {
+    if (to.endsWith(pin.sha256 + ".bin")) throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(prepare(), { code: "cache_error" });
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  await prepare();
   process.env.QA_MODEL_DIR = join(qa, "empty");
   assert.deepEqual((await load(true)).bytes, raw);
   assert.deepEqual(calls, []);
