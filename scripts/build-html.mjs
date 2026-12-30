@@ -376,7 +376,7 @@ async function runBuild({ force = false } = {}) {
     const [
       { toolSwitch, soundSwitch },
       { compactChat, chatIdentifiers, CHAT_COMPACT_OPTIONS, packManifestModule, createChatPrunePlugin },
-      { siteAssets },
+      { siteAssets, inter, interDisplay },
       { buildEditVideo }, { buildMediaTools }, { buildCopyChecks },
       { extractStudioNeeds, buildDrawerToolAssets, buildGuidePayloads, buildPackedChatDrawers, createWebsiteSplitPlugin },
       { projectLinks }, { wordmarkSvg, iconSvg }, { directoryIds },
@@ -650,14 +650,14 @@ async function runBuild({ force = false } = {}) {
     // Every replacement must find its text. One that finds nothing would ship an unfinished page.
     const fill = (html, ...pairs) => pairs.reduce((out, [from, to]) => patch(out, "src/ui/template.html", from, to), html);
     const tpl = fill(ui("template.html"), ["{{drawer}}", ui("drawer.html")], ["{{drawer-css}}", ui("drawer.css")],
-      ["{{tool-switch}}", toolSwitch], ["{{sound-switch}}", soundSwitch]);
+      ["{{tool-switch}}", toolSwitch], ["{{sound-switch}}", soundSwitch], ["/fonts/inter.woff2", inter.url]);
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);
     const theme = minifyCss(["apps", "picker", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
       .replace(/\.standalone(?![\w-])/g, ".td-theme");
     // A chat app shows the panel at its own address, which has no /fonts folder.
-    const panelCss = patch(css, "src/ui/template.html", "url(/fonts/", "url(https://tooldrawer.app/fonts/") + theme;
+    const panelCss = patch(css, "src/ui/template.html", "url(" + inter.url, "url(https://tooldrawer.app" + inter.url) + theme;
     const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
     const styleTag = /<style>[\s\S]*?<\/style>/;
     const shell = compactHtml(tpl.replace(styleTag, "<style></style>"))
@@ -896,7 +896,7 @@ async function runBuild({ force = false } = {}) {
       ['<html lang="en">', '<html lang="en" data-theme="dark">'],
       ['name="theme-color" content="#ffffff"', 'name="theme-color" content="#050506"'],
       ["</head>", '<link rel="icon" href="/favicon.png"></head>'],
-      [styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`],
+      [styleTag, () => `<link rel="preload" as="font" href="${inter.url}" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`],
       [/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, ""]);
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
@@ -906,12 +906,13 @@ async function runBuild({ force = false } = {}) {
     const offline = await buildOfflineWorker({
       root, page: standalone, build: appBuild, script: "/tools.js?v=" + jsVersion, pages: Object.keys(websiteApps).map(id => "/" + id),
       files: Object.fromEntries([
+        [inter.url, inter.data], // This file is published after the worker is built.
         ["/tools.js?v=" + jsVersion, js], ["/tools.css?v=" + version, siteCss], ["/guides.js?v=" + guideVersion, guideJs],
         ...[...siteChunks.map(chunk => "/" + path.basename(chunk.path)), editVideo.path, mediaTools.path].map(name => [name, chunks[name]]),
         ...Object.entries(guidePayloads).map(([id, payload]) => [`/static/${guideDataVersion}/guides/${id}.json`, payload])]) });
     // Phase 1: publish chunks and versioned static assets additively before swapping html.generated.js,
     // then prune superseded files in Phase 3 after html.generated.js is atomically live.
-    const extraStatic = {};
+    const extraStatic = { [inter.file]: inter.data, [interDisplay.file]: interDisplay.data };
     for (const [file, data] of homeFiles) extraStatic[`home/${file}`] = data;
     for (const [id, payload] of Object.entries(guidePayloads)) extraStatic[`${guideDataVersion}/guides/${id}.json`] = payload;
     const { design: workerDesign, staticAssets, prune } = writeStaticFiles({
@@ -976,8 +977,7 @@ async function runBuild({ force = false } = {}) {
           "src/worker/html.generated.js",
           ...Object.keys(chunks).map(c => "public" + c),
           ...Object.values(staticAssets).flatMap(({ file }) => ["public" + file, "public" + file + ".br"]),
-          ...[...homeFiles.keys()].map(file => `public/${STATIC_DIR}/home/${file}`),
-          ...Object.keys(guidePayloads).map(id => `public/${STATIC_DIR}/${guideDataVersion}/guides/${id}.json`),
+          ...Object.keys(extraStatic).map(file => `public/${STATIC_DIR}/${file}`),
         ],
       });
     }

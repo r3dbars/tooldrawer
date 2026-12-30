@@ -3,7 +3,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { libraryVersion } from "./edit-video-runtime.mjs";
+import { FILES as runtime, libraryVersion } from "./edit-video-runtime.mjs";
 
 const sha256 = data => crypto.createHash("sha256").update(data).digest("hex"), sha12 = data => sha256(data).slice(0, 12);
 
@@ -21,7 +21,7 @@ export async function buildOfflineWorker({ root, page, build, script, pages, fil
   const result = await Bun.build({
     entrypoints: [path.join(root, "src/ui/offline-worker.js")],
     target: "browser", minify: true, write: false,
-    define: { __OFFLINE_BUILD__: JSON.stringify({ id: sha12(page + JSON.stringify(hashes) + build), build, libraries: libraryVersion(), script, pages, files: hashes }) },
+    define: { __OFFLINE_BUILD__: JSON.stringify({ id: sha12(page + JSON.stringify(hashes) + build), build, libraries: libraryVersion(), runtime, script, pages, files: hashes }) },
   });
   if (!result.success) throw new AggregateError(result.logs, "Offline worker build failed");
   const data = await result.outputs[0].text();

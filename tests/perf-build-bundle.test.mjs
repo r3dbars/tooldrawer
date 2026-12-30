@@ -188,6 +188,8 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
   assert.equal(gen.UI_HASH, sha(gen.UI_HTML, 8));
   assert.equal(gen.DIRECTORY_HASH, sha(gen.DIRECTORY_HTML, 8));
   assert.equal(gen.CSS_VERSION, sha(gen.TOOLS_CSS, 12));
+  const font = `/static/fonts/inter-${sha(fs.readFileSync(path.join(root, "public/fonts/inter.woff2")), 12)}.woff2`;
+  assert.ok(gen.TOOLS_CSS.includes(`url(${font})`));
   assert.equal(gen.JS_VERSION, sha(gen.TOOLS_JS, 12));
   assert.equal(gen.GUIDE_VERSION, sha(gen.GUIDE_JS, 12));
 
@@ -203,8 +205,8 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     assert.ok(cssText.includes(".studio") && cssText.includes(".transport"), `${name} decompressed CSS incomplete`);
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
     assert.equal(scripts.length, 2, `${name} should have style loader + inline app script`);
-    assert.match(cssText, /url\("?https:\/\/tooldrawer\.app\/fonts\/inter\.woff2/, `${name} must load the font from the site: a chat app has none`);
-    assert.doesNotMatch(cssText, /url\("?\/fonts\//, `${name} asks the chat app for a font`);
+    assert.ok(cssText.includes(`url(https://tooldrawer.app${font})`), `${name} must load the font from the site: a chat app has none`);
+    assert.doesNotMatch(cssText, /url\("?\/(?:static\/)?fonts\//, `${name} asks the chat app for a font`);
     // embedded.js reads globalThis.toolDrawerStyles. A top-level const would not
     // be visible there, so the panel would report its unstyled 0 px height first.
     assert.match(scripts[0], /^globalThis\.toolDrawerStyles=/, `${name} style loader must publish its promise`);
@@ -251,7 +253,7 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     assert.ok(page.includes('<meta name="theme-color" content="#050506">'), "the browser's bar is as dark as the page");
     assert.ok(page.includes('id="tool-guide"'));
     // The font starts downloading with the page instead of after tools.css.
-    const preload = page.indexOf('<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>');
+    const preload = page.indexOf(`<link rel="preload" as="font" href="${font}" type="font/woff2" crossorigin>`);
     assert.ok(preload > 0 && preload < page.indexOf("/tools.css"), "tool pages should preload Inter before tools.css");
     assert.ok(!page.includes("<!--TOOL_GUIDE-->"));
   }

@@ -78,7 +78,7 @@ function device(network = path => get(path)) {
     if (!d.online || d.limit-- <= 0) throw new TypeError("Failed to fetch");
     return url.origin === SITE ? d.network(url.pathname + url.search) : new Response("library " + url.pathname);
   }
-  d.start = (source = code, search = "") => {
+  d.start = (source = code, search = "?manual") => {
     const on = {}, waits = [];
     const self = { location: { origin: SITE, search }, addEventListener: (name, fn) => { on[name] = fn; }, skipWaiting: async () => {}, clients: { claim: async () => {} }, registration: { active: d.active } };
     vm.runInNewContext(source, { self, caches, fetch, crypto, Response, Headers, Request, URL, TextDecoder, Uint8Array, Error, Object, Array, Promise, JSON, Date, Set, RegExp, setTimeout, clearTimeout });
@@ -131,6 +131,26 @@ test("after an install every tool page and script opens with the network cut", a
   }
   assert.equal(await (await sw.ask("/tools.js?v=" + gen.JS_VERSION)).text(), withBuildFiles(gen).TOOLS_JS);
   await assert.rejects(sw.ask("/privacy", page), /Failed to fetch/);
+});
+
+test("a restarted tool loads the exact preloaded font offline", async () => {
+  const d = device();
+  await d.start().install();
+  d.online = false;
+  const sw = d.start();
+  const html = await (await sw.ask("/voice", page)).text();
+  const font = html.match(/as="font" href="([^"]+)"/)[1];
+  const bytes = readFileSync(new URL("public/fonts/inter.woff2", root));
+  assert.equal(font, `/static/fonts/inter-${sha(bytes).slice(0, 12)}.woff2`);
+  assert.deepEqual(d.asked.filter(url => url.endsWith(".woff2")), [SITE + font]);
+  const sheet = html.match(/rel="stylesheet" href="([^"]+)"/)[1];
+  assert.equal(sheet, "/tools.css?v=" + gen.CSS_VERSION);
+  const css = await (await sw.ask(sheet)).text();
+  assert.ok(css.includes(`url(${font})`));
+  assert.deepEqual(Buffer.from(await (await sw.ask(font)).arrayBuffer()), bytes);
+  assert.equal(sw.ask("https://example.com" + font), undefined);
+  d.stores.get(d.shells()[0]).get(SITE + font).bytes[0] ^= 1;
+  await assert.rejects(sw.ask(font), /Failed to fetch/);
 });
 
 test("reports, files, models and other methods are never touched", async () => {
@@ -193,12 +213,30 @@ test("an install that stops halfway counts for nothing, and the next one goes on
   assert.deepEqual(d.asked.filter(url => had.includes(url)), []);
 });
 
-test("a file with other bytes, or a page of another build, is never saved", async () => {
+test("a file with other bytes is never saved", async () => {
   const wrong = device(path => path.startsWith("/tools.css") ? new Response("other") : get(path));
   await assert.rejects(wrong.start().install(), /Wrong bytes for \/tools\.css/);
-  const mixed = device(path => path === "/voice" ? new Response('<script src="/tools.js?v=000000000000">') : get(path));
-  await assert.rejects(mixed.start().install(), /another build/);
-  assert.deepEqual([...wrong.shells(), ...mixed.shells()], []);
+  assert.deepEqual(wrong.shells(), []);
+});
+
+test("install and refresh reject a page with a different script, stylesheet or font", async () => {
+  const html = await (await get("/voice")).text();
+  for (const url of ["/tools.js?v=" + gen.JS_VERSION, "/tools.css?v=" + gen.CSS_VERSION, gen.DESIGN.font]) {
+    const changed = html.replace(url, url.replace(/[0-9a-f]{12}/, "000000000000"));
+    assert.notEqual(changed, html, url);
+    const mixed = path => path === "/voice" ? new Response(changed) : get(path);
+    const d = device(mixed);
+    await assert.rejects(d.start().install(), /another build/, url);
+    assert.deepEqual(d.shells(), []);
+
+    d.network = get;
+    const sw = d.start();
+    await sw.install();
+    d.network = mixed;
+    await sw.send({ keep: [], page: "/voice" });
+    d.online = false;
+    assert.equal(sha(await (await d.start().ask("/voice", page)).text()), sha(html), url);
+  }
 });
 
 test("a damaged saved file is not used, and the next visit repairs it", async () => {
@@ -240,7 +278,8 @@ test("a shell that lost its completion marker cannot shadow the last complete pa
   const d = device();
   await d.start().install();
   const sw = d.start(other());
-  d.network = path => path === "/voice" ? new Response(`<script src="/tools.js?v=${gen.JS_VERSION}"></script>partial`) : get(path);
+  const partial = (await (await get("/voice")).text()) + "partial";
+  d.network = path => path === "/voice" ? new Response(partial) : get(path);
   await sw.install();
   await d.stores.get("td-offline-shell-ffffffffffff").delete("/td-offline-complete");
   d.online = false;
@@ -265,6 +304,32 @@ const runtimeSite = build => path => path.startsWith("/edit-video-runtime/")
   ? videoRuntime(new URL(path, SITE), new Request(SITE + path), build, gen.VIDEO_LIBRARIES, () => new Response("worker " + build))
   : get(path);
 const moments = build => SITE + "/edit-video-runtime/moments-worker.js?v=" + build;
+
+test("an incomplete page or missing video worker leaves the last offline build usable", async () => {
+  const old = gen.APP_BUILD, next = "aaaaaaaaaaaa";
+  const d = device(runtimeSite(old)), first = d.start();
+  await first.install();
+  await first.send({ keep: [moments(old)] });
+  const complete = d.shells();
+  const upgrade = other().replace(`build:"${old}"`, `build:"${next}"`);
+  const html = await (await get("/voice")).text();
+  assert.ok(html.includes("</html>"));
+  d.network = path => path === "/voice" ? new Response(html.split("</html>")[0]) : runtimeSite(next)(path);
+  await assert.rejects(d.start(upgrade).install(), /Incomplete tool page/);
+  assert.deepEqual(d.shells(), complete);
+  d.network = path => path === "/voice" ? new Response(html.replace('id="drawerList"', "")) : runtimeSite(next)(path);
+  await assert.rejects(d.start(upgrade).install(), /Incomplete tool page/);
+  assert.deepEqual(d.shells(), complete);
+  d.network = path => SITE + path === moments(next) ? new Response("") : runtimeSite(next)(path);
+  await assert.rejects(d.start(upgrade).install(), /Wrong bytes/);
+  assert.deepEqual(d.shells(), complete);
+  d.network = path => SITE + path === moments(next) ? new Response("missing", { status: 404 }) : runtimeSite(next)(path);
+  await assert.rejects(d.start(upgrade).install(), /HTTP 404/);
+  assert.deepEqual(d.shells(), complete);
+  d.online = false;
+  assert.equal(await (await first.ask(moments(old))).text(), "worker " + old);
+  assert.equal(await (await first.ask("/voice", page)).text(), html);
+});
 
 test("two open tabs keep their own script and video worker through upgrade and rollback", async () => {
   const old = gen.APP_BUILD, next = "aaaaaaaaaaaa", js = withBuildFiles(gen).TOOLS_JS;
@@ -326,9 +391,9 @@ test("Clear cache wins over a second tab's queued save and a restarted controlle
 
 test("an automatic first install checks the model again after the worker script arrives", async () => {
   const d = device(), model = { bucket: compactBucket, urls: [webUpscaler.url] };
-  for (const installModel of [null, model]) {
+  for (const search of ["", "?auto"]) for (const installModel of [null, model]) {
     // With and without a broadcast, the page may still have its old keys.
-    const sw = d.start(code, "?auto");
+    const sw = d.start(code, search);
     const installing = sw.install();
     await sw.send({ installModel });
     await assert.rejects(installing, /Offline save cancelled/);

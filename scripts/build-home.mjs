@@ -16,7 +16,7 @@ const hash = bytes => createHash("sha256").update(bytes).digest("hex").slice(0, 
 // Preserve the required spaces around arithmetic in nested calc() expressions.
 const minifyCss = source => transformSync(source, {loader: "css", minifyWhitespace: true}).code;
 
-export async function buildHome() {
+export async function buildHome(displayFont) {
   const files = new Map();
   const asset = file => {
     const bytes = readFileSync(file);
@@ -26,7 +26,7 @@ export async function buildHome() {
   };
   const replace = (body, folder) => body.replace(/asset:([\w./-]+)/g, (_, name) => asset(join(folder, "assets", name)));
   const css = file => replace(readFileSync(join(root, file), "utf8"), dirname(join(root, file)));
-  const styles = minifyCss([css("base.css").replace("inter-display.woff2", "/fonts/inter-display.woff2"),
+  const styles = minifyCss([css("base.css").replace("inter-display.woff2", displayFont),
     css("parts/header/style.css"), css("chapters/open/style.css")].join("\n"));
   const chapters = order.slice(1);
   const extraCss = minifyCss(chapters.map(id => css("chapters/" + id + "/style.css")).join("\n"));

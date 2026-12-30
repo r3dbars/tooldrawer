@@ -17,13 +17,14 @@
 import { isOfflineCode, RUNTIME } from "../tools/offline-code.js";
 import { stillSaved } from "./offline.js";
 
-// scripts/build-html.mjs fills this in: { id, build, libraries, script, pages, files }.
+// scripts/build-html.mjs fills this in: { id, build, libraries, runtime, script, pages, files }.
 const BUILD = __OFFLINE_BUILD__;
+const PAGE_LINKS = Object.keys(BUILD.files).filter(url => url.startsWith("/tools.css?v=") || url.startsWith("/static/fonts/"));
 const PREFIX = "td-offline-", SHELLS = PREFIX + "shell-", SHELL = SHELLS + BUILD.id, CODE = PREFIX + "code-v1";
 const DONE = "/td-offline-complete", HASH = "x-td-sha256";
 // An old shell must not reopen a generator preview after its route closes.
 const offlinePage = path => path !== "/generate-image" && /^\/[a-z0-9-]+$/.test(path);
-const FILE = /^\/(?:(?:chunk|edit-video-local|media-tools-local)-[\w-]+\.js|tools\.(?:js|css)|guides\.js|static\/[0-9a-f]+\/guides\/[\w-]+\.json|fonts\/[\w-]+\.woff2)$/;
+const FILE = /^\/(?:(?:chunk|edit-video-local|media-tools-local)-[\w-]+\.js|tools\.(?:js|css)|guides\.js|static\/[0-9a-f]+\/guides\/[\w-]+\.json|static\/fonts\/[\w-]+-[0-9a-f]{12}\.woff2|fonts\/[\w-]+\.woff2)$/;
 const origin = self.location.origin;
 
 async function digest(bytes) {
@@ -43,7 +44,7 @@ async function read(cache, address, wanted) {
   const hit = await cache.match(address, { ignoreVary: true });
   if (!hit) return;
   const bytes = await hit.arrayBuffer().catch(() => null), hash = hit.headers.get(HASH);
-  if (bytes && hash && !staleRuntime(address, hit) && (!wanted || wanted === hash) && await digest(bytes) === hash) return new Response(bytes, { headers: hit.headers });
+  if (bytes?.byteLength && hash && !staleRuntime(address, hit) && (!wanted || wanted === hash) && await digest(bytes) === hash) return new Response(bytes, { headers: hit.headers });
   await cache.delete(address, { ignoreVary: true });
 }
 
@@ -65,7 +66,7 @@ async function save(cache, address, wanted) {
     if (response.status !== 200 || response.redirected) throw missing(response.status);
     if (staleRuntime(address, response)) throw Error("Video runtime is from another build");
     const bytes = await response.arrayBuffer(), hash = await digest(bytes);
-    if (!wanted || wanted === hash) return write(cache, address, bytes, response.headers, hash);
+    if (bytes.byteLength && (!wanted || wanted === hash)) return write(cache, address, bytes, response.headers, hash);
   }
   throw Error("Wrong bytes for " + new URL(address, origin).pathname);
 }
@@ -74,9 +75,12 @@ async function savePage(cache, path) {
   const response = await fetch(path, { cache: "no-cache", credentials: "omit", headers: { accept: "text/html" } });
   if (response.status !== 200 || response.redirected) throw missing(response.status);
   const bytes = await response.arrayBuffer();
-  // During a release the site can already answer with another build's page, whose
-  // files are not in this bucket. Only a tool page names this script.
-  if (!new TextDecoder().decode(bytes).includes(`src="${BUILD.script}"`)) throw Error("Page is from another build");
+  // A font update can change both links without changing the script.
+  const html = new TextDecoder().decode(bytes);
+  if (!html.includes(`src="${BUILD.script}"`) || PAGE_LINKS.some(url => !html.includes(`href="${url}"`))) {
+    throw Error("Page is from another build");
+  }
+  if (!html.includes('id="drawerList"') || !html.includes('id="tool-panels"') || !html.includes("</html>")) throw Error("Incomplete tool page");
   await write(cache, path, bytes, response.headers, await digest(bytes));
 }
 
@@ -119,11 +123,13 @@ async function saveShell(cache, code) {
   // A video tool's worker changes with the build. Bring the ones in use up to date.
   const runtime = new Set();
   for (const { url } of await code.keys()) {
-    const { pathname } = new URL(url);
-    if (new URL(url).origin === origin && RUNTIME.test(pathname)) runtime.add(pathname + "?v=" + (/worker\.js$/.test(pathname) ? BUILD.build : BUILD.libraries));
+    const { origin: source, pathname } = new URL(url);
+    // Skip retired files. A missing file still shipped by this build must stop the update.
+    if (source !== origin || !RUNTIME.test(pathname) || !BUILD.runtime.includes(pathname.split("/").pop())) continue;
+    runtime.add(pathname + "?v=" + (/worker\.js$/.test(pathname) ? BUILD.build : BUILD.libraries));
   }
   await each(runtime, async address => {
-    if (!await read(code, address)) await save(code, address).catch(error => { if (!error.missing) throw error; });
+    if (!await read(code, address)) await save(code, address);
   });
   await cache.put(DONE, Response.json({ at: Date.now(), build: BUILD.build, libraries: BUILD.libraries }));
 }
@@ -222,7 +228,7 @@ let confirmInstall;
 const requestedModel = new Promise(resolve => { confirmInstall = resolve; });
 
 self.addEventListener("install", event => event.waitUntil(inTurn(async () => {
-  if (!self.registration.active && self.location.search === "?auto") {
+  if (!self.registration.active && self.location.search !== "?manual") {
     const timer = setTimeout(() => confirmInstall(null), 3000);
     const model = await requestedModel;
     clearTimeout(timer);
