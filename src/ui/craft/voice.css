@@ -25,18 +25,14 @@
   }
 }
 
-/* Sticky playback covers the editor or the open voice list in landscape.
-   Keep Play in view on phones and keep the desktop keyboard order on taller windows. */
-@media screen and (orientation: landscape) and (max-height: 600px) {
+/* Put playback above the script so it cannot cover the voice picker on touch screens. */
+@media screen and (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
   body.standalone #app [data-panel="voice"]:not([hidden]) {
-    & > .transport { position: static; z-index: auto; box-shadow: none }
+    display: flex;
+    flex-direction: column;
+    & > .transport { order: -2; position: static; z-index: auto; box-shadow: none }
+    & > .deck { order: -1 }
     & .voice-row button { scroll-margin-bottom: 0 }
-    @media (max-height: 510px), (pointer: coarse) {
-      display: flex;
-      flex-direction: column;
-      & > .transport { order: -2 }
-      & > .deck { order: -1 }
-    }
   }
 }
 

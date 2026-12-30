@@ -57,6 +57,15 @@ test("@mobile @iphone @voice landscape playback stays clear of the script and vo
       await expect(main.locator(".voices")).toHaveJSProperty("open", open);
       const bar = await main.locator(".transport").boundingBox();
       expect(bar.y + bar.height).toBeLessThanOrEqual(height + 1);
+      const overlaps = await main.evaluate(panel => {
+        const bar = panel.querySelector(".transport").getBoundingClientRect();
+        return [...panel.querySelectorAll("#v-editBtn, #v-examples, .voices summary, .voice-row button, .deck")]
+          .filter(el => {
+            const r = el.getBoundingClientRect();
+            return r.width && r.height && Math.min(bar.bottom, r.bottom) - Math.max(bar.top, r.top) > 1;
+          }).map(el => el.id || el.className);
+      });
+      expect(overlaps).toEqual([]);
       for (const selector of ["#v-editBtn", "#v-examples", ".voices", ".deck"]) {
         const box = await main.locator(selector).boundingBox();
         expect(bar.y + bar.height, selector).toBeLessThanOrEqual(box.y + 1);

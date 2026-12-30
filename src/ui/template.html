@@ -610,6 +610,12 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
   :where(.standalone) :is(#v-reader,#v-editor){max-height:78px;min-height:62px}
   :where(.standalone) .transport{padding-block:8px}
 }
+@container (max-width:531px){
+  @media (max-height:420px) and (orientation:landscape){
+    :where(.standalone) [data-panel="voice"]{display:flex;flex-direction:column}
+    :where(.standalone) [data-panel="voice"] .transport{order:-1}
+  }
+}
 @media(min-width:600px){
   .intro:has(.sw-ico img:not([hidden])):has(p:empty){min-height:var(--tile);align-content:center}
 }
