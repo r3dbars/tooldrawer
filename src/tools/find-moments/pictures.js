@@ -32,12 +32,15 @@ export async function fileSpan(file) {
   }
 }
 
-/** The picture that is on screen at a time, to be closed, and since when. Null when the file cannot be read. */
-export async function pictureAt(file, sec) {
+/**
+ * The picture that is on screen at a time, to be closed, and since when. `start` is the player's time for
+ * the video's own zero, and is counted in the answer. Null when the file cannot be read.
+ */
+export async function pictureAt(file, sec, start = 0) {
   return readPictures(file, async (sink, origin) => {
     const sample = await sink.getSample(origin + sec + 0.001);
     if (!sample) return null;
-    return { sample, from: sample.timestamp - origin };
+    return { sample, from: start + sample.timestamp - origin };
   }).catch(() => null);
 }
 

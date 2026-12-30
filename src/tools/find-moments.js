@@ -275,7 +275,7 @@ export async function runFindMoments(ctx, files) {
   const stage = el("div", "fm-stage");
   const videoBox = el("div", "fm-video-box");
   videoBox.style.setProperty("--ratio", ratio);
-  const jumps = watchJumps(player, t => pictureSince(file, t - start, start), wsSignal);
+  const jumps = watchJumps(player, t => pictureSince(file, t - start, start), wsSignal, t => pictureAt(file, t - start, start));
   player.currentTime = start;
   player.muted = false;
   videoBox.append(player);
@@ -412,7 +412,7 @@ export async function runFindMoments(ctx, files) {
     // The picture on screen, wherever the line is. A clip that just stopped may still be moving there.
     await stopping;
     await jumps.done();
-    const { blob, time } = await captureFramePng(player, signal);
+    const { blob, time } = await captureFramePng(player, signal, jumps.cover);
     const stamp = formatTimestamp(time - start).replaceAll(":", "m") + "s";
     return { blob, name: outputName(file.name, `frame-${stamp}.png`, `frame-${stamp}.png`) };
   });
