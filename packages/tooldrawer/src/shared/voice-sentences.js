@@ -112,7 +112,7 @@ export function unreadableNote(text) {
 // Marks that only format a word: a pair that hugs it, or a link around it. A
 // lone * or _ and one inside a sum or a name (5 * 3, snake_case) is text.
 const MARKED_RE = /[*_`]|\]\(/;
-const LINK_RE = /!?\[([^[\]]*)\]\((?=[^()\s]*[/:#.])(?:[^()\s]|\([^()\s]*\))+(?: "[^"]*")?\)/g;
+const LINK_RE = /!?\[([^[\]]*)\]\((?=[^()\s]*[/:#.])(?:[^()\s]|\([^()\s]*\))+(?: (?:"[^"]*"|'[^']*'))?\)/g;
 const CODE_RE = /(`+)([^`]+)\1(?!`)/g;
 const [STAR_RE, UNDERSCORE_RE] = ["*", "_"].map(mark => new RegExp(
   `(^|[^\\p{L}\\p{N}_${mark}])([${mark}]{1,3})(?=[\\p{L}\\p{N}"'“‘([$€£#*_~])([^\\s${mark}](?:[^${mark}]*[^\\s${mark}])?)\\2(?![\\p{L}\\p{N}_${mark}])`, "gu"));

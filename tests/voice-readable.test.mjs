@@ -138,6 +138,16 @@ test("marks that only format the words are not read out, on screen or aloud", ()
   ]) words instanceof RegExp ? assert.match(said(text), words) : assert.equal(said(text), words, text);
 });
 
+test("a link is read by its words alone, with a title in either kind of quotes", () => {
+  for (const address of ["https://example.org/a", "https://example.org/a_(2020)", "paper.md", "#ice"]) for (const title of ["", ' "Report"', " 'Report'", ` 'The "big" report (2020)'`, ` "Ana's report"`]) {
+    assert.deepEqual(voiceParts(`Read [the report](${address}${title}) first. Then rest.`), ["Read the report first.", "Then rest."], address + title);
+    assert.deepEqual(voiceParts(`![A kite](${address}${title})`), ["A kite"], address + title);
+  }
+  // No link: a call, a remark, a title without its second quote.
+  for (const text of ["See [1](2 'two').", "Read the report (a 'draft') first.", "It's [late] (ask 'Ana')."]) assert.deepEqual(voiceParts(text), [text]);
+  assert.deepEqual(voiceParts("Read [one](a.md 'One') and [two](b.md 'Two'), it's 'fine'."), ["Read one and two, it's 'fine'."]);
+});
+
 test("the same characters stay when they are part of the text", () => {
   for (const text of ["5 * 3 = 15", "2*3*4 and 2**3", "snake_case and some_other_name", "-4 degrees", "It is -4 degrees.", "#1 rule", ">50% of us",
     "*required, *optional", "f(*args, **kwargs)", "Name: ____ Date: ____", "See [1] and [1](2).", "Price* and tax*", "C# and F#", "one | two", "Well - maybe"])
