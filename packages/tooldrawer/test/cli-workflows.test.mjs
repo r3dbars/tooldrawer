@@ -154,6 +154,14 @@ describe("saved results", () => {
     });
   }
 
+  it("keeps the transcript in the reply when nothing was saved", async () => {
+    const { body } = await json(["transcribe", "memo.wav", "--json"]);
+    assert.equal(body.text, LONG);
+    assert.equal(body.srt, LONG);
+    assert.equal(body.path, null);
+    assertMatchesSchema("transcribe", body);
+  });
+
   it("find-moments --quiet prints only the saved report path and preserves --json", async (t) => {
     const path = "/out/board notes.json";
     t.mock.method(globalThis, "standIn", (name, { outputPath, onProgress }) => {
@@ -168,14 +176,6 @@ describe("saved results", () => {
     assert.equal(receipt.stderr, "");
     assert.equal(receipt.body.path, path);
     assert.equal(receipt.stdout, (await json([...save, "--json"])).stdout);
-  });
-
-  it("keeps the transcript in the reply when nothing was saved", async () => {
-    const { body } = await json(["transcribe", "memo.wav", "--json"]);
-    assert.equal(body.text, LONG);
-    assert.equal(body.srt, LONG);
-    assert.equal(body.path, null);
-    assertMatchesSchema("transcribe", body);
   });
 
   it("still prints the transcript to people", async () => {
