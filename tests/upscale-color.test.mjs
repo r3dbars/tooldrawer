@@ -79,3 +79,16 @@ test("hidden color under clear pixels does not reach the picture beside it", () 
   keepColor(two.input, two.out);
   for (let y = 0; y < 4 * H; y += 3) for (let x = 96; x < 4 * W; x += 3) assert.deepEqual(at(two.out, x, y), at(one.out, x, y));
 });
+
+test("a stroke drawn a little to one side gains a darker edge, not a gray smudge on the paper", () => {
+  // The photo has solid ink in one column and a quarter in the next. The model drew only the first.
+  const part = (x, y) => (x === 30 && y >= 10 && y < 30 ? INK : x === 31 && y >= 10 && y < 30 ? PAGE.map((c, i) => c + (INK[i] - c) / 4) : PAGE);
+  const { input } = drawn({ input: part }), out = new Uint8ClampedArray(W * H * 48);
+  for (let y = 0, k = 0; y < 4 * H; y++) for (let x = 0; x < 4 * W; x++, k += 3) out.set(x >> 2 === 30 && y >= 40 && y < 120 ? INK : PAGE, k);
+  keepColor(input, out);
+  const dark = x => PAGE[0] - at(out, x, 80)[0];
+  // Spread evenly over the paper, this was 26 at the edge and 38 beside it.
+  assert.ok(dark(124) > 40, `the edge is ${dark(124)} levels darker`);
+  for (const x of [126, 127, 128, 130]) assert.ok(dark(x) <= 20, `paper at ${x} is ${dark(x)} levels darker`);
+  assert.ok(dark(122) > 110, "the stroke keeps its ink");
+});
