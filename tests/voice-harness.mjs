@@ -40,7 +40,8 @@ export function createVoiceHarness(t, { chat = false, search = "", workerBehavio
       this.tagName = tag.toUpperCase();
       this.id = ""; this.dataset = {}; this._a = new Map(); this._l = new Map();
       this.classList = new CL(); this.hidden = false; this.disabled = false;
-      this.tabIndex = 0; this.value = ""; this.title = ""; this.style = {};
+      this.tabIndex = 0; this.value = ""; this.title = "";
+      this.style = { removeProperty(name) { delete this[name]; } };
       this.scrollTop = 0; this.scrollHeight = 120; this.clientHeight = 120; this.offsetHeight = 80; this.offsetWidth = 80;
       this.selectCalls = 0; this.selectionRanges = [];
     }

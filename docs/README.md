@@ -43,6 +43,8 @@ The [live catalog](https://tooldrawer.app/health) shows what ships today. If an 
 | [Model delivery](model-delivery.md) | Pinning, hosting, caching and fallback of model files |
 | [Model compression](model-compression.md) | Shrinking a model's download |
 | [Local runtime](local-runtime-plan.md) | Running models on GPU or CPU, desktop or phone |
+| [Device check](device-check-spec.md) | Deciding before a download whether this device can run a model |
+| [Model requirements](model-requirements.md) | Download size, memory and smaller variants of each model. The device check reads this table |
 | [Model benchmarks](model-benchmarks.md) | The local model scorecard |
 | [Open-model strategy](open-model-strategy.md) | What stays free on the device and what Pro is for |
 
