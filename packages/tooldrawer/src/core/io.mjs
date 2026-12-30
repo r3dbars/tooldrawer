@@ -170,6 +170,7 @@ export function outputFilePath(value) {
     throw inputError("The output filename ends in whitespace.", "Choose a filename without trailing whitespace.");
   }
   if (/[\\/](?:\.{1,2})?$/.test(value) || /[\\/]$/.test(path)) throw folderAsFileError();
+  if (Buffer.byteLength(parse(path).base) > 255) throw folderError({ code: "ENAMETOOLONG" });
   return path;
 }
 
@@ -182,7 +183,7 @@ function outputExistsError() {
 
 async function checkOutputTarget(target, { overwrite, inputPaths }) {
   const targetStat = await statOrNull(target);
-  if (!targetStat) return null;
+  if (!targetStat) return overwrite ? null : statOrNull(target, lstat);
   if (targetStat.isDirectory()) throw folderAsFileError();
   for (const input of [inputPaths].flat()) {
     if (typeof input !== "string" || !input.trim()) continue;
@@ -518,18 +519,11 @@ export const fileType = (path) => /\.([a-z][a-z0-9]{1,4})$/i.exec(path)?.[1].toL
 // whole graphemes and a stable identifier for inputs with a shared prefix.
 export function defaultOutputPath(inputPath, ending, folder = dirname(inputPath)) {
   const input = parse(inputPath);
-  if (Buffer.byteLength(input.name + ending) <= 255) return join(folder, input.name + ending);
   // Two spellings of the same input can straddle a volume's name limit.
   // Decide using the stored name. Keep named links and distinct files distinct.
   const { name, base } = lstatSync(inputPath, { throwIfNoEntry: false })?.isFile()
     ? parse(realpathSync.native(inputPath)) : input;
-  const target = join(folder, name + ending);
-  try {
-    statSync(target, { throwIfNoEntry: false });
-    return target;
-  } catch (err) {
-    if (err.code !== "ENAMETOOLONG") return target;
-  }
+  if (Buffer.byteLength(name + ending) <= 255) return join(folder, name + ending);
   const tail = "-" + sha256(base).slice(0, 12) + ending;
   let prefix = "";
   for (const { segment } of new Intl.Segmenter().segment(name)) {

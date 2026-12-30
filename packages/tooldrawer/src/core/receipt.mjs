@@ -107,6 +107,7 @@ function pickTyped(source, schema) {
   if (!source || typeof source !== "object" || Array.isArray(source)) return undefined;
   const picked = {};
   for (const [key, type] of Object.entries(schema)) {
+    if (key === "reason" && !BATCH_REASONS.includes(source[key])) continue;
     if (typeof source[key] === type) picked[key] = source[key];
   }
   return Object.keys(picked).length ? picked : undefined;
