@@ -7,6 +7,27 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const mock = new URL("./fixtures/stdio-worker.mjs", import.meta.url);
+
+test("cancelling while a tool loads prevents it from starting", { timeout: 10000 }, async t => {
+  const worker = fork(new URL("../src/job-worker.mjs", import.meta.url), {
+    execArgv: ["--import", mock.href], serialization: "advanced",
+  });
+  const exited = once(worker, "exit");
+  t.after(async () => {
+    if (worker.connected) worker.disconnect();
+    await exited;
+  });
+  const loading = once(worker, "message");
+  worker.send({ tool: "speak", options: { offline: true } });
+  const [started] = await Promise.race([loading, exited]);
+  assert.deepEqual(started, { loading: true });
+  const reply = once(worker, "message");
+  worker.send({ cancel: true });
+  const [message] = await Promise.race([reply, exited]);
+  assert.equal(message.error.name, "AbortError");
+  assert.equal(message.notes.row.err_code, "cancelled");
+});
+
 for (const stop of ["disconnect", "SIGTERM", "SIGINT"]) {
   test(`MCP worker discards an unfinished export on ${stop}`, {
     timeout: 10000,

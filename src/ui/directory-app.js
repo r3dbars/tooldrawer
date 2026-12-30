@@ -666,7 +666,10 @@ export class App {
       const cancel = reason => {
         if (received) return;
         this._progressHandlers.delete(id);
-        this._sendNotification({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: id, reason: String(reason) } })
+        // The transport may still be posting to "*" during initialization.
+        const params = { requestId: id };
+        if (request.method !== "ui/initialize") params.reason = String(reason);
+        this._sendNotification({ jsonrpc: "2.0", method: "notifications/cancelled", params })
           .catch(error => this._onerror(new Error(`Failed to send cancellation: ${error}`)));
         reject(reason instanceof SdkError ? reason : new SdkError("REQUEST_TIMEOUT", String(reason)));
       };
