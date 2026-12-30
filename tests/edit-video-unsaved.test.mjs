@@ -536,6 +536,26 @@ async function captionSaves(t, accept = () => true) {
   return { ...panel, saved, finishFonts };
 }
 
+test("a failed repaint and export cannot revive the previous style", async t => {
+  const clearRect = t.mock.fn();
+  const g = Object.create(new Element("canvas").getContext(), {
+    clearRect: { value: clearRect },
+  });
+  t.mock.method(Element.prototype, "getContext", () => g);
+  const { button, save, saved, finishFonts, leaving } = await captionSaves(t);
+  await save();
+  await finishFonts(true);
+  clearRect.mock.mockImplementationOnce(() => { throw Error("repaint"); });
+  assert.throws(() => button("Editorial").click(), /repaint/);
+  fake.hold = () => { throw Error("encode"); };
+  await save();
+  assert.deepEqual(saved, ["system-ui/system-ui"]);
+  assert.equal(leaving(), true);
+  fake.hold = null;
+  await save();
+  assert.deepEqual(saved, ["system-ui/system-ui", "Georgia/Georgia"]);
+});
+
 test("Save video replaces cached fallback captions when the font arrives", async t => {
   const { save, saved, exports, finishFonts, leaving, pass, cleared } = await captionSaves(t);
   await save();

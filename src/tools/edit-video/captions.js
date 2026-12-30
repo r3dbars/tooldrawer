@@ -188,7 +188,7 @@ function editor(ctx, file, words, length) {
   function select() {
     [...grid.children].forEach((b, i) => b.setAttribute("aria-pressed", i === style));
     [...palette.children].forEach((b, i) => b.setAttribute("aria-pressed", i === tints[style]));
-    preview();
+    changed();
   }
   grid.setAttribute("role", "group");
   grid.setAttribute("aria-label", "Caption style");
@@ -197,7 +197,6 @@ function editor(ctx, file, words, length) {
       if (style === i) return;
       style = i;
       select();
-      changed();
     });
     pick.className = "cc-pick";
     const face = el("div", "cc-face"), canvas = el("canvas");
@@ -215,9 +214,8 @@ function editor(ctx, file, words, length) {
     const swatch = button("", () => {
       if (tints[style] === i) return;
       tints[style] = i;
-      thumbnail(style);
       select();
-      changed();
+      thumbnail(style);
     });
     swatch.className = "cc-color";
     swatch.setAttribute("aria-label", name);
