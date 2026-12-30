@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { NO_MCP, claudeEnv } from "../claude-env.mjs";
 import { DIMENSIONS, tdqs, tier, round1 } from "./rubric.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -77,10 +78,10 @@ export { toolMessage };
 function runClaude(system, message, model) {
   return new Promise((resolve, reject) => {
     const child = execFile("claude", [
-      "-p", "--model", model, "--system-prompt", system, "--tools", "", "--strict-mcp-config",
+      "-p", "--model", model, "--system-prompt", system, "--tools", "", ...NO_MCP,
       "--no-session-persistence", "--output-format", "json",
       // Run outside the repo so project instructions do not reach the judge.
-    ], { cwd: os.tmpdir(), maxBuffer: 8 * 1024 * 1024, timeout: 180000 }, (error, stdout) => {
+    ], { cwd: os.tmpdir(), env: claudeEnv(), maxBuffer: 8 * 1024 * 1024, timeout: 180000 }, (error, stdout) => {
       if (error) return reject(error);
       try {
         const outer = JSON.parse(stdout);
