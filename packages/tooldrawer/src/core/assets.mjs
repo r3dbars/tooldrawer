@@ -332,11 +332,16 @@ async function downloadBufferImpl(
             ), "size_mismatch");
           }
           chunks.push(value);
-          if (file) {
+          // Finish short writes so the next chunk cannot leave a gap in the saved prefix.
+          let offset = 0;
+          while (file && offset < value.length) {
+            signal?.throwIfAborted();
             try {
-              await file.write(value, 0, value.length, start + loaded);
+              const { bytesWritten } = await file.write(value, offset, value.length - offset, start + loaded + offset);
+              if (bytesWritten === 0) throw new Error("Could not write the partial download.");
+              offset += bytesWritten;
             } catch {
-              // No room to keep it. The download goes on in memory.
+              // Discard the partial and continue the download in memory.
               await file.close().catch(() => {});
               file = null;
               await removeFile(partial);

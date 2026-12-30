@@ -2087,10 +2087,11 @@ async function executeCli(args, io, runtime = {}) {
       }
 
       case "identify-speakers": {
-        const { values, positionals } = parseArgs({
+        const { values, positionals, tokens } = parseArgs({
           args: rest,
           strict: true,
           allowPositionals: true,
+          tokens: true,
           options: {
             out: { type: "string", short: "o" },
             format: { type: "string" },
@@ -2126,13 +2127,12 @@ async function executeCli(args, io, runtime = {}) {
 
         const maxSpeakers = parseFiniteNumber(values["max-speakers"], "--max-speakers", schema.maxSpeakers);
         const minTurnSec = parseFiniteNumber(values["min-turn"], "--min-turn", schema.minTurnSec);
-        const speakerNamesList = [];
-        if (values.speakers !== undefined) {
-          speakerNamesList.push(...values.speakers.split(",").map((s) => s.trim()).filter(Boolean));
-        }
-        if (Array.isArray(values.speaker)) {
-          speakerNamesList.push(...values.speaker.map((s) => s.trim()).filter(Boolean));
-        }
+        // Parsed values group names by flag. Tokens keep both flags in the order given.
+        const speakerNamesList = tokens
+          .filter(({ kind, name }) => kind === "option" && (name === "speaker" || name === "speakers"))
+          .flatMap(({ name, value }) => name === "speakers" ? value.split(",") : [value])
+          .map((name) => name.trim())
+          .filter(Boolean);
         const speakerNames = speakerNamesList.length > 0 ? speakerNamesList : undefined;
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 

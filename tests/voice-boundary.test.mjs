@@ -25,6 +25,17 @@ test("titles, initials and abbreviations continue the sentence", () => {
   }
 });
 
+test("a dotted abbreviation can end a sentence before a common opener", () => {
+  assert.equal(at("It was 6 A.M. Next we left.", 1), false);
+  assert.equal(at("We returned to the U.S. Then it rained.", 1), false);
+  assert.equal(at("Meet at 6 P.M. ET.", 1), true);
+  assert.equal(at("The U.S. Army arrived.", 1), true);
+  for (const example of ["e.g.", "E.G.", "I.E.", "i.e."]) {
+    assert.equal(at(`Try an opener, ${example} When did it start?`, 1), true);
+  }
+  assert.equal(at("A statement, i.e. It worked.", 1), true);
+});
+
 test("a short form continues only when the phrase does", () => {
   assert.equal(at("It is approx. 5 km."), true);
   assert.equal(at("It is 10 in. wide."), true);

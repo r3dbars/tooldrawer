@@ -628,6 +628,60 @@ describe("private offline doctor", () => {
   }));
   const row = (report, tool) => report.tools.find(t => t.tool === tool);
 
+  // Resolve dependencies beside a copy of the inspector without touching the installed package.
+  async function isolatedRuntime(t) {
+    const { copyFile, mkdir, writeFile } = await import("node:fs/promises");
+    const { pathToFileURL } = await import("node:url");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "td-doctor-runtime-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const core = path.join(dir, "core");
+    await mkdir(core);
+    for (const name of ["doctor-local.mjs", "errors.mjs", "io.mjs", "stage.mjs"]) {
+      await copyFile(new URL(`../src/core/${name}`, import.meta.url), path.join(core, name));
+    }
+    const { inspectRuntime } = await import(pathToFileURL(path.join(core, "doctor-local.mjs")));
+    const put = async (name, contents = 'throw new Error("Doctor must not load this module")') => {
+      const file = path.join(dir, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, contents);
+    };
+    return { inspectRuntime, put };
+  }
+
+  it("requires the WASM loader for remove-music even with the main module and binary present", async t => {
+    const { inspectRuntime, put } = await isolatedRuntime(t);
+    await put("video-runtime/ort.wasm.min.mjs");
+    await put("video-runtime/ort-wasm-simd-threaded.wasm", "stub");
+    const runtimeCheck = () => inspectRuntime(["remove-music"]);
+    const report = await inspect({ runtimeCheck });
+    assert.deepEqual(report.checks.runtime.missing, ["music-runtime"]);
+    const music = row(report, "remove-music");
+    assert.equal(music.status, "unavailable");
+    assert.deepEqual(music.blockers, ["runtime"]);
+    assert.match(music.fix, /build:video-cli/);
+    await put("video-runtime/ort-wasm-simd-threaded.mjs");
+    assert.deepEqual(row(await inspect({ runtimeCheck }), "remove-music").blockers, []);
+  });
+
+  it("requires the pronunciation dictionary for speak but leaves transcribe usable", async t => {
+    const { inspectRuntime, put } = await isolatedRuntime(t);
+    for (const name of ["onnxruntime-node", "cmu-pronouncing-dictionary"]) {
+      await put(`node_modules/${name}/package.json`, '{"exports":"./index.mjs"}');
+    }
+    await put("node_modules/onnxruntime-node/index.mjs");
+    const runtimeCheck = () => inspectRuntime(["speak", "transcribe"]);
+    const report = await inspect({ runtimeCheck });
+    assert.deepEqual(report.checks.runtime.missing, ["cmu-pronouncing-dictionary"]);
+    const speech = row(report, "speak");
+    assert.equal(speech.status, "unavailable");
+    assert.deepEqual(speech.blockers, ["runtime"]);
+    assert.match(speech.fix, /cmu-pronouncing-dictionary.*npm ci/);
+    assert.deepEqual(row(report, "transcribe").blockers, []);
+    assert.deepEqual((await inspectRuntime(["transcribe"])).missing, []);
+    await put("node_modules/cmu-pronouncing-dictionary/index.mjs");
+    assert.equal(row(await inspect({ runtimeCheck }), "speak").status, "ready");
+  });
+
   it("checks healthy storage without writes, network or codec launches", async () => {
     const calls = [];
     const forbidden = () => calls.push("unexpected call");

@@ -92,8 +92,34 @@ test("length cuts keep units and currency scales with the numbers they change", 
   }
 });
 
+test("a clock can end a sentence or continue it", () => {
+  const parts = ["Dr. Vale paid $3.50 at 8:05 p.m.", "Then we met at 8:05 p.m. sharp."];
+  for (const split of [splitSentences, voiceParts]) {
+    const starts = [];
+    assert.deepEqual(split(parts.join(" "), starts), parts);
+    assert.deepEqual(starts, [SENTENCE, SENTENCE]);
+  }
+});
+
+test("length cuts keep am and pm with the clock time so the reader spells them out", () => {
+  const say = text => phonemes(speechText(text), { am: "AE1 M" });
+  for (const time of ["7 am", "12 PM", "8:05 p.m.", "11:30 A.M."]) {
+    // Put the space inside the time at the 220-character limit.
+    const first = "x".repeat(219 - time.indexOf(" "));
+    const rest = time + " today.";
+    const text = first + " " + rest;
+    const starts = [];
+    const parts = splitSentences(text, starts);
+    assert.deepEqual(parts, [first, rest], time);
+    assert.deepEqual(starts, [SENTENCE, CUT], time);
+    assert.equal(parts.map(say).join(" "), say(text), time);
+  }
+});
+
 test("ordinary cuts still use the last space and ignore punctuation alone", () => {
-  for (const [left, right] of [["100", "days."], ["3.50", "million."], ["$3.50", "millionaires."], ["Plan", "C."]]) {
+  for (const [left, right] of [
+    ["100", "days."], ["3.50", "million."], ["$3.50", "millionaires."], ["Plan", "C."], ["5", "amps."], ["I", "am."],
+  ]) {
     const first = "x".repeat(219 - left.length) + " " + left;
     assert.deepEqual(splitSentences(first + " " + right), [first, right]);
   }
