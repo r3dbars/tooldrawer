@@ -95,23 +95,47 @@ export function keepColor({ width, height, rgb }, out) {
   // pale halos beside it. Shrunk back down, the picture should be the photo again,
   // so add what is missing, three times, near strong edges only. Elsewhere the
   // difference is mostly the grain and JPEG marks the model cleaned off.
-  const wide = 4 * width, tall = 4 * height, room = 8, low = new Float32Array(n), high = new Float32Array(n);
+  const wide = 4 * width, tall = 4 * height, room = 8, low = new Uint8Array(n), high = new Uint8Array(n);
+  const lowest = new Uint8Array(n), highest = new Uint8Array(n), busy = new Uint8Array(height);
   const row = new Float64Array(width + 1), add = new Float32Array(wide), share = new Float32Array(wide), ink = new Float32Array(n);
-  const rows = [0, 1, 2].map(() => new Float32Array(wide)), near = new Float32Array(wide);
+  const rows = [0, 1, 2].map(() => new Float32Array(wide)), nears = Array.from({ length: 8 }, () => new Float32Array(wide));
+  const edge = new Float32Array(n), reach = new Uint8Array(n);
   for (let c = 0; c < 3; c++) {
+    // The darkest and brightest color among the photo's pixels up to two away.
+    // Along each row, then down each column.
+    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
+      let least = 255, most = 0;
+      for (let k = i - Math.min(2, x), end = i + Math.min(2, width - 1 - x); k <= end; k++) {
+        if (!rgb[4 * k + 3]) continue;
+        const value = rgb[4 * k + c];
+        if (value < least) least = value;
+        if (value > most) most = value;
+      }
+      lowest[i] = least;
+      highest[i] = most;
+    }
+    for (let y = 0, i = 0; y < height; y++) {
+      const from = -Math.min(2, y) * width, to = Math.min(2, height - 1 - y) * width;
+      for (let x = 0; x < width; x++, i++) {
+        let least = 255, most = 0;
+        for (let k = i + from; k <= i + to; k += width) {
+          if (lowest[k] < least) least = lowest[k];
+          if (highest[k] > most) most = highest[k];
+        }
+        low[i] = least;
+        high[i] = most;
+      }
+    }
+    findEdges();
     for (let y = 0; y < tall; y++) {
       spread(drift[c], y, add);
-      for (let x = 0, k = y * w4 * 3 + c; x < wide; x++, k += 3) out[k] += add[x];
-    }
-    // The darkest and brightest color among the photo's pixels up to two away.
-    low.fill(255);
-    high.fill(0);
-    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
-      if (!rgb[4 * i + 3]) continue;
-      const value = rgb[4 * i + c], right = Math.min(width - 1, x + 2), bottom = Math.min(height - 1, y + 2);
-      for (let v = Math.max(0, y - 2); v <= bottom; v++) for (let u = Math.max(0, x - 2), k = v * width + u; u <= right; u++, k++) {
-        if (value < low[k]) low[k] = value;
-        if (value > high[k]) high[k] = value;
+      for (let start = 0, i = (y >> 2) * width, k = y * w4 * 3 + c; start < wide; start += 4, i++) {
+        // Away from edges this is the last change, so keep to the photo's colors here.
+        const last = reach[i] < 3 && low[i] <= high[i], least = last ? low[i] - room : 0, most = last ? high[i] + room : 255;
+        for (let x = start; x < start + 4; x++, k += 3) {
+          const value = out[k] + add[x];
+          out[k] = value < least ? least : value > most ? most : value;
+        }
       }
     }
     for (let k = 0; k < 3; k++) matchEdges(drift[c], c);
@@ -139,11 +163,30 @@ export function keepColor({ width, height, rgb }, out) {
       to[k + 3] = here + right * 0.375;
     }
   }
+  // How strongly to correct each photo pixel, and how close it is to one that gets a
+  // correction: 4 is one itself, 3 is next to one, down to 0. `busy` holds the
+  // closest in each row. Most of a photo is 0, and skipping it saves most of the time without changing a pixel.
+  function findEdges() {
+    reach.fill(0);
+    busy.fill(0);
+    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
+      // No correction up to 64 levels of contrast, all of it from 128.
+      if (!(edge[i] = Math.min(1, Math.max(0, (high[i] - low[i]) / 64 - 1)))) continue;
+      for (let v = Math.max(0, y - 3); v <= Math.min(height - 1, y + 3); v++) for (let u = Math.max(0, x - 3); u <= Math.min(width - 1, x + 3); u++) {
+        const close = 4 - Math.max(Math.abs(u - x), Math.abs(v - y)), k = v * width + u;
+        if (close > reach[k]) reach[k] = close;
+        if (close > busy[v]) busy[v] = close;
+      }
+    }
+  }
   // How dark each pixel of row y is: 0 like the brightest photo color near it, 1 like the darkest.
   function darkness(y, c) {
+    if (!busy[y >> 2]) return;
     const to = rows[y % 3], from = (y >> 2) * width;
     for (let x = 0, k = y * w4 * 3 + c; x < wide; x += 4, k += 12) {
-      const i = from + (x >> 2), scale = low[i] <= high[i] ? 1 / Math.max(1, high[i] - low[i]) : 0;
+      const i = from + (x >> 2);
+      if (!reach[i]) continue;
+      const scale = low[i] <= high[i] ? 1 / Math.max(1, high[i] - low[i]) : 0;
       for (let j = 0; j < 4; j++) to[x + j] = Math.min(1, Math.max(0, (high[i] - out[k + 3 * j]) * scale));
     }
   }
@@ -152,39 +195,52 @@ export function keepColor({ width, height, rgb }, out) {
   function around(y, c) {
     if (!y) darkness(0, c);
     if (y + 1 < tall) darkness(y + 1, c);
-    const here = rows[y % 3], above = y ? rows[(y + 2) % 3] : here, below = y + 1 < tall ? rows[(y + 1) % 3] : here;
-    let before = above[0] + here[0] + below[0], now = before;
-    for (let x = 0; x < wide; x++) {
-      const next = x + 1 < wide ? above[x + 1] + here[x + 1] + below[x + 1] : now;
-      near[x] = (before + now + next) / 9;
-      before = now;
-      now = next;
+    const near = nears[y % 8], here = rows[y % 3], above = y ? rows[(y + 2) % 3] : here, below = y + 1 < tall ? rows[(y + 1) % 3] : here;
+    for (let i = (y >> 2) * width, start = 0; start < wide; i++, start += 4) {
+      if (reach[i] < 2) continue;
+      let now = above[start] + here[start] + below[start], before = start ? above[start - 1] + here[start - 1] + below[start - 1] : now;
+      for (let x = start; x < start + 4; x++) {
+        const next = x + 1 < wide ? above[x + 1] + here[x + 1] + below[x + 1] : now;
+        near[x] = (before + now + next) / 9;
+        before = now;
+        now = next;
+      }
+    }
+  }
+  // How dark the four rows drawn for one row of photo pixels are, and their average.
+  function inkRow(v, c) {
+    // Still read the row below, which the next one needs.
+    if (busy[v] < 2) { if (4 * v + 4 < tall) darkness(4 * v + 3, c), darkness(4 * v + 4, c); return; }
+    for (let y = 4 * v; y < 4 * v + 4; y++) {
+      around(y, c);
+      const near = nears[y % 8];
+      for (let x = 0, i = v * width; x < wide; x += 4, i++) if (reach[i] > 1) ink[i] += (near[x] + near[x + 1] + near[x + 2] + near[x + 3]) / 16;
     }
   }
   function matchEdges(map, c) {
-    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
-      // No correction up to 64 levels of contrast, all of it from 128.
-      const edge = Math.min(1, Math.max(0, (high[i] - low[i]) / 64 - 1));
-      map[i] = edge && edge * missing(i, x, y, c);
-    }
+    for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) map[i] = edge[i] && edge[i] * missing(i, x, y, c);
     ink.fill(0);
+    inkRow(0, c);
     for (let y = 0; y < tall; y++) {
-      around(y, c);
-      for (let x = 0, i = (y >> 2) * width; x < wide; x += 4, i++) ink[i] += (near[x] + near[x + 1] + near[x + 2] + near[x + 3]) / 16;
-    }
-    for (let y = 0; y < tall; y++) {
-      around(y, c);
+      // Read the row of photo pixels below before changing this one.
+      if (y % 4 === 0 && y + 4 < tall) inkRow((y >> 2) + 1, c);
+      if (busy[y >> 2] < 3) continue;
+      const near = nears[y % 8];
       spread(map, y, add);
       spread(ink, y, share);
-      for (let x = 0, k = y * w4 * 3 + c, from = (y >> 2) * width; x < wide; x++, k += 3) {
-        const i = from + (x >> 2), top = high[i], was = out[k];
-        // Nothing solid nearby, so no colors to keep to.
-        if (low[i] > top) { out[k] = was + add[x]; continue; }
-        let value = was + add[x];
-        // Darken the strokes already drawn, not the paper beside them, which would leave a
-        // gray smudge. What is brighter than the photo is a halo and takes the whole change.
-        if (add[x] < 0) value = Math.min(was + add[x] * Math.min(3, near[x] / Math.max(0.3, share[x])), Math.max(value, Math.min(was, top)));
-        out[k] = Math.min(top + room, Math.max(low[i] - room, value));
+      for (let start = 0, i = (y >> 2) * width, from = y * w4 * 3 + c; start < wide; start += 4, i++, from += 12) {
+        if (reach[i] < 3) continue;
+        const bottom = low[i], top = high[i];
+        for (let x = start, k = from; x < start + 4; x++, k += 3) {
+          const was = out[k], change = add[x];
+          // Nothing solid nearby, so no colors to keep to.
+          if (bottom > top) { out[k] = was + change; continue; }
+          let value = was + change;
+          // Darken the strokes already drawn, not the paper beside them, which would leave a
+          // gray smudge. What is brighter than the photo is a halo and takes the whole change.
+          if (change < 0) value = Math.min(was + change * Math.min(3, near[x] / Math.max(0.3, share[x])), Math.max(value, Math.min(was, top)));
+          out[k] = Math.min(top + room, Math.max(bottom - room, value));
+        }
       }
     }
   }
