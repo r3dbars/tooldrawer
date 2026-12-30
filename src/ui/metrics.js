@@ -1121,7 +1121,7 @@ function recoverRuns() {
 export function rememberRetry(id) {
   const input = armed.get(id), failure = failed.get(id), active = visit;
   return () => {
-    if (!panel && active !== visit) return;
+    if (input?.consumed || (!panel && active !== visit)) return;
     if (input) armed.set(id, input);
     else armed.delete(id);
     if (failure && active === visit) failed.set(id, failure);
@@ -1155,6 +1155,8 @@ export function firstValue(id, stage, extra = {}) {
     const entry = armed.get(id);
     if (!entry || entry.paused) return;
     const elapsed = () => Math.min(86400000, Math.max(0, Math.round(now() - entry.t)));
+    // A saved retry can still hold this clock after it leaves the map.
+    entry.consumed = true;
     armed.delete(id);
     noteRun(id, { stage: "output" });
     if (!TTFV_STAGES.includes(stage)) stage = "other";

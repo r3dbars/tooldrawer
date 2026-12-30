@@ -1573,10 +1573,14 @@ export function createVoiceTool({
     trialEligible = false;
     trialSpent = true;
     changes++;
-    // One time-to-first-value clock per Generate. Text the chat supplied and nobody edited counts as prefill.
-    askedWarm = !!engine.ready;
-    inputGiven("voice", script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text");
-    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,retry:raw === failedText || undefined,...assignment});
+    // Retry keeps the original wait and warm state. A sentence may have played before the failure.
+    const retrying = raw === failedText;
+    if (!retrying) askedWarm = !!engine.ready;
+    const kind = script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text";
+    inputGiven("voice", kind, { keep: retrying });
+    const finish = begin("voice", script ? "sample" : "script", {
+      warm: engine.ready, save_only: !autoPlay, retry: retrying || undefined, ...assignment,
+    });
     failedText = undefined;
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};

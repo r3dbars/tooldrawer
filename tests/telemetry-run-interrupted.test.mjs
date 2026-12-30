@@ -340,6 +340,26 @@ test("website: model loads only move a run's stage forward", async t => {
   assert.equal(stage(), "infer", "a second load does not move it back");
 });
 
+test("website: an active run closes once after repeated back-forward cache restores", async t => {
+  const p = await page(t);
+  p.m.opened("transcribe", "route");
+  p.m.inputGiven("transcribe", "file");
+  p.m.begin("transcribe", "file");
+  const { run } = p.named("run_started")[0];
+  for (let i = 0; i < 2; i++) {
+    p.hide();
+    for (const type of ["pagehide", "pageshow"])
+      globalThis.window.dispatchEvent(Object.assign(new Event(type), { persisted: true }));
+    p.show();
+  }
+  p.m.firstValue("transcribe", "first_words");
+  p.hide();
+  assert.deepEqual(p.named("run_closed"), []);
+  p.pagehide();
+  assert.deepEqual(p.named("run_closed").map(e => [e.run, e.action]), [[run, "output"]]);
+  collectorAccepts(p.sent());
+});
+
 test("website: a back-forward cache restore keeps the run unclosed", async t => {
   const session = storage();
   {
