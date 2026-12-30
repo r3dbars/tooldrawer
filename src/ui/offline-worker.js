@@ -39,12 +39,21 @@ function staleRuntime(address, response) {
   return url.origin === origin && RUNTIME.test(url.pathname);
 }
 
+// Minification can leave a valid, imported module with no statements. Only
+// accept zero bytes for a chunk whose build manifest pins that exact body.
+function validBody(address, bytes, hash) {
+  if (bytes.byteLength) return true;
+  const url = new URL(address, origin);
+  return url.origin === origin && !url.search && /^\/chunk-[\w-]+\.js$/.test(url.pathname) && BUILD.files[url.pathname] === hash;
+}
+
 // A saved file, checked against the hash it was saved with. A damaged one is deleted.
 async function read(cache, address, wanted) {
   const hit = await cache.match(address, { ignoreVary: true });
   if (!hit) return;
   const bytes = await hit.arrayBuffer().catch(() => null), hash = hit.headers.get(HASH);
-  if (bytes?.byteLength && hash && !staleRuntime(address, hit) && (!wanted || wanted === hash) && await digest(bytes) === hash) return new Response(bytes, { headers: hit.headers });
+  if (bytes && hash && validBody(address, bytes, hash) && !staleRuntime(address, hit) &&
+      (!wanted || wanted === hash) && await digest(bytes) === hash) return new Response(bytes, { headers: hit.headers });
   await cache.delete(address, { ignoreVary: true });
 }
 
@@ -66,7 +75,7 @@ async function save(cache, address, wanted) {
     if (response.status !== 200 || response.redirected) throw missing(response.status);
     if (staleRuntime(address, response)) throw Error("Video runtime is from another build");
     const bytes = await response.arrayBuffer(), hash = await digest(bytes);
-    if (bytes.byteLength && (!wanted || wanted === hash)) return write(cache, address, bytes, response.headers, hash);
+    if (validBody(address, bytes, hash) && (!wanted || wanted === hash)) return write(cache, address, bytes, response.headers, hash);
   }
   throw Error("Wrong bytes for " + new URL(address, origin).pathname);
 }
