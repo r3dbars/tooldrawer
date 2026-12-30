@@ -111,10 +111,16 @@ function readTrack(input) {
     const config = audioConfig(bytes, stsd.start, stsd.end);
     if (!config) return null;
 
+    if (stsz.start + 12 > stsz.end) return null;
     const fixed = view.getUint32(stsz.start + 4), count = view.getUint32(stsz.start + 8);
     if (!count || count > 4_000_000) return null;
+    if (!fixed && stsz.start + 12 + count * 4 > stsz.end) return null;
     const sizes = new Uint32Array(count);
-    for (let i = 0; i < count; i++) sizes[i] = fixed || view.getUint32(stsz.start + 12 + i * 4);
+    for (let i = 0; i < count; i++) {
+      const size = fixed || view.getUint32(stsz.start + 12 + i * 4);
+      if (!size || size + 7 > 0x1fff) return null;
+      sizes[i] = size;
+    }
 
     const chunks = stco || co64, chunkCount = view.getUint32(chunks.start + 4);
     const offsets = new Array(chunkCount);
@@ -138,7 +144,7 @@ function readTrack(input) {
       let at = offsets[c];
       for (let s = 0; s < run.perChunk && sample < count; s++, sample++) {
         const size = sizes[sample], frame = size + 7;
-        if (at + size > bytes.length || frame > 0x1fff) return null;
+        if (at + size > bytes.length) return null;
         out[w] = 0xff;
         out[w + 1] = 0xf1;
         out[w + 2] = ((config.objectType - 1) << 6) | (config.rate << 2) | (config.channels >> 2);

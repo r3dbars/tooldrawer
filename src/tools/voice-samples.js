@@ -56,8 +56,8 @@ export async function recordedSpeech(voice, script, count, controller, gain) {
     const hit = await cache?.match(base + path).catch(() => null);
     return { path, cached: !!hit, response: hit || await fetchSample(path) };
   }
-  async function fetchSample(path) {
-    const response = await fetch(base + path, { signal: controller.signal, priority: "high" });
+  async function fetchSample(path, cacheMode = "default") {
+    const response = await fetch(base + path, { signal: controller.signal, priority: "high", cache: cacheMode });
     if (!response.ok) throw Object.assign(Error("Missing recording"), { status: response.status });
     if (cache) pending.push([base + path, response.clone()]);
     return response;
@@ -73,7 +73,7 @@ export async function recordedSpeech(voice, script, count, controller, gain) {
       report(stage, error);
       stage = "network";
       file.cached = false;
-      return read(await fetchSample(file.path));
+      return read(await fetchSample(file.path, "reload"));
     }
   }
   try {
@@ -106,7 +106,7 @@ export async function recordedSpeech(voice, script, count, controller, gain) {
       // A fresh MP3 can expose stale counts that passed the JSON checks.
       if (!matches() && !audio.cached && timing.cached && !controller.signal.aborted) {
         stage = "network";
-        ({ lengths, total } = await readTiming(await fetchSample(timing.path)));
+        ({ lengths, total } = await readTiming(await fetchSample(timing.path, "reload")));
       }
       if (!matches()) throw fixed("Recorded sample length did not match its timing", "size_mismatch");
       return samples;

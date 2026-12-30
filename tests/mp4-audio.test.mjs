@@ -61,6 +61,25 @@ test("the AAC track of a camera .mov becomes a valid ADTS stream", () => {
   assert.ok(frames >= 31 && frames <= 34, `frame count ${frames}`);
 });
 
+test("one AAC packet must contain audio and fit in its size table", () => {
+  const tiny = Buffer.from(clip);
+  const sound = tiny.indexOf("soun");
+  const table = tiny.indexOf("stsz", sound);
+  assert.ok(sound > 0 && table > sound);
+  assert.equal(tiny.readUInt32BE(table + 8), 0);
+  tiny.writeUInt32BE(1, table + 12);
+  const size = tiny.readUInt32BE(table + 16);
+  assert.ok(size > 0);
+  assert.equal(audioFallback(tiny).byteLength, size + 7);
+  for (const bad of [0, 8185]) {
+    tiny.writeUInt32BE(bad, table + 16);
+    assert.equal(audioFallback(tiny), null);
+  }
+  tiny.writeUInt32BE(size, table + 16);
+  tiny.writeUInt32BE(20, table - 4);
+  assert.equal(audioFallback(tiny), null);
+});
+
 test("files without an AAC track return null", () => {
   assert.equal(mp4AudioToAdts(new Uint8Array(64)), null);
   assert.equal(mp4AudioToAdts(readFileSync(new URL("../public/examples/jfk.wav", import.meta.url))), null);
