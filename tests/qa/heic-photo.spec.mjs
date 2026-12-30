@@ -32,7 +32,7 @@ async function heicOutcome(page, panel, id, dimensions) {
     if (preview) return "preview";
     const note = await panel.locator(".readout").innerText();
     if (/Safari|can’t open HEIC/i.test(note) && /JPEG/i.test(note)) return "unsupported";
-    if (!process.env.QA_MODEL_CACHE && /Could not load this tool/i.test(note)) return "decoded";
+    if (!process.env.QA_MODEL_CACHE && /This tool couldn’t load/i.test(note)) return "decoded";
     return note.trim() || "waiting";
   }, { timeout: 15_000 }).toMatch(/^(preview|unsupported|decoded)$/);
   if (preview) {

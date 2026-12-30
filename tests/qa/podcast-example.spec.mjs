@@ -14,7 +14,7 @@ test("@transcribe /transcribe#example transcribes the podcast clip and saves it 
   const output = page.locator("#tx-output");
   await expect(output).toContainText(/podcast/i, { timeout: 120_000 });
   await expect(output).toContainText(/studio/i);
-  await expect(page.locator("#tx-meta")).toContainText(/^Podcast sample · \d+ words$/);
+  await expect(page.locator("#tx-meta span")).toHaveText(["Podcast sample", /^\d+ words$/]);
   expect(clips).toContain("/examples/podcast.mp3");
   expect(clips).not.toContain("/examples/jfk.wav");
 

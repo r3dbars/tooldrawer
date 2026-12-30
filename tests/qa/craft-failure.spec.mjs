@@ -94,7 +94,7 @@ test("@craft @cutout @error a warm-up that cannot load its library stays quiet a
   await expect.poll(() => library.length).toBe(2);
   await expect(studio.locator(".intake .example")).toBeVisible();
   await expect(retry).toBeHidden();
-  await expect(studio).not.toContainText("Could not load");
+  await expect(studio).not.toContainText("couldn’t load");
 
   await studio.locator(".intake .example").click();
   await expect(status).toHaveText("This tool couldn’t load. Check your connection, then try again.");

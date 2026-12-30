@@ -112,7 +112,7 @@ test("@transcribe @mic a recording stops itself at the limit and transcribes the
   await expect(record).toHaveAttribute("aria-label", "Start recording");
   await expect(page.locator(".app")).not.toHaveClass(/recording/);
   // The take is kept: its words arrive and the note stays beside them.
-  await expect(page.locator("#tx-meta")).toContainText(/^Recording · \d+ words/, { timeout: 60_000 });
+  await expect(page.locator("#tx-meta span")).toHaveText(["Recording", /^\d+ words$/], { timeout: 60_000 });
   await expect(output).toContainText(/my fellow americans\b.*your country/is, { timeout: 60_000 });
   await expect(page.locator("#tx-err")).toHaveText(/^Recording stopped at 60 minutes/);
 });
