@@ -69,8 +69,8 @@ function useWorker(t, tool, model) {
   };
 }
 
-// A nine-second video that opens and seeks at once. `broken` cannot be played.
-function useVideo(t, broken) {
+// A nine-second video that opens and seeks at once, unless `page.broken` says it cannot be played.
+function useVideo(page) {
   const create = document.createElement;
   document.createElement = tag => {
     const node = create(tag);
@@ -81,7 +81,7 @@ function useVideo(t, broken) {
     if (tag === "video") {
       let time = 0;
       Object.assign(node, { duration: 9, videoWidth: 64, videoHeight: 36,
-        load() { if (this.src) queueMicrotask(() => broken ? this.onerror?.() : this.onloadedmetadata?.()); } });
+        load() { if (this.src) queueMicrotask(() => page.broken ? this.onerror?.() : this.onloadedmetadata?.()); } });
       Object.defineProperty(node, "currentTime", { get: () => time, set(at) { time = at; queueMicrotask(() => node.onseeked?.()); } });
     }
     return node;
@@ -94,17 +94,30 @@ const inputs = {
   "remove-music": broken => new File([broken ? new Uint8Array(64) : encodeStereoWav(tone, tone)], broken ? "broken.wav" : "example.wav", { type: "audio/wav" }),
 };
 
-async function runOnce(t, tool, { broken = false, ...options } = {}) {
-  const model = fakeModel(options);
+// `open` gives the same panel a file and returns what that one run reported.
+async function openPanel(t, tool, options) {
+  const model = fakeModel(options), page = { broken: false };
   useWorker(t, tool, model);
   const h = await openHarness(t, { toolId: tool, useMockTimers: false });
-  useVideo(t, broken);
+  useVideo(page);
   checkReports(t, tool);
-  const rows = () => h.entries.map(({ event, action, fields }) => ({ event, action, ...fields }));
-  h.drawer.acceptFiles([inputs[tool](broken)]);
-  await until(() => rows().some(row => row.event === "run_finished"), tool + " to finish");
-  const all = rows();
-  return { model, end: all.find(row => row.event === "run_finished"), loads: all.filter(row => row.event === "model_load") };
+  async function open({ broken = false } = {}) {
+    page.broken = broken;
+    h.entries.length = 0;
+    const rows = () => h.entries.map(({ event, action, fields }) => ({ event, action, ...fields }));
+    h.drawer.acceptFiles([inputs[tool](broken)]);
+    // Remove Background Music asks before it replaces a result nobody saved.
+    h.openDialog()?.querySelectorAll("button").at(-1).click();
+    await until(() => rows().some(row => row.event === "run_finished"), tool + " to finish");
+    const all = rows();
+    return { end: all.find(row => row.event === "run_finished"), loads: all.filter(row => row.event === "model_load") };
+  }
+  return { model, open };
+}
+
+async function runOnce(t, tool, { broken, ...options } = {}) {
+  const { model, open } = await openPanel(t, tool, options);
+  return { model, ...await open({ broken }) };
 }
 
 // A tool keeps its last backend for the page, so `none` can only be checked before its first load.
@@ -141,5 +154,21 @@ for (const tool of ["find-moments", "remove-music"]) {
     assert.deepEqual([model.sessions, model.runs], [sessions, 0]);
     assert.deepEqual(loads.map(row => row.action), stages);
     assert.deepEqual([end.backend, end.load], ["wasm", loads[0].load]);
+  });
+
+  // The backend and load stay the tool's last ones, as the telemetry reference says. So a count of
+  // real inference uses `first_infer`, and this run must not add one.
+  test(tool + " reports no new first inference when the next file cannot be opened", async t => {
+    const { model, open } = await openPanel(t, tool);
+    const first = await open();
+    assert.equal(first.end.action, "step_complete");
+    assert.equal(first.loads.filter(row => row.action === "first_infer").length, 1);
+    const before = [model.fetches, model.sessions, model.runs];
+    const next = await open({ broken: true });
+    assert.equal(next.end.action, "failed");
+    assert.notEqual(next.end.run, first.end.run);
+    assert.deepEqual([model.fetches, model.sessions, model.runs], before, "nothing was loaded or computed");
+    assert.deepEqual(next.loads, []);
+    assert.deepEqual([next.end.backend, next.end.load], ["wasm", first.end.load]);
   });
 }
