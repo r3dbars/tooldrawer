@@ -564,3 +564,25 @@ for (const field of [key, key + "-epoch", "td-report-day"]) test("ignored remova
   flush();
   assert.deepEqual(events, []);
 });
+
+for (const mode of ["ignore", "throw"]) test("detailed opt-out survives reload when removals " + mode, async t => {
+  const local = store();
+  otherTab(local)("usage", true);
+  const { controls, flush } = await page(t, { local, choices: true });
+  const remove = local.removeItem;
+  local.removeItem = k => {
+    if (k !== key) return remove(k);
+    if (mode === "throw") throw Error("blocked");
+  };
+  const box = controls["usage-choice"];
+  box.checked = false;
+  box.dispatchEvent(new Event("change"));
+  assert.ok(box.disabled);
+  assert.notEqual(local.getItem(key), "on");
+  local.removeItem = remove;
+  flush();
+  const next = await page(t, { local });
+  next.m.metric("playback", "started");
+  next.flush();
+  assert.ok(!next.events.some(e => !e.basic));
+});

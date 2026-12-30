@@ -739,6 +739,11 @@ export const renderSupportPage = makeOriginPageRenderer({
                   else failed = true;
                 }
               }
+              // A store can allow writes but ignore removals. Disable the old
+              // detailed choice first so it cannot reappear on reload.
+              if (choice === box && !checked) {
+                try { localStorage.setItem(key, ""); } catch {}
+              }
               // One blocked removal must not prevent the others or the quota retry.
               const fields = [key, key+"-epoch", "td-report-day"];
               for (const field of fields) {
