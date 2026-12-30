@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getCacheDir } from "../src/core/cache-dir.mjs";
+import { sha256 } from "../src/core/io.mjs";
 import { findCachedOrigin } from "../src/core/origin-assets.mjs";
 import { browserIndex } from "../src/tools/find-moments-browser.mjs";
 import {
@@ -75,14 +76,14 @@ test("findMomentsCacheStatus and prepareFindMomentsModels honor offline mode on 
 });
 
 test("a native fallback index cannot override browser highlight scores", () => {
-  const input = { modelSha256: "a", filePath: "/tmp/scenes.mp4", size: 100, mtimeMs: 1000, fps: 1, startSec: 0, endSec: null };
+  const input = { modelSha256: "a", filePath: "/tmp/scenes.mp4", videoSha256: "b", fps: 1, startSec: 0, endSec: null };
   assert.notEqual(indexCachePath(input), indexCachePath({ ...input, engine: "browser" }));
 });
 
 test("indexes made before the held picture corrections expire", () => {
   const filePath = "/tmp/late-start.mp4";
   const timing = { size: 100, mtimeMs: 1000, fps: 1, startSec: 0, endSec: null };
-  const input = { modelSha256: "a", filePath, ...timing };
+  const input = { modelSha256: "a", filePath, videoSha256: "b", ...timing };
   const previousPath = engine => {
     const key = JSON.stringify({ v: 3, engine, model: "a", file: filePath, ...timing });
     return join(getCacheDir(), "find-moments-index", createHash("sha256").update(key).digest("hex") + ".json");
@@ -97,7 +98,6 @@ test("findMoments index cache uses v3 format and ignores stale v1/v2 entries", a
   const v2Path = join(workDir, "v2.json");
   const v3Path = join(workDir, "v3.json");
   try {
-    const { writeFile } = await import("node:fs/promises");
     const emb = new Float32Array([1, 0, 0, 0]);
     const b64 = Buffer.from(emb.buffer).toString("base64");
     for (const [ver, filePath] of [[1, v1Path], [2, v2Path]]) {
@@ -125,8 +125,9 @@ test("findMoments index cache uses v3 format and ignores stale v1/v2 entries", a
     assert.equal(loaded?.frames?.[0].t, 0.5);
     assert.equal(loaded?.frames?.[0].audioRms, 0.05);
 
-    const pA = indexCachePath({ modelSha256: "a", filePath: "/tmp/x.mp4", size: 100, mtimeMs: 1000, fps: 1, startSec: 0, endSec: null });
-    const pB = indexCachePath({ modelSha256: "a", filePath: "/tmp/x.mp4", size: 100, mtimeMs: 1000, fps: 0.5, startSec: 0, endSec: null });
+    const key = { modelSha256: "a", filePath: "/tmp/x.mp4", videoSha256: "b", startSec: 0, endSec: null };
+    const pA = indexCachePath({ ...key, fps: 1 });
+    const pB = indexCachePath({ ...key, fps: 0.5 });
     assert.notEqual(pA, pB);
   } finally {
     await rm(workDir, { recursive: true, force: true });
@@ -143,7 +144,6 @@ test("findMoments validates inputs before loading models", async () => {
     );
 
     // Create a placeholder file for parameter validation checks.
-    const { writeFile } = await import("node:fs/promises");
     await writeFile(fakeVideo, Buffer.from("not a video"));
 
     await assert.rejects(
@@ -290,6 +290,85 @@ async function mockIndexBrowser(t, context) {
     ...context,
   }));
 }
+
+test("a replacement video with the same size and modification time gets its own highlights", async t => {
+  if (!hasFfmpeg()) return t.skip("needs ffmpeg on PATH");
+  const dir = await mkdtemp(join(tmpdir(), "td-index-"));
+  const old = process.env.TOOLDRAWER_CACHE_DIR;
+  process.env.TOOLDRAWER_CACHE_DIR = dir;
+  t.after(async () => {
+    if (old === undefined) delete process.env.TOOLDRAWER_CACHE_DIR;
+    else process.env.TOOLDRAWER_CACHE_DIR = old;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const bytes = Buffer.from("synthetic highlights only");
+  const pin = { sha256: sha256(bytes), bytes: bytes.length };
+  await writeFile(join(dir, pin.sha256 + ".bin"), bytes);
+  const origins = { fixture: { files: { "onnx/model_quantized.onnx": pin, "tokenizer.json": pin } } };
+  const inputPath = join(dir, "scene.avi");
+  const movie = color => execFileSync("ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", `color=${color}:s=16x16:r=1:d=5`, "-c:v", "rawvideo", "-f", "avi", "-",
+  ]);
+  const a = movie("red"), b = movie("blue");
+  assert.equal(a.length, b.length);
+  assert.notEqual(sha256(a), sha256(b));
+  const put = async data => {
+    await writeFile(inputPath, data);
+    await utimes(inputPath, 1000, 1000);
+  };
+  const rows = t => [{ t, embedding: [1, 0], audioRms: null }];
+  let scan;
+  await mockIndexBrowser(t, {
+    async newPage() {
+      return { async goto() {}, locator: () => ({ async setInputFiles() {} }), async exposeFunction() {}, evaluate: () => scan() };
+    },
+  });
+  const run = options => findMoments({ inputPath, origins, fps: 1, highlights: true, offline: true, ...options });
+  await t.test("a browser scan is reused only for matching bytes", async () => {
+    await put(a);
+    scan = () => rows(1.5);
+    assert.equal((await run()).indexCached, false);
+    assert.equal((await run()).indexCached, true);
+    await put(b);
+    scan = () => rows(3.5);
+    const fresh = await run();
+    assert.deepEqual([fresh.indexCached, fresh.moments[0].peakSec], [false, 3.5]);
+    assert.equal((await run({ noIndexCache: true })).indexCached, false);
+  });
+  await t.test("the native fallback distinguishes the same two recordings", async () => {
+    scan = () => null;
+    const key = { filePath: inputPath, modelSha256: pin.sha256, fps: 2, startSec: 0, endSec: null };
+    for (const [data, time] of [[a, 1.5], [b, 3.5]]) {
+      const cache = indexCachePath({ ...key, videoSha256: sha256(data) });
+      await writeIndexCache(cache, { durationSec: 5, fps: 2, frames: rows(time), dim: 2 });
+    }
+    await put(a);
+    const hit = await run({ fps: 2 });
+    assert.deepEqual([hit.indexCached, hit.moments[0].peakSec], [true, 1.5]);
+  });
+  await t.test("a change during indexing preserves the old receipt and writes no stale entry", async () => {
+    const outputPath = join(dir, "out.json");
+    await writeFile(outputPath, "{}");
+    await put(a);
+    scan = async () => { await put(b); return rows(3.5); };
+    await assert.rejects(run({ outputPath, overwrite: true, fps: 0.5 }), { details: { reason: "input_changed" } });
+    assert.equal(await readFile(outputPath, "utf8"), "{}");
+    await put(a);
+    scan = () => rows(1.5);
+    assert.equal((await run({ fps: 0.5 })).indexCached, false);
+  });
+  await t.test("a change after a cache hit also leaves the previous receipt alone", async () => {
+    const outputPath = join(dir, "saved.json");
+    await writeFile(outputPath, "{}");
+    await put(a);
+    scan = () => rows(1.5);
+    await run();
+    await assert.rejects(run({ outputPath, overwrite: true, onProgress({ stage }) {
+      if (stage === "index") writeFileSync(inputPath, b);
+    } }), { details: { reason: "input_changed" } });
+    assert.equal(await readFile(outputPath, "utf8"), "{}");
+  });
+});
 
 test("a Chrome crash before the first page can fall back even if close never settles", { timeout: 5000 }, async t => {
   let closing;

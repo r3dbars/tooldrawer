@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { constants, existsSync } from "node:fs";
-import { copyFile, mkdtemp, rm, stat } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { measure } from "../src/core/diagnostics.mjs";
+import { hashFile } from "../src/core/io.mjs";
 import { RUNTIMES } from "../src/core/model-identity.mjs";
 import { findCachedOrigin } from "../src/core/origin-assets.mjs";
 import { findMoments, findMomentsModels } from "../src/tools/find-moments.mjs";
@@ -36,8 +37,8 @@ test("a warm server reports the TinyCLIP engine that actually ran for each reque
   const run = options => measure("find-moments", "0.12.0", "t3", false, () => findMoments({ inputPath, fps: 1, ...options }));
   const fresh = await run({ highlights: true });
   assert.ok(fresh.moments.length && !fresh.indexCached);
-  const { size, mtimeMs } = await stat(inputPath);
-  const key = { filePath: inputPath, size, mtimeMs, fps: 1, startSec: 0, endSec: null,
+  const { sha256: videoSha256 } = await hashFile(inputPath);
+  const key = { filePath: inputPath, videoSha256, fps: 1, startSec: 0, endSec: null,
     modelSha256: models.find(pin => pin.file.endsWith(".onnx")).sha256 };
   // Chrome is optional. Use the index that was really written as an independent check.
   const browser = existsSync(indexCachePath({ ...key, engine: "browser" }));

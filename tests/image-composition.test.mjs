@@ -141,7 +141,7 @@ test("late decodes cannot replace a newer choice or undo cancellation, removal, 
 test("JPEG and WebP headers at the pixel limit reach decode and disposal frees the final preview", async t => {
   const { panel, choose, preview, decode, closed } = mount(t);
   const revoke = t.mock.method(URL, "revokeObjectURL");
-  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0x0f, 0xa0, 0x17, 0x70]);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0x0f, 0xa0, 0x17, 0x70, 1, 1, 0x11, 0]);
   const webp = Buffer.alloc(30);
   webp.write("RIFF");
   webp.write("WEBPVP8X", 8);

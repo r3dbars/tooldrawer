@@ -32,9 +32,16 @@ export function fault(code, name = "Error") {
 // final position (0 to 100) is sent.
 export function watchSlider(input, id, tool) {
   try {
-    let start = null, steps = 0;
+    let start = null, steps = 0, pointer;
     const clock = () => globalThis.performance?.now?.() ?? Date.now();
-    input.addEventListener("pointerdown", () => (start = clock()));
+    input.addEventListener("pointerdown", e => {
+      if (e.button !== 0 || start !== null) return;
+      pointer = e.pointerId;
+      start = clock();
+    });
+    const cancel = e => { if (e.pointerId === pointer) start = null; };
+    input.addEventListener("pointercancel", cancel);
+    input.addEventListener("lostpointercapture", cancel);
     input.addEventListener("change", () => {
       const index = Number(input.value);
       if (start !== null) control(id, { tool, index, drag: true, drag_ms: clock() - start });
@@ -189,8 +196,12 @@ export function imageSize(bytes) {
       }
       if (marker === 0xd9 || marker === 0xda) return null;
       // Start of frame: baseline, progressive and the rarer coding modes.
-      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
-        return i + 9 <= n ? { width: u16(i + 7), height: u16(i + 5) } : null;
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        const len = u16(i + 2);
+        // Eight fixed bytes including the length, then three per component.
+        if (len < 11 || i + 2 + len > n || len !== 8 + 3 * b[i + 9]) return null;
+        return { width: u16(i + 7), height: u16(i + 5) };
+      }
       if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
         i += 2;
         continue;
