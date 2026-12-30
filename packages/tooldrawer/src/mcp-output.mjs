@@ -32,6 +32,7 @@ export async function pushLocalFileLink(content, filePath, mimeType, { bytes, sh
     // A new hard link or permission change also updates ctime. Require a stable read.
     let ctime = file.ctimeMs;
     for (let left = sha256 ? 3 : 0; left; left--) {
+      signal?.throwIfAborted();
       const digest = await hashFile(abs, signal).catch(err => {
         signal?.throwIfAborted();
         throwUnavailableOutput(err);

@@ -315,12 +315,15 @@ export function createMcpServer({
     return take;
   }
 
-  async function verifyTakeOnDisk(take) {
+  async function verifyTakeOnDisk(take, signal) {
     try {
-      const bytes = await readFile(take.path);
+      signal?.throwIfAborted();
+      const bytes = await readFile(take.path, { signal });
+      signal?.throwIfAborted();
       if (sha256Hex(bytes) !== take.sha256) return null;
       return bytes;
     } catch {
+      signal?.throwIfAborted();
       return null;
     }
   }
@@ -413,7 +416,7 @@ export function createMcpServer({
           if (explicitOut && resolve(take.path) !== explicitOut) {
             continue;
           }
-          const existingBytes = await verifyTakeOnDisk(take);
+          const existingBytes = await verifyTakeOnDisk(take, signal);
           if (!existingBytes) continue;
           signal?.throwIfAborted();
           const replayMs = Math.max(0, Math.round(performance.now() - begun));
@@ -445,18 +448,26 @@ export function createMcpServer({
         // crossed that write, keep its receipt so an identical retry can find
         // the intact file even when the caller never received the generated name.
         const savedPath = resolve(raw?.path ?? raw?.outputPath ?? targetPath);
-        const { wavBytes, hash } = await step("output", async () => {
-          const wavBytes = await readFile(savedPath).catch(throwUnavailableOutput);
+        const { size, hash } = await step("output", async () => {
+          // Keep the worker's receipt even if cancelled. toolReply verifies the
+          // file against it before any link leaves the server.
+          if (raw?.sha256 && typeof raw.bytes === "number") return { size: raw.bytes, hash: raw.sha256 };
+          signal?.throwIfAborted();
+          const wavBytes = await readFile(savedPath, { signal }).catch(err => {
+            signal?.throwIfAborted();
+            throwUnavailableOutput(err);
+          });
+          signal?.throwIfAborted();
           const hash = sha256Hex(wavBytes);
           if ((raw?.sha256 && raw.sha256 !== hash) ||
               (typeof raw?.bytes === "number" && raw.bytes !== wavBytes.length)) outputChanged();
-          return { wavBytes, hash };
+          return { size: wavBytes.length, hash };
         });
         const durationSec =
           typeof raw?.durationSec === "number"
             ? raw.durationSec
-            : wavBytes.length > 44
-              ? Number(((wavBytes.length - 44) / 48000).toFixed(3))
+            : size > 44
+              ? Number(((size - 44) / 48000).toFixed(3))
               : 0;
 
         const result = {
@@ -468,7 +479,7 @@ export function createMcpServer({
           voice: raw?.voice ?? voice,
           speed: raw?.speed ?? speed,
           durationSec,
-          bytes: wavBytes.length,
+          bytes: size,
           sha256: hash,
         };
 
@@ -478,7 +489,7 @@ export function createMcpServer({
         }
 
         signal?.throwIfAborted();
-        return await toolReply("speak", result, "audio/wav", { full, signal, size: wavBytes.length });
+        return await toolReply("speak", result, "audio/wav", { full, signal, size });
       }, signal);
     }),
   );

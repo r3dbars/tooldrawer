@@ -167,13 +167,14 @@ describe("MCP calls", () => {
       stop() {},
       async run(tool, { outputPath }, { signal }) {
         assert.equal(tool, "speak");
-        await writeFile(outputPath, noiseWav(1), { flag: "wx" });
+        const wav = noiseWav(1);
+        await writeFile(outputPath, wav, { flag: "wx" });
         written.push(outputPath);
         if (written.length === 1) {
           controller.abort();
           if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
         }
-        return { path: outputPath, durationSec: 1 };
+        return { path: outputPath, durationSec: 1, bytes: wav.length, sha256: createHash("sha256").update(wav).digest("hex") };
       },
     };
     await reconnect({ jobs });
