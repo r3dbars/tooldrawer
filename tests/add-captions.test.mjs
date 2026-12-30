@@ -39,11 +39,12 @@ test("a deleted caption word has its own undo step between corrections on the sa
   for (const [type, selectionEnd] of [["deleteWordForward", 2], ["deleteContentBackward", 6]]) {
     const video = new Element("video");
     video.currentTime = 0;
-    let revised;
+    let revised, repaintFailed = false;
     const keep = new Element("button");
     const { panel } = transcript(list, video, { parentElement: player }, words => {
       revised = words;
       keep.disabled = !words.length;
+      if (repaintFailed) throw new Error("Preview failed");
     }, keep);
     const field = panel.querySelector("textarea");
     const [undo, redo] = panel.querySelectorAll(".cc-history-key");
@@ -73,7 +74,11 @@ test("a deleted caption word has its own undo step between corrections on the sa
     function compose(word) {
       field.setSelectionRange(2, 5);
       field.dispatchEvent(new Event("compositionstart"));
-      edit("insertCompositionText", 2, 5, "A あか kite!", 4);
+      repaintFailed = type === "deleteWordForward";
+      const interim = () => edit("insertCompositionText", 2, 5, "A あか kite!", 4);
+      if (repaintFailed) assert.throws(interim, /Preview failed/);
+      else interim();
+      repaintFailed = false;
       assert.ok(undo.disabled && redo.disabled && keep.disabled);
       undo.click();
       assert.equal(field.value, "A あか kite!");

@@ -541,6 +541,12 @@ export function createThreeBusPlayer(ctx, player, {
       : Promise.resolve();
     return resuming.then(() => {
       if (myGen !== gen || disposed) return;
+      if (offset >= duration) {
+        pause();
+        ended = true;
+        fire("ended");
+        return;
+      }
       playing = true;
       startNodes(myGen);
       fire("play");

@@ -81,8 +81,8 @@ export function transcript(words, video, play, update, keep) {
     next.disabled = !!composing || !future.length;
     const revised = rows.flatMap(r => r.words);
     hint.textContent = revised.length ? "Transcript" : "Add text to save";
-    update(revised);
-    if (composing && keep) keep.disabled = true;
+    try { update(revised); }
+    finally { if (composing && keep) keep.disabled = true; }
     seekCaret(row);
   }
 

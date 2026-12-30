@@ -350,6 +350,7 @@ export async function png(canvas, type = "image/png") {
     try { blob = await encodePng(canvas, type, JPG_QUALITY); }
     finally { canvas.removeEventListener?.("contextlost", lost); }
     if (!blob) {
+      if (!canvas.width || !canvas.height) throw new DOMException("Image released", "AbortError");
       cleared ||= canvas.getContext?.("2d")?.isContextLost?.();
       if (!cleared) blob = await new Promise(resolve => canvas.toBlob(resolve, type, JPG_QUALITY));
     }

@@ -445,3 +445,16 @@ test("without the before and after view, the finished photo still shows and save
   await shown.at(-1).children[0].onclick();
   assert.equal(file()[0], "kite-upscaled.png");
 });
+
+test("releasing a photo during PNG capture cancels the fallback encode", async () => {
+  const { png, release } = await import("../src/tools/local-vision.js");
+  let attempts = 0;
+  const canvas = {
+    width: 2, height: 2,
+    toBlob(done) { attempts++; done(null); },
+  };
+  const pending = png(canvas);
+  release(canvas);
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(attempts, 0);
+});
