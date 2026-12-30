@@ -332,11 +332,34 @@ test("Remove Fillers & Pauses: a warned phone downloads nothing until Try anyway
   assert.deepEqual([next.verdict, next.tried], ["borderline", true]);
 });
 
+test("Remove Fillers & Pauses: a warned device can still open the sample, and its own video still waits", async t => {
+  const { drawer, container, settle, offer, hero, button, downloads } = tool(t, { navigator: iphone });
+  await settle();
+  const sample = button("Try a sample"), face = hero.parentElement, message = offer();
+  assert.deepEqual([hero.hidden, sample.hidden, drawer.modelBusy], [true, false, false]);
+  sample.click();
+  assert.equal(drawer.modelBusy, true, "the sample opens");
+  for (let i = 0; i < 200 && drawer.modelBusy; i++) await new Promise(r => setTimeout(r, 5));
+  const asked = downloads.mock.calls.map(call => String(call.arguments[0]?.url ?? call.arguments[0]));
+  assert.ok(asked.length && asked.every(url => /\/examples\//.test(url)), "it asks for its own sound and picture only: " + asked);
+  assert.ok(offer(), "the warning is still there for a video of their own");
+  // With the sample open, the first screen and the message in it are out of sight.
+  face.hidden = true;
+  drawer.acceptFiles([new File(["x"], "garden.mp4")]);
+  assert.equal(drawer.modelBusy, false, "their own video waits for a choice");
+  assert.equal(offer(), message);
+  assert.notEqual(message.parentElement, face, "and the message comes out to where they are");
+  assert.equal(downloads.mock.callCount(), asked.length);
+  button("Try anyway").click();
+  assert.equal(container.querySelector(".device-offer"), null);
+});
+
 test("Remove Fillers & Pauses: a browser that cannot edit video hears the free fix and the Pro placeholder", async t => {
   const { settle, offer, hero, button, downloads } = tool(t, { codecs: false });
   await settle();
   assert.match(offer().textContent, /^This browser can't edit video\. Chrome on a computer can, for free\./);
   assert.ok(button("Use Pro in the cloud"));
+  assert.equal(button("Try a sample").hidden, true, "it could not show the sample either");
   assert.deepEqual([hero.hidden, downloads.mock.callCount()], [true, 0]);
 });
 

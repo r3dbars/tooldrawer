@@ -49,23 +49,29 @@ export function deviceOffer(needs, result, on = {}, saved = false) {
  * with an entry of its own passes `needs`.
  * `hold` lists the nodes that start a download. They step aside until the person
  * chooses. A panel that also works without the model holds none, and asks `holds`
- * before it downloads. The message goes before `at`, and `next` gets the focus after a
- * choice. `smaller(needs)` switches to the smaller model. Without it, none is offered.
- * Resolves when the check is done, to { holds, focus(), close() }.
+ * before it downloads. The sample's key, class `example`, stays when the entry says
+ * `sampleReady`, unless the browser can't do the job at all. The message goes before `at`,
+ * and `next` gets the focus after a choice. `smaller(needs)` switches to the smaller
+ * model. Without it, none is offered.
+ * Resolves when the check is done, to { holds, focus(), refuse(isSample), close() }.
+ * `refuse` answers whether to stop, and shows the message when it does.
  */
 export async function deviceGate({ key, needs = MODEL_NEEDS[key], hold = [], at = hold[0], next = hold[0], control, smaller }) {
   if (!needs) return {};
-  let box, holds = false;
+  let box, holds = false, ready = false;
   const wait = on => {
     holds = on;
-    for (const node of hold) node.hidden = on;
+    for (const node of hold) node.hidden = on && !(ready && node.classList.contains("example"));
   };
+  // An open sample hides the first screen, and `next` with it.
+  const onward = () => (at.parentElement?.hidden ? at.closest(".studio")?.querySelector("[data-focus-result]") : next)?.focus();
   const look = async again => {
     const saved = !!needs.bucket && await savedCache(needs.bucket).then(cache => cache?.keys()).then(keys => keys?.some(k => k.url.includes(needs.repo ?? ""))).catch(() => false);
     const result = await checkDevice(needs, { saved, again });
     const settled = result.verdict === "pass" || result.verdict === "borderline" && result.tried;
     box?.remove();
     box = undefined;
+    ready = !!needs.sampleReady && !result.all.includes("browser");
     wait(!settled);
     // Someone who already chose to go ahead gets the tool as it always was.
     if (result.verdict === "pass" ? result.why === "unchecked" : settled) return;
@@ -75,16 +81,25 @@ export async function deviceGate({ key, needs = MODEL_NEEDS[key], hold = [], at 
       try() {
         rememberTry(needs.key);
         close();
-        next.focus();
+        onward();
       },
-      again: () => look(true).then(() => holds ? focus() : next.focus()),
+      again: () => look(true).then(() => holds ? focus() : onward()),
     }, saved);
     // The keys and text get their look from the file tools' shell. Bring it where there is none.
     if (!at.closest(".studio")) box.classList.add("studio");
     at.before(box);
   };
   const close = () => { box?.remove(); wait(false); };
-  const focus = () => box?.querySelector("button")?.focus();
+  const focus = () => {
+    // Someone with the sample open adds a video of their own: the message comes to them.
+    if (box && at.parentElement?.hidden) at.parentElement.before(box);
+    box?.querySelector("button")?.focus();
+  };
+  const refuse = isSample => {
+    const no = holds && !(isSample && ready);
+    if (no) focus();
+    return no;
+  };
   await look(false);
-  return { get holds() { return holds; }, focus, close };
+  return { get holds() { return holds; }, focus, refuse, close };
 }

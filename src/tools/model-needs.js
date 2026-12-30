@@ -20,6 +20,7 @@
 // mustStore   true when it cannot run without saving the model first
 // bucket      where its files are kept, to see if they are here already
 // repo        its part of a bucket that holds other models too
+// sampleReady true when its sample comes with the model's answer, so it opens without the model
 // runsHere    returns false when this browser lacks something else, with `elsewhere`
 //             as the words that say where it does work
 import { compactBucket, modelBucket, videoBucket } from "./model-storage.js";
@@ -29,6 +30,7 @@ import { TABLE_NEEDS } from "./model-needs.generated.js";
 const HERE = {
   "edit-video": {
     threads: 4,
+    sampleReady: true,
     bucket: videoBucket,
     runsHere: () => canEditVideo(),
     elsewhere: "This browser can't edit video. Chrome on a computer can, for free.",

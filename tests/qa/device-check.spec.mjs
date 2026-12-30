@@ -58,7 +58,7 @@ for (const width of [320, 1280]) {
     });
     await expect(offer).toContainText("this computer has about 2 GB for everything");
     await expect(choose).toBeHidden();
-    await expect(key("Try a sample")).toBeHidden();
+    await expect(key("Try a sample")).toBeVisible();
     await fits(page);
     expect(models).toEqual([]);
     expect((await key("Try anyway").boundingBox()).height).toBeGreaterThanOrEqual(44);
@@ -95,6 +95,32 @@ test("@edit-video device check: a video added before a choice starts nothing, an
     await expect(choose).toBeVisible();
     await expect(offer).toHaveCount(0);
   }
+});
+
+test("@edit-video device check: a computer short of memory can open the sample without the model, and its own video still waits", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  const { models, panel, offer, key } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 2 });
+  }, waits);
+  // The panel's own code carries no model.
+  const asked = () => models.filter(url => !/edit-video-local/.test(url));
+  await expect(key("Try anyway")).toBeVisible();
+  await key("Try a sample").click();
+  await expect(panel.locator(".ev-note")).toHaveText("Found 2 fillers and 1 long pause.", { timeout: 30_000 });
+  await key("Remove fillers").click();
+  await expect(panel.locator(".ev-text .cut")).toHaveCount(2);
+  await panel.locator('input[type="file"]').setInputFiles("public/examples/story.mp4");
+  await expect(key("Try anyway")).toBeFocused();
+  await expect(offer).toContainText("this computer has about 2 GB for everything");
+  await expect(panel.locator(".ev-text")).toContainText("Quick update before Friday");
+  await fits(page);
+  await shot(page, "sample-then-own-video");
+  await page.waitForLoadState("networkidle");
+  expect(asked(), "nothing for a model or its runtime").toEqual([]);
+  await key("Try anyway").click();
+  await expect(offer).toHaveCount(0);
+  await expect(key("Play")).toBeFocused();
+  await expect(panel.locator(".ev-text .cut"), "the sample keeps its edits").toHaveCount(2);
 });
 
 test("@edit-video device check: Check again reads the device again", async ({ page }) => {
@@ -187,6 +213,7 @@ test("@edit-video device check: a fail gives the free fix, then the Pro placehol
   await expect(offer).toContainText("Chrome on a computer can, for free.");
   await expect(offer).toContainText("Pro would run it on ToolDrawer's server. It isn't open.");
   await expect(choose).toBeHidden();
+  await expect(key("Try a sample")).toBeHidden();
   await roomy(offer.getByRole("button"));
   await shot(page, "fail");
   const address = page.url();
