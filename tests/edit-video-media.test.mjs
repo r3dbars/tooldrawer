@@ -26,6 +26,13 @@ function inStep({ frames, lengths, soundAt, frameAt }, kept, { fps = FPS } = {})
 }
 test.beforeEach(resetFake);
 
+test("fractional sample boundaries preserve the next cut's audio position", async () => {
+  const kept = [[0, 0.1], [1, 1.10003125], [2, 2.1], [3, 3.1]];
+  const out = await save(await video(), kept);
+  const fourth = 4800 + 4802 + 4800;
+  assert.equal(out.soundAt((fourth + 960) / RATE), 3 * RATE + 960);
+});
+
 test("a saved video holds exactly the kept moments, with sound and picture in step", async () => {
   const kept = [[0, 1.234], [1.301, 2.718], [2.9, 3.1], [6.02, 8]], seen = [];
   const out = await save(await video(), kept, { onProgress: f => seen.push(f) });

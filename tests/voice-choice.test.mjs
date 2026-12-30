@@ -329,3 +329,13 @@ test("in-card voice retries keep verified assets until clear, failure or idle ex
   assert.notEqual(await interrupt(), cleared);
   engine.clear();
 });
+
+test("invalid saved timing fields cannot break voice selection or recording", t => {
+  const storage = memoryStorage(t, JSON.stringify({
+    small: 100, fast: { toString: null }, retryAfter: "9999999999999", extra: "canary",
+  }));
+  assert.equal(preferSmallVoice(null), false);
+  recordVoiceSpeed("fast", 600, 3);
+  assert.deepEqual(storage.history, { small: 100, fast: 200 });
+  assert.equal(preferSmallVoice(null), true);
+});

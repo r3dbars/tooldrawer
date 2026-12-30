@@ -111,7 +111,12 @@ function speedHistory() {
   try {
     const raw = localStorage.getItem(historyKey);
     if (!raw) return null;
-    if (raw !== histRaw) { histVal = JSON.parse(raw); histRaw = raw; }
+    if (raw !== histRaw) {
+      // Keep only times that make sense. A damaged value would break every later choice.
+      histVal = Object.fromEntries(Object.entries(JSON.parse(raw) ?? {})
+        .filter(([key, ms]) => /^(small|fast|retryAfter)$/.test(key) && Number.isSafeInteger(ms) && ms > 0));
+      histRaw = raw;
+    }
     return histVal;
   } catch { return null; }
 }
@@ -739,6 +744,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         });
         chosen(input, true);
         tell("fallback");
+        if (generation !== revision) throw aborted();
         return attempt(input, false, onProgress, 2);
       }
     },

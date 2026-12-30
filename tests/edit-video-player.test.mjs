@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPlayer } from "../src/tools/edit-video/player.js";
+import { keptFromCuts } from "../src/tools/edit-video/cut-ranges.js";
 
 const tick = () => new Promise(done => setImmediate(done));
 class Video extends EventTarget {
@@ -219,4 +220,21 @@ test("playing again from the end starts over, and speed applies to both copies",
   assert.equal(stage.player.playing, false);
   stage.player.seek(NaN);
   assert.equal(stage.player.time, 2.5);
+});
+
+test("edited seeks respect adjacent cuts and the last kept frame", t => {
+  const stage = setup(t);
+  let seed = 33;
+  const frames = () => 1 + (seed = seed * 48271 % 2147483647) % 60;
+  for (const fps of [24, 25, 30, 60]) {
+    const join = frames() / fps, split = join + frames() / fps, resume = split + frames() / fps;
+    const end = resume + 1 / fps;
+    stage.player.cut(keptFromCuts([[join, split], [split, resume], [end, end + 1]], end + 1));
+    stage.player.seekEdited(join - 0.0005);
+    assert.equal(stage.player.time, join - 0.0005, "a seek before the join stays before the cut");
+    stage.player.seekEdited(join);
+    assert.equal(stage.player.time, resume, "the join starts the single remaining frame");
+    stage.player.seekEdited(stage.last.total);
+    assert.equal(stage.player.time, end, "the endpoint never advances into the deleted tail");
+  }
 });
