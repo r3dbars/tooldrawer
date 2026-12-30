@@ -22,6 +22,15 @@ import {
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const SCRIPT = join(ROOT, "scripts/proof/release-readiness.mjs");
 
+test("public release guides point to the hold and read-only status before describing release checks", () => {
+  for (const [file, heading] of [["agent-loop.md", "## Release gate"], ["proofs.md", "### What a release status covers"]]) {
+    const first = readFileSync(join(ROOT, "docs", file), "utf8").split(heading + "\n\n")[1].split("\n\n")[0];
+    assert.match(first, /distribution\.md#publishing-hold/, file);
+    assert.match(first, /check mode/, file);
+    assert.match(first, /`npm run release:status`/, file);
+  }
+});
+
 const BASE = "b".repeat(40);
 const HEAD = "c".repeat(40);
 const OTHER = "a".repeat(40);

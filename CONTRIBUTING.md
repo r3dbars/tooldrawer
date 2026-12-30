@@ -33,7 +33,9 @@ npm ci --prefix packages/tooldrawer
 npm run dev -- --ip 127.0.0.1 --port 18735 --local-upstream 127.0.0.1:18735 --inspector-port 0
 ```
 
-Open [your local copy](http://127.0.0.1:18735/voice). Press **Play** and watch the highlighted words move. If the port is busy, change both copies of 18735 and open the matching address. Stop the preview with Ctrl+C.
+The fetch and switch commands above work even if your fork only has `main`. They start your branch from the project's `dev` and leave your fork as the push destination.
+
+Open [your local copy](http://127.0.0.1:18735/voice). Press **Play** and watch the highlighted words move. Save the WAV, open it in another player and listen for the first and last words. If the port is busy, change both copies of 18735 and open the matching address. Stop the preview with Ctrl+C.
 
 ## Pick a small first change
 
@@ -47,13 +49,15 @@ Before a bigger change, [start an issue](https://github.com/r3dbars/tooldrawer/i
 
 ## Check the change
 
+While you work, use `npm run check:fast -- --base upstream/dev` to pick tests for your changes. This keeps unrelated differences between your fork's `main` and the project's `dev` out of the selection.
+
 Run the full check from the root. It builds the app and runs tests, including a local Worker. You won’t need deployment keys. The first run needs the network, because it downloads the speech and photo models, under 100 MB. If you have ffmpeg and a Chrome that can save MP4, it also tries the real video tools and downloads their models, over half a gigabyte. The check keeps its scores outside the repo, in `~/.local/share/tooldrawer-loop`.
 
 ```sh
 npm run check
 ```
 
-For a browser change, pick a matching flow. Give each run its own free port. This example checks playback and the exported recording.
+For a browser change, pick a matching flow. If you're starting from a fresh checkout and haven't run either check, run `npm run build:ui` before listing tests so the generated pages exist. Give each run its own free port. This example checks playback and the exported recording.
 
 ```sh
 npm run qa -- --list
