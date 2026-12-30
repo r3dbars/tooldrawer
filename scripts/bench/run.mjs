@@ -121,20 +121,20 @@ for (const [task, workerFile] of Object.entries(RUNTIME_WORKERS)) {
   }
 }
 if (!RUN_START.head) throw Error("Run the benchmark from a Git checkout.");
-const report = {
-  utc: new Date().toISOString(), head: RUN_START.head, dirty: false,
-  os: platform() + " " + release(), cpu: cpus()[0]?.model, node: process.version,
-  battery: null, physicalMobile: null, fixtureHashes: {}, results: [],
-};
-benchCheckpoint(report);
-const panelModules = tasks.some(t => PANEL_TASKS.has(t) || t === "all") ? await bundlePanel() : {};
 const port = Number(process.env.QA_PORT || 8978);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const origin = "http://127.0.0.1:" + port;
+const report = {
+  utc: new Date().toISOString(), head: RUN_START.head, dirty: false,
+  os: platform() + " " + release(), cpu: cpus()[0]?.model, node: process.version,
+  origin, battery: null, physicalMobile: null, fixtureHashes: {}, results: [],
+};
+benchCheckpoint(report);
+const panelModules = tasks.some(t => PANEL_TASKS.has(t) || t === "all") ? await bundlePanel() : {};
+benchCheckpoint(report);
 const dir = (guard ? "dist/guard-" : "dist/bench-") + port;
 await mkdir(dir, { recursive: true });
 await clearFixtureCache(dir);
-report.origin = origin;
 
 async function measure(browser, row, voice, profile) {
   report.chrome = browser.version();

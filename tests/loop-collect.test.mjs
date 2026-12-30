@@ -1,11 +1,11 @@
 import { test } from "node:test";
-import { benchCheckpoint, benchScores } from "../scripts/bench/scores.mjs";
-import { missingRequired } from "../scripts/loop/release-scores.mjs";
-import { loopTemp } from "./loop-temp.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { benchCheckpoint, benchScores } from "../scripts/bench/scores.mjs";
+import { missingRequired } from "../scripts/loop/release-scores.mjs";
+import { loopTemp } from "./loop-temp.mjs";
 import { fromDiscovery, fromBench, fromMcpPerf, fromFleetHost, fromFleetSummary, fromLocalPackage, fromVoiceReceipt,
   fromVoiceGate, discoveryPrefix, store, main } from "../scripts/loop/collect.mjs";
 import { validateScore, readScores } from "../scripts/loop/contracts.mjs";
