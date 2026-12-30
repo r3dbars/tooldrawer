@@ -831,7 +831,7 @@ async function runBuild({ force = false } = {}) {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
     }
-    const js = patch(compactChat(outMap.get("tools"), "module"), "the website bundle", "__GUIDE_VERSION__", guideVersion);
+    const js = patch(outMap.get("tools"), /* no compactChat: it makes the compressed download larger */ "the website bundle", "__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
     const chunkOf = file => {
       const hit = Object.entries(site.metafile.outputs).find(([, info]) => info.entryPoint?.replaceAll("\\", "/").endsWith(file));
