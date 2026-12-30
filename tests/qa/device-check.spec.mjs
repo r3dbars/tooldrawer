@@ -1,12 +1,22 @@
 // The device check in front of Remove Fillers & Pauses and Text to Speech
-// (docs/device-check-spec.md). No model is downloaded: the video tests stop before a
-// video is chosen, and the speech test blocks the model files.
-import { test, expect } from "./fixture.mjs";
+// (docs/device-check-spec.md). No model is downloaded: every request for a model or its
+// runtime is counted, then refused or left waiting. QA_DESIGN=1 keeps a picture of each
+// outcome in the report.
+import { test, expect, expectFocusRing } from "./fixture.mjs";
 
 const PAGE = "/edit-video?td_device_check=1";
-async function open(page, change) {
+const MODEL = /huggingface\.co|models\.tooldrawer\.app|jsdelivr\.net|files\.pythonhosted\.org|\/edit-video-(?:runtime|local)/;
+/** Every address asked for a model or its runtime. `answer` refuses it, or leaves it waiting. */
+async function watch(page, answer = route => route.abort()) {
   const models = [];
-  page.on("request", req => { if (/huggingface\.co|models\.tooldrawer\.app|\/edit-video-(?:runtime|local)/.test(req.url())) models.push(req.url()); });
+  await page.context().route(MODEL, route => { models.push(route.request().url()); return answer(route); });
+  return models;
+}
+const waits = () => new Promise(() => {});
+const shot = async (page, name) => process.env.QA_DESIGN &&
+  test.info().attach(name, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+async function open(page, change, answer) {
+  const models = await watch(page, answer);
   if (change) await page.addInitScript(change);
   await page.goto(PAGE);
   const panel = page.locator('[data-panel="edit-video"]');
@@ -22,6 +32,8 @@ test("@edit-video device check: a capable computer sees one line and its usual s
   await expect(offer).toHaveText("Your device can run this for free. The first time, it downloads 580 MB.");
   await expect(choose).toBeVisible();
   await fits(page);
+  await shot(page, "pass");
+  await page.waitForLoadState("networkidle");
   expect(models).toEqual([]);
 });
 
@@ -36,7 +48,10 @@ for (const width of [320, 1280]) {
     await expect(key("Try a sample")).toBeHidden();
     await fits(page);
     expect(models).toEqual([]);
-    await key("Try anyway").focus();
+    expect((await key("Try anyway").boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await shot(page, "borderline-" + width);
+    for (let i = 0; i < 40 && !await key("Try anyway").evaluate(node => node === document.activeElement); i++) await page.keyboard.press("Tab");
+    await expectFocusRing(key("Try anyway"));
     await page.keyboard.press("Enter");
     await expect(offer).toHaveCount(0);
     await expect(choose).toBeFocused();
@@ -47,23 +62,106 @@ for (const width of [320, 1280]) {
   });
 }
 
-test("@voice device check: a computer short of memory switches to the smaller voice", async ({ page }) => {
+test("@edit-video device check: a video that arrives early waits, and Cancel and another try are not asked again", async ({ page }) => {
+  const { models, panel, offer, choose, key } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 2 });
+  }, waits);
+  await expect(key("Try anyway")).toBeVisible();
+  await panel.locator('input[type="file"]').setInputFiles({ name: "garden.mp4", mimeType: "video/mp4", buffer: Buffer.from("made up") });
+  await expect(key("Try anyway")).toBeFocused();
+  expect(models).toEqual([]);
+  await key("Try anyway").click();
+  for (let round = 1; round <= 2; round++) {
+    const before = models.length;
+    await key("Try a sample").click();
+    await expect.poll(() => models.length, "the job asks for its model only now").toBeGreaterThan(before);
+    await key("Cancel").click();
+    await expect(key("Cancel")).toBeHidden();
+    await expect(choose).toBeVisible();
+    await expect(offer).toHaveCount(0);
+  }
+});
+
+test("@edit-video device check: Check again reads the device again", async ({ page }) => {
+  const { models, offer, choose, key } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 16 });
+    Object.defineProperty(Navigator.prototype, "hardwareConcurrency", { configurable: true, get: () => 8 });
+    window.roomMB = 300;
+    navigator.storage.estimate = async () => ({ quota: window.roomMB * 1e6, usage: 0 });
+  });
+  await expect(offer).toContainText("This browser has 300 MB left for a 580 MB model");
+  await expect(choose).toBeHidden();
+  await key("Check again").click();
+  await expect(key("Check again")).toBeFocused();
+  await page.evaluate(() => { window.roomMB = 90_000; });
+  await key("Check again").click();
+  await expect(offer).toContainText("Your device can run this for free.");
+  await expect(choose).toBeFocused();
+  expect(models).toEqual([]);
+});
+
+test("@edit-video @error device check: when the check cannot load, the tool opens as usual", async ({ page }) => {
+  let refused = 0;
+  await page.route(/\.js(?:\?|$)/, async route => {
+    const response = await route.fetch();
+    if (!(await response.text()).includes("device-offer")) return route.fulfill({ response });
+    refused++;
+    return route.abort();
+  });
+  const { offer, choose } = await open(page, () => {
+    Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 2 });
+  });
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await expect(choose).toBeVisible();
+  const picker = page.waitForEvent("filechooser");
+  await choose.click();
+  await picker;
+  await expect(offer).toHaveCount(0);
+});
+
+async function openVoice(page, answer) {
   await page.setViewportSize({ width: 320, height: 800 });
-  const models = [];
-  await page.route(/huggingface\.co|models\.tooldrawer\.app/, route => { models.push(route.request().url()); return route.abort(); });
+  const models = await watch(page, answer);
   await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "deviceMemory", { configurable: true, get: () => 1 }));
   await page.goto("/voice?td_device_check=1");
   const panel = page.locator('[data-panel="voice"]'), offer = panel.locator(".device-offer");
   await expect(offer).toContainText("We estimate it needs about 950 MB of memory");
-  await fits(page);
   await page.waitForLoadState("networkidle");
-  expect(models).toEqual([]);
-  await offer.getByRole("button", { name: "Use a smaller voice, Luna (28 MB)" }).click();
+  expect(models, "nothing is fetched before a choice").toEqual([]);
+  return { models, panel, offer, play: panel.locator("#v-playBtn"), key: name => offer.getByRole("button", { name, exact: true }) };
+}
+
+test("@voice device check: a computer short of memory switches to the smaller voice", async ({ page }) => {
+  const { models, panel, offer, key } = await openVoice(page);
+  await fits(page);
+  await shot(page, "voice-smaller");
+  await key("Use a smaller voice, Luna (28 MB)").click();
   await expect(panel.locator("#v-voiceMeta")).toHaveText("Luna");
   await expect(offer).toContainText("it downloads 28 MB");
   await fits(page);
   await expect.poll(() => models.length).toBeGreaterThan(0);
   expect(models.filter(url => /Kokoro/.test(url))).toEqual([]);
+});
+
+test("@voice device check: Play waits for a choice, then can be cancelled and pressed again", async ({ page }) => {
+  const { models, panel, offer, play, key } = await openVoice(page, waits);
+  await panel.locator("#v-editBtn").click();
+  await panel.locator("#v-editor").fill("The garden gate is open.");
+  await play.click();
+  await expect(offer.getByRole("button").first()).toBeFocused();
+  expect(models).toEqual([]);
+  await key("Try anyway").click();
+  await expect(play).toBeFocused();
+  for (let round = 1; round <= 2; round++) {
+    const before = models.length;
+    await play.click();
+    await expect.poll(() => models.length, "Play asks for the model").toBeGreaterThan(before);
+    await panel.locator("#v-cancel").click();
+    await expect(panel.locator("#v-cancel")).toBeHidden();
+    await expect(play).toBeEnabled();
+    await expect(offer).toHaveCount(0);
+  }
+  await expect(panel.locator("#v-voiceMeta")).toHaveText("Heart");
 });
 
 test("@edit-video device check: a fail gives the free fix, then the Pro placeholder", async ({ page }) => {
@@ -72,6 +170,7 @@ test("@edit-video device check: a fail gives the free fix, then the Pro placehol
   await expect(offer).toContainText("Chrome on a computer can, for free.");
   await expect(offer).toContainText("Pro would run it on ToolDrawer's server. It isn't open.");
   await expect(choose).toBeHidden();
+  await shot(page, "fail");
   const address = page.url();
   await key("Use Pro in the cloud").click();
   await expect(offer).toContainText("Nothing was sent and there's nothing to pay.");
