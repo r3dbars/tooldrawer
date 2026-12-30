@@ -144,6 +144,8 @@ function setupPageDrop() {
 }
 
 function restoreLibraryFocus(traversal) {
+  // The website has a separate directory page with its own Back handler.
+  if (typeof __SITE_BUILD__ !== "undefined") return;
   if (!directoryBuild || !state.standalone || state.activeTab !== "home") return;
   // Picking a tool parks focus on the switcher. A hidden panel can also
   // still own focus until the browser has laid out the library again.
@@ -341,7 +343,7 @@ export async function boot(host, { syncPage, connectHost, grokVoice, installAddD
   });
   setupDrawer();
   setupResizeObservers();
-  if (embedded || directoryBuild) {
+  if (typeof __SITE_BUILD__ === "undefined" && (embedded || directoryBuild)) {
     const brand = appEl.querySelector(".hd .brand");
     const home = document.createElement("button");
     home.className = "brand";

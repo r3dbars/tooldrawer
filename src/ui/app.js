@@ -584,7 +584,7 @@ export function syncSwitcher(tabId) {
 
 export const { openDrawer, closeDrawer, setupDrawer, renderDrawerList } = createDrawer(state, {
   chooseTool, canWriteUrl, tick,
-  onToggle(open) {
+  onToggle: typeof __SITE_BUILD__ !== "undefined" ? undefined : open => {
     // Clear the previous library pick before a touch drawer adds its own history step.
     if (directoryBuild && open && state.activeTab === "home" && canWriteUrl()) rememberReturnTool(null);
   },
