@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import disk from "node:fs";
 import fs, { chmod, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -156,6 +157,44 @@ for (const changeAt of [1, 2]) {
     for (const { path } of retry.items[0].outputs) assert.equal(await readFile(path, "utf8"), "two");
   });
 }
+
+test("resume keeps an edit saved while checking an unfinished transcript for replacement", async t => {
+  const { source, run, execute } = await job(t, ["transcribe", "speak"]);
+  const partial = await run({ execute: async (step, options) => {
+    if (step.tool === "speak") throw new Error("Stopped before narration");
+    await execute(step, options);
+  } });
+  assert.equal(partial.firstFailure.step, "speak");
+  const [{ path: transcript }] = partial.items[0].outputs;
+  await writeFile(source, "two");
+  const edit = source + ".txt";
+  await writeFile(edit, "six");
+
+  // After staging the replacement, an editor saves over the path while
+  // the batch still has the original file open for its final hash.
+  const read = disk.createReadStream;
+  let staged = false;
+  disk.createReadStream = (path, options) => {
+    const stream = read(path, options);
+    if (staged && path === transcript) stream.once("end", () => disk.renameSync(edit, transcript));
+    return stream;
+  };
+  syncBuiltinESMExports();
+  try {
+    const retry = await run({ execute: async (...args) => {
+      await execute(...args);
+      staged = true;
+    } });
+    assert.equal(retry.firstFailure?.reason, "output_conflict");
+    assert.equal(retry.firstFailure.step, "transcribe");
+    assert.deepEqual(retry.items[0].outputs, []);
+  } finally {
+    disk.createReadStream = read;
+    syncBuiltinESMExports();
+  }
+  assert.equal(await readFile(transcript, "utf8"), "six");
+  assert.equal((await run()).firstFailure?.reason, "output_conflict");
+});
 
 test("a finished chain needs no work after its intermediate file is discarded", async t => {
   const { run, preview } = await job(t, ["clean-audio", "transcribe"]);

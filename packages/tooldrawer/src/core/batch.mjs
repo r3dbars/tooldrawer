@@ -296,6 +296,8 @@ async function publish(staged, target, replacing, signal) {
     const now = await statOrNull(target);
     if (now) {
       if (!now.isFile() || (await hashFile(target)).sha256 !== replacing) throw inTheWay(target);
+      // An editor can replace the path while the hash still reads the old file.
+      if (!sameVersion(now, await statOrNull(target))) throw inTheWay(target);
       signal?.throwIfAborted();
       return rename(staged, target);
     }

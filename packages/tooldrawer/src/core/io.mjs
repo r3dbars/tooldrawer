@@ -55,7 +55,7 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
   let handedOff = false, written = false;
   try {
     try {
-      await file.writeFile(data);
+      await file.writeFile(data, { signal });
       // Creation applies the umask. Restore existing permissions before publishing the replacement.
       if (preserveMode) await file.chmod(mode);
       if (sync) await file.sync().catch(() => {});
