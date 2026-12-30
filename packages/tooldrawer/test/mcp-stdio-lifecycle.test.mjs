@@ -213,3 +213,23 @@ test("a stalled report cannot extend shutdown beyond the shared two-second deadl
   await setImmediate();
   assert.deepEqual(proc.exit.mock.calls.map(c => c.arguments), [[0]]);
 });
+
+for (const id of [0, ""]) {
+  test(`stdio cancels request ${JSON.stringify(id)} without stopping the next call`, async t => {
+    const { call, cancel, runs, timers, messages } = await session(t);
+    call(id, "cancel");
+    call("0", "keep");
+    await setImmediate();
+    cancel(id);
+    await setImmediate();
+    assert.equal(runs[0].signal.aborted, true);
+    assert.equal(timers.size, 1);
+    runs[0].finish();
+    await setImmediate();
+    assert.equal(runs[1].signal.aborted, false);
+    runs[1].finish();
+    await setImmediate();
+    assert.deepEqual(messages.filter(m => "id" in m).map(m => m.id), ["0"]);
+    assert.equal(timers.size, 0);
+  });
+}

@@ -220,6 +220,20 @@ export function createMcpServer({
     instructions: twoStage ? TWO_STAGE_LOCAL_INSTRUCTIONS : LOCAL_INSTRUCTIONS,
     capabilities: { resources: {}, extensions: { "io.modelcontextprotocol/skills": {} } },
   });
+  // SDK 1.32.3 ignores valid falsy JSON-RPC IDs in _oncancel. Abort the
+  // original request so the SDK also suppresses its late response.
+  const protocol = server.server;
+  if (typeof protocol._oncancel === "function" && protocol._requestHandlerAbortControllers instanceof Map) {
+    const cancel = protocol._oncancel.bind(protocol);
+    protocol._oncancel = notification => {
+      const { requestId } = notification.params;
+      if (requestId === 0 || requestId === "") {
+        protocol._requestHandlerAbortControllers.get(requestId)?.abort();
+        return;
+      }
+      return cancel(notification);
+    };
+  }
   // Models live in a child process that ends when it has been idle for a while.
   const pending = new Set();
   server.server.onclose = () => {
