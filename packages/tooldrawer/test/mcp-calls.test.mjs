@@ -128,6 +128,7 @@ describe("MCP calls", () => {
       const reply = await call(tool, { ...args, offline: true });
       assert.equal(reply.isError, true, tool);
       assert.equal(reply.structuredContent.error.code, "output_changed");
+      assert.equal(reply.structuredContent.error.exitCode, CODES.output_changed);
       assert.deepEqual(reply.content.map(item => item.type), ["text"]);
       assert.doesNotMatch(JSON.stringify(reply), /station|background|file:\/\//i);
     };

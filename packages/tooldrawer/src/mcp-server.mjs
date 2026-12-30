@@ -7,17 +7,17 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { LOCAL_PATH, OUTPUT_FILE } from "./mcp-paths.mjs";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { inputError, ToolError } from "./core/errors.mjs";
+import { join, resolve } from "node:path";
+import { outputChanged, pushLocalFileLink, throwUnavailableOutput, toolReply } from "./mcp-output.mjs";
+import { inputError } from "./core/errors.mjs";
 import { step } from "./core/stage.mjs";
 import { runBatchCall } from "./mcp-batch.mjs";
-import { hashFile, resolveOutputPath } from "./core/io.mjs";
+import { resolveOutputPath } from "./core/io.mjs";
 import { createJobs } from "./core/jobs.mjs";
 import { compositionFor, formatList, recordingFormats, IMAGES, EDIT_VIDEO } from "./core/composition.mjs";
-import { receiptFor, withoutBytes } from "./core/receipt.mjs";
+import { withoutBytes } from "./core/receipt.mjs";
 import { transcriptFormat } from "./core/transcript-format.mjs";
 import { BATCH, LOCAL_TOOLS, MAX_CUTS, MAX_SPEECH_CHARS, findTool } from "./catalog.mjs";
 import { createMediaTools } from "./mcp-media-tools.mjs";
@@ -66,66 +66,6 @@ function mimeForTranscriptFormat(format) {
     default:
       return "text/plain";
   }
-}
-
-function throwUnavailableOutput(err) {
-  throw new ToolError("The saved file is missing or inaccessible.", {
-    code: err?.code,
-    hint: "Check the output folder, then try again with a new filename.",
-  });
-}
-
-function outputChanged() {
-  throw new ToolError("The saved file changed before it could be returned.", {
-    code: "output_changed",
-    hint: "Check the output folder, then try again with a new filename.",
-  });
-}
-
-// Even a file with a known size can disappear between the worker finishing and the reply.
-async function pushLocalFileLink(content, filePath, mimeType, { bytes, sha256, signal }) {
-  if (typeof filePath !== "string" || !filePath) return;
-  const abs = resolve(filePath);
-  await step("output", async () => {
-    const file = await stat(abs).catch(throwUnavailableOutput);
-    if (!file.isFile()) throwUnavailableOutput();
-    if (typeof bytes === "number" && file.size !== bytes) outputChanged();
-    if (sha256) {
-      const digest = await hashFile(abs, signal).catch(err => {
-        signal?.throwIfAborted();
-        throwUnavailableOutput(err);
-      });
-      if (digest.sha256 !== sha256) outputChanged();
-      const current = await stat(abs).catch(throwUnavailableOutput);
-      if (file.dev !== current.dev || file.ino !== current.ino || file.ctimeMs !== current.ctimeMs) outputChanged();
-    }
-    content.push({
-      type: "resource_link",
-      uri: pathToFileURL(abs).href,
-      name: basename(abs),
-      mimeType,
-      size: file.size,
-    });
-  });
-}
-
-// A saved file is answered with a short receipt, so an agent never has to read a
-// transcript to keep one. Nothing saved, or full: true, returns the whole result.
-// `more` holds fields the short receipt leaves out but nobody should miss.
-async function toolReply(cliName, rawResult, mimeType, { full = false, size: knownSize, more, signal } = {}) {
-  const whole = withoutBytes(rawResult);
-  if (typeof whole.outputPath === "string") whole.path ??= whole.outputPath;
-  const rawPath = typeof whole.path === "string" && whole.path ? whole.path : null;
-  const structured = { ...(rawPath && !full ? receiptFor(cliName, whole) : whole), ...more };
-
-  const content = [{ type: "text", text: JSON.stringify(structured) }];
-  await pushLocalFileLink(content, rawPath, mimeType, {
-    bytes: knownSize ?? whole.bytes,
-    // Speech was already verified from the bytes read for replay.
-    sha256: cliName === "speak" ? undefined : whole.sha256,
-    signal,
-  });
-  return { structuredContent: structured, content };
 }
 
 const PROGRESS_MS = 1000;
