@@ -579,3 +579,15 @@ test("review fixes: escaped quotes are scrubbed, host errors never send a messag
   assert.equal(crash.err_msg, undefined, "a worker ErrorEvent message is never sent, even with a fixed code");
   assert.doesNotMatch(JSON.stringify(sent), /Avery/);
 });
+
+test("a run resumed after a long sleep stays within the telemetry duration limit", async t => {
+  const clock = { now: 1000 };
+  const { m, events } = await page(t, { consent: true, clock });
+  m.opened("transcribe", "route");
+  const finish = m.begin("transcribe", "file");
+  clock.now += 90_000_000;
+  finish("cancelled");
+  const end = events().find(e => e.event === "run_finished");
+  assert.equal(end?.ms, 86_400_000);
+  assert.ok(validEvent(end));
+});

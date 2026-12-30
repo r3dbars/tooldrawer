@@ -367,3 +367,22 @@ test("a late copy refusal leaves focus on the newly chosen control", async t => 
   assert.equal(document.activeElement, next);
   assert.deepEqual(fallbacks, []);
 });
+
+test("replacing a script during speed conversion discards the pending WAV", async t => {
+  const { container, tool } = createVoiceHarness(t);
+  const save = container.querySelector("#v-wavBtn"), speed = container.querySelector("#v-speed");
+  let saves = 0;
+  setHostSave(async () => { saves++; return true; });
+  tool.applyInput({ text: "Please meet at the dock." });
+  save.click();
+  await flush();
+  assert.equal(saves, 1);
+  speed.value = "1.25";
+  speed.onchange();
+  save.click();
+  assert.equal(save.disabled, true);
+  tool.applyInput({ text: "Meet by the station instead." });
+  await flush();
+  assert.equal(saves, 1);
+  assert.equal(save.disabled, false);
+});

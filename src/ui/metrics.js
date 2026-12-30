@@ -1616,7 +1616,7 @@ export function begin(id, action, data = {}, { keepResult = false } = {}) {
       problem,
       ...(idle && { backend: "none" }),
       ...(err_code && { err_code }),
-      ms: Math.round(performance.now() - start),
+      ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))),
     });
   };
 }

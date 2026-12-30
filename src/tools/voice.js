@@ -2477,14 +2477,18 @@ export function createVoiceTool({
     saving = wavBtn.disabled = true;
     wavBtn.classList.remove("done");
     try {
-      const saved = await save(await takeAtSpeed(take, playSpeed), wavName(curSegs, curVoice.name));
+      const name = wavName(curSegs, curVoice.name);
+      const audio = await takeAtSpeed(take, playSpeed);
+      if (revision !== actionRevision || take !== activeTake) return;
+      const saved = await save(audio, name);
       if (saved && revision === actionRevision && take === activeTake) {
         showError("", "save");
         flashDone(wavBtn);
       }
     } catch (err) {
+      if (revision !== actionRevision || take !== activeTake) return;
       failed("export", err);
-      if (revision === actionRevision) showError("Couldn’t save the WAV file. Press Save again.", "save");
+      showError("Couldn’t save the WAV file. Press Save again.", "save");
     } finally {
       if (revision === actionRevision) {
         saving = false;

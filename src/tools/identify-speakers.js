@@ -1,7 +1,7 @@
 // Identify Speakers. Find who speaks and when in an audio or video recording,
 // optionally align a JSON/SRT/VTT transcript, rename or merge speakers, and
 // export the timeline or speaker-labeled transcript.
-import { button, copyResult, el, fadeMore, followWords, leaveField, resetPicker, save } from "./controls.js";
+import { button, copyFocus, copyResult, el, fadeMore, followWords, leaveField, resetPicker, save } from "./controls.js";
 import { outputName } from "./output-name.js";
 import { transcriptAdvice } from "./studio-recovery.js";
 import { playFailed, transport, waveform } from "./transport.js";
@@ -438,7 +438,7 @@ function buildSpeakersView(ctx, { mediaFile, pcm16k, rawResult, initialTranscrip
     const text = formatSpeakersTxt(current);
     if (!text) return;
     try {
-      await copyResult(text, "result", undefined, isCurrent);
+      await copyResult(text, "result", copyFocus(copyBtn), isCurrent);
       if (!isCurrent()) return;
       showInlineNote("");
       copyBtn.classList.add("done");

@@ -3,7 +3,7 @@
 // highlights immediately, and answers follow-up plain-English or reference-photo
 // queries without re-scanning the video.
 // No default exports.
-import { el, button, save, copyResult, scrollSafe, resetPicker, nextTask } from "./controls.js";
+import { el, button, save, copyFocus, copyResult, scrollSafe, resetPicker, nextTask } from "./controls.js";
 import { outputName } from "./output-name.js";
 import { limitedDevice } from "./device.js";
 import { checkWhole } from "./edit-video/cut-short.js";
@@ -514,7 +514,7 @@ export async function runFindMoments(ctx, files) {
     const isCurrent = () => attempt === copyAttempt && !document.hidden && !signal.aborted && !wsSignal.aborted &&
       snapshot === state.moments && copyBtn.isConnected;
     try {
-      await copyResult(chapters, "result", undefined, isCurrent);
+      await copyResult(chapters, "result", copyFocus(copyBtn), isCurrent);
       if (!isCurrent()) return;
       copyBtn.textContent = "Copied";
     } catch {
