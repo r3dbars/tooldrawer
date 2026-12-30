@@ -1410,10 +1410,14 @@ export function createTranscribeTool({
     const ext = file.name.match(/\.(\w{2,4})$/)?.[1]?.toLowerCase() || (captureInput.accept === "video/*" ? "mov" : "m4a");
     useTake({ blob: file, name: `recording.${ext}`, kind: "mic", unheard: true });
   };
+  function focusPicker() {
+    if (site && !container.hidden && !hasTranscript && !pickBtn.disabled) focusIfLost(pickBtn, fileInput);
+  }
   fileInput.oncancel = () => {
     clearPickerWatch();
     control("pick_cancel");
     if (errEl.querySelector("a")) showError("");
+    focusPicker();
   };
   pickBtn.addEventListener("click", chooseAudio);
 
@@ -1421,7 +1425,8 @@ export function createTranscribeTool({
     clearPickerWatch();
     const file = fileInput.files?.[0];
     fileInput.value = "";
-    if (file && !container.hidden) handleFile(file);
+    if (!file) focusPicker();
+    else if (!container.hidden) handleFile(file);
   };
 
   dropEl.addEventListener("dragover", (e) => {

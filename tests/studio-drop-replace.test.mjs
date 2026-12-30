@@ -992,3 +992,27 @@ test("a file that will not open says so over the result until the next action", 
   await load("second.png");
   assert.equal(over.contains("replacing"), false, "a new result has no message over it");
 });
+
+test("Cancel scrolls an offscreen keyboard Retry into view", t => {
+  stubNeed(t, "upscale", ctx => new Promise((_, reject) => {
+    ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true });
+  }));
+  const { drawer, studio, retry } = setupStudio(t, { id: "upscale" });
+  t.after(() => drawer.dispose());
+  const previous = globalThis.innerHeight;
+  globalThis.innerHeight = 220;
+  t.after(() => {
+    if (previous === undefined) delete globalThis.innerHeight;
+    else globalThis.innerHeight = previous;
+  });
+  const scroll = t.mock.fn();
+  retry.matches = selector => selector === ":focus-visible";
+  retry.getBoundingClientRect = () => ({ top: 210, bottom: 254 });
+  retry.scrollIntoView = scroll;
+  drawer.acceptFiles([new File(["1"], "photo.png")]);
+  const cancel = studio.querySelectorAll("button").find(b => b.textContent === "Cancel");
+  cancel.focus();
+  cancel.click();
+  assert.equal(document.activeElement, retry);
+  assert.deepEqual(scroll.mock.calls.map(call => call.arguments), [[{ block: "nearest" }]]);
+});

@@ -12,13 +12,14 @@ import { legacyCopy } from "./legacy-copy.js";
 import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { remember } from "./recent-tools.js";
+import { rememberReturnTool } from "./focus.js";
 import { setOutcomeSink, holdOutcomes, outcomeContext } from "./run-outcome.js";
 import { getLibrary, loadLibrary } from "./app-extras.js";
 import { chatRow } from "./chat-limits.js";
 import { canCompile, diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, toolById, loadTool, catalogReady, startingToolsCount, isWebsiteApp, websiteIntroFor } from "../tools/registry.js";
-import { browserLink } from "../tools/controls.js";
+import { browserLink, focusIfLost } from "../tools/controls.js";
 import { ownedBuckets } from "../tools/model-storage.js";
 import { savedCache } from "./offline.js";
 import { tick } from "./sfx.js";
@@ -341,7 +342,13 @@ export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}
         showOpening();
         if (keepsRecording(tabId)) return dropStep();
       }
-      if (toolById(tabId)) setActiveTab(tabId, playSound, { updateUrl });
+      if (!toolById(tabId)) return;
+      // Someone can tab back into the old panel after the drawer closes.
+      // Capture focus before deactivation can hide the editor.
+      const focused = site ? document.activeElement : null;
+      const panel = focused?.closest("main[data-panel]");
+      setActiveTab(tabId, playSound, { updateUrl });
+      if (panel?.hidden) focusIfLost(switchBtn, focused, { preventScroll: true });
     }, err => {
       // Ignore a superseded download, but still handle errors during mount.
       if (!site || state.pendingTab === target) throw err;
@@ -577,6 +584,10 @@ export function syncSwitcher(tabId) {
 
 export const { openDrawer, closeDrawer, setupDrawer, renderDrawerList } = createDrawer(state, {
   chooseTool, canWriteUrl, tick,
+  onToggle(open) {
+    // Clear the previous library pick before a touch drawer adds its own history step.
+    if (directoryBuild && open && state.activeTab === "home" && canWriteUrl()) rememberReturnTool(null);
+  },
   chatRow: id => typeof __SITE_BUILD__ !== "undefined" ? {} : chatRow(id, chatLimits()),
   onSearch() {
     if (!drawerSearch.value.trim()) return;
@@ -681,6 +692,7 @@ export function showLibrary() {
     panel.dataset.panel = "home";
     panelsEl.append(panel);
     home = lib(panel, id => {
+      if (directoryBuild && canWriteUrl()) rememberReturnTool(id);
       chooseTool(id);
       switchBtn.focus({ preventScroll: true });
     }, copyText, () => diagnostics(state.connected, canSendContext()), clearDownloads,
