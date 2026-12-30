@@ -1,13 +1,15 @@
 // Both CLI/MCP model loaders must enforce the original pin before caching.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
+import fs, { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
-import { fetchAsset } from "../src/core/assets.mjs";
+import { fetchAsset, modelFor, PREPARE_TARGETS } from "../src/core/assets.mjs";
+import { prepareCache } from "../src/core/prepare.mjs";
 import { sha256 } from "../src/core/io.mjs";
-import { expandOriginModels, fetchOriginModel } from "../src/core/origin-assets.mjs";
+import { expandOriginModels, fetchOriginModel, prepareOriginModels } from "../src/core/origin-assets.mjs";
 import manifest from "../src/shared/model-files.json" with { type: "json" };
 
 const raw = Buffer.alloc(8192, 17);
@@ -89,6 +91,59 @@ for (const loader of ["fetchAsset", "fetchOriginModel"]) {
   });
 }
 
+for (const offline of [true, false]) test(`preparation survives removing the QA fallback (offline=${offline})`, async t => {
+  const { load, calls } = await fixture(t, "fetchOriginModel", () => assert.fail("network"));
+  const qa = process.env.QA_MODEL_DIR;
+  await fs.writeFile(join(qa, pin.sha256 + ".bin"), raw);
+  process.env.TOOLDRAWER_CACHE_DIR = join(qa, "primary");
+  const prepare = () => prepareOriginModels("fixture", "Fixture", { losslessFixture: manifest.losslessFixture }, { offline });
+  const rename = fs.rename;
+  const mock = t.mock.method(fs, "rename", async (from, to) => {
+    if (to.endsWith(pin.sha256 + ".bin")) throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(prepare(), { code: "cache_error" });
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  await prepare();
+  process.env.QA_MODEL_DIR = join(qa, "empty");
+  assert.deepEqual((await load(true)).bytes, raw);
+  assert.deepEqual(calls, []);
+});
+
+for (const fault of ["sync", "corrupt"]) {
+  test("preparation rejects an unsaved download after " + fault + " failure", async t => {
+    const { load } = await fixture(t, "fetchAsset", () => new Response(raw));
+    const [key, name] = PREPARE_TARGETS.upscale;
+    const { files } = modelFor(key), saved = files[name];
+    files[name] = { ...pin, gzip: undefined };
+    t.after(() => { files[name] = saved; });
+    const open = fs.open;
+    const mock = t.mock.method(fs, "open", async (path, ...args) => {
+      const file = await open(path, ...args);
+      if (path.endsWith(".tmp") && args[0] === "wx") {
+        if (fault === "sync") file.sync = async () => { throw Object.assign(Error("disk full"), { code: "ENOSPC" }); };
+        else file.writeFile = () => file.write(corrupt);
+      }
+      return file;
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(prepareCache("upscale"), { code: "cache_error" });
+      await assert.rejects(load(true), { errCode: "offline" });
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    await prepareCache("upscale");
+    assert.deepEqual((await load(true)).bytes, raw);
+  });
+}
+
 test("a late gzip trailer error never resumes past the last byte", async t => {
   let sent = false;
   const { load, calls } = await fixture(t, "fetchOriginModel", n => n > 1 ? new Response(raw) : new Response(new ReadableStream({
@@ -102,4 +157,27 @@ test("a late gzip trailer error never resumes past the last byte", async t => {
   assert.deepEqual(result.bytes, raw);
   assert.deepEqual(result.fallbacks, [{ from: "mirror_gzip", to: "mirror", reason: "decompress_failed" }]);
   assert.deepEqual(calls, [{ gzip: true, range: null }, { gzip: false, range: null }]);
+});
+
+test("offline preparation rejects a memory-only model when the disk fills up", async t => {
+  const { load } = await fixture(t, "fetchOriginModel", () => new Response(gzip));
+  const rename = fs.rename;
+  const mock = t.mock.method(fs, "rename", async (from, to) => {
+    if (to.endsWith(pin.sha256 + ".bin")) throw Object.assign(Error("Disk full"), { code: "ENOSPC" });
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    const transient = await load();
+    assert.equal(transient.path, null);
+    assert.deepEqual(Buffer.from(transient.bytes), raw);
+    const pins = { losslessFixture: manifest.losslessFixture };
+    await assert.rejects(prepareOriginModels("fixture", "Fixture", pins), { code: "cache_error" });
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const { files } = await prepareOriginModels("fixture", "Fixture", { losslessFixture: manifest.losslessFixture });
+  assert.deepEqual(await readFile(files[0].path), raw);
+  assert.equal((await load(true)).cached, true);
 });

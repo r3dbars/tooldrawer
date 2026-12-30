@@ -58,7 +58,10 @@ export async function atomicWriteFile(filePath, data, { mode = 0o600, preserveMo
       await file.writeFile(data);
       // Creation applies the umask. Restore existing permissions before publishing the replacement.
       if (preserveMode) await file.chmod(mode);
-      if (sync) await file.sync().catch(() => {});
+      if (sync) await file.sync().catch(error => {
+        // Node can disable fsync even in directories allowed by --permission.
+        if (error.code !== "ERR_ACCESS_DENIED" || !process.permission) throw error;
+      });
       written = true;
     } finally {
       // A second failure on close must not hide the original write error.
