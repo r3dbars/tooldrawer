@@ -686,3 +686,13 @@ test("CLI offline and Do Not Track override opt-in before any report or day file
   }
   assert.deepEqual(await readdir(dir), ["report-day-audit"]);
 });
+
+test("unreadable error fields preserve the original failure and report only a fixed code", async t => {
+  const rows = await reporting(t);
+  process.env.TOOLDRAWER_DIAGNOSTICS = "audit";
+  const failure = new Error("file:///tmp/Avery%20Quill.wav");
+  Object.defineProperty(failure, "errCode", { get() { throw new Error("Avery Quill"); } });
+  await assert.rejects(measure("speak", "0.11.1", null, false, async () => { throw failure; }), err => err === failure);
+  assert.deepEqual(rows.map(row => row.err_code), ["unknown"]);
+  assert.doesNotMatch(JSON.stringify(rows), /avery|quill|file:\/\//i);
+});

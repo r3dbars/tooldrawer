@@ -16,8 +16,10 @@
         grid-area: 2 / 1;
         margin: -44px var(--pad) 0;
         min-height: 44px;
-        /* Over the hint, which would take the tap. */
+        /* Over the hint, which would take the tap. The hint leaves 43px, so the
+           row starts 1px lower, clear of the tool switch. Nothing else moves. */
         position: relative;
+        top: 1px;
         z-index: 1;
       }
       & .model-note:has(~ .open-download:not([hidden])) { display: none }
