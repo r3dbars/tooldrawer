@@ -31,12 +31,7 @@ export function button(label, fn, primary = false) {
   node.onclick = fn;
   return node;
 }
-// A fast failure can finish before the browser blurs an inert control.
-// Leave a new choice and a background chat panel alone.
-export function focusIfLost(target, previous, options) {
-  const active = document.activeElement;
-  if (target && (active === document.body || previous && active === previous) && document.hasFocus()) target.focus(options);
-}
+export { focusIfLost } from "../ui/focus.js";
 // Done with a text field. A finger's keyboard should close. A real one keeps its place.
 export function leaveField(field) {
   if (globalThis.matchMedia?.("(pointer: coarse)").matches) field.blur();

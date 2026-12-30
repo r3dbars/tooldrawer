@@ -196,11 +196,13 @@ export function mountDrawer(tool, options) {
     progress = el("progress"),
     cancel = button("Cancel", () => {
       ctl("studio.cancel");
+      const before = document.activeElement;
       const step = job && job !== replacingJob && face.hidden;
       stop();
       if (step) interrupt();
       // Cancel hides itself. Keep keyboard focus on the next step.
       (retry.hidden ? (face.hidden ? resultFocus() || clear : hero) : retry).focus({preventScroll:true});
+      revealFocus(before);
     }),
     retry = button(again, null),
     clear = button("Start over", clean ? () => {
@@ -729,14 +731,21 @@ export function mountDrawer(tool, options) {
   };
   sample.className = "example";
   face.append(sample);
+  function focusPicker() {
+    if (typeof __SITE_BUILD__ === "undefined" || container.hidden || job) return;
+    if (!face.hidden) focusIfLost(hero, pick);
+    else if (!retry.hidden && retry.onclick === choose) focusIfLost(retry, pick);
+  }
   pick.oncancel = () => {
     metric("action_taken", "picker_cancel", {tool:tool.id});
     clearTimeout(pickerTimer);
     if (notice.querySelector("a")) warn();
+    focusPicker();
   };
   pick.onchange = () => {
     clearTimeout(pickerTimer);
-    if (!container.hidden && pick.files?.length) acceptFiles([...pick.files]);
+    if (!pick.files?.length) focusPicker();
+    else if (!container.hidden) acceptFiles([...pick.files]);
     pick.value = "";
   };
   const hasFiles = (e) =>

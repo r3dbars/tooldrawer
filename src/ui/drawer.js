@@ -688,6 +688,8 @@ export function createDrawer(state, { chooseTool, canWriteUrl, tick, onToggle, o
             return;
           }
           const move = e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "PageDown" || e.key === "PageUp";
+          // Extending the query selection must not choose a tool for Enter.
+          if (site && e.target === drawerSearch && e.shiftKey && move) return;
           // Wait for the intended row before moving or activating. Editing,
           // closing the drawer or leaving search cancels the pending key.
           const wrap = e.shiftKey && e.key === "Tab";

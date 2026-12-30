@@ -95,6 +95,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
           choose(tool.id);
         });
         open.className = "lib-open";
+        open.dataset.tool = tool.id;
         const image = el("img");
         image.alt = "";
         image.loading = "lazy";
