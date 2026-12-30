@@ -1,5 +1,5 @@
 import { markReported } from "../telemetry/reported.js";
-import { outcome, reportError, control, firstValue } from "../ui/metrics.js";
+import { outcome, control, firstValue } from "../ui/metrics.js";
 import { legacyCopy } from "../ui/legacy-copy.js";
 import { reportHostError } from "../ui/host-error.js";
 import { directoryBuild } from "../edition.js";
@@ -247,6 +247,12 @@ export function resetPicker(input) {
   return next;
 }
 
+export function copyFocus(button) {
+  const start = document.activeElement, foreground = document.hasFocus?.();
+  return () => (!foreground || document.hasFocus()) &&
+    [document.body, button, start].includes(document.activeElement);
+}
+
 export async function copyResult(text, target = "result", canFallback = () => true, isCurrent = () => true) {
   const report = outcome("action_taken");
   let clipboardError;
@@ -271,7 +277,7 @@ export async function copyResult(text, target = "result", canFallback = () => tr
     }
   } catch { /* The first error says why. */ }
   report("copy_failed", {target});
-  reportError("output", clipboardError);
+  report.error(clipboardError);
   throw clipboardError;
 }
 

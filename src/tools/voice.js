@@ -30,7 +30,7 @@ export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { slowConnection } from "./device.js";
 import { recordedSpeech } from "./voice-samples.js";
-import { followWords, save, copyResult, focusIfLost } from "./controls.js";
+import { followWords, save, copyFocus, copyResult, focusIfLost } from "./controls.js";
 import { assetBase } from "./asset-base.js";
 
 
@@ -106,7 +106,6 @@ export function createVoiceTool({
   isConnected,
   isStandalone,
   browserLink,
-  copyText,
   grokVoice,
   isChatGPT,
   canDownload,
@@ -584,7 +583,7 @@ export function createVoiceTool({
     if (typeof __SITE_BUILD__ === "undefined") {
       device = deviceSpeech(alternate, {
         article: grokPhone(), track: trackDevice, draft: () => curText,
-        splitSentences, copyText, chatDraft: () => chatDraft, narrator: () => curVoice,
+        splitSentences, chatDraft: () => chatDraft, narrator: () => curVoice,
         voiceLinkOpener, browserLink,
       });
       return device.reset();
@@ -2526,11 +2525,12 @@ export function createVoiceTool({
     const raw = curText.trim();
     if (!raw || copying) return;
     const revision = actionRevision;
+    const canSelect = copyFocus(copyBtn);
     copying = copyBtn.disabled = true;
     copyBtn.classList.remove("done");
     press("copy", { chars: raw.length });
     try {
-      await copyResult(raw, "script", undefined, () => revision === actionRevision);
+      await copyResult(raw, "script", canSelect, () => revision === actionRevision);
       if (revision === actionRevision) {
         showError("", "copy");
         flashDone(copyBtn);
@@ -2538,7 +2538,7 @@ export function createVoiceTool({
     } catch {
       // copyResult() reports the clipboard error itself.
       if (revision !== actionRevision) return;
-      if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.()) {
+      if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.() && canSelect()) {
         if (!isEditing) enterEdit();
         editor.focus();
         editor.select();

@@ -354,3 +354,16 @@ test("a script in another language gets the English-only note, and Play and Save
   tool.applyInput({ text: "We flew from Los Angeles to Las Vegas, then drove to El Paso and Santa Fe." });
   assert.equal(note.hidden, true);
 });
+
+test("a late copy refusal leaves focus on the newly chosen control", async t => {
+  const { container, tool } = createVoiceHarness(t, { chat: true });
+  const { writes, fallbacks } = deferredClipboard({ allowFallback: true });
+  tool.applyInput({ text: "Meet at noon." });
+  container.querySelector("#v-copyBtn").click();
+  const next = container.querySelector("#v-wavBtn");
+  document.activeElement = next;
+  writes[0].reject(new Error("Blocked"));
+  await flush();
+  assert.equal(document.activeElement, next);
+  assert.deepEqual(fallbacks, []);
+});
