@@ -740,15 +740,19 @@ export const renderSupportPage = makeOriginPageRenderer({
                 }
               }
               // One blocked removal must not prevent the others or the quota retry.
-              for (const field of [key, key+"-epoch", "td-report-day"]) {
+              const fields = [key, key+"-epoch", "td-report-day"];
+              for (const field of fields) {
                 try { localStorage.removeItem(field); } catch { failed = true; }
               }
               try { sessionStorage.removeItem(key); } catch { failed = true; }
               if (retryOff) localStorage.setItem(off, "off");
-              if (failed || localStorage.getItem(key) !== null ||
+              if (failed || fields.some(k => localStorage.getItem(k) !== null) ||
+                  sessionStorage.getItem(key) !== null ||
                   (optingOut && localStorage.getItem(off) !== "off")) return unavailable();
               if (choice === basic) localStorage.removeItem("td-debug");
             } else {
+              localStorage.removeItem("td-report-day");
+              if (localStorage.getItem("td-report-day") !== null) return unavailable();
               const epoch = crypto.randomUUID();
               localStorage.setItem(key+"-epoch", epoch);
               localStorage.setItem(key,"on");

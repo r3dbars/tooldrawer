@@ -545,3 +545,22 @@ for (const revoke of [false, true]) test("split web flush, opt out after first r
     assert.equal(session.getItem("td-run-v1"), null);
   }
 });
+
+for (const field of [key, key + "-epoch", "td-report-day"]) test("ignored removal of " + field, async t => {
+  const local = store();
+  otherTab(local)("usage", true);
+  const { controls, session, m, events, flush } = await page(t, { local, choices: true });
+  const target = field === key ? session : local, remove = target.removeItem;
+  target.removeItem = k => { if (k !== field) remove(k); };
+  const box = controls["basic-choice"];
+  box.checked = false;
+  box.dispatchEvent(new Event("change"));
+  target.removeItem = remove;
+  assert.ok(box.disabled);
+  otherTab(local)("usage", true);
+  assert.equal(local.getItem("td-report-day"), null);
+  window.dispatchEvent(new Event("focus"));
+  m.reportError("run", new Error());
+  flush();
+  assert.deepEqual(events, []);
+});
