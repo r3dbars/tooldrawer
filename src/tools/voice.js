@@ -1489,6 +1489,8 @@ export function createVoiceTool({
       if (background && !isSynth) finishPreparation();
     }
     if (!isSynth) return;
+    cancelRun?.();
+    cancelRun = null;
     keepMade?.();
     keepMade = null;
     playT = 0;
@@ -1532,7 +1534,7 @@ export function createVoiceTool({
   // Cancel keeps the sentences already made, as one more entry in the bounded
   // take cache. The next run finds them there like those of a finished take.
   const UNFINISHED = "unfinished";
-  let keepMade;
+  let keepMade, cancelRun;
   // The sentence with silence after it, in the waveform's own steps of 96 samples.
   function withRest(out, steps) {
     const speech = new Uint8Array(out.audio.buffer ?? out.audio, out.audio.byteOffset || 0, out.audio.byteLength);
@@ -1638,6 +1640,8 @@ export function createVoiceTool({
     if (ahead) ahead.stop = true;
     clearTimeout(releaseTimer);
     const job = ++revision;
+    // A save of the restored take must not complete this cancelled run.
+    cancelRun = () => finish("cancelled", { ...stats, ...continuity() });
     // Reuse the exact boundaries displayed in the reader even after a late host handshake.
     const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
     const sentences = native ? curSegs.map(seg => seg.text) : voiceParts(raw);
@@ -2033,7 +2037,7 @@ export function createVoiceTool({
       }
       return null;
     } finally {
-      if (job === revision) keepMade = null;
+      if (job === revision) keepMade = cancelRun = null;
       if (loading) loadEvent("cancelled");
       finish("cancelled",{...stats,...continuity()});
     }

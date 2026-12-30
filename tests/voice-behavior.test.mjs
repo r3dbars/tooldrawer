@@ -83,9 +83,12 @@ function open(t, { chat = false, accepts, seconds = 1, hold = () => false, fail 
 test("Cancel stops the job without an error, and Play works at once", async t => {
   let holding = true;
   const page = open(t, { hold: () => holding });
+  const endings = [];
+  t.after(onDiagnostic(e => { if (e.event === "run_finished") endings.push(e.action); }));
   page.tool.applyInput({ text: "The first line. The second line." });
   await page.play();
   page.$("#v-cancel").click();
+  assert.deepEqual(endings, ["cancelled"]);
   await flush();
   assert.equal(page.$("#v-err").hidden, true, "a cancel is not a failure");
   assert.equal(page.tool.modelBusy, false);
