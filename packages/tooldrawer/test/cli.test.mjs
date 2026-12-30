@@ -367,6 +367,7 @@ describe("tooldrawer CLI contract", () => {
       { label: "batch missing inputs", args: ["batch", "--steps", "transcribe", "-o", tmpDir, "--json"] },
       { label: "batch missing steps", args: ["batch", tmpDir, "-o", tmpDir, "--json"] },
       { label: "batch missing output folder", args: ["batch", tmpDir, "--steps", "transcribe", "--json"] },
+      { label: "batch blank output folder", args: ["batch", tmpDir, "--steps", "transcribe", "--output=  ", "--offline", "--json"], message: /Missing output folder/ },
       { label: "batch unknown step", args: ["batch", tmpDir, "--steps", "translate", "-o", tmpDir, "--json"] },
       { label: "transcribe missing file", args: ["transcribe", "--json"] },
       {
@@ -482,10 +483,10 @@ describe("tooldrawer CLI contract", () => {
   it("names the required version on an unsupported Node instead of a syntax error", async () => {
     const old = "data:text/javascript," + encodeURIComponent('Object.defineProperty(process, "versions", { value: { ...process.versions, node: "20.11.1" } });');
     const env = { NODE_OPTIONS: `--import=${old}` };
-    for (const command of ["--version", "doctor", "mcp"]) {
-      const res = await runCli([command], { env });
-      assert.equal(res.code, 4, command);
-      assert.equal(res.stdout, "", `${command}: stdout stays clean for MCP`);
+    for (const args of [["--version"], ["doctor"], ["mcp"], ["transcribe", "--", "--json"]]) {
+      const res = await runCli(args, { env });
+      assert.equal(res.code, 4, args.join(" "));
+      assert.equal(res.stdout, "", `${args.join(" ")}: stdout stays clean`);
       assert.match(res.stderr, /needs Node\.js 20\.12\.0 or newer\. This is Node\.js 20\.11\.1/);
     }
     assert.equal(assertValidJsonError(await runCli(["list", "--json"], { env }), "old Node").error.code, "unsupported");
@@ -639,6 +640,8 @@ describe("tooldrawer CLI contract", () => {
     for (const [args, message, hint] of [
       [["--start", "20", "--end", "5"], "--end must be later than --start."],
       [["--end", "0"], /--end/],
+      [["--export-clips="], "--export-clips needs an output folder.", "Pass a folder path or leave out this option."],
+      [["--thumbnails", " \t"], "--thumbnails needs an output folder.", "Pass a folder path or leave out this option."],
       [["-q", "a dog", "--image", "dog.jpg"], "Search with words or with a picture, not both.", "Leave out --image or --query."],
       [["-q", "a dog", "--highlights"], /not both/, "Leave out --highlights or --query."],
       [["--image", "dog.jpg", "--highlights"], /not both/, "Leave out --highlights or --image."],

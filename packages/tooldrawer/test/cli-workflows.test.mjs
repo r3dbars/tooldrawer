@@ -154,6 +154,22 @@ describe("saved results", () => {
     });
   }
 
+  it("find-moments --quiet prints only the saved report path and preserves --json", async (t) => {
+    const path = "/out/board notes.json";
+    t.mock.method(globalThis, "standIn", (name, { outputPath, onProgress }) => {
+      onProgress?.("Indexing video frames");
+      return { ...RESULTS[name], outputPath: outputPath ? path : null };
+    });
+    const search = ["find-moments", "demo.mp4", "-q", "whiteboard", "--offline"];
+    const save = [...search, "-o", "board notes"];
+    assert.deepEqual(await run(["--quiet", ...save]), { code: 0, stdout: path + "\n", stderr: "" });
+    assert.match((await run([...search, "--quiet"])).stdout, /^#1 /);
+    const receipt = await json([...save, "--quiet", "--json"]);
+    assert.equal(receipt.stderr, "");
+    assert.equal(receipt.body.path, path);
+    assert.equal(receipt.stdout, (await json([...save, "--json"])).stdout);
+  });
+
   it("keeps the transcript in the reply when nothing was saved", async () => {
     const { body } = await json(["transcribe", "memo.wav", "--json"]);
     assert.equal(body.text, LONG);

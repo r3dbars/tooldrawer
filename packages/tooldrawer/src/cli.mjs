@@ -550,7 +550,7 @@ const COMMAND_HELP = {
     "  --offline              Fail instead of downloading missing model files",
     "  --json                 Emit JSON only to stdout",
     "  --full                 Add per-query lists to saved JSON. With --json, return them and chapters.",
-    "  --quiet                Suppress stderr progress logs",
+    "  --quiet                Hide progress. With -o, print only the report path unless --json is set",
     "  -h, --help             Show this help",
   ].join("\n"),
 
@@ -2019,6 +2019,11 @@ async function executeCli(args, io, runtime = {}) {
         const startSec = parseFiniteNumber(values.start, "--start", schema.startSec);
         const endSec = parseFiniteNumber(values.end, "--end", schema.endSec);
         if (endSec !== undefined && endSec <= (startSec ?? 0)) throw inputError("--end must be later than --start.");
+        for (const name of ["export-clips", "thumbnails"]) {
+          if (values[name] !== undefined && !values[name].trim()) {
+            throw inputError(`--${name} needs an output folder.`, "Pass a folder path or leave out this option.");
+          }
+        }
         const rawQueries = Array.isArray(values.query) ? values.query : [];
         // The tool checks these too, with the field names an agent's server uses.
         const words = rawQueries.some((text) => text.trim());
@@ -2056,9 +2061,12 @@ async function executeCli(args, io, runtime = {}) {
         });
 
         const cleaned = withoutBytes(result);
+        const reportPath = cleaned.path ?? cleaned.outputPath;
         if (jsonMode) {
-          if (cleaned.path ?? cleaned.outputPath) writeSaved("find-moments", result, values.full);
+          if (reportPath) writeSaved("find-moments", result, values.full);
           else writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
+        } else if (quiet && reportPath) {
+          writeOut(reportPath);
         } else {
           const lines = [];
           if (!quiet) {
@@ -2080,7 +2088,7 @@ async function executeCli(args, io, runtime = {}) {
             ].filter(Boolean);
             lines.push(parts.join("  "));
           }
-          if (cleaned.outputPath) lines.push(cleaned.outputPath);
+          if (reportPath) lines.push(reportPath);
           writeOut(lines.join("\n"));
         }
         return EXIT_CODES.OK;
