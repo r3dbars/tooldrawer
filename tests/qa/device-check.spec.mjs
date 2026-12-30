@@ -132,7 +132,11 @@ test("@edit-video device check: Check again reads the device again", async ({ pa
   });
   await expect(offer).toContainText("This browser has 300 MB left for a 580 MB model");
   await expect(choose).toBeHidden();
+  // A new answer brings a new message. Wait for it, or the space below is freed before the first check looks.
+  await offer.evaluate(node => { node.dataset.before = "true"; });
   await key("Check again").click();
+  await expect(offer).not.toHaveAttribute("data-before", "true");
+  await expect(offer).toContainText("This browser has 300 MB left for a 580 MB model");
   await expect(key("Check again")).toBeFocused();
   await page.evaluate(() => { window.roomMB = 90_000; });
   await key("Check again").click();
