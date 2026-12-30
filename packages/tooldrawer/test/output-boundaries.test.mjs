@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import test from "node:test";
 import { assertOutputPathAllowed, defaultOutputPath, writeOutputFile } from "../src/core/io.mjs";
 
-test("a dangling destination fails preflight unless explicitly replaced", { skip: process.platform === "win32" }, async t => {
+test("a dangling destination fails preflight unless explicitly replaced", { skip: process.platform === "win32" && "creating symlinks requires Windows Developer Mode or elevated privileges" }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "td-link-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const target = join(dir, "out.wav");
