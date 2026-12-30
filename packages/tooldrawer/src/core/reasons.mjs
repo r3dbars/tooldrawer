@@ -42,6 +42,7 @@ const NODE_CODES = [
 export function nodeErrorCode(err) {
   for (const e of [err, err?.cause]) {
     const code = typeof e?.code === "string" ? e.code : "";
+    if (code === "ERR_ACCESS_DENIED" && e.permission === "FileSystemRead") return "permission_denied";
     for (const [re, label] of NODE_CODES) if (re.test(code)) return label;
   }
   if (err?.name === "AbortError" || err?.name === "TimeoutError") return "timeout";

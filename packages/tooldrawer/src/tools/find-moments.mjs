@@ -424,7 +424,7 @@ export async function findMoments({
   else if (trimmedQuery) mode = "query";
   else if (highlights) mode = "highlights";
 
-  const jsonOutputPath = outputPath
+  const jsonOutputPath = outputPath != null
     ? await assertOutputPathAllowed(resolveOutputPath(input, outputPath, "json", "-moments"), { overwrite, inputPaths })
     : null;
   const clipsDir = exportClipsDir ? localPath(exportClipsDir) : null;

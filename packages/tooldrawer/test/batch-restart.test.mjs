@@ -158,7 +158,7 @@ for (const changeAt of [1, 2]) {
   });
 }
 
-test("resume keeps an edit saved while checking an unfinished transcript for replacement", async t => {
+for (const editAt of ["hash", "replace", "in-place"]) test(`resume preserves an edited transcript (${editAt})`, async t => {
   const { source, run, execute } = await job(t, ["transcribe", "speak"]);
   const partial = await run({ execute: async (step, options) => {
     if (step.tool === "speak") throw new Error("Stopped before narration");
@@ -170,14 +170,25 @@ test("resume keeps an edit saved while checking an unfinished transcript for rep
   const edit = source + ".txt";
   await writeFile(edit, "six");
 
-  // After staging the replacement, an editor saves over the path while
-  // the batch still has the original file open for its final hash.
-  const read = disk.createReadStream;
+  const stamp = 1_700_000_000;
+  for (const path of [edit, transcript]) await utimes(path, stamp, stamp);
+  const read = disk.createReadStream, move = fs.rename;
   let staged = false;
-  disk.createReadStream = (path, options) => {
+  if (editAt === "hash") disk.createReadStream = (path, options) => {
     const stream = read(path, options);
     if (staged && path === transcript) stream.once("end", () => disk.renameSync(edit, transcript));
     return stream;
+  };
+  else fs.rename = async (from, to) => {
+    if (staged && (from === transcript || to === transcript)) {
+      staged = false;
+      if (editAt === "replace") await move(edit, transcript);
+      else {
+        await writeFile(transcript, "six");
+        await utimes(transcript, stamp, stamp);
+      }
+    }
+    return move(from, to);
   };
   syncBuiltinESMExports();
   try {
@@ -189,6 +200,7 @@ test("resume keeps an edit saved while checking an unfinished transcript for rep
     assert.equal(retry.firstFailure.step, "transcribe");
     assert.deepEqual(retry.items[0].outputs, []);
   } finally {
+    fs.rename = move;
     disk.createReadStream = read;
     syncBuiltinESMExports();
   }

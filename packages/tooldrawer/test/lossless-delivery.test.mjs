@@ -122,3 +122,19 @@ test("a late gzip trailer error never resumes past the last byte", async t => {
   assert.deepEqual(result.fallbacks, [{ from: "mirror_gzip", to: "mirror", reason: "decompress_failed" }]);
   assert.deepEqual(calls, [{ gzip: true, range: null }, { gzip: false, range: null }]);
 });
+
+test("extra trailing bytes only invalidate the last block of a verified stream", async t => {
+  const head = Buffer.alloc(4 * 1024 * 1024, 19);
+  const whole = Buffer.concat([head, raw]);
+  const { calls, load } = await fixture(t, "fetchOriginModel", n => n === 1
+    ? new Response(new ReadableStream({
+      start(c) { c.enqueue(whole); c.enqueue(new Uint8Array([0])); c.close(); },
+    }))
+    : new Response(raw, { status: 206, headers: { "content-range": `bytes ${head.length}-${whole.length - 1}/${whole.length}` } }), {
+    bytes: whole.length, sha256: sha256(whole),
+    parts: [Buffer.from(sha256(head), "hex").toString("base64"), ...pin.parts],
+  });
+  assert.deepEqual((await load()).bytes, whole);
+  assert.deepEqual((await load(true)).bytes, whole);
+  assert.deepEqual(calls.map(c => c.range), [null, `bytes=${head.length}-`]);
+});

@@ -640,6 +640,7 @@ describe("tooldrawer CLI contract", () => {
     for (const [args, message, hint] of [
       [["--start", "20", "--end", "5"], "--end must be later than --start."],
       [["--end", "0"], /--end/],
+      [["--quiet", "--out="], "An output filename is required.", "Choose a filename or omit the output path."],
       [["--export-clips="], "--export-clips needs an output folder.", "Pass a folder path or leave out this option."],
       [["--thumbnails", " \t"], "--thumbnails needs an output folder.", "Pass a folder path or leave out this option."],
       [["-q", "a dog", "--image", "dog.jpg"], "Search with words or with a picture, not both.", "Leave out --image or --query."],

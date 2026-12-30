@@ -412,7 +412,7 @@ export function createMcpServer({
             generatedGroups: 0,
             firstAudioMs: replayMs,
             wavMs: replayMs,
-          }, "audio/wav", { full, size: existingBytes.length });
+          }, "audio/wav", { full, signal, size: existingBytes.length });
         }
 
         const takeId = randomUUID();
@@ -465,7 +465,7 @@ export function createMcpServer({
         }
 
         signal?.throwIfAborted();
-        return await toolReply("speak", result, "audio/wav", { full, size: wavBytes.length });
+        return await toolReply("speak", result, "audio/wav", { full, signal, size: wavBytes.length });
       }, signal);
     }),
   );

@@ -299,7 +299,25 @@ async function publish(staged, target, replacing, signal) {
       // An editor can replace the path while the hash still reads the old file.
       if (!sameVersion(now, await statOrNull(target))) throw inTheWay(target);
       signal?.throwIfAborted();
-      return rename(staged, target);
+      // Verify the entry we actually moved. A failed restore must survive workDir cleanup.
+      const held = join(dirname(target), `.tooldrawer-${randomUUID()}.bak`);
+      await rename(target, held);
+      try {
+        const moved = await statOrNull(held);
+        if (!moved?.isFile() || moved.dev !== now.dev || moved.ino !== now.ino ||
+            (await hashFile(held, signal)).sha256 !== replacing ||
+            !sameVersion(moved, await statOrNull(held))) throw inTheWay(target);
+        signal?.throwIfAborted();
+        await publishNew(staged, target, signal, inTheWay);
+      } catch (err) {
+        try { await publishNew(held, target, undefined, inTheWay); }
+        catch {
+          throw inputError("Could not restore the previous output.", `Check the saved copy at ${held}.`,
+            { path: target, reason: "output_conflict" });
+        }
+        throw err;
+      }
+      return unlink(held).catch(() => {});
     }
   }
   signal?.throwIfAborted();

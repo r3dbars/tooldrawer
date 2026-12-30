@@ -2,7 +2,8 @@
 // In-process server, fake downloads, no models.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -171,11 +172,24 @@ describe("MCP calls", () => {
     const retry = await call("speak", args);
     assert.equal(written.length, 1, "retry should return the first path without a second render");
     assert.equal(retry.structuredContent.path, written[0]);
-    await writeFile(written[0], "changed by someone else");
+    const read = fs.readFile, other = noiseWav(1, 42);
+    const digest = async file => createHash("sha256").update(await read(file)).digest("hex");
+    assert.equal(retry.structuredContent.sha256, await digest(written[0]));
+    t.mock.method(fs, "readFile", async (...params) => {
+      const bytes = await read(...params);
+      if (params[0] === written[0]) await writeFile(written[0], other);
+      return bytes;
+    }, { times: 1 });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    const changed = await call("speak", args);
+    assert.equal(changed.structuredContent.error?.code, "output_changed");
+    assert.deepEqual(changed.content.map(c => c.type), ["text"]);
     const fresh = await call("speak", args);
     assert.equal(written.length, 2, "a changed file cannot be reused");
     assert.equal(fresh.structuredContent.path, written[1]);
-    assert.equal(await readFile(written[0], "utf8"), "changed by someone else");
+    assert.equal(fresh.structuredContent.sha256, await digest(written[1]));
+    assert.deepEqual(await read(written[0]), other);
   });
 
   it("reports a client cancellation without including its reason", async (t) => {

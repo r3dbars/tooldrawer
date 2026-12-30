@@ -56,6 +56,10 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
   await sweepCacheDebris(dir);
   const path = join(dir, ".download-" + digest + ".lock");
   let handle, waited = false;
+  function reportWait() {
+    if (!waited) onWait?.();
+    waited = true;
+  }
   let observed, observedAt;
   while (!handle) {
     signal?.throwIfAborted();
@@ -76,16 +80,18 @@ export async function withModelLock(dir, digest, signal, work, onWait) {
         }
         const age = Math.max(Date.now() - current.mtimeMs, now - observedAt);
         if (lockIsFree(age, await ownerIsGone(path))) {
-          // Another waiter may have taken over during the owner check.
-          if (sameHeartbeat(current, await stat(path))) await unlink(path);
+          // Serialize the check and unlink across processes. A crashed
+          // recovery has the same heartbeat and takeover rules.
+          await withModelLock(dir, digest + ".reap", signal, async () => {
+            if (sameHeartbeat(current, await stat(path))) await unlink(path);
+          }, reportWait);
           continue;
         }
       } catch (e) {
         if (e.code === "ENOENT") continue;
         throw e;
       }
-      if (!waited) onWait?.();
-      waited = true;
+      reportWait();
       await delay(100, undefined, { signal });
     }
   }

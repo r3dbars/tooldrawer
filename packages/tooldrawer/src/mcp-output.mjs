@@ -59,8 +59,7 @@ export async function toolReply(cliName, rawResult, mimeType, { full = false, si
   const content = [{ type: "text", text: JSON.stringify(structured) }];
   await pushLocalFileLink(content, rawPath, mimeType, {
     bytes: knownSize ?? whole.bytes,
-    // Speech was already verified from the bytes read for replay.
-    sha256: cliName === "speak" ? undefined : whole.sha256,
+    sha256: whole.sha256,
     signal,
   });
   return { structuredContent: structured, content };

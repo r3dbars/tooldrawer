@@ -136,7 +136,6 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
     const gzipHeader = hasGzipEncoding(response.headers);
     // A host that ignores Range may drop out before reaching the saved offset.
     // Skip the replayed bytes without overwriting any verified blocks.
-    const verifiedPrefix = state.checked;
     let skip = 0;
     if (canResume && response.status === 200) skip = state.checked;
     else if (!canResume || response.status !== 206) state.checked = 0;
@@ -206,7 +205,9 @@ async function transferTarget(model, target, state, { onProgress, signal }) {
           piece = piece.subarray(count);
         }
         if (used + piece.length > model.bytes) {
-          state.checked = verifiedPrefix;
+          // Keep every verified block except the last, which needs a clean EOF.
+          const lastBlock = (Math.ceil(model.bytes / BLOCK) - 1) * BLOCK;
+          state.checked = Math.min(state.checked, Math.max(0, lastBlock));
           throw fail(`The download of ${model.name} is larger than expected.`, "size_mismatch");
         }
         state.bytes.set(piece, used);

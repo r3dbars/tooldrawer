@@ -12,6 +12,7 @@ import manifest from "../src/shared/model-files.json" with { type: "json" };
 import { fetchAsset, saveModel } from "../src/core/assets.mjs";
 import { ensureCacheDir, getCacheDir, isInsideDir, sweepCacheDebris } from "../src/core/cache-dir.mjs";
 import { atomicWriteFile, sha256 } from "../src/core/io.mjs";
+import { nodeErrorCode } from "../src/core/reasons.mjs";
 import { MODEL_LOCK, withModelLock, releaseModelLocks } from "../src/core/model-lock.mjs";
 import { fetchOriginModel, originCacheDir, originCacheStatus } from "../src/core/origin-assets.mjs";
 
@@ -368,4 +369,22 @@ test("a same-size origin-cache mismatch is replaced only after the new bytes ver
   assert.equal(asset.cached, false);
   assert.deepEqual(asset.bytes, body);
   assert.deepEqual(await readFile(cached), body);
+});
+
+test("an aborted second recovery cannot remove the lock being reclaimed by another process", async t => {
+  const dir = await sandbox(t), lock = join(dir, ".download-demo.lock");
+  await writeFile(lock, "");
+  await utimes(lock, new Date(), new Date(Date.now() - MODEL_LOCK.STALE_MS - 500));
+  const waiter = new AbortController();
+  await withModelLock(dir, "demo.reap", undefined, async () => {
+    await assert.rejects(withModelLock(dir, "demo", waiter.signal, () => assert.fail(), () => waiter.abort()),
+      { name: "AbortError" });
+    assert.equal(await readFile(lock, "utf8"), "");
+  });
+  assert.equal(await withModelLock(dir, "demo", undefined, () => "ready"), "ready");
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test("Node file read restrictions count as permission denials", () => {
+  assert.equal(nodeErrorCode({ code: "ERR_ACCESS_DENIED", permission: "FileSystemRead" }), "permission_denied");
 });
