@@ -178,12 +178,17 @@ export function inference(model, threads, repair, finish, second) {
     );
     return pipe;
   })().catch(async (e) => {
-    loading = null;
     if (session) failures++;
-    // The library never checks a saved file. Drop one that is damaged.
-    if (imported && await repair?.())
-      throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", repaired: true });
-    throw e;
+    try {
+      // The library never checks a saved file. Drop one that is damaged.
+      if (imported && await repair?.())
+        throw Object.assign(new Error("Saved model was damaged"), { code: "hash_mismatch", repaired: true });
+      throw e;
+    } finally {
+      // Not before the check ends: a photo that arrived during it would start its own load
+      // while a preparation still allows saved files only, and fail as "cancelled".
+      loading = null;
+    }
   });
   self.onmessage = async ({ data: { input, cached, prepare, preload, backup } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
