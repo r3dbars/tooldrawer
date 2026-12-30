@@ -12,7 +12,7 @@ function store() {
   return { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) };
 }
 
-async function page(t, { local = store(), session = store(), choices = false, status = 202 } = {}) {
+async function page(t, { local = store(), session = store(), choices = false, status = 202, metrics } = {}) {
   const events = [], captured = [], run = newQaRun(), controls = {};
   for (const id of ["basic-choice", "usage-choice", "basic-state", "usage-state"]) controls[id] = new EventTarget();
   const globals = {
@@ -35,7 +35,7 @@ async function page(t, { local = store(), session = store(), choices = false, st
     runInThisContext(privacy);
     for (const el of Object.values(controls)) if (el.onchange) el.addEventListener("change", el.onchange);
   }
-  const m = await import("../src/ui/metrics.js?web=" + run);
+  const m = metrics ?? await import("../src/ui/metrics.js?web=" + run);
   m.startMetrics("app");
   const flush = () => window.dispatchEvent(new Event("pagehide"));
   t.after(() => assert.ok(captured.every(e => e.probe === "audit" && e.qa_run === run)));
@@ -356,6 +356,91 @@ function otherTab(local) {
   };
 }
 
+// Use the same metrics instance that receives the capability hooks.
+async function capabilityPage(t, { status, detailed } = {}) {
+  const local = store(), change = otherTab(local);
+  if (detailed) change("usage", true);
+  const metrics = await import("../src/ui/metrics.js");
+  const caps = await import("../src/telemetry/capabilities.js");
+  t.after(caps.resetCapabilities);
+  return { ...await page(t, { local, metrics, status }), caps, change };
+}
+
+function startProbes(caps) {
+  const storage = Promise.withResolvers(), gpu = Promise.withResolvers();
+  const snapshot = caps.noteCapabilities({ navigator: { storage: { persisted: () => storage.promise } } });
+  const adapter = caps.requestAdapterOnce({ requestAdapter: () => gpu.promise }, { tool: "voice", model_id: "kokoro" });
+  return async () => {
+    storage.resolve(true);
+    await snapshot;
+    gpu.resolve(null);
+    assert.deepEqual(await adapter, { adapter: null, probe: "null" });
+  };
+}
+
+test("off/on in another tab discards capability reports held after a refusal", async t => {
+  const { m, caps, change, events, flush } = await capabilityPage(t, { status: 403 });
+  const finish = m.begin("voice", "script");
+  const old = events.at(-1).visit;
+  await new Promise(resolve => setImmediate(resolve));
+  events.length = 0;
+  const voice = { tool: "voice", model_id: "kokoro" };
+  caps.relayedAdapter({ ...voice, gpu_adapter: false, gpu_probe: "null" });
+  caps.noteBackend({ ...voice, backend: "wasm", cpu_reason: "no_adapter" });
+  assert.deepEqual(m.diagnosticLog().slice(-2).map(e => [e.action, e.sent]), [["adapter", false], ["backend", false]]);
+
+  // No storage, focus or restore event before the new run.
+  change("basic", false);
+  change("basic", true);
+  m.begin("transcribe", "file")("ready");
+  finish("ready");
+  flush();
+  assert.deepEqual(events.map(e => e.action), ["snapshot", "file", "ready"]);
+  assert.ok(events.every(e => e.basic && e.visit !== old && !e.missing_events));
+});
+
+test("a new web visit ignores late probes and backend reports made while off", async t => {
+  const { m, caps, change, events, flush } = await capabilityPage(t, { detailed: true });
+  m.opened("voice", "route");
+  const settle = startProbes(caps);
+  change("basic", false);
+  const backend = { tool: "voice", model_id: "kokoro", backend: "wasm" };
+  caps.noteBackend({ ...backend, cpu_reason: "low_ram" });
+  change("usage", true);
+  window.dispatchEvent(new Event("focus"));
+  await settle();
+  flush();
+  assert.deepEqual(events.map(e => e.action), []);
+
+  caps.noteBackend({ ...backend, cpu_reason: "cpu_only" });
+  m.begin("voice", "script")("ready");
+  flush();
+  assert.deepEqual(events.map(e => e.action), ["backend", "snapshot", "script", "ready"]);
+  assert.equal(events[0].cpu_reason, "cpu_only");
+  assert.equal(events[1].persisted, undefined);
+});
+
+test("a late adapter report can be the first to notice off/on in another tab", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { m, caps, change, events, flush } = await capabilityPage(t, { status: 429 });
+  const settle = startProbes(caps);
+  const finish = m.begin("voice", "script");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(events.find(e => e.action === "snapshot").persisted, undefined);
+  events.length = 0;
+  m.metric("playback", "started");
+  change("basic", false);
+  change("basic", true);
+  await settle();
+  t.mock.timers.tick(1500);
+  await new Promise(resolve => setImmediate(resolve));
+  finish("ready");
+  m.begin("transcribe", "file")("ready");
+  flush();
+  assert.deepEqual(events.map(e => e.action), ["snapshot", "file", "ready"]);
+  assert.equal(events[0].persisted, undefined);
+});
+
 test("opting out in another tab stops a pending web run before storage delivery", async t => {
   const local = store(), change = otherTab(local);
   change("usage", true);
@@ -416,4 +501,47 @@ for (const restore of [false, true]) test("web input timing stops at opt-out, re
   m.firstValue("voice", "first_audio");
   flush();
   assert.equal(events.filter(e => e.event === "ttfv").length, 1);
+});
+
+test("the web flush timer sees an opt-out before the storage event", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const local = store(), change = otherTab(local);
+  change("usage", true);
+  const { m, events, session } = await page(t, { local });
+  m.begin("voice", "script");
+  assert.ok(events.some(e => e.event === "run_started"));
+  events.length = 0;
+  m.mediaPlayback("voice")("started");
+  change("basic", false);
+  t.mock.timers.tick(450);
+  assert.equal(events.length, 0);
+  assert.equal(session.getItem(key), null);
+  assert.equal(session.getItem("td-run-v1"), null);
+});
+
+for (const revoke of [false, true]) test("split web flush, opt out after first request = " + revoke, async t => {
+  const local = store(), change = otherTab(local);
+  const { m, events, session, flush } = await page(t, { local });
+  m.begin("transcribe", "file");
+  m.opened("voice", "switch");
+  m.begin("voice", "script");
+  events.length = 0;
+  // Seven queued milestones plus two run_closed events on pagehide need two requests.
+  const load = m.modelTimer("kokoro");
+  for (const stage of ["start", "cache_hit", "verify_done", "decode_done", "session_created", "ready", "first_infer"])
+    load.mark(stage);
+  assert.equal(events.length, 0);
+  const sizes = [], post = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (url, init) => {
+    const response = post(url, init);
+    sizes.push(JSON.parse(init.body).length);
+    if (revoke && sizes.length === 1) change("basic", false);
+    return response;
+  });
+  flush();
+  assert.deepEqual(sizes, revoke ? [8] : [8, 1]);
+  if (revoke) {
+    assert.equal(session.getItem(key), null);
+    assert.equal(session.getItem("td-run-v1"), null);
+  }
 });

@@ -153,20 +153,31 @@ export function requestAdapterOnce(gpu, { ms = 1500, tool, model_id, sink } = {}
       }
     })();
     adapters.set(gpu, pending);
-    pending.then(
-      ({ adapter, probe }) => noteAdapter(adapterFacts(adapter, probe), { tool, model_id }, sink),
-      () => noteAdapter(adapterFacts(null, "error"), { tool, model_id }, sink));
+    const report = inThisVisit((adapter, probe) => noteAdapter(adapterFacts(adapter, probe), { tool, model_id }, sink));
+    pending.then(({ adapter, probe }) => report(adapter, probe), () => report(null, "error"));
   }
   return pending;
 }
 
-// ---- Reporting. An event that could not go out (reporting off) is held
-// and retried after the next reported tool open, then never again on this
-// page. ----
+// ---- Reporting. A card can hold a report until it gets a ticket. On the
+// website, pending reports and unfinished probes belong to one visit. ----
 
 const sentOnce = new Set();
 let snapshot, snapshotTask, pendingAdapter;
 const pendingBackends = new Map();
+let webVisit = 0;
+
+function discardPending() {
+  webVisit++;
+  pendingBackends.clear();
+  // A late storage result can be cached even after a run sent the quick facts.
+  snapshot = snapshotTask = pendingAdapter = undefined;
+}
+
+function inThisVisit(fn) {
+  const visit = webVisit;
+  return (...args) => { if (visit === webVisit) return fn(...args); };
+}
 
 // Send one capability event and say whether it left the page (reporting on).
 function sendCapability(action, fields) {
@@ -185,8 +196,10 @@ function noteAdapter(facts, { tool, model_id } = {}, sink) {
     const fields = { ...toolField(tool), ...modelField(model_id), ...facts };
     if (sink) return void sink(fields);
     if (pendingAdapter) return;
+    // Sending can itself discover a consent change before the storage event.
+    const visit = webVisit;
     if (sendCapability("adapter", fields)) sentOnce.add("adapter");
-    else pendingAdapter = fields;
+    else if (visit === webVisit) pendingAdapter = fields;
   });
 }
 
@@ -224,8 +237,9 @@ export function noteBackend({ tool, model_id, backend, cpu_reason, gpu_vendor } 
     if (sink) return void sink(fields);
     const key = "backend:" + (fields.tool || "") + ":" + (fields.model_id || "") + ":" + b;
     if (sentOnce.has(key) || pendingBackends.has(key)) return;
+    const visit = webVisit;
     if (sendCapability("backend", fields)) sentOnce.add(key);
-    else if (pendingBackends.size < 40) pendingBackends.set(key, fields);
+    else if (visit === webVisit && pendingBackends.size < 40) pendingBackends.set(key, fields);
   });
 }
 
@@ -254,7 +268,7 @@ export function watchCapabilities(scope = globalThis) {
   if (watching) return;
   watching = true;
   safe(() => onDiagnostic(e => {
-    if (e.sent && e.event === "tool_opened") queueMicrotask(() => noteCapabilities(scope));
+    if (e.sent && e.event === "tool_opened") queueMicrotask(inThisVisit(() => noteCapabilities(scope)));
   }));
   firstRunScope = scope;
 }
@@ -265,12 +279,12 @@ export function noteCapabilities(scope = globalThis) {
     flushBackends();
     if (sentOnce.has("snapshot") || snapshotTask) return;
     snapshotTask = probeCapabilities(scope)
-      .then(facts => {
+      .then(inThisVisit(facts => {
         snapshot ??= facts;
         if (!sentOnce.has("snapshot") && sendCapability("snapshot", snapshot)) sentOnce.add("snapshot");
-      })
+      }))
       .catch(() => {})
-      .finally(() => { snapshotTask = undefined; });
+      .finally(inThisVisit(() => { snapshotTask = undefined; }));
   });
   return snapshotTask;
 }
@@ -287,11 +301,10 @@ export function snapshotBeforeRun(scope = firstRunScope) {
     if (sendCapability("snapshot", snapshot ?? quickFacts(scope))) sentOnce.add("snapshot");
   });
 }
-safe(() => beforeFirstRun(() => snapshotBeforeRun()));
+safe(() => beforeFirstRun(() => snapshotBeforeRun(), discardPending));
 
 // Tests only: forget what this page already sent.
 export function resetCapabilities() {
   sentOnce.clear();
-  pendingBackends.clear();
-  snapshot = snapshotTask = pendingAdapter = undefined;
+  discardPending();
 }

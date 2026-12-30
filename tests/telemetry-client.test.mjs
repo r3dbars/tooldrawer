@@ -417,6 +417,26 @@ test("window errors reach reportError and keep the three-per-view cap", async t 
   assert.equal(errors[0].err_name, "RangeError");
 });
 
+for (const basic of [true, false]) test(`script errors and promise rejections scrub media filenames (${basic ? "basic" : "detailed"})`, async t => {
+  const { m, window, events } = await page(t, { basic, consent: !basic });
+  m.opened("transcribe", "route");
+  window.dispatchEvent(Object.assign(new Event("unhandledrejection"), {
+    reason: new DOMException("Unable to decode Quindle (2).WAVE", "EncodingError"),
+  }));
+  window.dispatchEvent(Object.assign(new Event("error"), {
+    error: new Error("Unsupported format: Meadow's-take.weba"),
+    filename: "https://example.com/decoder.js",
+  }));
+  const sent = events();
+  assert.deepEqual(sent.filter(e => e.event === "error").map(e => [e.action, e.err_code]), [
+    ["promise", "decode_failed"], ["script", "unsupported_format"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(sent), /Quindle|Meadow|example\.com|decoder\.js|filename|err_msg/i);
+  assert.deepEqual(m.diagnosticLog().filter(e => e.event === "error").map(e => e.fields.err_msg), [
+    "Unable to decode <file>", "Unsupported format: <file>",
+  ]);
+});
+
 // Production showed this shape on Firefox for iPhone, which injects scripts into every page:
 // script errors with no thrown value (err_name other, err_code unknown) in visits that worked.
 test("muted script errors from other origins are not reported and leave the cap for ours", async t => {

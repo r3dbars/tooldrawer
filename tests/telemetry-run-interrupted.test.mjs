@@ -307,6 +307,20 @@ test("website: closing or leaving mid-run sends run_closed and no later run_inte
   assert.deepEqual(p.named("run_interrupted"), []);
 });
 
+test("website: duplicate pagehide sends one exit per view across navigation", async t => {
+  const session = storage();
+  for (const tool of ["transcribe", "voice"]) {
+    const p = await page(t, { session });
+    p.m.opened(tool, "route");
+    p.hide();
+    p.pagehide();
+    assert.deepEqual(p.named("lifecycle").map(e => e.action), ["hidden", "exit"]);
+    const count = p.posts.length;
+    p.pagehide();
+    assert.equal(p.posts.length, count, "no extra batch on a second pagehide");
+  }
+});
+
 test("website: a finished run leaves no note and no marks", async t => {
   const session = storage();
   {
